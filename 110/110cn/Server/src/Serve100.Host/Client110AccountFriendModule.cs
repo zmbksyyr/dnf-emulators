@@ -69,6 +69,10 @@ public sealed class Client110AccountFriendModule(
 
     private static ValueTask SendFriendsAsync(
         RouteContext context, ushort sequence, Client110AccountFriendState state, long nowUnix, CancellationToken token)
+        => SendNoticeAsync(context, Client110AccountFriendPackets.FriendInfoNoticeOpcode, sequence,
+            FriendsBody(context, state, nowUnix), token);
+
+    private static byte[] FriendsBody(RouteContext context, Client110AccountFriendState state, long nowUnix)
     {
         var online = context.Players?.CurrentPlayers() ?? [];
         var rows = new List<Client110AccountFriendInfoWireRow>(state.Friends.Length);
@@ -117,12 +121,15 @@ public sealed class Client110AccountFriendModule(
                     GroupIndex: entry.GroupIndex));
             }
         }
-        return SendNoticeAsync(context, Client110AccountFriendPackets.FriendInfoNoticeOpcode, sequence,
-            Client110AccountFriendPackets.FriendInfoNotice(rows), token);
+        return Client110AccountFriendPackets.FriendInfoNotice(rows);
     }
 
     private static ValueTask SendRequestsAsync(
         RouteContext context, ushort sequence, Client110AccountFriendState state, long nowUnix, CancellationToken token)
+        => SendNoticeAsync(context, Client110AccountFriendPackets.RequestInfoNoticeOpcode, sequence,
+            RequestsBody(state, nowUnix), token);
+
+    private static byte[] RequestsBody(Client110AccountFriendState state, long nowUnix)
     {
         var pruned = Client110AccountFriendRules.PruneExpired(state, nowUnix);
         var rows = new List<Client110AccountFriendRequestWireRow>(
@@ -131,28 +138,48 @@ public sealed class Client110AccountFriendModule(
             rows.Add(new(0, r.AdventureName, r.Message, (uint)Math.Clamp(r.ExpireAtUnix, 0, uint.MaxValue)));
         foreach (var r in pruned.OutgoingRequests)
             rows.Add(new(1, r.AdventureName, r.Message, (uint)Math.Clamp(r.ExpireAtUnix, 0, uint.MaxValue)));
-        return SendNoticeAsync(context, Client110AccountFriendPackets.RequestInfoNoticeOpcode, sequence,
-            Client110AccountFriendPackets.RequestInfoNotice(rows), token);
+        return Client110AccountFriendPackets.RequestInfoNotice(rows);
     }
 
-    private async ValueTask NotifyPeerIfOnlineAsync(
-        RouteContext context, string targetAccount, ushort noticeOpcode, byte[] body, CancellationToken token)
+    private static byte[] PeerNotice(ushort opcode, byte[] body)
+        => PacketCodec.EncodeGame(PacketDirection.ServerToClient, 0, opcode, 0, body);
+
+    // Both accounts have committed. Queue the peer's own projection before awaiting
+    // the sender's ACK so a closed sender cannot suppress a committed change.
+    private static async ValueTask NotifyPeerIfOnlineAsync(
+        RouteContext context, string targetAccount, Func<RouteContext, byte[][]> build)
     {
         if (context.OnlinePeers is not { } peers)
             return;
-        var frame = PacketCodec.EncodeGame(PacketDirection.ServerToClient, 0, noticeOpcode, 0, body);
         foreach (var peer in peers())
         {
-            if (!peer.Client110Bridge || peer.Session.Snapshot is not { Active: true } snap)
-                continue;
-            if (snap.Get<LocalAccountSnapshot>() is not { } acc
+            if (!peer.Client110Bridge || peer.Session.Snapshot is not { Active: true } snap
+                || snap.Get<LocalAccountSnapshot>() is not { } acc
                 || !string.Equals(acc.Account, targetAccount, StringComparison.Ordinal)
                 || !LocalEntryRules.Owns(acc, peer.Session.Id))
                 continue;
-            if (peer.TrySendProjection is { } enqueue)
-                enqueue([frame], () => peer.Session.Snapshot.Active, static () => { });
-            else
-                await peer.SendAsync(frame, token);
+            long epoch = acc.Epoch;
+            bool Current() => peer.Session.Snapshot is { Active: true } live
+                && live.Get<LocalAccountSnapshot>() is { } owner && owner.Epoch == epoch
+                && string.Equals(owner.Account, targetAccount, StringComparison.Ordinal)
+                && LocalEntryRules.Owns(owner, peer.Session.Id);
+            var frames = build(peer);
+            try
+            {
+                if (peer.TrySendProjection is { } enqueue)
+                    enqueue(frames, Current, static () => { });
+                else
+                    foreach (var frame in frames)
+                    {
+                        if (!Current()) break;
+                        await peer.SendAsync(frame, CancellationToken.None);
+                    }
+            }
+            catch (Exception error) when (error is IOException or OperationCanceledException or ObjectDisposedException
+                or System.Net.Sockets.SocketException or System.Threading.Channels.ChannelClosedException)
+            {
+                // A disconnected peer receives the full committed state on its next refresh.
+            }
         }
     }
 
@@ -208,16 +235,11 @@ public sealed class Client110AccountFriendModule(
                 return new("Client110AccountFriendAddRejected", $"err={err}");
             }
 
+            await NotifyPeerIfOnlineAsync(context, target.Account, _ =>
+                [PeerNotice(Client110AccountFriendPackets.RequestInfoNoticeOpcode, RequestsBody(nextTarget, now))]);
             await SendAckAsync(context, packet.Opcode, packet.Sequence,
                 Client110AccountFriendPackets.AddOrAcceptAcceptedAck(target.AdventureName, req.GroupIndex, req.Memo), token);
             await SendRequestsAsync(context, packet.Sequence, nextSender, now, token);
-            var targetRows = nextTarget.IncomingRequests
-                .Select(r => new Client110AccountFriendRequestWireRow(0, r.AdventureName, r.Message, (uint)Math.Clamp(r.ExpireAtUnix, 0, uint.MaxValue)))
-                .Concat(nextTarget.OutgoingRequests.Select(r => new Client110AccountFriendRequestWireRow(1, r.AdventureName, r.Message, (uint)Math.Clamp(r.ExpireAtUnix, 0, uint.MaxValue))))
-                .ToArray();
-            await module.NotifyPeerIfOnlineAsync(context, target.Account,
-                Client110AccountFriendPackets.RequestInfoNoticeOpcode,
-                Client110AccountFriendPackets.RequestInfoNotice(targetRows), token);
             await context.RecordResultAsync("Client110AccountFriendAddAccepted", $"target={target.AdventureName}");
             return new("Client110AccountFriendAddAccepted", $"target={target.AdventureName}");
         }
@@ -275,26 +297,13 @@ public sealed class Client110AccountFriendModule(
                 return new("Client110AccountFriendAcceptRejected", $"err={err}");
             }
 
+            await NotifyPeerIfOnlineAsync(context, requesterAccount, peer =>
+                [PeerNotice(Client110AccountFriendPackets.FriendInfoNoticeOpcode, FriendsBody(peer, nextRequester, now)),
+                 PeerNotice(Client110AccountFriendPackets.RequestInfoNoticeOpcode, RequestsBody(nextRequester, now))]);
             await SendAckAsync(context, packet.Opcode, packet.Sequence,
                 Client110AccountFriendPackets.AddOrAcceptAcceptedAck(requesterAdv, req.GroupIndex, req.Memo), token);
             await SendFriendsAsync(context, packet.Sequence, nextSelf, now, token);
             await SendRequestsAsync(context, packet.Sequence, nextSelf, now, token);
-
-            // Push updated friend & request lists to requester if online.
-            if (context.OnlinePeers is { } peers)
-            {
-                foreach (var peer in peers())
-                {
-                    if (!peer.Client110Bridge || peer.Session.Snapshot is not { Active: true } snap)
-                        continue;
-                    if (snap.Get<LocalAccountSnapshot>() is not { } acc
-                        || !string.Equals(acc.Account, requesterAccount, StringComparison.Ordinal)
-                        || !LocalEntryRules.Owns(acc, peer.Session.Id))
-                        continue;
-                    await SendFriendsAsync(peer, 0, nextRequester, now, token);
-                    await SendRequestsAsync(peer, 0, nextRequester, now, token);
-                }
-            }
             await context.RecordResultAsync("Client110AccountFriendAccepted", $"peer={requesterAdv}");
             return new("Client110AccountFriendAccepted", $"peer={requesterAdv}");
         }
@@ -340,13 +349,12 @@ public sealed class Client110AccountFriendModule(
                 return new("Client110AccountFriendDeleteRejected", $"err={err}");
             }
 
+            await NotifyPeerIfOnlineAsync(context, entry.TargetAccount, _ =>
+                [PeerNotice(Client110AccountFriendPackets.DeleteNoticeOpcode, Client110AccountFriendPackets.DeleteNotice(selfAdv))]);
             await SendAckAsync(context, packet.Opcode, packet.Sequence,
                 Client110AccountFriendPackets.DeleteAcceptedAck(entry.AdventureName), token);
             await SendNoticeAsync(context, Client110AccountFriendPackets.DeleteNoticeOpcode, packet.Sequence,
                 Client110AccountFriendPackets.DeleteNotice(entry.AdventureName), token);
-            await module.NotifyPeerIfOnlineAsync(context, entry.TargetAccount,
-                Client110AccountFriendPackets.DeleteNoticeOpcode,
-                Client110AccountFriendPackets.DeleteNotice(selfAdv), token);
             await context.RecordResultAsync("Client110AccountFriendDeleted", $"target={entry.AdventureName}");
             return new("Client110AccountFriendDeleted", $"target={entry.AdventureName}");
         }
@@ -391,16 +399,11 @@ public sealed class Client110AccountFriendModule(
                 return new("Client110AccountFriendRefuseCancelRejected", $"err={err}");
             }
 
+            await NotifyPeerIfOnlineAsync(context, matched.PeerAccount, _ =>
+                [PeerNotice(Client110AccountFriendPackets.RequestInfoNoticeOpcode, RequestsBody(nextPeer, now))]);
             await SendAckAsync(context, packet.Opcode, packet.Sequence,
                 Client110AccountFriendPackets.RefuseCancelAcceptedAck(req.ActionType, matched.AdventureName), token);
             await SendRequestsAsync(context, packet.Sequence, nextSelf, now, token);
-            var peerRows = nextPeer.IncomingRequests
-                .Select(r => new Client110AccountFriendRequestWireRow(0, r.AdventureName, r.Message, (uint)Math.Clamp(r.ExpireAtUnix, 0, uint.MaxValue)))
-                .Concat(nextPeer.OutgoingRequests.Select(r => new Client110AccountFriendRequestWireRow(1, r.AdventureName, r.Message, (uint)Math.Clamp(r.ExpireAtUnix, 0, uint.MaxValue))))
-                .ToArray();
-            await module.NotifyPeerIfOnlineAsync(context, matched.PeerAccount,
-                Client110AccountFriendPackets.RequestInfoNoticeOpcode,
-                Client110AccountFriendPackets.RequestInfoNotice(peerRows), token);
             await context.RecordResultAsync("Client110AccountFriendRefuseCancelAccepted", $"action={req.ActionType}; target={matched.AdventureName}");
             return new("Client110AccountFriendRefuseCancelAccepted", $"action={req.ActionType}");
         }
