@@ -312,7 +312,7 @@ public static partial class LocalEquipmentCraftRules
             enchant=catalog.FindEnchant(bead.Template.TemplateId)??throw new InvalidDataException("Enchanting bead resource is unavailable");
             LocalItemTradeRules.ValidateState(bead);
             if(bead.Raw119.Length!=119 || bead.Detail.IsDefault || bead.Count==0 || bead.Template.Kind!=LocalItemKind.Stackable || bead.Attributes.Locked
-                || LocalFixedExpirationPolicy.IsExpired(bead,DateTimeOffset.UtcNow.ToUnixTimeSeconds())
+                || !LocalItemQuickSlots.OpenInventory(bead,before) || LocalFixedExpirationPolicy.IsExpired(bead,DateTimeOffset.UtcNow.ToUnixTimeSeconds())
                 || enchant.BeadTemplateId!=bead.Template.TemplateId || bead.Template.ResourceHash!=enchant.ResourceHash || !bead.Detail.IsEmpty
                 || bead.Attributes.EnchantUpgradeCount!=bead.Raw119[18]
                 || !LocalItemRules.OrdinaryCore(bead with {Attributes=bead.Attributes with {EnchantUpgradeCount=0},Raw119=bead.Raw119.SetItem(18,0)})
@@ -324,7 +324,7 @@ public static partial class LocalEquipmentCraftRules
                 throw new InvalidDataException("Bead identity, upgrade or target equipment is not eligible");
             if(enchant.RandomTitle is {} title)
             {
-                if(enchant.CardTemplateId!=0 || !LocalItemQuickSlots.OpenInventory(bead,before)
+                if(enchant.CardTemplateId!=0
                     || source.Template is not {Kind:LocalItemKind.Equipment,WornSlotIsNative:true,WornSlot:13}
                     || definition.TargetEquipmentSlot!=13 || definition.EquipmentType!="[title name]")
                     throw new InvalidDataException("Random title enchanting requires a title and an open bead slot");
