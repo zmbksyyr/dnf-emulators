@@ -802,24 +802,27 @@ public static class LocalDungeonSettlementRules
             throw new InvalidDataException("Paid-card claim conflicts with its original frozen entitlement");
         LocalDungeonCardArtifactRules.ValidatePaidReceipt(result?.PaidCardReward,previous.SpecialGrants);
         var items=result?.PaidCardReward?.Items??ImmutableArray<LocalDungeonPaidCardItemReward>.Empty;
+        // Paid grants use the same placement as free cards. A stack can land in
+        // a quick slot or a fixed shared-material slot outside its bag range.
         if(result?.PaidCardReward is {} surprise&&(surprise.Surprise||OrdinaryPaidSource(surprise.Policy,GroupPaidPolicy)))
         {
             ValidatePaidPlan(surprise);var item=items.Single();
-            if(previous.Grants.IsEmpty||previous.Grants.Any(grant=>grant.InstanceId==Guid.Empty||grant.Location!=0
-                    ||grant.TemplateId!=item.Template.TemplateId||grant.Granted==0
-                    ||grant.Slot<item.Template.FirstBagSlot||grant.Slot>item.Template.LastBagSlot)
+            if(previous.Grants.IsEmpty||previous.Grants.Any(grant=>grant.InstanceId==Guid.Empty
+                    ||grant.TemplateId!=item.Template.TemplateId||grant.Granted==0||grant.Granted>LocalItemRules.StackCapacity(item.Template)
+                    ||!LocalDungeonCompletionRewardRules.GrantSlot(item.Template,grant.Location,grant.Slot))
                 ||previous.Grants.Select(grant=>grant.InstanceId).Distinct().Count()!=previous.Grants.Length
+                ||previous.Grants.Select(grant=>(grant.Location,grant.Slot)).Distinct().Count()!=previous.Grants.Length
                 ||previous.Grants.Sum(grant=>(long)grant.Granted)!=item.Count)
                 throw new InvalidDataException("Paid weighted-card actual grants differ from their frozen quantity");
             return true;
         }
-        if(previous.Grants.Length!=items.Length || previous.Grants.Any(g=>g.InstanceId==Guid.Empty || g.Granted!=1 || g.Location!=0)
+        if(previous.Grants.Length!=items.Length || previous.Grants.Any(g=>g.InstanceId==Guid.Empty || g.Granted!=1)
             || previous.Grants.Select(g=>g.InstanceId).Distinct().Count()!=items.Length)
             throw new InvalidDataException("Paid-card committed grant identities are invalid");
         for(int index=0;index<items.Length;index++)
         {
             var grant=previous.Grants[index];var template=items[index].Template;
-            if(grant.TemplateId!=template.TemplateId || grant.Slot<template.FirstBagSlot || grant.Slot>template.LastBagSlot)
+            if(grant.TemplateId!=template.TemplateId || !LocalDungeonCompletionRewardRules.GrantSlot(template,grant.Location,grant.Slot))
                 throw new InvalidDataException("Paid-card committed grant differs from its frozen item plan");
         }
         return true;
