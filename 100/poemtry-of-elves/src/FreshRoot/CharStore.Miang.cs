@@ -434,8 +434,10 @@ public sealed partial class CharStore
                 var opts = cDef.Party ? cat.Data.FusionOptionsParty : cat.Data.FusionOptionsSingle;
                 if (opts.Length > 0)
                 {
-                    int idx = Array.IndexOf(raw, (byte)0, 128, 8);
-                    if (idx < 0) idx = 135;
+                    // Reroll one existing modifier, including a possible beast.
+                    // The stored follower count is independent of this option slot.
+                    var occupied = Enumerable.Range(128, 8).Where(i => raw[i] != 0).ToArray();
+                    int idx = occupied.Length == 0 ? 128 : occupied[RandomNumberGenerator.GetInt32(occupied.Length)];
                     raw[idx] = opts[RandomNumberGenerator.GetInt32(opts.Length)];
                 }
             }
@@ -451,6 +453,7 @@ public sealed partial class CharStore
         }
 
         compasses.Remove(target);
+        cat.NormalizeCounts(cDef,raw);
         compasses.Add(target with { Raw = raw });
         jades.Remove(sacrifice);
 

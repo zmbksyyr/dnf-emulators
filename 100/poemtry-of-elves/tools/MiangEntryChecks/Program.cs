@@ -13,6 +13,8 @@ Check(CharStore.GetGrowType(fixedRow)==52 && CharStore.GetSkills(fixedRow).Conta
 Check(CharStore.RestoreCompletedThirdAwakening(fixedRow)==fixedRow,"idempotence");
 File.WriteAllText(args[1],fixedRow.StateJson);
 var cat=MiangCatalog.Current;
+JadeWireChecks.Run();
+MiangSpawnChecks.Run();
 int templates=0;
 foreach(var c in cat.CompassesByItemId.Values){
  var run=new MiangRunState(c,JadeInventory.CreateCompass(c.ItemId),1,"check",100);
@@ -41,12 +43,15 @@ foreach(int scenario in new[]{1,177,2,3,4,18,99}){
  Directory.SetCurrentDirectory(dir);Directory.CreateDirectory("state");
  var cfg=new AppConfig();cfg.Database.Host="127.0.0.1";cfg.Database.Port=1;
  long ticket=scenario==177?490015177:scenario==18?490015758:count==1?490015182:490015178;
+ bool retry=scenario is 1 or 2 or 3 or 4;
+ long nextTicket=scenario==1 && JadeInventory.WornVirtualPower(fixedRow)>=120?490015277:ticket;
  var players=Enumerable.Range(1,count).Select(i=>{
   var state=JsonNode.Parse(fixedRow.StateJson).AsObject();
   state["fatigue"]=156;state["fatigue_day"]=CharStore.FatigueDay(DateTimeOffset.UtcNow);
   state.Remove("miang_compasses");
   string data=JadeInventory.AddCompass(state.ToJsonString(),7,ticket,JadeInventory.CreateCompass(ticket));
   data=JadeInventory.AddCompass(data,0,490015175,JadeInventory.CreateCompass(490015175));
+  if(retry && i==1)data=JadeInventory.AddCompass(data,8,nextTicket,JadeInventory.CreateCompass(nextTicket));
   if(scenario==18){
    byte[] raw=JadeInventory.Create(400410000);
    for(int j=0;j<4;j++){raw[128+j]=1;raw[132+j]=100;}
@@ -78,7 +83,7 @@ foreach(int scenario in new[]{1,177,2,3,4,18,99}){
    leader.Selected=saved with{StateJson=JadeInventory.WriteState(saved.StateJson,[])};
    var empty=Actor();leader.Selected=saved;
    var compact=new List<byte>{(byte)worn.Length};
-   foreach(var j in worn){compact.Add((byte)j.Slot);compact.AddRange(GetBytes((uint)j.ItemId));compact.AddRange(j.Raw[128..144]);}
+   foreach(var j in worn){compact.Add((byte)j.Slot);compact.AddRange(GetBytes((uint)j.ItemId));compact.AddRange(JadeWire.ForClient(j.Raw)[128..144]);}
    int at=withJade.AsSpan().IndexOf(compact.ToArray());
    Check(at>=0 && empty[at]==0 && withJade[..at].SequenceEqual(empty[..at]) && withJade[(at+compact.Count)..].SequenceEqual(empty[(at+1)..]),"jade actor "+name);
    Console.WriteLine($"PASS {name} worn={worn.Length} power={JadeInventory.WornVirtualPower(saved)} offset={at}");
@@ -166,7 +171,7 @@ foreach(int scenario in new[]{1,177,2,3,4,18,99}){
   await Op(m.Selected.Id,37,new byte[8]);
  }
  await Op(1,37,new byte[8]);
- foreach(var s in online.Values)Check(s.Phase=="Dungeon"&&CharStore.GetFatigue(s.Selected)==(scenario==18?150:152)&&JadeInventory.ReadCompasses(s.Selected).Count==(s==leader?1:2),"entry "+s.Phase);
+ foreach(var s in online.Values)Check(s.Phase=="Dungeon"&&CharStore.GetFatigue(s.Selected)==(scenario==18?150:152)&&JadeInventory.ReadCompasses(s.Selected).Count==(s==leader&&!retry?1:2),"entry "+s.Phase);
  if(scenario==99){
   var run=leader.MiangRun;
   await Op(1,42,[]);
@@ -174,6 +179,9 @@ foreach(int scenario in new[]{1,177,2,3,4,18,99}){
   Console.WriteLine("PASS owner exit");
   continue;
  }
+ for(int round=0;round<=(retry?1:0);round++){
+ await Op(1,1782,Request(0,0));
+ Check(leader.MiangPlacedSlot<0,"mid combat");
  var layout=leader.MiangRun.Template;
  var packetFor=typeof(GameServer).GetMethod("StartMapFor",flags);
  int checkedMobs=0;
@@ -213,9 +221,56 @@ foreach(int scenario in new[]{1,177,2,3,4,18,99}){
   foreach(var mob in leader.MiangRun.RoomMonsters[(uint)i])await Op(count,39,GetBytes((uint)mob.Actor));
  }
  Check(online.Values.All(s=>s.SettlementStarted&&s.MiangRun.Cleared),"boss clear");
+ await Op(1,1782,Request(0,8));
+ Check(leader.MiangPlacedSlot<0,"before settlement");
  foreach(var s in online.Values)await Op(s.Selected.Id,46,new byte[12]);
  Check(online.Values.All(s=>s.SettlementPublished),"settle");
+ if(!retry || round!=0)break;
+ var oldRun=leader.MiangRun;
+ if(count>1){
+  await Op(2,1782,Request(0,0));
+  online[2].SettlementPublished=false;
+  await Op(1,1782,Request(0,8));
+  Check(online.Values.All(m=>m.MiangPlacedSlot<0),"party not ready");
+  online[2].SettlementPublished=true;
+ }
+ await Op(1,1782,Request(0,8));
+ Check(leader.MiangPlacedSlot==8,"retry place");
+ await Op(1,1782,Request(1,8));
+ Check(leader.MiangPlacedSlot<0,"retry remove");
+ if(count==1)await Op(1,1782,Request(0,0));
+ await Op(1,1782,Request(0,8));
+ await Op(1,1782,Request(2,0));
+ Check(leader.MiangRun==oldRun && leader.MiangPlacedSlot==8,"wrong slot");
+ if(count==1){
+  var reward=leader.CardEquipment;
+  leader.CardEquipment=0;
+  await Op(1,1782,Request(2,8));
+  Check(leader.MiangRun==oldRun && leader.MiangPlacedSlot==8 && leader.FreeCardIndex<0 &&
+   CharStore.GetFatigue(leader.Selected)==152,"missing card must block retry");
+  leader.CardEquipment=reward;
+ }
+ var town=leader.PreDungeonTown;
+ var gold=CharStore.GetGold(leader.Selected);
+ await Op(1,1782,Request(2,8));
+ Check(leader.MiangRun!=oldRun && !oldRun.DamagedMailSent && leader.PreDungeonTown==town &&
+  CharStore.GetGold(leader.Selected)>gold && online.Values.All(m=>m.Phase=="DungeonSelect" && !m.SettlementPublished && m.CardRound==null),"retry reward and transfer");
+ await Op(1,1782,Request(2,8));
+ foreach(var m in online.Values){
+  Check(CharStore.GetFatigue(leader.Selected)==152 && JadeInventory.ReadCompasses(leader.Selected).Any(c=>c.Slot==8),"early charge");
+  await Op(m.Selected.Id,37,new byte[8]);
+ }
+ await Op(1,37,new byte[8]);
+ Check(online.Values.All(m=>m.Phase=="Dungeon" && m.DungeonId==cat.FindCompass(nextTicket).DungeonId && CharStore.GetFatigue(m.Selected)==152-cat.FindCompass(nextTicket).EntryFatigue) &&
+  !JadeInventory.ReadCompasses(leader.Selected).Any(c=>c.Slot==8),"retry charge");
+ Console.WriteLine($"PASS retry members={count}");
+ }
+ if(count==1){
+  await Op(1,1782,Request(0,0));
+  Check(leader.MiangPlacedSlot==0,"place before town");
+ }
  foreach(var s in online.Values)await Op(s.Selected.Id,42,[]);
+ Check(leader.MiangPlacedSlot<0 && leader.MiangPlacedItem==null,"clear placement");
  Check(online.Values.All(s=>s.MiangRun==null&&s.Phase=="Town"),"return");
  Console.WriteLine($"PASS scenario={scenario} members={count} enter, room, clear, settle, return");
 }
