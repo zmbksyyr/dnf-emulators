@@ -91,6 +91,7 @@ public sealed record LocalDungeonDefinition(uint Id, byte MinimumLevel, byte Maz
     public LocalAbaddonFixedReward? AbaddonReward {get;init;}
     public LocalAbaddonMechanics? AbaddonMechanics {get;init;}
     public ImmutableArray<LocalAbaddonMailReward> AbaddonMailRewards {get;init;}=[];
+    public LocalSpiritHeaven? SpiritHeaven {get;init;}
     public ImmutableArray<LocalDungeonWarp> Warps {get;init;}=[];
     // Ordinary fallback mazes (no accepted quest branch) may be entered at any
     // difficulty enabled by the native [difficulty level] flags. Quest-designated
@@ -192,6 +193,13 @@ public sealed record LocalDungeonState(Guid Owner, long Epoch, ushort CharacterI
     public LocalAbaddonEntry? AbaddonEntry {get;init;}
     public LocalAbaddonRoomClock? AbaddonClock {get;init;}
     public byte AbaddonSymbols {get;init;}
+    // Spirit Heaven starts its fixed timeout clock on the first committed room
+    // load and advances once per changed remaining second. The clock never
+    // creates a clear or reward fact; rank completion remains a separate
+    // state protocol that this build does not synthesize without evidence.
+    public long SpiritLoadedAtTimestamp {get;init;}
+    public uint SpiritRemainingSeconds {get;init;}
+    public bool SpiritTimedOut {get;init;}
     public long RubyViewWeek {get;init;}
     // One displayed snapshot per session, bounded by the native100-box list.
     public LocalRubyTreasury? RubyTreasureView {get;init;}
@@ -218,7 +226,7 @@ public sealed record LocalDungeonState(Guid Owner, long Epoch, ushort CharacterI
     public bool Current(LocalAccountSnapshot account) => Owner == account.OwnerGuid && Epoch == account.Epoch
         && CharacterId == account.Selected?.Id && account.Phase == LocalEntryPhase.TownReady && Phase != LocalDungeonPhase.Idle;
 }
-public enum LocalDungeonStatus { SelectorOpened, EntryStarted, EntryReplay, RoomStarted, RoomReplay, Loaded, LoadReplay, Sync, Rejected, SelectorAcknowledged, EntryResumed, SceneControl, LayerDeferred, LayerSkipped }
+public enum LocalDungeonStatus { SelectorOpened, EntryStarted, EntryReplay, RoomStarted, RoomReplay, Loaded, LoadReplay, Sync, Rejected, SelectorAcknowledged, EntryResumed, SceneControl, LayerDeferred, LayerSkipped, SpiritHeavenIdle, SpiritHeavenTick, SpiritHeavenTimeout }
 public enum LocalDungeonRejection { None, FatigueUnavailable, LevelTooLow, ChallengeFameUnavailable, WisdomTicketUnavailable }
 public sealed record LocalDungeonOutcome(LocalDungeonStatus Result, LocalAccountSnapshot Account,
     LocalDungeonState Run, bool Apply=false, string? Reason=null) : IModuleOutcome
@@ -228,6 +236,7 @@ public sealed record LocalDungeonOutcome(LocalDungeonStatus Result, LocalAccount
     public uint RequiredEntryTickets { get; init; }
     public byte SceneControlState { get; init; }
     public byte SceneControlKind { get; init; }
+    public uint SpiritRemaining { get; init; }
     public LocalAssetsSnapshot? Assets { get; init; }
     public LocalDungeonActorSpace? ActorSpace { get; init; }
     public LocalOculusState? Oculus { get; init; }
@@ -411,7 +420,7 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
         var account=context.Snapshot.Get<LocalAccountSnapshot>();
         var run=context.Snapshot.Get<LocalDungeonState>() ?? LocalDungeonState.Empty;
         bool current=account is not null && run.Current(account);
-        bool dungeonCommand=command is LocalDungeonSelectCommand or LocalDungeonEnterCommand or LocalDungeonFollowCommand or LocalDungeonPartyRosterCommand or LocalDungeonLoadedCommand or LocalDungeonMoveCommand or LocalDungeonSceneControlCommand or LocalDungeonDrainWisdomLayerCommand;
+        bool dungeonCommand=command is LocalDungeonSelectCommand or LocalDungeonEnterCommand or LocalDungeonFollowCommand or LocalDungeonPartyRosterCommand or LocalDungeonLoadedCommand or LocalDungeonMoveCommand or LocalDungeonSceneControlCommand or LocalDungeonDrainWisdomLayerCommand or LocalSpiritHeavenClockCommand;
         bool loading=current && run.Phase is LocalDungeonPhase.Loading or LocalDungeonPhase.Ready;
         if (!dungeonCommand && !(loading && command is LocalTownSyncCommand or LocalPositionCommand or LocalMotionCommand))
             return await entry.ExecuteAsync(command,context,token);
@@ -423,8 +432,8 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
         if(durable.Selected?.Id != character.Id || durable.Selected.Revision != character.Revision)
             throw new LocalEntryLeaseException();
         CommandEffect Result(LocalDungeonStatus status, LocalDungeonState state, bool apply=false, string? reason=null,LocalDungeonActorSpace? actorSpace=null,
-            LocalDungeonRejection rejection=LocalDungeonRejection.None,byte? requiredEntryLevel=null)
-            => new("LocalDungeon",new LocalDungeonOutcome(status,account,state,apply,reason){ActorSpace=actorSpace,Rejection=rejection,RequiredEntryLevel=requiredEntryLevel});
+            LocalDungeonRejection rejection=LocalDungeonRejection.None,byte? requiredEntryLevel=null,uint spiritRemaining=0)
+            => new("LocalDungeon",new LocalDungeonOutcome(status,account,state,apply,reason){ActorSpace=actorSpace,Rejection=rejection,RequiredEntryLevel=requiredEntryLevel,SpiritRemaining=spiritRemaining});
         var channel=context.Snapshot.Get<LocalChannelState>();
         bool guide=channel is not null&&LocalRaid.IsLobby(channel.Kind);
         if(guide)
@@ -662,7 +671,8 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                     ClearedRooms=ImmutableHashSet<(byte,byte)>.Empty,DungeonCleared=false,TutorialScene=null,ClearElapsedMilliseconds=0,MonsterExperienceTotals=[0,0,0,0],ProficiencyKills=null,
                     Room=definition.Start,Visited=ImmutableHashSet.Create((definition.Start.X,definition.Start.Y)),InitializedRooms=ImmutableHashSet<(byte,byte)>.Empty,
                     InCinematicLayer=false,TransitionMode=0,LastLayerSequence=null,PendingWisdomLayer=null,InitializedLayers=ImmutableHashSet<(byte,byte)>.Empty,
-                    Seed=seed,RequestedDungeon=enter.Dungeon,RubyEntry=null,AbaddonEntry=null,AbaddonClock=null,AbaddonSymbols=0};
+                    Seed=seed,RequestedDungeon=enter.Dungeon,RubyEntry=null,AbaddonEntry=null,AbaddonClock=null,AbaddonSymbols=0,
+                    SpiritLoadedAtTimestamp=0,SpiritRemainingSeconds=0,SpiritTimedOut=false};
                 if(rubyAssetsEntry is not null)started=started with {RubyEntry=LocalRubyCurse.CreateEntry(rubyAssetsEntry,started)};
                 if(assetsStore is not null)
                 {
@@ -781,6 +791,8 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                     ||expected!=(run.RunId,origin.MapId,origin.X,origin.Y)))
                     return Result(LocalDungeonStatus.Rejected,run,reason:"Room changed before movement");
                 if(LocalAbaddonMechanicsRules.Failed(run))return Result(LocalDungeonStatus.Rejected,run,reason:"Abaddon attempt has failed");
+                if(run.Definition?.SpiritHeaven is not null&&run.SpiritTimedOut)
+                    return Result(LocalDungeonStatus.Rejected,run,reason:"Spirit Heaven time is over");
                 if(run.Definition?.Tournament is not null)return Result(LocalDungeonStatus.Rejected,run,reason:"Tournament rounds share one arena and do not use room movement");
                 var room=run.Room??run.Definition!.Start;
                 if(move.Layer)
@@ -895,6 +907,12 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                             InitializedLayers=run.InitializedLayers.Add((loadedRoom.X,loadedRoom.Y))},true);
                 }
                 var ready=run with {Phase=LocalDungeonPhase.Ready,InitializedRooms=run.InitializedRooms.Add((loadedRoom.X,loadedRoom.Y))};
+                var spiritRemaining=run.SpiritRemainingSeconds;
+                if(run.Definition?.SpiritHeaven is not null)
+                {
+                    ready=LocalSpiritHeavenRules.OnLoaded(ready,Stopwatch.GetTimestamp(),Stopwatch.Frequency);
+                    spiritRemaining=ready.SpiritRemainingSeconds;
+                }
                 var loadedStatus=run.Phase==LocalDungeonPhase.Ready?LocalDungeonStatus.LoadReplay:LocalDungeonStatus.Loaded;
                 if(clientDelegatedCombat&&assetsStore is not null&&quests is not null&&loadedRoom.Monsters.All(m=>!m.BlocksRoom)
                     &&!LocalWeiyangStory.Layer(run.Definition,loadedRoom)
@@ -928,7 +946,17 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                     try{LocalPreparedGameplayProof.Validate(write,account,assets,nextCharacter,nextAssets);return new("LocalDungeon",
                         Prepared:new EntryPrepared(write,ready,loadedStatus,account,assets,run));}catch{write.Dispose();throw;}
                 }
-                return loadedStatus==LocalDungeonStatus.LoadReplay?Result(loadedStatus,run):Result(loadedStatus,ready,true);
+                return loadedStatus==LocalDungeonStatus.LoadReplay?Result(loadedStatus,run):Result(loadedStatus,ready,true,spiritRemaining:spiritRemaining);
+            case LocalSpiritHeavenClockCommand clock:
+                if(!current||run.RunId!=clock.RunId||run.Definition?.SpiritHeaven is null
+                    ||run.Phase!=LocalDungeonPhase.Ready||run.SpiritLoadedAtTimestamp<=0)
+                    return Result(LocalDungeonStatus.Rejected,run,reason:"No loaded Spirit Heaven clock");
+                if(run.SpiritTimedOut)return Result(LocalDungeonStatus.SpiritHeavenIdle,run);
+                uint? spiritNext=LocalSpiritHeavenRules.Advance(run,Stopwatch.GetTimestamp(),Stopwatch.Frequency);
+                if(spiritNext is null)return Result(LocalDungeonStatus.SpiritHeavenIdle,run);
+                var tickRun=run with {SpiritRemainingSeconds=spiritNext.Value,SpiritTimedOut=spiritNext.Value==0};
+                return new("LocalDungeon",new LocalDungeonOutcome(spiritNext.Value==0?LocalDungeonStatus.SpiritHeavenTimeout:LocalDungeonStatus.SpiritHeavenTick,
+                    account,tickRun,true){SpiritRemaining=spiritNext.Value});
             default:throw new InvalidOperationException("Unexpected dungeon command");
         }
     }
