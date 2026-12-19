@@ -33,7 +33,7 @@ public static class LocalDungeonSettlementRules
         if(!fatigueAvailable)
             return LocalDungeonRechallengeStatus.FatigueUnavailable;
         if(definition.Id==LocalWisdomRules.Dungeon)
-            return LocalWisdomRules.TryEntryDebits(assets,definition.EntryTicketCount,definition.WisdomPasses,out _,definition.WisdomMaterials,definition.ExtraWisdomMaterialIds)
+            return LocalWisdomRules.TryEntryDebitsAt(assets,definition.EntryTicketCount,definition.WisdomPasses,out _,definition.WisdomMaterials,definition.ExtraWisdomMaterialIds,when)
                 ?LocalDungeonRechallengeStatus.Allowed:LocalDungeonRechallengeStatus.EntryCostUnavailable;
         if(definition.Id is LocalWatcherRules.Dungeon or LocalWatcherRules.EndGuide)
         {

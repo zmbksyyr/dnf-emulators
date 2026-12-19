@@ -944,7 +944,7 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                     var admissionDebits=ImmutableArray.CreateBuilder<LocalAssetDebit>();
                     var bagRows=LocalItemRules.All(before)
                         .Where(r=>r.Location==0 && r.Template.Kind==LocalItemKind.Stackable && !r.Attributes.Locked
-                            && r.Count>0 && (r.Attributes.ExpiresAt is null || r.Attributes.ExpiresAt>admissionUnix))
+                            && r.Count>0 && !LocalFixedExpirationPolicy.IsExpired(r,admissionUnix))
                         .OrderBy(r=>r.Slot).ToArray();
                     var refreshedBefore=admission.FatigueCost>0
                         ?LocalProgressionRules.RefreshFatigue(character.Gameplay.Progression,admissionNow)
@@ -965,7 +965,8 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                             foreach(var row in bagRows)
                             {
                                 if(row.Template.TemplateId!=candidateId)continue;
-                                var key=(priorityTier,row.Attributes.ExpiresAt.HasValue?0:1,row.Attributes.ExpiresAt??long.MaxValue,idx,row.Slot);
+                                var deadline=LocalFixedExpirationPolicy.EffectiveDeadline(row);
+                                var key=(priorityTier,deadline.HasValue?0:1,deadline??long.MaxValue,idx,row.Slot);
                                 if(best is null || key.CompareTo(bestKey)<0){best=row;bestKey=key;}
                             }
                         }

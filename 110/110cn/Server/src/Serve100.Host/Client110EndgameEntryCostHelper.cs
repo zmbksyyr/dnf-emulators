@@ -101,7 +101,7 @@ internal static class Client110EndgameEntryCostHelper
                 && row.Template.TemplateId == ticketItemId
                 && !row.Attributes.Locked
                 && row.Count > 0
-                && (row.Attributes.ExpiresAt is null || row.Attributes.ExpiresAt > nowUnix))
+                && !LocalFixedExpirationPolicy.IsExpired(row, nowUnix))
             {
                 total += row.Count;
             }
@@ -125,7 +125,7 @@ internal static class Client110EndgameEntryCostHelper
         var bagRows = LocalItemRules.All(assets)
             .Where(r => r.Location == 0 && r.Template.Kind == LocalItemKind.Stackable
                 && !r.Attributes.Locked && r.Count > 0
-                && (r.Attributes.ExpiresAt is null || r.Attributes.ExpiresAt > nowUnix))
+                && !LocalFixedExpirationPolicy.IsExpired(r, nowUnix))
             .OrderBy(r => r.Slot)
             .ToArray();
         foreach (uint candidateId in ticketIds)

@@ -13,12 +13,18 @@ namespace Serve100.Tests;
 /// 3. 军团本(30 PL)与七大高级地下城(30/60 PL、可交易白海票 10347350 免疲劳、旧高阶强化券优先、0 PL 拦截、DeliveryKey 幂等)；
 /// 4. 110CN 候选 Script.pvf 赛丽亚商店(NPC 2 Shop 15) 1 金币售卖无限 156 疲劳药(490000031)与巴卡尔商店(100000692)实测校验。
 /// </summary>
-public static class Client110EndgameEntryCostTests
+public static partial class Client110EndgameEntryCostTests
 {
     private static readonly string SampleHash = new('E', 64);
 
     public static IEnumerable<(string, Func<Task>)> Cases()
     {
+        yield return ("110CN B47 dungeon material entry and zero-fatigue retry share effective pass deadlines",
+            () => WithAdmissionExpiryPolicy(MaterialAdmissionExpiry));
+        yield return ("110CN B47 dungeon Wisdom retries respect the supplied time and relative expiry policy",
+            () => WithAdmissionExpiryPolicy(WisdomAdmissionExpiry));
+        yield return ("110CN B47 dungeon advanced admission checks and consumes the same free-fatigue ticket",
+            () => WithAdmissionExpiryPolicy(AdvancedAdmissionExpiry));
         yield return ("110CN Bakal raid enforces 10337790 entry ticket, deducts on start, refunds on vote abort, and does not refund on clear",
             BakalTicketDeductAndRefundFlow);
         yield return ("110CN Arbitrator (36 mist core) and StormWrath Normal (30 beryl core) enforce materials, free pass priority, and rechallenge rules",
