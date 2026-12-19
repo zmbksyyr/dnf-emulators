@@ -141,6 +141,12 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
             || !LocalItemRules.SameQuantities(before,next))throw new InvalidDataException("Inventory move must conserve every frozen asset quantity and container capacity");
         return PrepareGameplayChangeAsync(expected,before,expected.Selected! with {Weapon=next.Equipped},next,token);
     }
+    public ValueTask<IPreparedLocalAssetsWrite> PrepareItemProtectionAsync(LocalAccountSnapshot expected,
+        LocalAssetsSnapshot before,LocalItemProtectionTarget target,CancellationToken token)
+    {
+        if(_playersRoot is null)throw new NotSupportedException("Native item protection requires players.sqlite3");
+        return PrepareGameplayChangeCore(expected,before,expected.Selected!,before,null,token,itemProtection:target);
+    }
     public async ValueTask<IPreparedLocalAssetsWrite> PrepareAncientHeroLuckyBoxAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,
         LocalAncientHeroLuckyBoxPlan plan,ILocalTownRoutes towns,CancellationToken token)
         =>await PrepareGameplayChangeCore(expected,before,plan.Character,plan.Assets,null,token,luckyBox:plan,luckyBoxTowns:towns);
@@ -268,9 +274,11 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
         LocalEmblemPlan? emblem=null,LocalEquipmentEmblemPlan? equipmentEmblem=null,LocalEquipmentSocketPlan? equipmentSocket=null,
         LocalContractGrantProof? contractGrant=null,LocalTutorialCompletionPlan? tutorial=null,LocalGmWebTarget? webTarget=null,
         LocalGmCargoCommand? webCargo=null,LocalGmItemCommand? webItems=null,LocalAdventurePlan? adventure=null,LocalSupportPlan? support=null,
-        LocalWeiyangCompass? weiyang=null,LocalWeaponSkinPlan? weaponSkin=null,LocalPeriodConnectionPlan? periodConnection=null)
+        LocalWeiyangCompass? weiyang=null,LocalWeaponSkinPlan? weaponSkin=null,LocalPeriodConnectionPlan? periodConnection=null,
+        LocalItemProtectionTarget? itemProtection=null)
     {
         LocalAssetsRules.Validate(before,expected);
+        if(itemProtection is not null)LocalItemProtectionRules.ValidatePlan(before,itemProtection);
         if(webItems is not null)LocalGmItemRules.Validate(webTarget,expected,before,next,webItems);
         if(webCargo is not null)LocalGmCargoRules.Validate(webTarget!,expected,before,next,webCargo);
         if(tutorial is not null)LocalTutorialRules.Validate(expected,before,tutorial);
@@ -386,7 +394,7 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
             ?new(passDefinition,_battlePassClock(),battlePassCombat,skillMaterial,adventure):null;
         var progressed=progressProof?.Apply(expected,before,nextCharacter,next)??next;
         if(progressed.Premium==next.Premium)progressProof=null;
-        bool unchanged=LocalItemRules.SameAssets(before,next) && nextCharacter.Level==expected.Selected!.Level && nextCharacter.State==expected.Selected.State
+        bool unchanged=itemProtection is null&&LocalItemRules.SameAssets(before,next) && nextCharacter.Level==expected.Selected!.Level && nextCharacter.State==expected.Selected.State
             && nextCharacter.Stats.Values.OrderBy(p=>p.Key).SequenceEqual(expected.Selected.Stats.Values.OrderBy(p=>p.Key))
             && LocalItemRules.SameProfile(nextCharacter.Gameplay,expected.Selected.Gameplay) && playerMail is null
             && LocalTownRules.Point(nextCharacter)==LocalTownRules.Point(expected.Selected)&&progressProof is null;
@@ -408,6 +416,7 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
                 throw new InvalidDataException("Tutorial progress changed during preparation");
             if(crystalSelection is not null)LocalCrystalContractRules.ValidatePlan(current,actual,crystalSelection);
             if(!LocalItemRules.SameAssets(actual,before))throw new LocalEntryLeaseException();
+            if(itemProtection is not null)LocalItemProtectionRules.ValidatePlan(actual,itemProtection);
             LocalOculusGuideBindingRules.ValidateTransition(actual,next);
             if(accountCargoGold is not null)LocalAccountCargoGoldRules.Validate(current,actual,next,accountCargoGold,accountCargoCatalog!);
             if(webItems is not null)
@@ -602,14 +611,17 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
             await SaveAssetRows(db,transaction,before,materialized,token);
             await SavePremium(db,transaction,before,materialized,token);
             await AppendFateExchange(db,transaction,before,next,materialized,token);
+            if(itemProtection is not null)SaveItemProtection(db,transaction,current,actual,itemProtection);
             var saved=await ReadLocalSnapshot(db,transaction,token);
             if(webTarget!=null)saved=webTarget.Project(saved);
             var savedAssets=await ReadAssets(db,transaction,saved,token);
             _=await ReadGlobalAssetIdentityIndex(db,transaction,saved,token);
             LocalAssetsRules.Validate(savedAssets,saved);
             var facts=saved with {EmptyRosterProbe=proposed.EmptyRosterProbe,LastSceneTransition=proposed.LastSceneTransition};
-            if(!LocalAssetsRules.SameAccountFacts(facts,proposed)||!LocalItemRules.SameAssets(savedAssets,materialized))
+            var expectedAssets=itemProtection is null?materialized:LocalItemProtectionRules.Project(before,itemProtection);
+            if(!LocalAssetsRules.SameAccountFacts(facts,proposed)||!LocalItemRules.SameAssets(savedAssets,expectedAssets))
                 throw new InvalidDataException("Stored gameplay facts differ from the authorized complete mutation");
+            if(itemProtection is not null)materialized=savedAssets;
             token.ThrowIfCancellationRequested();FlushPlayers(db,transaction,token);return new AssetsWrite(db,transaction,proposed,materialized,progressProof);
         }
         catch(Exception ex)
