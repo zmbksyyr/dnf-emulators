@@ -710,8 +710,8 @@ public static partial class LocalClient110GrowthRules
             ?? throw new InvalidDataException("Fusion reroll target is absent");
         if (target.Attributes.Locked)
             throw NativeError(214, "Fusion reroll target is locked");
-        if (target.Attributes.Amalgamation is null)
-            throw new InvalidDataException("Fusion reroll requires fused equipment");
+        if (target.Attributes.Amalgamation is not { Group: 0 })
+            throw new InvalidDataException("Legacy fusion reroll cannot replace modern fusion options");
 
         var mat = rows.SingleOrDefault(r => r.Location == 0 && r.Slot == cmd.MaterialSlot)
             ?? throw new InvalidDataException("Fusion reroll material is absent");
@@ -736,8 +736,9 @@ public static partial class LocalClient110GrowthRules
     {
         if (row.Template.Kind != LocalItemKind.Weapon || row.Count != 1)
             return false;
-        return rules.OutputWeapons.Contains(row.Template.TemplateId)
-            || row.Attributes.Amalgamation is { Group: 7 };
+        return row.Attributes.Amalgamation is { Group: 7 } film
+            ? rules.OutputWeapons.Contains(film.SourceTemplateId)
+            : rules.OutputWeapons.Contains(row.Template.TemplateId);
     }
 
     private static (byte Opt0, byte Opt1, byte Opt2) ReadBakalOptions(LocalItemAsset row, ILocalClient110GrowthCatalog catalog)
@@ -899,8 +900,13 @@ public static partial class LocalClient110GrowthRules
             throw NativeError(214, "Bakal weapon is locked");
         if (!IsBakalWeaponTarget(target, rules))
             throw new InvalidDataException("Target item is neither a Bakal fusion weapon nor fused with one");
+        if (target.Location == 0 && !LocalItemQuickSlots.OpenInventory(target, before)
+            || LocalFixedExpirationPolicy.IsExpired(target, now))
+            throw new InvalidDataException("Bakal weapon is unavailable for option changes");
 
         var (opt0, opt1, opt2) = ReadBakalOptions(target, catalog);
+        if (cmd.NewOptionId == (cmd.OptionIndex == 0 ? opt0 : opt1))
+            throw new InvalidDataException("The selected Bakal weapon option is already active");
         byte otherNormal = cmd.OptionIndex == 0 ? opt1 : opt0;
         if (otherNormal == cmd.NewOptionId)
             throw new InvalidDataException("Bakal weapon options 1 and 2 cannot be identical");

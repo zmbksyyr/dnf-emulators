@@ -50,6 +50,10 @@ public static class Client110EquipmentBookTests
         yield return ("110CN B129 three dragon conversion protects an attached fusion weapon", () => DragonConversion(true, 8));
         yield return ("110CN B129 three dragon conversion rejects a closed ingredient slot", () => DragonConversion(false, 0));
         yield return ("110CN B129 three dragon conversion accepts reordered eligible sources after expansion", () => DragonConversion(false, 8));
+        yield return ("110CN B130 Bakal option change cannot charge twice for the same option", () => BakalOption(BakalChange.Repeated));
+        yield return ("110CN B130 Bakal option change checks the actual attached weapon template", () => BakalOption(BakalChange.Unlisted));
+        yield return ("110CN B130 old fusion reroll cannot override Bakal weapon options", () => BakalOption(BakalChange.Legacy));
+        yield return ("110CN B130 Bakal option change preserves the other attributes and charges once", () => BakalOption(BakalChange.Normal));
         yield return ("110CN real Script.pvf end-to-end verification for Equipment Book catalogs & texture substitutions",
             RealPvfEquipmentBookVerification);
     }
@@ -1008,6 +1012,37 @@ public static class Client110EquipmentBookTests
             var weapon = rows.Single(x => x.Template.Kind == LocalItemKind.Weapon);
             Check.Equal(101001067u, weapon.Template.TemplateId);
             Check.Bytes([1, 2, 0], weapon.Raw119.AsSpan(0x72, 3).ToArray());
+        }
+        return Task.CompletedTask;
+    }
+
+    private enum BakalChange { Repeated, Unlisted, Legacy, Normal }
+
+    private static Task BakalOption(BakalChange change)
+    {
+        uint film = change == BakalChange.Unlisted ? 101001062u : 101001067u;
+        var weapon = MakeEquip(101001101, 0, 9, LocalItemKind.Weapon, 12, 110,
+            fusion: new LocalAmalgamationState(film) { Group = 7 }, bakalOpt0: 1, bakalOpt1: 2, bakalOpt2: 120);
+        var account = ReadyAccount();
+        var before = MakeAssets(account, 0, weapon, MakeStack(10327283, 121, 101));
+        var catalog = DragonCatalog();
+        LocalAssetsRules.Validate(before, account);
+        var cmd = new LocalClient110BakalWeaponOptionChangeCommand(1, 9, 101001101, 0, 0, 10);
+        LocalClient110GrowthPlan Plan(LocalAssetsSnapshot snapshot, SessionCommand request) =>
+            LocalClient110GrowthRules.Plan(account, snapshot, request, catalog, 1_700_000_000, 7);
+        if (change == BakalChange.Legacy)
+            Check.Throws<InvalidDataException>(() => Plan(before, new LocalClient110FusionRerollCommand(1, 9, 0, 0, 121)));
+        else if (change == BakalChange.Unlisted)
+            Check.Throws<InvalidDataException>(() => Plan(before, cmd));
+        else
+        {
+            var after = Plan(before, cmd).Assets;
+            var rows = LocalItemRules.All(after);
+            Check.Equal(51u, rows.Single(r => r.Slot == 121).Count);
+            var changed = rows.Single(r => r.InstanceId == weapon.InstanceId);
+            Check.Bytes([10, 2, 120], changed.Raw119.AsSpan(0x72, 3).ToArray());
+            if (change == BakalChange.Repeated)
+                Check.Throws<InvalidDataException>(() => Plan(after, cmd with { Sequence = 2 }));
         }
         return Task.CompletedTask;
     }
