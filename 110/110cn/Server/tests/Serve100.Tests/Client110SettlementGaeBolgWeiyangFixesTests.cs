@@ -14,6 +14,16 @@ internal static class Client110SettlementGaeBolgWeiyangFixesTests
 
     public static IEnumerable<(string, Func<Task>)> Cases()
     {
+        yield return ("110CN B84 dungeon Storm Wrath guide enters the hero map and debits only once",
+            () => StormGuideEntry(100003295, 100003297, 2));
+        yield return ("110CN B84 dungeon Storm Castle adventure retry accepts the original guide request",
+            () => StormGuideEntry(400002192, 400002193, 1, retry: 400002193));
+        yield return ("110CN B84 dungeon weekly Storm Wrath guide enters adventure with weekly binding",
+            () => StormGuideEntry(100003221, 100003220, 1));
+        yield return ("110CN B84 dungeon matching direct child retry still enters",
+            () => StormGuideEntry(100003296, 100003296, 1, retry: 100003296));
+        yield return ("110CN B84 dungeon guide cannot switch retry target or bypass child permission and fame",
+            StormGuideRejections);
         yield return ("110CN settlement unlocks ResultUI with ACK72 errorCode 0x85 and emits N261 after FreeCard/CardSkip/CardTimeout for ordinary dungeons",
             SettlementUnlockErrorCodeAndN261RechallengeFlow);
         yield return ("110CN settlement allows 0-fatigue retry C72(1,0) when holding a free-fatigue entry pass and rejects without one",
@@ -161,6 +171,71 @@ internal static class Client110SettlementGaeBolgWeiyangFixesTests
         await routes[badExit.Key].HandleAsync(badExit, routeCtx, default);
         var ack72 = sent.Single(p => p is { Class: 1, Opcode: 72 });
         Check.Bytes([0, 0x85, 0, 0], ack72.Body);
+    }
+
+    private static async Task StormGuideRejections()
+    {
+        await StormGuideEntry(100003295, 100003297, 2, retry: 100003295);
+        await StormGuideEntry(100003295, 100003297, 2, missingChild: true);
+        await StormGuideEntry(100003295, 100003297, 2, fame: 30997);
+    }
+
+    // Synthetic guide mapping is independent of the production resolver. Both
+    // input forms return the same child, as in the prepared resource catalog.
+    private sealed class StormGuideCatalog(uint request, LocalDungeonDefinition child) : ILocalDungeonCatalog
+    {
+        public ImmutableArray<uint> Available(int gate, byte level) => gate != 340 ? []
+            : request == child.Id ? [request] : [request, child.Id];
+        public LocalDungeonDefinition? Get(int gate, uint id, byte level)
+            => Available(gate, level).Contains(id) ? child : null;
+    }
+
+    private static async Task StormGuideEntry(uint request, uint actual, byte difficulty,
+        uint retry = 0, bool missingChild = false, uint fame = 60000)
+    {
+        bool material = actual is 100003296 or 100003297;
+        bool weekly = actual == 100003220;
+        var room = new LocalDungeonRoom(0, 0, 100009002, [new(109019002, 110, 3, BlocksRoom: true)]);
+        var child = new LocalDungeonDefinition(actual, 110, 0, 0, 0, room)
+        {
+            Rooms = [room], Difficulty = difficulty, SelectableDifficulties = [difficulty], ResourceHash = HashA,
+            Client110FameByDifficulty = actual == 400002193 ? [42821, 60000] : [0, 25407, 30998],
+            EntryFatigueCost = (ushort)(material ? 6 : weekly ? 30 : 1),
+            MaterialEntryCost = material ? new(10327283, 30, "金绿柱石", "风暴逆鳞", []) : null
+        };
+        var catalog = new StormGuideCatalog(request, child);
+        var store = new Client110BakalRaidTests.InMemoryBakalMailStore();
+        var dungeon = new LocalDungeonExecutor(store, new GaeBolgTown(), catalog, new FoundationExecutor(), store,
+            client110Fame: (_, _, _) => fame, disableOrdinaryCheckpoints: true);
+        await using var session = new GameSession(8, new SeedWrapExecutor(new LocalDungeonSettlementExecutor(store, store, dungeon)));
+        var character = MakeCharacter(110, 5002, "StormGuide", 156) with { Revision = 1, Town = 162, Area = 1 };
+        var account = new LocalAccountSnapshot("cloud:5002", session.Id, 1, LocalEntryPhase.TownReady, [character], character);
+        var assets = new LocalAssetsSnapshot(session.Id, 1, character.Id, 1, []) { Items = [EntryItem(10327283, 121, 31)] };
+        var selector = new LocalDungeonState(session.Id, 1, character.Id, LocalDungeonPhase.Selecting, 340,
+            missingChild ? [request] : catalog.Available(340, 110));
+        var previous = retry == 0 ? LocalDungeonSettlementState.Empty
+            : new LocalDungeonSettlementState(session.Id, 1, character.Id, Guid.NewGuid(), 402) { ExitOption = 0, ExitDungeon = retry };
+        store.Seed(account, assets);
+        await session.SubmitAsync(new SeedCommand(account, assets, selector, previous));
+        var command = new LocalDungeonEnterCommand(request, true, 0) { Difficulty = difficulty };
+        var entered = (LocalDungeonOutcome)(await session.SubmitAsync(command)).Outcome!;
+        if (missingChild || retry != 0 && retry != actual || fame < 30998)
+        {
+            Check.Equal(LocalDungeonStatus.Rejected, entered.Result);
+            if (fame < 30998) Check.Equal(LocalDungeonRejection.Client110FameUnavailable, entered.Rejection);
+            Check.Equal(selector, session.Snapshot.Get<LocalDungeonState>()!);
+            Check.Equal(assets, store.CurrentAssets);
+            return;
+        }
+        Check.True(entered.Result == LocalDungeonStatus.EntryStarted, entered.Reason ?? "Expected admission");
+        Check.Equal(actual, entered.Run.Definition!.Id);
+        Check.Equal(request, entered.Run.RequestedDungeon);
+        Check.Equal(difficulty, entered.Run.Definition.Difficulty);
+        Check.Equal(LocalDungeonStatus.EntryReplay, ((LocalDungeonOutcome)(await session.SubmitAsync(command)).Outcome!).Result);
+        Check.Equal(2L, store.CurrentAssets.Revision);
+        Check.Equal(material ? 1u : 31u, store.CurrentAssets.Items.Single().Count);
+        Check.Equal((ushort)(material ? 150 : weekly ? 126 : 155), store.Account.Selected!.Gameplay.Progression.Fatigue);
+        if (weekly) Check.True(store.Account.Adventure.StormWrathWeek!.Bound.SequenceEqual(new[] { character.Id }));
     }
 
     private static async Task ZeroFatigueFreePassRechallengeExitFlow()

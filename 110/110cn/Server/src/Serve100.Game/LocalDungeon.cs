@@ -1241,7 +1241,10 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                     return Unavailable(enter.Dungeon,"No current selector owner or active run");
                 if(!enter.NormalOptions&&!enter.TrainingOptions)
                     return Unavailable(enter.Dungeon,"Unsupported dungeon enter options");
-                if(!run.Permissions.Contains(enter.Dungeon))
+                // Translate guide aliases only. Standalone definitions retain their own
+                // difficulty contract. The guide catalog rejects invalid child/difficulty pairs.
+                uint selectedDungeon=Client110StormGuide.Resolve(enter.Dungeon,enter.Difficulty)??enter.Dungeon;
+                if(!run.Permissions.Contains(enter.Dungeon)||!run.Permissions.Contains(selectedDungeon))
                     return Unavailable(enter.Dungeon,$"No current selector permission for dungeon {enter.Dungeon} at gate {run.Gate}");
                 bool gaeBolgFloorMove=loading&&run.Gate==355&&enter.DirectMoveReplaceActive
                     &&enter.Dungeon is >=100003323u and <=100003325u;
@@ -1314,8 +1317,10 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                     :(LocalSpecialChannelRules.Client110AdvancedDungeonGateByDungeon(enter.Dungeon,enterNativeTownGate)
                         ??enterNativeTownGate
                         ??LocalSpecialChannelRules.Client110AdvancedDungeonGateByTownArea(character.Town,character.Area));
-                if((run.Gate!=LocalTutorialRules.Gate && currentGate!=run.Gate)
-                    ||!catalog.AvailableForCharacter(run.Gate,character).Contains(enter.Dungeon))
+                if(run.Gate!=LocalTutorialRules.Gate && currentGate!=run.Gate)
+                    return Result(LocalDungeonStatus.Rejected,run,reason:"The current entrance or quest qualification changed after selection");
+                var available=catalog.AvailableForCharacter(run.Gate,character);
+                if(!available.Contains(enter.Dungeon)||!available.Contains(selectedDungeon))
                     return Result(LocalDungeonStatus.Rejected,run,reason:"The current entrance or quest qualification changed after selection");
                 uint hint=enter.QuestHint==uint.MaxValue?0:enter.QuestHint;
                 var eligible=quests is null?ImmutableArray<ushort>.Empty:character.Gameplay.Quests.Active.Keys
@@ -1332,7 +1337,6 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                 LocalDungeonDefinition? definition;
                 var effectiveIdentity=planningIdentity??enter.SharedIdentity;
                 uint seed=effectiveIdentity?.Seed??BitConverter.ToUInt32(RandomNumberGenerator.GetBytes(4));
-                uint selectedDungeon=enter.Dungeon;
                 LocalAssetsSnapshot? stormAssets=null;
                 LocalAssetsSnapshot? rubyAssetsEntry=null;
                 if(LocalRubyCurse.Supported(enter.Dungeon))
