@@ -942,11 +942,12 @@ public sealed partial class LocalPartyModule(LocalPartyWorld world,LocalPartyDun
             ?new(false,"Rejected","The target or party endpoints are unavailable")
             :await world.InviteAsync(identity,other,0,token);
 
-        if(!change.Accepted)
-            return await RejectExpandingAsync(0,change.Reason??"Rejected",PartyFailureMessage(10,change.Reason));
-
         try
         {
+            // InviteAsync prunes stale selections before deciding the invitation. Even a
+            // rejection can commit a roster change that must survive a failed sender ACK.
+            if(!change.Accepted)
+                return await RejectExpandingAsync(0,change.Reason??"Rejected",PartyFailureMessage(10,change.Reason));
             var pruned=await world.PruneAsync(change.Replayed?token:CancellationToken.None);
             if(!pruned.Events.IsDefaultOrEmpty)
                 change=change with {Events=change.Events.IsDefault?pruned.Events:change.Events.AddRange(pruned.Events)};

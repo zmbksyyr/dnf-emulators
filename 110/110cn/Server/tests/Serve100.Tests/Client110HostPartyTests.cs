@@ -30,6 +30,9 @@ public static class Client110HostPartyTests
 
     public static IEnumerable<(string, Func<Task>)> Cases()
     {
+        yield return ("110CN B29 party C2148 conflict publishes a pruned member to the surviving leader", () => RejectedCrossMapPrune(1, false));
+        yield return ("110CN B29 party C2148 failed rejection ACK still publishes leadership succession", () => RejectedCrossMapPrune(0, true));
+        yield return ("110CN B29 party C2148 conflict without pruning leaves unrelated members quiet", () => RejectedCrossMapPrune(null, false));
         yield return ("110CN B21 party C2148 refused invitation can be retried immediately", () => CrossMapInvitation(false, true));
         yield return ("110CN B21 party C2148 failed forwarding releases the leader for a fresh application", () => CrossMapInvitation(true, true));
         yield return ("110CN B21 party C2148 duplicate preserves the original delivered invitation", () => CrossMapInvitation(false, false));
@@ -991,6 +994,56 @@ public static class Client110HostPartyTests
         Check.True(!f.Sent[0].Any(p=>p.Class==0&&p.Opcode is 8 or 9));
         Check.Equal("LocalPartyJoined",(await f.SendAsync(1,11,yes,2)).Outcome);
         Check.Equal(2,f.World.For(receiver)!.Members.Length);
+    }
+
+    private static async Task RejectedCrossMapPrune(int? departing, bool failReply)
+    {
+        await using var f = await PartyHostFixture.CreateAsync(true, 5);
+        for (int i = 0; i < 5; i++)
+            await f.SendAsync(i, 2, BuildUdpRegister(port: (ushort)(7801 + i)), (ushort)(100 + i));
+        var leader = f.Players[0].Identity;
+        var member = f.Players[1].Identity;
+        Check.True((await f.World.InviteAsync(leader, member, 1)).Accepted);
+        var original = (await f.World.AnswerAsync(member, leader.Character, true)).Roster!;
+        await f.Players[3].Change(c => c with { Name = "跨图目标", Town = 40, Area = 2 }, f.Store);
+        const ushort opcode = Client110PartyPackets.ExpandingPartyJoinOrInviteOpcode;
+        var body = BuildExpandingJoinOrInvite2148(0, "跨图目标");
+        Check.Equal("Client110ExpandingPartyJoinOrInviteInvited", (await f.SendAsync(2, opcode, body, 1)).Outcome);
+        var pending = f.World.InvitationFor(f.Players[3].Session);
+        Check.True(pending is not null);
+        f.ClearFrames();
+        // A new character selection is visible to the world before its own cleanup command arrives.
+        if (departing is int index)
+            await f.Players[index].Publish(new LocalChannelState(LocalChannelKind.Town) { SelectionGeneration = 2 });
+        if (failReply)
+        {
+            f.Contexts[4] = f.Contexts[4] with { SendAsync = (_, _) => throw new IOException("Synthetic rejection ACK failure") };
+            await Check.ThrowsAsync<IOException>(async () => await f.SendAsync(4, opcode, body, 2));
+        }
+        else
+        {
+            Check.Equal("Client110ExpandingPartyJoinOrInviteRejected", (await f.SendAsync(4, opcode, body, 2)).Outcome);
+            Check.Equal((byte)0, f.Sent[4].Single(p => p.Class == 1 && p.Opcode == opcode).Body[0]);
+        }
+        Check.True(ReferenceEquals(pending, f.World.InvitationFor(f.Players[3].Session)));
+        Check.True(!f.Sent.SelectMany(frames => frames).Any(p => p.Class == 0 && p.Opcode == 7));
+        if (departing is not int removed)
+        {
+            Check.True(ReferenceEquals(original, f.World.For(leader)));
+            Check.True(!f.Sent[0].Any() && !f.Sent[1].Any());
+            return;
+        }
+        int survivor = 1 - removed;
+        var current = f.World.For(f.Players[survivor].Identity)!;
+        Check.Equal(original.Generation, current.Generation);
+        Check.Equal(original.Version + 1, current.Version);
+        Check.Equal(f.Players[survivor].Session.Id, current.Leader);
+        Check.Equal((byte)survivor, current.Members.Single().Slot);
+        Check.True(f.Sent[survivor].Single(p => p.Class == 0 && p.Opcode == 9).Body.Length > 12);
+        Check.Bytes(LocalPartyP2pPackets.Host((byte)survivor), f.Sent[survivor].Single(p => p.Class == 0 && p.Opcode == 26).Body);
+        Check.Equal(7, f.Sent[survivor].Single(p => p.Class == 0 && p.Opcode == 153).Body.Length);
+        Check.True(!f.Sent[removed].Any());
+        Check.True((await f.World.PruneAsync()).Events.IsEmpty);
     }
 
     private static async Task CrossMapInvitation(bool application, bool rejectFirst)
