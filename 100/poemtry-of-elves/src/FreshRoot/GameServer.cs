@@ -2520,6 +2520,10 @@ public sealed partial class GameServer
 			{
 				_log.Write($"op19 unexpected body={body.Length} (no reply)");
 			}
+			else if (body[0] == 4 || body[11] == 4)
+			{
+				await HandlePlayerTradeMoveAsync(stream, s, body);
+			}
 			else
 			{
 				await HandleMoveItemspaceAsync(stream, s, body);
@@ -2666,6 +2670,9 @@ public sealed partial class GameServer
             break;
         case 10:
             await HandlePlayerMenuAsync(stream, s, body);
+            break;
+        case 24:
+            await HandleTradeStateAsync(stream, s, body);
             break;
 		case 8:
             if (!s.Authed && s.IsLoopback && s.Account == null && s.Selected == null &&
@@ -4549,10 +4556,11 @@ public sealed partial class GameServer
 			_log.Write($"DIAG session-account mid=local remote={remote} mac={text} from=loopback-fallback");
 			break;
 		}
-		case 60:
+        case 60:
         case 61:
         case 118:
         case 119:
+        case 136:
             await HandleContactAsync(stream,s,op,body);
             break;
         case 379:

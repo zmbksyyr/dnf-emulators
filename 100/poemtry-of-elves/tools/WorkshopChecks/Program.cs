@@ -2540,3 +2540,39 @@ using (var lkDb=new TestDatabase("inventory_lock"))
         "story layout start room coordinates resolve by map id");
     Console.WriteLine("PASS material tab classification/migration and special dungeon boss/smart drop pools");
 }
+// 玩家交易与 C136 好友申请：协议字段、N15 153B 预览行、双角色原子提交与旧存档回滚。
+{
+    Check(ContactBook.ReadFriendAddName(Convert.FromHexString("08000000B4E0C6A4C8E9D6ED64"))=="脆皮乳猪",
+        "C136 friend add request name parse");
+    var tradeHeroA=new CharRow(970,"tradea",0,"tradea",100,0,
+        JsonSerializer.Serialize(new{level=100,job=0,gold=5000,inventory=new object[]{new object[]{10,100060745,1},new object[]{12,3166,20}}}));
+    var tradeHeroB=new CharRow(971,"tradeb",0,"tradeb",100,0,
+        JsonSerializer.Serialize(new{level=100,job=0,gold=3000,inventory=new object[]{new object[]{15,3714,5}}}));
+    using var tradeDb=new TestDatabase("player_trade");
+    tradeDb.Seed(tradeHeroA,tradeHeroB);
+    var tradeStore=tradeDb.Open();
+    var previewBytes=Packets.TradePreview153(tradeHeroA,12,3166,7,5);
+    Check(previewBytes.Length==153 && BitConverter.ToUInt16(previewBytes,0)==5 && BitConverter.ToUInt32(previewBytes,2)==3166 && BitConverter.ToUInt32(previewBytes,6)==7,
+        "player trade N15 preview row is a 153-byte core with trade slot");
+    var tradeGold=Packets.TradeGold153(1234);
+    var tradeRemoved=Packets.TradeRemove153(4);
+    Check(tradeGold.Length==153 && BitConverter.ToUInt32(tradeGold,6)==1234
+        && BitConverter.ToUInt16(tradeRemoved,0)==4 && BitConverter.ToUInt32(tradeRemoved,2)==uint.MaxValue,
+        "player trade gold/remove preview cores");
+    string nextA=CharStore.BuildPlayerTradeState(tradeHeroA,tradeHeroB,
+        new List<(int,long,long)>{(3,3714,2),(12,3166,20)},4000,new[]{10},new[]{(15,3)});
+    string nextB=CharStore.BuildPlayerTradeState(tradeHeroB,tradeHeroA,
+        new List<(int,long,long)>{(3,100060745,1),(15,3714,3)},4000,new List<int>(),new[]{(10,3)});
+    var committed=tradeStore.CommitPlayerTrade(tradeHeroA,nextA,tradeHeroB,nextB);
+    Check(committed!=null,"player trade atomic commit succeeds");
+    var savedA=tradeStore.FindCharacter(970)!;
+    var savedB=tradeStore.FindCharacter(971)!;
+    Check(CharStore.GetGold(savedA)==4000 && CharStore.GetGold(savedB)==4000
+        && CharStore.GetInventory(savedA).Any(i=>i.Slot==3&&i.ItemId==3714&&i.Count==2)
+        && CharStore.GetInventory(savedB).Any(i=>i.Slot==3&&i.ItemId==100060745&&i.Count==1)
+        && CharStore.GetInventory(savedB).Any(i=>i.Slot==15&&i.ItemId==3714&&i.Count==3),
+        "player trade persists item and gold exchange on both characters");
+    Check(tradeStore.CommitPlayerTrade(tradeHeroA,nextA,tradeHeroB,nextB)==null,
+        "stale player trade commit rolls back");
+    Console.WriteLine("PASS C136 friend add and player trade state helpers");
+}

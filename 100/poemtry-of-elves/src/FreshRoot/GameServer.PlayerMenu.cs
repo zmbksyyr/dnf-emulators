@@ -21,6 +21,7 @@ public sealed partial class GameServer
         // Native46A19B0: target U16, kind U8=15, ten reserved zero bytes.
         // NOTI7 handler3090480 reads target U16/kind U8/context U32/party U16.
         // kind15 then calls469F420 ->4696BA0 to open the pending player menu.
+        if (body.Length == 11 && body[2] == 1) { await HandleTradeInviteAsync(stream, session, body); return; }
         if (body.Length != 13 || session.Selected == null || session.Phase != "Town") return;
         if(body[2]==0){await HandlePartyInviteAsync(session,body);return;}
         if(body[2]==10){await HandleRaidInviteAsync(session,body);return;}
