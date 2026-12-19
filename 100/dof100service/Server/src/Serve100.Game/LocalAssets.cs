@@ -51,6 +51,7 @@ public sealed record LocalAssetsOutcome(LocalAssetsStatus Result, LocalAccountSn
 {
     public string Status=>Result.ToString();
     public LocalMegaphoneDelivery? Megaphone {get;init;}
+    public bool ProtectionUnlocked {get;init;}
     public ImmutableArray<IModuleState> StateChanges=>!Apply || Assets is null ? [] : Megaphone is {} sent?
         [Account,Assets,sent.Receipt]:ApplyAccount ? [Account,Assets] : [Assets];
 }
@@ -485,7 +486,7 @@ public sealed class LocalAssetsExecutor(ILocalAssetsStore store,ICommandExecutor
             if(!LocalAssetsRules.SameAccountFacts(proposedAccount,expectedAccount)
                 ||!LocalItemRules.SameAssets(proposedAssets,expectedAssets)||!proposedAssets.Current(expectedAccount))
                 throw new InvalidDataException("Prepared item protection differs from the authorized native protection change");
-            Success=new("LocalAssets",new LocalAssetsOutcome(LocalAssetsStatus.Protected,proposedAccount,proposedAssets,Apply:true,ApplyAccount:true));
+            Success=new("LocalAssets",new LocalAssetsOutcome(LocalAssetsStatus.Protected,proposedAccount,proposedAssets,Apply:true,ApplyAccount:true){ProtectionUnlocked=target.Unlock});
             _failure=new("LocalAssets",new LocalAssetsOutcome(LocalAssetsStatus.PersistenceFailure,account,before,Reason:"Commit"));
         }
         public CommandEffect? Commit()

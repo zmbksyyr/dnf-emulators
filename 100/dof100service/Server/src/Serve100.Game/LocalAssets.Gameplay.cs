@@ -101,12 +101,14 @@ public static partial class LocalAssetsRules
         }
         long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         // Expiry forbids wearing an item, not removing it: expired worn gear must
-        // still be swapable/unequippable. Locks continue to freeze every move.
+        // still be swapable/unequippable. Native equipment/sort locks prohibit
+        // trade, sale, crafting and disposal, but do not freeze inventory moves;
+        // the protection row follows the item UID through every position change.
         bool Expired(LocalItemAsset item)=>item.Attributes.ExpiresAt is {} end&&end<=now;
-        if(source is not null && (source.Attributes.Locked || Expired(source) && request.DestinationList==3))
-            throw new InvalidDataException("Move source is locked or expired");
-        if(target is not null && (target.Attributes.Locked || Expired(target) && request.SourceList==3))
-            throw new InvalidDataException("Move source is locked or expired");
+        if(source is not null && Expired(source) && request.DestinationList==3)
+            throw new InvalidDataException("Move source is expired");
+        if(target is not null && Expired(target) && request.SourceList==3)
+            throw new InvalidDataException("Move target is expired");
         void Position(LocalItemAsset row,byte list,ushort slot)
         {
             if(list==12&&row.Location!=12&&row.Template.TemplateId==LocalWeaponSkinRules.CharacterSkin)

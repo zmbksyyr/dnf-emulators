@@ -5,13 +5,24 @@ using Serve100.Protocol;
 namespace Serve100.Host;
 
 /// <summary>
-/// C1/267 equipment lock and C1/705 position lock are the only captured successful
-/// set operations. The server acknowledges a committed set; equipment lock also
-/// emits the observed S0/251 state change. No unlock, cancel, timer, relogin or
-/// inventory rearrangement semantics are inferred from these two frames.
+/// C1/267 toggles native equipment lock: unlocked items become state 1, while a
+/// repeated request on a locked item is the client's unlock action. This local
+/// server completes that unlock immediately (S1/268 with zero remaining seconds
+/// and an N251 state 0 row). C1/705 remains the observed position-lock set only.
+/// N251 is also replayed after full inventory/equipment projections so the lock
+/// icon survives sorting, moves and character reselection.
 /// </summary>
 public static class LocalItemProtectionModule
 {
+    public static byte[]? LockStates(LocalAssetsSnapshot? assets)
+    {
+        if(assets is null)return null;
+        var rows=LocalItemRules.All(assets).Where(row=>row.Attributes.NativeLockOverlay)
+            .OrderBy(row=>row.Location).ThenBy(row=>row.Slot)
+            .Select(row=>new LocalItemProtectionState(row.Location,row.Slot,1)).ToArray();
+        return rows.Length==0?null:LocalItemProtectionPackets.States(rows);
+    }
+
     public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> RouteHandlers()
     {
         yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,LocalItemProtectionPackets.EquipmentLockOpcode),
@@ -41,6 +52,19 @@ public static class LocalItemProtectionModule
                 return new("LocalItemProtection"+outcome.Result,outcome.Reason);
             ushort opcode=kind==LocalItemProtectionKind.EquipmentLock
                 ?LocalItemProtectionPackets.EquipmentLockOpcode:LocalItemProtectionPackets.PositionLockOpcode;
+            if(kind==LocalItemProtectionKind.EquipmentLock&&outcome.ProtectionUnlocked)
+            {
+                // S1/268 is the client's unlock-request answer. Zero remaining
+                // seconds is immediately overridden by the state-0 N251 row,
+                // so the single-player unlock does not enter the timed state.
+                await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,
+                    LocalItemProtectionPackets.EquipmentUnlockedOpcode,packet.Sequence,
+                    LocalItemProtectionPackets.Unlocked(dto.List,dto.Slot,0)),token);
+                await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,
+                    LocalItemProtectionPackets.StateChangedOpcode,packet.Sequence,
+                    LocalItemProtectionPackets.States([new(dto.List,dto.Slot,0)])),token);
+                return new("LocalItemProtectionUnlocked",outcome.Reason);
+            }
             // Captured sequence: ACK267 followed by S0/251; ACK705 has no extra S0.
             await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,opcode,packet.Sequence,
                 LocalItemProtectionPackets.Accepted(dto.List,dto.Slot)),token);

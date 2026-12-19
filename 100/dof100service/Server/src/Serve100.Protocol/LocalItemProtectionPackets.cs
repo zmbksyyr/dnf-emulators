@@ -7,10 +7,12 @@ namespace Serve100.Protocol;
 /// Only the captured list0 equipment-slot operation is interpreted by the Host.
 /// </summary>
 public sealed record LocalItemProtectionRequest(byte List,ushort Slot);
+// 0 clears the native equipment lock, 1 sets it, 2 is the timed unlock-pending state.
+public sealed record LocalItemProtectionState(byte List,ushort Slot,byte State);
 
 public static class LocalItemProtectionPackets
 {
-    public const ushort EquipmentLockOpcode=267,PositionLockOpcode=705,StateChangedOpcode=251;
+    public const ushort EquipmentLockOpcode=267,PositionLockOpcode=705,StateChangedOpcode=251,EquipmentUnlockedOpcode=268;
 
     public static LocalItemProtectionRequest Read(ReadOnlySpan<byte> body)
     {
@@ -25,10 +27,29 @@ public static class LocalItemProtectionPackets
     }
 
     // Captured S1/267 and S1/705 body: success U8=1, list U8, slot U16, zero U32.
-    public static byte[] Accepted(byte list,ushort slot)
-        =>new PacketWriter(8).U8(1).U8(list).U16(slot).U32(0).Bytes();
-    // Captured S0/251 body after equipment lock: success/state U8=1, list U16,
-    // slot U16, lock state U8=1, zero U16. Only this observed set notification is emitted.
+    // S1/268 uses the same prefix, with the final U32 carrying remaining unlock seconds.
+    public static byte[] Accepted(byte list,ushort slot)=>Unlocked(list,slot,0);
+    public static byte[] Unlocked(byte list,ushort slot,uint remainingSeconds)
+        =>new PacketWriter(8).U8(1).U8(list).U16(slot).U32(remainingSeconds).Bytes();
+    // N251 is a count-prefixed batch. The matched client reads U16 count, then for
+    // each row U8 list, U16 slot, U8 state and (only for state 2) U32 seconds.
+    public static byte[] States(IReadOnlyList<LocalItemProtectionState> rows)
+    {
+        if(rows.Count>ushort.MaxValue||rows.Any(row=>row.State>2))throw new ProtocolException("Invalid item protection state batch");
+        int meaningful=2+rows.Sum(row=>row.State==2?8:4);
+        int padded=(meaningful+7)&~7;
+        var writer=new PacketWriter(padded).U16(checked((ushort)rows.Count));
+        foreach(var row in rows)
+        {
+            writer.U8(row.List).U16(row.Slot).U8(row.State);
+            if(row.State==2)writer.U32(0);
+        }
+        // The matched client only consumes the declared rows; official bodies
+        // keep a trailing two-byte zero to their observed eight-byte minimum.
+        for(int written=meaningful;written<padded;written++)writer.U8(0);
+        return writer.Bytes();
+    }
+    // Exact captured single-row N251 body after equipment lock.
     public static byte[] EquipmentLocked(byte list,ushort slot)
-        =>new PacketWriter(8).U8(1).U16(list).U16(slot).U8(1).U16(0).Bytes();
+        =>States([new(list,slot,1)]);
 }

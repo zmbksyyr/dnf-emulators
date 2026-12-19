@@ -111,6 +111,8 @@ internal static partial class AssetsTests
             Check.Throws<ProtocolException>(()=>LocalItemProtectionPackets.Read(bad));
         Check.Bytes(Convert.FromHexString("0100130000000000"),LocalItemProtectionPackets.Accepted(0,19));
         Check.Bytes(Convert.FromHexString("0100001300010000"),LocalItemProtectionPackets.EquipmentLocked(0,19));
+        Check.Bytes(Convert.FromHexString("0100130000000000"),LocalItemProtectionPackets.Unlocked(0,19,0));
+        Check.Bytes(Convert.FromHexString("0100001300000000"),LocalItemProtectionPackets.States([new(0,19,0)]));
         return Task.CompletedTask;
     }
 
@@ -191,17 +193,28 @@ internal static partial class AssetsTests
                 {Locked:true,NativeLockOverlay:true,NativeSortLocked:true});
             Check.True(afterLocks.Items.Single(row=>row.InstanceId==fixture.Secondary).Attributes is
                 {Locked:false,NativeSortLocked:true});
-            // Repeated set requests have no captured success semantics: no ACK, no push and no write.
-            long lockedRevision=afterLocks.Revision;
-            foreach(var (command,sequence) in new[]{(HttpCommand.EquipmentLock,(ushort)300),(HttpCommand.PositionLock,(ushort)301)})
-            {
-                await SendProtection(fixture,command,target,sequence);
-                Check.Equal(0,fixture.Sent.Count);Check.Equal(lockedRevision,fixture.Assets.Revision);
-                Check.Equal((long)1,ProtectionSql(fixture.Path,
-                    "SELECT state FROM native_item_protection WHERE list=0 AND slot=19"));
-                Check.Equal((long)1,ProtectionSql(fixture.Path,
-                    "SELECT sort_lock FROM native_item_protection WHERE list=0 AND slot=19"));
-            }
+            // The client repeats C267 on a locked item to unlock it. This local
+            // server answers with S1/268 zero seconds and N251 state 0 immediately.
+            await SendProtection(fixture,HttpCommand.EquipmentLock,target,300);
+            Check.Equal(2,fixture.Sent.Count);
+            Check.Equal((byte)1,fixture.Sent[0].Class);Check.Equal((ushort)268,fixture.Sent[0].Opcode);
+            Check.Bytes(Convert.FromHexString("0100130000000000"),fixture.Sent[0].Body);
+            Check.Equal((ushort)251,fixture.Sent[1].Opcode);
+            Check.Bytes(Convert.FromHexString("0100001300000000"),fixture.Sent[1].Body);
+            Check.Equal((long)0,ProtectionSql(fixture.Path,
+                "SELECT state FROM native_item_protection WHERE list=0 AND slot=19"));
+            Check.Equal((long)1,ProtectionSql(fixture.Path,
+                "SELECT sort_lock FROM native_item_protection WHERE list=0 AND slot=19"));
+            Check.True(fixture.Assets.Items.Single(row=>row.InstanceId==fixture.Primary).Attributes is
+                {Locked:false,NativeLockOverlay:false,NativeSortLocked:true});
+            // A subsequent C267 locks it again; repeated C705 remains a rejected set.
+            await SendProtection(fixture,HttpCommand.EquipmentLock,target,301);
+            Check.Equal(2,fixture.Sent.Count);Check.Equal((ushort)267,fixture.Sent[0].Opcode);
+            Check.Equal((long)1,ProtectionSql(fixture.Path,
+                "SELECT state FROM native_item_protection WHERE list=0 AND slot=19"));
+            long lockedRevision=fixture.Assets.Revision;
+            await SendProtection(fixture,HttpCommand.PositionLock,target,302);
+            Check.Equal(0,fixture.Sent.Count);Check.Equal(lockedRevision,fixture.Assets.Revision);
             // Sorting through the real owner after a cold read keeps both protected slots fixed.
             var sort=await fixture.Session.SubmitAsync(new LocalInventorySortCommand(1,0){List=0});
             var sorted=sort.Outcome as LocalAssetsOutcome??throw new InvalidOperationException("Sort omitted its outcome");
@@ -214,16 +227,24 @@ internal static partial class AssetsTests
                 {Locked:true,NativeSortLocked:true});
             Check.True(afterSort.Items.Single(row=>row.InstanceId==fixture.Secondary).Attributes is
                 {Locked:false,NativeSortLocked:true});
-            // The equipment lock blocks a normal bag move; the position lock alone is sort-only.
+            // Native locks no longer freeze inventory repositioning. The protection
+            // row follows the item UID to its new slot in the same transaction.
             var move=new LocalAssetMove(302,0,19,ProtectionTemplate,1,0,30,0,0,uint.MaxValue,0,0);
-            Check.Throws<InvalidDataException>(()=>LocalAssetsRules.Plan(fixture.Account,afterSort,move));
-            Check.Equal((ushort)19,afterSort.Items.Single(row=>row.InstanceId==fixture.Primary).Slot);
+            var moved=await fixture.Session.SubmitAsync(new LocalAssetsMoveCommand(move));
+            Check.Equal(LocalAssetsStatus.Moved,(moved.Outcome as LocalAssetsOutcome)?.Result);
+            var afterMove=await fixture.Store.ReadAssetsAsync(fixture.Account,default);
+            Check.True(afterMove.Items.Single(row=>row.InstanceId==fixture.Primary) is
+                {Slot:30,Attributes:{Locked:true,NativeLockOverlay:true,NativeSortLocked:true}});
+            Check.Equal(30L,ProtectionSql(fixture.Path,
+                "SELECT slot FROM native_item_protection WHERE list=0 AND instance='"+fixture.Primary.ToString("N")+"'"));
+            Check.Equal(0L,ProtectionSql(fixture.Path,
+                "SELECT count(*) FROM native_item_protection WHERE list=0 AND slot=19 AND instance='"+fixture.Primary.ToString("N")+"'"));
             // Full cold restore still carries both overlays and the pinned sort behavior.
             var restoredStore=SqliteStateStore.OpenPlayers(fixture.Path,System.IO.Path.GetDirectoryName(fixture.Path)!);
             await restoredStore.InitializeLocalEntryAsync(default);
             var restored=await restoredStore.ReadAssetsAsync(fixture.Account,default);
-            Check.True(restored.Items.Single(row=>row.InstanceId==fixture.Primary).Attributes is
-                {Locked:true,NativeLockOverlay:true,NativeSortLocked:true});
+            Check.True(restored.Items.Single(row=>row.InstanceId==fixture.Primary) is
+                {Slot:30,Attributes:{Locked:true,NativeLockOverlay:true,NativeSortLocked:true}});
             Check.True(restored.Items.Single(row=>row.InstanceId==fixture.Secondary).Attributes is
                 {Locked:false,NativeSortLocked:true});
         }
