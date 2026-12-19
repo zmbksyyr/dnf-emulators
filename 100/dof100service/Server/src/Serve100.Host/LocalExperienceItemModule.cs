@@ -10,8 +10,7 @@ public sealed class LocalExperienceItemModule(ILocalExperienceItemCatalog catalo
         if(outcome.Result==LocalExperienceItemStatus.PersistenceFailure)return "道具保存失败，请稍后重试。";
         return outcome.SourceTemplateId switch
         {
-            1031 or 1038 or 80003=>"暂不支持使用这本 SP 技能书，道具未消耗。",
-            1204 or 1205=>"暂不支持使用这本 TP 技能书，道具未消耗。",
+            80003=>"暂不支持使用这本 SP 技能书，道具未消耗。",
             uint id when LocalExperienceBookRules.Amount(id)!=0&&outcome.Account.Selected?.Level>=LocalProgressionRules.MaximumLevel
                 =>"角色已满级，无法使用经验书。",
             _=>"暂时无法使用该道具，请确认物品栏位置、锁定状态和使用条件。"
@@ -37,9 +36,14 @@ public sealed class LocalExperienceItemModule(ILocalExperienceItemCatalog catalo
             var result=await context.Session.SubmitAsync(command,token);
             var outcome=result.Outcome as LocalExperienceItemOutcome??throw new ProtocolException("Experience item owner omitted its result");
             if(outcome.Result==LocalExperienceItemStatus.LeaseLost)throw new ProtocolException("Experience item account owner is retired");
+            var skill=book&&outcome.SourceTemplateId is {} template?LocalExperienceBookRules.SkillAward(template):null;
             var bodies=new List<(byte Class,ushort Opcode,byte[] Body,bool Compressed)>
                 {(1,book?(ushort)30:(ushort)44,book
-                    ?outcome.Result==LocalExperienceItemStatus.Used?LocalExperienceBookPackets.Accepted(slot,outcome.ExperienceAward):LocalExperienceBookPackets.Rejected()
+                    ?outcome.Result==LocalExperienceItemStatus.Used
+                        ?skill is {} award
+                            ?LocalExperienceBookPackets.SkillAccepted(slot,LocalExperienceBookRules.NativeKind(award.Kind),award.Amount)
+                            :LocalExperienceBookPackets.Accepted(slot,outcome.ExperienceAward)
+                        :LocalExperienceBookPackets.Rejected()
                     :outcome.Result==LocalExperienceItemStatus.Used?LocalPotionPackets.Accepted(use!):LocalPotionPackets.Rejected(use!),false)};
             if(book&&outcome.Result is LocalExperienceItemStatus.Rejected or LocalExperienceItemStatus.PersistenceFailure)
                 bodies.Add((0,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(BookFailure(outcome)),false));

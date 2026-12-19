@@ -157,7 +157,8 @@ public static class LocalPvfGiftItemTemplates
                 ||stackableType=="`[material]` 4"&&ordinaryMaterial;
             if(intactOrdinary&&!monsterTemplateSource&&(script.Section("minimum level")!="1"||script.Section("usable job")!="`[all]`"))
                 throw new InvalidDataException("Intact gift source is outside its verified ordinary acquisition qualifications");
-            var match=Regex.Match(type,monsterTemplateSource?@"^`\[([^\]]+)\]`\s+(0|1|2|3|4|5|6|8|10)$":@"^`\[([^\]]+)\]`\s+(0|1|2|3|4|6)$");
+            var match=Regex.Match(type,monsterTemplateSource?@"^`\[([^\]]+)\]`\s+(0|1|2|3|4|5|6|8|10)$"
+                :experienceBook?@"^`\[([^\]]+)\]`\s+(0|1|2|3|4|6|8)$":@"^`\[([^\]]+)\]`\s+(0|1|2|3|4|6)$");
             if(!match.Success)throw new InvalidDataException("Gift acquisition stackable subtype is unsupported");
             bool throwable=match.Groups[1].Value=="throw"&&match.Groups[2].Value is "1" or "2" or "3";
             bool recovery=match.Groups[1].Value=="waste"&&match.Groups[2].Value is "1" or "4"
