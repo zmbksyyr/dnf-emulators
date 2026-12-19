@@ -348,9 +348,27 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
                             ||context.Snapshot.Get<LocalDungeonState>()?.Phase is not (null or LocalDungeonPhase.Idle))
                             return Result(LocalEntryStatus.InvalidPhase);
                         if(change.NativeNpc||change.TransitionKind!=0||change.TargetNpcId!=0
-                            ||oculusOrigin.Town!=81||oculusOrigin.Area is not (1 or 2)||change.Town!=81
-                            ||change.Area is not (1 or 2)||!LocalOculusLobbyRules.Eligible(oculusCharacter))
+                            ||oculusOrigin.Town!=81||change.Town!=81||!LocalOculusLobbyRules.Eligible(oculusCharacter))
                             return Result(LocalEntryStatus.Invalid);
+                        var oculusTarget=new LocalTownPoint(81,change.Area,change.X,change.Y,change.Direction);
+                        bool sameOrigin=change.PreviousTown==oculusOrigin.Town&&change.PreviousArea==oculusOrigin.Area;
+                        bool replay=channel.LastTransition is {} previous&&previous.CharacterId==oculusCharacter.Id
+                            &&previous.To==oculusTarget&&oculusOrigin==oculusTarget
+                            &&previous.From.Town==change.PreviousTown&&previous.From.Area==change.PreviousArea;
+                        var routeOrigin=replay?channel.LastTransition!.From:oculusOrigin;
+                        // 城镇步行只接受已核实的固定落点；重复请求沿用上次来源与落点，不重新授权新目标。
+                        if(LocalOculusLobbyRules.AllowsTownWalk(oculusOrigin.Town,routeOrigin.Area,oculusTarget))
+                        {
+                            if(towns is null)return Result(LocalEntryStatus.TownRouteUnavailable);
+                            if(!sameOrigin&&!replay
+                                ||!towns.AllowsPosition(oculusCharacter,routeOrigin)
+                                ||!towns.AllowsPosition(oculusCharacter,oculusTarget))
+                                return Result(LocalEntryStatus.Invalid);
+                            return new("LocalEntry",new LocalEntryOutcome(LocalEntryStatus.OculusAreaChanged,before)
+                                {Channel=channel with {Position=oculusTarget,LastTransition=replay?channel.LastTransition:
+                                    new(oculusCharacter.Id,oculusOrigin,oculusTarget,false)}});
+                        }
+                        if(oculusOrigin.Area is not (1 or 2)||change.Area is not (1 or 2))return Result(LocalEntryStatus.Invalid);
                         var party=context.Snapshot.Get<LocalOculusState>();
                         bool currentParty=party?.Current(before,channel)==true;
                         var completed=context.Snapshot.Get<LocalDungeonSettlementState>();
@@ -364,21 +382,15 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
                         var expectedPoint=change.Area==1?LocalOculusLobbyRules.RecruitPoint(oculus)
                             :LocalOculusLobbyRules.WaitingPoint(oculus,party!.Mode);
                         if(expectedPoint is null||towns is null)return Result(LocalEntryStatus.TownRouteUnavailable);
-                        var oculusTarget=new LocalTownPoint(81,change.Area,change.X,change.Y,change.Direction);
                         // The resource supplies town/area/X/Y, not facing. The
                         // command's already validated native facing is retained;
                         // direction5 is only the initial local spawn projection.
                         if(oculusTarget.Town!=expectedPoint.Town||oculusTarget.Area!=expectedPoint.Area
                             ||oculusTarget.X!=expectedPoint.X||oculusTarget.Y!=expectedPoint.Y)
                             return Result(LocalEntryStatus.Invalid);
-                        bool sameOrigin=change.PreviousTown==oculusOrigin.Town&&change.PreviousArea==oculusOrigin.Area;
-                        bool replay=channel.LastTransition is {} prior&&prior.CharacterId==oculusCharacter.Id
-                            &&prior.To==oculusTarget&&oculusOrigin==oculusTarget
-                            &&prior.From.Town==change.PreviousTown&&prior.From.Area==change.PreviousArea;
                         if(!sameOrigin&&!replay||sameOrigin&&oculusOrigin.Area==oculusTarget.Area
                             &&(oculusOrigin.X!=oculusTarget.X||oculusOrigin.Y!=oculusTarget.Y))
                             return Result(LocalEntryStatus.Invalid);
-                        var routeOrigin=replay?channel.LastTransition!.From:oculusOrigin;
                         if(!towns.AllowsPosition(oculusCharacter,routeOrigin)||!towns.AllowsPosition(oculusCharacter,oculusTarget))
                             return Result(LocalEntryStatus.Invalid);
                         return new("LocalEntry",new LocalEntryOutcome(LocalEntryStatus.OculusAreaChanged,before)

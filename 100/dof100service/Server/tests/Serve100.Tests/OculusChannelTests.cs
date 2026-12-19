@@ -3,6 +3,7 @@ using System.Text;
 using Serve100.Game;
 using Serve100.Host;
 using Serve100.Protocol;
+using Serve100.Protocol.Native;
 
 namespace Serve100.Tests;
 
@@ -21,6 +22,8 @@ internal static class OculusChannelTests
         yield return("Oculus selection rejects missing level quest gameplay or prepared lobby without mutation",SelectionRejected);
         yield return("Oculus lobby phases and motion preserve saved character and non-PvP skills",LobbyProtection);
         yield return("Oculus C36 requires the current recruiting party and revalidates native lobby transfers",LobbyTransfers);
+        yield return("Oculus town81 walks accept only witnessed temple and hotel points and reselection returns to recruit",LobbyTownWalk);
+        yield return("Oculus town81 area and town notifications match the captured route vectors",LobbyTownVectors);
         yield return("Oculus re-selection generation publishes only after a successful selection commit",SelectionGeneration);
     }
 
@@ -230,6 +233,120 @@ internal static class OculusChannelTests
         Check.Equal(0,store.CharacterWrites);
     }
 
+    private static async Task LobbyTownWalk()
+    {
+        var original=Character();var store=new EntryBoundary(original);var routes=new Routes();
+        await using var owner=Owner(store,new SyntheticOculusCatalog(),routes);
+        await Outcome(owner,new LocalLoginCommand(LocalChannelKind.Oculus),LocalEntryStatus.LoggedIn);
+        await Outcome(owner,new LocalSelectCommand(0),LocalEntryStatus.Selected);
+        await Outcome(owner,new LocalTownSyncCommand(BootstrapOnly:true),LocalEntryStatus.OculusLoading);
+        await Outcome(owner,new LocalTownSyncCommand(),LocalEntryStatus.OculusReady);
+        var recruit=new LocalTownPoint(81,1,990,328,5);
+        var temple=new LocalTownPoint(81,3,822,193,5);
+        var templeReturn=new LocalTownPoint(81,1,90,321,5);
+        var hotel=new LocalTownPoint(81,0,445,377,5);
+        int writes=store.Saves;
+        Check.Equal(recruit,owner.Snapshot.Get<LocalChannelState>()!.Position);
+        bool SavesUnchanged()=>store.Saves==writes;
+        async Task Change(LocalTownPoint expected,LocalEntryStatus status,LocalTownChangeCommand command)
+        {
+            await Outcome(owner,command,status);
+            Check.Equal(expected,owner.Snapshot.Get<LocalChannelState>()!.Position);
+        }
+        // 招募厅→下方圣殿 area3→返回招募厅；同一对字节可重放且不替换已记录来源。
+        var intoTemple=new LocalTownChangeCommand(81,3,822,193,5,81,1);
+        await Change(temple,LocalEntryStatus.OculusAreaChanged,intoTemple);
+        var firstTrace=owner.Snapshot.Get<LocalChannelState>()!.LastTransition;
+        Check.Equal(recruit,firstTrace!.From);Check.Equal(temple,firstTrace.To);
+        await Change(temple,LocalEntryStatus.OculusAreaChanged,intoTemple);
+        Check.True(ReferenceEquals(firstTrace,owner.Snapshot.Get<LocalChannelState>()!.LastTransition));
+        foreach(var wrong in new[]{
+            intoTemple with {X=823},intoTemple with {Y=192},intoTemple with {PreviousArea=2},
+            new LocalTownChangeCommand(81,4,395,265,5,81,3),
+            new LocalTownChangeCommand(81,1,990,328,5,81,3),
+            new LocalTownChangeCommand(81,3,822,193,5,81,3)})
+            await Outcome(owner,wrong,LocalEntryStatus.Invalid);
+        Check.Equal(temple,owner.Snapshot.Get<LocalChannelState>()!.Position);Check.True(SavesUnchanged());
+        var back=new LocalTownChangeCommand(81,1,90,321,5,81,3);
+        await Change(templeReturn,LocalEntryStatus.OculusAreaChanged,back);
+        var returnTrace=owner.Snapshot.Get<LocalChannelState>()!.LastTransition;
+        await Change(templeReturn,LocalEntryStatus.OculusAreaChanged,back);
+        Check.True(ReferenceEquals(returnTrace,owner.Snapshot.Get<LocalChannelState>()!.LastTransition));
+        // 招募厅→上方赛丽亚旅馆 area0；旅馆普通出口由客户端拦截，只允许重选角色回招募厅。
+        var toHotel=new LocalTownChangeCommand(81,0,445,377,5,81,1);
+        await Change(hotel,LocalEntryStatus.OculusAreaChanged,toHotel);
+        var hotelTrace=owner.Snapshot.Get<LocalChannelState>()!.LastTransition;
+        await Change(hotel,LocalEntryStatus.OculusAreaChanged,toHotel);
+        Check.True(ReferenceEquals(hotelTrace,owner.Snapshot.Get<LocalChannelState>()!.LastTransition));
+        foreach(var door in new[]{
+            new LocalTownChangeCommand(81,1,90,321,5,81,0),
+            new LocalTownChangeCommand(81,1,990,328,5,81,0),
+            new LocalTownChangeCommand(81,3,822,193,5,81,0),
+            new LocalTownChangeCommand(81,0,445,377,5,81,0)})
+            await Outcome(owner,door,LocalEntryStatus.Invalid);
+        Check.Equal(hotel,owner.Snapshot.Get<LocalChannelState>()!.Position);
+        Check.True(SavesUnchanged());Check.Equal(0,store.CharacterWrites);
+        Check.True(ReferenceEquals(original,store.Current.Selected));
+        // 从旅馆/圣殿重选角色后，两个同步阶段重新把频道站位投影到 81/1 990,328，不复用旧区域。
+        foreach(var point in new[]{hotel,temple})
+        {
+            if(point==temple)
+            {
+                await Outcome(owner,new LocalReturnCommand(),LocalEntryStatus.Returned);
+                await Outcome(owner,new LocalSelectCommand(0),LocalEntryStatus.Selected);
+                await Outcome(owner,new LocalTownSyncCommand(BootstrapOnly:true),LocalEntryStatus.OculusLoading);
+                await Outcome(owner,new LocalTownSyncCommand(),LocalEntryStatus.OculusReady);
+                await Change(temple,LocalEntryStatus.OculusAreaChanged,intoTemple);
+            }
+            Check.Equal(point,owner.Snapshot.Get<LocalChannelState>()!.Position);
+            await Outcome(owner,new LocalReturnCommand(),LocalEntryStatus.Returned);
+            Check.True(owner.Snapshot.Get<LocalChannelState>()!.Position is null);
+            await Outcome(owner,new LocalSelectCommand(0),LocalEntryStatus.Selected);
+            await Outcome(owner,new LocalTownSyncCommand(BootstrapOnly:true),LocalEntryStatus.OculusLoading);
+            Check.Equal(recruit,owner.Snapshot.Get<LocalChannelState>()!.Position);
+            await Outcome(owner,new LocalTownSyncCommand(),LocalEntryStatus.OculusReady);
+            Check.Equal(recruit,owner.Snapshot.Get<LocalChannelState>()!.Position);
+            Check.Equal(0,store.CharacterWrites);
+            Check.True(ReferenceEquals(original,store.Current.Selected));
+        }
+    }
+
+    private static Task LobbyTownVectors()
+    {
+        var character=new LocalCharacterView(1,"OCULUS",0,100,0,1,new byte[92],true,
+            81,1,990,328,5,1);
+        foreach(var (area,x,y,login,areaHex,townHex) in new[]{
+            ((byte)3,(ushort)822,(ushort)193,false,"010051000000033603C1000501000000","5100000003010001003603C100050101"),
+            ((byte)1,(ushort)90,(ushort)321,false,"010051000000015A0041010501000000","5100000001010001005A004101050101"),
+            ((byte)0,(ushort)445,(ushort)377,false,"01005100000000BD0179010501000000","510000000001000100BD017901050101"),
+            ((byte)1,(ushort)990,(ushort)328,true,"01005100000001DE0348010001000000","510000000101000100DE034801000101")})
+        {
+            var view=character with {Area=area,X=x,Y=y};
+            byte[] areaBody=Convert.FromHexString(areaHex),townBody=Convert.FromHexString(townHex);
+            Check.True(areaBody[13..].All(b=>b==0));
+            bool previous=Serve100.Protocol.Native.NativeGameCodec.Enabled;
+            try
+            {
+                Serve100.Protocol.Native.NativeGameCodec.Enabled=true;
+                Check.Bytes(areaBody[..13],LocalEntryPackets.Area(view,login));
+                Check.Bytes(townBody,LocalEntryPackets.Town(view,login));
+            }
+            finally{Serve100.Protocol.Native.NativeGameCodec.Enabled=previous;}
+        }
+        // 捕获的 21 字节业务字段（线上块填充的尾零不属于业务正文）。
+        foreach(var (body,town,area,x,y,direction,previousTown,previousArea) in new[]{
+            ("51000000033603C100055100000001000000000000000000",81u,(byte)3,(ushort)822,(ushort)193,(byte)5,81u,(byte)1),
+            ("51000000015A004101055100000003000000000000000000",81u,(byte)1,(ushort)90,(ushort)321,(byte)5,81u,(byte)3),
+            ("5100000000BD017901055100000001000000000000000000",81u,(byte)0,(ushort)445,(ushort)377,(byte)5,81u,(byte)1)})
+        {
+            var request=LocalEntryPackets.ReadTownChangeRequest(Convert.FromHexString(body)[..21]);
+            Check.Equal(town,request.Town);Check.Equal(area,request.Area);Check.Equal(x,request.X);Check.Equal(y,request.Y);
+            Check.Equal(direction,request.Direction);Check.Equal(previousTown,request.PreviousTown);
+            Check.Equal(previousArea,request.PreviousArea);Check.True(request.OpaqueTail.All(b=>b==0));
+        }
+        return Task.CompletedTask;
+    }
+
     private static GameSession Owner(EntryBoundary store,ILocalOculusCatalog? catalog,Routes? routes=null)
         =>new(8,new SeedPartyExecutor(new LocalEntryExecutor(store,new LocalEntryTests.SyntheticTemplates(),routes,oculus:catalog)));
 
@@ -251,7 +368,7 @@ internal static class OculusChannelTests
         public int HomeReads {get;private set;}
         public bool IsRoom(ushort town,ushort area)=>town==38&&area==1;
         public bool AllowsPosition(ushort town,ushort area,byte level,ushort x,ushort y)
-            =>town==81&&area is 1 or 2&&level==100&&x<=1200&&y<=600;
+            =>town==81&&area is >=0 and <=3&&level==100&&x<=1200&&y<=600;
         public bool AllowsTransition(LocalTownPoint from,LocalTownPoint to,byte level)=>false;
         public LocalTownPoint? RoomExit(ushort town,ushort area,byte level)=>null;
         public LocalTownPoint? RoomEntry(ushort town,byte level)
