@@ -296,7 +296,18 @@ public static class NativeFinishedModule
             uint now=checked((uint)DateTimeOffset.UtcNow.ToUnixTimeSeconds());
             var season=pushes.Any(p=>p.Opcode is 1850 or 1851 or 1852)?battlePass?.Invoke():null;
             (byte[] Profile,byte[] Counters)? adventure=null;
-            foreach(var push in pushes)
+            // A fresh login has not necessarily materialized its character assets
+            // yet. Read the committed snapshot before projecting attendance state.
+            if(ReferenceEquals(pushes,NativeFinishedTemplates.AfterBootstrap)
+                &&context.Session.Snapshot.Get<LocalAccountSnapshot>() is {Selected:not null}
+                &&context.Session.Snapshot.Get<LocalAssetsSnapshot>() is null)
+            {
+                var read=await context.Session.SubmitAsync(new LocalAssetsReadCommand(),token);
+                if(read.Outcome is not LocalAssetsOutcome {Result:LocalAssetsStatus.Projected})
+                    throw new InvalidDataException("Daily attendance requires the committed character assets");
+            }
+            foreach(var push in LocalDailyAttendanceModule.WithBootstrapStatus(pushes,
+                context.Session.Snapshot.Get<LocalAssetsSnapshot>()))
             {
                 if(!Sent(push))continue;
                 if(push.Opcode is LocalAdventurePackets.ProfileOpcode or 1883)
