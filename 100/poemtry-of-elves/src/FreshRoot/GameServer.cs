@@ -3546,7 +3546,7 @@ public sealed partial class GameServer
 			// fix-card-autoflip-exit: 进新图前补翻（安全网；正常流程已在 op42 补翻过）。
 			await ClaimFreeCardOnExitAsync(stream,s,"exit");
 			s.AutoCardDue=default;s.GroundDrops.Clear();s.GroundDropCounter=0;s.WisdomLootGranted=false;s.WisdomLootPlan=wisdomPlan?.Rewards;s.WisdomRewardPlan=wisdomPlan;s.WisdomPillarInitialized=false;s.CardEquipment=0;s.SpecialRewards=Array.Empty<(uint,uint)>();s.PlayerDead = false; s.Kills = 0;
-			s.Room = 0;
+			s.Room = sirocoLayout==null?0:Math.Max(0,Array.FindIndex(sirocoLayout.Rooms,r=>r.Id==sirocoLayout.First));
 			s.Op43Count = 0;
 			s.PickedDrops.Clear();
 			s.RoomKills.Clear();

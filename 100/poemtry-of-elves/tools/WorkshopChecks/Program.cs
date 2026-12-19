@@ -2519,5 +2519,21 @@ using (var lkDb=new TestDatabase("inventory_lock"))
         if(rolled.Any(x=>EquipmentMetadata.Rarity(x.Item)==7)) srMythic=true;
     }
     Check(srEpic && srMythic, "pain basement special reward booster contains lv100 epic and mythic equipment");
+    // 任务 3499 树精繁殖地：epic-quest-layouts 的 Rooms[0] 不是起始图 91644，首房坐标必须按 map id 解析。
+    var layout3499=SirocoQuestChain.ForQuest(3499);
+    Check(layout3499!=null && layout3499.First==91644 && layout3499.Rooms[0].Id==91641,
+        "breeding quest 3499 layout keeps pvf start map 91644");
+    var coordGame=new GameServer(matDb.Cfg,matStore,matDb.Log);
+    var coordSession=new GameSession{Selected=matHero,Account="matacct",Authed=true,Phase="Dungeon",
+        DungeonId=164,SirocoChainQuest=3499,MapId=91644,Room=0,Stream=new MemoryStream(),Roster=new List<CharRow>{matHero}};
+    var coordMethod=typeof(GameServer).GetMethod("StartMapFor",BindingFlags.Instance|BindingFlags.NonPublic)!;
+    var start29a=(byte[])coordMethod.Invoke(coordGame,new object[]{coordSession,(uint)91644,null!,(byte)0})!;
+    coordSession.Room=5;
+    var start29b=(byte[])coordMethod.Invoke(coordGame,new object[]{coordSession,(uint)91644,null!,(byte)0})!;
+    coordSession.Room=0;
+    var start29c=(byte[])coordMethod.Invoke(coordGame,new object[]{coordSession,(uint)91641,null!,(byte)0})!;
+    Check(start29a.Length>=2 && start29a[0]==0 && start29a[1]==4
+        && start29b[0]==0 && start29b[1]==4 && start29c[0]==0 && start29c[1]==1,
+        "story layout start room coordinates resolve by map id");
     Console.WriteLine("PASS material tab classification/migration and special dungeon boss/smart drop pools");
 }
