@@ -543,6 +543,10 @@ public static partial class LocalQuestsRules
         3 or 103=>dungeonId is 100003382 or 100003383 or 100003384 or 100003385 or 100003431 or 100003432 or 100003433 or 100003434,
         _=>dungeonId is 100002985 or 100002986 or 100002987 or 100002988 or 100003180 or 100003185 or 100003190 or 100003195 or 100003200 or 100003213 or 100003223 or 100003382 or 100003383 or 100003384 or 100003385 or 100003431 or 100003432 or 100003433 or 100003434
     };
+    private static bool MatchesClearMapDestination(LocalQuestDefinition q,uint dungeon,int difficulty)
+        =>(q.DestinationDungeons.IsEmpty||q.DestinationDungeons.Any(id=>id==dungeon))
+            &&(!q.Client110Verified||q.DestinationRequirements.IsDefaultOrEmpty
+                ||q.DestinationRequirements.Any(row=>row.Dungeon==dungeon&&LocalQuestDrops.MeetsDifficulty(row.MinimumDifficulty,difficulty,9)));
     internal static bool MatchesClearDungeonIndex(LocalQuestDefinition q,int dungeonId)
         =>q.Client110Verified&&q.Subtype==2?q.Data.Contains(dungeonId):q.Data.Length>=2&&q.Data[0]==dungeonId;
     private static bool MatchesClearConditionDungeon(LocalQuestDefinition q,int dungeonId,int? difficulty=null)
@@ -592,6 +596,7 @@ public static partial class LocalQuestsRules
                     break;
                 case LocalQuestKind.ClearMap:
                     if(active.Remaining.Length>0&&active.Remaining[0]!=0&&quest.Data.Length>0&&!roomMaps.IsDefault
+                        &&MatchesClearMapDestination(quest,definition.Id,definition.Difficulty)
                         &&roomMaps.Contains(checked((uint)quest.Data[0])))return true;
                     break;
                 case LocalQuestKind.ClearCondition:
@@ -641,7 +646,7 @@ public static partial class LocalQuestsRules
         bool matches=q.Kind switch
         {
             LocalQuestKind.ClearMap=>(q.Data.Length==1||q.Data.Length==2&&q.Data[1]==-1)&&q.Data[0]>0
-                &&(q.DestinationDungeons.IsEmpty||q.DestinationDungeons.Any(id=>id==definition.Id))
+                &&MatchesClearMapDestination(q,definition.Id,definition.Difficulty)
                 &&ClearMapObjectiveRooms(definition).Any(room=>MatchesClearMapRoom(definition,room,(uint)q.Data[0])),
             LocalQuestKind.HuntMonster when LocalDailyHuntQuestRules.Regional(q)=>q.DestinationDungeons.Contains(checked((int)definition.Id)),
             LocalQuestKind.HuntMonster when q.Client110Verified&&stride==5&&q.Data[0] is -2 or -4=>q.DestinationDungeons.IsEmpty||q.DestinationDungeons.Contains(checked((int)definition.Id)),
@@ -1454,7 +1459,7 @@ public static partial class LocalQuestsRules
             // [clear map] names a room map, whereas hunt/clear-condition rows
             // name a dungeon. Only a server-confirmed cleared room owns it.
             else if(q.Kind==LocalQuestKind.ClearMap&&evidence.Kind==LocalQuestDungeonEventKind.RoomCleared&&q.Data[0]==evidence.MapId
-                &&(q.DestinationDungeons.IsEmpty||q.DestinationDungeons.Contains(evidence.Dungeon))&&next[0]>0){next[0]=0;changed=true;}
+                &&MatchesClearMapDestination(q,(uint)evidence.Dungeon,evidence.Difficulty)&&next[0]>0){next[0]=0;changed=true;}
             else if(q.Kind==LocalQuestKind.ClearCondition&&MatchesClearConditionDungeon(q,evidence.Dungeon,evidence.Difficulty)&&next[0]>0
                 &&(q.Subtype==11&&q.Data.Length==3&&q.Data[2]>1?evidence.Kind==LocalQuestDungeonEventKind.RoomCleared:evidence.Kind==LocalQuestDungeonEventKind.DungeonCleared))
             {next[0]--;changed=true;}

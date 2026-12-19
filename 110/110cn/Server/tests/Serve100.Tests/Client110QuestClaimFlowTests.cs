@@ -8,6 +8,12 @@ internal static class Client110QuestClaimFlowTests
 {
     public static IEnumerable<(string, Func<Task>)> Cases()
     {
+        yield return ("110CN B131 quest room cannot borrow a lower difficulty from another destination",
+            () => RoomDifficulty(123, 1, false));
+        yield return ("110CN B131 quest room accepts its own minimum difficulty",
+            () => RoomDifficulty(123, 2, true));
+        yield return ("110CN B131 quest room preserves a separate unrestricted destination",
+            () => RoomDifficulty(124, 0, true));
         yield return ("110CN B115 quest hidden child preserves level based experience for its own claim",
             () => TownChild(125, q => q));
         yield return ("110CN B115 quest hidden child preserves percentage experience for its own claim",
@@ -85,6 +91,23 @@ internal static class Client110QuestClaimFlowTests
             Client110Verified = true,
             Kind = talk ? LocalQuestKind.SeekAndMeetNpc : LocalQuestKind.Seeking
         };
+
+    private static Task RoomDifficulty(int dungeon, int difficulty, bool eligible)
+    {
+        var quest = LocalQuestCatalog.Parse(7011, LocalGameplayRulesTests.MeetNpc) with
+        {
+            Client110Verified = true, Kind = LocalQuestKind.ClearMap, Data = [701],
+            DestinationDungeons = [123, 124], DestinationRequirements = [new(123, 2), new(124, -1)]
+        };
+        var catalog = new LocalGameplayRulesTests.QuestCatalog(quest);
+        var assets = new LocalAssetsSnapshot(Guid.NewGuid(), 1, 1, 0, []);
+        var active = LocalQuestsRules.Accept(QuestCharacter(), assets, quest, catalog);
+        var result = LocalQuestsRules.AdvanceDungeon(active, assets,
+            new("room", dungeon, LocalQuestDungeonEventKind.RoomCleared, MapId: 701, Difficulty: difficulty), catalog);
+        Check.Equal(eligible ? 0u : 1u, LocalQuestsRules.Remaining(result, assets, quest, catalog));
+        Check.Equal(eligible, result.Gameplay.Quests.Active[quest.Id].Receipts.Contains("room"));
+        return Task.CompletedTask;
+    }
 
     private static LocalCharacter QuestCharacter()
         => new(1, 0, "Collection", 0, 22, 1, 0, new(ImmutableDictionary<string, long>.Empty),
