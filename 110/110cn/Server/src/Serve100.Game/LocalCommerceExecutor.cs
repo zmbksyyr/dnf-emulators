@@ -819,6 +819,8 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                         disassemblySource=null;
                         var row=LocalItemRules.All(before).SingleOrDefault(a=>a.Location==0 && a.Slot==slot)??throw new InvalidDataException("Disassembly source is absent");
                         disassemblySource=LocalDisassemblySource.From(row);
+                        if(!LocalItemQuickSlots.OpenInventory(row,before))
+                            throw new InvalidDataException("Disassembly equipment slot is not open");
                         if(row.Attributes.DisjointRestricted)throw new InvalidDataException("Acquired equipment forbids disassembly");
                         if(row.Attributes.Amalgamation is not null)throw new InvalidDataException("Fused equipment must be separated before disassembly");
                         bool machine=dis.Assistant is not null && row.Attributes.HasUnidentifiedAmplification;

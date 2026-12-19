@@ -30,6 +30,10 @@ public static class Client110EquipmentBookTests
             FusionAndSeparation1738_1739Flow);
         yield return ("110CN MistGear anti-dupe: Group 19 transfer clears source IsMistGear, blocks C1561/fused disassembly & yields exactly 1x 10344903 for pure MistGear",
             MistGearDisassemblyAndTransferAntiDupeGuards);
+        yield return ("110CN B93 craft NPC disassembly refuses the entire batch across the open bag boundary", () => DisassemblySlots(0, false));
+        yield return ("110CN B93 craft salvage preview excludes unopened equipment", () => DisassemblySlots(0, true));
+        yield return ("110CN B93 craft salvage owner checks the current expansion even with matching UIDs", SalvageSlotProof);
+        yield return ("110CN B93 craft expanded equipment slots can be previewed and disassembled together", () => DisassemblySlots(8, true));
         yield return ("110CN Bakal fusion weapon full suite: C2074 craft, C2075 option change, C2091/C2092 flame roll/apply & C1903 auto-roll (7B/9B)",
             BakalWeaponFullSuiteFlow);
         yield return ("110CN real Script.pvf end-to-end verification for Equipment Book catalogs & texture substitutions",
@@ -718,6 +722,60 @@ public static class Client110EquipmentBookTests
         Check.Equal(LocalMistGearRules.MistGearPartTemplateId, batch.Grants.Single().TemplateId);
         var repeat = (LocalCommerceOutcome)(await session.SubmitAsync(new LocalDisassembleCommand(10, 0, ushort.MaxValue, 1, [12, 13]))).Outcome!;
         Check.Equal(LocalCommerceStatus.Rejected, repeat.Result);
+    }
+
+    private static Task SalvageSlotProof()
+    {
+        var account = ReadyAccount();
+        var channel = new LocalChannelState(LocalChannelKind.Town, true);
+        var gear = MakeEquip(101001101, 0, 41, LocalItemKind.Weapon, 12, 105);
+        var before = MakeAssets(account, 0, gear) with { BagExpansion = 8 };
+        var selection = new LocalSalvageSelection(Guid.NewGuid(),
+            new(account.Account, account.OwnerGuid, account.Epoch, account.Selected!.Id, channel.SelectionGeneration),
+            before.Revision, before.AccountRevision, [gear.InstanceId]);
+        var request = new LocalDisassembleCommand(1, 0, ushort.MaxValue, 30, [41]) { Assistant = selection };
+        Check.True(selection.Matches(request, account, channel, before));
+        Check.False(selection.Matches(request, account, channel, before with { BagExpansion = 0 }));
+        return Task.CompletedTask;
+    }
+
+    private static async Task DisassemblySlots(ushort expansion, bool preview)
+    {
+        var store = new InMemoryCommerceStore();
+        var templates = new MapTemplates(new() { [3037] = StackTemplate(3037) });
+        await using var session = new GameSession(8,
+            new LocalCommerceExecutor(store, new MinimalMistCommerceCatalog(), templates, new SeedOnlyExecutor()));
+        var account = ReadyAccount() with { OwnerGuid = session.Id };
+        var armor = MakeEquip(100051109, 0, 40, LocalItemKind.Equipment, 14, 105);
+        var weapon = MakeEquip(101001101, 0, 41, LocalItemKind.Weapon, 12, 105);
+        var before = MakeAssets(account, 0, armor, weapon) with { BagExpansion = expansion };
+        LocalAssetsRules.Validate(before, account);
+        store.Seed(session.Id, before);
+        await session.SubmitAsync(new MistSeedCommand([account, before, new LocalChannelState(LocalChannelKind.Town, true)]));
+        if (preview)
+        {
+            var context = new RouteContext(session, (_, _) => ValueTask.CompletedTask, (_, _) => ValueTask.CompletedTask)
+                { Client110Bridge = true, AuthenticatedAccount = account.Account };
+            var list = await DanjinAssistant.ExecuteAsync(context, account.Account, new("salvageList"), default,
+                new SalvageCatalog(_ => ("Gear", 4), _ => "Cubes", () => null));
+            Check.Equal("Ready", list.State);
+            ushort[] eligible = expansion == 0 ? [40] : [40, 41];
+            Check.True(list.Equipment!.Select(x => x.Slot).SequenceEqual(eligible));
+            if (expansion == 0) Check.Equal("背包格未开放", list.Protected!.Single().Reason);
+        }
+        var result = (LocalCommerceOutcome)(await session.SubmitAsync(
+            new LocalDisassembleCommand(1, 0, ushort.MaxValue, 30, [40, 41]))).Outcome!;
+        var saved = await store.ReadAssetsAsync(account, default);
+        if (expansion == 0)
+        {
+            Check.Equal(LocalCommerceStatus.Rejected, result.Result);
+            Check.True(LocalItemRules.SameAssets(before, saved));
+        }
+        else
+        {
+            Check.Equal(LocalCommerceStatus.Disassembled, result.Result);
+            Check.True(LocalItemRules.All(saved).Single() is { Template.TemplateId: 3037, Count: 20 });
+        }
     }
 
     private sealed record MistSeedCommand(ImmutableArray<IModuleState> States) : SessionCommand;
