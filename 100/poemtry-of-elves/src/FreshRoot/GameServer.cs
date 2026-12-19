@@ -2357,6 +2357,10 @@ public sealed partial class GameServer
         case 316 when s.Selected!=null && Packets.RetainGateRoom(s.DungeonId,s.SirocoChainQuest) && s.LoadedStoryRooms.Contains(s.MapId) && body.Length==7 && body[0] is 1 or 2 or 3 && BitConverter.ToUInt32(body,1)==61235 && (s.Phase=="Dungeon" || (s.Phase=="Town" && body[0]==3)):
             await SendAsync(stream,s,1,316,Packets.Ack(),"ghent-at5t-operation316");
             break;
+        case 829 when s.Selected!=null && Packets.RetainGateRoom(s.DungeonId,s.SirocoChainQuest) && s.LoadedStoryRooms.Contains(s.MapId) && s.MapId is 92270 or 92271 or 92291 && s.Phase is "Dungeon" or "Town":
+            _log.Write($"DIAG ghent-at5t-interact829 char={s.Selected.Id} map={s.MapId} length={body.Length} data={Convert.ToHexString(body)}");
+            await SendAsync(stream,s,1,829,Packets.Ack(),"ghent-at5t-interact829");
+            break;
         case 1786: await HandleBeastAsync(stream,s,body);break;
         case 1782: case 1783: case 1784: case 1822: case 1823: case 1891: await HandleMiangPacketAsync(stream,s,remote,op,body);break;
         case 817: case 823: case 826: await HandleMedalGemAsync(stream,s,op,body);break;
