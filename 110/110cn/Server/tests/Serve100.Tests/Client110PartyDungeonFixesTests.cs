@@ -39,6 +39,10 @@ internal static partial class Client110PartyDungeonFixesTests
         yield return ("110CN B56 party queued C11 approval cannot admit a repeat applicant", () => QueuedApplicationAnswer(true, true));
         yield return ("110CN B56 party queued C11 refusal cannot consume a repeat application", () => QueuedApplicationAnswer(false, true));
         yield return ("110CN B56 party queued C11 approval survives an identical C10 replay", () => QueuedApplicationAnswer(true, false));
+        yield return ("110CN B61 party queued C121 cannot transfer leadership to a replacement", () => QueuedLeadership(HandoffChange.Replaced));
+        yield return ("110CN B61 party queued C121 cannot target a member who rejoined the same slot", () => QueuedLeadership(HandoffChange.Rejoined));
+        yield return ("110CN B61 party queued C121 cannot borrow a later promotion", () => QueuedLeadership(HandoffChange.Promoted));
+        yield return ("110CN B61 party unchanged C121 updates all peers and invalidates the old leader's invitation", () => QueuedLeadership(HandoffChange.None));
         yield return ("110CN PartyGuard whitelists C1709/read-only commands, allows ch88 special-channel consumables, and returns typed refusals without N488 throws",
             GuardWhitelistsBenignCommandsAndAllowsClient110SpecialChannelConsumables);
         yield return ("110CN Shared dungeon C43 pickup maps 16-bit SceneSlot to 32-bit ObjectKey and silently rejects stale slots with error 21",
@@ -374,6 +378,70 @@ internal static partial class Client110PartyDungeonFixesTests
         Check.Equal(LocalDungeonPhase.Loading, f.Coordinator.For(f.Leader)!.Run.Phase);
         await f.SendAsync(1, 37, new byte[8], 604);
         Check.Equal(LocalDungeonPhase.Ready, f.Coordinator.For(f.Leader)!.Run.Phase);
+    }
+
+    private enum HandoffChange { None, Replaced, Rejoined, Promoted }
+
+    private static async Task QueuedLeadership(HandoffChange change)
+    {
+        await using var f = await MultiPartyDungeonFixture.CreateAsync(4, false);
+        var world = f.Core.World;
+        bool promoted = change == HandoffChange.Promoted;
+        int actor = promoted ? 1 : 0;
+        byte target = promoted ? (byte)2 : (byte)1;
+        var candidate = f.Players[3].Identity;
+        Check.True((await world.LeaveAsync(candidate)).Accepted);
+        if (!promoted) Check.True((await world.LeaveAsync(f.Players[2].Identity)).Accepted);
+        var endpoint = new PacketWriter().U8(1).Raw([127, 0, 0, 1]).Raw([127, 0, 0, 1])
+            .U8(0x27).U8(0x10).U32(1500).Block("mac110test12"u8).Bytes();
+        for (int i = 0; i < 3; i++) await f.SendAsync(i, 2, endpoint, (ushort)(760 + i));
+        f.ClearFrames();
+        var requester = f.Players[actor].Identity;
+        var original = world.For(requester)!;
+        var gate = LocalSessionProjectionGate.ForParty(original.Generation);
+        await gate.WaitAsync();
+        Task<RouteResult> pending;
+        LocalPartyRoster current;
+        LocalPartyInvitation invitation;
+        try
+        {
+            pending = f.SendAsync(actor, LocalPartyPeerPackets.TransferLeaderOpcode, [target], 764).AsTask();
+            Check.False(pending.IsCompleted);
+            if (promoted)
+                Check.True((await world.LeaveAsync(f.Leader)).Accepted);
+            else if (change is HandoffChange.Replaced or HandoffChange.Rejoined)
+            {
+                Check.True((await world.LeaveAsync(f.Players[1].Identity)).Accepted);
+                var joining = f.Players[change == HandoffChange.Replaced ? 2 : 1].Identity;
+                Check.True((await world.InviteAsync(requester, joining, 1)).Accepted);
+                Check.True((await world.AnswerAsync(joining, requester.Character, true)).Accepted);
+                Check.Equal(joining, world.For(requester)!.Members.Single(m => m.Slot == target).Identity);
+            }
+            current = world.For(requester)!;
+            Check.Equal(original.Generation, current.Generation);
+            Check.Equal(requester.Session.Id, current.Leader);
+            // A real transfer retires the leader's pending invitations, but a stale one must not.
+            invitation = (await world.InviteAsync(requester, candidate, 2)).Invitation!;
+            Check.True(world.Pending(invitation));
+        }
+        finally { gate.Release(); }
+        var result = await pending.WaitAsync(TimeSpan.FromSeconds(5));
+        if (change != HandoffChange.None)
+        {
+            Check.Equal("LocalPartyRejected", result.Outcome);
+            Check.True(ReferenceEquals(current, world.For(requester)) && world.Pending(invitation));
+            Check.True(f.Sent[actor].Single() is { Class: 0, Opcode: 488 });
+            Check.True(f.Sent.Where((_, i) => i != actor).All(list => list.Count == 0));
+            return;
+        }
+        Check.Equal("LocalPartyLeaderTransferred", result.Outcome);
+        Check.Equal(f.Players[1].Session.Id, world.For(requester)!.Leader);
+        Check.False(world.Pending(invitation));
+        foreach (int i in new[] { 0, 1 })
+        {
+            Check.Equal(1, f.Sent[i].Count(p => p.Class == 0 && p.Opcode == 9));
+            Check.Bytes([target], f.Sent[i].Single(p => p.Class == 0 && p.Opcode == 26).Body);
+        }
     }
 
     private static async Task QueuedApplicationAnswer(bool accept, bool replace)
