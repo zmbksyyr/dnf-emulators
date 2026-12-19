@@ -9,6 +9,12 @@ internal static class QuestTicketRuleTests
     private const string Hash="0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF";
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return("110CN B134 quest ticket rejects an unfinished external prerequisite above its level cap",
+            ()=>OutsideLevel(51,false));
+        yield return("110CN B134 quest ticket may substitute at the external prerequisite level cap",
+            ()=>OutsideLevel(50,false));
+        yield return("110CN B134 quest ticket respects an already cleared prerequisite after leveling",
+            ()=>OutsideLevel(51,true));
         yield return("110CN B113 quest ticket historical fixed stamp honors disabled fixed deadlines",
             ()=>TicketLifetime(relative:false,disableAll:false,allowed:true));
         yield return("110CN B113 quest ticket historical period honors disabled item lifetimes",
@@ -39,6 +45,28 @@ internal static class QuestTicketRuleTests
 
     private sealed class VisibilityCatalog(params LocalQuestTicketQuestDefinition[] rows):ILocalQuestTicketCatalog
     {public ImmutableArray<LocalQuestTicketQuestDefinition> TicketQuests=>rows.ToImmutableArray();}
+    private static Task OutsideLevel(byte level,bool previouslyCleared)
+    {
+        var outside=Quest(1000,10,"epic") with {MaximumLevel=50};
+        var target=Quest(676,40) with {Required=[[1000]]};
+        var ticket=Ticket(LocalQuestTicketKind.AnyQuest,target.Id);
+        var actor=Character(level);
+        if(previouslyCleared)
+        {
+            var quests=actor.Gameplay.Quests;
+            actor=actor with {Gameplay=actor.Gameplay with {Quests=quests with {Cleared=quests.Cleared.Add(outside.Id,1)}}};
+        }
+        if(!previouslyCleared&&level>outside.MaximumLevel)
+            Check.Throws<InvalidDataException>(()=>Complete(actor,ticket,target,outside));
+        else
+        {
+            var result=Complete(actor,ticket,target,outside);
+            Check.True(result.Completed.SequenceEqual(new[]{target.Id}));
+            Check.Equal(previouslyCleared,result.Character.Gameplay.Quests.Cleared.ContainsKey(outside.Id));
+        }
+        return Task.CompletedTask;
+    }
+
     private static Task TicketLifetime(bool relative,bool disableAll,bool allowed)
     {
         var ticket=Ticket(LocalQuestTicketKind.AnyQuest,5000);
