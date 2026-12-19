@@ -43,6 +43,10 @@ public static class Client110SocialModule
 
     public static bool IsSeriaPrivateRoom(uint town, uint area) => town == 38 && area == 1;
 
+    private static bool HiddenTown(LocalChannelState? channel, LocalCharacter actor)
+        => IsSeriaPrivateRoom(actor.Town, actor.Area) || channel is { PendingPlacement: true }
+            || channel is { Kind: LocalChannelKind.SpecialLobby } && actor.Area == 0 && actor.Town != 79;
+
     public static bool IsClient110LegionWaitingArea(int channelId, uint area)
         => LocalSpecialChannelRules.IsClient110LegionOrPreBakal(channelId) && area is >= 2 and < byte.MaxValue - 1;
 
@@ -291,7 +295,8 @@ public static class Client110SocialModule
                 continue;
 
             var snapshot = peer.Session.Snapshot;
-            if (CaptureReady(peer, snapshot, requireTownScene: true) is { } character)
+            if (CaptureReady(peer, snapshot, requireTownScene: true) is { } character
+                && !HiddenTown(snapshot.Get<LocalChannelState>(), character))
                 result.Add(new(peer, character, TownIdentity.Capture(snapshot, character)));
         }
 
@@ -355,6 +360,7 @@ public static class Client110SocialModule
 
         var snapshot = context.Session.Snapshot;
         if (CaptureReady(context, snapshot, requireTownScene: true) is not { } current
+            || HiddenTown(snapshot.Get<LocalChannelState>(), current)
             || TownIdentity.Capture(snapshot, current) != expected
             || current.Town != town
             || current.Area != area)
@@ -685,8 +691,7 @@ public static class Client110SocialModule
         LocalPartyWorld? parties, Client110BakalRaidModule.Client110BakalRaidCoordinator? bakalRaid, LocalRaidRecruiting? raids)
     {
         var channel = snapshot.Get<LocalChannelState>();
-        if (IsSeriaPrivateRoom(actor.Town, actor.Area) || channel is { PendingPlacement: true }
-            || channel is { Kind: LocalChannelKind.SpecialLobby } && actor.Area == 0 && actor.Town != 79)
+        if (HiddenTown(channel, actor))
             return null;
         if (OculusGroup(snapshot, actor) is { } oculus)
             return oculus == Guid.Empty ? null : new(actor.Town, actor.Area, oculus, null);
@@ -1591,7 +1596,7 @@ public static class Client110SocialModule
 
             // 若离开原先所在的室外公共城镇或准备房间/营地：同角色切房间发 N23 移除模型并保留队伍，仅真正离场发 N6。
             if (before is not null
-                && !IsSeriaPrivateRoom(before.Town, before.Area)
+                && !HiddenTown(beforeSnapshot.Get<LocalChannelState>(), before)
                 && (after is null || after.Id != before.Id || after.Town != before.Town || after.Area != before.Area))
             {
                 NotifyLeave(otherPeers, context.ChannelId, before.Town, before.Area, before.Id,
@@ -1600,7 +1605,7 @@ public static class Client110SocialModule
             }
 
             if (after is null
-                || IsSeriaPrivateRoom(after.Town, after.Area)
+                || HiddenTown(afterSnapshot.Get<LocalChannelState>(), after)
                 || (!recoveredToTown
                     && result.Outcome is "LocalEntryRejected" or "LocalEntryPositionIgnored" or "LocalEntryLobbyMovementIgnored"
                         or "Client110TeleportRejected" or "Client110TeleportPersistenceFailure"
@@ -1635,7 +1640,11 @@ public static class Client110SocialModule
 
             // 选图退出(C132)或副本回城(C42/C72/死亡超时)后，客户端由 N23+N24(仅自己) 回到城镇并经首次 C35/C623 解除
             // LocalTownRecovery 屏障；此时必须与进城/切区同等触发双向同屏重投影，防止队友/同图玩家隐身消失。
-            if (recoveredToTown
+            // An inventory request can finish recovery before the first lobby movement confirms placement.
+            bool placedInLobby = packet.Opcode is PositionCommandOpcode or LocalEntryPackets.MotionOpcode
+                && beforeSnapshot.Get<LocalChannelState>() is { Kind: LocalChannelKind.SpecialLobby, PendingPlacement: true }
+                && afterSnapshot.Get<LocalChannelState>() is { Kind: LocalChannelKind.SpecialLobby, PendingPlacement: false };
+            if (recoveredToTown || placedInLobby
                 || packet.Opcode is LocalEntryPackets.SyncOpcode
                 or LocalEntryPackets.BootstrapOpcode
                 or LocalEntryPackets.TownChangeOpcode

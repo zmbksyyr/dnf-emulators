@@ -31,6 +31,11 @@ public static class Client110HostM5Tests
 
     public static IEnumerable<(string, Func<Task>)> Cases()
     {
+        yield return ("110CN B119 town Weiyang first placement restores both peers after early recovery",()=>WeiyangPlacement(true));
+        yield return ("110CN B119 town Weiyang subsequent movement does not repeat lobby rosters",()=>WeiyangPlacement(false));
+        yield return ("110CN B119 town special channel private gate hides movement and departures",()=>LobbyVisibility(0,false));
+        yield return ("110CN B119 town pending lobby placement cannot receive persisted-town movement",()=>LobbyVisibility(1,true));
+        yield return ("110CN B119 town public lobby still receives movement and departure",()=>LobbyVisibility(1,false));
         yield return ("110CN Host M5 C17 plain chat broadcasts +4B N12 to self and same-scene peers without cross-scene leakage", PlainChatBroadcastsPlus4ByteN12);
         yield return ("110CN B7 social C17 area excludes a same-character reselection during ACK", () => ChatBeforeSelf(3, false));
         yield return ("110CN B7 social C416 area excludes late arrivals during self echo", () => ChatBeforeSelf(3, true));
@@ -759,6 +764,87 @@ public static class Client110HostM5Tests
         }
         Check.Equal(0, fixture.Frames[otherTown.Session].Count);
         Check.Equal(0, fixture.Frames[otherChannel.Session].Count);
+    }
+
+    private sealed class WeiyangMove : IFrameHandler
+    {
+        public async ValueTask<RouteResult> HandleAsync(WirePacket packet, RouteContext context, CancellationToken token)
+        {
+            var snapshot = context.Session.Snapshot;
+            var account = snapshot.Get<LocalAccountSnapshot>()!;
+            var channel = snapshot.Get<LocalChannelState>()!;
+            CommandEffect effect;
+            if (packet.Opcode == 35)
+            {
+                var pos = LocalEntryPackets.ReadPositionRequest(packet.Body);
+                effect = LocalSpecialChannelRules.Move(account, channel, pos.X, pos.Y, null, placement: pos.GridDirection == 5);
+            }
+            else
+            {
+                var motion = LocalEntryPackets.ReadMotionRequest(packet.Body);
+                effect = LocalSpecialChannelRules.Move(account, channel, motion.X, motion.Y, null);
+            }
+            var move = (LocalEntryOutcome)effect.Outcome!;
+            Check.Equal(LocalEntryStatus.SpecialLobbyMovement, move.Status);
+            await context.Session.SubmitAsync(new SetStateCommand(account, move.Channel), token);
+            return new("LocalEntrySpecialLobbyMovement");
+        }
+    }
+
+    private static async Task WeiyangPlacement(bool pending)
+    {
+        foreach (ushort opcode in new ushort[] { 35, LocalEntryPackets.MotionOpcode })
+        {
+            await using var fixture = new HostM5Fixture();
+            var lobby = new LocalChannelState(LocalChannelKind.SpecialLobby, Ready: true,
+                Position: new LocalTownPoint(126, 2, 500, 220, 5))
+            {
+                SpecialChannelId = 69, RelaxedClient110Admission = true, SelectionGeneration = 1
+            };
+            // Inventory actions can clear LocalTownRecovery while the channel still awaits placement.
+            var actor = await fixture.AddPeerAsync(53, "未央甲", 38, 1, 69, LocalEntryPhase.Selected,
+                customChannel: lobby with { PendingPlacement = pending });
+            var peer = await fixture.AddPeerAsync(54, "未央乙", 38, 1, 69, LocalEntryPhase.Selected, customChannel: lobby);
+            var body = opcode == 35 ? C35Body(512, 221, 3) : C623Body(512, 221, 3);
+            var handler = Client110SocialModule.WrapVisibility(new WeiyangMove());
+            await handler.HandleAsync(ClientPacket(opcode, body), actor, default);
+            Check.True(actor.Session.Snapshot.Get<LocalChannelState>() is { PendingPlacement: false });
+            if (pending)
+            {
+                foreach (var session in new[] { actor.Session, peer.Session })
+                    Check.True(fixture.Frames[session].Select(p => p.Opcode).SequenceEqual(new ushort[] { 2, 23 }));
+            }
+            else
+            {
+                Check.Equal(0, fixture.Frames[actor.Session].Count);
+                Check.Equal(opcode == 35 ? (ushort)22 : (ushort)546, fixture.Frames[peer.Session].Single().Opcode);
+            }
+        }
+    }
+
+    private static async Task LobbyVisibility(ushort area,bool pending)
+    {
+        await using var fixture = new HostM5Fixture();
+        var lobby = new LocalChannelState(LocalChannelKind.SpecialLobby, Ready: true,
+            Position: new LocalTownPoint(146, area, 500, 220, 5))
+        {
+            SpecialChannelId = 81, RelaxedClient110Admission = true, SelectionGeneration = 1
+        };
+        var viewerState = pending ? lobby with
+        {
+            PendingPlacement = true, Position = new LocalTownPoint(146, 0, 562, 234, 5)
+        } : lobby;
+        var actor = await fixture.AddPeerAsync(51, "军团甲", 146, area, 81, LocalEntryPhase.Selected, customChannel: lobby);
+        var viewer = await fixture.AddPeerAsync(52, "军团乙", 146, area, 81, LocalEntryPhase.Selected, customChannel: viewerState);
+        await fixture.DispatchAsync(actor, 35, C35Body(512, 221, 3));
+        await fixture.DispatchAsync(actor, LocalEntryPackets.ReturnOpcode, []);
+        var frames = fixture.Frames[viewer.Session];
+        Check.Equal(area == 0 || pending ? 0 : 2, frames.Count);
+        if (frames.Count > 0)
+        {
+            Check.Equal(LocalEntryPackets.PositionOpcode, frames[0].Opcode);
+            Check.Equal((ushort)6, frames[1].Opcode);
+        }
     }
 
     private static async Task DeferredTownAudience()
