@@ -17,6 +17,7 @@ public sealed record LocalAdventureProfile(string Name,uint Created,long Experie
     public uint Honor {get;init;}
     public uint Valor {get;init;}
     public uint Days {get;init;}
+    public LocalAdventureArad Arad {get;init;}=new();
     public ImmutableDictionary<uint,uint> Purchases {get;init;}=ImmutableDictionary<uint,uint>.Empty;
     public ImmutableDictionary<(byte Job,byte Branch),uint> Selections {get;init;}=ImmutableDictionary<(byte,byte),uint>.Empty;
     public ImmutableDictionary<ushort,uint> Characters {get;init;}=ImmutableDictionary<ushort,uint>.Empty;
@@ -57,15 +58,26 @@ public sealed class LocalAdventurePlan
     public LocalAdventureCommand Command {get;}
     public LocalMercenaryResult Result {get;}
     public LocalAssetsSnapshot Assets {get;}
-    private LocalAdventurePlan(LocalAdventureProfile before,LocalAdventureCommand command,LocalMercenaryResult result,LocalAssetsSnapshot assets)
-        =>(Before,Command,Result,Assets)=(before,command,result,assets);
+    public LocalAdventureArad? Arad {get;}
+    public bool AradChanged=>Arad is not null&&!Arad.Traits.SequenceEqual(Before.Arad.Traits);
+    private LocalAdventurePlan(LocalAdventureProfile before,LocalAdventureCommand command,LocalMercenaryResult result,
+        LocalAssetsSnapshot assets,LocalAdventureArad? arad)
+        =>(Before,Command,Result,Assets,Arad)=(before,command,result,assets,arad);
     internal static LocalAdventurePlan? Create(LocalAdventureProfile profile,
-        LocalAssetsSnapshot before,LocalAdventureCommand command,LocalMercenaryRules rules,DateTimeOffset now)
+        LocalAssetsSnapshot before,LocalAdventureCommand command,LocalMercenaryRules? rules,DateTimeOffset now)
     {
+        if(command.Opcode==LocalAdventureAradRules.Opcode)
+        {
+            var arad=LocalAdventureAradRules.Apply(profile.Arad,command.Argument);
+            if(arad is null)return null;
+            var unchanged=new LocalMercenaryResult(profile.Mercenary,checked((uint)before.Gold),0,[]);
+            return new(profile,command,unchanged,before,arad);
+        }
+        if(rules is null)return null;
         var state=profile.Mercenary;
         var result=LocalMercenary.Apply(state,command.Opcode,command.Argument,checked((uint)before.Gold),now,rules);
         if(result is null)return null;
-        return new(profile,command,result,before with {Gold=result.Gold});
+        return new(profile,command,result,before with {Gold=result.Gold},null);
     }
 }
 
@@ -94,8 +106,10 @@ public sealed class LocalAdventureExecutor(ILocalAdventureStore store,LocalMerce
             }
             var request=(LocalAdventureCommand)command;
             bool overview=request.Opcode is 1331 or 1395 or 1468;
+            bool traits=request.Opcode==LocalAdventureAradRules.Opcode;
             if(request.Opcode==1395&&request.Argument!=character.Id)return Reject("Actor");
-            if(!overview&&(rules is null||request.Opcode is not (1800 or 1801 or 1805 or 1406)
+            if(!overview&&(request.Opcode is not (1800 or 1801 or 1805 or 1406 or LocalAdventureAradRules.Opcode)
+                ||!traits&&rules is null
                 ||account.Phase!=LocalEntryPhase.TownReady
                 ||channel?.Kind is LocalChannelKind.FreeDuel or LocalChannelKind.RankedDuel
                 ||context.Snapshot.Get<LocalDungeonState>() is {Phase:not LocalDungeonPhase.Idle}
@@ -119,7 +133,9 @@ public sealed class LocalAdventureExecutor(ILocalAdventureStore store,LocalMerce
             var plan=LocalAdventurePlan.Create(profile,assets,request,rules!,now);
             if(plan is null)return Reject("Requirements");
             var result=plan.Result;
-            var next=profile with {Mercenary=result.State};
+            var next=profile with {Mercenary=result.State,Arad=plan.Arad??profile.Arad};
+            if(traits&&!plan.AradChanged)
+                return new("LocalAdventure",new LocalAdventureOutcome(true,account,next,assets,result));
             if(request.Opcode==1800||request.Opcode==1805&&result.State.LoginDay==profile.Mercenary.LoginDay)
                 return new("LocalAdventure",new LocalAdventureOutcome(true,account,next,assets,result));
             var write=await store.PrepareAdventureAsync(account,assets,plan,token);

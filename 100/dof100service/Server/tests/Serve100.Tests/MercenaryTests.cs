@@ -12,6 +12,7 @@ internal static class MercenaryTests
         yield return("Mercenary request tails, recruitment rows and native status order",Packets);
         yield return("Mercenary token, ruby, gold and free recruitment rules preserve refused state",Recruitment);
         yield return("Mercenary native document retains other roles, calendar fields and active records",NativeDocument);
+        yield return("Adventure trait rules support captured stamina level one and initialize only",Traits);
     }
 
     public static IEnumerable<(string,Func<Task>)> FullCases()
@@ -132,6 +133,35 @@ internal static class MercenaryTests
         Check.Equal(852,saved.GetProperty("Roles")[0].GetProperty("Character").GetInt32());
         Check.Equal(6,saved.GetProperty("Roles")[1].GetProperty("Template").GetInt32());
         Check.Equal(912L,saved.GetProperty("Roles")[1].GetProperty("ReadyAt").GetInt64());
+        return Task.CompletedTask;
+    }
+
+    private static Task Traits()
+    {
+        var empty=new LocalAdventureArad();
+        Check.Equal(0L,empty.Points);
+        Check.True(empty.Traits.SequenceEqual([0,0,0,0]));
+        var applied=LocalAdventureAradRules.Apply(empty,1)!;
+        Check.True(applied.Traits.SequenceEqual([1,0,0,0]));
+        Check.Equal(1L,applied.Points);
+        Check.True(LocalAdventureAradRules.Apply(applied,1)==null);
+        foreach(int argument in new[]{-1,0,2,3,5})Check.True(LocalAdventureAradRules.Apply(empty,argument)==null);
+        var initialized=LocalAdventureAradRules.Apply(applied,4)!;
+        Check.True(initialized.Traits.SequenceEqual([0,0,0,0]));
+        Check.Equal(0L,LocalAdventureAradRules.Apply(initialized,4)!.Points);
+        // Unknown top-level fields survive apply and initialize; only Traits is replaced.
+        var native=JsonSerializer.Deserialize<LocalAdventureArad>(
+            """{"Traits":[1,0,0,0],"Other":{"Nested":[1,2]},"Season":7}""")!;
+        var reset=JsonSerializer.SerializeToElement(LocalAdventureAradRules.Apply(native,4)!);
+        Check.Equal(0,reset.GetProperty("Traits")[0].GetInt32());
+        Check.Equal(7,reset.GetProperty("Season").GetInt32());
+        Check.Equal(2,reset.GetProperty("Other").GetProperty("Nested")[1].GetInt32());
+        var missing=JsonSerializer.Deserialize<LocalAdventureArad>("""{"Other":5}""")!;
+        Check.Equal(4,LocalAdventureArad.Normalize(missing).Traits.Length);
+        Check.Equal(0L,LocalAdventureArad.Normalize(missing).Points);
+        Check.Equal(5,JsonSerializer.SerializeToElement(LocalAdventureArad.Normalize(missing)).GetProperty("Other").GetInt32());
+        Check.Throws<InvalidDataException>(()=>LocalAdventureArad.Normalize(new LocalAdventureArad{Traits=[0,0,0]}));
+        Check.Throws<InvalidDataException>(()=>_=new LocalAdventureArad{Traits=[0,-1,0,0]}.Points);
         return Task.CompletedTask;
     }
 

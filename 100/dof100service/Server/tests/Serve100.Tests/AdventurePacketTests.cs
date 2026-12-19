@@ -13,6 +13,7 @@ internal static class AdventurePacketTests
         yield return("Adventure 1337 absolute level experience and capsule progress",Progress);
         yield return("Adventure 1468 candidate row and empty result",Candidates);
         yield return("Adventure 433 expedition state keeps 112 template and projects one idle candidate",Expedition);
+        yield return("Adventure 1795 trait apply, initialize and 1878 state boundaries",Traits);
     }
 
     private static Task Requests()
@@ -92,6 +93,32 @@ internal static class AdventurePacketTests
         Check.True(!LocalAdventurePackets.CanList(new string('月',15)));
         Check.Throws<ProtocolException>(()=>LocalAdventurePackets.CandidatesReply([first with {Name="xx\0"}]));
         Check.Throws<ProtocolException>(()=>LocalAdventurePackets.CandidatesReply(Enumerable.Repeat(first,101).ToArray()));
+        return Task.CompletedTask;
+    }
+
+    private static Task Traits()
+    {
+        byte[] apply=Convert.FromHexString("00000000010000000000000000000000");
+        byte[] initialize=Convert.FromHexString("04000000000000000000000000000000");
+        Check.Equal(1,LocalAdventurePackets.ReadTraits(apply));
+        Check.Equal(4,LocalAdventurePackets.ReadTraits(initialize));
+        var mutated=(byte[])apply.Clone();mutated[0]=1;
+        var tail=(byte[])apply.Clone();tail[15]=1;
+        var wrongLevel=(byte[])apply.Clone();wrongLevel[4]=2;
+        var wrongInit=(byte[])initialize.Clone();wrongInit[4]=1;
+        foreach(var bad in new byte[][]{[],[0],apply[..15],apply[..8],apply.Concat(new byte[1]).ToArray(),
+            new byte[16],mutated,tail,wrongLevel,wrongInit})
+            Check.Throws<ProtocolException>(()=>LocalAdventurePackets.ReadTraits(bad));
+        Check.Bytes(Convert.FromHexString("01000000000000000000000000000000"),LocalAdventurePackets.TraitsReply(1));
+        Check.Bytes(Convert.FromHexString("01040000000000000000000000000000"),LocalAdventurePackets.TraitsReply(4));
+        Check.Bytes(new byte[16],LocalAdventurePackets.TraitsReply(0,false));
+        Check.Throws<ProtocolException>(()=>LocalAdventurePackets.TraitsReply(0));
+        // The native codec zero-pads the 12-byte logical body to the captured 16-byte wire block.
+        Check.Bytes(Convert.FromHexString("040000000000000000000000"),LocalMercenaryPackets.TraitState(0));
+        Check.Bytes(Convert.FromHexString("030000000100000000000000"),LocalMercenaryPackets.TraitState(1));
+        Check.Throws<ProtocolException>(()=>LocalMercenaryPackets.TraitState(-1));
+        var frames=LocalMercenaryPackets.State([],0,0,false,[],2000000000,true,1);
+        Check.Bytes(Convert.FromHexString("030000000100000000000000"),frames.Single(f=>f.Op==1878).Body);
         return Task.CompletedTask;
     }
 

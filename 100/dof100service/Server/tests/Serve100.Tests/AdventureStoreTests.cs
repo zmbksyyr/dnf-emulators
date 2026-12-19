@@ -19,6 +19,8 @@ internal static partial class AdventureStoreTests
         yield return("Adventure imported purchase quota is retained once and never credited as currency",ImportedQuota);
         yield return("Adventure players gold and mercenary document rollback on discard and native trigger failure",Gold);
         yield return("Adventure gold eleven recruit advances Battle Pass mission 3 atomically and after ACK",BattlePassRecruit);
+        yield return("Adventure trait apply, initialize, rollback and relogin persist only adventure_arad Traits",Traits);
+        yield return("Adventure native 1795 frames, relogin 1878 restore and initialization order",NativeTraits);
     }
 
     // One possible unit and grade make the number of duplicates independent of RNG.
@@ -217,5 +219,60 @@ internal static partial class AdventureStoreTests
         var restored=await s.Read();
         Check.Equal((1,1,10,100),(restored.GoldRecruits,restored.Roles.Length,restored.Capsules,restored.Tokens));
         await s.Send(1801,2,false);
+    }
+
+    private static async Task Traits()
+    {
+        var s=await Create("traits");
+        Sql(s,"""
+            INSERT INTO native_account_doc(account_id,domain,payload,updated_utc)
+            SELECT native_id,'adventure_arad','{"Traits":[0,0,0,0],"Other":{"Nested":[1,2]},"Season":7}','2026-04-01'
+            FROM s9a1_accounts;
+            """);
+        string Payload()=>(string)Sql(s,"SELECT payload FROM native_account_doc WHERE domain='adventure_arad'")!;
+        long Trait(int index)=>(long)Sql(s,$"SELECT json_extract(payload,'$.Traits[{index}]') FROM native_account_doc WHERE domain='adventure_arad'")!;
+        var initial=await s.Send(1395,s.Fixture.Account.Selected!.Id);
+        Check.Equal(0L,initial.Profile!.Arad.Points);
+        await s.Send(1795,1);
+        Check.Equal(1L,Trait(0));
+        Check.Equal(7L,(long)Sql(s,"SELECT json_extract(payload,'$.Season') FROM native_account_doc WHERE domain='adventure_arad'")!);
+        Check.Equal(2L,(long)Sql(s,"SELECT json_extract(payload,'$.Other.Nested[1]') FROM native_account_doc WHERE domain='adventure_arad'")!);
+        Check.Equal(4L,(long)Sql(s,"SELECT json_array_length(payload,'$.Traits') FROM native_account_doc WHERE domain='adventure_arad'")!);
+        Check.True((await s.Send(1395,s.Fixture.Account.Selected!.Id)).Profile!.Arad.Traits.SequenceEqual([1,0,0,0]));
+        string applied=Payload();
+        await s.Send(1795,1,false);
+        foreach(int unsupported in new[]{-1,0,2,3,5})await s.Send(1795,unsupported,false);
+        Check.Equal(applied,Payload());
+        Sql(s,"""
+            CREATE TRIGGER fail_trait_write BEFORE UPDATE ON native_account_doc
+            WHEN OLD.domain='adventure_arad' BEGIN SELECT RAISE(ABORT,'adventure trait rollback'); END;
+            """);
+        await s.Send(1795,4,false);
+        Check.Equal(applied,Payload());
+        Check.Equal(1L,Trait(0));
+        Sql(s,"DROP TRIGGER fail_trait_write");
+        var old=s;
+        s=await s.Reopen();
+        Check.True((await s.Send(1395,s.Fixture.Account.Selected!.Id)).Profile!.Arad.Traits.SequenceEqual([1,0,0,0]));
+        await Check.ThrowsAsync<LocalEntryLeaseException>(()=>old.Send(1795,4));
+        await s.Send(1800);
+        var login=await s.Send(1805);
+        Check.True(login.Profile!.Arad.Traits.SequenceEqual([1,0,0,0]));
+        Check.Equal(1L,Trait(0));
+        await s.Send(1795,4);
+        Check.Equal(0L,Trait(0));
+        Check.Equal(7L,(long)Sql(s,"SELECT json_extract(payload,'$.Season') FROM native_account_doc WHERE domain='adventure_arad'")!);
+        // Initializing an already empty trait list succeeds without rewriting the document.
+        Sql(s,"""
+            CREATE TRIGGER forbid_trait_write BEFORE UPDATE ON native_account_doc
+            WHEN OLD.domain='adventure_arad' BEGIN SELECT RAISE(ABORT,'unexpected adventure trait write'); END;
+            """);
+        await s.Send(1795,4);
+        Sql(s,"DROP TRIGGER forbid_trait_write");
+        // A missing native document defaults to four zero traits and is created on the first apply.
+        var absent=await Create("traits-absent");
+        await absent.Send(1795,1);
+        Check.Equal(1L,(long)Sql(absent,"SELECT json_extract(payload,'$.Traits[0]') FROM native_account_doc WHERE domain='adventure_arad'")!);
+        Check.Equal(4L,(long)Sql(absent,"SELECT json_array_length(payload,'$.Traits') FROM native_account_doc WHERE domain='adventure_arad'")!);
     }
 }

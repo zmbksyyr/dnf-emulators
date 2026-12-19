@@ -8,7 +8,7 @@ public static class LocalAdventureModule
 {
     public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(LocalMercenaryRules? rules)
     {
-        foreach(ushort op in new ushort[]{QueryOpcode,CandidatesOpcode,1800,1801,1805,1406})
+        foreach(ushort op in new ushort[]{QueryOpcode,CandidatesOpcode,1800,1801,1805,1406,TraitsOpcode})
         {
             BodyProbes.Register(op,new ParseBodyProbe(body=>Parse(op,body)));
             yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,op),new Handler(rules));
@@ -19,6 +19,7 @@ public static class LocalAdventureModule
     {
         if(op==QueryOpcode)return ReadQuery(body);
         if(op==CandidatesOpcode){ReadCandidates(body);return 0;}
+        if(op==TraitsOpcode)return ReadTraits(body);
         return LocalMercenaryPackets.Read(op,body);
     }
 
@@ -110,6 +111,10 @@ public static class LocalAdventureModule
                     await Ack(CandidatesReply(Members(outcome.Account,profile)
                         .Where(c=>c.Job==selector.Job&&c.Grow==selector.Grow).ToArray(),LocalChannelInformationPackets.ServerGroup));
                     break;
+                case TraitsOpcode:
+                    await Notice(TraitsStateOpcode,LocalMercenaryPackets.TraitState(profile.Arad.Points));
+                    await Ack(TraitsReply(arg));
+                    break;
                 default:
                     var assets=outcome.Assets!;
                     var state=profile.Mercenary;
@@ -126,7 +131,8 @@ public static class LocalAdventureModule
                         var characters=Members(outcome.Account,profile).Where(c=>c.Level>=100&&c.Id<=int.MaxValue)
                             .Select(c=>((int)c.Id,c.Name,c.Job,c.Grow,4,1,0));
                         foreach(var row in LocalMercenaryPackets.State(roles,state.Capsules,state.GoldRecruits,
-                            state.FreeRecruit,characters,DateTimeOffset.UtcNow.ToUnixTimeSeconds(),extended:op!=1801))
+                            state.FreeRecruit,characters,DateTimeOffset.UtcNow.ToUnixTimeSeconds(),extended:op!=1801,
+                            traitPoints:profile.Arad.Points))
                             await Notice(row.Op,row.Body);
                     }
                     if(op is 1805 or 1406)await Notice(ProfileOpcode,Profile(View(outcome.Account,profile)));
@@ -138,7 +144,8 @@ public static class LocalAdventureModule
 
             async ValueTask<RouteResult> Reject(string? reason)
             {
-                await Ack(op is QueryOpcode or CandidatesOpcode?LocalEntryPackets.Failure(7):LocalMercenaryPackets.Reply(op,false));
+                await Ack(op is QueryOpcode or CandidatesOpcode?LocalEntryPackets.Failure(7)
+                    :op==TraitsOpcode?TraitsReply(0,false):LocalMercenaryPackets.Reply(op,false));
                 return new("LocalAdventureRejected",reason);
             }
             ValueTask Ack(byte[] body)=>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,

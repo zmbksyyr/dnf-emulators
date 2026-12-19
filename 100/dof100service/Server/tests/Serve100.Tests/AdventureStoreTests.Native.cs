@@ -100,6 +100,124 @@ internal static partial class AdventureStoreTests
         finally{NativeGameCodec.Enabled=previous;}
     }
 
+    private sealed class NativeAdventureClient : IAsyncDisposable
+    {
+        private readonly LocalEntryModule _module;
+        public GameSession Session {get;}
+        public Dictionary<ushort,IFrameHandler> Handlers {get;}
+        public List<WirePacket> Frames {get;}=[];
+        public RouteContext Context {get;}
+        public ushort Sequence;
+        public NativeAdventureClient(LocalGmGameTests.Fixture fixture,LocalMercenaryRules rules)
+        {
+            Session=new GameSession(4,new LocalSupportExecutor(fixture.Store,fixture.Store,new SupportItems(),
+                new LocalAdventureExecutor(fixture.Store,rules,new LocalEntryExecutor(fixture.Store,
+                    new LocalEntryTests.SyntheticTemplates()),()=>AdventureStoreTests.Start)));
+            _module=new LocalEntryModule(fixture.Store,[],()=>10019);
+            Handlers=NativeFinishedModule.Routes(_module.Routes().Where(r=>r.Key.Opcode==143)
+                .Concat(LocalAdventureModule.Routes(rules)).Concat(LocalRaidModule.Routes()))
+                .ToDictionary(r=>r.Key.Opcode,r=>r.Value);
+            Context=new RouteContext(Session,(raw,_)=>
+            {
+                Frames.Add(PacketCodec.Decode(raw,TransportKind.Game,PacketDirection.ServerToClient));
+                return ValueTask.CompletedTask;
+            },(_,_)=>ValueTask.CompletedTask);
+        }
+        public Guid Owner=>Session.Snapshot.Get<LocalAccountSnapshot>()!.OwnerGuid;
+        public async Task Start()
+        {
+            await Session.SubmitAsync(new LocalLoginCommand());
+            await Session.SubmitAsync(new LocalSelectCommand(0));
+            await Session.SubmitAsync(new LocalTownSyncCommand());
+            await Session.SubmitAsync(new LocalTownSyncCommand());
+        }
+        public async Task Send(ushort op,byte[] body,params ushort[] order)
+        {
+            Frames.Clear();
+            var raw=PacketCodec.EncodeGame(PacketDirection.ClientToServer,1,op,++Sequence,body);
+            WirePacket Decode(byte[] data)=>PacketCodec.Decode(data,TransportKind.Game,PacketDirection.ClientToServer);
+            var probe=BodyProbes.For(op)!;
+            var packet=NativeGameCodec.LengthCandidates(raw).Select(Decode).FirstOrDefault(probe.Accepts)??Decode(raw);
+            var result=await Handlers[op].HandleAsync(packet,Context,default);
+            if(order.Length==0)return;
+            Check.True(Frames.Select(p=>p.Opcode).SequenceEqual(order),
+                $"op{op} expected {string.Join(',',order)} actual {string.Join(',',Frames.Select(p=>p.Opcode))} "
+                +$"bodies {string.Join(',',Frames.Select(p=>Convert.ToHexString(p.Body)))} result {result.Outcome}/{result.Detail} "
+                +$"phase {Session.Snapshot.Get<LocalAccountSnapshot>()?.Phase}");
+            Check.True(Frames.All(p=>p.Sequence==Sequence)&&Frames.Take(Frames.Count-1).All(p=>p.Class==0)&&Frames[^1].Class==1,
+                $"op{op} sequence/class mismatch: {string.Join(',',Frames.Select(p=>$"{p.Class}/{p.Sequence}"))} expected {Sequence}");
+        }
+        public async ValueTask DisposeAsync()
+        {
+            await Session.DisposeAsync();
+            _module.Dispose();
+        }
+    }
+
+    private static async Task NativeTraits()
+    {
+        var setup=await Create("native-traits",5000);
+        var store=setup.Fixture.Store;
+        await store.ReleaseOwnerAsync(setup.Fixture.Account.OwnerGuid,default);
+        Sql(setup,"""
+            INSERT INTO native_account_doc(account_id,domain,payload,updated_utc)
+            SELECT native_id,'adventure_arad','{"Traits":[0,0,0,0],"Other":{"Nested":[1,2]},"Season":7}','2026-12-18'
+            FROM s9a1_accounts;
+            """);
+        long experience=(long)Sql(setup,"SELECT experience FROM native_adventure_account LIMIT 1")!;
+        bool previous=NativeGameCodec.Enabled;
+        try
+        {
+            NativeGameCodec.Enabled=true;
+            byte[] apply=Convert.FromHexString("00000000010000000000000000000000");
+            byte[] initialize=Convert.FromHexString("04000000000000000000000000000000");
+            byte[] zero=Convert.FromHexString("040000000000000000000000");
+            byte[] one=Convert.FromHexString("030000000100000000000000");
+            Guid owner;
+            await using(var client=new NativeAdventureClient(setup.Fixture,Rules))
+            {
+                await client.Start();
+                owner=client.Owner;
+                await client.Send(1800,new byte[8],13,1880,1882,1879,1883,1969,1970,1878,1881,1800);
+                Check.Bytes(zero,client.Frames.Single(p=>p.Opcode==1878).Body);
+                Check.Bytes([1],client.Frames[^1].Body);
+                await client.Send(1805,[],13,1880,1882,1879,1883,1969,1970,1878,1881,1331,1805);
+                Check.Bytes(zero,client.Frames.Single(p=>p.Opcode==1878).Body);
+                Check.Equal((byte)1,client.Frames[^1].Body[0]);
+                await client.Send(1795,apply,1878,1795);
+                Check.Bytes(one,client.Frames[0].Body);
+                Check.Bytes(Convert.FromHexString("01000000000000000000000000000000"),client.Frames[1].Body);
+                Check.Equal(1L,(long)Sql(setup,"SELECT json_extract(payload,'$.Traits[0]') FROM native_account_doc WHERE domain='adventure_arad'")!);
+                Check.Equal(7L,(long)Sql(setup,"SELECT json_extract(payload,'$.Season') FROM native_account_doc WHERE domain='adventure_arad'")!);
+                await client.Send(1795,apply,1795);
+                Check.Bytes(new byte[16],client.Frames.Single().Body);
+                await client.Send(1795,initialize,1878,1795);
+                Check.Bytes(zero,client.Frames[0].Body);
+                Check.Bytes(Convert.FromHexString("01040000000000000000000000000000"),client.Frames[1].Body);
+                Check.Equal(0L,(long)Sql(setup,"SELECT json_extract(payload,'$.Traits[0]') FROM native_account_doc WHERE domain='adventure_arad'")!);
+                await client.Send(1795,apply,1878,1795);
+                Check.Bytes(one,client.Frames[0].Body);
+            }
+            await store.ReleaseOwnerAsync(owner,default);
+            await using(var client=new NativeAdventureClient(setup.Fixture,Rules))
+            {
+                await client.Start();
+                await client.Send(1800,new byte[8],13,1880,1882,1879,1883,1969,1970,1878,1881,1800);
+                Check.Bytes(one,client.Frames.Single(p=>p.Opcode==1878).Body);
+                await client.Send(1805,[],13,1880,1882,1879,1883,1969,1970,1878,1881,1331,1805);
+                Check.Bytes(one,client.Frames.Single(p=>p.Opcode==1878).Body);
+                await client.Send(1795,initialize,1878,1795);
+                Check.Bytes(zero,client.Frames[0].Body);
+                Check.Bytes(Convert.FromHexString("01040000000000000000000000000000"),client.Frames[1].Body);
+                Check.Equal(0L,(long)Sql(setup,"SELECT json_extract(payload,'$.Traits[0]') FROM native_account_doc WHERE domain='adventure_arad'")!);
+            }
+            Check.Equal(experience,(long)Sql(setup,"SELECT experience FROM native_adventure_account LIMIT 1")!);
+            Check.Equal(7L,(long)Sql(setup,"SELECT json_extract(payload,'$.Season') FROM native_account_doc WHERE domain='adventure_arad'")!);
+            Check.Equal(2L,(long)Sql(setup,"SELECT json_extract(payload,'$.Other.Nested[1]') FROM native_account_doc WHERE domain='adventure_arad'")!);
+        }
+        finally{NativeGameCodec.Enabled=previous;}
+    }
+
     private static async Task ExpeditionCandidates()
     {
         var setup=await Create("expedition",5000);

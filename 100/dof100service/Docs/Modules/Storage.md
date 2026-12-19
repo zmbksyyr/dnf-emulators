@@ -6,6 +6,8 @@
 
 账号文档 adventure_mercenary 保存佣兵、重复转化胶囊、招募计数和 Normal 下的代币及登录日。FreeRecruit 为真表示已用。S9A1GoldWeek 记录本地周，S9A1RubyMonth 与 S9A1RubyPurchases 管理月限购，S9A1RubyBalance 只统计本服兑换后尚未消耗的宝石。首次接管时已有同店同模板次数计入限购，已知年月按月切换，未知年月保守计入首个本地周期。其他文档字段保留，不写入角色背包或列表 44。
 
+账号文档 adventure_arad 保存能力强化的四个 `Traits` 等级。服务端只改该数组，其他顶层字段（包括嵌套对象）经 JSON 扩展字段原样保留；文档缺失或缺少 Traits 时按 `[0,0,0,0]` 读取，首次成功适用时创建文档。只有已抓的体力索引 0 从 0 升到 1 与初始化清零，且存档写入、N1878 和 ACK 在同一 prepared 事务提交后发布。`adventure_mercenary`、`adventure_expedition` 与 `adventure_arad` 共用版本摘要：能力操作只更新 adventure_arad，不重写另两份文档；其他操作也复核 adventure_arad，提交前发现变化按旧 owner/版本拒绝。初始化已是全零时不写库。重登直接从该文档恢复 N1878 的 status 与已用点数；SP 与属性派生不由本服保存。
+
 提交前复核账号租约、资产版本以及两份文档的内容摘要。抽取结果只计算一次，文档更新与金币扣除共用原生写事务。提交后才发布会话状态和协议通知。回退程序不会还原存档，更新前需单独备份。见[冒险团协议](../Protocols/AdventureRaid.md#冒险团与佣兵)。
 
 ## 原生存档与账号身份
