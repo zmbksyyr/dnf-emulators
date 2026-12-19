@@ -19,6 +19,8 @@ public static class Client110EquipmentCraftTests
     public static IEnumerable<(string, Func<Task>)> Cases()
     {
         yield return ("110CN C25 and C1928 prove native requests and protect all recipe and enchant assets", RecipeAndPortableEnchant);
+        yield return ("110CN B63 craft C1928 worn mythic coat keeps all four options and reinforcement", () => PortableMythic(true));
+        yield return ("110CN B63 craft C1928 ordinary coat remains eligible and broken mythic targets stay blocked", () => PortableMythic(false));
         yield return ("110CN 105/110 equipment destruction rules allow +11/+13 reinforce/amplify with 100-cap zero regression",
             Destruction105And110ZeroRegression);
         yield return ("110CN portable devices, protection & tickets obey DisableFixedExpirations while strictly enforcing original item level cap",
@@ -40,6 +42,8 @@ public static class Client110EquipmentCraftTests
         var profile = Environment.GetEnvironmentVariable("DNF110_PROFILE_PATH");
         if (File.Exists(pvf) && File.Exists(profile))
         {
+            yield return ("110CN B63 craft C1928 actual PVF card 3601 matches bead 2600295 and survives MySQL rollback and cold read",
+                () => PortableMythicStorage(pvf, profile));
             yield return ("110CN B19 workshop C25 changed retry count cannot charge more materials", () => WorkshopFrames(pvf, profile, Retry.Count));
             yield return ("110CN B19 workshop C1928 changed retry target cannot consume another card", () => WorkshopFrames(pvf, profile, Retry.Target));
             yield return ("110CN B19 workshop C25 old request stays spent after enchant changed inventory", () => WorkshopFrames(pvf, profile, Retry.Late));
@@ -208,6 +212,110 @@ public static class Client110EquipmentCraftTests
         Check.Equal(target.InstanceId, Item(100322784).InstanceId);
         Check.Equal(3616u, Item(100322784).Attributes.Enchantment);
         Check.True(!LocalItemRules.All(before).Any(i => i.Template.TemplateId is 10332685 or 3616));
+    }
+
+    private static async Task PortableMythicStorage(string pvf, string profile)
+    {
+        const uint coat = 100050897, card = 3601, device = 10332685, bead = 2600295;
+        using var provider = new PvfResourceProvider(pvf, profile, budgetPolicy: ResourceBudgetPolicy.Client110);
+        var items = new LocalPvfItemTemplates(provider);
+        items.Prepare([coat, card, device, bead]);
+        var mythology = new LocalOculusBossEquipmentCatalog(provider, items);
+        mythology.Prepare();
+        var template = mythology.WithMythology(items.Get(coat)!);
+        var state = mythology.CreateMythology(template, _ => 0)!;
+        var experts = new LocalExpertJobCatalog(provider);
+        experts.Prepare();
+        var equipment = new LocalEquipmentCraftCatalog(provider);
+        var workshop = new LocalClient110WorkshopCatalog(provider, items, experts, equipment);
+        var rule = workshop.ReadPortableEnchant(device, card, coat);
+        Check.Equal(bead, rule.Enchant.BeadTemplateId);
+        Check.Equal(7, rule.Equipment.Rarity);
+        await using var f = await QuestCinematicTests.Fixture.CreateMySql();
+        await f.Save(f.Account.Selected! with { Level = 110 });
+        var now = DateTimeOffset.UtcNow;
+        var seeded = LocalAssetMutations.PlanChange(f.Account, f.Assets, [], [
+            new(template, 1, new(8123, template.MaximumDurability) { Mythology = state }, LocalMythologyRules.Raw(state)),
+            LocalGiftBoxRules.Grant(items.Get(device)!, 1, now), LocalGiftBoxRules.Grant(items.Get(card)!, 1, now),
+            LocalGiftBoxRules.Grant(items.Get(bead)!, 1, now)], new(), preferQuickSlots: false);
+        using (var write = await f.AssetsStore.PrepareGameplayChangeAsync(f.Account, f.Assets, f.Account.Selected!, seeded, default))
+        { write.Commit(); f.Account = write.ProposedAccount; f.Assets = write.ProposedAssets; }
+        var before = f.Assets;
+        LocalItemAsset Item(uint id) => before.Items.Single(x => x.Template.TemplateId == id);
+        var target = Item(coat);
+        var direct = LocalEquipmentCraftRules.Plan(f.Account, before,
+            new(1, LocalEquipmentCraftMethod.Enchant, 0, target.Slot, coat, SourceSlot: Item(bead).Slot), equipment, items, 0);
+        var expected = direct.Assets.Items.Single(x => x.InstanceId == target.InstanceId);
+        Check.Equal(card, expected.Attributes.Enchantment);
+        Check.Equal(state, expected.Attributes.Mythology);
+        var request = new LocalClient110PortableEnchantCommand(2, Item(card), target, Item(device), rule.Enchant, rule.Equipment);
+        var enchanted = LocalClient110RecipeEnchantExecutor.PlanEnchant(f.Account, before, request, now).Assets;
+        var plan = new LocalClient110WorkshopPlan(request, enchanted, now, null);
+        using (await f.AssetsStore.PrepareClient110WorkshopAsync(f.Account, before, plan, default)) { }
+        Check.True(LocalItemRules.SameAssets(before, await (await f.ColdMySqlStoreAsync()).ReadAssetsAsync(f.Account, default)));
+        using (var write = await f.AssetsStore.PrepareClient110WorkshopAsync(f.Account, before, plan, default))
+        { write.Commit(); f.Account = write.ProposedAccount; f.Assets = write.ProposedAssets; }
+        await f.Reconnect(Guid.NewGuid());
+        var saved = await (await f.ColdMySqlStoreAsync()).ReadAssetsAsync(f.Account, default);
+        Check.True(LocalItemRules.Same(expected, saved.Items.Single(x => x.InstanceId == target.InstanceId)));
+        Check.True(LocalItemRules.Same(Item(bead), saved.Items.Single(x => x.Template.TemplateId == bead)));
+        Check.False(saved.Items.Any(x => x.Template.TemplateId == card || x.Template.TemplateId == device));
+        Check.Equal(before.Gold, saved.Gold);
+    }
+
+    private static Task PortableMythic(bool worn)
+    {
+        var now = DateTimeOffset.UtcNow;
+        var coat = MakeEquip(100050897, 0, 9, LocalItemKind.Equipment, 14, 105, reinforce: 9);
+        var state = new LocalMythologyState(HashB, 4, 2, 3, 4, 5);
+        var mythic = coat with
+        {
+            Template = coat.Template with { MythologyHash = HashB, MythologyOptions = 4 },
+            Attributes = coat.Attributes with { Mythology = state },
+            Raw119 = coat.Raw119.SetItem(114, 2).SetItem(115, 3).SetItem(116, 4).SetItem(117, 5)
+        };
+        var target = worn ? mythic with { Location = 3, Slot = 14 } : coat;
+        var account = worn ? ReadyAccount(target) : ReadyAccount();
+        var device = MakeStack(10332685, 65, 2);
+        var card = MakeStack(3601, 233, 2, 233, 288);
+        card = card with { Template = card.Template with { MonsterCard = true },
+            Attributes = card.Attributes with { EnchantUpgradeCount = 1 }, Raw119 = card.Raw119.SetItem(18, 1) };
+        var before = MakeAssets(account, 100, target, device, card);
+        var enchant = new LocalEquipmentEnchantDefinition(2600295, 3601, [0, 1], ["[coat]"], [], [], HashB, HashA);
+        var equipment = new LocalEquipmentCraftEquipmentDefinition(100050897, HashA, "[coat]", 14, 105, 112, worn ? 7 : 4);
+        var request = new LocalClient110PortableEnchantCommand(1, card, target, device, enchant, equipment);
+        var after = LocalClient110RecipeEnchantExecutor.PlanEnchant(account, before, request, now).Assets;
+        var proof = new LocalClient110WorkshopPlan(request, after, now, null);
+        LocalClient110RecipeEnchantExecutor.ValidatePlan(account, before, proof);
+        var changed = after.Items.Single(x => x.InstanceId == target.InstanceId);
+        Check.True(LocalItemRules.Same(LocalEquipmentCraftRules.WithAttributes(target, target.Attributes with
+            { Enchantment = 3601, EnchantUpgradeCount = 1 }), changed));
+        Check.True(LocalItemRules.Same(device with { Count = 1 }, after.Items.Single(x => x.InstanceId == device.InstanceId)));
+        Check.True(LocalItemRules.Same(card with { Count = 1 }, after.Items.Single(x => x.InstanceId == card.InstanceId)));
+        Check.Equal(before.Gold, after.Gold);
+        if (worn)
+        {
+            var tampered = LocalItemRules.WithItems(after, after.Items.Select(x => x.InstanceId == target.InstanceId
+                ? x with { Raw119 = x.Raw119.SetItem(115, 7) } : x));
+            Check.Throws<InvalidDataException>(() => LocalClient110RecipeEnchantExecutor.ValidatePlan(account, before,
+                proof with { Assets = tampered }));
+            Check.Throws<InvalidDataException>(() => LocalClient110RecipeEnchantExecutor.PlanEnchant(account, before,
+                request with { Enchant = enchant with { TargetRarities = [4] } }, now));
+        }
+        else
+        {
+            void Reject(LocalItemAsset bad, LocalEquipmentCraftEquipmentDefinition definition)
+                => Check.Throws<InvalidDataException>(() => LocalClient110RecipeEnchantExecutor.PlanEnchant(account,
+                    MakeAssets(account, 100, bad, device, card), request with { Target = bad, Equipment = definition }, now));
+            var rule = equipment with { Rarity = 7 };
+            Reject(mythic, equipment);
+            Reject(mythic, rule with { ResourceHash = HashB });
+            Reject(mythic, rule with { TargetEquipmentSlot = 15 });
+            Reject(mythic with { Raw119 = mythic.Raw119.SetItem(114, 9) }, rule);
+            Reject(mythic with { Attributes = mythic.Attributes with { Locked = true } }, rule);
+            Reject(mythic with { Template = mythic.Template with { MythologyHash = HashA } }, rule);
+        }
+        return Task.CompletedTask;
     }
 
     private static Task RecipeAndPortableEnchant()
