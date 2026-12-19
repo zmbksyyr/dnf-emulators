@@ -11,13 +11,18 @@ public static class OculusRules {
  // N1734 DUNGEON_SPECIAL_REWARD_INFO is the native weekly-reward UI source.
  // c07870 registers c07a60: U8 count, then (U32 dungeon, U8 remaining).
  // Keep unrelated dungeon entries because the native handler replaces the whole dictionary.
- public static byte[] RewardCountsPacket(CharStore.DungeonCounts c){
+ public static byte[] RewardCountsPacket(CharStore.DungeonCounts c,IReadOnlyDictionary<uint,byte>? extraRows=null){
   var original=S100LogBytes.ExitOp1734;var rows=new Dictionary<uint,byte>();
   for(int i=0;i<original[0];i++)rows[BitConverter.ToUInt32(original,1+i*5)]=original[5+i*5];
   foreach(ushort mode in new ushort[]{0,2,6,3}){var rule=For(mode);rows[rule.Dungeon]=(byte)Math.Clamp(rule.Reward-(mode==3?c.OculusAbyssRewardDaily:c.OculusRewardWeekly),0,127);}
   byte bcReward=(byte)Math.Clamp(BlackCrowRun.WeeklyRewardCap-c.BlackCrowRewardWeekly,0,127);
   rows[BlackCrowRun.Weekly]=bcReward;rows[BlackCrowRun.Guide]=bcReward;rows[BlackCrowRun.Squad]=bcReward;rows[BlackCrowRun.Solo]=bcReward;
-  var b=new List<byte>{checked((byte)rows.Count)};foreach(var row in rows){Wire.PutU32(b,row.Key);b.Add(row.Value);}return b.ToArray();
+  rows[BlackCrowRun.DailyRuined]=(byte)Math.Clamp(BlackCrowRun.DailyEntryCap-c.BlackCrowDaily522,0,127);
+  rows[BlackCrowRun.DailyLosChest]=(byte)Math.Clamp(BlackCrowRun.DailyEntryCap-c.BlackCrowDaily523,0,127);
+  rows[BlackCrowRun.DailyFear]=(byte)Math.Clamp(BlackCrowRun.DailyEntryCap-c.BlackCrowDaily524,0,127);
+  rows[BlackCrowRun.DailyDespair]=(byte)Math.Clamp(BlackCrowRun.DailyEntryCap-c.BlackCrowDaily525,0,127);
+  if(extraRows!=null)foreach(var kv in extraRows)rows[kv.Key]=kv.Value;
+  var b=new List<byte>{checked((byte)Math.Min(rows.Count,255))};foreach(var row in rows.Take(255)){Wire.PutU32(b,row.Key);b.Add(row.Value);}return b.ToArray();
  }
 
 }

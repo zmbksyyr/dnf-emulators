@@ -2,6 +2,7 @@ using FreshRoot;
 using Npgsql;
 using System.Text.Json;
 using System.Reflection;
+using System.Collections.Concurrent;
 using TestSupport;
 
 using var db=new TestDatabase("workshop");
@@ -2201,4 +2202,100 @@ using (var lkDb=new TestDatabase("inventory_lock"))
     Check(gbRosterBlade.Body.Length==9&&gbRosterBlade.Body[1]==1&&BitConverter.ToUInt32(gbRosterBlade.Body,2)==0,
         "blade song roster shows bound blade character");
     Console.WriteLine("PASS growth booster and blade song coexist for create/bind");
+}
+
+// 特殊副本：每日特殊奖励次数按角色/账号持久化并在 N1734 反映；
+// 根特皇宫/德洛斯矿山通关按 PVF dungeonspecialreward.etc 发特殊奖励；
+// 黑鸦之境每日 4 图允许从普通城镇（切斯特小镇 80/3）进入。
+{
+    SpecialRewardCatalog.ResetForTests();
+    Check(SpecialRewardCatalog.Warmup() == 15 && SpecialRewardCatalog.TryGet(100000180, out var srAlias)
+        && srAlias.Id == 100000179 && srAlias.Cap == 2
+        && SpecialRewardCatalog.TryGet(400001011, out var srWeek) && srWeek.CountId == 400001010, "special reward catalog blocks");
+    using var srDb = new TestDatabase("special_rewards");
+    var now = DateTimeOffset.UtcNow;
+    string FreshState() => JsonSerializer.Serialize(new { level = 100, job = 0, gold = 0, inventory = Array.Empty<object>() });
+    var srHero = new CharRow(910, "sracct", 0, "srhero", 100, 0, FreshState());
+    var srHero2 = new CharRow(911, "sracct", 1, "srhero2", 100, 0, FreshState());
+    var srGrant = new CharRow(912, "grantacct", 0, "srgrant", 100, 0, FreshState());
+    srDb.Seed(srHero, srHero2, srGrant);
+    var st = srDb.Open();
+    var cur = srHero;
+    for (int i = 0; i < 6; i++)
+    {
+        var q = st.ConsumeSpecialReward(cur, 100000002, now);
+        Check(q.Ok && q.Granted && q.Row != null, "special reward consume ghent " + i);
+        cur = q.Row!;
+    }
+    var q7 = st.ConsumeSpecialReward(cur, 100000002, now);
+    Check(q7.Ok && !q7.Granted && st.RemainingSpecialReward(cur, 100000002, now) == 0, "special reward ghent daily cap");
+    Check(st.RemainingSpecialReward(cur, 100000002, now.AddDays(1)) == 6, "special reward daily reset 06:00");
+    var q179 = st.ConsumeSpecialReward(cur, 100000179, now);
+    var q180 = st.ConsumeSpecialReward(q179.Row!, 100000180, now);
+    var q181 = st.ConsumeSpecialReward(q180.Row!, 100000181, now);
+    Check(q179.Granted && q180.Granted && !q181.Granted && st.RemainingSpecialReward(q181.Row!, 100000179, now) == 0,
+        "special reward dark temple shared cap");
+    cur = q181.Row!;
+    for (int i = 0; i < 6; i++) cur = st.ConsumeSpecialReward(cur, 100000548, now).Row ?? cur;
+    Check(st.RemainingSpecialReward(cur, 100000548, now) == 0
+        && st.RemainingSpecialReward(srHero2, 100000548, now) == 0
+        && st.RemainingSpecialReward(cur, 100000548, now.AddDays(8)) == 6, "special reward account-shared weekly cap");
+    var countRows = st.SpecialRewardCountRows(cur, now);
+    var srPkt = OculusRules.RewardCountsPacket(CharStore.GetDungeonCounts(cur, now), countRows);
+    var pktRows = new Dictionary<uint, byte>();
+    int pc = 1;
+    for (int i = 0; i < srPkt[0]; i++) { pktRows[BitConverter.ToUInt32(srPkt, pc)] = srPkt[pc + 4]; pc += 5; }
+    Check(pktRows.TryGetValue(100000002, out byte gRem) && gRem == 0
+        && pktRows.TryGetValue(100000179, out byte dtRem) && dtRem == 0
+        && pktRows.TryGetValue(100000180, out byte dtAliasRem) && dtAliasRem == 0
+        && pktRows.TryGetValue(100000548, out byte revRem) && revRem == 0
+        && pktRows.TryGetValue(100000522, out byte bc522Rem) && bc522Rem == 1, "special reward N1734 updated counts");
+
+    var srStore = srDb.Open();
+    var srGame = new GameServer(srDb.Cfg, srStore, srDb.Log);
+    var srSession = new GameSession
+    {
+        Selected = srGrant, Account = "grantacct", Authed = true, Phase = "Dungeon",
+        DungeonId = 100000002, DungeonDifficulty = 1, DungeonEnteredAt = now,
+        Stream = new MemoryStream(), Roster = new List<CharRow> { srGrant }
+    };
+    var srMethod = typeof(GameServer).GetMethod("GrantSpecialRewardLootAsync", BindingFlags.Instance | BindingFlags.NonPublic)!;
+    var grantedRow = ((Task<CharRow>)srMethod.Invoke(srGame, new object[] { srSession.Stream, srSession })!).GetAwaiter().GetResult();
+    Check(grantedRow != null && srSession.SpecialRewards.Length >= 2 && srSession.FreeCardClaimed
+        && CharStore.GetInventory(grantedRow).Any(i => i.ItemId == 10313056 && i.Count is >= 54 and <= 58)
+        && CharStore.GetInventory(grantedRow).Any(i => i.ItemId == 490023243)
+        && srStore.RemainingSpecialReward(grantedRow, 100000002, now) == 5,
+        "special reward grant ghent materials and decrement count");
+
+    using var bcDb = new TestDatabase("blackcrow_daily_entry");
+    var bcHero = new CharRow(920, "bcacct", 0, "bcher", 100, 0, FreshState());
+    bcDb.Seed(bcHero);
+    var bcStore = bcDb.Open();
+    var bcGame = new GameServer(bcDb.Cfg, bcStore, bcDb.Log);
+    var bcSession = new GameSession { Selected = bcHero, Account = "bcacct", Authed = true, Phase = "Town", Town = 80, Area = 3, X = 302, Y = 188, GamePort = 20001, Stream = new MemoryStream(), Roster = new List<CharRow> { bcHero } };
+    var bcOnline = (ConcurrentDictionary<int, GameSession>)typeof(GameServer).GetField("_online", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(bcGame)!;
+    bcOnline[bcHero.Id] = bcSession;
+    var bcDispatch = typeof(GameServer).GetMethod("DispatchCoreAsync", BindingFlags.Instance | BindingFlags.NonPublic)!;
+    var bcBody = new byte[25];
+    BitConverter.GetBytes(100000524u).CopyTo(bcBody, 0);
+    bcBody[4] = 2;
+    ((Task)bcDispatch.Invoke(bcGame, new object[] { bcSession.Stream, bcSession, "local", (ushort)16, bcBody })!).GetAwaiter().GetResult();
+    var bcRaw = ((MemoryStream)bcSession.Stream).ToArray();
+    var bcOps = new List<ushort>();
+    for (int at = 0; at + 16 <= bcRaw.Length;)
+    {
+        ushort op = BitConverter.ToUInt16(bcRaw, at + 1); int total = BitConverter.ToInt32(bcRaw, at + 3);
+        bcOps.Add(op); if (total <= 0) break; at += total;
+    }
+    Check(bcSession.DungeonId == 100000524 && bcSession.Phase is "DungeonSelect" or "Dungeon" && bcSession.SpecialRunKind == 0
+        && bcOps.Contains(16) && CharStore.GetFatigue(bcSession.Selected) == 155,
+        "blackcrow daily 524 enters as ordinary dungeon from chest town 80/3");
+    // 周常 521 仍要求黑鸦之境特殊频道 107（普通城镇 80/3 拒绝）
+    var bcSession2 = new GameSession { Selected = bcHero, Account = "bcacct", Authed = true, Phase = "Town", Town = 80, Area = 3, X = 302, Y = 188, GamePort = 20001, Stream = new MemoryStream(), Roster = new List<CharRow> { bcHero } };
+    bcOnline[bcHero.Id] = bcSession2;
+    var bcBody521 = new byte[25]; BitConverter.GetBytes(100000521u).CopyTo(bcBody521, 0); bcBody521[4] = 0;
+    ((Task)bcDispatch.Invoke(bcGame, new object[] { bcSession2.Stream, bcSession2, "local", (ushort)16, bcBody521 })!).GetAwaiter().GetResult();
+    Check(bcSession2.Phase == "Town" && bcSession2.SpecialRunKind == 0 && File.ReadAllText(bcDb.Log.Path).Contains("blackcrow-entry-denied16"),
+        "blackcrow weekly still requires special channel");
+    Console.WriteLine("PASS special reward quotas, grants and blackcrow daily entry");
 }

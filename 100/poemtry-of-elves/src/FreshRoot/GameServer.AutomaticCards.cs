@@ -20,7 +20,7 @@ public sealed partial class GameServer {
  private void EnsureCardRound(GameSession s){
   if(s.CardRound!=null)return;
   var members=CardMembers(s);
-  foreach(var p in members)if(p.CardEquipment==0&&p.SpecialRunKind is not (6 or 7 or 8 or 9 or 10 or 12)&&!CosmoFiendWarRun.IsNormalSpaceMap(p.DungeonId)&&(p.SpecialRunKind!=11||p.BlackCrowRewards.Length==0))p.CardEquipment=DungeonRewards.Card(p.Selected.Level);
+  foreach(var p in members)if(p.CardEquipment==0&&p.SpecialRunKind is not (6 or 7 or 8 or 9 or 10 or 12)&&!CosmoFiendWarRun.IsNormalSpaceMap(p.DungeonId)&&p.BlackCrowRewards.Length==0)p.CardEquipment=DungeonRewards.Card(p.Selected.Level);
   var round=new SettlementCardRound(members);foreach(var p in members)p.CardRound=round;
  }
  private async Task ReviveClearedPartyAsync(GameSession s){

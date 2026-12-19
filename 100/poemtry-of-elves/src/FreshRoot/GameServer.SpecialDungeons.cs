@@ -81,7 +81,7 @@ public sealed partial class GameServer {
   // 黑鸦之境没有开始 op: 队长 op16 就是入场点. 下面守卫要求已有 run
   // (SpecialRunPartyId!=0), 所以 2 人以上队伍的新入场必须在这里先建 run +
   // 全队扣费, 再放行到守卫后的 fan-out. 单人 (1 人) 不在这里建, 由 case 16 处理.
-  if(_specialDispatch.Value!=s&&op==16&&s.SpecialRunPartyId==0&&SpecialPartyKind(s)==11&&body.Length>=5&&BlackCrowRun.IsBlackCrowDungeon(BitConverter.ToUInt32(body,0))){
+  if(_specialDispatch.Value!=s&&op==16&&s.SpecialRunPartyId==0&&SpecialPartyKind(s)==11&&body.Length>=5&&BlackCrowRun.IsBlackCrowDungeon(BitConverter.ToUInt32(body,0))&&!BlackCrowRun.IsDailyDungeon(BitConverter.ToUInt32(body,0))){
    await _partyGate.WaitAsync();try{var party0=SpecialMembers(s);
     if(party0.Length>=2&&!await TryStartBlackCrowEntryAsync(stream,s,BitConverter.ToUInt32(body,0),party0)){await SendAsync(stream,s,1,op,Packets.Fail(20),"special-party-blackcrow-entry-denied");return true;}
    }finally{_partyGate.Release();}

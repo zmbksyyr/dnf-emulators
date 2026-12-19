@@ -205,7 +205,7 @@ public sealed partial class GameServer
     //     领主概率掉落 Lv100 智慧的引导史诗 / Lv100 神话 / Lv100 可交易堕落的遗影史诗装备 (与奖励阶段无关)
     private async Task<bool> SendBlackCrowBossDropsAsync(Stream stream, GameSession s, ushort actor)
     {
-        if (s.SpecialRunKind != 11 || s.BlackCrow == null || !BlackCrowRun.IsBlackCrowDungeon(s.DungeonId) || !Packets.IsRoomBossActor(s.MapId, actor))
+        if ((s.SpecialRunKind != 11 && !BlackCrowRun.IsDailyDungeon(s.DungeonId)) || !BlackCrowRun.IsBlackCrowDungeon(s.DungeonId) || !Packets.IsRoomBossActor(s.MapId, actor))
             return false;
         var rewards = new System.Collections.Generic.List<(long Item, long Count)>();
         if (BlackCrowRun.IsDailyDungeon(s.DungeonId))

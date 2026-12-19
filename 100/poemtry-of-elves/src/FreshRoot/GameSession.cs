@@ -134,6 +134,7 @@ public sealed class GameSession
 	public byte DungeonDifficulty;
 
 	public bool OculusMovieDone; public int OculusNotifyState=-1; public (uint Item,uint Count)[] OculusRewards=Array.Empty<(uint,uint)>();
+	public (uint Item,uint Count)[] SpecialRewards=Array.Empty<(uint,uint)>();
 	public (uint Item,uint Count)[] ExileRewards=Array.Empty<(uint,uint)>(); public (uint Item,uint Count)[] ExileTalismanRewards=Array.Empty<(uint,uint)>();
 	public (uint Item,uint Count)[] BlackCrowRewards=Array.Empty<(uint,uint)>();
 	public (byte List, ushort Slot, int Key, uint ItemId, byte[] Rolled, uint ConvertType)? PendingChangeAbility;

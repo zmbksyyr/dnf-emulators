@@ -181,7 +181,7 @@ public sealed partial class GameServer
         && s.DungeonId is not (100000151u or 100000003u)
         && !TutorialCatalog.IsTutorial(s.DungeonId) && !Packets.IsTrainingRoom(s.DungeonId)
         && !DungeonDropRules.IsNoDrop(s.DungeonId)
-        && !ExileRun.IsExileDungeon(s.DungeonId) && !BlackCrowRun.IsBlackCrowDungeon(s.DungeonId)
+        && !ExileRun.IsExileDungeon(s.DungeonId) && (!BlackCrowRun.IsBlackCrowDungeon(s.DungeonId) || BlackCrowRun.IsDailyDungeon(s.DungeonId))
         && !CosmoFiendWarRun.IsNormalSpaceMap(s.DungeonId) && !OzmaRun.IsOzmaDungeon(s.DungeonId)
         && !PreyRun.IsPreyDungeon(s.DungeonId) && !SiroccoDungeons.IsRaidDungeon(s.DungeonId)
         && !AntonRaidCatalog.IsAntonRaidDungeon((int)s.DungeonId)

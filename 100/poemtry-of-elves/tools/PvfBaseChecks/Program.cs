@@ -68,6 +68,7 @@ BattlePassCatalog.ResetForTests();
 NamedMonsterCatalog.ResetForTests();
 CharStore.ResetTalismanPoolsForTests();
 RuneBoxCatalog.ResetForTests();
+SpecialRewardCatalog.ResetForTests();
 Check(PvfResources.Initialize(new AppConfig(), db.Log, Directory.GetCurrentDirectory()), "cache: initialize pvf");
 PvfModuleCache.Initialize(db.Cfg, db.Log);
 Check(!PvfResources.ArchiveLoaded, "cache: archive lazy before warmup");
@@ -89,6 +90,8 @@ int battlePass1 = BattlePassCatalog.Warmup();
 int namedMonster1 = NamedMonsterCatalog.Warmup();
 string talismanPool1 = CharStore.WarmupTalismanPools();
 string runeBox1 = RuneBoxCatalog.Warmup();
+int specialReward1 = SpecialRewardCatalog.Warmup();
+string specialRewardReport1 = SpecialRewardCatalog.BuildReport;
 string asset1 = PvfAssetCache.WarmupAll();
 Console.WriteLine($"INFO gift={gift1} report={GiftCatalog.BuildReport} cargo={cargo1} report={AccountCargoPolicy.BuildReport} growth={growth1} report={GrowthBoosterCatalog.BuildReport} battlePass={battlePass1} report={BattlePassCatalog.BuildReport} named={namedMonster1} report={NamedMonsterCatalog.BuildReport} talisman=[{talismanPool1}] runeBoxes=[{runeBox1}] {asset1}");
 Check(report1.Contains("layouts=1600") && report1.Contains("rooms=4647"), "cache: first build report");
@@ -115,8 +118,17 @@ Check(growth1 == 11 && GrowthBoosterCatalog.Current.FirstLoginItem == 490025807
     && GrowthBoosterCatalog.RewardForLevel(10) is { Item: 490025811, Count: 1 }
     && GrowthBoosterCatalog.RewardForLevel(100) is { Item: 490025832, Count: 1 }
     && GrowthBoosterCatalog.Current.ConnectEventIndex == 851, "cache: first build growth booster catalog");
+Check(specialReward1 == 15 && specialRewardReport1.Contains("blocks=15") && specialRewardReport1.Contains("boosters=48") && specialRewardReport1.Contains("smart=4") && specialRewardReport1.Contains("fatigue=27")
+    && SpecialRewardCatalog.TryGet(100000180, out var srShare) && srShare.Id == 100000179 && srShare.Cap == 2 && !srShare.Weekly
+    && SpecialRewardCatalog.TryGet(100000002, out var srGhent) && srGhent.Cap == 6 && !srGhent.Weekly
+    && SpecialRewardCatalog.TryGet(400001011, out var srWeekly) && srWeekly.CountId == 400001010 && srWeekly.Cap == 3
+    && SpecialRewardCatalog.FixedFatigue(100000002) == 8 && SpecialRewardCatalog.FixedFatigue(5349) == 10
+    && SpecialRewardCatalog.FixedFatigue(400001010) == 30
+    && SpecialRewardCatalog.Roll(100000177, 2, 0, new Random(1)).Any(x => x.Item == 10313057 && x.Count is >= 22 and <= 26)
+    && SpecialRewardCatalog.Roll(100000002, 1, 0, new Random(1)).Any(x => x.Item == 10313056 && x.Count is >= 54 and <= 58),
+    "cache: first build special reward catalog: "+specialReward1+" "+specialRewardReport1);
 Check(PvfResources.ArchiveLoaded, "cache: first build opened archive");
-Check(Scalar(db.Cfg.ConnectionString, "SELECT count(*) FROM pvf_module_cache") == 79, "cache: module payloads stored");
+Check(Scalar(db.Cfg.ConnectionString, "SELECT count(*) FROM pvf_module_cache") == 80, "cache: module payloads stored");
 Check(Scalar(db.Cfg.ConnectionString, "SELECT payload_bytes FROM pvf_module_cache WHERE module='quest-catalog'") > 10000, "cache: quest payload stored");
 Check(Scalar(db.Cfg.ConnectionString, "SELECT payload_bytes FROM pvf_module_cache WHERE module='all-job-skills'") > 10000, "cache: skill payload stored");
 Check(Scalar(db.Cfg.ConnectionString, "SELECT payload_bytes FROM pvf_module_cache WHERE module='equipment-catalog'") > 100000, "cache: equipment payload stored");
@@ -136,6 +148,7 @@ Check(Scalar(db.Cfg.ConnectionString, "SELECT payload_bytes FROM pvf_module_cach
 Check(Scalar(db.Cfg.ConnectionString, "SELECT payload_bytes FROM pvf_module_cache WHERE module='talisman-box-pool'") > 3000, "cache: talisman pool payload stored");
 Check(Scalar(db.Cfg.ConnectionString, "SELECT payload_bytes FROM pvf_module_cache WHERE module='saint-talisman-box-pool'") > 4000, "cache: saint talisman pool payload stored");
 Check(Scalar(db.Cfg.ConnectionString, "SELECT payload_bytes FROM pvf_module_cache WHERE module='rune-boxes'") > 50000, "cache: rune boxes payload stored");
+Check(Scalar(db.Cfg.ConnectionString, "SELECT payload_bytes FROM pvf_module_cache WHERE module='special-reward'") > 3000, "cache: special reward payload stored");
 
 PvfResources.ReleaseArchive();
 Check(!PvfResources.ArchiveLoaded, "cache: archive released after import");
@@ -160,6 +173,7 @@ BattlePassCatalog.ResetForTests();
 NamedMonsterCatalog.ResetForTests();
 CharStore.ResetTalismanPoolsForTests();
 RuneBoxCatalog.ResetForTests();
+SpecialRewardCatalog.ResetForTests();
 PvfModuleCache.ResetMemory();
 Check(PvfResources.Initialize(new AppConfig(), db.Log, Directory.GetCurrentDirectory()), "cache: reinitialize pvf");
 string logBefore = File.ReadAllText(db.Log.Path);
@@ -181,9 +195,10 @@ int battlePass2 = BattlePassCatalog.Warmup();
 int namedMonster2 = NamedMonsterCatalog.Warmup();
 string talismanPool2 = CharStore.WarmupTalismanPools();
 string runeBox2 = RuneBoxCatalog.Warmup();
+int specialReward2 = SpecialRewardCatalog.Warmup();
 string asset2 = PvfAssetCache.WarmupAll();
 string delta = File.ReadAllText(db.Log.Path)[logBefore.Length..];
-Check(report2 == report1 && noDrop2 == noDrop1 && quest2 == quest1 && skill2 == skill1 && equip2 == equip1 && npcQuest2 == npcQuest1 && pastQuest2 == pastQuest1 && reward2 == reward1 && shop2 == shop1 && emblem2 == emblem1 && enchant2 == enchant1 && gift2 == gift1 && cargo2 == cargo1 && growth2 == growth1 && battlePass2 == battlePass1 && namedMonster2 == namedMonster1 && talismanPool2 == talismanPool1 && runeBox2 == runeBox1 && asset2 == asset1, "cache: second start returns same data");
+Check(report2 == report1 && noDrop2 == noDrop1 && quest2 == quest1 && skill2 == skill1 && equip2 == equip1 && npcQuest2 == npcQuest1 && pastQuest2 == pastQuest1 && reward2 == reward1 && shop2 == shop1 && emblem2 == emblem1 && enchant2 == enchant1 && gift2 == gift1 && cargo2 == cargo1 && growth2 == growth1 && battlePass2 == battlePass1 && namedMonster2 == namedMonster1 && talismanPool2 == talismanPool1 && runeBox2 == runeBox1 && specialReward2 == specialReward1 && asset2 == asset1, "cache: second start returns same data");
 Check(!PvfResources.ArchiveLoaded, "cache: second start did not open archive");
 Check(delta.Contains("hit=true source=db"), "cache: second start served from database");
 Check(delta.Contains("module=quest-catalog schema=1 hit=true source=db"), "cache: quest catalog served from database");
@@ -203,6 +218,7 @@ Check(delta.Contains("module=named-monsters schema=1 hit=true source=db"), "cach
 Check(delta.Contains("module=talisman-box-pool schema=2 hit=true source=db"), "cache: talisman pool served from database");
 Check(delta.Contains("module=saint-talisman-box-pool schema=2 hit=true source=db"), "cache: saint talisman pool served from database");
 Check(delta.Contains("module=rune-boxes schema=1 hit=true source=db"), "cache: rune boxes served from database");
+Check(delta.Contains("module=special-reward schema=1 hit=true source=db"), "cache: special reward served from database");
 Check(delta.Contains("module=story-drops schema=1 hit=true source=db") && delta.Contains("module=miang-catalog schema=1 hit=true source=db") && delta.Contains("module=professions schema=1 hit=true source=db") && delta.Contains("module=story-cast schema=1 hit=true source=db"), "cache: static asset modules served from database");
 var probeRow = new CharRow(1, "probe", 1, "probe", 100, 0, "{\"grow_type\":0}");
 Check(QuestCatalog.CharacterEligible(probeRow, 62u), "cache: quest payload decoded correctly");
