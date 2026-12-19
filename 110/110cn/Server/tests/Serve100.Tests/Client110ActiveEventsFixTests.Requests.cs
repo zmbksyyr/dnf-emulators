@@ -1,0 +1,120 @@
+using Serve100.Game;
+using Serve100.Host;
+using Serve100.Protocol;
+
+namespace Serve100.Tests;
+
+internal static partial class Client110ActiveEventsFixTests
+{
+    // Interleave the other user's transaction immediately after the handler's unlocked read.
+    private sealed class AfterRequestRead(InMemoryClient110AccountFriendStore inner, Func<Task> afterRead)
+        : IClient110AccountFriendStore
+    {
+        public async Task<Client110AccountFriendState> ReadAsync(string account, CancellationToken token)
+        {
+            var observed = await inner.ReadAsync(account, token);
+            await afterRead();
+            return observed;
+        }
+
+        public Task<(string Account, string AdventureName)?> FindByAdventureNameAsync(string name, CancellationToken token)
+            => inner.FindByAdventureNameAsync(name, token);
+
+        public Task<Client110AccountFriendState> MutateSingleAsync(string account,
+            Func<Client110AccountFriendState, Client110AccountFriendState> mutate, CancellationToken token)
+            => inner.MutateSingleAsync(account, mutate, token);
+
+        public Task<(Client110AccountFriendState First, Client110AccountFriendState Second)> MutatePairAsync(
+            string a, string b, Func<Client110AccountFriendState, Client110AccountFriendState,
+                (Client110AccountFriendState, Client110AccountFriendState)> mutate, CancellationToken token)
+            => inner.MutatePairAsync(a, b, mutate, token);
+    }
+
+    private static async Task RequestRace(ushort opcode, bool cancel, bool expire = false, bool missing = false)
+    {
+        long now = 1764800000;
+        var store = new InMemoryClient110AccountFriendStore();
+        await using var actor = new GameSession(16, new SeedStateExecutor());
+        var (self, assets) = MakeTownAccountAndAssets(actor.Id, "cloud:904", 201, "AlphaChar", "AlphaAdv", []);
+        await actor.SubmitAsync(new SeedStateCommand(self, assets));
+        const string peer = "cloud:905";
+        store.RegisterAdventureName(peer, "BetaAdv");
+        var (sender, receiver) = cancel ? (self.Account, peer) : (peer, self.Account);
+
+        async Task Issue(bool replace)
+        {
+            await store.MutatePairAsync(sender, receiver, (s, t) =>
+            {
+                if (replace)
+                {
+                    var removed = Client110AccountFriendRules.RefuseOrCancel(s, t, sender, receiver, 5, now);
+                    Check.Equal((ushort)0, removed.ErrorCode);
+                    (s, t) = (removed.Actor, removed.Peer);
+                }
+                var created = Client110AccountFriendRules.AddRequest(s, t, sender, cancel ? "AlphaAdv" : "BetaAdv",
+                    receiver, cancel ? "BetaAdv" : "AlphaAdv", "same", 3, "original", now);
+                Check.Equal((ushort)0, created.ErrorCode);
+                return (created.Sender, created.Target);
+            }, default);
+        }
+
+        if (!missing) await Issue(false);
+        var interleaved = new AfterRequestRead(store, async () =>
+        {
+            if (expire) now += Client110AccountFriendRules.RequestTtlSeconds;
+            else await Issue(!missing);
+        });
+        var module = new Client110AccountFriendModule(interleaved, () => DateTimeOffset.FromUnixTimeSeconds(now));
+        var handler = module.Routes().Single(r => r.Key.Opcode == opcode).Value;
+        var replies = new List<WirePacket>();
+        var ctx = new RouteContext(actor, (bytes, _) =>
+        {
+            replies.Add(PacketCodec.Decode(bytes, TransportKind.Game, PacketDirection.ServerToClient));
+            return ValueTask.CompletedTask;
+        }, (_, _) => ValueTask.CompletedTask) { Client110Bridge = true };
+        var body = new PacketWriter(48);
+        if (opcode == 1434) body.U8(cancel ? (byte)5 : (byte)4);
+        body.Block("BetaAdv"u8.ToArray());
+        if (opcode == 1432) body.U8(1).Block("memo"u8.ToArray());
+        var packet = new WirePacket(TransportKind.Game, PacketDirection.ClientToServer, 1, opcode, 73, false, body.Bytes(), []);
+        await handler.HandleAsync(packet, ctx, default);
+        var reply = replies.Single();
+        Check.Equal(opcode, reply.Opcode);
+        Check.True(reply.Body.SequenceEqual(Client110AccountFriendPackets.RejectedAck(21)));
+        var left = await store.ReadAsync(sender, default);
+        var right = await store.ReadAsync(receiver, default);
+        Check.True(left.Friends.IsEmpty && right.Friends.IsEmpty);
+        Check.Equal(expire ? 0 : 1, left.OutgoingRequests.Length);
+        Check.Equal(expire ? 0 : 1, right.IncomingRequests.Length);
+        if (expire) return;
+        var retry = new Client110AccountFriendModule(store, () => DateTimeOffset.FromUnixTimeSeconds(now));
+        replies.Clear();
+        await retry.Routes().Single(r => r.Key.Opcode == opcode).Value.HandleAsync(packet, ctx, default);
+        Check.Equal((byte)1, replies[0].Body[0]);
+        Check.True((await store.ReadAsync(sender, default)).OutgoingRequests.IsEmpty);
+        Check.True((await store.ReadAsync(receiver, default)).IncomingRequests.IsEmpty);
+    }
+
+    private static Task LegacyRequestPair()
+    {
+        var receiver = System.Text.Json.JsonSerializer.Deserialize<Client110AccountFriendState>(
+            """{"IncomingRequests":[{"PeerAccount":"b","AdventureName":"Beta","Message":"hi","GroupIndex":0,"Memo":"","ExpireAtUnix":2000}]}""")!;
+        var sender = System.Text.Json.JsonSerializer.Deserialize<Client110AccountFriendState>(
+            """{"OutgoingRequests":[{"PeerAccount":"a","AdventureName":"Alpha","Message":"hi","GroupIndex":3,"Memo":"saved","ExpireAtUnix":2000}]}""")!;
+        var accepted = Client110AccountFriendRules.Accept(receiver, sender, "a", "Alpha", "b", "Beta", 1, "mine", 1000);
+        Check.Equal((ushort)0, accepted.ErrorCode);
+        Check.Equal((byte)1, accepted.Accepter.Friends.Single().GroupIndex);
+        Check.Equal((byte)3, accepted.Requester.Friends.Single().GroupIndex);
+        Check.Equal("saved", accepted.Requester.Friends.Single().Memo);
+        var different = sender with { OutgoingRequests = [sender.OutgoingRequests.Single() with { Message = "other" }] };
+        foreach (var other in new[] { different, Client110AccountFriendState.Empty })
+        {
+            var denied = Client110AccountFriendRules.Accept(receiver, other, "a", "Alpha", "b", "Beta", 1, "", 1000);
+            Check.Equal((ushort)21, denied.ErrorCode);
+            Check.True(denied.Accepter.Friends.IsEmpty && denied.Requester.Friends.IsEmpty);
+        }
+        Check.Equal((ushort)21, Client110AccountFriendRules.RefuseOrCancel(receiver, different, "a", "b", 4, 1000).ErrorCode);
+        Check.Equal((ushort)0, Client110AccountFriendRules.RefuseOrCancel(receiver, Client110AccountFriendState.Empty, "a", "b", 4, 1000).ErrorCode);
+        return Task.CompletedTask;
+    }
+}

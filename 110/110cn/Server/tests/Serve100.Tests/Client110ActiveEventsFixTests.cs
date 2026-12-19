@@ -7,7 +7,7 @@ using Serve100.Protocol;
 
 namespace Serve100.Tests;
 
-internal static class Client110ActiveEventsFixTests
+internal static partial class Client110ActiveEventsFixTests
 {
     internal static IEnumerable<(string, Func<Task>)> Cases()
     {
@@ -24,6 +24,12 @@ internal static class Client110ActiveEventsFixTests
         yield return ("110CN TrainingRoom persistent E2E: C1528 chunk merge + C1529 stopwatch -> C1526/C1527 exact wire & storage", TrainingRoomPersistentEndToEnd);
         yield return ("110CN DungeonAndLife persistent E2E: C1921 build/upgrade/move/deco + C1908 tree -> N2089/N2086/N2096", DungeonAndLifePersistentEndToEnd);
         yield return ("110CN TitleBook persistent E2E: C404 put + N344 5-cat + C405 get/direct-equip swap N14 + 11B unlock fail", TitleBookPersistentEndToEnd);
+        yield return ("110CN B39 social request stale acceptance preserves a same-second reissue", () => RequestRace(1432, false));
+        yield return ("110CN B39 social request stale refusal preserves a same-second reissue", () => RequestRace(1434, false));
+        yield return ("110CN B39 social request stale cancellation preserves a same-second reissue", () => RequestRace(1434, true));
+        yield return ("110CN B39 social request expiry is evaluated under both locks", () => RequestRace(1432, false, expire: true));
+        yield return ("110CN B39 social request lookup cannot accept an unseen incoming row", () => RequestRace(1432, false, missing: true));
+        yield return ("110CN B39 social request legacy pairs retain both groups and reject unmatched rows", LegacyRequestPair);
         yield return ("110CN B34 social friend request reaches the peer despite a lost sender ACK", () => AccountFriendNotification(1431));
         yield return ("110CN B34 social accepted friend and request lists stay together after a failed reply", () => AccountFriendNotification(1432));
         yield return ("110CN B34 social deletion reaches the peer despite a lost sender ACK", () => AccountFriendNotification(1433));

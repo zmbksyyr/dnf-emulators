@@ -18,7 +18,12 @@ public sealed record Client110AccountFriendRequestEntry(
     string Message,
     byte GroupIndex,
     string Memo,
-    long ExpireAtUnix);
+    long ExpireAtUnix)
+{
+    // Persisted on both sides. A same-second reissue can have identical visible fields.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public Guid RequestId { get; init; }
+}
 
 public sealed record Client110AccountFriendState
 {
@@ -159,20 +164,26 @@ public static class Client110AccountFriendRules
 
         byte normalizedGroup = groupIndex <= 4 ? groupIndex : (byte)0;
         long expireAt = nowUnix + RequestTtlSeconds;
+        var requestId = Guid.NewGuid();
         var nextSender = senderState with
         {
             OutgoingRequests = senderState.OutgoingRequests.Add(
-                new Client110AccountFriendRequestEntry(targetAccount, targetAdventureName, message, normalizedGroup, memo, expireAt))
+                new Client110AccountFriendRequestEntry(targetAccount, targetAdventureName, message, normalizedGroup, memo, expireAt) { RequestId = requestId })
         };
         var nextTarget = targetState with
         {
             IncomingRequests = targetState.IncomingRequests
                 .Where(r => !string.Equals(r.PeerAccount, senderAccount, StringComparison.Ordinal))
-                .Append(new Client110AccountFriendRequestEntry(senderAccount, senderAdventureName, message, 0, "", expireAt))
+                .Append(new Client110AccountFriendRequestEntry(senderAccount, senderAdventureName, message, 0, "", expireAt) { RequestId = requestId })
                 .ToImmutableArray()
         };
         return (nextSender, nextTarget, 0);
     }
+
+    // Old snapshots have no ID. Only two corresponding legacy rows can match each other.
+    private static bool SameRequest(Client110AccountFriendRequestEntry first, Client110AccountFriendRequestEntry second)
+        => first.RequestId == second.RequestId && first.ExpireAtUnix == second.ExpireAtUnix
+            && string.Equals(first.Message, second.Message, StringComparison.Ordinal);
 
     public static (Client110AccountFriendState Accepter, Client110AccountFriendState Requester, ushort ErrorCode) Accept(
         Client110AccountFriendState accepterState,
@@ -183,22 +194,24 @@ public static class Client110AccountFriendRules
         string requesterAdventureName,
         byte groupIndex,
         string memo,
-        long nowUnix)
+        long nowUnix,
+        Client110AccountFriendRequestEntry? expected = null)
     {
         accepterState = PruneExpired(accepterState, nowUnix);
         requesterState = PruneExpired(requesterState, nowUnix);
         var incoming = accepterState.IncomingRequests.FirstOrDefault(r =>
             string.Equals(r.PeerAccount, requesterAccount, StringComparison.Ordinal));
-        if (incoming is null)
+        var outgoing = requesterState.OutgoingRequests.FirstOrDefault(r =>
+            string.Equals(r.PeerAccount, accepterAccount, StringComparison.Ordinal));
+        if (incoming is null || outgoing is null || (expected is not null && incoming != expected)
+            || !SameRequest(incoming, outgoing))
             return (accepterState, requesterState, 21);
         if (accepterState.Friends.Length >= MaxFriends || requesterState.Friends.Length >= MaxFriends)
             return (accepterState, requesterState, 4);
 
-        var outgoing = requesterState.OutgoingRequests.FirstOrDefault(r =>
-            string.Equals(r.PeerAccount, accepterAccount, StringComparison.Ordinal));
         byte accepterGroup = groupIndex <= 4 ? groupIndex : (byte)0;
-        byte requesterGroup = outgoing is not null && outgoing.GroupIndex <= 4 ? outgoing.GroupIndex : (byte)0;
-        string requesterMemo = outgoing?.Memo ?? "";
+        byte requesterGroup = outgoing.GroupIndex <= 4 ? outgoing.GroupIndex : (byte)0;
+        string requesterMemo = outgoing.Memo;
 
         var nextAccepter = accepterState with
         {
@@ -248,15 +261,24 @@ public static class Client110AccountFriendRules
         string actorAccount,
         string peerAccount,
         byte actionType,
-        long nowUnix)
+        long nowUnix,
+        Client110AccountFriendRequestEntry? expected = null)
     {
         actorState = PruneExpired(actorState, nowUnix);
         peerState = PruneExpired(peerState, nowUnix);
+        if (actionType is not (4 or 5))
+            return (actorState, peerState, 159);
+        var current = (actionType == 4 ? actorState.IncomingRequests : actorState.OutgoingRequests)
+            .FirstOrDefault(r => string.Equals(r.PeerAccount, peerAccount, StringComparison.Ordinal));
+        var other = (actionType == 4 ? peerState.OutgoingRequests : peerState.IncomingRequests)
+            .FirstOrDefault(r => string.Equals(r.PeerAccount, actorAccount, StringComparison.Ordinal));
+        // Allow clearing an orphan on this side, but never erase a different peer request.
+        if (current is null || (expected is not null && current != expected)
+            || (other is not null && !SameRequest(current, other)))
+            return (actorState, peerState, 21);
         if (actionType == 4)
         {
             // Refuse incoming request from peerAccount
-            if (!actorState.IncomingRequests.Any(r => string.Equals(r.PeerAccount, peerAccount, StringComparison.Ordinal)))
-                return (actorState, peerState, 21);
             var nextActor = actorState with
             {
                 IncomingRequests = actorState.IncomingRequests
@@ -269,11 +291,9 @@ public static class Client110AccountFriendRules
             };
             return (nextActor, nextPeer, 0);
         }
-        if (actionType == 5)
+        else
         {
             // Cancel outgoing request to peerAccount
-            if (!actorState.OutgoingRequests.Any(r => string.Equals(r.PeerAccount, peerAccount, StringComparison.Ordinal)))
-                return (actorState, peerState, 21);
             var nextActor = actorState with
             {
                 OutgoingRequests = actorState.OutgoingRequests
@@ -286,7 +306,6 @@ public static class Client110AccountFriendRules
             };
             return (nextActor, nextPeer, 0);
         }
-        return (actorState, peerState, 159);
     }
 
     public static (Client110AccountFriendState Next, ushort ErrorCode) UpdateFriendInfo(

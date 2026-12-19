@@ -215,12 +215,13 @@ public sealed class Client110AccountFriendModule(
                 return new("Client110AccountFriendAddRejected", $"missing={req.TargetAdventureName}");
             }
 
-            long now = module.NowUnix();
+            long now = 0;
             ushort err = 0;
             var (nextSender, nextTarget) = await module.store.MutatePairAsync(
                 account.Account, target.Account,
                 (s, t) =>
                 {
+                    now = module.NowUnix();
                     var (ns, nt, e) = Client110AccountFriendRules.AddRequest(
                         s, t, account.Account, senderAdv, target.Account, target.AdventureName,
                         req.Message, req.GroupIndex, req.Memo, now);
@@ -261,7 +262,7 @@ public sealed class Client110AccountFriendModule(
                 ? account.Selected?.Name ?? account.Account
                 : account.Adventure.Name!;
 
-            long now = module.NowUnix();
+            long now = 0;
             var selfBefore = await module.store.ReadAsync(account.Account, token);
             var matchedReq = selfBefore.IncomingRequests.FirstOrDefault(r =>
                 string.Equals(r.AdventureName, req.TargetAdventureName, StringComparison.OrdinalIgnoreCase));
@@ -271,9 +272,11 @@ public sealed class Client110AccountFriendModule(
             {
                 var resolved = await module.ResolveTargetAsync(context, req.TargetAdventureName, token);
                 requesterAccount = resolved?.Account;
+                matchedReq = selfBefore.IncomingRequests.FirstOrDefault(r =>
+                    string.Equals(r.PeerAccount, requesterAccount, StringComparison.Ordinal));
                 requesterAdv = resolved?.AdventureName ?? req.TargetAdventureName;
             }
-            if (string.IsNullOrEmpty(requesterAccount))
+            if (matchedReq is null || string.IsNullOrEmpty(requesterAccount))
             {
                 await SendAckAsync(context, packet.Opcode, packet.Sequence, Client110AccountFriendPackets.RejectedAck(21), token);
                 return new("Client110AccountFriendAcceptRejected", $"missing={req.TargetAdventureName}");
@@ -284,9 +287,10 @@ public sealed class Client110AccountFriendModule(
                 account.Account, requesterAccount,
                 (a, b) =>
                 {
+                    now = module.NowUnix();
                     var (na, nb, e) = Client110AccountFriendRules.Accept(
                         a, b, account.Account, selfAdv, requesterAccount, requesterAdv,
-                        req.GroupIndex, req.Memo, now);
+                        req.GroupIndex, req.Memo, now, matchedReq);
                     err = e;
                     return (na, nb);
                 }, token);
@@ -372,7 +376,7 @@ public sealed class Client110AccountFriendModule(
                 return new("Client110AccountFriendRefuseCancelRejected", "unauthenticated");
             }
 
-            long now = module.NowUnix();
+            long now = 0;
             var selfBefore = await module.store.ReadAsync(account.Account, token);
             var matched = req.ActionType == 4
                 ? selfBefore.IncomingRequests.FirstOrDefault(r => string.Equals(r.AdventureName, req.TargetAdventureName, StringComparison.OrdinalIgnoreCase))
@@ -388,7 +392,8 @@ public sealed class Client110AccountFriendModule(
                 account.Account, matched.PeerAccount,
                 (a, b) =>
                 {
-                    var (na, nb, e) = Client110AccountFriendRules.RefuseOrCancel(a, b, account.Account, matched.PeerAccount, req.ActionType, now);
+                    now = module.NowUnix();
+                    var (na, nb, e) = Client110AccountFriendRules.RefuseOrCancel(a, b, account.Account, matched.PeerAccount, req.ActionType, now, matched);
                     err = e;
                     return (na, nb);
                 }, token);

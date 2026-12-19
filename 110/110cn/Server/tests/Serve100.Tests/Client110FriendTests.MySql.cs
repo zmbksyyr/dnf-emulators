@@ -7,7 +7,57 @@ internal static partial class Client110FriendTests
 {
     public static IEnumerable<(string Name, Func<Task> Run)> MySqlCases()
     {
+        yield return ("110CN B39 social MySQL preserves the request across cold reads and distinguishes same-second reissues", RequestColdReadAsync);
         yield return ("110CN friends persist in MySQL across cold read and roll back an uncommitted removal", MySqlPersistenceAsync);
+    }
+
+    private static async Task RequestColdReadAsync()
+    {
+        const string sender = "cloud:906", target = "cloud:907";
+        const long now = 1764800000;
+        await using var database = await MySqlTestDatabase.CreateAsync();
+        await using var lease = await MySqlLocalEntryTests.Activate(database);
+        var store = new MySqlStateStore(lease);
+        await store.InitializeLocalEntryAsync(default);
+        foreach (string name in new[] { sender, target })
+        {
+            using var login = await store.PrepareLoginAsync(Guid.NewGuid(), name, default);
+            login.Commit();
+        }
+        IClient110AccountFriendStore requests = store;
+        (Client110AccountFriendState, Client110AccountFriendState) Add(Client110AccountFriendState a, Client110AccountFriendState b)
+        {
+            var added = Client110AccountFriendRules.AddRequest(a, b, sender, "Alpha", target, "Beta", "hi", 2, "kept", now);
+            Check.Equal((ushort)0, added.ErrorCode);
+            return (added.Sender, added.Target);
+        }
+        var first = await requests.MutatePairAsync(sender, target, Add, default);
+        await database.Factory.ClearPoolAsync();
+        requests = new MySqlStateStore(lease);
+        var observed = (await requests.ReadAsync(target, default)).IncomingRequests.Single();
+        Check.Equal(first.Second.IncomingRequests.Single(), observed);
+        var second = await requests.MutatePairAsync(sender, target, (s, t) =>
+        {
+            var removed = Client110AccountFriendRules.RefuseOrCancel(s, t, sender, target, 5, now);
+            Check.Equal((ushort)0, removed.ErrorCode);
+            return Add(removed.Actor, removed.Peer);
+        }, default);
+        await database.Factory.ClearPoolAsync();
+        requests = new MySqlStateStore(lease);
+        var current = (await requests.ReadAsync(target, default)).IncomingRequests.Single();
+        Check.Equal(second.Second.IncomingRequests.Single(), current);
+        Check.True(observed != current, "same visible fields must not turn a new request into the old one");
+        var saved = await requests.MutatePairAsync(target, sender, (t, s) =>
+        {
+            var accepted = Client110AccountFriendRules.Accept(t, s, target, "Beta", sender, "Alpha", 1, "mine", now);
+            Check.Equal((ushort)0, accepted.ErrorCode);
+            return (accepted.Accepter, accepted.Requester);
+        }, default);
+        Check.True(saved.First.IncomingRequests.IsEmpty && saved.Second.OutgoingRequests.IsEmpty);
+        await database.Factory.ClearPoolAsync();
+        requests = new MySqlStateStore(lease);
+        Check.Equal("kept", (await requests.ReadAsync(sender, default)).Friends.Single().Memo);
+        Check.Equal("mine", (await requests.ReadAsync(target, default)).Friends.Single().Memo);
     }
 
     private static async Task MySqlPersistenceAsync()
