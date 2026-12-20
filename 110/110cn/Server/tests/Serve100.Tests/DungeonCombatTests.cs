@@ -20,6 +20,8 @@ internal static partial class DungeonCombatTests
         yield return("110CN B24 damage solo still credits its summon",()=>SummonProjection(true,1));
         yield return("Dungeon native no-drop death notice and character-state projection retain exact widths",DeathWire);
         yield return("Dungeon companion attribution binds only positive AIC statistics to loaded run actors and never blocks a room",CompanionAttribution);
+        yield return("Dungeon story EXP difficulty variants match prepared definitions only when the story table is scoped or unchanged",StoryExperiencePreparedVariant);
+        yield return("Quest 7917 dungeon 154 maze 3 difficulty 2 scoped story EXP accepts hunt kills boss clear and ground drops",StoryExperienceDifficultyCombat);
     }
     public static IEnumerable<(string,Func<Task>)> MySqlCases()
     {

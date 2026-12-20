@@ -161,6 +161,14 @@ public sealed record LocalDungeonDefinition(uint Id, byte MinimumLevel, byte Maz
             :difficulty==0&&!QuestConnections.IsEmpty&&SelectableDifficulties.IsEmpty
                 &&hint is >0 and <=ushort.MaxValue&&QuestConnections.Contains((ushort)hint)
                 ?this:null;
+    // Story-mode [difficulty size] tables only declare the slots they cover.
+    // A freely selected native difficulty beyond those slots has no story
+    // bonus, so the runtime definition drops the profile instead of indexing
+    // a missing rate. Prepared catalog rows keep the original table.
+    public LocalDungeonDefinition ScopeStoryExperience()
+        =>StoryExperience is {} profile
+            &&(profile.BonusPercents.IsDefault||Difficulty>=profile.BonusPercents.Length)
+                ?this with {StoryExperience=null}:this;
     public bool MatchesPreparedVariant(LocalDungeonDefinition candidate)=>candidate==this
         ||OperationHope is {} hope&&Rooms.Any(room=>room.X==candidate.BossX&&room.Y==candidate.BossY&&hope.IsTerminal(room))
             &&(candidate with {BossX=BossX,BossY=BossY})==this
@@ -168,7 +176,8 @@ public sealed record LocalDungeonDefinition(uint Id, byte MinimumLevel, byte Maz
         ||Watcher is not null&&LocalWatcherRules.MatchesPrepared(this,candidate)
         ||SelectableDifficulties.Contains(candidate.Difficulty)
             &&(ChallengeStages.IsEmpty?candidate.ChallengeStage==ChallengeStage:ChallengeStages.Contains(candidate.ChallengeStage))
-            &&(candidate with {Difficulty=Difficulty,ChallengeStage=ChallengeStage,
+            &&candidate.StoryExperience==(this with {Difficulty=candidate.Difficulty}).ScopeStoryExperience().StoryExperience
+            &&(candidate with {Difficulty=Difficulty,ChallengeStage=ChallengeStage,StoryExperience=StoryExperience,
                 WisdomReward=Id==LocalWisdomRules.Dungeon?WisdomReward:candidate.WisdomReward})==this;
 }
 public sealed record LocalDungeonStoryExperience(ImmutableArray<uint> BonusPercents)
