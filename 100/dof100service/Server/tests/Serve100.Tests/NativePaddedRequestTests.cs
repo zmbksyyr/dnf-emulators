@@ -15,6 +15,7 @@ internal static class NativePaddedRequestTests
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
         yield return("Native roster queries reject unavailable character state and resume after selection",RosterQueries);
+        yield return("Native roster C8 restores options and events only on the first list per connection",RosterPerConnection);
         yield return("Native avatar town rows keep appearance, socket and following equipment boundaries",AvatarTownRows);
         yield return("Native Mode1 ordinary worn rows carry enchant amplification and forge fields",TownActorEquipmentAttributes);
         yield return("Native avatar dyed and linked rows preserve both blocks and a full equipment set",AvatarVariableRows);
@@ -361,6 +362,51 @@ internal static class NativePaddedRequestTests
             await Sync(false);
         }
         finally {NativeGameCodec.Enabled=previous;}
+    }
+
+    private static async Task RosterPerConnection()
+    {
+        if(!NativeFinishedModule.FirstLoginMode)return;
+        var f=await QuestCinematicTests.Fixture.Create("roster-per-connection");
+        await f.Store.ReleaseOwnerAsync(f.Account.OwnerGuid,default);
+        bool previous=NativeGameCodec.Enabled;
+        try
+        {
+            NativeGameCodec.Enabled=true;
+            using var entry=new LocalEntryModule(f.Store,[],()=>0);
+            var handler=NativeFinishedModule.Routes(entry.Routes().Where(p=>p.Key.Transport==TransportKind.Game&&p.Key.Opcode==8))
+                .Single(p=>p.Key.Opcode==8).Value;
+            foreach(bool saved in new[]{false,true})
+            {
+                await using var session=new GameSession(8,new LocalEntryExecutor(f.Store,new LocalEntryTests.SyntheticTemplates()));
+                await session.SubmitAsync(new LocalLoginCommand());
+                var frames=new List<WirePacket>();
+                var context=new RouteContext(session,(bytes,_)=>{
+                    frames.Add(PacketCodec.Decode(bytes,TransportKind.Game,PacketDirection.ServerToClient));
+                    return ValueTask.CompletedTask;
+                },(_,_)=>ValueTask.CompletedTask);
+                async Task List(params ushort[] expected)
+                {
+                    frames.Clear();
+                    var result=await handler.HandleAsync(Packet(8,[255,255,2]),context,default);
+                    Check.Equal("LocalEntryList",result.Outcome);
+                    Check.True(frames.All(p=>p.Class==0)&&frames.Select(p=>p.Opcode).SequenceEqual(expected));
+                }
+                if(saved)
+                {
+                    await List(2,1767,173,108);
+                    Check.Equal(384,frames[2].Body.Length);
+                }
+                else await List(2,1767,108);
+                await session.SubmitAsync(new LocalSelectCommand(0));
+                Check.True(session.Snapshot.Get<LocalAccountSnapshot>()!.Selected is not null);
+                await session.SubmitAsync(new LocalSaveGameOptionsCommand([..new byte[LocalGameOptionPackets.DataLength]]));
+                await session.SubmitAsync(new LocalReturnCommand());
+                await List(2,1767);
+                await f.Store.ReleaseOwnerAsync(session.Id,default);
+            }
+        }
+        finally{NativeGameCodec.Enabled=previous;}
     }
 
     private static async Task RosterQueries()

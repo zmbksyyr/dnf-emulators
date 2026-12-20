@@ -153,6 +153,8 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
         =>GetForCharacter(gate,id,character,questHint,eligibleQuests,difficulty,seed,0);
     public LocalDungeonDefinition? GetForCharacter(int gate,uint id,LocalCharacter character,uint questHint,ImmutableArray<ushort> eligibleQuests,byte difficulty,uint seed,ushort challengeStage)
     {
+        if(gate==TrainingGate)
+            return id==5000&&difficulty==0&&challengeStage==0?Get(gate,id,character.Level):null;
         if(gate==LocalTutorialRules.Gate)return difficulty==0&&challengeStage==0&&LocalTutorialRules.Match(character,tutorials) is {} opening&&opening.Dungeon.Id==id?opening.Dungeon:null;
         if(id==LocalValleyTowerRules.Dazzlement)
         {

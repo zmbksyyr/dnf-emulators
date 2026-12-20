@@ -286,6 +286,7 @@ internal static class LocalTownResourceTests
     }
     public static IEnumerable<(string, Func<Task>)> FullCases()
     {
+        yield return ("Oculus town81 real TCP temple hotel and recruiting party N153 push refresh lifecycle",OculusPartyTests.LobbyVitalsTcp);
         yield return ("Actual readonly town PVF index maps and ordinary room route preparation", ActualResources);
     }
     private static LocalTownPoint Point(ushort area, ushort x, ushort y, byte direction = 5) => new(38, area, x, y, direction);
@@ -876,7 +877,7 @@ internal static class LocalTownResourceTests
         Check.Equal(new LocalTownPoint(38,1,450,234,5),routes.RoomEntry(38,1));
         Check.Equal(new LocalTownPoint(38, 0, 433, 311, 5), routes.RoomExit(38, 1, 1));
         Check.True(routes.AllowsTransition(Point(0, 519, 247), Point(1, 873, 253), 1));
-        Check.Equal(608, routes.ResourceProbes.Length);
+        Check.Equal(610, routes.ResourceProbes.Length);
         TownEpisodeTests.Actual(routes);
         Check.True(routes.AllowsTransition(Point(0, 104, 227), Point(2, 1085, 249), 1));
         Check.True(routes.AllowsTransition(Point(2, 1085, 249), Point(0, 104, 227), 1));

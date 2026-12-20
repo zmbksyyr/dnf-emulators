@@ -158,12 +158,14 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
     public async ValueTask RegisterAsync(GameSession session,Func<byte[],CancellationToken,ValueTask> send,IPEndPoint? remote,
         int channelId,string account,uint routingKey,CancellationToken token,RouteContext? context=null)
     {
-        if(channelId!=TownChannelId)return;
+        if(channelId!=TownChannelId&&!MegaphoneTown(session,channelId))return;
         await _gate.WaitAsync(token);
         try
         {
             _log.LogDebug("PartyPeerRegister Session={Session} Account={Account} Remote={Remote}",session.Id,account,remote);
             var peer=new Peer(session,send){RemoteAddress=remote?.Address,Account=account,ChannelId=channelId,RoutingKey=routingKey,Context=context};
+            // 其它普通城镇频道只登记服务器喇叭收发，不加入 19 频道的队伍、交易或场景。
+            if(channelId!=TownChannelId){_megaphonePeers[session.Id]=peer;return;}
             _peers[session.Id]=peer;
             StartMailbox(peer);
         }
@@ -175,6 +177,7 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
         await _gate.WaitAsync(token);
         try
         {
+            _megaphonePeers.Remove(session.Id);
             if(!_peers.TryGetValue(session.Id,out var peer))return;
             await RemovePeerCoreAsync(peer,token);
         }

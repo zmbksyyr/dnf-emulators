@@ -112,7 +112,7 @@ public static class LocalAdventureModule
                         .Where(c=>c.Job==selector.Job&&c.Grow==selector.Grow).ToArray(),LocalChannelInformationPackets.ServerGroup));
                     break;
                 case TraitsOpcode:
-                    await Notice(TraitsStateOpcode,LocalMercenaryPackets.TraitState(profile.Arad.Points));
+                    await Notice(TraitsStateOpcode,LocalMercenaryPackets.TraitState(profile.RemainingTraitPoints,profile.Arad.Points));
                     await Ack(TraitsReply(arg));
                     break;
                 default:
@@ -132,7 +132,7 @@ public static class LocalAdventureModule
                             .Select(c=>((int)c.Id,c.Name,c.Job,c.Grow,4,1,0));
                         foreach(var row in LocalMercenaryPackets.State(roles,state.Capsules,state.GoldRecruits,
                             state.FreeRecruit,characters,DateTimeOffset.UtcNow.ToUnixTimeSeconds(),extended:op!=1801,
-                            traitPoints:profile.Arad.Points))
+                            remainingTraitPoints:profile.RemainingTraitPoints,traitPoints:profile.Arad.Points))
                             await Notice(row.Op,row.Body);
                     }
                     if(op is 1805 or 1406)await Notice(ProfileOpcode,Profile(View(outcome.Account,profile)));

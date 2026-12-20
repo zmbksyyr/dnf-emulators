@@ -48,7 +48,7 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
     // SERVE100_NATIVE_CODEC_PROBE=1：原生 codec 探针开关，默认关闭，原有行为不变。
     private static readonly bool NativeCodecProbe=Environment.GetEnvironmentVariable("SERVE100_NATIVE_CODEC_PROBE")=="1";
     // 组队副本只支持普通副本；带专属准入/资产事务的特殊副本仍需单人进入。
-    private static bool PartyUnsupported(uint dungeon)=>dungeon==LocalWisdomRules.Dungeon||LocalRubyCurse.Supported(dungeon)
+    private static bool PartyUnsupported(uint dungeon)=>dungeon is LocalWisdomRules.Dungeon or 100000005||LocalRubyCurse.Supported(dungeon)
         ||LocalStormLaneRules.Supported(dungeon)||LocalAbaddonRules.Supported(dungeon)||LocalGriefRules.Supported(dungeon)
         ||LocalGraveRules.Supported(dungeon);
     private const ushort NativeHandshakeOpcode=1554;
@@ -71,6 +71,9 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
         var (kind,type)=context.ChannelId switch
         {
             19=>(LocalChannelKind.Town,(byte)1),
+            // 频道目录中的魔界大战是 62 号、类型 54。仅接入频道，副本仍按原有资格和目录判断。
+            LocalChannelCatalog.EvildomWarId when row is {Type:54}
+                =>(LocalChannelKind.Town,(byte)54),
             LocalChannelCatalog.WeiyangId when row is {Type:69}
                 =>(LocalChannelKind.Town,(byte)69),
             LocalChannelCatalog.FreeDuelId when row is {Type:13}=>(LocalChannelKind.FreeDuel,(byte)13),
@@ -334,7 +337,8 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                 case 15: command=new LocalDungeonSelectCommand(LocalDungeonPackets.ReadSelector(packet.Body));break;
                 case 16:
                     var dungeon=RequestParser.Enter(packet.Body);
-                    command=new LocalDungeonEnterCommand(dungeon.Dungeon,LocalDungeonPackets.SupportedOptions(dungeon),dungeon.QuestHint)
+                    command=new LocalDungeonEnterCommand(dungeon.Dungeon,LocalDungeonPackets.SupportedOptions(dungeon),dungeon.QuestHint,
+                        LocalDungeonPackets.SupportedTrainingOptions(dungeon))
                         {Difficulty=dungeon.Difficulty,ChallengeStage=dungeon.Field5};break;
                 case 37: LocalDungeonPackets.ReadLoaded(packet.Body);command=new LocalDungeonLoadedCommand();break;
                 case 191: var control=LocalDungeonPackets.ReadSceneControl(packet.Body);command=new LocalDungeonSceneControlCommand(control.State,control.Kind);break;

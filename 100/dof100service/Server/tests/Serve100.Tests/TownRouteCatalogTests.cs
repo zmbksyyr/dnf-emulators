@@ -404,7 +404,9 @@ internal static partial class TownRouteCatalogTests
     internal static Task ValidateActualResources(LocalTownRoutes routes)
     {
         Check.Equal(92, routes.TownCount); Check.Equal(462, routes.DeclaredAreaCount); Check.Equal(457, routes.Prepare());
-        Check.Equal(608, routes.ResourceProbes.Length);
+        Check.Equal(610, routes.ResourceProbes.Length);
+        foreach (var path in new[] { "Npc/353_Erika.npc", "Npc/100000257_Erika.npc" })
+            Check.Equal(1, routes.ResourceProbes.Count(probe => probe.Path == path));
         CheckMiangTransfer(routes);
         Check.Equal(507, routes.ResourceProbes.Count(probe => probe.Path.EndsWith(".map", StringComparison.OrdinalIgnoreCase)));
         Check.Equal(92, routes.ResourceProbes.Count(probe => probe.Path.EndsWith(".twn", StringComparison.OrdinalIgnoreCase)));

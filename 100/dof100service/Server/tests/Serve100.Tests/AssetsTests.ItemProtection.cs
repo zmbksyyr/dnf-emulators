@@ -50,11 +50,11 @@ internal static partial class AssetsTests
         }
     }
 
-    private static async Task<ProtectionFixture> NewProtectionFixture(string name)
+    private static async Task<ProtectionFixture> NewProtectionFixture(string name,bool identical=false)
     {
         var source=await LocalGmGameTests.New("b17-"+name);
         var primary=ProtectionItem(19,0x1234,Guid.Empty);
-        var secondary=ProtectionItem(21,0x2345,Guid.Empty);
+        var secondary=ProtectionItem(21,identical?0x1234u:0x2345u,Guid.Empty);
         var tertiary=ProtectionItem(25,0x3456,Guid.Empty);
         var stack=ProtectionItem(66,1,Guid.Empty,LocalItemKind.Stackable);
         await source.Save(source.Account.Selected!,source.Assets with {Items=[..source.Assets.Items,primary,secondary,tertiary,stack]});
@@ -250,9 +250,49 @@ internal static partial class AssetsTests
         }
     }
 
+    private static async Task ItemProtectionSwap()
+    {
+        await using var f=await NewProtectionFixture("same-template");
+        await SendProtection(f,HttpCommand.EquipmentLock,Convert.FromHexString("0013000000000000"),310);
+        await SendProtection(f,HttpCommand.PositionLock,Convert.FromHexString("0015000000000000"),311);
+        // Same template in both positions. The yellow lock belongs to the first UID
+        // and the blue pin to the second UID, even after the native delta flush.
+        var swap=new LocalAssetMove(312,0,19,ProtectionTemplate,1,0,21,ProtectionTemplate,0,uint.MaxValue,0,0);
+        var moved=await f.Session.SubmitAsync(new LocalAssetsMoveCommand(swap));
+        Check.Equal(LocalAssetsStatus.Moved,(moved.Outcome as LocalAssetsOutcome)?.Result);
+        long LockSlot(Guid id)=>(long)ProtectionSql(f.Path,
+            "SELECT slot FROM native_item_protection WHERE list=0 AND instance='"+id.ToString("N")+"'")!;
+        Check.Equal(21L,LockSlot(f.Primary));Check.Equal(19L,LockSlot(f.Secondary));
+        var after=await f.Store.ReadAssetsAsync(f.Account,default);
+        Check.True(after.Items.Single(i=>i.InstanceId==f.Primary) is {Slot:21,Attributes:{Locked:true,NativeSortLocked:false}});
+        Check.True(after.Items.Single(i=>i.InstanceId==f.Secondary) is {Slot:19,Attributes:{Locked:false,NativeSortLocked:true}});
+        await SendProtection(f,HttpCommand.EquipmentLock,Convert.FromHexString("0015000000000000"),313);
+        Check.Equal(2,f.Sent.Count);
+        Check.Equal((ushort)268,f.Sent[0].Opcode);
+        Check.Bytes(Convert.FromHexString("0100001500000000"),f.Sent[1].Body);
+        var sorted=await f.Session.SubmitAsync(new LocalInventorySortCommand(1,0){List=0});
+        Check.Equal(LocalAssetsStatus.Sorted,(sorted.Outcome as LocalAssetsOutcome)?.Result);
+        var restored=await f.Store.ReadAssetsAsync(f.Account,default);
+        Check.True(restored.Items.Single(i=>i.InstanceId==f.Primary) is {Slot:not 21,Attributes:{Locked:false,NativeSortLocked:false}});
+        Check.True(restored.Items.Single(i=>i.InstanceId==f.Secondary) is {Slot:19,Attributes:{Locked:false,NativeSortLocked:true}});
+    }
+    private static async Task ItemProtectionIdentical()
+    {
+        await using var f=await NewProtectionFixture("identical",identical:true);
+        await SendProtection(f,HttpCommand.EquipmentLock,Convert.FromHexString("0013000000000000"),320);
+        var swap=new LocalAssetMove(321,0,19,ProtectionTemplate,1,0,21,ProtectionTemplate,0,uint.MaxValue,0,0);
+        var moved=await f.Session.SubmitAsync(new LocalAssetsMoveCommand(swap));
+        Check.Equal(LocalAssetsStatus.Moved,(moved.Outcome as LocalAssetsOutcome)?.Result);
+        var after=await f.Store.ReadAssetsAsync(f.Account,default);
+        Check.True(after.Items.Single(i=>i.InstanceId==f.Primary) is {Slot:21,Attributes:{Locked:true}});
+        Check.True(after.Items.Single(i=>i.InstanceId==f.Secondary) is {Slot:19,Attributes:{Locked:false}});
+        Check.Bytes(Convert.FromHexString("0100001500010000"),LocalItemProtectionModule.LockStates(after)!);
+    }
     private static IEnumerable<(string,Func<Task>)> ItemProtectionCases()
     {
         yield return("Item protection captured 267/705 request ACK and 251 push bytes",ItemProtectionWire);
         yield return("Item protection native storage ACK push sort protection invalid and repeated requests",ItemProtectionHandlersAndStorage);
+        yield return("Item protection same-template swap keeps each UID locked or pinned and unlocks at new slot",ItemProtectionSwap);
+        yield return("Item protection never leaks a UID lock to an identical replacement at its old slot",ItemProtectionIdentical);
     }
 }

@@ -43,6 +43,9 @@ public static class LocalDungeonPackets
         && request.Difficulty==0 && request.Field5==0 && request.Field7==0 && request.Field8==0
         && request.Field9 is 0 or ushort.MaxValue && request.Field11==0 && request.Field15==0
         && request.Flag==0 && request.NativeExtension is null or 0;
+    // Poongjin's training room sets the training flag at offset 8 of C16.
+    public static bool SupportedTrainingOptions(EnterDungeonRequest request)=>request is {Dungeon:5000,Field8:1}
+        &&NormalOptions(request with {Field8=0});
     public static bool SupportedOptions(EnterDungeonRequest request)
     {
         // The matched native Wisdom sender writes its mode at offset7.

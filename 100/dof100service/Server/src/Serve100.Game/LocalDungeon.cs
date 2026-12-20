@@ -147,6 +147,13 @@ public interface ILocalDungeonCatalog
 public sealed record LocalDungeonActorSpace(Guid Owner,int NextActor=402) : IModuleState
 {
     public (ushort First,LocalDungeonActorSpace Next) Reserve(Guid owner,LocalDungeonDefinition definition,int? dynamicCount=null)
+        =>ReserveFrom(owner,definition,dynamicCount,402);
+
+    // 续进仍在同一次入场内，旧场景的对象编号可能出现在迟到的死亡包中。
+    internal (ushort First,LocalDungeonActorSpace Next) ReserveContinuation(Guid owner,LocalDungeonDefinition definition)
+        =>ReserveFrom(owner,definition,null,NextActor);
+
+    private (ushort First,LocalDungeonActorSpace Next) ReserveFrom(Guid owner,LocalDungeonDefinition definition,int? dynamicCount,int first)
     {
         if(Owner!=owner || NextActor is <402 or >ushort.MaxValue)
             throw new InvalidDataException("Dungeon actor allocator does not belong to this connection");
@@ -154,8 +161,6 @@ public sealed record LocalDungeonActorSpace(Guid Owner,int NextActor=402) : IMod
         var scenes=LocalDungeonNavigation.Scenes(rooms).ToArray();
         int count=dynamicCount??Math.Max(1,scenes.Sum(r=>r.Monsters.Length+r.Companions.Length));
         if(count<1)throw new InvalidDataException("Actor reservation must be positive");
-        // 每次进图都从 402 重新编号（客户端按本次 0/29 的 actor 键上报）。
-        int first=402;
         // Native passive deaths use their template code in the same notice key
         // space as generated actors. Keep the entire run's contiguous allocation
         // clear of those keys, including later rooms and companions.

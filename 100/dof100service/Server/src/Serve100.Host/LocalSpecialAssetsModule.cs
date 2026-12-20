@@ -41,10 +41,12 @@ public static partial class LocalSpecialAssetsModule
             LinkedTemplateId=row.Template.WornSlot<=7&&row.Avatar is {Option:<uint.MaxValue} avatar?avatar.Option:0};
     }
     public static LocalCreatureView CreatureView(LocalSpecialAsset row,bool display=false,ILocalPetNameCatalog? names=null)
+        =>CreatureView(row,DateTimeOffset.UtcNow,display,names);
+    private static LocalCreatureView CreatureView(LocalSpecialAsset row,DateTimeOffset now,bool display=false,ILocalPetNameCatalog? names=null)
     {
         var p=row.Pet??throw new InvalidDataException("Creature lacks its complete typed detail");
         int remaining=row.Attributes.ExpiresAt is {} expiry
-            ?checked((int)Math.Clamp(expiry-DateTimeOffset.UtcNow.ToUnixTimeSeconds(),0,int.MaxValue)):-1;
+            ?checked((int)Math.Clamp(expiry-now.ToUnixTimeSeconds(),0,int.MaxValue)):-1;
         // TownDisplay in the legacy snapshot has no request owner and defaults false for every account.
         // Project the equipped, unexpired creature; never turn that dormant field into a universal hide switch.
         string nickname=names?.DefaultName(row.Template.TemplateId,row.Template.ResourceHash) is {} defaultName && p.Name==defaultName?"":p.Name;
@@ -58,7 +60,7 @@ public static partial class LocalSpecialAssetsModule
         return expiry<=now?-1:checked((int)Math.Min(expiry-now,int.MaxValue));
     }
     public static LocalSpecialItemView ItemView(LocalSpecialAsset row,DateTimeOffset now)=>new(row.Slot,row.Template.TemplateId,row.Attributes.QualitySeed,row.Attributes.Durability,row.Core153.ToArray(),
-        row.Avatar is {} avatar?new(avatar.Sockets.ToArray(),avatar.Colors.ToArray(),avatar.Option):null,row.Pet is null?null:CreatureView(row),
+        row.Avatar is {} avatar?new(avatar.Sockets.ToArray(),avatar.Colors.ToArray(),avatar.Option):null,row.Pet is null?null:CreatureView(row,now),
         row.Attributes.Reinforcement,row.Attributes.Forge,row.Attributes.VisibleAmplificationType,row.Attributes.VisibleAmplificationValue,row.Attributes.Binding)
         {AvatarLifetimeSeconds=AvatarRemainingSeconds(row,now.ToUnixTimeSeconds())};
     // Every body is built before sending. Root can compose this with ordinary assets, actor, skills and scene restoration.

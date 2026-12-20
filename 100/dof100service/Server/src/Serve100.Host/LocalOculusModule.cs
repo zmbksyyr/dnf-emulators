@@ -85,6 +85,20 @@ public static class LocalOculusModule
         }
     }
 
+    // The Oculus owner has no ordinary world roster. N153 refreshes the one
+    // shared town condition, never the separate in-dungeon HP/MP values.
+    internal static byte[]? LobbyVitals(RouteContext context)
+    {
+        var snapshot=context.Session.Snapshot;
+        var channel=snapshot.Get<LocalChannelState>();
+        if(!context.NativePartyNotices||snapshot.Get<LocalAccountSnapshot>() is not {Phase:LocalEntryPhase.TownReady,Selected:{} actor} account
+            ||snapshot.Get<LocalOculusState>() is not {Phase:LocalOculusPhase.Recruiting,Members:[var member]} party
+            ||!party.Current(account,channel)||member!=actor.Id||channel?.Position is not {Town:81,Area:1 or 2}
+            ||snapshot.Get<LocalDungeonState>() is {Phase:not LocalDungeonPhase.Idle}
+            ||snapshot.Get<LocalTownRecovery>()?.Current(account)==true)return null;
+        return LocalPartyWorldPackets.Vitals([new(actor.Id,LocalEntryModule.View(actor).Stats[84],0,0,0)]);
+    }
+
     public static async ValueTask SendRetreatAsync(LocalOculusOutcome outcome,RouteContext context,ushort sequence,byte option,CancellationToken token)
     {
         bool accepted=outcome.Result is LocalOculusStatus.Retreated or LocalOculusStatus.RetreatReplay;
@@ -122,6 +136,7 @@ public static class LocalOculusModule
                 new(0,0,0),new(0,0,party.Mode is 2 or 6?(byte)1:(byte)4,0,0,0,0,0,0,0,0,0,0,0,0),
                 new(0,0,0,0,0,0,0),new(0,0,0,0,0,0,0,0,0));
             await Notice(9,context.NativePartyNotices?LocalOculusPackets.PartySelf(view):LocalOculusPackets.PartySelfLauncher(view));
+            if(LobbyVitals(context) is {} vitals)await Notice(LocalPartyWorldPackets.VitalsNoticeOpcode,vitals);
         }
         else if(outcome.Result is LocalOculusStatus.StartArmed or LocalOculusStatus.Failed or LocalOculusStatus.TimedOut or LocalOculusStatus.RitualUpdated)
         {

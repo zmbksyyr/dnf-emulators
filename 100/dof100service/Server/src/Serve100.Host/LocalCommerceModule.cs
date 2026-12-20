@@ -158,6 +158,14 @@ public static class LocalCommerceModule
             }
             if(outcome.Result is LocalCommerceStatus.Rejected or LocalCommerceStatus.PersistenceFailure)
             {await Ack(opcode==18?LocalInventoryDiscardPackets.Rejected():opcode==64?LocalCommercePackets.CashRejected(((LocalCashBuyCommand)command).Commodity,outcome.Result==LocalCommerceStatus.PersistenceFailure?(ushort)20:outcome.Error):LocalCommercePackets.Rejected(opcode is 23 or 393 || opcode==160 && packet.Body.Length==91?(ushort)0:outcome.Error));
+                // Native business rejection refreshes the unchanged wallet and limits. A failed commit is separate.
+                if(Serve100.Protocol.Native.NativeGameCodec.Enabled && command is LocalCashBuyCommand &&
+                    outcome is {Result:LocalCommerceStatus.Rejected,Error:20,Assets:{} previous} && outcome.Account.Selected is {} buyer &&
+                    previous.Owner==outcome.Account.OwnerGuid && previous.Epoch==outcome.Account.Epoch && previous.CharacterId==buyer.Id)
+                {
+                    await Notice(53,LocalEntryPackets.AccountWallet(previous.Cera));
+                    await CashLimits(previous);
+                }
                 if(command is LocalInventoryDiscardCommand or LocalSellCommand or LocalDisassembleCommand)
                     await Notice(LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(InventoryFailure(command,outcome)));
                 return new("LocalCommerce"+outcome.Result,outcome.Reason);}
@@ -237,13 +245,21 @@ public static class LocalCommerceModule
                     await Notice(53,LocalEntryPackets.AccountWallet(assets.Cera));
                     // 成品服：0/53 之后紧跟 0/524 积分变动（点券实际扣除额的 1%）。
                     if(mileageBefore>=0&&assets.Mileage>mileageBefore)await Notice(524,LocalMileagePackets.Change(mileageBefore,assets.Mileage));
-                    if(Serve100.Protocol.Native.NativeGameCodec.Enabled&&cash.Lines.Length==1&&cash.Commodity is 105772 or 105773)
+                    // 145343:1296-1302,1366-1372. Send the committed stack count, then the list-1 snapshot.
+                    bool stackUpdate=Serve100.Protocol.Native.NativeGameCodec.Enabled &&
+                        cash.Lines is [{Ordinary:true,Commodity:105313,CouponTemplate:0}] && outcome.Grants is [{Location:0}];
+                    if(stackUpdate)
+                    {
+                        var stack=LocalItemRules.All(assets).Single(item=>item.InstanceId==outcome.Grants[0].InstanceId);
+                        await Notice(14,LocalAssetsPackets.OrdinaryBagUpdate(null,[View(stack)]));
+                    }
+                    else if(Serve100.Protocol.Native.NativeGameCodec.Enabled&&cash.Lines.Length==1&&cash.Commodity is 105772 or 105773)
                         await Notice(14,LocalAssetsPackets.OrdinaryBagUpdate(checked((uint)assets.Gold),[]));
                     else await Bag();
                     if(outcome.RefreshCharacterSlots)await Notice(66,LocalPremiumPackets.CharacterSlots(LocalCharacterSlots.Capacity(assets.Premium)));
                     if(outcome.RefreshPersonalCargo)await Notice(13,LocalAssetsModule.CargoPacket(assets,2));
                     if(outcome.RefreshAccountCargo)await Notice(13,LocalAssetsModule.CargoPacket(assets,12));
-                    if(outcome.RefreshAvatarCapacity || cash.Lines.Any(row=>!row.Ordinary))await Notice(13,LocalSpecialAssetsPackets.AvatarBag(
+                    if(stackUpdate || outcome.RefreshAvatarCapacity || cash.Lines.Any(row=>!row.Ordinary))await Notice(13,LocalSpecialAssetsPackets.AvatarBag(
                         outcome.Account.Selected!.Gameplay.SpecialAssets.Items.Where(row=>row.Location==1).Select(LocalSpecialAssetsModule.ItemView).ToArray(),outcome.Account.Selected!.Gameplay.SpecialAssets.AvatarExpansion));
                     if(outcome.RefreshNameTag)
                     {
@@ -266,10 +282,8 @@ public static class LocalCommerceModule
                         await Notice(13,LocalSpecialAssetsModule.PetBagPacket(outcome.Account.Selected!,assets));
                         await Notice(105,LocalSpecialAssetsPackets.Creatures(special.Items.Where(row=>row.Pet is not null).Select(row=>LocalSpecialAssetsModule.CreatureView(row,special.TownDisplay,context.PetNames)).ToArray()));
                     }
-                    if(assets.CashPurchases.Count!=0 || context.CharacterCashPurchaseLimits?.Count>0 || context.CashPurchasePolicies?.Count>0)
-                        await Notice(851,CashLimitsPacket(assets,context.CashPurchaseLimits,
-                            character:outcome.Account.Selected,characterLimits:context.CharacterCashPurchaseLimits,policies:context.CashPurchasePolicies,
-                            characterPolicies:context.CharacterCashPurchasePolicies));
+                    if(stackUpdate || assets.CashPurchases.Count!=0 || context.CharacterCashPurchaseLimits?.Count>0 || context.CashPurchasePolicies?.Count>0)
+                        await CashLimits(assets);
                     break;
                 case LocalAccountCargoGoldCommand transfer:
                     await Ack(LocalAccountCargoPackets.GoldTransferred(transfer.Amount));
@@ -303,6 +317,9 @@ public static class LocalCommerceModule
             return new("LocalCommerce"+outcome.Result);
             ValueTask Ack(byte[] body)=>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,opcode,packet.Sequence,body),token);
             ValueTask Notice(ushort op,byte[] body)=>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,op,packet.Sequence,body),token);
+            ValueTask CashLimits(LocalAssetsSnapshot current)=>Notice(851,CashLimitsPacket(current,context.CashPurchaseLimits,
+                character:outcome.Account.Selected,characterLimits:context.CharacterCashPurchaseLimits,policies:context.CashPurchasePolicies,
+                characterPolicies:context.CharacterCashPurchasePolicies));
             async ValueTask Bag()
             {
                 await Notice(13,LocalAssetsModule.BagPacket(assets));

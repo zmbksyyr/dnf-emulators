@@ -26,7 +26,7 @@ public sealed partial class SqliteStateStore
         var byInstance=locks
             .GroupBy(p=>p.Instance,StringComparer.OrdinalIgnoreCase)
             .ToDictionary(group=>group.Key,group=>group.First(),StringComparer.OrdinalIgnoreCase);
-        var legacy=locks.Where(p=>p.Data is not null&&p.Durability is not null)
+        var legacy=locks.Where(p=>!Guid.TryParseExact(p.Instance,"N",out _)&&p.Data is not null&&p.Durability is not null)
             .GroupBy(p=>(p.List,p.Slot,p.Template,p.Data!.Value,p.Durability!.Value))
             .ToDictionary(group=>group.Key,group=>group.First());
         if(locks.Count==0)return;
@@ -46,41 +46,24 @@ public sealed partial class SqliteStateStore
             if(Overlay(items[i]) is {} item)items[i]=items[i] with {Attributes=item};
     }
 
-    // native_item_protection is keyed by slot in the native schema, so every
-    // committed position change (sort, swap, wear or unequip) moves the owning
-    // UID's row to its new list/slot in the same transaction. Inactive zero rows
-    // are removed, and rows that no longer have a local item are left untouched.
-    private static void RelocateNativeProtection(SqliteConnection db,SqliteTransaction tx,LocalAssetsSnapshot after)
+    // NativeSaveDeltaItems.Relocate stages native_item_protection alongside
+    // native_item at FlushPlayers. Moving it here too would apply every
+    // same-template swap twice. Until then the read-back uses the item UID,
+    // never a different UID that happens to occupy the original slot.
+    private static void RemoveInactiveNativeProtection(SqliteConnection db,SqliteTransaction tx,LocalAssetsSnapshot after)
     {
         if(db is not NativeStorageSql.PlayersConnection)return;
-        var positions=LocalItemRules.All(after).ToDictionary(row=>row.InstanceId.ToString("N"),
-            row=>(Location:row.Location,Slot:row.Slot),StringComparer.OrdinalIgnoreCase);
         var sql=new NativeSaveExport.Database(db,tx);
         if(sql.Value("SELECT native_id FROM s9a1_roster WHERE local_id=@p0",after.CharacterId) is not long native)return;
         var rows=sql.Read("""
-            SELECT list,slot,template,instance,state,unlock_at,sort_lock
-            FROM native_item_protection WHERE character_id=@p0
-            """,r=>(List:(byte)r.GetInt32(0),Slot:(ushort)r.GetInt32(1),Template:(uint)r.GetInt64(2),Instance:r.GetString(3),
-                State:r.GetInt32(4),UnlockAt:r.GetInt64(5),SortLock:r.GetInt32(6)),native);
-        var remove=new List<(byte List,ushort Slot,string Instance)>();
-        var insert=new List<(byte List,ushort Slot,uint Template,string Instance,int State,long UnlockAt,int SortLock)>();
-        foreach(var row in rows)
-        {
-            if(!positions.TryGetValue(row.Instance,out var position))continue;
-            bool inactive=row.State==0&&row.SortLock==0;
-            bool moved=row.List!=position.Location||row.Slot!=position.Slot;
-            if(!inactive&&!moved)continue;
-            remove.Add((row.List,row.Slot,row.Instance));
-            if(!inactive)insert.Add((position.Location,position.Slot,row.Template,row.Instance,row.State,row.UnlockAt,row.SortLock));
-        }
-        foreach(var row in remove)
+            SELECT list,slot,instance FROM native_item_protection
+            WHERE character_id=@p0 AND state=0 AND sort_lock=0 AND unlock_at=0
+            """,r=>(List:r.GetInt32(0),Slot:r.GetInt32(1),Instance:r.GetString(2)),native);
+        if(rows.Count==0)return;
+        var owned=LocalItemRules.All(after).Select(row=>row.InstanceId.ToString("N")).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach(var row in rows.Where(row=>owned.Contains(row.Instance)))
             sql.Execute("DELETE FROM native_item_protection WHERE character_id=@p0 AND list=@p1 AND slot=@p2 AND instance=@p3",
                 native,row.List,row.Slot,row.Instance);
-        foreach(var row in insert.DistinctBy(row=>row.Instance,StringComparer.OrdinalIgnoreCase))
-            sql.Execute("""
-                INSERT INTO native_item_protection(character_id,list,slot,template,instance,state,unlock_at,sort_lock)
-                VALUES(@p0,@p1,@p2,@p3,@p4,@p5,@p6,@p7)
-                """,native,row.List,row.Slot,(long)row.Template,row.Instance,row.State,row.UnlockAt,row.SortLock);
     }
 
     // Caller already owns the asset prepared transaction and has revalidated the

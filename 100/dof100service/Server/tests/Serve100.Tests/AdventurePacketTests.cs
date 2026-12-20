@@ -114,10 +114,13 @@ internal static class AdventurePacketTests
         Check.Bytes(new byte[16],LocalAdventurePackets.TraitsReply(0,false));
         Check.Throws<ProtocolException>(()=>LocalAdventurePackets.TraitsReply(0));
         // The native codec zero-pads the 12-byte logical body to the captured 16-byte wire block.
-        Check.Bytes(Convert.FromHexString("040000000000000000000000"),LocalMercenaryPackets.TraitState(0));
-        Check.Bytes(Convert.FromHexString("030000000100000000000000"),LocalMercenaryPackets.TraitState(1));
-        Check.Throws<ProtocolException>(()=>LocalMercenaryPackets.TraitState(-1));
-        var frames=LocalMercenaryPackets.State([],0,0,false,[],2000000000,true,1);
+        Check.Bytes(Convert.FromHexString("040000000000000000000000"),LocalMercenaryPackets.TraitState(4,0));
+        Check.Bytes(Convert.FromHexString("030000000100000000000000"),LocalMercenaryPackets.TraitState(3,1));
+        Check.Bytes(Convert.FromHexString("060000000100000000000000"),LocalMercenaryPackets.TraitState(6,1));
+        Check.Bytes(Convert.FromHexString("070000000000000000000000"),LocalMercenaryPackets.TraitState(7,0));
+        Check.Throws<ProtocolException>(()=>LocalMercenaryPackets.TraitState(0,-1));
+        Check.Throws<ProtocolException>(()=>LocalMercenaryPackets.TraitState(-1,0));
+        var frames=LocalMercenaryPackets.State([],0,0,false,[],2000000000,true,3,1);
         Check.Bytes(Convert.FromHexString("030000000100000000000000"),frames.Single(f=>f.Op==1878).Body);
         return Task.CompletedTask;
     }

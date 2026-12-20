@@ -156,9 +156,16 @@ internal static partial class AdventureStoreTests
 
     private static async Task NativeTraits()
     {
-        var setup=await Create("native-traits",5000);
+        await NativeTraitsAtLevel(1600343623,4);
+        await NativeTraitsAtLevel(4186881503,7);
+        await NativeTraitsAtLevel(0,1);
+    }
+    private static async Task NativeTraitsAtLevel(long initialExperience,byte level)
+    {
+        var setup=await Create("native-traits-"+level,5000);
         var store=setup.Fixture.Store;
         await store.ReleaseOwnerAsync(setup.Fixture.Account.OwnerGuid,default);
+        Sql(setup,$"UPDATE native_adventure_account SET experience={initialExperience}");
         Sql(setup,"""
             INSERT INTO native_account_doc(account_id,domain,payload,updated_utc)
             SELECT native_id,'adventure_arad','{"Traits":[0,0,0,0],"Other":{"Nested":[1,2]},"Season":7}','2026-12-18'
@@ -171,8 +178,8 @@ internal static partial class AdventureStoreTests
             NativeGameCodec.Enabled=true;
             byte[] apply=Convert.FromHexString("00000000010000000000000000000000");
             byte[] initialize=Convert.FromHexString("04000000000000000000000000000000");
-            byte[] zero=Convert.FromHexString("040000000000000000000000");
-            byte[] one=Convert.FromHexString("030000000100000000000000");
+            byte[] zero=[level,0,0,0,0,0,0,0,0,0,0,0];
+            byte[] one=[(byte)(level-1),0,0,0,1,0,0,0,0,0,0,0];
             Guid owner;
             await using(var client=new NativeAdventureClient(setup.Fixture,Rules))
             {

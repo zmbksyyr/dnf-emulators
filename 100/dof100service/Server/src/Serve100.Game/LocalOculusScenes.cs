@@ -125,7 +125,7 @@ public static class LocalOculusSceneRules
         var definition=Definition(scenes.Admission.Definition!,generation,killed);
         var target=LocalDungeonNavigation.OrderedRooms(definition).SingleOrDefault(candidate=>candidate.X==starts[0].X&&candidate.Y==starts[0].Y)
             ??throw new InvalidDataException("Oculus floor start is outside its unchanged prepared rooms");
-        var allocation=space.Reserve(account.OwnerGuid,definition);
+        var allocation=space.ReserveContinuation(account.OwnerGuid,definition);
         var resumed=parked with {Phase=LocalDungeonPhase.Loading,Definition=definition,ActorFirst=allocation.First,Room=target,
             DeadActors=ImmutableHashSet<ushort>.Empty,DeadPassiveObjects=ImmutableHashSet<(byte,byte,uint)>.Empty,
             GroundDrops=ImmutableDictionary<uint,LocalDungeonGroundDrop>.Empty,

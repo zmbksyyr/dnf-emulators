@@ -170,9 +170,14 @@ public static class LocalAssetsModule
         AmplificationValue=row.Attributes.VisibleAmplificationValue};
     private static byte[] ProjectedCore(LocalItemAsset row)
     {
-        if(row.Attributes.MagicSeal is {} state)
-            return LocalMagicSealPackets.UnsealedCore(row.Raw119.AsSpan(),state.Options.Select(o=>new LocalMagicSealOptionView(o.Id,o.FirstRatio,o.SecondRatio)).ToArray(),state.Seed);
-        var raw=row.Raw119.ToArray();
+        var raw=row.Attributes.MagicSeal is {} state
+            ?LocalMagicSealPackets.UnsealedCore(row.Raw119.AsSpan(),state.Options.Select(o=>new LocalMagicSealOptionView(o.Id,o.FirstRatio,o.SecondRatio)).ToArray(),state.Seed)
+            :row.Raw119.ToArray();
+        // 旧存档可能只恢复了 typed 期限。仅补齐未写入的装备核心，不改存档和已有字段。
+        if(row.Template.Kind is LocalItemKind.Equipment or LocalItemKind.Weapon
+            &&row.Attributes.ExpiresAt is >0 and <=int.MaxValue
+            &&System.Buffers.Binary.BinaryPrimitives.ReadInt32LittleEndian(raw.AsSpan(56))==0)
+            System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(raw.AsSpan(56),checked((int)row.Attributes.ExpiresAt.Value));
         if(Serve100.Protocol.Native.NativeGameCodec.Enabled&&LocalFateStageBoxes.ProjectDeadline(row))
             System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(raw.AsSpan(56),int.MaxValue);
         return raw;

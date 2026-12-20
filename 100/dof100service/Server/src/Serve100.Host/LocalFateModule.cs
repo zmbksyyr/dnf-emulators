@@ -17,6 +17,7 @@ public static class LocalFateModule
     {
         public long Epoch;
         public byte[]? Rows;
+        public byte[]? LastSnapshot;
     }
     private static readonly ConditionalWeakTable<GameSession,Timer4170> Timers4170=new();
     public static byte[] ProjectEvent4170(GameSession session,byte[] body)
@@ -26,6 +27,12 @@ public static class LocalFateModule
         var clock=Timers4170.GetOrCreateValue(session);
         lock(clock)
         {
+            if(clock.Epoch!=owner.Epoch)
+            {
+                clock.Epoch=owner.Epoch;
+                clock.Rows=null;
+            }
+            clock.LastSnapshot=body.ToArray();
             // Do not replace a completed timer or an independently populated
             // set of rows with a value inferred from an earlier login.
             if(BinaryPrimitives.ReadUInt16LittleEndian(body.AsSpan(23))!=0
@@ -35,9 +42,8 @@ public static class LocalFateModule
                 clock.Rows=null;
                 return body;
             }
-            if(clock.Epoch!=owner.Epoch||clock.Rows is null)
+            if(clock.Rows is null)
             {
-                clock.Epoch=owner.Epoch;
                 clock.Rows=body[23..83];
                 return body;
             }
@@ -45,6 +51,26 @@ public static class LocalFateModule
             clock.Rows.CopyTo(projected,23);
             return projected;
         }
+    }
+    // 020449: reopening the mine refreshes the timestamp, not the balance,
+    // warehouse or completed timer rows. Never change the login frame in place.
+    private static byte[] OpenMine(GameSession session,long epoch,uint now)
+    {
+        if(Timers4170.TryGetValue(session,out var clock))
+        {
+            lock(clock)
+            {
+                if(clock.Epoch==epoch&&clock.LastSnapshot is {} saved)
+                {
+                    var body=saved.ToArray();
+                    BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(4),now);
+                    clock.Rows?.CopyTo(body,23);
+                    return body;
+                }
+            }
+        }
+        var template=NativeFinishedTemplates.AfterBootstrap.First(p=>p.Opcode==1981).Body;
+        return ProjectEvent4170(session,NativeEventClock.Project(1981,template,now));
     }
     private static byte[]? FirstTimerUpdate(GameSession session,uint reported)
     {
@@ -126,7 +152,7 @@ public static class LocalFateModule
             // and16/reference empty activity forms retain their own owner.
             if(packet.Opcode==18 && packet.Body.Length>16 && inner is not null)
                 return await inner.HandleAsync(packet,context,token);
-            // 4170 与命运活动 4171 共用包号。切回选角的类型 1 仅 ACK，选角过渡的类型 0 返回错误 1。
+            // 4170 与命运活动 4171 共用包号。选角过渡的类型 0 和普通频道初始化的应答不同。
             if(packet.Opcode==681 && Serve100.Protocol.Native.NativeGameCodec.Enabled && packet.Body.Length>=4
                 && System.Buffers.Binary.BinaryPrimitives.ReadInt32LittleEndian(packet.Body)==4170)
             {
@@ -137,15 +163,14 @@ public static class LocalFateModule
                     return new("LocalEvent4170Ignored",$"Unverified event action {kind}");
                 if(kind==2)
                 {
-                    // 20261219-020449: action 2 is the timed mining start. The
-                    // client reports (timestamp, zero, duration=2880); we stamp
-                    // the three state pushes with server time and grant nothing.
+                    // 020449: action 2 collects a full pile. Only its captured
+                    // display sequence is known here, no durable reward is granted.
                     uint now=checked((uint)DateTimeOffset.UtcNow.ToUnixTimeSeconds());
                     await Send(context,packet.Sequence,0,1982,LocalFatePackets.Event4170MiningState(now),token);
                     await Send(context,packet.Sequence,0,1985,LocalFatePackets.Event4170MiningTimer(now),token);
                     await Send(context,packet.Sequence,0,1983,LocalFatePackets.Event4170MiningBoard(now),token);
                     await Send(context,packet.Sequence,1,681,LocalFatePackets.Event4170Reply(kind),token);
-                    return new("LocalEvent4170MiningStarted","kind=2");
+                    return new("LocalEvent4170CollectionPreview","kind=2; no durable grant");
                 }
                 if(kind==8)
                 {
@@ -175,11 +200,10 @@ public static class LocalFateModule
                     // answered by ACK681 and then a full N1981矿态快照. Without
                     // that refresh the mining UI closes/never opens.
                     uint now=checked((uint)DateTimeOffset.UtcNow.ToUnixTimeSeconds());
-                    var state=NativeFinishedTemplates.AfterBootstrap.First(p=>p.Opcode==1981).Body;
-                    await Send(context,packet.Sequence,0,1981,
-                        ProjectEvent4170(context.Session,NativeEventClock.Project(1981,state,now)),token);
+                    await Send(context,packet.Sequence,0,1981,OpenMine(context.Session,startOwner.Epoch,now),token);
+                    return new("LocalEvent4170MiningStarted","kind=1");
                 }
-                return new(kind is 1 or 8?"LocalEvent4170Acknowledged":"LocalEvent4170Rejected",$"kind={kind}");
+                return new(channelInitial||kind is 1 or 8?"LocalEvent4170Acknowledged":"LocalEvent4170Rejected",$"kind={kind}");
             }
             var account=context.Session.Snapshot.Get<LocalAccountSnapshot>();
             var run=context.Session.Snapshot.Get<LocalDungeonState>();

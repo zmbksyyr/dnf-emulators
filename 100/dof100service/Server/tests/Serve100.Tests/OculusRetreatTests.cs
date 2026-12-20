@@ -250,7 +250,9 @@ internal static class OculusRetreatTests
     internal static async Task NativeReady(OculusPartyTests.Fixture f,Socket socket,Client client)
     {
         await f.EnterTcp(socket);
-        var create=await client.Request(12,GuideCreate);Check.Bytes([1],Only(create,1,12).Body);Check.Equal(2,create.Count);
+        var create=await client.Request(12,GuideCreate);Check.Bytes([1],Only(create,1,12).Body);
+        Check.Equal(f.Server!.NativePartyNotices?3:2,create.Count);
+        if(f.Server.NativePartyNotices)Check.Equal((ushort)153,create[2].Opcode);
         var move=await client.Request(36,Wait);Check.Equal(2,move.Count);Check.Equal((ushort)23,move[0].Opcode);Check.Equal((ushort)24,move[1].Opcode);
         var start=await client.Request(1736,[]);Check.Bytes([1],Only(start,1,1736).Body);Check.Equal(2,start.Count);
         var select=await client.Request(15,Convert.FromHexString("8585D7170000"));Check.Equal(1,select.Count);Check.Bytes([1],select[0].Body);
@@ -288,6 +290,7 @@ internal static class OculusRetreatTests
         var replay=await client.Request(72,[1,2,1]);Check.Equal(1,replay.Count);Check.Bytes([1,1,2],replay[0].Body);
         var early=await client.Request(15,Convert.FromHexString("8585D7170000"));Check.Equal(1,early.Count);Check.Bytes([0,4],early[0].Body);
         var stale=await client.Request(39,old.CompleteBody.ToArray());Check.Equal(1,stale.Count);Check.Equal((byte)1,stale[0].Class);Check.Equal((ushort)39,stale[0].Opcode);
+        Check.Bytes(LocalDungeonPackets.DeathRejected(old.ActorKey),stale[0].Body);
         byte[] confirmation=new byte[39];BinaryPrimitives.WriteUInt16LittleEndian(confirmation,f.Account.Selected!.Id);
         BinaryPrimitives.WriteUInt16LittleEndian(confirmation.AsSpan(2),checked((ushort)old.ActorKey));
         var obsolete=await client.Request(117,confirmation);Check.Equal(1,obsolete.Count);Check.Bytes([0,0],Only(obsolete,0,115).Body);

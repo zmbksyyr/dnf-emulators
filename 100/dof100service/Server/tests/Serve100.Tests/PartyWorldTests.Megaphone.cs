@@ -12,7 +12,7 @@ internal static partial class PartyWorldTests
     {
         public LocalGmGameTests.Fixture Source=null!;
         public ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
-            =>command is ObserveFrameCommand?ValueTask.FromResult(new CommandEffect("Boot",new Scene([Source.Account,Source.Assets])))
+            =>command is ObserveFrameCommand?ValueTask.FromResult(new CommandEffect("Boot",new Scene([Source.Account,Source.Assets,new LocalChannelState(LocalChannelKind.Town)])))
                 :new LocalAssetsExecutor(Source.Store,new FoundationExecutor()).ExecuteAsync(command,context,token);
     }
     private static async Task ServerMegaphone()
@@ -43,11 +43,15 @@ internal static partial class PartyWorldTests
         await world.EnterTownAsync(owner,sender.View(),profile,default);
         await Enter(world,other);
         var handler=new LocalPartyWorldModule(world);
+        int channel=19;
         async Task Send(ushort sequence,byte[] request)
         {
             sender.Clear();other.Clear();
-            await handler.HandleAsync(new WirePacket(TransportKind.Game,PacketDirection.ClientToServer,1,17,sequence,false,request,[]),
-                new RouteContext(owner,sender.Send,(_,_)=>ValueTask.CompletedTask),default);
+            var raw=PacketCodec.EncodeGame(PacketDirection.ClientToServer,1,17,sequence,request);
+            var frame=NativeGameCodec.LengthCandidates(raw)
+                .Select(bytes=>PacketCodec.Decode(bytes,TransportKind.Game,PacketDirection.ClientToServer)).First(handler.Accepts);
+            Check.Equal(31,frame.Body.Length);
+            await handler.HandleAsync(frame,new RouteContext(owner,sender.Send,(_,_)=>ValueTask.CompletedTask){ChannelId=channel},default);
         }
         bool native=NativeGameCodec.Enabled;
         try
@@ -57,9 +61,25 @@ internal static partial class PartyWorldTests
             await Send(1,wrong);Check.Equal(0,other.Out.Count);Check.Equal((byte)0,sender.Frames().Single().Body[0]);
             foreach(ushort sequence in new ushort[]{2,3})
             {
+                if(sequence==3)
+                {
+                    await world.DisconnectAsync(owner,default);
+                    foreach(var excluded in new[]{LocalChannelCatalog.WeiyangId,LocalChannelCatalog.EvildomWarId})
+                    {
+                        channel=excluded;
+                        await world.RegisterAsync(owner,sender.Send,null,channel,"local",1,default);
+                        await Send(sequence,body);
+                        Check.Equal((byte)0,sender.Frames().Single().Body[0]);Check.Equal(0,other.Out.Count);
+                        await world.DisconnectAsync(owner,default);
+                    }
+                    channel=34;
+                    await world.RegisterAsync(owner,sender.Send,null,channel,"local",1,default);
+                    Check.True(!(await world.OnlinePeersAsync(default)).Any(p=>p.Session==owner));
+                }
                 await Send(sequence,body);
                 var frames=sender.Frames();
                 Check.True(frames.Select(p=>p.Opcode).SequenceEqual(new ushort[]{118,14,17}));
+                Check.Equal((byte)channel,frames[0].Body[3]);
                 Check.Bytes(frames[0].Body,other.Frames().Single().Body);
                 Check.Bytes(Hex("01000000000000000000000000000000"),frames[2].Body);
                 Check.Bytes(Hex(sequence==2?"0001004200E2A03F1D01000000":"0001004200FFFFFFFF"),

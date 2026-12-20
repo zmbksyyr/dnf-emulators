@@ -19,6 +19,7 @@ public sealed record LocalWiseDnfLifeOutcome(LocalWiseDnfLifeStatus Result,Local
 
 public static class LocalWiseDnfLifeRules
 {
+    public const int RequestLength=32;
     public const uint DailyLoginTemplate=490023476,DailyLoginCount=5;
     public const byte OpenFlag=1,DailyFlag=2,LevelFlag=4,FinishFlag=8;
     public const string Prefix="wise-dnf-life:";
@@ -28,7 +29,7 @@ public static class LocalWiseDnfLifeRules
     public static string FinishKey=>Prefix+"finish";
     public static LocalWiseDnfLifeAction Read(ReadOnlySpan<byte> payload)
     {
-        if(payload.Length!=32)return LocalWiseDnfLifeAction.Standard;
+        if(payload.Length!=RequestLength)return LocalWiseDnfLifeAction.Standard;
         uint id=BinaryPrimitives.ReadUInt32LittleEndian(payload),arg=BinaryPrimitives.ReadUInt32LittleEndian(payload[12..]);
         return (id,arg) switch
         {
@@ -84,21 +85,31 @@ public sealed class LocalWiseDnfLifeExecutor(ILocalAssetsStore store,ILocalItemT
             ImmutableArray<LocalAssetGrant> grants=[];
             if(action==LocalWiseDnfLifeAction.DailyLogin)
             {
-                if(templates.Get(LocalWiseDnfLifeRules.DailyLoginTemplate) is not {} template)
+                if(templates.Get(LocalWiseDnfLifeRules.DailyLoginTemplate) is not
+                    {TemplateId:LocalWiseDnfLifeRules.DailyLoginTemplate,Kind:LocalItemKind.Stackable,AccountCommonInventory:true} template)
                     return new("LocalWiseDnfLife",new LocalWiseDnfLifeOutcome(LocalWiseDnfLifeStatus.Invalid,account,assets,flags,
                         Reason:"Daily explore reward template is unavailable"));
-                grants=[new LocalAssetGrant(template,LocalWiseDnfLifeRules.DailyLoginCount,new LocalItemAttributes(0,0))];
+                // 真实 PVF 奖励带期限，属性和 Raw119 必须使用同一份发放时间。
+                grants=[LocalGiftBoxRules.Grant(template,LocalWiseDnfLifeRules.DailyLoginCount,DateTimeOffset.UtcNow)];
             }
             var receipt=new LocalRewardReceipt(claim.Key,$"event:2585:{claim.Input}",$"flags:{(byte)(flags|claim.Flag)}");
             var nextAssets=LocalAssetMutations.PlanChange(account,assets,[],grants,new(),receipt);
             var nextCharacter=character with {Revision=checked(character.Revision+1)};
-            var write=await store.PrepareGameplayChangeAsync(account,assets,nextCharacter,nextAssets,token);
+            IPreparedLocalAssetsWrite write;
+            try{write=await store.PrepareGameplayChangeAsync(account,assets,nextCharacter,nextAssets,token);}
+            catch(LocalEntryPersistenceException)
+            {
+                return new("LocalWiseDnfLife",new LocalWiseDnfLifeOutcome(LocalWiseDnfLifeStatus.Invalid,account,assets,flags,
+                    Reason:"Reward write could not be prepared"));
+            }
             try
             {
                 LocalPreparedGameplayProof.Validate(write,account,assets,nextCharacter,nextAssets);
                 var outcome=new LocalWiseDnfLifeOutcome(LocalWiseDnfLifeStatus.Changed,write.ProposedAccount,write.ProposedAssets,
                     checked((byte)(flags|claim.Flag)),true);
-                return new("LocalWiseDnfLife",Prepared:new Prepared(write,outcome));
+                var rollback=new LocalWiseDnfLifeOutcome(LocalWiseDnfLifeStatus.Invalid,account,assets,flags,
+                    Reason:"Commit rolled back");
+                return new("LocalWiseDnfLife",Prepared:new Prepared(write,outcome,rollback));
             }
             catch{write.Dispose();throw;}
         }
@@ -107,14 +118,14 @@ public sealed class LocalWiseDnfLifeExecutor(ILocalAssetsStore store,ILocalItemT
             return new("LocalWiseDnfLife",new LocalWiseDnfLifeOutcome(LocalWiseDnfLifeStatus.Invalid,account,assets,flags,Reason:ex.Message));
         }
     }
-    private sealed class Prepared(IPreparedLocalAssetsWrite write,LocalWiseDnfLifeOutcome success):IPreparedCommandEffect
+    private sealed class Prepared(IPreparedLocalAssetsWrite write,LocalWiseDnfLifeOutcome success,
+        LocalWiseDnfLifeOutcome rollback):IPreparedCommandEffect
     {
         public CommandEffect Success {get;}=new("LocalWiseDnfLife",success);
         public CommandEffect? Commit()
         {
             try{write.Commit();return null;}
-            catch(LocalEntryPersistenceException){write.Dispose();return new("LocalWiseDnfLife",
-                new LocalWiseDnfLifeOutcome(LocalWiseDnfLifeStatus.Invalid,success.Account,success.Assets,success.Flags,Reason:"Commit rolled back"));}
+            catch(LocalEntryPersistenceException){return new("LocalWiseDnfLife",rollback);}
         }
         public void Dispose()=>write.Dispose();
     }
