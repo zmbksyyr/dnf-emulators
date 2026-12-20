@@ -241,6 +241,7 @@ internal static class TcpRegressionTests
         ("tag-evildom", TagEvildomTcpTests.RunAsync),
         ("imperial-arena", ImperialArenaTcpTests.RunAsync),
         ("evildom-war", EvildomWarTcpTests.RunAsync),
+        ("evildom-war-party", EvildomWarTcpTests.RunPartyAsync),
         ("evildom-war-challenge", EvildomWarChallengeTcpTests.RunAsync),
         ("quest-lifecycle", QuestLifecycleTcpTests.RunAsync),
         ("quest-extras", QuestLifecycleTcpTests.RunExtrasAsync),
@@ -463,6 +464,8 @@ internal static class TcpRegressionTests
                 resources.Quests, resources.Learning);
             return Task.CompletedTask;
         }),
+        ("ordinary-difficulty", OrdinaryDifficultyTests.RunAsync),
+        ("ordinary-difficulty-socket", OrdinaryDifficultySocketTests.RunAsync),
         ("rift-daily-rules", (_, _, _) =>
         {
             RiftDailyPacketTests.Run();
@@ -819,6 +822,7 @@ internal static class TcpRegressionTests
         ("epic-book", EpicBookTcpTests.RunAsync),
         ("epic-piece-drops", FormalDungeonTcpTests.RunEpicPiecesAsync),
         ("secret-shop", FormalDungeonTcpTests.RunSecretShopAsync),
+        ("cosmo-secret-shop", FormalDungeonTcpTests.RunCosmoShopAsync),
         ("material-exchange", MaterialExchangeTcpTests.RunAsync),
         ("recipe-craft", RecipeCraftTcpTests.RunAsync),
         ("upgrade-chronicle", UpgradeChronicleTcpTests.RunAsync),
@@ -899,6 +903,7 @@ internal static class TcpRegressionTests
     // 自测已有的定向入口和全量普查按需运行，完整 TCP 只执行网络集成。
     static readonly HashSet<string> TargetedOnly = new(StringComparer.Ordinal)
     {
+        "cosmo-secret-shop",
         "premium-contract-rules",
         "premium-login",
         "support-companions",
@@ -907,6 +912,7 @@ internal static class TcpRegressionTests
         "auction-gold-gm",
         "otherverse-drop-rules",
         "week-dungeon-rewards",
+        "ordinary-difficulty", "ordinary-difficulty-socket",
         "rift-daily-rules", "particular-hell-entry", "alternative-hell-tickets",
         "tayberrs-settlement",
         "champion-policy", "epic-road-admission",
