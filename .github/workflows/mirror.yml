@@ -73,9 +73,11 @@ jobs:
           git config --global http.lowSpeedTime 120
 
           # 每条：LEVEL|DIR|UPSTREAM_URL
-          # LEVEL = 一级目录，纯等级/版本号（70/85/86/90/95/100/110）
+          # LEVEL = 一级目录，纯等级/版本号（60/70/85/86/90/95/100/110）
           # DIR   = 二级目录，沿用上游仓库原名；仅同名冲突时在原名后加后缀（当前无冲突）
           REPOS=(
+            "60|dnf-60-server|https://github.com/onlyGuo/dnf-60-server.git"
+            "60|dnf-classic|https://github.com/1moreScene/dnf-classic.git"
             "70|Server-70s3a3|https://github.com/Meowmeow-creator/Server-70s3a3.git"
             "70|Launcher-70s3a3|https://github.com/Meowmeow-creator/Launcher-70s3a3.git"
             "85|rednf|https://github.com/LoyieKing/rednf.git"
@@ -85,6 +87,7 @@ jobs:
             "86|ServerS4A21|https://gitgud.io/rewio/ServerS4A21.git"
             "86|S4A21GmTool|https://gitgud.io/rewio/S4A21GmTool.git"
             "86|S4A21ClientPatch|https://gitgud.io/rewio/S4A21ClientPatch.git"
+            "86|DNF-Server-86-Version|https://github.com/Gloria-GK-406/DNF-Server-86-Version.git"
             "90|ServerS5A3|https://github.com/Cec1c/ServerS5A3.git"
             "90|PurpleMagic|https://github.com/Cec1c/PurpleMagic.git"
             "90|DNF90GM|https://github.com/Cec1c/DNF90GM.git"
@@ -206,6 +209,7 @@ jobs:
             echo "SYNC_OK=$ok"
             echo "SYNC_MERGED=$merged"
             echo "SYNC_FAILED=$failed"
+            echo "SYNC_TOTAL=${#REPOS[@]}"
           } >> "$GITHUB_ENV"
 
           if [ "$(git rev-parse HEAD)" != "$BASE" ]; then
@@ -224,6 +228,6 @@ jobs:
         run: |
           {
             echo "### Daily mirror $MIRROR_TS"
-            echo "- Upstreams configured: 18"
+            echo "- Upstreams configured: ${SYNC_TOTAL:-21}"
             echo "- Synced: ${SYNC_OK:-0}; newly merged: ${SYNC_MERGED:-0}; failed: ${SYNC_FAILED:-0}"
           } >> "$GITHUB_STEP_SUMMARY"
