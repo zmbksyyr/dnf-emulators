@@ -158,6 +158,16 @@ public sealed record LocalDungeonDefinition(uint Id, byte MinimumLevel, byte Maz
         =>SelectDifficulty(difficulty) is {} selected?selected
             :(Id==7123||Tournament is not null)&&!SelectableDifficulties.IsEmpty&&SelectableDifficulties.Contains(difficulty)
                 ?this with {Difficulty=difficulty}
+            // 110CN 剧情冒险重做后，带 [quest connection] 且 PVF 声明了 [difficulty level] 的剧情图
+            // 允许在 SelectableDifficulties 范围内切换难度（如 巡礼者的安息处 100000006 等）。
+            // 若 StoryExperience 覆盖该难度则保留，否则置空避免结算阶段越界。
+            :Client110RelaxedStory&&!QuestConnections.IsEmpty&&SelectableDifficulties.Contains(difficulty)
+                ?this with
+                {
+                    Difficulty=difficulty,
+                    StoryExperience=StoryExperience is {} story&&!story.BonusPercents.IsDefault&&difficulty<story.BonusPercents.Length
+                        ?story:null
+                }
             :difficulty==0&&!QuestConnections.IsEmpty&&SelectableDifficulties.IsEmpty
                 &&hint is >0 and <=ushort.MaxValue&&QuestConnections.Contains((ushort)hint)
                 ?this:null;
