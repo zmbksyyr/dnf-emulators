@@ -5,7 +5,7 @@ namespace Serve100.Host;
 
 /// <summary>
 /// 100CN 城镇组队请求的 Host 适配：C2S 1/10(邀请/菜单)、1/11(应答)、1/14(踢人)、
-/// 1/121(转队长)、1/166(刷新血蓝)、1/17(聊天)、1/2(路径回报)。业务状态全部在
+/// 1/121(转队长)、1/166(刷新血蓝)、1/17(聊天)、1/416(物品喇叭)、1/2(路径回报)。业务状态全部在
 /// <see cref="LocalPartyWorld"/> 内串行提交；本类只做有界解析与 BodyProbe。
 /// </summary>
 public sealed class LocalPartyWorldModule(LocalPartyWorld world) : IFrameHandler,IBodyProbe
@@ -33,7 +33,7 @@ public sealed class LocalPartyWorldModule(LocalPartyWorld world) : IFrameHandler
         BodyProbes.Register(12,new ParseBodyProbe(body=>LocalPartyCreatePackets.Read(body)));
         foreach(ushort opcode in new ushort[]{LocalPartyWorldPackets.InviteRequestOpcode,LocalPartyWorldPackets.InviteAnswerOpcode,
             LocalPartyWorldPackets.KickOpcode,LocalPartyWorldPackets.LeaderOpcode,LocalPartyWorldPackets.VitalsRequestOpcode,
-            LocalPartyWorldPackets.ChatOpcode,LocalPartyWorldPackets.PathReportOpcode})
+            LocalPartyWorldPackets.ChatOpcode,LocalMegaphonePackets.LinkedRequest,LocalPartyWorldPackets.PathReportOpcode})
         {
             var key=new RouteKey(TransportKind.Game,PacketDirection.ClientToServer,1,opcode);
             if(inner.Any(r=>r.Key==key))continue;
@@ -54,6 +54,9 @@ public sealed class LocalPartyWorldModule(LocalPartyWorld world) : IFrameHandler
                 case LocalPartyWorldPackets.KickOpcode:
                 case LocalPartyWorldPackets.LeaderOpcode: LocalPartyWorldPackets.ReadSlot(packet.Body);break;
                 case LocalPartyWorldPackets.VitalsRequestOpcode: LocalPartyWorldPackets.ReadEmpty(packet.Body);break;
+                case LocalMegaphonePackets.LinkedRequest:
+                    return Serve100.Protocol.Native.NativeGameCodec.Enabled
+                        &&LocalMegaphonePackets.TryRead(packet.Body,true,out _,out _,out _);
                 case LocalPartyWorldPackets.ChatOpcode:
                     // 模式 1 悄悄话带目标名尾部，按 LocalFriendPackets 的有界语法探测长度。
                     if(packet.Body.Length>0&&packet.Body[0]==LocalFriendPackets.WhisperMode)LocalFriendPackets.ReadWhisper(packet.Body);
@@ -108,13 +111,15 @@ public sealed class LocalPartyWorldModule(LocalPartyWorld world) : IFrameHandler
             case LocalPartyWorldPackets.ChatOpcode when packet.Body.Length>0&&packet.Body[0]==LocalFriendPackets.WhisperMode:
                 await world.WhisperAsync(context.Session,LocalFriendPackets.ReadWhisper(packet.Body),token);
                 return new("LocalWhisper","Handled by town world");
-            case LocalPartyWorldPackets.ChatOpcode when Serve100.Protocol.Native.NativeGameCodec.Enabled
-                &&packet.Body is {Length:>0 and <=512}&&LocalMegaphonePackets.IsMode(packet.Body[0]):
-                if(LocalMegaphonePackets.TryRead(packet.Body,out ushort slot,out var message)
-                    &&await world.MegaphoneAsync(context.Session,packet.Body[0],slot,message,packet.Sequence,token))
+            case LocalMegaphonePackets.LinkedRequest:
+            case LocalPartyWorldPackets.ChatOpcode when packet.Body is {Length:>0 and <=512}&&LocalMegaphonePackets.IsMode(packet.Body[0]):
+                if(Serve100.Protocol.Native.NativeGameCodec.Enabled
+                    &&LocalMegaphonePackets.TryRead(packet.Body,packet.Opcode==LocalMegaphonePackets.LinkedRequest,
+                        out ushort slot,out var message,out var links)
+                    &&await world.MegaphoneAsync(context.Session,packet.Body[0],slot,message,links,packet.Sequence,token))
                     return new("LocalMegaphoneCommitted");
                 await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,packet.Opcode,packet.Sequence,
-                    packet.Body[0]==LocalMegaphone.ChannelMode?LocalMegaphonePackets.ChannelRejected():LocalPartyWorldPackets.ChatUnavailable()),token);
+                    packet.Body is [LocalMegaphone.ChannelMode,..]?LocalMegaphonePackets.ChannelRejected():LocalPartyWorldPackets.ChatUnavailable()),token);
                 return new("LocalMegaphoneRejected");
             case LocalPartyWorldPackets.ChatOpcode:
                 var (mode,text)=LocalPartyWorldPackets.ReadChat(packet.Body);
