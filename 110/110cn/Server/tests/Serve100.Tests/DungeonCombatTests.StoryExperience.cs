@@ -106,7 +106,75 @@ internal static partial class DungeonCombatTests
         public string Hash=>new('E',64);
         public uint Reward(uint monsterLevel,uint playerLevel,uint type,decimal multiplier)=>25;
     }
-    private static async Task StoryExperienceDifficultyCombat()
+    private static LocalQuestDefinition Quest7917(string monsterCode=" -1")
+    {
+        var quest=LocalQuestCatalog.Parse(7917,LocalGameplayRulesTests.MeetNpc.Replace("meet npc","hunt monster",StringComparison.Ordinal)
+            .Replace("100\n[/int data]",$"154 -1{monsterCode} 20\n[/int data]",StringComparison.Ordinal)+"[dungeon info]\n154 -1\n[/dungeon info]\n",
+            retainUnsupportedEligibility:false,isClient110:true);
+        Check.Equal(LocalQuestKind.HuntMonster,quest.Kind);Check.True(quest.Client110Verified);
+        Check.True(quest.DestinationDungeons.Contains(154));
+        return quest;
+    }
+    private static Task HuntMonsterWildcardPending()
+    {
+        var wildcard=Quest7917();
+        Check.True(wildcard.Data.SequenceEqual(new[]{154,-1,-1,20}));
+        var specific=Quest7917(" 59700");
+        Check.True(specific.Data.SequenceEqual(new[]{154,-1,59700,20}));
+        var prepared=StoryMaze154();
+        var room=prepared.Start;
+        var character=TownRouteCatalogTests.Character(13) with
+        {
+            Gameplay=LocalGameplayProfile.Empty with
+            {
+                Initialized=true,
+                Quests=LocalQuestState.Empty with
+                {
+                    Active=ImmutableDictionary<ushort,LocalActiveQuest>.Empty.Add(7917,new(wildcard.Hash,[20],ImmutableHashSet<string>.Empty))
+                }
+            }
+        };
+        var run=new LocalDungeonState(Guid.NewGuid(),1,character.Id,LocalDungeonPhase.Ready,2,[154],prepared)
+            {RunId=Guid.NewGuid(),Room=room,ActorFirst=402,InitializedRooms=ImmutableHashSet.Create(((byte)0,(byte)0))};
+        var wildCatalog=new LocalGameplayRulesTests.QuestCatalog(wildcard);
+        Check.True(LocalQuestsRules.HasPendingMonsterKillInRoom(character,wildCatalog,run,room));
+        Check.True(LocalQuestsRules.HasPendingRoomObjective(character,wildCatalog,run,room));
+        Check.True(LocalQuestsRules.IsPendingMonsterKillTarget(character,wildCatalog,run,59700));
+        Check.True(LocalQuestsRules.IsPendingMonsterKillTarget(character,wildCatalog,run,59763));
+        var specificCharacter=character with
+        {
+            Gameplay=character.Gameplay with
+            {
+                Quests=character.Gameplay.Quests with
+                {
+                    Active=ImmutableDictionary<ushort,LocalActiveQuest>.Empty.Add(7917,new(specific.Hash,[20],ImmutableHashSet<string>.Empty))
+                }
+            }
+        };
+        var specificCatalog=new LocalGameplayRulesTests.QuestCatalog(specific);
+        Check.True(LocalQuestsRules.HasPendingMonsterKillInRoom(specificCharacter,specificCatalog,run,room));
+        Check.True(LocalQuestsRules.IsPendingMonsterKillTarget(specificCharacter,specificCatalog,run,59700));
+        Check.True(!LocalQuestsRules.IsPendingMonsterKillTarget(specificCharacter,specificCatalog,run,59763));
+        var boss=prepared.Rooms.Single(row=>row.MapId==655930);
+        var bossRun=run with {Room=boss};
+        Check.True(LocalQuestsRules.HasPendingMonsterKillInRoom(character,wildCatalog,bossRun,boss));
+        Check.True(!LocalQuestsRules.HasPendingMonsterKillInRoom(specificCharacter,specificCatalog,bossRun,boss));
+        Check.True(!LocalQuestsRules.IsPendingMonsterKillTarget(specificCharacter,specificCatalog,bossRun,59763));
+        var last=character with
+        {
+            Gameplay=character.Gameplay with
+            {
+                Quests=character.Gameplay.Quests with
+                {
+                    Active=ImmutableDictionary<ushort,LocalActiveQuest>.Empty.Add(7917,new(wildcard.Hash,[1],ImmutableHashSet<string>.Empty))
+                }
+            }
+        };
+        Check.True(LocalQuestsRules.CompletesPendingMonsterKillInRoom(last,wildCatalog,run,room,59700));
+        Check.True(!LocalQuestsRules.CompletesPendingMonsterKillInRoom(specificCharacter,specificCatalog,bossRun,boss,59763));
+        return Task.CompletedTask;
+    }
+    private static async Task StoryExperienceDifficultyCombat(byte difficulty)
     {
         string file=Path.Combine(Program.Work,"story-exp-"+Guid.NewGuid().ToString("N")+".db");
         var store=new SqliteStateStore(file);await store.InitializeLocalEntryAsync(default);LocalAccountSnapshot account;
@@ -118,17 +186,18 @@ internal static partial class DungeonCombatTests
         using(var write=await store.PrepareSaveAsync(account,account with {Phase=LocalEntryPhase.TownReady,Selected=account.Characters.Single()},false,default))
         {write.Commit();account=write.Proposed;}
         var assets=await store.ReadAssetsAsync(account,default);
-        var quest=LocalQuestCatalog.Parse(7917,LocalGameplayRulesTests.MeetNpc.Replace("meet npc","hunt monster",StringComparison.Ordinal)
-            .Replace("100\n[/int data]","154 -1 59700 20\n[/int data]",StringComparison.Ordinal)+"[dungeon info]\n154 -1\n[/dungeon info]\n");
-        Check.Equal(LocalQuestKind.HuntMonster,quest.Kind);
+        var quest=Quest7917();
+        Check.True(quest.Data.SequenceEqual(new[]{154,-1,-1,20}));
         var quests=new LocalGameplayRulesTests.QuestCatalog(quest);
         var accepted=LocalQuestsRules.Accept(account.Selected!,assets,quest,quests);
         using(var write=await store.PrepareGameplayChangeAsync(account,assets,accepted,assets,default))
         {write.Commit();account=write.ProposedAccount;assets=write.ProposedAssets;}
         Check.Equal(20U,account.Selected!.Gameplay.Quests.Active[7917].Remaining[0]);
         var prepared=StoryMaze154();
-        var runtime=(prepared with {Difficulty=2}).ScopeStoryExperience();
-        Check.True(runtime.StoryExperience is null);Check.True(prepared.MatchesPreparedVariant(runtime));
+        var runtime=(prepared with {Difficulty=difficulty}).ScopeStoryExperience();
+        Check.Equal(difficulty,runtime.Difficulty);
+        Check.Equal(difficulty<2,runtime.StoryExperience is not null);
+        Check.True(prepared.MatchesPreparedVariant(runtime));
         var drops=StoryDrops(prepared);
         var combat=new LocalDungeonCombatExecutor(store,quests,new LocalGameplayRulesTests.ProgressionCatalog(),
             new StoryExperienceCatalog(),new FoundationExecutor(),true,drops);
@@ -177,6 +246,7 @@ internal static partial class DungeonCombatTests
         run=run with {Room=boss};
         ushort bossActor=LocalDungeonNavigation.ActorBase(run);
         var tampered=run with {Definition=runtime with {StoryExperience=new([999u,80u])}};
+        if(difficulty==0)Check.True(runtime.StoryExperience is not null);
         var saved=run;run=tampered;
         var body=new byte[88];BinaryPrimitives.WriteUInt32LittleEndian(body,bossActor);
         BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(4),account.Selected!.Id);body[30]=1;

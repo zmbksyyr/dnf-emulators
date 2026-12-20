@@ -582,7 +582,9 @@ public static partial class LocalQuestsRules
                         if(row/5>=active.Remaining.Length||active.Remaining[row/5]==0)continue;
                         int dungeon=quest.Data[row],code=quest.Data[row+2],kind=quest.Data[row+3];
                         if(dungeon!=-1&&dungeon!=definition.Id)continue;
-                        if(kind==3?room.PassiveObjectCodes.Contains((uint)code):room.Monsters.Any(monster=>monster.Code==(uint)code))return true;
+                        if(kind==3
+                            ?code>0&&room.PassiveObjectCodes.Contains((uint)code)
+                            :room.Monsters.Any(monster=>MatchesHuntRoomTarget(quest,code,kind,monster)))return true;
                     }
                     break;
                 case LocalQuestKind.HuntMonster:
@@ -590,7 +592,7 @@ public static partial class LocalQuestsRules
                     {
                         if(row/4>=active.Remaining.Length||active.Remaining[row/4]==0)continue;
                         int dungeon=quest.Data[row],code=quest.Data[row+2];
-                        if((dungeon==-1||dungeon==definition.Id)&&room.Monsters.Any(monster=>monster.Code==(uint)code))return true;
+                        if((dungeon==-1||dungeon==definition.Id)&&room.Monsters.Any(monster=>MatchesHuntRoomTarget(quest,code,1,monster)))return true;
                     }
                     break;
                 case LocalQuestKind.ClearMap:
@@ -811,8 +813,10 @@ public static partial class LocalQuestsRules
     {
         if(run.Definition is not {} definition||room.Monsters.IsDefaultOrEmpty)return false;
         ushort first=LocalDungeonNavigation.ActorBase(run with {Room=room});
-        bool Alive(uint code)=>room.Monsters.Select((monster,index)=>(monster,index)).Any(row=>row.monster.Code==code
-            &&!run.DeadActors.Contains(checked((ushort)(first+row.index))));
+        bool AliveMatch(LocalQuestDefinition quest,int targetCode,int targetKind)
+            =>room.Monsters.Select((monster,index)=>(monster,index)).Any(row=>
+                MatchesHuntRoomTarget(quest,targetCode,targetKind,row.monster)
+                &&!run.DeadActors.Contains(checked((ushort)(first+row.index))));
         foreach(var (id,active) in c.Gameplay.Quests.Active)
         {
             if(quests.Get(id) is not {} quest||active.Remaining.IsDefault||LocalDailyHuntQuestRules.Supported(quest)
@@ -822,7 +826,7 @@ public static partial class LocalQuestsRules
                 for(int row=0;row<quest.Data.Length/4&&row<active.Remaining.Length;row++)
                     if(active.Remaining[row]>0&&(quest.Data[row*4]==-1||quest.Data[row*4]==definition.Id)
                         &&(quest.Data[row*4+1]==-1||quest.Data[row*4+1]==definition.Difficulty)
-                        &&Alive(checked((uint)quest.Data[row*4+2])))return true;
+                        &&AliveMatch(quest,quest.Data[row*4+2],1))return true;
             }
             else if(quest.Kind==LocalQuestKind.HuntEnemy&&quest.Client110Verified)
             {
@@ -830,7 +834,7 @@ public static partial class LocalQuestsRules
                     if(active.Remaining[row]>0&&quest.Data[row*5+3]==1
                         &&(quest.Data[row*5]==-1||quest.Data[row*5]==definition.Id)
                         &&(quest.Data[row*5+1]==-1||quest.Data[row*5+1]==definition.Difficulty)
-                        &&Alive(checked((uint)quest.Data[row*5+2])))return true;
+                        &&AliveMatch(quest,quest.Data[row*5+2],1))return true;
             }
         }
         return false;
@@ -848,7 +852,7 @@ public static partial class LocalQuestsRules
                 for(int row=0;row<quest.Data.Length/4&&row<active.Remaining.Length;row++)
                     if(active.Remaining[row]>0&&(quest.Data[row*4]==-1||quest.Data[row*4]==definition.Id)
                         &&(quest.Data[row*4+1]==-1||quest.Data[row*4+1]==definition.Difficulty)
-                        &&quest.Data[row*4+2]==(int)code)return true;
+                        &&MatchesHuntKillCode(quest,quest.Data[row*4+2],1,code))return true;
             }
             else if(quest.Kind==LocalQuestKind.HuntEnemy&&quest.Client110Verified)
             {
@@ -856,7 +860,7 @@ public static partial class LocalQuestsRules
                     if(active.Remaining[row]>0&&quest.Data[row*5+3]==1
                         &&(quest.Data[row*5]==-1||quest.Data[row*5]==definition.Id)
                         &&(quest.Data[row*5+1]==-1||quest.Data[row*5+1]==definition.Difficulty)
-                        &&quest.Data[row*5+2]==(int)code)return true;
+                        &&MatchesHuntKillCode(quest,quest.Data[row*5+2],1,code))return true;
             }
         }
         return false;
@@ -875,8 +879,8 @@ public static partial class LocalQuestsRules
                 {
                     if(active.Remaining[row]<=0||(quest.Data[row*4]!=-1&&quest.Data[row*4]!=definition.Id))continue;
                     if(quest.Data[row*4+1]!=-1&&quest.Data[row*4+1]!=definition.Difficulty)continue;
-                    uint target=checked((uint)quest.Data[row*4+2]);
-                    if(target!=code||!room.Monsters.Any(m=>m.Code==target))continue;
+                    int target=quest.Data[row*4+2];
+                    if(!MatchesHuntKillCode(quest,target,1,code)||!room.Monsters.Any(m=>MatchesHuntRoomTarget(quest,target,1,m)))continue;
                     if(active.Remaining[row]>1)continue;
                     matched=true;
                 }
@@ -887,8 +891,8 @@ public static partial class LocalQuestsRules
                 {
                     if(active.Remaining[row]<=0||quest.Data[row*5+3]!=1||(quest.Data[row*5]!=-1&&quest.Data[row*5]!=definition.Id))continue;
                     if(quest.Data[row*5+1]!=-1&&quest.Data[row*5+1]!=definition.Difficulty)continue;
-                    uint target=checked((uint)quest.Data[row*5+2]);
-                    if(target!=code||!room.Monsters.Any(m=>m.Code==target))continue;
+                    int target=quest.Data[row*5+2];
+                    if(!MatchesHuntKillCode(quest,target,1,code)||!room.Monsters.Any(m=>MatchesHuntRoomTarget(quest,target,1,m)))continue;
                     if(active.Remaining[row]>1)continue;
                     matched=true;
                 }
@@ -1178,7 +1182,7 @@ public static partial class LocalQuestsRules
             throw new InvalidDataException("Dungeon hunt callback does not name the first current task target");
         ValidateActive(q,active);
         if(active.Remaining[target]!=0)throw new InvalidDataException("Passive hunt target is not complete");
-        uint code=checked((uint)q.Data[at+2]);
+        int targetCode=q.Data[at+2];
         if(q.Data[at+3]==1)
         {
             // 普通目标：进度必须已由击杀owner提交；这里只核对当前run确有该spawn的
@@ -1188,7 +1192,7 @@ public static partial class LocalQuestsRules
                 ushort first=LocalDungeonNavigation.ActorBase(run with {Room=room});
                 for(int i=0;i<room.Monsters.Length;i++)
                 {
-                    if(room.Monsters[i].Code!=code)continue;
+                    if(!MatchesHuntRoomTarget(q,targetCode,1,room.Monsters[i]))continue;
                     ushort actor=checked((ushort)(first+i));
                     if(!run.DeadActors.Contains(actor))continue;
                     LocalDungeonCombatRules.ReadCommittedDeath(account,assets,run,room,actor);
@@ -1197,6 +1201,8 @@ public static partial class LocalQuestsRules
             }
             throw new InvalidDataException("Dungeon hunt confirmation has no committed current-run spawn death");
         }
+        if(targetCode<=0)throw new InvalidDataException("Dungeon hunt confirmation has no committed current-run spawn death");
+        uint code=checked((uint)targetCode);
         foreach(var room in LocalDungeonNavigation.OrderedRooms(definition).Where(room=>room.PassiveObjectCodes.Contains(code)))
         {
             string key=LocalDungeonCombatRules.PassiveKey(run,room,code);
@@ -1389,6 +1395,13 @@ public static partial class LocalQuestsRules
         }
         return false;
     }
+    static int HuntSpawnKind(LocalDungeonMonster monster)=>monster.AiScriptIndex is null?1:2;
+    static bool MatchesHuntKillCode(LocalQuestDefinition quest,int targetCode,int targetKind,uint monsterCode,int monsterKind=1,byte monsterType=0)
+        =>monsterCode>0&&monsterCode<=int.MaxValue
+            &&MatchesHuntCodeAndKind(quest,targetCode,targetKind,
+                new("",1,LocalQuestDungeonEventKind.MonsterKilled,(int)monsterCode,monsterKind){MonsterType=monsterType});
+    static bool MatchesHuntRoomTarget(LocalQuestDefinition quest,int targetCode,int targetKind,LocalDungeonMonster monster)
+        =>MatchesHuntKillCode(quest,targetCode,targetKind,monster.Code,HuntSpawnKind(monster),monster.Type);
     private static bool MatchesHuntCodeAndKind(LocalQuestDefinition q,int targetCode,int targetKind,LocalQuestDungeonEvent evidence)
     {
         if(targetCode>0)return targetCode==evidence.MonsterCode&&(targetKind==evidence.MonsterKind||q.Client110Verified&&targetKind==10&&evidence.MonsterKind==1);
