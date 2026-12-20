@@ -246,7 +246,12 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
                 else if(subtype!=1||data.Length!=6||data[0]<=0||data.Skip(1).Any(n=>n<0)||data[4]==0||data[5]==0)
                     throw new InvalidDataException("Only saved town/area rectangular reach objectives are supported");
                 break;
-            case LocalQuestKind.ClearCondition: if(!(subtype==6&&data.Length==2&&data[0]>0&&data[1]==-1||subtype==11&&data.Length==3&&data[0]>0&&data[1]==-1&&(data[2]==-1||data[2] is >0 and <=511)))throw new InvalidDataException("Clear condition difficulty/runtime is unsupported");break;
+            case LocalQuestKind.ClearCondition:
+                if(data.Length is <2 or >3||data[0]<=0||data[1]!=-1
+                    ||!(subtype==6&&(data.Length==2||data[2] is >0 and <=511)
+                        ||subtype==11&&data.Length==3&&(data[2]==-1||data[2] is >0 and <=511)))
+                    throw new InvalidDataException("Clear condition difficulty/runtime is unsupported");
+                break;
             case LocalQuestKind.Cinematic:
                 bool mainlineChild=id==3817&&grade=="sub"&&Scalar("main quest",0)==3494&&data.SequenceEqual(new[]{2123});
                 if(subtype!=-1||grade!="epic"&&!mainlineChild||data.Length!=1||data[0]<=0)

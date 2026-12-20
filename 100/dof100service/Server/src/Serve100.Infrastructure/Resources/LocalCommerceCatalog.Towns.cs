@@ -75,8 +75,8 @@ public sealed partial class LocalCommerceCatalog
                 for(byte job=0;job<16;job++)
                 {
                     long[] ids;
-                    try{ids=_resources.Cached("shop-products",shopPath+"|"+job.ToString(CultureInfo.InvariantCulture),
-                        ()=>new PreparedShopProducts(LocalPvfNpcShopCatalog.ParseProducts(shopScript,job).ToArray())).Values;}
+                    try{ids=_resources.Cached("shop-products","amounts-v2|"+shopPath+"|"+job.ToString(CultureInfo.InvariantCulture),
+                        ()=>new PreparedShopProducts(shops.ReadShopProducts(shopScript,job).ToArray())).Values;}
                     catch(InvalidDataException ex){failure=ex.Message;break;}
                     foreach(long id in ids)
                     {

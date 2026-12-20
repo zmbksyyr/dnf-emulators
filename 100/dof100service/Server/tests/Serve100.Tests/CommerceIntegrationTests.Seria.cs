@@ -30,7 +30,8 @@ internal static partial class CommerceIntegrationTests
             Check.Equal((byte)0,(await Expected(socket,0,13,30)).Body[0]);
             var saved=await fixture.Store.ReadAssetsAsync(fixture.Account,default);gift=saved.Items.Single(r=>r.Location==0).InstanceId;
             Check.Equal(32u,saved.Items.Single(r=>r.Location==45).Count);long revision=saved.Revision;
-            await Send(socket,21,request,31);Check.Bytes([0,4,0],(await Expected(socket,1,21,31)).Body);
+            await Send(socket,21,request,31);Check.Bytes([0,0,0],(await Expected(socket,1,21,31)).Body);
+            Check.Bytes(Serve100.Protocol.LocalServerNoticePackets.Announcement("购买失败：该商品已达到限购数量。"),(await Expected(socket,0,488,31)).Body);
             Check.Equal(revision,fixture.Account.Selected!.Revision);
         }
         await using(var restarted=await Fixture.Create(folder,commerce:catalog,items:new SeriaExchangeTests.Items(offer)))

@@ -163,7 +163,7 @@ internal static class QuestTicketResourceTests
             Check.Equal(mask,LocalEquipmentSlotRules.UnlockMask(f.Account.Selected!.Gameplay.Quests));
             Check.True(frames.All(p=>p.Class==0)&&frames.Select(p=>p.Opcode).SequenceEqual(new ushort[]{14,2,342,561,21,1330}));
             Check.Bytes([0,1,0,(byte)source.Slot,0,255,255,255,255,..new byte[147]],frames[0].Body);
-            Check.Equal((byte)1,frames[1].Body[0]);Check.Equal(mask,frames[1].Body[129]);
+            Check.Equal((byte)1,frames[1].Body[0]);Check.Equal((byte)0x13,frames[1].Body[129]);
             Check.Bytes(LocalActorProjection.Mode1(context,LocalEntryModule.View(f.Account.Selected!),true),frames[1].Body);
             Check.Equal((byte)0x10,frames[4].Body[4]);Check.Equal((byte)100,frames[4].Body[5]);
             Check.Bytes([1,1,..new byte[14]],frames[5].Body);

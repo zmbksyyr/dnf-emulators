@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using Serve100.Game;
 namespace Serve100.Infrastructure.Resources;
@@ -5,19 +6,39 @@ public sealed class LocalQualityBoxCatalog:ILocalQualityBoxCatalog
 {
     private readonly CommerceResourceTexts _resources;
     private ImmutableDictionary<uint,LocalItemTemplate> _sources=ImmutableDictionary<uint,LocalItemTemplate>.Empty;
-    private ImmutableDictionary<uint,LocalItemTemplate> _targets=ImmutableDictionary<uint,LocalItemTemplate>.Empty;
-    private ImmutableDictionary<uint,LocalQualityBoxTargetFacts> _facts=ImmutableDictionary<uint,LocalQualityBoxTargetFacts>.Empty;
+    private sealed record TargetEntry(LocalItemTemplate Template,LocalQualityBoxTargetFacts Facts);
+    private sealed record TargetDirectory(LocalPvfItemTemplates Items,LocalOculusBossEquipmentCatalog? Mythology,
+        IReadOnlyDictionary<long,string> Equipment)
+    {
+        public ConcurrentDictionary<uint,TargetEntry> Entries {get;}=new();
+    }
+    private volatile TargetDirectory? _targets;
     private LocalItemTemplate? _mythologySource;
-    private LocalOculusBossEquipmentCatalog? _mythology;
     public LocalQualityBoxCatalog(PvfResourceProvider resources)=>_resources=new(resources);
     internal LocalQualityBoxCatalog(CommerceResourceTexts resources)=>_resources=resources;
     public LocalItemTemplate? Source(uint id)=>_sources.GetValueOrDefault(id);
-    public LocalItemTemplate? Target(uint id)=>_targets.GetValueOrDefault(id);
-    public LocalQualityBoxTargetFacts? TargetFacts(uint id)=>_facts.GetValueOrDefault(id);
+    public LocalItemTemplate? Target(uint id)=>ResolveTarget(_targets,id)?.Template;
+    public LocalQualityBoxTargetFacts? TargetFacts(uint id)=>ResolveTarget(_targets,id)?.Facts;
+    private TargetEntry? ResolveTarget(TargetDirectory? directory,uint id)
+    {
+        if(directory is null)return null;
+        if(directory.Entries.TryGetValue(id,out var ready))return ready;
+        // GM and mail can register equipment after startup. Avoid caching a miss or
+        // preparing arbitrary items from a client-supplied template number.
+        var template=directory.Items.Get(id);
+        if(template is null||template.Kind==LocalItemKind.Stackable||template.WornSlot is <12 or >25
+            ||template.Kind!=LocalItemKind.Weapon&&!template.WornSlotIsNative
+            ||!directory.Equipment.TryGetValue(id,out string? path))return null;
+        template=directory.Mythology?.WithMythology(template)??template;
+        var facts=_resources.Cached("quality-box-target",path,()=>ParseTargetFacts(_resources.Text(path),_resources.Hash(path)));
+        if(facts.ResourceHash!=template.ResourceHash)throw new InvalidDataException("Quality target resource identity changed");
+        // Publish the frozen EQU template and its qualifiers together.
+        return directory.Entries.GetOrAdd(id,new TargetEntry(template,facts));
+    }
     public LocalMythologyState? RerollMythology(LocalItemTemplate template,LocalMythologyState state,ushort slot,uint seed)
-        =>_mythology?.RerollMythology(template,state,slot,seed);
+        =>_targets?.Mythology?.RerollMythology(template,state,slot,seed);
     public LocalMythologyState? RerollAllMythology(LocalItemTemplate template,LocalMythologyState state,uint seed)
-        =>_mythology?.RerollAllMythology(template,state,seed);
+        =>_targets?.Mythology?.RerollAllMythology(template,state,seed);
     public static readonly ImmutableArray<uint> SourceIds=[15,897,10150860,10150861,10150862,10150863,10150903,10302434,490000155,2683895,490013009,490013699];
     // 490017880 is the only PVF stackable declaring `[action type] [mythology kaleido]`.
     public const uint MythologySourceId=490017880;
@@ -44,31 +65,17 @@ public sealed class LocalQualityBoxCatalog:ILocalQualityBoxCatalog
     public IEnumerable<LocalItemTemplate> Templates=>_mythologySource is null?_sources.Values:_sources.Values.Append(_mythologySource);
     public int Prepare(IEnumerable<uint> roots,LocalPvfItemTemplates items,LocalOculusBossEquipmentCatalog? mythology=null)
     {
-        _mythology=mythology??_mythology;
+        var previous=_targets;
         var sources=ImmutableDictionary.CreateBuilder<uint,LocalItemTemplate>();
         foreach(uint id in SourceIds)
         {string path=_resources.Resolve("stackable",id);sources[id]=ParseSource(id,_resources.Text(path),_resources.Hash(path));}
         _sources=sources.ToImmutable();
         string mythologyPath=_resources.Resolve("stackable",MythologySourceId);
         _mythologySource=ParseMythologySource(_resources.Text(mythologyPath),_resources.Hash(mythologyPath));
-        var targets=_targets.ToBuilder();var facts=_facts.ToBuilder();
-        foreach(uint id in roots.Distinct())
-        {
-            var template=items.Get(id);
-            if(template is not null&&template.Kind!=LocalItemKind.Stackable&&template.WornSlot is >=12 and <=25
-                &&(template.Kind==LocalItemKind.Weapon||template.WornSlotIsNative))
-            {
-                // Stored mythology equipment carries the frozen EQU profile on its instance
-                // template; the shared item store does not, so mirror it before equality checks.
-                template=_mythology?.WithMythology(template)??template;
-                targets[id]=template;
-                string path=_resources.Resolve("equipment",id);
-                var targetFacts=_resources.Cached("quality-box-target",path,()=>ParseTargetFacts(_resources.Text(path),_resources.Hash(path)));
-                if(targetFacts.ResourceHash!=template.ResourceHash)throw new InvalidDataException("Quality target resource identity changed");
-                facts[id]=targetFacts;
-            }
-        }
-        _targets=targets.ToImmutable();_facts=facts.ToImmutable();return _targets.Count;
+        var targets=new TargetDirectory(items,mythology??previous?.Mythology,_resources.OptionalIndex("equipment"));
+        foreach(uint id in roots.Concat(previous?.Entries.Keys??[]).Distinct())ResolveTarget(targets,id);
+        _targets=targets;
+        return targets.Entries.Count;
     }
     public static LocalQualityBoxTargetFacts ParseTargetFacts(string text,string hash)
     {

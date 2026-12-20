@@ -64,7 +64,7 @@ internal static partial class TownTransitionTests
         SeedTownCharacter(f,id,100,new(38,1,450,234,5),8717);
         using(var client=await Open(f))
         {
-            await LocalEntryTests.List(client);await EnterTown(client,2,id,state:0);
+            await LocalEntryTests.List(client);await EnterTown(client,2,id,state:0,equipmentSlotMask:0x13);
             await LocalEntryTests.Send(client,36,WarpBody(125,0,575,380,5),720);
             await ReadAreaAndTown(client,720,id,125,0,575,380,5);
             byte[] body=Convert.FromHexString(TownRouteCatalogTests.MiangBody);
@@ -78,7 +78,7 @@ internal static partial class TownTransitionTests
         }
         await Check.Eventually(()=>f.Server.ActiveConnections==0);
         using var reconnected=await Open(f);
-        await LocalEntryTests.List(reconnected);await EnterTown(reconnected,2,id,state:0);
+        await LocalEntryTests.List(reconnected);await EnterTown(reconnected,2,id,state:0,equipmentSlotMask:0x13);
         AssertReturnPoint(f,new(38,0,433,311,5));
     }
 }

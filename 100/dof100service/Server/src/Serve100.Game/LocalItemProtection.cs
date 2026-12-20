@@ -3,14 +3,12 @@ using System.Collections.Immutable;
 namespace Serve100.Game;
 
 public enum LocalItemProtectionKind:byte { EquipmentLock, PositionLock }
-public sealed record LocalItemProtectionCommand(byte List,ushort Slot,LocalItemProtectionKind Kind):SessionCommand;
+public sealed record LocalItemProtectionCommand(byte List,ushort Slot,LocalItemProtectionKind Kind,bool UnlockOnly=false):SessionCommand;
 public sealed record LocalItemProtectionTarget(Guid InstanceId,uint TemplateId,byte List,ushort Slot,LocalItemProtectionKind Kind,bool Unlock=false);
 
 /// <summary>
-/// Equipment lock is a toggle in the matched client: an unlocked ordinary bag or
-/// worn item gets state 1, and the same request on an already locked item unlocks
-/// it. Single-player policy completes that unlock immediately (state 0) rather
-/// than starting the native 72-hour pending state. Position lock remains set-only.
+/// C268 only clears an existing equipment lock. C267 retains the earlier toggle
+/// behavior. Both complete the unlock immediately. Position lock remains set-only.
 /// </summary>
 public static class LocalItemProtectionRules
 {
@@ -25,7 +23,8 @@ public static class LocalItemProtectionRules
         if(LocalSharedMaterialRules.IsShared(row)||request.List==0&&(request.Slot<row.Template.FirstBagSlot
             ||request.Slot>LocalItemRules.BagLastSlot(row,before))||!LocalItemRules.Position(row,before))
             throw new InvalidDataException("Item protection target is not an open ordinary bag slot");
-        bool unlock=request.Kind==LocalItemProtectionKind.EquipmentLock&&row.Attributes.NativeLockOverlay;
+        // Resolve inside the owner queue so a duplicate C268 cannot toggle the lock back on.
+        bool unlock=request.UnlockOnly||request.Kind==LocalItemProtectionKind.EquipmentLock&&row.Attributes.NativeLockOverlay;
         ValidateFlags(row,request.Kind,unlock);
         return new(row.InstanceId,row.Template.TemplateId,row.Location,row.Slot,request.Kind,unlock);
     }

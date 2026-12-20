@@ -2,6 +2,12 @@ namespace Serve100.Game;
 
 public static partial class LocalAssetsRules
 {
+    // A sort pin belongs to a retained instance. It does not change the
+    // material in a stack. Keep every other attribute, including trade locks.
+    private static bool CargoStack(LocalItemAsset source,LocalItemAsset target)
+        =>LocalItemRules.Stack(source.Attributes.NativeSortLocked==target.Attributes.NativeSortLocked?source:
+            source with {Attributes=source.Attributes with {NativeSortLocked=target.Attributes.NativeSortLocked}},target);
+
     private static bool CargoMergeSlot(LocalItemTemplate template,byte list,ushort slot,int first,int last)
         =>slot>=first&&slot<=last || list==0&&LocalItemQuickSlots.Slot(slot)&&LocalItemQuickSlots.Eligible(template);
 
@@ -13,7 +19,7 @@ public static partial class LocalAssetsRules
             :(destinationList==2?before.PersonalCargoCapacity:before.AccountCargoCapacity)-1;
         if(last<first)throw new InvalidDataException("Destination container has no capacity");
         var merge=source.Template.Kind==LocalItemKind.Stackable?rows.Where(row=>row.Location==destinationList
-            && CargoMergeSlot(source.Template,destinationList,row.Slot,first,last) && LocalItemRules.Stack(source,row) && row.Count<row.Template.StackLimit)
+            && CargoMergeSlot(source.Template,destinationList,row.Slot,first,last) && CargoStack(source,row) && row.Count<row.Template.StackLimit)
             .OrderBy(row=>row.Slot).FirstOrDefault():null;
         int slot=merge?.Slot??Enumerable.Range(first,last-first+1)
             .FirstOrDefault(n=>rows.All(row=>row.Location!=destinationList||row.Slot!=n),-1);
@@ -32,7 +38,7 @@ public static partial class LocalAssetsRules
         int last=request.DestinationList==0?LocalItemRules.BagLastSlot(source.Template,before)
             :(request.DestinationList==2?before.PersonalCargoCapacity:before.AccountCargoCapacity)-1;
         foreach(var row in rows.Where(row=>row.Location==request.DestinationList && CargoMergeSlot(source.Template,request.DestinationList,row.Slot,first,last)
-            && LocalItemRules.Stack(source,row) && row.Count<row.Template.StackLimit)
+            && CargoStack(source,row) && row.Count<row.Template.StackLimit)
             .OrderBy(row=>row.InstanceId==target?.InstanceId?0:1).ThenBy(row=>row.Slot).ToArray())
         {
             position(row,request.DestinationList,row.Slot);

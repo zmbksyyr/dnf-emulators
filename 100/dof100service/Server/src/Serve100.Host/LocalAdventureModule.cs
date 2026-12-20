@@ -105,7 +105,13 @@ public static class LocalAdventureModule
             switch(op)
             {
                 case QueryOpcode:
-                    await Ack(QueryReply(View(outcome.Account,profile)));break;
+                    var view=View(outcome.Account,profile);
+                    await Ack(QueryReply(view));
+                    // The inspect reply updates the open panel. Restore the local
+                    // actor's account name from the same snapshot after that refresh.
+                    if(Serve100.Protocol.Native.NativeGameCodec.Enabled)
+                        await Notice(ProfileOpcode,Profile(view));
+                    break;
                 case CandidatesOpcode:
                     var selector=ReadCandidates(packet.Body);
                     await Ack(CandidatesReply(Members(outcome.Account,profile)

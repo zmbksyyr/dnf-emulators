@@ -158,13 +158,13 @@ public static class LocalEquipmentEmblemRules
         if(sockets is <1 or >2)throw new InvalidDataException("Equipment has no opened emblem socket");
         var types=catalog.EquipmentSocketTypes(target.Template.WornSlot);
         if(types.Length!=sockets)throw new InvalidDataException("Equipment socket types disagree with its opened sockets");
-        var seenSockets=new HashSet<byte>();var seenSlots=new HashSet<ushort>();
-        var debits=ImmutableArray.CreateBuilder<LocalAssetDebit>();var raw=target.Raw119.ToArray();
+        var seenSockets=new HashSet<byte>();var raw=target.Raw119.ToArray();
+        // Like C201, C907 can fill both sockets from a single stack.
+        var debits=new Dictionary<Guid,(LocalItemAsset Source,uint Count)>();
         foreach(var row in request.Rows)
         {
             if(row.Socket>=sockets)throw new InvalidDataException("Equipment emblem socket index exceeds the opened sockets");
             if(!seenSockets.Add(row.Socket))throw new InvalidDataException("Equipment emblem request repeats a socket");
-            if(!seenSlots.Add(row.Slot))throw new InvalidDataException("Equipment emblem request repeats a source slot");
             var source=inventory.SingleOrDefault(x=>x.Location==0&&x.Slot==row.Slot)
                 ??throw new InvalidDataException("Equipment emblem source slot is empty");
             LocalEmblemRules.RequireEmblemSource(source,now);
@@ -173,12 +173,14 @@ public static class LocalEquipmentEmblemRules
             if(BinaryPrimitives.ReadInt32LittleEndian(raw.AsSpan(FirstEmblemOffset+row.Socket*4,4))>=0)
                 throw new InvalidDataException("Equipment socket already holds an emblem");
             BinaryPrimitives.WriteInt32LittleEndian(raw.AsSpan(FirstEmblemOffset+row.Socket*4,4),checked((int)source.Template.TemplateId));
-            debits.Add(new(source.InstanceId,1,source));
+            debits[source.InstanceId]=debits.TryGetValue(source.InstanceId,out var used)
+                ?(source,checked(used.Count+1)):(source,1);
         }
         inventory[inventory.IndexOf(target)]=target with {Raw119=raw.ToImmutableArray()};
         var staged=LocalItemRules.WithItems(before,inventory);
-        var next=LocalAssetMutations.PlanChange(account,staged,debits.ToImmutable(),[],new());
-        return new(request,now,character,next,catalog,LocalEmblemRules.Remaining(inventory,request.Rows));
+        var debitRows=debits.Values.Select(x=>new LocalAssetDebit(x.Source.InstanceId,x.Count,x.Source)).ToImmutableArray();
+        var next=LocalAssetMutations.PlanChange(account,staged,debitRows,[],new());
+        return new(request,now,character,next,catalog,LocalEmblemRules.Remaining(inventory.Where(x=>x.Location==0),request.Rows));
     }
     public static void ValidatePlan(LocalAccountSnapshot account,LocalAssetsSnapshot before,LocalEquipmentEmblemPlan plan)
     {

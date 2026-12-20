@@ -34,6 +34,18 @@ internal static class NativePercentPotionTests
             Check.Throws<InvalidDataException>(()=>LocalPvfPotionCatalog.Parse(template,Text(id).Replace(id==1085?"`[waste]` 0":"`[waste]` 1","`[waste]` 4",StringComparison.Ordinal)));
         }
         Check.Throws<InvalidDataException>(()=>LocalPvfPotionCatalog.Parse(PotionTests.Template(1086),Text(1085)));
+        Check.Throws<InvalidDataException>(()=>LocalPvfPotionCatalog.Parse(PotionTests.Template(1085),Text(1085)+"[cooltime group]\n2\n"));
+        Check.Throws<InvalidDataException>(()=>LocalPvfPotionCatalog.Parse(PotionTests.Template(1085),Text(1085).Replace("[cool time]\n0","[cool time]\n10000")));
+        foreach(uint id in new uint[]{6500,6501})
+        {
+            string text=Text(id).Replace("`[free]`","`[trade]`");
+            var acquired=LocalPvfItemTemplates.Parse(id,false,text,PotionTests.Hash);
+            Check.Equal((ushort)65,acquired.FirstBagSlot);Check.Equal((ushort)120,acquired.LastBagSlot);
+            Check.Throws<InvalidDataException>(()=>LocalPvfItemTemplates.Parse(id,false,text.Replace("`[trade]`","`[free]`"),PotionTests.Hash));
+            Check.Throws<InvalidDataException>(()=>LocalPvfItemTemplates.Parse(id,false,text.Replace("finish point price","price"),PotionTests.Hash));
+            Check.Throws<InvalidDataException>(()=>LocalPvfPotionCatalog.Parse(acquired,text.Replace("10000","9999")));
+            Check.Throws<InvalidDataException>(()=>LocalPvfPotionCatalog.Parse(acquired,text.Replace("[cooltime group]\n","[cooltime group]\n9")));
+        }
         foreach(string price in new[]{"31","-30","30\n[finish point price]\n30"})
             Check.Throws<InvalidDataException>(()=>LocalPvfPotionCatalog.Parse(PotionTests.Template(6500),Text(6500).Replace("[finish point price]\n30","[finish point price]\n"+price,StringComparison.Ordinal)));
         return Task.CompletedTask;

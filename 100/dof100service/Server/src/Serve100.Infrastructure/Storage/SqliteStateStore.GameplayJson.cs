@@ -7,26 +7,29 @@ namespace Serve100.Infrastructure.Storage;
 
 public sealed partial class SqliteStateStore
 {
-    // One immutable, derived value per store, bounded to1 MiB of UTF-16 source
-    // plus its parsed profile. It never substitutes for an actual SQL read,
-    // lease/revision fence or COMMIT. A changed byte or template catalog misses.
+    // Every snapshot walks the roster in order. A single memo evicts itself on
+    // every row. Bound retention per store and keep collisions as cache misses.
     private const int GameplayJsonCharacterLimit=512*1024;
-    private sealed record GameplayJsonMemo(string Json,ILocalItemTemplates? Templates,LocalGameplayProfile Profile);
-    private GameplayJsonMemo? _gameplayJson;
-    private LocalGameplayProfile ReadGameplayJson(string json)
+    private sealed record GameplayJsonMemo(ushort Character,string Json,ILocalItemTemplates? Templates,LocalGameplayProfile Profile);
+    private readonly GameplayJsonMemo?[] _gameplayJson=new GameplayJsonMemo?[32];
+    private LocalGameplayProfile ReadGameplayJson(ushort character,string json)
     {
-        var templates=Volatile.Read(ref _weaponTemplates);var memo=Volatile.Read(ref _gameplayJson);
-        if(memo is not null&&ReferenceEquals(memo.Templates,templates)&&memo.Json==json)return memo.Profile;
+        var templates=Volatile.Read(ref _weaponTemplates);
+        var memo=Volatile.Read(ref _gameplayJson[character%_gameplayJson.Length]);
+        // Character ID only picks a slot. Always compare the SQL value, even
+        // after a rolled-back write or a same-length edit at the same revision.
+        if(memo?.Character==character&&ReferenceEquals(memo.Templates,templates)&&memo.Json==json)return memo.Profile;
         var profile=json=="{}"?LocalGameplayProfile.Empty:JsonSerializer.Deserialize<LocalGameplayProfile>(json)
             ??throw new InvalidDataException("Gameplay aggregate is absent");
-        return RememberGameplayJson(json,profile,templates);
+        return RememberGameplayJson(character,json,profile,templates);
     }
-    private LocalGameplayProfile RememberGameplayJson(string json,LocalGameplayProfile profile,ILocalItemTemplates? templates)
+    private LocalGameplayProfile RememberGameplayJson(ushort character,string json,LocalGameplayProfile profile,ILocalItemTemplates? templates)
     {
         // Mapping an empty reservation set only cloned equal mailbox records.
         // Reuse the immutable profile itself when there is nothing to restore.
         var restored=profile.ReservedAssets().IsEmpty?profile:profile.MapReservedAssets(RestoreReservedWeapon);
-        Volatile.Write(ref _gameplayJson,json.Length<=GameplayJsonCharacterLimit?new(json,templates,restored):null);
+        Volatile.Write(ref _gameplayJson[character%_gameplayJson.Length],
+            json.Length<=GameplayJsonCharacterLimit?new(character,json,templates,restored):null);
         return restored;
     }
 
@@ -47,7 +50,7 @@ public sealed partial class SqliteStateStore
         token.ThrowIfCancellationRequested();
         string serialized=JsonSerializer.Serialize(profile);
         if(unknown.Length==0)
-        {RememberGameplayJson(serialized,profile,Volatile.Read(ref _weaponTemplates));return serialized;}
+        {RememberGameplayJson(character,serialized,profile,Volatile.Read(ref _weaponTemplates));return serialized;}
         using var current=JsonDocument.Parse(serialized);
         using var buffer=new MemoryStream();
         using(var writer=new Utf8JsonWriter(buffer))
@@ -61,6 +64,6 @@ public sealed partial class SqliteStateStore
         }
         token.ThrowIfCancellationRequested();
         string result=Encoding.UTF8.GetString(buffer.GetBuffer(),0,checked((int)buffer.Length));
-        RememberGameplayJson(result,profile,Volatile.Read(ref _weaponTemplates));return result;
+        RememberGameplayJson(character,result,profile,Volatile.Read(ref _weaponTemplates));return result;
     }
 }

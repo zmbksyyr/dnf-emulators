@@ -10,6 +10,47 @@ public sealed record LocalOzmaProgress(byte Phase,IReadOnlySet<uint> Cleared,int
 
 public static partial class LocalRaidPackets
 {
+    public static IEnumerable<(ushort Opcode,byte[] Body)> NormalOzmaNotices(LocalRaidClock clock,LocalRaidMember leader,
+        LocalOzmaProgress progress,IReadOnlySet<uint> open,bool opening=false,bool entered=false,bool status=false,bool changed=false)
+    {
+        bool second=progress.Phase==1;
+        bool finished=progress.Cleared.Any(id=>id is >=100000610 and <=100000612);
+        int remaining=Math.Max(0,(second?1200:1800)-clock.ElapsedSeconds);
+        uint current=clock.CurrentDungeon;
+        ushort actor=Actor(leader.Actor);
+        var notices=new List<(ushort Opcode,byte[] Body)>();
+        if(entered)
+            notices.Add((571,new PacketWriter(9).U8(1).U32(current).U8(1).U8(1).U16(actor).Bytes()));
+        if(!second)
+        {
+            int next=Math.Min(1800,progress.AuxiliaryReset+TimerSeconds);
+            notices.Add((583,new PacketWriter(13).U8(open.Contains(100000607)?(byte)2:(byte)1).U32(100000607)
+                .U32(clock.StartedAt+(uint)next).I32(Math.Max(0,next-clock.ElapsedSeconds)).Bytes()));
+        }
+        if((opening||changed)&&!finished)
+            notices.Add((570,OzmaSymbols(progress.Phase,progress.Cleared.Contains(100000596),second,normal:true)));
+        int first=second?100000608:100000592,count=second?5:16;
+        var board=new PacketWriter(6+5*count).U8(progress.Phase).U8((byte)count);
+        for(uint id=(uint)first;id<first+count;id++)
+        {
+            byte state=open.Contains(id)?BoardOpen:progress.Cleared.Contains(id)?BoardCleared:BoardHidden;
+            board.U32(id).U8(state);
+        }
+        notices.Add((572,board.U32(current).Bytes()));
+        if(finished)return notices;
+        notices.Add((584,new PacketWriter(5).U8(0).I32(remaining).Bytes()));
+        if(opening||changed&&second)
+        {
+            var state=RunningState();
+            state[1]=progress.Phase;
+            notices.Add((StateOpcode,state));
+        }
+        notices.Add((2066,GuideSanity(actor)));
+        if(opening)
+            notices.Add((1615,new PacketWriter().U16(1).U32(11).U16(1).Block(EncodeText(leader.Name,MaximumNameBytes)).U32(0).Bytes()));
+        if(opening||status)notices.Add((1330,GuideStatus(actor)));
+        return notices;
+    }
     private const uint GuideTerror=400001552,GuideThrone=400001555;
     private const byte BoardOpen=0,BoardClosed=1,BoardHidden=2,BoardCleared=3;
 
@@ -95,7 +136,7 @@ public static partial class LocalRaidPackets
         return board.U32(current).Bytes();
     }
 
-    private static byte[] OzmaSymbols(byte phase,bool fork,bool terror)
+    private static byte[] OzmaSymbols(byte phase,bool fork,bool terror,bool normal=false)
     {
         // 本版 ozma.etc.symbol 的 100 个符号。107、129 是开场初始化和路线类型。
         ReadOnlySpan<(int First,int Last)> ranges=[
@@ -105,7 +146,9 @@ public static partial class LocalRaidPackets
             for(int id=first;id<=last;id++)
                 symbols.I32(id).I32(id switch
                 {
-                    107 or 129=>1,
+                    107=>1,
+                    129 when !normal=>1,
+                    216 when normal&&phase==1=>1,
                     51 when fork=>1, // 100000596 DGN HP
                     105 when terror=>1, // 1PHASE SUCCESS
                     106 or 239 when phase==1=>1, // 2PHASE INIT / OZMA 1PHASE

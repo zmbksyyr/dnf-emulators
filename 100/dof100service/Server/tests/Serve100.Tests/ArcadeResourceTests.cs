@@ -44,7 +44,28 @@ internal static partial class ArcadeResourceTests
         yield return("Arcade catalog checks default vector capacity before specific random override",Capacity);
         yield return("Arcade catalog rejects malformed pairs indices and missing APC definitions",Malformed);
         yield return("Arcade catalog freezes its resource identity before handler queries",Identity);
+        yield return("Duel lobby roster defaults persist and reject duplicate or cross-tier actors",DuelRoster);
         foreach(var test in TrainingCases())yield return test;
+    }
+    private static Task DuelRoster()
+    {
+        string path=Path.Combine(Path.GetTempPath(),"duel-"+Guid.NewGuid().ToString("N")+".json");
+        try
+        {
+            var roster=LocalDuelRoster.Load(path);
+            Check.True(roster.Valid()&&roster.Visible&&roster.Walk&&!File.Exists(path));
+            var custom=roster with {Walk=false};
+            custom.Teams[0][0]=1204;
+            custom.Save(path);
+            var loaded=LocalDuelRoster.Load(path);
+            Check.True(!loaded.Walk&&loaded.Teams[0][0]==1204);
+            custom.Teams[0][0]=custom.Teams[0][1];
+            Check.Throws<InvalidDataException>(()=>custom.Save(path));
+            custom.Teams[0][0]=custom.Teams[1][0];
+            Check.True(!custom.Valid()&&LocalDuelRoster.Load(path).Teams[0][0]==1204);
+        }
+        finally{File.Delete(path);}
+        return Task.CompletedTask;
     }
     public static IEnumerable<(string,Func<Task>)> FullCases()
     {yield return("Arcade actual PVF freezes three difficulties and all native opponent definitions",ActualResources);}
@@ -65,6 +86,20 @@ internal static partial class ArcadeResourceTests
             Check.Equal(64,definition.SourceHash.Length);opponents.UnionWith(definition.Opponents);
         }
         Check.Equal(149,opponents.Count);
+        var lobby=new LocalDuelLobby(Program.Root,resources,new LocalCharacterTemplates(resources));
+        var visible=new HashSet<uint>();
+        foreach(var fighter in LocalDuelRoster.Fighters)
+        for(int tier=0;tier<3;tier++)
+        {
+            uint id=fighter.Template(tier);
+            if(id==0)continue;
+            Check.True(visible.Add(id));
+            var actor=lobby.Template(fighter,tier);
+            Check.True(actor.Weapon?.TemplateId>0&&actor.Worn.Count==8);
+            Check.True(Serve100.Protocol.LocalEntryPackets.Mode0(actor).Length>0);
+            Check.True(Serve100.Protocol.LocalEntryPackets.Mode1(actor).Length>0);
+        }
+        Check.True(visible.SetEquals(opponents));
         VerifyActualTraining(catalog);
         VerifyActualTrainingQuests(resources);
         var maps=resources.ReadIndex("map",1024*1024);

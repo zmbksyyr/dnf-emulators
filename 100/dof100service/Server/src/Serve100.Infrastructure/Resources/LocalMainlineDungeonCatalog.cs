@@ -94,16 +94,22 @@ internal sealed class LocalMainlineDungeonCatalog
         }
         return mazes.FirstOrDefault(d=>d.QuestConnections.IsEmpty&&character.Level>=d.MinimumLevel);
     }
-    internal LocalDungeonDefinition? Get(int gate,uint id,LocalCharacter character,uint hint,ImmutableArray<ushort> eligible,byte difficulty)
+    internal LocalDungeonDefinition? Get(int gate,uint id,LocalCharacter character,uint hint,ImmutableArray<ushort> eligible,byte difficulty,uint seed=0)
     {
         var selected=Get(gate,id,character,hint,eligible);
         if(selected is null)return null;
         if(id==233&&hint==3778&&difficulty==0)return selected;
+        if(selected.QuestConnections.IsEmpty&&HasOrdinaryVariants(id))
+        {
+            var pool=_dungeons[id].Where(d=>d.QuestConnections.IsEmpty&&character.Level>=d.MinimumLevel).ToArray();
+            selected=pool[seed%(uint)pool.Length];
+        }
         // A quest maze keeps its own fixed difficulty and cannot fall back to
         // an ordinary maze merely because a requested difficulty differs.
         if(selected.SelectableDifficulties.IsEmpty)return selected.Difficulty==difficulty?selected:null;
         return selected.SelectableDifficulties.Contains(difficulty)?selected with {Difficulty=difficulty}:null;
     }
+    private static bool HasOrdinaryVariants(uint id)=>id is 50 or 86 or 92 or 291100319;
     private static ImmutableArray<byte> OrdinaryDifficulties(string text)
     {
         var blocks=LocalGameplayResourceText.Blocks(text,"difficulty level");
@@ -127,7 +133,7 @@ internal sealed class LocalMainlineDungeonCatalog
         // Explicit quest subsets and legacy exclusions change the prepared gates
         // and maze graph even when the archive itself is the same.
         string key=Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(
-            new {Quests=questRows,Legacy=legacy.Order().ToArray(),WeiyangStory=1,RubyEpisode=1,SoldorosEpisode=1,GhentEmergency=1,AbaddonStory=1,DarkDimensionStory=1},SnapshotJson)));
+            new {Quests=questRows,Legacy=legacy.Order().ToArray(),WeiyangStory=1,RubyEpisode=1,SoldorosEpisode=1,GhentEmergency=1,AbaddonStory=1,DarkDimensionStory=1,OrdinaryVariants=1},SnapshotJson)));
         return resources.Cached("mainline-dungeon-catalog",key,()=>new CachedMainline(PrepareCore(resources,quests,legacy,questRows)))
             .Value.Bind(quests);
     }
@@ -354,7 +360,7 @@ internal sealed class LocalMainlineDungeonCatalog
                 string connection=Regex.Match(mazes[maze],@"(?ms)^\[quest connection\]\s*(.*?)(?=^\[|\z)").Groups[1].Value;
                 var values=Regex.Matches(connection,@"-?\d+").Select(m=>int.Parse(m.Value,CultureInfo.InvariantCulture)).ToArray();
                 var linked=values.Skip(1).Where((_,at)=>at%2==0).Where(q=>q is >0 and <30000&&mainlineQuests.Contains((ushort)q)).Select(q=>(ushort)q).ToArray();
-                if(values.Length==0&&ordinary||values.Length>0&&linked.Length==0)continue;
+                if(values.Length==0&&ordinary&&!HasOrdinaryVariants(id)||values.Length>0&&linked.Length==0)continue;
                 try
                 {
                     foreach(ushort q in linked)if(quests.Get(q) is not {} task||task.UnsupportedReason is not null)

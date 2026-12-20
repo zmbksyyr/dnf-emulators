@@ -4,6 +4,7 @@ using System.IO;
 using System.Net;
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Hosting.Server;
@@ -27,8 +28,13 @@ namespace Serve100.Host;
 public sealed partial class GmWebService(string root,string pvfPath,string? profilePath,string database,
     LocalGmOperatorService operators,LocalPvfItemTemplates items,ILocalQuestCatalog quests,ILocalCommerceCatalog commerce,
     ILogger<GmWebService> log,SqliteStateStore? store=null,LocalSkillCatalog? skillCatalog=null,
-    ILocalProgressionCatalog? growthCatalog=null) : IHostedService
+    ILocalProgressionCatalog? growthCatalog=null,string? clientRoot=null) : IHostedService
 {
+    // Stable loopback endpoint: the console and an already-open browser tab keep
+    // the same address across server restarts. SERVE100_GM_WEB_URL remains an
+    // explicit local override for tests or conflict recovery.
+    public const int DefaultPort=5700;
+    public const string DefaultUrl="http://127.0.0.1:5700/";
     private bool NativeEditing=>store!=null&&Path.GetFileName(database).Equals("players.sqlite3",StringComparison.OrdinalIgnoreCase);
     private bool CanChangeAdvancement=>NativeEditing&&skillCatalog!=null&&growthCatalog!=null;
     private static readonly JsonSerializerOptions Json=new(JsonSerializerDefaults.Web);
@@ -49,7 +55,7 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
         ("character.creatures",false),("character.equipment-options",false),("character.talismans",false),
         ("character.set-sp",true),("character.set-tp",true),("character.reset-skills",true),("character.fatigue",true),
         ("drop.catalog",false),("dungeon.difficulty-catalog",false),("dungeon.unlock",false),
-        ("give.amplify",false),("give.browse",true),("give.package",true),("give.search",true),
+        ("give.amplify",true),("give.browse",true),("give.package",true),("give.search",true),
         ("give.skin-card",false),("give.weiyang",false),("guild.hall",false),("mail.delete",true),
         ("quest.accept",true),("quest.ready",false),("raid.ozma-guide",true),("raid.ozma-guide-start",true),
         ("raid.quotas-reset",false),("storage.capacity",true),
@@ -57,6 +63,7 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
     ];
     private readonly object catalogSync=new();
     private readonly SemaphoreSlim prepareGate=new(1,1);
+    private readonly ItemIconService icons=new(clientRoot??"");
     private Task<GmCatalogItem[]>? catalogTask;
     private WebApplication? app;
 
@@ -75,9 +82,10 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
                 Args=[],ContentRootPath=root,WebRootPath=webRoot,ApplicationName=typeof(GmWebService).Assembly.GetName().Name
             });
             builder.Logging.ClearProviders();
-            // Debug deployments may expose the console on a fixed public port.
-            // The default stays loopback-only with a random port for local runs.
-            string gmUrl=Environment.GetEnvironmentVariable("SERVE100_GM_WEB_URL")??"http://127.0.0.1:0";
+            // Loopback-only by default. A fixed port lets the console and an open
+            // GM tab reconnect after a server restart instead of showing
+            // "等待连接" forever on the previous random port.
+            string gmUrl=Environment.GetEnvironmentVariable("SERVE100_GM_WEB_URL")??$"http://127.0.0.1:{DefaultPort}";
             bool publicDebug=Environment.GetEnvironmentVariable("SERVE100_GM_WEB_PUBLIC")=="1";
             builder.WebHost.UseUrls(gmUrl);
             var web=builder.Build();
@@ -103,7 +111,9 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
                     context.Response.StatusCode=403;
                     return;
                 }
-                context.Response.Headers.CacheControl="no-store";
+                // API responses are live state; static pages/scripts/icons revalidate
+                // with ETag instead of being downloaded again on every refresh.
+                context.Response.Headers.CacheControl=context.Request.Path.StartsWithSegments("/api")?"no-store":"no-cache";
                 context.Response.Headers["X-Content-Type-Options"]="nosniff";
                 context.Response.Headers["Referrer-Policy"]="no-referrer";
                 await next();
@@ -197,9 +207,10 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
         web.MapGet("/api/items/{id:long}/package",(long id)=>BuildPackageAsync(id));
         web.MapGet("/api/stackables/{id:long}/detail",(long id)=>ItemDetail(id));
         web.MapGet("/api/resources/{id:long}",(long id)=>ItemResource(id));
-        web.MapGet("/api/equipment/{id:long}/icon",(long id)=>Results.NotFound());
-        web.MapGet("/api/items/{id:long}/icon",(long id)=>Results.NotFound());
-        web.MapGet("/api/stackables/{id:long}/icon",(long id)=>Results.NotFound());
+        web.MapGet("/api/equipment/{id:long}/icon",(long id,HttpContext context)=>ItemIcon(id,context));
+        web.MapGet("/api/items/{id:long}/icon",(long id,HttpContext context)=>ItemIcon(id,context));
+        web.MapGet("/api/stackables/{id:long}/icon",(long id,HttpContext context)=>ItemIcon(id,context));
+        web.MapGet("/api/sets/{id:long}",(long id,HttpContext context)=>SetItems(id,context));
         web.MapGet("/api/resource-progress",()=>JsonResult(new {state="idle",stage="",completed=0,total=0}));
         web.MapPost("/api/resource-progress/retry",()=>Error("完整的客户端资源索引请在 GM 完整版中重建。",501,true));
         web.MapMethods("/api/{**rest}",["GET","POST"],(HttpContext context,CancellationToken token)=>DispatchNative(context,token));
@@ -828,7 +839,7 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
             object[] page=rows.Skip(offset).Take(limit).Select(item=>new
             {
                 id=item.Id,name=DisplayName(item),level=item.Level,rarity=item.Rarity,type=EquipmentType(item.Path),jobs=item.Jobs,
-                jobLabel=CatalogJobLabel(item.Jobs),path=item.Path,durability="—",server=false
+                jobLabel=CatalogJobLabel(item.Jobs),path=item.Path,durability="—",server=false,setId=item.SetId
             }).ToArray();
             return JsonResult(new {total=rows.Length,items=page});
         }
@@ -892,7 +903,7 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
             {
                 id=item.Id,name=DisplayName(item),kind=item.Kind,
                 type=item.Kind=="equipment"?EquipmentType(item.Path):item.Group,
-                minimumLevel=item.Level,rarity=item.Rarity,jobs=item.Jobs,jobLabel=CatalogJobLabel(item.Jobs),path=item.Path
+                minimumLevel=item.Level,rarity=item.Rarity,jobs=item.Jobs,jobLabel=CatalogJobLabel(item.Jobs),path=item.Path,setId=item.SetId
             }).ToArray());
         }
         catch(Exception error) when(error is IOException or InvalidDataException or JsonException)
@@ -931,7 +942,7 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
             {
                 id=item.Id,name=DisplayName(item),level=item.Level,rarity=item.Rarity,
                 type=item.Kind=="equipment"?EquipmentType(item.Path):item.Group,jobs=item.Jobs,
-                jobLabel=CatalogJobLabel(item.Jobs),path=item.Path
+                jobLabel=CatalogJobLabel(item.Jobs),path=item.Path,setId=item.SetId
             }).ToArray();
             return JsonResult(new {total=rows.Length,rows=page});
         }
@@ -1003,10 +1014,10 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
             {
                 id,name=item is null?$"物品 #{id}":DisplayName(item),kind,
                 type=item is null?"":item.Kind=="equipment"?EquipmentType(item.Path):item.Group,
-                level=template?.MinimumLevel??0,rarity=0,grantable,
+                level=template?.MinimumLevel??0,rarity=0,grantable,setId=item?.SetId??-1,
                 refusal=grantable?null:"该物品暂不支持网页 GM 邮件发放。",grant="mail",maximumCount=maximum,
                 reinforceMaximum=upgradesAllowed?31:0,forgeMaximum=upgradesAllowed&&weapon?8:0,remodel=false,
-                amplifyRefusal="网页 GM 不支持自定义增幅。",
+                amplifyRefusal=operators.AmplificationRefusal(template,1,out _),
                 reinforceRefusal=upgradesAllowed?null:"当前物品不支持网页自定义强化。",
                 forgeRefusal=upgradesAllowed&&weapon?null:"仅武器支持网页自定义锻造。"
             });
@@ -1039,6 +1050,58 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
         }
     }
 
+    private async Task<IResult> ItemIcon(long id,HttpContext context)
+    {
+        try
+        {
+            var catalog=await CatalogAsync();
+            var item=catalog.FirstOrDefault(value=>value.Id==id&&value.IconPath.Length>0);
+            if(item is null||!icons.TryGetPng(item.IconPath,item.IconIndex,out byte[] png))return Results.NotFound();
+            // The same immutable client image can be reused across pages; icons
+            // dominate the visible character/equipment sheets.
+            context.Response.Headers.CacheControl="private,max-age=86400";
+            return Results.File(png,"image/png");
+        }
+        catch(Exception error) when(error is IOException or InvalidDataException or UnauthorizedAccessException)
+        {
+            log.LogWarning(error,"GmWebItemIconFailed {Id}",id);
+            return Error("物品图标暂不可用，请检查客户端 ImagePacks2。",503);
+        }
+    }
+
+    private async Task<IResult> SetItems(long id,HttpContext context)
+    {
+        try
+        {
+            int job=ParseInt(context.Request.Query["job"],-1);
+            var candidates=(await CatalogAsync()).Where(item=>item.Kind=="equipment"&&item.SetId==id)
+                .Where(item=>job<0||job>=JobLabels.Length||(JobMask(item.Jobs)&(1<<job))!=0)
+                .ToArray();
+            // A set index can contain permanent, timed, level-97/100 and event
+            // duplicates of the same slot. Grant one canonical piece per slot/
+            // name: highest level, then lowest template ID (the stable base row).
+            var members=candidates
+                .GroupBy(item=>(Type:EquipmentType(item.Path),Name:Regex.Replace(Regex.Replace(DisplayName(item),@"^\[[^\]]+\]\s*",""),@"\s*[（(]\d+\s*[天日][)）]\s*$","")))
+                .Select(group=>group.OrderByDescending(item=>item.Level).ThenBy(item=>item.Id).First())
+                .OrderBy(item=>item.Id).ToArray();
+            if(members.Length==0)return Error("该装备没有可发放的套装成员。",404);
+            return JsonResult(new
+            {
+                id,count=members.Length,
+                items=members.Select(item=>new
+                {
+                    id=item.Id,name=DisplayName(item),type=EquipmentType(item.Path),jobs=item.Jobs,jobLabel=CatalogJobLabel(item.Jobs),
+                    level=item.Level,rarity=item.Rarity,iconPath=item.IconPath,iconIndex=item.IconIndex
+                })
+            });
+        }
+        catch(Exception error) when(error is IOException or InvalidDataException or JsonException)
+        {
+            log.LogWarning(error,"GmWebSetReadFailed {SetId}",id);
+            return Error("套装目录暂不可用："+error.Message,503);
+        }
+    }
+
     private async Task<IResult> GrantMail(long id,HttpContext context,CancellationToken token)
     {
         var body=await ReadJsonAsync(context,token);
@@ -1046,13 +1109,14 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
         long itemId=Number(body.Value,"itemId");
         long count=Number(body.Value,"count",1);
         if(itemId<=0||itemId>uint.MaxValue||count<=0||count>1_000_000)return Error("物品编号或数量无效。");
-        long reinforcement=0,forging=0;
+        long reinforcement=0,forging=0,amplification=0;
         if(TryGet(body.Value,"equipment",out var equipment)&&equipment.ValueKind==JsonValueKind.Object)
         {
             reinforcement=Number(equipment,"upgradeLevel");
             forging=Number(equipment,"forgingLevel");
-            if(Number(equipment,"amplifyType")!=0)return Error("当前网页 GM 不支持自定义增幅。");
-            if(reinforcement is <0 or >31||forging is <0 or >8)return Error("强化或锻造等级超出范围。");
+            if(TryGet(equipment,"amplifyType",out _))amplification=Number(equipment,"amplifyType",-1);
+            if(amplification is <0 or >4)return Error("增幅属性须为 0–4 的整数。");
+            if(reinforcement is <0 or >31||forging is <0 or >8)return Error("强化或增幅等级须为 0–31，锻造须为 0–8。");
         }
         var row=ReadCharacter(id);
         if(row is null)return Error("角色不存在，请刷新角色列表。",404);
@@ -1061,7 +1125,7 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
         try
         {
             var reply=await operators.GrantWebMailAsync(new LocalGmMailGrantCommand(row.Account,(ushort)id,(uint)itemId,(uint)count,
-                operation,"网页 GM 发放",(byte)reinforcement,(byte)forging),token);
+                operation,"网页 GM 发放",(byte)reinforcement,(byte)forging,(byte)amplification),token);
             if(reply.Status is "Granted" or "Replay")
             {
                 if(!reply.ReadBack||reply.MailGrant is not {} grant)

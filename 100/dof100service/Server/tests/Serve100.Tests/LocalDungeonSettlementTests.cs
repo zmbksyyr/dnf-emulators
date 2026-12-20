@@ -18,6 +18,10 @@ internal static partial class LocalDungeonSettlementTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases() {
         foreach(var test in ClearExperienceCases())yield return test;
+        foreach(var test in FarmingCountCases())yield return ("Los Chest "+test.Item1,test.Item2);
+        yield return ("Los Chest Memory Land committed remaining count and daily reset",MemorySpecialDaily);
+        yield return ("Los Chest Memory Land TCP claim replay sends one remaining count notification",MemorySpecialRecoveryTcp);
+        yield return ("Ordinary dungeon entry charges five materials and eight fatigue only once",OrdinaryEntryMaterials);
         // Public regression coverage for the native settlement contract.
         yield return ("Dungeon settlement native packet vectors and empty-card layout",Wire);
         yield return ("Dungeon settlement SQL rollback and uncertain-commit recovery",Failures);
@@ -1062,6 +1066,73 @@ internal static partial class LocalDungeonSettlementTests
         string first=(free,paid) switch
         {(true,false)=>"0100FF0000",(false,true)=>"01FF000000",(true,true)=>"0100000000",_=>throw new InvalidDataException("No revealed card in this vector")};
         return Convert.FromHexString(first+"FFFF0000FFFF0000FFFF0000FFFF0000FFFF0000FFFF0000FFFF0000");
+    }
+    private static async Task OrdinaryEntryMaterials()
+    {
+        const uint ticket=10099829;
+        var f=await Seed("ordinary-entry-materials");
+        var definition=f.Run.Definition! with {Difficulty=2,EntryFatigueCost=8,EntryMaterialId=ticket,EntryMaterialCount=5};
+        f.Run=new(f.Account.OwnerGuid,f.Account.Epoch,f.Account.Selected!.Id,LocalDungeonPhase.Selecting,2,[definition.Id]);
+        var executor=new LocalDungeonExecutor(f.Store,new ExitTowns(),new ExitCatalog(definition),new FoundationExecutor(),f.Store,f.Quests,true);
+        var request=new LocalDungeonEnterCommand(definition.Id,true,0){Difficulty=2};
+        async Task<LocalDungeonOutcome> Enter()=>(LocalDungeonOutcome)f.Apply(await executor.ExecuteAsync(request,f.Context,default)).Outcome!;
+        async Task Grant(uint quantity)=>await SaveAssets(f,LocalAssetMutations.PlanChange(f.Account,f.Assets,[],
+            [LocalGiftBoxRules.Grant(SpecialMaterial(ticket),quantity,DateTimeOffset.UtcNow)],new()));
+        static long Tickets(LocalAssetsSnapshot assets)=>assets.Items.Where(i=>i.Location==0&&i.Template.TemplateId==ticket).Sum(i=>(long)i.Count);
+        await Grant(4);
+        var initial=f.Account.Selected!.Gameplay.Progression;
+        long revision=f.Assets.Revision;
+        var denied=await Enter();
+        Check.Equal(LocalDungeonStatus.Rejected,denied.Result);
+        Check.Equal(LocalDungeonRejection.MaterialUnavailable,denied.Rejection);
+        Check.Equal(LocalDungeonPhase.Selecting,f.Run.Phase);
+        Check.Equal(revision,f.Assets.Revision);
+        Check.Equal(initial,f.Account.Selected!.Gameplay.Progression);
+        Check.Equal(4L,Tickets(await f.Store.ReadAssetsAsync(f.Account,default)));
+
+        await Grant(6);
+        Check.Equal(10L,Tickets(f.Assets));
+        var refreshed=LocalProgressionRules.RefreshFatigue(initial,DateTimeOffset.UtcNow);
+        Check.Equal(LocalDungeonStatus.EntryStarted,(await Enter()).Result);
+        Check.Equal((byte)2,f.Run.Definition!.Difficulty);
+        Check.Equal((ushort)(refreshed.Fatigue-8),f.Account.Selected!.Gameplay.Progression.Fatigue);
+        Check.Equal(5L,Tickets(f.Assets));
+        revision=f.Assets.Revision;
+        var run=f.Run.RunId;
+        Check.Equal(LocalDungeonStatus.EntryReplay,(await Enter()).Result);
+        Check.Equal(run,f.Run.RunId);
+        Check.Equal(revision,f.Assets.Revision);
+        Check.Equal((ushort)(refreshed.Fatigue-8),f.Account.Selected!.Gameplay.Progression.Fatigue);
+        Check.Equal(5L,Tickets(await f.Store.ReadAssetsAsync(f.Account,default)));
+
+        const uint ordinary=10307420,full=490013000,stone=10305821,eventStone=490013823;
+        var cosmo=definition with {Id=7191,EntryMaterialId=3330,EntryMaterialCount=40,
+            EntryOptions=new([new(full,1),new(ordinary,1,4)],[eventStone,stone],4)};
+        LocalAssetsSnapshot Supply(params (uint Item,uint Count)[] grants)=>LocalAssetMutations.PlanChange(f.Account,f.Assets,[],
+            grants.Select(row=>LocalGiftBoxRules.Grant(SpecialMaterial(row.Item),row.Count,DateTimeOffset.UtcNow)).ToImmutableArray(),new());
+        static long Quantity(LocalAssetsSnapshot bag,uint id)=>LocalItemRules.All(bag)
+            .Where(i=>i.Location==0&&i.Template.TemplateId==id).Sum(i=>(long)i.Count);
+        var insufficient=Supply((ordinary,1),(stone,3));
+        Check.True(LocalDungeonEntryMaterials.Pay(f.Account,insufficient,cosmo,out _) is null);
+        Check.Equal(1L,Quantity(insufficient,ordinary));
+        await SaveAssets(f,Supply((ordinary,1),(stone,4),(eventStone,1),(full,1)));
+        var both=f.Assets;
+        var covered=LocalDungeonEntryMaterials.Pay(f.Account,both,cosmo,out _)!;
+        Check.Equal(0L,Quantity(covered,full));Check.Equal(1L,Quantity(covered,ordinary));
+        Check.Equal(4L,Quantity(covered,stone));Check.Equal(1L,Quantity(covered,eventStone));
+        var locked=LocalItemRules.WithItems(both,LocalItemRules.All(both).Select(i=>i.Template.TemplateId==full
+            ?i with {Attributes=i.Attributes with {Locked=true}}:i));
+        var combined=LocalDungeonEntryMaterials.Pay(f.Account,locked,cosmo,out _)!;
+        Check.Equal(1L,Quantity(combined,full));Check.Equal(0L,Quantity(combined,ordinary));
+        Check.Equal(1L,Quantity(combined,stone));Check.Equal(0L,Quantity(combined,eventStone));
+        var daily=definition with {Id=316,EntryMaterialCount=1,EntryOptions=new([],[],DailyLimit:3)};
+        var dawn=DateTimeOffset.Parse("2026-12-19T21:59:59Z");
+        var counted=both;
+        for(int n=0;n<3;n++)counted=LocalDungeonEntryMaterials.Pay(f.Account,counted,daily,out _,dawn)!;
+        Check.True(LocalDungeonEntryMaterials.Pay(f.Account,counted,daily,out var failure,dawn) is null);
+        Check.Equal(LocalDungeonRejection.DailyEntriesExhausted,failure);
+        Check.Equal(2L,Tickets(counted));
+        Check.Equal(1L,Tickets(LocalDungeonEntryMaterials.Pay(f.Account,counted,daily,out _,dawn.AddSeconds(1))!));
     }
     private static async Task SaveAssets(Fixture f,LocalAssetsSnapshot planned)
     {

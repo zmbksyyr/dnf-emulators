@@ -74,7 +74,7 @@ public static partial class LocalRaidModule
                     await Area();break;
                 case "Inspected":await Ack(Inspection(outcome.Key,Leader()));break;
                 case "Queried":
-                    foreach(var row in QueryNotifications(c?.Id,outcome.GuideReady,outcome.GuideReady?1u:0u))await Notice(row.Opcode,row.Body);
+                    foreach(var row in QueryNotifications(c?.Id,outcome.GuideReady,outcome.TicketCount))await Notice(row.Opcode,row.Body);
                     await Ack(QueryAccepted());break;
                 case "Left":
                     await Ack(Left());

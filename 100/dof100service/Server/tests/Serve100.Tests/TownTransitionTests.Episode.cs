@@ -12,8 +12,8 @@ internal static partial class TownTransitionTests
         {
             // Completed episode areas are closed for ordinary qualification;
             // preserve the existing recoverable scene until its return NPC runs.
-            if(town==82){await LocalEntryTests.List(client);await EnterTown(client,2,id,town,area,x,y,5,state:0);return;}
-            await LocalEntryTests.List(client);await EnterTown(client,2,id,state:0);
+            if(town==82){await LocalEntryTests.List(client);await EnterTown(client,2,id,town,area,x,y,5,state:0,equipmentSlotMask:0x13);return;}
+            await LocalEntryTests.List(client);await EnterTown(client,2,id,state:0,equipmentSlotMask:0x13);
             AssertReturnPoint(f,new(town,area,640,230,5));
             await LocalEntryTests.Send(client,1418,[],698);await ReadRoomReturn(client,698,id,640,230,town:town,area:area);
         }

@@ -14,6 +14,7 @@ internal static class ExperienceItemTests
     private static LocalExperienceItemDefinition Definition(uint id=7001)=>new(Template(id),LocalExperienceItemKind.Fixed,450,[],99,10000,0,[]);
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return("Quest growth drug persists daily limit, cooldown and additive quest-only bonus",QuestGrowth);
         yield return("Experience item fixed percent inclusive table endpoints U32 rejection and exact level thresholds",Awards);
         yield return("Experience item U64 cumulative growth level100 cap and novice free skills retain profession and quests",Growth);
         yield return("Experience item SQLite growth source debit shared cooldown replay reconnect and last unit are atomic",Lifecycle);
@@ -27,6 +28,37 @@ internal static class ExperienceItemTests
             LocalQuestState.Empty with {Cleared=ImmutableDictionary<ushort,byte>.Empty.Add(3156,2)},true)
             {DuelSkills=new([new(10,1,12)],57,7)}};
 
+    private static async Task QuestGrowth()
+    {
+        var f=await Fixture.Create();
+        var now=new DateTimeOffset(2026,2,4,5,0,0,TimeSpan.FromHours(8));
+        f.Now=now.ToUnixTimeMilliseconds();
+        f.Catalog.Current=Definition() with {Kind=LocalExperienceItemKind.QuestGrowth,Value=10,
+            MaximumLevel=94,CooldownMilliseconds=1800000,CooldownGroup=326,DailyLimit=1};
+        var used=await f.Apply(LocalExperienceItemStatus.Used);
+        Check.Equal(0u,used.ExperienceAward);Check.Equal(2u,f.Count);
+        await f.Apply(LocalExperienceItemStatus.Replay);
+        await f.Apply(LocalExperienceItemStatus.Rejected,f.Request(322));
+        var store=new SqliteStateStore(f.F.File);await store.InitializeLocalEntryAsync(default);
+        var c=(await store.ReadLocalEntryAsync(f.F.Account.OwnerGuid,f.F.Account.Epoch,default)).Selected!;
+        Check.Equal(150UL,c.Gameplay.Progression.Experience);
+        Check.Equal(f.Now+1800000,c.Gameplay.PotionCooldowns["group:326"]);
+        var mixed=c.Gameplay with {PotionCooldowns=c.Gameplay.PotionCooldowns.Add("group:320",f.Now+10000)};
+        var revived=LocalExperienceItemRules.RevivalCooldowns(mixed);
+        Check.Equal(1,revived.Count);
+        Check.Equal(f.Now+1800000,revived["group:326"]);
+        Check.Equal((byte)1,c.Gameplay.QuestGrowth!.Uses[7001]);
+        var premium=new LocalAccountPremium{GrowthExpiresAt=now.AddHours(1).ToUnixTimeSeconds()};
+        Check.Equal(110u,LocalExperienceItemRules.QuestExperience(LocalAccountPremium.Empty,c,100,now));
+        Check.Equal(130u,LocalExperienceItemRules.QuestExperience(premium,c with {Level=94},100,now));
+        Check.Equal(120u,LocalExperienceItemRules.QuestExperience(premium,c with {Level=95},100,now));
+        Check.Equal(120u,LocalExperienceItemRules.QuestExperience(premium,c,100,now.AddMinutes(30)));
+        Check.Equal(uint.MaxValue,LocalExperienceItemRules.QuestExperience(premium,c,uint.MaxValue,now));
+        f.Now+=1800000;
+        await f.Apply(LocalExperienceItemStatus.Rejected,f.Request(323));Check.Equal(2u,f.Count);
+        f.Now+=1800000;
+        await f.Apply(LocalExperienceItemStatus.Used,f.Request(324));Check.Equal(1u,f.Count);
+    }
     private static Task Awards()
     {
         var fixedItem=Definition();var character=Character();

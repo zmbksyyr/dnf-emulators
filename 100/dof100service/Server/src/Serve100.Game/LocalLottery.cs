@@ -3,7 +3,15 @@ namespace Serve100.Game;
 
 public sealed record LocalLotteryDefinition(LocalGiftBoxDefinition Gift,uint GoldCost=0)
 {public bool ForbidScene8 {get;init;}}
-public interface ILocalLotteryCatalog { LocalLotteryDefinition? FindLottery(uint template); }
+public sealed record LocalGoldPotEntry(ulong Weight,uint Gold);
+public sealed record LocalGoldPotDefinition(uint TemplateId,string ResourceHash,ImmutableArray<LocalGoldPotEntry> Entries,ulong TotalWeight);
+public interface ILocalLotteryCatalog
+{
+    LocalLotteryDefinition? FindLottery(uint template);
+    // Legacy upgradable0 gold pots (for example 7819) are a separate C27
+    // result branch: zero item reward plus a wallet amount.
+    LocalGoldPotDefinition? FindGoldPot(uint template)=>null;
+}
 public sealed record LocalLotteryOpenCommand(ushort Sequence,ushort SourceSlot,bool DoubleReward=false):SessionCommand;
 public enum LocalLotteryStatus { Opened,Replay,Rejected,LeaseLost,PersistenceFailure }
 public sealed record LocalLotteryReplay(Guid Owner,long Epoch,int Character,LocalLotteryOpenCommand Request,long Revision,long AccountRevision):IModuleState;
@@ -11,6 +19,7 @@ public sealed record LocalLotteryOutcome(LocalLotteryStatus Result,LocalAccountS
     LocalItemAsset? Reward=null,string? Reason=null,LocalLotteryReplay? Replay=null):IModuleOutcome
 {
     public string Status=>Result.ToString();
+    public uint GoldWon {get;init;}
     public ImmutableArray<IModuleState> StateChanges=>Result==LocalLotteryStatus.Opened&&Assets is not null&&Replay is not null?[Account,Assets,Replay]:[];
 }
 public static class LocalLotteryRules
@@ -40,6 +49,46 @@ public static class LocalLotteryRules
         // prepared writer validates/materializes them before validating saved assets.
         return plan;
     }
+    public static uint DrawGold(LocalGoldPotDefinition definition,Func<ulong,ulong>? random=null)
+    {
+        if(definition.Entries.IsDefaultOrEmpty||definition.TotalWeight==0)
+            throw new InvalidDataException("Gold pot has no complete reward pool");
+        ulong pick=random?.Invoke(definition.TotalWeight)??RandomBelow(definition.TotalWeight);
+        if(pick>=definition.TotalWeight)throw new InvalidDataException("Gold pot random source returned an out-of-range draw");
+        foreach(var entry in definition.Entries)
+        {
+            if(entry.Weight==0)throw new InvalidDataException("Gold pot has a zero-weight reward");
+            if(pick<entry.Weight)return entry.Gold;
+            pick-=entry.Weight;
+        }
+        throw new InvalidDataException("Gold pot draw has no result");
+    }
+    private static ulong RandomBelow(ulong upper)
+    {
+        ulong threshold=unchecked(0UL-upper)%upper;Span<byte> bytes=stackalloc byte[8];ulong value;
+        do{System.Security.Cryptography.RandomNumberGenerator.Fill(bytes);
+            value=System.Buffers.Binary.BinaryPrimitives.ReadUInt64LittleEndian(bytes);}while(value<threshold);
+        return value%upper;
+    }
+    public static LocalAssetsSnapshot PlanGold(LocalAccountSnapshot account,LocalAssetsSnapshot before,LocalLotteryOpenCommand request,
+        LocalGoldPotDefinition definition,DateTimeOffset now,Func<ulong,ulong>? random=null)
+    {
+        LocalAssetsRules.Validate(before,account);if(!before.Current(account))throw new LocalEntryLeaseException();
+        LocalEquipmentCraftRules.RequireTown(account);
+        if(request.DoubleReward)throw new InvalidDataException("Double lottery requires its separate service1 owner");
+        var character=account.Selected??throw new LocalEntryLeaseException();
+        var source=LocalItemRules.All(before).SingleOrDefault(x=>x.Location==0&&x.Slot==request.SourceSlot)
+            ??throw new InvalidDataException("Gold pot source is absent");
+        if(source.Template.TemplateId!=definition.TemplateId)throw new InvalidDataException("Gold pot source identity changed");
+        if(source.Count==0||source.Attributes.Locked||source.Attributes.ExpiresAt is {} expiry&&expiry<=now.ToUnixTimeSeconds())
+            throw new InvalidDataException("Gold pot source is locked or expired");
+        if(character.Level<source.Template.MinimumLevel||character.Job>15||(source.Template.UsableJobs&(1<<character.Job))==0)
+            throw new InvalidDataException("Gold pot character qualification changed");
+        uint gold=DrawGold(definition,random);
+        if(gold==0)throw new InvalidDataException("Gold pot payout must be positive");
+        var next=LocalAssetsRules.PlanChange(account,before,[new LocalAssetDebit(source.InstanceId,1,source)],[],new LocalWalletChange(Gold:gold));
+        return next;
+    }
 }
 public sealed class LocalLotteryExecutor(ILocalAssetsStore store,ILocalLotteryCatalog catalog,ICommandExecutor inner,
     Func<DateTimeOffset>? clock=null,Func<ulong,ulong>? random=null,ILocalTownRoutes? towns=null):ICommandExecutor
@@ -58,11 +107,33 @@ public sealed class LocalLotteryExecutor(ILocalAssetsStore store,ILocalLotteryCa
         {
             assets=await store.ReadAssetsAsync(account,token);token.ThrowIfCancellationRequested();
             var source=LocalItemRules.All(assets).SingleOrDefault(x=>x.Location==0&&x.Slot==request.SourceSlot);
-            if(source is not null&&catalog.FindLottery(source.Template.TemplateId) is {ForbidScene8:true})
+            LocalLotteryDefinition? lottery=null;
+            LocalGoldPotDefinition? goldPot=null;
+            if(source is not null)
+            {
+                lottery=catalog.FindLottery(source.Template.TemplateId);
+                if(lottery is null)goldPot=catalog.FindGoldPot(source.Template.TemplateId);
+            }
+            if(lottery is {ForbidScene8:true})
                 LocalNativeItemSceneRules.RequireOrdinaryTown(context,account,towns);
             if(context.Snapshot.Get<LocalLotteryReplay>() is {} old&&old.Owner==account.OwnerGuid&&old.Epoch==account.Epoch
                 &&old.Character==account.Selected!.Id&&old.Request==request&&old.Revision==assets.Revision&&old.AccountRevision==assets.AccountRevision)
                 return Reject(LocalLotteryStatus.Replay);
+            if(goldPot is not null)
+            {
+                var nextAssets=LocalLotteryRules.PlanGold(account,assets,request,goldPot,(clock??(()=>DateTimeOffset.UtcNow))(),random);
+                uint gold=checked((uint)(nextAssets.Gold-assets.Gold));
+                var goldWrite=await store.PrepareGameplayChangeAsync(account,assets,account.Selected!,nextAssets,token);
+                try
+                {
+                    LocalPreparedGameplayProof.Validate(goldWrite,account,assets,account.Selected!,nextAssets);
+                    var next=goldWrite.ProposedAccount;var rows=goldWrite.ProposedAssets;
+                    var goldSuccess=new CommandEffect("LocalLottery",new LocalLotteryOutcome(LocalLotteryStatus.Opened,next,rows,
+                        Replay:new(next.OwnerGuid,next.Epoch,next.Selected!.Id,request,rows.Revision,rows.AccountRevision)){GoldWon=gold});
+                    return new("LocalLottery",Prepared:new LocalDungeonPreparedEffect(goldWrite,goldSuccess,Reject(LocalLotteryStatus.PersistenceFailure,"Commit rolled back")));
+                }
+                catch{goldWrite.Dispose();throw;}
+            }
             var plan=LocalLotteryRules.Plan(account,assets,request,catalog,(clock??(()=>DateTimeOffset.UtcNow))(),random);
             var oldIds=LocalItemRules.All(assets).Select(x=>x.InstanceId).ToHashSet();
             var granted=LocalItemRules.All(plan.Assets).Where(x=>!oldIds.Contains(x.InstanceId)).ToArray();

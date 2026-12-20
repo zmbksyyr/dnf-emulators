@@ -89,7 +89,7 @@ internal static partial class LocalGmHostTests
         using var service = new LocalGmOperatorService(root, new(["local"]), NullLogger<LocalGmOperatorService>.Instance, items);
         service.Register(owner); await service.StartAsync(default);
         var shared = new uint[] { 3033, 3034, 3035, 3036, 3037, 3262, 10100115, 10100116, 10099773, 10099774, 10099775, 10158124 };
-        var ordinary = new uint[] { 3330, 490701707, 607, 3600, 10600191, 90000, 2050, 26001, 33900, 24 };
+        var ordinary = new uint[] { 3330, 490701707, 607, 3600, 10600191, 90000, 2050, 26001, 33900, 24, 100380021, 90003 };
         var ids = new Dictionary<uint, Guid>(); ushort seq = 1;
         using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(2));
         try
@@ -99,18 +99,22 @@ internal static partial class LocalGmHostTests
                 bool material = Array.IndexOf(shared, id) >= 0;
                 uint count = material ? 2U : 1U;
                 var intent = new LocalGmMailGrantCommand("local", f.Account.Selected!.Id, id, count, Guid.NewGuid(), "Actual PVF mail matrix");
-                var sent = await LocalGmOperatorService.CallMailAsync(root, intent, timeout.Token);
+                Task<LocalGmOperatorReply> Grant() => id is 100380021 or 90003
+                    ? service.GrantWebMailAsync(intent, timeout.Token)
+                    : LocalGmOperatorService.CallMailAsync(root, intent, timeout.Token);
+                var sent = await Grant();
                 Check.True(sent.Status == "Granted" && sent.ReadBack, $"Mail {id}: {sent.Status} {sent.Reason}");
                 var mail = owner.Snapshot.Get<LocalAccountSnapshot>()!.Selected!.Gameplay.Mailbox.Mails.Single(m => m.MailId == sent.MailGrant!.MailId);
                 var attachment = mail.Attachments.Single(); Check.Equal(id, attachment.Asset.Template.TemplateId);
                 Check.Equal(count, attachment.Asset.Count); Check.True(attachment.Asset.InstanceId != Guid.Empty);
-                Check.Equal("Replay", (await LocalGmOperatorService.CallMailAsync(root, intent, timeout.Token)).Status);
+                Check.Equal("Replay", (await Grant()).Status);
                 var claim = (await owner.SubmitAsync(new LocalMailClaimCommand(seq++, [attachment.ClaimId]), timeout.Token)).Outcome as LocalCommerceOutcome;
                 Check.True(claim?.Result == LocalCommerceStatus.MailClaimed, $"Claim {id}: {claim?.Reason}");
                 var account = owner.Snapshot.Get<LocalAccountSnapshot>()!;
                 var cold = await f.Store.ReadLocalEntryAsync(owner.Id, account.Epoch, timeout.Token);
                 var assets = await f.Store.ReadAssetsAsync(cold, timeout.Token);
                 var row = LocalItemRules.All(assets).Single(r => r.Template.TemplateId == id);
+                if (id == 100380021) Check.Equal((byte)38, row.Location);
                 if (material)
                 {
                     Check.Equal((ushort)(363 + Array.IndexOf(shared, id)), row.Slot);
@@ -119,7 +123,7 @@ internal static partial class LocalGmHostTests
                     else { ids.Add(id, row.InstanceId); Check.Equal(attachment.Asset.InstanceId, row.InstanceId); }
                 }
                 else Check.Equal(attachment.Asset.InstanceId, row.InstanceId);
-                Check.Equal("Replay", (await LocalGmOperatorService.CallMailAsync(root, intent, timeout.Token)).Status);
+                Check.Equal("Replay", (await Grant()).Status);
                 var remove = (await owner.SubmitAsync(new LocalMailChangeCommand(seq++, [mail.MailId], 0), timeout.Token)).Outcome as LocalCommerceOutcome;
                 Check.Equal(LocalCommerceStatus.MailChanged, remove!.Result);
             }

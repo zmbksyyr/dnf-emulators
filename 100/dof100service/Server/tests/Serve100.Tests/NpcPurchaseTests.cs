@@ -183,6 +183,7 @@ internal static class NpcPurchaseTests
     }
     private static Task ShopPages()
     {
+        ArchivedShopTests.Verify();
         const string pages="[NPC]\n1\n[type]\n`[etc shop]`\n[hide tab list]\n1\n[show account common inventory item on itemshop]\n12\n[sell info]\n[use category]\n`basic job`\n[tab]\n`flat`\n[item list]\n10 -1 -2 11\n[/item list]\n[/tab]\n[tab]\n`hidden`\n[item list]\n99\n[/item list]\n[/tab]\n[tab]\n`job`\n[category entry]\n[id]\n0\n[item list]\n20\n[/item list]\n[/category entry]\n[category entry]\n[id]\n1\n[item list]\n21\n[/item list]\n[/category entry]\n[/tab]\n[/sell info]\n";
         Check.True(LocalPvfNpcShopCatalog.ParseProducts(pages,0).SetEquals(new long[]{10,11,20}));
         Check.True(LocalPvfNpcShopCatalog.ParseProducts(pages,1).SetEquals(new long[]{10,11,21}));
@@ -338,6 +339,17 @@ internal static class NpcPurchaseTests
         return Task.CompletedTask;
     }
     private static Task Actual()
+    {
+        using var config=EffectiveConfiguration.Load(Program.Root);
+        bool saved=ResourcePins.Strict;
+        try
+        {
+            ResourcePins.Strict=config.Settings.GetValue("Resources:StrictContentPins",true);
+            return ActualCatalog();
+        }
+        finally{ResourcePins.Strict=saved;}
+    }
+    private static Task ActualCatalog()
     {
         using var provider=new PvfResourceProvider(Path.Combine(Program.Root,"Data/Pvf/Script.pvf"),Path.Combine(Program.Root,"Data/Pvf/Client100Profile.json"));
         var catalog=new LocalCommerceCatalog(provider);catalog.Prepare();

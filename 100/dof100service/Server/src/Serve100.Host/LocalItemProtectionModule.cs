@@ -5,10 +5,9 @@ using Serve100.Protocol;
 namespace Serve100.Host;
 
 /// <summary>
-/// C1/267 toggles native equipment lock: unlocked items become state 1, while a
-/// repeated request on a locked item is the client's unlock action. This local
-/// server completes that unlock immediately (S1/268 with zero remaining seconds
-/// and an N251 state 0 row). C1/705 remains the observed position-lock set only.
+/// C1/268 explicitly unlocks equipment. C1/267 keeps toggle compatibility.
+/// Both complete unlocks immediately with S1/268 zero seconds and N251 state 0.
+/// C1/705 remains the observed position-lock set only.
 /// N251 is also replayed after full inventory/equipment projections so the lock
 /// icon survives sorting, moves and character reselection.
 /// </summary>
@@ -27,25 +26,28 @@ public static class LocalItemProtectionModule
     {
         yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,LocalItemProtectionPackets.EquipmentLockOpcode),
             new Handler(LocalItemProtectionKind.EquipmentLock));
+        yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,LocalItemProtectionPackets.EquipmentUnlockedOpcode),
+            new Handler(LocalItemProtectionKind.EquipmentLock,unlockOnly:true));
         yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,LocalItemProtectionPackets.PositionLockOpcode),
             new Handler(LocalItemProtectionKind.PositionLock));
     }
 
-    public sealed class Handler(LocalItemProtectionKind kind):IFrameHandler
+    public sealed class Handler(LocalItemProtectionKind kind,bool unlockOnly=false):IFrameHandler
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
-            if(!LocalItemProtectionPackets.TryRead(packet.Body,out var dto))
+            string operation=unlockOnly?"EquipmentUnlock":kind.ToString();
+            if(!LocalItemProtectionPackets.TryRead(packet.Body,out var dto,unlockOnly))
             {
                 await context.RecordResultAsync("LocalItemProtectionInvalid",JsonSerializer.Serialize(new
-                    {Length=packet.Body.Length,Kind=kind.ToString(),Reason="Unsupported item-protection payload",ClientUI="NOT_OBSERVED"}));
+                    {Length=packet.Body.Length,Kind=operation,Reason="Unsupported item-protection payload",ClientUI="NOT_OBSERVED"}));
                 return new("LocalItemProtectionInvalid","Unsupported item-protection payload");
             }
-            var result=await context.Session.SubmitAsync(new LocalItemProtectionCommand(dto.List,dto.Slot,kind),token);
+            var result=await context.Session.SubmitAsync(new LocalItemProtectionCommand(dto.List,dto.Slot,kind,unlockOnly),token);
             var outcome=result.Outcome as LocalAssetsOutcome
                 ??throw new ProtocolException("Item protection owner omitted its outcome");
             await context.RecordResultAsync("LocalItemProtection"+outcome.Result,JsonSerializer.Serialize(new
-                {outcome.Reason,dto.List,dto.Slot,Kind=kind.ToString(),Character=outcome.Account.Selected?.Id,
+                {outcome.Reason,dto.List,dto.Slot,Kind=operation,Character=outcome.Account.Selected?.Id,
                     Revision=outcome.Account.Selected?.Revision,ClientUI="NOT_OBSERVED"}));
             if(outcome.Result==LocalAssetsStatus.LeaseLost)throw new ProtocolException("Item protection owner is retired");
             if(outcome.Result!=LocalAssetsStatus.Protected)

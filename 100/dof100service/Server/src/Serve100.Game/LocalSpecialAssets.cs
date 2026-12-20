@@ -139,7 +139,8 @@ public static class LocalSpecialAssetsRules
     private static bool NewBaseline(LocalSpecialAsset row,ushort expansion)=>row.Location==Bag(row.Template.Kind,expansion).List
         && !row.Attributes.Locked && NewExpiry(row) && row.Attributes.Reinforcement==0 && row.Attributes.Forge==0
         && row.Attributes.AmplificationType==0 && row.Attributes.AmplificationValue==0 && row.Attributes.Enchantment==0
-        && row.Attributes.Binding==(row.Template.InitialSealed?1:0) && row.Core153[13]==row.Attributes.Binding
+        && (row.Attributes.Binding==(row.Template.InitialSealed?1:0) || row.Template.InitialSealed && row.Attributes.Binding==0)
+        && row.Core153[13]==row.Attributes.Binding
         && row.Core153.Where((_,i)=>i is not (>=0 and <=9) and not (11 or 12 or 13) and not (>=56 and <=59)).All(b=>b==0)
         && (row.Avatar is null || LocalItemRules.Bytes(row.Avatar.Sockets,InitialAvatarSockets(row.Template)) && row.Avatar.Colors.IsEmpty && row.Avatar.Option==0)
         && (row.Pet is null || row.Pet is {NativeSerial:0,Level:1,Exp:0,Satiety:100,SatietyMicros:0,ModeFlag:0,Evolution:0,EvolutionProgress:0,TailFlag:0,SatietyClock:null});
@@ -197,7 +198,8 @@ public static class LocalSpecialAssetsRules
         {
             var bag=Bag(grant.Template.Kind,before.SpecialAssets.AvatarExpansion);int slot=Enumerable.Range(bag.First,bag.Last-bag.First+1).FirstOrDefault(n=>rows.All(x=>x.Location!=bag.List || x.Slot!=n),-1);
             if(slot<0)throw new InvalidDataException("Special destination category is full");
-            rows.Add(new(Guid.Empty,grant.Template,bag.List,(ushort)slot,grant.Attributes,grant.Core153,grant.Avatar,grant.Pet,grant.Artifact));
+            var created=new LocalSpecialAsset(Guid.Empty,grant.Template,bag.List,(ushort)slot,grant.Attributes,grant.Core153,grant.Avatar,grant.Pet,grant.Artifact);
+            rows.Add(LocalBindingOnWearRules.Unseal(created));
         }
         var next=before with {SpecialAssets=before.SpecialAssets with {Items=rows.ToImmutableArray()}};ValidateSpecialTransition(before,next);return next;
     }

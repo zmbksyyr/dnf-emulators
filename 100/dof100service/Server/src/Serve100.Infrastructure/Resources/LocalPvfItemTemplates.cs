@@ -33,7 +33,12 @@ public sealed partial class LocalPvfItemTemplates : ILocalItemTemplates, ILocalM
         _potions=new(_resources);
     }
     private sealed record PreparedOrdinaryTemplate(LocalItemTemplate? Template);
+    private readonly object _templateGate=new();
     public int Prepare(IEnumerable<uint> ids)
+    {
+        lock(_templateGate)return PrepareOrdinary(ids);
+    }
+    private int PrepareOrdinary(IEnumerable<uint> ids)
     {
         // Publish only after the whole batch is prepared. Batches containing
         // already registered or unsupported items need no replacement dictionary.
@@ -44,10 +49,14 @@ public sealed partial class LocalPvfItemTemplates : ILocalItemTemplates, ILocalM
             string definition=_resources.Text(path),hash=_resources.Hash(path);
             // Existing saves can contain a standalone event item with no parent
             // gift box left. Do not reuse a negative ordinary-template cache entry.
-            bool eventConsumable=!equipment&&(LocalWisdomPotionCatalog.IsCandidate(definition)
+            bool eventConsumable=!equipment&&(LocalRaidPotions.Dungeons(id) is not null||LocalWisdomPotionCatalog.IsCandidate(definition)
+                ||definition.Contains("`[quest_growth_drug]`",StringComparison.Ordinal)
                 ||definition.Contains("`[item upgrad buff ",StringComparison.Ordinal)
                 ||definition.Contains("`[event action]`",StringComparison.Ordinal));
-            var key=id.ToString(CultureInfo.InvariantCulture)+"|"+path+(eventConsumable?"|event-use-v1":"");
+            // Previous parsers cached a negative result for the two waste1
+            // finish-point potions. Invalidate only their ordinary template rows.
+            var key=id.ToString(CultureInfo.InvariantCulture)+"|"+path
+                +(eventConsumable?"|event-use-v1":!equipment&&id is 6500 or 6501?"|finish-potion-v1":"");
             var parsed=_resources.Cached("ordinary-template",key,()=>
             {
                 try
@@ -79,10 +88,15 @@ public sealed partial class LocalPvfItemTemplates : ILocalItemTemplates, ILocalM
     public LocalItemTemplate? Get(uint template)=>_templates.GetValueOrDefault(template);
     public LocalInventoryDiscardDefinition? GetDiscard(uint template)=>_discard.GetValueOrDefault(template);
     public LocalPotionDefinition? GetPotion(uint template)=>_potions.GetPotion(template);
+    public uint DungeonLimit(uint template,uint dungeon)=>_potions.DungeonLimit(template,dungeon);
     public LocalExperienceItemDefinition? GetExperienceItem(uint template)=>_experienceItems.GetExperienceItem(template);
     public LocalLevelTicketDefinition? GetLevelTicket(uint template)=>_levelTickets.GetLevelTicket(template);
     public LocalFatigueItemDefinition? GetFatigueItem(uint template)=>_fatigueItems.GetFatigueItem(template);
     public void RegisterGiftTemplates(IEnumerable<LocalItemTemplate> templates)
+    {
+        lock(_templateGate)RegisterGiftTemplatesCore(templates);
+    }
+    private void RegisterGiftTemplatesCore(IEnumerable<LocalItemTemplate> templates)
     {
         var next=new Dictionary<uint,LocalItemTemplate>(_templates);
         foreach(var template in templates)
@@ -235,8 +249,13 @@ public sealed partial class LocalPvfItemTemplates : ILocalItemTemplates, ILocalM
         {
             string type=CommerceResourceTexts.Section(definition,"stackable type").Trim();
             var match=Regex.Match(type,@"^`\[([^\]]+)\]`\s+(0|1|2|4|8|10)$");if(!match.Success)throw new InvalidDataException("Stackable type grammar unsupported");
+            // These two finish-point potions have native recovery, with no HP/MP
+            // script rows. Their purchase price is not an extra charge on C44.
+            bool finishPotion=id is 6500 or 6501&&type=="`[waste]` 1"&&minimum==1&&jobs==ushort.MaxValue
+                &&CommerceResourceTexts.Section(definition,"attach type").Trim()=="`[trade]`"
+                &&CommerceResourceTexts.Section(definition,"finish point price").Trim()==(id==6500?"30":"20");
             if(match.Groups[2].Value=="1" && !elementCrystal && !craftMaterial && !oculusCard && !monsterCard && awakeningMaterialGroup is null &&
-                !(match.Groups[1].Value.Equals("waste",StringComparison.OrdinalIgnoreCase)&&BasicRecoveryPotion(definition)))
+                !finishPotion&&!(match.Groups[1].Value.Equals("waste",StringComparison.OrdinalIgnoreCase)&&BasicRecoveryPotion(definition)))
                 throw new InvalidDataException("Stackable subtype requires a verified ordinary material template");
             if(sharedMaterial && (!match.Groups[1].Value.Equals("material",StringComparison.OrdinalIgnoreCase)
                 || match.Groups[2].Value!=sharedSubtype.ToString(CultureInfo.InvariantCulture)))

@@ -28,7 +28,8 @@ internal sealed class LoginForm : Form
         _account = new() { Dock = DockStyle.Fill }, _password = new() { Dock = DockStyle.Fill, UseSystemPasswordChar = true },
         _client = new() { Dock = DockStyle.Fill };
     readonly Button _login = new() { Text = "登录并启动游戏", Width = 140, Height = 34 },
-        _register = new() { Text = "注册账号", Width = 100, Height = 34 };
+        _register = new() { Text = "注册账号", Width = 100, Height = 34 },
+        _rebuildIndex = new() { Text = "重建资源索引", Width = 120, Height = 34 };
     readonly RichTextBox _log = new()
     {
         Dock = DockStyle.Fill, ReadOnly = true, BackColor = Color.FromArgb(24, 24, 28), ForeColor = Color.Gainsboro,
@@ -65,7 +66,7 @@ internal sealed class LoginForm : Form
         grid.Controls.Add(browse, 2, 4);
 
         var bar = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 48, Padding = new Padding(118, 6, 0, 0) };
-        bar.Controls.AddRange([_login, _register]);
+        bar.Controls.AddRange([_login, _register, _rebuildIndex]);
         var logBox = new GroupBox { Text = "状态", Dock = DockStyle.Fill, Padding = new Padding(8) };
         logBox.Controls.Add(_log);
         Controls.Add(logBox); Controls.Add(bar); Controls.Add(grid);
@@ -73,6 +74,7 @@ internal sealed class LoginForm : Form
         _server.Text = _s.Server; _port.Text = _s.HttpPort.ToString(); _account.Text = _s.Account; _client.Text = _s.ClientDir;
         _login.Click += async (_, _) => await Run(login: true);
         _register.Click += async (_, _) => await Run(login: false);
+        _rebuildIndex.Click += async (_, _) => await RebuildIndex();
         AcceptButton = _login;
         FormClosing += OnClosing;
         // 批处理用 -WindowStyle Hidden 隐藏 dotnet 黑窗时窗体也会继承隐藏状态，建好句柄后显式显示（同 MainForm）。
@@ -90,6 +92,41 @@ internal sealed class LoginForm : Form
         t.Controls.Add(box, 1, row);
     }
 
+    void SetBusy(bool busy)
+    {
+        _busy = busy;
+        if (IsDisposed || Disposing) return;
+        _login.Enabled = _register.Enabled = _rebuildIndex.Enabled = !busy;
+        UseWaitCursor = busy;
+    }
+
+    async Task RebuildIndex()
+    {
+        if (_busy) return;
+        string client = _client.Text.Trim().Trim('"');
+        if (!Directory.Exists(client) || !File.Exists(Path.Combine(client, "DNF.exe")) ||
+            !Directory.Exists(Path.Combine(client, "ImagePacks2")))
+        {
+            Append("请选择包含 DNF.exe 和 ImagePacks2 的客户端目录。", Color.IndianRed);
+            return;
+        }
+        SetBusy(true);
+        try
+        {
+            var games = Process.GetProcessesByName("DNF");
+            foreach (var game in games) game.Dispose();
+            if (games.Length > 0) { Append("请先关闭游戏，再重建资源索引。", Color.IndianRed); return; }
+
+            Append("正在重建资源索引…", Color.DeepSkyBlue);
+            IProgress<string> progress = new Progress<string>(line => Append(line, Color.Gainsboro));
+            bool ready = await Task.Run(() => global::NpkIndexCache.Prepare(client, progress.Report, force: true));
+            if (ready) Append("✔ 资源索引已重建。", Color.LimeGreen);
+            else Append("部分资源索引未重建，请查看上方提示。", Color.Orange);
+        }
+        catch (Exception e) { Append("✘ 重建资源索引失败：" + e.Message, Color.IndianRed); }
+        finally { SetBusy(false); }
+    }
+
     async Task Run(bool login)
     {
         if (_busy) return;
@@ -98,7 +135,7 @@ internal sealed class LoginForm : Form
         if (server.Length == 0 || account.Length == 0 || password.Length == 0) { Append("服务器、账号、密码都要填。", Color.IndianRed); return; }
         _s.Server = server; _s.HttpPort = httpPort; _s.Account = account; _s.ClientDir = _client.Text.Trim().Trim('"');
         Save();
-        _busy = true; _login.Enabled = _register.Enabled = false; UseWaitCursor = true;
+        SetBusy(true);
         try
         {
             using var http = new HttpClient { BaseAddress = new Uri($"http://{server}:{httpPort}/"), Timeout = TimeSpan.FromSeconds(10) };
@@ -132,7 +169,7 @@ internal sealed class LoginForm : Form
             Append($"✘ 连不上登录服务 {server}:{httpPort}：{e.Message}", Color.IndianRed);
         }
         catch (Exception e) { Append("✘ " + e.Message, Color.IndianRed); }
-        finally { _busy = false; _login.Enabled = _register.Enabled = true; UseWaitCursor = false; }
+        finally { SetBusy(false); }
     }
 
     async Task StartGame(string server, int channelPort, string ticket)
@@ -175,6 +212,7 @@ internal sealed class LoginForm : Form
 
     void Append(string text, Color color)
     {
+        if (IsDisposed || Disposing) return;
         _log.SelectionStart = _log.TextLength;
         _log.SelectionColor = Color.DimGray; _log.AppendText(DateTime.Now.ToString("HH:mm:ss "));
         _log.SelectionColor = color; _log.AppendText(text + Environment.NewLine);

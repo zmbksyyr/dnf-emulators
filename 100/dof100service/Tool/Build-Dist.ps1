@@ -1,4 +1,4 @@
-﻿# 一键编译成品：dist\ 里得到 DNF控制台.exe + Console\ + Server\，目标机器不用装 .NET。网页 GM 前端跟随服务端放在 Server\GmWeb。
+# 一键编译成品：dist\ 里得到 DNF控制台.exe + Console\ + Server\，目标机器不用装 .NET。网页 GM 前端跟随服务端放在 Server\GmWeb。
 # 服务端不做单文件：它要按自身程序集位置加载 SQLite 原生库、计算自身哈希，所以完整放在 Server\bin。
 # 由仓库根目录 BUILD.bat 调用（Windows PowerShell 5.1）。
 # 重新编译只替换程序文件；dist\Server\runtime（存档）、dist\Server\config\local.json、dist\Console 里的设置不动。
@@ -138,15 +138,17 @@ if(Test-Path -LiteralPath $catalog){
 $srvRoot=Join-Path $dist 'Server'
 $cacheFile=Join-Path $srvRoot 'runtime\cache\pvf-prepared-v1.bin'
 $pvfNow=Join-Path $srvRoot 'Data\Pvf\Script.pvf'
-# 缓存跟 PVF 和服务端代码都有关：两者任何一个变了，服务端第一次启动就会重建，所以用“程序集 + PVF”的指纹判断要不要预热。
+# 缓存只跟 PVF、配套文件、区域设置和“缓存格式版本”有关。普通代码修复不再让整份 300MB PVF
+# 重读重解析；只有 PVF/配套文件变化，或开发者显式提升 PvfResourceProvider.PreparationFormat 才重建。
+$cacheFormat='pvf-prepared-20261220-1'
 $stampFile=Join-Path $srvRoot 'runtime\cache\warm-stamp.txt'
 $stamp=''
 if(Test-Path -LiteralPath $pvfNow){
-    # 与服务端缓存身份一致（PvfResourceProvider）：只看 Infrastructure、Game、System.Text.Json 三个程序集
-    # （确定性编译，代码不变指纹就不变）+ PVF + sk.dat + Client100Profile.json。只改 Host/Protocol 等不用重新预热。
-    $keyFiles=@('bin\Serve100.Infrastructure.dll','bin\Serve100.Game.dll','bin\System.Text.Json.dll','Data\Pvf\sk.dat','Data\Pvf\Client100Profile.json')
+    # 与服务端缓存身份一致（PvfProvider.PreparationFormat）：PVF + sk.dat + Client100Profile.json + 格式版本。
+    # 不再包含程序集 MVID，改一次小 bug 后可以直接复用上次预热好的解析结果。
+    $keyFiles=@('Data\Pvf\sk.dat','Data\Pvf\Client100Profile.json')
     $parts=@($keyFiles | ForEach-Object { $f=Join-Path $srvRoot $_; $_+':'+$(if(Test-Path -LiteralPath $f){ (Get-FileHash -LiteralPath $f -Algorithm SHA256).Hash }else{ 'MISSING' }) })
-    $pv=Get-Item -LiteralPath $pvfNow; $parts+=('pvf:'+$pv.Length+':'+$pv.LastWriteTimeUtc.Ticks)
+    $pv=Get-Item -LiteralPath $pvfNow; $parts+=('format:'+$cacheFormat); $parts+=('pvf:'+$pv.Length+':'+$pv.LastWriteTimeUtc.Ticks)
     $stamp=$parts -join "`n"
 }
 $oldStamp=if(Test-Path -LiteralPath $stampFile){ [IO.File]::ReadAllText($stampFile) }else{ '' }

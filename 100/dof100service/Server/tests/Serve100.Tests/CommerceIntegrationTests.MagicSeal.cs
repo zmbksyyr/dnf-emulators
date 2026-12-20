@@ -10,6 +10,7 @@ internal static partial class CommerceIntegrationTests
     private static IEnumerable<(string,Func<Task>)> MagicSealCases()
     {
         yield return("Magic seal real SQLite atomic gold UID rollback immediate replay and cold restoration",MagicSealStorage);
+        yield return("Magic seal 429 single attribute fee replay rejection and reconnect",MagicSealModifyTcp);
         yield return("Magic seal real TCP393 absolute NOTI14 before ACK malformed rejection replay and reconnect projection",MagicSealTcp);
         yield return("Inventory sort20 no-op preserves assets then magic seal393 and disassembly26 on same TCP connection",InventorySortThenMagicSealTcp);
         yield return("Magic seal frozen asset exception rejects unpaid unrelated and repeated mutations",MagicSealGuards);
@@ -23,7 +24,46 @@ internal static partial class CommerceIntegrationTests
     }
     private static LocalMagicSealDefinition MagicSealDefinition()=>new(20,Hash,150,
         [new(1,1,2,2,10,40,[new(1,[new(15,1),new(16,1),new(25,0)])])],
-        [new(1,10000),new(2,600),new(3,0)],[new(0.4,0.5,1)]);
+        [new(1,10000),new(2,600),new(3,0)],[new(0.4,0.5,1)])
+        {ModificationCost=100,ModificationTiers=[new(1,1,1,2,10,40,[new(1,[new(15,1),new(16,1),new(17,1)])])]};
+
+    private static async Task MagicSealModifyTcp()
+    {
+        string folder=Path.Combine(Program.Work,"magic-seal-modify");Directory.CreateDirectory(folder);
+        await Seed(Path.Combine(folder,"commerce.db"));
+        await using var fixture=await Fixture.Create(folder,commerce:CommerceTests.FixtureCatalog(equipment:true),items:new MagicSealItems());
+        byte[] core;
+        using(var socket=await fixture.Open())
+        {
+            await Enter(socket);
+            await Send(socket,21,Convert.FromHexString("1400000000000000020000000100000000"),700);
+            await Expected(socket,1,21,700);await Expected(socket,0,13,700);
+            await Send(socket,393,[9,0,255,255],701);
+            var original=(await Expected(socket,0,14,701)).Body.AsSpan(122,119).ToArray();
+            await Expected(socket,1,393,701);
+            var source=LocalItemRules.All(await fixture.Store.ReadAssetsAsync(fixture.Account,default)).Single();
+            await Send(socket,429,[9,0,0,0,0],702);
+            var update=(await Expected(socket,0,14,702)).Body;
+            Check.Bytes([1],(await Expected(socket,1,429,702)).Body);
+            Check.Equal(150u,BinaryPrimitives.ReadUInt32LittleEndian(update.AsSpan(9)));
+            core=update.AsSpan(122,119).ToArray();
+            Check.Bytes(original[..0x52],core[..0x52]);Check.Bytes(original[0x57..],core[0x57..]);
+            Check.Equal((byte)0,core[0x52]);Check.Equal((byte)17,core[0x54]);
+            var saved=await fixture.Store.ReadAssetsAsync(fixture.Account,default);
+            var equipment=LocalItemRules.All(saved).Single();
+            Check.Equal(source.InstanceId,equipment.InstanceId);
+            var change=equipment.Attributes.MagicSeal!.Modification!;
+            Check.Bytes([change.Index,change.Seed,change.Option.Id,change.Option.FirstRatio,change.Option.SecondRatio],core[0x52..0x57]);
+            await Send(socket,429,[9,0,0,0,0],702);
+            Check.Bytes(update,(await Expected(socket,0,14,702)).Body);
+            Check.Bytes([1],(await Expected(socket,1,429,702)).Body);
+            await Send(socket,429,[9,0,0,0,1],703);
+            Check.Bytes([0,19,0],(await Expected(socket,1,429,703)).Body);
+            Check.True(LocalItemRules.SameAssets(saved,await fixture.Store.ReadAssetsAsync(fixture.Account,default)));
+        }
+        using var reconnect=await fixture.Open();
+        Check.Bytes(core,(await Enter(reconnect)).Body.AsSpan(5+2*119,119).ToArray());
+    }
     private static GameSession MagicSealOwner(SqliteStateStore store)=>new(8,
         new LocalCommerceExecutor(store,CommerceTests.FixtureCatalog(equipment:true),new MagicSealItems(),new LocalEntryExecutor(store,new Characters())));
 

@@ -139,6 +139,8 @@ public static class LocalDungeonSettlementModule
                 if(outcome.Result==LocalDungeonSettlementStatus.Rejected
                     &&(LocalWeiyangRules.IsEntrance(outcome.Run.Definition?.Id)
                         ||LocalRubyCurse.Supported(outcome.Run.Definition?.Id??0)
+                        ||outcome.Run.Gate==LocalSirocoChallenge.Gate
+                        ||packet.Opcode==72&&outcome.Settlement?.ExitGate==LocalSirocoChallenge.Gate
                         ||packet.Opcode==72&&LocalRubyCurse.Supported(outcome.Settlement?.ExitDungeon??0)))
                 {
                     // Ruby has no generic reward board. A premature play

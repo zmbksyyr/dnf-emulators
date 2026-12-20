@@ -18,6 +18,9 @@ public sealed partial class LocalCommerceCatalog : ILocalCommerceCatalog
     // Includes templates with no usable result. IDs come from this catalog's fixed PVF indices.
     private readonly HashSet<uint> _preheatedItems=[];
     private sealed record CommerceItemPreheat(uint? SalePrice,LocalDisassemblyRecipe? Disassembly,LocalEquipmentRepairDefinition? Repair);
+    // Late GM mail and drops share one bounded lookup per PVF identity. Never
+    // add these items to merchant stock or change the startup dictionaries.
+    private readonly ResourceReadCache<uint,CommerceItemPreheat> _lateItems=new(2048,2048,1,static _=>1);
     private bool _prepared;
     public LocalAccountCargoDefinition? AccountCargo {get;private set;}
     public LocalBattlePassDefinition? BattlePass {get;private set;}
@@ -225,11 +228,16 @@ public sealed partial class LocalCommerceCatalog : ILocalCommerceCatalog
         if(item.Repair is {} repair)_repairItems.Add(id,repair);
         _preheatedItems.Add(id);
     }
+    private CommerceItemPreheat? LateItem(uint id)
+    {
+        if(_preheatedItems.Contains(id))return null;
+        try{return _lateItems.Get(id,()=>ParseItemPreheat(id));}
+        catch(IOException ex){throw new InvalidDataException("Commerce item resource is unavailable",ex);}
+    }
     private CommerceItemPreheat ParseItemPreheat(uint id)
     {
         string? equipmentPath=_resources.TryResolve("equipment",id);
         string text=_resources.Text(equipmentPath??_resources.Resolve("stackable",id));
-        var repair=equipmentPath is null?null:ParseEquipmentRepair(id,equipmentPath,text);
         if(equipmentPath is null)
         {
             var (saleRaw,banned)=CommerceResourceTexts.SaleValue(text,stackable:true);
@@ -237,6 +245,7 @@ public sealed partial class LocalCommerceCatalog : ILocalCommerceCatalog
                 return new(null,null,null);
             return new((uint)((long)saleRaw/5),null,null);
         }
+        var repair=ParseEquipmentRepair(id,equipmentPath,text);
         double raw=CommerceResourceTexts.ItemValue(text);
         if(raw<0 || raw>uint.MaxValue || raw!=Math.Truncate(raw) || CommerceResourceTexts.Number(text,"not for sale")!=0 || CommerceResourceTexts.Number(text,"cannot sell")!=0)
             return new(null,null,repair);
@@ -270,9 +279,10 @@ public sealed partial class LocalCommerceCatalog : ILocalCommerceCatalog
             return;
         // The native shop window can carry an event/dynamic shop identity that
         // has no PVF itemshop resource (the Fate merchant sends 400001221 while
-        // its role binds 400000197). Sale prices come from the item, so a
-        // visible merchant NPC with a shop role is enough.
-        if(_townScenes is null || !_townScenes.HasNpc(character,npc) || !_merchantNpcs.Contains(npc)
+        // its role binds 400000197). Do not use this fallback for a known
+        // shop owned by a different NPC or an actor with no shop role.
+        if(shop is <400000000 or >=500000000 || _resources.OptionalIndex("itemshop").ContainsKey(shop)
+            || _townScenes is null || !_townScenes.HasNpc(character,npc) || !_repairNpcs.Contains(npc)
             || !_visibility!.Allows(character,npc))
             throw new InvalidDataException("Shop wire NPC has no visible qualified placement in the current area/story phase");
     }
@@ -328,10 +338,16 @@ public sealed partial class LocalCommerceCatalog : ILocalCommerceCatalog
     public LocalCashPackageOffer ResolvePackage(uint template)
     {Ready();return _packages.GetValueOrDefault(template)??throw new InvalidDataException("Cash package opening is unavailable");}
     public uint SalePrice(uint template)
-    {Ready();return _sale.TryGetValue(template,out uint price)?price:throw new InvalidDataException("Sale product is unavailable or requires unsupported rules");}
+    {
+        Ready();
+        return _sale.TryGetValue(template,out uint price)?price:LateItem(template)?.SalePrice
+            ??throw new InvalidDataException("Sale product is unavailable or requires unsupported rules");
+    }
     public IReadOnlyDictionary<uint,uint> DisassemblyRewards(uint template,Random? random=null)
     {
-        Ready();if(!_disassembly.TryGetValue(template,out var recipe))throw new InvalidDataException("Equipment disassembly product is unavailable or has unsupported rules");
+        Ready();
+        var recipe=_disassembly.GetValueOrDefault(template)??LateItem(template)?.Disassembly
+            ??throw new InvalidDataException("Equipment disassembly product is unavailable or has unsupported rules");
         return recipe.Roll(random);
     }
 }

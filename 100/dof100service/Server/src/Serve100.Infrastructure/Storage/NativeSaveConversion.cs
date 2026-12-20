@@ -148,7 +148,9 @@ public static class NativeSaveConversion
                 await new SqliteStateStore(result).VerifyNativeImportAsync(verify,count,token);
             }
             token.ThrowIfCancellationRequested();
-            File.Delete(snapshot);
+            // The private input snapshot may have acquired sidecars during
+            // schema upgrade. All handles to it are closed before publication.
+            foreach(string suffix in new[]{"","-wal","-shm","-journal"})File.Delete(snapshot+suffix);
             if(Directory.EnumerateFileSystemEntries(stage).Any(p=>p!=result))
                 throw new IOException("临时库尚有未合并文件。");
             string hash;

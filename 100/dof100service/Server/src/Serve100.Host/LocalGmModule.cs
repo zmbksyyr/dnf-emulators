@@ -14,13 +14,13 @@ public sealed class LocalGmModule(LocalGmPolicy policy,ILocalQuestCatalog quests
         {
             // A GM item may be absent from startup rewards, shops and saved bags.
             // Prepare both catalogs before entering the owner or SQLite writer.
-            commerce?.PrepareGiftBoxes([id],items);
-            avatars?.PrepareGiftBoxes(commerce is null?[id]:commerce.GiftTemplateIds.Append(id));
-            commerce?.PrepareDyes(commerce.GiftTemplateIds.Append(id),items);
+            uint[] roots=commerce?.PrepareGrantedItem(id,items)??[id];
+            avatars?.PrepareGiftBoxes(roots);
+            commerce?.PrepareDyes(roots,items);
             items.Prepare([id]);
             items.PrepareGm(id);
             if(items.GetGm(id) is null)commerce?.PrepareGmSpecialItem(id);
-            carrying.Prepare(commerce is null?[id]:commerce.GiftTemplateIds.Append(id));
+            carrying.Prepare(roots);
             // A GM-granted ticket may arrive after the startup craft roots were read.
             craft?.Prepare([id]);
         },apcs is null?null:apcs.Prepare) { }

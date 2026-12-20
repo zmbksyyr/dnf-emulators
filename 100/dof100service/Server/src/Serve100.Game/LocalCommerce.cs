@@ -80,11 +80,13 @@ public static partial class LocalMailboxRules
         if(before.Mails.Count(m=>!m.Deleted)>=100)throw new InvalidDataException("Visible mailbox is full");
         var attachments=frozenDraft.Attachments.Select((grant,index)=>
         {
-            bool upgraded=grant.Attributes.Reinforcement!=0||grant.Attributes.Forge!=0;
+            bool upgraded=grant.Attributes.Reinforcement!=0||grant.Attributes.Forge!=0||grant.Attributes.AmplificationType!=0;
             if(!LocalItemRules.ValidTemplate(grant.Template) || grant.Count==0 || grant.Count>grant.Template.StackLimit
                 || grant.PreserveIdentity!=Guid.Empty || !grant.Detail.IsDefaultOrEmpty || grant.Attributes.Locked || !timedGift&&grant.Attributes.ExpiresAt is not null
-                || upgraded&&!allowUpgrades || grant.Attributes.AmplificationType!=0
-                || grant.Attributes.AmplificationValue!=0 || grant.Attributes.Enchantment!=0
+                || upgraded&&!allowUpgrades || grant.Attributes.AmplificationType>4
+                || grant.Attributes.InitialAmplification!=(grant.Attributes.AmplificationType!=0)
+                || !LocalItemAmplificationRules.Complete(grant.Attributes.AmplificationType,grant.Attributes.AmplificationValue)
+                || grant.Attributes.Enchantment!=0
                 || grant.Attributes.Binding!=(timedGift&&grant.Template.InitialSealed?1:0))
                 throw new InvalidDataException("System mail supports complete ordinary equipment and bounded stacks only");
             var raw=grant.Raw119.IsDefault?ImmutableArray.CreateRange(new byte[119]):grant.Raw119;
@@ -92,6 +94,8 @@ public static partial class LocalMailboxRules
             {
                 var bytes=raw.ToArray();
                 bytes[10]=grant.Attributes.Reinforcement;bytes[0x57]=grant.Attributes.Forge;
+                bytes[19]=grant.Attributes.AmplificationType;
+                BinaryPrimitives.WriteUInt16LittleEndian(bytes.AsSpan(20),grant.Attributes.AmplificationValue);
                 raw=bytes.ToImmutableArray();
             }
             var asset=new LocalItemAsset(Guid.Empty,grant.Template,grant.Count,LocalItemRules.BagLocation(grant.Template),grant.Template.FirstBagSlot,grant.Attributes,raw,[]);

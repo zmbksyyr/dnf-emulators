@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using Microsoft.Extensions.Configuration;
 using System.Text.Json;
 using Serve100.Game;
 using Serve100.Host;
@@ -11,6 +12,7 @@ internal static class TownCommerceTests
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
         yield return("Town commerce shared map permissions phase precedence and exact NPC shop ownership",()=>Run(Scenes));
+        yield return("Town commerce dynamic sale aliases never substitute an indexed shop or grant purchase access",()=>Run(DynamicSale));
         yield return("Town commerce default hidden quest visibility ambiguous roles and missing resources fail closed",()=>Run(Visibility));
         yield return("Town commerce signed offscreen NPC rows preserve visible neighbours without admitting hidden coordinates",()=>Run(OffscreenNpcs));
         yield return("Town commerce completed mandatory quest descendants restore earlier hides without opening unrelated or ambiguous histories",()=>Run(VisibilityRestoration));
@@ -64,6 +66,24 @@ internal static class TownCommerceTests
         Check.Throws<InvalidDataException>(()=>Fixture((t,_)=>t["town/region.twn"]=t["town/region.twn"].Replace("[except quest]","[unknown quest]").Replace("[/except quest]","[/unknown quest]")).RequireSale(c,1,2));
         Check.Throws<InvalidDataException>(()=>Fixture((t,_)=>t["map/base.map"]="[NPC]\n1 `[left]` 1 1 0 [condition] 9\n[/NPC]\n").RequireSale(c,1,2));
         Check.Throws<InvalidDataException>(()=>Fixture((t,_)=>t["itemshop/local.shp"]=t["itemshop/local.shp"].Replace("[NPC]\n1","[NPC]\n2")).RequireSale(c,1,2));
+    }
+    private static void DynamicSale()
+    {
+        var c=Character(10,11,12);var catalog=Fixture();
+        catalog.RequireSale(c,1,400001221);
+        Check.Throws<InvalidDataException>(()=>catalog.ResolveNpc(c,1,400001221,10));
+        Check.Throws<InvalidDataException>(()=>catalog.RequireSale(c,1,999));
+        var indexed=Fixture((texts,indices)=>
+        {
+            ((Dictionary<long,string>)indices["itemshop"])[400001221]="itemshop/n2.shp";
+            texts["npc/n2.npc"]="[role]\n`[item shop]` 400001221\n[/role]\n";
+        });
+        Check.Throws<InvalidDataException>(()=>indexed.RequireSale(c,1,400001221));
+        Check.Throws<InvalidDataException>(()=>indexed.RequireSale(c,2,400001221));
+        indexed.RequireSale(Character(10,11,12,200),2,400001221);
+        var disassembler=Fixture((texts,_)=>texts["npc/local.npc"]="[role]\n`[disjoint item]` 0\n[/role]\n");
+        disassembler.RequireDisassembly(c,1);
+        Check.Throws<InvalidDataException>(()=>disassembler.RequireSale(c,1,400001221));
     }
     private static string Visible(string condition,string visibility)=>$"[npc visibility]\n[npc]\n1\n[/npc]\n[condition]\n`[{condition}]`\n[visibility]\n`[{visibility}]`\n[/npc visibility]\n";
     private static void OffscreenNpcs()
@@ -143,7 +163,19 @@ internal static class TownCommerceTests
     }
     private static Task Actual()
     {
-        using var config=EffectiveConfiguration.Load(Program.Root);using var provider=new PvfResourceProvider(config.PvfPath,config.ClientProfilePath);
+        using var config=EffectiveConfiguration.Load(Program.Root);
+        bool saved=ResourcePins.Strict;
+        try
+        {
+            ResourcePins.Strict=config.Settings.GetValue("Resources:StrictContentPins",true);
+            return Actual(config);
+        }
+        finally{ResourcePins.Strict=saved;}
+    }
+
+    private static Task Actual(EffectiveConfiguration config)
+    {
+        using var provider=new PvfResourceProvider(config.PvfPath,config.ClientProfilePath);
         var catalog=new LocalCommerceCatalog(provider);catalog.Prepare();
         var templates=new LocalPvfItemTemplates(provider);templates.Prepare(catalog.TemplateIds);Check.True(templates.Get(2500000) is not null);
         Check.Equal(92,catalog.TownCount);Check.Equal(462,catalog.AreaCount);Check.True(catalog.MerchantCount>80&&catalog.ShopCount>80);

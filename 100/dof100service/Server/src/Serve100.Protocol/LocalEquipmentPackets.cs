@@ -81,7 +81,7 @@ public static class LocalEquipmentPackets
     public static byte[] NativeActorRow(LocalEquipmentView row)
     {
         var r=NativeActorCore(row,false);
-        // 原生 Mode1 的 103 字节普通装备行也携带附魔、增幅和锻造：
+        // 原生 Mode1 普通装备行的 103 字节固定部分携带附魔、增幅和锻造：
         // 22..25 为附魔卡片 ID，26 为卡片升级数，27/28..29 为增幅类型/数值，39 为锻造等级。
         // 这些与库存核心 raw119[14..18]、raw119[19..21]、raw119[0x57] 同义，不能只写耐久与强化。
         var raw=row.Raw119;
@@ -89,8 +89,17 @@ public static class LocalEquipmentPackets
         {
             BinaryPrimitives.WriteUInt32LittleEndian(r.AsSpan(22),BinaryPrimitives.ReadUInt32LittleEndian(raw.AsSpan(14,4)));
             r[26]=raw[18];r[27]=row.AmplificationType;BinaryPrimitives.WriteUInt16LittleEndian(r.AsSpan(28),row.AmplificationValue);r[39]=row.Forge;
+            // 与背包、N14 及 115 的穿戴行共用绝对到期时间，避免后发的 Mode1 把期限清零。
+            raw.AsSpan(56,4).CopyTo(r.AsSpan(31,4));
+            // Mode1 最后一个长度为 5 的自定义属性块与背包的神话词条共用原始值。
+            raw.AsSpan(114,5).CopyTo(r.AsSpan(98,5));
+            // 0340A4AE 读完期限后，0340A4BF 读普通装备的孔位块。与库存核心一样，
+            // 每个已开孔都有一个 U32（空孔为 FFFFFFFF），锻造及后续字段整体顺延。
+            if(raw[60]==0&&raw[0x47]==0)return r;
+            var equipped=new PacketWriter(NativeActorRowWidth+2*4+3*3+6).Raw(r.AsSpan(0,35));
+            WriteSocketsAndOptions(equipped,raw);
+            return equipped.Raw(r.AsSpan(39)).Bytes();
         }
-        if(row.Slot>11)return r;
         // 原生读取器在耐久后多读两个字节，借用模板后多读一个 U32。
         // 光环附加块在第 22 字节后，徽章孔和染色在第 30 字节后，即使为空也要写长度。
         bool linkedAura=row.Slot==9 && row.LinkedTemplateId!=0;
@@ -99,6 +108,15 @@ public static class LocalEquipmentPackets
         w.Raw(r.AsSpan(0,22));
         if(linkedAura)w.Block(row.LinkedRaw);
         return w.Raw(r.AsSpan(22,8)).Block(row.AvatarSockets).Block(row.AvatarColors).Raw(r.AsSpan(30)).Bytes();
+    }
+    // The two worn formats place the same variable fields between expiry and forge.
+    private static void WriteSocketsAndOptions(PacketWriter writer,byte[] raw)
+    {
+        writer.Raw(raw.AsSpan(60,1+raw[60]*4)).Raw(raw.AsSpan(0x45,3));
+        for(int i=0;i<raw[0x47];i++)writer.U8(raw[0x48+i]).U8(raw[0x4b+i]).U8(raw[0x4e+i]);
+        if(raw[0x47]==0)return;
+        writer.U8(raw[0x51]).U8(raw[0x52]);
+        if(raw[0x52]!=255)writer.Raw(raw.AsSpan(0x53,4));
     }
     public static byte[] ActorRow(LocalEquipmentView row)
     {
@@ -126,9 +144,8 @@ public static class LocalEquipmentPackets
         if(row.Slot<=11)w.Block(row.AvatarSockets).Block(row.AvatarColors);
         w.U8(raw[0x27]);
         for(int i=0;i<raw[0x27];i++)w.U32(U32(0x28+i*4)).U8(raw[0x30+i]).U8(raw[0x32+i]).U8(raw[0x34+i]).U8(raw[0x36+i]);
-        w.U32(U32(0x38)).U8(raw[0x3c]).Raw(raw.AsSpan(0x3d,raw[0x3c]*4)).U16(U16(0x45)).U8(raw[0x47]);
-        for(int i=0;i<raw[0x47];i++)w.U8(raw[0x48+i]).U8(raw[0x4b+i]).U8(raw[0x4e+i]);
-        if(raw[0x47]>0){w.U8(raw[0x51]).U8(raw[0x52]);if(raw[0x52]!=255)w.U8(raw[0x53]).Raw(raw.AsSpan(0x54,3));}
+        w.U32(U32(0x38));
+        WriteSocketsAndOptions(w,raw);
         w.U8(row.Forge).U8(raw[0x58]).U8(raw[0x59]).U16(U16(0x5a)).Raw(raw.AsSpan(0x5c,5));
         Late(0x61,4);Late(0x65,8);w.U8(raw[0x6d]);Late(0x72,5);return w.Bytes();
         void Late(int at,int width)

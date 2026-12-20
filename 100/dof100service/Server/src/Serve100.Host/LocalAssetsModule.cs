@@ -13,6 +13,7 @@ public static class LocalAssetsModule
                 ? new(route.Key,new ProjectionHandler(route.Value)) : route;
         BodyProbes.Register(20,new ParseBodyProbe(body=>LocalInventorySortPackets.Read(body)));
         BodyProbes.Register(LocalItemProtectionPackets.EquipmentLockOpcode,new ParseBodyProbe(body=>LocalItemProtectionPackets.Read(body)));
+        BodyProbes.Register(LocalItemProtectionPackets.EquipmentUnlockedOpcode,new ParseBodyProbe(body=>LocalItemProtectionPackets.ReadUnlock(body)));
         BodyProbes.Register(LocalItemProtectionPackets.PositionLockOpcode,new ParseBodyProbe(body=>LocalItemProtectionPackets.Read(body)));
         yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,19),new MoveHandler());
         yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,20),new SortHandler(prepareSort));
@@ -171,7 +172,9 @@ public static class LocalAssetsModule
     private static byte[] ProjectedCore(LocalItemAsset row)
     {
         var raw=row.Attributes.MagicSeal is {} state
-            ?LocalMagicSealPackets.UnsealedCore(row.Raw119.AsSpan(),state.Options.Select(o=>new LocalMagicSealOptionView(o.Id,o.FirstRatio,o.SecondRatio)).ToArray(),state.Seed)
+            ?LocalMagicSealPackets.UnsealedCore(row.Raw119.AsSpan(),state.Options.Select(o=>new LocalMagicSealOptionView(o.Id,o.FirstRatio,o.SecondRatio)).ToArray(),state.Seed,
+                state.Modification is {} change?new LocalMagicSealModificationView(change.Index,change.Seed,
+                    new(change.Option.Id,change.Option.FirstRatio,change.Option.SecondRatio)):null)
             :row.Raw119.ToArray();
         // 旧存档可能只恢复了 typed 期限。仅补齐未写入的装备核心，不改存档和已有字段。
         if(row.Template.Kind is LocalItemKind.Equipment or LocalItemKind.Weapon

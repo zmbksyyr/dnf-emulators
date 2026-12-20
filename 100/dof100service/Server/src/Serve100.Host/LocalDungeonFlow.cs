@@ -31,8 +31,14 @@ internal static class LocalDungeonFlow
                 });
                 if(outcome.Rejection==LocalDungeonRejection.ChallengeFameUnavailable)
                     await Notice(LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(
-                        $"名望不足，挑战模式需要名望{LocalFarmingDungeonRules.ChallengeFameRequirement}。"));
+                        outcome.Run.Gate==LocalSirocoChallenge.Gate
+                            ?$"名望不足，希洛克征战模式需要名望{LocalSirocoChallenge.Fame}。"
+                            :$"名望不足，挑战模式需要名望{LocalFarmingDungeonRules.ChallengeFameRequirement}。"));
                 if(outcome.Rejection==LocalDungeonRejection.WisdomTicketUnavailable)await MissingWisdomTickets();
+                if(outcome.Rejection==LocalDungeonRejection.MaterialUnavailable)
+                    await Notice(LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement("入场材料不足，请检查背包中的材料数量和锁定状态。"));
+                if(outcome.Rejection==LocalDungeonRejection.DailyEntriesExhausted)
+                    await Notice(LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement("今天的入场次数已用完。"));
             }
             else if(packet.Opcode==15)await Reply(15,LocalEntryPackets.Failure(4));
             else if(packet.Opcode==45)await Reply(45,[0,4,0]);
@@ -59,7 +65,7 @@ internal static class LocalDungeonFlow
                 // The native solo manager keeps self in slot0 with leader0
                 // (03F98595..03F985B1). Entry does not require a synthetic N9 party.
                 if(outcome.Run.Gate==LocalAbaddonRules.Gate)await AbaddonAsync(context,packet.Sequence,token);
-                if(outcome.Run.Gate!=LocalOzmaGuide.Gate)await Notice(36,LocalEntryPackets.Fatigue(actor));
+                if(!LocalRaid.IsGate(outcome.Run.Gate))await Notice(36,LocalEntryPackets.Fatigue(actor));
                 // Keep the PVF challenge row native-selectable. The client
                 // must receive the ordinary permission bit so its native
                 // anti-evil/fame check can run when the row is clicked.
@@ -89,7 +95,7 @@ internal static class LocalDungeonFlow
                 await Notice(37,LocalActorProjection.Experience(context,selected));
                 await Notice(30,new byte[5]);
                 await Notice(120,LocalEntryPackets.TownScene());
-                await Notice(36,LocalEntryPackets.Fatigue(actor));
+                if(outcome.Run.Gate!=LocalSirocoRun.Gate)await Notice(36,LocalEntryPackets.Fatigue(actor));
                 await Notice(3,LocalDungeonPackets.State(actor.Id));
                 if(outcome.Run.Definition?.SpiritHeaven is not null)
                 {
@@ -98,7 +104,7 @@ internal static class LocalDungeonFlow
                 }
                 if(Serve100.Protocol.Native.NativeGameCodec.Enabled&&outcome.Run.Gate==LocalTutorialRules.Gate)
                     await Notice(1330,LocalRaidPackets.GuideStatus(actor.Id));
-                if(outcome.Run.Gate==LocalOzmaGuide.Gate)
+                if(LocalRaid.IsGate(outcome.Run.Gate))
                 {
                     if(!guideMove)await Notice(1584,new byte[16]);
                     await LocalRaidModule.BoardAsync(context,packet.Sequence,token,status:true);
@@ -135,8 +141,8 @@ internal static class LocalDungeonFlow
         await Notice(29,LocalDungeonPackets.Start(new(dungeon.Id,dungeon.MazeIndex,dungeon.BossX,dungeon.BossY,next.X,next.Y,next.MapId,outcome.Run.Seed,
             next.Monsters.Select(m=>new LocalDungeonWireMonster(m.Code,m.Level,m.Type){AiScriptIndex=m.AiScriptIndex,NativeSpawnIndex=m.NativeSpawnIndex,HellPhase=m.HellPhase}).ToArray(),LocalDungeonNavigation.SceneActorBase(outcome.Run),outcome.Run.CreateCurrentRoom)
             {Companions=next.Companions.Select(c=>new LocalDungeonWireCompanion(c.Code,c.Level,c.Type,c.ScriptIndex)).ToArray(),TransitionMode=outcome.Run.TransitionMode}));
-        await Notice(36,LocalEntryPackets.Fatigue(actor));
-        if(outcome.Run.Gate==LocalOzmaGuide.Gate)await LocalRaidModule.BoardAsync(context,sequence,token);
+        if(outcome.Run.Gate!=LocalSirocoRun.Gate)await Notice(36,LocalEntryPackets.Fatigue(actor));
+        if(LocalRaid.IsGate(outcome.Run.Gate))await LocalRaidModule.BoardAsync(context,sequence,token);
         ValueTask Notice(ushort op,byte[] body)=>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,op,sequence,body),token);
     }
 
@@ -201,11 +207,13 @@ internal static class LocalDungeonFlow
                 Wisdom=definition.Id==LocalWisdomRules.Dungeon,HellType=definition.WisdomReward?.Pool switch {3=>6,2=>3,_=>(byte)0}};
         // Native solo and Oculus identities survive loading. Only legacy scene
         // display compatibility needs the remove/rebind pair.
-        if(outcome.Oculus is null&&!context.NativePartyNotices&&outcome.Run.Gate!=LocalOzmaGuide.Gate)
+        if(outcome.Oculus is null&&!context.NativePartyNotices&&!LocalRaid.IsGate(outcome.Run.Gate))
             await Notice(9,LocalActorProjection.ActorDisplayRemove(context,actor,false));
         if(acknowledgeEntry)await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,16,sequence,
             LocalDungeonPackets.EntryAccepted(actor.Id)),token);
-        if(definition.Id==LocalWisdomRules.Dungeon&&outcome.Assets is {} assets)await Notice(13,LocalAssetsModule.BagPacket(assets));
+        if(outcome.RaidDeathRecovered)await Notice(32,LocalRevivalPackets.State(actor.Id,true));
+        if((definition.Id==LocalWisdomRules.Dungeon||definition.EntryMaterialCount>0)&&outcome.Assets is {} assets)
+            await Notice(13,LocalAssetsModule.BagPacket(assets));
         if(definition.Abaddon)await AbaddonAsync(context,sequence,token);
         await Notice(5,LocalDungeonPackets.Permissions([definition.Id]));
         await Notice(2,LocalActorProjection.Mode0(context,actor));
@@ -227,8 +235,8 @@ internal static class LocalDungeonFlow
                 await Notice(1774,LocalDungeonPackets.WisdomPreparedDrop(WisdomDropType(definition)));
             await Notice(29,LocalDungeonPackets.Start(run));
         }
-        await Notice(36,LocalEntryPackets.Fatigue(actor));
-        if(outcome.Run.Gate==LocalOzmaGuide.Gate)
+        if(outcome.Run.Gate!=LocalSirocoRun.Gate)await Notice(36,LocalEntryPackets.Fatigue(actor));
+        if(LocalRaid.IsGate(outcome.Run.Gate))
         {
             await Notice(120,LocalEntryPackets.TownScene());
             await LocalRaidModule.BoardAsync(context,sequence,token,entered:true,status:true);

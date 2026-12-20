@@ -222,6 +222,8 @@ public sealed partial class SqliteStateStore
             if(await account.ExecuteNonQueryAsync(token)!=1)throw new LocalEntryLeaseException();
             var proposed=await ReadLocalSnapshot(db,transaction,token);
             if(!SameSharedAccount(expected,proposed))throw new InvalidDataException("Entry and position saves changed shared account facts");
+            if(current.Selected is null&&proposed.Selected is not null)ChangeOnlineSession(db,transaction,proposed,true);
+            if(current.Selected is not null&&proposed.Selected is null)ChangeOnlineSession(db,transaction,current,false);
             token.ThrowIfCancellationRequested();
             FlushPlayers(db,transaction,token);return new LocalWrite(db,transaction,proposed);
         }
@@ -240,6 +242,7 @@ public sealed partial class SqliteStateStore
         if(current.OwnerGuid!=owner)return;
         if(current.Selected is {} selected)
         {
+            ChangeOnlineSession(db,transaction,current,false);
             var frozen=LocalPetCareRules.Freeze(selected.Gameplay,owner,current.Epoch,DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
             if(!LocalSpecialAssetsRules.SameState(frozen.SpecialAssets,selected.Gameplay.SpecialAssets))
             {
@@ -255,11 +258,26 @@ public sealed partial class SqliteStateStore
         BindAccount(command);
         command.Parameters.AddWithValue("$phase",(int)LocalEntryPhase.Exited);command.Parameters.AddWithValue("$owner",owner.ToString("N"));
         await command.ExecuteNonQueryAsync(token);token.ThrowIfCancellationRequested();FlushPlayers(db,transaction,token);transaction.Commit();
+        Volatile.Write(ref _receiptJson,null);
+        if(current.Selected is {} left)Volatile.Write(ref _gameplayJson[left.Id%_gameplayJson.Length],null);
     }
     private async Task<SqliteConnection> OpenLocal(CancellationToken token)
     {
         var db=NewStoreConnection();db.DefaultTimeout=2;
-        try{await db.OpenAsync(token);return db;}catch{db.Dispose();throw;}
+        try
+        {
+            await db.OpenAsync(token);
+            if(db is NativeStorageSql.PlayersConnection)
+            {
+                // Each connection owns these limits. Recycle the WAL after a
+                // checkpoint even if an idle channel keeps a connection open.
+                using var limits=db.CreateCommand();
+                limits.CommandText="PRAGMA wal_autocheckpoint=512; PRAGMA journal_size_limit=2097152;";
+                await limits.ExecuteNonQueryAsync(token);
+            }
+            return db;
+        }
+        catch{db.Dispose();throw;}
     }
     private static void LocalExpected(SqliteCommand command,LocalAccountSnapshot expected)
     {
@@ -289,10 +307,15 @@ public sealed partial class SqliteStateStore
         var characters=ImmutableArray.CreateBuilder<LocalCharacter>();
         using(var command=db.StoreCommand())
         {
-            command.Transaction=transaction;command.CommandText="""
+            string nativeSlots=db is NativeStorageSql.PlayersConnection?"""
+                COALESCE((SELECT CASE WHEN json_valid(d.payload) THEN json_extract(d.payload,'$.Value') & 19 END
+                    FROM s9a1_roster r JOIN native_character_doc d ON d.character_id=r.native_id
+                    WHERE r.local_id=c.id AND d.domain='equipment_slot_mask'),0)
+                """:"0";
+            command.Transaction=transaction;command.CommandText=$"""
                 SELECT id,storage_slot,name,job,level,created,revision,stats_json,resource_hash,town,area,x,y,direction,state,wire_tail,
-                    return_town,return_area,return_x,return_y,return_direction,gameplay_json
-                FROM local_entry_characters WHERE account=$account ORDER BY storage_slot,id;
+                    return_town,return_area,return_x,return_y,return_direction,gameplay_json,{nativeSlots}
+                FROM local_entry_characters c WHERE account=$account ORDER BY storage_slot,id;
                 """;
             BindAccount(command);
             using var reader=await command.ExecuteReaderAsync(token);
@@ -303,11 +326,12 @@ public sealed partial class SqliteStateStore
                 if(absent is not (0 or 5))throw new InvalidDataException("Local room return point is incomplete");
                 LocalTownPoint? returnPoint=absent==5?null:new(checked((ushort)reader.GetInt32(16)),checked((ushort)reader.GetInt32(17)),
                     checked((ushort)reader.GetInt32(18)),checked((ushort)reader.GetInt32(19)),checked((byte)reader.GetInt32(20)));
-                characters.Add(new(checked((ushort)reader.GetInt64(0)),checked((byte)reader.GetInt32(1)),reader.GetString(2),checked((byte)reader.GetInt32(3)),
+                ushort characterId=checked((ushort)reader.GetInt64(0));
+                characters.Add(new(characterId,checked((byte)reader.GetInt32(1)),reader.GetString(2),checked((byte)reader.GetInt32(3)),
                     checked((byte)reader.GetInt32(4)),checked((uint)reader.GetInt64(5)),reader.GetInt64(6),stats,
                     checked((ushort)reader.GetInt32(9)),checked((ushort)reader.GetInt32(10)),checked((ushort)reader.GetInt32(11)),checked((ushort)reader.GetInt32(12)),
                     checked((byte)reader.GetInt32(13)),checked((byte)reader.GetInt32(14)),reader.GetString(8),checked((ushort)reader.GetInt32(15)),returnPoint)
-                    {Gameplay=ReadGameplayJson(reader.GetString(21))});
+                    {Gameplay=ReadGameplayJson(characterId,reader.GetString(21)),NativeEquipmentSlotMask=checked((byte)reader.GetInt32(22))});
             }
         }
         // The weapon and character are read under the same transaction and become
@@ -370,6 +394,19 @@ public sealed partial class SqliteStateStore
                     || character.Worn.Any(other=>other.Slot==row.Slot || other.InstanceId==row.InstanceId))
                     throw new InvalidDataException("Saved ordinary equipment does not match its native slot or wearer");
                 characters[index]=character with {Worn=character.Worn.Add(row).OrderBy(other=>other.Slot).ToImmutableArray()};
+            }
+        }
+        // Worn contains both weapons and ordinary equipment. Use the same UID
+        // overlay as the complete inventory even before native slots are flushed.
+        if(db is NativeStorageSql.PlayersConnection)
+        {
+            for(int i=0;i<characters.Count;i++)
+            {
+                var character=characters[i];
+                if(character.Worn.IsDefaultOrEmpty)continue;
+                var worn=character.Worn.ToBuilder();
+                ReadNativeProtection(db,transaction,character.Id,null,worn);
+                characters[i]=character with {Worn=worn.ToImmutable()};
             }
         }
         var entries=characters.ToImmutable();foreach(var character in entries)_=LocalCharacterRenameRules.State(character);

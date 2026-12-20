@@ -21,7 +21,11 @@ public sealed partial class LocalCommerceCatalog
         throw new InvalidDataException("Default repair has no visible admitted merchant in the current area/story phase");
     }
     public LocalEquipmentRepairDefinition? FindRepair(uint template)
-    {Ready();return _repairItems.GetValueOrDefault(template);}
+    {
+        Ready();
+        if(_repairItems.TryGetValue(template,out var repair))return repair;
+        return !_preheatedItems.Contains(template)&&_resources.TryResolve("equipment",template)!=null?LateItem(template)?.Repair:null;
+    }
     private LocalEquipmentRepairDefinition? ParseEquipmentRepair(uint id,string path,string text)
     {
         try

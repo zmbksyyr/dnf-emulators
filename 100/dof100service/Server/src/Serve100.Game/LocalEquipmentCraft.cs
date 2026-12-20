@@ -11,6 +11,8 @@ public sealed record LocalEquipmentTicketDefinition(uint TemplateId,LocalEquipme
 {
     // Percent from the PVF ticket resource. Book and guaranteed tickets stay at 100.
     public int ChancePercent {get;init;}=100;
+    public int RandomSlot {get;init;}
+    public ImmutableHashSet<int> RandomRarities {get;init;}=ImmutableHashSet<int>.Empty;
     public bool Portable=>Kind is LocalEquipmentTicketKind.PortableReinforce or LocalEquipmentTicketKind.PortableAmplify
         or LocalEquipmentTicketKind.PortableForge or LocalEquipmentTicketKind.PortableInherit or LocalEquipmentTicketKind.PortableTextureChange;
     public int MinimumEquipmentLevel {get;init;}=1;
@@ -404,7 +406,19 @@ public static partial class LocalEquipmentCraftRules
             case LocalEquipmentTicketKind.Reinforce:
                 if(!definition.CanReinforce || source.Attributes.AmplificationType!=0)
                     throw new InvalidDataException("Equipment target cannot receive a reinforcement ticket");
-                newLevel=succeeded?ticket.Level:old;newType=0;break;
+                if(!ticket.RandomValues.IsDefaultOrEmpty)
+                {
+                    bool slot=ticket.RandomSlot switch
+                    {
+                        0=>true,1=>definition.TargetEquipmentSlot==12,2=>definition.TargetEquipmentSlot is >=14 and <=18,
+                        3=>definition.TargetEquipmentSlot is >=19 and <=21,6=>definition.TargetEquipmentSlot==25,_=>false
+                    };
+                    if(!slot||!ticket.RandomRarities.Contains(definition.Rarity)||source.Attributes.Binding!=0)
+                        throw new InvalidDataException("Random reinforcement target does not meet grade, part or seal restrictions");
+                    newLevel=BookLevel(ticket,draw);
+                }
+                else newLevel=succeeded?ticket.Level:old;
+                newType=0;break;
             case LocalEquipmentTicketKind.Amplify:
                 if(!definition.CanAmplify || source.Attributes.AmplificationType is <1 or >4)
                     throw new InvalidDataException("Equipment target cannot receive an amplification ticket");

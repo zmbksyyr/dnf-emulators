@@ -6,14 +6,14 @@ namespace Serve100.Host;
 
 public static class LocalArcadeModule
 {
-    public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> inner)
+    public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> inner,LocalDuelLobby? lobby=null)
     {
         BodyProbes.Register(LocalArcadePackets.RoundOpcode,new ParseBodyProbe(body=>LocalArcadePackets.ReadRound(body)));
         foreach(var route in inner)yield return route;
         foreach(ushort opcode in new ushort[]{LocalArcadePackets.CreateOpcode,LocalArcadePackets.SeatOpcode,LocalArcadePackets.RoundOpcode})
-            yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,opcode),new Handler());
+            yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,opcode),new Handler(lobby));
     }
-    private sealed class Handler:IFrameHandler
+    private sealed class Handler(LocalDuelLobby? lobby):IFrameHandler
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
@@ -68,7 +68,9 @@ public static class LocalArcadeModule
             // C1279 and C52 have no confirmed ACK consumer. Their state changes
             // are in this owner; only the native room notifications drive leave.
             var frames=packets.Select(p=>PacketCodec.EncodeGame(PacketDirection.ServerToClient,p.Class,p.Opcode,packet.Sequence,p.Body)).ToArray();
+            if(lobby!=null&&outcome.Result==LocalArcadeStatus.Created)await lobby.RefreshAsync(context,packet.Sequence,token);
             foreach(var frame in frames)await context.SendAsync(frame,token);
+            if(lobby!=null&&outcome.Result==LocalArcadeStatus.Left)await lobby.RefreshAsync(context,packet.Sequence,token);
             await context.RecordResultAsync("LocalArcade"+outcome.Result,
                 $"room={outcome.Run?.RoomId}; completed={outcome.Run?.CompletedRounds}; reason={outcome.Reason}; UI=NOT_OBSERVED");
             return new("LocalArcade"+outcome.Result,outcome.Reason);

@@ -62,8 +62,11 @@ internal static partial class AdventureStoreTests
             Check.Equal(27UL,BinaryPrimitives.ReadUInt64LittleEndian(profile.AsSpan(26)));
             Check.True(profile.AsSpan().IndexOf("Group02"u8)>=0);
             ushort actor=session.Snapshot.Get<LocalAccountSnapshot>()!.Selected!.Id;
-            await Send(1395,[(byte)actor,(byte)(actor>>8),..new byte[14]],1395);
+            await Send(1395,[(byte)actor,(byte)(actor>>8),..new byte[14]]);
+            Check.True(frames.Select(p=>(p.Class,p.Opcode)).SequenceEqual(new (byte,ushort)[]{(1,1395),(0,1331)}));
+            Check.True(frames.All(p=>p.Sequence==seq));
             Check.Bytes([1,..profile],frames[0].Body);
+            Check.Bytes(profile,frames[1].Body);
             // The compact notice must read the committed account again, including a level rollover.
             Sql(setup,"""
                 UPDATE native_adventure_account SET experience=1591800042;

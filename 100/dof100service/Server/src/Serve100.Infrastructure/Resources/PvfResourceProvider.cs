@@ -12,8 +12,12 @@ namespace Serve100.Infrastructure.Resources;
 public sealed record ResourceIndex(string SourcePath, IReadOnlyDictionary<long,string> Entries);
 
 /// <summary>Read-only adapter with a fixed archive identity and bounded shared resource loads.</summary>
-public sealed class PvfResourceProvider : IResourceProvider
+public sealed partial class PvfResourceProvider : IResourceProvider
 {
+    // Bump only when a cached resource shape or parser semantic changes. Ordinary
+    // server code edits must keep the prepared-resource cache reusable; binding it
+    // to the rebuilt assembly MVID made every small fix re-read the whole PVF.
+    public const string PreparationFormat="pvf-prepared-20261220-1";
     private readonly object _gate = new();
     private readonly string _path;
     private readonly string? _clientProfilePath;
@@ -50,9 +54,9 @@ public sealed class PvfResourceProvider : IResourceProvider
             string Fingerprint(string? file)=>file is not null&&File.Exists(file)
                 ?Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(file))):"<MISSING>";
             string identity=Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(string.Join("\n",
-                sourceSha256.ToUpperInvariant(),Fingerprint(clientProfilePath),Fingerprint(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(path))!,"sk.dat")),
-                typeof(PvfResourceProvider).Module.ModuleVersionId,typeof(LocalItemTemplate).Module.ModuleVersionId,
-                typeof(System.Text.Json.JsonSerializer).Module.ModuleVersionId,CultureInfo.CurrentCulture.Name))));
+                PreparationFormat,sourceSha256.ToUpperInvariant(),Fingerprint(clientProfilePath),
+                Fingerprint(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(path))!,"sk.dat")),
+                CultureInfo.CurrentCulture.Name))));
             _textDiskCache=new(cacheDirectory,identity);
             _preparationCache=new(cacheDirectory,identity);
         }

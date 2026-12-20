@@ -164,24 +164,22 @@ public static class LocalFateModule
         var outcome=(LocalMiningOutcome)result.Outcome!;
         uint now=checked((uint)DateTimeOffset.UtcNow.ToUnixTimeSeconds());
         var full=NativeEventClock.Project(1981,NativeFinishedTemplates.AfterBootstrap.First(p=>p.Opcode==1981).Body,now);
+        var state=outcome.State;
+        RouteResult Rejected()=>new("LocalMiningRejected",$"kind={kind};area={area};{outcome.Reason}");
         if(!outcome.Accepted)
         {
             await Send(context,packet.Sequence,1,681,LocalFatePackets.Event4170Reply(0),token);
-            // Repeated clicks can come from a panel that missed the last incremental push.
-            // Use the committed state, never the rejected transaction's proposed reward.
+            // A rejection has no authoritative state. Refresh just the affected
+            // panel from committed data, never from a proposed reward.
+            if(kind is 0 or 1)return Rejected();
             var refresh=await context.Session.SubmitAsync(new LocalMiningCommand(0),token);
-            if(refresh.Outcome is LocalMiningOutcome {Accepted:true} current)
-            {
-                ProjectMining(current.State,full);
-                await Send(context,packet.Sequence,0,1981,full,token);
-            }
-            return new("LocalMiningRejected",$"kind={kind};area={area};{outcome.Reason}");
+            if(refresh.Outcome is not LocalMiningOutcome {Accepted:true} current)return Rejected();
+            state=current.State;
         }
-        ProjectMining(outcome.State,full);
-        var ack=LocalFatePackets.Event4170Success(kind);
+        ProjectMining(state,full);
         if(kind is 0 or 1)
         {
-            await Send(context,packet.Sequence,1,681,ack,token);
+            await Send(context,packet.Sequence,1,681,LocalFatePackets.Event4170Success(kind),token);
             await Send(context,packet.Sequence,0,1981,full,token);
             return new("LocalEvent4170MiningStarted",$"kind={kind}");
         }
@@ -190,7 +188,7 @@ public static class LocalFateModule
             BinaryPrimitives.WriteUInt32LittleEndian(body,kind);
             await Send(context,packet.Sequence,0,op,body,token);
         }
-        if(kind is 2 or 3 or 4 or 5 or 6 or 9)
+        if(outcome.Accepted&&kind is 2 or 3 or 4 or 5 or 6 or 9)
         {
             var district=LocalFatePackets.Event4170MiningState(now);
             full.AsSpan(16+72*area,72).CopyTo(district.AsSpan(8));
@@ -203,17 +201,20 @@ public static class LocalFateModule
             await Push(1985,balance);
         }
         if(kind is 8 or 9)
-            await Push(1984,LocalFatePackets.Event4170Timer(now,outcome.State.TimerRows()));
-        if(kind!=8)
+            await Push(1984,LocalFatePackets.Event4170Timer(now,state.TimerRows()));
+        if(kind is 7 or 11||outcome.Accepted&&kind!=8)
         {
             var board=LocalFatePackets.Event4170MiningBoard(now);
             full.AsSpan(736,216).CopyTo(board.AsSpan(8));
             await Push(1983,board);
         }
+        if(!outcome.Accepted)return Rejected();
         if(outcome.Reward!=0)
             await Send(context,packet.Sequence,0,13,LocalAssetsModule.BagPacket(outcome.Assets!),token);
-        await Send(context,packet.Sequence,1,681,ack,token);
-        if(kind is 5 or 9 or 10 or 11)
+        await Send(context,packet.Sequence,1,681,LocalFatePackets.Event4170Success(kind),token);
+        // N1981 initializes the mining screen. Claims already have their
+        // incremental updates and must leave the current panel open.
+        if(kind==5)
             await Send(context,packet.Sequence,0,1981,full,token);
         return new("LocalMiningUpdated",$"kind={kind};area={area};ore={outcome.State.TotalOre};reward={outcome.Reward}x{outcome.Quantity}");
     }
@@ -239,7 +240,7 @@ public static class LocalFateModule
                 bool channelInitial=kind==0&&context.ChannelId>0
                     &&context.ChannelId is not (LocalChannelCatalog.FreeDuelId or LocalChannelCatalog.RankedDuelId)
                     &&context.Session.Snapshot.Get<LocalAccountSnapshot>() is {Selected:not null,Phase:not LocalEntryPhase.CharacterList};
-                if(mining&&(channelInitial||kind is 1 or 2 or 3 or 4 or 5 or 6 or 8 or 9 or 10 or 11)
+                if(mining&&(channelInitial||kind is >=1 and <=11)
                     &&context.Session.Snapshot.Get<LocalAccountSnapshot>() is {Selected:not null,Phase:LocalEntryPhase.TownReady})
                     return await Mining(packet,context,kind,token);
                 if(kind is not (0 or 1 or 2 or 8))

@@ -204,6 +204,16 @@ internal static partial class MiniLauncherHost
         if (_remote) Log($"Remote login: channel gateway {_channelHost}:{_channelPort}, game ports from the server's advertised address.");
         else CheckServerListener();
 
+        if (preexisting.Count == 0)
+        {
+            try { NpkIndexCache.Prepare(clientDirectory, Log); }
+            catch (Exception error)
+            {
+                Log("ERROR: 资源索引检查失败。" + error.Message);
+                return 1;
+            }
+        }
+
         // ACE 启动阶段会校验本地文件；确实要新起游戏时才恢复原版，连接后再写兼容字节，退出后还原。
         SetAcePbcFileState(dnfPath, AcePbcOriginal, "restore");
 

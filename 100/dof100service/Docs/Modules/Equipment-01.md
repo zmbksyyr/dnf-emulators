@@ -22,6 +22,8 @@
 
 ## 魔法封印解除
 
+已解封装备在赛丽亚处通过 C429 变换一个词条。费用读取 `RandomizedOptionOverall2.etc` 的 `[option modification]`，按装备等级和稀有度取值。模板 100070196 的解封费为 100 金币，单次变换费为 200 金币。档次使用 `RandomizedOptionOverall1.etc` 的 `[modified option type]`。本服复用该装备的词条池及品质区间，排除当前生效的词条编号，首次选定的位置在后续变换中保持不变。金币和变换结果随原装备实例一并提交。
+
 城镇金币模式的393请求经现有Commerce owner执行，入口为[规则与临时抽取策略](../../Server/src/Serve100.Game/LocalMagicSeal.cs)、[PVF预热](../../Server/src/Serve100.Infrastructure/Resources/LocalPvfMagicSealCatalog.cs)和[协议](../../Server/src/Serve100.Protocol/LocalMagicSealPackets.cs)。支持PVF明确标记`[random option] 1`且费用、稀有度、等级、分类与三档词条参数齐全的普通装备。截图模板101010374的20级稀有装备金币费用为150。卷轴模式、已有词条、锁定、期限、强化等改造或不明核心/detail拒绝，不扣金币。
 
 礼盒依赖注册普通装备时同步预热其魔法封印参数，避免后续普通模板预热因已注册而跳过解封目录；已持有装备启动恢复和GM物品预热共用此路径。实际PVF回归覆盖太刀101010374与轻甲下装100120178“密制鱼骨绑腿”，后者20级稀有，解封费用同为150金币；重复注册保留同一解封定义。

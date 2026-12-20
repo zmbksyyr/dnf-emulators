@@ -1,0 +1,102 @@
+using System.Collections.Immutable;
+using System.Text.Json;
+
+namespace Serve100.Game;
+
+// The single-player server can visit a multi-party floor one gate at a time.
+// Only a committed kill goes into Cleared. Inactive guide lanes are UI state.
+public sealed record LocalSirocoRun(bool Single)
+{
+    public const int Gate=190,PhaseSeconds=2400;
+    public const uint NormalTicket=10316036,GuideTicket=10316916;
+    public uint Ticket=>Single?GuideTicket:NormalTicket;
+    public ImmutableHashSet<uint> Cleared {get;init;}=ImmutableHashSet<uint>.Empty;
+    public Guid LastRun {get;init;}
+    public byte Phase=>(Single?Cleared.Contains(100000401):Cleared.Contains(100000245)&&Cleared.Contains(100000246))?(byte)1:(byte)0;
+    public bool Finished=>Single?Cleared.Contains(100000411):Cleared.Any(id=>id is >=100000269 and <=100000271);
+    public static bool IsMap(uint id)=>id is >=100000231 and <=100000246 or >=100000261 and <=100000274 or >=100000387 and <=100000416;
+    public static bool RewardMap(uint id)=>id is 100000245 or 100000246 or 100000401 or 100000411 or >=100000269 and <=100000271;
+    public static string Key(Guid run)=>$"siroco:clear:v1:{run:N}";
+    public static string WeeklyKey(DateTimeOffset now,int ordinal)
+    {
+        var day=now.ToOffset(TimeSpan.FromHours(8)).AddHours(-6);
+        var saturday=day.AddDays(-((7+(int)day.DayOfWeek-(int)DayOfWeek.Saturday)%7));
+        return FormattableString.Invariant($"siroco:week:{saturday:yyyyMMdd}:{ordinal}");
+    }
+
+    private uint[] Floor()
+    {
+        bool Done(uint id)=>Cleared.Contains(id);
+        if(Finished)return [];
+        if(Single)
+        {
+            // SINGLE RAID TYPE 0. Do not unlock the parallel route on a retry.
+            if(!Done(100000387))return [100000387];
+            if(!Done(100000394))return [100000391,100000392,100000393,100000394];
+            if(!Done(100000397))return [100000395,100000397];
+            if(!Done(100000401))return [100000395,100000399,100000401];
+            if(!Done(100000403))return [100000403];
+            if(!Done(100000409))return [100000407,100000409];
+            if(!Done(100000414))return [100000414,100000415];
+            if(!Done(100000416))return [100000415,100000416];
+            return [100000411,100000415];
+        }
+        if(!Done(100000231)||!Done(100000232)||!Done(100000233)||!Done(100000234))
+            return [100000231,100000232,100000233,100000234];
+        if(!Done(100000238))return [100000235,100000236,100000237,100000238];
+        if(!Done(100000239)||!Done(100000240))return [100000239,100000240,100000241,100000242];
+        if(Phase==0)return [100000241,100000242,100000243,100000244,100000245,100000246];
+        if(!Done(100000261)||!Done(100000262)||!Done(100000263)||!Done(100000264))
+            return [100000261,100000262,100000263,100000264];
+        if(!Done(100000267)||!Done(100000268))return [100000265,100000266,100000267,100000268];
+        if(!Done(100000272))return [100000272,100000273];
+        if(!Done(100000274))return [100000273,100000274];
+        return [100000269,100000270,100000271,100000273];
+    }
+
+    public IEnumerable<uint> Available(int elapsed)=>elapsed is >=0 and <PhaseSeconds?Floor().Where(id=>!Cleared.Contains(id)):[];
+    public static bool DeadBoss(LocalDungeonState run,LocalDungeonRoom room)
+    {
+        if(run.Definition is not {} map||!IsMap(map.Id)||map.BossX!=room.X||map.BossY!=room.Y)return false;
+        int first=LocalDungeonNavigation.ActorBase(run);
+        return room.Monsters.Select((m,i)=>(m,i)).Any(row=>row.m is {Type:3,Dummy:false,BlocksRoom:true}
+            &&run.DeadActors.Contains(checked((ushort)(first+row.i))));
+    }
+
+    public static (LocalRaidState Raid,LocalCharacter Character,LocalAssetsSnapshot Assets,long Mail) Complete(
+        LocalRaidState? raid,LocalDungeonState run,LocalCharacter character,LocalAssetsSnapshot assets,string death,TimeProvider time)
+    {
+        if(raid is not {ValidSiroco:true,Siroco:{} current,Timer:{Running:true} timer}
+            ||run is not {Gate:Gate,Phase:LocalDungeonPhase.Ready,PartyMemberCount:1,Death:null,DungeonCleared:true,Definition:{} map,Room:{} room}
+            ||run.CharacterId!=character.Id||run.RunId==Guid.Empty||!run.InitializedRooms.Contains((room.X,room.Y))
+            ||!DeadBoss(run,room)||!LocalDungeonCombatRules.RoomCleared(run,room)||!assets.Receipts.ContainsKey(death))
+            throw new InvalidDataException("Missing Siroco boss clear");
+        var now=time.GetUtcNow();
+        int elapsed=timer.Elapsed(time);
+        string key=Key(run.RunId);
+        string weekly=WeeklyKey(now,assets.Receipts.ContainsKey(WeeklyKey(now,1))?2:1);
+        if(!current.Available(elapsed).Contains(map.Id)||assets.Receipts.ContainsKey(key)||assets.Receipts.ContainsKey(weekly)
+            ||current.LastRun!=Guid.Empty&&!assets.Receipts.ContainsKey(Key(current.LastRun)))
+            throw new InvalidDataException("Unavailable Siroco clear");
+        var next=current with {Cleared=current.Cleared.Add(map.Id),LastRun=run.RunId};
+        bool first=current.Phase!=next.Phase;
+        string slot=first?weekly+":first":weekly;
+        long mail=0;
+        if((first||next.Finished)&&!assets.Receipts.ContainsKey(slot))
+        {
+            if(map.SirocoRewards is not {} rewards||rewards.Dungeon!=map.Id)
+                throw new InvalidDataException("Missing Siroco reward plan");
+            var delivery=LocalMailboxRules.DeliverSiroco(character.Id,character.Gameplay.Mailbox,key,rewards,run.RunId,now);
+            if(!delivery.Created)throw new InvalidDataException("Duplicate Siroco reward");
+            mail=delivery.MailId;
+            character=character with {Gameplay=character.Gameplay with {Mailbox=delivery.Next}};
+        }
+        string input=JsonSerializer.Serialize(new{run.Owner,run.Epoch,run.CharacterId,run.RunId,Dungeon=map.Id,map.ResourceHash,
+            Raid=raid.Key,current.Single,Previous=current.LastRun,Death=death,RewardHash=map.SirocoRewards?.ResourceHash});
+        string result=JsonSerializer.Serialize(new{next.Phase,next.Finished,Elapsed=elapsed,MailId=mail});
+        var receipts=assets.Receipts.Add(key,new(key,input,result));
+        if(mail!=0)receipts=receipts.Add(slot,new(slot,input,result));
+        if(first)timer=new(time.GetTimestamp(),checked((uint)now.ToUnixTimeSeconds()),0);
+        return (raid with {Siroco=next,Timer=timer},character,assets with {Receipts=receipts},mail);
+    }
+}

@@ -75,15 +75,24 @@ public static class LocalQualityBoxRules
             ||character.Level<source.Template.MinimumLevel||character.Job>15||(source.Template.UsableJobs&(1<<character.Job))==0)
             throw new InvalidDataException("Quality box source identity, quantity or qualification changed");
         LocalMagicSealRules.ValidateState(target);
-        bool mythic=target.Attributes.Mythology is not null;
         bool supported=SupportedTarget(target);
         if(target.Template.TemplateId!=targetTemplate||!SameTargetTemplate(target.Template,definition)
             ||target.Template.WornSlot is <12 or >25||target.Count!=1||target.InstanceId==Guid.Empty
             ||!supported||!LocalItemRules.Position(target,before)
             ||target.Slot>LocalItemRules.BagLastSlot(target,before))
             throw new InvalidDataException("Quality box requires complete equipment and validated option detail");
-        if(mythologyBox&&!mythic)
-            throw new InvalidDataException("Mythology adjustment requires mythology equipment");
+        if(mythologyBox&&target.Attributes.Mythology is null)
+        {
+            if(definition.MythologyHash is not {} hash||definition.MythologyOptions is not (3 or 4))
+                throw new InvalidDataException("Mythology adjustment requires mythology equipment");
+            // Older grants have no variant window. Use the frozen EQU options and the
+            // original quality seed so evaluating the same plan always restores the same rolls.
+            var initial=new LocalMythologyState(hash,definition.MythologyOptions,0,0,0);
+            if(request.Opcode!=1733)
+                initial=catalog.RerollAllMythology(definition,initial,target.Attributes.QualitySeed)
+                    ??throw new InvalidDataException("Mythology equipment options are unavailable");
+            target=WithMythology(target with {Template=definition},initial);
+        }
         // Source-declared target scope is checked for every operation, not only opcode81: a source
         // that cannot open a kind of equipment must not reach it through another mythology opcode.
         // 2683895 declares `[usable equip type] [weapon]`; the two event boxes list every worn

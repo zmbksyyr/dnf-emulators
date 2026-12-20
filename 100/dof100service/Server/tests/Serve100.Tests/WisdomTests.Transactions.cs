@@ -56,6 +56,12 @@ internal static partial class WisdomTests
         Check.Equal(pass.InstanceId,LocalWisdomRules.EntryDebits(withPass,18,[new(490014522,1)]).Single().InstanceId);
         var lockedPass=LocalItemRules.WithItems(assets,LocalItemRules.All(assets).Append(pass with {Attributes=pass.Attributes with {Locked=true}}));
         Check.Equal(stoneUid,LocalWisdomRules.EntryDebits(lockedPass,18,[new(490014522,1)]).Single().InstanceId);
+        var ordinary=LocalItemRules.All(assets).Single();
+        var locked=ordinary with {Attributes=ordinary.Attributes with {Locked=true}};
+        var expired=ordinary with {InstanceId=Guid.NewGuid(),Slot=122,Attributes=ordinary.Attributes with {ExpiresAt=1}};
+        var current=ordinary with {InstanceId=Guid.NewGuid(),Slot=123};
+        Check.True(!LocalWisdomRules.TryEntryDebits(LocalItemRules.WithItems(assets,[locked,expired]),18,[],out var none)&&none.IsEmpty);
+        Check.Equal(current.InstanceId,LocalWisdomRules.EntryDebits(LocalItemRules.WithItems(assets,[locked,expired,current]),18).Single().InstanceId);
         var room=new LocalDungeonRoom(0,0,100,[new(1,5,0){HellPhase=1},new(2,5,3){HellPhase=3},new(109010702,5,0){HellPhase=8}]);
         var definition=new LocalDungeonDefinition(LocalWisdomRules.Dungeon,1,0,0,0,room)
             {Rooms=[room],EntryTicketCount=18,EntryFatigueCost=8,RoomFatigueCost=0,ResourceHash=new('A',64),DisableClearReward=true,

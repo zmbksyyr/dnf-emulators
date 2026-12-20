@@ -69,7 +69,9 @@ public sealed partial class LocalMiningState
                 uint item=LocalMiningFurnace.Draw(this);
                 if(item==0)throw new InvalidDataException("熔炉矿石不足或已达到今日次数上限");
                 return (item,1);
-            case 11 when (uint)index<Targets.Length:
+            // The task panel sends action 7 with the PVF mission index, even
+            // when it sorts completed missions first. Share claims with 11.
+            case 7 or 11 when (uint)index<Targets.Length:
                 if(Claimed[index]||Progress[index]<Targets[index])
                     throw new InvalidDataException("矿区任务尚未完成或奖励已经领取");
                 Claimed[index]=true;

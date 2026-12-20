@@ -133,7 +133,7 @@ internal static partial class LocalEntryTests
             await Send(client,120,[],3);await ReadExpected(client,1,120,3);
             foreach(ushort op in new ushort[]{376,2,2,124,9,120,22,23,53})await ReadExpected(client,0,op,3);
             CheckTown((await ReadExpected(client,0,24,3)).Body,town,0,439,262);
-            await Send(client,120,[],4);await ReadConfirmation(client,4);
+            await Send(client,120,[],4);await ReadConfirmation(client,4,equipmentSlotMask:19);
             var owner=f.GameSessions.Last();
             Check.Equal(kind,owner.Snapshot.Get<LocalChannelState>()!.Kind);
             Check.Equal(new LocalTownPoint(town,0,439,262,0),owner.Snapshot.Get<LocalChannelState>()!.Position);

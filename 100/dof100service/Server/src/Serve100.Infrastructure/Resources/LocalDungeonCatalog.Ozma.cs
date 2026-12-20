@@ -6,6 +6,44 @@ namespace Serve100.Infrastructure.Resources;
 
 public sealed partial class LocalDungeonCatalog
 {
+    private ImmutableDictionary<uint,LocalDungeonDefinition> PrepareNormalOzma(ResourceIndex worlds,ResourceIndex dungeons,
+        ResourceIndex maps,ResourceIndex monsters)
+    {
+        // Keep CH.76 unavailable if any required map, stage reward or ticket contract is missing.
+        try
+        {
+            var world=resources.ReadText(worlds.Entries[LocalOzmaGuide.Gate],Budget);
+            var config=resources.ReadText("contents/2021/ozma_raid/etc/ozma.etc",Budget);
+            if(Numbers(Block(config,"ENTRY COST")) is not [LocalOzmaGuide.Ticket,1])return ImmutableDictionary<uint,LocalDungeonDefinition>.Empty;
+            var listed=Numbers(Block(world,"dungeon")).Chunk(2).Where(row=>row is [_, -1]).Select(row=>row[0]).ToHashSet();
+            var result=ImmutableDictionary.CreateBuilder<uint,LocalDungeonDefinition>();
+            for(uint id=100000592;id<=100000612;id++)
+            {
+                string text=resources.ReadText(dungeons.Entries[id],Budget);
+                var map=ParseDefinition(id,text,m=>resources.ReadDungeonMapText(maps.Entries[m],Budget),code=>monsters.Entries.ContainsKey(code),0);
+                uint boss=LocalOzmaRun.Boss(id);
+                if(!listed.Contains(id)||map is not {MinimumLevel:100,Difficulty:4,DisableClearReward:true,QuestConnections.IsEmpty:true}
+                    ||!text.Contains("[no fatigue]",StringComparison.Ordinal)
+                    ||boss!=0&&!map.Rooms.Any(r=>r.X==map.BossX&&r.Y==map.BossY&&r.Monsters.Any(m=>m is {Dummy:false,Type:3}&&m.Code==boss)))
+                    return ImmutableDictionary<uint,LocalDungeonDefinition>.Empty;
+                // The three junctions use dummy bosses as exit markers. Throne
+                // pattern controllers also don't participate in the hunt-boss condition.
+                var rooms=map.Rooms.Select(room=>room with {Monsters=room.Monsters.Select(m=>
+                    m.Dummy||LocalOzmaRun.IsThrone(id)&&room.X==map.BossX&&room.Y==map.BossY&&m.Code!=boss
+                        ?m with {BlocksRoom=false}:m).ToImmutableArray()}).ToImmutableArray();
+                result.Add(id,map with {Rooms=rooms,Start=rooms.Single(r=>r.X==map.Start.X&&r.Y==map.Start.Y),
+                    EntryFatigueCost=0,RoomFatigueCost=0,DisableExperience=true,DisableDrops=true,UsesOrdinaryRewards=false,
+                    ExperienceMultiplier=0,OzmaRewards=LocalOzmaRun.StageReward(id)?PrepareOzmaRewards(map):null});
+            }
+            return result.ToImmutable();
+        }
+        catch(Exception error) when(error is InvalidDataException or IOException or KeyNotFoundException
+            or OverflowException or FormatException or RegexMatchTimeoutException)
+        {
+            return ImmutableDictionary<uint,LocalDungeonDefinition>.Empty;
+        }
+    }
+
     // World 196 also lists the regular and squad variants. Only the five guide mazes
     // belong to this catalog. The resource hash covers the DGN and its selected MAPs.
     private static readonly (uint Id,uint Boss,string Hash)[] OzmaGuides=[

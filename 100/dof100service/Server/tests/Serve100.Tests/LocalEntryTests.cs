@@ -33,6 +33,7 @@ internal static partial class LocalEntryTests
 
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return("Local entry repeated idle coordinates preserve the revision and skip writes",IdleCoordinates);
         yield return("Local entry TCP native regional channels bind the selected actor to the real listener",RegionalTownTcp);
         yield return("Local entry TCP Ozma guide starts only its own first dungeon and preserves fatigue",OzmaGuideTcp);
         yield return("Local entry TCP raid lobby creation inspection and exit preserve saved town",RaidLobbyTcp);
@@ -515,13 +516,13 @@ internal static partial class LocalEntryTests
     {Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);return Encoding.GetEncoding(54936,EncoderFallback.ExceptionFallback,DecoderFallback.ExceptionFallback);}
     internal sealed record ActorFields(ushort Id,string? Name,int NameBytes,byte Job,byte Level,ulong Experience,
         byte[] Stats,ushort BuffSkill,IReadOnlyDictionary<byte,uint> Wear);
-    internal static void AssertEmptyActorBody(byte[] body,byte mode,ushort id,string? name=null,uint? hp=null,uint? mp=null,byte channel=0,byte mode0SkillStyle=255)
+    internal static void AssertEmptyActorBody(byte[] body,byte mode,ushort id,string? name=null,uint? hp=null,uint? mp=null,byte channel=0,byte mode0SkillStyle=255,byte equipmentSlotMask=0)
     {
-        var actor=WalkActor(body,mode,channel:channel,mode0SkillStyle:mode0SkillStyle);Check.Equal(id,actor.Id);
+        var actor=WalkActor(body,mode,channel:channel,mode0SkillStyle:mode0SkillStyle,equipmentSlotMask:equipmentSlotMask);Check.Equal(id,actor.Id);
         if(mode==0){if(name!=null)Check.Equal(name,actor.Name);Check.Equal(14,actor.Wear.Count);foreach(var item in actor.Wear.Values)Check.Equal(uint.MaxValue,item);}
         else{Check.Equal(0,actor.Wear.Count);if(hp.HasValue)Check.Equal(hp.Value,BinaryPrimitives.ReadUInt32LittleEndian(actor.Stats));if(mp.HasValue)Check.Equal(mp.Value,BinaryPrimitives.ReadUInt32LittleEndian(actor.Stats.AsSpan(4)));}
     }
-    internal static ActorFields WalkActor(byte[] body,byte mode,bool legacyExperience32=false,byte channel=0,byte mode0SkillStyle=255,bool legacyReservationFlag=false)
+    internal static ActorFields WalkActor(byte[] body,byte mode,bool legacyExperience32=false,byte channel=0,byte mode0SkillStyle=255,bool legacyReservationFlag=false,byte equipmentSlotMask=0)
     {
         // Independent bounded consumer. Layout sources are fixed fae508c
         // CharacterPackets.Mode0/1/3 and NativeEquipmentFields.CreateRow;
@@ -558,7 +559,7 @@ internal static partial class LocalEntryTests
             if(mode is not 1 and not 3)throw new InvalidDataException("Unsupported actor mode");
             r.Zero(mode==1?16:8);id=r.U16();experience=legacyExperience32?r.U32():r.U64();
             Check.Equal((mode==1?31:23)-(legacyExperience32?4:0),r.Offset);
-            stats=r.Block(92);Check.Equal(92,stats.Length);_=ReadActorStats(stats);r.Byte(0);int count=r.U8();
+            stats=r.Block(92);Check.Equal(92,stats.Length);_=ReadActorStats(stats);r.Byte(equipmentSlotMask);int count=r.U8();
             for(int i=0;i<count;i++)ReadWear(r,wear);r.Dword(0);
             if(mode==1)
             {
@@ -1192,10 +1193,10 @@ internal static partial class LocalEntryTests
         Check.Equal((byte)38,town.Body[0]);Check.Equal(id,BinaryPrimitives.ReadUInt16LittleEndian(town.Body.AsSpan(4)));
         Check.Equal(x,BinaryPrimitives.ReadUInt16LittleEndian(town.Body.AsSpan(6)));Check.Equal(y,BinaryPrimitives.ReadUInt16LittleEndian(town.Body.AsSpan(8)));
     }
-    private static async Task ReadConfirmation(Socket socket,ushort sequence,ushort ackOpcode=120)
+    private static async Task ReadConfirmation(Socket socket,ushort sequence,ushort ackOpcode=120,byte equipmentSlotMask=0)
     {
         Check.Bytes(ackOpcode==143?[1,0]:[0,0],(await ReadExpected(socket,1,ackOpcode,sequence)).Body);
-        var update=await ReadExpected(socket,0,2,sequence);var actor=WalkActor(update.Body,1);
+        var update=await ReadExpected(socket,0,2,sequence);var actor=WalkActor(update.Body,1,equipmentSlotMask:equipmentSlotMask);
         Check.Equal((ushort)0,actor.BuffSkill);Check.Equal(0,actor.Wear.Count);
         Check.Equal(100U,BinaryPrimitives.ReadUInt32LittleEndian(actor.Stats));
         Check.Equal(80U,BinaryPrimitives.ReadUInt32LittleEndian(actor.Stats.AsSpan(4)));
@@ -1287,7 +1288,7 @@ internal static partial class LocalEntryTests
         private int _disposed;
         public static async Task<Fixture> Create(string? database=null,Func<ILocalEntryStore,ILocalEntryStore>? storeFactory=null,TraceGate? traceGate=null,bool duelChannels=false,ILocalTownRoutes? towns=null,
             ILocalArcadeCatalog? arcadeCatalog=null,bool delegatedCombat=true,ILocalCharacterTemplates? templates=null,bool oculusChannels=false,bool nativeChannelInformation=false,bool raidChannels=false,ILocalDungeonCatalog? guide=null,
-            bool guideCombat=false)
+            bool guideCombat=false,Func<long>? deathClock=null)
         {
             string folder=Path.Combine(Program.Work,"entry-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(folder);
             database ??=Path.Combine(folder,"entry.db");var store=new SqliteStateStore(database);await store.InitializeLocalEntryAsync(default);
@@ -1308,7 +1309,7 @@ internal static partial class LocalEntryTests
                 ()=>{ICommandExecutor executor=new LocalEntryExecutor(executorStore,templates??new SyntheticTemplates(),towns,
                         guide:guide==null?null:new LocalOzmaGuide(guide,new LocalGmPolicy(["local"])));
                     if(guide!=null)executor=new LocalRevivalExecutor(store,
-                        new LocalDungeonExecutor(store,LocalTownResourceTests.ConnectionRoutes(),guide,executor,store,clientDelegatedCombat:true));
+                        new LocalDungeonExecutor(store,LocalTownResourceTests.ConnectionRoutes(),guide,executor,store,clientDelegatedCombat:true),deathClock);
                     if(guideCombat)executor=OzmaGuideProgressTests.WithCombat(store,executor);
                     if(raidCommerce is not null)executor=new LocalFateExchangeExecutor(store,new RaidActivityShop(),
                         new LocalCommerceExecutor(store,raidCommerce,new CommerceIntegrationTests.Items(),executor));
@@ -1350,6 +1351,37 @@ internal static partial class LocalEntryTests
         }
         public Task ReleaseOwnerAsync(Guid owner,CancellationToken token)=>inner.ReleaseOwnerAsync(owner,token);
     }
+    private sealed class IdleRoutes:ILocalTownRoutes
+    {
+        public bool IsRoom(ushort town,ushort area)=>false;
+        public bool AllowsPosition(ushort town,ushort area,byte level,ushort x,ushort y)=>true;
+        public bool AllowsTransition(LocalTownPoint from,LocalTownPoint to,byte level)=>false;
+        public LocalTownPoint? RoomExit(ushort town,ushort area,byte level)=>null;
+    }
+
+    private static async Task IdleCoordinates()
+    {
+        LeaseReadGateStore? observed=null;
+        await using var f=await Fixture.Create(towns:new IdleRoutes(),storeFactory:s=>observed=new(s));
+        using var client=await Open(f);await List(client);ushort id=await Create(client,"IDLE",2);await EnterTown(client,3,id);
+        var owner=f.GameSessions.Last();
+        var character=owner.Snapshot.Get<LocalAccountSnapshot>()!.Selected!;
+        int writes=observed!.PreparedWrites;
+        for(int i=0;i<8;i++)
+        {
+            var position=await owner.SubmitAsync(new LocalPositionCommand(character.X,character.Y,5,character.WireTail));
+            Check.Equal("PositionSaved",position.Status);
+            var motion=await owner.SubmitAsync(new LocalMotionCommand(character.X,character.Y,5,character.WireTail,0,0));
+            Check.Equal("MotionSaved",motion.Status);
+        }
+        Check.Equal(writes,observed.PreparedWrites);
+        Check.Equal(character.Revision,owner.Snapshot.Get<LocalAccountSnapshot>()!.Selected!.Revision);
+        var changed=await owner.SubmitAsync(new LocalPositionCommand(character.X,character.Y,5,111));
+        Check.Equal("PositionSaved",changed.Status);
+        Check.Equal(writes+1,observed.PreparedWrites);
+        Check.Equal(character.Revision+1,owner.Snapshot.Get<LocalAccountSnapshot>()!.Selected!.Revision);
+    }
+
     private sealed class LeaseReadGateStore(ILocalEntryStore inner) : ILocalEntryStore
     {
         private int _armed,_prepared;

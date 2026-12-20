@@ -7,8 +7,8 @@ namespace Serve100.Game;
 //   [keeping connection info as period] row 1: 5400 seconds -> 490023630 x 1
 //   [accu reward info] row 1 (one completed sign): 490023631 x 1
 // The capture only shows signing once and claiming the first cumulative reward.
-// Online-second accumulation and the weekly reset belong to the surrounding
-// online-time owner and are not modelled here: the document value is the source.
+// The store includes the current selected session in its read-only projection.
+// A successful claim persists that projection together with the reward.
 public enum LocalPeriodConnectionAction { Query, Sign, ClaimFirst }
 public enum LocalPeriodConnectionStatus { Unchanged, Changed, Replay, Invalid }
 
@@ -16,6 +16,8 @@ public sealed record LocalPeriodConnectionState(uint Edition,uint CurrentPeriod,
     uint ClaimedMask,uint SignedCount,long ObservedAt,string Version="")
 {
     public static LocalPeriodConnectionState Default=>new(2,1,0,0,0,0,0);
+    // Timestamp through which full seconds have been included by the store.
+    [System.Text.Json.Serialization.JsonIgnore] public long? OnlineThrough {get;init;}
 }
 
 public sealed record LocalPeriodConnectionCommand(LocalPeriodConnectionAction Action) : SessionCommand;

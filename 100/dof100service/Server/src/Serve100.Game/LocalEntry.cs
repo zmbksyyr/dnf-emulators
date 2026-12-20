@@ -61,6 +61,7 @@ public sealed record LocalCharacter(ushort Id, byte StorageSlot, string Name, by
     [System.Text.Json.Serialization.JsonIgnore]
     public LocalExperienceBalance ExperienceBalance=>LocalExperienceBalance.From(Level,Gameplay.Progression.Experience);
     public ImmutableArray<LocalItemAsset> Worn { get; init; } = [];
+    [System.Text.Json.Serialization.JsonIgnore] public byte NativeEquipmentSlotMask {get;init;}
 }
 public sealed record LocalAccountSnapshot(string Account, Guid OwnerGuid, long Epoch, LocalEntryPhase Phase,
     ImmutableArray<LocalCharacter> Characters, LocalCharacter? Selected, long Cera=0, bool EmptyRosterProbe=false,
@@ -447,7 +448,7 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
                         :towns.AllowsSeriaWarp(before.Selected!,origin,target,change.TransitionKind);
                     if(!LocalTownRules.SameArea(origin,declared) || !allowed)return Result(LocalEntryStatus.Invalid);
                     var returnPoint=towns.IsRoom(target.Town,target.Area) && towns.RecordsRoomReturnFrom(origin.Town,origin.Area)
-                        ?origin:before.Selected!.RoomReturnPoint;
+                        ?LocalTownRules.RoomOrigin(before.Selected!,towns):before.Selected!.RoomReturnPoint;
                     return await SaveTown(before.Selected! with {Town=target.Town,Area=target.Area,X=target.X,Y=target.Y,
                         Direction=target.Direction,State=0,RoomReturnPoint=returnPoint,Revision=checked(before.Selected!.Revision+1)},LocalEntryStatus.TownAreaChanged);
                 case LocalRoomReturnCommand:
@@ -509,6 +510,13 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
                 var definitions=quests is null?ImmutableArray<LocalQuestDefinition>.Empty:LocalQuestTownRange.Eligible(before.Selected!,quests);
                 var arrived=LocalQuestTownRange.Advance(before.Selected!,character,definitions,towns);
                 bool rangeChanged=!ReferenceEquals(arrived,character);
+                // Repeated C35 / C623 idle samples still acknowledge arrival and
+                // resurrection. Only skip the write after route and quest checks.
+                if(!rangeChanged&&status is LocalEntryStatus.PositionSaved or LocalEntryStatus.MotionSaved
+                    &&before.Selected is {} old&&current.Selected is {} saved
+                    &&saved.Id==old.Id&&saved.Revision==old.Revision&&current.Phase==before.Phase
+                    &&character.X==old.X&&character.Y==old.Y&&character.WireTail==old.WireTail)
+                    return Result(status);
                 character=arrived;
                 var next=before with {Selected=character,Characters=before.Characters.Select(c=>c.Id==character.Id?character:c).ToImmutableArray()};
                 var write=rangeChanged?await store.PrepareTownArrivalAsync(before,next,definitions,token)

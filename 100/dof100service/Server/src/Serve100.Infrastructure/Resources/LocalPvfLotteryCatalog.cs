@@ -11,12 +11,25 @@ public sealed class LocalPvfLotteryCatalog:ILocalLotteryCatalog
     private ImmutableDictionary<uint,LocalLotteryDefinition> _definitions=ImmutableDictionary<uint,LocalLotteryDefinition>.Empty;
     private ImmutableDictionary<uint,LocalItemTemplate> _templates=ImmutableDictionary<uint,LocalItemTemplate>.Empty;
     private ImmutableDictionary<uint,string> _unavailable=ImmutableDictionary<uint,string>.Empty;
+    private ImmutableDictionary<uint,LocalGoldPotDefinition> _goldPots=ImmutableDictionary<uint,LocalGoldPotDefinition>.Empty;
+    private ImmutableDictionary<uint,string> _goldUnavailable=ImmutableDictionary<uint,string>.Empty;
     public LocalPvfLotteryCatalog(PvfResourceProvider provider):this(new CommerceResourceTexts(provider)){}
     internal LocalPvfLotteryCatalog(CommerceResourceTexts resources)=>_resources=resources;
     public LocalLotteryDefinition? FindLottery(uint template)=>_definitions.GetValueOrDefault(template);
+    public LocalGoldPotDefinition? FindGoldPot(uint template)=>_goldPots.GetValueOrDefault(template);
     public IReadOnlyDictionary<uint,LocalLotteryDefinition> Definitions=>_definitions;
     public IReadOnlyDictionary<uint,string> Unavailable=>_unavailable;
+    public IReadOnlyDictionary<uint,string> GoldPotUnavailable=>_goldUnavailable;
     public IEnumerable<LocalItemTemplate> Templates=>_templates.Values;
+    internal bool Prepared(uint id){lock(_gate)return _prepared.Contains(id);}
+    internal IEnumerable<LocalItemTemplate> Dependencies(uint id)
+    {
+        if(FindLottery(id) is not {} lottery)yield break;
+        yield return lottery.Gift.Template;
+        foreach(var material in lottery.Gift.Materials)yield return _templates[material.TemplateId];
+        foreach(var pool in lottery.Gift.RandomPools)
+            foreach(var entry in pool.Entries)yield return entry.Reward.Template!;
+    }
     private static readonly HashSet<string> SourceFields=new(StringComparer.Ordinal)
     {"name","name2","explain","flavor text","grade","attach type","rarity","weight","value","usable job","minimum level",
         "icon","icon mark","field image","stackable type","price","move wav","int data","stack limit","expiration date","usable period",
@@ -26,16 +39,25 @@ public sealed class LocalPvfLotteryCatalog:ILocalLotteryCatalog
         lock(_gate)
         {
             var definitions=_definitions.ToBuilder();var templates=_templates.ToBuilder();var unavailable=_unavailable.ToBuilder();
+            var goldPots=_goldPots.ToBuilder();var goldUnavailable=_goldUnavailable.ToBuilder();
             foreach(uint id in roots.Distinct())
             {
-                if(!_prepared.Add(id))continue;
-                if(_prepared.Count>32768)throw new InvalidDataException("Lottery source preparation exceeds its bounded root snapshot");
+                if(_prepared.Contains(id))continue;
                 string? path=_resources.TryResolve("stackable",id);if(path is null)continue;
                 var script=new GiftResourceScript(_resources.Text(path));
-                if(!script.Fields.Any(f=>f.Name=="stackable type"&&f.Value=="`[upgradable legacy]` 1"))continue;
+                bool gold=script.Fields.Any(f=>f.Name=="stackable type"&&f.Value=="`[upgradable legacy]` 0");
+                if(!gold&&!script.Fields.Any(f=>f.Name=="stackable type"&&f.Value=="`[upgradable legacy]` 1"))continue;
+                if(_prepared.Count>=32768)throw new InvalidDataException("Lottery source preparation exceeds its bounded root snapshot");
+                _prepared.Add(id);
+                if(gold)
+                {
+                    try{goldPots[id]=ParseGoldPot(id,path,script);}
+                    catch(Exception ex) when(ex is InvalidDataException or OverflowException){goldUnavailable[id]=ex.Message;}
+                    continue;
+                }
                 try
                 {
-                    var source=LocalPvfGiftItemTemplates.Parse(id,false,_resources.Text(path),_resources.Hash(path));templates[id]=source;
+                    var source=LocalPvfGiftItemTemplates.Parse(id,false,_resources.Text(path),_resources.Hash(path),lotteryCatalogSource:true);templates[id]=source;
                     foreach(var field in script.Fields.Where(f=>!f.Name.StartsWith('/')))
                         if(!SourceFields.Contains(field.Name))throw new InvalidDataException("Lottery source requires an additional verified rule: "+field.Name);
                     RequireAcquisitionMaterials(script);
@@ -97,8 +119,31 @@ public sealed class LocalPvfLotteryCatalog:ILocalLotteryCatalog
                 {unavailable[id]=ex.Message;}
             }
             _definitions=definitions.ToImmutable();_templates=templates.ToImmutable();_unavailable=unavailable.ToImmutable();
+            _goldPots=goldPots.ToImmutable();_goldUnavailable=goldUnavailable.ToImmutable();
             return _definitions.Count;
         }
+    }
+
+    private LocalGoldPotDefinition ParseGoldPot(uint id,string path,GiftResourceScript script)
+    {
+        if(script.Fields.Count(f=>f.Name=="int data")!=1)
+            throw new InvalidDataException("Gold pot requires one complete int data pool");
+        uint[] values=GiftResourceScript.Integers(script.Section("int data"));
+        if(values.Length==0||values.Length%3!=0||values.Length>32768*3)
+            throw new InvalidDataException("Gold pot triple table is malformed or exceeds its bound");
+        var entries=ImmutableArray.CreateBuilder<LocalGoldPotEntry>();ulong total=0;
+        for(int at=0;at<values.Length;at+=3)
+        {
+            uint kind=values[at],weight=values[at+1],gold=values[at+2];
+            // Same triple order as the equipment pool: kind, weight, amount.
+            // kind0 is the wallet/gold branch; count is the payout itself.
+            if(kind!=0||weight==0||gold==0)
+                throw new InvalidDataException("Gold pot requires zero-kind, positive-weight, positive-gold triples");
+            total=checked(total+weight);
+            entries.Add(new(weight,gold));
+        }
+        if(total==0)throw new InvalidDataException("Gold pot pool has no positive weight");
+        return new(id,_resources.Hash(path),entries.ToImmutable(),total);
     }
 
     internal static void RequireDefaultFixedUpgrade(GiftResourceScript script)

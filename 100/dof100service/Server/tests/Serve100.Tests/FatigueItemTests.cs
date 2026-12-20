@@ -69,9 +69,10 @@ internal static class FatigueItemTests
         }
         public async Task Unchanged(string facts,LocalAssetsSnapshot assets)
         {Check.Equal(facts,F.Facts());Check.True(LocalItemRules.SameAssets(assets,await F.Store.ReadAssetsAsync(F.Account,default)));}
-        public static async Task<Fixture> Create(Guid? owner=null)
+        public static async Task<Fixture> Create(Guid? owner=null,DateTimeOffset? acquiredAt=null)
         {
             var f=await QuestCinematicTests.Fixture.Create("fatigue-item",owner);var result=new Fixture{F=f,Store=new(f.Store)};
+            if(acquiredAt is {} instant)result.Now=instant.ToUnixTimeMilliseconds();
             var c=f.Account.Selected!;
             await f.Save(c with {Gameplay=c.Gameplay with {Progression=c.Gameplay.Progression with
                 {Fatigue=20,FatigueDay=LocalProgressionRules.DayKey(DateTimeOffset.FromUnixTimeMilliseconds(result.Now))}}});
@@ -289,13 +290,20 @@ internal static class FatigueItemTests
         var definition=items.GetFatigueItem(10164964)!;Check.True(definition is not null);
         Check.Equal((ushort)100,definition!.Amount);Check.Equal((byte)1,definition.DailyLimit);
         Check.Equal(10000u,definition.CooldownMilliseconds);Check.Equal(1u,source.StackLimit);
-        var f=await Fixture.Create();var c=f.F.Account.Selected!;
-        var grant=LocalGiftBoxRules.Grant(source,1,DateTimeOffset.FromUnixTimeMilliseconds(f.Now));
+        // The shared inventory debit checks wall-clock expiry. Issue this finite-life
+        // potion on the same day used for the character's initial fatigue quota.
+        var acquiredAt=DateTimeOffset.UtcNow;
+        var f=await Fixture.Create(acquiredAt:acquiredAt);var c=f.F.Account.Selected!;
+        var grant=LocalGiftBoxRules.Grant(source,1,acquiredAt);
         var granted=LocalAssetsRules.PlanGrant(f.F.Account,f.F.Assets,[grant]);
         using(var write=await f.F.Store.PrepareGameplayChangeAsync(f.F.Account,f.F.Assets,c,granted,default))
         {write.Commit();f.F.Account=write.ProposedAccount;f.F.Assets=write.ProposedAssets;granted=write.ProposedAssets;}
         var row=LocalItemRules.All(granted).Single(i=>i.Template.TemplateId==10164964);
-        var plan=LocalFatigueItemRules.Plan(f.F.Account,granted,f.Request() with {Slot=row.Slot},definition,TownCatalog,f.Now);
+        var expiry=acquiredAt.AddDays(30).ToUnixTimeSeconds();
+        Check.Equal<long?>(expiry,row.Attributes.ExpiresAt);
+        var request=f.Request() with {Slot=row.Slot};
+        Check.Throws<InvalidDataException>(()=>LocalFatigueItemRules.Plan(f.F.Account,granted,request,definition,TownCatalog,expiry*1000));
+        var plan=LocalFatigueItemRules.Plan(f.F.Account,granted,request,definition,TownCatalog,f.Now);
         Check.Equal((ushort)120,plan.Character.Gameplay.Progression.Fatigue);
         Check.Equal((byte)1,plan.Character.Gameplay.FatigueItemUses[10164964].Count);
         Check.True(!LocalItemRules.All(plan.Assets).Any(i=>i.Template.TemplateId==10164964));

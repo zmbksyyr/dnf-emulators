@@ -653,6 +653,26 @@ internal static partial class LocalGameplayRulesTests
         var complete=LocalQuestsRules.AdvanceDungeon(one,assets,new("run:room:actor2",200,LocalQuestDungeonEventKind.MonsterKilled,300),catalog);Check.Equal(0U,LocalQuestsRules.Remaining(complete,assets,q,catalog));
         var map=LocalQuestCatalog.Parse(101,MeetNpc.Replace("meet npc","clear map").Replace("100\n[/int data]","76126\n[/int data]")+"[dungeon info]\n3 -1\n[/dungeon info]\n");var mapCatalog=new QuestCatalog(map);
         Check.Equal(3,map.DestinationDungeons.Single());
+        var sideText=MeetNpc.Replace("[normal]","[side]").Replace("meet npc","condition under clear")
+            .Replace("[sub type]\n-1","[sub type]\n6").Replace("100\n[/int data]","100000002 -1 5\n[/int data]")
+            .Replace("1 90","96 99")+"[cant giveup]\n1\n";
+        var side=LocalQuestCatalog.Parse(12186,sideText);
+        var sideCatalog=new QuestCatalog(side);
+        var started=LocalQuestsRules.Accept(c with {Gameplay=Profile(),Level=99},assets,side,sideCatalog);
+        Check.True(!LocalQuestsRules.Abandon(started,side.Id,sideCatalog).Gameplay.Quests.Active.ContainsKey(side.Id));
+        Check.Throws<InvalidDataException>(()=>LocalQuestsRules.Abandon(started,side.Id,new QuestCatalog(side with {Grade="epic"})));
+        var levelled=started with {Level=100};
+        Check.True(LocalQuestsRules.IsCurrentDungeonCandidate(levelled,side,sideCatalog));
+        Check.Throws<InvalidDataException>(()=>LocalQuestsRules.Accept(levelled with {Gameplay=Profile()},assets,side,sideCatalog));
+        for(int i=0;i<5;i++)
+        {
+            var clear=new LocalQuestDungeonEvent($"dungeon-clear:{i}",100000002,LocalQuestDungeonEventKind.DungeonCleared);
+            Check.True(ReferenceEquals(levelled,LocalQuestsRules.AdvanceDungeon(levelled,assets,clear with {Kind=LocalQuestDungeonEventKind.RoomCleared},sideCatalog)));
+            levelled=LocalQuestsRules.AdvanceDungeon(levelled,assets,clear,sideCatalog);
+            Check.Equal((uint)(4-i),LocalQuestsRules.Remaining(levelled,assets,side,sideCatalog));
+            Check.True(ReferenceEquals(levelled,LocalQuestsRules.AdvanceDungeon(levelled,assets,clear,sideCatalog)));
+        }
+        Check.Throws<InvalidDataException>(()=>LocalQuestCatalog.Parse(12186,sideText.Replace("-1 5","-1 512")));
         var pending=LocalQuestsRules.Accept(c with {Gameplay=Profile()},assets,map,mapCatalog);
         foreach(var wrong in new[]{new LocalQuestDungeonEvent("wrong:dungeon",76126,LocalQuestDungeonEventKind.DungeonCleared),new("wrong:map",3,LocalQuestDungeonEventKind.RoomCleared,MapId:76127),new("wrong:destination",7,LocalQuestDungeonEventKind.RoomCleared,MapId:76126)})
             Check.True(ReferenceEquals(pending,LocalQuestsRules.AdvanceDungeon(pending,assets,wrong,mapCatalog)));

@@ -11,8 +11,9 @@ internal static class ExperienceItemProtocolTests
     private const ushort Sequence=0x3456;
     internal static readonly string Hash=new('A',64);
     internal static readonly byte[] Use=Convert.FromHexString("41000004030201591B000000000000");
-    internal static readonly byte[] Accepted=Convert.FromHexString("0141000004030201591B0000");
-    internal static readonly byte[] Rejected=Convert.FromHexString("0000000004030201591B0000");
+    // Same ACK44 envelope as 20261217-145343 frames 734–735, including the final zero U32.
+    internal static readonly byte[] Accepted=Convert.FromHexString("0141000004030201591B000000000000");
+    internal static readonly byte[] Rejected=Convert.FromHexString("0000000004030201591B000000000000");
     internal static LocalItemTemplate Template=>new(7001,LocalItemKind.Stackable,65,120,ushort.MaxValue,99,0,1,ushort.MaxValue,Hash);
     internal sealed class Catalog:ILocalExperienceItemCatalog
     {
@@ -41,7 +42,7 @@ internal static class ExperienceItemProtocolTests
     }
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
-        yield return("Experience item independent native15B use and12B accepted rejection vectors reject malformed input",Vectors);
+        yield return("Experience item independent native15B and padded16B use, exact16B ACK44 vectors reject malformed input",Vectors);
         yield return("Experience item Host44 intercept preserves potion fallback unrelated routes and request fields",Routes);
         yield return("Experience item Host town and dungeon projection replay refusal rejection lease loss and send failures",Projection);
         yield return("Experience item native44 real TCP SQLite once-only growth replay potion compatibility and reconnect",CommerceIntegrationTests.ExperienceItemTcp);
@@ -50,9 +51,10 @@ internal static class ExperienceItemProtocolTests
     {
         Check.Equal(15,Use.Length);var use=LocalPotionPackets.Read(Use);
         Check.Equal(new LocalPotionUseRequest(65,0,0x01020304,7001,0),use);
-        Check.Equal(12,Accepted.Length);Check.Equal(12,Rejected.Length);
+        Check.Equal(use,LocalPotionPackets.Read([..Use,0]));
+        Check.Equal(16,Accepted.Length);Check.Equal(16,Rejected.Length);
         Check.Bytes(Accepted,LocalPotionPackets.Accepted(use));Check.Bytes(Rejected,LocalPotionPackets.Rejected(use));
-        foreach(byte[] malformed in new[]{Use[..14],Use.Concat(new byte[]{0}).ToArray(),
+        foreach(byte[] malformed in new byte[][]{Use[..14],[..Use,1],[..Use,0,0],
             Convert.FromHexString("41000104030201591B000000000000"),Convert.FromHexString("41000000000000591B000000000000"),
             Convert.FromHexString("410000040302010000000000000000"),Convert.FromHexString("41000004030201FFFFFFFF00000000"),
             Convert.FromHexString("41000004030201591B000001000000")})
@@ -108,7 +110,7 @@ internal static class ExperienceItemProtocolTests
         BinaryPrimitives.WriteUInt32LittleEndian(opaque.AsSpan(3),0xAABBCCDD);
         await handlers.Experience.HandleAsync(Packet(44,opaque),context,default);
         Check.Equal(new LocalExperienceItemCommand(Sequence,ushort.MaxValue,0,0xAABBCCDD,7001),owner.Commands.Last());
-        foreach(byte[] malformed in new[]{Use[..14],Use.Concat(new byte[]{0}).ToArray()})
+        foreach(byte[] malformed in new byte[][]{Use[..14],[..Use,1],[..Use,0,0]})
             await Check.ThrowsAsync<ProtocolException>(async()=>await handlers.Experience.HandleAsync(Packet(44,malformed),context,default));
         Check.Equal(2,owner.Commands.Count);Check.Equal(4,handlers.Inner.Calls);
     }

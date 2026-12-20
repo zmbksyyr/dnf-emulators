@@ -3,12 +3,20 @@ using System.Globalization;
 
 namespace Serve100.Game;
 
-public enum LocalExperienceItemKind { Fixed,Percent,Table }
+public enum LocalExperienceItemKind { Fixed,Percent,Table,QuestGrowth }
+public sealed record LocalQuestGrowthState(uint Percent,byte MaximumLevel,long ExpiresAt,long Day,
+    ImmutableDictionary<uint,byte> Uses);
+public sealed partial record LocalGameplayProfile
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public LocalQuestGrowthState? QuestGrowth {get;init;}
+}
 public sealed record LocalExperienceBand(byte MinimumLevel,byte MaximumLevel,uint Amount);
 public sealed record LocalExperienceItemDefinition(LocalItemTemplate Template,LocalExperienceItemKind Kind,uint Value,
     ImmutableArray<LocalExperienceBand> Bands,byte MaximumLevel,uint CooldownMilliseconds,uint? CooldownGroup,
     ImmutableArray<string> UsablePlaces)
-{public ushort ImpossibleJobs {get;init;}public bool NativeBook {get;init;}public LocalSkillBookAward? SkillAward {get;init;}}
+{public ushort ImpossibleJobs {get;init;}public bool NativeBook {get;init;}public LocalSkillBookAward? SkillAward {get;init;}
+    public byte DailyLimit {get;init;}}
 public interface ILocalExperienceItemCatalog { LocalExperienceItemDefinition? GetExperienceItem(uint template); }
 public sealed record LocalExperienceItemCommand(ushort Sequence,ushort Slot,byte List,uint NativeReference,uint TemplateId,
     uint Reserved=0) : SessionCommand
@@ -27,6 +35,25 @@ public sealed record LocalExperienceItemPlan(LocalCharacter Character,LocalAsset
 
 public static class LocalExperienceItemRules
 {
+    // Quest growth has both effect and cooldown maintenance on revival.
+    // Ordinary potions still use their default 0/0/0 maintenance policy.
+    public static ImmutableDictionary<string,long> RevivalCooldowns(LocalGameplayProfile gameplay)
+    {
+        const string group="group:326";
+        var kept=ImmutableDictionary<string,long>.Empty;
+        return gameplay.QuestGrowth is {ExpiresAt:>0} drug&&gameplay.PotionCooldowns.GetValueOrDefault(group)==drug.ExpiresAt
+            ?kept.Add(group,drug.ExpiresAt):kept;
+    }
+
+    public static uint QuestExperience(LocalAccountPremium premium,LocalCharacter character,uint amount,DateTimeOffset now)
+    {
+        uint ordinary=LocalPremiumRules.GrowthExperience(premium,amount,now);
+        // The contract and drug add separate bonuses to the original quest award.
+        if(character.Gameplay.QuestGrowth is not {Percent:10 or 20 or 50,MaximumLevel:94 or 99} effect
+            ||effect.ExpiresAt<=now.ToUnixTimeMilliseconds()||character.Level>effect.MaximumLevel)return ordinary;
+        return (uint)Math.Min(uint.MaxValue,ordinary+(ulong)amount*effect.Percent/100);
+    }
+
     public static bool CanUse(LocalAccountSnapshot account,LocalDungeonState? run,LocalTownRecovery? recovery,
         LocalDungeonSettlementState? settlement=null)=>LocalPotionRules.CanUse(account,run,recovery,settlement);
 
@@ -87,6 +114,31 @@ public static class LocalExperienceItemRules
         if(cooldowns is null||cooldowns.Count>4096||cooldowns.Any(p=>p.Value<0||p.Key.Length>32||!ValidCooldownKey(p.Key)))
             throw new InvalidDataException("Saved consumable cooldown state is invalid");
         if(cooldowns.GetValueOrDefault(key)>now)throw new InvalidDataException("Experience item cooldown has not elapsed");
+        if(definition.Kind==LocalExperienceItemKind.QuestGrowth)
+        {
+            if(definition is not {CooldownGroup:326,CooldownMilliseconds:1800000,Value:10 or 20 or 50,
+                    MaximumLevel:94 or 99,DailyLimit:0 or 1,SkillAward:null,NativeBook:false})
+                throw new InvalidDataException("Invalid quest growth drug policy");
+            var previous=character.Gameplay.QuestGrowth;
+            // The drug survives death even when ordinary potion cooldowns reset.
+            if(previous?.ExpiresAt>now)throw new InvalidDataException("Quest growth drug is already active");
+            long day=LocalProgressionRules.DayKey(DateTimeOffset.FromUnixTimeMilliseconds(now));
+            if(previous?.Day>day)throw new InvalidDataException("Quest growth drug day moved backwards");
+            var uses=previous?.Day==day?previous.Uses:ImmutableDictionary<uint,byte>.Empty;
+            if(definition.DailyLimit!=0)
+            {
+                byte used=uses.GetValueOrDefault(template.TemplateId);
+                if(used>=definition.DailyLimit)throw new InvalidDataException("Quest growth drug daily limit reached");
+                uses=uses.SetItem(template.TemplateId,(byte)(used+1));
+            }
+            long until=checked(now+definition.CooldownMilliseconds);
+            cooldowns=cooldowns.Where(p=>p.Value>now).ToImmutableDictionary();
+            if(cooldowns.Count>=4096)throw new InvalidDataException("Consumable cooldown capacity is full");
+            var enhanced=character with {Gameplay=character.Gameplay with {PotionCooldowns=cooldowns.SetItem(key,until),
+                QuestGrowth=new(definition.Value,definition.MaximumLevel,until,day,uses)}};
+            return new(enhanced,LocalAssetsRules.PlanChange(account,before,[new(source.InstanceId,1,source)],[],new(),
+                nextCharacter:enhanced),0);
+        }
         if(definition.SkillAward is {} skill)
         {
             LocalSkillsRules.Validate(character.Gameplay.Skills);LocalSkillBuilds.Validate(character.Gameplay);

@@ -9,7 +9,8 @@ namespace Serve100.Host;
 /// <summary>Wire adaptation only. All account/character state is published by the existing session owner.</summary>
 public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScript, Func<int> gamePort,
     LocalChannelCatalog? channels=null,Func<int,int>? channelPort=null,RemoteAccounts? remoteAccounts=null,
-    LocalPartyWorld? world=null,ServerOptions? serverOptions=null,LocalPartyOptions? partyOptions=null) : IConnectionLifecycle, IDisposable
+    LocalPartyWorld? world=null,ServerOptions? serverOptions=null,LocalPartyOptions? partyOptions=null,
+    LocalDuelLobby? duelLobby=null) : IConnectionLifecycle, IDisposable
 {
     private readonly SemaphoreSlim _admission=new(1,1);
     private readonly byte[] _channelScript=channelScript;
@@ -21,6 +22,7 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
     // 外网多账号：连接时还不知道账号，等 1/1 带上登录令牌再准入。
     private readonly RemoteAccounts? _remoteAccounts=remoteAccounts;
     private readonly LocalPartyWorld? _world=world;
+    private readonly LocalDuelLobby? _duelLobby=duelLobby;
     private readonly ServerOptions? _serverOptions=serverOptions;
     private readonly LocalPartyOptions? _partyOptions=partyOptions;
     private readonly Dictionary<GameSession,uint> _routingKeys=new();
@@ -49,6 +51,7 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
     private static readonly bool NativeCodecProbe=Environment.GetEnvironmentVariable("SERVE100_NATIVE_CODEC_PROBE")=="1";
     // 组队副本只支持普通副本；带专属准入/资产事务的特殊副本仍需单人进入。
     private static bool PartyUnsupported(uint dungeon)=>dungeon is LocalWisdomRules.Dungeon or 100000005||LocalRubyCurse.Supported(dungeon)
+        ||LocalSirocoChallenge.Supported(dungeon)
         ||LocalStormLaneRules.Supported(dungeon)||LocalAbaddonRules.Supported(dungeon)||LocalGriefRules.Supported(dungeon)
         ||LocalGraveRules.Supported(dungeon);
     private const ushort NativeHandshakeOpcode=1554;
@@ -230,7 +233,7 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
         Weapon:c.Weapon is {} weapon ? new(weapon.TemplateId,weapon.QualitySeed,weapon.Durability) : null)
         {BuffSkill=c.Gameplay.BuffRegistration is {Skill:>0} buff&&c.Gameplay.Skills.Any(s=>s.Id==buff.Skill&&s.Level>0)?buff.Skill:(ushort)0,
             WeaponSkin=c.Gameplay.WeaponSkins?.Selected??0,
-            Worn=c.Worn.Select(LocalAssetsModule.EquipmentView).ToArray(),EquipmentSlotMask=(byte)(LocalEquipmentSlotRules.UnlockMask(c.Gameplay.Quests)|(c.Gameplay.AuraSkinUnlocked?8:0)|(c.Gameplay.PetSkinUnlocked?32:0)),
+            Worn=c.Worn.Select(LocalAssetsModule.EquipmentView).ToArray(),EquipmentSlotMask=(byte)(LocalEquipmentSlotRules.UnlockMask(c)|(c.Gameplay.AuraSkinUnlocked?8:0)|(c.Gameplay.PetSkinUnlocked?32:0)),
             RenamePending=LocalCharacterRenameRules.State(c).Pending,PurchasedRename=LocalCharacterRenameRules.State(c).PendingSource==LocalCharacterRenameRules.PurchaseSource});
     public static byte[] RosterBody(LocalAccountSnapshot account)
     {
@@ -248,7 +251,7 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
             };
         }
     }
-    private static byte[] Stats(LocalCharacterStats s)
+    internal static byte[] Stats(LocalCharacterStats s)
     {
         return LocalEntryPackets.Stats(new LocalStatsView(checked((uint)s.Get("hp_max")),checked((uint)s.Get("mp_max")),
             checked((ushort)s.Get("strength")),checked((ushort)s.Get("vitality")),checked((ushort)s.Get("intelligence")),checked((ushort)s.Get("spirit")),
@@ -372,7 +375,9 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                     var ping=LocalEntryPackets.ReadPingRequest(packet.Body);
                     var heartbeat=await context.Session.SubmitAsync(new LocalHeartbeatCommand(),token);
                     if(heartbeat.Outcome is not LocalEntryOutcome {Status:LocalEntryStatus.Heartbeat})throw new ProtocolException("Heartbeat from retired local account");
-                    await Reply(1715,LocalEntryPackets.PingAccepted(ping.Tick));return new("LocalPing");
+                    await Reply(1715,LocalEntryPackets.PingAccepted(ping.Tick));
+                    if(module._duelLobby!=null)await module._duelLobby.MoveAsync(context,packet.Sequence,token);
+                    return new("LocalPing");
                 case 35:
                     var position=LocalEntryPackets.ReadPositionRequest(packet.Body);
                     command=new LocalPositionCommand(position.X,position.Y,position.GridDirection,position.Speed);break;
@@ -559,7 +564,9 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                 // Native actor mode3 is an inspect response and opens personal info.
                 // Use the ordinary full actor update for ready-time synchronization.
                 case LocalEntryStatus.DuelReady:
-                    await Sync();await Notice(2,LocalActorProjection.Mode1(context,DuelView(),full:true));break;
+                    await Sync();await Notice(2,LocalActorProjection.Mode1(context,DuelView(),full:true));
+                    if(module._duelLobby!=null)await module._duelLobby.RefreshAsync(context,packet.Sequence,token);
+                    break;
                 case LocalEntryStatus.OculusLoading:
                 case LocalEntryStatus.TownLoading:
                     await Sync();var loading=TownView();
@@ -653,7 +660,9 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                             await module._world.ReturnToTownAsync(context.Session,View(townReturn),token);
                     }
                     break;
-                case LocalEntryStatus.DuelMovementObserved:break; // Same silent35/623 contract; session projection only.
+                case LocalEntryStatus.DuelMovementObserved:
+                    if(module._duelLobby!=null)await module._duelLobby.MoveAsync(context,packet.Sequence,token);
+                    break;
                 case LocalEntryStatus.RaidMovementObserved:
                 case LocalEntryStatus.OculusMovementObserved:break; // Channel position only; no native movement ACK.
                 case LocalEntryStatus.RaidAreaChanged:
@@ -665,7 +674,9 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                 case LocalEntryStatus.DuelAreaChanged:
                     var arcadeEntrance=DuelView();
                     await Notice(LocalEntryPackets.AreaOpcode,LocalEntryPackets.Area(arcadeEntrance));
-                    await Notice(LocalEntryPackets.TownOpcode,LocalEntryPackets.Town(arcadeEntrance));break;
+                    await Notice(LocalEntryPackets.TownOpcode,LocalEntryPackets.Town(arcadeEntrance));
+                    if(module._duelLobby!=null)await module._duelLobby.RefreshAsync(context,packet.Sequence,token);
+                    break;
                 case LocalEntryStatus.DungeonMotionObserved:break; // Dungeon motion must not overwrite the durable town return point.
                 case LocalEntryStatus.MotionSaved: // Fixed fae623 has no gameplay reply.
                     if(module._world!=null&&context.ChannelId==19&&packet.Body.Length>=7)

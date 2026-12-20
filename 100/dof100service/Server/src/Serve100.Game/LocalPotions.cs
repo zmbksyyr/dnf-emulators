@@ -58,12 +58,17 @@ public sealed record LocalPotionDefinition(uint TemplateId,string ResourceHash,b
     // Transient self attributes and their native timer remain client-owned in
     // delegated combat. Never convert these raw values into saved base Stats.
     public LocalPotionNativeSelfStatChanges? NativeSelfStatChanges {get;init;}
+    public LocalRaidAttackBuff? NativeRaidAttack {get;init;}
     public LocalPotionNativeApcSummon? NativeApcSummon {get;init;}
     public ImmutableHashSet<uint> Dungeons { get; init; }=ImmutableHashSet<uint>.Empty;
     public byte? WeeklyDeletionDay { get; init; }
     public LocalPotionNativeSelfStats? NativeSelfStats { get; init; }
 }
-public interface ILocalPotionCatalog { LocalPotionDefinition? GetPotion(uint template); }
+public interface ILocalPotionCatalog
+{
+    LocalPotionDefinition? GetPotion(uint template);
+    uint DungeonLimit(uint template,uint dungeon)=>0;
+}
 public sealed partial record LocalGameplayProfile
 {
     // A missing PVF group is item-specific. Group 0 is a real shared group.
@@ -72,14 +77,24 @@ public sealed partial record LocalGameplayProfile
 public sealed record LocalPotionUseCommand(ushort Sequence,ushort Slot,byte List,uint NativeReference,uint TemplateId,uint Reserved=0) : SessionCommand;
 public enum LocalPotionStatus { Used,Replay,Rejected,LeaseLost,PersistenceFailure }
 public sealed record LocalPotionReplay(string Scene,LocalPotionUseCommand Request,long Revision,long AccountRevision) : IModuleState;
+public sealed record LocalDungeonPotionUses(Guid RunId,uint Dungeon,uint Used) : IModuleState;
 public sealed record LocalPotionOutcome(LocalPotionStatus Result,LocalAccountSnapshot Account,LocalAssetsSnapshot? Assets,
     string? Reason=null,bool Apply=false,LocalPotionReplay? Replay=null) : IModuleOutcome
 {
     public string Status=>Result.ToString();
     public bool PetFed {get;init;}
     public LocalDungeonState? SummonRun {get;init;}
-    public ImmutableArray<IModuleState> StateChanges=>Apply&&Assets is not null&&Replay is not null
-        ?SummonRun is null?[Account,Assets,Replay]:[Account,Assets,Replay,SummonRun]:[];
+    public LocalDungeonPotionUses? DungeonUses {get;init;}
+    public ImmutableArray<IModuleState> StateChanges
+    {
+        get
+        {
+            if(!Apply||Assets is null||Replay is null)return [];
+            ImmutableArray<IModuleState> states=[Account,Assets,Replay];
+            if(SummonRun is not null)states=states.Add(SummonRun);
+            return DungeonUses is null?states:states.Add(DungeonUses);
+        }
+    }
 }
 public sealed record LocalPotionPlan(LocalCharacter Character,LocalAssetsSnapshot Assets);
 
@@ -124,7 +139,14 @@ public static class LocalPotionRules
             ||definition.Dungeons is null||!definition.Dungeons.SetEquals(definition.TemplateId is 10313330 or 10313331 or 10313949
                 ?new uint[]{100000007,100002669}:new uint[]{400000389})))
             throw new InvalidDataException("Native Oculus stat potion differs from its complete matched resource effect");
-        if(definition.Dungeons is null||definition.Dungeons.Count>2||definition.Dungeons.Any(id=>id is 0 or uint.MaxValue)
+        var raidScope=LocalRaidPotions.Dungeons(definition.TemplateId);
+        if(definition.NativeRaidAttack!=LocalRaidPotions.Attack(definition.TemplateId)
+            ||definition.NativeRaidAttack is not null&&(definition.Hp is not null||definition.Mp is not null
+                ||definition.NativeAnyStatusRecoveryLevel is not null||definition.NativeSelfStatusRecovery is not null
+                ||definition.NativeSelfStatChanges is not null||definition.NativeApcSummon is not null))
+            throw new InvalidDataException("Raid attack potion differs from its native effect");
+        if(definition.Dungeons is null||(raidScope is null?definition.Dungeons.Count>2:!raidScope.SetEquals(definition.Dungeons))
+            ||definition.Dungeons.Any(id=>id is 0 or uint.MaxValue)
             ||!definition.Dungeons.IsEmpty&&(run is null||!LocalRevivalRules.Active(account,run)||run.Death is not null
                 ||run.DungeonCleared||run.Definition is null||!definition.Dungeons.Contains(run.Definition.Id)
                 ||run.Room is not {} room||!run.InitializedRooms.Contains((room.X,room.Y))
@@ -132,7 +154,7 @@ public static class LocalPotionRules
             throw new InvalidDataException("Potion requires its resource-authorized live dungeon");
         if(now<=0||use.List!=0||use.Reserved!=0||use.NativeReference==0||use.TemplateId!=definition.TemplateId
             ||!townEffect&&definition.Hp is null&&definition.Mp is null&&definition.NativeSelfStats is null&&definition.NativeAnyStatusRecoveryLevel is null
-                &&definition.NativeSelfStatusRecovery is null&&definition.NativeSelfStatChanges is null&&definition.NativeApcSummon is null
+                &&definition.NativeSelfStatusRecovery is null&&definition.NativeSelfStatChanges is null&&definition.NativeApcSummon is null&&definition.NativeRaidAttack is null
             ||definition.NativeApcSummon is {} summon&&(!summon.Supported||definition.Hp is not null||definition.Mp is not null
                 ||definition.NativeAnyStatusRecoveryLevel is not null||definition.NativeSelfStatusRecovery is not null||definition.NativeSelfStatChanges is not null||definition.NativeSelfStats is not null)
             ||definition.NativeSelfStatChanges is {} ordinaryStats&&!ValidNativeSelfStats(ordinaryStats)
@@ -252,6 +274,22 @@ public sealed class LocalPotionExecutor(ILocalAssetsStore store,ILocalPotionCata
                 &&replay.Revision==assets.Revision&&replay.AccountRevision==assets.AccountRevision)
                 return Reject(LocalPotionStatus.Replay,"Already applied; do not execute the native potion callback twice");
             var definition=catalog.GetPotion(use.TemplateId)??throw new InvalidDataException("Potion resource is unavailable or requires unsupported effects");
+            LocalDungeonPotionUses? dungeonUses=null;
+            if(run?.Definition is {} dungeon&&LocalRevivalRules.Active(account,run))
+            {
+                uint maximum=catalog.DungeonLimit(use.TemplateId,dungeon.Id);
+                if(maximum>0)
+                {
+                    // All listed potions share the same counter across rooms. A new
+                    // entry gets a new RunId. Only the committed outcome publishes it.
+                    var prior=context.Snapshot.Get<LocalDungeonPotionUses>();
+                    uint used=prior?.RunId==run.RunId&&prior.Dungeon==dungeon.Id?prior.Used:0;
+                    if(used>=maximum)return Reject(LocalPotionStatus.Rejected,"Dungeon potion limit reached");
+                    dungeonUses=new(run.RunId,dungeon.Id,used+1);
+                }
+            }
+            if(definition.NativeRaidAttack is not null&&(!clientDelegatedCombatEnabled||run is null||run.InCinematicLayer))
+                return Reject(LocalPotionStatus.Rejected,"Raid attack potion requires delegated combat in a battle room");
             if(definition.NativeApcSummon is not null&&(!clientDelegatedCombatEnabled||run is null
                 ||!LocalRevivalRules.Active(account,run)||run.InCinematicLayer))
                 return Reject(LocalPotionStatus.Rejected,"APC summon requires a loaded combat dungeon with local delegated combat enabled");
@@ -267,7 +305,8 @@ public sealed class LocalPotionExecutor(ILocalAssetsStore store,ILocalPotionCata
                 LocalPreparedGameplayProof.Validate(write,account,assets,plan.Character,plan.Assets);
                 var next=write.ProposedAccount;var items=write.ProposedAssets;
                 var saved=new LocalPotionReplay(scene,use,items.Revision,items.AccountRevision);
-                var success=new CommandEffect("LocalPotion",new LocalPotionOutcome(LocalPotionStatus.Used,next,items,Apply:true,Replay:saved){SummonRun=summonRun});
+                var success=new CommandEffect("LocalPotion",new LocalPotionOutcome(LocalPotionStatus.Used,next,items,Apply:true,Replay:saved)
+                    {SummonRun=summonRun,DungeonUses=dungeonUses});
                 return new("LocalPotion",Prepared:new LocalDungeonPreparedEffect(write,success,Reject(LocalPotionStatus.PersistenceFailure,"Commit rolled back")));
             }
             catch{write.Dispose();throw;}

@@ -104,16 +104,17 @@ public static partial class LocalWisdomRules
     public static bool TryEntryDebits(LocalAssetsSnapshot assets,uint count,ImmutableArray<LocalWisdomPass> passes,out ImmutableArray<LocalAssetDebit> debits)
     {
         if(count==0)throw new InvalidDataException("Wisdom ticket cost is absent");
+        long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        var usable=LocalItemRules.All(assets).Where(item=>item.Location==0&&!item.Attributes.Locked
+            &&(item.Attributes.ExpiresAt is null||item.Attributes.ExpiresAt>now)).OrderBy(item=>item.Slot).ToArray();
         if(!passes.IsDefault)
             foreach(var pass in passes)
             {
-                var source=LocalItemRules.All(assets).Where(item=>item.Location==0&&item.Template.TemplateId==pass.Item&&item.Count>=pass.Count
-                    &&!item.Attributes.Locked&&(item.Attributes.ExpiresAt is null||item.Attributes.ExpiresAt>DateTimeOffset.UtcNow.ToUnixTimeSeconds()))
-                    .OrderBy(item=>item.Slot).FirstOrDefault();
+                var source=usable.FirstOrDefault(item=>item.Template.TemplateId==pass.Item&&item.Count>=pass.Count);
                 if(source is not null){debits=[new(source.InstanceId,pass.Count,source)];return true;}
             }
         var result=ImmutableArray.CreateBuilder<LocalAssetDebit>();uint remaining=count;
-        foreach(var item in LocalItemRules.All(assets).Where(item=>item.Location==0&&item.Template.TemplateId==Ticket).OrderBy(item=>item.Slot))
+        foreach(var item in usable.Where(item=>item.Template.TemplateId==Ticket))
         {
             uint take=Math.Min(remaining,item.Count);if(take==0)break;
             result.Add(new(item.InstanceId,take,item));remaining-=take;

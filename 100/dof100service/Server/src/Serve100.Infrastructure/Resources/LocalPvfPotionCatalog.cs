@@ -5,11 +5,15 @@ using Serve100.Game;
 
 namespace Serve100.Infrastructure.Resources;
 
-public sealed class LocalPvfPotionCatalog : ILocalPotionCatalog
+public sealed partial class LocalPvfPotionCatalog : ILocalPotionCatalog
 {
     private readonly Lazy<LocalWisdomPotionCatalog>? _wisdom;
     public LocalPvfPotionCatalog(){}
-    internal LocalPvfPotionCatalog(CommerceResourceTexts resources)=>_wisdom=new(()=>LocalWisdomPotionCatalog.From(resources));
+    internal LocalPvfPotionCatalog(CommerceResourceTexts resources)
+    {
+        _wisdom=new(()=>LocalWisdomPotionCatalog.From(resources));
+        _limits=new(()=>ReadLimits(resources.OptionalText("etc/stackabledungeonlimit.etc")));
+    }
     private ImmutableDictionary<uint,LocalPotionDefinition> _definitions=ImmutableDictionary<uint,LocalPotionDefinition>.Empty;
     private static readonly HashSet<string> Allowed=new(StringComparer.Ordinal)
     {
@@ -46,6 +50,7 @@ public sealed class LocalPvfPotionCatalog : ILocalPotionCatalog
             else parsed=Parse(template,definition);
         }
         catch(InvalidDataException){return false;}
+        if(_limits is not null)_=_limits.Value;
         if(_definitions.TryGetValue(template.TemplateId,out var old)&&old!=parsed)
             throw new InvalidDataException("Prepared potion resource changed during catalog preparation");
         _definitions=_definitions.SetItem(template.TemplateId,parsed);return true;
@@ -55,6 +60,8 @@ public sealed class LocalPvfPotionCatalog : ILocalPotionCatalog
         if(!LocalItemRules.ValidTemplate(template)||template.Kind!=LocalItemKind.Stackable||template.FirstBagSlot!=65)
             throw new InvalidDataException("Potion requires a valid ordinary consumable template");
         var script=new GiftResourceScript(definition);
+        if(LocalRaidPotions.Dungeons(template.TemplateId) is {} raidScope)
+            return ParseRaid(template,script,raidScope);
         if(LocalUpgradePotionCatalog.IsCandidate(script.Section("stackable type")))return LocalUpgradePotionCatalog.Parse(template,definition,script);
         bool nativePercent=template.TemplateId is 1085 or 6500 or 6501;
         // Finish-point price belongs to acquisition; the verified native use
@@ -249,7 +256,8 @@ public sealed class LocalPvfPotionCatalog : ILocalPotionCatalog
             // Factory039E35D0 ->039E71D1 installs the item8-specific vtable.
             // Its use035B5020 grants actor maxHP/maxMP * float0.3 for1000ms.
             // These constants come from code; do not infer missing effects from display text.
-            if(script.Section("stackable type")!="`[waste]` 0"||hp is not null||mp is not null||statusRecovery is not null||specificRecovery is not null||nativeStats is not null)
+            if(script.Section("stackable type")!="`[waste]` 0"||hp is not null||mp is not null||statusRecovery is not null||specificRecovery is not null||nativeStats is not null
+                ||Number("cool time",0)!=10000||Number("cooltime group",0)!=2)
                 throw new InvalidDataException("Native built-in potion8 has an incompatible resource effect layout");
             hp=new(true,30,1000){NativeFloatPercent=true,NativeWideMaximum=true};
             mp=new(true,30,1000){NativeFloatPercent=true};
@@ -261,6 +269,9 @@ public sealed class LocalPvfPotionCatalog : ILocalPotionCatalog
             // Vtable07EE22F8+310 ->035B4BD0 uses fields9E0/9E4/9E8.
             string expectedType=template.TemplateId==1085?"`[waste]` 0":"`[waste]` 1";
             if(script.Section("stackable type")!=expectedType||hp is not null||mp is not null
+                ||(template.TemplateId==1085
+                    ?Number("cool time",0)!=0||script.Fields.Any(f=>f.Name=="cooltime group")
+                    :!finishPrice||Number("cool time",0)!=10000||Number("cooltime group",0)!=(template.TemplateId==6500?1u:2u))
                 ||statusRecovery is not null||specificRecovery is not null||nativeStats is not null)
                 throw new InvalidDataException("Native percent potion has an incompatible resource effect layout");
             var recovery=new LocalPotionRecovery(true,template.TemplateId==1085?30:50,100)

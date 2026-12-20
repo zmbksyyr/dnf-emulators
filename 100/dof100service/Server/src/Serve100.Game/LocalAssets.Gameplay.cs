@@ -50,6 +50,8 @@ public static partial class LocalAssetsRules
         var source=rows.SingleOrDefault(x=>x.Location==request.SourceList && x.Slot==request.SourceSlot);
         ushort destination=request.DestinationSlot;
         bool automatic=destination==ushort.MaxValue;
+        bool cargoTransfer=request.SourceList!=request.DestinationList && request.SourceList is 0 or 2 or 12
+            && request.DestinationList is 0 or 2 or 12;
         if(destination==ushort.MaxValue)
         {
             if(source is null || request.DestinationList==3 || request.DestinationTemplate!=0)
@@ -60,9 +62,8 @@ public static partial class LocalAssetsRules
             var merge=request.Count>0?rows.Where(x=>x.Location==request.DestinationList
                 && (x.Slot>=first && x.Slot<=last || request.SourceList is 2 or 12 && request.DestinationList==0
                     && CargoMergeSlot(source.Template,request.DestinationList,x.Slot,first,last))
-                && x.InstanceId!=source.InstanceId && LocalItemRules.Stack(source,x)
-                && (request.SourceList!=request.DestinationList && request.SourceList is 0 or 2 or 12
-                    && request.DestinationList is 0 or 2 or 12?x.Count<x.Template.StackLimit:request.Count<=x.Template.StackLimit-x.Count))
+                && x.InstanceId!=source.InstanceId && (cargoTransfer?CargoStack(source,x):LocalItemRules.Stack(source,x))
+                && (cargoTransfer?x.Count<x.Template.StackLimit:request.Count<=x.Template.StackLimit-x.Count))
                 .OrderBy(x=>x.Slot).FirstOrDefault():null;
             int free=merge?.Slot??Enumerable.Range(first,last-first+1).FirstOrDefault(n=>rows.All(x=>x.Location!=request.DestinationList||x.Slot!=n),-1);
             if(free<0)throw new InvalidDataException("Destination container is full");destination=checked((ushort)free);
@@ -74,8 +75,7 @@ public static partial class LocalAssetsRules
         // for compatibility/capacity. It cannot authorize an unrelated swap.
         uint sourceSlotHint=request.SourceList==0 && destination is 1 or 2?destination:
             rows.SingleOrDefault(x=>x.Location==request.SourceList&&x.Slot==destination)?.Template.TemplateId??0;
-        bool cargoHint=request.Count>0 && request.SourceList!=request.DestinationList
-            && request.SourceList is 0 or 2 or 12 && request.DestinationList is 0 or 2 or 12
+        bool cargoHint=request.Count>0 && cargoTransfer
             && request.DestinationStack==0 && request.DestinationTemplate==sourceSlotHint
             && source is not null;
         // Native count1 unequip sends sourceTemplate=0 for the bag slot the
@@ -90,7 +90,7 @@ public static partial class LocalAssetsRules
             || !automatic && !cargoHint && (target?.Template.TemplateId??0)!=request.DestinationTemplate
             || source is null && target is null || request.DestinationStack!=0 && request.DestinationStack!=target?.Count)
             throw new InvalidDataException("Move templates or destination count do not match the complete current snapshot");
-        if(cargoHint && target is not null && !LocalItemRules.Stack(source!,target))
+        if(cargoHint && target is not null && !CargoStack(source!,target))
         {
             // The native count>0 cargo ACK can move into an empty slot or add
             // to a compatible stack; it cannot swap unrelated occupied rows.
@@ -116,7 +116,8 @@ public static partial class LocalAssetsRules
             var moved=row with {Location=list,Slot=slot};
             if(!LocalItemRules.Position(moved,before) || list==0&&LocalMedalInventory.IsMedal(row.Template)
                 || list==0 && !LocalSharedMaterialRules.IsShared(moved) && slot>LocalItemRules.BagLastSlot(moved,before)
-                || list==3 && (row.Attributes.HasUnidentifiedAmplification
+                || list==3 && (!LocalEquipmentSlotRules.CanWear(account.Selected!,slot)
+                || row.Attributes.HasUnidentifiedAmplification
                 || !LocalPremiumRules.AllowsLevel(account,row.Template.MinimumLevel,LocalPremiumRules.Eligible(row.Template),
                     DateTimeOffset.FromUnixTimeSeconds(now),allowPremium)
                 || (row.Template.UsableJobs&(1<<account.Selected!.Job))==0
@@ -160,9 +161,8 @@ public static partial class LocalAssetsRules
         {
             if(source is null || count>source.Count)throw new InvalidDataException("Move quantity exceeds its current source");
             Position(source,request.DestinationList,destination);
-            if(source.Template.Kind==LocalItemKind.Stackable && request.SourceList!=request.DestinationList
-                && request.SourceList is 0 or 2 or 12 && request.DestinationList is 0 or 2 or 12
-                && (target is null || LocalItemRules.Stack(source,target)))
+            if(source.Template.Kind==LocalItemKind.Stackable && cargoTransfer
+                && (target is null || CargoStack(source,target)))
             {
                 (destination,acknowledgedCount)=MergeCargoStacks(rows,before,source,target,request,destination,Position);
             }

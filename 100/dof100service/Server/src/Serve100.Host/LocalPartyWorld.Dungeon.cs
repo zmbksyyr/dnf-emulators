@@ -89,7 +89,7 @@ public sealed partial class LocalPartyWorld
                 return;
             }
             var followers=party.Members.Where(m=>m!=leader&&Usable(m)&&m.Dungeon is null&&m.Mailbox is not null).ToArray();
-            if(followers.Length==0)return;
+            if(followers.Length==0||definition.PartyLimit>0&&followers.Length+1>definition.PartyLimit)return;
             var dungeonRun=new PartyDungeonRun(run.RunId);
             dungeonRun.Members.Add(leader.Id);leader.Dungeon=dungeonRun;
             byte count=checked((byte)(followers.Length+1));

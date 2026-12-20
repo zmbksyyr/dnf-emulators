@@ -4,9 +4,9 @@ namespace DnfConsole;
 
 /// <summary>
 /// 主窗口：整窗壁纸 + 毛玻璃。左菜单 / 中间内容 / 右边缘“日志”小签（点开是浮层抽屉，自动收起）。
-/// 菜单：首页、账号、工具（占位）、设置、公网（占位）。
+/// 菜单：首页、账号、工具、设置、公网（占位）。
 /// </summary>
-internal sealed class MainForm : Form, IPrompt
+internal sealed partial class MainForm : Form, IPrompt
 {
     readonly Core _core;
     readonly Backdrop _backdrop = new() { Dock = DockStyle.Fill };
@@ -508,7 +508,6 @@ internal sealed class MainForm : Form, IPrompt
         return page;
     }
 
-    static Control BuildTools() => Placeholder("占位，暂未开放。", "存档备份", "城镇陪练");
     static Control BuildPublic() => Placeholder("公网模式占位，暂未开放。现在只支持本机单机。");
 
     Control BuildSettings()

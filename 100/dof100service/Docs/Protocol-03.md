@@ -76,6 +76,12 @@ C2S/Game/class1/opcode393包体恰为4字节：equipmentSlot:U16、scrollSlot:U1
 
 本服确定提交后先NOTI14绝对更新金币与目标119字节行，再发class1/393成功体`01`；拒绝使用公共结果/错误前缀`00 00 00`，不扣费。03A41FD2/03A4201E确认公共U8结果与失败U16错误；匹配运行时393没有专用class1回调，结果窗口03253740从库存取装备。该通知顺序是依据消费者设计的本服方案，没有冒充原版成功抓包；客户端UI仍NOT_OBSERVED。抽取参数与临时策略边界见[装备](Modules/Equipment-01.md#魔法封印解除)。
 
+### 魔法封印属性变换429
+
+37.9.13 发送函数 03B49E80～03B49EC8 写入 U16 装备槽、U16 固定 0、U8 词条下标。实测槽 41 第一条为 `29 00 00 00 00`，原生补零后共 16 字节。C429 按 5 字节探测，保留末尾的零下标。
+
+库存读取 032F162E～032F169C 保留原始三组数组，0x52 为被替换的下标，0x53 为变换结果的附加字节，0x54～0x56 为新编号及两个比例。本服将 0x53 用作变换种子。成功后先发 N14 金币及装备绝对值，再发 ACK429 `01`。拒绝返回 `00 13 00`。TCP、SQLite、重放、重连回归见 `MagicSealModifyTcp`，尚无原服成功回包样本。
+
 ## 米娅通讯器507
 
 仅接入米娅通讯器10312154的原生action239。[LocalCommunicatorPackets](../Server/src/Serve100.Protocol/LocalCommunicatorPackets.cs)解析C2S/Game/class1/opcode507的19字节解码包体：slot:U16、list:U8、reserved:U32、action:U32、argument0:U32、argument1:U32，偏移依次为0、2、3、7、11、15。list/reserved/argument0/argument1必须0、action必须239；无command echo，不接受44或510作为别名，也不按此格式开放其他507 action。

@@ -63,6 +63,8 @@ internal sealed partial class TownRouteCatalog : ILocalTownRoutes
     public TownRouteCatalog(PvfResourceProvider resources) => _resources = resources ?? throw new ArgumentNullException(nameof(resources));
     private TownRouteCatalog(Snapshot snapshot) => _snapshot = snapshot;
     public int Prepare() => Current().Areas.Count;
+    internal ImmutableHashSet<int> DungeonGates => Current().Areas.Values
+        .Select(area=>area.DungeonGate).OfType<int>().Where(gate=>gate>=0).ToImmutableHashSet();
     public int TownCount => Current().Towns;
     public int DeclaredAreaCount => Current().DeclaredAreas;
     public int DeclaredRouteCount => Current().DeclaredRoutes;
@@ -588,6 +590,9 @@ internal sealed partial class TownRouteCatalog : ILocalTownRoutes
     public LocalTownPoint? LoginRoomReturnPoint(LocalCharacter character)
     {
         var snapshot=Current();
+        if(character is {Town:38,Area:0 or 1,RoomReturnPoint:{Town:76,Area:0,Direction:<=7} ship}
+            &&snapshot.RoomReturns.ContainsKey(new(76,0))&&Position(snapshot,new(76,0),character.Level,ship.X,ship.Y,character))
+            return ship;
         var origin=IsRoom(character.Town,character.Area)||!RecordsRoomReturnFrom(character.Town,character.Area)
             ?character.RoomReturnPoint:LocalTownRules.Point(character);
         if(origin is null)return null; // An untouched room already has its native default exit.

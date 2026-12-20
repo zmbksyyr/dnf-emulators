@@ -34,9 +34,9 @@ internal static class SeriaExchangeTests
     {
         var catalog=Catalog();var offer=catalog.SeriaExchange??throw new Exception(string.Join(";",catalog.MerchantGaps));
         Check.Equal(32u,offer.Cost);Check.Equal(1u,offer.Limit);Check.True(offer.Material.AccountCommonInventory);
-        Check.True(offer.Material.FatigueTimeMonthlyDeletion);Check.Equal(1918159200L,offer.Product.ResourceExpiration!.Value);
+        Check.True(offer.Material.FatigueTimeMonthlyDeletion);Check.Equal((long)int.MaxValue,offer.Product.ResourceExpiration!.Value);
         Check.True(catalog.TemplateIds.Contains(490709686));Check.True(catalog.TemplateIds.Contains(490709560));
-        foreach(string changed in new[]{Product.Replace("32","31"),Product.Replace("daily","weekly"),Product+"[price]\n1\n",Product+"[unknown metadata]\n1\n"})
+        foreach(string changed in new[]{Product.Replace("32","31"),Product.Replace("daily","weekly"),Product.Replace("2030-10-14","2030-10-15"),Product+"[price]\n1\n",Product+"[unknown metadata]\n1\n"})
             Check.True(Catalog(product:changed).SeriaExchange is null);
         Check.True(Catalog(shop:Shop+"[activation condition]\n1\n").SeriaExchange is null);
         Check.True(Catalog(shop:Shop.Replace("490709560","490708123")).SeriaExchange is null);
@@ -54,7 +54,13 @@ internal static class SeriaExchangeTests
     private static async Task Storage()
     {
         var catalog=Catalog();var offer=catalog.SeriaExchange!;var f=await QuestCinematicTests.Fixture.Create("seria-exchange");
-        var now=new DateTimeOffset(2026,10,23,16,0,0,TimeSpan.FromHours(8));await SeedCoins(f,offer,now);
+        // Debits also check UTC wall time. Keep both simulated purchase days
+        // inside one future coin month, including runs on a reset boundary.
+        var local=DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(8));
+        var now=new DateTimeOffset(local.Year,local.Month,2,16,0,0,local.Offset).AddMonths(1);
+        await SeedCoins(f,offer,now);
+        var expiry=new DateTimeOffset(now.Year,now.Month,1,6,0,0,now.Offset).AddMonths(1);
+        Check.Equal(expiry.ToUnixTimeSeconds(),f.Assets.Items.Single().Attributes.ExpiresAt!.Value);
         var request=new LocalNpcBuyCommand(170,490709686,1,2,15);var proof=new LocalSeriaExchangeProof(request,now);
         var before=f.Assets;var next=LocalSeriaExchangeRules.Plan(f.Account,before,proof,catalog);
         Check.Equal(32u,next.Items.Single(r=>r.Location==45).Count);Check.Equal(1u,next.CashPurchases[LocalSeriaExchangeRules.Counter].Count);

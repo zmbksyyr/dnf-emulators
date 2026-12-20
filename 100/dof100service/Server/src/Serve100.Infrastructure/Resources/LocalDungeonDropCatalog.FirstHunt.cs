@@ -15,8 +15,7 @@ public sealed partial class LocalDungeonDropCatalog
         // it is not a first-hunt drop source and must not alias those floors.
         var rows=definitions.Where(d=>!LocalGraveRules.Supported(d.Id))
             .Take(MaximumDefinitions+1).OrderBy(d=>d.Id).ThenBy(d=>d.MazeIndex).ToImmutableArray();
-        if(rows.IsEmpty||rows.Length>MaximumDefinitions||rows.Any(d=>!HashValid(d.ResourceHash)
-            ||d.ResourceVariant!=0&&d.Id!=LocalWisdomRules.Dungeon&&!LocalRubyCurse.Supported(d.Id)))
+        if(rows.IsEmpty||rows.Length>MaximumDefinitions||rows.Any(d=>!HashValid(d.ResourceHash)||!KnownVariant(d)))
             throw new InvalidDataException("First-hunt source identity or preparation capacity is invalid");
         // Different quest qualifications may reference the same prepared maze.
         // Preserve every exact candidate, but never merge different resources.

@@ -53,11 +53,15 @@ public static class LocalAwakeningMaterialDropRules
     public static void ValidateCommitted(LocalDungeonState run,LocalDungeonMonster monster,
         LocalDungeonDeathReceiptInput input,LocalDungeonDeathReceiptResult result)
     {
+        // Match the C39 writer. A designated-difficulty dungeon can award
+        // monster drops without a clear-card pool. Even a zero-win roll records
+        // the ground source hash when the catalog participated.
+        bool groundAllowed=run.Definition!.AllowsOrdinaryMonsterDrops;
         if(result.MaterialPolicy is not {} proof)
         {
             // Preserve the historical null grammar and its narrower v1 source
             // qualification; old receipts cannot acquire the new level policy.
-            if(!run.Definition!.UsesOrdinaryRewards&&(result.Drops.Any(drop=>!IsSealReward(drop.Reward)
+            if(!groundAllowed&&(result.Drops.Any(drop=>!IsSealReward(drop.Reward)
                     ||drop.Reward.Template!.TemplateId!=ItemForLevel(monster.Level))
                 ||result.DropRuleHash.Length!=0&&(input.Source!=LocalDungeonCombatRules.Source||input.Version!=LocalDungeonCombatRules.Version
                     ||!LegacyEligible(run,monster))))
@@ -70,7 +74,7 @@ public static class LocalAwakeningMaterialDropRules
             ||proof.FirstDrop<0||proof.Count<0||proof.Count>3||proof.FirstDrop>result.Drops.Length
             ||proof.Count!=result.Drops.Length-proof.FirstDrop||proof.MaterialHash is not {Length:64}
             ||proof.OrdinaryHash is null||!proof.MaterialHash.All(Uri.IsHexDigit)
-            ||!run.Definition!.UsesOrdinaryRewards&&(proof.FirstDrop!=0||proof.OrdinaryHash.Length!=0)
+            ||!groundAllowed&&(proof.FirstDrop!=0||proof.OrdinaryHash.Length!=0)
             ||proof.FirstDrop>0&&proof.OrdinaryHash.Length==0
             // The same intact item can legitimately be selected by the
             // ordinary and world channels. Its type does not identify origin;

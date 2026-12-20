@@ -3,8 +3,8 @@ using System.Buffers.Binary;
 namespace Serve100.Protocol;
 
 /// <summary>
-/// Observed 8-byte item-protection request: list byte, slot U16 and a zero tail.
-/// Only the captured list0 equipment-slot operation is interpreted by the Host.
+/// C267/C705 use 8 bytes and C268 uses 16. Each starts with a list byte and a
+/// U16 slot followed by a zero tail.
 /// </summary>
 public sealed record LocalItemProtectionRequest(byte List,ushort Slot);
 // 0 clears the native equipment lock, 1 sets it, 2 is the timed unlock-pending state.
@@ -14,15 +14,17 @@ public static class LocalItemProtectionPackets
 {
     public const ushort EquipmentLockOpcode=267,PositionLockOpcode=705,StateChangedOpcode=251,EquipmentUnlockedOpcode=268;
 
-    public static LocalItemProtectionRequest Read(ReadOnlySpan<byte> body)
+    public static LocalItemProtectionRequest Read(ReadOnlySpan<byte> body)=>Read(body,8);
+    public static LocalItemProtectionRequest ReadUnlock(ReadOnlySpan<byte> body)=>Read(body,16);
+    private static LocalItemProtectionRequest Read(ReadOnlySpan<byte> body,int size)
     {
-        if(body.Length!=8)throw new ProtocolException("Item protection request must be 8 bytes");
+        if(body.Length!=size)throw new ProtocolException($"Item protection request must be {size} bytes");
         if(body[3..].IndexOfAnyExcept((byte)0)>=0)throw new ProtocolException("Item protection request tail must be zero");
         return new(body[0],BinaryPrimitives.ReadUInt16LittleEndian(body[1..3]));
     }
-    public static bool TryRead(ReadOnlySpan<byte> body,out LocalItemProtectionRequest request)
+    public static bool TryRead(ReadOnlySpan<byte> body,out LocalItemProtectionRequest request,bool unlockOnly=false)
     {
-        try{request=Read(body);return true;}
+        try{request=unlockOnly?ReadUnlock(body):Read(body);return true;}
         catch(ProtocolException){request=new(0,0);return false;}
     }
 

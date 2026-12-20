@@ -118,6 +118,21 @@ public sealed class LocalPartyWorldModule(LocalPartyWorld world) : IFrameHandler
                 return new("LocalMegaphoneRejected");
             case LocalPartyWorldPackets.ChatOpcode:
                 var (mode,text)=LocalPartyWorldPackets.ReadChat(packet.Body);
+                if(mode is 0 or 3&&LocalDuelLobby.InLobby(context.Session))
+                {
+                    var heartbeat=await context.Session.SubmitAsync(new LocalHeartbeatCommand(),token);
+                    if(heartbeat.Outcome is not LocalEntryOutcome {Status:LocalEntryStatus.Heartbeat,State.Selected:{} actor}
+                        ||!LocalDuelLobby.InLobby(context.Session))return new("DuelChatUnavailable");
+                    // The local duel lobby is session-only. Never relay a lobby message to town peers.
+                    var notice=mode==3?LocalPartyWorldPackets.ChatEcho(mode,actor.Id,LocalChannelInformationPackets.ServerGroup,text)
+                        :LocalPartyWorldPackets.Chat(mode,actor.Id,LocalChannelInformationPackets.ServerGroup,text,
+                            System.Text.Encoding.GetEncoding(54936).GetBytes(actor.Name));
+                    await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,
+                        LocalPartyWorldPackets.ChatNoticeOpcode,packet.Sequence,notice),token);
+                    await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,
+                        LocalPartyWorldPackets.ChatOpcode,packet.Sequence,LocalPartyWorldPackets.CommandAccepted()),token);
+                    return new("LocalDuelChat");
+                }
                 await world.ChatAsync(context.Session,mode,text,token,packet.Sequence);
                 return new("LocalPartyChat","Handled by town world");
             case LocalPartyWorldPackets.PathReportOpcode:

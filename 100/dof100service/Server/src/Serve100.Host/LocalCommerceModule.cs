@@ -70,7 +70,7 @@ public static class LocalCommerceModule
     }
     public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes()
     {
-        ushort[] opcodes=[18,21,22,23,26,64,95,96,134,160,217,305,306,307,308,393,510];
+        ushort[] opcodes=[18,21,22,23,26,64,95,96,134,160,217,305,306,307,308,393,429,510];
         // Native frames are block-padded with trailing zeros. A parser probe
         // lets the transport pick the real body length instead of trimming a
         // legitimate zero tail from fields such as buy kind, repair quick or
@@ -98,6 +98,7 @@ public static class LocalCommerceModule
             case 305:case 306:LocalAccountCargoPackets.Read(body);break;
             case 307:case 308:LocalAccountCargoPackets.ReadGold(body);break;
             case 393:LocalMagicSealPackets.ReadUnseal(body);break;
+            case 429:LocalMagicSealPackets.ReadModify(body);break;
             case 510:LocalCommercePackets.ReadGiftBoxOpen(body);break;
         }
     }
@@ -140,7 +141,7 @@ public static class LocalCommerceModule
             try{command=Parse(packet);}catch(ProtocolException ex)
             {
                 await context.RecordResultAsync("LocalCommerceRejected",System.Text.Json.JsonSerializer.Serialize(new{Opcode=opcode,Reason=ex.Message,ClientUI="NOT_OBSERVED"}));
-                await Ack(opcode==18?LocalInventoryDiscardPackets.Rejected():opcode==64?LocalCommercePackets.CashRejected(packet.Body.Length>=11?BinaryPrimitives.ReadUInt32LittleEndian(packet.Body.AsSpan(7)):0):LocalCommercePackets.Rejected(opcode is 23 or 393 || opcode==160 && packet.Body.Length==91?(ushort)0:opcode is 307 or 308?(ushort)10:(ushort)4));
+                await Ack(opcode==18?LocalInventoryDiscardPackets.Rejected():opcode==64?LocalCommercePackets.CashRejected(packet.Body.Length>=11?BinaryPrimitives.ReadUInt32LittleEndian(packet.Body.AsSpan(7)):0):LocalCommercePackets.Rejected(opcode==429?(ushort)19:opcode is 23 or 393 || opcode==160 && packet.Body.Length==91?(ushort)0:opcode is 307 or 308?(ushort)10:(ushort)4));
                 return new("LocalCommerceRejected",ex.Message);
             }
             long mileageBefore=context.Session.Snapshot.Get<LocalAssetsSnapshot>()?.Mileage??-1;
@@ -157,7 +158,7 @@ public static class LocalCommerceModule
                 return new("LocalCommerce"+outcome.Result,outcome.Reason);
             }
             if(outcome.Result is LocalCommerceStatus.Rejected or LocalCommerceStatus.PersistenceFailure)
-            {await Ack(opcode==18?LocalInventoryDiscardPackets.Rejected():opcode==64?LocalCommercePackets.CashRejected(((LocalCashBuyCommand)command).Commodity,outcome.Result==LocalCommerceStatus.PersistenceFailure?(ushort)20:outcome.Error):LocalCommercePackets.Rejected(opcode is 23 or 393 || opcode==160 && packet.Body.Length==91?(ushort)0:outcome.Error));
+            {await Ack(opcode==18?LocalInventoryDiscardPackets.Rejected():opcode==64?LocalCommercePackets.CashRejected(((LocalCashBuyCommand)command).Commodity,outcome.Result==LocalCommerceStatus.PersistenceFailure?(ushort)20:outcome.Error):LocalCommercePackets.Rejected(opcode==429?(ushort)19:opcode is 23 or 393 || opcode==160 && packet.Body.Length==91?(ushort)0:outcome.Error));
                 // Native business rejection refreshes the unchanged wallet and limits. A failed commit is separate.
                 if(Serve100.Protocol.Native.NativeGameCodec.Enabled && command is LocalCashBuyCommand &&
                     outcome is {Result:LocalCommerceStatus.Rejected,Error:20,Assets:{} previous} && outcome.Account.Selected is {} buyer &&
@@ -175,7 +176,10 @@ public static class LocalCommerceModule
             {
                 case LocalSkillMaterialConsumeCommand skillMaterial:
                     await Ack(LocalInventoryDiscardPackets.SkillMaterialAccepted(skillMaterial.Rows.Select(r=>new LocalDiscardRow(r.Action,r.Slot,r.Template,r.Count)).ToArray()));
-                    await Bag();break;
+                    var cubeSlot=skillMaterial.Rows.Single().Slot;
+                    var cube=assets.Items.SingleOrDefault(item=>item.Location==0&&item.Slot==cubeSlot);
+                    await Notice(14,LocalAssetsPackets.OrdinaryBagDelta(null,cube is null?[]:[View(cube)],cube is null?[cubeSlot]:[]));
+                    break;
                 case LocalInventoryDiscardCommand discard:
                     await Ack(LocalInventoryDiscardPackets.Accepted(discard.Rows.Select(r=>new LocalDiscardRow(r.Action,r.Slot,r.Template,r.Count)).ToArray()));
                     await Bag();break;
@@ -185,8 +189,9 @@ public static class LocalCommerceModule
                     await Notice(14,LocalAssetsPackets.OrdinaryWornSet(assets.Worn.Select(View).ToArray()));break;
                 case LocalAvatarBoxCommand box:
                     await GiftResult(box.Slot);await GiftBags();break;
-                case LocalMagicSealCommand unseal:
-                    var changed=LocalItemRules.All(assets).Single(r=>r.Location==0 && r.Slot==unseal.Slot);
+                case LocalMagicSealCommand or LocalMagicSealModifyCommand:
+                    ushort sealSlot=command is LocalMagicSealCommand unseal?unseal.Slot:((LocalMagicSealModifyCommand)command).Slot;
+                    var changed=LocalItemRules.All(assets).Single(r=>r.Location==0 && r.Slot==sealSlot);
                     byte[] update=LocalAssetsPackets.OrdinaryBagUpdate(checked((uint)assets.Gold),[View(changed)]);
                     // The result window reads the updated inventory; clear common command pending after the absolute update.
                     await Notice(14,update);await Ack([1]);break;
@@ -443,6 +448,7 @@ public static class LocalCommerceModule
                 // 修理NPC目录判定，因此所有具备修理功能的NPC/场所共用这一条入口。
                 case 217:LocalEquipmentRepairPackets.ReadAll(packet.Body);return new LocalEquipmentRepairCommand(packet.Sequence,0,ushort.MaxValue,ushort.MaxValue,0,0);
                 case 393:var unseal=LocalMagicSealPackets.ReadUnseal(packet.Body);return new LocalMagicSealCommand(packet.Sequence,unseal.EquipmentSlot,unseal.ScrollSlot);
+                case 429:var modify=LocalMagicSealPackets.ReadModify(packet.Body);return new LocalMagicSealModifyCommand(packet.Sequence,modify.EquipmentSlot,modify.Index);
                 case 160:var selected=LocalCommercePackets.ReadGiftBoxUse(packet.Body);return new LocalCashPackageOpenCommand(packet.Sequence,selected.Slot)
                     {RequestOpcode=160,OpenCount=selected.OpenCount,Category=selected.Category,Subcategory=selected.Subcategory,RandomRequest=selected.Random,
                         Candidates=selected.Candidates.Select(c=>new LocalGiftBoxRequestChoices(

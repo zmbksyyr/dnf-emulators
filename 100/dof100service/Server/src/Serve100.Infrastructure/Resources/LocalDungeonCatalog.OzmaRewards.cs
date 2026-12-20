@@ -10,8 +10,9 @@ public sealed partial class LocalDungeonCatalog
 {
     private LocalOzmaRewards PrepareOzmaRewards(LocalDungeonDefinition dungeon)
     {
-        int phase=dungeon.Id switch{400001552=>0,400001555=>1,_=>throw new InvalidDataException("No Ozma guide award here")};
-        var phases=PvfText.Blocks(resources.ReadText("contents/2021/ozma_raid/etc/ozma.etc",Budget),"SINGLE RAID PHASE");
+        bool normal=dungeon.Id is >=100000592 and <=100000612;
+        int phase=dungeon.Id switch{400001552 or 100000601=>0,400001555 or >=100000610 and <=100000612=>1,_=>throw new InvalidDataException("No Ozma award here")};
+        var phases=PvfText.Blocks(resources.ReadText("contents/2021/ozma_raid/etc/ozma.etc",Budget),normal?"PHASE":"SINGLE RAID PHASE");
         if(phases.Length!=2||!PvfText.Blocks(phases[phase],"DUNGEON INFO")
             .Any(row=>PvfText.Scalar(row,"INDEX",0)==dungeon.Id))
             throw new InvalidDataException("Missing Ozma guide reward phase");
@@ -39,7 +40,8 @@ public sealed partial class LocalDungeonCatalog
         foreach(string row in rows)
         {
             var fields=PvfText.Integers(row[prefix.Length..]);
-            if(fields is not [-1,>0,>0,0 or 1,0]||fields[2]!=(phase==0?490022780:490022782+boxes.Count))
+            int expected=normal?(phase==0?490021367:490021369+boxes.Count+(boxes.Count>=6?2:0)):(phase==0?490022780:490022782+boxes.Count);
+            if(fields is not [-1,>0,>0,0 or 1,0]||fields[2]!=expected)
                 throw new InvalidDataException("Unsupported Ozma guide reward row");
             uint box=(uint)fields[2];
             string path=stackable[box],text=resources.ReadText(path,Budget);
@@ -47,15 +49,16 @@ public sealed partial class LocalDungeonCatalog
             if(PvfText.Section(text,"stackable type")!="`[booster]` 0")
                 throw new InvalidDataException("Ozma guide reward is not a booster");
             var pools=PvfText.Blocks(PvfText.Section(text,"booster info"),"etc");
-            int bonus=box switch{490022787=>3,490022788=>10,490022790=>5,490022791=>25,490022792=>35,_=>0};
+            int bonus=box switch{490022787 or 490021374=>3,490022788 or 490021377=>10,490022790 or 490021379=>5,
+                490022791 or 490021380=>25,490022792 or 490021381=>35,_=>0};
             bool epic=text.Contains("[set epic exchange instance type]",StringComparison.Ordinal);
-            if(pools.Length!=(bonus==0?2:3)||epic!=(box==490022791))
+            if(pools.Length!=(bonus==0?2:3)||epic!=(box is 490022791 or 490021380))
                 throw new InvalidDataException("Unexpected Ozma guide booster groups");
             var groups=ImmutableArray.CreateBuilder<ImmutableArray<LocalOzmaRewards.Choice>>(pools.Length);
             foreach(string pool in pools)
             {
                 var values=PvfText.Integers(pool);
-                int size=groups.Count==2?bonus:box==490022780&&groups.Count==0?2:1;
+                int size=groups.Count==2?bonus:phase==0&&groups.Count==0?2:1;
                 if(values.Length!=1+3*size||values[0]!=1)throw new InvalidDataException("Invalid Ozma booster draw count");
                 var choices=ImmutableArray.CreateBuilder<LocalOzmaRewards.Choice>(size);
                 for(int i=1;i<values.Length;i+=3)

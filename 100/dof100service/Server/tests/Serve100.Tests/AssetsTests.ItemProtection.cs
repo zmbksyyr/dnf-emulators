@@ -76,21 +76,17 @@ internal static partial class AssetsTests
 
     private static IFrameHandler ProtectionRoute(HttpCommand command)
     {
-        var opcode=command==HttpCommand.EquipmentLock
-            ?LocalItemProtectionPackets.EquipmentLockOpcode:LocalItemProtectionPackets.PositionLockOpcode;
         return LocalAssetsModule.Routes([]).Single(route=>route.Key==new RouteKey(TransportKind.Game,
-            PacketDirection.ClientToServer,1,opcode)).Value;
+            PacketDirection.ClientToServer,1,(ushort)command)).Value;
     }
     private static WirePacket ProtectionPacket(ushort opcode,byte[] body,ushort sequence=1)
         =>new(TransportKind.Game,PacketDirection.ClientToServer,1,opcode,sequence,false,body,[]);
     private static async Task SendProtection(ProtectionFixture fixture,HttpCommand command,byte[] body,ushort sequence)
     {
         fixture.Sent.Clear();
-        var opcode=command==HttpCommand.EquipmentLock
-            ?LocalItemProtectionPackets.EquipmentLockOpcode:LocalItemProtectionPackets.PositionLockOpcode;
-        _=await ProtectionRoute(command).HandleAsync(ProtectionPacket(opcode,body,sequence),fixture.Context,default);
+        _=await ProtectionRoute(command).HandleAsync(ProtectionPacket((ushort)command,body,sequence),fixture.Context,default);
     }
-    private enum HttpCommand { EquipmentLock,PositionLock }
+    private enum HttpCommand:ushort { EquipmentLock=267,EquipmentUnlock=268,PositionLock=705 }
 
     private static object? ProtectionSql(string path,string text)
     {
@@ -106,6 +102,11 @@ internal static partial class AssetsTests
         var parsed=LocalItemProtectionPackets.Read(request);
         Check.Equal((byte)0,parsed.List);Check.Equal((ushort)19,parsed.Slot);
         Check.True(LocalItemProtectionPackets.TryRead(request,out _));
+        byte[] unlock=Convert.FromHexString("00110000000000000000000000000000");
+        Check.Equal(new LocalItemProtectionRequest(0,17),LocalItemProtectionPackets.ReadUnlock(unlock));
+        Check.True(!LocalItemProtectionPackets.TryRead(unlock,out _));
+        foreach(var bad in new[]{request,unlock[..15],[..unlock,0],Convert.FromHexString("00110000000000000000000000000001")})
+            Check.True(!LocalItemProtectionPackets.TryRead(bad,out _,unlockOnly:true));
         foreach(var bad in new[]{request[..7],[..request,0],Convert.FromHexString("0013000100000000"),
             Convert.FromHexString("0013000000000001")})
             Check.Throws<ProtocolException>(()=>LocalItemProtectionPackets.Read(bad));
@@ -250,6 +251,63 @@ internal static partial class AssetsTests
         }
     }
 
+    private static async Task ItemProtectionExplicitUnlock()
+    {
+        await using var f=await NewProtectionFixture("explicit-unlock");
+        byte[] target=Convert.FromHexString("0013000000000000");
+        byte[] unlock=Convert.FromHexString("00130000000000000000000000000000");
+        await SendProtection(f,HttpCommand.EquipmentLock,target,330);
+        await SendProtection(f,HttpCommand.PositionLock,target,331);
+        long revision=f.Assets.Revision;
+        await SendProtection(f,HttpCommand.EquipmentUnlock,target,332);
+        Check.Equal(0,f.Sent.Count);Check.Equal(revision,f.Assets.Revision);
+        await SendProtection(f,HttpCommand.EquipmentUnlock,unlock,333);
+        Check.Equal(2,f.Sent.Count);
+        Check.True(f.Sent[0] is {Class:1,Opcode:268,Sequence:333});
+        Check.Bytes(Convert.FromHexString("0100130000000000"),f.Sent[0].Body);
+        Check.True(f.Sent[1] is {Class:0,Opcode:251,Sequence:333});
+        Check.Bytes(Convert.FromHexString("0100001300000000"),f.Sent[1].Body);
+        Check.Equal(revision+1,f.Assets.Revision);
+        await SendProtection(f,HttpCommand.EquipmentUnlock,unlock,334);
+        Check.Equal(0,f.Sent.Count);Check.Equal(revision+1,f.Assets.Revision);
+        Check.Equal(1L,ProtectionSql(f.Path,
+            "SELECT count(*) FROM native_item_protection WHERE list=0 AND slot=19 AND state=0 AND unlock_at=0 AND sort_lock=1"));
+        var restored=await f.Store.ReadAssetsAsync(f.Account,default);
+        Check.True(restored.Items.Single(row=>row.InstanceId==f.Primary).Attributes is
+            {Locked:false,NativeLockOverlay:false,NativeSortLocked:true});
+    }
+
+    private static async Task ItemProtectionWear()
+    {
+        await using var f=await NewProtectionFixture("wear");
+        byte[] bag=Convert.FromHexString("0013000000000000");
+        await SendProtection(f,HttpCommand.EquipmentLock,bag,340);
+        await SendProtection(f,HttpCommand.PositionLock,bag,341);
+        var wear=new LocalAssetMove(342,0,19,ProtectionTemplate,1,3,19,0,0,uint.MaxValue,0,0);
+        var equipped=await f.Session.SubmitAsync(new LocalAssetsMoveCommand(wear));
+        Check.Equal(LocalAssetsStatus.Moved,(equipped.Outcome as LocalAssetsOutcome)?.Result);
+        var restored=await f.Store.ReadAssetsAsync(f.Account,default);
+        var worn=restored.Worn.Single(row=>row.InstanceId==f.Primary);
+        Check.True(worn is {Location:3,Slot:19,Attributes:{Locked:true,NativeLockOverlay:true,NativeSortLocked:true}});
+        Check.True(LocalItemRules.Same(worn,f.Account.Selected!.Worn.Single(row=>row.InstanceId==f.Primary)));
+        Check.Bytes(Convert.FromHexString("0100031300010000"),LocalItemProtectionModule.LockStates(restored)!);
+        await SendProtection(f,HttpCommand.EquipmentUnlock,Convert.FromHexString("03130000000000000000000000000000"),343);
+        Check.Equal(2,f.Sent.Count);
+        Check.True(f.Account.Selected!.Worn.Single(row=>row.InstanceId==f.Primary).Attributes is
+            {Locked:false,NativeLockOverlay:false,NativeSortLocked:true});
+        await SendProtection(f,HttpCommand.EquipmentLock,Convert.FromHexString("0313000000000000"),344);
+        Check.Equal(2,f.Sent.Count);
+        var remove=new LocalAssetMove(345,0,30,0,1,3,19,ProtectionTemplate,0,uint.MaxValue,0,0);
+        var removed=await f.Session.SubmitAsync(new LocalAssetsMoveCommand(remove));
+        Check.Equal(LocalAssetsStatus.Moved,(removed.Outcome as LocalAssetsOutcome)?.Result);
+        var after=await f.Store.ReadAssetsAsync(f.Account,default);
+        Check.True(!f.Account.Selected!.Worn.Any(row=>row.InstanceId==f.Primary));
+        Check.True(after.Items.Single(row=>row.InstanceId==f.Primary) is
+            {Location:0,Slot:30,Attributes:{Locked:true,NativeLockOverlay:true,NativeSortLocked:true}});
+        Check.Equal(1L,ProtectionSql(f.Path,
+            "SELECT count(*) FROM native_item_protection WHERE list=0 AND slot=30 AND state=1 AND sort_lock=1 AND instance='"+f.Primary.ToString("N")+"'"));
+    }
+
     private static async Task ItemProtectionSwap()
     {
         await using var f=await NewProtectionFixture("same-template");
@@ -290,7 +348,9 @@ internal static partial class AssetsTests
     }
     private static IEnumerable<(string,Func<Task>)> ItemProtectionCases()
     {
-        yield return("Item protection captured 267/705 request ACK and 251 push bytes",ItemProtectionWire);
+        yield return("Item protection captured 267/268/705 request ACK and 251 push bytes",ItemProtectionWire);
+        yield return("Item protection explicit C268 unlocks immediately, preserves sort pin and never relocks on repeat",ItemProtectionExplicitUnlock);
+        yield return("Item protection locked wear, worn unlock, relock and unequip keep the actor and UID in sync",ItemProtectionWear);
         yield return("Item protection native storage ACK push sort protection invalid and repeated requests",ItemProtectionHandlersAndStorage);
         yield return("Item protection same-template swap keeps each UID locked or pinned and unlocks at new slot",ItemProtectionSwap);
         yield return("Item protection never leaks a UID lock to an identical replacement at its old slot",ItemProtectionIdentical);

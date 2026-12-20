@@ -12,7 +12,7 @@ public sealed partial class SqliteStateStore
     // non-GUID instance strings, so reading them uses the former slot/core
     // identity fallback.
     private static void ReadNativeProtection(SqliteConnection db,SqliteTransaction tx,ushort character,
-        ImmutableArray<LocalWeaponAsset>.Builder weapons,ImmutableArray<LocalItemAsset>.Builder items)
+        ImmutableArray<LocalWeaponAsset>.Builder? weapons,ImmutableArray<LocalItemAsset>.Builder items)
     {
         var sql=new NativeSaveExport.Database(db,tx);
         var locks=sql.Read("""
@@ -23,13 +23,13 @@ public sealed partial class SqliteStateStore
             """,r=>(List:r.GetInt32(0),Slot:r.GetInt32(1),Template:r.GetInt64(2),Instance:r.GetString(3),
                 Data:r.IsDBNull(4)?(long?)null:r.GetInt64(4),Durability:r.IsDBNull(5)?(int?)null:r.GetInt32(5),
                 Protect:r.GetInt32(6)!=0,Sort:r.GetInt32(7)!=0),character);
+        if(locks.Count==0)return;
         var byInstance=locks
             .GroupBy(p=>p.Instance,StringComparer.OrdinalIgnoreCase)
             .ToDictionary(group=>group.Key,group=>group.First(),StringComparer.OrdinalIgnoreCase);
         var legacy=locks.Where(p=>!Guid.TryParseExact(p.Instance,"N",out _)&&p.Data is not null&&p.Durability is not null)
             .GroupBy(p=>(p.List,p.Slot,p.Template,p.Data!.Value,p.Durability!.Value))
             .ToDictionary(group=>group.Key,group=>group.First());
-        if(locks.Count==0)return;
         LocalItemAttributes? Overlay(LocalItemAsset row)
         {
             var data=row.Template.Kind==LocalItemKind.Stackable?row.Count:row.Attributes.QualitySeed;
@@ -39,7 +39,7 @@ public sealed partial class SqliteStateStore
             var a=row.Attributes;
             return a with {Locked=a.Locked||p.Protect,NativeLockOverlay=!a.Locked&&p.Protect,NativeSortLocked=p.Sort};
         }
-        for(int i=0;i<weapons.Count;i++)
+        for(int i=0;weapons is not null&&i<weapons.Count;i++)
             if(Overlay(LocalItemRules.FromWeapon(weapons[i])) is {} weapon)
                 weapons[i]=weapons[i] with {Attributes=weapon};
         for(int i=0;i<items.Count;i++)

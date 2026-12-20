@@ -23,9 +23,29 @@ internal static class ExperienceItemResourceTests
 
     public static IEnumerable<(string,Func<Task>)> FullCases()
     {
+        yield return("Quest growth drug actual PVF registers six templates with original lifetime and rates",QuestGrowth);
         yield return("Direct EXP actual PVF all111 registered templates preserve 80fixed 20percent 11table and qualifications",ActualResources);
     }
 
+    private static Task QuestGrowth()
+    {
+        using var provider=new PvfResourceProvider(Path.Combine(Program.Root,"Data","Pvf","Script.pvf"),
+            Path.Combine(Program.Root,"Data","Pvf","Client100Profile.json"));
+        var catalog=new LocalPvfItemTemplates(provider);
+        uint[] ids=[10304122,10304435,490017646,490022573,490023086,490023188];
+        catalog.Prepare(ids);
+        foreach(uint id in ids)
+        {
+            var d=catalog.GetExperienceItem(id)??throw new InvalidDataException($"Quest growth drug {id} not registered");
+            Check.True(d is {Kind:LocalExperienceItemKind.QuestGrowth,CooldownMilliseconds:1800000,CooldownGroup:326});
+            Check.Equal(id<490017646?10u:id==490017646?20u:50u,d.Value);
+            Check.Equal(id<490017646?(byte)94:(byte)99,d.MaximumLevel);
+            Check.Equal(id<=490017646?(byte)1:(byte)0,d.DailyLimit);
+            Check.Equal(id is 10304122 or 10304435,d.Template.RelativeLifetimeSeconds>0);
+            Check.Equal(id>490017646,d.Template.ResourceExpiration.HasValue);
+        }
+        return Task.CompletedTask;
+    }
     private static Task Definitions()
     {
         var fixedItem=Parse(Text());Check.Equal(LocalExperienceItemKind.Fixed,fixedItem.Kind);Check.Equal(200000u,fixedItem.Value);
@@ -79,8 +99,9 @@ internal static class ExperienceItemResourceTests
             Check.True(source.PvfGiftItem);Check.Equal(200000u,item.Value);
             if(lifetime.StartsWith("[expiration date]",StringComparison.Ordinal))
             {
-                Check.Equal(1922220000L,source.ResourceExpiration!.Value);
-                Check.Throws<InvalidDataException>(()=>LocalExperienceItemResources.Parse(source with {ResourceExpiration=1922220001L},text));
+                // LocalItemTemplate preserves the expiry flag but extends fixed dates to the native ceiling.
+                Check.Equal((long)int.MaxValue,source.ResourceExpiration!.Value);
+                Check.Throws<InvalidDataException>(()=>LocalExperienceItemResources.Parse(source with {ResourceExpiration=null},text));
             }
             else if(lifetime.StartsWith("[usable period]",StringComparison.Ordinal))
             {
@@ -186,7 +207,7 @@ internal static class ExperienceItemResourceTests
         Check.True(definitions[10315402].Bands.SequenceEqual(new[]{new LocalExperienceBand(1,16,103300),
             new LocalExperienceBand(17,45,1400000),new LocalExperienceBand(46,54,5030000),new LocalExperienceBand(55,84,11910000),
             new LocalExperienceBand(85,88,94500000),new LocalExperienceBand(89,93,117800000),new LocalExperienceBand(94,99,119750000)}));
-        Check.Equal(new DateTimeOffset(2030,4,16,6,0,0,TimeSpan.FromHours(8)).ToUnixTimeSeconds(),definitions[10315402].Template.ResourceExpiration!.Value);
+        Check.Equal((long)int.MaxValue,definitions[10315402].Template.ResourceExpiration!.Value);
         Check.True(definitions[10147584].Template.DailyDeletion);Check.True(definitions[690001552].Template.DailyDeletion);
         var gifts=new LocalPvfGiftBoxCatalog(provider);gifts.Prepare(ActualIds);
         Check.Equal(111,gifts.Templates.Count);Check.Equal(0,gifts.UnavailableReasons.Count);

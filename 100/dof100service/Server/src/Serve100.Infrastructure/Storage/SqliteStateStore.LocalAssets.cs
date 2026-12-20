@@ -177,6 +177,9 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
     public async ValueTask<IPreparedLocalAssetsWrite> PrepareGameplayChangeAsync(LocalAccountSnapshot expected,
         LocalAssetsSnapshot before,LocalCharacter nextCharacter,LocalAssetsSnapshot next,CancellationToken token)
         =>await PrepareGameplayChangeCore(expected,before,nextCharacter,next,null,token);
+    public ValueTask<IPreparedLocalAssetsWrite> PrepareSirocoReturnAsync(LocalAccountSnapshot expected,
+        LocalAssetsSnapshot before,LocalCharacter nextCharacter,LocalDungeonState run,CancellationToken token)
+        =>PrepareGameplayChangeCore(expected,before,nextCharacter,before,null,token,sirocoReturn:run);
     public async ValueTask<IPreparedLocalAssetsWrite> PrepareContractGrantAsync(LocalAccountSnapshot expected,
         LocalAssetsSnapshot before,LocalCharacter nextCharacter,LocalAssetsSnapshot next,LocalContractGrantProof proof,CancellationToken token)
         =>await PrepareGameplayChangeCore(expected,before,nextCharacter,next,null,token,contractGrant:proof);
@@ -276,7 +279,7 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
         LocalGmCargoCommand? webCargo=null,LocalGmItemCommand? webItems=null,LocalAdventurePlan? adventure=null,LocalSupportPlan? support=null,
         LocalWeiyangCompass? weiyang=null,LocalWeaponSkinPlan? weaponSkin=null,LocalPeriodConnectionPlan? periodConnection=null,
         LocalItemProtectionTarget? itemProtection=null,ImmutableArray<LocalWeiyangCompass> compassImport=default,
-        LocalMiningState? mining=null)
+        LocalMiningState? mining=null,LocalDungeonState? sirocoReturn=null)
     {
         LocalAssetsRules.Validate(before,expected);
         if(itemProtection is not null)LocalItemProtectionRules.ValidatePlan(before,itemProtection);
@@ -331,6 +334,14 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
         if(skillStyle is not null)LocalSkillStyles.ValidatePurchase(expected,before,nextCharacter,next,skillStyle,premiumCatalog!,freeTemplates!,premiumAvatars,skillCatalog!);
         if(periodConnection is not null)periodConnection.Validate();
         var verifiedCharacter=communicator is null?nextCharacter:LocalCommunicatorRules.RestoreOrigin(nextCharacter,expected.Selected!);
+        if(sirocoReturn is not null)
+        {
+            if(sirocoReturn.Definition?.Id!=LocalSirocoChallenge.Last||expected.Selected is not {Town:40,Area:8} origin
+                ||nextCharacter is not {Town:40,Area:3,X:925,Y:158,State:0})
+                throw new InvalidDataException("Siroco return is outside the terminal challenge route");
+            _=LocalSirocoChallenge.RequireClear(expected,before,sirocoReturn);
+            verifiedCharacter=nextCharacter with {Area=origin.Area,X=origin.X,Y=origin.Y};
+        }
         if(crystalSelection is not null)verifiedCharacter=LocalCrystalContractRules.RestoreSelection(verifiedCharacter,expected.Selected!);
         if(dye is not null)verifiedCharacter=LocalAvatarDyeRules.RestoreDetails(verifiedCharacter,expected.Selected!);
         if(cloneMove is not null)verifiedCharacter=LocalAvatarDyeRules.RestoreDetails(verifiedCharacter,expected.Selected!);
@@ -412,6 +423,7 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
             if(!LocalAssetsRules.SameAccountFacts(current with {EmptyRosterProbe=expected.EmptyRosterProbe,LastSceneTransition=expected.LastSceneTransition},expected))
                 throw new LocalEntryLeaseException();
             var (actual,receiptBefore)=await ReadAssetsAndReceipts(db,transaction,current,token);
+            if(sirocoReturn is not null)_=LocalSirocoChallenge.RequireClear(current,actual,sirocoReturn);
             if(tutorial is not null)LocalTutorialRules.Validate(current,actual,tutorial);
             else if(nextCharacter.Gameplay.Tutorial!=current.Selected!.Gameplay.Tutorial)
                 throw new InvalidDataException("Tutorial progress changed during preparation");
@@ -546,7 +558,8 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
             SaveReceiptJson(db,transaction,character.Id,materialized.Receipts,receiptBefore,token);
             using(var update=db.StoreCommand())
             {
-                string positionColumns=communicator is null&&teleport is null?"":",town=$town,area=$area,x=$x,y=$y,direction=$direction";
+                bool updatePosition=communicator is not null||teleport is not null||sirocoReturn is not null;
+                string positionColumns=updatePosition?",town=$town,area=$area,x=$x,y=$y,direction=$direction":"";
                 if(teleport is not null)positionColumns+=",return_town=$returnTown,return_area=$returnArea,return_x=$returnX,return_y=$returnY,return_direction=$returnDirection";
                 update.Transaction=transaction;update.CommandText=$"""
                     UPDATE local_entry_characters SET revision=$nextRevision,level=$level,stats_json=$stats,gameplay_json=$gameplay,
@@ -559,7 +572,7 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
                 update.Parameters.AddWithValue("$id",character.Id);update.Parameters.AddWithValue("$revision",before.Revision);
                 update.Parameters.AddWithValue("$nextRevision",revision);update.Parameters.AddWithValue("$level",character.Level);
                 update.Parameters.AddWithValue("$state",character.State);
-                if(communicator is not null||teleport is not null)
+                if(updatePosition)
                 {
                     update.Parameters.AddWithValue("$town",character.Town);update.Parameters.AddWithValue("$area",character.Area);
                     update.Parameters.AddWithValue("$x",character.X);update.Parameters.AddWithValue("$y",character.Y);update.Parameters.AddWithValue("$direction",character.Direction);
@@ -622,6 +635,8 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
             LocalAssetsRules.Validate(savedAssets,saved);
             var facts=saved with {EmptyRosterProbe=proposed.EmptyRosterProbe,LastSceneTransition=proposed.LastSceneTransition};
             var expectedAssets=itemProtection is null?materialized:LocalItemProtectionRules.Project(before,itemProtection);
+            // A protection change on list 3 also changes the selected actor's worn snapshot.
+            if(itemProtection is {List:3})proposed=LocalAssetsRules.ProposedGameplayAccount(expected,before,character,expectedAssets);
             if(!LocalAssetsRules.SameAccountFacts(facts,proposed)||!LocalItemRules.SameAssets(savedAssets,expectedAssets))
                 throw new InvalidDataException("Stored gameplay facts differ from the authorized complete mutation");
             if(itemProtection is not null)materialized=savedAssets;

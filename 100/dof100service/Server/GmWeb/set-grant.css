@@ -1,0 +1,17 @@
+.mail-set-card {
+  display: grid;
+  gap: 10px;
+  margin: 0 0 14px;
+  padding: 12px;
+  border: 1px solid var(--accent-border, #447fa8);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--accent, #65afe2) 9%, var(--surface, #172330));
+}
+.mail-set-card[hidden] { display: none !important; }
+.mail-set-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.mail-set-heading > div { display: grid; gap: 3px; min-width: 0; }
+.mail-set-heading strong { color: var(--text, #e5edf5); font-size: 14px; }
+.mail-set-badge { flex: 0 0 auto; padding: 2px 8px; border: 1px solid var(--accent-border, #447fa8); border-radius: 999px; color: var(--accent, #65afe2); font-size: 11px; }
+.mail-set-items { margin: 0; line-height: 1.65; overflow-wrap: anywhere; }
+.mail-set-card button { justify-self: start; }
+.set-row-action { margin-left: 6px; }

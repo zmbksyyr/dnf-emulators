@@ -17,7 +17,7 @@ internal static class NativePaddedRequestTests
         yield return("Native roster queries reject unavailable character state and resume after selection",RosterQueries);
         yield return("Native roster C8 restores options and events only on the first list per connection",RosterPerConnection);
         yield return("Native avatar town rows keep appearance, socket and following equipment boundaries",AvatarTownRows);
-        yield return("Native Mode1 ordinary worn rows carry enchant amplification and forge fields",TownActorEquipmentAttributes);
+        yield return("Native Mode1 ordinary worn rows carry enchant amplification and forge fields and expiration",TownActorEquipmentAttributes);
         yield return("Native avatar dyed and linked rows preserve both blocks and a full equipment set",AvatarVariableRows);
         yield return("Native avatar roster carries all twelve slots and keeps the next character aligned",AvatarRoster);
         yield return("Native avatar expanded bag fits 480 socketed dyed items and rejects oversized details",AvatarExpandedBag);
@@ -28,6 +28,7 @@ internal static class NativePaddedRequestTests
         yield return("Native C1421 buff registration keeps zero high slot byte and empty avatar slot",BuffEquipment);
         yield return("Native C1787 rare avatar upgrade and C1113 compound retain zero fields",AvatarUpgrade);
         yield return("Native padded op707 purchase count accepts 4-byte native and 8-byte zero-tail bodies",FateExchange707);
+        yield return("Native padded C27 gold pot and C268 equipment unlock keep zero fields",GoldPotAndUnlock);
         yield return("Native padded op1767 mission picks 29 bytes; 1768 and 1772 keep native shapes",BattlePassBodies);
         yield return("Native padded op1831 keeps all 13 opaque bytes including trailing zeros",LuckyBoxGaugeQuery);
         yield return("Native padded op80 upgrade keeps 28 bytes including zero trailing slots",EquipmentUpgrade80);
@@ -230,8 +231,37 @@ internal static class NativePaddedRequestTests
             Check.Equal(3604u,BinaryPrimitives.ReadUInt32LittleEndian(actor.AsSpan(row+22)));
             Check.Equal((byte)3,actor[row+26]);Check.Equal((byte)3,actor[row+27]);
             Check.Equal((ushort)100,BinaryPrimitives.ReadUInt16LittleEndian(actor.AsSpan(row+28)));
+            Check.Equal(0u,BinaryPrimitives.ReadUInt32LittleEndian(actor.AsSpan(row+31)));
             Check.Equal((byte)8,actor[row+39]);
             Check.Equal(131+103+50,actor.Length);
+            var timedRaw=(byte[])raw.Clone();
+            BinaryPrimitives.WriteUInt32LittleEndian(timedRaw.AsSpan(56),1797796583);
+            new byte[]{9,10,11,2,0}.CopyTo(timedRaw,114);
+            var shoulder=Equipment(15) with {TemplateId=100170406,Raw119=timedRaw};
+            var timed=LocalEntryPackets.Mode1(hero with {Worn=[weapon with {Raw119=timedRaw},shoulder]},true);
+            foreach(int start in new[]{row,row+LocalEquipmentPackets.NativeActorRowWidth})
+            {
+                Check.Equal(1797796583u,BinaryPrimitives.ReadUInt32LittleEndian(timed.AsSpan(start+31)));
+                Check.Equal(5u,BinaryPrimitives.ReadUInt32LittleEndian(timed.AsSpan(start+94)));
+                Check.Bytes(timedRaw[114..],timed[(start+98)..(start+103)]);
+            }
+            // The ring in the captured C907/C19 sequence has two emblems. Empty
+            // sockets also occupy four bytes each, including before another item.
+            foreach(string socketHex in new[]{"01FFFFFFFF","02FFFFFFFFFFFFFFFF","02BA252600B7252600"})
+            {
+                var socketRaw=(byte[])timedRaw.Clone();var socketBlock=Convert.FromHexString(socketHex);
+                socketBlock.CopyTo(socketRaw,60);
+                var ring=Equipment(21) with {TemplateId=400320140,Raw119=socketRaw,Forge=8};
+                var following=Equipment(22) with {Raw119=timedRaw};
+                var worn=LocalEntryPackets.Mode1(hero with {Worn=[ring,following]},true);
+                int extra=socketBlock.Length-1,second=row+103+extra;
+                Check.Equal(1797796583u,BinaryPrimitives.ReadUInt32LittleEndian(worn.AsSpan(row+31)));
+                Check.Bytes(socketBlock,worn[(row+35)..(row+36+extra)]);
+                Check.Equal((byte)8,worn[row+39+extra]);
+                Check.Bytes(timedRaw[114..],worn[(second-5)..second]);
+                Check.Bytes(LocalEquipmentPackets.NativeActorRow(following),worn[second..(second+103)]);
+                Check.Equal(second+103+50,worn.Length);
+            }
             // Appearance rows use different meaning for their core; only ordinary
             // equipment projects the enchant/amplify/forge fields into the compact row.
             var avatarRaw=new byte[119];BinaryPrimitives.WriteUInt32LittleEndian(avatarRaw.AsSpan(14),9999);
@@ -618,6 +648,24 @@ internal static class NativePaddedRequestTests
         Rejects(1421,[..real[..6],1]);
         return Task.CompletedTask;
     }
+    private static Task GoldPotAndUnlock()
+    {
+        _=LocalLotteryModule.Routes().ToArray();
+        _=LocalAssetsModule.Routes([]).ToArray();
+        var pot=Hex("00006E0000000000");
+        Check.Equal(3,FirstCandidateBodyLength(27,pot));
+        Rejects(27,pot[..3]);
+        Rejects(27,Hex("00006E0000000100"));
+        var request=LocalLotteryPackets.Read(Selected(27,pot,pot).Body);
+        Check.True(request.GoldPot);Check.Equal((ushort)110,request.SourceSlot);
+        Check.Equal((ushort)65,LocalLotteryPackets.Read(Select(Frame(27,Hex("00004100"))).Packet.Body).SourceSlot);
+        var unlock=Hex("00110000000000000000000000000000");
+        Check.Equal(2,FirstCandidateBodyLength(268,unlock));
+        Rejects(268,unlock[..2]);
+        Check.Equal((ushort)17,LocalItemProtectionPackets.ReadUnlock(Selected(268,unlock,unlock).Body).Slot);
+        return Task.CompletedTask;
+    }
+
     private static Task EmblemAndItemFields()
     {
         bool previous=NativeGameCodec.Enabled;

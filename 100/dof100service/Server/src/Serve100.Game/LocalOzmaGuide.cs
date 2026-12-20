@@ -6,6 +6,25 @@ public sealed class LocalOzmaGuide(ILocalDungeonCatalog catalog,LocalGmPolicy po
 {
     public const int Gate=196;
     public const uint Entrance=400001551;
+    public const uint Ticket=490021188;
+    public bool FreeSiroco(LocalAccountSnapshot account,LocalRaidState raid)
+        =>raid is {ValidSiroco:true,Siroco.Single:true}&&account.Account==LocalAccountSnapshot.LocalAccount&&policy.CanUse(account.Account);
+    public bool SirocoReady(LocalAccountSnapshot account,LocalChannelState channel,LocalRaidState raid)
+        =>raid is {ValidSiroco:true,Siroco:{} run}&&(raid.Key&0xffff) is >0 and <65535
+        &&account is {Phase:LocalEntryPhase.TownReady,Selected:{Level:>=100,Gameplay.Initialized:true} character}
+        &&LocalRaid.EntryFlags(character).GetValueOrDefault((ushort)12312)!=0
+        &&channel is {Ready:true,Kind:LocalChannelKind.Siroco,Position:{Town:83,Area:2}}
+        &&catalog.SirocoDungeon(run.Single?100000387u:100000231u) is {EntryFatigueCost:0,RoomFatigueCost:0}
+        &&catalog.SirocoDungeon(run.Single?100000401u:100000245u)?.SirocoRewards is not null
+        &&catalog.SirocoDungeon(run.Single?100000411u:100000269u)?.SirocoRewards is not null;
+    public bool NormalReady(LocalAccountSnapshot account,LocalChannelState channel,LocalRaidState raid)
+        =>raid is {ValidOzma:true,Guide.Normal:true}
+        &&account is {Phase:LocalEntryPhase.TownReady,Selected:{Level:>=100,Gameplay.Initialized:true} character}
+        &&LocalRaid.EntryFlags(character).GetValueOrDefault((ushort)12422)!=0
+        &&channel is {Ready:true,Kind:LocalChannelKind.Ozma,Position:{Town:98,Area:2}}
+        &&catalog.OzmaNormalDungeon(100000592) is {Id:100000592,EntryFatigueCost:0,RoomFatigueCost:0}
+        &&catalog.OzmaNormalDungeon(100000601)?.OzmaRewards is not null
+        &&catalog.OzmaNormalDungeon(100000610)?.OzmaRewards is not null;
     public TimeProvider Time {get;}=clock??TimeProvider.System;
     public bool Ready(LocalAccountSnapshot account,LocalChannelState channel,LocalRaidState raid)
         =>account.Account==LocalAccountSnapshot.LocalAccount&&policy.CanUse(account.Account)

@@ -503,7 +503,12 @@ internal static class PotionTests
         foreach(uint id in ids.Take(5))Check.True(items.GetPotion(id) is not null,"Expected complete potion family resource: "+id);
         var daily=items.Get(10158696)!;Check.True(daily.PvfGiftItem&&daily.DailyDeletion);
         Check.Equal(15m,items.GetPotion(10158696)!.Hp!.Amount);Check.Equal(5000u,items.GetPotion(10158696)!.Mp!.DurationMilliseconds);
-        var timed=items.Get(10318854)!;Check.Equal(new DateTimeOffset(2030,9,24,6,0,0,TimeSpan.FromHours(8)).ToUnixTimeSeconds(),timed.ResourceExpiration!.Value);
+        // A fixed PVF end date is extended to the native ceiling by LocalItemTemplate.
+        // Daily and weekly deletions still use their own calendars.
+        var timed=items.Get(10318854)!;Check.Equal((long)int.MaxValue,timed.ResourceExpiration!.Value);
+        var grant=LocalGiftBoxRules.Grant(timed,1,new DateTimeOffset(2030,9,24,6,0,0,TimeSpan.FromHours(8)));
+        Check.Equal((long)int.MaxValue,grant.Attributes.ExpiresAt!.Value);
+        Check.Throws<InvalidDataException>(()=>LocalGiftBoxRules.Grant(timed,1,DateTimeOffset.FromUnixTimeSeconds(int.MaxValue)));
         Check.Equal(30m,items.GetPotion(10092436)!.Hp!.Amount);Check.Equal(15000u,items.GetPotion(10092436)!.CooldownMilliseconds);
         Check.True(items.GetPotion(490705234)!.Mp is null);Check.Equal(30m,items.GetPotion(2683253)!.Mp!.Amount);
         Check.True(items.GetPotion(2683253)!.CooldownGroup is null);

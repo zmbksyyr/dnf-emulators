@@ -14,7 +14,7 @@ internal static partial class TownTransitionTests
             SeedTownCharacter(fixture, id, 100, origin, 12121); long revision;
             using (var client = await Open(fixture))
             {
-                await LocalEntryTests.List(client); await EnterTown(client, 2, id, state: 0);
+                await LocalEntryTests.List(client); await EnterTown(client, 2, id, state: 0, equipmentSlotMask:19);
                 AssertReturnPoint(fixture,new(76,0,433,311,5));
                 await LocalEntryTests.Send(client,1418,[],718);
                 await ReadRoomReturn(client,718,id,433,311,town:76,area:0);
@@ -38,12 +38,11 @@ internal static partial class TownTransitionTests
             await Check.Eventually(() => fixture.Server.ActiveConnections == 0);
             using (var client = await Open(fixture))
             {
-                await LocalEntryTests.List(client); await EnterTown(client, 2, id, 38, 1, 450, 210, state: 0);
-                AssertReturnPoint(fixture,new(76,0,433,311,5));
-                revision++; // Login normalizes the stored manual return, preserving room coordinates.
+                await LocalEntryTests.List(client); await EnterTown(client, 2, id, 38, 1, 450, 210, state: 0, equipmentSlotMask:19);
+                AssertReturnPoint(fixture,origin with {Direction=5});
                 await LocalEntryTests.Send(client, 1418, [], 730);
-                await ReadRoomReturn(client, 730, id, 433,311, town: 76, area: 0);
-                AssertCharacter(fixture, 76, 0, 433,311,5, ++revision);
+                await ReadRoomReturn(client, 730, id, origin.X,origin.Y, town: 76, area: 0);
+                AssertCharacter(fixture, 76, 0, origin.X,origin.Y,5, ++revision);
                 await Heartbeat(client, 732);
             }
             await Check.Eventually(() => fixture.Server.ActiveConnections == 0);

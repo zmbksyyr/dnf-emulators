@@ -24,13 +24,49 @@ public sealed record LocalTournamentOutcome(LocalTournamentStatus Result,LocalAc
 
 public sealed record LocalTournamentClaimInput(string Policy,Guid Owner,long Epoch,ushort Character,Guid Run,
     uint Dungeon,string ResourceHash,byte Group,byte Card,ImmutableArray<LocalRewardReceipt> Deaths,LocalAssetGrant Reward);
-public sealed record LocalTournamentClaimResult(uint Item,uint Count);
+public sealed record LocalTournamentClaimResult(uint Item,uint Count)
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public long MailId {get;init;}
+}
 
 public static class LocalTournamentRules
 {
     public const string Policy="local100-tournament-four-rounds-basis-level-fixed-material-v1";
     private static readonly int[] OpponentIndexes=[0,2,6,14];
     public static string ClaimKey(LocalDungeonState run)=>$"tournament-claim:v1:{run.Owner:N}:{run.Epoch}:{run.CharacterId}:{run.RunId:N}";
+    private static LocalSystemMailDraft Mail(LocalAssetGrant grant)
+        =>new("素喃大会","大会奖励","材料栏已满，请领取本次大会奖励。",0,[grant]);
+
+    internal static (LocalCharacter Character,LocalAssetsSnapshot Assets) PlanClaim(LocalAccountSnapshot account,
+        LocalAssetsSnapshot assets,LocalDungeonState run,ILocalItemTemplates items,byte card,
+        ImmutableArray<LocalRewardReceipt> deaths)
+    {
+        uint item=run.Definition!.Tournament!.RewardItem;
+        var template=items.Get(item)??throw new InvalidDataException("Tournament reward template is unavailable");
+        if(template.TemplateId!=item||template.Kind!=LocalItemKind.Stackable||!LocalItemRules.ValidTemplate(template)
+            ||template.CashPackage||template.CashPackageReward)
+            throw new InvalidDataException("Tournament reward is not an ordinary material");
+        var grant=new LocalAssetGrant(template,1,new(0,0),ImmutableArray.CreateRange(new byte[119]),[]);
+        string key=ClaimKey(run);
+        var character=account.Selected!;
+        string input=JsonSerializer.Serialize(new LocalTournamentClaimInput(Policy,run.Owner,run.Epoch,
+            run.CharacterId,run.RunId,run.Definition.Id,run.Definition.ResourceHash,0,card,deaths,grant));
+        var result=new LocalTournamentClaimResult(item,1);
+        try
+        {
+            return(character,LocalAssetMutations.PlanChange(account,assets,[],[grant],new(),new(key,input,JsonSerializer.Serialize(result))));
+        }
+        catch(InvalidDataException error) when(error.Message==LocalAssetMutations.DestinationFullReason)
+        {
+            var mail=LocalMailboxRules.Deliver(character.Id,character.Gameplay.Mailbox,key,Mail(grant),
+                checked((uint)DateTimeOffset.UtcNow.ToUnixTimeSeconds()));
+            if(!mail.Created)throw new InvalidDataException("Tournament mail exists without its matching claim");
+            var next=character with {Gameplay=character.Gameplay with {Mailbox=mail.Next}};
+            string mailed=JsonSerializer.Serialize(result with {MailId=mail.MailId});
+            return(next,LocalAssetMutations.PlanChange(account,assets,[],[],new(),new(key,input,mailed),next));
+        }
+    }
 
     // Local server policy: shuffle all fifteen resource candidates, put the
     // player at leaf zero and advance the rightmost NPC in each other subtree.
@@ -134,11 +170,21 @@ public static class LocalTournamentRules
                 ||reward is null||reward.Count!=1||reward.PreserveIdentity!=Guid.Empty||reward.Template.TemplateId!=item
                 ||reward.Template.Kind!=LocalItemKind.Stackable||!LocalItemRules.ValidTemplate(reward.Template)
                 ||reward.Template.CashPackage||reward.Template.CashPackageReward||reward.Attributes!=new LocalItemAttributes(0,0)
-                ||reward.Raw119.IsDefault||reward.Raw119.Length!=119||reward.Raw119.Any(value=>value!=0)||reward.Detail.IsDefault||!reward.Detail.IsEmpty
-                ||receipt.Result!=JsonSerializer.Serialize(new LocalTournamentClaimResult(item,1))
-                ||receipt.Grants.IsDefault||receipt.Grants.Length!=1||receipt.Grants[0].TemplateId!=item
-                ||receipt.Grants[0].Granted!=1||receipt.Grants[0].InstanceId==Guid.Empty)
+                ||reward.Raw119.IsDefault||reward.Raw119.Length!=119||reward.Raw119.Any(value=>value!=0)||reward.Detail.IsDefault||!reward.Detail.IsEmpty)
                 throw new InvalidDataException("Tournament permanent claim differs from its fixed material entitlement");
+            var entitlement=new LocalTournamentClaimResult(item,1);
+            if(receipt.Result==JsonSerializer.Serialize(entitlement))
+            {
+                if(receipt.Grants.IsDefault||receipt.Grants.Length!=1||receipt.Grants[0].TemplateId!=item
+                    ||receipt.Grants[0].Granted!=1||receipt.Grants[0].InstanceId==Guid.Empty)
+                    throw new InvalidDataException("Tournament claim lacks its committed material");
+            }
+            else
+            {
+                var delivery=LocalMailboxRules.Deliver(account.Selected.Id,account.Selected.Gameplay.Mailbox,key,Mail(reward),0);
+                if(delivery.Created||!receipt.Grants.IsEmpty||receipt.Result!=JsonSerializer.Serialize(entitlement with {MailId=delivery.MailId}))
+                    throw new InvalidDataException("Tournament claim lacks its committed mail");
+            }
             long previous=0;ushort first=0;var codes=new HashSet<uint>();
             for(int i=0;i<4;i++)
             {
@@ -176,6 +222,9 @@ public sealed class LocalTournamentExecutor(ILocalAssetsStore store,ILocalItemTe
 {
     public async ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
     {
+        if(command is LocalDungeonReturnCommand returning
+            &&context.Snapshot.Get<LocalDungeonState>() is {DungeonCleared:true,Definition.Tournament:not null})
+            return await inner.ExecuteAsync(returning with {TournamentItems=items},context,token);
         if(command is not (LocalTournamentCardsCommand or LocalTournamentClaimCommand))
             return await inner.ExecuteAsync(command,context,token);
         var account=context.Snapshot.Get<LocalAccountSnapshot>()??LocalAccountSnapshot.Empty(context.SessionId);
@@ -195,29 +244,21 @@ public sealed class LocalTournamentExecutor(ILocalAssetsStore store,ILocalItemTe
             // The native window has two cards per group. This server supplies
             // the same fixed material in both free cards, and no paid group.
             if(claim.Group!=0||claim.Card>1)throw new InvalidDataException("Tournament reward selection is unavailable");
-            uint item=run.Definition!.Tournament!.RewardItem;
-            var template=items.Get(item)??throw new InvalidDataException("Tournament reward template is unavailable");
-            if(template.TemplateId!=item||template.Kind!=LocalItemKind.Stackable||!LocalItemRules.ValidTemplate(template)
-                ||template.CashPackage||template.CashPackageReward)
-                throw new InvalidDataException("Tournament reward is not an ordinary material");
-            var grant=new LocalAssetGrant(template,1,new(0,0),ImmutableArray.CreateRange(new byte[119]),[]);
             string key=LocalTournamentRules.ClaimKey(run);
-            string input=JsonSerializer.Serialize(new LocalTournamentClaimInput(LocalTournamentRules.Policy,run.Owner,run.Epoch,
-                run.CharacterId,run.RunId,run.Definition.Id,run.Definition.ResourceHash,claim.Group,claim.Card,deaths,grant));
-            string result=JsonSerializer.Serialize(new LocalTournamentClaimResult(item,1));
-            if(assets.Receipts.TryGetValue(key,out var prior))
+            if(assets.Receipts.ContainsKey(key))
             {
-                if(prior.Key!=key||prior.Input!=input||prior.Result!=result||prior.Revision<=0||prior.Revision>assets.Revision
-                    ||prior.Grants.IsDefault||prior.Grants.Length!=1||prior.Grants[0].TemplateId!=item
-                    ||prior.Grants[0].Granted!=1||prior.Grants[0].InstanceId==Guid.Empty)
+                if(LocalTournamentRules.RequireClaim(account,assets,run).Card!=claim.Card)
                     throw new InvalidDataException("Tournament selection conflicts with its permanent claim receipt");
                 return new("LocalTournament",new LocalTournamentOutcome(LocalTournamentStatus.Replay,account,assets,run,claim.Group,claim.Card));
             }
-            var planned=LocalAssetMutations.PlanChange(account,assets,[],[grant],new(),new(key,input,result));
-            var write=await store.PrepareGameplayChangeAsync(account,assets,account.Selected!,planned,token);
+            var (character,planned)=LocalTournamentRules.PlanClaim(account,assets,run,items,claim.Card,deaths);
+            var write=await store.PrepareGameplayChangeAsync(account,assets,character,planned,token);
             try
             {
-                LocalPreparedGameplayProof.Validate(write,account,assets,account.Selected!,planned);
+                if(character.Gameplay.Mailbox==account.Selected!.Gameplay.Mailbox)
+                    LocalPreparedGameplayProof.Validate(write,account,assets,character,planned);
+                else LocalCommerceExecutor.ValidatePrepared(account,assets,character,
+                    LocalBattlePassGameplayProgress.Normalize(write,account,assets,character,planned),write.ProposedAccount,write.ProposedAssets);
                 var success=new CommandEffect("LocalTournament",new LocalTournamentOutcome(LocalTournamentStatus.Claimed,
                     write.ProposedAccount,write.ProposedAssets,run,claim.Group,claim.Card,true));
                 return new("LocalTournament",Prepared:new LocalDungeonPreparedEffect(write,success,

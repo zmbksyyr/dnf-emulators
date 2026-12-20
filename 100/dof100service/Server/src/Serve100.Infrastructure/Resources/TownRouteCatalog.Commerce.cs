@@ -70,7 +70,9 @@ internal sealed partial class TownRouteCatalog
                         string? script=resources.OptionalText(mapPath);
                         if(script is null){result._gaps.Add(key,mapPath,"Map is unavailable; NPC placement stays closed");continue;}
                         var placements=TownNpcPlacements.Read(script);
-                        bool seriaImport=key==Home&&mapPath.Equals(TownNpcPlacements.SeriaRoomMap,StringComparison.OrdinalIgnoreCase);
+                        ImmutableArray<uint> signedY=[];
+                        bool seriaImport=key==Home&&mapPath.Equals(TownNpcPlacements.SeriaRoomMap,StringComparison.OrdinalIgnoreCase)
+                            ||TownNpcPlacements.IsSeriaTownImport(mapPath,script);
                         if(seriaImport)
                         {
                             try
@@ -80,13 +82,14 @@ internal sealed partial class TownRouteCatalog
                                     string? importedText=resources.OptionalText(dependency);
                                     return importedText is null?null:(importedText,resources.Hash(dependency));
                                 });
-                                placements=imported.Npcs;result._importHashes[mapPath]=imported.ResourceHash;
+                                placements=imported.Npcs;signedY=imported.SignedYActors;
+                                result._importHashes[mapPath]=imported.ResourceHash;
                             }
                             catch(InvalidDataException ex){placements=[];result._gaps.Add(key,mapPath,ex.Message);}
                             catch(FileNotFoundException ex){placements=[];result._gaps.Add(key,mapPath,ex.Message);}
                         }
-                        result._maps.Add(mapPath,placements.Select(row=>row.Id).ToImmutableHashSet());
-                        if(placements.IsEmpty && BareTagCount(script,"NPC")>0)
+                        result._maps.Add(mapPath,placements.Select(row=>row.Id).Concat(signedY).ToImmutableHashSet());
+                        if(placements.IsEmpty && signedY.IsEmpty && BareTagCount(script,"NPC")>0)
                             result._gaps.Add(key,mapPath,"No supported unconditional NPC placement");
                         if(!seriaImport&&BareTagCount(script,"import script")>0)
                             result._gaps.Add(key,mapPath,"Imported NPC placements require their own resolved resource; only explicit local placements are admitted");

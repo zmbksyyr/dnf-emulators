@@ -167,7 +167,8 @@ public static class Program
                 builder.Services.AddSingleton(sp=>new LocalGmOperatorService(root,sp.GetRequiredService<LocalGmPolicy>(),
                     sp.GetRequiredService<ILogger<LocalGmOperatorService>>(),sp.GetRequiredService<LocalPvfItemTemplates>(),
                     webExecutor:gmWeb?()=>GmExecutor(sp,new FoundationExecutor(),gameplay.ClientDelegatedCombatEnabled):null,
-                    route:session=>sp.GetRequiredService<TcpServer>().GameRoute(session)){TownWorld=sp.GetService<LocalPartyWorld>()});
+                    route:session=>sp.GetRequiredService<TcpServer>().GameRoute(session),
+                    craft:sp.GetRequiredService<LocalEquipmentCraftCatalog>()){TownWorld=sp.GetService<LocalPartyWorld>()});
                 builder.Services.AddSingleton<ILocalEntryStore>(sp=>sp.GetRequiredService<SqliteStateStore>());
                 builder.Services.AddSingleton<ILocalAssetsStore>(sp=>sp.GetRequiredService<SqliteStateStore>());
                 builder.Services.AddSingleton<ILocalPlayerMailStore>(sp=>sp.GetRequiredService<SqliteStateStore>());
@@ -233,10 +234,10 @@ public static class Program
                 // 积分商店目录：启动时按 GM 发道具同样的方式预加载每件商品模板（PVF 里不存在的不上架）。
                 builder.Services.AddSingleton(sp=>{var items=sp.GetRequiredService<LocalPvfItemTemplates>();var commerce=sp.GetRequiredService<LocalCommerceCatalog>();
                     var avatars=sp.GetRequiredService<LocalCashAvatarCatalog>();var carrying=sp.GetRequiredService<LocalPlayerMailPolicy>();
-                    return new LocalMileageCatalog(sp.GetRequiredService<PvfResourceProvider>(),id=>{commerce.PrepareGiftBoxes([id],items);avatars.PrepareGiftBoxes(commerce.GiftTemplateIds.Append(id));
+                    return new LocalMileageCatalog(sp.GetRequiredService<PvfResourceProvider>(),id=>{var roots=commerce.PrepareGrantedItem(id,items);avatars.PrepareGiftBoxes(roots);
                         items.Prepare([id]);items.PrepareGm(id);if(items.GetGm(id) is null)commerce.PrepareGmSpecialItem(id);
                         if(items.GetGm(id) is null&&commerce.FindGmSpecialItem(id) is null)throw new InvalidDataException("Mileage product is absent");
-                        carrying.Prepare(commerce.GiftTemplateIds.Append(id));});});
+                        carrying.Prepare(roots);});});
                 builder.Services.AddSingleton<LocalTutorialCatalog>();
                 builder.Services.AddSingleton<ILocalTutorialCatalog>(sp=>sp.GetRequiredService<LocalTutorialCatalog>());
                 builder.Services.AddSingleton<ILocalCharacterTemplates>(sp=>new LocalGameplayCharacterTemplates(sp.GetRequiredService<LocalCharacterTemplates>(),sp.GetRequiredService<ILocalSkillCatalog>(),sp.GetRequiredService<ILocalProgressionCatalog>(),tutorials:sp.GetRequiredService<ILocalTutorialCatalog>(),items:sp.GetRequiredService<LocalPvfItemTemplates>()));
@@ -251,7 +252,7 @@ public static class Program
                 builder.Services.AddSingleton<ILocalFateRewardBoxCatalog>(sp=>sp.GetRequiredService<LocalFateRewardBoxCatalog>());
                 builder.Services.AddSingleton<ILocalTownRoutes>(sp=>new LocalFateTownRoutes(sp.GetRequiredService<LocalTownRoutes>(),sp.GetRequiredService<ILocalFateCatalog>()));
                 builder.Services.AddSingleton<ILocalDungeonCatalog>(sp=>new LocalDungeonCatalog(sp.GetRequiredService<PvfResourceProvider>(),sp.GetRequiredService<ILocalQuestCatalog>(),
-                    gameplay.ClientDelegatedCombatEnabled?sp.GetRequiredService<ILocalWisdomEquipmentCatalog>():null,tutorials:sp.GetRequiredService<ILocalTutorialCatalog>()));
+                    gameplay.ClientDelegatedCombatEnabled?sp.GetRequiredService<ILocalWisdomEquipmentCatalog>():null,tutorials:sp.GetRequiredService<ILocalTutorialCatalog>(),towns:sp.GetRequiredService<LocalTownRoutes>()));
                 builder.Services.AddSingleton(sp=>new LocalOculusCatalog(sp.GetRequiredService<PvfResourceProvider>()));
                 builder.Services.AddSingleton<ILocalOculusCatalog>(sp=>sp.GetRequiredService<LocalOculusCatalog>());
                 builder.Services.AddSingleton(sp=>new LocalOculusRewardCatalog(sp.GetRequiredService<PvfResourceProvider>(),sp.GetRequiredService<LocalPvfItemTemplates>()));
@@ -298,9 +299,11 @@ public static class Program
                     builder.Services.AddSingleton(remoteAccounts);
                     builder.Services.AddSingleton<IHostedService>(sp=>new RemoteLoginHttpService(options,remoteAccounts,sp.GetRequiredService<ILoggerFactory>().CreateLogger<RemoteLoginHttpService>()));
                 }
+                if(options.NativeGameCodec)
+                    builder.Services.AddSingleton(sp=>new LocalDuelLobby(root,sp.GetRequiredService<PvfResourceProvider>(),sp.GetRequiredService<LocalCharacterTemplates>()));
                 builder.Services.AddSingleton(sp=>new LocalEntryModule(sp.GetRequiredService<ILocalEntryStore>(),channels.ChannelScript,
                     ()=>sp.GetRequiredService<TcpServer>().GamePort,channels,id=>sp.GetRequiredService<TcpServer>().GameChannelPort(id),sp.GetService<RemoteAccounts>(),
-                    sp.GetService<LocalPartyWorld>(),options,partyOptions));
+                    sp.GetService<LocalPartyWorld>(),options,partyOptions,sp.GetService<LocalDuelLobby>()));
                 builder.Services.AddSingleton(sp=>new LocalDeathLifecycle(sp.GetRequiredService<LocalEntryModule>(),sp.GetRequiredService<ILocalOculusCatalog>(),
                     dropSource:gameplay.ClientDelegatedCombatEnabled?sp.GetRequiredService<ILocalDungeonDropCatalog>():null));
             }
@@ -375,7 +378,8 @@ public static class Program
                     sp.GetRequiredService<LocalGmOperatorService>(),sp.GetRequiredService<LocalPvfItemTemplates>(),
                     sp.GetRequiredService<ILocalQuestCatalog>(),sp.GetRequiredService<ILocalCommerceCatalog>(),
                     sp.GetRequiredService<ILogger<GmWebService>>(),sp.GetRequiredService<SqliteStateStore>(),
-                    sp.GetRequiredService<LocalSkillCatalog>(),sp.GetRequiredService<ILocalProgressionCatalog>()));
+                    sp.GetRequiredService<LocalSkillCatalog>(),sp.GetRequiredService<ILocalProgressionCatalog>(),
+                    string.IsNullOrWhiteSpace(gameplay.ClientDirectory)?null:Path.GetFullPath(gameplay.ClientDirectory,root)));
             var host=builder.Build();Exception? primaryFailure=null;
             try
             {
@@ -461,7 +465,7 @@ public static class Program
         routes=LocalCommunicatorModule.Routes(routes);
         routes=LocalSocialModule.Routes(routes,services.GetService<LocalPartyWorld>(),services.GetService<ILocalSocialStore>());
         routes=new LocalVideoCommunicationModule(quests).Routes(routes);
-        routes=LocalArcadeModule.Routes(routes);
+        routes=LocalArcadeModule.Routes(routes,services.GetService<LocalDuelLobby>());
         routes=LocalOculusModule.Routes(routes,services.GetRequiredService<ILocalOculusCatalog>(),services.GetService<LocalPartyWorld>());
         routes=new LocalQuestTicketModule(quests).Routes(routes);
         routes=new LocalLevel100CapsuleModule(quests).Routes(routes);
@@ -748,8 +752,16 @@ internal sealed class FoundationService(TcpServer server,IStateStore store,IReso
                 int dungeonCount=dungeons is LocalDungeonCatalog preparedCatalog
                     ?preparedCatalog.PreparedDefinitions().Length:dungeons!.Available(2,byte.MaxValue).Length;
                 if(dungeons is LocalDungeonCatalog coverage)
+                {
+                    var report=coverage.EntranceReport;
+                    var path=Path.Combine(root,"runtime","logs","pvf-entrances.json");
+                    Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+                    File.WriteAllText(path,System.Text.Json.JsonSerializer.Serialize(report,new System.Text.Json.JsonSerializerOptions{WriteIndented=true}));
+                    log.LogInformation("LocalPvfEntrancesReady Worlds={Worlds} TownGates={Gates} Selectors={Selectors} Added={Added} Mazes={Mazes} Report={Path}",
+                        report.Worlds,report.TownGates,report.Selectors,report.Added,report.Mazes,path);
                     foreach(var issue in coverage.UnavailableMainlineMazes)
                         log.LogWarning("LocalMainlineMazeUnavailable Dungeon={Dungeon} Maze={Maze} Reason={Reason}",issue.Dungeon,issue.Maze,issue.Reason);
+                }
                 Phase("DungeonDefinitions");
                 int fateLayouts=fate?.Prepare()??0;
                 int fateExchangeCount=Optional("FateExchange",()=>fateExchange?.Prepare(fate?.Definition)??0,0);
@@ -893,6 +905,9 @@ internal sealed class FoundationService(TcpServer server,IStateStore store,IReso
             foreach(uint id in quests.RewardTemplateIds.Concat(quests.MaterialTemplateIds).Concat(existingIds).Distinct().Where(id=>items.Get(id) is not null))
                 commerce.PreheatItem(id);
             itemCount=items.Prepare(commerce.TemplateIds);
+            if(dungeons is LocalDungeonCatalog admissions)
+                foreach(uint id in admissions.PreparedDefinitions().Select(d=>d.EntryMaterialId).Where(id=>id!=0).Distinct())
+                    items.PrepareGm(id);
             // Event 2585 daily-login reward. PrepareGm reads the PVF common
             // inventory flag; the generic Prepare path does not set it.
             items.PrepareGm(LocalWiseDnfLifeRules.DailyLoginTemplate);
@@ -923,6 +938,17 @@ internal sealed class FoundationService(TcpServer server,IStateStore store,IReso
             int carryCount=Optional("MailCarryPolicy",()=>mailPolicy?.Prepare(items.PreparedTemplateIds.Concat(existingIds))??0,0);
             log.LogInformation("LocalMailCarryPolicyReady Templates={Templates} PlayerMail=SameAccount BagCapacity=Persisted ClientUI=NOT_OBSERVED",carryCount);
             cancellationToken.ThrowIfCancellationRequested();
+            var itemReport=Path.Combine(root,"runtime","logs","pvf-items.json");
+            Directory.CreateDirectory(Path.GetDirectoryName(itemReport)!);
+            File.WriteAllText(itemReport,System.Text.Json.JsonSerializer.Serialize(new
+            {
+                commerce.TownCount,commerce.AreaCount,commerce.MerchantCount,commerce.ShopCount,
+                Products=commerce.NpcPurchaseTemplates.Length,Items=items.PreparedTemplateIds.Count(),
+                GiftBoxes=giftBoxes,Lotteries=lotteries,commerce.SceneGaps,commerce.MerchantGaps,commerce.ProductGaps,commerce.RecoveredShopTemplates,
+                commerce.GiftBoxUnavailableReasons,commerce.LotteryUnavailable,commerce.GoldPotUnavailable
+            },new System.Text.Json.JsonSerializerOptions{WriteIndented=true}));
+            log.LogInformation("LocalPvfItemRegistryReady Products={Products} ProductGaps={Gaps} Report={Path}",
+                commerce.NpcPurchaseTemplates.Length,commerce.ProductGaps.Length,itemReport);
             Phase("QualityAndMail");
             foreach(var townResource in towns!.ResourceProbes)
                 log.LogInformation("LocalTownResourceReady {Path} {Bytes} {Sha256}",townResource.Path,townResource.Bytes,townResource.Sha256);

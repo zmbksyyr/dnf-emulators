@@ -34,6 +34,7 @@ public static class LocalPvfGiftItemTemplates
             var tickets=script.Fields.Where(f=>f.Name is "equipment reinforcement ticket" or "equipment amplify reinforcement ticket").ToArray();
             // The roll belongs to equipment crafting. Opening the box grants the intact ticket.
             if(tickets.Length!=1||!(Regex.IsMatch(tickets[0].Value,@"^(7|10|11|12|13)\s+(50|90|100)\s+`fixed`\s+-1$",RegexOptions.CultureInvariant)
+                    ||Regex.IsMatch(tickets[0].Value,@"^(?:1[4-9]|2[0-9]|3[01])\s+(?:[1-9][0-9]?|100)\s+`fixed`\s+-1$",RegexOptions.CultureInvariant)
                     ||shopProductSource&&tickets[0].Name=="equipment amplify reinforcement ticket"
                         &&tickets[0].Value=="8 100 `fixed` -1"
                     ||IsGoldenAmplifyTicket(id,script,tickets[0]))
@@ -198,6 +199,7 @@ public static class LocalPvfGiftItemTemplates
             if(match.Groups[2].Value!="0" && !(match.Groups[2].Value=="1" && match.Groups[1].Value is "booster" or "material" or "feed" or "recipe")
                 && !experienceBook&&!ordinaryMaterial&&!creatureConsumable&&!lotterySource&&!keyedRandomBox&&!ancientLuckyBox&&!reinforcementTicket&&!monsterCard&&!monsterSource
                 && !(match.Groups[2].Value=="1"&&match.Groups[1].Value=="waste"&&LocalPvfPotionCatalog.IsOculusStat(id))
+                && !(match.Groups[2].Value=="4"&&match.Groups[1].Value=="waste"&&LocalRaidPotions.Attack(id) is not null)
                 && !((questTicket||levelTicket)&&match.Groups[2].Value=="1"&&match.Groups[1].Value=="etc")
                 && !(actionSource&&match.Groups[2].Value=="1"&&match.Groups[1].Value=="etc")
                 && !(passReward&&match.Groups[2].Value=="1"&&match.Groups[1].Value=="etc")
@@ -241,8 +243,8 @@ public static class LocalPvfGiftItemTemplates
             // A minimal storage definition reuses the established number/job/container validation.
             // The original resource hash remains the identity; no resource bytes are altered.
             string minimum=Default(script.Section("minimum level"),"1");
-            bool growthPotion=id==490017646&&stackableType=="`[waste]` 0"&&attach=="`[account]`"
-                &&script.Section("action type")=="`[quest_growth_drug]`"&&script.Section("maximum level")=="99";
+            bool growthPotion=stackableType=="`[waste]` 0"&&attach is "`[account]`" or "`[trade]`"
+                &&script.Section("action type")=="`[quest_growth_drug]`"&&script.Section("maximum level") is "94" or "99";
             if((questTicket||growthPotion)&&minimum=="0")minimum="1";
             string usableJobs=script.Section("usable job");
             // The five Ruby containers and their16 guide-stone box children put the attachment label in
