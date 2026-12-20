@@ -27,6 +27,12 @@ public sealed partial class GameServer {
   if(!s.SettlementStarted)return;
   foreach(var member in CardMembers(s).Where(p=>p.PlayerDead&&p.CardRound==s.CardRound&&p.Phase=="Dungeon"&&p.MapId==s.MapId&&p.DungeonId==s.DungeonId)){
    member.PlayerDead=false;
+   // In Evildom N32(alive) consumes one client-side room use per actor.
+   // End the fight via N31. Town/next sector builds living actors normally.
+   if(s.SpecialRunKind==5 && s.Evildom!=null){
+    _log.Write($"DIAG evildom-clear-life char={member.Selected.Id} dungeon={s.DungeonId} coins=unchanged");
+    continue;
+   }
    foreach(var viewer in CardMembers(s).Where(p=>p.Stream!=null&&p.Phase=="Dungeon"&&p.MapId==s.MapId))
     await SendToSessionAsync(viewer,0,32,PlayerLife32(member),"settlement-free-revive32");
    _log.Write($"DIAG settlement-free-revive char={member.Selected.Id} dungeon={s.DungeonId} coins=unchanged");
@@ -130,6 +136,7 @@ public sealed partial class GameServer {
   finally{if(owns){_testCommandContext.Value=false;_testCommandGate.Release();}}
  }
  private async Task AutomaticCardsCoreAsync(Stream stream,GameSession s,DateTimeOffset now){
+  if(s.RaidDraw is {} draw && draw.Has(s) && now>=draw.Due)await AdvanceDrawAsync(draw,now,true);
   var due=s.CardRound?.Deadline??s.AutoCardDue;
   if(due==default||now<due||s.Phase!="Dungeon"||!s.SettlementPublished||!s.CardLayoutReady)return;
   bool changed=false;var round=s.CardRound;

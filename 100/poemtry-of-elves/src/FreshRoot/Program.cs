@@ -46,6 +46,19 @@ public static class Program
 					throw new ArgumentException("--game-ip invalid IP address: " + args[num2 + 1]);
 				}
 				appConfig.PublicAddress = text2;
+                // Direct LAN launches should use the same local IP as the launcher.
+                // Keep explicit overrides and the loopback default for other installations.
+                string lanFile = Path.Combine(root, "server-ip.txt");
+                if (text == "run" && string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("DNF100_AUTH_BIND"))
+                    && File.Exists(lanFile) && File.ReadAllText(lanFile).Trim() == text2
+                    && IPAddress.Parse(text2).GetAddressBytes() is [192,168,_,_] or [10,_,_,_] or [172,>=16 and <=31,_,_]
+                    && System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces()
+                        .Where(n => n.OperationalStatus == System.Net.NetworkInformation.OperationalStatus.Up)
+                        .SelectMany(n => n.GetIPProperties().UnicastAddresses).Any(a => a.Address.ToString() == text2))
+                {
+                    Environment.SetEnvironmentVariable("DNF100_AUTH_BIND", text2);
+                    fileLog.Write("config auth bind from local server-ip.txt=" + text2);
+                }
 				fileLog.Write("config game-ip override public=" + appConfig.PublicAddress);
 			}
 			switch (text)

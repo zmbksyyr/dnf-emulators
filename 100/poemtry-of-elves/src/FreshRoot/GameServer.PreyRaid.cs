@@ -39,7 +39,7 @@ public sealed partial class GameServer {
     if (body.Length < 4 || BitConverter.ToUInt32(body, 0) != s.Prey.Id) { await SendAsync(stream, s, 1, op, Packets.Fail(20), "prey-rejoin-mismatch669"); return true; }
     await SendAsync(stream, s, 1, op, Packets.Ack(), "prey-rejoin-ack669");
     await SendAsync(stream, s, 0, 581, Array.Empty<byte>(), "prey-rejoin-prepare595");
-    await SendAsync(stream, s, 0, 583, s.Prey.TimerPacket(now), "prey-rejoin-timer597");
+    await SendRaidClockAsync(s,now);
     _log.Write($"DIAG prey-rejoin id={s.Selected?.Id} raid={s.Prey.Id}");
     return true;
    }
@@ -110,6 +110,7 @@ public sealed partial class GameServer {
     rows[i] = entered;
    }
    var run = new PreyRun((uint)s.Selected.Id, now);
+            run.Link.Start(party);
    for (int i = 0; i < party.Length; i++) {
     party[i].Prey = run;
     party[i].PreyRewards = Array.Empty<(uint, uint)>();
@@ -125,7 +126,7 @@ public sealed partial class GameServer {
     long left = CharStore.GetInventory(p.Selected).Where(i => i.ItemId == PreyRun.EntryCostItem || i.ItemId == PreyRun.EntryCostItemGuide).Sum(i => i.Count);
     await SendAsync(p.Stream, p, 0, 585, PreyRun.CostPacket((ushort)p.Selected.Id, true, left), "prey-start-cost599");
     await SendAsync(p.Stream, p, 0, 581, Array.Empty<byte>(), "prey-start-prepare595");
-    await SendAsync(p.Stream, p, 0, 583, run.TimerPacket(now), "prey-start-timer597");
+    if(ackOp!=658)await SendRaidClockAsync(p,now); // C658 refreshes after N578.
     await SendDungeonCountsAsync(p.Stream, p);
    }
    return true;
@@ -137,9 +138,9 @@ public sealed partial class GameServer {
   var run = s.Prey;
   bool changed = run.MarkCleared(s.DungeonId, (uint)(s.Selected?.Id ?? 0), now);
   _log.Write($"DIAG prey-clear id={s.Selected?.Id} raid={run.Id} dungeon={s.DungeonId} phase={run.Phase} changed={changed} cleared=[{string.Join(",", run.Cleared)}] p1credit={(run.ClearedP1ByChar.TryGetValue((uint)(s.Selected?.Id ?? 0), out int n) ? n : 0)}");
-  if (!changed) return;
-  await SettleOtherRaidSquadsAsync(s);
-  foreach (var member in SpecialMembers(s)) await SendAsync(member.Stream, member, 0, 583, run.TimerPacket(now), "prey-clear-timer597");
+  if (!changed)return;
+        await SettleOtherRaidSquadsAsync(s);
+  await RefreshRaidClocksAsync(s,now);
  }
  // op46 settlement for Prey raid dungeons — 对齐官网 a20190618version/page1.htm:
  //   一阶段 (狙击战/圣地): 保持手动翻牌 (FreeCardClaimed=false), 翻牌获得 不渝之咏 (10308807) x50 + 永恒的黑瞳石 (10308559) x5/6/9.

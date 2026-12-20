@@ -49,7 +49,11 @@ public sealed partial class GameServer {
    if(!shape||party.Length==0||party[0]!=s||!EvildomPartyCleared(s,party)){
     await SendAsync(stream,s,1,72,new byte[]{0,20,0,body.Length>1?body[1]:(byte)0},"evildom-choice-denied72");return true;
    }
-   if(body[0]==2){await SendAsync(stream,s,1,72,new byte[]{1,2,body[1]},"evildom-choice-preview72");return true;}
+   // A completed throne has no next sector. Finish the leader's explicit
+   // town choice even when the client sends only 02 02 01 after cards.
+   bool finalTown=s.Evildom.Completed && body[1]==2 && party.All(p=>p.SettlementPublished && p.FreeCardClaimed);
+   _log.Write($"DIAG evildom-choice char={s.Selected.Id} body={Convert.ToHexString(body)} finalTown={finalTown}");
+   if(body[0]==2&&!finalTown){await SendAsync(stream,s,1,72,new byte[]{1,2,body[1]},"evildom-choice-preview72");return true;}
    if(!await FinishEvildomRewardsAsync(party)){await SendAsync(stream,s,1,72,new byte[]{0,22,0,body[1]},"evildom-choice-reward-full72");return true;}
    foreach(var p in party)await SendAsync(p.Stream,p,1,72,new byte[]{1,1,body[1]},"evildom-party-choice72");
    await ReturnEvildomPartyAsync(party,remote);

@@ -48,8 +48,6 @@ public sealed class GmApplication
         }
         case "status":
 			return Status();
-		case "test-clear-room-now":
-            return await _game.TestClearRoomNowAsync(payload.GetProperty("charId").GetInt32());
 		case "characters":
 			return Characters();
 		case "fatigue-status":

@@ -9,10 +9,21 @@ public sealed partial class GameServer {
  private readonly Dictionary<int,RaidInvite> _raidInvites=new();
  private GameSession[] RaidSessions(GameSession s)=>_online.Values.Where(p=>p.GamePort==s.GamePort&&p.Anton==s.Anton&&p.Selected!=null&&p.Stream!=null).OrderBy(p=>p.Selected.Id==s.Anton.CharacterId?0:1).ThenBy(p=>p.Selected.Id).ToArray();
  private GameSession[] RaidStartMembers(GameSession s)=>s.Anton!=null?RaidSessions(s):SpecialMembers(s);
+ private async Task SendRaidSelectionAsync(GameSession member){
+  if(member.Anton is not {RaidType:6} raid || raid.CharacterId==member.Selected.Id)return;
+  await SendToSessionAsync(member,1,656,Packets.Ack(BitConverter.GetBytes(raid.Id)),
+      $"raid-selected656 char={member.Selected.Id} raid={raid.Id}");
+ }
  private byte[] ModernRaidEntryCosts(GameSession s){
   long ticket=IsSpecialChannel(s,115)?CosmoFiendWarRun.EntryCostItem:IsSpecialChannel(s,114)?PreyRun.EntryCostItem:IsSpecialChannel(s,113)?SiroccoDungeons.EntryCostItem:OzmaRun.EntryCostItem;
-  var rows=RaidSessions(s);var b=new List<byte>();Wire.PutU32(b,(uint)rows.Length);
-  foreach(var member in rows){Wire.PutU16(b,(ushort)member.Selected.Id);b.Add(s.Anton.State==AntonState.Recruiting?(byte)0:(byte)1);Wire.PutU16(b,(ushort)Math.Clamp(CharStore.GetInventory(member.Selected).Where(i=>i.ItemId==ticket).Sum(i=>i.Count),0,ushort.MaxValue));}
+  var rows=RaidSessions(s);var b=new List<byte>();
+  Wire.PutU32(b,(uint)rows.Length);
+  foreach(var member in rows){
+   long count=CharStore.GetInventory(member.Selected).Where(i=>i.ItemId==ticket).Sum(i=>i.Count);
+   Wire.PutU16(b,(ushort)member.Selected.Id);
+   b.Add(count>0 || ModernRun(member)!=null ? (byte)1 : (byte)0);
+   Wire.PutU16(b,(ushort)Math.Clamp(count,0,short.MaxValue));
+  }
   return b.ToArray();
  }
  private byte[] RaidWaitingPacket(GameSession s){
@@ -38,29 +49,51 @@ public sealed partial class GameServer {
   }finally{_partyGate.Release();}
  }
  private int RaidCapacity(GameSession s)=>IsSpecialChannel(s,115)?8:IsSpecialChannel(s,113)?16:12;
+ // C814 from the raid directory starts with channel, group and the local raid number.
+ // Resolve against the exact object shown by C1353. Never enroll a player until C11.
+ private async Task HandleRaidApplicationAsync(Stream stream,GameSession from,byte[] body){
+  var raid=from.ViewedRaid;
+  if(body.Length!=13 || raid==null || !CurrentPlayer(from) || from.Anton!=null || from.PartyId!=0 ||
+     body[0]!=(byte)(raid.Id>>24) || body[1]!=(byte)(raid.Id>>16) ||
+     BitConverter.ToUInt16(body,2)!=(ushort)raid.Id || raid.CharacterId is <=0 or >ushort.MaxValue){
+   await SendAsync(stream,from,1,814,Packets.Fail(20),"raid-application-invalid814");
+   return;
+  }
+  var invite=new byte[13];
+  BitConverter.GetBytes((ushort)raid.CharacterId).CopyTo(invite,0);
+  invite[2]=10;
+  bool sent=await TryRaidInviteAsync(from,invite,raid);
+  await SendAsync(stream,from,1,814,sent?Packets.Ack():Packets.Fail(20),sent?"raid-application814":"raid-application-rejected814");
+ }
  private async Task HandleRaidInviteAsync(GameSession from,byte[] body){
+  await TryRaidInviteAsync(from,body,null);
+ }
+ private async Task<bool> TryRaidInviteAsync(GameSession from,byte[] body,AntonRaid? expected){
   await _partyGate.WaitAsync();try{
-   if(body.Length!=13||body[2]!=10||!CurrentPlayer(from)||from.Phase!="Town"||!IsModernRaidChannel(from)||!_online.TryGetValue(BitConverter.ToUInt16(body,0),out var to)||!CurrentPlayer(to)||from==to||!SharesTown(from,to)||from.Account==to.Account)return;
+   if(body.Length!=13||body[2]!=10||!CurrentPlayer(from)||from.Phase!="Town"||!IsModernRaidChannel(from)||!_online.TryGetValue(BitConverter.ToUInt16(body,0),out var to)||!CurrentPlayer(to)||from==to||!SharesTown(from,to)||from.Account==to.Account)return false;
+   if(expected!=null && (from.Anton!=null || from.PartyId!=0 || to.Anton!=expected ||
+      expected.CharacterId!=to.Selected.Id || from.ViewedRaid!=expected || BlockedPair(from,to)))return false;
    bool application=from.Anton==null&&to.Anton!=null;
    var raid=application?to.Anton:from.Anton;
-   if(raid==null||raid.State!=AntonState.Recruiting)return;
-   if(application){if(!_online.TryGetValue(raid.CharacterId,out to))return;}
-   else if(from.Selected.Id!=raid.CharacterId||to.Anton!=null)return;
-   if(RaidRoster(application?to:from).Length>=RaidCapacity(from))return;
+   if(raid==null||raid.State!=AntonState.Recruiting)return false;
+   if(application){if(!_online.TryGetValue(raid.CharacterId,out to))return false;}
+   else if(from.Selected.Id!=raid.CharacterId||to.Anton!=null)return false;
+   if(RaidRoster(application?to:from).Length>=RaidCapacity(from))return false;
    foreach(var key in _raidInvites.Where(x=>x.Value.Expires<=DateTime.UtcNow).Select(x=>x.Key).ToArray())_raidInvites.Remove(key);
-   if(_raidInvites.TryGetValue(to.Selected.Id,out var pending)&&pending.From!=from)return;
+   if(_raidInvites.TryGetValue(to.Selected.Id,out var pending)&&pending.From!=from)return false;
    _raidInvites[to.Selected.Id]=new(from,to,raid,application,DateTime.UtcNow.AddSeconds(60));
    if(!to.KnownTownActors.ContainsKey(from.Selected.Id))await SendTownPeerInfoAsync(to,from);
    var p=new List<byte>();Wire.PutU16(p,(ushort)from.Selected.Id);p.Add(10);Wire.PutU32(p,0);Wire.PutU16(p,(ushort)CharStore.GetFatigue(from.Selected));Wire.PutU16(p,156);Wire.PutU16(p,(ushort)from.Selected.Level);Wire.PutU16(p,0);p.AddRange(new byte[3]);
    await SendToSessionAsync(to,0,7,p.ToArray(),"raid-invite7");
    _log.Write($"DIAG raid-invite from={from.Selected.Id} to={to.Selected.Id} raid={raid.Id} application={application}");
+   return true;
   }finally{_partyGate.Release();}
  }
  private async Task HandleRaidReplyAsync(Stream stream,GameSession to,byte[] body){
   await _partyGate.WaitAsync();try{
    if(body.Length!=7||body[2]!=10||!CurrentPlayer(to)||!_raidInvites.TryGetValue(to.Selected.Id,out var invitation))return;
    var from=invitation.From;uint choice=BitConverter.ToUInt32(body,3);
-   if(invitation.Expires<=DateTime.UtcNow||!CurrentPlayer(from)||!SharesTown(from,to)||BitConverter.ToUInt16(body,0)!=from.Selected.Id)return;
+   if(invitation.To!=to||invitation.Expires<=DateTime.UtcNow||!CurrentPlayer(from)||!SharesTown(from,to)||BitConverter.ToUInt16(body,0)!=from.Selected.Id)return;
    _raidInvites.Remove(to.Selected.Id);
    if(choice!=0){var denied=new List<byte>();Wire.PutU16(denied,(ushort)to.Selected.Id);denied.Add(10);Wire.PutU32(denied,choice);await SendToSessionAsync(from,0,8,denied.ToArray(),"raid-invite-declined8");return;}
    var leader=invitation.Application?to:from;var applicant=invitation.Application?from:to;var raid=invitation.Raid;
@@ -70,11 +103,19 @@ public sealed partial class GameServer {
    var squad=_online.Values.Where(p=>p.Anton==raid&&p.PartyId!=0).Select(p=>p.PartyId).Distinct().FirstOrDefault(id=>_parties.Members(id).Count<4);
    if(squad==0){var formed=_parties.Join(0,applicant.Account,(uint)applicant.Selected.Id);applicant.PartyId=formed.PartyId;}
    else applicant.PartyId=_parties.Join(squad,applicant.Account,(uint)applicant.Selected.Id).PartyId;
-   applicant.Anton=raid;applicant.RaidWaiting=false;applicant.SpecialPartyMode=leader.SpecialPartyMode;
+   bool wasWaiting=applicant.RaidWaiting;
+   applicant.ViewedRaid=null;applicant.Anton=raid;applicant.RaidWaiting=false;applicant.SpecialPartyMode=leader.SpecialPartyMode;
    var ack=new List<byte>{1};Wire.PutU16(ack,(ushort)from.Selected.Id);ack.Add(10);await SendAsync(stream,to,1,11,ack.ToArray(),"raid-accepted11");
+   if(wasWaiting){
+    var waiting=RaidWaitingPacket(applicant);
+    foreach(var peer in _online.Values.Where(p=>p.GamePort==applicant.GamePort&&p.Stream!=null&&p.Phase=="Town"))
+     await SendToSessionAsync(peer,0,579,waiting,"raid-joined-waiting579");
+   }
    await RefreshPartyEndpointsAsync(applicant,includeHosts:false);
    foreach(var m in SpecialMembers(applicant)) {await SendToSessionAsync(m,0,9,NativePartyInfo(m),"raid-squad9");await SendPartyHostAsync(m,_parties.Members(m.PartyId));}
    foreach(var member in _online.Values.Where(p=>p.Anton==raid))await AntonProjectAsync(member.Stream,member,create:true);
+   // Initialize the local raid selection after its directory and roster exist.
+   if(raid.RaidType==6)await SendRaidSelectionAsync(applicant);
    _log.Write($"DIAG raid-joined char={applicant.Selected.Id} raid={raid.Id} squad={applicant.PartyId} members={RaidRoster(leader).Length}");
   }finally{_partyGate.Release();}
  }

@@ -1,6 +1,10 @@
 ﻿using System;using System.Linq;using System.Text.Json;
 namespace FreshRoot;
 public static class SpecialDungeons {
+ // Client V34 [individual map movement] = 1. Area hubs 592/597/602
+ // and quest 100002476 use the ordinary whole-party transition.
+ public static bool OzmaIndividualRoom(uint id)=>id is >=100000593 and <=100000596
+     or >=100000598 and <=100000601 or >=100000603 and <=100000612;
  public sealed record Room(uint Id,byte X,byte Y);
  public sealed record Layout(uint Id,uint First,uint Boss,Room[] Rooms);
  public static readonly Lazy<Layout[]> Layouts=new(()=>{using var f=typeof(SpecialDungeons).Assembly.GetManifestResourceStream("FreshRoot.special-dungeon-layouts.json")!;return JsonSerializer.Deserialize<Layout[]>(f)!;});

@@ -36,7 +36,7 @@ public sealed partial class GameServer
                 }
                 await SendAsync(stream, s, 1, op, Packets.Ack(), "sirocco-rejoin-ack669");
                 await SendAsync(stream, s, 0, 581, Array.Empty<byte>(), "sirocco-rejoin-prepare595");
-                await SendAsync(stream, s, 0, 583, s.Sirocco.TimerPacket(now), "sirocco-rejoin-timer597");
+                await SendRaidClockAsync(s,now);
                 _log.Write($"DIAG sirocco-rejoin id={s.Selected?.Id} raid={s.Sirocco.Id}");
                 return true;
             }
@@ -120,8 +120,10 @@ public sealed partial class GameServer
                 rows[i] = entered;
             }
             var run = new SiroccoRun((uint)s.Selected.Id, now);
+            run.Link.Start(party);
             for (int i = 0; i < party.Length; i++)
             {
+                party[i].RaidDraw=null;
                 party[i].Sirocco = run;
                 party[i].SiroccoRewards = Array.Empty<(uint, uint)>();
                 party[i].SpecialRunKind = SiroccoDungeons.Kind;
@@ -137,7 +139,7 @@ public sealed partial class GameServer
                 long left = CharStore.GetInventory(p.Selected).Where(i => i.ItemId == SiroccoDungeons.EntryCostItem).Sum(i => i.Count);
                 await SendAsync(p.Stream, p, 0, 585, SiroccoRun.CostPacket((ushort)p.Selected.Id, true, left), "sirocco-start-cost599");
                 await SendAsync(p.Stream, p, 0, 581, Array.Empty<byte>(), "sirocco-start-prepare595");
-                await SendAsync(p.Stream, p, 0, 583, run.TimerPacket(now), "sirocco-start-timer597");
+                if(ackOp!=658)await SendRaidClockAsync(p,now); // C658 refreshes after N578.
                 await SendDungeonCountsAsync(p.Stream, p);
             }
             return true;
@@ -152,13 +154,10 @@ public sealed partial class GameServer
         var now = DateTimeOffset.UtcNow;
         if (!s.Sirocco.MarkCleared(s.DungeonId, now)) return;
         _log.Write($"DIAG sirocco-clear party={s.PartyId} raid={s.Sirocco.Id} dungeon={s.DungeonId} phase={s.Sirocco.Phase} inBreak={s.Sirocco.InBreak} finished={s.Sirocco.Finished}");
+        foreach(var p in SpecialMembers(s).Where(p=>p.Phase=="Dungeon" && p.DungeonId==s.DungeonId && p.Sirocco==s.Sirocco))
+            s.Sirocco.Credit(p.Selected.Id,s.DungeonId);
         await SettleOtherRaidSquadsAsync(s);
-  foreach (var member in SpecialMembers(s))
-        {
-            await SendAsync(member.Stream, member, 0, 583, s.Sirocco.TimerPacket(now), "sirocco-clear-timer597");
-            if (s.Sirocco.Finished)
-                await SendAsync(member.Stream, member, 0, 588, s.Sirocco.ResultPacket(true), "sirocco-clear-result602");
-        }
+        await RefreshRaidClocksAsync(s,now);
     }
 
     // op46 结算 (官网 a20200922version/index.html):
@@ -172,8 +171,9 @@ public sealed partial class GameServer
         s.SiroccoRewards = Array.Empty<(uint, uint)>();
         var run = s.Sirocco;
         if (run == null || !SiroccoDungeons.IsRaidDungeon(s.DungeonId)) return s.Selected;
-        bool isP1Final = SiroccoDungeons.IsPhase1Final(s.DungeonId);
-        bool isP2Final = SiroccoDungeons.IsPhase2Final(s.DungeonId);
+        // Team pursuit has no individual phase-one card. Reserve only a real final win.
+        bool isP1Final = !SiroccoRun.IsTeamMap(s.DungeonId) && SiroccoDungeons.IsPhase1Final(s.DungeonId);
+        bool isP2Final = run.Finished && SiroccoDungeons.IsPhase2Final(s.DungeonId) && !SiroccoRun.IsTeamMap(s.DungeonId);
         if (!isP1Final && !isP2Final)
         {
             s.FreeCardClaimed = true;

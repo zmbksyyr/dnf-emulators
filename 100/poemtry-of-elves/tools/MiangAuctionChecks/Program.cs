@@ -84,7 +84,7 @@ if(args.Length>1){
 // Compare fields consumed by the client, including compass room counts and jade power.
 bool Preview(byte[] packet, int item, byte[] inventory) =>
  ToUInt32(packet,item+2)==ToUInt32(inventory,2) &&
- packet.AsSpan(item+92,16).SequenceEqual(inventory.AsSpan(128,16)) &&
+ packet.AsSpan(item+92,16).SequenceEqual(JadeWire.ForClient(inventory).AsSpan(128,16)) &&
  ToUInt32(packet,item+112)==ToUInt32(inventory,144);
 byte[] Request(long id,int slot)=>[0,JadeInventory.IsCompass(id)?(byte)48:(byte)47,..GetBytes((ushort)slot),..GetBytes((int)id),..GetBytes(1),..GetBytes(-1),..GetBytes(50000),..GetBytes(50000),..GetBytes(0)];
 foreach(var pair in new[]{(ids[0],150),(ids[1],200),((long)bound,50),(ids[1],0)})

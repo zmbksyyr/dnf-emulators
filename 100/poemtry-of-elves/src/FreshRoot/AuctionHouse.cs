@@ -7616,7 +7616,7 @@ public sealed partial class GameServer
             if (itemId > 0)
             {
                 var attachment=m.Items.Single(i=>m.Id*1000+(ulong)(m.Items.IndexOf(i)+1)==claimId);
-                byte[] row153 = attachment.RawItem ?? BuildFreshMailRow153(itemId, count);
+                byte[] row153 = attachment.RawItem is {} rawAttachment ? JadeWire.ForClient(rawAttachment) : BuildFreshMailRow153(itemId, count);
                 w.AddRange(BuildMailSummary16(row153));
                 w.AddRange(row153);
             }
