@@ -100,7 +100,10 @@ public sealed class LocalPvfGiftBoxCatalog
                 LocalItemTemplate template;
                 try
                 {
-                    var parsed=_resources.Cached("gift-template",id.ToString(CultureInfo.InvariantCulture)+"|"+path,()=>
+                    // Earlier parses cached a rejection for tickets with multiple restriction blocks.
+                    string key=id.ToString(CultureInfo.InvariantCulture)+"|"+path
+                        +(!equipment&&text.Contains("`[level up ticket]`",StringComparison.Ordinal)?"|level-ticket-v2":"");
+                    var parsed=_resources.Cached("gift-template",key,()=>
                     {
                         try
                         {

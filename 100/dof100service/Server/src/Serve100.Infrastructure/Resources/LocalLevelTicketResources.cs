@@ -35,16 +35,25 @@ public sealed class LocalLevelTicketResources:ILocalLevelTicketCatalog
     {
         string[] fields=["name","explain","flavor text","grade","rarity","usable job","attach type","cool time","icon","icon mark",
             "stackable type","move wav","minimum level","maximum level","action type","usable game server type","levelup range","stack limit","impossible contents",
-            "expiration date","usable period","daily delete item","weekly delete item"];
+            "expiration date","usable period","daily delete item","weekly delete item","resent day","item category"];
         if(script.Fields.Any(f=>!fields.Contains(f.Name.TrimStart('/'),StringComparer.Ordinal))
-            ||script.Fields.GroupBy(f=>f.Name).Any(g=>g.Count()!=1))throw new InvalidDataException("Level ticket has unsupported or repeated fields");
-        foreach(string field in new[]{"usable job","action type","impossible contents"})
-            if(script.Fields.Count(f=>f.Name==field)!=script.Fields.Count(f=>f.Name=="/"+field)||script.Section("/"+field).Length!=0)
+            ||script.Fields.GroupBy(f=>f.Name).Any(g=>g.Count()!=1&&g.Key is not ("impossible contents" or "/impossible contents")))
+            throw new InvalidDataException("Level ticket has unsupported or repeated fields");
+        // Some one-day tickets split their restrictions across two blocks. Validate each
+        // block separately so a later restriction cannot be hidden by the first one.
+        foreach(string field in new[]{"usable job","action type","impossible contents","item category"})
+        {
+            var blocks=script.Fields.Where(f=>f.Name==field).ToArray();
+            if(blocks.Length!=script.Fields.Count(f=>f.Name=="/"+field)
+                ||blocks.Any(b=>!script.Fields.Any(end=>end.Start==b.End&&end.Name=="/"+field&&end.Value.Length==0)))
                 throw new InvalidDataException("Level ticket block is incomplete");
+        }
         if(script.Section("stackable type")!="`[etc]` 1"
             ||script.Section("action type")!="`[level up ticket]`"||script.Section("levelup range")!="1"
             ||script.Section("usable game server type") is not ("" or "-1")
-            ||!Regex.IsMatch(script.Section("impossible contents"),@"^(?:`(?:hardcore mode|gift|ban redeemitem)`\s*)*$"))
+            ||script.Section("item category").Length!=0
+            ||script.Fields.Any(f=>f.Name=="resent day"&&f.Value!="1")
+            ||script.Fields.Any(f=>f.Name=="impossible contents"&&!Regex.IsMatch(f.Value,@"^(?:`(?:hardcore mode|gift|ban redeemitem)`\s*)*$")))
             throw new InvalidDataException("Level ticket requires an unsupported action, range or server qualification");
         uint minimum=Number(script,"minimum level",1,99),maximum=Number(script,"maximum level",99,99);
         if(minimum==0||maximum<minimum)throw new InvalidDataException("Level ticket level range is invalid");
