@@ -1,0 +1,7 @@
+# upstream: https://github.com/onlyGuo/dnf-60-server.git
+# rewritten_to: 60/dnf-60-server/
+# command: git filter-repo --strip-blobs-bigger-than 20M --to-subdirectory-filter 60/dnf-60-server --force
+# note: new=0000000000000000000000000000000000000000 means the commit became empty after stripping blobs >20MB and was dropped
+old                                      new
+87f87440c957f148e0084e66f274f2e2f39a3362 aa6999e83a1a41836e46f98fe638c0e7849e510d
+8d781f316998b5c1480eea23034240ae6368c191 478a60260cba99c7c66249a73bbb23f7a0079d44
