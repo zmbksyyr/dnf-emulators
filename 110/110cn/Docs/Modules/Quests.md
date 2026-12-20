@@ -58,6 +58,14 @@ F2 每日任务记录在角色状态中，每周任务记录在账号状态中�
 
 `AccountStoryQuestTests`使用实际3100/3101资源与隔离MySQL验证等级资格、双角色接取、两项领取、全角色防重、重登与冷读、新角色继承、旧owner拒绝及账户/另一角色写入失败时整体回滚。基线尚无删除角色的业务入口，删除原领奖角色后的账户记录保留仅用隔离schema存储生命周期模拟验证，不能等同于客户端删除功能验收。普通NPC确认沿既有本地客户端对话委托政策，不能据此声称服务端验证了鼠标点击；游戏内UI仍由用户验收。
 
+### 110CN 账号任务共享完成与进行中同步
+
+除上述保持`AccountStory`（`StoryClaims`）路径的 3100/3101/21304/21321 外，110CN PVF 中其余带`[account quest]=1`或`[synchronization account quest]=1`的任务（如 21650/21651/21652 冒险图鉴引导、26502～26507 交易中间商茱莱亚及成长指南/账号引导任务等）统一解析为 `AccountShared=true`。
+
+1. **客户端展示与服务端投影**：原生 `DNF.exe`（SHA256 `E33229FD...`）通过 `CQuest+0xbb3`（`0x52eb2a4` `<账号任务>`、`0x6e2484` 成长指南、`0x3f6ae34` ACK31 err=4 提示）展示标记与弹窗，但已完成列表 `N342`、可接列表 `N21` 及活动列表 `N561` 由服务端下发。
+2. **一次完成、全账号生效**：同账号任意角色完成 `AccountShared` 任务时，在同一资产事务中记录至 `LocalAdventureState.AccountClearedQuests`，同步设置同账号现存角色的完成位并清除它们 `Active` 中残留的同任务；新建角色通过 `LocalAccountStoryRules.Inherit` 继承。`LocalQuestsRules.AcceptanceIssue` 与 `BuildAvailableQuestIds` 共享检查 `AccountClearedQuests`，使小号无需重做前置即可接取后续引导任务。
+3. **存量角色与进行中任务同步**：存量账号任意角色登录/入城刷新（`LocalDailyQuestRefreshCommand`、`ProjectEntryAsync`、`EnsureGrowthGuideSyncedAsync`）时，`LocalAccountQuestRules.NeedsSync` 自动汇聚现存角色已完成的 `AccountShared` ID 补写入账户状态，并直接清理其他角色仍处于进行中（`Active`）的同任务，避免小号因重复领到不可删除任务道具（如 21650 的 `100261068`）或账号共用状态冲突而卡死。客户端游戏内提示、UI 徽章与实际操作表现仍由用户游戏内验收。
+
 ## 事件剧情任务的解析边界
 
 `[grade] [episode]` 是事件剧情分类，沿已支持的普通目标解析，不等同于需要独立活动owner的`[event]`标记。恢复原有普通episode支持，包括6061「塔之主人的归来」、12408「[红玉的诅咒]卷土重来的诅咒」和智慧前置12173～12177；不能仅以grade白名单缩窄把已接任务判成Unsupported，否则120登录任务投影会拒绝连接。除上述两项故事簿外，账号任务、未支持活动/隐藏资格、循环、未知grade及不支持目标形状继续拒绝，既有专用活动入口独立校验。

@@ -87,7 +87,7 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
         _goldTable=LocalQuestGoldTable.Parse(parameters);
         // The full directory depends only on this provider's immutable resources.
         // Explicit subsets still read just their own rows and title rewards.
-        string cacheKey=resources.BudgetPolicy.IsClient110?"character-eligibility-siroco-phase-110v14":"character-eligibility-siroco-phase";
+        string cacheKey=resources.BudgetPolicy.IsClient110?"character-eligibility-siroco-phase-110v15":"character-eligibility-siroco-phase";
         var prepared=selected is null
             ?resources.Cached("quest-catalog",cacheKey,()=>new CachedRows(PrepareRows(index,null))).Value
             :PrepareRows(index,selected);
@@ -251,6 +251,7 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
             &&Tag("reward type")=="item"&&Data("reward int data").SequenceEqual(new[]{0,0})
             &&LocalGameplayResourceText.Blocks(text,"account quest").Length==1&&Data("account quest").SequenceEqual(new[]{1})
             &&LocalGameplayResourceText.Blocks(text,"exp random set").Length==0&&LocalGameplayResourceText.Blocks(text,"gold random set").Length==0;
+        bool accountShared=isClient110&&!accountStory&&(Scalar("account quest",0)!=0||Scalar("synchronization account quest",0)!=0);
         bool legacyUpper=IsLegacyUpperAwakeningHash(sourceHash,isClient110);
         if((id==6413)!=legacyUpper)throw new InvalidDataException("Legacy upper awakening quest ID or source has changed");
         bool fateIntroduction=id is 8884 or 8885 && Scalar("event",0)==1 && Scalar("show quest on event",0)==4171
@@ -673,7 +674,7 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
             if(selectionRows.IsEmpty||selectionRows.Length>ushort.MaxValue)throw new InvalidDataException("Selectable quest reward rows are empty or exceed the wire index");
         }
         return new(id,kind,subtype,data,sourceHash,(byte)low,(byte)high,job,grow,awakening,grade,(ushort)parent,required,answers.ToImmutable(),collisions,targets,nonTargets,children,materials,rewards,award)
-            {ExpertJobAward=expertJobAward,ExpertTutorialJob=expertTutorialJob,FateIntroduction=fateIntroduction,HasUnsupportedEligibility=unsupportedEligibility,AccountStory=accountStory,GoldAward=goldAward,GoldRequirement=goldRequirement,TpAward=tpAward,QuestionChoices=questionChoices,CanAbandon=Scalar("cant giveup",0)==0,RewardRows=rewardRows,DestinationDungeons=destinationDungeons,DestinationRequirements=destinationRequirements,AdvancementChain=chain,TownCinematicTarget=cinematicTarget,DropRules=LocalMainlineQuestDrops.Parse(id,grade,kind,materials,destinationDungeons,text,isClient110),
+            {ExpertJobAward=expertJobAward,ExpertTutorialJob=expertTutorialJob,FateIntroduction=fateIntroduction,HasUnsupportedEligibility=unsupportedEligibility,AccountStory=accountStory,AccountShared=accountShared,GoldAward=goldAward,GoldRequirement=goldRequirement,TpAward=tpAward,QuestionChoices=questionChoices,CanAbandon=Scalar("cant giveup",0)==0,RewardRows=rewardRows,DestinationDungeons=destinationDungeons,DestinationRequirements=destinationRequirements,AdvancementChain=chain,TownCinematicTarget=cinematicTarget,DropRules=LocalMainlineQuestDrops.Parse(id,grade,kind,materials,destinationDungeons,text,isClient110),
                 LegacyUpperAwakening=legacyUpper,AcceptItems=ParseAcceptanceItems(text,kind,materials,isClient110),SelectionRewardRows=selectionRows,CascadeClear=Data("casecade clear").Select(IdValue).Where(cid=>!isClient110||cid!=id).Distinct().ToImmutableArray(),SkillEffects=SkillEffects(text,isClient110),Client110Verified=isClient110,HiddenFromNpc=isClient110&&(LocalSeonHiddenQuestRules.MatchesSource(id,sourceHash)||Scalar("exposed by npc",1)==0||isLegacyEvent),ObjectiveType=isClient110?type:null,PercentExperienceAward=percentExpAward,
                 CreatureRequirement=creatureRequirement,CreatureEvolutionAward=creatureEvolutionAward};
     }
