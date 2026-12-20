@@ -98,6 +98,7 @@ internal static class Program
 .Concat(Group(nameof(Client110QuestDungeonRouteTests),Client110QuestDungeonRouteTests.Cases()))
 .Concat(Group(nameof(Client110QuestCinematicLoadReplayTests),Client110QuestCinematicLoadReplayTests.Cases()))
 .Concat(Group(nameof(Client110QuestSideRouteTests),Client110QuestSideRouteTests.Cases()))
+.Concat(Group(nameof(Client110AdventureQuestMazeTests),Client110AdventureQuestMazeTests.Cases()))
 .Concat(Group(nameof(Client110LostLandQuestTests),Client110LostLandQuestTests.Cases()))
                 .Concat(Group(nameof(Client110ResourceCompatibilityTests),Client110ResourceCompatibilityTests.Cases()))
                 .Concat(Group(nameof(Client110StartupCacheTests),Client110StartupCacheTests.Cases()))
