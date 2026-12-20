@@ -26,6 +26,8 @@ public static partial class Client110BakalRaidTests
             CodecTrimsBakalC2SPadding);
         yield return ("110CN Bakal 5 shared raid diffs and 11 exclusive S2C notices match exact wire layouts",
             BakalWireLayoutsMatchExactSpecs);
+        yield return ("110CN Bakal raid difficulty selects the normal or hard balance table on creation, update and start",
+            BakalRaidDifficultySelectsBalanceTable);
         yield return ("110CN Bakal Raid (ch83, RaidType=8) solo end-to-end create->start->map->buff->camp->vote->clear->cards->auction",
             () => BakalSoloEndToEndFullLoop());
         string pvf = Environment.GetEnvironmentVariable("DNF110_PVF_PATH") ?? @"C:\Games\110CN\110CN\Script.pvf";
@@ -386,6 +388,35 @@ public static partial class Client110BakalRaidTests
         Check.Equal(0u, buffs.Duration(15));
         await BakalSoloEndToEndFullLoop(buffs);
         await BakalMonsterBuffSlotsAndClearRewardMatch(buffs);
+    }
+
+    private static async Task BakalRaidDifficultySelectsBalanceTable()
+    {
+        static void AssertDifficulty(WirePacket notice, int metadataOffset, byte expected)
+        {
+            // RaidId + title block + type/state/substate + Raw40, followed by 12 flag bytes.
+            int titleLength = BinaryPrimitives.ReadInt32LittleEndian(notice.Body.AsSpan(metadataOffset + 4));
+            var flags = notice.Body.AsSpan(metadataOffset + 8 + titleLength + 7, 12);
+            Check.Equal(expected, flags[1]);  // raid + 0x13A
+            Check.Equal(expected, flags[11]); // raid + 0x146, dungeon balance table index
+        }
+
+        var options = new Client110BakalRaidOptions(StrictGates: false);
+        var coordinator = new Client110BakalRaidModule.Client110BakalRaidCoordinator(options);
+        await using var harness = await CreateHarnessAsync(82, 152, 1, options, coordinator);
+        var frames = await harness.SendAsync(656, BuildC656(8, "Hard", hard: 1, modeRadio: 1), 1);
+        AssertDifficulty(frames.Single(f => f.Class == 0 && f.Opcode == 578), 8, 1);
+        AssertDifficulty(frames.Single(f => f.Class == 0 && f.Opcode == 577), 4, 1);
+
+        frames = await harness.SendAsync(662, BuildC662(8, "Normal", modeRadio: 0), 2);
+        AssertDifficulty(frames.Single(f => f.Class == 0 && f.Opcode == 578), 8, 0);
+        AssertDifficulty(frames.Single(f => f.Class == 0 && f.Opcode == 577), 4, 0);
+
+        frames = await harness.SendAsync(662, BuildC662(8, "Hard again", modeRadio: 1), 3);
+        AssertDifficulty(frames.Single(f => f.Class == 0 && f.Opcode == 578), 8, 1);
+        await harness.SendAsync(661, new PacketWriter(12).U32(0).U32(1001).U32(1).Bytes(), 4);
+        frames = await harness.SendAsync(658, [], 5);
+        AssertDifficulty(frames.Single(f => f.Class == 0 && f.Opcode == 578), 8, 1);
     }
 
     private static async Task BakalSoloEndToEndFullLoop(Client110BakalMonsterBuffCatalog? buffCatalog = null, Client110BakalFlipCatalog? flips = null)
