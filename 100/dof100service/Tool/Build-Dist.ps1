@@ -1,4 +1,4 @@
-# 一键编译成品：dist\ 里得到 DNF控制台.exe + Console\ + Server\，目标机器不用装 .NET。网页 GM 前端跟随服务端放在 Server\GmWeb。
+﻿# 一键编译成品：dist\ 里得到 DNF控制台.exe + Console\ + Server\，目标机器不用装 .NET。网页 GM 前端跟随服务端放在 Server\GmWeb。
 # 服务端不做单文件：它要按自身程序集位置加载 SQLite 原生库、计算自身哈希，所以完整放在 Server\bin。
 # 由仓库根目录 BUILD.bat 调用（Windows PowerShell 5.1）。
 # 重新编译只替换程序文件；dist\Server\runtime（存档）、dist\Server\config\local.json、dist\Console 里的设置不动。
