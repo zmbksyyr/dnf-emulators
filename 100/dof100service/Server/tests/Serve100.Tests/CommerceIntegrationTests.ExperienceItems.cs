@@ -37,7 +37,7 @@ internal static partial class CommerceIntegrationTests
             var source=LocalItemRules.All(committed).Single(i=>i.Template.TemplateId==7001);
             Check.Equal(original.InstanceId,source.InstanceId);Check.Equal(2u,source.Count);Check.True(committed.Receipts.IsEmpty);
             Check.Equal(1_010_000L,fixture.Account.Selected.Gameplay.PotionCooldowns["group:0"]);
-            await Send(socket,44,use,801);await ExperienceProjection(socket,801,false);
+            await Send(socket,44,[..use,0],801);await ExperienceProjection(socket,801,false);
             Check.Equal(revision+1,fixture.Account.Selected.Revision);Check.Equal(600UL,fixture.Account.Selected.Gameplay.Progression.Experience);
             Check.True(LocalItemRules.SameAssets(committed,await fixture.Store.ReadAssetsAsync(fixture.Account,default)));
             // An independent request still observes the persisted shared cooldown.
@@ -46,7 +46,7 @@ internal static partial class CommerceIntegrationTests
             // Template11 remains an ordinary potion: the wrapper must delegate it
             // to the original44 handler and must not send actor/EXP projections.
             byte[] potion=Convert.FromHexString("040000050302010B00000000000000");
-            await Send(socket,44,potion,804);Check.Bytes(Convert.FromHexString("01040000050302010B000000"),(await Expected(socket,1,44,804)).Body);
+            await Send(socket,44,potion,804);Check.Bytes(Convert.FromHexString("01040000050302010B00000000000000"),(await Expected(socket,1,44,804)).Body);
             await Expected(socket,0,13,804);await CashCartBarrier(socket,805);
             Check.Equal(2000u,fixture.Account.Selected.Gameplay.Progression.Mp);Check.Equal(600UL,fixture.Account.Selected.Gameplay.Progression.Experience);
             Check.Equal(2u,LocalItemRules.All(await fixture.Store.ReadAssetsAsync(fixture.Account,default)).Single(i=>i.Template.TemplateId==11).Count);
@@ -69,7 +69,7 @@ internal static partial class CommerceIntegrationTests
 
     private static async Task ExperienceProjection(System.Net.Sockets.Socket socket,ushort sequence,bool used)
     {
-        Check.Bytes(used?Convert.FromHexString("0103000004030201591B0000"):ExperienceItemProtocolTests.Rejected,(await Expected(socket,1,44,sequence)).Body);
+        Check.Bytes(used?Convert.FromHexString("0103000004030201591B000000000000"):ExperienceItemProtocolTests.Rejected,(await Expected(socket,1,44,sequence)).Body);
         Check.Equal((byte)0,(await Expected(socket,0,2,sequence)).Body[0]);
         var actor=(await Expected(socket,0,2,sequence)).Body;Check.Equal((byte)1,actor[0]);
         Check.Equal(600UL,BinaryPrimitives.ReadUInt64LittleEndian(actor.AsSpan(23)));

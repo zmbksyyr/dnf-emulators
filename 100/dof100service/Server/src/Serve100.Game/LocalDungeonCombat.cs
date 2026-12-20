@@ -21,6 +21,7 @@ public sealed record LocalDungeonDeathCommand(uint ActorKey,ushort ReportedOwner
     internal bool GmAuthorized { get; init; }
 }
 public sealed record LocalDungeonPendingCleanup(byte X,byte Y,uint MapId,ImmutableArray<byte> CompleteBody);
+public sealed record LocalSirocoDrainCommand(Guid RunId):SessionCommand;
 public sealed record LocalDungeonDrainCleanupCommand(Guid RunId,ushort Actor) : SessionCommand;
 public sealed record LocalDungeonDeathReceiptInput(string Source,string Version,string Account,Guid OwnerGuid,long Epoch,
     ushort Character,Guid RunId,uint Dungeon,byte MazeIndex,byte RoomX,byte RoomY,uint MapId,ImmutableArray<uint> Maps,
@@ -30,6 +31,8 @@ public sealed record LocalDungeonDeathReceiptInput(string Source,string Version,
     // Omitted for ordinary v1 receipts so their original complete input remains stable.
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
     public ushort CleanupBossActor { get; init; }
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
+    public uint SirocoDamage {get;init;}
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
     public ushort CompanionActor { get; init; }
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
@@ -112,9 +115,11 @@ public static partial class LocalDungeonCombatRules
         if(input.Version==UnattributedVersion)
         {
             var body=Convert.FromBase64String(input.Body).ToImmutableArray();
-            var report=new LocalDungeonDeathCommand(input.Actor,ushort.MaxValue,body);
+            var report=new LocalDungeonDeathCommand(input.Actor,input.SirocoDamage==0?ushort.MaxValue:
+                BinaryPrimitives.ReadUInt16LittleEndian(body.AsSpan()[4..]),body);
             var monster=new LocalDungeonMonster(input.Code,input.Level,input.Type,input.BlocksRoom){Dummy=input.Dummy,AiScriptIndex=input.AiScriptIndex};
-            if(!IsUnattributedDeath(report,monster)
+            if(!(input.SirocoDamage==LocalSirocoDamage.Lethal&&LocalSirocoDamage.Removal(input.Dungeon,monster,report))
+                &&!IsUnattributedDeath(report,monster)
                 &&!IsScriptedBossDeath(report,input.Type,input.Dungeon)
                 &&!IsChaosThroneBossDeath(report,new(input.RoomX,input.RoomY,input.MapId,[monster]),0,input.Dungeon)
                 &&!IsScriptedStoryBossDeath(report,monster,input.Dungeon)
@@ -215,6 +220,7 @@ public static partial class LocalDungeonCombatRules
     }
     public static bool DungeonClearEvidence(LocalDungeonState next,LocalDungeonRoom room,bool cinematic)
     {
+        if(next.Gate==LocalSirocoRun.Gate)return LocalSirocoRun.DeadBoss(next,room);
         if(next.Gate==LocalOzmaGuide.Gate)return LocalOzmaRun.DeadBoss(next,room);
         // 冥灵之塔每层只有一个阶段怪；参考实现按“当前层房间清空”进入下一阶段，
         // 普通/命名品质的层同样算过关，不能只认 Type3 Boss。
@@ -278,6 +284,7 @@ public static partial class LocalDungeonCombatRules
                 monster.Code,monster.Level,monster.Type,monster.BlocksRoom,run.Definition.ResourceHash,
                 run.Definition.ExperienceMultiplier,run.RewardLevel,experienceHash,award,report.GmAuthorized?(byte)0:(byte)1,report.GmAuthorized?(ushort)0:(ushort)39,
                 Convert.ToBase64String(report.CompleteBody.AsSpan())){CleanupBossActor=cleanupBossActor,
+                    SirocoDamage=unattributedDeath&&LocalSirocoDamage.Removal(run.Definition.Id,monster,report)?run.SirocoDamage:0,
                     CompanionActor=report.GmAuthorized||unattributedDeath||cleanupBossActor!=0||scriptTerminal is not null||summoned is not null||stormCleanup is not null?(ushort)0:ReportedCompanion(run,report),AiScriptIndex=monster.AiScriptIndex,Dummy=monster.Dummy,ScriptTerminal=scriptTerminal,SummonedActor=summoned,StormCleanup=stormCleanup});
     private static string ReportVersion(LocalDungeonState run,LocalDungeonDeathCommand report,ushort cleanupBossActor)=>
         report.GmAuthorized?GmVersion:cleanupBossActor!=0?BossCleanupVersion:ReportedCompanion(run,report)!=0?CompanionVersion:Version;
@@ -689,7 +696,9 @@ public static partial class LocalDungeonCombatRules
                 // 跨房间击杀（克雷 101）与场景 NPC/环境道具走 InOtherRooms。否则会出现
                 // "第一次提交成功、读回收据时却拒"的拆台行为。
                 bool selfInflicted=SelfParticipantDeath(report)&&AllowsSelfInflictedDeath(room.Monsters[index]);
-                bool scriptedBoss=IsScriptedBossDeath(report,room.Monsters[index].Type,input.Dungeon)||IsChaosThroneBossDeath(report,room,index,input.Dungeon);
+                bool scriptedBoss=IsScriptedBossDeath(report,room.Monsters[index].Type,input.Dungeon)||IsChaosThroneBossDeath(report,room,index,input.Dungeon)
+                    ||run.Gate==LocalSirocoRun.Gate&&input.SirocoDamage==LocalSirocoDamage.Lethal
+                        &&LocalSirocoDamage.Removal(input.Dungeon,room.Monsters[index],report);
                 bool transformedBoss=IsTransformedBossRemoval(report,room.Monsters[index].Code,input.Dungeon);
                 bool aicBoss=IsScriptedStoryBossDeath(report,room.Monsters[index],input.Dungeon);
                 if(!scriptedBoss&&!transformedBoss&&!aicBoss&&(room.X==run.Definition!.BossX&&room.Y==run.Definition.BossY&&!selfInflicted
@@ -765,14 +774,21 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
     private readonly TimeProvider _time=timeProvider??TimeProvider.System;
     public async ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
     {
-        if(command is not (LocalDungeonDeathCommand or LocalDungeonDrainCleanupCommand))return await inner.ExecuteAsync(command,context,token);
+        if(enabled&&command is LocalSirocoDamageCommand damage)return LocalSirocoDamage.Apply(damage,context,_time);
+        if(command is not (LocalDungeonDeathCommand or LocalDungeonDrainCleanupCommand or LocalSirocoDrainCommand))return await inner.ExecuteAsync(command,context,token);
         var account=context.Snapshot.Get<LocalAccountSnapshot>()??LocalAccountSnapshot.Empty(context.SessionId);
         var run=context.Snapshot.Get<LocalDungeonState>()??LocalDungeonState.Empty;
         var assets=context.Snapshot.Get<LocalAssetsSnapshot>();
         CommandEffect Result(LocalDungeonCombatStatus status,ushort actor=0,string? reason=null)=>new("LocalDungeonCombat",
             new LocalDungeonCombatOutcome(status,account,assets,run,actor,Reason:reason));
         LocalDungeonDeathCommand report;
-        if(command is LocalDungeonDrainCleanupCommand drain)
+        if(command is LocalSirocoDrainCommand coffin)
+        {
+            if(coffin.RunId!=run.RunId||run.Gate!=LocalSirocoRun.Gate||run.SirocoDamage!=LocalSirocoDamage.Lethal
+                ||run.PendingSirocoDeath is not {} death)return Result(LocalDungeonCombatStatus.Rejected,reason:"Obsolete coffin death");
+            report=death;
+        }
+        else if(command is LocalDungeonDrainCleanupCommand drain)
         {
             if(drain.RunId!=run.RunId||run.Room is not {} current||!run.PendingBossCleanup.TryGetValue(drain.Actor,out var pending)
                 ||pending.X!=current.X||pending.Y!=current.Y||pending.MapId!=current.MapId||pending.CompleteBody.Length<6)
@@ -796,7 +812,10 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
         {
             // 智慧剧情(12176, dungeon 100000197)：层未加载/未准备好前必须拒绝，等客户端在
             // 层内提交终端击杀，不能按本地过场 no-op 接受（上游 PR#166 语义）。
-            if(run.Definition is {Id:100000197 or LocalWeiyangStory.Dungeon})
+            // 带召唤 APC 伤害统计的击杀必须在有效房间核对消耗收据，不能按过场移除应答。
+            if(run.Definition is {Id:100000197 or LocalWeiyangStory.Dungeon}
+                ||report.ReportedOwnerKey==ushort.MaxValue&&LocalDungeonCombatRules.BodyMatches(report)
+                    &&report.CompleteBody[30]>0&&BinaryPrimitives.ReadUInt16LittleEndian(report.CompleteBody.AsSpan()[31..])==0xF111)
                 return Result(LocalDungeonCombatStatus.Rejected,reason:"No living player in a current loaded run");
             // 过场脚本/玩家剧本死亡期间客户端仍会上报移除包；拒绝会回 op39 拒绝包并打断
             // 过场（安息之墓 100002476 卡动画）。这类包不再推进任何进度，按无副作用接受，
@@ -847,6 +866,15 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
         int index=actor-first;
         if(index<0||index>=room.Monsters.Length)return Result(LocalDungeonCombatStatus.Rejected,actor,"Object is not a generated spawn in this room");
         var monster=room.Monsters[index];
+        bool controller=run.Gate==LocalSirocoRun.Gate&&LocalSirocoDamage.Removal(run.Definition!.Id,monster,report);
+        if(controller&&run.SirocoDamage!=LocalSirocoDamage.Lethal)
+        {
+            if(run.DungeonCleared||run.DeadActors.Contains(actor)||room.X!=run.Definition!.BossX||room.Y!=run.Definition.BossY
+                ||context.Snapshot.Get<LocalRaidState>() is not {ValidSiroco:true,Timer.Running:true})
+                return Result(LocalDungeonCombatStatus.Rejected,actor,"Inactive Siroco controller");
+            return new("LocalDungeonCombat",new LocalDungeonCombatOutcome(LocalDungeonCombatStatus.Deferred,account,assets,
+                run with {PendingSirocoDeath=report},actor,Apply:true,Reason:"Awaiting final coffin damage"));
+        }
         bool stormCleanup=LocalStormLaneRules.Supported(run.Definition!.Id)&&room.StormCleanup?.Index==index
             ||LocalStormLaneRules.IsArrival(run,room,index,report);
         if(stormCleanup&&!(room.StormCleanup?.Index==index?LocalStormLaneRules.MatchesCleanup(report,character.Id):LocalStormLaneRules.Matches(report)))
@@ -874,7 +902,7 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
         bool transformedBoss=!terminal&&!stormCleanup&&!cinematic&&run.Definition!.Id==5114&&room.MapId==312205&&index==0
             &&LocalDungeonCombatRules.IsTransformedBossRemoval(report,monster.Code,run.Definition.Id);
         bool aicBoss=LocalDungeonCombatRules.IsScriptedStoryBossDeath(report,monster,run.Definition!.Id);
-        bool unattributed=scriptedBoss||transformedBoss||aicBoss||companion==0&&!terminal&&!stormCleanup&&LocalDungeonCinematicDestroy.Rule(room,index) is null
+        bool unattributed=controller||scriptedBoss||transformedBoss||aicBoss||companion==0&&!terminal&&!stormCleanup&&LocalDungeonCinematicDestroy.Rule(room,index) is null
             &&(room.X!=run.Definition!.BossX||room.Y!=run.Definition!.BossY||selfDestruct)&&LocalDungeonCombatRules.IsUnattributedDeath(report,monster)
             &&(LocalDungeonCombatRules.UnattributedParticipantsInRoom(run,room,report)
                 ||LocalDungeonCombatRules.UnattributedParticipantsInOtherRooms(run,room,report))
@@ -1133,7 +1161,7 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
         ImmutableArray<LocalDungeonGroundDrop> ground;
         try{ground=removal?ImmutableArray<LocalDungeonGroundDrop>.Empty:LocalDungeonDropRules.Freeze(run,room,actor,character.Id,rewards,_time.GetUtcNow());}
         catch(InvalidDataException error){return Result(LocalDungeonCombatStatus.Rejected,actor,error.Message);}
-        var nextRun=run with {DeadActors=run.DeadActors.Add(actor),PendingBossCleanup=run.PendingBossCleanup.Remove(actor),
+        var nextRun=run with {DeadActors=run.DeadActors.Add(actor),PendingSirocoDeath=null,PendingBossCleanup=run.PendingBossCleanup.Remove(actor),
             NativeSummon=summoned is null?run.NativeSummon:new(summoned.AuthorizationKey,summoned.Actor),
             GroundDrops=run.GroundDrops.AddRange(ground.Select(d=>new KeyValuePair<uint,LocalDungeonGroundDrop>(d.ObjectKey,d))),
             NextGroundSlot=checked(run.NextGroundSlot+ground.Length)};
@@ -1194,6 +1222,8 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
         {
             nextAssets=LocalAssetMutations.PlanChange(account,assets,[],questDrop.Grants,new(),new(key,input,result),nextCharacter);
             if(dungeonClear&&LocalRubyCurse.Supported(run.Definition.Id))nextAssets=LocalRubyCurse.AttachClear(nextAssets,nextRun,key);
+            if(dungeonClear&&run.Gate==LocalSirocoChallenge.Gate)
+                (nextCharacter,nextAssets,ozmaMailId)=LocalSirocoChallenge.Complete(nextCharacter,nextAssets,nextRun,key,_time.GetUtcNow());
             if(dungeonClear&&run.Definition.GriefFloor>0)nextAssets=LocalGriefRules.AttachClear(nextAssets,nextRun,key);
             if(dungeonClear&&run.Definition.GraveFloor>0)nextAssets=LocalGraveRules.AttachClear(nextAssets,nextRun,key);
             if(clear&&run.Definition.Abaddon)nextAssets=LocalAbaddonRules.AttachRoom(nextAssets,nextRun,key);
@@ -1201,6 +1231,9 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
                 (nextCharacter,nextAssets,abaddonMailId)=LocalAbaddonMailRules.Floor(nextCharacter,nextAssets,nextRun,key,_time.GetUtcNow());
             nextAssets=LocalOculusBossDropRules.Attach(nextAssets,key,bossDrop?.Proof);
             nextAssets=LocalDungeonFirstHuntRules.Attach(nextAssets,key,firstHunt);
+            if(dungeonClear&&run.Gate==LocalSirocoRun.Gate)
+                (ozma,nextCharacter,nextAssets,ozmaMailId)=LocalSirocoRun.Complete(context.Snapshot.Get<LocalRaidState>(),
+                    nextRun,nextCharacter,nextAssets,key,_time);
             if(dungeonClear&&run.Gate==LocalOzmaGuide.Gate)
                 (ozma,nextCharacter,nextAssets,ozmaMailId)=LocalOzmaRun.Complete(context.Snapshot.Get<LocalRaidState>(),
                     nextRun,nextCharacter,nextAssets,key,_time);

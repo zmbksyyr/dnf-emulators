@@ -4,7 +4,7 @@ using Serve100.Game;
 
 namespace Serve100.Tests;
 
-internal static class EquipmentCraftTests
+internal static partial class EquipmentCraftTests
 {
     private static readonly string Hash=new('A',64),OtherHash=new('B',64);
     internal const uint Weapon=7101,Armor=7102,Material=7103,Reward=7104,Bead=7105,Card=7106,AmplifyTicket=7107,BookTicket=7108,Mythic=7109,
@@ -230,6 +230,27 @@ internal static class EquipmentCraftTests
         Check.True(plan.Result.Succeeded);Check.Equal((byte)10,Item(plan.Assets,Weapon).Attributes.Reinforcement);
         Check.True(LocalItemRules.All(plan.Assets).All(row=>row.Template.TemplateId!=AmplifyTicket));
         Check.Equal(f.Assets.Gold,plan.Assets.Gold);
+        string basic="[stackable type]\n`[etc]` 1\n[usable job]\n`[all]`\n[/usable job]\n";
+        LocalEquipmentTicketDefinition ParseTicket(string fields)=>
+            Serve100.Infrastructure.Resources.LocalEquipmentCraftCatalog.ParseTicket(AmplifyTicket,basic+fields,Hash)!;
+        foreach(string field in new[]{"equipment reinforcement ticket","equipment amplify reinforcement ticket"})
+        {
+            var parsed=ParseTicket($"[{field}]\n14 100 `fixed` -1\n")!;
+            Check.Equal((byte)14,parsed.Level);
+            var source=parsed.Kind==LocalEquipmentTicketKind.Amplify?amplified:f.Assets;
+            var method=parsed.Kind==LocalEquipmentTicketKind.Amplify?LocalEquipmentCraftMethod.Amplify:LocalEquipmentCraftMethod.Reinforce;
+            var extended=new Catalog{Tickets=tickets.SetItem(AmplifyTicket,parsed with {ResourceHash=Hash})};
+            var upgraded=LocalEquipmentCraftRules.Plan(f.Account,source,use with {Method=method},extended,templates,99999);
+            Check.Equal((byte)14,Item(upgraded.Assets,Weapon).Raw119[10]);
+            Check.Throws<InvalidDataException>(()=>ParseTicket($"[{field}]\n32 100 `fixed` -1\n"));
+        }
+        string weighted="[enchant random]\n[er_grade]\n4 6\n[er_slot]\n1\n[er_seal]\n0\n[er_enchant]\n2 14 1 15 3\n[/er_enchant]\n[/enchant random]\n";
+        var random=ParseTicket(weighted)!;
+        var rolled=new Catalog{Tickets=tickets.SetItem(AmplifyTicket,random with {ResourceHash=Hash})};
+        foreach(int draw in new[]{24999,25000})
+            Check.Equal(draw==24999?(byte)14:(byte)15,Item(LocalEquipmentCraftRules.Plan(f.Account,f.Assets,
+                use with {Method=LocalEquipmentCraftMethod.Reinforce},rolled,templates,draw).Assets,Weapon).Attributes.Reinforcement);
+        Check.Throws<InvalidDataException>(()=>ParseTicket(weighted.Replace("15 3","32 3")));
         // A failed 90% roll keeps the equipment as it was, still consumes the ticket
         // and reports result code 1 so the client does not replay a success effect.
         var failed=LocalEquipmentCraftRules.Plan(f.Account,amplified,use,catalog,templates,99000);

@@ -16,9 +16,11 @@ internal static class LocalWeiyangTests
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
         yield return ("Weiyang 1782 compass selection and entry vectors from 042118",Wire);
+        yield return ("Weiyang ordinary compass transfers once, preserves identity and rolls back both lists",Import);
     }
     public static IEnumerable<(string,Func<Task>)> FullCases()
     {
+        yield return ("Actual Weiyang C160 account compass boxes commit directly to list 48 and replay safely",Gift);
         yield return ("Actual Weiyang 1782 consumes one owned compass and enters floor one after durable commit",Entry);
     }
     private static byte[] Ticket()
@@ -68,18 +70,165 @@ internal static class LocalWeiyangTests
         public ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
             =>ValueTask.FromResult(new RouteResult("LocalEntryTownReady"));
     }
+    private static async Task Import()
+    {
+        var old=await LocalGmGameTests.New("compass-import");
+        var path=Path.Combine(Program.Work,"compass-import-"+Guid.NewGuid().ToString("N"),"players.sqlite3");
+        await SqliteStateStore.CreatePlayersAsync(path,old.Path,null,default);
+        var store=SqliteStateStore.OpenPlayers(path,Path.GetDirectoryName(path)!);
+        await store.InitializeLocalEntryAsync(default);
+        await using var session=new GameSession(4,new Bootstrap(new LocalWeiyangExecutor(store,null,new FoundationExecutor())));
+        LocalAccountSnapshot account;
+        using(var login=await store.PrepareLoginAsync(session.Id,default)){login.Commit();account=login.Proposed;}
+        using(var select=await store.PrepareSaveAsync(account,account with
+            {Phase=LocalEntryPhase.TownReady,Selected=account.Characters.Single()},false,default))
+        {select.Commit();account=select.Proposed;}
+        var before=await store.ReadAssetsAsync(account,default);
+        var template=new LocalItemTemplate(490015175,LocalItemKind.Stackable,65,120,ushort.MaxValue,1,0,1,ushort.MaxValue,new string('B',64))
+            {PvfGiftItem=true,WeaponQualification=LocalWeaponQualification.None};
+        var next=LocalAssetsRules.PlanGrant(account,before,new LocalAssetGrant(template,1,new(0,0)),
+            new LocalAssetGrant(template with {TemplateId=490015177},1,new(0,0)));
+        using(var save=await store.PrepareGameplayChangeAsync(account,before,account.Selected!,next,default))
+        {save.Commit();account=save.ProposedAccount;before=save.ProposedAssets;}
+        var source=before.Items.Single(LocalWeiyangCompass.IsBagTicket);
+        Check.True(!LocalWeiyangCompass.IsBagTicket(source with {Attributes=source.Attributes with {Locked=true}}));
+        Check.True(!LocalWeiyangCompass.IsBagTicket(source with {Attributes=source.Attributes with {ExpiresAt=1800000000}}));
+        Check.True(!LocalWeiyangCompass.IsBagTicket(source with {Location=2}));
+        object? Sql(string command)
+        {
+            using var db=new SqliteConnection(new SqliteConnectionStringBuilder{DataSource=path,Mode=SqliteOpenMode.ReadWrite,
+                Pooling=false,ForeignKeys=true}.ToString());db.Open();
+            using var sql=db.CreateCommand();sql.CommandText=command;return sql.ExecuteScalar();
+        }
+        await session.SubmitAsync(new Seed(account,before));
+        Sql("CREATE TRIGGER reject_import BEFORE INSERT ON native_weiyang_instance BEGIN SELECT RAISE(ABORT,'rollback'); END");
+        Check.True((await session.SubmitAsync(new LocalWeiyangInventoryCommand())).Outcome is LocalWeiyangOutcome {Status:"Persistence"});
+        Check.True(Sql("SELECT count(*) FROM native_weiyang_compass") is 0L);
+        Check.True(LocalItemRules.SameAssets(before,await store.ReadAssetsAsync(account,default)));
+        Sql("DROP TRIGGER reject_import");
+        var frames=new List<WirePacket>();
+        var ctx=new RouteContext(session,(raw,_)=>
+        {
+            frames.Add(PacketCodec.Decode(raw,TransportKind.Game,PacketDirection.ServerToClient));return ValueTask.CompletedTask;
+        },(_,_)=>ValueTask.CompletedTask);
+        var loginHandler=LocalWeiyangModule.Routes([new(new(TransportKind.Game,PacketDirection.ClientToServer,1,120),new Ready())]).First().Value;
+        var request=PacketCodec.Decode(PacketCodec.EncodeGame(PacketDirection.ClientToServer,1,120,1,[]),TransportKind.Game,PacketDirection.ClientToServer);
+        await loginHandler.HandleAsync(request,ctx,default);
+        Check.True(frames.Select(x=>(x.Opcode,x.Body[0])).SequenceEqual(new (ushort,byte)[]{(13,0),(13,48)}));
+        var current=session.Snapshot.Get<LocalAccountSnapshot>()!;
+        var cold=await store.ReadWeiyangAsync(current,true,default);
+        var ticket=cold.Tickets.Single();
+        Check.True(ticket.Usable&&ticket.Identity==source.InstanceId.ToString("N"));
+        Check.True(cold.Assets!.Items.All(x=>x.InstanceId!=source.InstanceId));
+        Check.True(cold.Assets.Items.Any(x=>x.Template.TemplateId==490015177));
+        Check.True(LocalItemRules.SameAssets(cold.Assets,session.Snapshot.Get<LocalAssetsSnapshot>()!));
+        frames.Clear();
+        await loginHandler.HandleAsync(request,ctx,default);
+        Check.Bytes(LocalWeiyangPackets.Inventory([ticket.Core.ToArray()]),frames.Single().Body);
+        Check.Equal(current.Selected!.Revision,session.Snapshot.Get<LocalAccountSnapshot>()!.Selected!.Revision);
+    }
+    private static async Task Gift()
+    {
+        using var resources=new PvfResourceProvider(Path.Combine(Program.Root,"Data/Pvf/Script.pvf"),
+            Path.Combine(Program.Root,"Data/Pvf/Client100Profile.json"));
+        var catalog=new LocalCommerceCatalog(resources);
+        var items=new LocalPvfItemTemplates(resources);
+        uint[] boxes=[490015913,490015917,490015922,490016662];
+        var sources=boxes.Select(id=>catalog.EnsureGiftBox(id)??throw new InvalidDataException(
+            $"Missing {id}: {catalog.GiftBoxUnavailableReasons.GetValueOrDefault(id)}")).ToArray();
+        foreach(var source in sources)
+        {
+            var entries=source.RandomPools.Single().Entries;
+            Check.True(entries.Select(x=>x.Reward.TemplateId).SequenceEqual(new uint[]{490015177,490015182,490015187,490015192}));
+            Check.True(entries.All(x=>x is {Weight:25000,Reward:{Count:1,AttachType:5,UnavailableReason:null,Template:null}}));
+        }
+        var old=await LocalGmGameTests.New("compass-gift");
+        var path=Path.Combine(Program.Work,"compass-gift-"+Guid.NewGuid().ToString("N"),"players.sqlite3");
+        await SqliteStateStore.CreatePlayersAsync(path,old.Path,null,default);
+        var store=SqliteStateStore.OpenPlayers(path,Path.GetDirectoryName(path)!);
+        await store.InitializeLocalEntryAsync(default);
+        var executor=new LocalCommerceExecutor(store,catalog,items,new LocalWeiyangExecutor(store,null,new FoundationExecutor()));
+        await using var session=new GameSession(4,new Bootstrap(executor));
+        LocalAccountSnapshot account;
+        using(var login=await store.PrepareLoginAsync(session.Id,default)){login.Commit();account=login.Proposed;}
+        using(var select=await store.PrepareSaveAsync(account,account with
+            {Phase=LocalEntryPhase.TownReady,Selected=account.Characters.Single()},false,default))
+        {select.Commit();account=select.Proposed;}
+        var before=await store.ReadAssetsAsync(account,default);
+        var next=LocalAssetsRules.PlanGrant(account,before,sources.Select(g=>LocalGiftBoxRules.Grant(g.Template,10,DateTimeOffset.UtcNow)).ToArray());
+        using(var save=await store.PrepareGameplayChangeAsync(account,before,account.Selected!,next,default))
+        {save.Commit();account=save.ProposedAccount;before=save.ProposedAssets;}
+        await session.SubmitAsync(new Seed(account,before));
+        var frames=new List<WirePacket>();
+        var context=new RouteContext(session,(raw,_)=>
+        {
+            frames.Add(PacketCodec.Decode(raw,TransportKind.Game,PacketDirection.ServerToClient));return ValueTask.CompletedTask;
+        },(_,_)=>ValueTask.CompletedTask);
+        var handler=LocalCommerceModule.Routes().Single(x=>x.Key.Opcode==160).Value;
+        async Task Send(uint id,ushort seq,uint count,string expected)
+        {
+            frames.Clear();
+            var body=Convert.FromHexString("5C00010000000000");
+            BinaryPrimitives.WriteUInt16LittleEndian(body,before.Items.Single(i=>i.Template.TemplateId==id).Slot);
+            BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(2),count);
+            var raw=PacketCodec.EncodeGame(PacketDirection.ClientToServer,1,160,seq,body);
+            var result=await handler.HandleAsync(PacketCodec.Decode(raw,TransportKind.Game,PacketDirection.ClientToServer),context,default);
+            Check.True(result.Outcome==expected,result.Outcome+" "+result.Detail);
+        }
+        void Sql(string sql)
+        {
+            using var db=new SqliteConnection(new SqliteConnectionStringBuilder{DataSource=path,Mode=SqliteOpenMode.ReadWrite,
+                Pooling=false,ForeignKeys=true}.ToString());db.Open();
+            using var cmd=db.CreateCommand();cmd.CommandText=sql;cmd.ExecuteNonQuery();
+        }
+        Sql("CREATE TRIGGER reject_compass BEFORE INSERT ON native_weiyang_instance BEGIN SELECT RAISE(ABORT,'rollback'); END");
+        await Send(boxes[0],733,1,"LocalCommercePersistenceFailure");
+        Sql("DROP TRIGGER reject_compass");
+        var rolledBack=await store.ReadWeiyangAsync(account,true,default);
+        Check.True(rolledBack.FreeSlots.Length==100&&LocalItemRules.SameAssets(before,rolledBack.Assets!));
+        await Send(boxes[0],734,1,"LocalCommercePackageOpened");
+        Check.True(frames[0] is {Opcode:160,Body:[1,..]}&&frames.Last() is {Opcode:13,Body:[48,1,0,..]});
+        var first=frames.Last().Body;
+        await Send(boxes[0],734,1,"LocalCommerceReplayed");
+        Check.Bytes(first,frames.Last().Body);
+        for(int i=1;i<boxes.Length;i++)await Send(boxes[i],(ushort)(734+i),2,"LocalCommercePackageOpened");
+        account=session.Snapshot.Get<LocalAccountSnapshot>()!;
+        var saved=await store.ReadWeiyangAsync(account,true,default);
+        Check.True(saved.Tickets.Length==7&&saved.Tickets.All(c=>c.Usable&&LocalWeiyangCompass.IsBoundFirstFloor(c.Template)&&c.Core[10]==0));
+        Check.True(saved.Assets!.Items.All(x=>!LocalWeiyangCompass.IsBoundFirstFloor(x.Template.TemplateId)));
+        Check.True(saved.Assets.Items.Single(x=>x.Template.TemplateId==boxes[0]).Count==9);
+        Sql("""
+            WITH RECURSIVE slots(i) AS (VALUES(7) UNION ALL SELECT i+1 FROM slots WHERE i<99)
+            INSERT INTO native_weiyang_compass(character_id,slot,template,special,origin,created_utc)
+            SELECT native_id,i,490015175,zeroblob(16),'GM','20261218' FROM s9a1_roster CROSS JOIN slots;
+            """);
+        await Send(boxes[0],798,1,"LocalCommerceRejected");
+        Check.True(LocalItemRules.SameAssets(saved.Assets,await store.ReadAssetsAsync(account,default)));
+    }
     private static async Task Entry()
     {
         using var resources=new PvfResourceProvider(Path.Combine(Program.Root,"Data/Pvf/Script.pvf"),
             Path.Combine(Program.Root,"Data/Pvf/Client100Profile.json"));
         var rules=LocalWeiyangCatalog.Load(resources)??throw new InvalidDataException("Weiyang resources missing");
         Check.Equal(5,rules.Mazes.Length);
+        var towns=new LocalTownRoutes(resources);
+        await Enter(resources,rules,towns,490015175,400000187,400000865,400000731);
+        await Enter(resources,rules,towns,490015177,400000189,400000865,400000731);
+        await Enter(resources,rules,towns,490015182,400000194,400000866,400000747);
+        await Enter(resources,rules,towns,490015187,400000199,400000867,400000771);
+        await Enter(resources,rules,towns,490015192,400000204,400000868,400000780);
+    }
+    private static async Task Enter(PvfResourceProvider resources,LocalWeiyangRules rules,LocalTownRoutes towns,
+        uint template,uint dungeon,uint start,uint firstMap)
+    {
+        var ticket=Ticket();
+        BinaryPrimitives.WriteUInt32LittleEndian(ticket.AsSpan(2),template);
+        if(template!=490015175)ticket[10]=0;
         var old=await LocalGmGameTests.New("weiyang");
         var path=Path.Combine(Program.Work,"weiyang-"+Guid.NewGuid().ToString("N"),"players.sqlite3");
         await SqliteStateStore.CreatePlayersAsync(path,old.Path,null,default);
         var store=SqliteStateStore.OpenPlayers(path,Path.GetDirectoryName(path)!);
         await store.InitializeLocalEntryAsync(default);
-        var towns=new LocalTownRoutes(resources);
         var executor=new LocalWeiyangExecutor(store,rules,new LocalDungeonExecutor(store,towns,
             new LocalDungeonCatalog(resources),new FoundationExecutor(),store,new LocalGameplayRulesTests.QuestCatalog(),true),towns);
         await using var session=new GameSession(4,new Bootstrap(executor));
@@ -101,9 +250,9 @@ internal static class LocalWeiyangTests
         }
         Sql($"""
             INSERT INTO native_weiyang_instance(character_id,list,slot,template,core,identity,origin,locked,expires,trade_consumed)
-              SELECT native_id,48,0,490015175,X'{Convert.ToHexString(Ticket())}','test','GM',0,0,0 FROM s9a1_roster;
+              SELECT native_id,48,0,{template},X'{Convert.ToHexString(ticket)}','test','GM',0,0,0 FROM s9a1_roster;
             INSERT INTO native_weiyang_compass(character_id,slot,template,special,origin,created_utc)
-              SELECT native_id,0,490015175,X'056B0000000000000000000000000000','GM','20261218' FROM s9a1_roster;
+              SELECT native_id,0,{template},X'056B0000000000000000000000000000','GM','20261218' FROM s9a1_roster;
             """);
         await session.SubmitAsync(new Seed(account,before));
         var routes=LocalWeiyangModule.Routes([new(new(TransportKind.Game,PacketDirection.ClientToServer,1,120),new Ready())])
@@ -126,7 +275,7 @@ internal static class LocalWeiyangTests
             Check.True(frames.Select(frame=>frame.Opcode).SequenceEqual(order));
         }
         await Send(120,[],"LocalEntryTownReady",13);
-        Check.Bytes([48,1,0,..Ticket()],frames.Single().Body);
+        Check.Bytes([48,1,0,..ticket],frames.Single().Body);
         frames.Clear();
         var log=NullLogger<LocalGmOperatorService>.Instance;
         using var disabled=new LocalGmOperatorService(Program.Work,new([]),log,route:_=>context);
@@ -163,8 +312,8 @@ internal static class LocalWeiyangTests
         Check.Equal(before.Revision,session.Snapshot.Get<LocalAssetsSnapshot>()!.Revision);
         await Send(1782,Confirm(),"LocalWeiyangEntered",27,14,1926,5,2,2,28,29,36,120,14,13,1782,1330);
         Check.Bytes(LocalWeiyangPackets.Deleted(0),frames[1].Body);
-        Check.Equal(400000187u,BinaryPrimitives.ReadUInt32LittleEndian(frames[6].Body));
-        Check.Equal(400000865u,BinaryPrimitives.ReadUInt32LittleEndian(frames[7].Body.AsSpan(14)));
+        Check.Equal(dungeon,BinaryPrimitives.ReadUInt32LittleEndian(frames[6].Body));
+        Check.Equal(start,BinaryPrimitives.ReadUInt32LittleEndian(frames[7].Body.AsSpan(14)));
         var run=session.Snapshot.Get<LocalDungeonState>()!;
         Check.Equal("Rejected",(await gm.WeiyangLobbyAsync(c.Id,default)).Status);
         Check.True(run.Phase==LocalDungeonPhase.Loading&&run.Definition!.Rooms.Sum(r=>r.Monsters.Count(m=>m.NativeSpawnIndex!=null))==21);
@@ -177,6 +326,6 @@ internal static class LocalWeiyangTests
         Check.True(loaded.Outcome is LocalDungeonOutcome {Result:LocalDungeonStatus.Loaded});
         var moved=await session.SubmitAsync(new LocalDungeonMoveCommand(1,1));
         Check.True(moved.Outcome is LocalDungeonOutcome {Result:LocalDungeonStatus.RoomStarted,
-            Run.Room:{MapId:400000731,Monsters.Length:5 or 6}});
+            Run.Room:{Monsters.Length:>=3 and <=6} room}&&room.MapId==firstMap);
     }
 }

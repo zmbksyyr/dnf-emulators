@@ -21,6 +21,11 @@ internal static partial class TownRouteCatalogTests
         var origin = Point(76, 0, 2258, 295); var target = Point(38, 1, 450, 210);
         Check.True(routes.AllowsTransition(actor, origin, target));
         Check.True(routes.RecordsRoomReturnFrom(76, 0));
+        var outside=actor with {Town=38,Area=0,RoomReturnPoint=origin};
+        Check.Equal(origin,LocalTownRules.RoomOrigin(outside,routes));
+        Check.Equal(origin,routes.LoginRoomReturnPoint(outside));
+        Check.Equal(origin,routes.LoginRoomReturnPoint(outside with {Area=1}));
+        Check.Equal(LocalTownRules.Point(outside),LocalTownRules.RoomOrigin(outside with {Level=94},routes));
         Check.Equal(routes.RoomEntryPoint,routes.RoomEntry(actor with { Town = 76, Area = 0 }));
         Check.True(!routes.AllowsTransition(actor with { Level = 94 }, origin, target));
         Check.True(!routes.AllowsTransition(Character(100), origin, target));

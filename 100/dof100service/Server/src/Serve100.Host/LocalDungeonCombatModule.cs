@@ -8,6 +8,8 @@ public static class LocalDungeonCombatModule
 {
     public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> inner,ILocalQuestCatalog quests)
     {
+        BodyProbes.Register(LocalRaidPackets.SirocoDamageOpcode,new ParseBodyProbe(body=>LocalRaidPackets.ReadSirocoDamage(body)));
+        yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,LocalRaidPackets.SirocoDamageOpcode),new DamageHandler(quests));
         bool found=false;
         foreach(var route in inner)
         {
@@ -172,6 +174,25 @@ public static class LocalDungeonCombatModule
             return false;
         }
     }
+    private sealed class DamageHandler(ILocalQuestCatalog quests):IFrameHandler
+    {
+        public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
+        {
+            (uint symbol,uint damage) report;
+            try{report=LocalRaidPackets.ReadSirocoDamage(packet.Body);}
+            catch(ProtocolException){return new("SirocoDamageMalformed");}
+            var result=await context.Session.SubmitAsync(new LocalSirocoDamageCommand(report.symbol,report.damage),token);
+            if(result.Outcome is not LocalSirocoDamageOutcome {Next:{} run})return new("SirocoDamageRejected");
+            await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,570,packet.Sequence,
+                LocalRaidPackets.SirocoDamage(report.symbol,report.damage)),token);
+            if(run.SirocoDamage==LocalSirocoDamage.Lethal&&run.PendingSirocoDeath is not null)
+            {
+                var commit=await context.Session.SubmitAsync(new LocalSirocoDrainCommand(run.RunId),token);
+                if(commit.Outcome is LocalDungeonCombatOutcome kill)await ProjectDeathAsync(kill,quests,context,packet.Sequence,token);
+            }
+            return new("SirocoDamageAccepted");
+        }
+    }
     private sealed class Handler(ILocalQuestCatalog quests) : IFrameHandler
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
@@ -192,7 +213,8 @@ public static class LocalDungeonCombatModule
             else
             {
                 // 原生客户端：先回 1/39 成功回执（8 字节，首字节 1），再推 0/38、0/37。
-                if(Serve100.Protocol.Native.NativeGameCodec.Enabled&&outcome.Result is LocalDungeonCombatStatus.Accepted or LocalDungeonCombatStatus.Replay)
+                if(Serve100.Protocol.Native.NativeGameCodec.Enabled&&(outcome.Result is LocalDungeonCombatStatus.Accepted or LocalDungeonCombatStatus.Replay
+                    ||outcome.Result==LocalDungeonCombatStatus.Deferred&&outcome.Run.PendingSirocoDeath is not null))
                     await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,39,packet.Sequence,
                         [1,0,0,0,0,0,0,0]),token);
                 await ProjectDeathAsync(outcome,quests,context,packet.Sequence,token);
@@ -242,7 +264,8 @@ public static class LocalDungeonCombatModule
                     // projects this transition; a death replay cannot reopen it.
                     if(outcome.DungeonClearCommitted&&LocalRubyCurse.Supported(outcome.Run.Definition!.Id))
                         bodies.AddRange(LocalRubyProjection.Packets(outcome.Assets!,outcome.Run));
-                    if(outcome.DungeonClearCommitted&&(outcome.Run.Definition?.Id==LocalWisdomRules.Dungeon||LocalRubyCurse.Supported(outcome.Run.Definition?.Id??0)))
+                    if(outcome.DungeonClearCommitted&&(outcome.Run.Definition?.Id==LocalWisdomRules.Dungeon
+                        ||LocalRubyCurse.Supported(outcome.Run.Definition?.Id??0)||outcome.Run.Gate==LocalSirocoChallenge.Gate))
                         bodies.Add((31,LocalDungeonSettlementPackets.Entry()));
                 }
                 if(outcome.QuestItemsChanged)
@@ -258,12 +281,21 @@ public static class LocalDungeonCombatModule
                 foreach(var frame in frames)await context.SendAsync(frame,token);
                 if(outcome.Result==LocalDungeonCombatStatus.Accepted&&outcome.AbaddonMailId!=0)
                     await LocalAbaddonModule.ProjectMailAsync(outcome.Account,outcome.AbaddonMailId,context,sequence,token);
+                if(outcome.Result==LocalDungeonCombatStatus.Accepted&&outcome.OzmaMailId!=0
+                    &&outcome.Run.Gate==LocalSirocoChallenge.Gate)
+                {
+                    await LocalCommerceModule.ProjectMailAlarmAsync(context,sequence,outcome.Account,token);
+                    await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,LocalServerNoticePackets.Opcode,
+                        sequence,LocalServerNoticePackets.Announcement("希洛克征战九关已通关，奖励已发至邮箱。")),token);
+                }
                 if(outcome.Result==LocalDungeonCombatStatus.Accepted&&outcome.Ozma is {} raid)
                 {
                     if(outcome.OzmaMailId!=0)
                     {
                         await LocalCommerceModule.ProjectMailAlarmAsync(context,sequence,outcome.Account,token);
-                        var message=raid.Guide.Finished?"奥兹玛攻坚成功，二阶段奖励已发至邮箱。":"一阶段攻坚成功，奖励已发至邮箱。混沌王座已开放。";
+                        var message=raid.ValidSiroco
+                            ?raid.Finished?"希洛克攻坚成功，二阶段奖励已发至邮箱。":"追击希洛克成功，一阶段奖励已发至邮箱。讨伐阶段已开放。"
+                            :raid.Finished?"奥兹玛攻坚成功，二阶段奖励已发至邮箱。":"一阶段攻坚成功，奖励已发至邮箱。混沌王座已开放。";
                         await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,LocalServerNoticePackets.Opcode,
                             sequence,LocalServerNoticePackets.Announcement(message)),token);
                     }

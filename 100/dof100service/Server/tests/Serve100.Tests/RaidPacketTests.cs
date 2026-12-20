@@ -15,6 +15,7 @@ internal static class RaidPacketTests
         yield return("Raid leader roster and inspection share the complete 100CN member shape",Roster);
         yield return("Raid query counters, rejection, departure and state reset have independent byte vectors",Responses);
         yield return("Ozma guide starts once and coalesces late clock ticks through expiration",Countdown);
+        yield return("Normal Ozma checks room exits and allows throne side maps during death countdown",NormalOzma);
         yield return("Ozma guide notices track stage time, board, entry and sanity",Ozma);
         foreach(var item in RaidProgressPacketTests.Cases())yield return item;
         yield return("Native raid entrance flags respect level and active quests without changing completion records",EntranceFlags);
@@ -27,6 +28,27 @@ internal static class RaidPacketTests
         public override long TimestampFrequency=>1;
         public override long GetTimestamp()=>Seconds;
         public override DateTimeOffset GetUtcNow()=>DateTimeOffset.FromUnixTimeSeconds(1700000000+Seconds);
+    }
+    private static Task NormalOzma()
+    {
+        var first=new LocalOzmaRun{Normal=true};
+        var room=new LocalDungeonRoom(1,2,100002966,[]);
+        var run=LocalDungeonState.Empty with {Gate=196,Phase=LocalDungeonPhase.Ready,Room=room,
+            Definition=new(100000592,100,0,1,2,room),InitializedRooms=ImmutableHashSet.Create((room.X,room.Y))};
+        Check.True(first.CanSwitch(run,100000594,1));
+        Check.True(!first.CanSwitch(run,100000593,1)&&!first.Open(100000596,1));
+        Check.True(!(first with {Cleared=[100000596]}).Open(100000597,1));
+        Check.True((first with {Cleared=[100000596,100000603]}).Open(100000597,1));
+        var second=first with {Cleared=[100000594,100000596,100000604,100000603,100000599,100000601]};
+        foreach(uint throne in new uint[]{100000610,100000611,100000612})
+        {
+            var inside=run with {Definition=run.Definition! with {Id=throne}};
+            Check.True(second.CanSwitch(inside,100000608,1));
+            Check.True(second.CanSwitch(inside with {Death=new(0,0,0,1,"dead")},100000609,1));
+            Check.True(!second.CanSwitch(inside,100000609,1200)&&!second.CanSwitch(inside,100000594,1));
+            Check.True(!second.CanSwitch(inside,400001555,1)&&!second.CanSwitch(inside,throne,1));
+        }
+        return Task.CompletedTask;
     }
     private static Task Countdown()
     {

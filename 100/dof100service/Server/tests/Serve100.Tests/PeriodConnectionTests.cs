@@ -11,6 +11,7 @@ internal static class PeriodConnectionTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return("PeriodConnection selected time and compressed histories survive switch and checkpoint",Online);
         yield return("PeriodConnection EV387 680 wire vectors and 1761 state projection",Wire);
         yield return("PeriodConnection EV387 sign and first cumulative claim commit rewards and replay safely",Flow);
     }
@@ -83,6 +84,86 @@ internal static class PeriodConnectionTests
         using var command=db.CreateCommand();command.CommandText=text;
         command.Parameters.AddWithValue("@json",json);
         command.ExecuteNonQuery();
+    }
+
+    private sealed class Clock:TimeProvider
+    {
+        internal long Seconds;
+        public override long TimestampFrequency=>1;
+        public override long GetTimestamp()=>Seconds;
+    }
+
+    private static async Task Online()
+    {
+        var source=await LocalGmGameTests.New("selected-time");
+        string path=Path.Combine(Program.Work,"selected-time-"+Guid.NewGuid().ToString("N"),"players.sqlite3");
+        await SqliteStateStore.CreatePlayersAsync(path,source.Path,null,default);
+        var clock=new Clock();
+        var store=SqliteStateStore.OpenPlayers(path,Path.GetDirectoryName(path)!,clock:clock);
+        await store.InitializeLocalEntryAsync(default);
+        LocalAccountSnapshot account;
+        using(var login=await store.PrepareLoginAsync(Guid.NewGuid(),default)){login.Commit();account=login.Proposed;}
+        async Task Select(bool active)
+        {
+            using var write=await store.PrepareSaveAsync(account,account with
+                {Selected=active?account.Characters.Single():null,Phase=active?LocalEntryPhase.TownReady:LocalEntryPhase.CharacterList},false,default);
+            write.Commit();account=write.Proposed;
+        }
+        await Select(true);clock.Seconds=5300;
+        Check.Equal(5300L,(await store.ReadPeriodConnectionAsync(account,default)).OnlineSeconds);
+        await Select(false);clock.Seconds+=9000;await Select(true);clock.Seconds+=101;
+        Check.Equal(5401L,(await store.ReadPeriodConnectionAsync(account,default)).OnlineSeconds);
+        var history=Enumerable.Range(0,80).ToImmutableDictionary(i=>$"dungeon-death:{i}",
+            i=>new LocalRewardReceipt($"dungeon-death:{i}",new string('界',2200),"week:"+i,1))
+            .Add("weekly:material",new("weekly:material","2026-12","37",1));
+        string legacy=System.Text.Json.JsonSerializer.Serialize(history);
+        Exec(path,"UPDATE s9a1_local_character_receipts SET receipts_json=@json",legacy);
+        await store.ReleaseOwnerAsync(account.OwnerGuid,default);
+        await store.CheckpointPlayersAsync(default);
+        using(var db=new SqliteConnection($"Data Source={path};Pooling=False"))
+        {
+            db.Open();using var cmd=db.CreateCommand();
+            cmd.CommandText="SELECT length(receipts_json) FROM s9a1_local_character_receipts";
+            Check.True(Convert.ToInt64(cmd.ExecuteScalar())<legacy.Length/4);
+            cmd.CommandText="PRAGMA freelist_count";Check.Equal(0L,Convert.ToInt64(cmd.ExecuteScalar()));
+        }
+        clock.Seconds+=700;
+        using(var login=await store.PrepareLoginAsync(Guid.NewGuid(),default)){login.Commit();account=login.Proposed;}
+        await Select(true);
+        Check.Equal(5401L,(await store.ReadPeriodConnectionAsync(account,default)).OnlineSeconds);
+        var restored=await store.ReadAssetsAsync(account,default);
+        Check.Equal(history.Count,restored.Receipts.Count);
+        foreach(var pair in history)Check.True(LocalItemRules.SameReceipt(pair.Value,restored.Receipts[pair.Key]));
+        // Reopen with an executor-owned lease so the two real awards execute
+        // against a previously compressed history.
+        await store.ReleaseOwnerAsync(account.OwnerGuid,default);
+        var executor=new LocalPeriodConnectionExecutor(store,store,new Templates(),new FoundationExecutor());
+        await using var session=new GameSession(4,new Bootstrap(executor));
+        using(var login=await store.PrepareLoginAsync(session.Id,default)){login.Commit();account=login.Proposed;}
+        await Select(true);
+        await session.SubmitAsync(new Seed(account,await store.ReadAssetsAsync(account,default)));
+        var sign=await session.SubmitAsync(new LocalPeriodConnectionCommand(LocalPeriodConnectionAction.Sign));
+        Check.Equal("Changed",sign.Status);
+        clock.Seconds+=27;
+        var claim=await session.SubmitAsync(new LocalPeriodConnectionCommand(LocalPeriodConnectionAction.ClaimFirst));
+        Check.Equal("Changed",claim.Status);
+        using(var db=new SqliteConnection($"Data Source={path};Pooling=False"))
+        {
+            db.Open();using var cmd=db.CreateCommand();
+            cmd.CommandText="SELECT json_extract(payload,'$.OnlineSeconds') FROM native_account_doc WHERE domain='period_connection'";
+            Check.Equal(27L,Convert.ToInt64(cmd.ExecuteScalar()));
+            cmd.CommandText="PRAGMA data_version";
+            long version=Convert.ToInt64(cmd.ExecuteScalar());
+            for(int i=1;i<=20;i++)
+            {
+                clock.Seconds+=60;
+                var live=await store.ReadPeriodConnectionAsync(session.Snapshot.Get<LocalAccountSnapshot>()!,default);
+                Check.Equal(27L+i*60,live.OnlineSeconds);
+            }
+            Check.Equal(version,Convert.ToInt64(cmd.ExecuteScalar()));
+        }
+        var retained=await store.ReadAssetsAsync(session.Snapshot.Get<LocalAccountSnapshot>()!,default);
+        Check.True(LocalItemRules.SameReceipt(history["weekly:material"],retained.Receipts["weekly:material"]));
     }
 
     private static async Task Flow()

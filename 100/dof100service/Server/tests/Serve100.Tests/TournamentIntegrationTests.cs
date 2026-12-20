@@ -32,7 +32,7 @@ internal static partial class GameplayFullFlowTests
         using(var write=await f.Store.PrepareGameplayChangeAsync(seed,initial,character,initial,default))
         {write.Commit();seed=write.ProposedAccount;}
         await f.Store.ReleaseOwnerAsync(seed.OwnerGuid,default);
-        using var socket=await f.Open();await LocalEntryTests.List(socket);await SelectTown(f,socket,id,5);
+        using var socket=await f.Open();await LocalEntryTests.List(socket);await SelectTown(f,socket,id,5,equipmentSlotMask:3);
         await Entrance(f,socket,8);
         ushort seq=10;
         await LocalEntryTests.Send(socket,15,new byte[4],seq);Check.Bytes([1],(await LocalEntryTests.ReadExpected(socket,1,15,seq)).Body);
@@ -73,8 +73,10 @@ internal static partial class GameplayFullFlowTests
         string cleared=CharacterFacts(f.Database);
         await LocalEntryTests.Send(socket,39,Death((uint)(first+3),id),++seq);await DeathNotice(socket,seq,checked((ushort)(first+3)));
         await Barrier(socket,++seq);Check.Equal(cleared,CharacterFacts(f.Database));
-        await LocalEntryTests.Send(socket,72,[1,2,1],++seq);
-        Check.Bytes([0,4,0,0],(await LocalEntryTests.ReadExpected(socket,1,72,seq)).Body);
+        // A preview can precede manual selection and must not spend the entitlement.
+        await LocalEntryTests.Send(socket,72,[2,2,1],++seq);
+        Check.Bytes([1,2,2],(await LocalEntryTests.ReadExpected(socket,1,72,seq)).Body);
+        Check.Equal(cleared,CharacterFacts(f.Database));
         await LocalEntryTests.Send(socket,449,[],++seq);Check.Bytes([1,0,0,0,0,0,0,0,0],(await LocalEntryTests.ReadExpected(socket,1,449,seq)).Body);
         await LocalEntryTests.Send(socket,450,[1,0],++seq);Check.Bytes([0,4,0],(await LocalEntryTests.ReadExpected(socket,1,450,seq)).Body);
         Trigger(true);await LocalEntryTests.Send(socket,450,[0,1],++seq);
@@ -93,7 +95,7 @@ internal static partial class GameplayFullFlowTests
         await Exit(++seq);Check.Equal(LocalDungeonPhase.Idle,f.Run.Phase);string returned=CharacterFacts(f.Database);
         await Exit(++seq);Check.Equal(returned,CharacterFacts(f.Database));Check.Equal(items,ItemFacts(f.Database));
         socket.Dispose();await Check.Eventually(()=>f.Server.ActiveConnections==0);
-        using var reconnect=await f.Open();await LocalEntryTests.List(reconnect);await SelectTown(f,reconnect,id,100);
+        using var reconnect=await f.Open();await LocalEntryTests.List(reconnect);await SelectTown(f,reconnect,id,100,equipmentSlotMask:3);
         Check.Equal(LocalDungeonPhase.Idle,f.Run.Phase);Check.Equal(material.InstanceId,f.Assets.Items.Single().InstanceId);
         await LocalEntryTests.Send(reconnect,450,[0,1],104);Check.Bytes([0,4,0],(await LocalEntryTests.ReadExpected(reconnect,1,450,104)).Body);
         Check.Equal(items,ItemFacts(f.Database));

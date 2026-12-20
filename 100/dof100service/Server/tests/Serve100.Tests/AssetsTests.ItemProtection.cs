@@ -50,11 +50,11 @@ internal static partial class AssetsTests
         }
     }
 
-    private static async Task<ProtectionFixture> NewProtectionFixture(string name)
+    private static async Task<ProtectionFixture> NewProtectionFixture(string name,bool identical=false)
     {
         var source=await LocalGmGameTests.New("b17-"+name);
         var primary=ProtectionItem(19,0x1234,Guid.Empty);
-        var secondary=ProtectionItem(21,0x2345,Guid.Empty);
+        var secondary=ProtectionItem(21,identical?0x1234u:0x2345u,Guid.Empty);
         var tertiary=ProtectionItem(25,0x3456,Guid.Empty);
         var stack=ProtectionItem(66,1,Guid.Empty,LocalItemKind.Stackable);
         await source.Save(source.Account.Selected!,source.Assets with {Items=[..source.Assets.Items,primary,secondary,tertiary,stack]});
@@ -76,21 +76,17 @@ internal static partial class AssetsTests
 
     private static IFrameHandler ProtectionRoute(HttpCommand command)
     {
-        var opcode=command==HttpCommand.EquipmentLock
-            ?LocalItemProtectionPackets.EquipmentLockOpcode:LocalItemProtectionPackets.PositionLockOpcode;
         return LocalAssetsModule.Routes([]).Single(route=>route.Key==new RouteKey(TransportKind.Game,
-            PacketDirection.ClientToServer,1,opcode)).Value;
+            PacketDirection.ClientToServer,1,(ushort)command)).Value;
     }
     private static WirePacket ProtectionPacket(ushort opcode,byte[] body,ushort sequence=1)
         =>new(TransportKind.Game,PacketDirection.ClientToServer,1,opcode,sequence,false,body,[]);
     private static async Task SendProtection(ProtectionFixture fixture,HttpCommand command,byte[] body,ushort sequence)
     {
         fixture.Sent.Clear();
-        var opcode=command==HttpCommand.EquipmentLock
-            ?LocalItemProtectionPackets.EquipmentLockOpcode:LocalItemProtectionPackets.PositionLockOpcode;
-        _=await ProtectionRoute(command).HandleAsync(ProtectionPacket(opcode,body,sequence),fixture.Context,default);
+        _=await ProtectionRoute(command).HandleAsync(ProtectionPacket((ushort)command,body,sequence),fixture.Context,default);
     }
-    private enum HttpCommand { EquipmentLock,PositionLock }
+    private enum HttpCommand:ushort { EquipmentLock=267,EquipmentUnlock=268,PositionLock=705 }
 
     private static object? ProtectionSql(string path,string text)
     {
@@ -106,11 +102,18 @@ internal static partial class AssetsTests
         var parsed=LocalItemProtectionPackets.Read(request);
         Check.Equal((byte)0,parsed.List);Check.Equal((ushort)19,parsed.Slot);
         Check.True(LocalItemProtectionPackets.TryRead(request,out _));
+        byte[] unlock=Convert.FromHexString("00110000000000000000000000000000");
+        Check.Equal(new LocalItemProtectionRequest(0,17),LocalItemProtectionPackets.ReadUnlock(unlock));
+        Check.True(!LocalItemProtectionPackets.TryRead(unlock,out _));
+        foreach(var bad in new[]{request,unlock[..15],[..unlock,0],Convert.FromHexString("00110000000000000000000000000001")})
+            Check.True(!LocalItemProtectionPackets.TryRead(bad,out _,unlockOnly:true));
         foreach(var bad in new[]{request[..7],[..request,0],Convert.FromHexString("0013000100000000"),
             Convert.FromHexString("0013000000000001")})
             Check.Throws<ProtocolException>(()=>LocalItemProtectionPackets.Read(bad));
         Check.Bytes(Convert.FromHexString("0100130000000000"),LocalItemProtectionPackets.Accepted(0,19));
         Check.Bytes(Convert.FromHexString("0100001300010000"),LocalItemProtectionPackets.EquipmentLocked(0,19));
+        Check.Bytes(Convert.FromHexString("0100130000000000"),LocalItemProtectionPackets.Unlocked(0,19,0));
+        Check.Bytes(Convert.FromHexString("0100001300000000"),LocalItemProtectionPackets.States([new(0,19,0)]));
         return Task.CompletedTask;
     }
 
@@ -191,17 +194,28 @@ internal static partial class AssetsTests
                 {Locked:true,NativeLockOverlay:true,NativeSortLocked:true});
             Check.True(afterLocks.Items.Single(row=>row.InstanceId==fixture.Secondary).Attributes is
                 {Locked:false,NativeSortLocked:true});
-            // Repeated set requests have no captured success semantics: no ACK, no push and no write.
-            long lockedRevision=afterLocks.Revision;
-            foreach(var (command,sequence) in new[]{(HttpCommand.EquipmentLock,(ushort)300),(HttpCommand.PositionLock,(ushort)301)})
-            {
-                await SendProtection(fixture,command,target,sequence);
-                Check.Equal(0,fixture.Sent.Count);Check.Equal(lockedRevision,fixture.Assets.Revision);
-                Check.Equal((long)1,ProtectionSql(fixture.Path,
-                    "SELECT state FROM native_item_protection WHERE list=0 AND slot=19"));
-                Check.Equal((long)1,ProtectionSql(fixture.Path,
-                    "SELECT sort_lock FROM native_item_protection WHERE list=0 AND slot=19"));
-            }
+            // The client repeats C267 on a locked item to unlock it. This local
+            // server answers with S1/268 zero seconds and N251 state 0 immediately.
+            await SendProtection(fixture,HttpCommand.EquipmentLock,target,300);
+            Check.Equal(2,fixture.Sent.Count);
+            Check.Equal((byte)1,fixture.Sent[0].Class);Check.Equal((ushort)268,fixture.Sent[0].Opcode);
+            Check.Bytes(Convert.FromHexString("0100130000000000"),fixture.Sent[0].Body);
+            Check.Equal((ushort)251,fixture.Sent[1].Opcode);
+            Check.Bytes(Convert.FromHexString("0100001300000000"),fixture.Sent[1].Body);
+            Check.Equal((long)0,ProtectionSql(fixture.Path,
+                "SELECT state FROM native_item_protection WHERE list=0 AND slot=19"));
+            Check.Equal((long)1,ProtectionSql(fixture.Path,
+                "SELECT sort_lock FROM native_item_protection WHERE list=0 AND slot=19"));
+            Check.True(fixture.Assets.Items.Single(row=>row.InstanceId==fixture.Primary).Attributes is
+                {Locked:false,NativeLockOverlay:false,NativeSortLocked:true});
+            // A subsequent C267 locks it again; repeated C705 remains a rejected set.
+            await SendProtection(fixture,HttpCommand.EquipmentLock,target,301);
+            Check.Equal(2,fixture.Sent.Count);Check.Equal((ushort)267,fixture.Sent[0].Opcode);
+            Check.Equal((long)1,ProtectionSql(fixture.Path,
+                "SELECT state FROM native_item_protection WHERE list=0 AND slot=19"));
+            long lockedRevision=fixture.Assets.Revision;
+            await SendProtection(fixture,HttpCommand.PositionLock,target,302);
+            Check.Equal(0,fixture.Sent.Count);Check.Equal(lockedRevision,fixture.Assets.Revision);
             // Sorting through the real owner after a cold read keeps both protected slots fixed.
             var sort=await fixture.Session.SubmitAsync(new LocalInventorySortCommand(1,0){List=0});
             var sorted=sort.Outcome as LocalAssetsOutcome??throw new InvalidOperationException("Sort omitted its outcome");
@@ -214,24 +228,131 @@ internal static partial class AssetsTests
                 {Locked:true,NativeSortLocked:true});
             Check.True(afterSort.Items.Single(row=>row.InstanceId==fixture.Secondary).Attributes is
                 {Locked:false,NativeSortLocked:true});
-            // The equipment lock blocks a normal bag move; the position lock alone is sort-only.
+            // Native locks no longer freeze inventory repositioning. The protection
+            // row follows the item UID to its new slot in the same transaction.
             var move=new LocalAssetMove(302,0,19,ProtectionTemplate,1,0,30,0,0,uint.MaxValue,0,0);
-            Check.Throws<InvalidDataException>(()=>LocalAssetsRules.Plan(fixture.Account,afterSort,move));
-            Check.Equal((ushort)19,afterSort.Items.Single(row=>row.InstanceId==fixture.Primary).Slot);
+            var moved=await fixture.Session.SubmitAsync(new LocalAssetsMoveCommand(move));
+            Check.Equal(LocalAssetsStatus.Moved,(moved.Outcome as LocalAssetsOutcome)?.Result);
+            var afterMove=await fixture.Store.ReadAssetsAsync(fixture.Account,default);
+            Check.True(afterMove.Items.Single(row=>row.InstanceId==fixture.Primary) is
+                {Slot:30,Attributes:{Locked:true,NativeLockOverlay:true,NativeSortLocked:true}});
+            Check.Equal(30L,ProtectionSql(fixture.Path,
+                "SELECT slot FROM native_item_protection WHERE list=0 AND instance='"+fixture.Primary.ToString("N")+"'"));
+            Check.Equal(0L,ProtectionSql(fixture.Path,
+                "SELECT count(*) FROM native_item_protection WHERE list=0 AND slot=19 AND instance='"+fixture.Primary.ToString("N")+"'"));
             // Full cold restore still carries both overlays and the pinned sort behavior.
             var restoredStore=SqliteStateStore.OpenPlayers(fixture.Path,System.IO.Path.GetDirectoryName(fixture.Path)!);
             await restoredStore.InitializeLocalEntryAsync(default);
             var restored=await restoredStore.ReadAssetsAsync(fixture.Account,default);
-            Check.True(restored.Items.Single(row=>row.InstanceId==fixture.Primary).Attributes is
-                {Locked:true,NativeLockOverlay:true,NativeSortLocked:true});
+            Check.True(restored.Items.Single(row=>row.InstanceId==fixture.Primary) is
+                {Slot:30,Attributes:{Locked:true,NativeLockOverlay:true,NativeSortLocked:true}});
             Check.True(restored.Items.Single(row=>row.InstanceId==fixture.Secondary).Attributes is
                 {Locked:false,NativeSortLocked:true});
         }
     }
 
+    private static async Task ItemProtectionExplicitUnlock()
+    {
+        await using var f=await NewProtectionFixture("explicit-unlock");
+        byte[] target=Convert.FromHexString("0013000000000000");
+        byte[] unlock=Convert.FromHexString("00130000000000000000000000000000");
+        await SendProtection(f,HttpCommand.EquipmentLock,target,330);
+        await SendProtection(f,HttpCommand.PositionLock,target,331);
+        long revision=f.Assets.Revision;
+        await SendProtection(f,HttpCommand.EquipmentUnlock,target,332);
+        Check.Equal(0,f.Sent.Count);Check.Equal(revision,f.Assets.Revision);
+        await SendProtection(f,HttpCommand.EquipmentUnlock,unlock,333);
+        Check.Equal(2,f.Sent.Count);
+        Check.True(f.Sent[0] is {Class:1,Opcode:268,Sequence:333});
+        Check.Bytes(Convert.FromHexString("0100130000000000"),f.Sent[0].Body);
+        Check.True(f.Sent[1] is {Class:0,Opcode:251,Sequence:333});
+        Check.Bytes(Convert.FromHexString("0100001300000000"),f.Sent[1].Body);
+        Check.Equal(revision+1,f.Assets.Revision);
+        await SendProtection(f,HttpCommand.EquipmentUnlock,unlock,334);
+        Check.Equal(0,f.Sent.Count);Check.Equal(revision+1,f.Assets.Revision);
+        Check.Equal(1L,ProtectionSql(f.Path,
+            "SELECT count(*) FROM native_item_protection WHERE list=0 AND slot=19 AND state=0 AND unlock_at=0 AND sort_lock=1"));
+        var restored=await f.Store.ReadAssetsAsync(f.Account,default);
+        Check.True(restored.Items.Single(row=>row.InstanceId==f.Primary).Attributes is
+            {Locked:false,NativeLockOverlay:false,NativeSortLocked:true});
+    }
+
+    private static async Task ItemProtectionWear()
+    {
+        await using var f=await NewProtectionFixture("wear");
+        byte[] bag=Convert.FromHexString("0013000000000000");
+        await SendProtection(f,HttpCommand.EquipmentLock,bag,340);
+        await SendProtection(f,HttpCommand.PositionLock,bag,341);
+        var wear=new LocalAssetMove(342,0,19,ProtectionTemplate,1,3,19,0,0,uint.MaxValue,0,0);
+        var equipped=await f.Session.SubmitAsync(new LocalAssetsMoveCommand(wear));
+        Check.Equal(LocalAssetsStatus.Moved,(equipped.Outcome as LocalAssetsOutcome)?.Result);
+        var restored=await f.Store.ReadAssetsAsync(f.Account,default);
+        var worn=restored.Worn.Single(row=>row.InstanceId==f.Primary);
+        Check.True(worn is {Location:3,Slot:19,Attributes:{Locked:true,NativeLockOverlay:true,NativeSortLocked:true}});
+        Check.True(LocalItemRules.Same(worn,f.Account.Selected!.Worn.Single(row=>row.InstanceId==f.Primary)));
+        Check.Bytes(Convert.FromHexString("0100031300010000"),LocalItemProtectionModule.LockStates(restored)!);
+        await SendProtection(f,HttpCommand.EquipmentUnlock,Convert.FromHexString("03130000000000000000000000000000"),343);
+        Check.Equal(2,f.Sent.Count);
+        Check.True(f.Account.Selected!.Worn.Single(row=>row.InstanceId==f.Primary).Attributes is
+            {Locked:false,NativeLockOverlay:false,NativeSortLocked:true});
+        await SendProtection(f,HttpCommand.EquipmentLock,Convert.FromHexString("0313000000000000"),344);
+        Check.Equal(2,f.Sent.Count);
+        var remove=new LocalAssetMove(345,0,30,0,1,3,19,ProtectionTemplate,0,uint.MaxValue,0,0);
+        var removed=await f.Session.SubmitAsync(new LocalAssetsMoveCommand(remove));
+        Check.Equal(LocalAssetsStatus.Moved,(removed.Outcome as LocalAssetsOutcome)?.Result);
+        var after=await f.Store.ReadAssetsAsync(f.Account,default);
+        Check.True(!f.Account.Selected!.Worn.Any(row=>row.InstanceId==f.Primary));
+        Check.True(after.Items.Single(row=>row.InstanceId==f.Primary) is
+            {Location:0,Slot:30,Attributes:{Locked:true,NativeLockOverlay:true,NativeSortLocked:true}});
+        Check.Equal(1L,ProtectionSql(f.Path,
+            "SELECT count(*) FROM native_item_protection WHERE list=0 AND slot=30 AND state=1 AND sort_lock=1 AND instance='"+f.Primary.ToString("N")+"'"));
+    }
+
+    private static async Task ItemProtectionSwap()
+    {
+        await using var f=await NewProtectionFixture("same-template");
+        await SendProtection(f,HttpCommand.EquipmentLock,Convert.FromHexString("0013000000000000"),310);
+        await SendProtection(f,HttpCommand.PositionLock,Convert.FromHexString("0015000000000000"),311);
+        // Same template in both positions. The yellow lock belongs to the first UID
+        // and the blue pin to the second UID, even after the native delta flush.
+        var swap=new LocalAssetMove(312,0,19,ProtectionTemplate,1,0,21,ProtectionTemplate,0,uint.MaxValue,0,0);
+        var moved=await f.Session.SubmitAsync(new LocalAssetsMoveCommand(swap));
+        Check.Equal(LocalAssetsStatus.Moved,(moved.Outcome as LocalAssetsOutcome)?.Result);
+        long LockSlot(Guid id)=>(long)ProtectionSql(f.Path,
+            "SELECT slot FROM native_item_protection WHERE list=0 AND instance='"+id.ToString("N")+"'")!;
+        Check.Equal(21L,LockSlot(f.Primary));Check.Equal(19L,LockSlot(f.Secondary));
+        var after=await f.Store.ReadAssetsAsync(f.Account,default);
+        Check.True(after.Items.Single(i=>i.InstanceId==f.Primary) is {Slot:21,Attributes:{Locked:true,NativeSortLocked:false}});
+        Check.True(after.Items.Single(i=>i.InstanceId==f.Secondary) is {Slot:19,Attributes:{Locked:false,NativeSortLocked:true}});
+        await SendProtection(f,HttpCommand.EquipmentLock,Convert.FromHexString("0015000000000000"),313);
+        Check.Equal(2,f.Sent.Count);
+        Check.Equal((ushort)268,f.Sent[0].Opcode);
+        Check.Bytes(Convert.FromHexString("0100001500000000"),f.Sent[1].Body);
+        var sorted=await f.Session.SubmitAsync(new LocalInventorySortCommand(1,0){List=0});
+        Check.Equal(LocalAssetsStatus.Sorted,(sorted.Outcome as LocalAssetsOutcome)?.Result);
+        var restored=await f.Store.ReadAssetsAsync(f.Account,default);
+        Check.True(restored.Items.Single(i=>i.InstanceId==f.Primary) is {Slot:not 21,Attributes:{Locked:false,NativeSortLocked:false}});
+        Check.True(restored.Items.Single(i=>i.InstanceId==f.Secondary) is {Slot:19,Attributes:{Locked:false,NativeSortLocked:true}});
+    }
+    private static async Task ItemProtectionIdentical()
+    {
+        await using var f=await NewProtectionFixture("identical",identical:true);
+        await SendProtection(f,HttpCommand.EquipmentLock,Convert.FromHexString("0013000000000000"),320);
+        var swap=new LocalAssetMove(321,0,19,ProtectionTemplate,1,0,21,ProtectionTemplate,0,uint.MaxValue,0,0);
+        var moved=await f.Session.SubmitAsync(new LocalAssetsMoveCommand(swap));
+        Check.Equal(LocalAssetsStatus.Moved,(moved.Outcome as LocalAssetsOutcome)?.Result);
+        var after=await f.Store.ReadAssetsAsync(f.Account,default);
+        Check.True(after.Items.Single(i=>i.InstanceId==f.Primary) is {Slot:21,Attributes:{Locked:true}});
+        Check.True(after.Items.Single(i=>i.InstanceId==f.Secondary) is {Slot:19,Attributes:{Locked:false}});
+        Check.Bytes(Convert.FromHexString("0100001500010000"),LocalItemProtectionModule.LockStates(after)!);
+    }
     private static IEnumerable<(string,Func<Task>)> ItemProtectionCases()
     {
-        yield return("Item protection captured 267/705 request ACK and 251 push bytes",ItemProtectionWire);
+        yield return("Item protection captured 267/268/705 request ACK and 251 push bytes",ItemProtectionWire);
+        yield return("Item protection explicit C268 unlocks immediately, preserves sort pin and never relocks on repeat",ItemProtectionExplicitUnlock);
+        yield return("Item protection locked wear, worn unlock, relock and unequip keep the actor and UID in sync",ItemProtectionWear);
         yield return("Item protection native storage ACK push sort protection invalid and repeated requests",ItemProtectionHandlersAndStorage);
+        yield return("Item protection same-template swap keeps each UID locked or pinned and unlocks at new slot",ItemProtectionSwap);
+        yield return("Item protection never leaks a UID lock to an identical replacement at its old slot",ItemProtectionIdentical);
     }
 }

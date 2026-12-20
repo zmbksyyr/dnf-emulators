@@ -30,7 +30,10 @@ internal static class LevelTicketTests
         yield return("Level ticket real TCP native410 delta then committed views replay and reconnect",CommerceIntegrationTests.LevelTicketTcp);
     }
     public static IEnumerable<(string,Func<Task>)> FullCases()
-    {yield return("Level ticket actual PVF490006067 complete acquisition registration and frozen use attributes",ActualResource);}
+    {
+        yield return("Level ticket actual PVF490006067 complete acquisition registration and frozen use attributes",ActualResource);
+        yield return("One-day event level tickets from GM templates and saved inventory upgrade Lv1 to Lv2 once",EventTickets);
+    }
     private static Task ResourcesAndWire()
     {
         var use=LocalLevelTicketPackets.Read(Convert.FromHexString("050000"));Check.Equal(new LocalLevelTicketRequest(5,0),use);
@@ -53,6 +56,11 @@ internal static class LevelTicketTests
             Text+"[unknown effect]\n1\n",Text+"[maximum level]\n89\n"})
             Check.Throws<InvalidDataException>(()=>LocalLevelTicketResources.Parse(Template,bad));
         Check.Throws<InvalidDataException>(()=>LocalLevelTicketResources.Parse(Template with {StackLimit=99},Text));
+        const string restrictions="[impossible contents]\n`gift` `hardcore mode`\n[/impossible contents]\n";
+        Check.Equal((byte)89,LocalLevelTicketResources.Parse(Template,Text+restrictions).MaximumLevel);
+        foreach(string extra in new[]{restrictions.Replace("`gift`","`unknown`"),"[impossible contents]\n`gift`\n",
+            "[/impossible contents]\n","[item category]\n`other`\n[/item category]\n","[resent day]\n2\n"})
+            Check.Throws<InvalidDataException>(()=>LocalLevelTicketResources.Parse(Template,Text+extra));
         return Task.CompletedTask;
     }
     private static LocalQuestTicketQuestDefinition Quest(ushort id,byte level,string grade="side")
@@ -183,6 +191,35 @@ internal static class LevelTicketTests
         fail=false;await handler.HandleAsync(packet,context,default);Check.Bytes([0,0,0],frames[0].Body);
         Check.Equal(2u,LocalItemRules.All(owner.Snapshot.Get<LocalAssetsSnapshot>()!).Single().Count);
         await f.F.Reconnect(Guid.NewGuid());Check.Equal((byte)48,f.F.Account.Selected!.Level);Check.Equal(2u,f.Count);
+    }
+    private static async Task EventTickets()
+    {
+        using var config=EffectiveConfiguration.Load(Program.Root);using var provider=new PvfResourceProvider(config.PvfPath,config.ClientProfilePath);
+        uint[] ids=[10002493,10002494,10002495];
+        var gm=new LocalPvfItemTemplates(provider);
+        var gifts=new LocalPvfGiftBoxCatalog(provider);gifts.Prepare(ids);
+        var saved=new LocalPvfItemTemplates(provider);saved.RegisterGiftTemplates(gifts.Templates.Values);
+        foreach(uint id in ids)
+        {
+            gm.Prepare([id]);gm.PrepareGm(id);
+            var source=gm.GetGm(id)!;
+            var def=saved.GetLevelTicket(id)??throw new InvalidDataException($"Unregistered saved ticket {id}");
+            Check.True(gm.GetLevelTicket(id) is not null&&LocalItemRules.SameBoxSourceTemplate(source,def.Template));
+            Check.Equal(86400u,source.RelativeLifetimeSeconds);Check.Equal((byte)79,def.MaximumLevel);Check.Equal(1000u,def.CooldownMilliseconds);
+            var f=await QuestCinematicTests.Fixture.Create("event-level-ticket");
+            await f.Save(f.Account.Selected! with {Level=1});
+            var now=DateTimeOffset.UtcNow;
+            var grants=LocalAssetsRules.PlanChange(f.Account,f.Assets,[],[LocalGiftBoxRules.Grant(source,1,now)],new(),preferQuickSlots:false);
+            using(var write=await f.Store.PrepareGameplayChangeAsync(f.Account,f.Assets,f.Account.Selected!,grants,default))
+            {write.Commit();f.Account=write.ProposedAccount;f.Assets=write.ProposedAssets;}
+            await f.Reconnect(Guid.NewGuid());
+            var test=new Fixture{F=f,Store=new(f.Store),Catalog=new(){Definition=def},Now=now.ToUnixTimeMilliseconds()};
+            var request=new LocalLevelTicketCommand(10,65,0);
+            await test.Apply(LocalExperienceItemStatus.Used,request);
+            await test.Apply(LocalExperienceItemStatus.Replay,request);
+            await f.Reconnect(Guid.NewGuid());
+            Check.Equal((byte)2,f.Account.Selected!.Level);Check.True(LocalItemRules.All(f.Assets).IsEmpty);
+        }
     }
     private static Task ActualResource()
     {

@@ -38,6 +38,13 @@ internal static partial class LocalGmHostTests
         Route(400001554,109012561,4,400004364,400004365);
         Route(400001555,109010898,7,400004366,400004367,400004368,400004369,400004370);
         foreach(uint excluded in new uint[]{100000593,100000611,400001556,0})Check.True(catalog.OzmaGuideDungeon(excluded) is null);
+        for(uint id=100000592;id<=100000612;id++)
+        {
+            var map=catalog.OzmaNormalDungeon(id)??throw new InvalidDataException($"Missing normal Ozma dungeon {id}");
+            Check.True(map is {Difficulty:4,EntryFatigueCost:0,RoomFatigueCost:0,DisableDrops:true,UsesOrdinaryRewards:false});
+            Check.Equal(LocalOzmaRun.StageReward(id),map.OzmaRewards?.Dungeon==id);
+            Check.True(catalog.OzmaGuideDungeon(id) is null);
+        }
 
         var first=catalog.OzmaGuideDungeon(400001552)!.OzmaRewards!;
         var last=catalog.OzmaGuideDungeon(400001555)!.OzmaRewards!;

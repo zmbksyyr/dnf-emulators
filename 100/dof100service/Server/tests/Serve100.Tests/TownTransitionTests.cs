@@ -680,7 +680,7 @@ internal static partial class TownTransitionTests
         LocalEntryTests.AssertRoster(await LocalEntryTests.List(socket),0);ushort id=await LocalEntryTests.Create(socket,name,2);
         await EnterTown(socket,3,id);return id;
     }
-    private static async Task EnterTown(Socket socket,ushort sequence,ushort id,ushort town=38,ushort area=1,ushort x=450,ushort y=234,byte direction=5,byte state=3,bool confirm=true)
+    private static async Task EnterTown(Socket socket,ushort sequence,ushort id,ushort town=38,ushort area=1,ushort x=450,ushort y=234,byte direction=5,byte state=3,bool confirm=true,byte equipmentSlotMask=0)
     {
         await LocalEntryTests.Send(socket,4,[0,0],sequence);var selected=await LocalEntryTests.ReadExpected(socket,1,4,sequence);
         Check.Equal(234,selected.Body.Length);Check.Equal((byte)1,selected.Body[0]);Check.Equal(id,BinaryPrimitives.ReadUInt16LittleEndian(selected.Body.AsSpan(9)));
@@ -688,7 +688,7 @@ internal static partial class TownTransitionTests
         await LocalEntryTests.Send(socket,120,[],++sequence);Check.Bytes([0,0],(await LocalEntryTests.ReadExpected(socket,1,120,sequence)).Body);
         var flags=await LocalEntryTests.ReadExpected(socket,0,376,sequence);Check.Equal(19,flags.Raw.Length);Check.Bytes([0,0,0],flags.Body);
         LocalEntryTests.AssertEmptyActorBody((await LocalEntryTests.ReadExpected(socket,0,2,sequence)).Body,0,id);
-        LocalEntryTests.AssertEmptyActorBody((await LocalEntryTests.ReadExpected(socket,0,2,sequence)).Body,1,id,hp:100,mp:80);
+        LocalEntryTests.AssertEmptyActorBody((await LocalEntryTests.ReadExpected(socket,0,2,sequence)).Body,1,id,hp:100,mp:80,equipmentSlotMask:equipmentSlotMask);
         var complete=await LocalEntryTests.ReadExpected(socket,0,124,sequence);Check.Equal(16,complete.Raw.Length);Check.Bytes([],complete.Body);
         var display=await LocalEntryTests.ReadExpected(socket,0,9,sequence);Check.Equal(26,display.Raw.Length);Check.Equal(10,display.Body.Length);
         Check.Equal((ushort)1,BinaryPrimitives.ReadUInt16LittleEndian(display.Body));Check.Equal((ushort)9999,BinaryPrimitives.ReadUInt16LittleEndian(display.Body.AsSpan(2)));
@@ -700,7 +700,7 @@ internal static partial class TownTransitionTests
         AssertTown(await LocalEntryTests.ReadExpected(socket,0,24,sequence),id,town,area,x,y,direction,state);
         if(!confirm)return;
         await LocalEntryTests.Send(socket,120,[],++sequence);Check.Bytes([0,0],(await LocalEntryTests.ReadExpected(socket,1,120,sequence)).Body);
-        LocalEntryTests.AssertEmptyActorBody((await LocalEntryTests.ReadExpected(socket,0,2,sequence)).Body,1,id,hp:100,mp:80);
+        LocalEntryTests.AssertEmptyActorBody((await LocalEntryTests.ReadExpected(socket,0,2,sequence)).Body,1,id,hp:100,mp:80,equipmentSlotMask:equipmentSlotMask);
     }
     private static async Task ReadAreaAndTown(Socket socket,ushort sequence,ushort id,ushort town,ushort area,ushort x,ushort y,byte direction)
     {

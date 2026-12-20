@@ -74,7 +74,10 @@ internal static class MagicSealResourceTests
         Check.Equal(3,armor.Tiers.Length);
         var rolled=Serve100.Game.LocalMagicSealRules.Roll(armor,_=>0);
         Check.Equal(150U,rolled.GoldCost);Check.True(rolled.Options.Any());
-        templates.Prepare([101010374U,100120178U]);
+        templates.Prepare([101010374U,100120178U,100070196U]);
+        var live=templates.GetMagicSeal(100070196)!;
+        Check.Equal(200u,live.ModificationCost);
+        Check.True(live.ModificationTiers.Select(t=>t.Weight).SequenceEqual(new[]{1500,7000,1500}));
         templates.RegisterGiftTemplates(gifts.Templates.Values);
         Check.True(ReferenceEquals(armor,templates.GetMagicSeal(100120178)));
         var definition=templates.GetMagicSeal(101010374)??throw new InvalidDataException("Screenshot magic-sealed katana did not prepare");

@@ -11,6 +11,9 @@ public static class LocalBuffRegistrationModule
     public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> routes,
         Func<DateTimeOffset>? clock=null)
     {
+        // Slot is U16. Its high byte (and sometimes both bytes) is zero in a
+        // normal bag request and must survive native frame length selection.
+        BodyProbes.Register(1421,new ParseBodyProbe(body=>LocalBuffRegistrationPackets.Read(body)));
         var sent=new ConditionalWeakTable<GameSession,Projection>();var time=clock??(()=>DateTimeOffset.UtcNow);
         foreach(var route in routes)
             yield return route.Key is {Transport:TransportKind.Game,Direction:PacketDirection.ClientToServer,Class:1}
@@ -34,6 +37,12 @@ public static class LocalBuffRegistrationModule
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
+            if(packet.Body.Length!=6)
+            {
+                await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,1421,packet.Sequence,
+                    LocalBuffRegistrationPackets.Rejected()),token);
+                return new("LocalBuffRegistrationRejected","Invalid registration length");
+            }
             var dto=LocalBuffRegistrationPackets.Read(packet.Body);
             var result=await context.Session.SubmitAsync(new LocalBuffRegistrationCommand(dto.Skill,dto.Part,dto.List,dto.Slot),token);
             var outcome=result.Outcome as LocalGameplayOutcome??throw new ProtocolException("Buff registration omitted its owner outcome");

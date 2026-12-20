@@ -44,7 +44,12 @@ public sealed class LocalPvfMagicSealCatalog : ILocalMagicSealCatalog
         foreach(var tier in tiers)
             if(!counts.Any(x=>x.Weight>0 && x.Value>=tier.MinimumCount && x.Value<=tier.MaximumCount))
                 throw new InvalidDataException("Magic seal quantity range has no positive configured weight");
-        _definitions=_definitions.Add(id,new(id,resourceHash,(uint)cost,tiers.ToImmutable(),counts,tables.Bands));
+        var definition=new LocalMagicSealDefinition(id,resourceHash,(uint)cost,tiers.ToImmutable(),counts,tables.Bands);
+        if(tables.ModificationCost.TryGetValue((rarity,level),out int price)&&price>0
+            &&tables.ModifiedTypes.TryGetValue((rarity,-1,level),out var modified))
+            definition=definition with {ModificationCost=(uint)price,
+                ModificationTiers=definition.Tiers.Select(t=>t with {Weight=modified[t.Type-1]}).ToImmutableArray()};
+        _definitions=_definitions.Add(id,definition);
         return true;
     }
 
@@ -52,6 +57,8 @@ public sealed class LocalPvfMagicSealCatalog : ILocalMagicSealCatalog
     {
         public readonly Dictionary<(int,int,int),int> Cost=[];
         public readonly Dictionary<(int,int,int),int[]> Types=[];
+        public readonly Dictionary<(int,int,int),int[]> ModifiedTypes=[];
+        public readonly Dictionary<(int,int),int> ModificationCost=[];
         public readonly Dictionary<(int,int,int,int),(int Min,int Max)> Quantity=[];
         public readonly Dictionary<(int,int),(int Min,int Max)> Quality=[];
         public readonly Dictionary<(int,int,string,int),ImmutableArray<LocalMagicSealWeight>> Selection=[];
@@ -68,6 +75,18 @@ public sealed class LocalPvfMagicSealCatalog : ILocalMagicSealCatalog
         { Require(row[3]>=0,"negative fee");Add(result.Cost,(row[0],row[1],row[2]),row[3]); }
         foreach(int[] row in Rows(CommerceResourceTexts.Section(overall1,"option type"),6))
         { Weights(row[3..]);Add(result.Types,(row[0],row[1],row[2]),row[3..]); }
+        string modified=CommerceResourceTexts.Section(overall1,"modified option type");
+        if(!string.IsNullOrWhiteSpace(modified))
+            foreach(int[] row in Rows(modified,6))
+            { Weights(row[3..]);Add(result.ModifiedTypes,(row[0],row[1],row[2]),row[3..]); }
+        string prices=CommerceResourceTexts.Section(overall2,"option modification");
+        if(!string.IsNullOrWhiteSpace(prices))
+            foreach(int[] row in Rows(prices,3))
+            {
+                Require(row[1]>=0&&row[2]>=0,"negative modification fee");
+                Add(result.ModificationCost,(2,row[0]),row[1]);
+                Add(result.ModificationCost,(3,row[0]),row[2]);
+            }
         foreach(int[] row in Rows(CommerceResourceTexts.Section(overall2,"different weight"),4))
         { Require(row[2]>=0 && row[3]>=row[2] && row[3]<=100,"quality interval");Add(result.Quality,(row[0],row[1]),(row[2],row[3])); }
         string quantity=_resources.Text(Prefix+"OptionQuantity.etc");

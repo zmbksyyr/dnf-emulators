@@ -78,7 +78,9 @@ internal sealed class LocalPvfNpcShopCatalog(CommerceResourceTexts resources)
         }
     }
 
-    public static HashSet<long> ParseProducts(string script, int job)
+    public static HashSet<long> ParseProducts(string script,int job)=>ParseProducts(script,job,null);
+    public HashSet<long> ReadShopProducts(string script,int job)=>ParseProducts(script,job,resources);
+    private static HashSet<long> ParseProducts(string script,int job,CommerceResourceTexts? references)
     {
         // Closed grammar: hidden exchange, limits and event conditions cannot
         // disappear merely because their item IDs are also plain integers.
@@ -167,16 +169,47 @@ internal sealed class LocalPvfNpcShopCatalog(CommerceResourceTexts resources)
         void AddLists(string body)
         {
             foreach (Match list in Regex.Matches(body, @"(?ims)^\[item list\]\s*(.*?)^\[/item list\]"))
+            {
+                var values=new List<long>();
+                bool plain=true;
                 foreach (string token in list.Groups[1].Value.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))
                 {
                     // Native 2FB8BA1/2FB9D60 skip -1; -2 advances only the
                     // display group. Neither marker names a purchasable item.
-                    if(token is "-1" or "-2")continue;
+                    if(token is "-1" or "-2"){plain=false;continue;}
                     if (!long.TryParse(token, NumberStyles.None, CultureInfo.InvariantCulture, out long id) || id is <= 0 or > uint.MaxValue)
                         throw new InvalidDataException("Shop item list is not a plain template-ID whitelist");
-                    result.Add(id);
+                    values.Add(id);
                 }
+                int stride=plain&&references is not null&&MaterialCountPairs(values,references.Index("stackable"),
+                    references.Index("equipment"),references.OptionalText)?2:1;
+                for(int i=0;i<values.Count;i+=stride)result.Add(values[i]);
+            }
         }
+    }
+
+    // Hunter Pon's card tab repeats each product's [need material] quantity
+    // after its ID. A real product must never be suppressed as a price.
+    internal static bool MaterialCountPairs(List<long> values,IReadOnlyDictionary<long,string> stackables,
+        IReadOnlyDictionary<long,string> equipment,Func<string,string?> read)
+    {
+        if(values.Count<4||values.Count%2!=0)return false;
+        long? currency=null;
+        for(int i=0;i<values.Count;i+=2)
+        {
+            if(stackables.ContainsKey(values[i+1])||equipment.ContainsKey(values[i+1])
+                ||!stackables.TryGetValue(values[i],out string? path))return false;
+            try
+            {
+                if(read(path) is not {} product)return false;
+                var cost=LocalGameplayResourceText.Integers(LocalGameplayResourceText.Section(product,"need material"));
+                if(cost.Length!=2||cost[0]<=0||cost[1]!=values[i+1]||currency!=null&&cost[0]!=currency
+                    ||!stackables.ContainsKey(cost[0]))return false;
+                currency=cost[0];
+            }
+            catch(InvalidDataException){return false;}
+        }
+        return true;
     }
 
     private static MatchCollection Tags(string script)

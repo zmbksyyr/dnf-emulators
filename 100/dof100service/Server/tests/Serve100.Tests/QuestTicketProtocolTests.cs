@@ -17,6 +17,7 @@ internal static class QuestTicketProtocolTests
         yield return("Quest ticket routes preserve communicator239 and past1422 zero and adapt every owner field",Routes);
         yield return("Quest ticket Host publishes ACK before committed projections and keeps preview rejection and send failure bounded",Projection);
         yield return("Equipment unlock facts survive profile reload and project native masks in both actor formats",SlotUnlockProjection);
+        yield return("Equipment unlock by level preserves explicit slots and enforces timed item wear",LevelSlotUnlock);
     }
     private static Task Wire()
     {
@@ -121,7 +122,7 @@ internal static class QuestTicketProtocolTests
             {(1,507),(0,2),(0,2),(0,19),(0,356),(0,561),(0,21),(0,13),(0,14),(0,53)}));
         Check.Bytes(Convert.FromHexString("0169000082000000"),frames[0].Body);
         Check.Equal((byte)0,frames[1].Body[0]);Check.Equal((byte)1,frames[2].Body[0]);
-        Check.Equal((byte)1,frames[2].Body[127]); // Committed649 unlocks support immediately after ACK507.
+        Check.Equal((byte)3,frames[2].Body[127]); // At level 75 the magic stone stays open after ACK507.
         Check.True(frames.All(f=>f.Compressed?f.Opcode==356&&f.Sequence==0:f.Sequence==Sequence));
         Check.True(frames.Single(f=>f.Opcode==356).Compressed);Check.True(frames.All(f=>f.Opcode!=34));
 
@@ -154,7 +155,7 @@ internal static class QuestTicketProtocolTests
         var c=Facts(Guid.NewGuid()).Account.Selected!;
         foreach(byte mask in new byte[]{0,1,2,3,16,17,18,19})
         {
-            // Level100 and the first halves alone must not unlock equipment.
+            // Below the level threshold the first halves alone do not unlock equipment.
             var cleared=ImmutableDictionary<ushort,byte>.Empty.Add(674,1).Add(675,1).Add(2635,1).Add(999,1);
             if((mask&1)!=0)cleared=cleared.Add(649,1);
             if((mask&2)!=0)cleared=cleared.Add(650,1);
@@ -162,7 +163,7 @@ internal static class QuestTicketProtocolTests
             var profile=c.Gameplay with {Quests=c.Gameplay.Quests with {Cleared=cleared}};
             string stored=System.Text.Json.JsonSerializer.Serialize(profile);
             var restored=System.Text.Json.JsonSerializer.Deserialize<LocalGameplayProfile>(stored)!;
-            var view=LocalEntryModule.View(c with {Level=100,Gameplay=restored});
+            var view=LocalEntryModule.View(c with {Level=59,Gameplay=restored});
             Check.Equal(mask,view.EquipmentSlotMask);
             foreach(bool full in new[]{false,true})
             {
@@ -175,6 +176,40 @@ internal static class QuestTicketProtocolTests
             Check.Bytes(mode3,LocalEntryPackets.Mode3(view));
             Check.Equal(stored,System.Text.Json.JsonSerializer.Serialize(restored));
         }
+        return Task.CompletedTask;
+    }
+
+    private static Task LevelSlotUnlock()
+    {
+        var (account,assets)=Facts(Guid.NewGuid());
+        var character=account.Selected! with {Gameplay=account.Selected!.Gameplay with {Quests=LocalQuestState.Empty}};
+        foreach(var (level,mask) in new (byte,byte)[]{(59,0),(60,1),(64,1),(65,3),(89,3),(90,19),(100,19)})
+        {
+            var current=character with {Level=level};
+            var view=LocalEntryModule.View(current);
+            Check.Equal(mask,LocalEntryPackets.Mode1(view,true)[127]);
+            Check.Equal(mask,LocalEntryPackets.Mode3(view)[119]);
+            Check.Equal((mask&1)!=0,LocalEquipmentSlotRules.CanWear(current,22));
+            Check.Equal((mask&2)!=0,LocalEquipmentSlotRules.CanWear(current,23));
+            Check.Equal((mask&16)!=0,LocalEquipmentSlotRules.CanWear(current,25));
+            Check.True(current.Gameplay.Quests.Cleared.IsEmpty);
+        }
+        Check.Equal((byte)0x11,LocalEntryModule.View(account.Selected! with {Level=1,NativeEquipmentSlotMask=0x18}).EquipmentSlotMask);
+        var template=new LocalItemTemplate(100342726,LocalItemKind.Equipment,9,64,22,1,45,70,1,new string('A',64))
+            {WornSlotIsNative=true,PvfGiftItem=true,RelativeLifetimeSeconds=86400};
+        long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        var brace=new LocalItemAsset(Guid.NewGuid(),template,1,0,25,new(521347230,45,ExpiresAt:now+46800),[..new byte[119]],[]);
+        var move=new LocalAssetMove(1,0,25,template.TemplateId,1,3,22,0,0,uint.MaxValue,0,0);
+        LocalAssetsSnapshot Wear(byte level,LocalItemAsset row)
+        {
+            var c=character with {Level=level};
+            return LocalAssetsRules.PlanContainerMove(account with {Selected=c,Characters=[c]},assets with {Items=[row]},move).Next;
+        }
+        Check.Equal(brace.InstanceId,Wear(100,brace).Worn.Single().InstanceId);
+        Check.Throws<InvalidDataException>(()=>Wear(59,brace with {Template=template with {MinimumLevel=1}}));
+        Check.Throws<InvalidDataException>(()=>Wear(60,brace));
+        Check.Throws<InvalidDataException>(()=>Wear(100,brace with {Attributes=brace.Attributes with {ExpiresAt=now-1}}));
+        Check.Throws<InvalidDataException>(()=>Wear(100,brace with {Template=template with {UsableJobs=2}}));
         return Task.CompletedTask;
     }
 }

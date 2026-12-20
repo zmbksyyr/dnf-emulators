@@ -72,7 +72,7 @@
 }
 ```
 
-`RelayBindAddress`/`RelayAdvertisedAddress` 留空时分别跟随 `Server:Address`/`Server:AdvertisedAddress`。`PublicAreas` 留空=所有城镇区域互见；填写如 `["38/0","39/0","54/1"]` 后仅这些公开区域互见（队友仍保留队伍身份）。若真机确认 ACK1 偏移 5 不能改为每连接路由键，可临时设 `"DynamicRoutingKey": false` 回退固定键。多人共享副本尚未接入，队伍内 `C15/C16` 会收到失败提示；组队范围与待验项见 [Entry 模块](Docs/Modules/Entry.md#城镇互见与普通组队)。
+`RelayBindAddress`/`RelayAdvertisedAddress` 留空时分别跟随 `Server:Address`/`Server:AdvertisedAddress`。`PublicAreas` 留空=所有城镇区域互见；填写如 `["38/0","39/0","54/1"]` 后仅这些公开区域互见（队友仍保留队伍身份）。若真机确认 ACK1 偏移 5 不能改为每连接路由键，可临时设 `"DynamicRoutingKey": false` 回退固定键。多人共享副本尚未接入，队伍内 `C15/C16` 会收到失败提示；组队范围与待验项见 [Entry 模块](Docs/Modules/Entry-02.md#城镇互见与普通组队)。
 
 ### 启动
 
@@ -162,7 +162,7 @@ GM 默认关闭。在 `Server/config/local.json` 的 `Gameplay` 对象中加入 
 .\Tool\Commands\START_SERVER.bat
 ```
 
-构建输出位于 `Server/artifacts`。普通修复可用 `TEST.bat --group <组>` 或 `--case '<用例名称子串>'` 运行受影响回归；`--list` 查看用例，`--rerun-failed '<JSON报告路径>'` 复跑失败项。缓存与构建说明见 [Testing](Docs/Testing.md)、[CONTRIBUTING](CONTRIBUTING.md) 和 [AGENTS](AGENTS.md)。
+构建输出位于 `Server/artifacts`。可用 `TEST.bat --group <组>` 或 `--case '<用例名称子串>'` 选择用例；`--list` 查看用例，`--rerun-failed '<JSON报告路径>'` 复跑失败项。
 
 成品（控制台 + 服务端 + GM）统一用根目录 [BUILD.bat](BUILD.bat) 生成到 `dist\`，版本号为“日期_当天第几次编译”；详见[程序包分发](Docs/Distribution.md)。
 
@@ -199,4 +199,4 @@ GM 默认关闭。在 `Server/config/local.json` 的 `Gameplay` 对象中加入 
 
 本项目属于实验性软件，按现状提供，在法律允许范围内不对其稳定性、适用性或无错误运行作出保证。学习、免费及非商业用途不当然构成合法使用或免责依据；各方应依法就自身行为承担相应责任。本声明不排除或限制法律规定不得免除的责任，其效力以适用法律及实际事实为准。
 
-旧登录器/一键启动流程和仓库详细说明见 [开始使用.md](开始使用.md)、[Docs/README.md](Docs/README.md)；开发与合入约定见 [AGENTS.md](AGENTS.md) 和 [CONTRIBUTING.md](CONTRIBUTING.md)。
+旧登录器/一键启动流程和仓库详细说明见 [开始使用.md](开始使用.md)、[Docs/README.md](Docs/README.md)。

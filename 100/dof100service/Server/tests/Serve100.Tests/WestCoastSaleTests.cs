@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Data.Sqlite;
 using Serve100.Game;
 using Serve100.Host;
@@ -97,12 +98,27 @@ internal static class WestCoastSaleTests
     private static Task Actual()
     {
         using var config=EffectiveConfiguration.Load(Program.Root);
+        bool saved=ResourcePins.Strict;
+        try
+        {
+            ResourcePins.Strict=config.Settings.GetValue("Resources:StrictContentPins",true);
+            return Actual(config);
+        }
+        finally{ResourcePins.Strict=saved;}
+    }
+
+    private static Task Actual(EffectiveConfiguration config)
+    {
         using var provider=new PvfResourceProvider(config.PvfPath,config.ClientProfilePath);
-        Check.Equal("0C3C37F0A200935E57CDC2975706BC062ADD50DE292F8A8358C4509BE50D7A91",provider.Probe("Npc/Repair_Machine_Arad.npc").Sha256);
-        Check.Equal("D68DE02769DF579230DE51EF8B135DD6373778DDF722F01D7F8CEDFC8F70547B",provider.Probe("ItemShop/95_Repair_Machine.shp").Sha256);
+        if(ResourcePins.Strict)
+        {
+            Check.Equal("0C3C37F0A200935E57CDC2975706BC062ADD50DE292F8A8358C4509BE50D7A91",provider.Probe("Npc/Repair_Machine_Arad.npc").Sha256);
+            Check.Equal("D68DE02769DF579230DE51EF8B135DD6373778DDF722F01D7F8CEDFC8F70547B",provider.Probe("ItemShop/95_Repair_Machine.shp").Sha256);
+        }
         var catalog=new LocalCommerceCatalog(provider);catalog.Prepare();
         var c=Qualified(new(1,0,"Sale",0,1,0,0,new(ImmutableDictionary<string,long>.Empty),38,0,0,0,0,0,""));
-        catalog.RequireNpc(c,317);Check.Throws<InvalidDataException>(()=>catalog.RequireNpc(c with {Area=3},317));
+        catalog.RequireNpc(c,317);catalog.RequireSale(c,317,95);
+        Check.Throws<InvalidDataException>(()=>catalog.RequireNpc(c with {Area=3},317));
         return Task.CompletedTask;
     }
 }

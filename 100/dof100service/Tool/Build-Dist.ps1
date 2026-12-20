@@ -138,15 +138,17 @@ if(Test-Path -LiteralPath $catalog){
 $srvRoot=Join-Path $dist 'Server'
 $cacheFile=Join-Path $srvRoot 'runtime\cache\pvf-prepared-v1.bin'
 $pvfNow=Join-Path $srvRoot 'Data\Pvf\Script.pvf'
-# 缓存跟 PVF 和服务端代码都有关：两者任何一个变了，服务端第一次启动就会重建，所以用“程序集 + PVF”的指纹判断要不要预热。
+# 缓存只跟 PVF、配套文件、区域设置和“缓存格式版本”有关。普通代码修复不再让整份 300MB PVF
+# 重读重解析；只有 PVF/配套文件变化，或开发者显式提升 PvfResourceProvider.PreparationFormat 才重建。
+$cacheFormat='pvf-prepared-20261220-1'
 $stampFile=Join-Path $srvRoot 'runtime\cache\warm-stamp.txt'
 $stamp=''
 if(Test-Path -LiteralPath $pvfNow){
-    # 与服务端缓存身份一致（PvfResourceProvider）：只看 Infrastructure、Game、System.Text.Json 三个程序集
-    # （确定性编译，代码不变指纹就不变）+ PVF + sk.dat + Client100Profile.json。只改 Host/Protocol 等不用重新预热。
-    $keyFiles=@('bin\Serve100.Infrastructure.dll','bin\Serve100.Game.dll','bin\System.Text.Json.dll','Data\Pvf\sk.dat','Data\Pvf\Client100Profile.json')
+    # 与服务端缓存身份一致（PvfProvider.PreparationFormat）：PVF + sk.dat + Client100Profile.json + 格式版本。
+    # 不再包含程序集 MVID，改一次小 bug 后可以直接复用上次预热好的解析结果。
+    $keyFiles=@('Data\Pvf\sk.dat','Data\Pvf\Client100Profile.json')
     $parts=@($keyFiles | ForEach-Object { $f=Join-Path $srvRoot $_; $_+':'+$(if(Test-Path -LiteralPath $f){ (Get-FileHash -LiteralPath $f -Algorithm SHA256).Hash }else{ 'MISSING' }) })
-    $pv=Get-Item -LiteralPath $pvfNow; $parts+=('pvf:'+$pv.Length+':'+$pv.LastWriteTimeUtc.Ticks)
+    $pv=Get-Item -LiteralPath $pvfNow; $parts+=('format:'+$cacheFormat); $parts+=('pvf:'+$pv.Length+':'+$pv.LastWriteTimeUtc.Ticks)
     $stamp=$parts -join "`n"
 }
 $oldStamp=if(Test-Path -LiteralPath $stampFile){ [IO.File]::ReadAllText($stampFile) }else{ '' }

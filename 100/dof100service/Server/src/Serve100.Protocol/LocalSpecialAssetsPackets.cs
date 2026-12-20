@@ -67,15 +67,16 @@ public static class LocalSpecialAssetsPackets
         foreach(var row in items.OrderBy(r=>r.Slot))w.Raw(Core(row));
         foreach(var row in supplies.OrderBy(r=>r.Slot))w.Raw(LocalAssetsPackets.ItemRow(row));return w.Bytes();
     }
-    public static byte[] AvatarWorn(IReadOnlyList<LocalSpecialItemView> items)
+    public static byte[] AvatarWorn(IReadOnlyList<LocalSpecialItemView> items,bool preserveActorAura=false)
     {
         if(items.Any(r=>r.Slot>11 || r.Avatar is null || r.Pet is not null) || items.Select(r=>r.Slot).Distinct().Count()!=items.Count)
             throw new ProtocolException("Avatar worn details are invalid");
-        // 原生客户端由 Mode1 和 ACK19 建立武器装扮。N14 重写槽 10 会使副本角色空手，
-        // 即便预览仍显示正确。省略整行，不能用空槽覆盖，仍需同步其后的光环幻化槽 11。
+        // 3060 20261219-011113 #95、100、102：Mode0/1 建立光环，后续 N14 不覆盖光环和幻化槽。
+        // 整体刷新时连空槽也要省略。单独镶嵌徽章没有 Mode1，仍需发送实际穿戴数据。
         bool native=ItemCore.Width==ItemCore.Native;
-        var w=new PacketWriter(12*(ItemCore.Width+80)+3).U8(3).U16(native?(ushort)11:(ushort)12);
-        for(ushort slot=0;slot<12;slot++)
+        ushort count=native&&preserveActorAura?(ushort)9:native?(ushort)11:(ushort)12;
+        var w=new PacketWriter(12*(ItemCore.Width+80)+3).U8(3).U16(count);
+        for(ushort slot=0;slot<(native&&preserveActorAura?9:12);slot++)
         {
             if(native && slot==10)continue;
             var row=items.SingleOrDefault(r=>r.Slot==slot);

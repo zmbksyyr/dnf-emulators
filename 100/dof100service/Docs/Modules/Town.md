@@ -1,6 +1,6 @@
 # 城镇切换与移动合同
 
-云上长安 125/0 的怀隐可通过 C36 传送至司天鉴 122/0。服务端校验 100 级和任务 8717、双方 NPC 位置与角色脚本、目标 400001093 及落点 510/263、朝向 5。李博士的移动目标另指星罗馆，不据此推定反向传送。云珂的[未央剧情](Dungeon.md#未央剧情任务-8720)另走地下城入口。
+云上长安 125/0 的怀隐可通过 C36 传送至司天鉴 122/0。服务端校验 100 级和任务 8717、双方 NPC 位置与角色脚本、目标 400001093 及落点 510/263、朝向 5。李博士的移动目标另指星罗馆，不据此推定反向传送。云珂的[未央剧情](Dungeon-01.md#未央剧情任务-8720)另走地下城入口。
 
 入口：[LocalEntryModule](../../Server/src/Serve100.Host/LocalEntryModule.cs)、[LocalTownRoutes规则](../../Server/src/Serve100.Game/LocalTownRoutes.cs)、[资源解析](../../Server/src/Serve100.Infrastructure/Resources/LocalTownRoutes.cs)。
 

@@ -12,7 +12,10 @@ internal static class TournamentGameplayTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
-        yield return("Tournament four-round actor prefix and fixed material claim share committed SQLite proofs",RoundsAndClaim);
+        yield return("Tournament four-round actor prefix and fixed material claim share committed SQLite proofs",()=>RoundsAndClaim());
+        yield return("Tournament full material bag mails a manual selection once and preserves rollback",()=>RoundsAndClaim(full:true));
+        yield return("Tournament leaving without selection commits the other jade and return together",()=>RoundsAndClaim(full:true,exit:true));
+        yield return("Tournament direct return recovers an unselected jade in the bag",()=>RoundsAndClaim(exit:true));
     }
     internal static LocalDungeonDefinition Definition(uint id=123)
     {
@@ -32,10 +35,11 @@ internal static class TournamentGameplayTests
         public string Hash=>new('C',64);
         public uint Reward(uint monsterLevel,uint characterLevel,uint type,decimal multiplier)=>throw new InvalidOperationException("Tournament EXP must be disabled");
     }
-    private static async Task RoundsAndClaim()
+    private static async Task RoundsAndClaim(bool full=false,bool exit=false)
     {
-        var definition=LocalTournamentRules.Freeze(Definition(),12345);
-        var same=LocalTournamentRules.Freeze(Definition(),12345);
+        uint dungeon=exit?124U:123U;
+        var definition=LocalTournamentRules.Freeze(Definition(dungeon),12345);
+        var same=LocalTournamentRules.Freeze(Definition(dungeon),12345);
         Check.True(definition.Start.Monsters.SequenceEqual(same.Start.Monsters));
         Check.Equal(4,definition.Start.Monsters.Length);Check.Equal(4,definition.Start.Monsters.Select(m=>m.Code).Distinct().Count());
         Check.True(definition.Start.Monsters.All(m=>m.Level==75&&m.Type==0));
@@ -52,21 +56,21 @@ internal static class TournamentGameplayTests
         using(var write=await store.PrepareSaveAsync(account,account with {Phase=LocalEntryPhase.TownReady},false,default)){write.Commit();account=write.Proposed;}
         var assets=await store.ReadAssetsAsync(account,default);
         var quest=LocalQuestCatalog.Parse(3145,LocalGameplayRulesTests.MeetNpc.Replace("meet npc","clear map",StringComparison.Ordinal)
-            .Replace("100\n[/int data]","95265\n[/int data]",StringComparison.Ordinal)+"[dungeon info]\n123 -1\n[/dungeon info]\n");
+            .Replace("100\n[/int data]",$"{definition.Start.MapId}\n[/int data]",StringComparison.Ordinal)+$"[dungeon info]\n{dungeon} -1\n[/dungeon info]\n");
         var quests=new LocalGameplayRulesTests.QuestCatalog(quest);
         var accepted=LocalQuestsRules.Accept(account.Selected!,assets,quest,quests);
         using(var write=await store.PrepareGameplayChangeAsync(account,assets,accepted,assets,default))
         {write.Commit();account=write.ProposedAccount;assets=write.ProposedAssets;}
         var allocation=new LocalDungeonActorSpace(account.OwnerGuid).Reserve(account.OwnerGuid,definition);
         Check.Equal(406,allocation.Next.NextActor);
-        var run=new LocalDungeonState(account.OwnerGuid,account.Epoch,account.Selected!.Id,LocalDungeonPhase.Ready,16,[123U],definition)
+        var run=new LocalDungeonState(account.OwnerGuid,account.Epoch,account.Selected!.Id,LocalDungeonPhase.Ready,16,[dungeon],definition)
         {RunId=Guid.NewGuid(),ActorFirst=allocation.First,Room=definition.Start,RewardLevel=75,StartedAtTimestamp=Stopwatch.GetTimestamp(),
             InitializedRooms=ImmutableHashSet.Create(((byte)0,(byte)0))};
         CommandContext Context()=>new(account.OwnerGuid,new(true,0,null,ImmutableDictionary<Type,IModuleState>.Empty
             .Add(typeof(LocalAccountSnapshot),account).Add(typeof(LocalAssetsSnapshot),assets).Add(typeof(LocalDungeonState),run)));
         var combat=new LocalDungeonCombatExecutor(store,quests,
             new LocalGameplayRulesTests.ProgressionCatalog(),new Experience(),new FoundationExecutor(),true);
-        var rewards=new LocalTournamentExecutor(store,new Items(),new FoundationExecutor());
+        var rewards=new LocalTournamentExecutor(store,new Items(),new LocalRevivalExecutor(store,new FoundationExecutor()));
         LocalDungeonDeathCommand Death(int round)
         {
             ushort actor=checked((ushort)(allocation.First+round));byte[] body=new byte[88];
@@ -118,6 +122,54 @@ internal static class TournamentGameplayTests
         var cards=await rewards.ExecuteAsync(new LocalTournamentCardsCommand(),Context(),default);
         Check.True(cards.Prepared is null);Check.Equal(LocalTournamentStatus.Cards,((LocalTournamentOutcome)cards.Outcome!).Result);
         await DenyReward(new LocalTournamentClaimCommand(1,0));await DenyReward(new LocalTournamentClaimCommand(0,2));
+        if(full||exit)
+        {
+            if(full)
+            {
+                var filler=new Items().Get(3329)! with {TemplateId=90771};
+                var packed=LocalAssetMutations.PlanGrant(account,assets,new LocalAssetGrant(filler,32*999,new(0,0)));
+                using var fill=await store.PrepareGameplayChangeAsync(account,assets,account.Selected!,packed,default);
+                fill.Commit();account=fill.ProposedAccount;assets=fill.ProposedAssets;
+            }
+            var exits=new LocalTournamentExitExecutor(store,rewards);
+            if(!exit)
+            {
+                Trigger(true);var failed=await rewards.ExecuteAsync(new LocalTournamentClaimCommand(0,1),Context(),default);Trigger(false);
+                Check.Equal(LocalTournamentStatus.PersistenceFailure,((LocalTournamentOutcome)failed.Outcome!).Result);
+                Check.True((await store.ReadLocalEntryAsync(account.OwnerGuid,account.Epoch,default)).Selected!.Gameplay.Mailbox.Mails.IsEmpty);
+                var manual=await rewards.ExecuteAsync(new LocalTournamentClaimCommand(0,1),Context(),default);
+                using var prepared=manual.Prepared??throw new InvalidDataException("Missing prepared tournament claim: "+manual.Outcome);
+                var awarded=(LocalTournamentOutcome)prepared.Success.Outcome!;
+                Check.True(prepared.Commit() is null);account=awarded.Account;assets=awarded.Assets!;
+                var duplicate=await rewards.ExecuteAsync(new LocalTournamentClaimCommand(0,1),Context(),default);
+                Check.Equal(LocalTournamentStatus.Replay,((LocalTournamentOutcome)duplicate.Outcome!).Result);
+                await DenyReward(new LocalTournamentClaimCommand(0,0));
+            }
+            var preview=await exits.ExecuteAsync(new LocalDungeonSettlementExitCommand(2,3,[2,3,1]),Context(),default);
+            Check.True(preview.Prepared is null&&preview.Outcome is LocalDungeonSettlementOutcome {Result:LocalDungeonSettlementStatus.ChoicePreview});
+            Check.Equal(exit?4:5,(await store.ReadAssetsAsync(account,default)).Receipts.Count);
+            SessionCommand leave=full?new LocalDungeonSettlementExitCommand(1,3,[1,3,1]):new LocalDungeonReturnCommand();
+            var leaving=await exits.ExecuteAsync(leave,Context(),default);
+            using var commit=leaving.Prepared??throw new InvalidDataException("Missing prepared tournament return: "+leaving.Outcome);
+            var returned=commit.Success.Outcome is LocalDungeonSettlementOutcome settlement?settlement.Return!:(LocalRevivalOutcome)commit.Success.Outcome!;
+            Check.Equal(LocalRevivalStatus.Returned,returned.Result);
+            Check.True(commit.Commit() is null);
+            var saved=await store.ReadLocalEntryAsync(account.OwnerGuid,account.Epoch,default);
+            var bag=await store.ReadAssetsAsync(saved,default);
+            var proof=LocalTournamentRules.ReadClaimReceipt(saved,bag,run.RunId,dungeon);
+            Check.Equal(exit?(byte)0:(byte)1,proof.Card);
+            Check.Equal(5,bag.Receipts.Count);
+            var mailbox=saved.Selected!.Gameplay.Mailbox;
+            uint reward=definition.Tournament!.RewardItem;
+            Check.Equal(full?1:0,mailbox.Mails.Length);
+            Check.Equal(full?0:1,bag.Items.Count(i=>i.Template.TemplateId==reward));
+            if(full)
+            {
+                var attachment=mailbox.Mails.Single().Attachments.Single();
+                Check.True(attachment.Asset.InstanceId!=Guid.Empty&&attachment.Asset.Template.TemplateId==reward&&attachment.Asset.Count==1);
+            }
+            return;
+        }
         Trigger(true);var failedClaim=await rewards.ExecuteAsync(new LocalTournamentClaimCommand(0,1),Context(),default);Trigger(false);
         Check.True(failedClaim.Prepared is null);Check.Equal(LocalTournamentStatus.PersistenceFailure,((LocalTournamentOutcome)failedClaim.Outcome!).Result);
         Check.True((await store.ReadAssetsAsync(account,default)).Items.IsEmpty);Check.Equal(4,assets.Receipts.Count);

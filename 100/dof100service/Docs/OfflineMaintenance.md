@@ -10,7 +10,7 @@
 
 ## 直接使用成品存档
 
-S9A1 的日常游戏库是 `dist\Server\runtime\data\players.sqlite3`，成品服对应 `service100\runtime\data\players.sqlite3`。本机 local 和账号登录共用游戏库，存档结构与 UID、CID 说明见[存储与事务](Modules/Storage.md#原生存档与账号身份)。
+S9A1 的日常游戏库是 `dist\Server\runtime\data\players.sqlite3`，成品服对应 `service100\runtime\data\players.sqlite3`。本机 local 和账号登录共用游戏库，存档结构与 UID、CID 说明见[存储与事务](Modules/Storage-01.md#原生存档与账号身份)。
 
 双击 `dist\存档快照.cmd`，会在与 S9A1 同级的 `存档快照` 下按时间生成副本。每个存在的来源单独一份 `players.sqlite3`，包含 SQLite 日志中已提交的数据。脚本只读源库，校验副本的完整性和外键，不覆盖任何一边，也不合并角色。服务仍在运行时，尚未落库的进度不会进入副本。目录结构不同时，可指定原文件和一个尚不存在的输出目录。
 
@@ -111,4 +111,4 @@ intent、result、备份、运行库及原始日志保存在受控的本地外�
 
 ## 实现时的验证边界
 
-未来实际工具用独立真实文件库验证：锁竞争/自动重启拒绝、精确停止、取消和释放、备份完整性、intent 写失败不写库、中途 SQL 整体回滚、COMMIT 返回值丢失、提交后回读/result 失败、同 ID 篡改拒绝、恢复不重复发放/不覆盖审计、回退及再次重开保持 ID/UID/属性/历史。schema 改动另覆盖[升级与恢复](Modules/Storage.md#升级与恢复验证)。这些用例当前尚未作为通用维护能力交付；本页的存在不能记为测试通过。
+未来实际工具用独立真实文件库验证：锁竞争/自动重启拒绝、精确停止、取消和释放、备份完整性、intent 写失败不写库、中途 SQL 整体回滚、COMMIT 返回值丢失、提交后回读/result 失败、同 ID 篡改拒绝、恢复不重复发放/不覆盖审计、回退及再次重开保持 ID/UID/属性/历史。schema 改动另覆盖[升级与恢复](Modules/Storage-02.md#升级与恢复验证)。这些用例当前尚未作为通用维护能力交付；本页的存在不能记为测试通过。

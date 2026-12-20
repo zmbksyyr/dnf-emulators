@@ -36,6 +36,7 @@ internal static partial class LocalDungeonSettlementTests
             NativeGameCodec.Enabled=false;
             var legacy=LocalSpecialAssetsPackets.AvatarWorn([item]);
             Check.Bytes([3,12,0],legacy[..3]);
+            Check.Bytes(legacy,LocalSpecialAssetsPackets.AvatarWorn([item],preserveActorAura:true));
             Check.Bytes([10,0,0x30,0xee,0xef,0x17],legacy.AsSpan(3+10*119,6).ToArray());
             NativeGameCodec.Enabled=true;
             var aura=item with {Slot=9,TemplateId=401590137,Avatar=new(new byte[30],new byte[4],0)};
@@ -46,6 +47,34 @@ internal static partial class LocalDungeonSettlementTests
             int last=3+10*153+12+30+4;
             Check.Equal(last+153+12,worn.Length);
             Check.Bytes(LocalSpecialAssetsPackets.Core(skin),worn[last..(last+153)]);
+            // 实机 C19 将绿色光标换到槽 9，幻化栏已解锁但为空。后续 N14 不能再清空 11 或覆盖 9。
+            var cursor=avatar with {InstanceId=Guid.NewGuid(),Slot=9,
+                Template=SpecialAssetsTests.Template(LocalSpecialItemKind.Avatar,9,101590023),
+                Avatar=new(Guid.NewGuid(),new byte[30].ToImmutableArray(),[],0)};
+            var costume=cursor with {InstanceId=Guid.NewGuid(),Slot=11,
+                Template=SpecialAssetsTests.Template(LocalSpecialItemKind.Avatar,9,401590137),
+                Avatar=new(Guid.NewGuid(),[],[],0)};
+            foreach(bool hasSkin in new[]{false,true})
+            {
+                var dressed=hero with {Gameplay=hero.Gameplay with {AuraSkinUnlocked=true,
+                    SpecialAssets=new(hasSkin?[cursor,avatar,costume]:[cursor,avatar])}};
+                var view=LocalEntryModule.View(dressed);
+                var mode0=LocalEntryPackets.Mode0(view);var mode1=LocalEntryPackets.Mode1(view);
+                Check.Bytes([9,7,0x24,0x0e,6],mode1[131..136]);
+                int first=157+BinaryPrimitives.ReadInt32LittleEndian(mode0.AsSpan(147));
+                Check.Bytes([9,7,0x24,0x0e,6],mode0[first..(first+5)]);
+                if(hasSkin)
+                {
+                    // 主光环引用 11 的外观。即使没有徽章，也要在主光环后写出空块的长度。
+                    Check.Bytes([0x79,0xc7,0xef,0x17,0,0,0,0,0,0,0,0],mode0[(first+12)..(first+24)]);
+                    Check.Bytes([0x79,0xc7,0xef,0x17,0,0,0,0,0,0,0,0],mode1[145..157]);
+                    Check.Bytes([11,0x79,0xc7,0xef,0x17],mode0[(first+54)..(first+59)]);
+                    Check.Bytes([11,0x79,0xc7,0xef,0x17],mode1[387..392]);
+                }
+                var refresh=LocalSpecialAssetsModule.BuildProjection(dressed,assets).Last().Body;
+                Check.Bytes([3,9,0],refresh[..3]);Check.Equal(3+9*153,refresh.Length);
+                for(ushort i=0;i<9;i++)Check.Equal(i,BinaryPrimitives.ReadUInt16LittleEndian(refresh.AsSpan(3+i*153)));
+            }
             await LocalDungeonFlow.SendAsync(request,entry,context,deadline.Token);
             Check.True(frames.Select(p=>p.Opcode).SequenceEqual(new ushort[]{16,5,2,2,28,29,36,120,14}));
             var look=frames[2].Body;var actor=frames[3].Body;
@@ -149,12 +178,12 @@ internal static partial class LocalDungeonSettlementTests
             Check.True(frames[0].Class==1 && frames.Skip(1).All(p=>p.Class==0) && frames.All(p=>p.Sequence==sequence));
             Check.Bytes(status=="Rejected"?[0,4,0,from,to,0,0,0,0]:[1,..body[..3],..body[7..14]],frames[0].Body);
             ushort slot=from is 3 or 17?source:destination;
-            ushort[] opcodes=worn is null||slot==10?[19]:slot==26?[19,13,105,14]:[19,13,14];
+            ushort[] opcodes=worn is null||slot is 9 or 10 or 11?[19]:slot==26?[19,13,105,14]:[19,13,14];
             Check.True(frames.Select(p=>p.Opcode).SequenceEqual(opcodes));
             if(worn is null)return;
             var equipped=Current().Gameplay.SpecialAssets.Items.SingleOrDefault(row=>row.Location==3&&row.Slot==slot);
             Check.Equal(worn.Value,equipped?.Template.TemplateId??uint.MaxValue);
-            if(slot==10)return;
+            if(slot is 9 or 10 or 11)return;
             Check.Equal(slot<=11?(byte)1:(byte)7,frames[1].Body[0]);
             var update=frames[^1].Body;
             Check.Equal((byte)3,update[0]);

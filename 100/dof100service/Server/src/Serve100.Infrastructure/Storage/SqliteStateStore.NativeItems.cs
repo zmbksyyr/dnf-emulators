@@ -81,6 +81,9 @@ public sealed partial class SqliteStateStore
             byte[] bytes=new byte[119];
             bytes[10]=attributes.Reinforcement;bytes[13]=attributes.Binding;bytes[19]=attributes.AmplificationType;
             BinaryPrimitives.WriteUInt16LittleEndian(bytes.AsSpan(20),attributes.AmplificationValue);
+            // native_item_daily 保存绝对 Unix 秒。重建库存核心时沿用原期限，不按当前时间续期。
+            if(expires is >0 and <=int.MaxValue)
+                BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(56),checked((int)expires.Value));
             bytes[0x57]=attributes.Forge;
             return new(Guid.NewGuid(),template,stack?data:1,location,slot,attributes,bytes.ToImmutableArray(),[]);
         }

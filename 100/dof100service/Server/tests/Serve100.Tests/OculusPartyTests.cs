@@ -316,6 +316,7 @@ internal static partial class OculusPartyTests
         await LocalEntryTests.Send(socket,12,GuideCreate,5);
         Check.Bytes([1],(await LocalEntryTests.ReadExpected(socket,1,12,5)).Body);
         Check.Equal(74,(await LocalEntryTests.ReadExpected(socket,0,9,5)).Body.Length);
+        Check.Bytes([1,1,0,LocalEntryModule.View(f.Account.Selected!).Stats[84],0,0,0],(await LocalEntryTests.ReadExpected(socket,0,153,5)).Body);
         await Transfer(socket,Wait,6,2);
         var party=f.Party;var character=f.Account.Selected!;
         foreach(ushort sequence in new ushort[]{7,9})
@@ -401,6 +402,7 @@ internal static partial class OculusPartyTests
         public Catalog Catalog {get;init;}=new();
         public bool DelegatedCombat {get;init;}
         public bool CharacterProjection {get;init;}
+        public ILocalTownRoutes? TownRoutes {get;set;}
         public DateTimeOffset Clock {get;set;}=Now;
         public TimeProvider MonotonicClock {get;set;}=TimeProvider.System;
         public Func<long>? RevivalClock {get;set;}
@@ -423,7 +425,7 @@ internal static partial class OculusPartyTests
         public static async Task<Fixture> Create(bool network=false,ushort fatigue=60,bool admission=false,
             TimeProvider? monotonicClock=null,bool ritualClock=false,bool sceneRooms=false,bool delegatedCombat=false,long? revivalCoins=0,
             bool settlementRooms=false,long? gold=null,bool commerce=false,bool characterProjection=false,
-            ImmutableDictionary<string,long>? potionCooldowns=null,bool nativePartyNotices=false,bool nativeChannelInformation=false)
+            ImmutableDictionary<string,long>? potionCooldowns=null,bool nativePartyNotices=false,bool nativeChannelInformation=false,LocalPartyWorld? partyWorld=null)
         {
             string folder=Path.Combine(Program.Work,"oculus-party-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(folder);
             string path=Path.Combine(folder,"party.sqlite");var store=new SqliteStateStore(path);await store.InitializeLocalEntryAsync(default);
@@ -465,6 +467,7 @@ internal static partial class OculusPartyTests
             var channels=LocalChannelCatalog.Parse(script,includeOculus:true);Check.Equal(4,channels.Entries.Count);
             f.Module=new(store,channels.ChannelScript,()=>f.Server!.GamePort,channels,id=>f.Server!.GameChannelPort(id));
             var routes=LocalOculusModule.Routes(f.Module.Routes(),f.Catalog);
+            if(partyWorld is not null)routes=LocalPartyWorldModule.Routes(routes,partyWorld);
             if(characterProjection)
             {
                 var quests=new LocalGameplayRulesTests.QuestCatalog();
@@ -483,7 +486,7 @@ internal static partial class OculusPartyTests
         }
         private GameSession NewOwner()
         {
-            var towns=new Towns();
+            var towns=TownRoutes??new Towns();
             ICommandExecutor entry=new LocalEntryExecutor(Store,new LocalEntryTests.SyntheticTemplates(),towns,oculus:Catalog);
             entry=new LocalDungeonExecutor(Store,towns,new OrdinaryCatalog(),entry,
                 DelegatedCombat?Store:null,DelegatedCombat?new LocalGameplayRulesTests.QuestCatalog():null,DelegatedCombat);

@@ -45,7 +45,7 @@ public sealed partial class LocalGmOperatorService
                 ||snapshot.Get<LocalDungeonState>() is not {Definition:{} dungeon,Room:{} room} run
                 ||run.Owner!=owner.Id||run.Epoch!=account.Epoch||run.CharacterId!=character
                 ||!(connection.ChannelId==78&&run.Gate==LocalOzmaGuide.Gate&&snapshot.Get<LocalRaidState>() is {Timer.Running:true}
-                    ||connection.ChannelId==LocalChannelCatalog.WeiyangId&&run.Gate==LocalWeiyangRules.Gate&&dungeon.Id==LocalWeiyangRules.Entrance))return null;
+                    ||connection.ChannelId==LocalChannelCatalog.WeiyangId&&run.Gate==LocalWeiyangRules.Gate&&LocalWeiyangRules.IsEntrance(dungeon.Id)))return null;
             bool Number(string key,out uint value)
             {
                 value=0;

@@ -9,7 +9,7 @@ internal static partial class OculusPartyTests
         await using var f=await Fixture.Create(network:true,nativePartyNotices:true,nativeChannelInformation:true);
         var socket=await f.Open();await f.EnterTcp(socket);
         var client=new OculusRetreatTests.Client(socket);string facts=DatabaseImage(f.Database);
-        var created=await client.Request(12,GuideCreate);Check.Equal(2,created.Count);var old=f.Party;
+        var created=await client.Request(12,GuideCreate);Check.Equal(3,created.Count);Check.Equal((ushort)153,created[2].Opcode);var old=f.Party;
         await client.Request(36,Wait);
         var left=await client.Request(13,new byte[4]);
         Check.True(left.Select(p=>(p.Class,p.Opcode)).SequenceEqual(new (byte,ushort)[]{(1,13),(0,9),(0,23),(0,24)}));
@@ -19,7 +19,7 @@ internal static partial class OculusPartyTests
         Check.Equal(old.PartyIndex,f.Party.PartyIndex);Check.Equal(facts,DatabaseImage(f.Database));
         var replay=await client.Request(13,new byte[4]);Check.Equal(2,replay.Count);Check.Bytes(left[1].Body,replay[1].Body);
         var move=await client.Request(35,LocalEntryTests.Position(990,328));Check.Equal(0,move.Count);
-        var next=await client.Request(12,GuideCreate);Check.Equal(2,next.Count);
+        var next=await client.Request(12,GuideCreate);Check.Equal(3,next.Count);Check.Equal((ushort)153,next[2].Opcode);
         Check.Equal((ushort)(old.PartyIndex+1),f.Party.PartyIndex);Check.True(f.Party.PartyId!=old.PartyId);
         await client.Request(36,Wait);await client.Request(1736,[]);var armed=f.Party;
         var denied=await client.Request(13,new byte[4]);Check.Equal(2,denied.Count);Check.Bytes([0,0,0],denied[0].Body);

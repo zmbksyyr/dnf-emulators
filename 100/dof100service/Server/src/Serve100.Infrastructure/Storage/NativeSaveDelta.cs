@@ -129,6 +129,8 @@ public static partial class NativeSaveExport
         var inventories=changes.SelectMany(pair=>new[]{pair.Before?.Owner,pair.After?.Owner}).OfType<long>().ToHashSet();
         bool vaultChanged=changes.Any(c=>c.Before?.List==12||c.After?.List==12);
         var names=current.Select(c=>c.Name.ToUpperInvariant()).ToHashSet();
+        if(!seed&&current.Any(c=>previous.TryGetValue(c.Id,out var old)&&old.Slot!=c.Slot))
+            ProjectCharacterOrder(native,owner,ids,previous,current);
         foreach(var hero in current)
         {
             previous.Remove(hero.Id,out var before);
@@ -149,8 +151,8 @@ public static partial class NativeSaveExport
             }
             else
             {
-                if(!ids.TryGetValue(hero.Id,out id)||hero.Job!=before.Job||hero.Slot!=before.Slot)
-                    throw new InvalidDataException("角色映射、职业或槽位异常。");
+                if(!ids.TryGetValue(hero.Id,out id)||hero.Job!=before.Job)
+                    throw new InvalidDataException("角色映射或职业异常。");
                 if(hero.Name!=before.Name)Rename(native,id,before.Name,hero.Name);
             }
             WriteCharacter(native,id,hero,utc,[],before,inventories.Remove(hero.Id),live:true,unchangedProfile:unchanged.Contains(hero.Id));

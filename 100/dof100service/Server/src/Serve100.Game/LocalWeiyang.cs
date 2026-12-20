@@ -8,19 +8,49 @@ namespace Serve100.Game;
 
 public sealed record LocalWeiyangCompass(ushort Slot,uint Template,string Identity,ImmutableArray<byte> Core)
 {
+    public const uint FirstFloor=490015175;
+    public static bool IsGiftBox(uint id)=>id is 490015913 or 490015917 or 490015922 or 490016662;
+    public static bool IsBoundFirstFloor(uint id)=>id is 490015177 or 490015182 or 490015187 or 490015192;
+    // Older ordinary grants have no native option block. Only a plain, single
+    // instance of the verified solo ticket can be moved to the compass list.
+    public static bool IsBagTicket(LocalItemAsset row)=>row is {Location:0,Count:1,Template:
+        {TemplateId:FirstFloor,Kind:LocalItemKind.Stackable,StackLimit:1},Attributes:{Binding:0,ExpiresAt:null,NativeSortLocked:false}}
+        &&row.InstanceId!=Guid.Empty&&LocalItemRules.OrdinaryNew(row);
+    public static LocalWeiyangCompass FromBag(LocalItemAsset row,ushort slot)
+    {
+        if(slot>=100||!IsBagTicket(row))throw new InvalidDataException("Invalid ordinary compass source");
+        return Create(FirstFloor,slot,row.InstanceId);
+    }
+    internal static LocalWeiyangCompass Create(uint template,ushort slot,Guid identity)
+    {
+        if(slot>=100||template!=FirstFloor&&!IsBoundFirstFloor(template)||identity==Guid.Empty)
+            throw new InvalidDataException("Invalid first-floor compass");
+        var core=new byte[153];
+        BinaryPrimitives.WriteUInt16LittleEndian(core,slot);
+        BinaryPrimitives.WriteUInt32LittleEndian(core.AsSpan(2),template);
+        core[6]=1;
+        // All solo floor-one variants use two options. Keep the local pool stable per identity.
+        string options=(identity.ToByteArray()[0]%3) switch {0=>"116B",1=>"79A9",_=>"777D"};
+        Convert.FromHexString(options).CopyTo(core,128);
+        return new(slot,template,identity.ToString("N"),core.ToImmutableArray());
+    }
     public bool Matches(LocalWeiyangCompass other)=>Slot==other.Slot&&Template==other.Template&&Identity==other.Identity
         &&Core.AsSpan().SequenceEqual(other.Core.AsSpan());
-    public bool Usable=>Slot<100&&Template==490015175&&!string.IsNullOrWhiteSpace(Identity)&&Core.Length==153
+    public bool Usable=>Slot<100&&(Template==FirstFloor||IsBoundFirstFloor(Template))&&!string.IsNullOrWhiteSpace(Identity)&&Core.Length==153
         &&BinaryPrimitives.ReadUInt16LittleEndian(Core.AsSpan())==Slot
         &&BinaryPrimitives.ReadUInt32LittleEndian(Core.AsSpan()[2..])==Template
         &&BinaryPrimitives.ReadUInt32LittleEndian(Core.AsSpan()[6..])==1
-        &&Core[10] is 0 or 32&&Core[128]!=0&&Core[129]!=0&&Core.AsSpan(130,14).IndexOfAnyExcept((byte)0)<0;
+        &&(Core[10]==0||Template==FirstFloor&&Core[10]==32)&&Core[128]!=0&&Core[129]!=0&&Core.AsSpan(130,14).IndexOfAnyExcept((byte)0)<0;
 }
 
 public interface ILocalWeiyangStore
 {
-    Task<(ImmutableArray<LocalWeiyangCompass> Tickets,LocalAssetsSnapshot? Assets)> ReadWeiyangAsync(
+    Task<(ImmutableArray<LocalWeiyangCompass> Tickets,LocalAssetsSnapshot? Assets,ImmutableArray<ushort> FreeSlots)> ReadWeiyangAsync(
         LocalAccountSnapshot account,bool inventory,CancellationToken token);
+    ValueTask<IPreparedLocalAssetsWrite> PrepareCompassImportAsync(LocalAccountSnapshot account,LocalAssetsSnapshot before,
+        ImmutableArray<LocalWeiyangCompass> incoming,CancellationToken token);
+    ValueTask<IPreparedLocalAssetsWrite> PrepareCompassGiftAsync(LocalAccountSnapshot account,LocalAssetsSnapshot before,
+        LocalItemAsset box,ImmutableArray<LocalWeiyangCompass> incoming,CancellationToken token);
     ValueTask<IPreparedLocalAssetsWrite> PrepareWeiyangEntryAsync(LocalAccountSnapshot account,LocalAssetsSnapshot before,
         LocalCharacter character,LocalAssetsSnapshot next,LocalWeiyangCompass ticket,CancellationToken token);
 }
@@ -30,19 +60,32 @@ public sealed record LocalWeiyangRules(ImmutableArray<LocalDungeonDefinition> Ma
     public const uint Entrance=400000187;
     public const int Gate=245;
     public const byte Count=21;
-    // 100CN PVF: 89/5/3/2/1, four ordinary cells, no followers or altars.
+    public ImmutableDictionary<uint,ImmutableArray<LocalDungeonDefinition>> BoundMazes {get;init;}
+        =ImmutableDictionary<uint,ImmutableArray<LocalDungeonDefinition>>.Empty;
+    public static bool IsEntrance(uint? dungeon)=>dungeon is Entrance or 400000189 or 400000194 or 400000199 or 400000204;
+    public static ImmutableArray<uint> CommonMonsters(uint dungeon)=>dungeon switch
+    {
+        Entrance or 400000189=>[407001205,407001206,407001208],
+        400000194=>[407001206,407001207,407001209],
+        400000199=>[407001207,407001208,407001210],
+        400000204=>[407001206,407001208,407001210],
+        _=>throw new InvalidDataException("Unknown Weiyang floor-one dungeon")
+    };
+    // 100CN PVF: 89/5/3/2/1, four to six ordinary cells, no followers or altars.
     // Use the same shuffled round-robin allocation as PvfAdventureBuilder.
-    internal LocalDungeonDefinition Freeze(uint seed)
+    internal LocalDungeonDefinition Freeze(uint seed,uint ticket)
     {
         var random=new Random(unchecked((int)seed));
         int maze=random.Next(100) switch {<89=>0,<94=>1,<97=>2,<99=>3,_=>4};
-        var dungeon=Mazes[maze];
+        var variants=ticket==LocalWeiyangCompass.FirstFloor?Mazes:BoundMazes.GetValueOrDefault(ticket);
+        if(variants.IsDefault||variants.Length!=5)throw new InvalidDataException("Missing Weiyang compass route");
+        var dungeon=variants[maze];
         var rooms=dungeon.Rooms.ToBuilder();
         var cells=Enumerable.Range(0,rooms.Count).Where(i=>rooms[i]!=dungeon.Start
             &&(rooms[i].X,rooms[i].Y)!=(dungeon.BossX,dungeon.BossY)).ToArray();
-        if(cells.Length!=4)throw new InvalidDataException("Unexpected Weiyang population cells");
+        if(cells.Length is <4 or >6)throw new InvalidDataException("Unexpected Weiyang population cells");
         random.Shuffle(cells);
-        uint[] common=[407001205,407001206,407001208];
+        var common=CommonMonsters(dungeon.Id);
         for(int i=0;i<Count;i++)
         {
             int at=cells[i%cells.Length];
@@ -62,7 +105,9 @@ public sealed record LocalWeiyangSelection(Guid Owner,long Epoch,ushort Characte
 public sealed record LocalWeiyangOutcome(LocalAccountSnapshot Account,string Status,LocalWeiyangSelection? Selection=null,
     LocalWeiyangCompass? Ticket=null,LocalDungeonOutcome? Entry=null,ImmutableArray<LocalWeiyangCompass> Inventory=default):IModuleOutcome
 {
-    public ImmutableArray<IModuleState> StateChanges=>Selection is null?[]:Entry is null?[Selection]:Entry.StateChanges.Add(Selection);
+    public LocalAssetsSnapshot? Imported {get;init;}
+    public ImmutableArray<IModuleState> StateChanges=>Imported is not null?[Account,Imported]:
+        Selection is null?[]:Entry is null?[Selection]:Entry.StateChanges.Add(Selection);
 }
 
 public sealed class LocalWeiyangExecutor(ILocalWeiyangStore store,LocalWeiyangRules? rules,ICommandExecutor inner,
@@ -81,7 +126,27 @@ public sealed class LocalWeiyangExecutor(ILocalWeiyangStore store,LocalWeiyangRu
         {
             if(command is LocalWeiyangInventoryCommand)
             {
-                var (tickets,_)=await store.ReadWeiyangAsync(account,false,token);
+                bool import=context.Snapshot.Get<LocalAssetsSnapshot>()?.Items.Any(LocalWeiyangCompass.IsBagTicket)==true;
+                var (tickets,bag,free)=await store.ReadWeiyangAsync(account,import,token);
+                if(bag is not null&&!free.IsEmpty)
+                {
+                    var rows=bag.Items.Where(LocalWeiyangCompass.IsBagTicket).OrderBy(x=>x.Slot).Take(free.Length).ToArray();
+                    if(rows.Length!=0)
+                    {
+                        var incoming=rows.Select((row,i)=>LocalWeiyangCompass.FromBag(row,free[i])).ToImmutableArray();
+                        var planned=LocalAssetsRules.Consume(account,bag,rows.Select(x=>new LocalAssetDebit(x.InstanceId,1,x)).ToArray());
+                        var transfer=await store.PrepareCompassImportAsync(account,bag,incoming,token);
+                        try
+                        {
+                            LocalPreparedGameplayProof.Validate(transfer,account,bag,character,planned);
+                            var updated=tickets.AddRange(incoming).OrderBy(x=>x.Slot).ToImmutableArray();
+                            var outcome=new LocalWeiyangOutcome(transfer.ProposedAccount,"Inventory",Inventory:updated)
+                                {Imported=transfer.ProposedAssets};
+                            return new("LocalWeiyang",Prepared:new Prepared(transfer,outcome,Reject("Commit")));
+                        }
+                        catch{transfer.Dispose();throw;}
+                    }
+                }
                 return new("LocalWeiyang",new LocalWeiyangOutcome(account,"Inventory",Inventory:tickets));
             }
             if(rules is not {Mazes.Length:5}
@@ -117,7 +182,7 @@ public sealed class LocalWeiyangExecutor(ILocalWeiyangStore store,LocalWeiyangRu
             if(request.Mode!=0&&(selected?.Ticket is not {} prior||(selected with {Ticket=null})!=empty||prior.Slot!=request.Slot))
                 return Reject("StaleSelection");
             if(request.Mode==1)return new("LocalWeiyang",new LocalWeiyangOutcome(account,"Removed",empty));
-            var (owned,before)=await store.ReadWeiyangAsync(account,request.Mode==2,token);
+            var (owned,before,_)=await store.ReadWeiyangAsync(account,request.Mode==2,token);
             if(owned.SingleOrDefault(t=>t.Slot==request.Slot) is not {Usable:true} ticket)return Reject("Ticket");
             if(request.Mode==0)return new("LocalWeiyang",new LocalWeiyangOutcome(account,"Selected",empty with {Ticket=ticket},ticket));
             if(before is null||!ticket.Matches(selected!.Ticket!))return Reject("Replaced");
@@ -125,7 +190,7 @@ public sealed class LocalWeiyangExecutor(ILocalWeiyangStore store,LocalWeiyangRu
             var progress=LocalProgressionRules.RefreshFatigue(character.Gameplay.Progression,now);
             if(progress.Fatigue==0)return Reject("Fatigue");
             uint seed=BitConverter.ToUInt32(RandomNumberGenerator.GetBytes(4));
-            var definition=rules.Freeze(seed);
+            var definition=rules.Freeze(seed,ticket.Template);
             var actors=(context.Snapshot.Get<LocalDungeonActorSpace>()??new(context.SessionId)).Reserve(context.SessionId,definition);
             var run=new LocalDungeonState(context.SessionId,account.Epoch,character.Id,LocalDungeonPhase.Loading,
                 LocalWeiyangRules.Gate,[],definition,seed)

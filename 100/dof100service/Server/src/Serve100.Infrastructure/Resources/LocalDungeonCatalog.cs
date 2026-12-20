@@ -12,12 +12,13 @@ namespace Serve100.Infrastructure.Resources;
 /// <summary>Gran selector permissions remain ordinary worldmap rows. A supported
 /// quest maze requires an accepted server-qualified quest in the same dungeon.</summary>
 public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,ILocalQuestCatalog? quests=null,
-    ILocalWisdomEquipmentCatalog? wisdomEquipment=null,LocalPvfItemTemplates? itemTemplates=null,ILocalTutorialCatalog? tutorials=null) : ILocalDungeonCatalog
+    ILocalWisdomEquipmentCatalog? wisdomEquipment=null,LocalPvfItemTemplates? itemTemplates=null,ILocalTutorialCatalog? tutorials=null,LocalTownRoutes? towns=null) : ILocalDungeonCatalog
 {
     private const int Budget=1024*1024;
     private const int TrainingGate=102;
     public LocalDungeonDefinition? OzmaGuideEntrance=>OzmaGuideDungeon(LocalOzmaGuide.Entrance);
     public LocalDungeonDefinition? OzmaGuideDungeon(uint id)=>Current().Ozma.GetValueOrDefault(id);
+    public LocalDungeonDefinition? OzmaNormalDungeon(uint id)=>Current().NormalOzma.GetValueOrDefault(id);
     private readonly object _gate=new();
     private sealed record SkyBranch(LocalQuestDefinition Quest,LocalDungeonDefinition Dungeon);
     private sealed record Snapshot(ImmutableDictionary<uint,ImmutableArray<LocalDungeonDefinition>> Gran,
@@ -25,8 +26,10 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
     {
         public ImmutableDictionary<uint,LocalDungeonDefinition> PassOrdinary {get;init;}=ImmutableDictionary<uint,LocalDungeonDefinition>.Empty;
         public LocalMainlineDungeonCatalog? Mainline {get;init;}
+        public EntranceDirectory Entrances {get;init;}=EntranceDirectory.Empty;
         public ImmutableArray<AdvancementBranch> Advancement {get;init;}=[];
         public ImmutableArray<FarmingBranch> Farming {get;init;}=[];
+        public ImmutableDictionary<uint,LocalDungeonDefinition> LegacyRaids {get;init;}=ImmutableDictionary<uint,LocalDungeonDefinition>.Empty;
         public ImmutableDictionary<uint,LocalDungeonDefinition> Training {get;init;}=ImmutableDictionary<uint,LocalDungeonDefinition>.Empty;
         public ImmutableArray<LocalDungeonDefinition> Wisdom {get;init;}=[];
         public ImmutableArray<LocalDungeonDefinition> StormLane {get;init;}=[];
@@ -38,6 +41,8 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
         public ImmutableArray<LocalDungeonDefinition> Grief {get;init;}=[];
         public ImmutableArray<LocalDungeonDefinition> Grave {get;init;}=[];
         public ImmutableDictionary<uint,LocalDungeonDefinition> Ozma {get;init;}=ImmutableDictionary<uint,LocalDungeonDefinition>.Empty;
+        public ImmutableDictionary<uint,SirocoMaze> Siroco {get;init;}=ImmutableDictionary<uint,SirocoMaze>.Empty;
+        public ImmutableDictionary<uint,LocalDungeonDefinition> NormalOzma {get;init;}=ImmutableDictionary<uint,LocalDungeonDefinition>.Empty;
     }
     private sealed record PreparedRuby([property:JsonConverter(typeof(RubyDefinitionsConverter))] ImmutableArray<LocalDungeonDefinition> Values);
     private sealed class RubyDefinitionsConverter : JsonConverter<ImmutableArray<LocalDungeonDefinition>>
@@ -85,14 +90,14 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
     public LocalRubyResources? RubyResources=>Current().Ruby.FirstOrDefault()?.RubyResources;
     internal sealed record SelectorRow(uint Dungeon,int Quest,bool InProgress);
     private static readonly ImmutableHashSet<ushort> UnsupportedAdventureQuests=[7939,7940];
-    public ImmutableArray<LocalDungeonDefinition> PreparedDefinitions()
+    public ImmutableArray<LocalDungeonDefinition> PreparedDefinitions()=>Definitions(Current());
+    private static ImmutableArray<LocalDungeonDefinition> Definitions(Snapshot snapshot)
     {
-        var snapshot=Current();
         return snapshot.Gran.Values.SelectMany(rows=>rows).Concat(snapshot.Sky.Values.Select(row=>row.Dungeon))
             .Concat(snapshot.PassOrdinary.Values).Concat(snapshot.Advancement.Select(row=>row.Dungeon)).Concat(snapshot.Mainline?.Definitions??[])
-            .Concat(snapshot.Farming.Select(row=>row.Dungeon)).Concat(snapshot.Training.Values)
+            .Concat(snapshot.Farming.Select(row=>row.Dungeon)).Concat(snapshot.Training.Values).Concat(snapshot.LegacyRaids.Values)
             .Concat(snapshot.Wisdom).Concat(snapshot.StormLane).Concat(snapshot.Ruby).Concat(snapshot.Abaddon).Concat(snapshot.ValleyTower)
-            .Concat(snapshot.SpiritHeaven).Concat(snapshot.Grief).Concat(snapshot.Grave).ToImmutableArray();
+            .Concat(snapshot.SpiritHeaven).Concat(snapshot.Grief).Concat(snapshot.Grave).Concat(snapshot.Entrances.Definitions).ToImmutableArray();
     }
     public ImmutableArray<LocalDungeonResourceIssue> UnavailableMainlineMazes=>Current().Mainline?.Issues??[];
     public ImmutableArray<LocalValleyTowerEntry> ValleyTowerDirectory=>Current().ValleyDirectory;
@@ -114,7 +119,10 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
         if(gate==185 && snapshot.PassOrdinary.TryGetValue(id,out var pass))
             return character.Gameplay.Initialized && character.Gameplay.Quests.Cleared.GetValueOrDefault((ushort)3167)!=0
                 ?pass.MinimumLevel:null;
+        if(snapshot.Entrances.Find(gate,id) is {} discovered)
+            return discovered.Allowed(character)?discovered.MinimumLevel:null;
         if(snapshot.Mainline?.Contains(gate,id)==true)return snapshot.Mainline.MinimumEntryLevel(gate,id,character);
+        if(snapshot.LegacyRaids.TryGetValue(id,out var raid)&&LegacyRaidGate(id)==gate)return raid.MinimumLevel;
         if(gate==LocalGriefRules.Gate&&LocalGriefRules.Supported(id))return (byte)LocalGriefRules.MinimumLevel;
         if(gate==LocalGraveRules.Gate&&LocalGraveRules.Supported(id))return (byte)LocalGraveRules.MinimumLevel;
         // Gran/training ordinary definitions have no separate quest unlock here.
@@ -132,7 +140,11 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
         }
         ids.AddRange(snapshot.Advancement.Where(row=>row.Gate==gate&&QualifiedAdvancement(row,character)).Select(row=>row.Dungeon.Id));
         ids.AddRange(snapshot.Mainline?.Available(gate,character)??[]);
+        if(snapshot.Entrances.Gates.TryGetValue(gate,out var discovered))
+            ids.AddRange(discovered.Values.Where(row=>row.Allowed(character)&&character.Level>=row.MinimumLevel).Select(row=>row.Id));
         ids.AddRange(snapshot.Farming.Where(row=>row.Gate==gate&&FarmingAllowed(row,character)).Select(row=>row.Dungeon.Id));
+        if(character.Gameplay.Initialized)
+            ids.AddRange(snapshot.LegacyRaids.Values.Where(row=>LegacyRaidGate(row.Id)==gate&&character.Level>=row.MinimumLevel).Select(row=>row.Id));
         if(gate==LocalWisdomRules.Gate&&!snapshot.Wisdom.IsEmpty&&WisdomAllowed(character))ids.Add(LocalWisdomRules.Dungeon);
         if(gate==LocalStormLaneRules.Gate&&LocalStormLaneRules.Allowed(character))ids.AddRange(snapshot.StormLane.Select(row=>row.Id));
         if(gate==LocalRubyCurse.Gate&&LocalRubyCurse.Allowed(character))ids.AddRange(snapshot.Ruby.Select(row=>row.Id));
@@ -152,7 +164,11 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
     public LocalDungeonDefinition? GetForCharacter(int gate,uint id,LocalCharacter character,uint questHint,ImmutableArray<ushort> eligibleQuests,byte difficulty,uint seed)
         =>GetForCharacter(gate,id,character,questHint,eligibleQuests,difficulty,seed,0);
     public LocalDungeonDefinition? GetForCharacter(int gate,uint id,LocalCharacter character,uint questHint,ImmutableArray<ushort> eligibleQuests,byte difficulty,uint seed,ushort challengeStage)
+        =>GetForCharacter(gate,id,character,questHint,eligibleQuests,difficulty,seed,challengeStage,false);
+    public LocalDungeonDefinition? GetForCharacter(int gate,uint id,LocalCharacter character,uint questHint,ImmutableArray<ushort> eligibleQuests,byte difficulty,uint seed,ushort challengeStage,bool doubleEpic)
     {
+        if(gate==TrainingGate)
+            return id==5000&&difficulty==0&&challengeStage==0?Get(gate,id,character.Level):null;
         if(gate==LocalTutorialRules.Gate)return difficulty==0&&challengeStage==0&&LocalTutorialRules.Match(character,tutorials) is {} opening&&opening.Dungeon.Id==id?opening.Dungeon:null;
         if(id==LocalValleyTowerRules.Dazzlement)
         {
@@ -197,7 +213,7 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
         if(id==LocalWisdomRules.Dungeon&&gate==LocalWisdomRules.Gate)
         {
             if(!WisdomAllowed(character)||challengeStage!=0||difficulty>1||Current().Wisdom.IsEmpty||wisdomEquipment is null)return null;
-            var reward=wisdomEquipment.Plan(seed);LocalWisdomRules.Validate(reward);
+            var reward=wisdomEquipment.Plan(seed,doubleEpic);LocalWisdomRules.Validate(reward);
             var variants=Current().Wisdom.Where(row=>row.Rooms.SelectMany(room=>room.Monsters)
                 .Any(monster=>monster.HellPhase==3&&monster.Code==(reward.Pool==3?109010633U:109010632U))).ToArray();
             return variants[seed%(uint)variants.Length] with {Difficulty=difficulty,WisdomReward=reward};
@@ -212,6 +228,12 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
                 ?farming.Dungeon with {Difficulty=difficulty,ChallengeStage=challengeStage}:null;
         }
         if(challengeStage!=0)return null;
+        if(Current().Entrances.Find(gate,id) is {} discovered)
+            return questHint==0&&discovered.Allowed(character)&&character.Level>=discovered.MinimumLevel
+                ?SelectDiscoveredVariant(discovered.Variants,seed).SelectDifficulty(difficulty):null;
+        if(Current().LegacyRaids.TryGetValue(id,out var raid))
+            return gate==LegacyRaidGate(id)&&character.Gameplay.Initialized&&character.Level>=raid.MinimumLevel
+                &&questHint==0&&difficulty==raid.Difficulty?raid:null;
         var advancement=Current().Advancement.Where(row=>row.Gate==gate&&row.Dungeon.Id==id).ToArray();
         if(advancement.Length!=0)
         {
@@ -220,7 +242,7 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
             return advancement.Where(row=>(questHint==0||questHint==row.Quest.Id)&&eligibleQuests.Contains(row.Quest.Id)&&QualifiedAdvancement(row,character))
                 .OrderByDescending(row=>questHint==row.Quest.Id).ThenBy(row=>row.Quest.Id).Select(row=>row.Dungeon).FirstOrDefault();
         }
-        if(Current().Mainline is {} mainline&&mainline.Contains(gate,id))return mainline.Get(gate,id,character,questHint,eligibleQuests,difficulty);
+        if(Current().Mainline is {} mainline&&mainline.Contains(gate,id))return mainline.Get(gate,id,character,questHint,eligibleQuests,difficulty,seed);
         if(gate==185)
         {
             if(id is not (11 or 12 or 13))return null;
@@ -325,7 +347,9 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
                     training.Add(id,parsed with {EntryFatigueCost=0,RoomFatigueCost=0,DisableDrops=true,
                         DisableClearReward=true,DisableExperience=true,UsesOrdinaryRewards=false,ExperienceMultiplier=0});
                 }
-            var legacy=result.Keys.Concat(sky.Values.Select(row=>row.Dungeon.Id)).Concat(ordinary.Keys)
+            var legacyRaids=quests is null?ImmutableDictionary<uint,LocalDungeonDefinition>.Empty:
+                BuildLegacyRaids(worlds,dungeons,maps,monsters,resources.ReadIndex("aicharacter",Budget),objectTypes);
+            var legacy=result.Keys.Concat(sky.Values.Select(row=>row.Dungeon.Id)).Concat(ordinary.Keys).Concat(legacyRaids.Keys)
                 .Concat(advancement.Select(row=>row.Dungeon.Id)).Concat(FarmingIds).Concat(training.Keys)
                 .Concat(LocalStormLaneRules.NormalIds).Concat(Enumerable.Range(100000139,12).Select(id=>(uint)id))
                 .Concat(LocalRubyCurse.Ids).Concat(Enumerable.Range(100000640,11).Select(id=>(uint)id))
@@ -355,6 +379,7 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
             advancement=advancement.Select(row=>row with {Dungeon=cinematics.Bind(row.Dungeon)}).ToImmutableArray();
             mainline=mainline?.BindCinematics(cinematics);
             farming=farming.Select(row=>row with {Dungeon=cinematics.Bind(row.Dungeon)}).ToImmutableArray();
+            legacyRaids=legacyRaids.ToImmutableDictionary(row=>row.Key,row=>cinematics.Bind(row.Value));
             foreach(uint id in training.Keys.ToArray())training[id]=cinematics.Bind(training[id]);
             var wisdom=wisdomEquipment is null?ImmutableArray<LocalDungeonDefinition>.Empty:
                 BuildWisdom(resources.ReadText(worlds.Entries[LocalWisdomRules.Gate],Budget),resources.ReadText(dungeons.Entries[LocalWisdomRules.Dungeon],Budget),
@@ -395,13 +420,17 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
                 resources.ReadText("etc/dungeonetc/towerofgravedungeoninfo.etc",Budget),id=>resources.ReadText(dungeons.Entries[id],Budget),
                 id=>resources.ReadDungeonMapText(maps.Entries[id],Budget),maps.Entries,code=>monsters.Entries.ContainsKey(code),
                 code=>farmingAics!.Entries.ContainsKey(code));
-            _snapshot=new(result.ToImmutable(),sky){PassOrdinary=ordinary.ToImmutable(),Mainline=mainline,Advancement=advancement,Farming=farming,
-                Training=training.ToImmutable(),Wisdom=wisdom,StormLane=storm,Ruby=ruby,Abaddon=abaddon,
+            var directory=new Snapshot(result.ToImmutable(),sky){PassOrdinary=ordinary.ToImmutable(),Mainline=mainline,Advancement=advancement,Farming=farming,
+                Training=training.ToImmutable(),LegacyRaids=legacyRaids,Wisdom=wisdom,StormLane=storm,Ruby=ruby,Abaddon=abaddon,
                 ValleyTower=valleyTower,ValleyDirectory=valleyDirectory,SpiritHeaven=spiritHeaven,Grief=grief,Grave=grave,
+                Siroco=PrepareSiroco(worlds,dungeons,maps,monsters),
+                NormalOzma=PrepareNormalOzma(worlds,dungeons,maps,monsters),
                 Ozma=PrepareOzmaGuides(()=>resources.ReadText(worlds.Entries[LocalOzmaGuide.Gate],Budget),
                     id=>resources.ReadText(dungeons.Entries[id],Budget),id=>resources.ReadDungeonMapText(maps.Entries[id],Budget),
                     code=>monsters.Entries.ContainsKey(code),PrepareOzmaRewards)};
-            return _snapshot;
+            if(quests is not null)
+                directory=directory with {Entrances=DiscoverEntrances(directory,worlds,dungeons,maps,monsters,farmingAics!,objectTypes,legacy)};
+            return _snapshot=directory;
         }
     }
     internal static ImmutableArray<SelectorRow> ParseSkySelector(string text)
@@ -562,6 +591,12 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
             hash.AppendData(BitConverter.GetBytes(map));hash.AppendData(SHA256.HashData(Encoding.UTF8.GetBytes(mapText)));
             var actors=ImmutableArray.CreateBuilder<LocalDungeonMonster>();long[] teams=Numbers(Section(mapText,"monster team",optional:true));
             string monsterBody=Block(mapText,"monster",optional:true);
+            // Three Luke rooms contain a single fixed actor with no explicit rank.
+            // Keep the native actor and default rank without weakening other maps' grammar.
+            if(mainline&&maze==0&&UnrankedLukeActor(id,map,monsterBody))monsterBody+=" `[normal]`";
+            // Cosmo maze 5 places its named elite without a separate native rank.
+            if(mainline&&id==7191&&map==92684)
+                monsterBody=monsterBody.Replace("`[fixed]` `[named]`","`[fixed]` `[normal]`",StringComparison.Ordinal);
             string numericRow="(\\d+)\\s+(\\d+)\\s+(-?\\d+)\\s+(-?\\d+)\\s+(-?\\d+)\\s+(-?\\d+)\\s+(\\d+)\\s+(\\d+)\\s+";
             // Map-owned modifiers precede rank and do not change the network category.
             // Only the zero-effect champion form is implemented; unknown effects fail closed.

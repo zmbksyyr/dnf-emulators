@@ -7,7 +7,11 @@ namespace Serve100.Game;
 
 /// <summary>GM delivery through the character mailbox. The attachment is never placed in a bag slot.</summary>
 public sealed record LocalGmMailGrantCommand(string Account, ushort Character, uint TemplateId, uint Count,
-    Guid OperationId, string Reason, byte Reinforcement = 0, byte Forge = 0) : SessionCommand;
+    Guid OperationId, string Reason, byte Reinforcement = 0, byte Forge = 0, byte AmplificationType = 0) : SessionCommand
+{
+    // Resolved from the current PVF before submission, never supplied by the caller or outbox.
+    [System.Text.Json.Serialization.JsonIgnore] public ushort AmplificationValue {get;init;}
+}
 // The named pipe accepts only the plain command. Web grants are authorized by the local
 // operator and still run on the recipient's own selected game session.
 public sealed record LocalGmWebMailCommand(LocalGmMailGrantCommand Intent) : SessionCommand;
@@ -34,7 +38,8 @@ internal static class LocalGmMailExecution
         if (command.TemplateId == 0 || command.Count == 0 || command.Count > 1_000_000
             || command.OperationId == Guid.Empty || string.IsNullOrWhiteSpace(command.Reason)
             || command.Reason.Length > 256 || command.Reason.Any(char.IsControl)
-            || command.Reinforcement > 31 || command.Forge > 8)
+            || command.Reinforcement > 31 || command.Forge > 8 || command.AmplificationType > 4
+            || !LocalItemAmplificationRules.Complete(command.AmplificationType,command.AmplificationValue))
             return Result(LocalGmStatus.Rejected, "Invalid bounded GM mail intent");
         if (account.Phase != LocalEntryPhase.TownReady
             || !LocalAssetsRules.CanMove(account, context.Snapshot.Get<LocalDungeonState>(), context.Snapshot.Get<LocalTownRecovery>()))
@@ -49,16 +54,20 @@ internal static class LocalGmMailExecution
                 throw new InvalidDataException("Prepared PVF item template is invalid");
             if (command.Count > LocalMailboxRules.GmMailMaximumCount(template))
                 throw new InvalidDataException("Mail quantity exceeds the PVF template limit");
-            bool upgrades=command.Reinforcement != 0 || command.Forge != 0;
+            bool upgrades=command.Reinforcement != 0 || command.Forge != 0 || command.AmplificationType != 0;
             if (upgrades && (template.Kind == LocalItemKind.Stackable || template.PvfGiftItem || template.CashPackage || template.CashPackageReward))
-                throw new InvalidDataException("Only ordinary equipment mail supports reinforcement or forging");
+                throw new InvalidDataException("仅普通装备邮件支持强化、增幅或锻造。");
             if (command.Forge != 0 && template.Kind != LocalItemKind.Weapon)
                 throw new InvalidDataException("Only weapons support forging");
             string key = $"gm-mail:{command.OperationId:N}";
             byte[] seed = SHA256.HashData(Encoding.UTF8.GetBytes($"gm-mail:{command.OperationId:N}:{command.TemplateId}:{template.ResourceHash}"));
             uint quality = template.Kind == LocalItemKind.Stackable ? 0 : 1 + BinaryPrimitives.ReadUInt32LittleEndian(seed) % 999_999_997;
-            string input = JsonSerializer.Serialize(new { Source, Version, command.Account, command.Character, command.TemplateId, command.Count,
-                command.OperationId, command.Reason, command.Reinforcement, command.Forge, ResourceHash = template.ResourceHash });
+            // Keep existing non-amplified receipts byte-for-byte replayable.
+            string input = command.AmplificationType == 0
+                ? JsonSerializer.Serialize(new { Source, Version, command.Account, command.Character, command.TemplateId, command.Count,
+                    command.OperationId, command.Reason, command.Reinforcement, command.Forge, ResourceHash = template.ResourceHash })
+                : JsonSerializer.Serialize(new { Source, Version, command.Account, command.Character, command.TemplateId, command.Count,
+                    command.OperationId, command.Reason, command.Reinforcement, command.Forge, command.AmplificationType, command.AmplificationValue, ResourceHash = template.ResourceHash });
             if (assets.Receipts.TryGetValue(key, out var prior))
             {
                 if (prior.Key != key || prior.Input != input || prior.Revision <= 0 || prior.Revision > assets.Revision)
@@ -73,7 +82,8 @@ internal static class LocalGmMailExecution
                 : LocalMailboxRules.Deliver(character.Id, character.Gameplay.Mailbox, key,
                     new("S7 GM", "GM 发放", command.Reason, 0, LocalMailboxRules.GmMailAttachments(
                         new(template, command.Count, new(quality, template.MaximumDurability,
-                            Reinforcement: command.Reinforcement, Forge: command.Forge)))), created, upgrades);
+                            Reinforcement: command.Reinforcement, Forge: command.Forge, AmplificationType: command.AmplificationType,
+                            AmplificationValue: command.AmplificationValue) {InitialAmplification=command.AmplificationType!=0}))), created, upgrades);
             var nextCharacter = character with { Gameplay = character.Gameplay with { Mailbox = delivery.Next } };
             string result = JsonSerializer.Serialize(new { MailId = delivery.MailId, command.TemplateId, command.Count, ResourceHash = template.ResourceHash });
             var planned = LocalAssetMutations.PlanChange(account, assets, [], [], new(), new(key, input, result), nextCharacter);

@@ -587,7 +587,7 @@ internal static partial class GameplayFullFlowTests
         .U8(3).U16(14).U32(0).U32(0).U32(uint.MaxValue).U8(0).U8(0).Bytes();
     private static async Task Barrier(Socket socket,ushort seq)
     {await LocalEntryTests.Send(socket,120,[],seq);Check.Bytes([0,0],(await LocalEntryTests.ReadExpected(socket,1,120,seq)).Body);}
-    private static async Task<List<WirePacket>> SelectTown(Fixture f,Socket socket,ushort id,ushort seq,IReadOnlyDictionary<ushort,byte>? expectedCleared=null,uint expectedGold=0)
+    private static async Task<List<WirePacket>> SelectTown(Fixture f,Socket socket,ushort id,ushort seq,IReadOnlyDictionary<ushort,byte>? expectedCleared=null,uint expectedGold=0,byte equipmentSlotMask=0)
     {
         await LocalEntryTests.Send(socket,4,[0,0],seq);var selected=await LocalEntryTests.ReadExpected(socket,1,4,seq);
         Check.Equal(id,BinaryPrimitives.ReadUInt16LittleEndian(selected.Body.AsSpan(9)));await LocalEntryTests.ReadExpected(socket,0,1378,seq);
@@ -602,7 +602,7 @@ internal static partial class GameplayFullFlowTests
         Check.True(initialized.Any(p=>p.Opcode==561));Check.True(initialized.Any(p=>p.Opcode==21));
         AssertCleared(initialized.Single(p=>p.Opcode==356),f.Character.Gameplay.Quests.Cleared.ContainsKey(FirstQuest),expectedCleared);
         await LocalEntryTests.Send(socket,120,[],++seq);await LocalEntryTests.ReadExpected(socket,1,120,seq);
-        var actor=LocalEntryTests.WalkActor((await LocalEntryTests.ReadExpected(socket,0,2,seq)).Body,1);Check.Equal(id,actor.Id);
+        var actor=LocalEntryTests.WalkActor((await LocalEntryTests.ReadExpected(socket,0,2,seq)).Body,1,equipmentSlotMask:equipmentSlotMask);Check.Equal(id,actor.Id);
         if(f.Character.Gameplay.CommandLocks is {} configuration
             && LocalSkillsPackets.HasAttackTypeOverride(configuration.AsSpan()))
         {

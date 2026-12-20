@@ -19,7 +19,18 @@ public static partial class LocalSpecialAssetsModule
         var ordinary=basic.Worn.Where(r=>r.Slot>11 && r.Slot is not (>=27 and <=29)).ToList();
         if(ordinary.Count==0)ordinary.AddRange(c.Worn.Select(LocalAssetsModule.EquipmentView));
         if(ordinary.All(r=>r.Slot!=12) && basic.Weapon is {} weapon)ordinary.Add(new(12,weapon.TemplateId,weapon.QualitySeed,weapon.Durability,new byte[119]));
-        var worn=state.Items.Where(r=>r.Location==3 && r.Template.Kind!=LocalSpecialItemKind.Pet).Select(EquipmentView);
+        var now=DateTimeOffset.UtcNow;
+        var worn=state.Items.Where(r=>r.Location==3 && r.Template.Kind!=LocalSpecialItemKind.Pet)
+            .Select(r=>EquipmentView(r,now)).ToArray();
+        // Native appearance rows have a separate linked template and socket
+        // block on slot 9. Keep both real inventory rows and their own sockets.
+        if(Serve100.Protocol.Native.NativeGameCodec.Enabled&&c.Gameplay.AuraSkinUnlocked
+            &&worn.SingleOrDefault(r=>r.Slot==11&&r.AvatarLifetimeSeconds>=0) is {} appearance)
+        {
+            int main=Array.FindIndex(worn,r=>r.Slot==9&&r.AvatarLifetimeSeconds>=0);
+            if(main>=0&&worn[main].TemplateId!=appearance.TemplateId)
+                worn[main]=worn[main] with {LinkedTemplateId=appearance.TemplateId,LinkedRaw=appearance.AvatarSockets};
+        }
         var pet=state.Items.SingleOrDefault(r=>r.Location==3 && r.Slot==26 && r.Template.Kind==LocalSpecialItemKind.Pet);
         var skin=state.Items.SingleOrDefault(r=>r.Location==3 && r.Slot==33 && r.Template.Kind==LocalSpecialItemKind.Pet);
         return basic with {Worn=ordinary.Concat(worn).OrderBy(r=>r.Slot).ToArray(),Pet=pet is null?null:CreatureView(pet,true),
@@ -41,10 +52,12 @@ public static partial class LocalSpecialAssetsModule
             LinkedTemplateId=row.Template.WornSlot<=7&&row.Avatar is {Option:<uint.MaxValue} avatar?avatar.Option:0};
     }
     public static LocalCreatureView CreatureView(LocalSpecialAsset row,bool display=false,ILocalPetNameCatalog? names=null)
+        =>CreatureView(row,DateTimeOffset.UtcNow,display,names);
+    private static LocalCreatureView CreatureView(LocalSpecialAsset row,DateTimeOffset now,bool display=false,ILocalPetNameCatalog? names=null)
     {
         var p=row.Pet??throw new InvalidDataException("Creature lacks its complete typed detail");
         int remaining=row.Attributes.ExpiresAt is {} expiry
-            ?checked((int)Math.Clamp(expiry-DateTimeOffset.UtcNow.ToUnixTimeSeconds(),0,int.MaxValue)):-1;
+            ?checked((int)Math.Clamp(expiry-now.ToUnixTimeSeconds(),0,int.MaxValue)):-1;
         // TownDisplay in the legacy snapshot has no request owner and defaults false for every account.
         // Project the equipped, unexpired creature; never turn that dormant field into a universal hide switch.
         string nickname=names?.DefaultName(row.Template.TemplateId,row.Template.ResourceHash) is {} defaultName && p.Name==defaultName?"":p.Name;
@@ -58,7 +71,7 @@ public static partial class LocalSpecialAssetsModule
         return expiry<=now?-1:checked((int)Math.Min(expiry-now,int.MaxValue));
     }
     public static LocalSpecialItemView ItemView(LocalSpecialAsset row,DateTimeOffset now)=>new(row.Slot,row.Template.TemplateId,row.Attributes.QualitySeed,row.Attributes.Durability,row.Core153.ToArray(),
-        row.Avatar is {} avatar?new(avatar.Sockets.ToArray(),avatar.Colors.ToArray(),avatar.Option):null,row.Pet is null?null:CreatureView(row),
+        row.Avatar is {} avatar?new(avatar.Sockets.ToArray(),avatar.Colors.ToArray(),avatar.Option):null,row.Pet is null?null:CreatureView(row,now),
         row.Attributes.Reinforcement,row.Attributes.Forge,row.Attributes.VisibleAmplificationType,row.Attributes.VisibleAmplificationValue,row.Attributes.Binding)
         {AvatarLifetimeSeconds=AvatarRemainingSeconds(row,now.ToUnixTimeSeconds())};
     // Every body is built before sending. Root can compose this with ordinary assets, actor, skills and scene restoration.
@@ -74,7 +87,7 @@ public static partial class LocalSpecialAssetsModule
             (14,LocalSpecialAssetsPackets.ArtifactWorn(rows.Where(r=>r.Location==3 && r.Artifact is not null).Select(ItemView).ToArray())),
             (14,LocalSpecialAssetsPackets.PetWorn(rows.SingleOrDefault(r=>r.Location==3 && r.Slot==26 && r.Pet is not null) is {} pet?ItemView(pet):null,
                 rows.SingleOrDefault(r=>r.Location==3 && r.Slot==33 && r.Pet is not null) is {} skin?ItemView(skin):null,c.Gameplay.PetSkinUnlocked)),
-            (14,LocalSpecialAssetsPackets.AvatarWorn(rows.Where(r=>r.Location==3 && r.Avatar is not null).Select(ItemView).ToArray()))];
+            (14,LocalSpecialAssetsPackets.AvatarWorn(rows.Where(r=>r.Location==3 && r.Avatar is not null).Select(ItemView).ToArray(),preserveActorAura:true))];
     }
     private sealed class ProjectionHandler(IFrameHandler inner) : IFrameHandler
     {
@@ -118,7 +131,7 @@ public static partial class LocalSpecialAssetsModule
             if(result.Result is LocalSpecialAssetsStatus.Rejected or LocalSpecialAssetsStatus.PersistenceFailure)
             {
                 await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,19,packet.Sequence,LocalAssetsPackets.MoveRejected(dto.SourceList,dto.DestinationList)),token);
-                if(result.RefreshPets && result.Account.Selected is {} owner && result.Assets is {} current)
+                if((result.RefreshPets||result.RefreshAuras) && result.Account.Selected is {} owner && result.Assets is {} current)
                 {
                     var projection=BuildProjection(owner,current,context.PetNames);
                     if(inDungeon)
@@ -128,6 +141,13 @@ public static partial class LocalSpecialAssetsModule
                         return new("LocalSpecialAssets"+result.Result,result.Reason);
                     }
                     var actor=LocalEntryModule.View(owner);
+                    if(result.RefreshAuras)
+                    {
+                        await Notice(context,packet.Sequence,2,LocalActorProjection.Mode1(context,actor,true),token);
+                        foreach(int i in new[]{0,5})await Notice(context,packet.Sequence,projection[i].Opcode,projection[i].Body,token);
+                        await Notice(context,packet.Sequence,2,LocalActorProjection.Mode0(context,actor),token);
+                        return new("LocalSpecialAssets"+result.Result,result.Reason);
+                    }
                     if(Serve100.Protocol.Native.NativeGameCodec.Enabled)
                     {
                         foreach(var body in NativePetNotices(context,actor,projection))
@@ -170,7 +190,7 @@ public static partial class LocalSpecialAssetsModule
             ushort slot=request.SourceList is 3 or 17?request.SourceSlot:request.DestinationSlot;
             return slot switch
             {
-                10 when Serve100.Protocol.Native.NativeGameCodec.Enabled=>[],
+                9 or 10 or 11 when Serve100.Protocol.Native.NativeGameCodec.Enabled=>[],
                 <=11=>[projection[0],projection[5]],
                 26 or 33=>[projection[1],projection[2],projection[4]],
                 >=27 and <=29=>[projection[1],projection[3]],

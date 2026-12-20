@@ -20,7 +20,7 @@ internal static class TownNpcPlacements
     private const string SeriaImport="map/common/gate_seria.map";
     private const string SeriaResourceImport="map/common/(r)gate_seria.map";
     internal const string SeriaResourceHash="75B9C318A530F039632B7549A867FB37B7ACAAC110EF1C6D03ABA594FD8B0C0F";
-    internal sealed record CommercePlacement(ImmutableArray<Placement> Npcs,string ResourceHash);
+    internal sealed record CommercePlacement(ImmutableArray<Placement> Npcs,string ResourceHash,ImmutableArray<uint> SignedYActors);
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(1);
     internal static ImmutableArray<Placement> Read(string text)
     {
@@ -76,12 +76,18 @@ internal static class TownNpcPlacements
         return result.ToImmutable();
     }
 
-    // Only the confirmed Seria commerce scene borrows one resource import.
-    // Roads, gates and general NPC range objectives retain their existing owner.
+    // Regional inn maps import the same merchant roster. Only the commerce
+    // directory follows this reference, without changing roads or NPC ranges.
+    internal static bool IsSeriaTownImport(string path,string text)
+        =>path.StartsWith("map/",StringComparison.OrdinalIgnoreCase)
+            &&path.Contains("/town/",StringComparison.OrdinalIgnoreCase)
+            &&path.EndsWith(".map",StringComparison.OrdinalIgnoreCase)
+            &&!path.Contains("..",StringComparison.Ordinal)
+            &&Regex.IsMatch(text,@"(?im)^\[import script\]\s*`Common/Gate_Seria\.map`\s*$",RegexOptions.CultureInvariant,Timeout);
     internal static CommercePlacement ReadSeriaCommerce(string path,string text,string hash,
         Func<string,(string Text,string Hash)?> readImport)
     {
-        if(!path.Equals(SeriaRoomMap,StringComparison.OrdinalIgnoreCase)||text.Length>1024*1024)
+        if(text.Length>1024*1024||!IsSeriaTownImport(path,text))
             throw new InvalidDataException("Seria commerce import source is outside its confirmed scope");
         var script=new GiftResourceScript(text);RequireUnconditional(script);
         var imports=script.Fields.Where(f=>f.Name.Equals("import script",StringComparison.OrdinalIgnoreCase)).ToArray();
@@ -103,6 +109,7 @@ internal static class TownNpcPlacements
         var tokens=Regex.Matches(blocks[0].Value,@"`[^`]*`|[^\s]+",RegexOptions.CultureInvariant,Timeout).Select(m=>m.Value).ToArray();
         if(tokens.Length%5!=0)throw new InvalidDataException("Seria imported NPC rows have an unsupported shape");
         var seria=new List<Placement>();
+        var signedY=new List<uint>();
         for(int at=0;at<tokens.Length;at+=5)
         {
             if(!uint.TryParse(tokens[at],NumberStyles.None,CultureInfo.InvariantCulture,out uint id)||id==0
@@ -113,23 +120,26 @@ internal static class TownNpcPlacements
                 throw new InvalidDataException("Seria imported NPC row has an unsupported condition or coordinate");
             if(id==2&&(x!=455||y!=125))
                 throw new InvalidDataException("Seria resource NPC2 differs from its frozen placement");
-            // The imported map is the client's actual Seria room scene: every
-            // unconditional on-screen NPC with a shop role can be a merchant.
-            // Signed/off-screen rows remain non-authorizing, as in the main map.
+            // The room uses negative Y for interactive event NPCs (Randy is at 180,-38).
+            // Keep these IDs for the shop-role lookup without inventing unsigned coordinates.
             if(x>=0&&y>=0)
             {
                 seria.Add(new(id,(ushort)x,(ushort)y));
             }
+            else if(x>=0)signedY.Add(id);
         }
-        if(seria.Count==0)throw new InvalidDataException("Seria imported NPC placements are absent");
+        if(seria.Count+signedY.Count==0)throw new InvalidDataException("Seria imported NPC placements are absent");
         ImmutableArray<Placement> npcs=seria.ToImmutableArray();
         // Imports are visited first. A later main-map NPC block replaces the
         // imported set, including an explicit empty block; never union them.
         foreach(var local in script.Fields.Where(f=>f.Name.Equals("NPC",StringComparison.OrdinalIgnoreCase)))
+        {
             npcs=Read("[NPC]\n"+local.Value+"\n[/NPC]\n");
+            signedY.Clear();
+        }
         string combined=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
             path.ToLowerInvariant()+"\n"+hash+"\n"+dependency+"\n"+resource.Hash)));
-        return new(npcs,combined);
+        return new(npcs,combined,[..signedY]);
     }
 
     private static void RequireUnconditional(GiftResourceScript script)

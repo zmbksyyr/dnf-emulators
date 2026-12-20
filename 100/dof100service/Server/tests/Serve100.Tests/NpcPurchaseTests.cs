@@ -1,4 +1,6 @@
 using System.Collections.Immutable;
+using Microsoft.Extensions.Configuration;
+using Serve100.Host;
 using Serve100.Game;
 using Serve100.Infrastructure.Resources;
 using Serve100.Protocol;
@@ -46,6 +48,8 @@ internal static class NpcPurchaseTests
     }
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return("NPC exchange alternatives, refunds, event awards and guild qualification preserve payment semantics",SpecialPurchases);
+        yield return("NPC exchange subtypes preserve product and payment roles and consume the exact intact material",ExchangeSubtypes);
         yield return("NPC purchase mixed gold material stacks common currency complete expiry and eligibility",Payments);
         yield return("NPC guild coin final quest classification debits character inventory and rejects changed duplicate types",GuildPayment);
         yield return("NPC account and character daily weekly monthly lifetime quotas persist quantities independently",Quotas);
@@ -57,9 +61,129 @@ internal static class NpcPurchaseTests
         yield return("NPC purchase real TCP account common product ACK row and45 snapshot cold reconnect",CommerceIntegrationTests.NpcCommonProductTcp);
     }
     public static IEnumerable<(string,Func<Task>)> FullCases()
-    {yield return("NPC actual regional PVF material costs and period quotas retain complete templates",Actual);}
+    {
+        yield return("NPC actual regional PVF material costs and period quotas retain complete templates",Actual);
+        yield return("NPC trading system C21 Pumpkin Ball validates scene price and daily account quota",Trading);
+    }
+    private static async Task Trading()
+    {
+        using var config=EffectiveConfiguration.Load(Program.Root);
+        using var provider=new PvfResourceProvider(config.PvfPath,config.ClientProfilePath);
+        var catalog=new LocalCommerceCatalog(provider);bool strict=ResourcePins.Strict;
+        try{ResourcePins.Strict=config.Settings.GetValue("Resources:StrictContentPins",true);catalog.Prepare();}
+        finally{ResourcePins.Strict=strict;}
+        var f=await QuestCinematicTests.Fixture.Create("npc-trade");
+        var c=f.Account.Selected!;var q=c.Gameplay.Quests;
+        await f.Save(c with {Level=100,Gameplay=c.Gameplay with {Quests=q with {Cleared=q.Cleared.Add(5936,1).Add(6045,1)}}});
+        await f.Position(54,1,863,260);
+        var buyer=f.Account.Selected!;
+        var gaps=catalog.MerchantGaps.Where(g=>g.Npc==609&&g.Shop==uint.MaxValue).ToArray();
+        Check.True(gaps.Length==0,string.Join(", ",gaps.Select(g=>g.Reason)));
+        var offer=catalog.ResolveTradingNpc(buyer,609,10158700,1);
+        Check.Equal(8332u,offer.UnitPrice);Check.True(offer.Purchase!.Payments.IsEmpty);
+        Check.True(offer.Purchase.Limit is {Count:2800,Account:true,Period:LocalCashPurchasePeriod.Daily});
+        Check.Throws<InvalidDataException>(()=>catalog.ResolveTradingNpc(buyer,610,10158700,1));
+        Check.Throws<InvalidDataException>(()=>catalog.ResolveTradingNpc(buyer,609,10306130,1));
+        Check.Throws<InvalidDataException>(()=>catalog.ResolveTradingNpc(buyer with {Town=38},609,10158700,1));
+        var now=DateTimeOffset.UtcNow;
+        var next=LocalAssetMutations.PlanChange(f.Account,f.Assets,[],[],new(Gold:30000000));
+        using(var write=await f.Store.PrepareGameplayChangeAsync(f.Account,f.Assets,buyer,next,default))
+        {write.Commit();f.Account=write.ProposedAccount;f.Assets=write.ProposedAssets;}
+        var executor=new LocalCommerceExecutor(f.Store,catalog,new Items(offer),new FoundationExecutor(),clock:()=>now);
+        var visible=await executor.ExecuteAsync(new LocalFateExchangeQueryCommand(609,true),f.Context(),default);
+        Check.True(visible.Outcome is LocalFateExchangeQueryOutcome {Result:LocalFateExchangeQueryStatus.Projected});
+        var hidden=await executor.ExecuteAsync(new LocalFateExchangeQueryCommand(610,true),f.Context(),default);
+        Check.True(hidden.Outcome is LocalFateExchangeQueryOutcome {Result:LocalFateExchangeQueryStatus.Rejected});
+        var parsed=LocalCommercePackets.ReadBuy(Convert.FromHexString("6C029B0001000000FFFFFFFF6102000001"));
+        var request=new LocalNpcBuyCommand(2190,parsed.TemplateId,parsed.Count,parsed.Npc,parsed.Shop){Kind=parsed.Kind};
+        long gold=f.Assets.Gold;
+        var bought=await Buy(f,executor,request);
+        Check.Equal(gold-8332,f.Assets.Gold);
+        Check.Equal(1u,bought.Grants.Single().Granted);
+        Check.Equal(1,bought.ExchangeCounts.Single(x=>x.Product==10158700).Purchased);
+        Check.Equal(10312876u,catalog.ResolveTradingNpc(buyer,609,10158700,2).Purchase!.Payments.Single().Template.TemplateId);
+        Check.Equal(10u,catalog.ResolveTradingNpc(buyer,609,10158964,0).Purchase!.Payments.Single().Count);
+        Check.Equal(5u,catalog.ResolveTradingNpc(buyer,609,10306130,0).Purchase!.Payments.Single().Count);
+        Check.Throws<InvalidDataException>(()=>catalog.ResolveTradingNpc(buyer,609,10158700,0));
+        var excess=await executor.ExecuteAsync(request with {Count=2800},f.Context(),default);
+        Check.True(excess.Outcome is LocalCommerceOutcome {Result:LocalCommerceStatus.Rejected});
+        Check.True(LocalItemRules.SameAssets(f.Assets,await f.Store.ReadAssetsAsync(f.Account,default)));
+        await Buy(f,executor,request with {Count=9});
+        await Buy(f,executor,request with {Kind=0,Template=10158964});
+        Check.Equal(gold-83320,f.Assets.Gold);
+        Check.Equal(1u,f.Assets.Items.Single(i=>i.Template.TemplateId==10158964).Count);
+        Check.True(!f.Assets.Items.Any(i=>i.Template.TemplateId==10158700));
+    }
+    private static async Task SpecialPurchases()
+    {
+        static LocalCommerceCatalog Shop(string terms)=>CommerceTests.FixtureCatalog(change:(texts,indices)=>
+        {
+            texts["stackable/local.stk"]="[stackable type]\n`[waste]` 0\n[minimum level]\n1\n[usable job]\n`[all]`\n[/usable job]\n"+terms;
+            foreach(int id in new[]{11,12})
+            {
+                string path=$"stackable/payment-{id}.stk";
+                ((Dictionary<long,string>)indices["stackable"])[id]=path;
+                texts[path]="[stackable type]\n`[material]` 0\n[minimum level]\n1\n[usable job]\n`[all]`\n[/usable job]\n[stack limit]\n100\n";
+            }
+        });
+        var buyer=TownRouteCatalogTests.Character(100);
+        var variable=Shop("[variable need material]\n[material count]\n1\n[materials]\n11 6 12 3\n[/materials]\n[/variable need material]\n");
+        Check.True(Offer(variable,buyer).Purchase is {ChooseOneMaterial:true});
+        var f=await QuestCinematicTests.Fixture.Create("npc-variable-material");await Seed(f,variable,Now,5);
+        await Buy(f,Executor(f,variable,()=>Now),new(35,10,1,1,2));
+        uint Left(uint id)=>LocalItemRules.All(f.Assets).Where(x=>x.Template.TemplateId==id).Aggregate(0u,(n,x)=>n+x.Count);
+        Check.True(Left(11)==5&&Left(12)==2&&Left(10)==1);
+        var request=new LocalNpcPurchaseProof(new(36,10,1,1,2),Now,0);
+        Check.Throws<InvalidDataException>(()=>LocalNpcPurchaseRules.Plan(f.Account,f.Assets,request,variable));
+        const string refund="[refund purchase item]\n11\n[need material]\n11 1\n[/need material]\n";
+        var returned=Shop(refund+Quota(true,"weekly")+Quota(true,"weekly"));
+        Check.Equal(1,LocalNpcPurchaseRules.Limits(Offer(returned,buyer).Purchase!).Length);
+        Check.Throws<InvalidDataException>(()=>Offer(Shop(refund.Replace("11 1","12 1")),buyer));
+        Check.Throws<InvalidDataException>(()=>Offer(Shop("[price]\n15\n[purchase usable condition]\n`[subguildmaster and over]`\n"),buyer));
+        var free=Shop("[stack limit]\n1\n[item category]\n`event`\n[/item category]\n");
+        Check.True(Offer(free,buyer).Purchase is {FreeEventGrant:true});
+        var award=LocalNpcPurchaseRules.Plan(f.Account,f.Assets,request,free);
+        Check.Equal(f.Assets.Gold,award.Assets.Gold);
+        Check.Throws<InvalidDataException>(()=>LocalNpcPurchaseRules.Plan(f.Account,f.Assets,request with {Request=request.Request with {Count=2}},free));
+        Check.Throws<InvalidDataException>(()=>Offer(Shop("[stack limit]\n1\n"),buyer));
+    }
+    private static async Task ExchangeSubtypes()
+    {
+        const string disabled="[stackable can not be used]\n";
+        static string Source(string type)=>"[stackable type]\n"+type+"\n[attach type]\n`[trade]`\n[minimum level]\n1\n[usable job]\n`[all]`\n[/usable job]\n[stack limit]\n100\n";
+        static LocalCommerceCatalog Exchange(string product,string material,string marker="")
+            =>CommerceTests.FixtureCatalog(change:(texts,indices)=>
+            {
+                texts["stackable/local.stk"]=Source(product)+"[need material]\n11 2\n[/need material]\n";
+                ((Dictionary<long,string>)indices["stackable"])[11]="stackable/cost.stk";
+                texts["stackable/cost.stk"]=Source(material)+marker;
+            });
+        var buyer=TownRouteCatalogTests.Character(100);
+        foreach(var (product,material,slot,marker) in new[]{
+            ("`[etc]` 1","`[material expert job]` 1",233,""),
+            ("`[waste]` 4","`[material]` 3",121,""),
+            ("`[waste]` 5","`[waste]` 1",65,""),
+            ("`[legacy]` 5","`[upgradable legacy]` 1",65,""),
+            ("`[etc]` 1","`[random upgradable legacy]` 1",65,disabled)})
+        {
+            var rule=Offer(Exchange(product,material,marker),buyer).Purchase!;
+            Check.Equal((ushort)65,rule.Product.FirstBagSlot);Check.Equal(100u,rule.Product.StackLimit);
+            Check.Equal((ushort)slot,rule.Payments.Single().Template.FirstBagSlot);Check.Equal(2u,rule.Payments.Single().Count);
+        }
+        foreach(var invalid in new[]{Exchange("`[etc]` 1","`[random upgradable legacy]` 1"),
+            Exchange("`[material]` 3","`[waste]` 1"),Exchange("`[etc]` 1","`[waste]` 5"),Exchange("`[etc]` 5","`[material]` 3")})
+            Check.Throws<InvalidDataException>(()=>Offer(invalid,buyer));
+        Check.Throws<InvalidDataException>(()=>LocalPvfGiftItemTemplates.Parse(10,false,Source("`[legacy]` 5"),new string('A',64)));
+        var catalog=Exchange("`[etc]` 1","`[material expert job]` 1");
+        var f=await QuestCinematicTests.Fixture.Create("npc-exchange-subtypes");await Seed(f,catalog,Now,5);
+        await Buy(f,Executor(f,catalog,()=>Now),new(33,10,2,1,2));
+        Check.Equal(1u,f.Assets.Items.Single(row=>row.Template.TemplateId==11).Count);
+        Check.Equal(2u,f.Assets.Items.Single(row=>row.Template.TemplateId==10).Count);
+        Check.Throws<InvalidDataException>(()=>LocalNpcPurchaseRules.Plan(f.Account,f.Assets,new(new(34,10,1,1,2),Now,0),catalog));
+    }
     private static Task ShopPages()
     {
+        ArchivedShopTests.Verify();
         const string pages="[NPC]\n1\n[type]\n`[etc shop]`\n[hide tab list]\n1\n[show account common inventory item on itemshop]\n12\n[sell info]\n[use category]\n`basic job`\n[tab]\n`flat`\n[item list]\n10 -1 -2 11\n[/item list]\n[/tab]\n[tab]\n`hidden`\n[item list]\n99\n[/item list]\n[/tab]\n[tab]\n`job`\n[category entry]\n[id]\n0\n[item list]\n20\n[/item list]\n[/category entry]\n[category entry]\n[id]\n1\n[item list]\n21\n[/item list]\n[/category entry]\n[/tab]\n[/sell info]\n";
         Check.True(LocalPvfNpcShopCatalog.ParseProducts(pages,0).SetEquals(new long[]{10,11,20}));
         Check.True(LocalPvfNpcShopCatalog.ParseProducts(pages,1).SetEquals(new long[]{10,11,21}));
@@ -189,8 +313,12 @@ internal static class NpcPurchaseTests
         Check.Equal(LocalItemKind.Stackable,template.Kind);Check.Equal((ushort)121,template.FirstBagSlot);Check.Equal(100u,template.StackLimit);
         Check.Throws<InvalidDataException>(()=>LocalPvfGiftItemTemplates.Parse(812345,false,material.Replace("`[material]` 2","`[material]` 3"),new string('A',64)));
         string common=material.Replace("`[material]` 2","`[material]` 0")+"[stack in account common item inventory]\n";
-        Check.Throws<InvalidDataException>(()=>LocalPvfItemTemplates.Parse(812345,false,common,new string('A',64)));
-        Check.True(LocalPvfGiftItemTemplates.Parse(812345,false,common,new string('A',64)).AccountCommonInventory);
+        var ordinary=LocalPvfItemTemplates.Parse(812345,false,common,new string('A',64));
+        Check.True(!ordinary.AccountCommonInventory&&!ordinary.PvfGiftItem);
+        Check.Equal((ushort)121,ordinary.FirstBagSlot);Check.Equal((ushort)176,ordinary.LastBagSlot);
+        var gift=LocalPvfGiftItemTemplates.Parse(812345,false,common,new string('A',64));
+        Check.True(gift.AccountCommonInventory&&gift.PvfGiftItem);
+        Check.Throws<InvalidDataException>(()=>LocalPvfGiftItemTemplates.Parse(812345,false,common.Replace("`[account]`","`[free]`"),new string('A',64)));
         // Mixed shop roots must not turn repeated unrelated types into specialized use permissions.
         var texts=new Dictionary<string,string>();
         var stackables=new Dictionary<long,string>();
@@ -211,6 +339,17 @@ internal static class NpcPurchaseTests
         return Task.CompletedTask;
     }
     private static Task Actual()
+    {
+        using var config=EffectiveConfiguration.Load(Program.Root);
+        bool saved=ResourcePins.Strict;
+        try
+        {
+            ResourcePins.Strict=config.Settings.GetValue("Resources:StrictContentPins",true);
+            return ActualCatalog();
+        }
+        finally{ResourcePins.Strict=saved;}
+    }
+    private static Task ActualCatalog()
     {
         using var provider=new PvfResourceProvider(Path.Combine(Program.Root,"Data/Pvf/Script.pvf"),Path.Combine(Program.Root,"Data/Pvf/Client100Profile.json"));
         var catalog=new LocalCommerceCatalog(provider);catalog.Prepare();

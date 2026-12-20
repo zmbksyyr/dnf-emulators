@@ -8,6 +8,18 @@ public sealed partial class LocalCommerceCatalog
 {
     private LocalPvfGiftBoxCatalog? _giftBoxes;
     private readonly object _giftBoxGate=new();
+    private LocalPvfItemTemplates? _useItems;
+    private enum UseKind { Other,Gift,Lottery }
+    private readonly ResourceReadCache<uint,UseKind> _lateUses=new(2048,2048,1,static _=>1);
+    private UseKind ClassifyUse(uint id)=>_lateUses.Get(id,()=>
+    {
+        if(_resources.TryResolve("stackable",id) is not {} path)return UseKind.Other;
+        string text=_resources.Text(path);
+        var script=new GiftResourceScript(text);
+        if(script.Fields.Any(f=>f.Name=="stackable type"&&f.Value is "`[upgradable legacy]` 0" or "`[upgradable legacy]` 1"))
+            return UseKind.Lottery;
+        return LocalPvfGiftBoxCatalog.IsUseSource(script,text)?UseKind.Gift:UseKind.Other;
+    });
     public LocalGiftBoxDefinition? FindGiftBox(uint template)=>_giftBoxes?.Get(template);
     private ImmutableDictionary<uint,LocalGiftSpecialProduct> _gmSpecialItems=ImmutableDictionary<uint,LocalGiftSpecialProduct>.Empty;
     private long _gmSpecialBytes;
@@ -38,12 +50,36 @@ public sealed partial class LocalCommerceCatalog
     public LocalGiftBoxDefinition? EnsureGiftBox(uint template)
     {
         if(FindGiftBox(template) is {} prepared)return prepared;
+        if(_giftBoxes?.UnavailableReasons.ContainsKey(template)==true)return null;
+        PrepareGrantedItem(template,_useItems);
+        return FindGiftBox(template);
+    }
+    // The web/mail GM and in-game GM share this per-catalog gate. Register only
+    // the newly visited dependency graph, never every previous gift or lottery.
+    public uint[] PrepareGrantedItem(uint id,LocalPvfItemTemplates? items)
+    {
         lock(_giftBoxGate)
         {
-            if(FindGiftBox(template) is {} cached)return cached;
-            if(_giftBoxes?.UnavailableReasons.ContainsKey(template)==true)return null;
-            PrepareGiftBoxes([template]);
-            return FindGiftBox(template);
+            var kind=ClassifyUse(id);
+            if(kind==UseKind.Other||kind==UseKind.Lottery&&_lottery?.Prepared(id)==true)return [id];
+            _giftBoxes??=new(_resources);
+            HashSet<uint> added=kind==UseKind.Lottery?[id]:_giftBoxes.PrepareAdditional(id);
+            if(added.Count==0)return [id];
+            var dependencies=new Dictionary<uint,LocalItemTemplate>();
+            foreach(uint candidate in added)
+            {
+                if(_giftBoxes.Templates.TryGetValue(candidate,out var item))dependencies[candidate]=item;
+                if(ClassifyUse(candidate)!=UseKind.Lottery)continue;
+                _lottery??=new(_resources);
+                _lottery.Prepare([candidate]);
+                foreach(var dependency in _lottery.Dependencies(candidate))dependencies[dependency.TemplateId]=dependency;
+            }
+            if(items is not null)
+            {
+                var missing=dependencies.Values.Where(t=>items.Get(t.TemplateId) is null).ToArray();
+                if(missing.Length!=0)items.RegisterGiftTemplates(missing);
+            }
+            return dependencies.Keys.Append(id).Distinct().ToArray();
         }
     }
     public int PrepareGiftBoxes(IEnumerable<uint> roots,LocalPvfItemTemplates? items=null)
@@ -55,6 +91,7 @@ public sealed partial class LocalCommerceCatalog
             // 礼包根集不一定覆盖全部契约礼包；直接扫 stackable/cash 契约定义把映射登记齐全。
             if(!_contractsScanned){_contractsScanned=true;LocalPvfContractResources.Scan(_resources);}
             items?.RegisterGiftTemplates(_giftBoxes.Templates.Values);
+            if(items is not null){_useItems=items;items.BindUses(this);}
             return count;
         }
     }

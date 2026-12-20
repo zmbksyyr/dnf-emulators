@@ -15,7 +15,11 @@ public sealed record LocalCashPackageOpenCommand(ushort Seq,ushort Slot) : Local
     public bool RandomRequest { get; init; }
     public ImmutableArray<LocalGiftBoxRequestChoices> Candidates { get; init; }=[];
 }
-public sealed record LocalNpcBuyCommand(ushort Seq,uint Template,uint Count,uint Npc,uint Shop) : LocalCommerceCommand(Seq);
+public sealed record LocalNpcBuyCommand(ushort Seq,uint Template,uint Count,uint Npc,uint Shop) : LocalCommerceCommand(Seq)
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public byte Kind {get;init;}
+}
 public sealed record LocalCashBuyCommand(ushort Seq,ImmutableArray<uint> Commodities) : LocalCommerceCommand(Seq)
 {
     public LocalCashBuyCommand(ushort seq,uint commodity) : this(seq,[commodity]) { }
@@ -37,7 +41,7 @@ public sealed record LocalMailReadCommand() : LocalCommerceCommand(0);
 public sealed record LocalMailClaimCommand(ushort Seq,ImmutableArray<long> Ids) : LocalCommerceCommand(Seq);
 public sealed record LocalMailChangeCommand(ushort Seq,ImmutableArray<long> Ids,ushort State) : LocalCommerceCommand(Seq);
 public sealed record LocalSystemMailCommand(string DeliveryKey,LocalSystemMailDraft Draft,uint Created) : LocalCommerceCommand(0);
-public enum LocalCommerceStatus { Bought,CashBought,PackageOpened,Sold,Disassembled,MailRead,MailClaimed,MailChanged,MailDelivered,Replayed,Rejected,LeaseLost,PersistenceFailure,MagicSealRemoved,AvatarBoxOpened,GoldExpanded,EquipmentRepaired,InventoryDiscarded,SkillMaterialConsumed,AccountCargoUpgraded,AccountCargoGoldTransferred }
+public enum LocalCommerceStatus { Bought,CashBought,PackageOpened,Sold,Disassembled,MailRead,MailClaimed,MailChanged,MailDelivered,Replayed,Rejected,LeaseLost,PersistenceFailure,MagicSealRemoved,AvatarBoxOpened,GoldExpanded,EquipmentRepaired,InventoryDiscarded,SkillMaterialConsumed,AccountCargoUpgraded,AccountCargoGoldTransferred,MagicSealModified }
 public sealed record LocalCommerceReplay(string Request,long Revision,long AccountRevision,LocalCommerceOutcome Result) : IModuleState
 {
     public string Scene { get; init; }="";
@@ -66,6 +70,7 @@ public sealed record LocalCommerceOutcome(LocalCommerceStatus Result,LocalAccoun
     // 开包实际抽到的完整奖励列表。回包必须用它，不能从背包差异反推：
     // 帐号共同库存/共享材料的合并行不在 Location==0，反推会漏项，导致回包空或数量不符。
     public ImmutableArray<LocalGiftBoxReward> GiftRewards { get; init; }=[];
+    public ImmutableArray<LocalWeiyangCompass> CompassInventory { get; init; }=[];
     public uint GiftCoins { get; init; }
     public uint GiftGold { get; init; }
     public ImmutableArray<IModuleState> StateChanges=>!Apply || Assets is null?[]:Replay is null?[Account,Assets]:[Account,Assets,Replay];
@@ -87,6 +92,14 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
             {
                 var queryRun=context.Snapshot.Get<LocalDungeonState>();
                 bool queryTown=LocalAssetsRules.CanMove(current,queryRun,context.Snapshot.Get<LocalTownRecovery>());
+                if(query.Trading)
+                {
+                    bool visible=queryTown && current.Selected is {} buyer
+                        && (context.Snapshot.Get<LocalChannelState>() is not {} channel || !LocalRaid.IsLobby(channel.Kind))
+                        && catalog.TradingAvailable(buyer,query.Npc);
+                    return new("LocalCommerce",new LocalFateExchangeQueryOutcome(visible?LocalFateExchangeQueryStatus.Projected:
+                        LocalFateExchangeQueryStatus.Rejected,current,[]));
+                }
                 if(!queryTown&&LocalDungeonCommerceRules.CurrentRoom(current,queryRun,context.Snapshot.Get<LocalTownRecovery>()) is null)
                     throw new InvalidDataException("NPC count query requires a qualified merchant scene");
                 var assets=await store.ReadAssetsAsync(current,token);LocalAssetsRules.Validate(assets,current);
@@ -200,6 +213,7 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
             LocalCommerceStatus status;ImmutableArray<(long Mail,long Claim)> claims=[];long mailId=0;bool refreshPets=false;
             uint openedBoxTemplate=0;var giftAttachments=ImmutableDictionary<uint,byte>.Empty;
             ImmutableArray<LocalGiftBoxReward> giftRewards=[];
+            ImmutableArray<LocalWeiyangCompass> compasses=[],compassInventory=[];
             ImmutableArray<LocalAssetDebit> giftDebits=[];
             LocalContractGrantProof? contractGrant=null;
             LocalItemTemplate Template(uint id)=>templates.Get(id)??throw new InvalidDataException("Ordinary item template is unavailable or needs a special detail owner");
@@ -238,6 +252,10 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                     next=LocalMagicSealRules.Plan(account,before,unseal,templates as ILocalMagicSealCatalog
                         ??throw new InvalidDataException("Magic-seal resources are unavailable"));
                     status=LocalCommerceStatus.MagicSealRemoved;break;
+                case LocalMagicSealModifyCommand modify:
+                    next=LocalMagicSealRules.Modify(account,before,modify,templates as ILocalMagicSealCatalog
+                        ??throw new InvalidDataException("Magic-seal resources are unavailable"));
+                    status=LocalCommerceStatus.MagicSealModified;break;
                 case LocalCashPackageOpenCommand open:
                     var box=LocalItemRules.All(before).SingleOrDefault(row=>row.Location==0 && row.Slot==open.Slot)
                         ??throw new InvalidDataException("Cash package source slot is empty");
@@ -269,6 +287,20 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                             choices=LocalGiftBoxRules.ResolveChoices(open,gift.SelectionCount==0?category.Rewards.Length:gift.SelectionCount);
                         }
                         else if(!open.Candidates.IsEmpty)throw new InvalidDataException("Non-selection gift cannot accept choice vectors");
+                        if(LocalWeiyangCompass.IsGiftBox(openedBoxTemplate))
+                        {
+                            if(store is not ILocalWeiyangStore compassStore||!open.Selections.IsEmpty||open.Category!=0||open.Subcategory!=0)
+                                throw new InvalidDataException("Compass gift requires a native inventory and a random request");
+                            var (existing,_,slots)=await compassStore.ReadWeiyangAsync(account,true,token);
+                            compasses=LocalGiftBoxRules.DrawCompasses(character,before,box,gift,openTime,open.OpenCount,slots);
+                            compassInventory=existing.AddRange(compasses).OrderBy(c=>c.Slot).ToImmutableArray();
+                            giftDebits=[new(box.InstanceId,open.OpenCount,box)];
+                            next=LocalAssetsRules.Consume(account,before,giftDebits[0]);
+                            giftRewards=compasses.GroupBy(c=>c.Template).Select(g=>new LocalGiftBoxReward(g.Key,(uint)g.Count(),null)
+                                {AttachType=5}).ToImmutableArray();
+                            status=LocalCommerceStatus.PackageOpened;
+                            break;
+                        }
                         var plan=LocalGiftBoxRules.Plan(account,before,open.Slot,choices.Items,gift,openTime,open.Category,open.Subcategory,choices.Attributes,
                             openCount:open.OpenCount);
                         next=plan.Assets;nextCharacter=plan.Character;giftDebits=plan.Debits;giftRewards=plan.Rewards;
@@ -291,6 +323,11 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                     break;
                 case LocalMailReadCommand:
                     LocalMailboxRules.Validate(character.Gameplay.Mailbox);return new("LocalCommerce",new LocalCommerceOutcome(LocalCommerceStatus.MailRead,account,before));
+                case LocalNpcBuyCommand {Shop:uint.MaxValue} trading:
+                    if(!town || dungeonRoom is not null)throw new InvalidDataException("Trading requires a visible town NPC");
+                    return await new LocalNpcPurchaseExecutor(store,catalog,clock).ExecuteAsync(account,before,trading,context,token);
+                case LocalNpcBuyCommand {Kind:not 0}:
+                    throw new InvalidDataException("Trading requests cannot use an ordinary shop");
                 case LocalNpcBuyCommand {Npc:2,Shop:15,Template:LocalSeriaExchangeRules.Product} seria when catalog.SeriaExchange is not null:
                     if(dungeonRoom is not null||!town)throw new InvalidDataException("Seria exchange requires a ready town");
                     seriaPurchase=new(seria,seriaPurchaseTime??throw new InvalidDataException("Seria exchange time is unavailable"));
@@ -437,7 +474,9 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
             }
             if(LocalItemRules.SameAssets(before,next) && LocalItemRules.SameProfile(character.Gameplay,nextCharacter.Gameplay))
                 return new("LocalCommerce",new LocalCommerceOutcome(status,account,before,Claims:claims,MailId:mailId));
-            var write=commerce is LocalAccountCargoGoldCommand goldTransferCommand
+            var write=!compasses.IsEmpty
+                ?await ((ILocalWeiyangStore)store).PrepareCompassGiftAsync(account,before,giftDebits[0].Expected!,compasses,token)
+                :commerce is LocalAccountCargoGoldCommand goldTransferCommand
                 ?await store.PrepareAccountCargoGoldAsync(account,before,next,goldTransferCommand,catalog,token)
                 :commerce is LocalAccountCargoUpgradeCommand cargoUpgrade
                 ?await store.PrepareAccountCargoUpgradeAsync(account,before,next,cargoUpgrade.Open,catalog,token)
@@ -455,7 +494,8 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                 ?await store.PrepareContractGrantAsync(account,before,nextCharacter,next,contractGrant,token)
                 :await store.PrepareGameplayChangeAsync(account,before,nextCharacter,next,token);
             try{return new("LocalCommerce",Prepared:new Prepared(write,account,before,nextCharacter,next,status,claims,mailId,
-                commerce is LocalSystemMailCommand?null:request,scene,refreshPets,openedBoxTemplate,giftAttachments,giftRewards,giftDebits,seriaPurchase,clock,catalog));}catch{write.Dispose();throw;}
+                commerce is LocalSystemMailCommand?null:request,scene,refreshPets,openedBoxTemplate,giftAttachments,giftRewards,giftDebits,
+                seriaPurchase,clock,catalog,compassInventory));}catch{write.Dispose();throw;}
         }
         catch(LocalEntryLeaseException){return Failure(LocalCommerceStatus.LeaseLost);}
         catch(LocalEntryPersistenceException ex){return Failure(LocalCommerceStatus.PersistenceFailure,ex.Phase);}
@@ -465,6 +505,8 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
         {
             bool capacity=ex.Message.Contains("full",StringComparison.OrdinalIgnoreCase) || ex.Data.Contains(nameof(LocalAssetLimitKind));
             ushort error=ex.Data["CashError"] is ushort cashError?cashError:(ushort)(commerce switch {LocalEquipmentRepairCommand=>0,LocalDisassembleCommand when !capacity=>0,LocalCashPackageOpenCommand when capacity=>22,LocalCashBuyCommand when capacity=>4,LocalCashBuyCommand=>20,_=>4});
+            // Native BUY21 error 4 specifically means the destination is full.
+            if(commerce is LocalNpcBuyCommand&&!capacity)error=0;
             if(commerce is LocalAccountCargoGoldCommand)
                 error=ex.Message switch {"Account cargo gold limit exceeded"=>95,"Carried gold would exceed the prepared level limit"=>94,_=>10};
             return Failure(LocalCommerceStatus.Rejected,ex.Message,error);
@@ -499,7 +541,8 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
         public CommandEffect Success {get;}
         public Prepared(IPreparedLocalAssetsWrite write,LocalAccountSnapshot beforeAccount,LocalAssetsSnapshot before,LocalCharacter plannedCharacter,
             LocalAssetsSnapshot planned,LocalCommerceStatus status,ImmutableArray<(long Mail,long Claim)> claims,long mailId,string? request,string scene,bool refreshPets,
-            uint openedBoxTemplate,ImmutableDictionary<uint,byte> giftAttachments,ImmutableArray<LocalGiftBoxReward> giftRewards,ImmutableArray<LocalAssetDebit> giftDebits,LocalSeriaExchangeProof? seria,Func<DateTimeOffset>? clock,ILocalCommerceCatalog catalog)
+            uint openedBoxTemplate,ImmutableDictionary<uint,byte> giftAttachments,ImmutableArray<LocalGiftBoxReward> giftRewards,ImmutableArray<LocalAssetDebit> giftDebits,
+            LocalSeriaExchangeProof? seria,Func<DateTimeOffset>? clock,ILocalCommerceCatalog catalog,ImmutableArray<LocalWeiyangCompass> compassInventory)
         {
             _seria=seria;_clock=clock;
             _write=write;var account=write.ProposedAccount;var assets=write.ProposedAssets;
@@ -518,7 +561,7 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                     RefreshAvatarCapacity=account.Selected!.Gameplay.SpecialAssets.AvatarExpansion!=beforeAccount.Selected!.Gameplay.SpecialAssets.AvatarExpansion,
                     RefreshNameTag=account.Selected!.Gameplay.NameTag!=beforeAccount.Selected!.Gameplay.NameTag,
                     PremiumChanged=account.Premium!=beforeAccount.Premium,
-                    OpenedBoxTemplate=openedBoxTemplate,GiftRewardAttachTypes=giftAttachments,GiftRewards=giftRewards,
+                    OpenedBoxTemplate=openedBoxTemplate,GiftRewardAttachTypes=giftAttachments,GiftRewards=giftRewards,CompassInventory=compassInventory,
                     SingleGiftSourceSlot=giftDebits is [{Expected:{Location:0} source}] && source.Template.TemplateId==openedBoxTemplate
                         ?source.Slot:null,
                     GiftCoins=openedBoxTemplate!=0?checked((uint)Math.Max(0,assets.Coin-before.Coin)):0,

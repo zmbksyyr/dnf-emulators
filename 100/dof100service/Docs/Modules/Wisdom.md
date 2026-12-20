@@ -71,7 +71,7 @@ worldmap182 的普通智慧100000151要求角色等级至少96并完成12177。�
 
 当前仍缺匹配100版原服的完整抽样实现／配置或可复核的等价依据。按当前用户选择，`LocalWisdomEquipmentCatalog` 已恢复上述旧兼容抽样，`RewardsAvailable=true`，选图与入场按既有任务、等级、门票和疲劳条件开放；奖励资源不可用时仍在扣费前拒绝。启动记录明确标识兼容Policy与`NativeTriggerRates=UNCONFIRMED`。
 
-`Wisdom/explicit-replica-equipment-and-material-reference;not-native-probability/v1` 同时用于新挑战和既有冻结回执复验，保持此前抽样概率；新增PillarRewards标志与阶段／分组规则摘要，历史未带标志的入场及掉落仍按原合同复验。原生概率研究结论保持上述证据边界，不因兼容入口重新开放而宣称完成还原。既有[完整快照比较](Storage.md#完整快照比较的分配成本)优化、合法授权GM来源校验及Boss材料资格修复保留；未改写玩家存档，未调整其他副本概率。
+`Wisdom/explicit-replica-equipment-and-material-reference;not-native-probability/v1` 同时用于新挑战和既有冻结回执复验，保持此前抽样概率；新增PillarRewards标志与阶段／分组规则摘要，历史未带标志的入场及掉落仍按原合同复验。原生概率研究结论保持上述证据边界，不因兼容入口重新开放而宣称完成还原。既有[完整快照比较](Storage-01.md#完整快照比较的分配成本)优化、合法授权GM来源校验及Boss材料资格修复保留；未改写玩家存档，未调整其他副本概率。
 
 ## 保存与验证边界
 

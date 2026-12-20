@@ -24,6 +24,7 @@ internal static partial class SpecialAssetsIntegrationTests
         yield return("Special sort unknown COMMIT retires owner and restores actual SQLite positions",SortUnknown);
         yield return("Pet hatch TCP commit rollback replay identities output and cold reconnect",HatchTcp);
         yield return("Native pet rows survive ordinary equipment updates and retain independent serials",NativePetProjection);
+        yield return("Native aura and pet skins remain independent across C19 swaps and removal",NativeAuraAndPetSkins);
         yield return("Native pet equip and reverse unequip refresh serials before actors and retain the weapon",NativePetMove);
         yield return("Pet worn TCP slot26 update replacement empty clear and cold reconnect",()=>PetWornTcp(201));
         yield return("Pet worn TCP same-template stale target rejection resync and serial swap",()=>PetWornTcp(200));

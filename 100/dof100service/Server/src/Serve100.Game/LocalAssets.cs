@@ -51,6 +51,7 @@ public sealed record LocalAssetsOutcome(LocalAssetsStatus Result, LocalAccountSn
 {
     public string Status=>Result.ToString();
     public LocalMegaphoneDelivery? Megaphone {get;init;}
+    public bool ProtectionUnlocked {get;init;}
     public ImmutableArray<IModuleState> StateChanges=>!Apply || Assets is null ? [] : Megaphone is {} sent?
         [Account,Assets,sent.Receipt]:ApplyAccount ? [Account,Assets] : [Assets];
 }
@@ -187,6 +188,9 @@ public interface ILocalAssetsStore
     ValueTask<IPreparedLocalAssetsWrite> PrepareGameplayChangeAsync(LocalAccountSnapshot expected,
         LocalAssetsSnapshot before,LocalCharacter nextCharacter,LocalAssetsSnapshot next,CancellationToken token)
         =>throw new NotSupportedException("This store does not support shared gameplay commits");
+    ValueTask<IPreparedLocalAssetsWrite> PrepareSirocoReturnAsync(LocalAccountSnapshot expected,
+        LocalAssetsSnapshot before,LocalCharacter nextCharacter,LocalDungeonState run,CancellationToken token)
+        =>throw new NotSupportedException("This store does not support Siroco challenge return");
     /// <summary>礼包开出的契约道具折算账号特权：带专用证明，只放行这一次特权递增。</summary>
     ValueTask<IPreparedLocalAssetsWrite> PrepareContractGrantAsync(LocalAccountSnapshot expected,
         LocalAssetsSnapshot before,LocalCharacter nextCharacter,LocalAssetsSnapshot next,LocalContractGrantProof proof,CancellationToken token)
@@ -485,7 +489,7 @@ public sealed class LocalAssetsExecutor(ILocalAssetsStore store,ICommandExecutor
             if(!LocalAssetsRules.SameAccountFacts(proposedAccount,expectedAccount)
                 ||!LocalItemRules.SameAssets(proposedAssets,expectedAssets)||!proposedAssets.Current(expectedAccount))
                 throw new InvalidDataException("Prepared item protection differs from the authorized native protection change");
-            Success=new("LocalAssets",new LocalAssetsOutcome(LocalAssetsStatus.Protected,proposedAccount,proposedAssets,Apply:true,ApplyAccount:true));
+            Success=new("LocalAssets",new LocalAssetsOutcome(LocalAssetsStatus.Protected,proposedAccount,proposedAssets,Apply:true,ApplyAccount:true){ProtectionUnlocked=target.Unlock});
             _failure=new("LocalAssets",new LocalAssetsOutcome(LocalAssetsStatus.PersistenceFailure,account,before,Reason:"Commit"));
         }
         public CommandEffect? Commit()

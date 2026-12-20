@@ -22,7 +22,8 @@ public sealed class LocalExperienceItemResources : ILocalExperienceItemCatalog
     public LocalExperienceItemDefinition? GetExperienceItem(uint template)=>_definitions.GetValueOrDefault(template);
     public bool Prepare(LocalItemTemplate template,string text)
     {
-        if(!LocalExperienceBookResources.IsBook(template.TemplateId)&&!text.Contains("[increase status type]",StringComparison.Ordinal))return false;
+        if(!LocalExperienceBookResources.IsBook(template.TemplateId)&&!text.Contains("[increase status type]",StringComparison.Ordinal)
+            &&!text.Contains("`[quest_growth_drug]`",StringComparison.Ordinal))return false;
         LocalExperienceItemDefinition parsed;
         try{parsed=LocalExperienceBookResources.IsBook(template.TemplateId)?LocalExperienceBookResources.Parse(template,text):Parse(template,text);}catch(InvalidDataException){return false;}
         _definitions=_definitions.SetItem(template.TemplateId,parsed);return true;
@@ -30,6 +31,7 @@ public sealed class LocalExperienceItemResources : ILocalExperienceItemCatalog
     public static LocalExperienceItemDefinition Parse(LocalItemTemplate template,string text)
     {
         var script=new GiftResourceScript(text);
+        if(script.Section("action type")=="`[quest_growth_drug]`")return QuestGrowth(template,text,script);
         foreach(var field in script.Fields)
             if(!Allowed.Contains(field.Name.TrimStart('/')))
                 throw new InvalidDataException("Experience item has unsupported effects or qualifications: "+field.Name);
@@ -104,6 +106,28 @@ public sealed class LocalExperienceItemResources : ILocalExperienceItemCatalog
         return new(template,kind,kind==LocalExperienceItemKind.Table?0:values[0],bands,(byte)maximum,
             Number("cool time",0,int.MaxValue),script.Fields.Any(f=>f.Name=="cooltime group")?Number("cooltime group",0):null,places)
         {ImpossibleJobs=denied};
+    }
+    private static LocalExperienceItemDefinition QuestGrowth(LocalItemTemplate template,string text,GiftResourceScript script)
+    {
+        if(script.Fields.Any(f=>f.Name.TrimStart('/') is not ("name" or "explain" or "flavor text" or "grade" or "rarity"
+            or "usable job" or "attach type" or "minimum level" or "maximum level" or "weight" or "cool time"
+            or "icon" or "icon mark" or "stackable type" or "move wav" or "usable period" or "expiration date"
+            or "action type" or "stack limit" or "cooltime group" or "effect maintenance" or "cooltime maintenance"
+            or "quest exp bonus rate" or "quest exp bonus rate limit level" or "stat change duration"
+            or "total usable count" or "disable level acceleration"))
+            ||script.Fields.Count(f=>f.Name=="/action type")!=1||script.Section("stackable type")!="`[waste]` 0"
+            ||script.Section("cooltime group")!="326"||script.Section("cool time")!="1800000"
+            ||script.Section("stat change duration")!="1800000 `myself`"
+            ||script.Section("effect maintenance")!="1 1 1 0"||script.Section("cooltime maintenance")!="1 1 1"
+            ||script.Section("quest exp bonus rate limit level")!=script.Section("maximum level")
+            ||script.Section("maximum level") is not ("94" or "99")
+            ||script.Section("total usable count") is not ("" or "1")
+            ||!LocalItemRules.SameBoxSourceTemplate(template,LocalPvfGiftItemTemplates.Parse(template.TemplateId,false,text,template.ResourceHash)))
+            throw new InvalidDataException("Unsupported quest growth drug restrictions");
+        uint percent=script.Section("quest exp bonus rate") switch {"0.1"=>10u,"0.2"=>20u,"0.5"=>50u,
+            _=>throw new InvalidDataException("Unknown quest growth drug bonus")};
+        return new(template,LocalExperienceItemKind.QuestGrowth,percent,[],byte.Parse(script.Section("maximum level"),
+            CultureInfo.InvariantCulture),1800000,326,[]){DailyLimit=script.Section("total usable count")=="1"?(byte)1:(byte)0};
     }
     private static ImmutableArray<string> Tags(string text,bool bracketed)
     {

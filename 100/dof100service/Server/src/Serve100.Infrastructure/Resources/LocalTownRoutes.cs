@@ -15,6 +15,7 @@ public sealed class LocalTownRoutes : ILocalTownRoutes
     private LocalTownRoutes(TownRouteCatalog catalog) { _routes = _catalog = catalog; }
     private LocalTownRoutes(FocusedTownRoutes focused) { _routes = _focused = focused; }
     public int Prepare() => _catalog?.Prepare() ?? _focused!.Prepare();
+    internal ImmutableHashSet<int> DungeonGates => _catalog?.DungeonGates ?? [];
     public int TownCount => _catalog?.TownCount ?? 0;
     public int DeclaredAreaCount => _catalog?.DeclaredAreaCount ?? Prepare();
     public int DeclaredRouteCount => _catalog?.DeclaredRouteCount ?? 0;

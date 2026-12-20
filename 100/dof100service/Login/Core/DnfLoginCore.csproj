@@ -16,7 +16,7 @@
     <InvariantGlobalization>false</InvariantGlobalization>
     <NoWarn>$(NoWarn);WFO1000</NoWarn>
     <!-- 登录器版本号：窗口标题显示。改了功能就加版本。 -->
-    <Version>3.0.2</Version>
+    <Version>3.2.0</Version>
     <!-- 自带运行时的单文件 exe：玩家不用装 .NET。app.manifest 为 requireAdministrator，双击即 UAC 提权。 -->
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <SelfContained>true</SelfContained>
@@ -29,6 +29,7 @@
   <ItemGroup>
     <!-- 精简启动器与控制台共用 Console\src\MiniLauncher 这一份源码，不复制。 -->
     <Compile Include="..\..\Console\src\MiniLauncher\Program.cs" Link="MiniLauncher\Program.cs" />
+    <Compile Include="..\..\Console\src\MiniLauncher\NpkIndexCache.cs" Link="MiniLauncher\NpkIndexCache.cs" />
     <Compile Include="..\..\Console\src\MiniLauncher\NativeNotify.cs" Link="MiniLauncher\NativeNotify.cs" />
     <Compile Include="..\..\Console\src\MiniLauncher\NativeNotifyPayload.cs" Link="MiniLauncher\NativeNotifyPayload.cs" />
     <EmbeddedResource Include="..\..\Console\src\MiniLauncher\native-notify-blocks.bin" Link="MiniLauncher\native-notify-blocks.bin" LogicalName="MiniLauncher.NativeNotify.Blocks.bin" />

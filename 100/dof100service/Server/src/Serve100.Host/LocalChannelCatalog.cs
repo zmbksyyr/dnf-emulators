@@ -14,7 +14,7 @@ public sealed class LocalChannelCatalog
     public const ushort TownId=19,FreeDuelId=251,RankedDuelId=252,OculusId=63;
     public const ushort SirocoId=67,SirocoGuideId=68,OzmaGroupId=76,OzmaId=78;
     public const ushort CapitalId=8,CentralParkId=24,HarlemId=150;
-    public const ushort WeiyangId=69;
+    public const ushort EvildomWarId=62,WeiyangId=69;
     // Published byte-sized local identities from the full channel catalog. Their
     // default endpoints remain distinct even though the native server used one
     // port for every address: each client connection is identified by IP+port.

@@ -57,6 +57,9 @@ internal sealed class LocalDungeonCinematicBindings(PvfResourceProvider resource
         if(definition.QuestConnections.IsEmpty||definition.Id is 100000194 or 100000325)return definition;
         var rooms=definition.Rooms.Select(room=>
         {
+            if(definition.Id==100000005&&definition.MazeIndex<=2&&room.MapId==100000155+definition.MazeIndex
+                &&definition.QuestConnections.SetEquals([(ushort)(6069+definition.MazeIndex)]))
+                return room with {CinematicDestroys=Prepare(room,false,13705u+definition.MazeIndex)};
             if(definition.Id==21&&definition.MazeIndex==2&&definition.QuestConnections.SetEquals([3198])
                 &&room.MapId==53363&&room.X==3&&room.Y==0)
                 return CaptiveBeliever(room);
@@ -100,7 +103,7 @@ internal sealed class LocalDungeonCinematicBindings(PvfResourceProvider resource
             Hash(string.Join('\n',mapPath,Hash(map),actionPath,Hash(action),moviePath,Hash(movie))));
         return room with {CinematicDestroys=[rule]};
     }
-    private ImmutableArray<LocalDungeonCinematicDestroyRule> Prepare(LocalDungeonRoom room,bool upperTerminal)
+    private ImmutableArray<LocalDungeonCinematicDestroyRule> Prepare(LocalDungeonRoom room,bool upperTerminal,uint? abaddonMovie=null)
     {
         string mapPath=_index.Entries[room.MapId],map=resources.ReadDungeonMapText(mapPath,Budget);
         var reference=All(map,@"^\[basic action\]\s*`([^`]+)`");
@@ -206,7 +209,8 @@ internal sealed class LocalDungeonCinematicBindings(PvfResourceProvider resource
                 if((characterEntry is not null||delayedEntry is not null)&&destroy.Groups[4].Value!="0")continue;
                 if(!byte.TryParse(destroy.Groups[1].Value,out byte index)||index>=rows.Count||index==dependency
                     ||room.Monsters[index].AiScriptIndex is not null||room.Monsters[index].Code==107000909
-                    ||room.Monsters[index].Code==107009972&&!(upperTerminal&&index==0&&movieId==13803&&dependency is null
+                    ||room.Monsters[index].Code==107009972&&!(movieId==abaddonMovie&&index==0&&dependency is null&&destroy.Groups[4].Value=="0"
+                        &&room.Monsters[index] is {Level:95,Type:3,Dummy:true,BlocksRoom:true})&&!(upperTerminal&&index==0&&movieId==13803&&dependency is null
                         &&room.Monsters[index] is {Level:100,Type:3,Dummy:true,BlocksRoom:true})
                     ||rows[index].Groups[1].Value!=room.Monsters[index].Code.ToString())continue;
                 var rule=new LocalDungeonCinematicDestroyRule(index,movieId,dependency,Hash(string.Join('\n',mapPath,Hash(map),actionPath,Hash(action),moviePath,Hash(movie))));

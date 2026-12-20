@@ -233,5 +233,5 @@ public static partial class LocalAssetsRules
             && LocalItemRules.Bytes(a.Raw119,b.Raw119) && LocalItemRules.Bytes(a.Detail,b.Detail);
     }
     private static bool QuantityCompatible(LocalItemAsset a,LocalItemAsset b)
-        =>a.Template.Kind==LocalItemKind.Stackable?LocalItemRules.Stack(a,b):Frozen(a,b);
+        =>a.Template.Kind==LocalItemKind.Stackable?CargoStack(a,b):Frozen(a,b);
 }

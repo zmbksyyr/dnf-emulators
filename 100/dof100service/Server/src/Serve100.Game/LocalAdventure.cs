@@ -18,6 +18,7 @@ public sealed record LocalAdventureProfile(string Name,uint Created,long Experie
     public uint Valor {get;init;}
     public uint Days {get;init;}
     public LocalAdventureArad Arad {get;init;}=new();
+    public int RemainingTraitPoints=>(int)Math.Max(0L,LevelStarts.Count(start=>start<=Experience)-Arad.Points);
     public ImmutableDictionary<uint,uint> Purchases {get;init;}=ImmutableDictionary<uint,uint>.Empty;
     public ImmutableDictionary<(byte Job,byte Branch),uint> Selections {get;init;}=ImmutableDictionary<(byte,byte),uint>.Empty;
     public ImmutableDictionary<ushort,uint> Characters {get;init;}=ImmutableDictionary<ushort,uint>.Empty;
@@ -68,6 +69,7 @@ public sealed class LocalAdventurePlan
     {
         if(command.Opcode==LocalAdventureAradRules.Opcode)
         {
+            if(command.Argument==LocalAdventureAradRules.ApplyStamina&&profile.RemainingTraitPoints==0)return null;
             var arad=LocalAdventureAradRules.Apply(profile.Arad,command.Argument);
             if(arad is null)return null;
             var unchanged=new LocalMercenaryResult(profile.Mercenary,checked((uint)before.Gold),0,[]);

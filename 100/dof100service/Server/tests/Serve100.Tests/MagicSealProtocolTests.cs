@@ -15,6 +15,11 @@ internal static class MagicSealProtocolTests
     private static Task Vectors()
     {
         var request=LocalMagicSealPackets.ReadUnseal(Convert.FromHexString("2000FFFF"));
+        var modify=LocalMagicSealPackets.ReadModify(Convert.FromHexString("2900000000"));
+        Check.Equal((ushort)41,modify.EquipmentSlot);Check.Equal((byte)0,modify.Index);
+        Check.Equal((byte)2,LocalMagicSealPackets.ReadModify([41,0,0,0,2]).Index);
+        foreach(byte[] invalid in new byte[][]{[41],[41,0,0,0],[41,0,1,0,0],[41,0,0,0,3],[41,0,0,0,0,0]})
+            Check.Throws<ProtocolException>(()=>LocalMagicSealPackets.ReadModify(invalid));
         Check.Equal((ushort)32,request.EquipmentSlot);Check.Equal(ushort.MaxValue,request.ScrollSlot);
         Check.Throws<ProtocolException>(()=>LocalMagicSealPackets.ReadUnseal([32,0,255]));
         Check.Throws<ProtocolException>(()=>LocalMagicSealPackets.ReadUnseal([32,0,255,255,0]));
@@ -41,6 +46,14 @@ internal static class MagicSealProtocolTests
         var cargo=LocalAssetsPackets.Cargo(2,152,[LocalAssetsModule.ItemView(row with {Location=2,Slot=0})]);
         // Cargo2 header is five bytes, followed by the independent 119-byte row and a trailing zero.
         Check.Bytes(inventory.AsSpan(0x47,16).ToArray(),cargo.AsSpan(5+0x47,16).ToArray());
+        var actor=LocalEquipmentPackets.NativeActorRow(view);
+        Check.Bytes(Convert.FromHexString("020F1419291E234DFF"),actor.AsSpan(38,9).ToArray());
+        var core=new byte[119];Convert.FromHexString("02BA252600B7252600").CopyTo(core,60);
+        var changed=LocalMagicSealPackets.UnsealedCore(core,[new(74,20,25)],77,new(0,42,new(70,55,65)));
+        var combined=LocalEquipmentPackets.NativeActorRow(view with {Raw119=changed,Forge=4});
+        Check.Bytes(Convert.FromHexString("02BA252600B72526000000014A14194D002A46374104"),
+            combined.AsSpan(35,22).ToArray());
+        Check.Equal(LocalEquipmentPackets.NativeActorRowWidth+8+3+6,combined.Length);
         Check.True(!LocalItemRules.OrdinaryNew(row));
         return Task.CompletedTask;
     }

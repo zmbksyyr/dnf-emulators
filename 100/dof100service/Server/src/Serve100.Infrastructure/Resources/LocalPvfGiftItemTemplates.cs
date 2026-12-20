@@ -8,7 +8,8 @@ namespace Serve100.Infrastructure.Resources;
 public static class LocalPvfGiftItemTemplates
 {
     public static LocalItemTemplate Parse(uint id,bool equipment,string definition,string hash,IReadOnlyList<LocalItemRequirementToken>? tokens=null,
-        bool battlePassSource=false,bool monsterTemplateSource=false,bool shopProductSource=false)
+        bool battlePassSource=false,bool monsterTemplateSource=false,bool shopProductSource=false,bool lotteryCatalogSource=false,
+        bool shopPaymentSource=false)
     {
         if(!equipment && id is 0 or 1 or 2)
             throw new InvalidDataException("Gift virtual balance requires its wallet owner, not an ordinary inventory instance");
@@ -33,6 +34,9 @@ public static class LocalPvfGiftItemTemplates
             var tickets=script.Fields.Where(f=>f.Name is "equipment reinforcement ticket" or "equipment amplify reinforcement ticket").ToArray();
             // The roll belongs to equipment crafting. Opening the box grants the intact ticket.
             if(tickets.Length!=1||!(Regex.IsMatch(tickets[0].Value,@"^(7|10|11|12|13)\s+(50|90|100)\s+`fixed`\s+-1$",RegexOptions.CultureInvariant)
+                    ||Regex.IsMatch(tickets[0].Value,@"^(?:1[4-9]|2[0-9]|3[01])\s+(?:[1-9][0-9]?|100)\s+`fixed`\s+-1$",RegexOptions.CultureInvariant)
+                    ||shopProductSource&&tickets[0].Name=="equipment amplify reinforcement ticket"
+                        &&tickets[0].Value=="8 100 `fixed` -1"
                     ||IsGoldenAmplifyTicket(id,script,tickets[0]))
                 ||script.Section("stack limit") is {Length:>0} stackLimit
                     &&(!uint.TryParse(stackLimit,NumberStyles.None,CultureInfo.InvariantCulture,out uint maximum)||maximum==0)
@@ -67,8 +71,8 @@ public static class LocalPvfGiftItemTemplates
             throw new InvalidDataException("Gift emblem socket target is unsupported");
         string tradeLimit=script.Section("trade limit");
         string stackableType=script.Section("stackable type");bool feed=stackableType=="`[feed]` 1";
-        bool upgradeBuff=!equipment&&stackableType is "`[item upgrad buff usual upgrade]` 1000" or "`[item upgrad buff amplify upgrade]` 1000";
-        if(upgradeBuff)RequireUpgradeBuffSource(script,stackableType);
+        bool upgradeBuff=!equipment&&LocalUpgradePotionCatalog.IsCandidate(stackableType);
+        if(upgradeBuff)LocalUpgradePotionCatalog.ReadEffect(script);
         bool monsterCard=!equipment&&stackableType=="`[material expert job]` 1"
             &&script.Section("item category")=="`monster card`";
         if(monsterCard)RequireFreshMonsterCard(script);
@@ -78,10 +82,13 @@ public static class LocalPvfGiftItemTemplates
         bool wisdomJar=!equipment&&stackableType=="`[upgradable legacy]` 1"
             &&(id is >=490709086 and <=490709096 or >=490709478 and <=490709488)
             &&attach=="`[account]`"&&script.Section("fix upgrade")=="0"&&script.Section("int data").Length!=0;
-        bool lotterySource=!equipment&&(battlePassSource||monsterSource||shopProductSource||wisdomJar)&&stackableType=="`[upgradable legacy]` 1";
+        bool lotterySource=!equipment&&(lotteryCatalogSource||battlePassSource||monsterSource||shopProductSource||shopPaymentSource||wisdomJar)
+            &&stackableType=="`[upgradable legacy]` 1";
         // Their use effects remain outside this acquisition path.
         // Matched action29/275 sources use039E9EC0 -> ordinary03B038E0 independently of Battle Pass; use has its own owner.
-        bool keyedRandomBox=!equipment&&stackableType=="`[random upgradable legacy]` 1"&&script.Section("action type")=="`[randombox]` 1";
+        bool keyedRandomBox=!equipment&&stackableType=="`[random upgradable legacy]` 1"
+            &&(script.Section("action type")=="`[randombox]` 1"
+                ||shopPaymentSource&&script.Fields.Any(f=>f.Name=="stackable can not be used"&&f.Value.Length==0));
         bool ancientLuckyBox=!equipment&&stackableType=="`[lucky box]` 1"&&script.Section("action type")=="`[ancient hero lucky box]`";
         var couponMatch=Regex.Match(stackableType,@"^`\[coupon\]`\s+([1-9]\d*)\s+0$");
         bool couponSource=couponMatch.Success&&int.TryParse(couponMatch.Groups[1].Value,NumberStyles.None,CultureInfo.InvariantCulture,out _);
@@ -105,6 +112,12 @@ public static class LocalPvfGiftItemTemplates
                     or "avatar package preview info" or "avatar booster preview" or "trade limit max" or "daily delete item" or "weekly delete item" or "fatiguetime monthly delete")
                 && !(emblem && field.Name=="avatar emblem target type")
                 && !(monsterSource&&field.Name=="maintain socket stat")
+                && !(!equipment&&(shopProductSource||shopPaymentSource)&&field.Name=="maintain socket stat"
+                    &&field.Value.Length==0&&stackableType is "`[recipe]` 1" or "`[etc]` 0" or "`[etc]` 1")
+                && !(shopProductSource&&!equipment&&field.Name=="packagable"&&field.Value=="0"&&stackableType=="`[flag gem]` 0")
+                && !(shopProductSource&&!equipment&&field.Name=="action expiration info"
+                    &&script.Section("action type").Length>0&&(field.Value=="`[unlimit]`"
+                        ||field.Value.StartsWith("`[date]` ",StringComparison.Ordinal)&&Expiration(field.Value[9..])!=null))
                 && !(avatarSource && field.Name is "avatar gift type" or "avatar select ability change" or "use only with period avatar")
                 && !((feed||creatureConsumable) && field.Name=="creature minimum level")
                 && !(field.Name=="trade limit" && accountAfterFirstTrade))
@@ -157,7 +170,13 @@ public static class LocalPvfGiftItemTemplates
                 ||stackableType=="`[material]` 4"&&ordinaryMaterial;
             if(intactOrdinary&&!monsterTemplateSource&&(script.Section("minimum level")!="1"||script.Section("usable job")!="`[all]`"))
                 throw new InvalidDataException("Intact gift source is outside its verified ordinary acquisition qualifications");
-            var match=Regex.Match(type,monsterTemplateSource?@"^`\[([^\]]+)\]`\s+(0|1|2|3|4|5|6|8|10)$"
+            // Shop capsules are intact consumable sources. Their move and
+            // random-result scripts are not executed when the item is bought.
+            bool shopCapsule=shopProductSource&&stackableType is "`[legacy]` 5" or "`[waste]` 5";
+            bool shopOrdinary=shopCapsule
+                ||shopProductSource&&stackableType is "`[etc]` 1" or "`[waste]` 4"
+                ||shopPaymentSource&&stackableType is "`[etc]` 1" or "`[material expert job]` 1" or "`[material]` 3" or "`[waste]` 1";
+            var match=Regex.Match(type,monsterTemplateSource||shopCapsule?@"^`\[([^\]]+)\]`\s+(0|1|2|3|4|5|6|8|10)$"
                 :experienceBook?@"^`\[([^\]]+)\]`\s+(0|1|2|3|4|6|8)$":@"^`\[([^\]]+)\]`\s+(0|1|2|3|4|6)$");
             if(!match.Success)throw new InvalidDataException("Gift acquisition stackable subtype is unsupported");
             bool throwable=match.Groups[1].Value=="throw"&&match.Groups[2].Value is "1" or "2" or "3";
@@ -180,10 +199,11 @@ public static class LocalPvfGiftItemTemplates
             if(match.Groups[2].Value!="0" && !(match.Groups[2].Value=="1" && match.Groups[1].Value is "booster" or "material" or "feed" or "recipe")
                 && !experienceBook&&!ordinaryMaterial&&!creatureConsumable&&!lotterySource&&!keyedRandomBox&&!ancientLuckyBox&&!reinforcementTicket&&!monsterCard&&!monsterSource
                 && !(match.Groups[2].Value=="1"&&match.Groups[1].Value=="waste"&&LocalPvfPotionCatalog.IsOculusStat(id))
+                && !(match.Groups[2].Value=="4"&&match.Groups[1].Value=="waste"&&LocalRaidPotions.Attack(id) is not null)
                 && !((questTicket||levelTicket)&&match.Groups[2].Value=="1"&&match.Groups[1].Value=="etc")
                 && !(actionSource&&match.Groups[2].Value=="1"&&match.Groups[1].Value=="etc")
                 && !(passReward&&match.Groups[2].Value=="1"&&match.Groups[1].Value=="etc")
-                && !(match.Groups[2].Value=="6" && match.Groups[1].Value=="booster selection")&&!recovery&&!throwable&&!monsterOrdinary)
+                && !(match.Groups[2].Value=="6" && match.Groups[1].Value=="booster selection")&&!recovery&&!throwable&&!monsterOrdinary&&!shopOrdinary)
                 throw new InvalidDataException("Gift acquisition stackable subtype requires an unsupported item owner");
             string storageType=match.Groups[1].Value switch
             {
@@ -193,7 +213,11 @@ public static class LocalPvfGiftItemTemplates
                 // which only calls ordinary03B038E0 and replaces the vtable.
                 // Acquire the intact source in65..120; do not run its use effect.
                 "recipe" when match.Groups[2].Value=="1"||monsterTemplateSource&&match.Groups[2].Value=="0"=>"waste",
-                "throw" when throwable=>"waste",
+                "throw" when throwable||shopProductSource&&match.Groups[2].Value=="0"=>"waste",
+                "flag gem" when shopProductSource&&match.Groups[2].Value=="0"=>"waste",
+                "legacy" when shopProductSource&&match.Groups[2].Value=="0"
+                    &&script.Section("action type").StartsWith("`[rune random box]` ",StringComparison.Ordinal)=>"waste",
+                "unlimited waste" when shopProductSource&&match.Groups[2].Value=="0"=>"waste",
                 "creature" when creatureConsumable=>"waste",
                 "upgradable legacy" when lotterySource=>"waste",
                 "random upgradable legacy" when keyedRandomBox=>"waste",
@@ -203,7 +227,7 @@ public static class LocalPvfGiftItemTemplates
                 // Native kind12 shares the ordinary source core; rendering is a later use operation.
                 "only effect" when monsterSource=>"waste",
                 // AF044 legacy kind7 and etc kind11 use ordinary03B038E0 storage.
-                "legacy" when passReward||questRuneSource=>"waste",
+                "legacy" when passReward||questRuneSource||shopCapsule=>"waste",
                 // Native kinds33/18 use the same ordinary constructor with no selected use target.
                 "avatar gift" when avatarSource=>"waste","unlimited waste" when plainUnlimited=>"waste",
                 "waste" or "etc" or "expert town potion" or "booster selection" or "booster"
@@ -219,8 +243,8 @@ public static class LocalPvfGiftItemTemplates
             // A minimal storage definition reuses the established number/job/container validation.
             // The original resource hash remains the identity; no resource bytes are altered.
             string minimum=Default(script.Section("minimum level"),"1");
-            bool growthPotion=id==490017646&&stackableType=="`[waste]` 0"&&attach=="`[account]`"
-                &&script.Section("action type")=="`[quest_growth_drug]`"&&script.Section("maximum level")=="99";
+            bool growthPotion=stackableType=="`[waste]` 0"&&attach is "`[account]`" or "`[trade]`"
+                &&script.Section("action type")=="`[quest_growth_drug]`"&&script.Section("maximum level") is "94" or "99";
             if((questTicket||growthPotion)&&minimum=="0")minimum="1";
             string usableJobs=script.Section("usable job");
             // The five Ruby containers and their16 guide-stone box children put the attachment label in
@@ -239,7 +263,7 @@ public static class LocalPvfGiftItemTemplates
         if(script.Fields.Any(f=>f.Name=="stack in account common item inventory"))
         {
             if(equipment||script.Section("stackable type")!="`[material]` 0"||script.Section("attach type")!="`[account]`"
-                ||script.Fields.Count(f=>f.Name=="stack in account common item inventory")!=1||script.Section("stack in account common item inventory").Length!=0)
+                ||script.Fields.Count(f=>f.Name=="stack in account common item inventory")!=1||script.Section("stack in account common item inventory") is not ("" or "1"))
                 throw new InvalidDataException("Account common reward requires its complete native material marker");
             result=result with {AccountCommonInventory=true};
         }
@@ -257,24 +281,6 @@ public static class LocalPvfGiftItemTemplates
         return level!=0&&ticket.Name=="equipment amplify reinforcement ticket"&&ticket.Value==$"{level} 30 `fixed` -1"
             &&script.Section("usable period")=="30"&&script.Section("trade limit")=="1 `[account]`"
             &&script.Section("stack limit")=="1"&&script.Section("check usable itemlevel")=="55 100";
-    }
-    private static void RequireUpgradeBuffSource(GiftResourceScript script,string type)
-    {
-        // These are intact stackable reward sources. The 1000 argument belongs
-        // to their use effect, not a special inventory/detail subtype. Acquiring
-        // one neither activates the effect nor changes equipment probabilities.
-        string group=type=="`[item upgrad buff usual upgrade]` 1000"?"351":"352";
-        if(script.Section("usable job")!="`[all]`"||script.Section("minimum level") is not ("" or "1")
-            ||script.Section("cool time")!="1800000"||script.Section("cooltime group")!=group
-            ||script.Section("cooltime maintenance")!="1 1 1"||script.Section("effect maintenance")!="1 1 1 0"
-            ||script.Section("stat change duration")!="1800000 `myself`"
-            ||script.Section("action usable place")!="`[village]` `[seria room]`"
-            ||script.Fields.Any(f=>f.Name is not ("name" or "explain" or "flavor text" or "grade" or "rarity"
-                or "usable job" or "/usable job" or "attach type" or "minimum level" or "cool time" or "cooltime group"
-                or "icon" or "field image" or "stackable type" or "item group name" or "move wav" or "expiration date"
-                or "stack limit" or "expert type" or "cooltime maintenance" or "effect maintenance" or "stat change duration"
-                or "action usable place" or "/action usable place")))
-            throw new InvalidDataException("Upgrade buff reward is outside its verified intact source family");
     }
     private static void RequireFreshMonsterCard(GiftResourceScript script)
     {

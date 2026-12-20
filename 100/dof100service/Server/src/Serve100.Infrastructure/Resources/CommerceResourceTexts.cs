@@ -5,7 +5,7 @@ using System.Text.RegularExpressions;
 namespace Serve100.Infrastructure.Resources;
 
 /// <summary>Catalog preparation owns reads; the frozen gameplay catalog never opens PVF in a writer transaction.</summary>
-internal sealed class CommerceResourceTexts
+internal sealed partial class CommerceResourceTexts
 {
     private readonly PvfResourceProvider? _provider;
     private readonly Dictionary<string,string> _syntheticTexts=new(StringComparer.OrdinalIgnoreCase);
@@ -20,7 +20,13 @@ internal sealed class CommerceResourceTexts
         if(_indices.TryGetValue(category,out var rows))return rows;
         if(_provider is null)throw new InvalidDataException("Synthetic catalog index is absent: "+category);
         if(_indices.Count>=8)throw new InvalidDataException("Commerce index cache exceeds category budget");
-        try{return _indices[category]=_provider.ReadCommerceIndex(category).Entries;}
+        try
+        {
+            var native=_provider.ReadCommerceIndex(category).Entries;
+            return _indices[category]=!Serve100.Game.ResourcePins.Strict
+                &&(category.Equals("stackable",StringComparison.OrdinalIgnoreCase)||category.Equals("equipment",StringComparison.OrdinalIgnoreCase))
+                ?WithArchivedShopTemplates(_provider,category,native):native;
+        }
         catch(InvalidDataException ex){throw new IOException("PVF commerce index could not be loaded: "+category,ex);}
     }
     public string Resolve(string category,long id)=>TryResolve(category,id)??throw new InvalidDataException("PVF commerce template is absent");

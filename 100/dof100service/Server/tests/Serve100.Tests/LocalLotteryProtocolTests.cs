@@ -14,9 +14,14 @@ internal static class LocalLotteryProtocolTests
     {
         var ordinary=LocalLotteryPackets.Read([0,0,65,0]);
         Check.Equal((ushort)65,ordinary.SourceSlot);Check.True(!ordinary.DoubleReward);
+        Check.True(!ordinary.GoldPot);
         Check.True(LocalLotteryPackets.Read([1,0,120,0]).DoubleReward);
+        var goldPot=LocalLotteryPackets.Read([0,0,110,0,0,0,0,0]);
+        Check.Equal((ushort)110,goldPot.SourceSlot);Check.True(goldPot.GoldPot);Check.True(!goldPot.DoubleReward);
         foreach(var bytes in new byte[][]{[],[0,0,65],[0,0,65,0,0],[2,0,65,0],[0,0,64,0],[0,0,121,0]})
             Check.Throws<ProtocolException>(()=>LocalLotteryPackets.Read(bytes));
+        Check.Throws<ProtocolException>(()=>LocalLotteryPackets.Read([0,0,110,0,0,0,1,0]));
+        Check.Throws<ProtocolException>(()=>LocalLotteryPackets.Read([0,0,110,0,0,0,0,0,0]));
         var raw=Enumerable.Range(0,119).Select(x=>(byte)x).ToArray();
         byte[] preserved=(byte[])raw.Clone();
         var reward=new LocalCommerceItemView(9,20002,123456,0,raw);
@@ -29,6 +34,12 @@ internal static class LocalLotteryProtocolTests
         Check.Bytes(raw.AsSpan(13).ToArray(),reply.AsSpan(16,106).ToArray());
         Check.Bytes(new byte[38],reply.AsSpan(122).ToArray());
         Check.Bytes(preserved,raw);
+        byte[] goldReply=LocalLotteryPackets.GoldOpened(110,100000000);
+        Check.Equal(160,goldReply.Length);Check.Bytes([1,110,0],goldReply.AsSpan(0,3).ToArray());
+        Check.Bytes(new byte[153],goldReply.AsSpan(3,153).ToArray());
+        Check.Equal((uint)100000000,BinaryPrimitives.ReadUInt32LittleEndian(goldReply.AsSpan(156)));
+        Check.Throws<ProtocolException>(()=>LocalLotteryPackets.GoldOpened(110,0));
+        Check.Throws<ProtocolException>(()=>LocalLotteryPackets.GoldOpened(64,100));
         Check.Bytes([0,0,0],LocalLotteryPackets.Rejected());
         Check.Bytes([0,4,0],LocalLotteryPackets.Rejected(4));
         Check.Throws<ProtocolException>(()=>LocalLotteryPackets.Opened(64,reward));

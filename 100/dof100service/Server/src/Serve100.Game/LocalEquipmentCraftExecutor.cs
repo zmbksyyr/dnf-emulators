@@ -33,6 +33,10 @@ public sealed class LocalEquipmentCraftExecutor(ILocalAssetsStore store,ILocalEq
             var run=context.Snapshot.Get<LocalDungeonState>();var recovery=context.Snapshot.Get<LocalTownRecovery>();
             if(run is not null && run.Current(account) && run.Phase!=LocalDungeonPhase.Idle || recovery is not null && recovery.Current(account))
                 return Reject("Equipment crafting is unavailable during dungeon selection or town recovery");
+            if(craft.Method is LocalEquipmentCraftMethod.Inherit or LocalEquipmentCraftMethod.TextureChange
+                && context.Snapshot.Get<LocalChannelState>() is {} channel
+                && LocalRaid.IsLobby(channel.Kind))
+                return Reject("Equipment conversion is unavailable in raid channels");
             string scene=$"{account.OwnerGuid:N}:{account.Epoch}:{account.Selected!.Id}:{account.Selected.Town}:{account.Selected.Area}";
             string request=JsonSerializer.Serialize(craft);
             var before=await store.ReadAssetsAsync(account,token);token.ThrowIfCancellationRequested();LocalAssetsRules.Validate(before,account);
@@ -46,7 +50,27 @@ public sealed class LocalEquipmentCraftExecutor(ILocalAssetsStore store,ILocalEq
             if(craft.List is 0 or 3 && target is not null && target.Template.Kind!=LocalItemKind.Stackable)
             {
                 var material=rows.SingleOrDefault(row=>row.Location==0 && row.Slot==craft.MaterialSlot && row.Template.Kind==LocalItemKind.Stackable);
-                try{catalog.PrepareUse(target.Template.TemplateId,material?.Template.TemplateId??0);}
+                try
+                {
+                    if(craft.Method==LocalEquipmentCraftMethod.TextureChange)
+                    {
+                        if(craft.TextureDeviceId!=uint.MaxValue && !rows.Any(row=>row.Location==0
+                            && row.Template.Kind==LocalItemKind.Stackable && row.Template.TemplateId==craft.TextureDeviceId))
+                            return Reject("Texture conversion device is absent");
+                        catalog.PrepareTexture(target.Template.TemplateId,craft.TextureType,craft.TextureDeviceId);
+                    }
+                    else if(craft.Method==LocalEquipmentCraftMethod.Inherit)
+                    {
+                        var receiver=rows.SingleOrDefault(row=>row.Location==0 && row.Slot==craft.SourceSlot);
+                        if(receiver is null || receiver.Template.Kind==LocalItemKind.Stackable
+                            || !rows.Any(row=>row.Location==0 && row.Template.Kind==LocalItemKind.Stackable
+                                && row.Template.TemplateId==craft.InheritDeviceId))
+                            return Reject("Inheritance target or device is absent");
+                        catalog.PrepareUse(receiver.Template.TemplateId,craft.InheritDeviceId);
+                        catalog.PrepareUse(target.Template.TemplateId,0);
+                    }
+                    else catalog.PrepareUse(target.Template.TemplateId,material?.Template.TemplateId??0);
+                }
                 catch(IOException){return Reject("Crafting item resource could not be prepared");}
             }
             var plan=LocalEquipmentCraftRules.Plan(account,before,craft,catalog,templates,draw?.Invoke()??RandomNumberGenerator.GetInt32(100000),RandomNumberGenerator.GetInt32(int.MaxValue));

@@ -10,6 +10,7 @@ public sealed record LocalCoinRevivalCommand(ushort Target) : SessionCommand;
 public sealed record LocalDungeonReturnCommand(bool Expired=false) : SessionCommand
 {
     public Guid? OzmaRun {get;init;}
+    internal ILocalItemTemplates? TournamentItems {get;init;}
 }
 public sealed record LocalDungeonSelectionReturnCommand : SessionCommand;
 public sealed record LocalDeathExpiryCommand(Guid Run,uint Cycle) : SessionCommand;
@@ -69,7 +70,7 @@ public static class LocalRevivalRules
         && run.Phase==LocalDungeonPhase.Ready && run.RunId!=Guid.Empty && run.Definition is not null;
     public static bool Due(LocalDungeonState run,long now,long frequency)=>run.Death is {} death
         && run.Definition?.SpiritHeaven is null
-        && frequency>0 && now>=death.Started && (now-death.Started)/(double)frequency>=(run.Definition?.Abaddon==true?3.5:10);
+        && frequency>0 && now>=death.Started && (now-death.Started)/(double)frequency>=(run.Definition?.Abaddon==true?3.5:run.Gate==LocalSirocoRun.Gate?20:10);
     public const byte DeathWeaknessCondition=10;
     public static string Input(LocalDungeonState run,LocalPlayerDeathCommand command)=>JsonSerializer.Serialize(new
     {Version=1,run.RunId,run.CharacterId,Room=run.Room??run.Definition!.Start,run.DeathCycle,command.X,command.Y,command.RelatedActor});
@@ -115,8 +116,8 @@ public sealed class LocalRevivalExecutor(ILocalAssetsStore store,ICommandExecuto
         var assets=context.Snapshot.Get<LocalAssetsSnapshot>();
         CommandEffect Result(LocalRevivalStatus status,string? reason=null)=>new("LocalRevival",new LocalRevivalOutcome(status,account,assets,run,Reason:reason));
         if(command is LocalDungeonReturnCommand {OzmaRun:{} finished}
-            &&(finished==Guid.Empty||run.RunId!=finished||run.Gate!=LocalOzmaGuide.Gate||!run.DungeonCleared
-                ||context.Snapshot.Get<LocalRaidState>()?.Guide.LastRun!=finished||assets?.Receipts.ContainsKey(LocalOzmaRun.Key(finished))!=true))
+            &&(finished==Guid.Empty||run.RunId!=finished||!LocalRaid.IsGate(run.Gate)||!run.DungeonCleared
+                ||context.Snapshot.Get<LocalRaidState>()?.LastRun!=finished||assets?.Receipts.ContainsKey(LocalRaid.ClearKey(run))!=true))
             return Result(LocalRevivalStatus.Ignored,"Obsolete raid return");
         if(command is (LocalDungeonReturnCommand or LocalDungeonSelectionReturnCommand) && LocalEntryRules.Owns(account,context.SessionId)
             && run.Phase==LocalDungeonPhase.Idle && context.Snapshot.Get<LocalTownRecovery>() is {} pendingReturn && pendingReturn.Current(account))
@@ -177,7 +178,8 @@ public sealed class LocalRevivalExecutor(ILocalAssetsStore store,ICommandExecuto
             catch(InvalidDataException ex){return Result(LocalRevivalStatus.Rejected,ex.Message);}
             return Result(LocalRevivalStatus.Ignored,"Late player death after committed settlement");
         }
-        if((run.Definition?.Id==LocalWisdomRules.Dungeon||LocalRubyCurse.Supported(run.Definition?.Id??0))
+        if((run.Definition?.Id==LocalWisdomRules.Dungeon||LocalRubyCurse.Supported(run.Definition?.Id??0)
+                ||run.Gate==LocalSirocoChallenge.Gate)
             &&run.DungeonCleared&&command is LocalPlayerDeathCommand wisdomDeath)
         {
             if(wisdomDeath.RelatedActor!=0&&wisdomDeath.RelatedActor!=account.Selected!.Id)
@@ -186,11 +188,15 @@ public sealed class LocalRevivalExecutor(ILocalAssetsStore store,ICommandExecuto
             try
             {
                 if(LocalRubyCurse.Supported(run.Definition?.Id??0))_=LocalRubyCurse.RequireClear(account,assets,run);
+                else if(run.Gate==LocalSirocoChallenge.Gate)_=LocalSirocoChallenge.RequireClear(account,assets,run);
                 else LocalWisdomRules.RequireClear(account,assets,run);
             }
             catch(InvalidDataException ex){return Result(LocalRevivalStatus.Rejected,ex.Message);}
             return Result(LocalRevivalStatus.Ignored,"Late player death after committed special clear");
         }
+        if(LocalRaid.IsGate(run.Gate)&&run.DungeonCleared&&command is LocalPlayerDeathCommand
+            &&context.Snapshot.Get<LocalRaidState>()?.LastRun==run.RunId&&assets?.Receipts.ContainsKey(LocalRaid.ClearKey(run))==true)
+            return Result(LocalRevivalStatus.Ignored,"Late player death after committed raid clear");
         long now=(clock??Stopwatch.GetTimestamp)();
         if(command is LocalDeathExpiryCommand expiry && (expiry.Run!=run.RunId||expiry.Cycle!=run.DeathCycle||!LocalRevivalRules.Due(run,now,Stopwatch.Frequency)))
             return Result(LocalRevivalStatus.Ignored);
@@ -217,6 +223,10 @@ public sealed class LocalRevivalExecutor(ILocalAssetsStore store,ICommandExecuto
                 if(LocalRubyCurse.Supported(run.Definition!.Id))return Result(LocalRevivalStatus.Rejected,"Ruby PVF prohibits coin revival");
                 if(revive.Target!=character.Id)return Result(LocalRevivalStatus.Rejected,"Revival target is not the current player");
                 if(run.Death is null)return Result(run.LastRevived?LocalRevivalStatus.Replay:LocalRevivalStatus.Rejected,"Player is not dead");
+                if(run.Gate==LocalSirocoRun.Gate&&run.DeathCycle>(run.Definition.Id>=100000387?4:6))
+                    return Result(LocalRevivalStatus.Rejected,"Siroco raid revival limit reached");
+                if(run.Gate==LocalSirocoChallenge.Gate&&run.DeathCycle>LocalSirocoChallenge.Coins)
+                    return Result(LocalRevivalStatus.Rejected,"Siroco challenge revival limit reached");
                 if(LocalRevivalRules.Due(run,now,Stopwatch.Frequency))goto default;
                 if(assets.Coin<=0)return Result(LocalRevivalStatus.Rejected,"No revival coin");
                 nextAssets=LocalAssetMutations.PlanChange(account,assets,[],[],new(Coin:-1),new($"revive:{run.RunId:N}:{run.DeathCycle}",run.Death.Input,"coin:-1;hp/mp:maximum"));
@@ -239,20 +249,42 @@ public sealed class LocalRevivalExecutor(ILocalAssetsStore store,ICommandExecuto
                 nextRun=LocalDungeonState.Empty;status=LocalRevivalStatus.Returned;
                 progression=progression with {Hp=checked((uint)character.Stats.Get("hp_max")),Mp=checked((uint)character.Stats.Get("mp_max"))};break;
         }
+        if(status==LocalRevivalStatus.Returned&&command is LocalDungeonReturnCommand {TournamentItems:{} tournamentItems})
+        {
+            // Both C42 and C72 return through this transaction. A preview never issues a reward.
+            assets=nextAssets=await store.ReadAssetsAsync(account,token);
+            try
+            {
+                if(assets.Receipts.ContainsKey(LocalTournamentRules.ClaimKey(run)))
+                    LocalTournamentRules.RequireClaim(account,assets,run);
+                else
+                    (character,nextAssets)=LocalTournamentRules.PlanClaim(account,assets,run,tournamentItems,0,
+                        LocalTournamentRules.Proof(account,assets,run));
+            }
+            catch(InvalidDataException error){return Result(LocalRevivalStatus.Rejected,error.Message);}
+        }
         var nextCharacter=character with {Revision=checked(character.Revision+1),State=status==LocalRevivalStatus.Returned?(byte)0:character.State,
             Gameplay=character.Gameplay with {Progression=progression,
-                // Every currently admitted potion omits cooltime maintenance;
-                // its native default is 0/0/0. N32 state1 invokes maintenance1.
                 // Clear only with the committed revival, never a death report,
                 // refused/replayed revive, or an unproved town/floor event.
-                PotionCooldowns=status==LocalRevivalStatus.Revived?ImmutableDictionary<string,long>.Empty:character.Gameplay.PotionCooldowns}};
-        var write=await store.PrepareGameplayChangeAsync(account,assets,nextCharacter,nextAssets,token);
+                PotionCooldowns=status==LocalRevivalStatus.Revived
+                    ?LocalExperienceItemRules.RevivalCooldowns(character.Gameplay):character.Gameplay.PotionCooldowns}};
+        bool sirocoReturn=status==LocalRevivalStatus.Returned&&run.Gate==LocalSirocoChallenge.Gate&&run.DungeonCleared
+            &&run.Definition?.Id==LocalSirocoChallenge.Last;
+        if(sirocoReturn)nextCharacter=nextCharacter with {Town=40,Area=3,X=925,Y=158};
+        var write=sirocoReturn?await store.PrepareSirocoReturnAsync(account,assets,nextCharacter,run,token)
+            :await store.PrepareGameplayChangeAsync(account,assets,nextCharacter,nextAssets,token);
         var pending=status==LocalRevivalStatus.Returned?new LocalTownRecovery(account.OwnerGuid,account.Epoch,character.Id,run.RunId)
         {
             TutorialReturn=command is LocalDungeonReturnCommand {Expired:false} && run.Gate==LocalTutorialRules.Gate
                 && character.Gameplay.Tutorial is {Completed:false} opening && run.Definition?.Id==opening.Dungeon
         }:null;
-        try{LocalPreparedGameplayProof.Validate(write,account,assets,nextCharacter,nextAssets);
+        try
+        {
+            if(nextCharacter.Gameplay.Mailbox==account.Selected!.Gameplay.Mailbox)
+                LocalPreparedGameplayProof.Validate(write,account,assets,nextCharacter,nextAssets);
+            else LocalCommerceExecutor.ValidatePrepared(account,assets,nextCharacter,
+                LocalBattlePassGameplayProgress.Normalize(write,account,assets,nextCharacter,nextAssets),write.ProposedAccount,write.ProposedAssets);
             bool deathReturn=status==LocalRevivalStatus.Returned&&run.Death is not null;
             bool failedRun=status==LocalRevivalStatus.Returned&&!run.DungeonCleared;
             return new("LocalRevival",Prepared:new Prepared(write,nextRun,status,pending,account,assets,run,false,

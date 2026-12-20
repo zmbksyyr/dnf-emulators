@@ -61,7 +61,10 @@ internal sealed class LocalMainlineDungeonCatalog
     internal bool Contains(int gate,uint id)=>_gates.TryGetValue(gate,out var rows)&&rows.Any(row=>row.Dungeon==id);
     private bool Qualified(ushort id,LocalCharacter character)=>_quests.Get(id) is {} quest
         &&_questHashes.GetValueOrDefault(id)==quest.Hash&&LocalQuestsRules.IsCurrentDungeonCandidate(character,quest,_quests)
-        &&(id!=LocalWeiyangStory.Quest||character.Gameplay.Quests.Active[id].Remaining is [1]);
+        &&(id is not (LocalWeiyangStory.Quest or 6371 or >=6069 and <=6071 or 12213 or 12214 or 12216)
+            ||character.Gameplay.Quests.Active[id].Remaining is [1])
+        &&(id is not (>=6069 and <=6071)||_dungeons.TryGetValue(100000005,out var stories)
+            &&stories.Any(d=>d.MazeIndex==id-6069&&d.Start.CinematicDestroys is [{Index:0,TriggerIndex:null} rule]&&rule.Movie==13705+id-6069));
     private bool GateAllowed(int gate,uint id,LocalCharacter character)=>character.Gameplay.Initialized
         &&_gates.TryGetValue(gate,out var rows)&&rows.Any(row=>row.Dungeon==id&&(row.InProgress
             ?Qualified((ushort)row.Quest,character):row.Quest==-1||character.Gameplay.Quests.Cleared.GetValueOrDefault((ushort)row.Quest)!=0));
@@ -91,16 +94,22 @@ internal sealed class LocalMainlineDungeonCatalog
         }
         return mazes.FirstOrDefault(d=>d.QuestConnections.IsEmpty&&character.Level>=d.MinimumLevel);
     }
-    internal LocalDungeonDefinition? Get(int gate,uint id,LocalCharacter character,uint hint,ImmutableArray<ushort> eligible,byte difficulty)
+    internal LocalDungeonDefinition? Get(int gate,uint id,LocalCharacter character,uint hint,ImmutableArray<ushort> eligible,byte difficulty,uint seed=0)
     {
         var selected=Get(gate,id,character,hint,eligible);
         if(selected is null)return null;
         if(id==233&&hint==3778&&difficulty==0)return selected;
+        if(selected.QuestConnections.IsEmpty&&HasOrdinaryVariants(id))
+        {
+            var pool=_dungeons[id].Where(d=>d.QuestConnections.IsEmpty&&character.Level>=d.MinimumLevel).ToArray();
+            selected=pool[seed%(uint)pool.Length];
+        }
         // A quest maze keeps its own fixed difficulty and cannot fall back to
         // an ordinary maze merely because a requested difficulty differs.
         if(selected.SelectableDifficulties.IsEmpty)return selected.Difficulty==difficulty?selected:null;
         return selected.SelectableDifficulties.Contains(difficulty)?selected with {Difficulty=difficulty}:null;
     }
+    private static bool HasOrdinaryVariants(uint id)=>id is 50 or 86 or 92 or 291100319;
     private static ImmutableArray<byte> OrdinaryDifficulties(string text)
     {
         var blocks=LocalGameplayResourceText.Blocks(text,"difficulty level");
@@ -124,7 +133,7 @@ internal sealed class LocalMainlineDungeonCatalog
         // Explicit quest subsets and legacy exclusions change the prepared gates
         // and maze graph even when the archive itself is the same.
         string key=Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(
-            new {Quests=questRows,Legacy=legacy.Order().ToArray(),WeiyangStory=1,RubyEpisode=1,SoldorosEpisode=1},SnapshotJson)));
+            new {Quests=questRows,Legacy=legacy.Order().ToArray(),WeiyangStory=1,RubyEpisode=1,SoldorosEpisode=1,GhentEmergency=1,AbaddonStory=1,DarkDimensionStory=1,OrdinaryVariants=1},SnapshotJson)));
         return resources.Cached("mainline-dungeon-catalog",key,()=>new CachedMainline(PrepareCore(resources,quests,legacy,questRows)))
             .Value.Bind(quests);
     }
@@ -166,6 +175,30 @@ internal sealed class LocalMainlineDungeonCatalog
         IncludeWisdomIntroduction(quests,mainline,mainlineQuests);
         IncludeRubyEpisode(quests,mainline,mainlineQuests);
         IncludeSoldorosEpisode(quests,mainline,mainlineQuests);
+        // The story at gate 187 and the repeatable dungeon at gate 188 share a display name.
+        foreach(var row in DarkDimensionStory)
+        {
+            if(quests.Get(row.Quest) is not {UnsupportedReason:null,Grade:"episode",Kind:LocalQuestKind.ClearMap,
+                Subtype:-1,MinimumLevel:100,DestinationDungeons:[var dungeon],Data:[var target],Required:[[var previous]]}
+                ||dungeon!=row.Dungeon||target!=row.Target||previous!=row.Quest-1)continue;
+            mainline.Add(row.Dungeon);mainlineQuests.Add(row.Quest);
+        }
+        // Separate story scenes unlock the five prisons only after the last quest is claimed.
+        for(ushort id=6069;id<=6071;id++)
+        {
+            if(quests.Get(id) is not {UnsupportedReason:null,Grade:"episode",Kind:LocalQuestKind.ClearMap,
+                Subtype:-1,MinimumLevel:95,DestinationDungeons:[100000005]} task
+                ||!task.Data.SequenceEqual([100000155+id-6069])
+                ||(id==6069?!task.Required.IsEmpty:task.Required is not [[var previous]]||previous!=id-1))continue;
+            mainline.Add(100000005);mainlineQuests.Add(id);
+        }
+        // Emergency is a standalone episode. World 12 also lists other stories under 5107.
+        if(quests.Get(6371) is {UnsupportedReason:null,Grade:"episode",Kind:LocalQuestKind.ClearMap,
+                Subtype:-1,MinimumLevel:90,Data:[35916],DestinationDungeons:[5107],Required:[[6370]]})
+        {
+            mainline.Add(5107);
+            mainlineQuests.Add(6371);
+        }
         // 8720 is a side quest. Its sole world-map selector owns the link;
         // the fixed story maze itself has no [quest connection] block.
         if(quests.Get(LocalWeiyangStory.Quest) is {UnsupportedReason:null,Grade:"side",Kind:LocalQuestKind.ClearMap,
@@ -192,6 +225,12 @@ internal sealed class LocalMainlineDungeonCatalog
             new LocalMonsterObjectTypes(resources,monsters.Entries).Lookup,optionalLoop,
             definition=>new LocalDungeonCinematicBindings(resources).BindWeiyang(definition));
     }
+    private static readonly (ushort Quest,uint Dungeon,int Maze,uint Start,uint Target,int Rooms)[] DarkDimensionStory=
+    [
+        (12213,100000286,0,100000976,100000980,5),
+        (12214,100000286,1,100000981,100000987,7),
+        (12216,100000287,0,100000988,100000995,6)
+    ];
     // Erika's episode takes place in town75. The four single-room story mazes
     // use one selector ID and are outside the epic dependency closure.
     private const uint SoldorosTower=100000004;
@@ -295,6 +334,10 @@ internal sealed class LocalMainlineDungeonCatalog
             try
             {
                 var rows=LocalDungeonCatalog.ParseSkySelector(text).Where(row=>wanted.Contains(row.Dungeon)
+                    &&(row.Dungeon is not (100000286 or 100000287)||gate==187&&row.InProgress
+                        &&DarkDimensionStory.Any(d=>d.Dungeon==row.Dungeon&&d.Quest==row.Quest&&mainlineQuests.Contains(d.Quest)))
+                    &&(row.Dungeon!=100000005||gate==100&&row.InProgress&&row.Quest is >=6069 and <=6071&&mainlineQuests.Contains((ushort)row.Quest))
+                    &&(row.Dungeon!=5107||gate==12&&row.InProgress&&row.Quest==6371&&mainlineQuests.Contains(6371))
                     &&(row.Dungeon!=SoldorosTower||gate==156&&row.InProgress&&row.Quest is >=6062 and <=6065
                         &&mainlineQuests.Contains((ushort)row.Quest))
                     &&(row.Dungeon!=RubyEpisode||gate==LocalRubyCurse.Gate&&row.InProgress&&row.Quest is >=12404 and <=12406
@@ -317,7 +360,7 @@ internal sealed class LocalMainlineDungeonCatalog
                 string connection=Regex.Match(mazes[maze],@"(?ms)^\[quest connection\]\s*(.*?)(?=^\[|\z)").Groups[1].Value;
                 var values=Regex.Matches(connection,@"-?\d+").Select(m=>int.Parse(m.Value,CultureInfo.InvariantCulture)).ToArray();
                 var linked=values.Skip(1).Where((_,at)=>at%2==0).Where(q=>q is >0 and <30000&&mainlineQuests.Contains((ushort)q)).Select(q=>(ushort)q).ToArray();
-                if(values.Length==0&&ordinary||values.Length>0&&linked.Length==0)continue;
+                if(values.Length==0&&ordinary&&!HasOrdinaryVariants(id)||values.Length>0&&linked.Length==0)continue;
                 try
                 {
                     foreach(ushort q in linked)if(quests.Get(q) is not {} task||task.UnsupportedReason is not null)
@@ -325,6 +368,27 @@ internal sealed class LocalMainlineDungeonCatalog
                     var definition=LocalDungeonCatalog.ParseDefinition(id,text,readMap,knownMonster,maze,mainline:true,knownAic:knownAic,objectTypes:objectTypes)
                         ??throw new InvalidDataException("Mainline maze is missing");
                     if(id==SoldorosTower)RequireSoldorosEpisode(definition,gates[156]);
+                    if(id is 100000286 or 100000287)
+                    {
+                        var story=DarkDimensionStory.SingleOrDefault(d=>d.Dungeon==id&&d.Maze==maze);
+                        if(story.Quest==0||definition.MinimumLevel!=96||definition.BasisLevel!=100||definition.Difficulty!=0
+                            ||definition.StoryExperience?.BonusPercents.Length!=1
+                            ||!gates[187].Any(row=>row.Dungeon==id&&row.Quest==story.Quest)
+                            ||!definition.QuestConnections.SetEquals([story.Quest])||definition.Rooms.Length!=story.Rooms
+                            ||definition.Start.MapId!=story.Start||!definition.Rooms.Any(room=>room.X==definition.BossX
+                                &&room.Y==definition.BossY&&room.MapId==story.Target))
+                            throw new InvalidDataException("Dark Dimension episode does not match its selector, quest or target room");
+                        // Story mode declares one difficulty. Free-play flags would allow invalid story reward indices.
+                        definition=definition with {SelectableDifficulties=[]};
+                    }
+                    if(id==100000005&&(maze>2||definition.MinimumLevel!=95||definition.Difficulty!=0
+                        ||!definition.QuestConnections.SetEquals([(ushort)(6069+maze)])||definition.Rooms.Length!=1
+                        ||definition.Start.MapId!=100000155+maze||definition.Start.Monsters is not [{Code:107009972,Type:3,Level:95,Dummy:true,BlocksRoom:true}]))
+                        throw new InvalidDataException("Abaddon story maze does not match its quest and cinematic actor");
+                    if(id==5107&&(maze!=0||definition.MinimumLevel!=90||definition.Difficulty!=0
+                        ||!definition.QuestConnections.SetEquals([6371])||definition.Start.MapId!=35909
+                        ||definition.Rooms.Length!=8||!definition.Rooms.Any(room=>room.X==definition.BossX&&room.Y==definition.BossY&&room.MapId==35916)))
+                        throw new InvalidDataException("Ghent emergency must match quest6371 and its target room");
                     if(id==RubyEpisode&&(maze>2||definition.MinimumLevel!=100||definition.Difficulty!=0
                         ||!definition.QuestConnections.SetEquals([(ushort)(12404+maze)])||definition.Rooms.Length!=4
                         ||!definition.Rooms.Any(room=>room.X==definition.BossX&&room.Y==definition.BossY

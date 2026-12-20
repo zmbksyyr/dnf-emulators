@@ -94,7 +94,8 @@ internal static class SkillMaterialConsumptionTests
         f.Sql("DROP TRIGGER fail_skill_material");
         await Send(Body(),91);
         Check.Bytes(Convert.FromHexString("010D0000000800120708EF02100218021800"),frames[0].Body);
-        Check.True(frames.Select(p=>p.Opcode).SequenceEqual(new ushort[]{18,13}));
+        Check.True(frames.Select(p=>p.Opcode).SequenceEqual(new ushort[]{18,14}));
+        Check.Bytes(LocalAssetsPackets.OrdinaryBagDelta(null,[LocalAssetsModule.ItemView(f.Assets.Items.Single())],[]),frames[1].Body);
         Check.Equal(3u,LocalItemRules.All(f.Assets).Single().Count);Check.Equal(1,Progress());
         var accepted=f.Assets;await Send(Body(),91);Check.True(LocalItemRules.SameAssets(accepted,f.Assets));Check.Equal(1,Progress());
         foreach(var invalid in new[]{Body(9),Body(0),Body()[..^1].Append((byte)0).ToArray(),
@@ -105,6 +106,8 @@ internal static class SkillMaterialConsumptionTests
         await Send(Body(),93);Check.Bytes(LocalInventoryDiscardPackets.Rejected(),frames.Single().Body);
         await session.SubmitAsync(new Set(f.Account,f.Assets,run));
         await Send(Body(3),94);Check.Equal(0,LocalItemRules.All(f.Assets).Length);Check.Equal(2,Progress());
+        Check.True(frames.Select(p=>p.Opcode).SequenceEqual(new ushort[]{18,14}));
+        Check.Bytes(LocalAssetsPackets.OrdinaryBagDelta(null,[],[367]),frames[1].Body);
         var empty=f.Assets;await Send(Body(3),94);Check.True(LocalItemRules.SameAssets(empty,f.Assets));Check.Equal(2,Progress());
         Check.Equal(before.Gold,f.Assets.Gold);Check.Equal(before.Cera,f.Assets.Cera);
         var old=f.Account;await f.Reconnect(Guid.NewGuid());Check.Equal(0,LocalItemRules.All(f.Assets).Length);Check.Equal(2,Progress());

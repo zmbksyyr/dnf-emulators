@@ -19,7 +19,7 @@ public sealed partial class LocalEquipmentCraftCatalog
             try
             {
                 string text=_resources.Text(path);
-                var ticket=ParseTicket(id,path,text);
+                var ticket=MayBeTicket(text)?ParseTicket(id,text,_resources.Hash(path)):null;
                 ticket=ticket is null?RegisteredBook(id,path,text):ticket.Kind==LocalEquipmentTicketKind.Book?AttachRegistration(ticket):ticket;
                 // Cache negative results for ordinary NPC materials as well.
                 next[id]=ticket;
@@ -28,18 +28,26 @@ public sealed partial class LocalEquipmentCraftCatalog
         }
         _tickets=next.ToImmutable();
     }
-    private LocalEquipmentTicketDefinition? ParseTicket(uint id,string path,string text)
+    private static bool MayBeTicket(string text)=>text.Contains("reinforcement ticket]",StringComparison.Ordinal)
+        ||text.Contains("portable ",StringComparison.Ordinal)||text.Contains("[amplification random value]",StringComparison.Ordinal)
+        ||text.Contains("[enchant random]",StringComparison.Ordinal);
+
+    public static LocalEquipmentTicketDefinition? ParseTicket(uint id,string text,string hash)
     {
-        if(!text.Contains("reinforcement ticket]",StringComparison.Ordinal) && !text.Contains("portable ",StringComparison.Ordinal)
-            && !text.Contains("[amplification random value]",StringComparison.Ordinal))return null;
+        if(!MayBeTicket(text))return null;
         var script=CraftScript(text);
         var actions=script.Fields.Where(f=>f.Name is "equipment reinforcement ticket" or "equipment amplify reinforcement ticket"
             or "equipment separate reinforcement ticket" or "amplification random value" or "action type").ToArray();
+        if(script.Fields.Any(field=>field.Name=="enchant random"))
+        {
+            if(actions.Length!=0)throw new InvalidDataException("Mixed random ticket actions");
+            return ReadRandomTicket(id,script,hash);
+        }
         if(actions.Length==0)return null;
         if(actions.Length!=1)throw new InvalidDataException("Stackable item mixes equipment ticket resources");
         var action=actions[0];
         if(action.Name!="amplification random value")
-            return ReadConsumable(id,script,action,_resources.Hash(path));
+            return ReadConsumable(id,script,action,hash);
         var tokens=CraftTokens(action.Value);
         if(tokens.Length<2 || tokens.Length%2!=0 || tokens.Length>64)
             throw new InvalidDataException("Amplification book random values require pairs");
@@ -50,7 +58,37 @@ public sealed partial class LocalEquipmentCraftCatalog
             if(value<1 || weight==0)throw new InvalidDataException("Amplification book random value is unsupported");
             values.Add((value,weight));
         }
-        return new(id,LocalEquipmentTicketKind.Book,0,values.MoveToImmutable(),_resources.Hash(path));
+        return new(id,LocalEquipmentTicketKind.Book,0,values.MoveToImmutable(),hash);
+    }
+    private static LocalEquipmentTicketDefinition ReadRandomTicket(uint id,GiftResourceScript script,string hash)
+    {
+        // The unsealed variants have a single counted (level, weight) table.
+        // A different er_seal policy needs its own binding checks.
+        if(script.Section("stackable type")!="`[etc]` 1"||script.Section("er_seal")!="0"
+            ||script.Section("usable job")!="`[all]`"||script.Fields.Count(f=>f.Name=="enchant random")!=1
+            ||script.Fields.Count(f=>f.Name=="/enchant random")!=1
+            ||script.Fields.Any(f=>f.Name is "action usable place" or "action usable server type" or "check usable itemlevel"
+                or "possible equipment part" or "unused rarity" or "possible job and grow type" or "reinforcement usable item list" or "stackable action limit index"))
+            throw new InvalidDataException("Unsupported random reinforcement restrictions");
+        var values=CraftTokens(script.Section("er_enchant"));
+        if(values.Length<3||values.Length!=1+2*CraftInt(values[0],32))
+            throw new InvalidDataException("Invalid random reinforcement count");
+        var levels=ImmutableArray.CreateBuilder<(int,int)>();
+        for(int i=1;i<values.Length;i+=2)
+        {
+            int level=CraftInt(values[i],31),weight=CraftInt(values[i+1],100000);
+            if(level==0||weight==0)throw new InvalidDataException("Invalid random reinforcement pair");
+            levels.Add((level,weight));
+        }
+        var rarities=CraftTokens(script.Section("er_grade")).Select(v=>CraftInt(v,7)).ToImmutableHashSet();
+        int slot=CraftInt(script.Section("er_slot"),6);
+        if(rarities.IsEmpty||slot is not (0 or 1 or 2 or 3 or 6))throw new InvalidDataException("Invalid random reinforcement targets");
+        return new(id,LocalEquipmentTicketKind.Reinforce,0,levels.ToImmutable(),hash)
+        {
+            RandomSlot=slot,RandomRarities=rarities,
+            MinimumCharacterLevel=script.Section("minimum level").Length==0?1:CraftScalar(script,"minimum level",100),
+            MaximumCharacterLevel=script.Section("maximum level").Length==0?100:CraftScalar(script,"maximum level",100)
+        };
     }
     private static LocalEquipmentTicketDefinition? ReadConsumable(uint id,GiftResourceScript script,GiftResourceScript.Field action,string hash)
     {
@@ -65,6 +103,8 @@ public sealed partial class LocalEquipmentCraftCatalog
                 case "`[portable upgrade]`":case "`[new portable upgrade]`":kind=LocalEquipmentTicketKind.PortableReinforce;break;
                 case "`[portable amplify]`":case "`[new portable amplify]`":kind=LocalEquipmentTicketKind.PortableAmplify;break;
                 case "`[portable genuine damage upgrade upgrede]`":kind=LocalEquipmentTicketKind.PortableForge;break;
+                case "`[portable inherit]`":kind=LocalEquipmentTicketKind.PortableInherit;break;
+                case "`[portable texture change]`":kind=LocalEquipmentTicketKind.PortableTextureChange;break;
                 default:return null;
             }
             int expected=kind==LocalEquipmentTicketKind.PortableForge?1:tokens[0].StartsWith("`[new ",StringComparison.Ordinal)?4:3;
@@ -84,7 +124,7 @@ public sealed partial class LocalEquipmentCraftCatalog
             };
             if(script.Section("stackable type")!="`[etc]` 1" || tokens.Length!=4 || tokens[2]!="`fixed`" || tokens[3]!="-1")
                 throw new InvalidDataException("Equipment ticket requires an unambiguous fixed level");
-            level=CraftInt(tokens[0],kind==LocalEquipmentTicketKind.Forge?8:13);
+            level=CraftInt(tokens[0],kind==LocalEquipmentTicketKind.Forge?8:31);
             chance=CraftInt(tokens[1],100);
             if(level<1 || chance<1)throw new InvalidDataException("Invalid equipment ticket level or success rate");
         }

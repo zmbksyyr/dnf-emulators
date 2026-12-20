@@ -47,7 +47,8 @@ public sealed partial class SqliteStateStore:ILocalPeriodConnectionStore
             FenceAssets(current,account);
             var sql=new Db(db,tx);
             long uid=AdventureUid(sql,current.Account);
-            var state=ParsePeriodConnection(uid,AdventureDoc(sql,uid,"period_connection"));
+            string? raw=AdventureDoc(sql,uid,"period_connection");
+            var state=IncludeOnlineTime(current,ParsePeriodConnection(uid,raw),raw);
             token.ThrowIfCancellationRequested();
             tx.Commit();
             return state;
@@ -61,6 +62,40 @@ public sealed partial class SqliteStateStore:ILocalPeriodConnectionStore
         if(_playersRoot==null)throw new InvalidDataException("Period connection requires a players database");
         plan.Validate();
         return PrepareGameplayChangeCore(account,before,account.Selected!,plan.Assets,null,token,periodConnection:plan);
+    }
+
+    // One anchor per selected account. Reading status does not dirty a page.
+    // A new lease always starts a new clock, so offline time is never counted.
+    private LocalPeriodConnectionState IncludeOnlineTime(LocalAccountSnapshot account,LocalPeriodConnectionState state,string? raw)
+    {
+        if(account.Selected is null||raw is null||JsonNode.Parse(raw)?["S9Online"] is not JsonObject anchor
+            ||anchor["Owner"]?.GetValue<string>()!=account.OwnerGuid.ToString("N")
+            ||anchor["Epoch"]?.GetValue<long>()!=account.Epoch||anchor["From"]?.GetValue<long>() is not long from)
+            return state;
+        long seconds=Math.Max(0,(OnlineClock.GetTimestamp()-from)/OnlineClock.TimestampFrequency);
+        return state with {OnlineSeconds=Math.Min(uint.MaxValue,state.OnlineSeconds+seconds),
+            OnlineThrough=from+seconds*OnlineClock.TimestampFrequency};
+    }
+
+    private void ChangeOnlineSession(SqliteConnection db,SqliteTransaction tx,LocalAccountSnapshot account,bool start)
+    {
+        if(db is not NativeStorageSql.PlayersConnection||account.Selected is null)return;
+        var sql=new Db(db,tx);
+        long uid=AdventureUid(sql,account.Account);
+        string? raw=AdventureDoc(sql,uid,"period_connection");
+        var doc=raw is null?new JsonObject():JsonNode.Parse(raw) as JsonObject
+            ??throw new InvalidDataException("Invalid period_connection document");
+        if(start)
+            doc["S9Online"]=new JsonObject {["Owner"]=account.OwnerGuid.ToString("N"),["Epoch"]=account.Epoch,
+                ["From"]=OnlineClock.GetTimestamp()};
+        else
+        {
+            var state=IncludeOnlineTime(account,ParsePeriodConnection(uid,raw),raw);
+            if(state.OnlineThrough is null)return;
+            doc["OnlineSeconds"]=state.OnlineSeconds;
+            doc.Remove("S9Online");
+        }
+        WritePeriodDocument(sql,uid,doc);
     }
 
     private static void SavePeriodConnection(SqliteConnection db,SqliteTransaction tx,LocalAccountSnapshot current,LocalPeriodConnectionPlan plan)
@@ -80,6 +115,13 @@ public sealed partial class SqliteStateStore:ILocalPeriodConnectionStore
         doc["ClaimedMask"]=plan.After.ClaimedMask;
         doc["SignedCount"]=plan.After.SignedCount;
         doc["ObservedAt"]=plan.After.ObservedAt;
+        if(plan.Before.OnlineThrough is {} through&&doc["S9Online"] is JsonObject anchor)
+            anchor["From"]=through;
+        WritePeriodDocument(sql,uid,doc);
+    }
+
+    private static void WritePeriodDocument(Db sql,long uid,JsonObject doc)
+    {
         string updated=doc.ToJsonString();
         sql.Execute("""
             INSERT INTO native_account_doc(account_id,domain,payload,updated_utc)

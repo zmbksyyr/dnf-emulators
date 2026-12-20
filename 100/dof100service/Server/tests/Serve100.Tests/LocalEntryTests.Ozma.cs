@@ -30,7 +30,9 @@ internal static partial class LocalEntryTests
 
     internal static async Task RunOzmaGuideTcp(ILocalDungeonCatalog catalog,bool completed,bool finishGuide=false)
     {
-        await using var f=await Fixture.Create(raidChannels:true,guide:catalog,guideCombat:finishGuide);
+        long elapsed=0;
+        await using var f=await Fixture.Create(raidChannels:true,guide:catalog,guideCombat:finishGuide,
+            deathClock:()=>Interlocked.Read(ref elapsed));
         using(var seed=await Open(f))
         {
             await List(seed);await Create(seed,"GUIDE",2);
@@ -52,7 +54,7 @@ internal static partial class LocalEntryTests
         await Send(client,4,[0,0],2);await ReadExpected(client,1,4,2);await ReadExpected(client,0,1378,2);
         await Send(client,120,[],3);await ReadExpected(client,1,120,3);
         await Notices(3,376,2,2,124,9,120,22,23,53,24);
-        await Send(client,120,[],4);await ReadConfirmation(client,4);
+        await Send(client,120,[],4);await ReadConfirmation(client,4,equipmentSlotMask:19);
         var owner=f.GameSessions.Last();
         byte[] search=new byte[21];search[5]=5;search[8]=1;search[9]=7;
         await Send(client,825,search,25);Check.Bytes(new byte[12],(await ReadExpected(client,0,743,25)).Body);
@@ -88,8 +90,10 @@ internal static partial class LocalEntryTests
         await Notices(0,23,24,2,578,583,570,572,584,574,2066,1615,1330);
         Check.True(owner.Snapshot.Get<LocalRaidState>()!.Timer!.Running);
         await Send(client,15,BitConverter.GetBytes(400001554u),12);Check.Equal((byte)0,(await ReadExpected(client,1,15,12)).Body[0]);
+        await Send(client,15,new byte[4],13);Check.Equal((byte)1,(await ReadExpected(client,1,15,13)).Body[0]);
+        Check.Bytes(LocalDungeonPackets.Permissions([LocalOzmaGuide.Entrance]),(await ReadExpected(client,0,5,13)).Body);
+        await Notices(13,27);
         await Send(client,15,target,13);Check.Equal((byte)1,(await ReadExpected(client,1,15,13)).Body[0]);
-        await Notices(13,5,27);
         byte[] enter=new byte[21];target.CopyTo(enter,0);enter[9]=enter[10]=255;
         await Send(client,16,enter,14);Check.Equal((byte)1,(await ReadExpected(client,1,16,14)).Body[0]);
         await Notices(14,5,2,2,28,29,36,120,571,583,572,584,2066,1330);
@@ -105,7 +109,18 @@ internal static partial class LocalEntryTests
         Check.Equal(completed,after.Gameplay.Quests.Cleared.ContainsKey(12422));
         await Send(client,37,new byte[16],17);
         await Notices(17,37,30,120,36,3,583,572,584,2066,1330);
-        await Send(client,42,[],18);await Notices(18,23,24);
+        if(!finishGuide)
+        {
+            await Send(client,40,new byte[6],18);await Notices(18,32);
+            Check.True(owner.Snapshot.Get<LocalDungeonState>()!.Death is not null);
+            Interlocked.Exchange(ref elapsed,10*System.Diagnostics.Stopwatch.Frequency);
+            // No C41 or C42. Only the real LocalDeathLifecycle tick can return us.
+            await Notices(0,23,24,32,33,583,572,584,2066);
+            Check.True(owner.Snapshot.Get<LocalDungeonState>() is {Phase:LocalDungeonPhase.Idle,Death:null});
+            Check.True(owner.Snapshot.Get<LocalChannelState>() is {Position:{Town:98,Area:2}});
+            Check.Equal(raid.Key,owner.Snapshot.Get<LocalRaidState>()!.Key);
+        }
+        else {await Send(client,42,[],18);await Notices(18,23,24);}
         Check.True(owner.Snapshot.Get<LocalTownRecovery>()?.Current(owner.Snapshot.Get<LocalAccountSnapshot>()!)==true);
         await Send(client,35,Position(557,376),19);
         await Notices(19,2,2);

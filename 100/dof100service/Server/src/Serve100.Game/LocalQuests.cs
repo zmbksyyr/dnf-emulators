@@ -113,7 +113,10 @@ public static class LocalQuestsRules
         if(q.Kind==LocalQuestKind.UseItemAndMeetNpc&&!LocalCommunicatorRules.Supported(q))return "Communicator resources are not frozen";
         if(q.Kind==LocalQuestKind.Question&&!LocalQuestQuestions.Supported(q))return "Question has no frozen NPC choice owner";
         if(state.Cleared.GetValueOrDefault(q.Id)!=0)return "Quest is already cleared";
-        if(c.Level<q.MinimumLevel || c.Level>q.MaximumLevel || q.Job>=0&&q.Job!=c.Job
+        // The upper level limits acceptance. An already accepted side quest
+        // can still finish after a level-up during the last required run.
+        bool finishingSide=q.Grade=="side"&&state.Active.ContainsKey(q.Id);
+        if(c.Level<q.MinimumLevel || c.Level>q.MaximumLevel&&!finishingSide || q.Job>=0&&q.Job!=c.Job
             || q.Grow>=0&&q.Grow!=(c.Gameplay.Progression.GrowType&15))return "Quest level or character branch does not match";
         if(LocalQuestAdvancement.AcceptanceIssue(c,q) is {} advancement)return advancement;
         if(!q.Targets.IsEmpty&&!q.Targets.Any(t=>t.Matches(c)) || q.NonTargets.Any(t=>t.Matches(c)))return "Quest target character does not match";
@@ -167,14 +170,16 @@ public static class LocalQuestsRules
     {
         ImmutableArray<uint> remaining=q.Kind==LocalQuestKind.DuelTraining?q.Data.Take(3).Select(n=>checked((uint)n)).ToImmutableArray():q.Kind is LocalQuestKind.HuntEnemy or LocalQuestKind.HuntMonster
             ?q.Data.Chunk(q.Kind==LocalQuestKind.HuntEnemy?5:4).Select(r=>checked((uint)r[^1])).ToImmutableArray()
-            :[checked((uint)(q.Kind==LocalQuestKind.ClearCondition&&q.Subtype==11&&q.Data[2]>1?q.Data[2]:1))];
+            :[checked((uint)(q.Kind==LocalQuestKind.ClearCondition&&q.Data.Length==3&&q.Data[2]>1?q.Data[2]:1))];
         var active=new LocalActiveQuest(q.Hash,remaining,q.Kind==LocalQuestKind.DuelTraining?ImmutableHashSet.Create("duel-accept:"+Guid.NewGuid().ToString("N")):ImmutableHashSet<string>.Empty);
         ValidateActive(q,active);return active;
     }
     public static LocalCharacter Abandon(LocalCharacter c,ushort id,ILocalQuestCatalog catalog)
     {
         if(!c.Gameplay.Quests.Active.ContainsKey(id))throw new InvalidDataException("Quest is not active");
-        if(catalog.Get(id) is not {CanAbandon:true})throw new InvalidDataException("PVF quest cannot be abandoned");
+        if(catalog.Get(id) is not {} q||!q.CanAbandon&&!(q.Grade=="side"&&q.Parent==0&&q.AdvancementChain==0
+            &&q.AwakeningAward is null&&q.AcceptItems.IsEmpty))
+            throw new InvalidDataException("PVF quest cannot be abandoned");
         if(c.Gameplay.Quests.Active.Keys.Any(k=>catalog.Get(k)?.Parent==id))throw new InvalidDataException("Abandon active child quests first");
         return c with {Gameplay=c.Gameplay with {Quests=c.Gameplay.Quests with {Active=c.Gameplay.Quests.Active.Remove(id)}}};
     }
@@ -1266,7 +1271,7 @@ public sealed class LocalQuestsExecutor(ILocalAssetsStore store,ILocalQuestCatal
                     if(claimed.TpAward!=0)character=character with {Gameplay=LocalSkillBuilds.ApplyProgression(character.Gameplay,
                         character.Gameplay.Progression with {Tp=checked((ushort)(character.Gameplay.Progression.Tp+claimed.TpAward))})};
                     var growth=LocalProgressionRules.AddExperience(character.Job,level,character.Stats,character.Gameplay.Progression,
-                        LocalPremiumRules.GrowthExperience(account.Premium,quests.ExperienceReward(claimed,level),rewardTime),progression);
+                        LocalExperienceItemRules.QuestExperience(account.Premium,character,quests.ExperienceReward(claimed,level),rewardTime),progression);
                     character=character with {Level=growth.Level,Stats=growth.Stats,Gameplay=LocalSkillBuilds.ApplyProgression(character.Gameplay,growth.Progression)};
                     if(claimed.AwakeningAward is not null||!claimed.SkillEffects.IsEmpty||!claimed.CascadeClear.IsEmpty
                         ||character.Level!=level&&(character.Gameplay.Progression.GrowType&15)!=0&&skills is not null)

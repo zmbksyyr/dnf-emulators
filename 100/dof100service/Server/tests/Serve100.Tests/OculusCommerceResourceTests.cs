@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using Microsoft.Extensions.Configuration;
 using Serve100.Game;
 using Serve100.Host;
 using Serve100.Infrastructure.Resources;
@@ -184,7 +185,14 @@ internal static class OculusCommerceResourceTests
         using var effective=EffectiveConfiguration.Load(Program.Root);
         using var resources=new PvfResourceProvider(effective.PvfPath,effective.ClientProfilePath);
         var modes=new LocalOculusCatalog(resources);Check.Equal(3,modes.Prepare());
-        var catalog=new LocalCommerceCatalog(resources);catalog.Prepare();
+        var catalog=new LocalCommerceCatalog(resources);
+        bool previous=ResourcePins.Strict;
+        try
+        {
+            ResourcePins.Strict=effective.Settings.GetValue("Resources:StrictContentPins",true);
+            catalog.Prepare();
+        }
+        finally{ResourcePins.Strict=previous;}
         var items=new LocalPvfItemTemplates(resources);items.Prepare(Supported(false).Concat(Supported(true)));
         foreach(var (mode,binding) in new[]{((ushort)0,Bindings[0]),((ushort)2,Bindings[1]),((ushort)6,Bindings[2])})
         {

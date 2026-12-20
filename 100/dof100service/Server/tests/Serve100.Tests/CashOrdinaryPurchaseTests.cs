@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Collections.Immutable;
 using System.Security.Cryptography;
 using System.Text;
@@ -5,6 +6,8 @@ using Serve100.Game;
 using Serve100.Host;
 using Serve100.Infrastructure.Resources;
 using Serve100.Infrastructure.Storage;
+using Serve100.Protocol;
+using Serve100.Protocol.Native;
 
 namespace Serve100.Tests;
 
@@ -37,6 +40,8 @@ internal static class CashOrdinaryPurchaseTests
         yield return("Ordinary cash acquisition qualifies native rows without a use handler and retains all purchase exclusions",Resources);
         yield return("Ordinary cash source NPC purchase metadata requires complete materials and one verified account policy",NpcMetadata);
         yield return("Ordinary cash SQLite cart rollback complete lifetime stacking replay and reconnect",CommerceIntegrationTests.OrdinaryCashStorage);
+        yield return("Ordinary cash native 105313 delivers absolute stack then list 1 and limits",()=>CommerceIntegrationTests.OrdinaryCashNative(false));
+        yield return("Ordinary cash native business error 20 refreshes unchanged wallet but storage failure does not",()=>CommerceIntegrationTests.OrdinaryCashNative(true));
         yield return("Ordinary cash SQLite purchase ignores NPC material fees and counters while retaining complete source and replay",CommerceIntegrationTests.OrdinaryNpcMetadataStorage);
     }
     public static IEnumerable<(string,Func<Task>)> FullCases()
@@ -170,6 +175,64 @@ internal static class CashOrdinaryPurchaseTests
 
 internal static partial class CommerceIntegrationTests
 {
+    internal static async Task OrdinaryCashNative(bool reject)
+    {
+        string path=Path.Combine(Program.Work,$"cash-native-{reject}.db");await Seed(path);
+        Sql(path,"UPDATE local_entry_accounts SET cera=1000,asset_revision=asset_revision+1");
+        var store=new SqliteStateStore(path);
+        var catalog=CashOrdinaryPurchaseTests.Catalog("105313 820101 1 0 0 100 `test stack` 0 0");
+        var now=new DateTimeOffset(2026,10,17,12,0,0,TimeSpan.FromHours(8));
+        await using var owner=new GameSession(8,new LocalCommerceExecutor(store,catalog,new CashOrdinaryPurchaseTests.Items(),
+            new LocalAssetsExecutor(store,new LocalEntryExecutor(store,new Characters())),clock:()=>now));
+        await Enter(owner);await owner.SubmitAsync(new LocalAssetsReadCommand());
+        var before=owner.Snapshot.Get<LocalAssetsSnapshot>()!;
+        bool previous=NativeGameCodec.Enabled;
+        try
+        {
+            NativeGameCodec.Enabled=true;
+            var handler=LocalCommerceModule.Routes().Single(row=>row.Key.Opcode==64).Value;
+            var frames=new List<WirePacket>();
+            var context=new RouteContext(owner,(raw,_)=>
+            {
+                frames.Add(PacketCodec.Decode(raw,TransportKind.Game,PacketDirection.ServerToClient));
+                return ValueTask.CompletedTask;
+            },(_,_)=>ValueTask.CompletedTask){CashPurchaseLimits=new Dictionary<uint,uint>{{310,1}}};
+            async Task Send(ushort seq,uint sku,params ushort[] order)
+            {
+                frames.Clear();
+                byte[] body=[0,0,1,0,0,255,0,..new byte[12]];
+                BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(7),sku);
+                await handler.HandleAsync(new(TransportKind.Game,PacketDirection.ClientToServer,1,64,seq,false,body,[]),context,default);
+                Check.True(frames.Select(p=>p.Opcode).SequenceEqual(order),string.Join(",",frames.Select(p=>p.Opcode)));
+                Check.True(frames[0].Class==1 && frames.Skip(1).All(p=>p.Class==0) && frames.All(p=>p.Sequence==seq));
+            }
+            if(reject)
+            {
+                await Send(1,799999,64,53,851);
+                Check.Bytes(LocalCommercePackets.CashRejected(799999,20),frames[0].Body);
+                Check.Bytes(LocalEntryPackets.AccountWallet(before.Cera),frames[1].Body);
+                Check.Bytes(LocalCommerceModule.CashLimitsPacket(before,context.CashPurchaseLimits),frames[2].Body);
+                Sql(path,"CREATE TRIGGER reject_native_cash BEFORE INSERT ON local_item_assets BEGIN SELECT RAISE(ABORT,'test rollback'); END");
+                await Send(2,105313,64);
+                Check.Equal((byte)0,frames[0].Body[0]);
+                Check.True(LocalItemRules.SameAssets(before,await store.ReadAssetsAsync(Account(owner),default)));
+                return;
+            }
+            for(ushort seq=1;seq<=2;seq++)
+            {
+                await Send(seq,105313,64,53,524,14,13,851);
+                var saved=await store.ReadAssetsAsync(Account(owner),default);
+                var item=LocalItemRules.All(saved).Single(row=>row.Template.TemplateId==CashOrdinaryPurchaseTests.Source);
+                Check.Equal((uint)seq,item.Count);Check.Equal(before.Cera-seq*100,saved.Cera);
+                Check.Bytes(LocalCommercePackets.CashBought(105313),frames[0].Body);
+                Check.Bytes(LocalEntryPackets.AccountWallet(saved.Cera),frames[1].Body);
+                Check.Bytes(LocalAssetsPackets.OrdinaryBagUpdate(null,[LocalAssetsModule.ItemView(item)]),frames[3].Body);
+                Check.Bytes(LocalSpecialAssetsPackets.AvatarBag([]),frames[4].Body);
+                Check.Bytes(LocalCommerceModule.CashLimitsPacket(saved,context.CashPurchaseLimits),frames[5].Body);
+            }
+        }
+        finally{NativeGameCodec.Enabled=previous;}
+    }
     internal static async Task OrdinaryNpcMetadataStorage()
     {
         foreach(var policy in new[]{(Name:"daily",Text:CashOrdinaryPurchaseTests.NpcDaily),

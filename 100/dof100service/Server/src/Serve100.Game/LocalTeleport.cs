@@ -66,7 +66,7 @@ public static class LocalTeleportRules
         // Native selections supply an explicit town point; 0x7fff/0x7fff uses
         // the PVF's default arrival. Both paths keep the town catalog's eligibility.
         var returnPoint=towns.IsRoom(destination.Town,destination.Area)&&!towns.IsRoom(c.Town,c.Area)&&towns.RecordsRoomReturnFrom(c.Town,c.Area)
-            ?LocalTownRules.Point(c):c.RoomReturnPoint;
+            ?LocalTownRules.RoomOrigin(c,towns):c.RoomReturnPoint;
         var character=c with {Town=destination.Town,Area=destination.Area,X=destination.X,Y=destination.Y,Direction=destination.Direction,
             State=0,Gameplay=gameplay,RoomReturnPoint=returnPoint};
         var assets=LocalAssetMutations.PlanChange(account,before,[new(source.InstanceId,1,source)],[],new(),nextCharacter:c with {State=0,Gameplay=gameplay});

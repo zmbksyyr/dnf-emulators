@@ -106,6 +106,7 @@ public sealed partial class SqliteStateStore
                     GROUP BY account,location,slot HAVING count>1));
             """;
         if(Convert.ToInt64(await validate.ExecuteScalarAsync(token))!=0)throw new InvalidDataException("Stored asset UID/container uniqueness or stage completion failed");
+        RemoveInactiveNativeProtection(db,tx,next);
     }
     private static string AssetTable(LocalItemAsset row)=>LocalSharedMaterialRules.IsShared(row)?"local_shared_material_assets":
         row.Template.Kind==LocalItemKind.Weapon?"local_weapon_assets":"local_item_assets";

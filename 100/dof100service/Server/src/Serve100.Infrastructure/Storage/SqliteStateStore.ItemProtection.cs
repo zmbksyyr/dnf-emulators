@@ -6,36 +6,64 @@ namespace Serve100.Infrastructure.Storage;
 
 public sealed partial class SqliteStateStore
 {
-    // Native instance strings are not local GUIDs. Match the actual native
-    // row, owner and template, then verify the local data and durability too.
-    // The native writer alone controls unlock_at and state transitions.
+    // Server-authored protection follows the local item UID, not its current
+    // slot: ordinary moves and sorting rewrite the row's list/slot while
+    // retaining the same instance lock. Legacy imported native rows keep their
+    // non-GUID instance strings, so reading them uses the former slot/core
+    // identity fallback.
     private static void ReadNativeProtection(SqliteConnection db,SqliteTransaction tx,ushort character,
-        ImmutableArray<LocalWeaponAsset>.Builder weapons,ImmutableArray<LocalItemAsset>.Builder items)
+        ImmutableArray<LocalWeaponAsset>.Builder? weapons,ImmutableArray<LocalItemAsset>.Builder items)
     {
         var sql=new NativeSaveExport.Database(db,tx);
         var locks=sql.Read("""
-            SELECT p.list,p.slot,p.template,i.data,i.durability,p.state,p.sort_lock
+            SELECT p.list,p.slot,p.template,p.instance,i.data,i.durability,p.state,p.sort_lock
             FROM s9a1_roster r JOIN native_item_protection p ON p.character_id=r.native_id
-            JOIN native_item i USING(character_id,list,slot,template)
-            WHERE r.local_id=@p0 AND p.list IN (0,2,3,7,38)
-              AND (p.state<>0 OR p.sort_lock<>0)
-            """,r=>(List:r.GetInt32(0),Slot:r.GetInt32(1),Template:r.GetInt64(2),Data:r.GetInt64(3),
-                Durability:r.GetInt32(4),Protect:r.GetInt32(5)!=0,Sort:r.GetInt32(6)!=0),character)
-            .ToDictionary(p=>(p.List,p.Slot));
+            LEFT JOIN native_item i ON i.character_id=p.character_id AND i.list=p.list AND i.slot=p.slot AND i.template=p.template
+            WHERE r.local_id=@p0 AND (p.state<>0 OR p.sort_lock<>0)
+            """,r=>(List:r.GetInt32(0),Slot:r.GetInt32(1),Template:r.GetInt64(2),Instance:r.GetString(3),
+                Data:r.IsDBNull(4)?(long?)null:r.GetInt64(4),Durability:r.IsDBNull(5)?(int?)null:r.GetInt32(5),
+                Protect:r.GetInt32(6)!=0,Sort:r.GetInt32(7)!=0),character);
         if(locks.Count==0)return;
+        var byInstance=locks
+            .GroupBy(p=>p.Instance,StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(group=>group.Key,group=>group.First(),StringComparer.OrdinalIgnoreCase);
+        var legacy=locks.Where(p=>!Guid.TryParseExact(p.Instance,"N",out _)&&p.Data is not null&&p.Durability is not null)
+            .GroupBy(p=>(p.List,p.Slot,p.Template,p.Data!.Value,p.Durability!.Value))
+            .ToDictionary(group=>group.Key,group=>group.First());
         LocalItemAttributes? Overlay(LocalItemAsset row)
         {
-            if(!locks.TryGetValue((row.Location,row.Slot),out var p)||p.Template!=row.Template.TemplateId
-                ||p.Data!=(row.Template.Kind==LocalItemKind.Stackable?row.Count:row.Attributes.QualitySeed)
-                ||p.Durability!=row.Attributes.Durability)return null;
+            var data=row.Template.Kind==LocalItemKind.Stackable?row.Count:row.Attributes.QualitySeed;
+            if(!byInstance.TryGetValue(row.InstanceId.ToString("N"),out var p)
+                &&!legacy.TryGetValue((row.Location,row.Slot,(long)row.Template.TemplateId,data,row.Attributes.Durability),out p))return null;
+            if(p.Template!=row.Template.TemplateId)return null;
             var a=row.Attributes;
             return a with {Locked=a.Locked||p.Protect,NativeLockOverlay=!a.Locked&&p.Protect,NativeSortLocked=p.Sort};
         }
-        for(int i=0;i<weapons.Count;i++)
+        for(int i=0;weapons is not null&&i<weapons.Count;i++)
             if(Overlay(LocalItemRules.FromWeapon(weapons[i])) is {} weapon)
                 weapons[i]=weapons[i] with {Attributes=weapon};
         for(int i=0;i<items.Count;i++)
             if(Overlay(items[i]) is {} item)items[i]=items[i] with {Attributes=item};
+    }
+
+    // NativeSaveDeltaItems.Relocate stages native_item_protection alongside
+    // native_item at FlushPlayers. Moving it here too would apply every
+    // same-template swap twice. Until then the read-back uses the item UID,
+    // never a different UID that happens to occupy the original slot.
+    private static void RemoveInactiveNativeProtection(SqliteConnection db,SqliteTransaction tx,LocalAssetsSnapshot after)
+    {
+        if(db is not NativeStorageSql.PlayersConnection)return;
+        var sql=new NativeSaveExport.Database(db,tx);
+        if(sql.Value("SELECT native_id FROM s9a1_roster WHERE local_id=@p0",after.CharacterId) is not long native)return;
+        var rows=sql.Read("""
+            SELECT list,slot,instance FROM native_item_protection
+            WHERE character_id=@p0 AND state=0 AND sort_lock=0 AND unlock_at=0
+            """,r=>(List:r.GetInt32(0),Slot:r.GetInt32(1),Instance:r.GetString(2)),native);
+        if(rows.Count==0)return;
+        var owned=LocalItemRules.All(after).Select(row=>row.InstanceId.ToString("N")).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach(var row in rows.Where(row=>owned.Contains(row.Instance)))
+            sql.Execute("DELETE FROM native_item_protection WHERE character_id=@p0 AND list=@p1 AND slot=@p2 AND instance=@p3",
+                native,row.List,row.Slot,row.Instance);
     }
 
     // Caller already owns the asset prepared transaction and has revalidated the
@@ -69,6 +97,7 @@ public sealed partial class SqliteStateStore
                 UnlockAt:r.GetInt64(3),SortLock:r.GetInt32(4)),character,target.List,target.Slot);
         if(existing.Count==0)
         {
+            if(target.Unlock)throw new InvalidDataException("Native equipment lock row is missing");
             int state=target.Kind==LocalItemProtectionKind.EquipmentLock?1:0;
             int sort=target.Kind==LocalItemProtectionKind.PositionLock?1:0;
             sql.Execute("""
@@ -80,6 +109,15 @@ public sealed partial class SqliteStateStore
         var protection=existing.Single();
         if(protection.Template!=target.TemplateId||protection.Instance!=instance)
             throw new InvalidDataException("Existing native protection row belongs to a different item");
+        if(target.Unlock)
+        {
+            if(protection.State==0)throw new InvalidDataException("Native equipment lock state is already clear");
+            sql.Execute("""
+                UPDATE native_item_protection SET state=0,unlock_at=0
+                WHERE character_id=@p0 AND list=@p1 AND slot=@p2 AND instance=@p3 AND state<>0
+                """,character,target.List,target.Slot,instance);
+            return;
+        }
         if(protection.UnlockAt!=0||protection.State is not (0 or 1))
             throw new InvalidDataException("Pending native unlock state is not supported by B17");
         if(target.Kind==LocalItemProtectionKind.EquipmentLock)

@@ -6,6 +6,7 @@ using System.Text;
 using Microsoft.Extensions.Logging.Abstractions;
 using Serve100.Game;
 using Serve100.Host;
+using Serve100.Infrastructure.Storage;
 using Serve100.Protocol;
 
 namespace Serve100.Tests;
@@ -23,6 +24,7 @@ internal static class LocalChannelTests
     {
         yield return("Local channel catalog preserves confirmed ids and types and refuses invalid source rows",Catalog);
         yield return("Published full channel catalog lists all confirmed rows with distinct actual endpoints",FullCatalog);
+        yield return("Evildom War channel 62 real TCP admits type 54 and serves the roster",EvildomWar);
         yield return("Native channel script uses GBK labels, separate categories and real town and raid identities",NativeNames);
         yield return("Local channel directory has independent fixed byte fields and distinct actual ports",DirectoryBytes);
         yield return("Local channel endpoints reject duplicate configured ports",EndpointConfiguration);
@@ -142,6 +144,35 @@ internal static class LocalChannelTests
         Check.Equal(10003,options.AdditionalGameChannels[3]);
         Check.Equal(10011,options.AdditionalGameChannels[11]);
         return Task.CompletedTask;
+    }
+
+    private static async Task EvildomWar()
+    {
+        var catalog=LocalChannelCatalog.Read(Path.Combine(Program.Root,"Data","channel_info.etc"),publishAll:true);
+        const int id=62;
+        Check.Equal((byte)54,catalog.Entries.Single(row=>row.Id==id).Type);
+        Check.True(Encoding.GetEncoding(936).GetString(catalog.ChannelScript)
+            .Contains("62 `魔界大战` 54 `[evildom_war]` ",StringComparison.Ordinal));
+        Check.Throws<ProtocolException>(()=>LocalEntryPackets.Login(10062,62));
+        var db=new SqliteStateStore(Path.Combine(Program.Work,"evildom-war.db"));
+        await db.InitializeLocalEntryAsync(default);
+        TcpServer? listener=null;
+        using var module=new LocalEntryModule(db,catalog.ChannelScript,()=>listener!.GamePort,catalog,
+            channel=>listener!.GameChannelPort(channel));
+        var sink=new MemorySink();
+        await using var server=new TcpServer(new(){ChannelPort=0,GamePort=0,AdditionalGameChannels=new(){[id]=0}},
+            RouteRegistry.Foundation(module.Routes(),preserveEntryEvidence:false),sink,NullLogger.Instance,
+            ()=>new GameSession(8,new ChannelEntryExecutor(new LocalEntryExecutor(db,new LocalEntryTests.SyntheticTemplates()))),module);
+        listener=server;
+        await server.StartAsync();
+        using var client=new Socket(AddressFamily.InterNetwork,SocketType.Stream,ProtocolType.Tcp);
+        var port=server.GameChannelPort(id);
+        await client.ConnectAsync(IPAddress.Loopback,port);
+        var login=await LocalEntryTests.ReadExpected(client,1,1,0);
+        Check.Bytes([1,1,1,54,1],login.Body[..5]);
+        Check.Equal((uint)port,BinaryPrimitives.ReadUInt32LittleEndian(login.Body.AsSpan(22)));
+        await LocalEntryTests.List(client);
+        Check.Equal(0,sink.Count("ConnectionFailure"));
     }
 
     private static Task DirectoryBytes()

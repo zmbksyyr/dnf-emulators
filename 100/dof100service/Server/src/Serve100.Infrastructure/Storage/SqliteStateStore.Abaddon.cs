@@ -18,6 +18,7 @@ public sealed partial class SqliteStateStore
                     .Where(row=>row.Key.StartsWith("abaddon-",StringComparison.Ordinal)||row.Key.StartsWith("dungeon-death:",StringComparison.Ordinal)
                         ||row.Key.StartsWith("grief-",StringComparison.Ordinal)
                         ||row.Key.StartsWith("grave-",StringComparison.Ordinal)
+                        ||row.Key.StartsWith("siroco-attempt:",StringComparison.Ordinal)
                         ||row.Key.StartsWith("dungeon-settlement:",StringComparison.Ordinal))
                     .ToImmutableDictionary()));
             token.ThrowIfCancellationRequested();transaction.Commit();return result.MoveToImmutable();

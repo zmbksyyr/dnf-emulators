@@ -62,6 +62,9 @@ public sealed record LocalItemAttributes(uint QualitySeed,ushort Durability,byte
     public bool DisjointRestricted {get;init;}
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public bool BanTransportStone {get;init;}
+    // Using the receiver as material later can lift only the inheritance restriction.
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool InheritedTransportRestriction {get;init;}
     // Opt in only complete new acquisition. Existing opaque attributes may
     // share these bits and must not be reinterpreted or rewritten on load.
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
@@ -298,7 +301,9 @@ public static class LocalItemRules
             ||BinaryPrimitives.ReadUInt16LittleEndian(row.Raw119.AsSpan(20,2))!=row.Attributes.VisibleAmplificationValue)return false;
         var raw=row.Raw119.ToArray();Array.Clear(raw,19,3);
         var plain=row with {Attributes=row.Attributes with {AmplificationType=0,AmplificationValue=0,InitialAmplification=false},Raw119=raw.ToImmutableArray()};
-        return OrdinaryNew(plain)||LocalMythologyRules.SupportedNew(plain);
+        return OrdinaryNew(plain)||LocalMythologyRules.SupportedNew(plain)
+            ||row.Attributes.AmplificationType<=4 && (ReinforcedOrdinaryNew(plain)
+                ||row.Template.Kind==LocalItemKind.Weapon && ForgedOrdinaryNew(plain));
     }
     private static bool ReinforcedOrdinaryNew(LocalItemAsset row)=>(row.Template.PvfGiftItem
         ||row.Template.Kind==LocalItemKind.Weapon||row.Template.WornSlotIsNative)
@@ -318,7 +323,8 @@ public static class LocalItemRules
             ||row.Template.Kind is LocalItemKind.Equipment or LocalItemKind.Weapon)
         && !row.Attributes.InitialAmplification&&row.Attributes.MagicSeal is null && row.Attributes.Mythology is null && row.Detail.IsEmpty && row.Attributes.Reinforcement==0
         && row.Attributes.Forge==0 && row.Attributes.AmplificationType==0 && row.Attributes.AmplificationValue==0
-        && row.Attributes.Enchantment==0 && row.Attributes.EnchantUpgradeCount==0 && row.Attributes.Binding==(row.Template.InitialSealed?1:0) && !row.Attributes.Locked
+        && row.Attributes.Enchantment==0 && row.Attributes.EnchantUpgradeCount==0
+        && (row.Attributes.Binding==(row.Template.InitialSealed?1:0) || row.Template.InitialSealed && row.Attributes.Binding==0) && !row.Attributes.Locked
         && row.Raw119.Length==119 && row.Raw119[13]==row.Attributes.Binding
         && (row.Template.CashPackage || row.Template.CashPackageReward || row.Template.PvfGiftItem
             ? (row.Template.RelativeLifetimeSeconds>0 || row.Template.DailyDeletion || row.Template.WeeklyDeletionDay is not null || row.Template.FatigueTimeMonthlyDeletion
@@ -393,6 +399,9 @@ public static class LocalAssetMutations
             ushort last=grant.Template.AccountCommonInventory?(ushort)(LocalItemRules.CommonInventorySlotCount-1):LocalItemRules.BagLastSlot(grant.Template,before);
             uint capacity=LocalItemRules.StackCapacity(grant.Template);
             var sample=new LocalItemAsset(grant.PreserveIdentity,grant.Template,1,destination,first,grant.Attributes,raw,grant.Detail.IsDefault?[]:grant.Detail);
+            // Sealed acquisitions enter the bag already unsealed. Identity-preserving
+            // transfers keep the exact reserved instance until its first equip.
+            if(grant.PreserveIdentity==Guid.Empty)sample=LocalBindingOnWearRules.Unseal(sample);
             bool shared=LocalSharedMaterialRules.TrySlot(grant.Template.TemplateId,out ushort sharedSlot);
             if(shared){if(!LocalSharedMaterialRules.Plain(sample))throw new InvalidDataException("Shared material requires an ordinary frozen core");sample=sample with {Location=0,Slot=sharedSlot};}
             if(!LocalItemRules.ValidTemplate(grant.Template) || grant.Count==0

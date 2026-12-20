@@ -99,16 +99,17 @@ internal static class FateHostTests
             },(_,_)=>ValueTask.CompletedTask);
             WirePacket Packet(byte[] body)=>PacketCodec.Decode(PacketCodec.EncodeGame(PacketDirection.ClientToServer,1,681,47,body),
                 TransportKind.Game,PacketDirection.ClientToServer);
-            async Task Report(string hex,int trim=12)
+            async Task<string> Report(string hex,int trim=12)
             {
                 frames.Clear();
                 var body=Convert.FromHexString(hex);
                 Check.True(probe.Accepts(Packet(body))&&probe.Accepts(Packet(body[..trim])));
                 Check.True(!probe.Accepts(Packet(body[..(trim-1)]))&&!probe.Accepts(Packet([..body[..trim],1])));
-                await handler.HandleAsync(Packet(body),context,default);
+                var result=await handler.HandleAsync(Packet(body),context,default);
                 Check.True(frames.All(p=>p.Sequence==47));
+                return result.Outcome;
             }
-            await Report("4A100000000000009467226B00000000");
+            Check.Equal("LocalEvent4170Rejected",await Report("4A100000000000009467226B00000000"));
             Check.Bytes([0,1,0,0x4A,0x10,..new byte[43]],frames.Single().Body);
             await Report("4A10000001000000FC87236B00000000");
             Check.Bytes([1,0x4A,0x10,0,0,1,..new byte[42]],frames.Single().Body);
@@ -119,7 +120,7 @@ internal static class FateHostTests
             // operand block is followed by native zero padding. It must emit
             // N1982 -> N1985 -> N1983 -> ACK681 with one shared server stamp.
             var miningRequest="4A10000002000000A677256B00000000400B0000000000000000000000000000";
-            await Report(miningRequest,20);
+            Check.Equal("LocalEvent4170CollectionPreview",await Report(miningRequest,20));
             Check.True(frames.Select(p=>(p.Class,p.Opcode)).SequenceEqual(
                 new (byte,ushort)[]{(0,1982),(0,1985),(0,1983),(1,681)}));
             var stamp=BinaryPrimitives.ReadUInt32LittleEndian(frames[0].Body.AsSpan(4));
@@ -157,7 +158,7 @@ internal static class FateHostTests
             await session.SubmitAsync(new Seed4170(a,LocalDungeonState.Empty,new LocalFateState(a.OwnerGuid,a.Epoch,a.Selected!.Id,Guid.Empty,[])));
             var snapshot=session.Snapshot;
             // 校验一次新建普通频道连接的动作 0 成功回显（当前频道 19 已选角）。
-            await Report("4A100000000000009467226B00000000");
+            Check.Equal("LocalEvent4170Acknowledged",await Report("4A100000000000009467226B00000000"));
             Check.Bytes([1,0x4A,0x10,0,0,0,..new byte[42]],frames.Single().Body);
             uint due=checked((uint)DateTimeOffset.UtcNow.ToUnixTimeSeconds()-2);
             byte[] Login(uint deadline)
@@ -186,16 +187,34 @@ internal static class FateHostTests
             Check.Bytes(new byte[54],timer[14..]);
             Check.Bytes([1,0x4A,0x10,0,0,8,..new byte[42]],frames[1].Body);
             timer.AsSpan(8).CopyTo(expected.AsSpan(23));
+            const string open="4A10000001000000FC87236B00000000";
+            Check.Equal("LocalEvent4170MiningStarted",await Report(open));
+            Check.Bytes(timer[8..],frames[1].Body[23..83]);
             Check.Bytes(expected,LocalFateModule.ProjectEvent4170(session,later));
             await Report(Action8(due));Check.Equal((ushort)681,frames.Single().Opcode);
             await Report(Action8(due+1080));Check.Equal((ushort)681,frames.Single().Opcode);
             Check.Bytes(expected,LocalFateModule.ProjectEvent4170(session,later));
             Check.True(ReferenceEquals(snapshot,session.Snapshot));
             var completed=Login(due);completed[24]=5;completed.AsSpan(25,4).Clear();
+            // 020449: the second login has 2880 ore, 14 stored and one collection.
+            BinaryPrimitives.WriteUInt32LittleEndian(completed.AsSpan(8),2880);
+            BinaryPrimitives.WriteSingleLittleEndian(completed.AsSpan(19),14f);
+            completed[753]=1;
+            var prior=completed.ToArray();
             Check.Bytes(completed,LocalFateModule.ProjectEvent4170(session,completed));
+            await Report(open);
+            var refreshed=frames[1].Body.ToArray();
+            Check.True(BinaryPrimitives.ReadUInt32LittleEndian(refreshed.AsSpan(4))>=due);
+            prior.AsSpan(4,4).CopyTo(refreshed.AsSpan(4));
+            Check.Bytes(prior,refreshed);
+            Check.Bytes(prior,completed);
             await Report(Action8(due));Check.Equal((ushort)681,frames.Single().Opcode);
-            Check.Bytes(login,LocalFateModule.ProjectEvent4170(session,login));
             var next=a with {Epoch=a.Epoch+1};
+            await session.SubmitAsync(new Seed4170(next,LocalDungeonState.Empty,new LocalFateState(next.OwnerGuid,next.Epoch,next.Selected!.Id,Guid.Empty,[])));
+            await Report(open);
+            Check.Bytes(Serve100.Protocol.Native.NativeFinishedTemplates.AfterBootstrap.First(p=>p.Opcode==1981).Body[8..23],frames[1].Body[8..23]);
+            await session.SubmitAsync(new Seed4170(a,LocalDungeonState.Empty,new LocalFateState(a.OwnerGuid,a.Epoch,a.Selected!.Id,Guid.Empty,[])));
+            Check.Bytes(login,LocalFateModule.ProjectEvent4170(session,login));
             await session.SubmitAsync(new Seed4170(next,LocalDungeonState.Empty,new LocalFateState(next.OwnerGuid,next.Epoch,next.Selected!.Id,Guid.Empty,[])));
             Check.Bytes(later,LocalFateModule.ProjectEvent4170(session,later));
             await Report(Action8(due+700));Check.Equal((ushort)681,frames.Single().Opcode);
@@ -203,6 +222,13 @@ internal static class FateHostTests
             var fate=new LocalFateState(a.OwnerGuid,a.Epoch,a.Selected.Id,runId,[]){Authorized=true};
             await session.SubmitAsync(new Seed4170(a,run,fate));
             await Report("4A10000008000000643D226B00000000");Check.Equal(0,frames.Count);
+            // 20261219-020449: action 1（开始采矿）成品服 ACK 后重发 N1981；
+            // 缺了这份矿态快照客户端就停留在“开始采矿”页.
+            await Report("4A10000001000000FC87236B00000000");
+            Check.True(frames.Select(p=>(p.Class,p.Opcode)).SequenceEqual(
+                new (byte,ushort)[]{(1,681),(0,1981)}));
+            Check.Equal(952,frames[1].Body.Length);
+            Check.True(BinaryPrimitives.ReadUInt32LittleEndian(frames[1].Body.AsSpan(4))>0);
         }
         finally{Serve100.Protocol.Native.NativeGameCodec.Enabled=native;}
     }

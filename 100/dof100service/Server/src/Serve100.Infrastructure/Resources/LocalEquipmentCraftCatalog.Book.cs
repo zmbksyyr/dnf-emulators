@@ -13,7 +13,29 @@ public sealed partial class LocalEquipmentCraftCatalog
     private ImmutableDictionary<uint,AmplifyBookRegistration> _amplifyBooks=ImmutableDictionary<uint,AmplifyBookRegistration>.Empty;
     private ImmutableArray<(int Value,int Weight)> _amplifyRandomTypes=ImmutableArray<(int Value,int Weight)>.Empty;
     private int _amplifyMinimumLevel=55;
+    private ImmutableDictionary<int,float> _amplifyBases=ImmutableDictionary<int,float>.Empty;
+    private ImmutableDictionary<int,float> _amplifyRarityWeights=ImmutableDictionary<int,float>.Empty;
     private bool _amplifyPrepared;
+
+    // The identified option starts with a rarity-scaled base. The upgrade
+    // level affects a separate bonus and must not be added to this value.
+    public ushort InitialAmplificationValue(LocalItemTemplate template,byte type)
+    {
+        // GM creates the item directly. Equipment level, grade and book-use
+        // restrictions belong to in-game crafting. Rarity only scales the stat.
+        lock(_preparationGate)
+        {
+            if(!_amplifyPrepared)PrepareTickets([]);
+        }
+        if(template.Kind==LocalItemKind.Stackable || _resources.TryResolve("equipment",template.TemplateId) is not {} path
+            ||_resources.Hash(path)!=template.ResourceHash)
+            throw new InvalidDataException("装备资源不匹配，请重新选择装备。");
+        var rarityText=CommerceResourceTexts.Section(_resources.Text(path),"rarity").Trim();
+        int rarity=rarityText.Length==0?0:CraftInt(rarityText,7);
+        float value=_amplifyBases.GetValueOrDefault(type)*_amplifyRarityWeights.GetValueOrDefault(rarity);
+        if(value is <1 or >ushort.MaxValue)throw new InvalidDataException("该装备没有可用的增幅属性数据。");
+        return (ushort)value;
+    }
 
     private void PrepareAmplifyBooks()
     {
@@ -35,6 +57,7 @@ public sealed partial class LocalEquipmentCraftCatalog
         }
 
         var randomTypes=ImmutableArray.CreateBuilder<(int Value,int Weight)>();
+        var bases=ImmutableDictionary.CreateBuilder<int,float>();
         string[] data=CraftTokens(CommerceResourceTexts.Section(text,"option data"));
         if(data.Length==0 || data.Length%3!=0)
             throw new InvalidDataException("Amplification option weights require name/weight pairs");
@@ -44,6 +67,7 @@ public sealed partial class LocalEquipmentCraftCatalog
             int weight=CraftInt(data[at+1],int.MaxValue);
             if(weight<=0)throw new InvalidDataException("Amplification option weight cannot be zero");
             randomTypes.Add((type,weight));
+            bases[type]=CraftFloat(data[at+2]);
         }
         if(randomTypes.Count==0)throw new InvalidDataException("Amplification option weights are empty");
 
@@ -81,6 +105,9 @@ public sealed partial class LocalEquipmentCraftCatalog
         foreach(uint id in conflicts)registrations.Remove(id);
 
         _amplifyMinimumLevel=minimum;
+        _amplifyBases=bases.ToImmutable();
+        if(CommerceResourceTexts.Section(text,"rarity weight").Length!=0)
+            _amplifyRarityWeights=CraftNamedFloats(CraftScript(text),"rarity weight");
         _amplifyRandomTypes=randomTypes.ToImmutable();
         _amplifyBooks=registrations.ToImmutableDictionary(row=>row.Key,row=>row.Value);
     }

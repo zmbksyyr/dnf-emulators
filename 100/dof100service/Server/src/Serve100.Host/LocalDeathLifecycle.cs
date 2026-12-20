@@ -46,7 +46,7 @@ public sealed class LocalDeathLifecycle(IConnectionLifecycle inner,ILocalOculusC
             {
                 var snapshot=context.Session.Snapshot;
                 if(snapshot.Get<LocalRaidState>() is {Timer:{} raidTimer} raid&&raidTimer.Due(_time)
-                    &&(!raid.Guide.Finished||snapshot.Get<LocalDungeonState>() is {Gate:LocalOzmaGuide.Gate,DungeonCleared:true}))
+                    &&(!raid.Finished||snapshot.Get<LocalDungeonState>() is {Gate:LocalOzmaGuide.Gate or LocalSirocoRun.Gate,DungeonCleared:true}))
                 {
                     // Keep N571/board bursts contiguous with dungeon loading and town recovery.
                     await LocalRevivalModule.ProjectionGate.WaitAsync(token);

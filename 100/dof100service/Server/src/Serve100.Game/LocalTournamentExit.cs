@@ -32,7 +32,8 @@ public sealed class LocalTournamentExitExecutor(ILocalAssetsStore store,ICommand
                 return new("LocalDungeonSettlement",new LocalDungeonSettlementOutcome(LocalDungeonSettlementStatus.ExitReplay,
                     account,run,old,assets){Return=returned});
             }
-            LocalTournamentRules.RequireClaim(account,assets,run);
+            if(assets.Receipts.ContainsKey(LocalTournamentRules.ClaimKey(run)))LocalTournamentRules.RequireClaim(account,assets,run);
+            else LocalTournamentRules.Proof(account,assets,run);
             var state=new LocalDungeonSettlementState(run.Owner,run.Epoch,run.CharacterId,run.RunId,0,ResultSent:true,LayoutSent:true)
                 {TournamentExit=true};
             if(exit.Action==2)return new("LocalDungeonSettlement",new LocalDungeonSettlementOutcome(

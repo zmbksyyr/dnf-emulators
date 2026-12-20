@@ -23,8 +23,9 @@ internal static partial class PartyWorldTests
         yield return("Party world invite answer kick leader leave chat and disconnect",PartyLifecycle);
         yield return("Party world repeated C12 with a live roster never emits a failure announcement",CreateWithRoster);
         yield return("Party world C17 town and solo Fate echo before ACK without leaking to town",SelfChat);
-        yield return("Party world native C17 megaphone is refused privately without spending items",Megaphone);
+        yield return("Party world native C17 megaphone without a valid item is refused privately",Megaphone);
         yield return("Megaphone 123607 server C17 spends once and sends N118 N14 A17 to the online owner",ServerMegaphone);
+        yield return("Megaphone C17 ordinary server and channel horns validate mode, spend once and respect scope",OrdinaryMegaphones);
         yield return("Party C10 C11 and C166 preserve request identity and exclude reselected peers",SelectionGuards);
         yield return("Party dungeon forwards only newly committed C46 and C117 events after both loads",SettlementForwarding);
         yield return("Party world UDP relay endpoint table probe and forwarding",RelayAndProbe);
@@ -245,15 +246,10 @@ internal static partial class PartyWorldTests
                 Check.True(Probe(body));
                 await Dispatch(handler,sender,17,body);
                 var frames=sender.Out.Select(raw=>PacketCodec.Decode(raw,TransportKind.Game,PacketDirection.ServerToClient)).ToList();
-                Check.Equal(body[0]==13?1:2,frames.Count);
+                Check.Equal(1,frames.Count);
                 Check.True(frames[0] is {Class:1,Opcode:17,Sequence:77});
                 if(body[0]==13)Check.Bytes(Hex("00460100000000000000000000000000"),frames[0].Body);
-                else
-                {
-                    Check.Bytes(Hex("00010000000000000000000000000000"),frames[0].Body);
-                    Check.True(frames[1] is {Class:0,Opcode:488,Sequence:77});
-                    Check.Bytes(LocalServerNoticePackets.Announcement("喇叭功能尚未开放，未消耗道具。"),frames[1].Body);
-                }
+                else Check.Bytes(Hex("00010000000000000000000000000000"),frames[0].Body);
                 Check.Equal(0,other.Out.Count);Check.Equal(before,owner.Snapshot);
                 sender.Clear();
             }

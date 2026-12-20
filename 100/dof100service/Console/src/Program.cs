@@ -13,6 +13,8 @@ internal static class Program
     static int Main(string[] args)
     {
         Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+        if (args.Length > 0 && args[0] == "--npk-index")
+            return NpkIndexCache.RunCommand(args);
         var paths = AppPaths.Locate();
 
         // 进游戏时控制台用自己的 exe 以隐藏模式拉起精简启动器（独立进程，日志经 stdout 回传）：

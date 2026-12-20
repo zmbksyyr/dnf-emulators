@@ -48,7 +48,8 @@ internal static class LocalQualityBoxTests
             var values=state.Bytes();values[slot]=(byte)(7+slot);
             return new(Hash,3,values[0],values[1],values[2]);
         }
-        public LocalMythologyState? RerollAllMythology(LocalItemTemplate template,LocalMythologyState state,uint seed)=>new(Hash,3,7,8,9);
+        public LocalMythologyState? RerollAllMythology(LocalItemTemplate template,LocalMythologyState state,uint seed)=>
+            seed==8123?new(Hash,3,1,2,3):new(Hash,3,7,8,9);
     }
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
@@ -465,7 +466,7 @@ internal static class LocalQualityBoxTests
         var c=new MythicCatalog();var now=DateTimeOffset.UtcNow;
         var saved=c.Equipment with {MythologyHash=null,MythologyOptions=0};
         var next=LocalAssetsRules.PlanGrant(f.Account,f.Assets,LocalGiftBoxRules.Grant(saved,1,now,8123),
-            LocalGiftBoxRules.Grant(c.Grade,2,now));
+            LocalGiftBoxRules.Grant(c.Grade,2,now),LocalGiftBoxRules.Grant(c.Box,1,now));
         using(var writer=await f.Store.PrepareGameplayChangeAsync(f.Account,f.Assets,f.Account.Selected!,next,default))
         {writer.Commit();f.Account=writer.ProposedAccount;f.Assets=writer.ProposedAssets;}
         var before=f.Assets;var request=Request(before);long seconds=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
@@ -478,6 +479,24 @@ internal static class LocalQualityBoxTests
         var forged=LocalItemRules.WithItems(before,LocalItemRules.All(before).Select(x=>
             x.InstanceId==Target(before).InstanceId?x with {Template=saved with {MythologyHash=new string('B',64)}}:x));
         Check.Throws<InvalidDataException>(()=>LocalQualityBoxRules.Plan(f.Account,forged,request,c,seconds,9));
+        var target=Target(before);var box=Item(before,490017880);
+        var single=new LocalQualityBoxCommand(2,target.Slot,0,box.Slot,0,1826,0);
+        Check.Throws<InvalidDataException>(()=>LocalQualityBoxRules.Plan(f.Account,before,single with {Selection=3},c,seconds,9));
+        var all=LocalQualityBoxRules.Plan(f.Account,before,single with {Opcode=1733},c,seconds,9);
+        Check.Equal(new LocalMythologyState(Hash,3,7,8,9),Target(all.Assets).Attributes.Mythology);
+        var adjusted=LocalQualityBoxRules.Plan(f.Account,before,single,c,seconds,9);
+        using(var w=await f.Store.PrepareQualityBoxAsync(f.Account,before,adjusted,default))
+        {
+            LocalQualityBoxRules.ValidatePlan(f.Account,before,adjusted);
+            w.Commit();f.Account=w.ProposedAccount;f.Assets=w.ProposedAssets;
+        }
+        await f.Reconnect(Guid.NewGuid());
+        var result=Target(f.Assets);
+        Check.Equal(target.InstanceId,result.InstanceId);Check.Equal(c.Equipment,result.Template);
+        Check.Equal(target.Attributes with {Mythology=new(Hash,3,7,2,3)},result.Attributes);
+        Check.Bytes(target.Raw119.AsSpan(0,114).ToArray(),result.Raw119.AsSpan(0,114).ToArray());
+        Check.Bytes(new byte[]{7,2,3,0,0},result.Raw119.AsSpan(114,5).ToArray());
+        Check.True(!LocalItemRules.All(f.Assets).Any(x=>x.InstanceId==box.InstanceId));
     }
     private sealed record Boot(LocalAccountSnapshot Account,LocalAssetsSnapshot Assets):IModuleOutcome
     {public string Status=>"QualityBoxBoot";public ImmutableArray<IModuleState> StateChanges=>[Account,Assets];}
@@ -536,12 +555,34 @@ internal static class LocalQualityBoxTests
             mythologyText.Replace("490018223 100","490018223 10",StringComparison.Ordinal)})
             Check.Throws<InvalidDataException>(()=>LocalQualityBoxCatalog.ParseMythologySource(bad,mythologyHash));
         Check.Throws<InvalidDataException>(()=>LocalQualityBoxCatalog.ParseMythologySource(mythologyText,Hash));
+        // A missing template can be registered by an operator grant after startup.
+        const uint laterWeapon=106030623;
+        Check.True(catalog.Target(laterWeapon) is null&&catalog.TargetFacts(laterWeapon) is null);
+        items.PrepareGm(laterWeapon);
+        var productionFacts=catalog.TargetFacts(laterWeapon);
+        Check.True(productionFacts is {Rarity:4,CustomAbilityCount:2,CustomAbilityType:2});
+        Check.Equal(items.Get(laterWeapon)!,catalog.Target(laterWeapon)!);
+        foreach(uint invalid in new uint[]{0,15,490017880,uint.MaxValue})
+            Check.True(catalog.Target(invalid) is null&&catalog.TargetFacts(invalid) is null);
         var oculus=new LocalOculusBossEquipmentCatalog(pvf,items);oculus.Prepare();
         var mythicTemplate=items.PreparedTemplateIds.Select(id=>items.Get(id)!).Select(oculus.WithMythology)
             .FirstOrDefault(t=>t.MythologyHash is not null);
         Check.True(mythicTemplate is not null);
+        var late=new LocalQualityBoxCatalog(pvf);
+        Check.Equal(0,late.Prepare([],items,oculus));
+        uint mythicId=mythicTemplate!.TemplateId;
+        Parallel.For(0,32,n=>
+        {
+            if(n%2==0)Check.Equal(mythicTemplate,late.Target(mythicId));
+            var facts=late.TargetFacts(mythicId);
+            Check.True(facts is {Rarity:7}&&facts.ResourceHash==mythicTemplate.ResourceHash);
+            Check.Equal(mythicTemplate,late.Target(mythicId));
+            Check.True(ReferenceEquals(facts,late.TargetFacts(mythicId)));
+        });
         var initial=oculus.CreateMythology(mythicTemplate!,_=>0)!;Check.True(initial.Valid);
         var rerolled=oculus.RerollMythology(mythicTemplate!,initial,1,7)!;
+        Check.Equal(rerolled,late.RerollMythology(late.Target(mythicId)!,initial,1,7));
+        Check.Equal(oculus.RerollAllMythology(mythicTemplate!,initial,7),late.RerollAllMythology(late.Target(mythicId)!,initial,7));
         Check.True(rerolled.Valid);Check.Equal(initial.First,rerolled.First);Check.Equal(initial.Third,rerolled.Third);
         Check.Equal(rerolled,oculus.RerollMythology(mythicTemplate!,initial,1,7));
         Check.True(oculus.RerollAllMythology(mythicTemplate!,initial,7)!.Valid);
@@ -552,6 +593,7 @@ internal static class LocalQualityBoxTests
             Check.Throws<InvalidDataException>(()=>LocalQualityBoxCatalog.ParseSource(490000155,bad,goldHash));
         string productionPath=pvf.ReadCommerceIndex("equipment").Entries[106030623];
         var production=LocalQualityBoxCatalog.ParseTargetFacts(pvf.ReadCommerceText(productionPath),pvf.Probe(productionPath).Sha256);
+        Check.Equal(production,productionFacts);
         Check.Equal((byte)4,production.Rarity);Check.Equal((byte)2,production.CustomAbilityCount);Check.Equal((byte)2,production.CustomAbilityType);
         Check.Equal((byte)2,LocalQualityBoxCatalog.ParseTargetFacts("[rarity]\n4\n[custom ability count]\n2\n[custom ability type]\n`epic production`\n",Hash).CustomAbilityType);
         Check.Throws<InvalidDataException>(()=>LocalQualityBoxCatalog.ParseTargetFacts("[rarity]\n4\n[custom ability count]\n256\n",Hash));

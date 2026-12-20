@@ -13,7 +13,13 @@ namespace Serve100.Host;
 /// </summary>
 public static class NativeFinishedModule
 {
-    private sealed class Flags {public bool Bootstrap;public readonly List<byte[]> Deferred=new();public readonly List<Func<CancellationToken,Task>> Actions=new();}
+    private sealed class Flags
+    {
+        public bool Bootstrap,RosterSent,MiningSent;
+        public int Selections;
+        public readonly List<byte[]> Deferred=new();
+        public readonly List<Func<CancellationToken,Task>> Actions=new();
+    }
     public static void Defer(GameSession session,byte[] frame)
     {var flags=Sessions.GetOrCreateValue(session);lock(flags)flags.Deferred.Add(frame);}
     /// <summary>在延迟帧（如首登 N24）写完后再执行的连接级动作；用于把队友投影排到自身名册之后。</summary>
@@ -48,8 +54,15 @@ public static class NativeFinishedModule
     // 首登顺序：0/2、0/1767、0/173（已存客户端设置）、0/108。0/173 登录时不发（LocalEntryModule），只在这里发一次。
     private static NativeFinishedTemplates.Push[] AfterList(RouteContext context)
     {
-        var options=context.Session.Snapshot.Get<LocalAccountSnapshot>()?.GameOptions??default;
         var list=new List<NativeFinishedTemplates.Push>{new(1767,"00000000000000000000000000000000")};
+        // 成品服 020727、022819 两次同连接回选都只有 N2、N1767。新连接仍需恢复设置和活动列表。
+        var flags=Sessions.GetOrCreateValue(context.Session);
+        lock(flags)
+        {
+            if(flags.RosterSent)return [..list];
+            flags.RosterSent=true;
+        }
+        var options=context.Session.Snapshot.Get<LocalAccountSnapshot>()?.GameOptions??default;
         if(!options.IsDefaultOrEmpty)
             list.Add(new(LocalGameOptionPackets.NotificationOpcode,Convert.ToHexString(LocalGameOptionPackets.Restore(options.AsSpan()))));
         list.Add(NativeFinishedTemplates.AfterSelect.First(p=>p.Opcode==108));
@@ -60,7 +73,7 @@ public static class NativeFinishedModule
         [new(13,"0218000000000000"),..NativeFinishedTemplates.AfterSelect];
 
     public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> routes,
-        Func<LocalBattlePassDefinition?>? battlePass=null,LocalBattlePassSchedule? schedule=null)
+        Func<LocalBattlePassDefinition?>? battlePass=null,LocalBattlePassSchedule? schedule=null,ILocalMiningStore? mining=null)
     {
         if(!NativeGameCodec.Enabled){foreach(var route in routes)yield return route;yield break;}
         var registered=new HashSet<RouteKey>();
@@ -70,14 +83,21 @@ public static class NativeFinishedModule
             if(route.Key is not {Transport:TransportKind.Game,Direction:PacketDirection.ClientToServer,Class:1})
             {yield return route;continue;}
             IFrameHandler handler=route.Key.Opcode is 4 or 8 or 36 or 63 or 120 or 143
-                ?new PushAfter(route.Value,battlePass,schedule):route.Value;
+                ?new PushAfter(route.Value,battlePass,schedule,mining):route.Value;
             if(RosterReplies.ContainsKey(route.Key.Opcode))handler=new BeforeSelection(handler);
             yield return new(route.Key,handler);
         }
         foreach(var (op,hex) in FirstLoginMode ? NativeFinishedTemplates.FixedReplies : new Dictionary<ushort,string>())
         {
             RouteKey key=new(TransportKind.Game,PacketDirection.ClientToServer,1,op);
-            if(!registered.Contains(key))yield return new(key,new LoginQuery(op,Convert.FromHexString(hex)));
+            if(registered.Contains(key))continue;
+            // C1873 的 32 字节请求末尾有零。若选首个候选，活动动作会被裁为 25 字节，误入普通进城分支。
+            if(op==1873)BodyProbes.Register(op,new ParseProbe(payload=>
+            {
+                if(payload.Length is not (0 or LocalWiseDnfLifeRules.RequestLength))
+                    throw new ProtocolException("Invalid native exploration request length");
+            }));
+            yield return new(key,new LoginQuery(op,Convert.FromHexString(hex)));
         }
         RouteKey burningFatigue=new(TransportKind.Game,PacketDirection.ClientToServer,1,LocalBurningFatigueModule.RequestOpcode);
         if(!registered.Contains(burningFatigue))
@@ -250,7 +270,9 @@ public static class NativeFinishedModule
     private static readonly NativeFinishedTemplates.Push[] AfterOpening=[
         ..NativeFinishedTemplates.AfterBootstrap.Where(p=>p.Opcode is 183 or 1896),
         NativeFinishedTemplates.AfterSelect.Single(p=>p.Opcode==108)];
-    private sealed class PushAfter(IFrameHandler inner,Func<LocalBattlePassDefinition?>? battlePass,LocalBattlePassSchedule? schedule) : IFrameHandler
+    private static readonly NativeFinishedTemplates.Push[] MiningSnapshot=
+        [NativeFinishedTemplates.AfterBootstrap.Single(p=>p.Opcode==1981)];
+    private sealed class PushAfter(IFrameHandler inner,Func<LocalBattlePassDefinition?>? battlePass,LocalBattlePassSchedule? schedule,ILocalMiningStore? mining) : IFrameHandler
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
@@ -272,7 +294,7 @@ public static class NativeFinishedModule
             if(selected)
             {
                 var flags=Sessions.GetOrCreateValue(context.Session);
-                lock(flags)flags.Bootstrap=false;
+                lock(flags){flags.Bootstrap=false;flags.MiningSent=false;flags.Selections++;}
             }
             if(result.Outcome=="LocalEntryTownLoading"&&OpeningTown(packet,context))
             {
@@ -281,6 +303,19 @@ public static class NativeFinishedModule
                 return result;
             }
             await FlushDeferred(context,token);
+            // A same-connection reselect can go from C120 TownReady straight to
+            // C35/C1873, skipping the C143 that normally carries N1981.
+            if(mining!=null&&packet.Opcode==120&&result.Outcome=="LocalEntryTownReady"
+                &&InTown(context.Session)&&context.ChannelId>0
+                &&context.ChannelId is not (LocalChannelCatalog.FreeDuelId or LocalChannelCatalog.RankedDuelId)
+                &&context.Session.Snapshot.Get<LocalAccountSnapshot>() is {Selected:not null,Phase:LocalEntryPhase.TownReady} owner
+                &&LocalEntryRules.Owns(owner,context.Session.Id))
+            {
+                var flags=Sessions.GetOrCreateValue(context.Session);
+                bool reselected;
+                lock(flags)reselected=flags.Selections>1&&!flags.MiningSent&&!flags.Bootstrap;
+                if(reselected)await SendPushes(MiningSnapshot,"reselect",packet,context,token);
+            }
             NativeFinishedTemplates.Push[]? pushes=packet.Opcode switch
             {
                 36 when result.Outcome=="LocalEntryTutorialReturnEcho"&&FirstBootstrap(context.Session)=>AfterOpening,
@@ -307,8 +342,8 @@ public static class NativeFinishedModule
             // A fresh login has not necessarily materialized its character assets
             // yet. Read the committed snapshot before projecting attendance state.
             if(bootstrap
-                &&context.Session.Snapshot.Get<LocalAccountSnapshot>() is {Selected:not null}
-                &&context.Session.Snapshot.Get<LocalAssetsSnapshot>() is null)
+                &&context.Session.Snapshot.Get<LocalAccountSnapshot>() is {Selected:not null} owner
+                &&context.Session.Snapshot.Get<LocalAssetsSnapshot>()?.Current(owner)!=true)
             {
                 try
                 {
@@ -342,11 +377,22 @@ public static class NativeFinishedModule
                     LocalSupportGuidePackets.WelcomeNotice=>await LocalSupportGiftModule.Bootstrap(context.Session,push.Body,token),
                     LocalAdventurePackets.ProfileOpcode=>adventure!.Value.Profile,
                     1883=>adventure!.Value.Counters,
+                    1981 when mining!=null=>NativeEventClock.Project(push.Opcode,push.Body,now),
                     1981=>LocalFateModule.ProjectEvent4170(context.Session,NativeEventClock.Project(push.Opcode,push.Body,now)),
-                    2035=>NativeEventClock.Project(push.Opcode,push.Body,now),
+                    2035=>LocalWiseDnfLifeModule.Bootstrap(context.Session.Snapshot.Get<LocalAccountSnapshot>(),
+                        context.Session.Snapshot.Get<LocalAssetsSnapshot>(),push.Body,now),
                     1761=>periodState!,
                     _=>PushBody(context,push)
                 };
+                if(push.Opcode==1981&&mining!=null&&context.Session.Snapshot.Get<LocalAccountSnapshot>() is {Selected:not null} mineOwner)
+                {
+                    var flags=Sessions.GetOrCreateValue(context.Session);
+                    lock(flags)if(flags.MiningSent)continue;
+                    var state=await mining.ReadMiningAsync(mineOwner,token);
+                    state.Settle(DateTimeOffset.UtcNow);
+                    LocalFateModule.ProjectMining(state,body);
+                    lock(flags)flags.MiningSent=true;
+                }
                 var frame=PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,push.Opcode,packet.Sequence,body);
                 if(openingTown&&push.Opcode is 36 or 1330)Defer(context.Session,frame);
                 else await context.SendAsync(frame,token);

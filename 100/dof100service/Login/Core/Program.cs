@@ -13,6 +13,8 @@ internal static class Program
     static int Main(string[] args)
     {
         Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+        if (args.Length > 0 && args[0] == "--npk-index")
+            return NpkIndexCache.RunCommand(args);
 
         // 登录窗口用同一份 DnfLoginCore.dll 以隐藏模式拉起精简启动器（独立进程，日志经 stdout 回传）：
         // DNF100登录器.exe --launcher <客户端目录> --ticket <令牌> --channel-port <端口>

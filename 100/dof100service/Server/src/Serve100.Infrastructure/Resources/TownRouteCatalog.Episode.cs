@@ -72,12 +72,13 @@ internal sealed partial class TownRouteCatalog
     {
         var snapshot=Current();
         var warp=snapshot.NpcWarps.SingleOrDefault(w=>w.TargetNpc.Id==targetNpcId && w.Source==new AreaKey(from.Town,from.Area));
-        // Observed native NPC352 return uses657/254, whereas this resource's
-        // map placement657/212 yields the independently supported657/242.
-        // Admit only this exact route and resource geometry, never a Y range.
-        bool nativeReturn=warp is {Kind:NpcWarpKind.EpisodeReturn,SourceNpc:{X:383,Y:210}}
-            && warp.TargetNpc.Id==352 && warp.Destination==new LocalTownPoint(22,4,657,242,5)
-            && warp.Source==new AreaKey(82,0) && to==new LocalTownPoint(22,4,657,254,5);
+        // Both island NPCs stand at Y=212. Native C36 returns to Y=254,
+        // while the resource-derived destination is Y=242.
+        bool nativeReturn=warp is {Kind:NpcWarpKind.EpisodeReturn,Destination:{Town:22,Area:4,Y:242,Direction:5}}
+            && to==(warp.Destination with {Y=254})
+            && (warp.Source,warp.SourceNpc,warp.TargetNpc) is
+                ((82,0),{Id:100000338,X:383,Y:210},{Id:352,X:657,Y:212}) or
+                ((75,0),{Id:100000257,X:524,Y:208},{Id:353,X:911,Y:212});
         // The island's Erica menu sends 524/148 in C36. The event NPC itself
         // stands at 524/208. Preserve the resource-derived 524/238 route too.
         bool ericaEntry=warp is {Kind:NpcWarpKind.EpisodeEntry,SourceNpc:{Id:353,X:911,Y:212},

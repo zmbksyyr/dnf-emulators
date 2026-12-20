@@ -104,6 +104,14 @@ public sealed partial class GmWebService
         var view=ObjectOf(initial);
         var bonus=PlayerDoc(db,tx,i.Cid,"skill_point_bonus");
         int mask=(int?)PlayerDoc(db,tx,i.Cid,"equipment_slot_mask")["Value"]??0;
+        var slots=LocalQuestState.Empty;
+        if(row.Level<90)
+        {
+            using var profile=JsonDocument.Parse(row.Gameplay);
+            if(TryGet(profile.RootElement,"Quests",out var quests)&&quests.ValueKind==JsonValueKind.Object)
+                slots=quests.Deserialize<LocalQuestState>()??LocalQuestState.Empty;
+        }
+        mask|=LocalEquipmentSlotRules.UnlockMask(row.Level,slots,mask);
         int sp=(int?)view["sp"]??0,tp=(int?)view["tp"]??0;
         int spBonus=(int?)bonus["Sp"]??0,tpBonus=(int?)bonus["Tp"]??0;
         int grow=(int?)view["growType"]??0;

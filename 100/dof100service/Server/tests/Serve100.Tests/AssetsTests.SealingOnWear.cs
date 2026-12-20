@@ -10,9 +10,38 @@ internal static partial class AssetsTests
     public static IEnumerable<(string,Func<Task>)> SealingOnWearCases()
     {
         yield return("Assets sealed ordinary equipment unseals only when worn or removed from wear",SealedOrdinaryWear);
+        yield return("Assets timed wear restores missing core deadline and uses the pet projection clock",TimedWearProjection);
         yield return("Assets sealed avatar unseals on first wear and remains valid after reload validation",SealedSpecialWear);
         yield return("Assets sealed pet unseals on first wear and remains valid after reload validation",SealedPetWear);
         yield return("Assets sealed pet artifact unseals on first wear and remains valid after reload validation",SealedPetArtifactWear);
+    }
+
+    private static Task TimedWearProjection()
+    {
+        const int deadline=1800192559;
+        var original=SealedOrdinary(0,9);
+        var item=original with {Attributes=original.Attributes with {ExpiresAt=deadline}};
+        var worn=LocalBindingOnWearRules.Position(item,0,3) with {Location=3,Slot=19};
+        var bag=LocalBindingOnWearRules.Position(worn,3,0) with {Location=0,Slot=9};
+        foreach(var row in new[]{item,worn,bag})
+        {
+            Check.Equal(deadline,System.Buffers.Binary.BinaryPrimitives.ReadInt32LittleEndian(LocalAssetsModule.ItemView(row).Raw119.AsSpan(56)));
+            Check.Equal(0,System.Buffers.Binary.BinaryPrimitives.ReadInt32LittleEndian(row.Raw119.AsSpan(56,4)));
+            Check.Equal((long?)deadline,row.Attributes.ExpiresAt);
+        }
+        Check.Equal((byte)0,bag.Attributes.Binding);Check.Equal((byte)0,bag.Raw119[13]);
+        Check.Equal(deadline,System.Buffers.Binary.BinaryPrimitives.ReadInt32LittleEndian(LocalAssetsModule.EquipmentView(worn).Raw119.AsSpan(56)));
+        var existing=worn with {Raw119=worn.Raw119.SetItem(56,9)};
+        Check.Equal((byte)9,LocalAssetsModule.ItemView(existing).Raw119[56]);
+        Check.Equal((byte)0,LocalAssetsModule.ItemView(original).Raw119[56]);
+        var pet=SpecialAssetsTests.Asset(LocalSpecialItemKind.Pet);
+        var timed=pet with {Attributes=pet.Attributes with {ExpiresAt=deadline}};
+        var now=DateTimeOffset.FromUnixTimeSeconds(deadline-3600);
+        Check.Equal(3600,LocalSpecialAssetsModule.ItemView(timed,now).Pet!.RemainingSeconds);
+        Check.Equal(1,LocalSpecialAssetsModule.ItemView(timed,now.AddSeconds(3599)).Pet!.RemainingSeconds);
+        Check.Equal(0,LocalSpecialAssetsModule.ItemView(timed,now.AddSeconds(3600)).Pet!.RemainingSeconds);
+        Check.Equal(-1,LocalSpecialAssetsModule.ItemView(pet,now).Pet!.RemainingSeconds);
+        return Task.CompletedTask;
     }
 
     private static LocalItemTemplate SealedTemplate()=>new(SealedEquipmentTemplate,LocalItemKind.Equipment,9,64,19,1,45,1,1,new string('C',64))

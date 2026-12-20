@@ -29,7 +29,10 @@ internal static class AbsoluteAvatarTests
         yield return("Absolute avatar uncertain COMMIT before after retires owner and recovers exact facts",Unknown);
     }
     public static IEnumerable<(string,Func<Task>)> FullCases()
-    {yield return("Actual PVF absolute perfect dream source groups parts abilities and independent memory pool",Actual);}
+    {
+        yield return("Actual PVF absolute perfect dream source groups parts abilities and independent memory pool",Actual);
+        yield return("Actual PVF perfect avatar C1113 consumes slot77 and four live swordman inputs once and persists belt choice zero",PerfectSwordman);
+    }
     private static byte[] Body(LocalAbsoluteAvatarCompoundCommand request)
     {
         byte[] body=Enumerable.Repeat((byte)0xAB,144).ToArray();BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(13),request.Source);body[15]=0;
@@ -126,6 +129,49 @@ internal static class AbsoluteAvatarTests
         await LocalEntryTests.ReadExpected(socket,0,13,1113);await LocalEntryTests.ReadExpected(socket,0,13,1113);Check.Equal(committed,f.Facts());
         f.Account=owner.Snapshot.Get<LocalAccountSnapshot>()!;f.Assets=owner.Snapshot.Get<LocalAssetsSnapshot>()!;
         Check.Equal(2u,f.Assets.Items.Single().Count);await f.Reconnect(Guid.NewGuid());Check.Equal(300u,f.Account.Selected!.Gameplay.SpecialAssets.Items.Single().Template.TemplateId);
+    }
+    private static async Task PerfectSwordman()
+    {
+        if(string.IsNullOrWhiteSpace(Program.ExternalFixtures))throw new InvalidDataException("Explicit PVF evidence is required");
+        using var provider=new PvfResourceProvider(Path.Combine(Program.ExternalFixtures,"Script.pvf"),Path.Combine(Program.ExternalFixtures,"Client100Profile.json"));
+        var catalog=new LocalAbsoluteAvatarCatalog(provider,new LocalAvatarCompoundCatalog(provider));
+        // Decoded C1113, 2026-12-20 18:46:25. The source template comes from the bag, not the request.
+        var request=new LocalAbsoluteAvatarCompoundCommand(207,77,401530039,0,
+            [new(2,401550267),new(3,401560190),new(4,401570155),new(9,401540203)]);
+        var f=await QuestCinematicTests.Fixture.Create("perfect-swordman");
+        var character=f.Account.Selected! with {Level=100};Check.Equal((byte)0,character.Job);
+        catalog.Prepare(character.Job,490706390,request.Inputs.Select(x=>x.TemplateId));
+        var definition=catalog.Definition(character.Job,490706390)!;
+        Check.Equal((byte)4,definition.Count);Check.Equal((byte)2,definition.Grade);
+        var commerce=new LocalCommerceCatalog(provider);var now=DateTimeOffset.UtcNow;
+        // Rebuild slots 0..9 from PVF so the first free slot after synthesis is 2.
+        (uint Id,byte Choice)[] bag=[(401600042,0),(42601,4),(401550267,4),(401560190,4),(401570155,2),
+            (401520179,2),(401500237,9),(401530166,4),(401510202,0),(401540203,0)];
+        var grants=bag.Select(x=>
+        {
+            commerce.PrepareGmSpecialItem(x.Id);
+            return LocalGiftSpecialRewards.Create(commerce.FindGmSpecialItem(x.Id)!,x.Choice,now,1234567);
+        }).ToImmutableArray();
+        var profile=LocalSpecialAssetsRules.PlanGrant(character.Gameplay,grants);
+        var assets=LocalAssetsRules.PlanGrant(f.Account,f.Assets,LocalGiftBoxRules.Grant(definition.Source,1,now));
+        assets=assets with {Items=assets.Items.Select(x=>x with {Slot=request.Source}).ToImmutableArray()};
+        using(var write=await f.Store.PrepareGameplayChangeAsync(f.Account,f.Assets,character with {Gameplay=profile},assets,default))
+        {write.Commit();f.Account=write.ProposedAccount;f.Assets=write.ProposedAssets;}
+        await using var owner=new GameSession(8,new Bootstrap(f,new LocalAbsoluteAvatarExecutor(f.Store,catalog,new FoundationExecutor(),()=>1234569)));
+        await f.Reconnect(owner.Id);await owner.SubmitAsync(new ObserveFrameCommand("AbsoluteBoot"));
+        var before=f.Account.Selected!.Gameplay.SpecialAssets.Items;
+        var result=(LocalAbsoluteAvatarOutcome)(await owner.SubmitAsync(request)).Outcome!;
+        Check.True(result.Result==LocalAvatarCompoundStatus.Used,result.Reason??result.Status);
+        Check.Equal(LocalAvatarCompoundStatus.Replay,((LocalAbsoluteAvatarOutcome)(await owner.SubmitAsync(request)).Outcome!).Result);
+        await f.Reconnect(Guid.NewGuid());Check.True(f.Assets.Items.IsEmpty);
+        var after=f.Account.Selected!.Gameplay.SpecialAssets.Items;
+        Check.Equal(7,after.Length);
+        foreach(var row in before)
+            Check.Equal(!request.Inputs.Any(x=>x.Slot==row.Slot),after.Any(x=>x.InstanceId==row.InstanceId&&x.Slot==row.Slot));
+        var product=after.Single(x=>x.Slot==2);
+        Check.Equal(request.Product,product.Template.TemplateId);Check.Equal((ushort)7,product.Template.WornSlot);
+        Check.Equal(request.Ability,product.Attributes.Durability);Check.Equal(result.Product!.InstanceId,product.InstanceId);
+        Check.True(product.Attributes.ExpiresAt is null&&product.Avatar!.DetailId!=Guid.Empty);
     }
     private static Task Actual()
     {

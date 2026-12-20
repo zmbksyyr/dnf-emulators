@@ -47,7 +47,7 @@ public static class LocalRevivalModule
                 return result;
             }
             var actor=LocalEntryModule.View(outcome.Account.Selected!);
-            if(context.Session.Snapshot.Get<LocalChannelState>() is {Kind:LocalChannelKind.Oculus or LocalChannelKind.Ozma,Position:{} point})
+            if(context.Session.Snapshot.Get<LocalChannelState>() is {Kind:LocalChannelKind.Oculus or LocalChannelKind.Ozma or LocalChannelKind.Siroco,Position:{} point})
                 actor=actor with {Town=checked((byte)point.Town),Area=checked((byte)point.Area),X=point.X,Y=point.Y,
                     Direction=point.Direction,AreaState=0};
             // Real C2S35 is the native teardown barrier. Construct every body
@@ -128,7 +128,7 @@ public static class LocalRevivalModule
             // Start native teardown; actor/bag/skills restoration belongs to
             // the client's subsequent real town-position confirmation.
             var actor=LocalEntryModule.View(character);
-            if(context.Session.Snapshot.Get<LocalChannelState>() is {Kind:LocalChannelKind.Oculus or LocalChannelKind.Ozma,Position:{} point})
+            if(context.Session.Snapshot.Get<LocalChannelState>() is {Kind:LocalChannelKind.Oculus or LocalChannelKind.Ozma or LocalChannelKind.Siroco,Position:{} point})
                 actor=actor with {Town=checked((byte)point.Town),Area=checked((byte)point.Area),X=point.X,Y=point.Y,
                     Direction=point.Direction,AreaState=0};
             await Notice(23,LocalEntryPackets.Area(actor));await Notice(24,LocalEntryPackets.Town(actor));
@@ -137,6 +137,8 @@ public static class LocalRevivalModule
             // condition byte, so publishing a death penalty only after the
             // revive notice keeps the weakened state instead of clearing it.
             if(outcome.WeaknessCondition is byte condition)await Notice(33,LocalRevivalPackets.Weakness(condition));
+            if(outcome.DeathReviveNotice&&context.Session.Snapshot.Get<LocalRaidState>() is {Timer.Running:true,Options.Raid:6 or 7})
+                await LocalRaidModule.BoardAsync(context,sequence,token);
         }
         ValueTask Notice(ushort op,byte[] body)=>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,op,sequence,body),token);
         ValueTask Reply(ushort op,byte[] body)=>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,op,sequence,body),token);

@@ -20,16 +20,25 @@ public sealed partial class LocalPvfItemTemplates : ILocalItemTemplates, ILocalM
     internal static bool HasQualificationField(string definition)=>QualificationField.IsMatch(definition);
     private readonly CommerceResourceTexts _resources;
     private readonly LocalPvfMagicSealCatalog _magicSeal;
-    private readonly LocalPvfPotionCatalog _potions=new();
+    private readonly LocalPvfPotionCatalog _potions;
     private readonly LocalExperienceItemResources _experienceItems=new();
     private readonly LocalLevelTicketResources _levelTickets=new();
     private readonly LocalFatigueItemResources _fatigueItems=new();
     private Dictionary<uint,LocalItemTemplate> _templates=[];
     private ImmutableDictionary<uint,LocalInventoryDiscardDefinition> _discard=ImmutableDictionary<uint,LocalInventoryDiscardDefinition>.Empty;
     public LocalTeleportCatalog Teleports {get;}
-    public LocalPvfItemTemplates(PvfResourceProvider resources){_resources=new(resources);_magicSeal=new(_resources);Teleports=new(resources);}
+    public LocalPvfItemTemplates(PvfResourceProvider resources)
+    {
+        _resources=new(resources);_magicSeal=new(_resources);Teleports=new(resources);
+        _potions=new(_resources);
+    }
     private sealed record PreparedOrdinaryTemplate(LocalItemTemplate? Template);
+    private readonly object _templateGate=new();
     public int Prepare(IEnumerable<uint> ids)
+    {
+        lock(_templateGate)return PrepareOrdinary(ids);
+    }
+    private int PrepareOrdinary(IEnumerable<uint> ids)
     {
         // Publish only after the whole batch is prepared. Batches containing
         // already registered or unsupported items need no replacement dictionary.
@@ -38,7 +47,17 @@ public sealed partial class LocalPvfItemTemplates : ILocalItemTemplates, ILocalM
         {
             if((next??_templates).ContainsKey(id))continue;string? path=_resources.TryResolve("equipment",id);bool equipment=path is not null;path??=_resources.Resolve("stackable",id);
             string definition=_resources.Text(path),hash=_resources.Hash(path);
-            var parsed=_resources.Cached("ordinary-template",id.ToString(CultureInfo.InvariantCulture)+"|"+path,()=>
+            // Existing saves can contain a standalone event item with no parent
+            // gift box left. Do not reuse a negative ordinary-template cache entry.
+            bool eventConsumable=!equipment&&(LocalRaidPotions.Dungeons(id) is not null||LocalWisdomPotionCatalog.IsCandidate(definition)
+                ||definition.Contains("`[quest_growth_drug]`",StringComparison.Ordinal)
+                ||definition.Contains("`[item upgrad buff ",StringComparison.Ordinal)
+                ||definition.Contains("`[event action]`",StringComparison.Ordinal));
+            // Previous parsers cached a negative result for the two waste1
+            // finish-point potions. Invalidate only their ordinary template rows.
+            var key=id.ToString(CultureInfo.InvariantCulture)+"|"+path
+                +(eventConsumable?"|event-use-v1":!equipment&&id is 6500 or 6501?"|finish-potion-v1":"");
+            var parsed=_resources.Cached("ordinary-template",key,()=>
             {
                 try
                 {
@@ -46,7 +65,7 @@ public sealed partial class LocalPvfItemTemplates : ILocalItemTemplates, ILocalM
                 var template=!equipment&&definition.Contains("[teleport potion]",StringComparison.Ordinal)
                     &&new GiftResourceScript(definition).Section("stackable type")=="`[teleport potion]` 0"
                     ?ParseGm(id,false,definition,hash,tokens)!
-                    :!equipment&&(LocalPvfPotionCatalog.IsOculusPotion(id)||LocalExperienceBookResources.IsBook(id)||id==490014289)
+                    :!equipment&&(eventConsumable||LocalPvfPotionCatalog.IsOculusPotion(id)||LocalExperienceBookResources.IsBook(id)||id==490014289)
                     ?LocalPvfGiftItemTemplates.Parse(id,false,definition,hash,tokens):Parse(id,equipment,definition,hash,tokens);
                 return new PreparedOrdinaryTemplate(template);
                 }
@@ -60,6 +79,7 @@ public sealed partial class LocalPvfItemTemplates : ILocalItemTemplates, ILocalM
             _levelTickets.Prepare(prepared,definition);
             Teleports.Prepare(prepared,definition);
             _fatigueItems.Prepare(prepared,definition);
+            PrepareEventAction(prepared,definition);
             if(LocalPvfInventoryDiscard.Parse(prepared,definition) is {} discard)_discard=_discard.SetItem(id,discard);
         }
         if(next is not null)_templates=next;
@@ -68,10 +88,15 @@ public sealed partial class LocalPvfItemTemplates : ILocalItemTemplates, ILocalM
     public LocalItemTemplate? Get(uint template)=>_templates.GetValueOrDefault(template);
     public LocalInventoryDiscardDefinition? GetDiscard(uint template)=>_discard.GetValueOrDefault(template);
     public LocalPotionDefinition? GetPotion(uint template)=>_potions.GetPotion(template);
+    public uint DungeonLimit(uint template,uint dungeon)=>_potions.DungeonLimit(template,dungeon);
     public LocalExperienceItemDefinition? GetExperienceItem(uint template)=>_experienceItems.GetExperienceItem(template);
     public LocalLevelTicketDefinition? GetLevelTicket(uint template)=>_levelTickets.GetLevelTicket(template);
     public LocalFatigueItemDefinition? GetFatigueItem(uint template)=>_fatigueItems.GetFatigueItem(template);
     public void RegisterGiftTemplates(IEnumerable<LocalItemTemplate> templates)
+    {
+        lock(_templateGate)RegisterGiftTemplatesCore(templates);
+    }
+    private void RegisterGiftTemplatesCore(IEnumerable<LocalItemTemplate> templates)
     {
         var next=new Dictionary<uint,LocalItemTemplate>(_templates);
         foreach(var template in templates)
@@ -101,6 +126,7 @@ public sealed partial class LocalPvfItemTemplates : ILocalItemTemplates, ILocalM
                 _levelTickets.Prepare(template,definition);
                 Teleports.Prepare(template,definition);
                 _fatigueItems.Prepare(template,definition);
+                PrepareEventAction(template,definition);
             }
         }
         _templates=next;
@@ -223,8 +249,13 @@ public sealed partial class LocalPvfItemTemplates : ILocalItemTemplates, ILocalM
         {
             string type=CommerceResourceTexts.Section(definition,"stackable type").Trim();
             var match=Regex.Match(type,@"^`\[([^\]]+)\]`\s+(0|1|2|4|8|10)$");if(!match.Success)throw new InvalidDataException("Stackable type grammar unsupported");
+            // These two finish-point potions have native recovery, with no HP/MP
+            // script rows. Their purchase price is not an extra charge on C44.
+            bool finishPotion=id is 6500 or 6501&&type=="`[waste]` 1"&&minimum==1&&jobs==ushort.MaxValue
+                &&CommerceResourceTexts.Section(definition,"attach type").Trim()=="`[trade]`"
+                &&CommerceResourceTexts.Section(definition,"finish point price").Trim()==(id==6500?"30":"20");
             if(match.Groups[2].Value=="1" && !elementCrystal && !craftMaterial && !oculusCard && !monsterCard && awakeningMaterialGroup is null &&
-                !(match.Groups[1].Value.Equals("waste",StringComparison.OrdinalIgnoreCase)&&BasicRecoveryPotion(definition)))
+                !finishPotion&&!(match.Groups[1].Value.Equals("waste",StringComparison.OrdinalIgnoreCase)&&BasicRecoveryPotion(definition)))
                 throw new InvalidDataException("Stackable subtype requires a verified ordinary material template");
             if(sharedMaterial && (!match.Groups[1].Value.Equals("material",StringComparison.OrdinalIgnoreCase)
                 || match.Groups[2].Value!=sharedSubtype.ToString(CultureInfo.InvariantCulture)))

@@ -30,6 +30,7 @@ internal static class AvatarEmblemTests
         yield return("Emblem worn and bag wire sequences use committed native cores, remaining and depleted material rows",NativeSequences);
         yield return("Emblem 201/907/908 native packets reject padding and mismatched colors",Packets);
         yield return("Emblem 201/908/907 plans persist their socket blocks and roll back atomically",Storage);
+        yield return("Emblem C907 consumes one stack for two distinct equipment sockets and survives cold login",SharedEquipmentStack);
     }
     private static LocalItemTemplate Equipment()=>new(700001,LocalItemKind.Equipment,9,64,14,1,45,1,ushort.MaxValue,Hash){WornSlotIsNative=true};
     private static LocalItemTemplate Emblem(uint id)=>new(id,LocalItemKind.Stackable,289,360,ushort.MaxValue,10,0,1,ushort.MaxValue,Hash);
@@ -240,6 +241,30 @@ internal static class AvatarEmblemTests
         Check.True(saved.All(x=>x.Template.TemplateId is not (2550018 or 2550000)));
         Check.Equal(materialCount-1,saved.SingleOrDefault(x=>x.Template.TemplateId==device)?.Count??0);
         Check.Equal(2u,saved.Single(x=>x.Template.TemplateId==2520000).Count);
+    }
+    private static async Task SharedEquipmentStack()
+    {
+        var f=await Create();var catalog=new Catalog();
+        ushort equipment=Slot(f,700001),source=Slot(f,2520000);
+        var open=LocalEquipmentSocketRules.Plan(f.Account,f.Assets,
+            new(908,equipment,700001,Slot(f,LocalEquipmentSocketRules.MaterialTemplate)),catalog,Now);
+        using(var write=await f.Store.PrepareEquipmentSocketAsync(f.Account,f.Assets,open,default))
+        {write.Commit();f.Account=write.ProposedAccount;f.Assets=write.ProposedAssets;}
+        var request=new LocalEquipmentEmblemCommand(907,equipment,700001,[new(source,2520000,0),new(source,2520000,1)]);
+        Check.Throws<InvalidDataException>(()=>LocalEquipmentEmblemRules.Plan(f.Account,f.Assets,
+            request with {Rows=[request.Rows[0],request.Rows[0]]},catalog,Now));
+        var shortStack=LocalItemRules.WithItems(f.Assets,LocalItemRules.All(f.Assets)
+            .Select(x=>x.Template.TemplateId==2520000?x with {Count=1}:x));
+        Check.Throws<InvalidDataException>(()=>LocalEquipmentEmblemRules.Plan(f.Account,shortStack,request,catalog,Now));
+        var plan=LocalEquipmentEmblemRules.Plan(f.Account,f.Assets,request,catalog,Now);
+        Check.Equal(new LocalEmblemRemaining(source,0),plan.Remaining.Single());
+        using(var write=await f.Store.PrepareEquipmentEmblemAsync(f.Account,f.Assets,plan,default))
+        {write.Commit();f.Account=write.ProposedAccount;f.Assets=write.ProposedAssets;}
+        await f.Reconnect(Guid.NewGuid());
+        var items=LocalItemRules.All(f.Assets).ToList();
+        Check.True(items.All(x=>x.Template.TemplateId!=2520000));
+        var raw=items.Single(x=>x.Template.TemplateId==700001).Raw119;
+        foreach(int offset in new[]{61,65})Check.Equal(2520000,BinaryPrimitives.ReadInt32LittleEndian(raw.AsSpan(offset,4)));
     }
     private static async Task Storage()
     {

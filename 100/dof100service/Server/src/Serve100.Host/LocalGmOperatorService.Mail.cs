@@ -22,6 +22,15 @@ public sealed partial class LocalGmOperatorService
     private static bool MailReady(SessionSnapshot snapshot)
         => snapshot.Active && snapshot.Get<LocalAccountSnapshot>() is { Selected.Gameplay.Initialized: true } account
             && LocalAssetsRules.CanMove(account, snapshot.Get<LocalDungeonState>(), snapshot.Get<LocalTownRecovery>());
+    internal string? AmplificationRefusal(LocalItemTemplate? template,byte type,out ushort value)
+    {
+        value=0;
+        if(type is <1 or >4 || template is null || template.Kind==LocalItemKind.Stackable
+            ||template.PvfGiftItem||template.CashPackage||template.CashPackageReward||craft is null)
+            return "该物品不支持指定增幅。";
+        try { value=craft.InitialAmplificationValue(template,type);return null; }
+        catch(InvalidDataException error) { return error.Message; }
+    }
     private async Task<LocalGmOperatorReply> GrantMailCoreAsync(LocalGmMailGrantCommand intent, CancellationToken token, bool webOperator)
     {
         if (!policy.CanUse(webOperator ? LocalAccountSnapshot.LocalAccount : intent.Account))
@@ -31,6 +40,7 @@ public sealed partial class LocalGmOperatorService
             return new("Rejected", intent.OperationId, "Mail operation conflicts with its saved intent");
         if (items is null)
             return new("Rejected", intent.OperationId, "PVF item catalog is unavailable");
+        ushort amplificationValue=0;
         try
         {
             items.PrepareGm(intent.TemplateId);
@@ -38,6 +48,8 @@ public sealed partial class LocalGmOperatorService
                 return new("Rejected", intent.OperationId, "PVF item or equipment ID is unknown or unsupported");
             if (intent.Count == 0 || intent.Count > LocalMailboxRules.GmMailMaximumCount(template))
                 return new("Rejected", intent.OperationId, "每封邮件最多发送十组可堆叠物品，装备每封只能发送一件。");
+            if (intent.AmplificationType != 0 && AmplificationRefusal(template,intent.AmplificationType,out amplificationValue) is {} refusal)
+                return new("Rejected", intent.OperationId, refusal);
             if (intent.Reinforcement > 31 || intent.Forge > 8 || intent.Forge != 0 && template.Kind != LocalItemKind.Weapon
                 || (intent.Reinforcement != 0 || intent.Forge != 0) && (template.Kind == LocalItemKind.Stackable || template.PvfGiftItem || template.CashPackage || template.CashPackageReward))
                 return new("Rejected", intent.OperationId, "该物品不支持所选强化或锻造属性。");
@@ -57,7 +69,8 @@ public sealed partial class LocalGmOperatorService
             return QueueMail(intent, webOperator);
         if (candidates.Length != 1) return new("Rejected", intent.OperationId, "目标角色存在多个在线会话，未执行发放。");
         var session = candidates[0];
-        SessionCommand command = webOperator ? new LocalGmWebMailCommand(intent) : intent;
+        var prepared=intent with {AmplificationValue=amplificationValue};
+        SessionCommand command = webOperator ? new LocalGmWebMailCommand(prepared) : prepared;
         var first = (await session.SubmitAsync(command, token)).Outcome as LocalGmOutcome
             ?? throw new InvalidDataException("Unexpected mail owner result");
         if (first.Result is LocalGmStatus.LeaseLost || first.Result == LocalGmStatus.Rejected && !MailReady(session.Snapshot))

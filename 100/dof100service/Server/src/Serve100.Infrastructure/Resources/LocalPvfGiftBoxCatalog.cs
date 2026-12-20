@@ -5,7 +5,7 @@ using Serve100.Game;
 
 namespace Serve100.Infrastructure.Resources;
 
-/// <summary>Startup-only, bounded dependency preparation of ordinary fixed and selection gifts.</summary>
+/// <summary>Bounded dependency preparation of ordinary fixed and selection gifts.</summary>
 public sealed class LocalPvfGiftBoxCatalog
 {
     private const int MaximumTemplates=32768;
@@ -14,6 +14,12 @@ public sealed class LocalPvfGiftBoxCatalog
     private readonly object _prepareGate=new();
     private readonly CommerceResourceTexts _resources;
     private readonly HashSet<uint> _prepared=[];
+    private int _dependencyCount;
+    internal static bool IsUseSource(GiftResourceScript script,string text)
+        =>script.Fields.Any(f=>f.Name=="stackable type"&&(IsSelectionType(f.Value)
+            ||f.Value=="`[usable cera package]` 0"||LocalPvfRandomGiftPools.IsRandomType(f.Value)))
+            ||script.Fields.Any(f=>f.Name=="action type"&&(f.Value is "`[class change]`" or "`[jumping lv]`"
+                ||LocalQuestTicketResources.IsTicket(text)));
     private ImmutableDictionary<uint,LocalGiftBoxDefinition> _definitions=ImmutableDictionary<uint,LocalGiftBoxDefinition>.Empty;
     private ImmutableDictionary<uint,LocalItemTemplate> _templates=ImmutableDictionary<uint,LocalItemTemplate>.Empty;
     private ImmutableDictionary<uint,LocalQuestTicketDefinition> _tickets=ImmutableDictionary<uint,LocalQuestTicketDefinition>.Empty;
@@ -69,14 +75,23 @@ public sealed class LocalPvfGiftBoxCatalog
         return rows.ToImmutable();
     }
 
-    // The host supplies current stored/quest/shop/GM roots. No archive-wide scan and no request-time reads.
+    // The host supplies current stored/quest/shop/GM roots. No archive-wide scan.
     // The instance owns only these bounded immutable snapshots and borrows the provider lifetime.
     public int Prepare(IEnumerable<uint> roots)
     {
         lock(_prepareGate)return PrepareCore(roots);
     }
+    internal HashSet<uint> PrepareAdditional(uint id)
+    {
+        lock(_prepareGate)
+        {
+            var added=new HashSet<uint>();
+            if(!_prepared.Contains(id))PrepareCore([id],added:added);
+            return added;
+        }
+    }
     private sealed record PreparedGiftTemplate(LocalItemTemplate? Template,string? Error);
-    private int PrepareCore(IEnumerable<uint> roots,uint? specialRoot=null)
+    private int PrepareCore(IEnumerable<uint> roots,uint? specialRoot=null,HashSet<uint>? added=null)
     {
         var definitions=_definitions.ToBuilder();var templates=_templates.ToBuilder();var unavailable=_unavailable.ToBuilder();
         var attachTypes=_attachTypes.ToBuilder();
@@ -84,12 +99,12 @@ public sealed class LocalPvfGiftBoxCatalog
         var tickets=_tickets.ToBuilder();
         var capsules=_levelCapsules.ToBuilder();
         var classTickets=_classTickets.ToBuilder();
-        var prepared=new HashSet<uint>(_prepared);
+        var prepared=added??new HashSet<uint>();
+        int dependencies=0;
         var active=new HashSet<uint>();
         void Visit(uint id)
         {
-            if(prepared.Contains(id))return;
-            if(prepared.Count>=MaximumTemplates)throw new InvalidDataException("Gift dependency preparation exceeds its template budget");
+            if(_prepared.Contains(id)||prepared.Contains(id))return;
             prepared.Add(id);active.Add(id);
             try
             {
@@ -100,7 +115,10 @@ public sealed class LocalPvfGiftBoxCatalog
                 LocalItemTemplate template;
                 try
                 {
-                    var parsed=_resources.Cached("gift-template",id.ToString(CultureInfo.InvariantCulture)+"|"+path,()=>
+                    // Earlier parses cached a rejection for tickets with multiple restriction blocks.
+                    string key=id.ToString(CultureInfo.InvariantCulture)+"|"+path
+                        +(!equipment&&text.Contains("`[level up ticket]`",StringComparison.Ordinal)?"|level-ticket-v2":"");
+                    var parsed=_resources.Cached("gift-template",key,()=>
                     {
                         try
                         {
@@ -114,6 +132,13 @@ public sealed class LocalPvfGiftBoxCatalog
                 }
                 catch(InvalidDataException ex){unavailable[id]=ex.Message;return;}
                 var script=new GiftResourceScript(text);string attach=script.Section("attach type");
+                // Startup also visits unrelated shop/equipment roots to classify
+                // acquisition. Only use sources and their dependencies take slots.
+                if(active.Count>1||!equipment&&IsUseSource(script,text))
+                {
+                    if(_dependencyCount+dependencies>=MaximumTemplates)throw new InvalidDataException("Gift dependency preparation exceeds its template budget");
+                    dependencies++;
+                }
                 // 契约道具（霸王/达人/晶/成长）：登记到运行时契约表，开礼包时按天数激活。
                 if(!equipment)LocalPvfContractResources.Register(_resources,id,script);
                 if(attach=="`[account]`")attachTypes[id]=5;
@@ -161,6 +186,17 @@ public sealed class LocalPvfGiftBoxCatalog
                         // referencing 42, so credit the native coin wallet by item identity
                         // (same policy as native template id1) instead of listing boxes.
                         if(target==42)return new(1,count,null){Wallet=new(Coin:count)};
+                        // This prize owns a 153-byte entry in list 48. Never register an ordinary bag template for it.
+                        if(LocalWeiyangCompass.IsGiftBox(id)&&LocalWeiyangCompass.IsBoundFirstFloor(target))
+                        {
+                            var ticket=new GiftResourceScript(_resources.Text(_resources.Resolve("stackable",target)));
+                            if(count!=1||ticket.Section("stackable type")!="`[compass]` 0"
+                                ||ticket.Section("miang devil palace floor")!="1"||ticket.Section("stack limit")!="1"
+                                ||ticket.Section("attach type")!="`[account]`"||ticket.Section("trade limit")!=""
+                                ||ticket.Section("expiration date")!=""||ticket.Section("usable period")!="")
+                                throw new InvalidDataException("Unsupported first-floor compass reward");
+                            return new(target,1,null){AttachType=5};
+                        }
                         // A complete intact container reward does not require expanding its own contents.
                         if(templates.TryGetValue(target,out var preparedReward) && attachTypes.TryGetValue(target,out byte preparedAttach))
                             return new(target,count,preparedReward){AttachType=preparedAttach};
@@ -229,6 +265,7 @@ public sealed class LocalPvfGiftBoxCatalog
         _tickets=tickets.ToImmutable();
         _levelCapsules=capsules.ToImmutable();
         _classTickets=classTickets.ToImmutable();
+        _dependencyCount+=dependencies;
         _prepared.UnionWith(prepared);return _definitions.Count;
     }
 

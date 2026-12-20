@@ -256,7 +256,15 @@ public sealed partial class LocalOculusExecutor(ILocalEntryStore store,ILocalOcu
         var account=context.Snapshot.Get<LocalAccountSnapshot>();var party=context.Snapshot.Get<LocalOculusState>();
         var run=context.Snapshot.Get<LocalDungeonState>();
         if(account is null||party?.Current(account,context.Snapshot.Get<LocalChannelState>())!=true
-            ||party.Phase!=LocalOculusPhase.Running||run?.Current(account)!=true||run.RunId!=party.PartyId)
+            ||party.Phase!=LocalOculusPhase.Running)
+            return await inner.ExecuteAsync(command,context,token);
+        // 暂退保留了上一场景。迟到的怪物死亡包不能作为过场移除确认成功。
+        if(command is LocalDungeonDeathCommand {ActorKey:>0,GmAuthorized:false}
+            &&run is null or {Phase:LocalDungeonPhase.Idle}
+            &&party.Scenes?.Parked is {} parked&&parked.RunId==party.PartyId&&parked.Current(account))
+            return new("LocalDungeonCombat",new LocalDungeonCombatOutcome(LocalDungeonCombatStatus.Rejected,account,
+                context.Snapshot.Get<LocalAssetsSnapshot>(),run??LocalDungeonState.Empty,Reason:"The Oculus scene is parked"));
+        if(run?.Current(account)!=true||run.RunId!=party.PartyId)
             return await inner.ExecuteAsync(command,context,token);
         var mode=LocalOculusLayoutRules.Resolve(catalog,party);
         long observed=_time.GetTimestamp();

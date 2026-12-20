@@ -24,6 +24,9 @@ internal static class EquipmentCraftResourceTests
     }
     public static IEnumerable<(string,Func<Task>)> FullCases()
     {
+        yield return("Equipment craft actual100 inheritance C1722 moves both item states and debits one portable device atomically",EquipmentCraftTests.Inheritance);
+        yield return("Equipment craft actual100 texture C1538 converts armor at Della with shared soul or portable converter",EquipmentCraftTests.Texture);
+        yield return("Equipment craft actual100 C44 upgrade potions enforce shared groups and adjust only matching attempts after reconnect",EquipmentCraftTests.UpgradePotions);
         yield return("Equipment craft actual100 beamsword101040585 and wisdom sword101040708 prices materials penalties and forging limits",ActualResources);
         yield return("Equipment craft actual100 portable devices and fixed tickets via quick slots and TCP",CommerceIntegrationTests.EquipmentConsumableTcp);
         yield return("Equipment craft actual100 amplification book 490709503 validates target level and book identity before TCP replay and reconnect",CommerceIntegrationTests.EquipmentBookTcp);

@@ -29,6 +29,20 @@ internal static partial class GameplayAssetsTests
         using(var write=await store.PrepareAssetsAsync(account,before,merged,default))
         {write.Commit();account=write.ProposedAccount;before=write.ProposedAssets;}
         cargo=before.Items.Single(x=>x.Location==2);source=before.Items.Single(x=>x.Location==0);
+        foreach(byte list in new byte[]{2,12})
+        foreach(bool pinSource in new[]{true,false})
+        {
+            var bag=source with {Attributes=source.Attributes with {NativeSortLocked=pinSource}};
+            var dest=cargo with {Location=list,Slot=0,Attributes=cargo.Attributes with {NativeSortLocked=!pinSource}};
+            var full=before with {Items=[bag,dest],PersonalCargoCapacity=1,AccountCargoCapacity=1};
+            var deposited=LocalAssetsRules.Plan(account,full,Move(bag,list,ushort.MaxValue,bag.Count));
+            var retained=deposited.Next.Items.Single();
+            Check.True(retained.InstanceId==dest.InstanceId&&retained.Count==bag.Count+dest.Count
+                &&retained.Attributes==dest.Attributes&&LocalItemRules.SameQuantities(full,deposited.Next));
+            var partial=LocalAssetsRules.Plan(account,full,Move(bag,list,0,1,destination:dest.Template.TemplateId));
+            Check.True(partial.Next.Items.Single(x=>x.InstanceId==bag.InstanceId)==(bag with {Count=bag.Count-1}));
+            Check.True(partial.Next.Items.Single(x=>x.InstanceId==dest.InstanceId)==(dest with {Count=dest.Count+1}));
+        }
         var withdrawn=LocalAssetsRules.Plan(account,before,Move(cargo,0,source.Slot,5)).Next;
         Assert(withdrawn.Items.Single(x=>x.Location==0).Count==15,"Zero destination hint did not merge into bag");
         var automatic=LocalAssetsRules.Plan(account,before,Move(cargo,0,ushort.MaxValue,5));

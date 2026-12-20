@@ -50,6 +50,11 @@ public sealed record LocalMotionCommand(ushort X, ushort Y, byte GridDirection, 
 
 public static class LocalTownRules
 {
+    // Elvenguard doubles as the default exterior of Seria's room. Passing
+    // through it must not displace an already qualified airship return.
+    public static LocalTownPoint RoomOrigin(LocalCharacter character,ILocalTownRoutes routes)
+        =>character is {Town:38,Area:0,RoomReturnPoint:{Town:76,Area:0} saved}
+            &&routes.AllowsPosition(character,saved)?saved:Point(character);
     public static LocalTownPoint Point(LocalCharacter character) =>
         new(character.Town, character.Area, character.X, character.Y, character.Direction);
     public static bool CanMove(LocalAccountSnapshot state) => state.Selected != null && state.Phase == LocalEntryPhase.TownReady;

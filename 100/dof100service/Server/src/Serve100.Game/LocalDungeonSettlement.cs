@@ -798,8 +798,9 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
                 return Fail(LocalDungeonSettlementStatus.Rejected,"Grief tower result board and rewards are not verified for this client");
             if(run.Definition?.GraveFloor>0)
                 return Fail(LocalDungeonSettlementStatus.Rejected,"Grave tower result board and rewards are not verified for this client");
-            bool guide=run.Gate==LocalOzmaGuide.Gate;
-            if(guide||run.Definition?.Id==LocalWisdomRules.Dungeon||LocalRubyCurse.Supported(run.Definition?.Id??0))
+            bool guide=LocalRaid.IsGate(run.Gate);
+            if(guide||run.Definition?.Id==LocalWisdomRules.Dungeon||LocalRubyCurse.Supported(run.Definition?.Id??0)
+                ||run.Gate==LocalSirocoChallenge.Gate)
             {
                 if(tryPending)return Fail(LocalDungeonSettlementStatus.ConfirmationSkipped,"Special dungeon has no result-board confirmation queue");
                 if(command is LocalDungeonBossConfirmationCommand or LocalDungeonPlayResultCommand)
@@ -815,6 +816,7 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
                             return Fail(LocalDungeonSettlementStatus.Rejected,"Stale guide run");
                     }
                     else if(LocalRubyCurse.Supported(run.Definition?.Id??0))LocalRubyCurse.RequireEntry(currentAssets,run);
+                    else if(run.Gate==LocalSirocoChallenge.Gate)LocalSirocoChallenge.RequireEntry(currentAssets,run);
                     else LocalWisdomRules.RequireEntry(currentAssets,run);
                     if(command is LocalDungeonBossConfirmationCommand objectConfirmation)
                     {
@@ -828,11 +830,12 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
                         return Fail(LocalDungeonSettlementStatus.Rejected,"Wisdom C46 shape is unsupported");
                     if(guide)
                     {
-                        if(!run.DungeonCleared||context.Snapshot.Get<LocalRaidState>()?.Guide.LastRun!=run.RunId
-                            ||!currentAssets.Receipts.ContainsKey(LocalOzmaRun.Key(run.RunId)))
+                        if(!run.DungeonCleared||context.Snapshot.Get<LocalRaidState>()?.LastRun!=run.RunId
+                            ||!currentAssets.Receipts.ContainsKey(LocalRaid.ClearKey(run)))
                             return Fail(LocalDungeonSettlementStatus.Rejected,"Guide clear receipt missing");
                     }
                     else if(LocalRubyCurse.Supported(run.Definition?.Id??0))_=LocalRubyCurse.RequireClear(account,currentAssets,run);
+                    else if(run.Gate==LocalSirocoChallenge.Gate)_=LocalSirocoChallenge.RequireClear(account,currentAssets,run);
                     else
                     {
                         ushort terminal=LocalWisdomRules.RequireClear(account,currentAssets,run);
@@ -1089,7 +1092,7 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
                         throw new InvalidDataException("Play result conflicts with its frozen settlement");
                     status=replay?LocalDungeonSettlementStatus.ResultReplay:LocalDungeonSettlementStatus.Completed;
                     bool immediateCompletion=!replay&&result.FreeCardReward is null&&result.CompletionReward is not null;
-                    state=state with {ResultSent=true,EmptyCardRevealed=state.EmptyCardRevealed||run.Definition.Abaddon||run.Definition.Id==LocalWeiyangRules.Entrance||immediateCompletion
+                    state=state with {ResultSent=true,EmptyCardRevealed=state.EmptyCardRevealed||run.Definition.Abaddon||LocalWeiyangRules.IsEntrance(run.Definition.Id)||immediateCompletion
                         || (result.OculusReward is null||replay)&&LocalDungeonSettlementRules.HasFreeCardClaim(assets,run,result)};
                 }
                 else
@@ -1314,7 +1317,8 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
             || command.CompleteBody[0]!=command.Action || command.CompleteBody[1]!=command.Option
             || command.Action==2 && (command.CompleteBody.Length!=3 || command.CompleteBody[2]!=1))
             return Reject("Unsupported native settlement exit");
-        if(run.Definition?.Id==LocalWisdomRules.Dungeon||LocalRubyCurse.Supported(run.Definition?.Id??0))
+        if(run.Definition?.Id==LocalWisdomRules.Dungeon||LocalRubyCurse.Supported(run.Definition?.Id??0)
+            ||run.Gate==LocalSirocoChallenge.Gate)
             return await ExitWisdomAsync(command,context,account,run,old,token);
         if(command.Action==2)
         {
@@ -1354,7 +1358,7 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
         var before=await assetsStore.ReadAssetsAsync(account,token);
         var proof=LocalDungeonSettlementRules.ReadEntry(account,before,run,OculusScope(context,account,before,run));
         LocalDungeonSettlementRules.ReadResult(before,run,proof);
-        if(command.Option==1&&!old.LayoutSent&&proof.Oculus is null&&run.Definition?.Abaddon!=true&&run.Definition?.Id!=LocalWeiyangRules.Entrance)
+        if(command.Option==1&&!old.LayoutSent&&proof.Oculus is null&&run.Definition?.Abaddon!=true&&!LocalWeiyangRules.IsEntrance(run.Definition?.Id))
             return Reject("Select-other exit before native card layout");
         var state=old with {ExitOption=command.Option,ExitBody=body,ExitDungeon=run.Definition!.Id,ExitGate=run.Gate};
         // Reuse the actual return transaction and town recovery barrier. No
@@ -1379,7 +1383,10 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
         var durable=await entryStore.ReadLocalEntryAsync(context.SessionId,account.Epoch,token);
         if(durable.Selected?.Id!=account.Selected?.Id||durable.Selected?.Revision!=account.Selected?.Revision)throw new LocalEntryLeaseException();
         var before=await assetsStore.ReadAssetsAsync(account,token);
-        ushort boss=LocalRubyCurse.Supported(run.Definition?.Id??0)
+        if(run.Gate==LocalSirocoChallenge.Gate&&run.Definition?.Id==LocalSirocoChallenge.Last&&command.Option!=3)
+            return Reject("Completed Siroco challenge can only return to town");
+        ushort boss=run.Gate==LocalSirocoChallenge.Gate?LocalSirocoChallenge.RequireClear(account,before,run)
+            :LocalRubyCurse.Supported(run.Definition?.Id??0)
             ?LocalRubyCurse.RequireClear(account,before,run):LocalWisdomRules.RequireClear(account,before,run);
         if(command.Option==0&&LocalProgressionRules.RefreshFatigue(account.Selected!.Gameplay.Progression,_time.GetUtcNow()).Fatigue==0)
             return Reject("No fatigue available for a special dungeon retry");

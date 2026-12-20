@@ -48,12 +48,16 @@ internal static partial class DungeonDropIntegrationTests
     }
     private static async Task A21MultipleSeals()
     {
-        foreach(bool ordinary in new[]{false,true})
+        foreach(var (ordinary,difficulty) in new (bool,byte)[]{(false,0),(true,0),(true,2)})
         {
-            var seals=new ThreeSeals();var definition=SealDungeon(new(101,5,0),new(102,105,0)) with {UsesOrdinaryRewards=ordinary};
+            // Luke-style fixed difficulty permits ground rewards, skips cards
+            // and still records both source hashes on an empty monster roll.
+            var seals=new ThreeSeals();
+            var definition=(difficulty==2?SealDungeon(new(101,120,0),new(104,120,0)):SealDungeon(new(101,5,0),new(102,105,0)))
+                with {Difficulty=difficulty,UsesOrdinaryRewards=ordinary&&difficulty==0};
             await using var f=await Fixture.Create(materials:seals,definition:definition,ordinaryDrops:ordinary);
             ushort id=await SeedSealInventory(f,new LocalAssetGrant(SealTemplate(3051),5,new(0,0)));
-            using var socket=await f.Open();await LocalEntryTests.List(socket);await SelectTown(f,socket,id,3);await Enter(f,socket,id,6);
+            using var socket=await f.Open();await LocalEntryTests.List(socket);await SelectTown(f,socket,id,3);await Enter(f,socket,id,6,difficulty:difficulty);
             Guid uid=f.Assets.Items.Single().InstanceId;byte[] death=Death(402,id);
             SealFailure(f,true);await LocalEntryTests.Send(socket,39,death,20);
             Check.Bytes([0,0x92,1],(await LocalEntryTests.ReadExpected(socket,1,39,20)).Body);await Barrier(socket,21);SealFailure(f,false);
@@ -71,6 +75,16 @@ internal static partial class DungeonDropIntegrationTests
             Check.Equal(LocalAwakeningMaterialDropRules.Policy,proof.Policy);Check.Equal(start,proof.FirstDrop);Check.Equal(3,proof.Count);
             Check.Equal(ordinary?f.Drops.Hash:"",proof.OrdinaryHash);Check.Equal(seals.Hash,proof.MaterialHash);
             Check.Equal(start+3,LocalDungeonCombatRules.ReadCommittedDeath(f.Account,f.Assets,f.Run,f.Run.Room!,402).Drops.Length);
+            if(difficulty==2)
+            {
+                var original=JsonSerializer.Deserialize<LocalDungeonDeathReceiptInput>(receipt.Input)!;
+                var monster=f.Run.Room!.Monsters[0];
+                var groundOnly=frozen with {Drops=[frozen.Drops[0]],DropRuleHash=f.Drops.Hash,MaterialPolicy=null};
+                LocalAwakeningMaterialDropRules.ValidateCommitted(f.Run,monster,original,groundOnly);
+                var restricted=f.Run with {Definition=definition with {UsesOrdinaryMonsterDrops=false}};
+                Check.Throws<InvalidDataException>(()=>LocalAwakeningMaterialDropRules.ValidateCommitted(restricted,monster,original,groundOnly));
+                Check.Throws<InvalidDataException>(()=>LocalAwakeningMaterialDropRules.ValidateCommitted(restricted,monster,original,frozen));
+            }
             var historical=f.Assets with {Receipts=f.Assets.Receipts.SetItem(key,receipt with {Result=JsonSerializer.Serialize(frozen with
                 {MaterialPolicy=proof with {Policy="AwakeningSeals/v3;user-authorized-A21-port;independent-plus-world",SelectionHash=null}})})};
             Check.Equal(start+3,LocalDungeonCombatRules.ReadCommittedDeath(f.Account,historical,f.Run,f.Run.Room!,402).Drops.Length);
@@ -101,8 +115,10 @@ internal static partial class DungeonDropIntegrationTests
             await Kill(socket,Death(403,id),32,20);
             string emptyKey=LocalDungeonCombatRules.DeathKey(f.Run,f.Run.Room!,403);
             var empty=JsonSerializer.Deserialize<LocalDungeonDeathReceiptResult>(f.Assets.Receipts[emptyKey].Result)!;
-            Check.Equal(0,empty.MaterialPolicy!.Count);Check.Equal(start,empty.MaterialPolicy.FirstDrop);
-            Check.Equal(start,LocalDungeonCombatRules.ReadCommittedDeath(f.Account,f.Assets,f.Run,f.Run.Room!,403).Drops.Length);
+            int second=difficulty==2?0:start;
+            Check.Equal(0,empty.MaterialPolicy!.Count);Check.Equal(second,empty.MaterialPolicy.FirstDrop);
+            Check.Equal(ordinary?f.Drops.Hash:"",empty.MaterialPolicy.OrdinaryHash);
+            Check.Equal(second,LocalDungeonCombatRules.ReadCommittedDeath(f.Account,f.Assets,f.Run,f.Run.Room!,403).Drops.Length);
             Check.Equal(3,seals.Calls);
         }
         Check.Throws<InvalidDataException>(()=>LocalAwakeningMaterialDropRules.ValidateSelection([new(0,SealTemplate(3051)),new(0,SealTemplate(3051)),new(0,SealTemplate(3051))]));

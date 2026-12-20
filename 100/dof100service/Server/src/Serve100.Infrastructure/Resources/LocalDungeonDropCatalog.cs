@@ -857,7 +857,7 @@ public sealed partial class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,I
         {
             if(run.PartyMemberCount!=1)throw new InvalidDataException("Wisdom direct material source is prepared for solo entry");
             LocalWisdomRules.Validate(reward);
-            if(_wisdom is null||!LocalWisdomRules.Same(_wisdom.Plan(run.Seed),reward))throw new InvalidDataException("Wisdom outcome differs from its frozen entry seed");
+            if(_wisdom is null||!LocalWisdomRules.Same(_wisdom.Plan(run.Seed,reward.DoubleEpic),reward))throw new InvalidDataException("Wisdom outcome differs from its frozen entry seed");
             if(reward.Reward is {} equipment)ordinary=ordinary.Add(equipment);
             ordinary=ordinary.AddRange(run.Definition.Difficulty==0?reward.NormalMaterials:reward.AdventureMaterials);
         }
@@ -1252,13 +1252,15 @@ public sealed partial class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,I
             throw new InvalidDataException("Drop sampling exhausted its bounded rejection attempts");
         }
     }
+    private static bool KnownVariant(LocalDungeonDefinition d)=>d.ResourceVariant==0||d.Id==LocalWisdomRules.Dungeon
+        ||LocalRubyCurse.Supported(d.Id)||d is {Id:7191,DiscoveredOrdinary:true,ResourceVariant:1 or 2};
     private static ImmutableArray<LocalDungeonDefinition> Definitions(IEnumerable<LocalDungeonDefinition> definitions)
     {
         var rows=definitions.Take(MaximumDefinitions+1).OrderBy(d=>d.Id).ThenBy(d=>d.MazeIndex).ToImmutableArray();
         if(rows.IsEmpty || rows.Length>MaximumDefinitions || rows.Select(d=>(d.Id,d.MazeIndex,d.ResourceVariant)).Distinct().Count()!=rows.Length)
             throw new InvalidDataException("Drop definition identities or preparation capacity are invalid");
-        if(rows.Any(row=>row.ResourceVariant!=0&&row.Id!=LocalWisdomRules.Dungeon&&!LocalRubyCurse.Supported(row.Id)))
-            throw new InvalidDataException("Only prepared Wisdom maps use a same-maze resource variant");
+        if(rows.Any(row=>!KnownVariant(row)))
+            throw new InvalidDataException("Unknown same-maze resource variant");
         foreach(var row in rows)
             if(!HashValid(row.ResourceHash))throw new InvalidDataException("Drop definition resource identity is absent");
         return rows;
@@ -1270,8 +1272,15 @@ public sealed partial class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,I
         // Prepared farming dungeons place level135 actors. The resource window is35 down /
         // 3 up and therefore includes grade100 equipment; do not clamp actors
         // to the player's cap or invent a different equipment pool.
-        if(levels.IsEmpty || levels.Any(level=>level<MinimumPoolLevel||level>MaximumPoolLevel&&level is not (134 or 135)))
+        if(levels.IsEmpty || levels.Any(level=>level<MinimumPoolLevel||level>MaximumPoolLevel&&level is not (115 or 120 or 130 or 134 or 135)))
             throw new InvalidDataException("The finite compatibility pool requires explicit expansion for this monster level");
+        if(definitions.Any(d=>LocalDungeonNavigation.OrderedRooms(d).Any(r=>r.Monsters.Any(m=>m.Level==130))
+            &&(!d.DiscoveredOrdinary||d.BasisLevel!=130||d.Id is not (291100320 or 291100322 or 5349))))
+            throw new InvalidDataException("Level130 ground rewards require a matching Tayberrs dungeon");
+        if(definitions.Any(d=>LocalDungeonNavigation.OrderedRooms(d).Any(r=>r.Monsters.Any(m=>m.Level is 115 or 120
+            &&(m.Level!=d.BasisLevel||!d.DiscoveredOrdinary
+                &&m.Level!=(LocalDungeonCatalog.LegacyRaidGate(d.Id) switch {28=>115,41 or 42=>120,_=>0}))))))
+            throw new InvalidDataException("Level115/120 ground rewards require a matching prepared dungeon");
         if(definitions.Any(d=>d.BasisLevel<134&&!LocalFarmingDungeonRules.Supported(d.Id)
             &&!(d.Id==LocalWisdomRules.Dungeon&&d.EntryTicketCount>0&&d.HellDungeon&&d.DisableClearReward)
             &&!LocalRubyCurse.Supported(d.Id)

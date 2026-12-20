@@ -29,6 +29,7 @@
     <InformationalVersion Condition="'$(InformationalVersion)'==''">dev</InformationalVersion>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="..\..\Server\src\Serve100.Game\LocalDuelRoster.cs" Link="LocalDuelRoster.cs" />
     <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.9" />
     <!-- 和服务端一样钉住新版 SQLite 原生库（旧版有安全公告） -->
     <PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3" Version="2.1.13" />

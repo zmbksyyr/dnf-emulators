@@ -9,6 +9,8 @@ public sealed record LocalWisdomReward(string Policy,string Hash,uint Outcome,by
 {
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public bool PillarRewards {get;init;}
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool DoubleEpic {get;init;}
     public ImmutableArray<LocalDungeonDropReward> NormalMaterials {get;init;}=[];
     public ImmutableArray<LocalDungeonDropReward> AdventureMaterials {get;init;}=[];
 }
@@ -16,6 +18,8 @@ public interface ILocalWisdomEquipmentCatalog
 {
     string Hash {get;}
     LocalWisdomReward Plan(uint seed);
+    LocalWisdomReward Plan(uint seed,bool doubleEpic)=>doubleEpic
+        ?throw new InvalidDataException("This reward catalog does not support Wisdom potions"):Plan(seed);
 }
 public sealed record LocalWisdomEntryInput(string Policy,Guid Owner,long Epoch,ushort Character,Guid Run,uint Dungeon,
     string ResourceHash,uint Variant,byte Difficulty,uint TicketCount,uint Seed,LocalWisdomReward Reward,ImmutableArray<LocalAssetDebit> Debits);
@@ -36,10 +40,17 @@ public static partial class LocalWisdomRules
     public const string Policy="Wisdom/explicit-replica-equipment-and-material-reference;not-native-probability/v1";
     public const string RewardsUnavailable="智慧引导掉落资源不可用，当前禁止入场，不会扣除门票和疲劳。";
     public const uint Denominator=1_000_000,Mythic=600,Epic=100_000,Product=1_000;
-    public static byte Pool(uint outcome)=>outcome>=Denominator?throw new InvalidDataException("Wisdom draw exceeds its bound"):
-        outcome<Mythic?(byte)3:outcome<Mythic+Epic?(byte)2:outcome<Mythic+Epic+Product?(byte)1:(byte)0;
+    public static byte Pool(uint outcome,bool doubleEpic=false)
+    {
+        if(outcome>=Denominator)throw new InvalidDataException("Wisdom draw exceeds its bound");
+        if(outcome<Mythic)return 3;
+        if(outcome<Mythic+Epic)return 2;
+        if(outcome<Mythic+Epic+Product)return 1;
+        // Only convert formerly empty draws; keep mythic and product rolls unchanged.
+        return doubleEpic&&outcome<Mythic+2*Epic+Product?(byte)2:(byte)0;
+    }
     public static bool Same(LocalWisdomReward a,LocalWisdomReward b)=>a.Policy==b.Policy&&a.Hash==b.Hash&&a.Outcome==b.Outcome
-        &&a.Pool==b.Pool&&a.Reward==b.Reward&&a.NormalMaterials.SequenceEqual(b.NormalMaterials)&&a.AdventureMaterials.SequenceEqual(b.AdventureMaterials);
+        &&a.DoubleEpic==b.DoubleEpic&&a.Pool==b.Pool&&a.Reward==b.Reward&&a.NormalMaterials.SequenceEqual(b.NormalMaterials)&&a.AdventureMaterials.SequenceEqual(b.AdventureMaterials);
     public static ushort RequireClear(LocalAccountSnapshot account,LocalAssetsSnapshot assets,LocalDungeonState run)
     {
         if(!run.Current(account)||run.Definition?.Id!=Dungeon||run.Phase!=LocalDungeonPhase.Ready||!run.DungeonCleared||run.Death is not null
@@ -76,7 +87,7 @@ public static partial class LocalWisdomRules
     }
     public static void Validate(LocalWisdomReward reward)
     {
-        if(reward.Policy!=Policy||reward.Hash.Length!=64||!reward.Hash.All(Uri.IsHexDigit)||reward.Pool!=Pool(reward.Outcome)
+        if(reward.Policy!=Policy||reward.Hash.Length!=64||!reward.Hash.All(Uri.IsHexDigit)||reward.Pool!=Pool(reward.Outcome,reward.DoubleEpic)
             ||(reward.Pool==0)!=(reward.Reward is null))throw new InvalidDataException("Wisdom reward lacks its frozen probability source");
         if(reward.Reward is {} item)
         {
@@ -93,16 +104,17 @@ public static partial class LocalWisdomRules
     public static bool TryEntryDebits(LocalAssetsSnapshot assets,uint count,ImmutableArray<LocalWisdomPass> passes,out ImmutableArray<LocalAssetDebit> debits)
     {
         if(count==0)throw new InvalidDataException("Wisdom ticket cost is absent");
+        long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        var usable=LocalItemRules.All(assets).Where(item=>item.Location==0&&!item.Attributes.Locked
+            &&(item.Attributes.ExpiresAt is null||item.Attributes.ExpiresAt>now)).OrderBy(item=>item.Slot).ToArray();
         if(!passes.IsDefault)
             foreach(var pass in passes)
             {
-                var source=LocalItemRules.All(assets).Where(item=>item.Location==0&&item.Template.TemplateId==pass.Item&&item.Count>=pass.Count
-                    &&!item.Attributes.Locked&&(item.Attributes.ExpiresAt is null||item.Attributes.ExpiresAt>DateTimeOffset.UtcNow.ToUnixTimeSeconds()))
-                    .OrderBy(item=>item.Slot).FirstOrDefault();
+                var source=usable.FirstOrDefault(item=>item.Template.TemplateId==pass.Item&&item.Count>=pass.Count);
                 if(source is not null){debits=[new(source.InstanceId,pass.Count,source)];return true;}
             }
         var result=ImmutableArray.CreateBuilder<LocalAssetDebit>();uint remaining=count;
-        foreach(var item in LocalItemRules.All(assets).Where(item=>item.Location==0&&item.Template.TemplateId==Ticket).OrderBy(item=>item.Slot))
+        foreach(var item in usable.Where(item=>item.Template.TemplateId==Ticket))
         {
             uint take=Math.Min(remaining,item.Count);if(take==0)break;
             result.Add(new(item.InstanceId,take,item));remaining-=take;

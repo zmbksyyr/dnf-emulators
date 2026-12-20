@@ -19,8 +19,9 @@ public sealed partial class SqliteStateStore
         _connectionString=new SqliteConnectionStringBuilder(_connectionString){Mode=SqliteOpenMode.ReadWrite}.ToString();
     }
 
-    public static SqliteStateStore OpenPlayers(string path,string serverRoot,ILocalAssetCarryPolicy? carryPolicy=null)
-        =>new(path,serverRoot,carryPolicy);
+    private TimeProvider OnlineClock {get;init;}=TimeProvider.System;
+    public static SqliteStateStore OpenPlayers(string path,string serverRoot,ILocalAssetCarryPolicy? carryPolicy=null,TimeProvider? clock=null)
+        =>new(path,serverRoot,carryPolicy){OnlineClock=clock??TimeProvider.System};
 
     private SqliteConnection NewStoreConnection()=>_playersRoot==null?new SqliteConnection(_connectionString):
         new NativeStorageSql.PlayersConnection(_connectionString);
@@ -30,11 +31,29 @@ public sealed partial class SqliteStateStore
         if(_playersRoot==null||!_ready)return;
         using var db=NewStoreConnection();
         await db.OpenAsync(token);
-        using var command=db.CreateCommand();
-        command.CommandText="PRAGMA wal_checkpoint(TRUNCATE)";
-        using var result=await command.ExecuteReaderAsync(token);
-        if(!await result.ReadAsync(token)||result.GetInt32(0)!=0||result.GetInt32(1)>0)
-            throw new IOException("存档仍有未合入的 WAL 页，请关闭其他数据库连接后再复制 players.sqlite3。");
+        await Checkpoint();
+        // Only after the session writers have stopped. Dispose readers and end
+        // the compaction transaction before VACUUM, then fold its own WAL too.
+        CompactStoredHistories(db,token);
+        using var pages=db.CreateCommand();
+        pages.CommandText="PRAGMA freelist_count";
+        if(Convert.ToInt64(await pages.ExecuteScalarAsync(token))>0)
+        {
+            pages.CommandText="VACUUM";
+            await pages.ExecuteNonQueryAsync(token);
+        }
+        await Checkpoint();
+        Volatile.Write(ref _receiptJson,null);
+        Array.Clear(_gameplayJson);
+
+        async Task Checkpoint()
+        {
+            using var command=db.CreateCommand();
+            command.CommandText="PRAGMA wal_checkpoint(TRUNCATE)";
+            using var result=await command.ExecuteReaderAsync(token);
+            if(!await result.ReadAsync(token)||result.GetInt32(0)!=0||result.GetInt32(1)>0)
+                throw new IOException("存档仍有未合入的 WAL 页，请关闭其他数据库连接后再复制 players.sqlite3。");
+        }
     }
 
     private static void BeginPlayersWrite(SqliteConnection db,SqliteTransaction tx)

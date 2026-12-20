@@ -73,7 +73,8 @@ public sealed class LocalWisdomEquipmentCatalog(PvfResourceProvider resources,Lo
         return _count=prepared+_products.Length;
     }
     public LocalWisdomReward Plan(uint seed)=>Plan(seed,null);
-    internal LocalWisdomReward Plan(uint seed,Func<uint,uint>? random)
+    public LocalWisdomReward Plan(uint seed,bool doubleEpic)=>Plan(seed,null,doubleEpic);
+    internal LocalWisdomReward Plan(uint seed,Func<uint,uint>? random,bool doubleEpic=false)
     {
         uint sequence=0;
         uint Next(uint bound)
@@ -89,7 +90,7 @@ public sealed class LocalWisdomEquipmentCatalog(PvfResourceProvider resources,Lo
             }
             throw new InvalidDataException("Wisdom rejection draw exceeded its budget");
         }
-        uint outcome=Next(LocalWisdomRules.Denominator);byte selected=LocalWisdomRules.Pool(outcome);
+        uint outcome=Next(LocalWisdomRules.Denominator);byte selected=LocalWisdomRules.Pool(outcome,doubleEpic);
         LocalDungeonDropReward? reward=null;
         if(selected is 2 or 3)
         {
@@ -123,7 +124,7 @@ public sealed class LocalWisdomEquipmentCatalog(PvfResourceProvider resources,Lo
             return rows.ToImmutable();
         }
         var plan=new LocalWisdomReward(LocalWisdomRules.Policy,Hash,outcome,selected,reward)
-            {NormalMaterials=Materials(false),AdventureMaterials=Materials(true)};
+            {NormalMaterials=Materials(false),AdventureMaterials=Materials(true),DoubleEpic=doubleEpic};
         LocalWisdomRules.Validate(plan);return plan;
     }
     private static string Sha(string value)=>Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value)));

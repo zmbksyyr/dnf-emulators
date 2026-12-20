@@ -101,7 +101,13 @@ public static class LocalPvfGiftSpecialResources
         {"A socket"=>1,"B socket"=>2,"C socket"=>4,"D socket"=>8,"S socket"=>16,"M socket"=>0xFFEF,
             _=>throw new InvalidDataException("Gift avatar initial socket type is unknown")})).ToArray();
         string declared=new GiftResourceScript(definition).Section("avatar emblem socket num");
-        if(declared.Length>0 && (!uint.TryParse(declared,NumberStyles.None,CultureInfo.InvariantCulture,out uint expected) || expected!=count))
+        // 套装中的皮肤可以指定永久基础款。模板同时声明的双 M 孔属于另一款，
+        // 只有两个型号都明确存在时才按礼包指定的无孔款创建，不能自动升级型号。
+        bool baseSkin=template.WornSlot==8 && model==3 && count==0 && declared=="2"
+            && rows.Count>=4 && rows[2].Groups[1].Value=="0" && resourcePeriod==0
+            && rows[3].Groups[7].Value=="2" && new[]{1,2,3,5,6}.All(i=>rows[3].Groups[i].Value=="0")
+            && Regex.IsMatch(rows[3].Groups[8].Value,@"^\s*`\[M socket\]`\s+`\[M socket\]`$");
+        if(declared.Length>0 && (!uint.TryParse(declared,NumberStyles.None,CultureInfo.InvariantCulture,out uint expected) || expected!=count && !baseSkin))
             throw new InvalidDataException("Gift avatar socket count differs from its explicit declaration");
         bool mixed=types.Distinct().Count()>1;
         var result=template with {InitialAvatarSocketCount=checked((byte)count),InitialAvatarSocketType=types.Length==0||mixed?(ushort)0:types[0],

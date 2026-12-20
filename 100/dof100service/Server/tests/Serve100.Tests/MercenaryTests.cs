@@ -35,7 +35,7 @@ internal static class MercenaryTests
         Check.Bytes([1,1,0,0,0,239,3,0,0,1,0,0,0,7,0,0,0,4,0,0,0,1],
             LocalMercenaryPackets.Recruited([(1007,1,7,4,true)]));
         var frames=LocalMercenaryPackets.State([(1007,1,7,4,2,801),(2,0,0,2,1,401)],17,1,true,
-            [(25,"A",1,3,4,1,15)],2000000000,true);
+            [(25,"A",1,3,4,1,15)],2000000000,true,4,0);
         Check.True(frames.Select(f=>f.Op).SequenceEqual(new ushort[]{1880,1882,1879,1883,1969,1970,1878,1881}));
         Check.True(frames.Select(f=>f.Body.Length).SequenceEqual(new[]{77,146,442,11,8020,2048,12,140}));
         Check.Equal((byte)'A',frames[0].Body[17]);
@@ -47,7 +47,7 @@ internal static class MercenaryTests
         Check.Equal(30001,BitConverter.ToInt32(frames[4].Body,20));
         Check.Equal(30008,BitConverter.ToInt32(frames[4].Body,4028));
         Check.Equal(2000000000L,BitConverter.ToInt64(frames[4].Body,4036));
-        var empty=LocalMercenaryPackets.State([],0,0,false,[],2000000000,false);
+        var empty=LocalMercenaryPackets.State([],0,0,false,[],2000000000,false,0,0);
         Check.Equal(6,empty.Length);
         Check.Bytes(new byte[8],empty[1].Body);
         return Task.CompletedTask;

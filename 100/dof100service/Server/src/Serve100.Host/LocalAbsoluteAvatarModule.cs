@@ -7,12 +7,21 @@ namespace Serve100.Host;
 public static class LocalAbsoluteAvatarModule
 {
     public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(Action<byte,uint,IEnumerable<uint>> prepare)
-    {yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,1113),new Handler(prepare));}
+    {
+        BodyProbes.Register(1113,new ParseBodyProbe(body=>LocalAbsoluteAvatarPackets.Read(body)));
+        yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,1113),new Handler(prepare));
+    }
     private sealed class Handler(Action<byte,uint,IEnumerable<uint>> prepare):IFrameHandler
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
-            var dto=LocalAbsoluteAvatarPackets.Read(packet.Body);
+            LocalAbsoluteAvatarRequest dto;
+            try{dto=LocalAbsoluteAvatarPackets.Read(packet.Body);}
+            catch(ProtocolException ex)
+            {
+                await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,1113,packet.Sequence,LocalAbsoluteAvatarPackets.Rejected()),token);
+                return new("LocalAbsoluteAvatarRejected",ex.Message);
+            }
             var request=new LocalAbsoluteAvatarCompoundCommand(packet.Sequence,dto.Source,dto.Product,dto.Ability,dto.Inputs.Select(x=>new LocalAbsoluteAvatarInput(x.Slot,x.TemplateId)).ToImmutableArray());
             try
             {

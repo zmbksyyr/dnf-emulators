@@ -70,8 +70,8 @@ public static class LocalFatePackets
         BinaryPrimitives.WriteUInt32LittleEndian(ack.AsSpan(3),4170);
         return ack;
     }
-    // 20261219-020449: C681[4170] action 2 (reportedAt, zero, 2880) enters the
-    // timed mining state and is answered by N1982, N1985, N1983, then ACK681.
+    // 20261219-020449: C681[4170] action 2 (reportedAt, zero, 2880) collects
+    // a full pile and is answered by N1982, N1985, N1983, then ACK681.
     // The three pushes share one server timestamp at offset 4. Their remaining
     // operands are the one captured initial mining board; no reward is granted.
     private static readonly byte[] MiningStateTemplate=Convert.FromHexString(

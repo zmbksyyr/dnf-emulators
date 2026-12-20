@@ -11,8 +11,9 @@ internal static class SeriaCommerceImportTests
     private static readonly string RootHash=new('A',64);
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
-        yield return("Seria commerce frozen import uses literal then resource fallback and admits only NPC2",Resolved);
+        yield return("Seria commerce frozen import uses literal then resource fallback and preserves signed Y identities",Resolved);
         yield return("Seria commerce import admits every on-screen unconditional merchant",AdmitsImportedMerchants);
+        yield return("Seria commerce regional town maps reuse the declared inn roster without leaking overrides",RegionalRooms);
         yield return("Seria commerce main NPC replaces imported set and dependency identity participates in hash",Overrides);
         yield return("Seria commerce conditional unknown cyclic changed and oversized imports stay closed",Rejected);
     }
@@ -28,6 +29,7 @@ internal static class SeriaCommerceImportTests
         });
         Check.Equal(2,paths.Count);Check.Equal("map/common/gate_seria.map",paths[0]);Check.Equal("map/common/(r)gate_seria.map",paths[1]);
         Check.Equal(1,result.Npcs.Length);Check.Equal(new TownNpcPlacements.Placement(2,455,125),result.Npcs[0]);
+        Check.Equal(400001002u,result.SignedYActors.Single());
         paths.Clear();
         var literal=TownNpcPlacements.ReadSeriaCommerce(TownNpcPlacements.SeriaRoomMap,Main,RootHash,path=>
         {paths.Add(path);return (Imported,TownNpcPlacements.SeriaResourceHash);});
@@ -41,17 +43,35 @@ internal static class SeriaCommerceImportTests
         var original=Read();
         var replacement=Read(Main+"[NPC]\n7 `[left]` 100 101 0\n[/NPC]\n");
         Check.Equal(1,replacement.Npcs.Length);Check.Equal(7u,replacement.Npcs[0].Id);
+        Check.True(replacement.SignedYActors.IsEmpty);
         Check.Equal(0,Read(Main+"[NPC]\n[/NPC]\n").Npcs.Length);
         Check.True(original.ResourceHash!=Read(hash:new('B',64)).ResourceHash);
         return Task.CompletedTask;
     }
+    private static Task RegionalRooms()
+    {
+        foreach(string path in new[]{"map/Town/SilverCrown/Gate_SilverCrown.map","map/KContents2/TheOculus/Town/Gate_TheOculus.map"})
+        {
+            TownNpcPlacements.CommercePlacement Resolve(string text)=>TownNpcPlacements.ReadSeriaCommerce(
+                path,text,RootHash,_=>(Imported,TownNpcPlacements.SeriaResourceHash));
+            var room=Resolve(Main);
+            Check.Equal(2u,room.Npcs.Single().Id);Check.Equal(400001002u,room.SignedYActors.Single());
+            Check.True(room.ResourceHash!=Read().ResourceHash);
+            var empty=Resolve(Main+"[NPC]\n[/NPC]\n");
+            Check.True(empty.Npcs.IsEmpty&&empty.SignedYActors.IsEmpty);
+            Check.Throws<InvalidDataException>(()=>Resolve(Main.Replace("Gate_Seria","Other")));
+            Check.Throws<InvalidDataException>(()=>Resolve("[condition]\n1\n"+Main+"[/condition]\n"));
+        }
+        return Task.CompletedTask;
+    }
     private static Task AdmitsImportedMerchants()
     {
-        const string imported="[NPC]\n2 `[right]` 455 125 0 400001285 `[left]` 555 160 0 400001002 `[right]` 550 -55 0\n[/NPC]\n";
+        const string imported="[NPC]\n2 `[right]` 455 125 0 400001285 `[left]` 555 160 0 400001298 `[right]` 180 -38 0\n[/NPC]\n";
         var result=Read(imported:imported);
         Check.Equal(2,result.Npcs.Length);
         Check.Equal(new TownNpcPlacements.Placement(2,455,125),result.Npcs[0]);
         Check.Equal(new TownNpcPlacements.Placement(400001285,555,160),result.Npcs[1]);
+        Check.Equal(400001298u,result.SignedYActors.Single());
         return Task.CompletedTask;
     }
     private static Task Rejected()

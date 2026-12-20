@@ -14,8 +14,15 @@ public sealed partial class LocalPvfItemTemplates : ILocalGrantedQuestTickets
     private ImmutableDictionary<uint,LocalQuestTicketDefinition> _gmQuestTickets=ImmutableDictionary<uint,LocalQuestTicketDefinition>.Empty;
     public LocalQuestTicketDefinition? GetGrantedQuestTicket(uint template)=>_gmQuestTickets.GetValueOrDefault(template);
     private long _gmItemBytes;
+    private readonly object _gmItemGate=new();
+    private LocalCommerceCatalog? _useCatalog;
+    internal void BindUses(LocalCommerceCatalog catalog)=>_useCatalog=catalog;
     public LocalItemTemplate? GetGm(uint id)=>_gmItems.GetValueOrDefault(id)??Get(id);
     public void PrepareGm(uint id)
+    {
+        lock(_gmItemGate)PrepareGmCore(id);
+    }
+    private void PrepareGmCore(uint id)
     {
         if(_gmItems.ContainsKey(id))return;
         string? path=_resources.TryResolve("equipment",id);bool equipment=path is not null;
@@ -24,6 +31,12 @@ public sealed partial class LocalPvfItemTemplates : ILocalGrantedQuestTickets
         var tokens=HasQualificationField(definition)?_resources.WeaponRequirementTokens(path):null;
         var template=ParseGm(id,equipment,definition,hash,tokens);
         if(template is null)return; // Special equipment has its independent core/detail factory.
+        if(!equipment&&_useCatalog is {} catalog)
+        {
+            catalog.PrepareGrantedItem(id,this);
+            if(definition.Contains("`[upgradable legacy]`",StringComparison.Ordinal)
+                &&catalog.FindLottery(id) is {} lottery)template=lottery.Gift.Template;
+        }
         int bytes=JsonSerializer.SerializeToUtf8Bytes(template).Length;
         if(_gmItems.Count>=32768||_gmItemBytes+bytes>16*1024*1024)throw new InvalidDataException("GM acquisition catalog exceeds its prepared item budget");
         if(Get(id) is null)RegisterGiftTemplates([template]);

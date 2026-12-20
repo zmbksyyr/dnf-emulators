@@ -11,6 +11,7 @@ internal static partial class WisdomTests
     {
         yield return("Wisdom explicit reference intervals and attached native spawn bytes preserve ordinary grammar",Intervals);
         yield return("Wisdom entry and pillar deaths share SQL rollback replay pickup and cold-load contracts",Transactions);
+        yield return("Wisdom potion C44 actual 13 PVF editions solo admissions reset and cold state",Potion);
         yield return("Wisdom native entry TCP missing stones notice funding admission and replay",AdmissionFeedbackTcp);
         yield return("Wisdom cleared TCP no-card result progresses once and all exit choices return",FinishFeedbackTcp);
     }
@@ -79,6 +80,12 @@ internal static partial class WisdomTests
                 reward.Mythology is null?new byte[119].ToImmutableArray():LocalMythologyRules.Raw(reward.Mythology),[])));
         }
         Check.True(LocalWisdomRules.Same(equipment.Plan(77),equipment.Plan(77)));
+        foreach(var (draw,pool) in new (uint,byte)[]{(599,3),(600,2),(100599,2),(100600,1),(101599,1),(101600,2),(201599,2),(201600,0)})
+        {
+            int calls=0;var boosted=equipment.Plan(17,bound=>calls++==0?draw:bound-1,true);
+            Check.Equal(pool,boosted.Pool);Check.True(boosted.DoubleEpic);LocalWisdomRules.Validate(boosted);
+            if(draw==101600)Check.Throws<InvalidDataException>(()=>LocalWisdomRules.Validate(boosted with {DoubleEpic=false}));
+        }
         var materials=new LocalAwakeningMaterialDropCatalog(provider,items);materials.Prepare(definitions);
         var drops=new LocalDungeonDropCatalog(provider,items,equipment);drops.Prepare(definitions);
         foreach(var definition in definitions)

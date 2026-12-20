@@ -62,13 +62,13 @@ public sealed partial class LocalPartyWorld
         finally{_forwarding.Value=false;}
     };
 
-    public async ValueTask<PartyDungeonRole> DungeonRoleAsync(GameSession session,CancellationToken token)
+    public async ValueTask<(PartyDungeonRole Role,int Count)> DungeonRoleAsync(GameSession session,CancellationToken token)
     {
         await _gate.WaitAsync(token);
         try
         {
-            if(!_peers.TryGetValue(session.Id,out var peer)||PartyOfCore(peer) is not {} party||party.Members.Count()<2)return PartyDungeonRole.Solo;
-            return party.Leader==peer.Id?PartyDungeonRole.Leader:PartyDungeonRole.Member;
+            if(!_peers.TryGetValue(session.Id,out var peer)||PartyOfCore(peer) is not {} party||party.Members.Count()<2)return (PartyDungeonRole.Solo,1);
+            return (party.Leader==peer.Id?PartyDungeonRole.Leader:PartyDungeonRole.Member,party.Members.Count());
         }
         finally{_gate.Release();}
     }
@@ -89,7 +89,7 @@ public sealed partial class LocalPartyWorld
                 return;
             }
             var followers=party.Members.Where(m=>m!=leader&&Usable(m)&&m.Dungeon is null&&m.Mailbox is not null).ToArray();
-            if(followers.Length==0)return;
+            if(followers.Length==0||definition.PartyLimit>0&&followers.Length+1>definition.PartyLimit)return;
             var dungeonRun=new PartyDungeonRun(run.RunId);
             dungeonRun.Members.Add(leader.Id);leader.Dungeon=dungeonRun;
             byte count=checked((byte)(followers.Length+1));

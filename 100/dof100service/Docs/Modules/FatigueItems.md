@@ -1,6 +1,6 @@
 # 疲劳恢复道具
 
-入口为[动作507路由](../../Server/src/Serve100.Host/LocalFatigueItemModule.cs)、[单owner规则与事务](../../Server/src/Serve100.Game/LocalFatigueItems.cs)、[资源目录](../../Server/src/Serve100.Infrastructure/Resources/LocalFatigueItemResources.cs)。请求与回复见[协议](../Protocol.md#疲劳恢复507action58)。本功能接入已有疲劳状态及资产事务，每日次数保存在同一角色Gameplay中，不新增钱包或第二套在线角色状态。
+入口为[动作507路由](../../Server/src/Serve100.Host/LocalFatigueItemModule.cs)、[单owner规则与事务](../../Server/src/Serve100.Game/LocalFatigueItems.cs)、[资源目录](../../Server/src/Serve100.Infrastructure/Resources/LocalFatigueItemResources.cs)。请求与回复见[协议](../Protocol-01.md#疲劳恢复507action58)。本功能接入已有疲劳状态及资产事务，每日次数保存在同一角色Gameplay中，不新增钱包或第二套在线角色状态。
 
 ## 完整来源与覆盖
 
@@ -10,7 +10,7 @@
 
 支持定义须为`expert town potion 0`、`use action packet=1`、一个`add fatigue N`参数（1～156）、城镇/赛丽亚房间资格及完整获取模板。获取时冻结绑定、交易与绝对/相对/每日/每周期限；使用拒绝过期、缺截止时间、锁定、非普通核心、源摘要不匹配或来源格不合法。`need material`、已确认的购买限制只属于获取元数据，不在使用时重复扣材料，也不转换成每日使用限制。未知附加效果和资格整体拒绝。
 
-三款商城来源490706432、490706433、490709073分别恢复10、30、50，冷却1000ms，均每日删除，**没有total usable count**。对应SKU105747/105748/105952现已接入点券购买及每角色每日限购1；flag1=1已证为活动角标，支付限制另取buy-only-cera表。购买、完整来源期限和限购同事务，见[商城疲劳药](Commerce.md#商城疲劳药的角色每日限购)。购买限额不转成用药次数。
+三款商城来源490706432、490706433、490709073分别恢复10、30、50，冷却1000ms，均每日删除，**没有total usable count**。对应SKU105747/105748/105952现已接入点券购买及每角色每日限购1；flag1=1已证为活动角标，支付限制另取buy-only-cera表。购买、完整来源期限和限购同事务，见[商城疲劳药](Commerce-01.md#商城疲劳药的角色每日限购)。购买限额不转成用药次数。
 
 启动时由既有礼盒/资产依赖准备将完整模板注册到`LocalPvfItemTemplates`，同时冻结疲劳使用定义；GM已有模板准备入口复用该路径。使用命令不读PVF。完整PvfGiftItem当前不准入六个快捷格，从已开放消耗品背包使用。
 
