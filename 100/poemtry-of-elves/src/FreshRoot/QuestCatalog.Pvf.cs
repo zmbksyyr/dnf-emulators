@@ -10,7 +10,7 @@ namespace FreshRoot;
 // 任务主目录直接从 Script.pvf 的 list/quest.lst + .qst 解析，并经 PvfModuleCache 按指纹缓存。
 public static partial class QuestCatalog
 {
-    private const int QuestCacheSchemaVersion = 1;
+    private const int QuestCacheSchemaVersion = 2;
 
     public static int Warmup() => Quests.Value.Length;
 
@@ -31,13 +31,13 @@ public static partial class QuestCatalog
         foreach (var kv in entries)
         {
             if (!PvfResources.TryRead(kv.Value, out string text) || string.IsNullOrWhiteSpace(text)) continue;
-            var quest = ParseQuest(kv.Key, text);
+            var quest = ParseQuest(kv.Key, kv.Value, text);
             if (quest != null) list.Add(quest);
         }
         return list.ToArray();
     }
 
-    private static Quest? ParseQuest(uint id, string text)
+    private static Quest? ParseQuest(uint id, string path, string text)
     {
         var sections = FirstSections(text);
         double[] level = Nums(SectionOf(sections, "level"));
@@ -51,7 +51,18 @@ public static partial class QuestCatalog
         int chain = IntOf(sections, "job change quest", 0);
         int[][] targets = TargetCharacters(SectionOf(sections, "target character"));
         int[][] nonTargets = TargetCharacters(SectionOf(sections, "non target character"));
-        return new Quest(id, min, max, job, grade, previous, Array.Empty<uint>(), grow, stage, chain, targets, nonTargets);
+        bool eventTag = IntOf(sections, "event", 0) > 0;
+        bool eventPath = IsEventPath(path);
+        return new Quest(id, min, max, job, grade, previous, Array.Empty<uint>(), grow, stage, chain, targets, nonTargets, eventPath, eventTag);
+    }
+
+    private static bool IsEventPath(string path)
+    {
+        string norm = "/" + path.Replace('\\', '/').Trim('/').ToLowerInvariant();
+        if (norm.Contains("/event/") || norm.StartsWith("/n_quest/event/")) return true;
+        int slash = norm.LastIndexOf('/');
+        string file = slash >= 0 ? norm[(slash + 1)..] : norm;
+        return file.StartsWith("event_") || file.Contains("_event");
     }
 
     // 与旧快照一致：同一标签多次出现时取第一次（如多组 [pre required quest] 只保留首组）。

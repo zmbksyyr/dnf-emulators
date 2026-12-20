@@ -217,7 +217,7 @@ string delta = File.ReadAllText(db.Log.Path)[logBefore.Length..];
 Check(report2 == report1 && noDrop2 == noDrop1 && quest2 == quest1 && skill2 == skill1 && equip2 == equip1 && npcQuest2 == npcQuest1 && pastQuest2 == pastQuest1 && reward2 == reward1 && shop2 == shop1 && emblem2 == emblem1 && enchant2 == enchant1 && gift2 == gift1 && cargo2 == cargo1 && growth2 == growth1 && battlePass2 == battlePass1 && namedMonster2 == namedMonster1 && talismanPool2 == talismanPool1 && runeBox2 == runeBox1 && specialReward2 == specialReward1 && bossDrop2 == bossDrop1 && asset2 == asset1, "cache: second start returns same data");
 Check(!PvfResources.ArchiveLoaded, "cache: second start did not open archive");
 Check(delta.Contains("hit=true source=db"), "cache: second start served from database");
-Check(delta.Contains("module=quest-catalog schema=1 hit=true source=db"), "cache: quest catalog served from database");
+Check(delta.Contains("module=quest-catalog schema=2 hit=true source=db"), "cache: quest catalog served from database");
 Check(delta.Contains("module=all-job-skills schema=1 hit=true source=db"), "cache: job skills served from database");
 Check(delta.Contains("module=equipment-catalog schema=1 hit=true source=db"), "cache: equipment catalog served from database");
 Check(delta.Contains("module=npc-quests schema=1 hit=true source=db"), "cache: npc quests served from database");
@@ -239,6 +239,12 @@ Check(delta.Contains("module=boss-drops schema=1 hit=true source=db"), "cache: b
 Check(delta.Contains("module=story-drops schema=1 hit=true source=db") && delta.Contains("module=miang-catalog schema=1 hit=true source=db") && delta.Contains("module=professions schema=1 hit=true source=db") && delta.Contains("module=story-cast schema=1 hit=true source=db"), "cache: static asset modules served from database");
 var probeRow = new CharRow(1, "probe", 1, "probe", 100, 0, "{\"grow_type\":0}");
 Check(QuestCatalog.CharacterEligible(probeRow, 62u), "cache: quest payload decoded correctly");
+var eventProbe = new CharRow(1, "probe", 1, "probe", 66, 8, "{\"grow_type\":0}");
+var eventOffers = QuestCatalog.Available(eventProbe);
+Check(new uint[]{20546u,20561u,20666u,20736u,8535u,20715u,6700u}.All(id=>!eventOffers.Contains(id))
+    && !QuestCatalog.CanRequestStory(eventProbe, 20666u)
+    && eventOffers.Count > 10,
+    "cache: unopened activity quests hidden from offers and requests");
 var probeSkill = SkillBranches.Get(0, 1, 0);
 Check(probeSkill != null && probeSkill.Costs.Length > 0 && probeSkill.Costs[0] == 20 && probeSkill.RequiredLevel == 5, "cache: skill payload decoded correctly");
 Check(EquipmentMetadata.WornSlot(10018) == 13 && EquipmentMetadata.SellPrice(10018) == 1152

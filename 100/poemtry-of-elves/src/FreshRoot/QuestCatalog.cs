@@ -7,7 +7,7 @@ namespace FreshRoot;
 
 public static partial class QuestCatalog
 {
-    private sealed record Quest(uint Id,int Min,int Max,string Job,string Grade,uint[] Previous,uint[] Excluded,int Grow=-1,int Stage=-1,int Chain=0,int[][] Targets=null,int[][] NonTargets=null);
+    private sealed record Quest(uint Id,int Min,int Max,string Job,string Grade,uint[] Previous,uint[] Excluded,int Grow=-1,int Stage=-1,int Chain=0,int[][] Targets=null,int[][] NonTargets=null,bool EventPath=false,bool EventTag=false);
     private static readonly string[] Jobs={"swordman","fighter","gunner","mage","priest","at gunner","thief","at fighter","at mage","demonic swordman","creator mage","at swordman","knight","demonic lancer","at priest","gun blader"};
     private static Lazy<Quest[]> Quests=new Lazy<Quest[]>(BuildMergedQuests,true);
     public static void ResetForTests() => Quests=new Lazy<Quest[]>(BuildMergedQuests,true);
@@ -116,6 +116,19 @@ public static partial class QuestCatalog
     private static bool RetiredOffer(uint id) => id is
         3879 or 3880 or >= 5612 and <= 5617 or >= 8505 and <= 8512 or >= 20670 and <= 20672 or >= 20698 and <= 20701;
 
+    // Event quests actually implemented by a server system. Every other PVF
+    // event quest is an old unopened activity; its client-side reward panel is
+    // empty, so keep it out of the quest manual until an event is implemented.
+    private static readonly HashSet<uint> ActiveEventQuests = [SeriaDailyQuest.QuestId, 9758u, 9759u];
+    private static bool IsUnopenedEventQuest(uint id, bool eventPath, bool eventTag, HashSet<uint> accepted)
+        => (eventPath || eventTag) && !ActiveEventQuests.Contains(id) && !accepted.Contains(id);
+    private static bool IsUnopenedEventQuest(uint id)
+    {
+        if (ActiveEventQuests.Contains(id)) return false;
+        var q=Quests.Value.FirstOrDefault(x=>x.Id==id);
+        return q!=null && (q.EventPath||q.EventTag);
+    }
+
     // The flat catalog keeps only the first prerequisite group. At story joins
     // any complete group qualifies, but every quest within that group is required.
     private static bool PrerequisitesMet(Quest q, HashSet<uint> complete, uint? finished = null)
@@ -141,6 +154,7 @@ public static partial class QuestCatalog
         return Array.AsReadOnly(Quests.Value.Where(q=>
             (EpicQuests.ParentOf(q.Id)==0 || accepted.Contains(EpicQuests.ParentOf(q.Id)))
             && (!RetiredOffer(q.Id) || accepted.Contains(q.Id))
+            && !IsUnopenedEventQuest(q.Id,q.EventPath,q.EventTag,accepted)
             && !complete.Contains(q.Id)&&!EpicQuests.IsSubOfCompletedParent(q.Id,complete)&&BladeSongRestrictions.CanAcceptQuest(blade,row.Level,q.Id)&&FactionQuests.Visible(row,q.Id)&&CharacterEligible(row,q,grow)&&(accepted.Contains(q.Id)||
             row.Level>=q.Min&&row.Level<=q.Max&&q.Grade!="`[invisible]`"&&q.Grade!="`[system]`"
             &&PrerequisitesMet(q,complete)&&!q.Excluded.Any(complete.Contains)))
@@ -152,6 +166,7 @@ public static partial class QuestCatalog
         var active = CharStore.GetAcceptedQuests(row);
         if (active.Contains(id)) return true;
         if (RetiredOffer(id)) return false;
+        if (IsUnopenedEventQuest(id)) return false;
         if (id is >=6062 and <=6065) return Available(row).Contains(id);
         uint parent = EpicQuests.ParentOf(id);
         if (parent != 0 && Quests.Value.Any(q=>q.Id==parent && q.Grade=="`[epic]`"))
