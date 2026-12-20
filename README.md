@@ -7,12 +7,14 @@
 ## 目录结构
 
 ```text
+60/          60 级（2008 经典 60：Java 重写服务端 / Rust 客户端+服务端重制）
+  dnf-60-server/  dnf-classic/
 70/          70S3A3（第三季第三章「异世界风云再起」）
   Server-70s3a3/  Launcher-70s3a3/
 85/        台服 1031 原版服务端源码重建
   rednf/
 86/          86JP，含 S4A12（早期）与 S4A21（较完善）两代
-  86JP/  86JPGMTool/  S4A12ClientPatch/  ServerS4A21/  S4A21GmTool/  S4A21ClientPatch/
+  86JP/  86JPGMTool/  S4A12ClientPatch/  ServerS4A21/  S4A21GmTool/  S4A21ClientPatch/  DNF-Server-86-Version/
 90/          90CN「轻装上阵」S5A3
   ServerS5A3/  PurpleMagic/  DNF90GM/
 95/          95 级（95JP 魔界大战 / S5A9 多人）
@@ -32,6 +34,13 @@
 [![DNF 官方版本更新图](官方版本更新图.png)](官方版本更新图.png)
 
 ## 按等级索引（等级 → 仓库）
+
+### 60 · 60 版本（2008 经典 60）
+
+| 目录 | 组件 | 代码作者 | 贴吧作者 / 原帖 | 版本阶段与进度 |
+|---|---|---|---|---|
+| [`dnf-60-server`](60/dnf-60-server) | 服务端 / 登录器 / 补丁 / Web 控制台 | onlyGuo | [p/11314177799](https://tieba.baidu.com/p/11314177799)《我把 2008 年的那个 DNF，又重写了》 | Java 27 + Spring Boot 4.2 + Netty + Vue 3.6 + MySQL 8.4，Docker Compose 一键部署；210 个协议脚本用 JavaScript 跑在 GraalJS 上，Web 控制台内 Monaco 编辑保存即生效热更新，频道增删/改端口/转 PVP 即时生效；网页直接编辑 PVF 并让自带登录器自动同步更新，支持 MCP（AI 运维）、DDNS/固定 IP；自带客户端补丁与登录器让老客户端在新 Windows 运行。在「进化之光」客户端上测试通过，理论上支持大部分 60 版本；仓库不含游戏资源，需自备客户端，仅供学习交流、禁止商用。历史中的 `client-patch/DNF_test.exe`（约 24.6 MiB）超 20 MB 阈值，同步时从历史和快照中剔除。 |
+| [`dnf-classic`](60/dnf-classic) | 客户端 + 服务端 | 1moreScene | 贴吧原帖未定位 | 以本地 Citris 60 客户端为参考、用 Rust 源码级重制 DNF60 客户端+服务端，目标跨平台；已接入资源版本清单、PVF 原格式读写、ANI 与 UI 记录解析、NPK/IMG 读取、UI 窗口与离屏渲染、wav/MP3 音效与背景音乐；玩法覆盖频道选区、角色创建、装备强化/附魔/增幅/异界气息、徽章、金库、商城、邮件、材料、副职业、副本、怪物 AI/APC、组队联机、聊天、GM 指令、PVP 全链路、提前回城虚弱、异常状态结算、任务（转职/觉醒）、新手引导与 wgpu 跨平台绘制；客户端内存约 200 MB、服务端约 400 MB、发布包约 0.9 GB。AGPL-3.0-only；完整游戏运行与脚本语义仍在开发。 |
 
 ### 70 · 70S3A3（第三季第三章「异世界风云再起」）
 
@@ -63,6 +72,7 @@
 | [`ServerS4A21`](86/ServerS4A21) | 服务端 | rewio | 风骑士 · 相关讨论 [p/11256337453](https://tieba.baidu.com/p/11256337453)（帖文称「rewio大佬的86S4A21」） | 含 Patch/Server/Tool/Docs，持续补业务规范、副本、背包/GM、副职业、ClockService、拍卖与持久化；BUG 较多；不再附 SQLite 种子库，需自备或生成 `inventory.db`。A12 与 A21 的 ItemCore 结构不同，数据库与 DLL 不可混用。 |
 | [`S4A21GmTool`](86/S4A21GmTool) | Web GM | rewio | 风骑士 · 同上 | 由 A12 工具迁移，端口 5051，适配 A21 的 99 字节 ItemCore 与新背包/任务/称号/成就表；源码自包含可独立构建，仅兼容 A21 数据库。 |
 | [`S4A21ClientPatch`](86/S4A21ClientPatch) | 客户端补丁 | rewio | 风骑士 · 同上 | `az.dll` 修复 EXE IAT、明文字符串与加密改 memcpy、socket staging、回城 UDP 监听修复，加载 `GameGaurd.dll` 插件；含 Extensions 扩展示例；README 有完整调用链与构建部署说明。 |
+| [`DNF-Server-86-Version`](86/DNF-Server-86-Version) | 服务端 + GM 后台 | Gloria-GK-406 | 贴吧原帖未定位 | 日服 Act.86 的 .NET 10 服务端（致谢 rewio 的 ServerS4A21 开源基础）；单进程含游戏服务、登录网关与网页 GM 后台，默认 SQLite 开箱即用，提供 Windows/Linux 自包含发布包（v0.4.1）；已实现角色成长、技能/转职/觉醒、地下城/深渊/塔/异界、掉落/翻牌/袖珍罐、装备强化/增幅、分解/合成、副职业、商店/拍卖/金币寄售、契约/黑钻、组队匹配、公会/结婚、任务/邮件/宠物/决斗场及数十个限时活动；数据帧解析/领域实现/持久化分层，PVF 按需读取（内存映射+有界解压缓存），多线程所有权模型；AGPL-3.0-only；目标补齐 A21 全部协议，仍在持续更新。 |
 
 ### 90 · 90CN「轻装上阵」S5A3（V218 Final → V221 完结封版）
 
@@ -99,12 +109,12 @@
 
 - **单一 `main` 主线**：每个上游仓库都会被完整克隆，先用 `git filter-repo --strip-blobs-bigger-than 20M` 剔除历史中超过 20 MB 的大文件，再用 `--to-subdirectory-filter <等级>/<目录>` 把该上游的全部历史重写进对应子目录，最后把重写后的默认分支历史合并进 `main`。因此所有文件都在等级子目录下：`git log -- 86/ServerS4A21` 可查看该上游的完整历史，`git log --follow -- 86/ServerS4A21/README.md` 可追踪单个文件；上游的变更只发生在各自上游仓库，本仓库不会向上游推送。
 - **版本追溯（`docs/history-map/`）**：历史重写会改变提交 SHA。每次运行都会把 `git filter-repo` 生成的新旧 SHA 对照表写入 [`docs/history-map/<等级>__<目录>.tsv`](docs/history-map/README.md)（`old` 为上游原始 SHA，`new` 为合并进本仓库后的 SHA；`new` 为全零表示该提交剔除大文件后变空被丢弃），并随 `main` 提交。可据此在上游仓库与本仓库之间互相定位任意提交。
-- **`95JP-Store` 历史瘦身**：该上游历史中包含「再战魔界」客户端资产的 90 MB 分卷（7z / pvf / exe），全量历史会让仓库膨胀 600 MB 以上。剔除单个超过 20 MB 的 blob 后保留全部提交的作者、时间、说明与其他文件历史；`main` 的 `95/95JP-Store/` 当前内容仍保存上游最新完整快照（HEAD 仅约 47 MB，最大文件 1.65 MB）。该 20 MB 阈值对所有上游统一生效，其余上游历史上没有超过 20 MB 的文件，不受影响。
+- **大文件瘦身**：`95JP-Store` 历史中包含「再战魔界」客户端资产的 90 MB 分卷（7z / pvf / exe），全量历史会让仓库膨胀 600 MB 以上；剔除单个超过 20 MB 的 blob 后保留全部提交的作者、时间、说明与其他文件历史，`main` 的 `95/95JP-Store/` 当前内容仍保存上游最新完整快照（HEAD 仅约 47 MB，最大文件 1.65 MB）。`dnf-60-server` 的 `client-patch/DNF_test.exe`（约 24.6 MiB）也超过阈值，重写后从历史与快照中一并剔除，其余文件完整。该 20 MB 阈值对所有上游统一生效，除此之外其余上游历史上没有超过 20 MB 的文件。
 - **幂等与容错**：上游无新提交时，重写得到的提交 SHA 与上次完全一致，合并为 no-op，不会产生空提交；上游有新提交时只合并新增历史。某个上游克隆或合并失败时输出 warning 并保留 `main` 中现有内容，不会中断其他仓库同步。
 
 ## 来源、许可与免责声明
 
 - 各仓库代码著作权归各自上游作者与贡献者所有，本聚合只做镜像与索引，不改变上游许可。
-- `rednf` 为 CC BY-NC-SA 4.0 禁止商用；90CN 轻装上阵项目组声明 GPLv3、完全公益、反对商用；其余以各自上游 README 为准。
+- `rednf` 为 CC BY-NC-SA 4.0 禁止商用；90CN 轻装上阵项目组声明 GPLv3、完全公益、反对商用；`dnf-classic` 与 `DNF-Server-86-Version` 为 AGPL-3.0-only；`dnf-60-server` 声明仅供学习和技术交流、禁止商用；其余以各自上游 README 为准。
 - 仅用于开源代码保存、研究、学习，不提供官方游戏服务，不隶属于任何游戏开发商或发行商。
 - "可运行"仅表示本地能起服，不代表所有功能经过真实客户端/网络/生产数据验证；使用前请自行确认所在地法律法规与数据安全要求。
