@@ -13,7 +13,8 @@ public sealed partial class LocalCommerceCatalog
         // separate guild membership/level owner is not implemented here.
         if(Regex.IsMatch(role,@"`\[guild npc [^\]]+\]`",RegexOptions.IgnoreCase))return;
         foreach(var (method,tag) in new[]{(LocalEquipmentCraftMethod.Reinforce,"open upgrade item"),
-            (LocalEquipmentCraftMethod.Amplify,"amplify item"),(LocalEquipmentCraftMethod.Forge,"genuine damage upgrade")})
+            (LocalEquipmentCraftMethod.Amplify,"amplify item"),(LocalEquipmentCraftMethod.Forge,"genuine damage upgrade"),
+            (LocalEquipmentCraftMethod.TextureChange,"equipment texture change")})
             if(Regex.IsMatch(role,@"`\["+Regex.Escape(tag)+@"\]`\s+0(?=\s|$)",RegexOptions.IgnoreCase))
             {
                 if(!_craftNpcs.TryGetValue(method,out var npcs))_craftNpcs.Add(method,npcs=[]);npcs.Add(npc);

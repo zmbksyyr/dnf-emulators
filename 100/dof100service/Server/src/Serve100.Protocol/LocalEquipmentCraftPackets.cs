@@ -6,6 +6,8 @@ public sealed record LocalEquipmentUpgradeRequest(byte Method,byte List,ushort S
     short ProtectionSlot,string DisplayName,short Npc,short NpcMaterialSlot);
 public sealed record LocalEquipmentForgeRequest(byte List,ushort Slot,uint TemplateId,short MaterialSlot,string DisplayName,byte Mode);
 public sealed record LocalEquipmentRemodelRequest(byte Space,ushort Slot,uint ItemId,short MaterialSlot);
+public sealed record LocalEquipmentInheritRequest(ushort MaterialSlot,uint MaterialId,ushort TargetSlot,uint TargetId,uint DeviceId);
+public sealed record LocalEquipmentTextureRequest(ushort Slot,byte TextureType,uint DeviceId);
 public sealed record LocalEquipmentBeadRequest(byte SourceList,ushort SourceSlot,byte TargetList,ushort TargetSlot,int Selection);
 public sealed record LocalEquipmentAmplifyBookRequest(byte Action,short TargetSlot,uint TargetItemId,short BookSlot,
     uint BookItemId,byte SelectedOption,string DisplayName);
@@ -27,6 +29,32 @@ public sealed record LocalEquipmentUpgradeView(byte Method,byte List,ushort Slot
 public static class LocalEquipmentCraftPackets
 {
     public const ushort UpgradeOpcode=80,ForgeOpcode=430,BeadOpcode=272,AmplifyBookOpcode=205,ExpertEnchantOpcode=593,RemodelOpcode=1734;
+    public const ushort InheritOpcode=1722;
+    public const ushort TextureOpcode=1538;
+    // Native C1538 names the bag slot, target armor material and device template.
+    // The NPC window sends FFFFFFFF. Keep this distinct from a zero device.
+    public static LocalEquipmentTextureRequest ReadTexture(ReadOnlySpan<byte> body)
+    {
+        if(body.Length!=7)throw new ProtocolException("Invalid armor texture change length");
+        var r=new PacketReader(body);
+        var request=new LocalEquipmentTextureRequest(r.U16(),r.U8(),r.U32());
+        r.End();
+        return request;
+    }
+    // ACK1538 (014D7210) only signals the window. N14 supplies the new template.
+    public static byte[] TextureChanged()=>[1];
+    public static LocalEquipmentInheritRequest ReadInherit(ReadOnlySpan<byte> body)
+    {
+        if(body.Length!=16)throw new ProtocolException("Invalid equipment inheritance length");
+        var r=new PacketReader(body);
+        var request=new LocalEquipmentInheritRequest(r.U16(),r.U32(),r.U16(),r.U32(),r.U32());
+        r.End();
+        return request;
+    }
+    // 100CN 033C52D0 reads two U16/U32 pairs on success. The device is
+    // identified only on the request and refreshed with the ordinary bag.
+    public static byte[] Inherited(ushort materialSlot,uint materialId,ushort targetSlot,uint targetId)
+        =>new PacketWriter(13).U8(1).U16(materialSlot).U32(materialId).U16(targetSlot).U32(targetId).Bytes();
     private static readonly Encoding TextEncoding=CreateEncoding();
     private static Encoding CreateEncoding()
     {Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);return Encoding.GetEncoding(936,EncoderFallback.ExceptionFallback,DecoderFallback.ExceptionFallback);}

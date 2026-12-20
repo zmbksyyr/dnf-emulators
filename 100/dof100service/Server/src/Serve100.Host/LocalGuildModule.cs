@@ -22,6 +22,9 @@ public sealed class LocalGuildService
     private readonly SemaphoreSlim _gate=new(1,1);
     // 角色 → 同公会全部成员ID 的无锁快照，供世界聊天在持有世界锁时查询。
     private volatile ImmutableDictionary<ushort,IReadOnlyCollection<ushort>> _membersOf=ImmutableDictionary<ushort,IReadOnlyCollection<ushort>>.Empty;
+    private volatile ImmutableHashSet<ushort> _officers=ImmutableHashSet<ushort>.Empty;
+    public bool IsOfficer(ushort character)=>_officers.Contains(character);
+    public bool IsMember(ushort character)=>_membersOf.ContainsKey(character);
     private readonly TimeProvider _clock;
     // 在 _gate 内访问。角色切换（含重选同一角色）后丢弃整个窗口状态。
     private readonly ConditionalWeakTable<GameSession,Selection> _selections=new();
@@ -81,6 +84,8 @@ public sealed class LocalGuildService
             foreach(var id in ids)builder[id]=ids;
         }
         _membersOf=builder.ToImmutable();
+        _officers=_registry.Guilds.SelectMany(g=>g.Members).Where(m=>LocalGuildRules.CanManage(m.Grade))
+            .Select(m=>m.Id).ToImmutableHashSet();
     }
     private void Commit(){_store.Save(_registry.State);RebuildIndex();}
 

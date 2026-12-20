@@ -16,36 +16,46 @@ public static class LocalWeiyangCatalog
             var dungeons=resources.ReadIndex("dungeon",budget);
             var maps=resources.ReadIndex("map",budget);
             var monsters=resources.ReadIndex("monster",budget);
-            string text=resources.ReadText(dungeons.Entries[LocalWeiyangRules.Entrance],budget);
             string selector=resources.ReadText(worlds.Entries[LocalWeiyangRules.Gate],budget);
-            // The digest pins the maze weights, monster pools, 21 common spawns,
-            // entry-only fatigue and solo floor. This is separate from 8720.
-            if(Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)))!=
-                "E8D5087743F0C8BBC25F9B2D34F35DE8FD2296339363B9A5E638243B111E2D82"
-                ||!selector.Contains("400000187 -1",StringComparison.Ordinal)
-                ||new long[]{407001205,407001206,407001208}.Any(code=>!monsters.Entries.ContainsKey(code)))return null;
             string Map(uint id)=>resources.ReadDungeonMapText(maps.Entries[id],budget);
-            var mazes=ImmutableArray.CreateBuilder<LocalDungeonDefinition>(5);
-            for(int index=0;index<5;index++)
+            // Each solo ticket pins its own five mazes, 89/5/3/2/1 weights, common pool and boss.
+            ImmutableArray<LocalDungeonDefinition> Read(uint id,string hash,uint start,uint bossMap,uint boss)
             {
-                var definition=LocalDungeonCatalog.ParseDefinition(LocalWeiyangRules.Entrance,text,Map,
-                    code=>monsters.Entries.ContainsKey(code),index,mainline:true);
-                if(definition is not {MinimumLevel:100,BasisLevel:100,Difficulty:1,Rooms.Length:6,
-                        Start:{X:0,Y:1,MapId:400000865,Monsters.Length:0},BossX:3,BossY:1,
-                        EntryFatigueCost:4,RoomFatigueCost:0,DisableClearReward:true}
-                    ||!definition.Rooms.Any(r=>r is {X:3,Y:1,MapId:400000850,Monsters:[{Code:407000680,Type:3,BlocksRoom:true}]})
-                    ||!definition.Rooms.Any(r=>r is {X:1,Y:1,MapId:400000731}))return null;
-                foreach(var room in definition.Rooms.Where(r=>r!=definition.Start&&r.MapId!=400000850))
+                string text=resources.ReadText(dungeons.Entries[id],budget);
+                if(!selector.Contains($"{id} -1",StringComparison.Ordinal)
+                    ||Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)))!=hash
+                    ||LocalWeiyangRules.CommonMonsters(id).Any(code=>!monsters.Entries.ContainsKey(code)))
+                    throw new InvalidDataException($"Unexpected Weiyang resource {id}");
+                var mazes=ImmutableArray.CreateBuilder<LocalDungeonDefinition>(5);
+                for(int index=0;index<5;index++)
                 {
-                    var positions=LocalGameplayResourceText.Blocks(Map(room.MapId),"event monster position");
-                    if(positions.Length!=1||LocalGameplayResourceText.Integers(positions[0]).Length<18)return null;
+                    var definition=LocalDungeonCatalog.ParseDefinition(id,text,Map,
+                        code=>monsters.Entries.ContainsKey(code),index,mainline:true);
+                    if(definition is not {MinimumLevel:100,BasisLevel:100,Difficulty:1,Rooms.Length:>=6 and <=8,
+                            Start:{X:0,Y:1,Monsters.Length:0},BossY:1,EntryFatigueCost:4,RoomFatigueCost:0,DisableClearReward:true}
+                        ||definition.Start.MapId!=start
+                        ||!definition.Rooms.Any(r=>r.X==definition.BossX&&r.Y==definition.BossY&&r.MapId==bossMap
+                            &&r.Monsters is [{Type:3,BlocksRoom:true} monster]&&monster.Code==boss))
+                        throw new InvalidDataException($"Unexpected Weiyang rooms {id}/{index}");
+                    foreach(var room in definition.Rooms.Where(r=>r!=definition.Start&&r.MapId!=bossMap))
+                    {
+                        var positions=LocalGameplayResourceText.Blocks(Map(room.MapId),"event monster position");
+                        if(positions.Length!=1||LocalGameplayResourceText.Integers(positions[0]).Length<18)
+                            throw new InvalidDataException($"Missing Weiyang population cells {room.MapId}");
+                    }
+                    LocalMainlineDungeonCatalog.RequireReachable(definition);
+                    mazes.Add(definition with {DisableDrops=true,DisableExperience=true,UsesOrdinaryRewards=false,
+                        UsesOrdinaryMonsterDrops=false});
                 }
-                LocalMainlineDungeonCatalog.RequireReachable(definition);
-                // Never use an ordinary dungeon's drop/experience pools for a compass.
-                mazes.Add(definition with {DisableDrops=true,DisableExperience=true,UsesOrdinaryRewards=false,
-                    UsesOrdinaryMonsterDrops=false});
+                return mazes.MoveToImmutable();
             }
-            return new(mazes.MoveToImmutable());
+            var bound=ImmutableDictionary.CreateBuilder<uint,ImmutableArray<LocalDungeonDefinition>>();
+            bound[490015177]=Read(400000189,"56350E373219D53F9D9DEE2A2AB31794C56B7AA0263C56B7F87AB0BB608F2FB3",400000865,400000850,407000680);
+            bound[490015182]=Read(400000194,"132DBA84A661B184D1FD2AE3F6266FBDDD53599C5EFD36790BFE3EE22CB9B8E4",400000866,400000854,407000681);
+            bound[490015187]=Read(400000199,"FF69D0BB3E81B4F2AFB57AB052EECE624D1F2D133CE42DE150A4BD76E1E97666",400000867,400000859,407000682);
+            bound[490015192]=Read(400000204,"FEC825BD6676AD4038E4A9647B161617DAAB17B13BD77505DBBC4C031BF42704",400000868,400000862,407000679);
+            return new(Read(LocalWeiyangRules.Entrance,"E8D5087743F0C8BBC25F9B2D34F35DE8FD2296339363B9A5E638243B111E2D82",
+                400000865,400000850,407000680)){BoundMazes=bound.ToImmutable()};
         }
         catch(Exception e) when(e is InvalidDataException or FileNotFoundException or KeyNotFoundException or OverflowException)
         {return null;}

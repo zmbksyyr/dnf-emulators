@@ -6,7 +6,12 @@ public sealed record LocalNpcPayment(LocalItemTemplate Template,uint Count);
 public sealed record LocalNpcPurchaseLimit(bool Account,LocalCashPurchasePeriod Period,uint Count,bool Legacy=false);
 public sealed record LocalNpcPurchaseDefinition(LocalItemTemplate Product,ImmutableArray<LocalNpcPayment> Payments,
     LocalNpcPurchaseLimit? Limit,byte MinimumLevel)
-{public ImmutableArray<LocalNpcPurchaseLimit> AdditionalLimits {get;init;}=[];}
+{
+    public ImmutableArray<LocalNpcPurchaseLimit> AdditionalLimits {get;init;}=[];
+    public bool ChooseOneMaterial {get;init;}
+    public bool FreeEventGrant {get;init;}
+    public bool RequiresGuildOfficer {get;init;}
+}
 public sealed record LocalNpcPurchaseProof(LocalNpcBuyCommand Request,DateTimeOffset PurchasedAt,uint QualitySeed)
 {public LocalDungeonState? Dungeon {get;init;}}
 public sealed record LocalNpcPurchasePlan(LocalCharacter Character,LocalAssetsSnapshot Assets);
@@ -46,7 +51,9 @@ public static class LocalNpcPurchaseRules
             ||rule.Payments.IsDefault||rule.Payments.Length>2
             ||rule.Payments.Select(p=>p.Template.TemplateId).Distinct().Count()!=rule.Payments.Length
             ||rule.Payments.Any(p=>p.Count==0||p.Template.Kind!=LocalItemKind.Stackable||p.Template.TemplateId==product.TemplateId)
-            ||offer.UnitPrice==0&&rule.Payments.IsEmpty)
+            ||rule.ChooseOneMaterial&&rule.Payments.IsEmpty
+            ||rule.FreeEventGrant&&(count!=1||product.StackLimit!=1||offer.UnitPrice!=0||!rule.Payments.IsEmpty)
+            ||offer.UnitPrice==0&&rule.Payments.IsEmpty&&!rule.FreeEventGrant)
             throw new InvalidDataException("NPC product, buyer, quantity or payment rules are invalid");
         long gold=checked((long)offer.UnitPrice*count);
         if(gold>before.Gold)throw new InvalidDataException("Insufficient NPC purchase gold");
@@ -60,6 +67,7 @@ public static class LocalNpcPurchaseRules
         var debits=ImmutableArray.CreateBuilder<LocalAssetDebit>();
         foreach(var payment in rule.Payments)
         {
+            int start=debits.Count;
             ulong left=checked((ulong)payment.Count*count);
             byte location=payment.Template.AccountCommonInventory?(byte)45:(byte)0;
             foreach(var row in LocalItemRules.All(before).Where(r=>r.Location==location&&r.Template.TemplateId==payment.Template.TemplateId).OrderBy(r=>r.Slot))
@@ -69,8 +77,17 @@ public static class LocalNpcPurchaseRules
                 uint take=(uint)Math.Min(left,row.Count);if(take==0)continue;
                 debits.Add(new(row.InstanceId,take,row));left-=take;if(left==0)break;
             }
-            if(left!=0)throw new InvalidDataException("Insufficient eligible NPC purchase material: "+payment.Template.TemplateId);
+            if(rule.ChooseOneMaterial)
+            {
+                // BUY21 carries no option index. Use the first affordable complete
+                // alternative in PVF order without charging any partial alternative.
+                if(left==0)break;
+                debits.Count=start;
+            }
+            else if(left!=0)throw new InvalidDataException("Insufficient eligible NPC purchase material: "+payment.Template.TemplateId);
         }
+        if(rule.ChooseOneMaterial&&debits.Count==0)
+            throw new InvalidDataException("No complete NPC purchase material alternative is available");
         var grant=LocalGiftBoxRules.Grant(product,count,proof.PurchasedAt,proof.QualitySeed);
         var next=LocalAssetMutations.PlanChange(account,before,debits.ToImmutable(),[grant],new(Gold:-gold));
         foreach(var quota in limits)
@@ -96,6 +113,9 @@ public static class LocalNpcPurchaseRules
     public static LocalNpcOffer Resolve(LocalAccountSnapshot account,LocalNpcPurchaseProof proof,ILocalCommerceCatalog catalog)
     {
         var request=proof.Request;
+        if(request.Shop==uint.MaxValue && proof.Dungeon is null)
+            return catalog.ResolveTradingNpc(account.Selected!,request.Npc,request.Template,request.Kind);
+        if(request.Kind!=0)throw new InvalidDataException("Invalid purchase type for an ordinary NPC shop");
         if(proof.Dungeon is null)return catalog.ResolveNpc(account.Selected!,request.Npc,request.Shop,request.Template);
         var room=LocalDungeonCommerceRules.CurrentRoom(account,proof.Dungeon)
             ??throw new InvalidDataException("NPC purchase dungeon is not cleared and ready");

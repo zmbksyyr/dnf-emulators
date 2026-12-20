@@ -25,11 +25,13 @@ internal static class NativePaddedRequestTests
         yield return("Native weapon skin login projects page 4 and Mode0 without changing worn rows",WeaponSkinLogin);
         yield return("Native 201 206 256 907 908 237 44 and 507 retain zero fields and reject short inputs",EmblemAndItemFields);
         yield return("Native padded op507 quest ticket picks 19 bytes and rejects truncated or nonzero tail",QuestTicket507);
+        yield return("Native C1421 buff registration keeps zero high slot byte and empty avatar slot",BuffEquipment);
+        yield return("Native C1787 rare avatar upgrade and C1113 compound retain zero fields",AvatarUpgrade);
         yield return("Native padded op707 purchase count accepts 4-byte native and 8-byte zero-tail bodies",FateExchange707);
         yield return("Native padded op1767 mission picks 29 bytes; 1768 and 1772 keep native shapes",BattlePassBodies);
         yield return("Native padded op1831 keeps all 13 opaque bytes including trailing zeros",LuckyBoxGaugeQuery);
         yield return("Native padded op80 upgrade keeps 28 bytes including zero trailing slots",EquipmentUpgrade80);
-        yield return("Native padded crafting op430 272 205 1734 pick decoded bodies",EquipmentCraftOthers);
+        yield return("Native padded crafting op430 272 205 1734 1722 1538 pick decoded bodies",EquipmentCraftOthers);
         yield return("Native crafting probes reject empty requests and retain zero fields with native decoding enabled",NativeCraftFields);
         yield return("Native probes keep op19 32-to-28 op23 16-to-8 and op160 8-to-6 selection",ExistingProbes);
         yield return("Native padded op29 483 31 32 34 pick the captured skill and quest application bodies",SkillAndQuestBodies);
@@ -573,6 +575,49 @@ internal static class NativePaddedRequestTests
         return selected.Packet;
     }
 
+    private static Task AvatarUpgrade()
+    {
+        _=LocalUniqueAvatarModule.Routes((_,_)=>{}).ToArray();
+        _=LocalAbsoluteAvatarModule.Routes((_,_,_)=>{}).ToArray();
+        foreach(uint mode in new uint[]{0,1,2})
+        {
+            var raw=new PacketWriter().Raw(new byte[13]).U32(mode).U32(mode==1?uint.MaxValue:65u)
+                .U32(1).U32(2).U32(0).U32(300).U32(4).U32(1).Bytes();
+            byte[] wire=[..raw,0,0,0];
+            Check.Equal(42,FirstCandidateBodyLength(1787,wire));
+            var request=LocalUniqueAvatarPackets.Read(Selected(1787,wire,raw).Body);
+            Check.Equal((int)mode,request.Mode);Check.Equal(1,request.Season);
+            Rejects(1787,raw[..42]);Rejects(1787,[..raw,1]);
+        }
+        var absolute=new PacketWriter().Raw(new byte[13]).U16(65).U8(0).U32(300).U16(4).U16(1)
+            .U16(0).U32(100).Raw(new byte[114]).Bytes();
+        Check.Equal(144,Selected(1113,absolute,absolute).Body.Length);
+        Rejects(1113,absolute[..143]);
+        // Real four-input compound. Retain the initialized fields and trailing
+        // zero count only. The client leaves the other bytes uninitialized.
+        var four=new PacketWriter().Raw(new byte[13])
+            .Raw(Hex("4D0000B7DCEE17000004000200BB2BEF1703007E52EF1704006B79EF1709006B04EF17"))
+            .Raw(new byte[92]).U32(1).Bytes();
+        Check.Equal(141,FirstCandidateBodyLength(1113,four));
+        var compound=LocalAbsoluteAvatarPackets.Read(Selected(1113,four,four).Body);
+        Check.Equal((ushort)77,compound.Source);Check.Equal((ushort)0,compound.Ability);
+        Check.True(compound.Inputs.Select(x=>(int)x.Slot).SequenceEqual(new[]{2,3,4,9}));
+        return Task.CompletedTask;
+    }
+    private static Task BuffEquipment()
+    {
+        _=LocalBuffRegistrationModule.Routes([]).ToArray();
+        var real=Hex("00000C000A000000");
+        Check.Equal(5,FirstCandidateBodyLength(1421,real));
+        Check.Equal(new LocalBuffRegistrationDto(0,12,0,10),LocalBuffRegistrationPackets.Read(Selected(1421,real,real[..6]).Body));
+        var avatar=Hex("0000000100000000");
+        Check.Equal(new LocalBuffRegistrationDto(0,0,1,0),LocalBuffRegistrationPackets.Read(Selected(1421,avatar,avatar[..6]).Body));
+        var clear=Hex("00000C31FFFF0000");
+        Check.Equal(new LocalBuffRegistrationDto(0,12,49,65535),LocalBuffRegistrationPackets.Read(Selected(1421,clear,clear[..6]).Body));
+        Rejects(1421,real[..5]);
+        Rejects(1421,[..real[..6],1]);
+        return Task.CompletedTask;
+    }
     private static Task EmblemAndItemFields()
     {
         bool previous=NativeGameCodec.Enabled;
@@ -717,7 +762,7 @@ internal static class NativePaddedRequestTests
         try
         {
             _=LocalEquipmentCraftModule.Routes().ToList();
-            foreach(ushort op in new ushort[]{80,430,272,1734,205})Rejects(op,[]);
+            foreach(ushort op in new ushort[]{80,430,272,1734,205,1722,1538})Rejects(op,[]);
             byte[] randomBook=[2,1,0,1,0,0,0,2,0,2,0,0,0,0,0,0,0,0];
             Rejects(205,randomBook[..17]);
             Selected(205,[..randomBook,..new byte[14]],randomBook);
@@ -794,6 +839,25 @@ internal static class NativePaddedRequestTests
         Check.Equal(7,FirstCandidateBodyLength(1734,zeroMaterialWire));
         var pickedRemodel=Selected(1734,zeroMaterialWire,zeroMaterial);
         Check.Equal((short)0,LocalEquipmentCraftPackets.ReadRemodel(pickedRemodel.Body).MaterialSlot);
+        var inherit=Hex("1900A842F7052500E9A7F6052BA23F1D");
+        var parsed=LocalEquipmentCraftPackets.ReadInherit(Selected(1722,inherit,inherit).Body);
+        Check.Equal(new LocalEquipmentInheritRequest(25,100090536,37,100050921,490709547),parsed);
+        Check.Bytes(Hex("011900A842F7052500E9A7F605"),LocalEquipmentCraftPackets.Inherited(
+            parsed.MaterialSlot,parsed.MaterialId,parsed.TargetSlot,parsed.TargetId));
+        Rejects(1722,inherit[..15]);
+        Rejects(1722,[..inherit,1]);
+        var npcTexture=Hex("190000FFFFFFFF");
+        Check.Equal(new LocalEquipmentTextureRequest(25,0,uint.MaxValue),
+            LocalEquipmentCraftPackets.ReadTexture(Selected(1538,[..npcTexture,..new byte[9]],npcTexture).Body));
+        var portableTexture=Hex("1900042AA23F1D");
+        Check.Equal(new LocalEquipmentTextureRequest(25,4,490709546),
+            LocalEquipmentCraftPackets.ReadTexture(Selected(1538,[..portableTexture,..new byte[9]],portableTexture).Body));
+        // A zero device is a business rejection, not a truncated NPC request.
+        var noDevice=Hex("19000000000000");
+        Check.Equal(0u,LocalEquipmentCraftPackets.ReadTexture(Selected(1538,[..noDevice,..new byte[9]],noDevice).Body).DeviceId);
+        Rejects(1538,npcTexture[..6]);
+        Rejects(1538,[..npcTexture,1]);
+        Check.Bytes([1],LocalEquipmentCraftPackets.TextureChanged());
         return Task.CompletedTask;
     }
 
@@ -805,6 +869,16 @@ internal static class NativePaddedRequestTests
         {
             _=NativeFinishedModule.Routes([]).ToList();
             _=LocalCommerceModule.Routes().ToList();
+            _=LocalFateExchangeModule.TradingRoutes().ToArray();
+            var menu=Hex("61020000000000000000000000000000");
+            Check.Equal(609u,LocalCommercePackets.ReadTradingNpc(Selected(885,menu,menu[..4]).Body));
+            Rejects(885,menu[..2]);Rejects(885,[..menu[..4],1]);
+            Check.Equal(193,LocalCommercePackets.TradingMenu(609).Length);
+            var trade=Hex("6C029B0001000000FFFFFFFF610200000100000000000000");
+            Check.Equal(new LocalNpcBuyRequest(10158700,1,uint.MaxValue,609,1),
+                LocalCommercePackets.ReadBuy(Selected(21,trade,trade[..17]).Body));
+            Rejects(21,trade[..16]);
+            Rejects(21,[..trade[..17],1]);
 
             // op19: 28-byte move body padded to 32; zero state bytes show why the probe is needed.
             var move=ProtocolTests.Sample("retry_pcap0692_C2S_op19.bin")[13..];

@@ -29,8 +29,9 @@ public sealed partial class LocalEquipmentCraftCatalog : ILocalEquipmentCraftCat
         // Amplification books and the existing event-only entries.
         8238,490017081,490017082,490017083
     ];
-    public LocalEquipmentCraftCatalog(PvfResourceProvider resources,LocalCommerceCatalog? commerce=null)
-    {_resources=new(resources);_commerce=commerce;}
+    public LocalEquipmentCraftCatalog(PvfResourceProvider resources,LocalCommerceCatalog? commerce=null,
+        LocalPvfItemTemplates? items=null,LocalOculusBossEquipmentCatalog? mythology=null)
+    {_resources=new(resources);_commerce=commerce;_textureItems=items??new(resources);_textureMythology=mythology;}
     private LocalEquipmentCraftCatalog(CommerceResourceTexts resources)=>_resources=resources;
     public static LocalEquipmentCraftCatalog Parse(IReadOnlyDictionary<string,string> texts,IReadOnlyDictionary<string,IReadOnlyDictionary<long,string>> indices)
         =>new(new CommerceResourceTexts(texts,indices));
@@ -59,7 +60,7 @@ public sealed partial class LocalEquipmentCraftCatalog : ILocalEquipmentCraftCat
         foreach(uint id in all)
         {
             if(next.ContainsKey(id) || _resources.TryResolve("equipment",id) is not {} path)continue;
-            var prepared=_resources.Cached("craft-equipment",id.ToString(CultureInfo.InvariantCulture)+"|"+path,
+            var prepared=_resources.Cached("craft-equipment-v2",id.ToString(CultureInfo.InvariantCulture)+"|"+path,
                 ()=>new EquipmentPreparation(ReadEquipment(id,path)));
             if(prepared.Definition is {} equipment)next.Add(id,equipment);
         }
@@ -93,10 +94,25 @@ public sealed partial class LocalEquipmentCraftCatalog : ILocalEquipmentCraftCat
             // A remodel group makes the item a wisdom product: native quotes accept
             // exactly one of the ordinary upgrade methods or remodeling, never both.
             bool remodelOnly=remodelGroup>0;
+            // [trade] is the non-tradable EQU form. Wisdom products and sealable
+            // legendary/epic items cannot receive inherited upgrades.
+            string attach=CommerceResourceTexts.Section(text,"attach type").Trim();
+            string? weaponFamily=null;
+            if(type=="[weapon]")
+            {
+                // Subtype numbers repeat across jobs. The family folder joins
+                // each weapon to the correct job and subtype in the EQU index.
+                string normalized=path.Replace('\\','/').ToLowerInvariant();
+                int last=normalized.LastIndexOf('/');
+                if(last>0 && normalized.Contains("/weapon/",StringComparison.Ordinal))
+                    weaponFamily=normalized[..last];
+            }
             return new(id,_resources.Hash(path),type,slot,Integer("minimum level",1,100),Integer("grade",0,255),Integer("rarity",0,7))
             {CanReinforce=!remodelOnly && !impossible.Contains("upgrade"),
                 CanAmplify=!remodelOnly && !impossible.Contains("amplify upgrade"),
                 CanForge=!remodelOnly && !impossible.Contains("separate upgrade"),CanRemodel=canRemodel,
+                InheritanceRestricted=remodelOnly || impossible.Contains("inherit"),
+                Tradable=attach is not ("" or "`[trade]`" or "`[account]`"),WeaponFamily=weaponFamily,
                 RemodelGroup=canRemodel?remodelGroup:0};
         }
         catch(InvalidDataException){return null;} // Unsupported metadata does not authorize crafting.

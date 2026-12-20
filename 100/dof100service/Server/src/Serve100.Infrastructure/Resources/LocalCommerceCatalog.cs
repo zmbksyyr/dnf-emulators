@@ -80,7 +80,7 @@ public sealed partial class LocalCommerceCatalog : ILocalCommerceCatalog
                     try{LocalPvfNpcShopCatalog.ParseProducts(script,0);}catch(InvalidDataException){continue;}
                     _dungeonShops.Add((1000,shop));
                     var purchases=new Dictionary<uint,LocalNpcOffer?>();
-                    var purchaseTemplates=new Dictionary<uint,LocalItemTemplate>();
+                    var purchaseTemplates=new Dictionary<(uint Item,bool Product),LocalItemTemplate>();
                     for(byte job=0;job<16;job++)
                         foreach(long id in LocalPvfNpcShopCatalog.ParseProducts(script,job))
                         {
@@ -282,7 +282,18 @@ public sealed partial class LocalCommerceCatalog : ILocalCommerceCatalog
         if(!_disassemblers.Contains(npc))throw new InvalidDataException("NPC has no ordinary disassembly role");
     }
     public LocalNpcOffer ResolveNpc(LocalCharacter character,uint npc,uint shop,uint template)
-    {RequireSale(character,npc,shop);return _npc.GetValueOrDefault((npc,shop,character.Job,template))??throw new InvalidDataException("NPC/shop/job/product is unavailable or has unsupported rules");}
+    {
+        RequireSale(character,npc,shop);
+        return QualifiedPurchase(character,_npc.GetValueOrDefault((npc,shop,character.Job,template))
+            ??throw new InvalidDataException("NPC/shop/job/product is unavailable or has unsupported rules"));
+    }
+    public Func<ushort,bool>? GuildOfficer {get;init;}
+    private LocalNpcOffer QualifiedPurchase(LocalCharacter buyer,LocalNpcOffer offer)
+    {
+        if(offer.Purchase?.RequiresGuildOfficer==true&&GuildOfficer?.Invoke(buyer.Id)!=true)
+            throw new InvalidDataException("This purchase requires the guild master or deputy");
+        return offer;
+    }
     public void RequireDungeonShop(LocalCharacter character,LocalDungeonDefinition dungeon,LocalDungeonRoom room,uint npc,uint shop)
     {
         Ready();
@@ -309,7 +320,8 @@ public sealed partial class LocalCommerceCatalog : ILocalCommerceCatalog
     public LocalNpcOffer ResolveDungeonNpc(LocalCharacter character,LocalDungeonDefinition dungeon,LocalDungeonRoom room,uint npc,uint shop,uint template)
     {
         RequireDungeonShop(character,dungeon,room,npc,shop);
-        return _dungeonNpc.GetValueOrDefault((npc,shop,character.Job,template))??throw new InvalidDataException("Dungeon NPC product is unavailable or has unsupported pricing rules");
+        return QualifiedPurchase(character,_dungeonNpc.GetValueOrDefault((npc,shop,character.Job,template))
+            ??throw new InvalidDataException("Dungeon NPC product is unavailable or has unsupported pricing rules"));
     }
     public LocalCashOffer ResolveCash(LocalCharacter character,uint commodity)
     {Ready();return _cash.GetValueOrDefault(commodity)??throw new InvalidDataException("Cash recovery product is unavailable or requires a special delivery owner");}

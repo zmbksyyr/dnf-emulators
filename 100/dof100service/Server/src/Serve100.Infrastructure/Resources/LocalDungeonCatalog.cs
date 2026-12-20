@@ -152,6 +152,8 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
     public LocalDungeonDefinition? GetForCharacter(int gate,uint id,LocalCharacter character,uint questHint,ImmutableArray<ushort> eligibleQuests,byte difficulty,uint seed)
         =>GetForCharacter(gate,id,character,questHint,eligibleQuests,difficulty,seed,0);
     public LocalDungeonDefinition? GetForCharacter(int gate,uint id,LocalCharacter character,uint questHint,ImmutableArray<ushort> eligibleQuests,byte difficulty,uint seed,ushort challengeStage)
+        =>GetForCharacter(gate,id,character,questHint,eligibleQuests,difficulty,seed,challengeStage,false);
+    public LocalDungeonDefinition? GetForCharacter(int gate,uint id,LocalCharacter character,uint questHint,ImmutableArray<ushort> eligibleQuests,byte difficulty,uint seed,ushort challengeStage,bool doubleEpic)
     {
         if(gate==TrainingGate)
             return id==5000&&difficulty==0&&challengeStage==0?Get(gate,id,character.Level):null;
@@ -199,7 +201,7 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
         if(id==LocalWisdomRules.Dungeon&&gate==LocalWisdomRules.Gate)
         {
             if(!WisdomAllowed(character)||challengeStage!=0||difficulty>1||Current().Wisdom.IsEmpty||wisdomEquipment is null)return null;
-            var reward=wisdomEquipment.Plan(seed);LocalWisdomRules.Validate(reward);
+            var reward=wisdomEquipment.Plan(seed,doubleEpic);LocalWisdomRules.Validate(reward);
             var variants=Current().Wisdom.Where(row=>row.Rooms.SelectMany(room=>room.Monsters)
                 .Any(monster=>monster.HellPhase==3&&monster.Code==(reward.Pool==3?109010633U:109010632U))).ToArray();
             return variants[seed%(uint)variants.Length] with {Difficulty=difficulty,WisdomReward=reward};

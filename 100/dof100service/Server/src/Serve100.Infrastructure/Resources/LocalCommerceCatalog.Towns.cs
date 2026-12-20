@@ -32,8 +32,9 @@ public sealed partial class LocalCommerceCatalog
         // resources. No per-job reparse of the same item or entire product list.
         var products=new Dictionary<uint,LocalNpcOffer?>();
         var productFailures=new Dictionary<uint,string>();
-        var purchaseTemplates=new Dictionary<uint,LocalItemTemplate>();
+        var purchaseTemplates=new Dictionary<(uint Item,bool Product),LocalItemTemplate>();
         var reportedProducts=new HashSet<(uint Npc,uint Shop,uint Item)>();
+        var trading=_resources.OptionalText("etc/tradingsystem.etc");
         foreach(uint npc in _townScenes.Npcs.Order())
         {
             string? path=_resources.TryResolve("npc",npc);
@@ -45,7 +46,9 @@ public sealed partial class LocalCommerceCatalog
             PrepareCraftNpc(npc,script);
             var roles=Regex.Matches(role,@"`\[item shop\]`\s+(\d+)(?=\s|$)",RegexOptions.IgnoreCase);
             bool disassembly=Regex.IsMatch(role,@"`\[disjoint item\]`\s+0(?=\s|$)",RegexOptions.IgnoreCase);
-            if(roles.Count==0&&!disassembly && !_craftNpcs.Values.Any(npcs=>npcs.Contains(npc)))continue;
+            bool trader=trading is not null&&Regex.IsMatch(role,@"`\[trading system\]`\s+0(?=\s|$)",RegexOptions.IgnoreCase);
+            if(trader)PrepareTradingNpc(npc,trading!,purchaseTemplates,supported);
+            if(roles.Count==0&&!disassembly&&!trader && !_craftNpcs.Values.Any(npcs=>npcs.Contains(npc)))continue;
             scripts.Add(npc,script);
             if(disassembly){_disassemblers.Add(npc);_merchantNpcs.Add(npc);}
             foreach(Match match in roles)

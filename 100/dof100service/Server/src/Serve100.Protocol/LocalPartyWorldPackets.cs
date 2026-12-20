@@ -167,10 +167,10 @@ public static class LocalPartyWorldPackets
         return (mode,ChatText(body).ToArray());
     }
 
-    // 3060 123607 @323,360. Mode 11 remains refusal-only (90CN reference).
+    // C17 uses the same slot and length fields for each ordinary horn.
     public static bool IsMegaphoneRequest(ReadOnlySpan<byte> body)
     {
-        if(body.IsEmpty||body[0] is not (11 or 13 or 61))return false;
+        if(body.IsEmpty||!LocalMegaphonePackets.IsMode(body[0]))return false;
         _=ChatText(body);
         return BinaryPrimitives.ReadUInt32LittleEndian(body[3..])<=short.MaxValue;
     }

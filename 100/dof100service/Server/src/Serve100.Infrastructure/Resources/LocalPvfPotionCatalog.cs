@@ -7,6 +7,9 @@ namespace Serve100.Infrastructure.Resources;
 
 public sealed class LocalPvfPotionCatalog : ILocalPotionCatalog
 {
+    private readonly Lazy<LocalWisdomPotionCatalog>? _wisdom;
+    public LocalPvfPotionCatalog(){}
+    internal LocalPvfPotionCatalog(CommerceResourceTexts resources)=>_wisdom=new(()=>LocalWisdomPotionCatalog.From(resources));
     private ImmutableDictionary<uint,LocalPotionDefinition> _definitions=ImmutableDictionary<uint,LocalPotionDefinition>.Empty;
     private static readonly HashSet<string> Allowed=new(StringComparer.Ordinal)
     {
@@ -33,7 +36,16 @@ public sealed class LocalPvfPotionCatalog : ILocalPotionCatalog
     {
         if(template.Kind!=LocalItemKind.Stackable||template.FirstBagSlot!=65)return false;
         LocalPotionDefinition parsed;
-        try{parsed=Parse(template,definition);}catch(InvalidDataException){return false;}
+        try
+        {
+            if(_wisdom is not null&&LocalWisdomPotionCatalog.IsCandidate(definition))
+            {
+                if(!LocalItemRules.ValidTemplate(template)||_wisdom.Value.TryParse(template,definition) is not {} potion)return false;
+                parsed=potion;
+            }
+            else parsed=Parse(template,definition);
+        }
+        catch(InvalidDataException){return false;}
         if(_definitions.TryGetValue(template.TemplateId,out var old)&&old!=parsed)
             throw new InvalidDataException("Prepared potion resource changed during catalog preparation");
         _definitions=_definitions.SetItem(template.TemplateId,parsed);return true;
@@ -43,6 +55,7 @@ public sealed class LocalPvfPotionCatalog : ILocalPotionCatalog
         if(!LocalItemRules.ValidTemplate(template)||template.Kind!=LocalItemKind.Stackable||template.FirstBagSlot!=65)
             throw new InvalidDataException("Potion requires a valid ordinary consumable template");
         var script=new GiftResourceScript(definition);
+        if(LocalUpgradePotionCatalog.IsCandidate(script.Section("stackable type")))return LocalUpgradePotionCatalog.Parse(template,definition,script);
         bool nativePercent=template.TemplateId is 1085 or 6500 or 6501;
         // Finish-point price belongs to acquisition; the verified native use
         // callback for these two built-in recovery sources does not charge it.

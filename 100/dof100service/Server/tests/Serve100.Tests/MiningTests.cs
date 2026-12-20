@@ -1,0 +1,177 @@
+using System.Collections.Immutable;
+using Serve100.Game;
+using Serve100.Infrastructure.Storage;
+using Serve100.Host;
+using Serve100.Protocol;
+using Serve100.Protocol.Native;
+using System.Buffers.Binary;
+
+namespace Serve100.Tests;
+
+internal static class MiningTests
+{
+    public static IEnumerable<(string,Func<Task>)> Cases()
+    {
+        yield return("Mining EV4170 persists factory and robot upgrades and grants task coins only once",Flow);
+    }
+    public static IEnumerable<(string,Func<Task>)> FullCases()
+    {
+        yield return("Mining EV4170 uses PVF event actions and quantities for every carbon stack",MiningCarbonTests.Actual);
+    }
+
+    private const uint CoinId=490023733;
+    private sealed class Templates:ILocalItemTemplates
+    {
+        private static readonly LocalItemTemplate Coin=new(CoinId,LocalItemKind.Stackable,121,176,ushort.MaxValue,
+            10000,0,1,ushort.MaxValue,new string('B',64)){PvfGiftItem=true,ResourceExpiration=int.MaxValue};
+        public LocalItemTemplate? Get(uint template)=>template==CoinId?Coin:null;
+    }
+
+    private sealed record Seed(LocalAccountSnapshot Account,LocalAssetsSnapshot Assets):SessionCommand,IModuleOutcome
+    {
+        public string Status=>"Seed";
+        public ImmutableArray<IModuleState> StateChanges=>[Account,Assets];
+    }
+    private sealed class Bootstrap(ICommandExecutor executor):ICommandExecutor
+    {
+        public ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
+            =>command is Seed seed?ValueTask.FromResult(new CommandEffect("Seed",seed)):executor.ExecuteAsync(command,context,token);
+    }
+    private sealed class EntryReply:IFrameHandler
+    {
+        public ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
+            =>ValueTask.FromResult(new RouteResult(packet.Opcode==4?"LocalEntrySelected":"LocalEntryTownReady"));
+    }
+
+    private static async Task Flow()
+    {
+        MiningAreasTests.Verify();
+        var source=await LocalGmGameTests.New("mining");
+        string path=Path.Combine(Program.Work,"mining-"+Guid.NewGuid().ToString("N"),"players.sqlite3");
+        await SqliteStateStore.CreatePlayersAsync(path,source.Path,null,default);
+        var store=SqliteStateStore.OpenPlayers(path,Path.GetDirectoryName(path)!);
+        await store.InitializeLocalEntryAsync(default);
+        // The native town bootstrap reads today's saved daily claim as well.
+        var now=DateTimeOffset.UtcNow;
+        var executor=new LocalMiningExecutor(store,store,new Templates(),new FoundationExecutor(),()=>now);
+        await using var session=new GameSession(4,new Bootstrap(executor));
+        LocalAccountSnapshot account;
+        using(var login=await store.PrepareLoginAsync(session.Id,default)){login.Commit();account=login.Proposed;}
+        using(var select=await store.PrepareSaveAsync(account,account with
+            {Phase=LocalEntryPhase.TownReady,Selected=account.Characters.Single()},false,default))
+        {select.Commit();account=select.Proposed;}
+        var before=await store.ReadAssetsAsync(account,default);
+        await session.SubmitAsync(new Seed(account,before));
+        async Task<LocalMiningOutcome> Run(uint kind)
+        {
+            var result=await session.SubmitAsync(new LocalMiningCommand(kind,0,0));
+            return (LocalMiningOutcome)result.Outcome!;
+        }
+        static long Coins(LocalAssetsSnapshot assets)=>LocalItemRules.All(assets)
+            .Where(row=>row.Template.TemplateId==CoinId).Sum(row=>(long)row.Count);
+        Check.Equal(0L,Coins(before));
+        var start=await Run(1);
+        Check.True(start.Accepted);Check.Equal(2000,start.State.TotalOre);
+        int firstFactory=start.State.FactoryLevels[0],firstUnit=start.State.UnitLevels[0][0];
+        var factory=await Run(3);
+        Check.True(factory.Accepted);Check.Equal(1500,factory.State.TotalOre);
+        Check.Equal(firstFactory+1,factory.State.FactoryLevels[0]);
+        var robot=await Run(4);
+        Check.True(robot.Accepted);Check.Equal(1400,robot.State.TotalOre);
+        Check.Equal(firstUnit+1,(int)robot.State.UnitLevels[0][0]);
+        bool native=NativeGameCodec.Enabled;
+        try
+        {
+            NativeGameCodec.Enabled=true;
+            var route=LocalFateModule.Routes([],null!,mining:true).Single(r=>r.Key.Opcode==681).Value;
+            var sent=new List<WirePacket>();
+            var context=new RouteContext(session,(bytes,_)=>{sent.Add(PacketCodec.Decode(bytes,TransportKind.Game,PacketDirection.ServerToClient));return ValueTask.CompletedTask;},(_,_)=>ValueTask.CompletedTask);
+            var claim=new WirePacket(TransportKind.Game,PacketDirection.ClientToServer,1,681,41,false,
+                new PacketWriter().U32(4170).U32(11).U32(123).U32(0).Bytes(),[]);
+            Check.True(BodyProbes.For(681)!.Accepts(claim));
+            Check.Equal("LocalMiningUpdated",(await route.HandleAsync(claim,context,default)).Outcome);
+            Check.Equal((byte)1,sent.Single(p=>p.Opcode==1983).Body[10]);
+            Check.True(sent.Any(p=>p.Opcode==13)&&sent.Single(p=>p.Opcode==681).Body[0]==1);
+            Check.Equal((ushort)1981,sent.Last().Opcode);Check.Equal((byte)1,sent.Last().Body[738]);
+            var claimed=session.Snapshot.Get<LocalAssetsSnapshot>()!;
+            Check.Equal(10L,Coins(claimed));
+            Check.True(claimed.Items.Single(row=>row.Template.TemplateId==CoinId) is {Location:0,Slot:>=121 and <=176});
+            sent.Clear();
+            Check.Equal("LocalMiningRejected",(await route.HandleAsync(claim,context,default)).Outcome);
+            Check.True(sent.Select(p=>p.Opcode).SequenceEqual(new ushort[]{681,1981}));
+            Check.Equal((byte)1,sent.Last().Body[738]);
+            // Re-entry trace: C4, C120 to TownReady, no C143. The start page
+            // then repeats C681 action 0 (12-byte operands, optionally padded).
+            var currentOwner=session.Snapshot.Get<LocalAccountSnapshot>()!;
+            int version=(await store.ReadMiningAsync(currentOwner,default)).Version;
+            var entry=new EntryReply();
+            var handlers=NativeFinishedModule.Routes([
+                new(new(TransportKind.Game,PacketDirection.ClientToServer,1,4),entry),
+                new(new(TransportKind.Game,PacketDirection.ClientToServer,1,120),entry)],mining:store)
+                .ToDictionary(row=>row.Key.Opcode,row=>row.Value);
+            async Task Enter(ushort op)
+            {
+                sent.Clear();
+                await handlers[op].HandleAsync(new(TransportKind.Game,PacketDirection.ClientToServer,1,op,44,false,[],[]),context,default);
+            }
+            void VerifyMine(WirePacket push)
+            {
+                Check.Equal((ushort)1981,push.Opcode);
+                Check.Equal(952,push.Body.Length);
+                Check.Equal(1400,BinaryPrimitives.ReadInt32LittleEndian(push.Body.AsSpan(8)));
+                Check.Equal((byte)1,push.Body[18]);
+                Check.Equal((byte)1,push.Body[29]);
+                Check.Equal((byte)1,push.Body[738]);
+            }
+            await Enter(4);await Enter(120);Check.Equal(0,sent.Count);
+            await Enter(4);await Enter(120);VerifyMine(sent.Single());
+            await Enter(120);Check.Equal(0,sent.Count);
+            foreach(int width in new[]{12,16})
+            {
+                var open=claim with {Body=Convert.FromHexString("4A10000000000000788E276B00000000")[..width]};
+                sent.Clear();
+                Check.Equal("LocalEvent4170MiningStarted",(await route.HandleAsync(open,context,default)).Outcome);
+                Check.True(sent.Select(p=>(p.Class,p.Opcode)).SequenceEqual(new (byte,ushort)[]{(1,681),(0,1981)}));
+                Check.Bytes(LocalFatePackets.Event4170Success(0),sent[0].Body);
+                VerifyMine(sent[1]);
+                sent.Clear();
+                await route.HandleAsync(open,context with {ChannelId=LocalChannelCatalog.FreeDuelId},default);
+                Check.Bytes(LocalFatePackets.Event4170Reply(0),sent.Single().Body);
+            }
+            Check.Equal(version,(await store.ReadMiningAsync(currentOwner,default)).Version);
+            var full=(byte[])NativeFinishedTemplates.AfterBootstrap.First(p=>p.Opcode==1981).Body.Clone();
+            LocalFateModule.ProjectMining(robot.State,full);
+            Check.Equal(1400,BinaryPrimitives.ReadInt32LittleEndian(full.AsSpan(8)));
+            Check.Equal((byte)1,full[18]);Check.Equal((byte)1,full[29]);
+            sent.Clear();
+            var buff=claim with {Sequence=42,Body=Convert.FromHexString("4A10000006000000BB91276B0000000001000000")};
+            Check.Equal("LocalMiningUpdated",(await route.HandleAsync(buff,context,default)).Outcome);
+            Check.True(sent.Select(p=>p.Opcode).SequenceEqual(new ushort[]{1982,1985,1983,681}));
+            Check.Equal(1,BinaryPrimitives.ReadInt32LittleEndian(sent[0].Body.AsSpan(56)));
+            Check.Equal(1375,BinaryPrimitives.ReadInt32LittleEndian(sent[1].Body.AsSpan(8)));
+            Check.Equal(1,BinaryPrimitives.ReadInt32LittleEndian(sent[2].Body.AsSpan(18)));
+            sent.Clear();
+            Check.Equal("LocalMiningRejected",(await route.HandleAsync(buff,context,default)).Outcome);
+            Check.Equal(1375,BinaryPrimitives.ReadInt32LittleEndian(sent.Last().Body.AsSpan(8)));
+            sent.Clear();
+            now=now.AddSeconds(1081);
+            var timer=claim with {Sequence=43,Body=new PacketWriter().U32(4170).U32(8).U32(0).Bytes()};
+            await route.HandleAsync(timer,context,default);
+            Check.True(sent.Select(p=>p.Opcode).SequenceEqual(new ushort[]{1984,681}));
+            Check.Equal((byte)1,sent[0].Body[9]);
+            Check.True(sent[0].Body.AsSpan(14).IndexOfAnyExcept((byte)0)<0);
+        }
+        finally{NativeGameCodec.Enabled=native;}
+        var query=await Run(0);
+        Check.True(query.Accepted&&query.State.Claimed[0]);
+        var current=session.Snapshot.Get<LocalAccountSnapshot>()!;
+        var reopened=SqliteStateStore.OpenPlayers(path,Path.GetDirectoryName(path)!);
+        await reopened.InitializeLocalEntryAsync(default);
+        var saved=await reopened.ReadMiningAsync(current,default);
+        Check.Equal(1375,saved.TotalOre);Check.True(saved.Claimed[0]);Check.Equal(1,saved.Progress[1]);
+        Check.Equal(firstFactory+1,saved.FactoryLevels[0]);
+        Check.Equal(firstUnit+1,(int)saved.UnitLevels[0][0]);
+        Check.Equal(10L,Coins(await reopened.ReadAssetsAsync(current,default)));
+        await MiningCarbonTests.Verify(session,store);
+    }
+}

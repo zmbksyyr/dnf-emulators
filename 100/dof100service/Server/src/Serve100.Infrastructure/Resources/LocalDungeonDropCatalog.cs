@@ -857,7 +857,7 @@ public sealed partial class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,I
         {
             if(run.PartyMemberCount!=1)throw new InvalidDataException("Wisdom direct material source is prepared for solo entry");
             LocalWisdomRules.Validate(reward);
-            if(_wisdom is null||!LocalWisdomRules.Same(_wisdom.Plan(run.Seed),reward))throw new InvalidDataException("Wisdom outcome differs from its frozen entry seed");
+            if(_wisdom is null||!LocalWisdomRules.Same(_wisdom.Plan(run.Seed,reward.DoubleEpic),reward))throw new InvalidDataException("Wisdom outcome differs from its frozen entry seed");
             if(reward.Reward is {} equipment)ordinary=ordinary.Add(equipment);
             ordinary=ordinary.AddRange(run.Definition.Difficulty==0?reward.NormalMaterials:reward.AdventureMaterials);
         }

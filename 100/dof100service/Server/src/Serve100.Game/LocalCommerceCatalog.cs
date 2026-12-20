@@ -56,6 +56,9 @@ public interface ILocalCommerceCatalog
     LocalGiftBoxDefinition? EnsureGiftBox(uint template)=>FindGiftBox(template);
     LocalCashPackageOffer ResolvePackage(uint template)=>throw new InvalidDataException("Cash package opening is unavailable");
     LocalNpcOffer ResolveNpc(LocalCharacter character,uint npc,uint shop,uint template);
+    LocalNpcOffer ResolveTradingNpc(LocalCharacter character,uint npc,uint template,byte kind)
+        =>throw new InvalidDataException("NPC trading system is unavailable");
+    bool TradingAvailable(LocalCharacter character,uint npc)=>false;
     LocalCashOffer ResolveCash(LocalCharacter character,uint commodity);
     uint SalePrice(uint template);
     IReadOnlyDictionary<uint,uint> DisassemblyRewards(uint template,Random? random=null);

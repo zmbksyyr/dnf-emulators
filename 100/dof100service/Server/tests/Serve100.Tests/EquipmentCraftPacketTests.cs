@@ -1,3 +1,5 @@
+using Serve100.Game;
+using Serve100.Host;
 using Serve100.Protocol;
 
 namespace Serve100.Tests;
@@ -10,6 +12,52 @@ internal static class EquipmentCraftPacketTests
         yield return("Equipment craft independent success rejection and destruction tails",Responses);
         yield return("Equipment craft inventory delta independent rows and clear boundaries",InventoryDelta);
         yield return("Equipment craft worn delta single slot and clear boundaries",WornDelta);
+        yield return("Equipment craft C1538 texture change sends ACK then the converted armor, wallet and material deltas",TextureProjection);
+    }
+    private sealed class TextureOwner:ICommandExecutor
+    {
+        public ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
+        {
+            var account=LocalAccountSnapshot.Empty(context.SessionId);
+            if(command is not LocalEquipmentCraftCommand {Method:LocalEquipmentCraftMethod.TextureChange,
+                Sequence:2391,List:0,Slot:25,TemplateId:0,TextureType:0,TextureDeviceId:uint.MaxValue})
+                return ValueTask.FromResult(new CommandEffect("Craft",new LocalEquipmentCraftOutcome(account,null)));
+            var armor=new LocalItemTemplate(100090536,LocalItemKind.Equipment,9,64,14,1,60,100,1,new('A',64));
+            var cloth=new LocalItemTemplate(3137,LocalItemKind.Stackable,121,176,ushort.MaxValue,1000,0,1,1,new('B',64));
+            var source=new LocalItemAsset(Guid.NewGuid(),armor,1,0,25,new(123456,45,7),[..new byte[119]],[]);
+            var before=new LocalAssetsSnapshot(context.SessionId,1,1,1,[]){Gold=1000000,Items=[
+                source,new(Guid.NewGuid(),cloth,80,0,121,new(0,0),[..new byte[119]],[]),
+                new(Guid.NewGuid(),cloth with {TemplateId=10099775},1,0,373,new(0,0),[..new byte[119]],[])]};
+            var after=before with {Revision=2,Gold=500000,Items=[source with {Template=armor with {TemplateId=100050897}}]};
+            return ValueTask.FromResult(new CommandEffect("Craft",new LocalEquipmentCraftOutcome(account,after,new(true,0,0,0,-1,0,0))
+                {BeforeAssets=before}));
+        }
+    }
+    private static async Task TextureProjection()
+    {
+        await using var session=new GameSession(4,new TextureOwner());
+        var handler=LocalEquipmentCraftModule.Routes().Single(p=>p.Key.Opcode==1538).Value;
+        var sent=new List<WirePacket>();
+        var context=new RouteContext(session,(bytes,_)=>{
+            sent.Add(PacketCodec.Decode(bytes,TransportKind.Game,PacketDirection.ServerToClient));
+            return ValueTask.CompletedTask;
+        },(_,_)=>ValueTask.CompletedTask);
+        WirePacket Request(byte[] body)=>new(TransportKind.Game,PacketDirection.ClientToServer,1,1538,2391,false,body,[]);
+        await handler.HandleAsync(Request(Convert.FromHexString("190000FFFFFFFF")),context,default);
+        Check.True(sent.Count==2&&sent[0] is {Class:1,Opcode:1538,Sequence:2391}&&sent[1] is {Class:0,Opcode:14,Sequence:2391});
+        Check.Bytes([1],sent[0].Body);
+        var expected=new byte[479];expected[1]=4;
+        Convert.FromHexString("20A10700").CopyTo(expected,9);
+        Convert.FromHexString("1900D1A7F60540E20100072D00").CopyTo(expected,122);
+        Convert.FromHexString("7900FFFFFFFF").CopyTo(expected,241);
+        Convert.FromHexString("7501FFFFFFFF").CopyTo(expected,360);
+        Check.Bytes(expected,sent[1].Body);
+        foreach(var (request,response) in new[]{("","001500"),("00000000000000","000300"),("190005FFFFFFFF","001300")})
+        {
+            sent.Clear();
+            await handler.HandleAsync(Request(Convert.FromHexString(request)),context,default);
+            Check.Bytes(Convert.FromHexString(response),sent.Single().Body);
+        }
     }
     private static Task Requests()
     {

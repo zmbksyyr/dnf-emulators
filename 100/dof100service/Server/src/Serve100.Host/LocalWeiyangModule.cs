@@ -17,6 +17,22 @@ public static class LocalWeiyangModule
         yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,LocalWeiyangPackets.Opcode),new Compass());
     }
 
+    internal static async ValueTask<LocalWeiyangOutcome?> InventoryAsync(RouteContext context,ushort sequence,bool login,CancellationToken token)
+    {
+        if(!login&&context.Session.Snapshot.Get<LocalAssetsSnapshot>()?.Items.Any(LocalWeiyangCompass.IsBagTicket)!=true)return null;
+        var read=await context.Session.SubmitAsync(new LocalWeiyangInventoryCommand(),token);
+        if(read.Outcome is not LocalWeiyangOutcome {Status:"Inventory"} inventory)return null;
+        if(inventory.Imported is {} assets)
+            await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,13,sequence,LocalAssetsModule.BagPacket(assets)),token);
+        if(inventory.Inventory.Length>0&&(login||inventory.Imported is not null))
+        {
+            var body=LocalWeiyangPackets.Inventory(inventory.Inventory.Select(row=>row.Core.ToArray()).ToArray());
+            await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,13,sequence,body),token);
+            await context.RecordResultAsync("WeiyangInventory",$"list=48 count={inventory.Inventory.Length} imported={inventory.Imported is not null}");
+        }
+        return inventory;
+    }
+
     private sealed class Login(IFrameHandler inner):IFrameHandler,IBodyProbe
     {
         public bool Accepts(WirePacket packet)=>inner is not IBodyProbe probe||probe.Accepts(packet);
@@ -24,14 +40,8 @@ public static class LocalWeiyangModule
         {
             var result=await inner.HandleAsync(packet,context,token);
             if(result.Outcome!="LocalEntryTownReady")return result;
-            var read=await context.Session.SubmitAsync(new LocalWeiyangInventoryCommand(),token);
-            if(read.Outcome is LocalWeiyangOutcome {Status:"Inventory",Inventory.Length:>0} inventory)
-            {
-                var body=LocalWeiyangPackets.Inventory(inventory.Inventory.Select(row=>row.Core.ToArray()).ToArray());
-                await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,13,packet.Sequence,body),token);
-                await context.RecordResultAsync("WeiyangInventory",$"list=48 count={inventory.Inventory.Length}");
-            }
-            if(context.ChannelId==LocalChannelCatalog.WeiyangId&&read.Outcome is LocalWeiyangOutcome
+            var inventory=await InventoryAsync(context,packet.Sequence,true,token);
+            if(context.ChannelId==LocalChannelCatalog.WeiyangId&&inventory is LocalWeiyangOutcome
                 {Status:"Inventory",Account:{Selected:{} character} account})
             {
                 var owner=context.Session;

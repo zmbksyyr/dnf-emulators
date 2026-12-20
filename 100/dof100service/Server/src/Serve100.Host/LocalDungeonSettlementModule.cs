@@ -137,7 +137,7 @@ public static class LocalDungeonSettlementModule
                     return new("LocalDungeonSettlement"+outcome.Result,outcome.Reason);
                 }
                 if(outcome.Result==LocalDungeonSettlementStatus.Rejected
-                    &&(outcome.Run.Definition?.Id==LocalWeiyangRules.Entrance
+                    &&(LocalWeiyangRules.IsEntrance(outcome.Run.Definition?.Id)
                         ||LocalRubyCurse.Supported(outcome.Run.Definition?.Id??0)
                         ||packet.Opcode==72&&LocalRubyCurse.Supported(outcome.Settlement?.ExitDungeon??0)))
                 {
@@ -184,7 +184,7 @@ public static class LocalDungeonSettlementModule
                             &&(receipt.ClearExperienceAward!=0||receipt.RankExperienceAward!=0)
                             &&await LocalAdventureModule.AfterRewardAsync(context,character,token) is {} adventure)
                             await Notice(LocalAdventurePackets.ProgressOpcode,adventure);
-                        if(outcome.Run.Definition?.Abaddon==true||outcome.Run.Definition?.Id==LocalWeiyangRules.Entrance)
+                        if(outcome.Run.Definition?.Abaddon==true||LocalWeiyangRules.IsEntrance(outcome.Run.Definition?.Id))
                         {
                             await Notice(35,LocalDungeonSettlementPackets.ClearResultWithoutCards());
                             await Notice(36,LocalEntryPackets.Fatigue(LocalEntryModule.View(character)));

@@ -2,13 +2,24 @@ using System.Collections.Immutable;
 
 namespace Serve100.Game;
 
-public sealed record LocalMegaphoneCommand(ushort Actor,ushort Slot,Guid InstanceId,ushort Sequence):SessionCommand;
+public sealed record LocalMegaphoneCommand(ushort Actor,ushort Slot,Guid InstanceId,ushort Sequence,byte Mode):SessionCommand;
 public sealed record LocalMegaphoneReceipt(ushort Actor,long Selection,ImmutableArray<ushort> Recent):IModuleState;
 public sealed record LocalMegaphoneDelivery(LocalMegaphoneReceipt Receipt,string Team,ImmutableHashSet<ushort> BlockedBy);
 
 public static class LocalMegaphone
 {
     public const uint ServerItem=490709218;
+    public const byte ChannelMode=13;
+    // Native N118 uses the mode to select the sender's consumable. Keep GM,
+    // occupation support and event-only horns outside the ordinary town route.
+    public static bool Matches(byte mode,uint template)=>mode switch
+    {
+        11=>template==36,
+        12=>template==898,
+        ChannelMode=>template is 37 or 490709219,
+        61=>template==ServerItem,
+        _=>false
+    };
     internal static async Task<(LocalAssetsSnapshot,LocalMegaphoneDelivery)> PlanAsync(ILocalAssetsStore store,CommandContext context,
         LocalAccountSnapshot account,LocalAssetsSnapshot before,LocalMegaphoneCommand request,CancellationToken token)
     {
@@ -25,8 +36,8 @@ public static class LocalMegaphone
         if(recent.Contains(request.Sequence))throw new InvalidDataException("Repeated megaphone request");
         var row=before.Items.SingleOrDefault(x=>x.Location==0&&x.Slot==request.Slot);
         if(row is null||row.InstanceId!=request.InstanceId||request.InstanceId==Guid.Empty
-            ||row.Template.Kind!=LocalItemKind.Stackable||row.Template.TemplateId!=ServerItem||actor.Level<row.Template.MinimumLevel)
-            throw new InvalidDataException("Server megaphone source changed");
+            ||row.Template.Kind!=LocalItemKind.Stackable||!Matches(request.Mode,row.Template.TemplateId)||actor.Level<row.Template.MinimumLevel)
+            throw new InvalidDataException("Megaphone source changed");
         var after=LocalAssetMutations.PlanChange(account,before,[new(row.InstanceId,1,row)],[],new());
         var profile=await adventure.ReadAdventureAsync(account,false,token);
         var blocked=await social.OwnersOfAsync(actor.Id,LocalSocialKind.Blacklist,token);

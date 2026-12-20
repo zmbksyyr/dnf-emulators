@@ -2,7 +2,7 @@ using System.Buffers.Binary;
 
 namespace Serve100.Protocol;
 
-public sealed record LocalNpcBuyRequest(uint TemplateId,uint Count,uint Shop,uint Npc);
+public sealed record LocalNpcBuyRequest(uint TemplateId,uint Count,uint Shop,uint Npc,byte Kind=0);
 public sealed record LocalSaleRow(byte List,ushort Slot,uint Count,uint Checksum);
 public sealed record LocalSaleRequest(uint Npc,uint Shop,LocalSaleRow[] Rows);
 public sealed record LocalDisassemblyRequest(byte List,ushort ToolSlot,uint Npc,ushort[] Slots);
@@ -123,11 +123,21 @@ public static class LocalCommercePackets
     public static byte[] CashPackageOpened(ushort slot)=>new PacketWriter().U8(1).U16(slot).Bytes();
     public static LocalNpcBuyRequest ReadBuy(ReadOnlySpan<byte> body)
     {
-        if(body.Length!=17 || body[16]!=0)throw new ProtocolException("Ordinary NPC buy requires17 bytes and kind0");
-        var r=new PacketReader(body);uint item=r.U32(),count=r.U32(),shop=r.U32(),npc=r.U32();r.U8();r.End();
+        if(body.Length!=17)throw new ProtocolException("NPC buy requires 17 bytes");
+        var r=new PacketReader(body);uint item=r.U32(),count=r.U32(),shop=r.U32(),npc=r.U32();byte kind=r.U8();r.End();
+        if(kind>2 || kind!=0 && shop!=uint.MaxValue || shop==uint.MaxValue && (npc is 0 or uint.MaxValue || count==0))
+            throw new ProtocolException("Invalid NPC trading system buy");
         if(item is 0 or uint.MaxValue || count>ushort.MaxValue)throw new ProtocolException("NPC buy identity/count outside native range");
-        return new(item,count,shop,npc);
+        return new(item,count,shop,npc,kind);
     }
+    public static uint ReadTradingNpc(ReadOnlySpan<byte> body)
+    {
+        if(body.Length!=4)throw new ProtocolException("Trading menu requires a four-byte NPC identifier");
+        var r=new PacketReader(body);uint npc=r.U32();r.End();return npc;
+    }
+    // C885 requests special stock and dynamic pricing. Empty stock plus a
+    // zero dynamic price header selects the client's static PVF prices.
+    public static byte[] TradingMenu(uint npc)=>new PacketWriter(193).U8(1).U32(npc).Raw(new byte[124+64]).Bytes();
     public static LocalSaleRequest ReadSale(ReadOnlySpan<byte> body)
     {
         if(body.Length<9 || body[8]==0)throw new ProtocolException("Sale batch length/count mismatch");

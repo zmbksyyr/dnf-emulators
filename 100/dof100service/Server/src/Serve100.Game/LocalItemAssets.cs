@@ -62,6 +62,9 @@ public sealed record LocalItemAttributes(uint QualitySeed,ushort Durability,byte
     public bool DisjointRestricted {get;init;}
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public bool BanTransportStone {get;init;}
+    // Using the receiver as material later can lift only the inheritance restriction.
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool InheritedTransportRestriction {get;init;}
     // Opt in only complete new acquisition. Existing opaque attributes may
     // share these bits and must not be reinterpreted or rewritten on load.
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]

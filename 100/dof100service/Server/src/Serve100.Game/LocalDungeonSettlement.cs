@@ -1089,7 +1089,7 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
                         throw new InvalidDataException("Play result conflicts with its frozen settlement");
                     status=replay?LocalDungeonSettlementStatus.ResultReplay:LocalDungeonSettlementStatus.Completed;
                     bool immediateCompletion=!replay&&result.FreeCardReward is null&&result.CompletionReward is not null;
-                    state=state with {ResultSent=true,EmptyCardRevealed=state.EmptyCardRevealed||run.Definition.Abaddon||run.Definition.Id==LocalWeiyangRules.Entrance||immediateCompletion
+                    state=state with {ResultSent=true,EmptyCardRevealed=state.EmptyCardRevealed||run.Definition.Abaddon||LocalWeiyangRules.IsEntrance(run.Definition.Id)||immediateCompletion
                         || (result.OculusReward is null||replay)&&LocalDungeonSettlementRules.HasFreeCardClaim(assets,run,result)};
                 }
                 else
@@ -1354,7 +1354,7 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
         var before=await assetsStore.ReadAssetsAsync(account,token);
         var proof=LocalDungeonSettlementRules.ReadEntry(account,before,run,OculusScope(context,account,before,run));
         LocalDungeonSettlementRules.ReadResult(before,run,proof);
-        if(command.Option==1&&!old.LayoutSent&&proof.Oculus is null&&run.Definition?.Abaddon!=true&&run.Definition?.Id!=LocalWeiyangRules.Entrance)
+        if(command.Option==1&&!old.LayoutSent&&proof.Oculus is null&&run.Definition?.Abaddon!=true&&!LocalWeiyangRules.IsEntrance(run.Definition?.Id))
             return Reject("Select-other exit before native card layout");
         var state=old with {ExitOption=command.Option,ExitBody=body,ExitDungeon=run.Definition!.Id,ExitGate=run.Gate};
         // Reuse the actual return transaction and town recovery barrier. No

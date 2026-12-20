@@ -113,7 +113,7 @@ public static class LocalFateModule
             catch(ProtocolException){return false;}
         }
     }
-    public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> inner,ILocalFateCatalog catalog,LocalBattlePassSchedule? battlePass=null)
+    public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> inner,ILocalFateCatalog catalog,LocalBattlePassSchedule? battlePass=null,bool mining=false)
     {
         var fateProbe=new FateBodyProbe();
         foreach(ushort opcode in ProbedOpcodes)BodyProbes.Register(opcode,fateProbe);
@@ -132,7 +132,7 @@ public static class LocalFateModule
         {
             keys.Add(route.Key);
             yield return route.Key is {Transport:TransportKind.Game,Direction:PacketDirection.ClientToServer,Class:1}
-                ?new(route.Key,new Handler(route.Value,catalog,battlePass)):route;
+                ?new(route.Key,new Handler(route.Value,catalog,battlePass,mining)):route;
         }
         // Commerce registers its discard-only parser while enumerating inner.
         // The outer route also accepts the two activity receipts, 9 and 16 bytes.
@@ -140,10 +140,85 @@ public static class LocalFateModule
         foreach(ushort opcode in EventOpcodes.Concat(LocalFateRules.AuxiliaryReportOpcodes))
         {
             var key=new RouteKey(TransportKind.Game,PacketDirection.ClientToServer,1,opcode);
-            if(keys.Add(key))yield return new(key,new Handler(null,catalog,battlePass));
+            if(keys.Add(key))yield return new(key,new Handler(null,catalog,battlePass,mining));
         }
     }
-    private sealed class Handler(IFrameHandler? inner,ILocalFateCatalog catalog,LocalBattlePassSchedule? battlePass) : IFrameHandler
+    public static void ProjectMining(LocalMiningState state,byte[] body)
+    {
+        BinaryPrimitives.WriteInt32LittleEndian(body.AsSpan(8),state.TotalOre);
+        BinaryPrimitives.WriteInt32LittleEndian(body.AsSpan(12),state.FurnaceCount);
+        LocalMiningUpgrades.Project(state,body);
+        for(int i=0;i<state.Progress.Length;i++)
+        {
+            int row=736+i*7;
+            body[row+2]=state.Claimed[i]?(byte)1:(byte)0;
+            BinaryPrimitives.WriteInt32LittleEndian(body.AsSpan(row+3),state.Progress[i]);
+        }
+    }
+
+    private static async ValueTask<RouteResult> Mining(WirePacket packet,RouteContext context,uint kind,CancellationToken token)
+    {
+        int area=packet.Body.Length>=16?BinaryPrimitives.ReadInt32LittleEndian(packet.Body.AsSpan(12)):0;
+        int value=packet.Body.Length>=20?BinaryPrimitives.ReadInt32LittleEndian(packet.Body.AsSpan(16)):0;
+        var result=await context.Session.SubmitAsync(new LocalMiningCommand(kind,area,value),token);
+        var outcome=(LocalMiningOutcome)result.Outcome!;
+        uint now=checked((uint)DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+        var full=NativeEventClock.Project(1981,NativeFinishedTemplates.AfterBootstrap.First(p=>p.Opcode==1981).Body,now);
+        if(!outcome.Accepted)
+        {
+            await Send(context,packet.Sequence,1,681,LocalFatePackets.Event4170Reply(0),token);
+            // Repeated clicks can come from a panel that missed the last incremental push.
+            // Use the committed state, never the rejected transaction's proposed reward.
+            var refresh=await context.Session.SubmitAsync(new LocalMiningCommand(0),token);
+            if(refresh.Outcome is LocalMiningOutcome {Accepted:true} current)
+            {
+                ProjectMining(current.State,full);
+                await Send(context,packet.Sequence,0,1981,full,token);
+            }
+            return new("LocalMiningRejected",$"kind={kind};area={area};{outcome.Reason}");
+        }
+        ProjectMining(outcome.State,full);
+        var ack=LocalFatePackets.Event4170Success(kind);
+        if(kind is 0 or 1)
+        {
+            await Send(context,packet.Sequence,1,681,ack,token);
+            await Send(context,packet.Sequence,0,1981,full,token);
+            return new("LocalEvent4170MiningStarted",$"kind={kind}");
+        }
+        async ValueTask Push(ushort op,byte[] body)
+        {
+            BinaryPrimitives.WriteUInt32LittleEndian(body,kind);
+            await Send(context,packet.Sequence,0,op,body,token);
+        }
+        if(kind is 2 or 3 or 4 or 5 or 6 or 9)
+        {
+            var district=LocalFatePackets.Event4170MiningState(now);
+            full.AsSpan(16+72*area,72).CopyTo(district.AsSpan(8));
+            await Push(1982,district);
+        }
+        if(kind is 2 or 3 or 4 or 5 or 6 or 10)
+        {
+            var balance=LocalFatePackets.Event4170MiningTimer(now);
+            full.AsSpan(8,8).CopyTo(balance.AsSpan(8));
+            await Push(1985,balance);
+        }
+        if(kind is 8 or 9)
+            await Push(1984,LocalFatePackets.Event4170Timer(now,outcome.State.TimerRows()));
+        if(kind!=8)
+        {
+            var board=LocalFatePackets.Event4170MiningBoard(now);
+            full.AsSpan(736,216).CopyTo(board.AsSpan(8));
+            await Push(1983,board);
+        }
+        if(outcome.Reward!=0)
+            await Send(context,packet.Sequence,0,13,LocalAssetsModule.BagPacket(outcome.Assets!),token);
+        await Send(context,packet.Sequence,1,681,ack,token);
+        if(kind is 5 or 9 or 10 or 11)
+            await Send(context,packet.Sequence,0,1981,full,token);
+        return new("LocalMiningUpdated",$"kind={kind};area={area};ore={outcome.State.TotalOre};reward={outcome.Reward}x{outcome.Quantity}");
+    }
+
+    private sealed class Handler(IFrameHandler? inner,ILocalFateCatalog catalog,LocalBattlePassSchedule? battlePass,bool mining) : IFrameHandler
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
@@ -159,6 +234,14 @@ public static class LocalFateModule
                 uint kind;
                 try{kind=LocalFatePackets.ReadEvent4170(packet.Body);}
                 catch(ProtocolException){return new("LocalEvent4170Ignored","Malformed event report");}
+                // After reselecting a character the start page sends action 0.
+                // Query the saved state without debiting, granting or saving.
+                bool channelInitial=kind==0&&context.ChannelId>0
+                    &&context.ChannelId is not (LocalChannelCatalog.FreeDuelId or LocalChannelCatalog.RankedDuelId)
+                    &&context.Session.Snapshot.Get<LocalAccountSnapshot>() is {Selected:not null,Phase:not LocalEntryPhase.CharacterList};
+                if(mining&&(channelInitial||kind is 1 or 2 or 3 or 4 or 5 or 6 or 8 or 9 or 10 or 11)
+                    &&context.Session.Snapshot.Get<LocalAccountSnapshot>() is {Selected:not null,Phase:LocalEntryPhase.TownReady})
+                    return await Mining(packet,context,kind,token);
                 if(kind is not (0 or 1 or 2 or 8))
                     return new("LocalEvent4170Ignored",$"Unverified event action {kind}");
                 if(kind==2)
@@ -187,9 +270,6 @@ public static class LocalFateModule
                 // the observed reply is the same success echo as action 1.
                 // The two duel lobby endpoints keep their distinct native reply.
                 // An unbound context (channel 0) is not a channel connection.
-                bool channelInitial=kind==0&&context.ChannelId>0
-                    &&context.ChannelId is not (LocalChannelCatalog.FreeDuelId or LocalChannelCatalog.RankedDuelId)
-                    &&context.Session.Snapshot.Get<LocalAccountSnapshot>() is {Selected:not null,Phase:not LocalEntryPhase.CharacterList};
                 await Send(context,packet.Sequence,1,681,channelInitial
                     ?LocalFatePackets.Event4170Success(0):LocalFatePackets.Event4170Reply(kind),token);
                 if(kind==1

@@ -109,19 +109,13 @@ public sealed class LocalPartyWorldModule(LocalPartyWorld world) : IFrameHandler
                 await world.WhisperAsync(context.Session,LocalFriendPackets.ReadWhisper(packet.Body),token);
                 return new("LocalWhisper","Handled by town world");
             case LocalPartyWorldPackets.ChatOpcode when Serve100.Protocol.Native.NativeGameCodec.Enabled
-                &&packet.Body is {Length:>0 and <=512}&&packet.Body[0] is 13 or 61:
-                if(packet.Body[0]==61&&LocalMegaphonePackets.TryServer(packet.Body,out ushort slot,out var message)
-                    &&await world.MegaphoneAsync(context.Session,slot,message,packet.Sequence,token))
+                &&packet.Body is {Length:>0 and <=512}&&LocalMegaphonePackets.IsMode(packet.Body[0]):
+                if(LocalMegaphonePackets.TryRead(packet.Body,out ushort slot,out var message)
+                    &&await world.MegaphoneAsync(context.Session,packet.Body[0],slot,message,packet.Sequence,token))
                     return new("LocalMegaphoneCommitted");
                 await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,packet.Opcode,packet.Sequence,
-                    packet.Body[0]==13?LocalMegaphonePackets.ChannelRejected():LocalPartyWorldPackets.ChatUnavailable()),token);
+                    packet.Body[0]==LocalMegaphone.ChannelMode?LocalMegaphonePackets.ChannelRejected():LocalPartyWorldPackets.ChatUnavailable()),token);
                 return new("LocalMegaphoneRejected");
-            case LocalPartyWorldPackets.ChatOpcode when NativeMegaphone(packet):
-                await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,packet.Opcode,packet.Sequence,
-                    LocalPartyWorldPackets.ChatUnavailable()),token);
-                await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,LocalServerNoticePackets.Opcode,
-                    packet.Sequence,LocalServerNoticePackets.Announcement("喇叭功能尚未开放，未消耗道具。")),token);
-                return new("LocalMegaphoneUnavailable",$"mode={packet.Body[0]}");
             case LocalPartyWorldPackets.ChatOpcode:
                 var (mode,text)=LocalPartyWorldPackets.ReadChat(packet.Body);
                 await world.ChatAsync(context.Session,mode,text,token,packet.Sequence);

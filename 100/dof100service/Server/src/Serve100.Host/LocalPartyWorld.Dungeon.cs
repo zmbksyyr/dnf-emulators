@@ -62,13 +62,13 @@ public sealed partial class LocalPartyWorld
         finally{_forwarding.Value=false;}
     };
 
-    public async ValueTask<PartyDungeonRole> DungeonRoleAsync(GameSession session,CancellationToken token)
+    public async ValueTask<(PartyDungeonRole Role,int Count)> DungeonRoleAsync(GameSession session,CancellationToken token)
     {
         await _gate.WaitAsync(token);
         try
         {
-            if(!_peers.TryGetValue(session.Id,out var peer)||PartyOfCore(peer) is not {} party||party.Members.Count()<2)return PartyDungeonRole.Solo;
-            return party.Leader==peer.Id?PartyDungeonRole.Leader:PartyDungeonRole.Member;
+            if(!_peers.TryGetValue(session.Id,out var peer)||PartyOfCore(peer) is not {} party||party.Members.Count()<2)return (PartyDungeonRole.Solo,1);
+            return (party.Leader==peer.Id?PartyDungeonRole.Leader:PartyDungeonRole.Member,party.Members.Count());
         }
         finally{_gate.Release();}
     }

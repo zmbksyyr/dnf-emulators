@@ -65,6 +65,8 @@ public sealed partial class LocalEquipmentCraftCatalog
                 case "`[portable upgrade]`":case "`[new portable upgrade]`":kind=LocalEquipmentTicketKind.PortableReinforce;break;
                 case "`[portable amplify]`":case "`[new portable amplify]`":kind=LocalEquipmentTicketKind.PortableAmplify;break;
                 case "`[portable genuine damage upgrade upgrede]`":kind=LocalEquipmentTicketKind.PortableForge;break;
+                case "`[portable inherit]`":kind=LocalEquipmentTicketKind.PortableInherit;break;
+                case "`[portable texture change]`":kind=LocalEquipmentTicketKind.PortableTextureChange;break;
                 default:return null;
             }
             int expected=kind==LocalEquipmentTicketKind.PortableForge?1:tokens[0].StartsWith("`[new ",StringComparison.Ordinal)?4:3;

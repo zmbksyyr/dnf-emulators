@@ -7,7 +7,10 @@ namespace Serve100.Host;
 public static class LocalUniqueAvatarModule
 {
     public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(Action<byte,IEnumerable<uint>> prepare)
-    {yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,1787),new Handler(prepare));}
+    {
+        BodyProbes.Register(1787,new ParseBodyProbe(body=>LocalUniqueAvatarPackets.Read(body)));
+        yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,1787),new Handler(prepare));
+    }
     public static KeyValuePair<RouteKey,IFrameHandler> WithGauge(KeyValuePair<RouteKey,IFrameHandler> route,ILocalAssetsStore store)
         =>route.Key is {Transport:TransportKind.Game,Direction:PacketDirection.ClientToServer,Class:1,Opcode:120 or 143}
             ?new(route.Key,new GaugeHandler(route.Value,store)):route;
@@ -28,7 +31,13 @@ public static class LocalUniqueAvatarModule
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
-            var dto=LocalUniqueAvatarPackets.Read(packet.Body);
+            LocalUniqueAvatarRequest dto;
+            try{dto=LocalUniqueAvatarPackets.Read(packet.Body);}
+            catch(ProtocolException ex)
+            {
+                await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,1787,packet.Sequence,LocalUniqueAvatarPackets.Rejected()),token);
+                return new("LocalUniqueAvatarRejected",ex.Message);
+            }
             var request=new LocalUniqueAvatarCommand(packet.Sequence,dto.Mode,dto.Material,dto.First,dto.Second,dto.Target,dto.Product,dto.Ability,dto.Season);
             try
             {

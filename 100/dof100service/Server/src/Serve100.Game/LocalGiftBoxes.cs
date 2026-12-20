@@ -61,6 +61,33 @@ public static partial class LocalGiftBoxRules
         byte categoryIndex=0,byte categorySubIndex=0)
         =>Plan(account,before,slot,selections,definition,now,categoryIndex,categorySubIndex).Assets;
 
+    private static void ValidateSource(LocalCharacter character,LocalAssetsSnapshot before,LocalItemAsset source,
+        LocalGiftBoxDefinition definition,DateTimeOffset now)
+    {
+        if(!LocalItemRules.SameBoxSourceTemplate(source.Template,definition.Template) || source.Attributes.Locked || !LocalItemRules.OrdinaryNew(source)
+            || source.Attributes.ExpiresAt is {} expiry && expiry<=now.ToUnixTimeSeconds()
+            || definition.UsableFrom is {} start && start>now.ToUnixTimeSeconds()
+            || character.Level<source.Template.MinimumLevel || character.Level>definition.MaximumLevel
+            || character.Job>=16 || (source.Template.UsableJobs&(1<<character.Job))==0
+            || !LocalItemQuickSlots.OpenInventory(source,before))
+            throw new InvalidDataException("Gift box source, expiry or character is unavailable");
+    }
+    internal static ImmutableArray<LocalWeiyangCompass> DrawCompasses(LocalCharacter character,LocalAssetsSnapshot before,
+        LocalItemAsset box,LocalGiftBoxDefinition definition,DateTimeOffset now,uint count,ImmutableArray<ushort> slots)
+    {
+        ValidateSource(character,before,box,definition,now);
+        if(!LocalWeiyangCompass.IsGiftBox(box.Template.TemplateId)||!definition.RandomUse||definition.Usage is not null
+            ||!definition.Materials.IsEmpty||definition.RandomPools is not [{DrawCount:1,Entries.Length:4,
+                MinimumLevel:1,MaximumLevel:255,UsableJobs:ushort.MaxValue,GrowType:null,UnavailableReason:null} pool]
+            ||pool.Entries.Any(e=>e.Weight!=25000||e.Reward is not {Count:1,AttachType:5,UnavailableReason:null}
+                ||!LocalWeiyangCompass.IsBoundFirstFloor(e.Reward.TemplateId))
+            ||pool.Entries.Select(e=>e.Reward.TemplateId).Distinct().Count()!=4)
+            throw new InvalidDataException("Unsupported first-floor compass pool");
+        if(count==0||count>box.Count||count>slots.Length)throw new InvalidDataException("Insufficient boxes or compass slots");
+        return slots.Take((int)count).Select(slot=>LocalWeiyangCompass.Create(
+            pool.Entries[RandomNumberGenerator.GetInt32(4)].Reward.TemplateId,slot,Guid.NewGuid())).ToImmutableArray();
+    }
+
     public static LocalGiftBoxPlan Plan(LocalAccountSnapshot account,LocalAssetsSnapshot before,ushort slot,
         ImmutableArray<LocalGiftBoxSelection> selections,LocalGiftBoxDefinition definition,DateTimeOffset now,
         byte categoryIndex=0,byte categorySubIndex=0,ImmutableArray<LocalGiftBoxAttributeSelection> attributes=default,
@@ -69,13 +96,7 @@ public static partial class LocalGiftBoxRules
         var source=LocalItemRules.All(before).SingleOrDefault(r=>r.Location==0 && r.Slot==slot)
             ??throw new InvalidDataException("Gift box source slot is empty");
         var character=account.Selected??throw new LocalEntryLeaseException();
-        if(!LocalItemRules.SameBoxSourceTemplate(source.Template,definition.Template) || source.Attributes.Locked || !LocalItemRules.OrdinaryNew(source)
-            || source.Attributes.ExpiresAt is {} expiry && expiry<=now.ToUnixTimeSeconds()
-            || definition.UsableFrom is {} start && start>now.ToUnixTimeSeconds()
-            || character.Level<source.Template.MinimumLevel || character.Level>definition.MaximumLevel
-            || character.Job>=16 || (source.Template.UsableJobs&(1<<character.Job))==0
-            || !LocalItemQuickSlots.OpenInventory(source,before))
-            throw new InvalidDataException("Gift box source, expiry or character is unavailable");
+        ValidateSource(character,before,source,definition,now);
         if(selections.IsDefault || selections.Length>255 || selections.Any(s=>s is null || s.TemplateId==uint.MaxValue || s.Option!=0)
             || selections.Select(s=>s.TemplateId).Distinct().Count()!=selections.Length
             || !definition.RandomUse && definition.Categories.IsDefaultOrEmpty || definition.SelectionCount is <-1 or >255)

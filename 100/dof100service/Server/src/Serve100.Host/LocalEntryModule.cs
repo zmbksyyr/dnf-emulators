@@ -312,13 +312,15 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                 foreach(var raw in deferred)await context.SendAsync(raw,token);
                 return new("NativeLogin",$"released={deferred.Count}");
             }
+            int partySize=1;
             LocalPartyView? worldParty=null;
             if(packet.Opcode==13&&module._world!=null)
                 worldParty=await module._world.PartyOfAsync(context.Session,token);
             if(packet.Opcode is 15 or 16&&module._world!=null&&!LocalPartyWorld.Forwarding)
             {
                 // 多人队伍：只有队长选图/进图，队员由组队副本跟随进入；特殊副本暂不支持组队。
-                var role=await module._world.DungeonRoleAsync(context.Session,token);
+                var (role,count)=await module._world.DungeonRoleAsync(context.Session,token);
+                partySize=count;
                 string? refusal=role==PartyDungeonRole.Member?"组队中只有队长可以选择副本，请等待队长进入。"
                     :role==PartyDungeonRole.Leader&&packet.Opcode==16&&PartyUnsupported(RequestParser.Enter(packet.Body).Dungeon)
                     ?"该副本暂不支持组队进入；请先退出队伍后单人进入。":null;
@@ -339,7 +341,7 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                     var dungeon=RequestParser.Enter(packet.Body);
                     command=new LocalDungeonEnterCommand(dungeon.Dungeon,LocalDungeonPackets.SupportedOptions(dungeon),dungeon.QuestHint,
                         LocalDungeonPackets.SupportedTrainingOptions(dungeon))
-                        {Difficulty=dungeon.Difficulty,ChallengeStage=dungeon.Field5};break;
+                        {Difficulty=dungeon.Difficulty,ChallengeStage=dungeon.Field5,PartySize=partySize};break;
                 case 37: LocalDungeonPackets.ReadLoaded(packet.Body);command=new LocalDungeonLoadedCommand();break;
                 case 191: var control=LocalDungeonPackets.ReadSceneControl(packet.Body);command=new LocalDungeonSceneControlCommand(control.State,control.Kind);break;
                 case 45: var destination=LocalDungeonPackets.ReadMove(packet.Body);command=new LocalDungeonMoveCommand(destination.X,destination.Y){Layer=destination.Layer,Sequence=packet.Sequence};break;

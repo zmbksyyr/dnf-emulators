@@ -4,7 +4,7 @@ using Serve100.Game;
 
 namespace Serve100.Tests;
 
-internal static class EquipmentCraftTests
+internal static partial class EquipmentCraftTests
 {
     private static readonly string Hash=new('A',64),OtherHash=new('B',64);
     internal const uint Weapon=7101,Armor=7102,Material=7103,Reward=7104,Bead=7105,Card=7106,AmplifyTicket=7107,BookTicket=7108,Mythic=7109,

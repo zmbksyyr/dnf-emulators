@@ -90,6 +90,8 @@ public sealed class LocalGmModule(LocalGmPolicy policy,ILocalQuestCatalog quests
                 if(outcome.Operation==LocalGmOperation.Item)
                 {
                     await LocalAssetsModule.ProjectGameplayAsync(context,packet.Sequence,outcome.Account,assets,token);
+                    if(outcome.Id==LocalWeiyangCompass.FirstFloor)
+                        await LocalWeiyangModule.InventoryAsync(context,packet.Sequence,false,token);
                     if(outcome.RefreshSpecialAssets)foreach(var projection in LocalSpecialAssetsModule.BuildProjection(character,assets,context.PetNames))
                         await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,projection.Opcode,packet.Sequence,projection.Body),token);
                 }

@@ -23,7 +23,7 @@ public sealed record LocalFateExchangeInput(LocalFateExchangeOffer Offer,LocalFa
 public sealed record LocalFateExchangeGrant(LocalItemTemplate Template,uint Count,uint Cost,LocalItemTemplate Material);
 public sealed record LocalFateExchangeCount(uint Product,int Purchased)
 {public byte Group {get;init;}=2;}
-public sealed record LocalFateExchangeQueryCommand(uint Npc) : SessionCommand;
+public sealed record LocalFateExchangeQueryCommand(uint Npc,bool Trading=false) : SessionCommand;
 public enum LocalFateExchangeQueryStatus { Projected,Rejected,LeaseLost,PersistenceFailure }
 public sealed record LocalFateExchangeQueryOutcome(LocalFateExchangeQueryStatus Result,LocalAccountSnapshot Account,
     ImmutableArray<LocalFateExchangeCount> Counts,string? Reason=null) : IModuleOutcome

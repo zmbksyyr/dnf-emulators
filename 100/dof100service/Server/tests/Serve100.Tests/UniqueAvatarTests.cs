@@ -197,7 +197,9 @@ internal static class UniqueAvatarTests
         string multi=provider.ReadText("stackable/emblem/multi/splemblem_multiallstatusresist.stk",1048576);
         _=LocalPvfGiftItemTemplates.Parse(2550008,false,multi,new('A',64));
         Check.Throws<InvalidDataException>(()=>LocalPvfGiftItemTemplates.Parse(2550008,false,multi.Replace("[D socket]","[unknown socket]"),new('A',64)));
-        Check.Throws<InvalidDataException>(()=>LocalPvfGiftItemTemplates.Parse(2550008,false,multi.Replace("[D socket]","[A socket]"),new('A',64)));
+        string repeated=multi.Replace("[D socket]","[A socket]",StringComparison.Ordinal);
+        _=LocalPvfGiftItemTemplates.Parse(2550008,false,repeated,new('A',64));
+        Check.Equal((ushort)7,LocalEmblemSocketCatalog.TargetMask(new GiftResourceScript(repeated)));
         return Task.CompletedTask;
     }
 }

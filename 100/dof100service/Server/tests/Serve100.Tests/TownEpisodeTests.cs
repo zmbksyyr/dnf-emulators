@@ -10,6 +10,7 @@ internal static class TownEpisodeTests
     internal const string EnterBody="52000000007F01F0000516000000040052E2F50500";
     internal const string ReturnBody="16000000049102F200055200000000006001000000";
     internal const string ObservedReturnBody="16000000049102FE00055200000000006001000000";
+    private const string EricaReturnBody="16000000048F03FE00054B00000000006101000000";
     internal static IEnumerable<(string,Func<Task>)> Cases()
     {
         yield return("Town episode native NPC target body16 preserves kind0 without ordinary route fallback",Wire);
@@ -47,6 +48,10 @@ internal static class TownEpisodeTests
         var observed=LocalEntryPackets.ReadTownChangeRequest(Convert.FromHexString(ObservedReturnBody));
         Check.Equal(22u,observed.Town);Check.Equal((byte)4,observed.Area);Check.Equal((ushort)657,observed.X);
         Check.Equal((ushort)254,observed.Y);Check.Equal(352u,observed.CanonicalTargetNpcId);
+        var erica=LocalEntryPackets.ReadTownChangeRequest(Convert.FromHexString(EricaReturnBody));
+        Check.Equal(75u,erica.PreviousTown);Check.Equal((byte)0,erica.PreviousArea);
+        Check.Equal(22u,erica.Town);Check.Equal((byte)4,erica.Area);Check.Equal(353u,erica.CanonicalTargetNpcId);
+        Check.Equal((ushort)911,erica.X);Check.Equal((ushort)254,erica.Y);Check.Equal((byte)5,erica.Direction);
         foreach(int at in new[]{15,20})
         {
             byte[] body=Convert.FromHexString(EnterBody);body[at]=1;
@@ -152,6 +157,18 @@ internal static class TownEpisodeTests
         towerDone=towerDone with {Town=75,Area=0,X=524,Y=238};
         Check.True(routes.AllowsMovement(towerDone,tower));
         Check.True(routes.AllowsNpcWarp(towerDone,tower,erika,353));
+        var request=LocalEntryPackets.ReadTownChangeRequest(Convert.FromHexString(EricaReturnBody));
+        var back=new LocalTownPoint((ushort)request.Town,request.Area,request.X,request.Y,request.Direction);
+        var inside=progressing with {Town=75,Area=0,X=345,Y=243};
+        var towerPoint=LocalTownRules.Point(inside);
+        Check.True(routes.AllowsNpcWarp(inside,towerPoint,back,request.CanonicalTargetNpcId),"Native Erica return during quest progression");
+        Check.True(routes.AllowsNpcWarp(towerDone,tower,back,353),"Native Erica return after quest completion");
+        foreach(var bad in new[]{back with {X=912},back with {Y=253},back with {Y=255},back with {Area=3},back with {Direction=4}})
+            Check.True(!routes.AllowsNpcWarp(inside,towerPoint,bad,353));
+        Check.True(!routes.AllowsNpcWarp(inside,towerPoint,back,352));
+        Check.True(!routes.AllowsNpcWarp(inside,towerPoint with {Town=82},back,353));
+        Check.True(!routes.AllowsNpcWarp(inside with {Level=94},towerPoint,back,353));
+        Check.True(!routes.AllowsNpcWarp(inside with {Gameplay=TownRouteCatalogTests.Character(100,3779).Gameplay},towerPoint,back,353));
     }
     private sealed class MovementActivity : ILocalFateCatalog
     {public LocalFateDefinition? Definition {get;}=FateRulesTests.Definition();}

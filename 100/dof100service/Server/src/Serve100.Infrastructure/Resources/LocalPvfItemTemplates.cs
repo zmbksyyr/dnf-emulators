@@ -20,14 +20,18 @@ public sealed partial class LocalPvfItemTemplates : ILocalItemTemplates, ILocalM
     internal static bool HasQualificationField(string definition)=>QualificationField.IsMatch(definition);
     private readonly CommerceResourceTexts _resources;
     private readonly LocalPvfMagicSealCatalog _magicSeal;
-    private readonly LocalPvfPotionCatalog _potions=new();
+    private readonly LocalPvfPotionCatalog _potions;
     private readonly LocalExperienceItemResources _experienceItems=new();
     private readonly LocalLevelTicketResources _levelTickets=new();
     private readonly LocalFatigueItemResources _fatigueItems=new();
     private Dictionary<uint,LocalItemTemplate> _templates=[];
     private ImmutableDictionary<uint,LocalInventoryDiscardDefinition> _discard=ImmutableDictionary<uint,LocalInventoryDiscardDefinition>.Empty;
     public LocalTeleportCatalog Teleports {get;}
-    public LocalPvfItemTemplates(PvfResourceProvider resources){_resources=new(resources);_magicSeal=new(_resources);Teleports=new(resources);}
+    public LocalPvfItemTemplates(PvfResourceProvider resources)
+    {
+        _resources=new(resources);_magicSeal=new(_resources);Teleports=new(resources);
+        _potions=new(_resources);
+    }
     private sealed record PreparedOrdinaryTemplate(LocalItemTemplate? Template);
     public int Prepare(IEnumerable<uint> ids)
     {
@@ -38,7 +42,13 @@ public sealed partial class LocalPvfItemTemplates : ILocalItemTemplates, ILocalM
         {
             if((next??_templates).ContainsKey(id))continue;string? path=_resources.TryResolve("equipment",id);bool equipment=path is not null;path??=_resources.Resolve("stackable",id);
             string definition=_resources.Text(path),hash=_resources.Hash(path);
-            var parsed=_resources.Cached("ordinary-template",id.ToString(CultureInfo.InvariantCulture)+"|"+path,()=>
+            // Existing saves can contain a standalone event item with no parent
+            // gift box left. Do not reuse a negative ordinary-template cache entry.
+            bool eventConsumable=!equipment&&(LocalWisdomPotionCatalog.IsCandidate(definition)
+                ||definition.Contains("`[item upgrad buff ",StringComparison.Ordinal)
+                ||definition.Contains("`[event action]`",StringComparison.Ordinal));
+            var key=id.ToString(CultureInfo.InvariantCulture)+"|"+path+(eventConsumable?"|event-use-v1":"");
+            var parsed=_resources.Cached("ordinary-template",key,()=>
             {
                 try
                 {
@@ -46,7 +56,7 @@ public sealed partial class LocalPvfItemTemplates : ILocalItemTemplates, ILocalM
                 var template=!equipment&&definition.Contains("[teleport potion]",StringComparison.Ordinal)
                     &&new GiftResourceScript(definition).Section("stackable type")=="`[teleport potion]` 0"
                     ?ParseGm(id,false,definition,hash,tokens)!
-                    :!equipment&&(LocalPvfPotionCatalog.IsOculusPotion(id)||LocalExperienceBookResources.IsBook(id)||id==490014289)
+                    :!equipment&&(eventConsumable||LocalPvfPotionCatalog.IsOculusPotion(id)||LocalExperienceBookResources.IsBook(id)||id==490014289)
                     ?LocalPvfGiftItemTemplates.Parse(id,false,definition,hash,tokens):Parse(id,equipment,definition,hash,tokens);
                 return new PreparedOrdinaryTemplate(template);
                 }
@@ -60,6 +70,7 @@ public sealed partial class LocalPvfItemTemplates : ILocalItemTemplates, ILocalM
             _levelTickets.Prepare(prepared,definition);
             Teleports.Prepare(prepared,definition);
             _fatigueItems.Prepare(prepared,definition);
+            PrepareEventAction(prepared,definition);
             if(LocalPvfInventoryDiscard.Parse(prepared,definition) is {} discard)_discard=_discard.SetItem(id,discard);
         }
         if(next is not null)_templates=next;
@@ -101,6 +112,7 @@ public sealed partial class LocalPvfItemTemplates : ILocalItemTemplates, ILocalM
                 _levelTickets.Prepare(template,definition);
                 Teleports.Prepare(template,definition);
                 _fatigueItems.Prepare(template,definition);
+                PrepareEventAction(template,definition);
             }
         }
         _templates=next;

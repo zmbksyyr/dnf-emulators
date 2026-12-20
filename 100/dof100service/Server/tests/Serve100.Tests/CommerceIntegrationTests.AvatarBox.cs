@@ -69,6 +69,15 @@ internal static partial class CommerceIntegrationTests
         var skin=definition.Categories[0].Products[8];Check.Equal((byte)2,skin.Template.InitialAvatarSocketCount);
         var expected=new byte[30];Convert.FromHexString("EFFFFFFFFFFFEFFFFFFFFFFF").CopyTo(expected,0);
         Check.Bytes(expected,LocalSpecialAssetsRules.InitialAvatarSockets(skin.Template).ToArray());
+        // 同一件皮肤，夏日套装指定永久基础款，金秋套装指定永久双孔款。
+        var skinText=BoxEquipment(60108).Definition+"[avatar emblem socket num]\n2\n";
+        var basic=LocalPvfGiftSpecialResources.Parse(60108,skinText,Hash,3);
+        var socketed=LocalPvfGiftSpecialResources.Parse(60108,skinText,Hash,4);
+        Check.Equal(3u,basic.Model);Check.Equal((byte)0,basic.Template.InitialAvatarSocketCount);
+        Check.Equal(4u,socketed.Model);Check.Bytes(expected,LocalSpecialAssetsRules.InitialAvatarSockets(socketed.Template).ToArray());
+        foreach(var broken in new[]{skinText.Replace("skin avatar","hat avatar"),skinText.Replace("0 0 0 4400","30 0 0 4400"),
+            skinText.Replace("`[M socket]`","`[A socket]`"),skinText.Replace("num]\n2","num]\n3")})
+            Check.Throws<InvalidDataException>(()=>LocalPvfGiftSpecialResources.Parse(60108,broken,Hash,3));
         foreach(string invalid in new[]{BoxText().Replace("60108 1 4 0","60108 2 4 0"),BoxText().Replace("60108 1 4 0","60108 1 4 1"),
             BoxText().Replace("60108 1 4 0","60107 1 3 0"),BoxText().Replace("[avatar]","[etc]"),BoxText().Replace("2 16 2","2 16 3")})
             Check.Throws<InvalidDataException>(()=>BoxDefinition(invalid));

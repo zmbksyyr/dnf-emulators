@@ -14,6 +14,25 @@ public static class LocalFateExchangeModule
         yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,707),new Handler());
     }
 
+    public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> TradingRoutes()
+    {
+        BodyProbes.Register(885,new ParseBodyProbe(body=>LocalCommercePackets.ReadTradingNpc(body)));
+        yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,885),new TradingHandler());
+    }
+
+    private sealed class TradingHandler : IFrameHandler
+    {
+        public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
+        {
+            uint npc=packet.Body.Length==4?LocalCommercePackets.ReadTradingNpc(packet.Body):0;
+            var effect=await context.Session.SubmitAsync(new LocalFateExchangeQueryCommand(npc,Trading:true),token);
+            bool visible=effect.Outcome is LocalFateExchangeQueryOutcome {Result:LocalFateExchangeQueryStatus.Projected};
+            await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,885,packet.Sequence,
+                visible?LocalCommercePackets.TradingMenu(npc):LocalCommercePackets.Rejected(2)),token);
+            return new(visible?"LocalTradingMenu":"LocalTradingRejected",$"npc={npc}");
+        }
+    }
+
     // Shared by pure C707 queries and the committed purchase-count refresh.
     public static byte[] CountsBody(IReadOnlyList<LocalFateExchangeCount> counts)
     {

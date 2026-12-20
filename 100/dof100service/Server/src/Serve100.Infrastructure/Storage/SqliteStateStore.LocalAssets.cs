@@ -275,7 +275,8 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
         LocalContractGrantProof? contractGrant=null,LocalTutorialCompletionPlan? tutorial=null,LocalGmWebTarget? webTarget=null,
         LocalGmCargoCommand? webCargo=null,LocalGmItemCommand? webItems=null,LocalAdventurePlan? adventure=null,LocalSupportPlan? support=null,
         LocalWeiyangCompass? weiyang=null,LocalWeaponSkinPlan? weaponSkin=null,LocalPeriodConnectionPlan? periodConnection=null,
-        LocalItemProtectionTarget? itemProtection=null)
+        LocalItemProtectionTarget? itemProtection=null,ImmutableArray<LocalWeiyangCompass> compassImport=default,
+        LocalMiningState? mining=null)
     {
         LocalAssetsRules.Validate(before,expected);
         if(itemProtection is not null)LocalItemProtectionRules.ValidatePlan(before,itemProtection);
@@ -402,7 +403,7 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
         try
         {
             db=await OpenAssetsDatabase(token);
-            bool readOnly=unchanged&&adventure is null;
+            bool readOnly=unchanged&&adventure is null&&mining is null;
             transaction=db.BeginTransaction(deferred:readOnly);
             if(!readOnly)BeginPlayersWrite(db,transaction);
             var source=await ReadLocalSnapshot(db,transaction,token);
@@ -478,6 +479,8 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
             if(adventure is not null)SaveAdventure(db,transaction,current,adventure);
             if(support is not null)SaveSupportGift(db,transaction,current,support);
             if(periodConnection is not null)SavePeriodConnection(db,transaction,current,periodConnection);
+            if(mining is not null)SaveMining(db,transaction,current,mining);
+            if(!compassImport.IsDefaultOrEmpty)InsertCompasses(db,transaction,current,compassImport);
             if(weiyang is not null)
             {
                 if(unchanged)throw new InvalidDataException("A compass requires a committed admission");
@@ -486,7 +489,7 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
             if(unchanged)
             {
                 token.ThrowIfCancellationRequested();
-                if(adventure is not null)FlushPlayers(db,transaction,token);
+                if(adventure is not null||mining is not null)FlushPlayers(db,transaction,token);
                 return new AssetsWrite(db,transaction,expected,before);
             }
             var identityIndex=await ReadGlobalAssetIdentityIndex(db,transaction,current,token);var used=identityIndex.Identities;

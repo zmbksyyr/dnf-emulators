@@ -48,6 +48,8 @@ public sealed record LocalPotionDefinition(uint TemplateId,string ResourceHash,b
     ushort UsableJobs,LocalPotionRecovery? Hp,LocalPotionRecovery? Mp,uint CooldownMilliseconds,uint? CooldownGroup)
 {
     public LocalItemTemplate? AcquisitionTemplate {get;init;}
+    public LocalWisdomPotion? Wisdom {get;init;}
+    public LocalUpgradePotion? Upgrade {get;init;}
     // The matching client's ordinary use callback owns transient abnormal states
     // in local delegated combat. This is a qualified native effect, not a saved
     // server status list or a promise that every abnormal state can be removed.
@@ -104,9 +106,16 @@ public static class LocalPotionRules
     public static string Scene(LocalAccountSnapshot account,LocalDungeonState? run)
         =>$"{account.OwnerGuid:N}:{account.Epoch}:{account.Selected!.Id}:{account.Selected.Town}:{account.Selected.Area}:{run?.RunId:N}:{run?.Room?.X}:{run?.Room?.Y}:{run?.Definition?.Id}:{run?.Definition?.ResourceHash}";
     public static LocalPotionPlan Plan(LocalAccountSnapshot account,LocalAssetsSnapshot before,LocalPotionUseCommand use,
-        LocalPotionDefinition definition,long now,LocalDungeonState? run=null)
+        LocalPotionDefinition definition,long now,LocalDungeonState? run=null,bool guildMember=false)
     {
         var character=account.Selected??throw new InvalidDataException("Potion requires a selected character");
+        bool townEffect=definition.Wisdom is not null||definition.Upgrade is not null;
+        if(townEffect&&(account.Phase!=LocalEntryPhase.TownReady||run is {Phase:not LocalDungeonPhase.Idle}
+            ||definition.Wisdom is not null&&definition.Upgrade is not null||definition.Dungeons is not {Count:0}
+            ||definition.Hp is not null||definition.Mp is not null||definition.NativeSelfStats is not null
+            ||definition.NativeAnyStatusRecoveryLevel is not null||definition.NativeSelfStatusRecovery is not null
+            ||definition.NativeSelfStatChanges is not null||definition.NativeApcSummon is not null))
+            throw new InvalidDataException("Town potions require a single qualified effect outside a dungeon");
         var expectedStats=OculusStats(definition.TemplateId);
         if((expectedStats is not null||definition.NativeSelfStats is not null)&&(definition.NativeSelfStats is not {} stats||stats!=expectedStats
             ||definition.Hp is not null||definition.Mp is not null||definition.WeeklyDeletionDay!=4
@@ -122,7 +131,7 @@ public static class LocalPotionRules
                 ||!LocalDungeonNavigation.OrderedRooms(run.Definition).Contains(room)))
             throw new InvalidDataException("Potion requires its resource-authorized live dungeon");
         if(now<=0||use.List!=0||use.Reserved!=0||use.NativeReference==0||use.TemplateId!=definition.TemplateId
-            ||definition.Hp is null&&definition.Mp is null&&definition.NativeSelfStats is null&&definition.NativeAnyStatusRecoveryLevel is null
+            ||!townEffect&&definition.Hp is null&&definition.Mp is null&&definition.NativeSelfStats is null&&definition.NativeAnyStatusRecoveryLevel is null
                 &&definition.NativeSelfStatusRecovery is null&&definition.NativeSelfStatChanges is null&&definition.NativeApcSummon is null
             ||definition.NativeApcSummon is {} summon&&(!summon.Supported||definition.Hp is not null||definition.Mp is not null
                 ||definition.NativeAnyStatusRecoveryLevel is not null||definition.NativeSelfStatusRecovery is not null||definition.NativeSelfStatChanges is not null||definition.NativeSelfStats is not null)
@@ -158,7 +167,9 @@ public static class LocalPotionRules
         if(definition.AcquisitionTemplate is {} acquired
             &&(source.Template.ResourceExpiration!=acquired.ResourceExpiration||source.Template.RelativeLifetimeSeconds!=acquired.RelativeLifetimeSeconds
                 ||source.Template.DailyDeletion!=acquired.DailyDeletion||!LocalItemRules.SameAcquisitionWeekday(source.Template,acquired)
-                ||(acquired.ResourceExpiration is not null||acquired.RelativeLifetimeSeconds!=0||acquired.DailyDeletion||acquired.WeeklyDeletionDay is not null)
+                ||source.Template.FatigueTimeMonthlyDeletion!=acquired.FatigueTimeMonthlyDeletion
+                ||(acquired.ResourceExpiration is not null||acquired.RelativeLifetimeSeconds!=0||acquired.DailyDeletion
+                    ||acquired.WeeklyDeletionDay is not null||acquired.FatigueTimeMonthlyDeletion)
                     &&source.Attributes.ExpiresAt is null))
             throw new InvalidDataException("Potion source lacks its frozen acquisition lifetime");
         string key=definition.CooldownGroup is {} group?$"group:{group}":$"item:{definition.TemplateId}";
@@ -175,8 +186,10 @@ public static class LocalPotionRules
             if(cooldowns.Count>=4096&&!cooldowns.ContainsKey(key))throw new InvalidDataException("Potion cooldown capacity is full");
             cooldowns=cooldowns.SetItem(key,checked(now+definition.CooldownMilliseconds));
         }
-        var next=character with {Gameplay=character.Gameplay with
-            {Progression=progression with {Hp=hp,Mp=mp},PotionCooldowns=cooldowns}};
+        var profile=character.Gameplay with {Progression=progression with {Hp=hp,Mp=mp},PotionCooldowns=cooldowns};
+        if(definition.Wisdom is {} wisdom)profile=LocalWisdomPotionRules.Activate(profile,wisdom,now);
+        if(definition.Upgrade is {} upgrade)profile=upgrade.Activate(profile,definition,now,guildMember);
+        var next=character with {Gameplay=profile};
         // This is an inventory decrement, not a one-time reward. Quantity and
         // cooldown are the durable facts; do not grow a permanent reward ledger
         // on every potion use or pretend the native reference is a business ID.
@@ -219,7 +232,7 @@ public static class LocalPotionRules
 }
 
 public sealed class LocalPotionExecutor(ILocalAssetsStore store,ILocalPotionCatalog catalog,ICommandExecutor inner,
-    Func<long>? clock=null,bool clientDelegatedCombatEnabled=false) : ICommandExecutor
+    Func<long>? clock=null,bool clientDelegatedCombatEnabled=false,Func<ushort,bool>? guildMember=null) : ICommandExecutor
 {
     public async ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
     {
@@ -243,7 +256,8 @@ public sealed class LocalPotionExecutor(ILocalAssetsStore store,ILocalPotionCata
                 ||!LocalRevivalRules.Active(account,run)||run.InCinematicLayer))
                 return Reject(LocalPotionStatus.Rejected,"APC summon requires a loaded combat dungeon with local delegated combat enabled");
             long now=(clock??(()=>DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()))();
-            var plan=LocalPotionRules.Plan(account,assets,use,definition,now,run);
+            var plan=LocalPotionRules.Plan(account,assets,use,definition,now,run,
+                definition.Upgrade is {RequiresGuild:true}&&guildMember?.Invoke(account.Selected!.Id)==true);
             LocalDungeonState? summonRun=null;
             if(definition.NativeApcSummon is not null)
                 (plan,summonRun)=LocalDungeonSummonRules.Authorize(account,assets,plan,run!,use,definition,now);

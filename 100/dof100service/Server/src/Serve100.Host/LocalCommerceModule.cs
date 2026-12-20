@@ -166,7 +166,8 @@ public static class LocalCommerceModule
                     await Notice(53,LocalEntryPackets.AccountWallet(previous.Cera));
                     await CashLimits(previous);
                 }
-                if(command is LocalInventoryDiscardCommand or LocalSellCommand or LocalDisassembleCommand)
+                if(command is LocalInventoryDiscardCommand or LocalSellCommand or LocalDisassembleCommand
+                    ||command is LocalNpcBuyCommand&&outcome.Error!=4)
                     await Notice(LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(InventoryFailure(command,outcome)));
                 return new("LocalCommerce"+outcome.Result,outcome.Reason);}
             var assets=outcome.Assets??throw new ProtocolException("Commerce result omitted its committed assets");
@@ -314,6 +315,10 @@ public static class LocalCommerceModule
                     if(change.State!=0)await Mail();break;
                 default:throw new ProtocolException("Commerce wire command unsupported");
             }
+            if(!outcome.CompassInventory.IsDefaultOrEmpty)
+                await Notice(13,LocalWeiyangPackets.Inventory(outcome.CompassInventory.Select(t=>t.Core.ToArray()).ToArray()));
+            else if(!outcome.Grants.IsDefaultOrEmpty&&outcome.Grants.Any(grant=>grant.TemplateId==LocalWeiyangCompass.FirstFloor))
+                await LocalWeiyangModule.InventoryAsync(context,packet.Sequence,false,token);
             return new("LocalCommerce"+outcome.Result);
             ValueTask Ack(byte[] body)=>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,opcode,packet.Sequence,body),token);
             ValueTask Notice(ushort op,byte[] body)=>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,op,packet.Sequence,body),token);
@@ -393,7 +398,7 @@ public static class LocalCommerceModule
         {
             string action=command switch
             {
-                LocalSellCommand=>"出售",LocalInventoryDiscardCommand=>"丢弃",LocalDisassembleCommand=>"分解",
+                LocalSellCommand=>"出售",LocalInventoryDiscardCommand=>"丢弃",LocalDisassembleCommand=>"分解",LocalNpcBuyCommand=>"购买",
                 _=>throw new InvalidOperationException("Unsupported inventory failure command")
             };
             string reason=outcome.Result==LocalCommerceStatus.PersistenceFailure?"物品保存失败，请稍后重试。":outcome.Reason switch
@@ -408,6 +413,11 @@ public static class LocalCommerceModule
                 "Asset source quantity, lock, expiry or identity changed"=>"物品已锁定、已到期或数量发生变化，请检查后重试。",
                 "Sale source is absent" or "Inventory discard source is absent"=>"该位置已没有物品，请重新打开背包。",
                 "Shop wire NPC has no visible qualified placement in the current area/story phase"=>"当前商店不可用，请重新打开可交易的NPC商店。",
+                "NPC/shop/job/product is unavailable or has unsupported rules"=>"该商店没有可供当前职业购买的此商品。",
+                "NPC purchase limit reached" or "Seria account daily purchase limit reached"=>"该商品已达到限购数量。",
+                "Insufficient unexpired Seria account common coins"=>"可用的账号兑换硬币不足。",
+                "Insufficient NPC purchase gold"=>"金币不足。",
+                {} text when text.StartsWith("Insufficient eligible NPC purchase material",StringComparison.Ordinal)=>"可用兑换材料不足，请检查数量、锁定和使用期限。",
                 _=>"当前物品状态不满足操作条件，请重新确认物品数量及所在位置。"
             };
             return action+"失败："+reason;
@@ -440,7 +450,7 @@ public static class LocalCommerceModule
                             c.Attributes.Select(a=>new LocalGiftBoxAttributeSelection(a.TemplateId,a.Ability)).ToImmutableArray())).ToImmutableArray()};
                 case 510:var box=LocalCommercePackets.ReadGiftBoxOpen(packet.Body);return new LocalCashPackageOpenCommand(packet.Sequence,box.Slot)
                     {Selections=box.Selections.Select(s=>new LocalGiftBoxSelection(s.TemplateId,s.Option)).ToImmutableArray()};
-                case 21:var buy=LocalCommercePackets.ReadBuy(packet.Body);return new LocalNpcBuyCommand(packet.Sequence,buy.TemplateId,buy.Count,buy.Npc,buy.Shop);
+                case 21:var buy=LocalCommercePackets.ReadBuy(packet.Body);return new LocalNpcBuyCommand(packet.Sequence,buy.TemplateId,buy.Count,buy.Npc,buy.Shop){Kind=buy.Kind};
                 case 22:var sale=LocalCommercePackets.ReadSale(packet.Body);return new LocalSellCommand(packet.Sequence,sale.Npc,sale.Shop,sale.Rows.Select(r=>new LocalSaleInput(r.List,r.Slot,r.Count)).ToImmutableArray());
                 case 26:var dis=LocalCommercePackets.ReadDisassembly(packet.Body);return new LocalDisassembleCommand(packet.Sequence,dis.List,dis.ToolSlot,dis.Npc,dis.Slots.ToImmutableArray());
                 case 64:
