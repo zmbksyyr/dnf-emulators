@@ -560,6 +560,8 @@ internal static class Program
                 .Concat(suite=="full"?Group(nameof(DailyQuestCycleTests),DailyQuestCycleTests.FullCases()):[])
                 .Concat(Group(nameof(AccountStoryQuestTests),AccountStoryQuestTests.Cases()))
                 .Concat(suite=="full"?Group(nameof(AccountStoryQuestTests),AccountStoryQuestTests.FullCases()):[])
+                .Concat(Group(nameof(Client110AccountQuestTests),Client110AccountQuestTests.Cases()))
+                .Concat(suite=="full"?Group(nameof(Client110AccountQuestTests),Client110AccountQuestTests.FullCases()):[])
                 .Concat(Group(nameof(FarmingChallengeFameTests),FarmingChallengeFameTests.Cases()))
                 .Concat(suite=="full"?Group(nameof(FarmingChallengeFameTests),FarmingChallengeFameTests.FullCases()):[])
                 .Concat(suite=="full"?Group("QuestCinematicMySql",QuestCinematicTests.MySqlCases()):[])
