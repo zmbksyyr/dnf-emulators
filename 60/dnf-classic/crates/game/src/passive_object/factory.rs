@@ -1,0 +1,1488 @@
+//! 618E2A 的跳转表在实例化时选择派生类，不能按文件名或是否有字符串表推测。
+use super::*;
+use crate::character::active_status::ActiveStatus;
+use warning::Falling;
+
+impl PassiveObject {
+    /// 647370 按主体动作总长平分攻击间隔，创建时第一次攻击无需重置。
+    pub(crate) fn install_lava(&mut self,count:u8,now:i32)->Result<()> {
+        ensure!(count>0,"invalid lava count");
+        let interval=self.animation.as_ref().context("missing lava animation")?.clip.duration_ms()/i32::from(count);
+        self.hit_reset=Some((now.wrapping_add(interval),interval,count-1));
+        Ok(())
+    }
+
+    /// 63CE40、63D2D0 从两个帧起点间的持续时间平分命中窗口。
+    pub(crate) fn install_blood_blast(&mut self,skill:&crate::skill::CNRDSkill,modifier:&mut crate::skill::SkillModifierChain)->Result<()> {
+        let (first,last,column)=match self.definition.index {
+            20009=>{self.class_sound("BLOOD_CIRCLE_CREATE");(10,13,1)},
+            20010=>(1,4,2),
+            20031=>return Ok(()),
+            _=>anyhow::bail!("invalid blood blast object"),
+        };
+        self.attack.as_mut().context("missing blast attack")?.lift_up=skill.static_data(column,Some(modifier));
+        let count=skill.static_data(0,Some(modifier));
+        if count>1 {
+            let a=self.animation.as_ref().context("missing blast motion")?;
+            let start=a.frame_time_ms(first);
+            let interval=(a.frame_time_ms(last)-start)/count;
+            ensure!(interval>0,"invalid blast interval");
+            self.hit_reset=Some((self.motion.spawn.at.wrapping_add(start+interval),interval,(count-1).try_into()?));
+        }
+        Ok(())
+    }
+
+    /// 643EF0 在原剑阵上重新开放攻击，保留对象身份和所属角色。
+    pub(crate) fn hundred_hit(&mut self, damage:i32, now:i32) -> Result<()> {
+        ensure!(matches!(self.definition.class,Class::HundredSword(_)) && !self.class_emitted,"inactive sword field");
+        self.history.reset_for_attack();
+        self.attack.as_mut().context("missing hundred sword attack")?.damage=damage as f32;
+        self.attack_enabled=true;
+        self.last_class_reset=now;
+        Ok(())
+    }
+
+    /// 643DF1 主体与附层同时换成消失动作，在主体播放结束后才回收。
+    pub(crate) fn hundred_end(&mut self, now:i32) -> Result<()> {
+        let Class::HundredSword(clips) = &self.definition.class else { anyhow::bail!("not a sword field") };
+        if !self.class_emitted {
+            // 两段消失动画的首帧分别接续原层的末帧，沿用各层的实例设置。
+            // 643E15、643E3C 证实换动作，未见此处再次调用 4BA080，继承行为待实机复核。
+            let body_flip = self.animation.as_ref().and_then(|clock| clock.flip_type);
+            let mut layer = clips[2].start(now, 0.)?;
+            if let Some(flip) = self.attached.iter().find(|entry| entry.path == clips[0].path)
+                .and_then(|entry| entry.clock.flip_type)
+            {
+                layer.clock.set_flip_type(flip);
+            }
+            self.install_motion(clips[1].path.clone(), Some(clips[1].clip.clone()), now)?;
+            if let Some(flip) = body_flip {
+                self.animation.as_mut().context("missing sword field fade")?.set_flip_type(flip);
+            }
+            self.attached.push(layer);
+            self.attack_enabled=false;
+            self.class_emitted=true;
+        }
+        Ok(())
+    }
+
+    /// 6417A0 读两个独立的网络编号，直击仍由公共命中表去重。
+    pub(crate) fn install_blast_target(&mut self, [a,b,c,d]: [u8; 4]) {
+        self.blast_target = Some([u16::from_le_bytes([a,b]), u16::from_le_bytes([c,d])]);
+    }
+
+    /// 641720、641740 只在指定目标受击时临时将 +320 的倒地反应改成零。
+    pub(crate) fn blast_target(&self, id: Identity) -> bool {
+        self.blast_target == Some(id)
+    }
+
+    /// 641B90、641D60 在新建对象时安装第二层和两字节比例、间隔。
+    pub(crate) fn grand_wave(&mut self, size: i32, interval: i32, now: i32) -> Result<()> {
+        let Class::GrandWave(layer) = &self.definition.class else { anyhow::bail!("unexpected grand wave") };
+        ensure!(size > 0 && interval > 0, "invalid grand wave data");
+        self.attached.push(layer.start(now, 0.)?);
+        self.attack.as_mut().context("missing grand wave attack")?.damage = self.level as f32;
+        self.scale_motion(size as f32 * 0.01)?;
+        self.hit_reset = Some((now.wrapping_add(interval), interval, 0));
+        self.class_sound("AIR_SWORD");
+        Ok(())
+    }
+
+    /// 641AF0 末尾二百毫秒同时修改主体和附层透明度。
+    pub fn grand_wave_alpha(&self, now: i32) -> Option<u8> {
+        if !matches!(self.definition.class, Class::GrandWave(_)) { return None; }
+        let remaining = self.particle.as_ref()?.life? - self.motion.elapsed_ms(now);
+        Some(crate::numeric::truncate_i32(crate::random::interpolate_range(0., 255., remaining, 200)) as u8)
+    }
+
+    /// 645F00 是 D74FEC 的 +264，645F30 和 646080 经 +2B8 访问所有者装备。
+    pub(crate) fn illusion_contact(&self) -> bool {
+        matches!(self.definition.class, Class::IllusionMelee)
+    }
+
+    /// 944700 在攻击和受击回调前抽一次 92B830(0)，只改这份对象 ATK 的 +3A8。
+    pub(crate) fn before_contact(&mut self, random: impl FnOnce() -> u32) {
+        if self.illusion_contact() && let Some(attack) = &mut self.attack {
+            attack.attack_direction = (random() % 3) as i32;
+        }
+    }
+
+    /// 645EB0 将 15 的四字节动画速度恢复到主体，动作结束由 OBJ 销毁条件处理。
+    pub(crate) fn illusion_melee(&mut self, speed: f32, now: i32) -> Result<()> {
+        ensure!(matches!(self.definition.class, Class::IllusionMelee), "unexpected illusion object");
+        self.animation.as_mut().context("missing illusion clip")?.change_speed(speed, now)?;
+        Ok(())
+    }
+
+    /// 646200 用方向选择底层，646384 按粒子寿命整除命中次数定期重置攻击记录。
+    pub(crate) fn illusion_wave(&mut self, dir: u8, hits: u8, now: i32) -> Result<()> {
+        let Class::IllusionWave(layers,_) = &self.definition.class else { anyhow::bail!("unexpected wave") };
+        let life = self.particle.as_ref().and_then(|d| d.life).context("missing wave life")?;
+        let interval = life.checked_div(i32::from(hits)).filter(|n| *n > 0).context("invalid wave count")?;
+        self.attached.push(layers[usize::from(dir == 2)].start(now, 0.)?);
+        self.hit_reset = Some((now.wrapping_add(interval), interval, hits - 1));
+        // 646520 建立两个发射器。6463A0 按纵向输入选取前向距离，646400 分别偏离纵轴 30。
+        let path = relative(&self.definition.owner, "Particle/IllusionSlash.ptl")?;
+        let distances = match dir {
+            2 => [20, 70],
+            3 => [70, 20],
+            _ => [50, 50],
+        };
+        let right = self.motion.right;
+        for (forward, depth) in distances.into_iter().zip([-30, 30]) {
+            let offset = [if right { forward } else { -forward }, depth, 0];
+            self.outputs.push((
+                self.id,
+                self.position(),
+                right,
+                Command::FollowingParticle(path.clone(), offset),
+            ));
+        }
+        Ok(())
+    }
+}
+pub(super) enum Class {
+    WillDriver(Vec<AttachedClip>),
+    KallaShadow(Box<[EffectClip; 2]>),
+    KallaFire(Vec<AttachedClip>),
+    CNGhost(Box<khazan::FieldMotions>),
+    CNEpidemicRasaCreater(Box<khazan::FieldMotions>),
+    CNEpidemicRasa(Box<epidemic_rasa::Motions>),
+    Generic,
+    Blast(Vec<AttachedClip>),
+    ChargeCrashSub,
+    BluntMasterySub,
+    AshenForkSub,
+    GuardWave,
+    ReleaseWave,
+    Hellbenter(Vec<AttachedClip>,Box<AttackInfo>,Box<hellbenter::Sources>),
+    OutRageFloor(Vec<AttachedClip>, Box<EffectClip>),
+    BloodyRave,
+    StandAloneWave,
+    OutRageBlood(Box<eruption::Eruption>),
+    BlastBlood(Vec<AttachedClip>, Option<Box<[EffectClip;2]>>),
+    GrabBlastBlood(Vec<AttachedClip>),
+    GrandWave(AttachedClip),
+    HundredSword(Box<[AttachedClip; 3]>),
+    HopSmashSub(Box<[EffectClip; 2]>),
+    NormalWave,
+    ShockWaveArea(Box<wave_area::Resources>),
+    WaveSpinArea(Box<wave_area::Resources>),
+    WaveEye(Box<wave_eye::Sources>),
+    ReflectGuardBead(Box<[EffectClip;2]>),
+    IceWave(Box<[Arc<crate::particle_scene::GraphicSource>; 3]>),
+    FireWaveBig(AttachedClip),
+    VaneSlash(Box<(AttachedClip,AttackInfo)>),
+    CNGhostHardAttackCharge(Box<ghost_drive::Resources>),
+    GoreCross,
+    IllusionMelee,
+    IllusionWave([AttachedClip;2],EffectClip),
+    DashAttackMultiHitSub,
+    Laser(i32),
+    TombStone(Box<crate::skill::CNRDSkill>),
+    KagelBomb(Vec<Arc<crate::particle_scene::GraphicSource>>),
+    EarthFire(Arc<crate::particle_scene::GraphicSource>),
+    OnLand(Arc<ObjectDefinition>,i32),
+    TemporaryHit,
+    EarthQuake,
+    DendroidNeedle,
+    HunterSpittle(AttachedClip),
+    EntangleVine(AttachedClip),
+    MountSub(EffectClip),
+    RedRock,
+    LaunchJol {
+        moving: AttachedClip,
+        fire: AttachedClip,
+        explosion: Arc<ObjectDefinition>,
+    },
+    GhoulSkullBomb(Arc<ObjectDefinition>),
+    GhoulSkullBombSub(Vec<AttachedClip>),
+    IceNiddleGroup,
+    IceWaveUp,
+    TrackingIceWave(Vec<AttachedClip>, Arc<ParticleDocument>),
+    Void,
+    PierceHeadLegOfLotus,
+    DangerousGas {
+        path: String,
+        status: ActiveStatus,
+        table: Box<dnf_pvf::active_status::ActiveStatusTable>,
+    },
+    ShootingStar(Arc<ObjectDefinition>),
+    ShootingStarExplosion,
+    SnowFall,
+    FireExplosion(Vec<String>),
+    ThunderBolt(ThunderBolt),
+}
+pub(super) enum ThunderBolt {
+    Interpolate,
+    Damage,
+    Bonus,
+    EarthQuake(EffectClip),
+}
+impl Class {
+    /// 固定样本中的构造器和 RTTI 由 tools/passive_lifecycle_evidence.py 取回。
+    pub(super) fn load(
+        pvf: &Archive,
+        index: u32,
+        owner: &str,
+        d: &PassiveObjectDocument,
+    ) -> Result<Self> {
+        Ok(match index {
+            // 61895C → 5EF210，6B578E、6B583F 的绝对资源路径。第一层位于父对象后方。
+            48001 => Self::Blast(
+                [("Blast1.ani", -1), ("Blast2.ani", 1)]
+                    .into_iter()
+                    .map(|(name, layer)| {
+                        AttachedClip::load(pvf, owner, &format!("../../Common/CommonEffect/Animation/{name}"), 0, layer)
+                    })
+                    .collect::<Result<_>>()?,
+            ),
+            24002 => {
+                ensure!(d.motions.len() >= 10, "missing WillDriver motion");
+                Self::WillDriver(d.motions.iter().zip([5,1,4,1,3,2,1,2,3,1])
+                    .map(|(name, layer)| AttachedClip::load(pvf, owner, name, 0, layer))
+                    .collect::<Result<_>>()?)
+            }
+            // 5FBD90、5FCA90 的参数分别是百分比修正和固定伤害。
+            20015 => Self::TombStone(Box::new(tombstone::skill(pvf)?)),
+            20045 | 20046 => Self::KallaShadow(Box::new([
+                EffectClip::load(pvf, "character/swordman/effect/animation/kalla/expeffect1.ani")?,
+                EffectClip::load(pvf, "character/swordman/effect/animation/kalla/expeffect2.ani")?,
+            ])),
+            20047 => {
+                ensure!(d.motions.len() >= 3, "missing Kalla fire layers");
+                Self::KallaFire(d.motions.iter().zip([1, 2, 3])
+                    .map(|(name, layer)| AttachedClip::load(pvf, owner, name, 0, layer))
+                    .collect::<Result<_>>()?)
+            }
+            20020 => Self::DashAttackMultiHitSub,
+            20030 => Self::ChargeCrashSub,
+            20059 => Self::BluntMasterySub,
+            20016 => Self::AshenForkSub,
+            20039 => Self::GuardWave,
+            20050 => Self::HopSmashSub(Box::new([
+                EffectClip::load(pvf, "passiveobject/character/swordman/animation/hopsmashsubback1.ani")?,
+                EffectClip::load(pvf, "passiveobject/character/swordman/animation/hopsmashsubback2.ani")?,
+            ])),
+            20017 | 20049 => Self::GrabBlastBlood(d.motions.iter().enumerate()
+                .map(|(i, name)| AttachedClip::load(pvf, owner, name, 0, i as i32 + 1))
+                .collect::<Result<_>>()?),
+            20009 | 20010 | 20031 => {
+                // 63D0B0、63D420 依次使用 OBJ 的附加动画数组。
+                let layers:&[i32]=match index {20009=>&[-1,1,0,1,2],20031=>&[1],_=>&[]};
+                ensure!(d.motions.len()==layers.len(),"invalid blast blood layers");
+                // D5E34C +268 → 63D4A0 只有中心物件在地面目标处创建两层受击动画。
+                let hit = if index == 20010 {
+                    Some(Box::new([
+                        EffectClip::load(pvf,"passiveobject/character/swordman/animation/blastbloodhit1.ani")?,
+                        EffectClip::load(pvf,"passiveobject/character/swordman/animation/blastbloodhit2.ani")?,
+                    ]))
+                } else { None };
+                Self::BlastBlood(d.motions.iter().zip(layers).map(|(name,&layer)|
+                    AttachedClip::load(pvf,owner,name,0,layer)).collect::<Result<_>>()?,hit)
+            }
+            20018 => Self::ReleaseWave,
+            20023 => Self::CNGhostHardAttackCharge(ghost_drive::Resources::load(pvf,owner,d)?),
+            20008 | 20019 => Self::GrandWave(AttachedClip::load(pvf, owner,
+                d.motions.first().context("missing grand wave layer")?, 0, 2)?),
+            20011..=20013 => Self::CNGhost(khazan::FieldMotions::ghost(pvf, owner, &d.motions)?),
+            20040 => Self::CNEpidemicRasaCreater(khazan::FieldMotions::rasa(pvf, owner, &d.motions)?),
+            20042 => Self::CNEpidemicRasa(epidemic_rasa::Motions::load(pvf, owner, &d.motions)?),
+            20043 => Self::OutRageFloor(d.motions.iter().enumerate().map(|(i,name)|
+                AttachedClip::load(pvf,owner,name,0,i as i32+1)).collect::<Result<_>>()?,
+                Box::new(EffectClip::load(pvf,"passiveobject/character/swordman/animation/outragebreak/floor_impact_ldodge.ani")?)),
+            20041 => Self::BloodyRave,
+            20027 => Self::StandAloneWave,
+            20044 => Self::OutRageBlood(Box::new(eruption::Eruption::load(pvf)?)),
+            20052 => {
+                ensure!(d.motions.len()==10,"invalid hellbenter motions");
+                let name = d.attacks.first().context("missing hellbenter final attack")?;
+                let attack = ResourceCheck::default().attack(pvf, &relative(owner, name)?)?
+                    .context("missing hellbenter final ATK")?;
+                Self::Hellbenter(d.motions.iter().zip([-1,0,1,-1,0,-1,0,1,1,0])
+                    .map(|(name,layer)|AttachedClip::load(pvf,owner,name,0,layer)).collect::<Result<_>>()?,Box::new(attack),Box::new(hellbenter::Sources::load(pvf)?))
+            }
+            20022 => {
+                let name = d.attacks.first().context("missing vane final attack")?;
+                let attack = ResourceCheck::default().attack(pvf, &relative(owner, name)?)?
+                    .context("missing vane final ATK")?;
+                let clip = AttachedClip::load(pvf,owner,d.motions.first().context("missing vane layer")?,0,-1)?;
+                Self::VaneSlash(Box::new((clip,attack)))
+            }
+            20001 => Self::NormalWave,
+            20021 => Self::ShockWaveArea(wave_area::Resources::load(pvf,owner,d,false)?),
+            20038 => Self::WaveSpinArea(wave_area::Resources::load(pvf,owner,d,true)?),
+            // 44ED96..44EE10 注册的三个发射器，与追踪冰柱共用资源来源。
+            20002..=20007 => {
+                let particle = |suffix: &str| crate::particle_scene::GraphicSource::load(pvf,
+                    &relative(owner, &format!("Particle/IceWaveParticle{suffix}.ptl"))?.to_ascii_lowercase());
+                Self::IceWave(Box::new([particle("Smoke")?, particle("")?, particle("Star")?]))
+            }
+            // 6401D5、6402F5 把第零附层装在主体之前，两个对象各自使用 OBJ 的独立 ATK。
+            20024 | 20025 => Self::FireWaveBig(AttachedClip::load(
+                pvf,
+                owner,
+                d.motions.first().context("missing fire wave back layer")?,
+                0,
+                -1,
+            )?),
+            20028 => Self::GoreCross,
+            20032 => Self::ReflectGuardBead(Box::new([
+                EffectClip::load(pvf,"passiveobject/character/swordman/animation/reflectguardbead/eg-ball-end.ani")?,
+                EffectClip::load(pvf,"passiveobject/character/swordman/animation/reflectguardbead/damage.ani")?,
+            ])),
+            20055..=20058 => Self::WaveEye(Box::new(wave_eye::Sources::load(pvf, index, owner, d)?)),
+            20051 => Self::HundredSword(Box::new([
+                AttachedClip::load(pvf,owner,"Animation/HundredSwordHitLayer.ani",0,1)?,
+                AttachedClip::load(pvf,owner,"Animation/HundredSwordHitDisappear1.ani",0,1)?,
+                AttachedClip::load(pvf,owner,"Animation/HundredSwordHitDisappear2.ani",0,1)?,
+            ])),
+            20033..=20036 => Self::IllusionMelee,
+            20037 => Self::IllusionWave([
+                AttachedClip::load(pvf,owner,"Animation/IllusionSlashWaveBottom1.ani",0,1)?,
+                AttachedClip::load(pvf,owner,"Animation/IllusionSlashWaveBottom2.ani",0,1)?,
+            ], EffectClip::load(pvf, "passiveobject/character/swordman/animation/illusionslashwavehit.ani")?),
+            // 605550、605590 在到地时产生一次子对象，不能把空中消失也当作着地。
+            30035 => {
+                let paths = d.string_data.get(..2).context("missing bomb particles")?;
+                Self::KagelBomb(
+                    paths
+                        .iter()
+                        .map(|p| {
+                            crate::particle_scene::GraphicSource::load(pvf, &p.to_ascii_lowercase())
+                        })
+                        .collect::<Result<_>>()?,
+                )
+            }
+            30046 => Self::EarthFire(crate::particle_scene::GraphicSource::load(
+                pvf,
+                "passiveobject/common/particle/firemissileparticlefloor.ptl",
+            )?),
+            30034 => Self::OnLand(ObjectDefinition::load(pvf, 30035)?.into(), 0),
+            30037 => Self::OnLand(ObjectDefinition::load(pvf, 30046)?.into(), 5),
+            30015 | 30036 | 48029 => {
+                Self::Laser(*d.int_data.first().context("missing laser interval")?)
+            }
+            48080 => {
+                // 61937B → 5F1630 → 6BFDD3。动画按 OBJ 的顺序循环，移动模板由构造器装入。
+                let clips = d
+                    .motions
+                    .iter()
+                    .map(|name| AttachedClip::load(pvf, owner, name, 0, 0))
+                    .collect::<Result<Vec<_>>>()?;
+                ensure!(!clips.is_empty(), "missing tracking wave animations");
+                let path = relative(owner, "Particle/IceWaveMovePath.ptl")?;
+                let doc = ParticleDocument::parse_for_playback(&pvf.read(&path)?)?;
+                ensure!(doc.diagnostics.is_empty(), "invalid IceWaveMovePath");
+                Self::TrackingIceWave(clips, Arc::new(doc))
+            }
+            21023 | 30053 | 30054 | 48002 | 48051 => Self::EarthQuake,
+            30038..=30040 => Self::DendroidNeedle,
+            30065 | 30321 | 40007 => Self::RedRock,
+            23008 => {
+                let [moving, _, fire, ..] = d.motions.as_slice() else {
+                    anyhow::bail!("missing JOL motions")
+                };
+                Self::LaunchJol {
+                    moving: AttachedClip::load(pvf, owner, moving, 0, 0)?,
+                    fire: AttachedClip::load(pvf, owner, fire, 0, -1)?,
+                    explosion: ObjectDefinition::load(pvf, 0x59e8)?.into(),
+                }
+            }
+            21024..=21027 => Self::MountSub(EffectClip::load(
+                pvf,
+                match index {
+                    21024 | 21025 => "character/fighter/effect/animation/crazymountdown.ani",
+                    21026 => "passiveobject/character/fighter/animation/crazymounthandleft.ani",
+                    _ => "passiveobject/character/fighter/animation/crazymounthandright.ani",
+                },
+            )?),
+            1030 => {
+                let name = d
+                    .motions
+                    .first()
+                    .context("missing vine release animation")?;
+                Self::EntangleVine(AttachedClip::load(pvf, owner, name, 0, 0)?)
+            }
+            30003 | 30016 | 30017 | 30101 => {
+                let name = d
+                    .motions
+                    .first()
+                    .context("missing spittle landing animation")?;
+                Self::HunterSpittle(AttachedClip::load(pvf, owner, name, 0, 0)?)
+            }
+            30090 | 48079 => Self::GhoulSkullBomb(Arc::new(ObjectDefinition::load(pvf, 30093)?)),
+            30092 | 30093 => {
+                // 6BA50F..6BA57E 分别将前三个额外动画加入层 2、1、1。
+                let clips = d
+                    .motions
+                    .iter()
+                    .zip([2, 1, 1])
+                    .map(|(name, layer)| AttachedClip::load(pvf, owner, name, 0, layer))
+                    .collect::<Result<_>>()?;
+                Self::GhoulSkullBombSub(clips)
+            }
+            30059 | 30084 | 30364 | 48004 => Self::IceNiddleGroup,
+            30025 | 30094 | 30380 | 48032 | 48055 => Self::IceWaveUp,
+            23012 | 48062 => Self::Void,
+            30029 => Self::PierceHeadLegOfLotus,
+            // 5EF418 传入工厂模式，6B7275 对应异常。6B743A 固定以 Common 为基准。
+            48003 | 48019..=48023 | 48025 | 48058 => {
+                let status = match index {
+                    48003 | 48058 => ActiveStatus::Poison,
+                    48019 => ActiveStatus::Stone,
+                    48020 => ActiveStatus::Sleep,
+                    48021 => ActiveStatus::Confuse,
+                    48022 => ActiveStatus::Blind,
+                    48023 | 48025 => ActiveStatus::Freeze,
+                    _ => unreachable!(),
+                };
+                let name = d
+                    .string_data
+                    .first()
+                    .context("missing dangerous gas particle")?;
+                let path = relative(owner, name)?;
+                Self::DangerousGas {
+                    path,
+                    status,
+                    table: Box::new(dnf_pvf::active_status::ActiveStatusTable::load(pvf)?),
+                }
+            }
+            30312
+            | 30313
+            | 42003..=42006
+            | 46002
+            | 48011
+            | 48033..=48042
+            | 48050
+            | 48065..=48069
+            | 48081 => Self::TemporaryHit,
+            30066 | 30362 | 40004 | 48030 | 48057 => {
+                Self::ShootingStar(Arc::new(ObjectDefinition::load(pvf, index + 1)?))
+            }
+            // 618743、6BBFAD 的模式 1 跳过随机派生，仍插值攻击力并在主体结束后回收。
+            30067 | 30363 | 40005 | 40008 | 48031 => Self::ShootingStarExplosion,
+            48045 | 48049 | 48053 => Self::SnowFall,
+            1070
+            | 8175
+            | 8198
+            | 20048
+            | 21014
+            | 22208
+            | 22213..=22216
+            | 22218
+            | 22222
+            | 22226
+            | 22227
+            | 22239
+            | 22243
+            | 22257
+            | 22262
+            | 23016
+            | 23024
+            | 23026
+            | 23038
+            | 23039
+            | 23045
+            | 23050
+            | 23051
+            | 23055
+            | 23057
+            | 23061
+            | 23064
+            | 30044
+            | 30045
+            | 30055
+            | 30056
+            | 30320
+            | 30361
+            | 30381
+            | 30424
+            | 30512
+            | 30523
+            | 30550
+            | 30551
+            | 30563
+            | 30569
+            | 40002
+            | 40009
+            | 44001
+            | 46004
+            | 48044
+            | 48052
+            | 48054
+            | 48060
+            | 48061
+            | 48064
+            | 48071
+            | 48072
+            | 48075
+            | 48077
+            | 48084..=48086 => {
+                let paths = d
+                    .string_data
+                    .iter()
+                    .map(|s| relative(owner, s))
+                    .collect::<Result<Vec<_>>>()?;
+                Self::FireExplosion(paths)
+            }
+            // 5EF088 接收工厂第三个实参。相同的 OBJ 路径也可能使用不同构造方式。
+            30070..=30074 => Self::ThunderBolt(ThunderBolt::Interpolate),
+            21011 | 24012 | 44002 | 46001 | 48059 | 48082 | 48083 => {
+                Self::ThunderBolt(ThunderBolt::Damage)
+            }
+            23019 | 24013 | 30562 => Self::ThunderBolt(ThunderBolt::Bonus),
+            30311 | 48056 | 48070 | 48078 => Self::ThunderBolt(ThunderBolt::EarthQuake(
+                EffectClip::load(pvf, "passiveobject/common/animation/earthquake.ani")?,
+            )),
+            _ => Self::Generic,
+        })
+    }
+}
+/// 6BBE9B、6BC269、6BEF2B 对 [int data] 共用的按等级插值。43E640 缺项取零。
+fn level_value(values: &[i32], level: i32, i: usize) -> f64 {
+    let get = |slot: usize| values.get(slot).copied().unwrap_or(0);
+    crate::random::interpolate_range(
+        get(i) as f32,
+        get(i + 1) as f32,
+        level.wrapping_sub(1),
+        get(0).wrapping_sub(1),
+    )
+}
+impl ThunderBolt {
+    /// 6BEED0 的三个插值目标是 +5D8 内攻击力、第一异常槽概率和等级。43E640 越界时返回零。
+    fn install(&self, attack: &mut AttackInfo, level: i32, values: &[i32]) {
+        match self {
+            Self::Interpolate => {
+                let pair = |i| level_value(values, level, i);
+                attack.damage = pair(1) as f32;
+                attack.active_status[0].probability = pair(3) as f32;
+                attack.active_status[0].level = crate::numeric::truncate_i32(pair(5));
+            }
+            Self::Damage => attack.damage = level as f32,
+            Self::Bonus => attack.damage_bonus = level,
+            Self::EarthQuake(_) => {}
+        }
+    }
+}
+impl Class {
+    /// 6B7C06、6BB22B、5EC879 与 6BBDED 使用 +104 挂同一时钟起点的独立动画。
+    pub(super) fn attach(
+        &self,
+        pvf: &Archive,
+        owner: &str,
+        doc: &PassiveObjectDocument,
+        basic: &mut ObjectAction,
+    ) -> Result<()> {
+        let clip = match self {
+            // 639D40 两个附层按原表顺序同步启动。
+            Self::AshenForkSub => {
+                for (i, name) in doc.motions.iter().take(2).enumerate() {
+                    basic.attached.push(AttachedClip::load(pvf, owner, name, 0, i as i32 + 1)?);
+                }
+                return Ok(());
+            }
+            // 603160 的两个独立前后层，顺序源自 60320F、6032FC。
+            Self::BluntMasterySub => {
+                for (name, layer) in [
+                    ("Animation/BluntMasterySub/Sub1.ani", 5),
+                    ("Animation/BluntMasterySub/Sub2.ani", -5),
+                ] {
+                    basic
+                        .attached
+                        .push(AttachedClip::load(pvf, owner, name, 0, layer)?);
+                }
+                return Ok(());
+            }
+            // 63D760 把第一份额外动画作为前景装入。
+            Self::ChargeCrashSub => AttachedClip::load(
+                pvf,
+                owner,
+                doc.motions.first().context("missing charge crash layer")?,
+                0,
+                1,
+            )?,
+            Self::KagelBomb(_) => {
+                // 6CB8E0 在地面按原顺序叠加三层 ANI。
+                for (slot, layer) in [(0, 2), (1, 1), (2, 1)] {
+                    basic.attached.push(AttachedClip::load(
+                        pvf,
+                        owner,
+                        doc.motions.get(slot).context("missing bomb layer")?,
+                        0,
+                        layer,
+                    )?);
+                }
+                return Ok(());
+            }
+            Self::TombStone(_) => {
+                // 648BFB 从 1 开始依次挂接全部额外层。
+                for (i, name) in doc.motions.iter().enumerate() {
+                    basic
+                        .attached
+                        .push(AttachedClip::load(pvf, owner, name, 0, (i + 1) as i32)?);
+                }
+                return Ok(());
+            }
+            Self::Laser(_) => AttachedClip::load(
+                pvf,
+                owner,
+                doc.motions.first().context("missing laser tile")?,
+                0,
+                0,
+            )?,
+            Self::LaunchJol { .. } => AttachedClip::load(pvf, owner, &doc.motions[1], 0, -2)?,
+            Self::ShootingStar(_) | Self::Void | Self::RedRock => {
+                let name = doc.motions.first().context("missing attached motion")?;
+                AttachedClip::load(
+                    pvf,
+                    owner,
+                    name,
+                    0,
+                    if matches!(self, Self::Void | Self::RedRock) {
+                        1
+                    } else {
+                        -1
+                    },
+                )?
+            }
+            Self::EarthQuake | Self::IceNiddleGroup => {
+                let (path, layer) = if matches!(self, Self::EarthQuake) {
+                    ("passiveobject/common/animation/earthquakering.ani", -1)
+                } else {
+                    ("passiveobject/common/animation/iceniddleglow.ani", 1)
+                };
+                let effect = EffectClip::load(pvf, path)?;
+                AttachedClip {
+                    path: path.into(),
+                    clip: effect.clip,
+                    frame: 0,
+                    layer,
+                }
+            }
+            _ => return Ok(()),
+        };
+        basic.attached.push(clip);
+        Ok(())
+    }
+}
+impl PassiveObject {
+    /// 4AAE9F 的构造声音和派生类的一次性声音都交给场景中的同一对象声道。
+    pub(super) fn class_sound(&mut self, name: &str) {
+        self.outputs.push((
+            self.id,
+            self.position(),
+            self.motion.right,
+            Command::Sound(name.into()),
+        ));
+    }
+    /// 646610 非 STUCK 时在接触框的 X、Z 中点和目标 Y 上创建独立命中动画。
+    pub(crate) fn contact_effect(&mut self,contact:crate::collision::CollisionBox,target:[i32;3],now:i32)->Result<()>{
+        let [_, y, z]=target;
+        if self.bead.is_some() {
+            self.bead_contact(contact,now)?;
+        }
+        if matches!(self.definition.class, Class::KallaShadow(_)) {
+            self.kalla_explosion(now)?;
+        }
+        if let Class::BlastBlood(_,Some(clips))=&self.definition.class && z == 0 {
+            for clip in clips.iter() {
+                self.contact_effects.push(clip.place(now,target,self.motion.right)?);
+            }
+        }
+        if let Class::IllusionWave(_,clip)=&self.definition.class {
+            let [x,_,z]=contact.center();
+            let mut fx=clip.place(now,[x,y,z],self.motion.right)?;
+            let random=crate::random::next_time_random(None,&mut self.random,&mut ||now as u32);
+            fx.animation.rotation=crate::random::interpolate_range(-0.8,0.8,(random%100) as i32,99) as f32;
+            self.contact_effects.push(fx);
+        }
+        Ok(())
+    }
+    /// 650FD0 在公共 4AA6D0 之前播放独立的命中效果。
+    pub(super) fn class_hit(&mut self) -> Result<()> {
+        match &self.definition.class {
+            Class::WaveSpinArea(_) => self.wave_spin_hit()?,
+            Class::MountSub(_) => self.class_sound("CV_HIT_FIN"),
+            // 648C49 将成功命中音效写入 +7C8。
+            Class::TombStone(_) => self.class_sound("TOMBSTONE_DROP"),
+            // 6BBBDD 先移出普通销毁粒子，6BBA40 仅在命中回调中交给场景一次。
+            Class::RedRock if !self.rock_hit => {
+                self.emit_destroy_particle()?;
+                self.rock_hit = true;
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+    /// 627AA4..627BB0 只接受地面活动对象。先用 +42C 设置状态，同一目标只登记一次。
+    pub fn bind_vine(
+        &mut self,
+        target: &mut crate::character::runtime::CharacterRuntime,
+    ) -> Result<()> {
+        use crate::character::state::CharacterState;
+        if target.position()[2] != 0
+            || matches!(
+                target.action.state,
+                CharacterState::Jump | CharacterState::JumpAttack
+            )
+        {
+            return Ok(());
+        }
+        let Some(id) = target.network_identity else {
+            return Ok(());
+        };
+        if let Some(binding) = self.register_vine(id) {
+            binding.apply(target)?;
+        }
+        Ok(())
+    }
+    /// 627AA4 的地面检查由受击方完成，角色和怪物共用物件上的目标列表。
+    pub(crate) fn register_vine(&mut self, id: Identity) -> Option<VineBinding> {
+        if !matches!(self.definition.class, Class::EntangleVine(_)) || self.dead {
+            return None;
+        }
+        self.class_sound("TIE_VINE");
+        let binding = VineBinding {
+            target: id,
+            source: self.local_identity(),
+            parent: self.owner,
+            ended: false,
+        };
+        if !self.vine_targets.iter().any(|t| t.target == id) {
+            self.vine_targets.push(binding);
+        }
+        Some(binding)
+    }
+    /// 6CB990 一次发出两组命中粒子，6B7910 保持地火发射器到对象被回收。
+    pub(crate) fn vehicle_particles(
+        &mut self,
+        scene: &mut crate::particle_scene::ParticleScene,
+        now: i32,
+    ) -> Result<()> {
+        let point = self.position();
+        match &self.definition.class {
+            Class::KagelBomb(groups) if !self.class_emitted => {
+                for group in groups {
+                    scene.emit_at(group, point, self.motion.right, now)?;
+                }
+                self.class_emitted = true;
+            }
+            Class::EarthFire(source) => {
+                let clock = self
+                    .vehicle_emitter
+                    .get_or_insert_with(|| Box::new(scene.emitter(now)));
+                scene.emit_following(source, clock, point, now, None)?;
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    /// 只创建一次派生类的发射器。6B8610 的默认粒子比例为百分之百。
+    pub(super) fn start_class(&mut self) -> Result<()> {
+        match &self.definition.class {
+            // 6B5957 模式 2 跳过角色反馈，6B598B 的第三项直接播放 SHOUTING。
+            Class::Blast(clips) if self.level == 2 => {
+                if self.master.is_none() {
+                    return self.destroy();
+                }
+                for clip in clips {
+                    self.attached.push(clip.start(self.motion.spawn.at, 0.)?);
+                }
+                self.class_sound("SHOUTING");
+            }
+            // 63D6B0、5ECCB0 只改实例的 ATK 副本。
+            Class::GrabBlastBlood(clips) | Class::OutRageFloor(clips,_) | Class::BlastBlood(clips,_) => {
+                for (index, clip) in clips.iter().enumerate() {
+                    let mut attached = clip.start(self.motion.spawn.at, 0.)?;
+                    // 63D106..63D170 的后三层及 63D470 的准备附层，+104 第六个参数为 1。
+                    attached.ground = matches!((self.definition.index, index), (20009, 2..) | (20031, 0));
+                    self.attached.push(attached);
+                }
+                self.attack.as_mut().context("missing blood blast attack")?.damage = self.level as f32;
+            }
+            Class::BloodyRave | Class::StandAloneWave => {
+                self.attack.as_mut().context("missing swordman attack")?.damage_bonus=self.level;
+            }
+            Class::OutRageBlood(_) | Class::ReleaseWave | Class::ChargeCrashSub | Class::BluntMasterySub | Class::HopSmashSub(_) | Class::AshenForkSub => {
+                // 602FF5 → 5EC9D0 也用创建参数写固定伤害。
+                self.attack
+                    .as_mut()
+                    .context("missing impact attack")?
+                    .damage = self.level as f32;
+                // 639DF3 写入 +7C8，639CF3 调用的 4AAE9F 只在首次更新播放。
+                if matches!(self.definition.class, Class::AshenForkSub) {
+                    self.class_sound("SAJAHU_SPREAD");
+                }
+            }
+            Class::DashAttackMultiHitSub | Class::GuardWave | Class::GoreCross | Class::IllusionMelee | Class::IllusionWave(..) => {
+                self.attack
+                    .as_mut()
+                    .context("missing dash attack")?
+                    .damage_bonus = self.level;
+            }
+            Class::VaneSlash(data) => {
+                self.attached.push(data.0.start(self.motion.spawn.at, 0.)?);
+                self.attack.as_mut().context("missing vane attack")?.damage_bonus=self.level;
+            }
+            // 643CB0 初次伤害为创建参数，初次攻击开放至主体第二帧后 50 毫秒。
+            Class::HundredSword(clips) => {
+                self.attack.as_mut().context("missing hundred sword attack")?.damage = self.level as f32;
+                let now = self.motion.spawn.at;
+                // 643D36、643D4B 分别设置基础动作与第零附层，不能修改共享 ANI。
+                let body = self.animation.as_mut().context("missing hundred sword clip")?;
+                body.set_flip_type(3);
+                let mut layer = clips[0].start(now, 0.)?;
+                layer.clock.set_flip_type(3);
+                self.attached.push(layer);
+                let start = body.frame_time_ms(1);
+                self.last_class_reset = now.wrapping_add(start);
+            }
+            Class::KagelBomb(_) => self.class_sound("BOMB_EXPLOSION"),
+            Class::KallaShadow(_) => self.class_sound("KALA_THROW"),
+            Class::KallaFire(layers) => {
+                self.attack.as_mut().context("missing Kalla fire ATK")?.damage = self.level as f32;
+                self.attached.push(layers[0].start(self.motion.spawn.at, 0.)?);
+            }
+            Class::EarthFire(_) => {
+                // 6167AA 的有时限构造。6B77E0 先插值，再以 2000 为模作随机偏移。
+                let data = &self.definition.document.int_data;
+                self.attack.get_or_insert_with(AttackInfo::default).damage =
+                    level_value(data, self.level, 1) as f32;
+                let duration = level_value(data, self.level, 3) as f32
+                    + (self.random.next_value() % 2000) as f32
+                    - 1000.;
+                self.last_class_reset = self
+                    .motion
+                    .spawn
+                    .at
+                    .wrapping_add(duration as i32)
+                    .wrapping_add(100);
+                self.start_object_loop("EARTHFIRE_LOOP");
+            }
+            Class::RedRock => {
+                self.attack.get_or_insert_with(AttackInfo::default).damage =
+                    level_value(&self.definition.document.int_data, self.level, 1) as f32;
+                self.class_sound("THROW_FIRELOCK");
+            }
+            Class::LaunchJol { .. } => self.class_sound("LANTURN_FIRE"),
+            Class::MountSub(_) => {
+                // 651019..65105C 将整数创建参数写入两份受保护的攻击力。
+                self.attack.get_or_insert_with(AttackInfo::default).damage = self.level as f32;
+            }
+            Class::GhoulSkullBombSub(clips) => {
+                if self.position()[2] == 0 {
+                    for clip in clips {
+                        let now = self.motion.spawn.at;
+                        let mut clock = CNRDAnimation::new(clip.clip.clone(), now)?;
+                        clock.advance(now)?;
+                        self.attached.push(AttachedAnimation {
+                            offset: [0; 2],
+                            scale: 1.,
+                            ground: false,
+                            path: clip.path.clone(),
+                            clock,
+                            layer: clip.layer,
+                        });
+                    }
+                    self.attached.sort_by_key(|a| a.layer);
+                }
+                // 6BA612 和 6BA64C 传入的前两项为 PVF 绝对路径。
+                for path in self.definition.document.string_data.iter().take(2) {
+                    self.outputs.push((
+                        self.id,
+                        self.position(),
+                        self.motion.right,
+                        Command::Particle(path.clone(), [0; 3]),
+                    ));
+                }
+                self.class_sound("BOMB_EXPLOSION");
+            }
+            Class::EarthQuake => self.class_sound("TAU_CRASH"),
+            Class::DendroidNeedle => self.class_sound("DENDROID_DRIVE_02"),
+            Class::PierceHeadLegOfLotus => {
+                self.origin_height = self.position()[2];
+                self.z_acceleration = Some(-3000);
+                self.class_sound("LOTUS_THRUST");
+            }
+            Class::Void => {
+                self.attack
+                    .get_or_insert_with(AttackInfo::default)
+                    .damage_bonus = self.level;
+                self.class_sound("VOID");
+            }
+            Class::IceWaveUp | Class::IceWave(_) => self.class_sound("G_ICEWAVE_MOVING"),
+            Class::FireWaveBig(back) => {
+                self.attached.push(back.start(self.motion.spawn.at, 0.)?);
+            }
+            Class::IceNiddleGroup => {
+                let values = &self.definition.document.int_data;
+                self.attack.get_or_insert_with(AttackInfo::default).damage =
+                    level_value(values.get(1..).unwrap_or_default(), self.level, 1) as f32;
+                self.class_sound("ICE_NIDDLE_HIT");
+            }
+            Class::DangerousGas {
+                path,
+                status,
+                table,
+            } => {
+                let attack = self.attack.get_or_insert_with(AttackInfo::default);
+                attack.damage =
+                    level_value(&self.definition.document.int_data, self.level, 1) as f32;
+                // 6B72DC 合并创建者等级和传入等级。时长与参数按未合并的等级查询，概率沿用原槽。
+                let defaults = status.parameters(table, self.level, 0);
+                for slot in &mut attack.active_status {
+                    if slot.status != 18 {
+                        slot.level = self.source_level.wrapping_add(self.level);
+                        slot.duration = defaults.duration;
+                        slot.parameters.clone_from(&defaults.parameters);
+                    }
+                }
+                self.outputs.push((
+                    self.id,
+                    self.position(),
+                    self.motion.right,
+                    Command::GasParticle(path.clone()),
+                ));
+                self.outputs.push((
+                    self.id,
+                    self.position(),
+                    self.motion.right,
+                    Command::Sound("CLOUD_KILL_LOOP".into()),
+                ));
+            }
+            Class::ShootingStar(impact) => {
+                self.falling = Some(Falling::ShootingStar(impact.clone()));
+                self.attack.get_or_insert_with(AttackInfo::default).damage =
+                    level_value(&self.definition.document.int_data, self.level, 1) as f32;
+                self.outputs.push((
+                    self.id,
+                    self.position(),
+                    self.motion.right,
+                    Command::Sound("SSTAR_DROP".into()),
+                ));
+                self.outputs.push((
+                    self.id,
+                    self.position(),
+                    self.motion.right,
+                    Command::AttachedParticle(
+                        "passiveobject/common/particle/shootingstarfire.ptl".into(),
+                    ),
+                ));
+            }
+            Class::ShootingStarExplosion => {
+                self.attack.get_or_insert_with(AttackInfo::default).damage =
+                    level_value(&self.definition.document.int_data, self.level, 1) as f32;
+                self.falling = Some(Falling::Explosion);
+                self.outputs.push((
+                    self.id,
+                    self.position(),
+                    self.motion.right,
+                    Command::Sound("SSTAR_HIT".into()),
+                ));
+                for path in [
+                    "shootingstarexpsmoke",
+                    "shootingstarexp",
+                    "shootingstarexpetc",
+                ] {
+                    self.outputs.push((
+                        self.id,
+                        self.position(),
+                        self.motion.right,
+                        Command::AttachedParticle(format!(
+                            "passiveobject/common/particle/{path}.ptl"
+                        )),
+                    ));
+                }
+            }
+            Class::SnowFall => {
+                if self.position()[2] > 0 {
+                    let speed = *self
+                        .definition
+                        .document
+                        .int_data
+                        .first()
+                        .context("missing snow speed")?;
+                    self.motion.velocity[2] = -(speed as f32);
+                }
+                self.falling = Some(Falling::SnowFall);
+            }
+            Class::TombStone(skill) => {
+                // 648C70 至 648F9A 按创建等级安装魔法伤害及诅咒四项属性。
+                let value = |column| skill.level_data(column, self.level, None);
+                let atk = self.attack.as_mut().context("missing tombstone attack")?;
+                atk.damage = value(3) as f32;
+                let status = &mut atk.active_status[0];
+                status.level = value(4);
+                status.probability = value(5) as f32 * 0.1;
+                status.duration = value(6);
+                status.parameters = vec![value(7); 4];
+            }
+            Class::ThunderBolt(mode) => {
+                // 6BF3B9、6BF3D4 仅对这两种符咒在首轮更新时选一次主体。
+                if let Some(variants) = &self.definition.thunder_variants {
+                    let draw = crate::random::next_time_random(None, &mut self.random, &mut || {
+                        self.last as u32
+                    }) % 3;
+                    if draw != 0 {
+                        let v = &variants[draw as usize - 1];
+                        let mut clock = CNRDAnimation::new(v.clip.clone(), self.last)?;
+                        self.pending_frames = clock.advance(self.last)?;
+                        self.motion_path = Some(v.path.clone());
+                        self.animation = Some(clock);
+                    }
+                }
+                mode.install(
+                    self.attack.get_or_insert_with(AttackInfo::default),
+                    self.level,
+                    &self.definition.document.int_data,
+                );
+                self.outputs.push((
+                    self.id,
+                    self.position(),
+                    self.motion.right,
+                    Command::Sound("THUNDER_STRIKE".into()),
+                ));
+            }
+            Class::FireExplosion(paths) => {
+                // 6B91E8 保留首个整数为正时的 ATK 数值，否则按创建参数写入浮点伤害。
+                if self
+                    .definition
+                    .document
+                    .int_data
+                    .first()
+                    .copied()
+                    .unwrap_or(0)
+                    <= 0
+                {
+                    self.attack.get_or_insert_with(AttackInfo::default).damage = self.level as f32;
+                }
+                let sound = match self.definition.index {
+                    0x56c2 => "NAPALM_EXPLOSION",
+                    0x59f0 => "ASTORM_EXP_LIGHT",
+                    0x56ca => "BOMB_03",
+                    _ => "FIRE_EXPLOSION_CREATE",
+                };
+                self.outputs.push((
+                    self.id,
+                    self.position(),
+                    self.motion.right,
+                    Command::Sound(sound.into()),
+                ));
+                for path in paths {
+                    self.outputs.push((
+                        self.id,
+                        self.position(),
+                        self.motion.right,
+                        Command::AttachedParticle(path.clone()),
+                    ));
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+    /// 5F5219..5F5293 仅有 PTL 时运行。寿命最后 300 毫秒转入第八帧，此前在第七帧回到第三帧。
+    fn advance_void(&mut self, now: i32) -> Result<()> {
+        let Some(doc) = &self.particle else {
+            return Ok(());
+        };
+        let Some(clock) = &mut self.animation else {
+            return Ok(());
+        };
+        let Some(frame) = clock.frame else {
+            return Ok(());
+        };
+        let end = doc.life.unwrap_or_default().wrapping_sub(300);
+        let target = if now.wrapping_sub(self.motion.spawn.at) >= end {
+            if frame >= 8 {
+                return Ok(());
+            }
+            8
+        } else if frame == 7 {
+            3
+        } else {
+            return Ok(());
+        };
+        clock.seek_to_frame(target, now)?;
+        if let Some(sub) = self.attached.iter_mut().find(|a| a.layer == 1) {
+            sub.clock.seek_to_frame(target, now)?;
+        }
+        Ok(())
+    }
+    /// 6B89B0 将发射器原点更新到主体。6B8A64、6BF582 在主体结束时提交销毁。
+    pub(super) fn update_class(
+        &mut self,
+        now: i32,
+        effects: &mut Vec<WorldAnimation>,
+    ) -> Result<()> {
+        let frame = self.animation.as_ref().and_then(|a| a.frame);
+        let finished = self.animation.as_ref().is_some_and(|a| a.finished);
+        let controls = !self.remote || self.peer_id.is_none();
+        self.emit_independent(now, effects)?;
+        match &self.definition.class {
+            Class::Hellbenter(..) => self.advance_column(now,frame,finished)?,
+            Class::VaneSlash(_) => self.advance_vane(now)?,
+            Class::KallaFire(_) => self.advance_kalla(now)?,
+            // 6B52C0、6B59D3。第一层注销后由控制端广播销毁，副本等待原 17h。
+            Class::Blast(_) if self.level == 2 && controls
+                && !self.attached.iter().any(|layer| layer.layer == -1) =>
+            {
+                self.destroy()?;
+            }
+            // 639CF0 使用第一份附加动画的结束位。
+            Class::AshenForkSub if self.class_emitted => self.destroy()?,
+            Class::TombStone(_) => {
+                // 648B40、648B9B 两个独立的首次过帧标志，跳帧时按顺序补齐。
+                if !self.class_emitted && frame.is_some_and(|i| i >= 2) {
+                    self.class_emitted = true;
+                    // 648B71 把 OBJ 的前两项直接传给 548E20。
+                    let data = &self.definition.document.int_data;
+                    let shake: [i32; 2] = data
+                        .get(..2)
+                        .context("missing tombstone shake")?
+                        .try_into()?;
+                    self.outputs.push((
+                        self.id,
+                        self.position(),
+                        self.motion.right,
+                        Command::Shake(shake),
+                    ));
+                    self.class_sound("TOMBTONE_STUCK");
+                }
+                if !self.tombstone_dug && frame.is_some_and(|i| i >= 4) {
+                    self.tombstone_dug = true;
+                    self.class_sound("TOMBSTONE_DIG");
+                }
+                if finished {
+                    self.destroy()?;
+                }
+            }
+            // 64054C 核对控制权，640566 在主体结束后由控制端销毁。
+            Class::CNGhostHardAttackCharge(_) if finished && controls => self.destroy()?,
+            Class::ReleaseWave | Class::NormalWave | Class::ChargeCrashSub | Class::Laser(_) | Class::KagelBomb(_) if finished => {
+                self.destroy()?
+            }
+            Class::EarthFire(_) if now.wrapping_sub(self.last_class_reset) > 0 => self.destroy()?,
+            Class::Laser(interval) if now.wrapping_sub(self.last_class_reset) > *interval => {
+                self.history.reset_for_attack();
+                self.last_class_reset = now;
+            }
+            Class::CNGhost(_) | Class::CNEpidemicRasaCreater(_) => self.update_field_motion(now)?,
+            Class::HundredSword(_) => {
+                if self.class_emitted && finished {
+                    self.destroy()?;
+                } else if now.wrapping_sub(self.last_class_reset) >= 50 {
+                    self.attack_enabled=false;
+                }
+            }
+            Class::GrabBlastBlood(_) if finished => self.destroy()?,
+            Class::GrandWave(_) => {
+                // 641C30 两个独立时钟，一个每百毫秒发尘，另一个按施法参数重置命中。
+                if let Some((next, interval, _)) = self.hit_reset.as_mut()
+                    && now.wrapping_sub(*next) >= 0 {
+                    self.history.reset_for_attack();
+                    *next = now.wrapping_add(*interval);
+                }
+                if now.wrapping_sub(self.last_class_reset) >= 100 {
+                    self.last_class_reset = now;
+                    let mut position = self.position();
+                    position[0] += if self.motion.right { -40 } else { 40 };
+                    self.outputs.push((self.id, position, !self.motion.right,
+                        Command::Particle("common/commoneffect/particle/dustmove.ptl".into(), [0; 3])));
+                }
+            }
+            Class::OutRageFloor(..) if finished => {
+                // 647A85 第一批落滴从地裂动画完成时起播，粒子在母对象销毁后继续运动。
+                self.outputs.push((self.id,self.position(),self.motion.right,Command::Particle(
+                    "passiveobject/character/swordman/particle/outragebreak_drops.ptl".into(),[0;3])));
+                self.destroy()?;
+            }
+            Class::OutRageFloor(..) if self.floor_erupting() && !self.class_emitted => {
+                self.class_emitted=true;
+                self.class_sound("OUTRAGE_CRASH");
+                // 64799F 在创建子物件的同一帧提交发光粒子。
+                self.outputs.push((self.id,self.position(),self.motion.right,Command::Particle(
+                    "passiveobject/character/swordman/particle/outragebreak_light_part.ptl".into(),[0;3])));
+                self.outputs.push((self.id,self.position(),self.motion.right,Command::Shake([5,500])));
+            }
+            Class::OutRageBlood(_) => self.reset_timed_hits(now),
+            Class::BlastBlood(..) if finished => self.destroy()?,
+            Class::IllusionWave(..) | Class::BlastBlood(..) => {
+                if self.definition.index == 20009 && !self.class_emitted && frame.is_some_and(|n|n>=8) {
+                    self.class_emitted=true;
+                    self.class_sound("FIRE_PILLAR_UP");
+                }
+                self.reset_timed_hits(now);
+            }
+            Class::EarthQuake if !self.class_emitted && frame.is_some_and(|n| n >= 1) => {
+                let amplitude = crate::numeric::truncate_i32(f64::from(self.level) * 7.5);
+                self.outputs.push((
+                    self.id,
+                    self.position(),
+                    self.motion.right,
+                    Command::Shake([amplitude, self.level.wrapping_mul(750)]),
+                ));
+                self.class_sound("TAU_EQUAKE");
+                self.class_sound("TAU_STONEDROP");
+                self.class_emitted = true;
+            }
+            Class::LaunchJol { moving, fire, .. } if !self.class_emitted && self.particle.is_some() => {
+                // 69B9FD 已安装装备 PTL 时跳过 69B7EA 的技能投射物创建，直接换两层移动动画。
+                let attachment = AttachedAnimation {
+                    offset: [0; 2],
+                    scale: 1.,
+                    ground: false,
+                    path: fire.path.clone(),
+                    clock: CNRDAnimation::new(fire.clip.clone(), now)?,
+                    layer: fire.layer,
+                };
+                self.install_motion(moving.path.clone(), Some(moving.clip.clone()), now)?;
+                self.attached.push(attachment);
+                self.attached[0].clock.advance(now)?;
+                self.class_emitted = true;
+            }
+            Class::MountSub(effect) => {
+                if !self.class_emitted {
+                    let mut frame = effect.place(now, self.position(), self.motion.right)?;
+                    // 6511B9…651200 仅第二个构造编号把同一倍率传给独立动画。
+                    if self.definition.index == 0x5221 {
+                        frame.scale = self.body_scale();
+                    }
+                    effects.push(frame);
+                    self.class_emitted = true;
+                }
+                if finished {
+                    self.destroy()?;
+                }
+            }
+            Class::EntangleVine(release) => {
+                // 6277E0 无目标时检查首个整数指定的帧，有目标时等待整段抓取动画。
+                if self.motion_path.as_deref() == Some(release.path.as_str()) {
+                    if finished && controls {
+                        self.destroy()?;
+                    }
+                } else {
+                    let gate = self
+                        .definition
+                        .document
+                        .int_data
+                        .first()
+                        .copied()
+                        .unwrap_or(0);
+                    let parent_lost =
+                        self.master.is_some() && !self.master_position(self.position(), true).1;
+                    if parent_lost
+                        || (if self.vine_targets.is_empty() {
+                            frame.is_some_and(|i| i as i32 >= gate)
+                        } else {
+                            finished
+                        })
+                    {
+                        self.install_motion(release.path.clone(), Some(release.clip.clone()), now)?;
+                    }
+                }
+            }
+            Class::HunterSpittle(land) => {
+                // 6CAB94 先判当前动作，再检查地面。900840 → 4AC85B 和 6CABCF 写入同一贯穿力。
+                if self.motion_path.as_deref() != Some(land.path.as_str()) {
+                    if self.position()[2] <= 0 {
+                        self.install_motion(land.path.clone(), Some(land.clip.clone()), now)?;
+                        self.piercing_power = Some(1000);
+                    }
+                } else if finished && controls {
+                    self.destroy()?;
+                }
+            }
+            Class::GhoulSkullBomb(_) => {
+                // 6BA37D..6BA3E2 与 ACT 的透明度插值共用 AD7F30。6BA4AB 要求染色与主体均结束。
+                let elapsed = now.wrapping_sub(self.motion.spawn.at);
+                if elapsed > 3000 {
+                    self.action_color =
+                        Some((self.motion.spawn.at.wrapping_add(3000), [255, 0, 0]));
+                    if elapsed >= 3700 && finished && controls {
+                        self.destroy()?;
+                    }
+                }
+            }
+            Class::GhoulSkullBombSub(_) if finished => self.destroy()?,
+            Class::Void => {
+                self.advance_void(now)?;
+                if self.additional.reset_due(now) {
+                    self.history.reset_for_attack();
+                }
+            }
+            Class::IceWaveUp if !self.class_emitted => {
+                self.class_sound("ICEWAVE_CREATE");
+                self.class_emitted = true;
+            }
+            Class::IceNiddleGroup
+                if !finished && now.wrapping_sub(self.last_class_reset) > 2000 =>
+            {
+                self.history.reset_for_attack();
+                self.last_class_reset = now;
+            }
+            Class::PierceHeadLegOfLotus => {
+                if self.z_acceleration.is_some_and(|a| a < 0) && self.position()[2] <= 50 {
+                    self.z_acceleration = Some(crate::physics::BASE_GRAVITY.abs() * 3);
+                }
+                if self.z_acceleration.is_some_and(|a| a >= 0)
+                    && self.position()[2] > self.origin_height
+                    && controls
+                {
+                    self.destroy()?;
+                }
+            }
+            _ => {}
+        }
+        if finished
+            && (matches!(self.definition.class, Class::EarthQuake | Class::IceWaveUp)
+                || (controls
+                    && matches!(
+                        self.definition.class,
+                        Class::DendroidNeedle | Class::IceNiddleGroup
+                    )))
+        {
+            self.destroy()?;
+        }
+        // 6BF406 以当前 ANI 帧为门槛，跳帧也只能生成一次。6BF550 将地震动画放在 Y-1。
+        if let Class::ThunderBolt(mode) = &self.definition.class
+            && !self.class_emitted
+            && self
+                .animation
+                .as_ref()
+                .and_then(|a| a.frame)
+                .is_some_and(|f| f >= 1)
+        {
+            let [x, y, z] = self.position();
+            if let ThunderBolt::EarthQuake(clip) = mode {
+                effects.push(clip.place(now, [x, y.wrapping_sub(1), z], self.motion.right)?);
+            }
+            self.outputs.push((
+                self.id,
+                self.position(),
+                self.motion.right,
+                Command::Shake([2, 150]),
+            ));
+            self.class_emitted = true;
+        }
+        if finished && matches!(self.definition.class, Class::DangerousGas { .. }) {
+            // 6B755F 仅关闭攻击。生成器完成时才走销毁和停声分支。
+            self.attack_enabled = false;
+        }
+        if matches!(
+            self.definition.class,
+            Class::FireExplosion(_) | Class::ThunderBolt(_)
+        ) && finished
+        {
+            self.destroy()?;
+        }
+        Ok(())
+    }
+}
+impl ObjectWorld {
+    /// 6BC9DD、4FA8F0 在低于 395 时仅发一次同类子对象，参数递减、Z 增加 5。
+    pub(super) fn snow_children(&mut self, now: i32) -> Result<()> {
+        let mut children = vec![];
+        for o in &mut self.instances {
+            if !o.dead
+                && !(o.remote && o.peer_id.is_some())
+                && !o.snow_emitted
+                && matches!(o.definition.class, Class::SnowFall)
+                && o.level > 0
+                && o.position()[2] < 395
+            {
+                o.snow_emitted = true;
+                let mut position = o.position();
+                position[2] += 5;
+                children.push((
+                    o.definition.clone(),
+                    position,
+                    o.motion.right,
+                    o.level - 1,
+                    o.peer_id,
+                    o.candidate().key,
+                ));
+            }
+        }
+        for (d, pos, right, level, parent, key) in children {
+            let spawn = ObjectSpawn { definition: d, level, master: Some(key) };
+            if let Some(id) = parent {
+                self.send_child(id, id[0], spawn, pos, right.into(), now)?;
+            } else {
+                self.stationary_with_binding(spawn, pos, right, now, None)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// 6275B0 的释放以原施加者为条件。其他来源的束缚不能被离场藤蔓带走。
+#[derive(Clone, Copy)]
+pub struct VineBinding {
+    pub target: Identity,
+    source: Identity,
+    parent: Option<Identity>,
+    pub(super) ended: bool,
+}
+impl VineBinding {
+    /// 6275B0 只解除自身留下的束缚，其他藤蔓在下次复查时才可以接替。
+    fn releases(&self, statuses: &crate::character::active_status::ActiveStatuses) -> bool {
+        statuses.get(ActiveStatus::Hold).instances.iter()
+            .any(|s| s.source.identity == Some(self.source))
+    }
+    /// 直接施加时保留藤蔓和创建者两个身份。
+    fn source(&self) -> crate::character::active_status::ActiveStatusSource {
+        crate::character::active_status::ActiveStatusSource {
+            identity: Some(self.source), parent: self.parent, ..Default::default()
+        }
+    }
+    /// 怪物使用同一 +42C 直接设置路径，不进行概率抽取或发送 0E。
+    pub(crate) fn apply_monster(&self, statuses: &mut crate::character::active_status::ActiveStatuses, now: i32) -> Result<()> {
+        let kind = ActiveStatus::Hold;
+        if self.ended {
+            if self.releases(statuses) {
+                statuses.set_monster(kind, &Default::default(), self.source(), now)?;
+            }
+        } else if !statuses.has(kind) {
+            let slot = kind.parameters(&statuses.table, statuses.table.max_level, 0);
+            statuses.set_monster(kind, &slot, self.source(), now)?;
+        }
+        Ok(())
+    }
+    /// 6278E8 和 627B38 直接使用 114F790 的异常最大等级与 9388C0 的持续时间，不发送概率请求。
+    pub fn apply(&self, target: &mut crate::character::runtime::CharacterRuntime) -> Result<()> {
+        if target.network_identity != Some(self.target) {
+            return Ok(());
+        }
+        let statuses = &target.resources.statuses;
+        let kind = ActiveStatus::Hold;
+        if self.ended {
+            if self.releases(statuses) {
+                target.remove_active_status(kind, false)?;
+            }
+        } else if !statuses.has(kind) {
+            let table = &statuses.table;
+            let slot = kind.parameters(table, table.max_level, 0);
+            target.set_active_status(kind, slot.level, slot.duration, &slot.parameters, self.source())?;
+        }
+        Ok(())
+    }
+}
+impl ObjectWorld {
+    /// 先交付本帧的释放，再检查存活藤蔓。受体离场后立即解除引用。
+    pub fn collect_vine_bindings(&mut self, out: &mut Vec<VineBinding>) {
+        out.append(&mut self.released_vines);
+        for o in &mut self.instances {
+            o.vine_targets.retain(|t| {
+                self.scene
+                    .iter()
+                    .any(|c| c.alive && matches!(c.key, Key::Character(id) | Key::Monster(id) if id == t.target))
+            });
+            if !o.dead {
+                out.extend_from_slice(&o.vine_targets);
+            }
+        }
+    }
+}

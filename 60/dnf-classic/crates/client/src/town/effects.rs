@@ -1,0 +1,181 @@
+//! 51F090 按父对象前后插入普通层。521B70、522D96 以其坐标为原点跟随。
+use crate::{
+    assets::Assets,
+    scene::{ControlId, Scene},
+};
+use anyhow::Result;
+use dnf_game::animation::CNRDAnimation;
+use dnf_game::{
+    particle::Emitter,
+    particle_scene::{GraphicSource, ParticleScene},
+};
+use dnf_pvf::ui::{Control, Parameters};
+use std::cell::Cell;
+use std::sync::Arc;
+
+struct AttachedAnimation {
+    path: &'static str,
+    behind: bool,
+    clock: CNRDAnimation,
+    control: Cell<Option<ControlId>>,
+}
+
+#[derive(Default)]
+pub(super) struct AttachedAnimations {
+    animations: Vec<AttachedAnimation>,
+    change: Option<ClassChange>,
+}
+
+/// 4B8D00 每个城镇对象有三个发射时钟，与重复创建的穿戴动作无关。
+struct ClassChange {
+    start: u64,
+    sound: bool,
+    sources: Vec<(Arc<GraphicSource>, Option<Emitter>)>,
+    job: u8,
+    growth: u8,
+}
+
+impl super::TownScene {
+    /// 4B73C2..4B778F 本人动画到时后只交付一次窗口参数。
+    pub(crate) fn take_class_change(&mut self, now: u64) -> Option<(u8, u8)> {
+        self.effects.take_change(now)
+    }
+}
+
+impl AttachedAnimations {
+    /// 4B78D0 比较已有对象的成长字段，排除首次载入和重复身份通知。
+    pub(super) fn change(
+        &mut self,
+        assets: &mut Assets,
+        old: u8,
+        actor: &dnf_protocol::Character,
+        now: u64,
+    ) -> Result<bool> {
+        if old & 0x7f == actor.growth & 0x7f || actor.grow_type() == 0 {
+            return Ok(false);
+        }
+        assets.mount("class-change-resources.json")?;
+        let mut sources = Vec::new();
+        for i in 1..=3 {
+            let path = format!("common/commoneffect/particle/classchange{i:02}.ptl");
+            sources.push((GraphicSource::load(&assets.pvf, &path)?, None));
+        }
+        self.change = Some(ClassChange {
+            start: now,
+            sound: true,
+            sources,
+            job: actor.job,
+            growth: actor.growth,
+        });
+        Ok(true)
+    }
+
+    /// 4B7308 按角色脚底发射，已发出的粒子继续由地图管理寿命。
+    pub(super) fn emit_change(
+        &mut self,
+        particles: &mut ParticleScene,
+        now: u64,
+        point: [i32; 3],
+    ) -> Result<bool> {
+        let Some(change) = &mut self.change else {
+            return Ok(false);
+        };
+        let mut changed = false;
+        for (source, clock) in &mut change.sources {
+            let emitter = clock.get_or_insert_with(|| particles.emitter(change.start as i32));
+            changed |= particles.emit_following(source, emitter, point, now as i32, None)?;
+        }
+        Ok(changed)
+    }
+
+    /// 4B73C2 比较从状态切换起算的 0x514 毫秒，移除时钟不会删除已生成的粒子。
+    pub(super) fn take_change(&mut self, now: u64) -> Option<(u8, u8)> {
+        if now < self.change.as_ref()?.start + 0x514 {
+            return None;
+        }
+        self.change.take().map(|change| (change.job, change.growth))
+    }
+
+    /// 424E7C..424EBA 只比较已有对象的前后等级，一次跨级也只调用一次 4B9740。
+    pub(super) fn level_up(
+        &mut self,
+        assets: &mut Assets,
+        old: u8,
+        new: u8,
+        now_ms: u64,
+    ) -> Result<bool> {
+        if old == 0 || new <= old {
+            return Ok(false);
+        }
+        assets.mount("town-level-up-resources.json")?;
+        // 51F1C5 在父对象前插入 Blast1，后插入的 Blast2 位于父对象与 LevelUp 之间。
+        for (path, behind) in [
+            ("Common/CommonEffect/Animation/Blast1.ani", true),
+            ("Common/CommonEffect/Animation/Blast2.ani", false),
+            ("Common/CommonEffect/Animation/LevelUp.ani", false),
+        ] {
+            let mut clock = CNRDAnimation::new(assets.game_animation(path)?, now_ms as i32)?;
+            clock.advance(now_ms as i32)?;
+            self.animations.push(AttachedAnimation {
+                path,
+                behind,
+                clock,
+                control: Cell::new(None),
+            });
+        }
+        Ok(true)
+    }
+
+    /// 原对象独立计时。直接同步已有控件的帧内插值，只有对象结束才需要重排场景。
+    pub(super) fn advance(&mut self, scene: &mut Scene) -> Result<bool> {
+        let mut ended = false;
+        if let Some(change) = &mut self.change
+            && std::mem::take(&mut change.sound)
+        {
+            scene.audio.play("JOB_CONVERTER");
+        }
+        for effect in &mut self.animations {
+            effect.clock.advance(scene.elapsed_ms as i32)?;
+            if effect.clock.finished {
+                ended = true;
+            } else if let Some(id) = effect.control.get() {
+                scene.sync_game_animation(id, &effect.clock, false, 1.)?;
+            }
+        }
+        if ended {
+            self.animations.retain(|effect| !effect.clock.finished);
+        }
+        Ok(ended)
+    }
+
+    /// 重建时只更新场景控件和脚底坐标。动画时钟随角色保留，离场随角色释放。
+    pub(super) fn draw(
+        &self,
+        scene: &mut Scene,
+        assets: &mut Assets,
+        prefix: &str,
+        position: [i32; 2],
+        behind: bool,
+    ) -> Result<()> {
+        for (index, effect) in self
+            .animations
+            .iter()
+            .enumerate()
+            .filter(|(_, effect)| effect.behind == behind)
+        {
+            let id = scene.add_control(
+                Control::new(
+                    format!("{prefix}-effect-{index}"),
+                    position,
+                    Parameters::Animation {
+                        path: effect.path.into(),
+                    },
+                )?,
+                assets,
+            )?;
+            scene.sync_game_animation(id, &effect.clock, false, 1.)?;
+            effect.control.set(Some(id));
+        }
+        Ok(())
+    }
+}

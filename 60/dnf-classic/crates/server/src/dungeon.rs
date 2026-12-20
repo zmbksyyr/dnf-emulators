@@ -1,0 +1,477 @@
+//! 单人和队伍首次进图。只在当前连接持有选图资格时建立会话，不接受客户端指定的房间和落点。
+mod maze;
+mod play;
+mod rewards;
+use crate::{Session, Store};
+use anyhow::{Context, Result, ensure};
+use dnf_game::dungeon::{DungeonEntry, LoadingValues, MapCatalog};
+use dnf_protocol::{
+    Frame,
+    dungeon::{
+        DungeonInfo, FinishLoading, MapInfo, Notification, SelectDungeon,
+        SelectDungeonReply, StartMap,
+    },
+    player::PlayerData,
+};
+use dnf_pvf::town::WorldMap;
+pub(super) use play::Combat;
+use rand::{Rng, seq::IndexedRandom};
+
+pub(super) struct Instance {
+    pub(super) entry: DungeonEntry,
+    pub(super) combat: Combat,
+    expected: LoadingValues,
+}
+
+/// 从已下发的角色帧取得同一份库存和技能，不额外推算角色等级或赠送物品。
+pub(super) fn snapshot(
+    actor_id: u16,
+    frames: &[Frame],
+    types: std::sync::Arc<std::collections::BTreeMap<u32, bool>>,
+) -> Result<PlayerData> {
+    let mut data = PlayerData {
+        actor_id: Some(actor_id),
+        ..Default::default()
+    };
+    data.inventory.equipment_types = Some(types);
+    for frame in frames {
+        data.receive(frame.opcode, &frame.body)?;
+    }
+    Ok(data)
+}
+
+/// 参考服 MonsterLevelRules.IsNamedMonster，经验与精英选取共用。
+fn named_monster(id: u16) -> bool {
+    matches!(id,50000..=51000|56000..=60000)
+}
+
+impl Session {
+    /// 单人和队伍都以当前地图的加载确认为准，选图和等待其他席位时不能消耗装备或材料。
+    pub(super) fn room_ready(&self, store: &Store) -> bool {
+        let entry = match store.parties.run(self.actor_id) {
+            Some(crate::party::Run::Dungeon { entry, .. }) => entry.as_ref(),
+            Some(crate::party::Run::Selecting(_)) => return false,
+            None => {
+                let Some(instance) = &self.dungeon else {
+                    return false;
+                };
+                &instance.entry
+            }
+        };
+        entry.phase() == dnf_game::dungeon::EntryPhase::Ready
+    }
+
+    /// 487D50 的副本耗材请求。先验证连接、模板、槽位和余量，整批提交后再更新房间与客户端。
+    pub(super) fn consume_materials(
+        &mut self,
+        store: &mut Store,
+        body: &[u8],
+        frames: &mut Vec<Frame>,
+    ) -> Result<Vec<u8>> {
+        use dnf_protocol::inventory::{Material, UPDATE_ITEM_LIST};
+        let denied = vec![0, 23, 0];
+        let ready = self.room_ready(store);
+        let (Some(row), Some(data)) = (&self.selected, &mut self.loading_data) else {
+            return Ok(denied);
+        };
+        if !store.leases.contains(&row.id) || !ready {
+            return Ok(denied);
+        }
+        let Ok((rows, value)) = Material::parse(body) else {
+            return Ok(denied);
+        };
+        if self.loading_mask != Some(data.inventory_value()? ^ value) {
+            return Ok(denied);
+        }
+        let Ok(remaining) = Material::remaining(&rows, &data.inventory) else {
+            return Ok(denied);
+        };
+        for item in &rows {
+            // InventoryHandlers.cs 238..243 的普通副本耗材范围。持有材料不等于可以任意删除。
+            let Some(stk) = store.equipment.1.stackables.get(&item.id) else {
+                return Ok(denied);
+            };
+            if !matches!(item.id, 3187 | 3033..=3037)
+                || stk.kind != "[material]"
+                || !dnf_game::inventory::stackable_destination(stk)?.accepts(0, item.slot)
+            {
+                return Ok(denied);
+            }
+        }
+        let update = Frame {
+            kind: 0,
+            opcode: UPDATE_ITEM_LIST,
+            body: remaining.body(false)?,
+        };
+        let mut inventory = data.inventory.clone();
+        inventory.apply(&update.body, false)?;
+        let tx = store.database.transaction()?;
+        if !consume_stacks(&tx, row.id, data, &rows)? {
+            return Ok(denied);
+        }
+        tx.commit()?;
+        data.inventory = inventory;
+        store.parties.slots_changed(self.actor_id, data);
+        frames.push(update);
+        Ok(Material::success(&rows))
+    }
+
+    /// 当前连接持有的角色、已就绪的房间和装备快照须同时匹配。单条条件更新原子提交。
+    pub(super) fn decrease_durability(&mut self, store: &mut Store, slot: u8) -> Result<bool> {
+        let ready = self.room_ready(store);
+        let (Some(row), Some(data)) = (&self.selected, &mut self.loading_data) else {
+            return Ok(false);
+        };
+        if !dnf_protocol::inventory::equipment_wear_slot(slot)
+            || !store.leases.contains(&row.id)
+            || !ready
+        {
+            return Ok(false);
+        }
+        let Some(item) = data
+            .local_details()
+            .and_then(|d| d.equipment.iter().find(|e| e.slot == slot))
+        else {
+            return Ok(false);
+        };
+        if item.durability == 0
+            || !store
+                .equipment
+                .0
+                .get(&item.id)
+                .is_some_and(|equ| equ.slot == slot && equ.max_durability.unwrap_or_default() > 0)
+        {
+            return Ok(false);
+        }
+        let changed=store.database.execute(
+            "UPDATE character_items SET durability=durability-1 WHERE character_id=?1 AND space=3 AND slot=?2 AND item_id=?3 AND durability=?4 AND durability>0",
+            rusqlite::params![row.id,slot,item.id,item.durability])?;
+        if changed != 1 {
+            return Ok(false);
+        }
+        data.decrease_durability(slot)
+            .context("durability snapshot mismatch")?;
+        store.parties.slots_changed(self.actor_id, data);
+        Ok(true)
+    }
+
+    /// 29 至 30 之间的校验值已经冻结。成功换位必须和持久化、组队快照在同一把锁内完成。
+    pub(super) fn change_skill_slot(&mut self, store: &mut Store, slots: [u8; 2]) -> Result<bool> {
+        let (Some(row), Some(data)) = (&self.selected, &mut self.loading_data) else {
+            return Ok(false);
+        };
+        if self
+            .dungeon
+            .as_ref()
+            .is_some_and(|room| room.entry.phase() != dnf_game::dungeon::EntryPhase::Ready)
+            || store
+                .parties
+                .run(self.actor_id)
+                .is_some_and(crate::party::Run::loading)
+        {
+            return Ok(false);
+        }
+        let info = data.skill_info.as_mut().context("missing SKILL_INFO")?;
+        if !dnf_game::skill::slots::can_move_skill(info, slots, |id| {
+            dnf_game::skill::learning::load(&store.archive, row.character.job, id).ok()
+        }) {
+            return Ok(false);
+        }
+        if !store.move_skill_slot(row.id, slots)? {
+            return Ok(false);
+        }
+        info.swap(slots);
+        store.parties.slots_changed(self.actor_id, data);
+        Ok(true)
+    }
+
+    /// 4122D6/4122F3 分别为地下城不存在和状态不允许。未开放的玩法不创建空壳实例。
+    pub(super) fn select_dungeon(
+        &mut self,
+        store: &mut Store,
+        request: SelectDungeon,
+        frames: &mut Vec<Frame>,
+    ) -> Result<SelectDungeonReply> {
+        let reject = |code| SelectDungeonReply::Rejected { code, detail: None };
+        let party = store.parties.find(self.actor_id);
+        let tutorial = request == dnf_protocol::dungeon::TUTORIAL;
+        let mut entry = if tutorial {
+            let (Some(area), Some(row)) = (self.pending_entry.as_ref(), self.selected.as_ref()) else {
+                return Ok(reject(0x13));
+            };
+            if party.is_some() || self.area.is_some() || self.dungeon.is_some()
+                || !store.leases.contains(&row.id) || !crate::tutorial::pending(&store.database, row.id)? {
+                return Ok(reject(0x13));
+            }
+            let entry = DungeonEntry::tutorial(&store.archive, row.character.level)?;
+            // 战斗需要角色快照和队列，教学结束前不发布街道位置。
+            self.outbox.get_or_insert_default();
+            store.parties.enter(self, area, true, None)?;
+            entry
+        } else {
+            let selection = if let Some(p) = party {
+                if p.host() != self.actor_id {
+                    return Ok(reject(8));
+                }
+                match store.parties.run(self.actor_id) {
+                    Some(crate::party::Run::Selecting(world)) => Some(*world),
+                    _ => None,
+                }
+            } else {
+                self.selecting_dungeon
+            };
+            let (Some(world_id), Some(row)) = (selection, self.selected.as_ref()) else {
+                return Ok(reject(0x13));
+            };
+            if self.area.is_none() || self.dungeon.is_some() || !store.leases.contains(&row.id) {
+                return Ok(reject(0x13));
+            }
+            let world = WorldMap::load(&store.archive, world_id)?;
+            // B23FD4..B2401C 按 WDM 中同一地下城的任一条件解锁。
+            let mut visible = false;
+            for &[dungeon, key] in &world.dungeons {
+                if dungeon==i32::from(request.dungeon_index) && (key == -1 ||
+                    store.database.prepare_cached("SELECT 1 FROM character_quests WHERE character_id=?1 AND quest_id=?2
+                        UNION ALL SELECT 1 FROM character_completed_quests WHERE character_id=?1 AND quest_id=?2")?
+                        .exists(rusqlite::params![row.id,key])?){
+                    visible=true;
+                    break;
+                }
+            }
+            if !visible {
+                return Ok(reject(0x15));
+            }
+            if request.dungeon_difficulty > 3 || request.dungeon_difficulty > store.database.query_row(
+                "SELECT coalesce(max(difficulty),0) FROM dungeon_permissions JOIN characters USING(character_id)
+                 WHERE account_id=?1 AND dungeon_id=?2",rusqlite::params![self.account,request.dungeon_index], |r|r.get::<_,u8>(0))? {
+                return Ok(reject(8));
+            }
+            if request.mode != 0 {
+                return Ok(reject(0x13));
+            }
+            let Ok(entry) = DungeonEntry::select(&store.archive, &world, row.character.level, request.clone())
+            else {
+                return Ok(reject(0x15));
+            };
+            // 4124D2..412513 在等级不足时读取一个席位。抽图和扣费前保留全队选图状态。
+            if let Some(seat) = party.and_then(|p| store.parties.underlevel_seat(p, &entry)) {
+                return Ok(SelectDungeonReply::Rejected {
+                    code: 0xab,
+                    detail: Some(seat),
+                });
+            }
+            entry
+        };
+        let Some(mut expected) = self
+            .loading_data
+            .as_ref()
+            .and_then(|data| LoadingValues::from_player(data).ok())
+        else {
+            return Ok(reject(0x13));
+        };
+        if store.maps.is_none() {
+            store.maps = Some(MapCatalog::load(&store.archive)?);
+        }
+        let maps = store.maps.as_ref().context("missing map catalog")?;
+        // 本地服务在脚本允许的候选中等概率选择。未取得原始服务端的随机分布。
+        let mut random = rand::rng();
+        let seats = party.map_or([Some(self.actor_id), None, None, None], |p| p.members);
+        let eligible = maze::candidates(store, &entry, seats)?;
+        let Some(&index) = eligible.indices.choose(&mut random) else {
+            return Ok(reject(0x15));
+        };
+        let maze = &entry.script().mazes[index];
+        let boss = *maze.boss_map.choose(&mut random).context("missing boss")?;
+        let start = *maze
+            .start_map
+            .choose(&mut random)
+            .context("missing start")?;
+        let info = DungeonInfo {
+            dungeon_index: request.dungeon_index,
+            dungeon_difficulty: request.dungeon_difficulty,
+            maze_index: index.try_into()?,
+            boss_position: if tutorial && boss == [-1,-1] { Default::default() }
+                else { [boss[0].try_into()?, boss[1].try_into()?] },
+            // 9F6872 先检查地狱状态，普通模式该坐标无消费者。
+            seal_door_position: Default::default(),
+        };
+        let map_index = *maps
+            .initial_maps(&info, maze, start)?
+            .choose(&mut random)
+            .context("missing initial MAP")?;
+        let mut combat = Combat::default();
+        let members = party.map_or(1, |p| p.actors().count());
+        let position = [start[0].try_into()?, start[1].try_into()?];
+        let room = StartMap {
+            position,
+            map_random_seed: random.random(),
+            dungeon_flags: 0,
+            info: MapInfo::Create(combat.prepare_room(&store.archive,&entry,maps,map_index,members,position)?),
+        };
+        let notifications = [
+            Notification::DungeonInfo(info).frame()?,
+            Notification::StartMap(room).frame()?,
+        ];
+        for frame in &notifications {
+            entry.notify(&store.archive, maps, frame)?;
+        }
+        let layout = entry.layout().context("missing dungeon layout")?;
+        combat.quest_room = eligible.active.iter().find_map(|id| {
+            let room = layout.quest_rooms.iter().find(|r| r.quest == *id)?;
+            (random.random_range(0..100u8) <= room.chance).then_some(*room)
+        });
+        combat.plan_hunts(&entry, maps, position)?;
+        // 先验证所有席位，再原子扣费。只有通过入场事务才发布挑战和首房。
+        if !tutorial && entry.script().uses_fatigue() {
+            let seats = party.map_or([Some(self.actor_id), None, None, None], |p| p.members);
+            let mut recipients = [None; 4];
+            for (seat, actor) in seats.into_iter().enumerate() {
+                if let Some(actor) = actor {
+                    recipients[seat] = Some((actor, store.parties.participant(actor)?.0.id));
+                }
+            }
+            let tx = store.database.unchecked_transaction()?;
+            let mut tickets = Vec::new();
+            if let Some([item, count, consume]) = entry.script().required_item {
+                use dnf_protocol::inventory::Material;
+                let key = u32::try_from(item)?;
+                ensure!(
+                    key > 0 && count > 0 && matches!(consume, 0 | 1),
+                    "invalid entry requirement"
+                );
+                for (seat, recipient) in recipients.iter().enumerate() {
+                    let Some((actor, id)) = *recipient else {
+                        continue;
+                    };
+                    let (member, data) = store.parties.participant(actor)?;
+                    let mut need = count as u32;
+                    let mut costs = Vec::new();
+                    for stack in data
+                        .inventory
+                        .spaces
+                        .get(&0)
+                        .into_iter()
+                        .flat_map(|bag| bag.values())
+                        .filter(|v| v.id == key)
+                    {
+                        let amount = need.min(stack.additional);
+                        costs.push(Material {
+                            slot: stack.slot,
+                            id: key,
+                            amount,
+                        });
+                        need -= amount;
+                        if need == 0 {
+                            break;
+                        }
+                    }
+                    if need != 0 || (consume == 1 && !consume_stacks(&tx, id, data, &costs)?) {
+                        return Ok(SelectDungeonReply::Rejected {
+                            code: 0x11,
+                            detail: Some(seat.try_into()?),
+                        });
+                    }
+                    if consume == 1 {
+                        let list = Material::remaining(&costs, &data.inventory)?;
+                        let frame = crate::avatar::changed(0, list.items)?;
+                        let mut updated = data.clone();
+                        updated.receive(frame.opcode, &frame.body)?;
+                        let check = LoadingValues::from_player(&updated)?;
+                        if actor == self.actor_id {
+                            expected = check;
+                        }
+                        tickets.push((actor, member.clone(), updated, frame));
+                    }
+                }
+            }
+            if let Some(seat) =
+                crate::stamina::charge_in(&tx, &store.guild_rules, &recipients, true)?
+            {
+                frames.push(Frame {
+                    kind: 1,
+                    opcode: dnf_protocol::town::START_GAME,
+                    body: vec![0, 0x16, seat],
+                });
+                return Ok(reject(0x16));
+            }
+            tx.commit()?;
+            for (actor, member, data, frame) in tickets {
+                if party.is_some() {
+                    store
+                        .parties
+                        .publish_progress(actor, member, data, &[frame], &mut store.town);
+                } else {
+                    store.parties.slots_changed(actor, &data);
+                    self.loading_data = Some(data);
+                    frames.push(frame);
+                }
+            }
+            if party.is_some() {
+                store.parties.sync_progress(self);
+            }
+        }
+        // 全部验证通过后才注销街道可见性，拒绝不会把玩家移出城镇。
+        if let Some(party) = party {
+            let seats=party.members;
+            store.parties.load(party, entry, combat, &notifications)?;
+            for actor in seats.into_iter().flatten(){store.close_shop(actor);}
+            return Ok(SelectDungeonReply::Accepted);
+        }
+        // 先通知异区申请者，再撤销街道视野。频道名册和跨区域队列必须保留到返回选角。
+        store.close_shop(self.actor_id);
+        store.parties.leave_town(self.actor_id, &store.town, false);
+        store.town.leave(self.actor_id, None);
+        self.area = None;
+        self.selecting_dungeon = None;
+        self.pending_entry = None;
+        self.dungeon = Some(Instance {
+            entry,
+            expected,
+            combat,
+        });
+        frames.extend(notifications);
+        Ok(SelectDungeonReply::Accepted)
+    }
+
+    /// 只有当前角色本次首房的一次有效确认可以生成无正文的通知 30。
+    pub(super) fn finish_loading(&mut self, body: &[u8]) -> Result<Frame> {
+        let instance = self
+            .dungeon
+            .as_mut()
+            .context("FINISH_LOADING outside dungeon")?;
+        let request = FinishLoading::parse(body)?;
+        ensure!(
+            instance
+                .expected
+                .mask(&request)
+                .is_some_and(|m| *self.loading_mask.get_or_insert(m) == m),
+            "dungeon loading values differ"
+        );
+        instance
+            .combat
+            .started
+            .get_or_insert_with(std::time::Instant::now);
+        instance.entry.release_loading()
+    }
+}
+
+/// 材料消耗与附魔共用同一组带旧编号和旧数量的条件写入；任一槽冲突由外层回滚。
+pub(super) fn consume_stacks(
+    tx: &rusqlite::Transaction<'_>,
+    id: i64,
+    data: &PlayerData,
+    rows: &[dnf_protocol::inventory::Material],
+) -> Result<bool> {
+    for item in rows {
+        let old = data.inventory.spaces[&0][&item.slot].additional;
+        let changed = if old == item.amount {
+            tx.execute("DELETE FROM character_items WHERE character_id=?1 AND space=0 AND slot=?2 AND item_id=?3 AND additional=?4 AND (expires_at=0 OR expires_at>unixepoch())",rusqlite::params![id,item.slot,item.id,old])?
+        } else {
+            tx.execute("UPDATE character_items SET additional=additional-?5 WHERE character_id=?1 AND space=0 AND slot=?2 AND item_id=?3 AND additional=?4 AND (expires_at=0 OR expires_at>unixepoch())",rusqlite::params![id,item.slot,item.id,old,item.amount])?
+        };
+        if changed != 1 {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}

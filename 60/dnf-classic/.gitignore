@@ -1,0 +1,12 @@
+/target/
+/.venv/
+/config/sources.local.json
+/config/npk-maintenance.local.json
+/artifacts/
+/runtime/
+__pycache__/
+*.pyc
+/dnf-client/*
+!/dnf-client/native/
+/dnf-client/native/*
+!/dnf-client/native/ui-numbered-override.str

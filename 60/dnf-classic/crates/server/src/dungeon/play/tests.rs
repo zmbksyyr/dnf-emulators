@@ -1,0 +1,746 @@
+//! 直接以本地普通 MAP 校验房间、领主条件、掉落表与结算输入，键盘回放另见 Python。
+use super::*;
+use dnf_pvf::{
+    Archive, KeyMaterial, appearance::numbered_paths, town::dungeon::BossRoomEntranceCondition,
+};
+use std::{collections::BTreeSet, path::Path};
+
+/// 使用与正式服务相同的脚本，不依赖运行中的服务或玩家数据库。
+fn archive() -> Result<Archive> {
+    Archive::open(
+        Path::new(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../dnf-client/Script.pvf"
+        )),
+        &KeyMaterial::default(),
+    )
+}
+
+/// 在普通布局中检查每个候选的服务端分配，不把 AI 角色充作已经可击杀的 MOB 领主。
+#[test]
+fn ordinary_rooms() -> Result<()> {
+    let pvf = archive()?;
+    let maps = MapCatalog::load(&pvf)?;
+    let mut rewards = RewardRules::load(&pvf)?;
+    let mut checked = BTreeSet::new();
+    let mut apc_boss = BTreeSet::new();
+    let mut layouts = 0;
+    for id in numbered_paths(&pvf.read("worldmap/worldmap.lst")?)?.into_keys() {
+        let world = WorldMap::load(&pvf, id.try_into()?)?;
+        for d in world
+            .visible_dungeons(&pvf, |_| false)?
+            .into_iter()
+            .filter(|d| d.normal_entry)
+        {
+            let request = SelectDungeon {
+                dungeon_index: d.id.try_into()?,
+                dungeon_difficulty: 0,
+                mode: 0,
+            };
+            let level = d.minimum_required_level.try_into()?;
+            let choose = || DungeonEntry::select(&pvf, &world, level, request.clone());
+            let template = choose()?;
+            for (i, maze) in template
+                .script()
+                .mazes
+                .iter()
+                .enumerate()
+                .filter(|(_, m)| m.quest_connection.is_none())
+            {
+                for &[x, y] in &maze.boss_map {
+                    layouts += 1;
+                    let mut entry = choose()?;
+                    let info = DungeonInfo {
+                        dungeon_index: request.dungeon_index,
+                        dungeon_difficulty: 0,
+                        maze_index: i.try_into()?,
+                        boss_position: [x.try_into()?, y.try_into()?],
+                        seal_door_position: [0; 2],
+                    };
+                    entry.notify(&pvf, &maps, &Notification::DungeonInfo(info).frame()?)?;
+                    let layout = entry.layout().unwrap();
+                    let mut run = Combat::default();
+                    let start = layout.starts[0].0;
+                    run.plan_hunts(&entry, &maps, start)?;
+                    if let Some(BossRoomEntranceCondition::HuntMonster(rules)) =
+                        &entry.script().boss_room_entrance_condition
+                    {
+                        for &[id, count, _] in rules {
+                            assert_eq!(
+                                run.hunts.values().flatten().filter(|&&v| v == id).count(),
+                                count as usize
+                            );
+                        }
+                        assert!(
+                            !run.hunts.contains_key(&start)
+                                && !run.hunts.contains_key(&layout.info.boss_position)
+                        );
+                    }
+                    for room in &layout.rooms {
+                        for &map in &room.maps {
+                            let data = &maps.maps[&map].map.dungeon;
+                            let monsters = run.spawn(&entry, &maps, map, 1, room.position)?;
+                            let required = run.hunts.get(&room.position).map_or(0, Vec::len);
+                            assert_eq!(monsters.len(), data.monsters.len() + required + data.ai_characters.len());
+                            if room.position == layout.info.boss_position && run.alive.values().any(|m|m.monster_type==8) {
+                                assert!(
+                                    data.ai_characters
+                                        .iter()
+                                        .any(|row| row.monster_type.kind == "[boss]")
+                                );
+                                apc_boss.insert(map);
+                            }
+                            for m in &monsters {
+                                let index=if m.is_apc(){data.ai_characters[usize::from(m.list_index)].index}
+                                  else{data.placement(m.list_index).unwrap().index};
+                                assert_eq!(index,i32::from(m.monster_index));
+                                if m.role()==3 && run.alive.contains_key(&m.monster_unique_id){assert!(run.bosses.contains_key(&m.monster_unique_id));}
+                                assert_eq!(
+                                    run.alive.contains_key(&m.monster_unique_id),
+                                    data.hostile_row(m.list_index,m.is_apc())
+                                );
+                            }
+                            if !checked.insert(map) {
+                                continue;
+                            }
+                            let mut kills = [0; 4];
+                            for m in run.alive.values() {
+                                let row = data.drop_counts(m.list_index,m.is_apc()).unwrap();
+                                kills[usize::from(m.role())] += 1;
+                                rewards.experience(
+                                    &entry,
+                                    level,
+                                    1,
+                                    m.monster_level,
+                                    Some(m),
+                                    1,
+                                )?;
+                                rewards.drops(
+                                    &pvf,
+                                    m,
+                                    &entry,
+                                    row,
+                                    1,
+                                    &mut run.next_drop,
+                                )?;
+                            }
+                            if !run.bosses.is_empty() {
+                                rewards.settle(&entry, level, 1, 0, 0, kills)?;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert_eq!((layouts, checked.len()), (69, 821));
+    assert_eq!(apc_boss, BTreeSet::from([7027, 7028, 7029, 7030, 16009]));
+    Ok(())
+}
+
+/// 枚举含隐藏图的全部脚本目标；实际开图、入场和难度另由 test_career_dungeons 走频道验证。
+#[test]
+fn career_targets() -> Result<()> {
+    use dnf_pvf::quest::{ClearCondition, ClearResult, Objective, Quest, QuestEvent};
+    let pvf = archive()?;
+    let maps = MapCatalog::load(&pvf)?;
+    let mut enemies = BTreeSet::new();
+    let mut rooms = BTreeSet::new();
+    let mut dungeons = BTreeSet::new();
+    for id in numbered_paths(&pvf.read("worldmap/worldmap.lst")?)?.into_keys() {
+        let world = WorldMap::load(&pvf, id.try_into()?)?;
+        for d in world
+            .visible_dungeons(&pvf, |_| true)?
+            .into_iter()
+            .filter(|d| d.normal_entry)
+        {
+            let index = u16::try_from(d.id)?;
+            let level = u8::try_from(d.minimum_required_level)?;
+            if !dungeons.insert(index) {
+                continue;
+            }
+            let request = SelectDungeon {
+                dungeon_index: index,
+                dungeon_difficulty: 3,
+                mode: 0,
+            };
+            let select = || DungeonEntry::select(&pvf, &world, level, request.clone());
+            let template = select()?;
+            for (i, maze) in template.script().mazes.iter().enumerate() {
+                if maze.quest_connection.is_some() {
+                    continue;
+                }
+                for &[x, y] in &maze.boss_map {
+                    let mut entry = select()?;
+                    let info = DungeonInfo {
+                        dungeon_index: index,
+                        dungeon_difficulty: 3,
+                        maze_index: i.try_into()?,
+                        boss_position: [x.try_into()?, y.try_into()?],
+                        seal_door_position: [0; 2],
+                    };
+                    entry.notify(&pvf, &maps, &Notification::DungeonInfo(info).frame()?)?;
+                    let layout = entry.layout().unwrap();
+                    let mut run = Combat::default();
+                    run.plan_hunts(&entry, &maps, layout.starts[0].0)?;
+                    for rule in &layout.quest_rooms {
+                        assert_ne!(rule.position, layout.info.boss_position);
+                        assert!(layout.rooms.iter().all(|r| !r.maps.contains(&rule.map)));
+                        run.spawn(&entry, &maps, rule.map, 1, rule.position)?;
+                        rooms.insert((rule.quest, u32::from(rule.map)));
+                    }
+                    for room in &layout.rooms {
+                        for &map in &room.maps {
+                            run.spawn(&entry, &maps, map, 1, room.position)?;
+                            for m in run.alive.values() {
+                                enemies.insert((
+                                    index,
+                                    u32::from(m.monster_index),
+                                    if m.is_apc() { 2 } else { 1 },
+                                ));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let mut counts = [0; 4];
+    let mut absent = BTreeSet::new();
+    for (key, q) in Quest::catalog(&pvf)? {
+        if !matches!(q.definition.job_change, Some(1 | 2)) {
+            continue;
+        }
+        let kills = || {
+            enemies
+                .iter()
+                .map(|&(dungeon, enemy, enemy_type)| QuestEvent::Killed {
+                    dungeon,
+                    difficulty: 3,
+                    enemy,
+                    enemy_type,
+                })
+        };
+        match &q.objective {
+            Objective::Hunt(rows) => {
+                counts[0] += 1;
+                let mut remaining = q.objective.initial_progress();
+                for event in kills() {
+                    loop {
+                        let next = event.advance(&q.objective, remaining);
+                        if next == remaining {
+                            break;
+                        }
+                        remaining = next;
+                    }
+                }
+                for (i, row) in rows.iter().enumerate() {
+                    if remaining >> (i * 9) & 511 != 0 {
+                        absent.insert((key, "hunt", row.enemy));
+                    }
+                }
+            }
+            Objective::ConditionUnderClear {
+                dungeon, condition, ..
+            } => {
+                counts[1] += 1;
+                let dungeon = u16::try_from(*dungeon)?;
+                let mut result = ClearResult {
+                    dungeon,
+                    difficulty: 3,
+                    elapsed_ms: 0,
+                    revivals: Some(0),
+                    members: 1,
+                    hits: Some(0),
+                    technique: None,
+                    style: None,
+                    rank: None,
+                };
+                match *condition {
+                    ClearCondition::Party(n) => {
+                        result.members = 0;
+                        assert!(!q.objective.cleared(result));
+                        result.members = 2;
+                        assert_eq!(q.objective.cleared(result), n != 1);
+                        result.members = 1;
+                    }
+                    ClearCondition::Rank(n) => result.rank = Some(n),
+                    ClearCondition::Technique(n) => result.technique = Some(n),
+                    ClearCondition::Style(n) => result.style = Some(n),
+                    _ => {}
+                }
+                if !dungeons.contains(&dungeon) || !q.objective.cleared(result) {
+                    absent.insert((key, "clear", dungeon.into()));
+                }
+            }
+            Objective::ClearMap { map, .. } => {
+                counts[2] += 1;
+                if !rooms.contains(&(key, *map)) {
+                    absent.insert((key, "map", *map));
+                }
+            }
+            _ => {}
+        }
+        if !q.definition.monster_items.is_empty() {
+            counts[3] += 1;
+            let supported: BTreeSet<_> = kills()
+                .flat_map(|event| event.drops(&q.definition))
+                .filter(|row| row[1] > 0 && row[2] > 0 && row[3] != 0)
+                .map(|row| row[0])
+                .collect();
+            for row in &q.definition.monster_items {
+                if !supported.contains(&row[3]) {
+                    absent.insert((key, "drop", row[3].try_into()?));
+                }
+            }
+        }
+    }
+    assert_eq!(counts, [40, 35, 1, 39]);
+    assert!(absent.is_empty(), "未匹配到怪物或地图 {absent:?}");
+    Ok(())
+}
+
+/// 四条不复活任务只接受实际采集且为零的共享次数，不能用未知值通过。
+#[test]
+fn clear_without_revival() -> Result<()> {
+    use dnf_pvf::quest::{ClearCondition, ClearResult, Objective, Quest};
+    let quests = Quest::catalog(&archive()?)?;
+    let mut checked = Vec::new();
+    for (key, q) in quests {
+        let Objective::ConditionUnderClear {
+            dungeon,
+            difficulty,
+            condition: ClearCondition::NoRevival,
+        } = q.objective else {
+            continue;
+        };
+        let mut result = ClearResult {
+            dungeon: dungeon.try_into()?,
+            difficulty: difficulty.max(0).try_into()?,
+            elapsed_ms: 0,
+            revivals: None,
+            members: 1,
+            hits: None,
+            technique: None,
+            style: None,
+            rank: None,
+        };
+        assert!(!q.objective.cleared(result));
+        let mut combat = Combat::default();
+        result.revivals = Some(combat.revivals);
+        assert!(q.objective.cleared(result));
+        combat.dead.insert(2);
+        combat.revive(1, 2);
+        assert_eq!(combat.coins_by_actor.get(&1), Some(&1));
+        assert!(!combat.dead.contains(&2));
+        result.revivals = Some(combat.revivals);
+        assert!(!q.objective.cleared(result));
+        checked.push(key);
+    }
+    assert_eq!(checked, [414, 920, 1001, 4423]);
+    Ok(())
+}
+
+/// 逐个展开护送迷宫，验证起始地图中的角色阵营与终点地图均可达，且生成编号保留模板。
+#[test]
+fn escort_mazes() -> Result<()> {
+    use dnf_pvf::quest::{Objective, Quest};
+    let pvf = archive()?;
+    let maps = MapCatalog::load(&pvf)?;
+    let quests = Quest::catalog(&pvf)?;
+    let mut checked = BTreeSet::new();
+    for id in numbered_paths(&pvf.read("worldmap/worldmap.lst")?)?.into_keys() {
+        let world = WorldMap::load(&pvf, id.try_into()?)?;
+        for d in world.visible_dungeons(&pvf, |_| true)? {
+            let script = dnf_pvf::town::dungeon::DungeonScript::load(&pvf, d.id.try_into()?)?;
+            for (i, maze) in script.mazes.iter().enumerate() {
+                let Some((0, key, Some(min))) = maze.quest_connection else {
+                    continue;
+                };
+                let Some(q) = quests.get(&u16::try_from(key)?) else {
+                    continue;
+                };
+                let Objective::ClearMap {
+                    map,
+                    escort: Some(template),
+                } = q.objective
+                else {
+                    continue;
+                };
+                let request = SelectDungeon {
+                    dungeon_index: d.id.try_into()?,
+                    dungeon_difficulty: min.max(0).try_into()?,
+                    mode: 0,
+                };
+                for &[x, y] in &maze.boss_map {
+                    let mut entry = DungeonEntry::select(&pvf, &world, 60, request.clone())
+                        .with_context(|| format!("quest {key} dungeon {}", d.id))?;
+                    let info = DungeonInfo {
+                        dungeon_index: request.dungeon_index,
+                        dungeon_difficulty: request.dungeon_difficulty,
+                        maze_index: i.try_into()?,
+                        boss_position: [x.try_into()?, y.try_into()?],
+                        seal_door_position: [0; 2],
+                    };
+                    entry.notify(&pvf, &maps, &Notification::DungeonInfo(info).frame()?)?;
+                    let layout = entry.layout().unwrap();
+                    let mut run = Combat::default();
+                    let mut target = false;
+                    for room in &layout.rooms {
+                        for &index in &room.maps {
+                            target |= u32::from(index) == map;
+                            run.spawn(&entry, &maps, index, 1, room.position)?;
+                        }
+                    }
+                    assert!(target, "missing target {key}");
+                    assert!(
+                        run.companions
+                            .iter()
+                            .any(|uid| u32::from(run.map_apcs[uid]) == template),
+                        "missing escort {key}"
+                    );
+                    checked.insert(key);
+                }
+            }
+        }
+    }
+    assert_eq!(checked.len(), 10, "{checked:?}");
+    Ok(())
+}
+
+/// 使用真实 STK 分类和槽上限验证同一物品累计、满栏拒收和地面记录保留。
+#[test]
+fn pickup_stack() -> Result<()> {
+    let pvf = archive()?;
+    let db = rusqlite::Connection::open_in_memory()?;
+    db.execute_batch("CREATE TABLE characters(character_id INTEGER PRIMARY KEY); INSERT INTO characters VALUES(1);")?;
+    crate::player_store::schema(&db)?;
+    let mut rules = RewardRules::load(&pvf)?;
+    // 洛兰哥布林 [item] 中的材料。
+    let index = 3015;
+    assert!(rules.register(&pvf, index)?);
+    let dest = &rules.slots[&index].0;
+    let (first, last, limit) = (dest.slots.start, dest.slots.end - 1, dest.stack_limit);
+    let mut run = Combat {
+        rules: Some(rules),
+        ..Default::default()
+    };
+    let mut updates = vec![];
+    let seats = [Some((1, 1)), None, None, None];
+    for uid in 1..=3 {
+        run.ground.insert(
+            uid,
+            (
+                [1, 0],
+                GroundItem {
+                    uid,
+                    index,
+                    additional: 1,
+                    durability: 0,
+                    enhance: 0,
+                    value: 0,
+                    owner: u16::MAX,
+                },
+            ),
+        );
+        assert_eq!(
+            run.pickup(uid, [0, 1], 1, &db, seats, &mut updates)?
+                .unwrap_err(),
+            0x15
+        );
+        if uid < 3 {
+            assert!(
+                run.pickup(uid, [1, 0], 1, &db, seats, &mut updates)?
+                    .is_ok()
+            );
+            assert_eq!(
+                run.pickup(uid, [1, 0], 1, &db, seats, &mut updates)?
+                    .unwrap_err(),
+                0x15
+            );
+        }
+    }
+    let row: (u16, u32) = db.query_row("SELECT slot,additional FROM character_items", [], |r| {
+        Ok((r.get(0)?, r.get(1)?))
+    })?;
+    assert_eq!(row, (first, 2));
+    for slot in first..=last {
+        db.execute("INSERT OR REPLACE INTO character_items(character_id,space,slot,item_id,additional) VALUES(1,0,?1,?2,?3)",rusqlite::params![slot,index,limit])?;
+    }
+    assert_eq!(
+        run.pickup(3, [1, 0], 1, &db, seats, &mut updates)?
+            .unwrap_err(),
+        4
+    );
+    assert!(run.ground.contains_key(&3));
+    assert_eq!(updates.len(), 2);
+    Ok(())
+}
+
+/// 第二席空缺，第三席拾取。最后一席余额达到上限时整笔回滚，重试仍能拾取同一地面 UID。
+#[test]
+fn review_party_gold() -> Result<()> {
+    let db = rusqlite::Connection::open_in_memory()?;
+    db.execute_batch(
+        "CREATE TABLE characters(character_id INTEGER PRIMARY KEY);
+        INSERT INTO characters VALUES(1),(3),(4);",
+    )?;
+    crate::player_store::schema(&db)?;
+    db.execute_batch(
+        "INSERT INTO character_progress(character_id,gold) VALUES(1,100),(3,200),(4,2147483647);",
+    )?;
+    let balance = |id: i64| {
+        db.query_row(
+            "SELECT gold FROM character_progress WHERE character_id=?1",
+            [id],
+            |row| row.get::<_, u32>(0),
+        )
+    };
+    let mut run = Combat {
+        rules: Some(RewardRules::load(&archive()?)?),
+        ..Default::default()
+    };
+    let seats = [Some((11, 1)), None, Some((33, 3)), Some((44, 4))];
+    let item = GroundItem {
+        uid: 7,
+        index: 0,
+        additional: 11,
+        durability: 0,
+        enhance: 0,
+        value: 0,
+        owner: u16::MAX,
+    };
+    run.ground.insert(7, ([0, 0], item));
+    let mut updates = vec![];
+    assert_eq!(
+        run.pickup(7, [0, 0], 33, &db, seats, &mut updates)?
+            .unwrap_err(),
+        0x15
+    );
+    assert!(updates.is_empty() && run.ground.contains_key(&7));
+    assert_eq!(
+        [balance(1)?, balance(3)?, balance(4)?],
+        [100, 200, i32::MAX as u32]
+    );
+    db.execute(
+        "UPDATE character_progress SET gold=300 WHERE character_id=4",
+        [],
+    )?;
+    let picked = run
+        .pickup(7, [0, 0], 33, &db, seats, &mut updates)?
+        .unwrap();
+    assert_eq!(picked.opcode, ITEM_PICKED);
+    assert_eq!(
+        picked.body,
+        [
+            7, 0, 33, 0, 1, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 5, 0, 0, 0, 0, 1, 3, 0, 0, 0, 0, 0, 0,
+            0, 0
+        ]
+    );
+    assert_eq!([balance(1)?, balance(3)?, balance(4)?], [103, 205, 303]);
+    assert_eq!(updates.len(), 3);
+    for ((actor, frame), (expected, gold)) in
+        updates.iter().zip([(11, 103u32), (33, 205), (44, 303)])
+    {
+        assert_eq!(*actor, expected);
+        assert_eq!(frame.opcode, dnf_protocol::inventory::UPDATE_ITEM_LIST);
+        assert_eq!(frame.body[9..13], gold.to_le_bytes());
+    }
+    assert!(
+        run.pickup(7, [0, 0], 33, &db, seats, &mut updates)?
+            .is_err()
+    );
+    assert_eq!(updates.len(), 3);
+    Ok(())
+}
+
+/// 参考服对非零比例设最低一经验，满级覆盖所有分项，组队拆分项不再累加。
+#[test]
+fn review_clear_bonuses() -> Result<()> {
+    for (level, base, members, avatar, channel, total) in [
+        (1, 3, 1, 1, 1, 5),
+        (1, 120, 2, 6, 12, 138),
+        (
+            dnf_game::character::experience::CHARACTER_LEVEL_LIMIT,
+            0,
+            2,
+            0,
+            0,
+            0,
+        ),
+    ] {
+        let mut settlement = super::super::rewards::Settlement {
+            unlocked: 0,
+            result: vec![],
+            gold: 0,
+            paid_max: 0,
+            reward: ClearReward {
+                base,
+                party: base / 2,
+                ..Default::default()
+            },
+        };
+        settlement.apply_bonuses(level, 10, true, members);
+        let reward = ClearReward::parse(&settlement.reward.body()?)?;
+        assert_eq!(
+            (reward.avatar, reward.channel, reward.total()?),
+            (avatar, channel, total)
+        );
+    }
+    Ok(())
+}
+
+/// 洛兰 108 的首行没有奖励，第二行绑道具，第三行绑怪，末行两个陷阱只留首个命中项。
+#[test]
+fn breakable_buildings() -> Result<()> {
+    use dnf_game::dungeon::buildings::Contents;
+    use rand::{SeedableRng, rngs::StdRng};
+    let pvf = archive()?;
+    let maps = MapCatalog::load(&pvf)?;
+    let world = WorldMap::load(&pvf, 1)?;
+    let entry = DungeonEntry::select(
+        &pvf,
+        &world,
+        1,
+        SelectDungeon {
+            dungeon_index: 1,
+            dungeon_difficulty: 0,
+            mode: 0,
+        },
+    )?;
+    let (&index, m) = maps
+        .maps
+        .iter()
+        .find(|(_, m)| m.path.to_ascii_lowercase().ends_with("lorien/108.map"))
+        .unwrap();
+    let mut rules = RewardRules::load(&pvf)?;
+    let mut rng = StdRng::seed_from_u64(108);
+    let (mut uid, mut next) = (10000, 0);
+    let mut found = false;
+    for seed in 0..256 {
+        let mut data = MapCreateInfo {
+            map_index: index,
+            monsters: vec![],
+            items: vec![],
+            hell_enabled: 0,
+        };
+        rules.buildings(
+            &pvf,
+            &entry,
+            &m.map.dungeon,
+            &mut data,
+            &mut uid,
+            &mut next,
+            &mut rng,
+        )?;
+        let start = StartMap {
+            position: [0, 0],
+            map_random_seed: seed,
+            dungeon_flags: 0,
+            info: MapInfo::Create(data),
+        };
+        let decoded = StartMap::parse(&Notification::StartMap(start).frame()?.body)?;
+        let bound = Contents::bind(&m.map.dungeon.special_passive_objects, &decoded, seed)?;
+        assert!(bound[0].items.is_empty());
+        if bound[1].items.is_empty() || bound[2].monsters.is_empty() || bound[5].trap.is_none() {
+            continue;
+        }
+        assert!(
+            bound[1]
+                .items
+                .iter()
+                .all(|i| i.script_line_num == 0 && i.item_unique_id > 0)
+        );
+        assert_eq!(bound[2].monsters[0].monster_index, 10);
+        assert_eq!(bound[2].monsters[0].box_index, 2);
+        assert!(matches!(bound[5].trap, Some((2600 | 2010, 1))));
+        let item = bound[1].items[0].ground();
+        let db = rusqlite::Connection::open_in_memory()?;
+        db.execute_batch("CREATE TABLE characters(character_id INTEGER PRIMARY KEY); INSERT INTO characters VALUES(1);")?;
+        crate::player_store::schema(&db)?;
+        let mut run = Combat {
+            rules: Some(rules),
+            ..Default::default()
+        };
+        let hidden = bound[2].monsters[0].clone();
+        let monster_uid = hidden.monster_unique_id;
+        run.alive.insert(monster_uid, hidden);
+        run.switch_cleared_room([0, 0], [1, 0]);
+        assert!(run.alive.is_empty());
+        run.switch_cleared_room([1, 0], [0, 0]);
+        assert!(run.alive.remove(&monster_uid).is_some());
+        run.switch_cleared_room([0, 0], [1, 0]);
+        run.switch_cleared_room([1, 0], [0, 0]);
+        assert!(run.alive.is_empty());
+        let uid = item.uid;
+        run.ground.insert(uid, ([0, 0], item));
+        let seats = [Some((1, 1)), None, None, None];
+        let mut updates = Vec::new();
+        assert!(
+            run.pickup(uid, [0, 0], 1, &db, seats, &mut updates)?
+                .is_ok()
+        );
+        assert_eq!(updates.len(), 1);
+        assert!(
+            run.pickup(uid, [0, 0], 1, &db, seats, &mut updates)?
+                .is_err()
+        );
+        found = true;
+        break;
+    }
+    assert!(found);
+    Ok(())
+}
+
+/// 所有材料与任务物品的掉落登记、有效期、满堆分配、通知及容量失败回滚。
+#[test]
+fn material_items() -> Result<()> {
+    use dnf_protocol::inventory::ItemList;
+    let pvf = archive()?;
+    let catalog = dnf_pvf::equipment::Catalog::load_runtime(&pvf)?;
+    let mut rules = RewardRules::load(&pvf)?;
+    let db = rusqlite::Connection::open_in_memory()?;
+    db.execute_batch("CREATE TABLE characters(character_id INTEGER PRIMARY KEY); INSERT INTO characters VALUES(1);")?;
+    crate::player_store::schema(&db)?;
+    let mut totals = [0; 5];
+    for (&id, stk) in &catalog.1.stackables {
+        let Some(material) = &stk.material else { continue };
+        totals[0] += 1;
+        if let Some((cost, n)) = material.need_material {
+            assert!(catalog.1.stackables.contains_key(&cost) && n > 0);
+            totals[1] += 1;
+        }
+        if material.summon_apc.is_some() { totals[2] += 1; }
+        if catalog.1.enchanter.cards.contains_key(&id) { totals[3] += 1; }
+        let allowed = rules.register(&pvf, id)?;
+        assert_eq!(allowed, stk.expiration_date.is_none(), "{id}");
+        let tx = db.unchecked_transaction()?;
+        if !allowed {
+            totals[4] += 1;
+            assert!(grant_item(&tx, 1, &rules, id, 1)?.is_none());
+            continue;
+        }
+        let dest = &rules.slots[&id].0;
+        let limit = dest.stack_limit;
+        assert_eq!(limit, stk.stack_limit.unwrap_or(1_000_000) as u32);
+        let first = dest.slots.start;
+        let add = |slot: u16, n: u32| tx.execute(
+            "INSERT INTO character_items(character_id,space,slot,item_id,additional) VALUES(1,0,?1,?2,?3)",
+            rusqlite::params![slot,id,n],
+        );
+        add(3, 1)?;
+        add(first, limit - 1)?;
+        let (slot, frame) = grant_item(&tx, 1, &rules, id, limit + 2)?.unwrap();
+        assert_eq!(slot, first);
+        let updates = ItemList::parse(&frame.body, false)?;
+        let rows = updates.items.iter().map(|i| (i.slot, i.id, i.additional)).collect::<Vec<_>>();
+        assert_eq!(rows, [(first,id,limit),(first+1,id,limit),(first+2,id,1)]);
+        for slot in first + 3..dest.slots.end { add(slot, limit)?; }
+        assert!(grant_item(&tx, 1, &rules, id, limit)?.is_none());
+        let total: u32 = tx.query_row("SELECT SUM(additional) FROM character_items", [], |r| r.get(0))?;
+        assert_eq!(total, 31 * limit + 2);
+        tx.rollback()?;
+    }
+    assert_eq!(totals, [913, 28, 1, 97, 30]);
+    Ok(())
+}

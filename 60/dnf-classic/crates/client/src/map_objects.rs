@@ -1,0 +1,443 @@
+//! MAP 被动对象的场景外观入口；只创建经过同版本 EXE 核对的初始动画附件。
+use crate::{
+    assets::Assets,
+    scene::{ControlId, Scene},
+    town::MapScene,
+};
+use anyhow::{Context, Result, ensure};
+use dnf_game::{
+    passive_object::ObjectAction,
+    passive_object::visibility::{
+        FrameBounds, ObjectScene, Transparency, transparent_on_meet_player,
+    },
+    world::PassiveObjectCollision,
+};
+use dnf_pvf::passive_object::{PassiveObjectDocument, relative};
+use dnf_pvf::town::{Layer, MapAnimation, ObjectVisuals, resolve};
+use serde::Serialize;
+
+#[derive(Clone, Debug, Serialize)]
+pub struct MapObject {
+    pub id: u32,
+    #[serde(skip)]
+    pub(crate) agit_open: bool,
+    pub path: String,
+    pub position: [i32; 3],
+    pub declaration: ObjectVisuals,
+    pub animations: Vec<MapAnimation>,
+    pub particles: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) collision: Option<PassiveObjectCollision>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) visibility: Option<ObjectVisibility>,
+    #[serde(skip)]
+    pub(crate) observer_alpha: Option<i16>,
+    #[serde(skip)]
+    pub(crate) trap: bool,
+    #[serde(skip)]
+    pub(crate) map_row: Option<u16>,
+    #[serde(skip)]
+    pub(crate) damageable: bool,
+    #[serde(skip)]
+    pub(crate) initial_height: i32,
+    #[serde(skip)]
+    pub(crate) must_be_destroyed: bool,
+}
+
+/// 状态属于物件实例，不能随每帧重建的控件或共享的 ANI 资源重置。
+#[derive(Clone, Debug, Serialize)]
+pub(crate) struct ObjectVisibility {
+    primary: usize,
+    #[serde(flatten)]
+    transparency: Transparency,
+}
+impl MapObject {
+    /// 61DC80 只在公会基地状态改变时替换门扇，模式 0 的底图始终保留。
+    pub(crate) fn sync_agit_gate(&mut self, open: bool) -> Result<()> {
+        if self.id != 690 { return Ok(()); }
+        let mode = if open { 2 } else { 1 };
+        let visible = self.declaration.string_data.iter()
+            .zip(self.declaration.int_data.as_chunks::<2>().0)
+            .filter(|(_, row)| row[0] == 0 || row[0] == mode);
+        if self.agit_open == open { return Ok(()); }
+        self.animations = visible.map(|(motion,_)| Ok(MapAnimation {
+            path: resolve(&self.path, motion)?,
+            layer: self.declaration.layer,
+            position: self.position,
+        })).collect::<Result<_>>()?;
+        self.agit_open = open;
+        Ok(())
+    }
+
+    /// 按 MAP 登记的可受击对象和机关交给房间时钟，通道等额外附件没有原始行号。
+    pub(crate) fn dynamic(&self) -> bool {
+        self.map_row.is_some()
+            && (self.trap || self.damageable || dnf_game::passive_object::breakable::gate_keeper(self.id))
+    }
+    /// 区域内全部对象共用一份 passiveobject.lst，地图中没有对象时无需解析。
+    pub fn load_area(assets: &mut Assets, rows: &[[i32; 4]]) -> Result<Vec<Self>> {
+        Self::load_in_scene(assets, rows, ObjectScene::default())
+    }
+    /// 4AC73C 在加载动画、攻击信息和通行属性前判定活动限制。
+    pub(crate) fn load_in_scene(
+        assets: &mut Assets,
+        rows: &[[i32; 4]],
+        scene: ObjectScene,
+    ) -> Result<Vec<Self>> {
+        if rows.is_empty() {
+            return Ok(Vec::new());
+        }
+        let paths = dnf_pvf::appearance::numbered_paths(
+            &assets.pvf.read("passiveobject/passiveobject.lst")?,
+        )?;
+        let mut objects = Vec::with_capacity(rows.len());
+        for (ordinal, &row) in rows.iter().enumerate() {
+            let id = row[0].try_into()?;
+            let (path, doc) = PassiveObjectDocument::load_indexed(&assets.pvf, id, &paths)?;
+            if !scene.admits(&doc) {
+                continue;
+            }
+            // 610BA5…610BC7 对这两段编号均跳转至 6123D8，调用 5EEBB0。
+            let mut object = if matches!(id, 0x169..=0x1f4 | 0x259..=0x278) {
+                crate::dungeon::pathgate_object(
+                    assets,
+                    id,
+                    path,
+                    doc,
+                    [row[1], row[2], row[3]],
+                    None,
+                )?
+            } else {
+                Self::create(assets, id, path, doc, row)
+                    .with_context(|| format!("map object {id}"))?
+            };
+            if scene.pvp.is_some() && dnf_game::passive_object::breakable::field_object(id) {
+                object.trap = true;
+            }
+            object.map_row = Some(ordinal.try_into()?);
+            objects.push(object);
+        }
+        Ok(objects)
+    }
+    /// 5EF130 → 622030 的粒子生成器、普通 OBJ 和 ACT 按对象声明初始化。
+    pub(crate) fn create(
+        assets: &mut Assets,
+        id: u32,
+        path: String,
+        doc: PassiveObjectDocument,
+        row: [i32; 4],
+    ) -> Result<Self> {
+        let position = [row[1], row[2], row[3]];
+        let layer = doc
+            .layer
+            .as_deref()
+            .map(Layer::parse)
+            .transpose()?
+            .unwrap_or(Layer::Normal);
+        let mut animations = Vec::new();
+        let mut particles = Vec::new();
+        let mut primary = None;
+        // 610710 case 0x2B2 调用 610580，CNGuildAgitEntrance 具有独立的模式表。
+        if id == 690 {
+            ensure!(
+                doc.basic_motion.is_none(),
+                "guild entrance basic motion consumer differs"
+            );
+            ensure!(
+                doc.int_data.len() == doc.string_data.len() * 2,
+                "incomplete guild entrance animation parameters"
+            );
+
+            // 61DB00 初始关闭；61DCD0 将模式 0/1 的动画附到公共对象，模式 2 等待公会开门状态。
+            for (motion, parameters) in doc.string_data.iter().zip(doc.int_data.as_chunks::<2>().0)
+            {
+                ensure!(
+                    (0..=2).contains(&parameters[0]),
+                    "unknown guild entrance attachment mode"
+                );
+                // 当前来源路径不含变化占位符，第二参数仍完整保留，不能当作 ANI 帧号。
+                ensure!(
+                    !motion.contains('%'),
+                    "guild entrance path variation is not implemented"
+                );
+                if parameters[0] <= 1 {
+                    animations.push(MapAnimation {
+                        path: resolve(&path, motion)?,
+                        layer,
+                        position,
+                    });
+                }
+            }
+        } else if doc.basic_action.as_ref().is_some_and(|s| !s.is_empty())
+            || doc.basic_motion.as_ref().is_some_and(|s| !s.is_empty())
+        {
+            let (main, attachments) = ObjectAction::map_layers(&assets.pvf, &path, &doc)?;
+            primary = main;
+            for path in attachments {
+                animations.push(MapAnimation {
+                    path,
+                    layer,
+                    position,
+                });
+            }
+        } else if dnf_game::passive_object::breakable::breakable(id).is_none() {
+            ensure!(
+                // 仅有整数参数的对象不声明初始图像。保留其参数，不生成替代动画。
+                !doc.string_data.is_empty() || !doc.int_data.is_empty(),
+                "scene object without visual declaration"
+            );
+            for p in &doc.string_data {
+                ensure!(
+                    p.to_ascii_lowercase().ends_with(".ptl"),
+                    "unknown map object attachment"
+                );
+                particles.push(relative(&path, p)?);
+            }
+        }
+        // 4ACBBA、AE31C0 都取主体第零帧，经 AD61F0 读取裁剪上沿。
+        let initial_height = if let Some(i) = primary.filter(|_| {
+            dnf_game::passive_object::breakable::breakable(id).is_some()
+                || doc.hp_max.is_some_and(|v| v > 0)
+        }) {
+            assets
+                .animation(&animations[i].path)?
+                .frames
+                .first()
+                .context("missing object frame")?
+                .bounds(assets, 1.)?
+                .top
+        } else {
+            0
+        };
+        let collision = PassiveObjectCollision::from_document(position, &doc);
+        let must_be_destroyed = doc.must_be_destroyed();
+        let declaration = ObjectVisuals {
+            layer,
+            basic_motion: doc.basic_motion,
+            string_data: doc.string_data,
+            int_data: doc.int_data,
+            name: doc.name,
+        };
+        Ok(Self {
+            id,
+            path,
+            position,
+            declaration,
+            agit_open: false,
+            animations,
+            particles,
+            collision,
+            observer_alpha: doc.observer_alpha,
+            trap: doc.trap,
+            map_row: None,
+            initial_height,
+            damageable: doc.hp_max.is_some_and(|max| max > 0)
+                || dnf_game::passive_object::breakable::breakable(id).is_some(),
+            must_be_destroyed,
+            visibility: primary
+                .filter(|_| transparent_on_meet_player(id, doc.transparent))
+                .map(|primary| ObjectVisibility {
+                    primary,
+                    transparency: Default::default(),
+                }),
+        })
+    }
+}
+
+/// 角色生成的对象拥有独立操作编号，主体和附加层在当前场景连续安装。
+pub(crate) struct ActorObjectView {
+    pub primary: ControlId,
+    pub layers: std::ops::Range<usize>,
+    pub position: [i32; 3],
+}
+
+/// 4A6B90 只取当前主体帧，动画缺失时不以其他控件的画面代替。
+fn bounds(scene: &Scene, assets: &mut Assets, id: ControlId) -> Result<FrameBounds> {
+    let player = scene.players[id.index()]
+        .as_ref()
+        .context("missing map body animation")?;
+    player.visual().bounds(assets, player.visual_scale)
+}
+
+impl MapScene {
+    /// 4AB81A 先统计同屏本地玩家和全部物件的相交数，再由各物件将同一次统计用于颜色更新。
+    pub(crate) fn update_object_alpha(
+        &mut self,
+        scene: &mut Scene,
+        assets: &mut Assets,
+    ) -> Result<()> {
+        // 观察者可以没有可见的本地角色。先对声明覆盖的整组 ANI 应用低字节。
+        if self.object_scene.observer {
+            let mut offset = self.map.animations.len();
+            for object in &self.objects {
+                let end = offset + object.animations.len();
+                if let Some(alpha) = self.object_scene.observer_alpha(object.observer_alpha) {
+                    for id in scene.map_animations[offset..end].iter().flatten() {
+                        scene.states[id.index()].animation_alpha = Some(alpha);
+                    }
+                }
+                offset = end;
+            }
+        }
+        let Some((body, position)) = scene.local_body else {
+            return Ok(());
+        };
+        self.actor_visibility
+            .retain(|key, _| scene.actor_objects.contains_key(key));
+        if scene.actor_objects.is_empty() && !self.objects.iter().any(|o| o.visibility.is_some()) {
+            return Ok(());
+        }
+        let player = bounds(scene, assets, body)?;
+        let now = scene.elapsed_ms as u32;
+        let mut count = 0;
+        // 动作生成的物件和地图声明物件共享本地玩家及同一次相交计数。
+        for (&key, view) in &scene.actor_objects {
+            let overlap =
+                bounds(scene, assets, view.primary)?.meets(view.position, player, position);
+            self.actor_visibility
+                .entry(key)
+                .or_default()
+                .observe(now, overlap);
+            count += u32::from(overlap);
+        }
+        let mut offset = self.map.animations.len();
+        let mut pending = Vec::new();
+        for object in &mut self.objects {
+            let range = offset..offset + object.animations.len();
+            offset = range.end;
+            if self
+                .object_scene
+                .observer_alpha(object.observer_alpha)
+                .is_some()
+            {
+                continue;
+            }
+            let Some(visibility) = &mut object.visibility else {
+                continue;
+            };
+            let primary = scene.map_animations[range.start + visibility.primary]
+                .context("missing primary map animation")?;
+            let overlap = bounds(scene, assets, primary)?.meets(object.position, player, position);
+            count += u32::from(overlap);
+            visibility.transparency.observe(now, overlap);
+            pending.push((range, &mut visibility.transparency));
+        }
+        for (key, state) in &mut self.actor_visibility {
+            let alpha = state.advance(now, count);
+            for id in scene.actor_objects[key].layers.clone() {
+                scene.states[id].animation_alpha = Some(alpha);
+            }
+        }
+        for (range, state) in pending {
+            let alpha = state.advance(now, count);
+            // AD79D0 对同一实例的附加动画递归应用颜色掩码，保留原 RGB。
+            for id in &scene.map_animations[range] {
+                let id = id.context("missing map object animation")?;
+                scene.states[id.index()].animation_alpha = Some(alpha);
+            }
+        }
+        Ok(())
+    }
+}
+
+/// 51FF4C 从 MAP 行识别机关。实例和颗粒随房间一起释放，不带入下一张图。
+#[derive(Default)]
+pub(crate) struct MapTraps {
+    pub bound:bool,
+    pub minimum_required_level: Option<i32>,
+    pub contents: std::collections::BTreeMap<u16,dnf_game::dungeon::buildings::Contents>,
+    pub world: dnf_game::passive_object::ObjectWorld,
+    pub particles: dnf_game::particle_scene::ParticleScene,
+    static_collisions: Option<usize>,
+    pub field_movement: bool,
+}
+
+impl MapScene {
+    /// 首份活动对象表建立后启动机关。更新通行表时去掉已经回收的机关。
+    pub(crate) fn advance_traps(
+        &mut self,
+        pvf: &dnf_pvf::Archive,
+        now: i32,
+        scene: std::sync::Arc<[dnf_game::action::Candidate]>,
+        remote: bool,
+        controller: Option<(u8, &mut dnf_game::passive_object::ObjectWorld)>,
+    ) -> Result<()> {
+        use dnf_game::passive_object::ObjectDefinition;
+        let Some(traps) = &mut self.traps else {
+            return Ok(());
+        };
+        traps.world.install_map_control(scene, remote);
+        if traps.static_collisions.is_none() {
+            let mut definitions = std::collections::BTreeMap::new();
+            for o in self.objects.iter().filter(|o| o.dynamic()) {
+                let d = match definitions.entry(o.id) {
+                    std::collections::btree_map::Entry::Occupied(e) => e.into_mut(),
+                    std::collections::btree_map::Entry::Vacant(e) => {
+                        e.insert(std::sync::Arc::new(ObjectDefinition::load(pvf, o.id)?))
+                    }
+                };
+                traps.field_movement |= matches!(o.id, 269 | 1020 | 1008..=1013);
+                let row = o.map_row.context("missing MAP object ordinal")?;
+                traps.world.create_stationary(
+                    d.clone(),
+                    o.position,
+                    true,
+                    if dnf_game::passive_object::breakable::breakable(o.id)
+                        == Some(dnf_game::passive_object::breakable::Breakable::Bunker)
+                    {
+                        traps.minimum_required_level.context("missing dungeon minimum level for bunker")?
+                    } else {
+                        0
+                    },
+                    now,
+                    (dnf_protocol::peer::MAP_OBJECT_NETWORK, Some(row)),
+                )?;
+                let instance = traps
+                    .world
+                    .instances
+                    .last_mut()
+                    .context("missing MAP instance")?;
+                instance.bind_map_geometry(o.initial_height, traps.contents.get(&row));
+                if let Some(binding) = traps.contents.get_mut(&row) {
+                    binding.height = o.initial_height;
+                    if let Some((index, level)) = binding.trap {
+                        instance.bind_trap(pvf, index, level)?;
+                    }
+                }
+            }
+            self.objects.retain(|o| !o.dynamic());
+            // 稳定的地图物件只登记一次，后续只替换末尾的动态足迹。
+            self.collision_map.passive_objects.clear();
+            self.collision_map
+                .passive_objects
+                .extend(self.objects.iter().filter_map(|o| o.collision.clone()));
+            traps.static_collisions = Some(self.collision_map.passive_objects.len());
+        }
+        traps
+            .world
+            .advance_on_map(now, [0; 3], true, Some(&self.collision_map))?;
+        if let Some((seat, actor)) = controller {
+            traps.world.update_devices(pvf, seat, actor, now)?;
+            traps.world.route_map_children(seat, actor);
+        }
+        traps.particles.advance(pvf, &mut traps.world, now)?;
+        self.refresh_map_collision();
+        Ok(())
+    }
+    /// 破坏及折返时立即重建动态足迹，避免客户端继续被已移除的木桶阻挡。
+    pub(crate) fn refresh_map_collision(&mut self) {
+        let Some(traps) = &self.traps else { return };
+        if let Some(count) = traps.static_collisions {
+            self.collision_map.passive_objects.truncate(count);
+        } else {
+            return;
+        }
+        self.collision_map.passive_objects.extend(
+            traps
+                .world
+                .instances
+                .iter()
+                .filter_map(PassiveObjectCollision::from_instance),
+        );
+    }
+}

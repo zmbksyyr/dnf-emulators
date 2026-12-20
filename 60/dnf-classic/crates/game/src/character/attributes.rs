@@ -1,0 +1,452 @@
+//! CHR 基础属性与等级成长：保留原紧凑记录、换算与最终 getter 的不同精度边界。
+use crate::numeric::truncate_i32;
+use anyhow::{Context, Result, ensure};
+use dnf_pvf::{
+    Archive,
+    character::{ATTRIBUTE_TAGS, Document},
+};
+use serde::Serialize;
+use std::collections::BTreeMap;
+
+/// 属性的整数基值和独立单精度倍率；最大 HP 采用 7A6D60 的整数→f32→乘法→CRT 顺序。
+#[derive(Clone, Copy, Debug, Serialize)]
+pub struct AttributeValue {
+    pub base: i32,
+    pub multiplier: f32,
+}
+impl Default for AttributeValue {
+    /// 原 7A3330 的普通整数属性重置为基值零、独立倍率一。
+    fn default() -> Self {
+        Self {
+            base: 0,
+            multiplier: 1.0,
+        }
+    }
+}
+impl AttributeValue {
+    /// 原 BD3B00 与装备整数安装保留 i32 回绕，直到最终 getter 才转换为单精度。
+    pub fn add_base(&mut self, value: i32) {
+        self.base = self.base.wrapping_add(value);
+    }
+
+    /// 对应原整数属性 getter；乘法不提前写回 f32。
+    pub fn integer(self) -> i32 {
+        truncate_i32(f64::from(self.base as f32) * f64::from(self.multiplier))
+    }
+}
+
+/// 全职业共用的属性所有者；初始声明与成长后的运行时值分开，缺省值来自原初始化。
+#[derive(Clone, Debug, Serialize)]
+pub struct CharacterAttributes {
+    pub declarations: BTreeMap<String, f64>,
+    pub level: i8,
+    pub stamina: u8,
+    pub grow_type: u8,
+    #[serde(skip)]
+    pub(crate) pvp: Option<[f32; 13]>,
+    #[serde(skip)]
+    reference_scales: [f32; 2],
+    values: BTreeMap<String, AttributeValue>,
+    #[serde(skip)]
+    pub(super) status_modifiers: super::active_status::StatusModifiers,
+    #[serde(skip)]
+    pub(super) hp_changes: Vec<(dnf_pvf::equipment::HpChange, f32)>,
+    #[serde(skip)]
+    pub status_control: super::active_status::StatusControl,
+    pub jump_speed: i32,
+    pub weapon_attack: [AttributeValue; 2],
+    /// 5B07B8、5B08BE 写属性组 +360/+370。面板与独立攻击对象分别取值。
+    pub attack_bonus_percent: [i32; 2],
+    pub equipment_defense: [AttributeValue; 2],
+    pub armor_ignore_attack: [i32; 2],
+    pub armor_ignore_defense: [i32; 2],
+    pub defense_bonus_percent: [i32; 2],
+    pub flat_reduction: [f32; 2],
+    #[serde(skip)]
+    pub back_critical_hit: [f32; 2],
+    pub critical_hit: [f32; 2],
+    pub hit_rate: f32,
+    /// +338 与 +340 分开，前者进入 STUCK 分派，后者是面板命中率。
+    pub stuck_on_attack: f32,
+    /// 4BD0E0 背击时单独读取 +348，破招状态下的点数则先合入 +150。
+    #[serde(skip)]
+    pub(crate) back_stuck: f32,
+    #[serde(skip)]
+    pub(crate) counter_stuck: i32,
+    /// 装备 [stuck] 的面板汇总；实际 ATK +108 由装备来源在安装时逐条追加。
+    pub equipment_stuck: f32,
+    pub elemental_damage: [AttributeValue; 4],
+    pub hit_stun: AttributeValue,
+    pub exorcism: i32,
+}
+impl CharacterAttributes {
+    /// B1BB24 登记本人等级，4DE3C0 用满体力重算，4BDF40 在装备和附加状态之前修正四维。
+    pub fn from_pvp(
+        doc: &Document,
+        level: i8,
+        growth: u8,
+        raw: Option<&[u8]>,
+        table: &dnf_pvf::parameter::PvpEqualization,
+    ) -> Result<Self> {
+        use super::attribute_record::AttributeRecord;
+        let record = match raw {
+            Some(bytes) => AttributeRecord::from_wire(bytes)?,
+            None => AttributeRecord::for_level(doc, level, growth)?,
+        };
+        let mut result = Self::from_record(doc, level, growth, &record, 100)?;
+        let row = table.row(level.into());
+        result.set_base("[hp max]", record.scaled_hp(row[2]))?;
+        for (&tag, &scale) in ATTRIBUTE_TAGS[2..6].iter().zip(&row[3..7]) {
+            let base = result.get(tag)?.base;
+            result.set_base(tag, truncate_i32(f64::from(base as f32) * f64::from(scale)))?;
+        }
+        result.pvp = Some(row);
+        let reference = table.row(table.reference_level);
+        result.reference_scales = [reference[2], reference[12]];
+        Ok(result)
+    }
+
+    /// 45B7EE、45E94E 和 5B0EBC、5B0F97 的固定上限追加使用基准等级，百分比另行累加。
+    pub(super) fn add_flat_maximum(&mut self, tag: &str, value: f64) -> Result<()> {
+        let scale = self.reference_scales[usize::from(tag == "[mp max]")];
+        self.add_base(tag, truncate_i32(value * f64::from(scale)))
+    }
+
+    /// 44ABC0 未登记决斗等级的对象沿用单位倍率。
+    pub fn scaling(&self, column: usize) -> f64 {
+        self.pvp.as_ref().map_or(1., |row| f64::from(row[column]))
+    }
+
+    /// 旧详情只保留体力，等级和转职取最新进度；普通情况以完整网络记录为准。
+    pub fn from_session(
+        doc: &dnf_pvf::character::Document,
+        character: &dnf_protocol::Character,
+        details: &dnf_protocol::player::CharacterDetails,
+        stats_outdated: bool,
+    ) -> Result<CharacterAttributes> {
+        let level = character.level.try_into()?;
+        let growth = character.grow_type();
+        if stats_outdated {
+            let stamina = *details.stats.raw.get(82).context("missing stamina")?;
+            CharacterAttributes::from_level_with_stamina(doc, level, growth, stamina)
+        } else {
+            CharacterAttributes::from_wire(doc, level, growth, &details.stats.raw)
+        }
+    }
+
+
+    /// 公共整数能力追加使用同一回绕加法，不经过浮点暂存或读回面板。
+    pub fn add_base(&mut self, tag: &str, value: i32) -> Result<()> {
+        self.values
+            .get_mut(&tag.to_ascii_lowercase())
+            .with_context(|| format!("unknown character attribute: {tag}"))?
+            .add_base(value);
+        Ok(())
+    }
+
+    /// 读取指定职业的真实 CHR；不按职业名构造属性或套用成长值。
+    pub fn load_initial(archive: &Archive, path: &str) -> Result<Self> {
+        Self::from_initial(&Document::parse(&archive.read(path)?)?)
+    }
+    /// 对应初始段装载；不把此入口用作账号等级成长、装备或模式修正。
+    pub fn from_initial(document: &Document) -> Result<Self> {
+        Self::from_level(document, 1, 0)
+    }
+    /// 公共等级属性装载；成长在 CHR 原紧凑记录中计算，转职编号不写入职业模块特判。
+    pub fn load_level(archive: &Archive, path: &str, level: i8, grow_type: u8) -> Result<Self> {
+        Self::from_level(&Document::parse(&archive.read(path)?)?, level, grow_type)
+    }
+    /// 对应原 4D429E..4D4456→4DD440→4DE3C0；不叠加账号奖励、装备、异常或模式修正。
+    pub fn from_level(document: &Document, level: i8, grow_type: u8) -> Result<Self> {
+        Self::from_level_with_stamina(document, level, grow_type, 100)
+    }
+    /// 4D4F64 以修正后的紧凑记录进入与玩家相同的基础属性换算。
+    pub(crate) fn from_apc(
+        archive: &Archive,
+        level: i8,
+        profile: &dnf_pvf::monster::ai::character::Profile,
+    ) -> Result<Self> {
+        let (_, doc) = Document::for_job(archive, profile.identity.job)?;
+        let record = super::attribute_record::AttributeRecord::for_apc(&doc, level, profile)?;
+        Self::from_record(&doc, level, profile.identity.growth, &record, 100)
+    }
+
+    /// 在更新后的成长记录上应用体力，避免沿用上次收到详情时的旧四维。
+    pub fn from_level_with_stamina(
+        document: &Document,
+        level: i8,
+        grow_type: u8,
+        stamina: u8,
+    ) -> Result<Self> {
+        let record =
+            super::attribute_record::AttributeRecord::for_level(document, level, grow_type)?;
+        Self::from_record(document, level, grow_type, &record, stamina)
+    }
+    /// 4DE3C0 在普通城镇和地下城读取 USERINFO1 的体力值。
+    pub fn from_wire(document: &Document, level: i8, grow_type: u8, raw: &[u8]) -> Result<Self> {
+        let record = super::attribute_record::AttributeRecord::from_wire(raw)?;
+        Self::from_record(document, level, grow_type, &record, raw[82])
+    }
+    /// CHR 成长记录和网络安装记录共用同一原换算，不另造 UI 属性公式。
+    fn from_record(
+        document: &Document,
+        level: i8,
+        grow_type: u8,
+        record: &super::attribute_record::AttributeRecord,
+        stamina: u8,
+    ) -> Result<Self> {
+        ensure!(stamina <= 100, "invalid stamina");
+        let declarations = document
+            .initial
+            .as_ref()
+            .context("CHR initial attributes missing")?
+            .values
+            .clone();
+        let values = ATTRIBUTE_TAGS
+            .iter()
+            .enumerate()
+            .map(|(index, &tag)| {
+                let base = record.base(index, stamina);
+                (
+                    tag.to_owned(),
+                    AttributeValue {
+                        base,
+                        multiplier: 1.0,
+                    },
+                )
+            })
+            .collect();
+        Ok(Self {
+            declarations,
+            pvp: None,
+            reference_scales: [1.; 2],
+            stamina,
+            status_modifiers: Default::default(),
+            hp_changes: Vec::new(),
+            status_control: Default::default(),
+            level,
+            grow_type,
+            values,
+            jump_speed: document.jump_speed.context("CHR jump speed missing")?,
+            // 原 7A3330 重置 +A8..E0、+268、+2A8..350；这些不是 CHR 四维字段。
+            weapon_attack: Default::default(),
+            attack_bonus_percent: [0; 2],
+            equipment_defense: Default::default(),
+            armor_ignore_attack: [0; 2],
+            armor_ignore_defense: [0; 2],
+            defense_bonus_percent: [0; 2],
+            flat_reduction: [0.; 2],
+            back_critical_hit: [0.; 2],
+            critical_hit: [0.; 2],
+            hit_rate: 0.,
+            stuck_on_attack: 0.,
+            back_stuck: 0.,
+            counter_stuck: 0,
+            equipment_stuck: 0.,
+            elemental_damage: Default::default(),
+            hit_stun: Default::default(),
+            exorcism: 0,
+        })
+    }
+    /// 4DE6BC 和 4DE746 以最终上限乘当前体力，再按有符号整数除百。
+    pub fn stamina_value(&self, maximum: i32) -> i32 {
+        maximum.wrapping_mul(i32::from(self.stamina)) / 100
+    }
+
+    /// 按真实标签读取属性；未知属性不能静默退化成零。
+    pub fn get(&self, tag: &str) -> Result<AttributeValue> {
+        let key = tag.to_ascii_lowercase();
+        let mut value = self
+            .values
+            .get(&key)
+            .copied()
+            .with_context(|| format!("unknown character attribute: {tag}"))?;
+        for (rule, rate) in &self.hp_changes {
+            if rule.attribute == key {
+                value.multiplier += rate;
+            }
+        }
+        Ok(self.status_modifiers.apply(&key, value))
+    }
+    /// 动作、HP、MP 等消费者共用同一个整数 getter。
+    pub fn integer(&self, tag: &str) -> Result<i32> {
+        Ok(self.get(tag)?.integer())
+    }
+    /// 原 4C43D0/4C4440/4F3110/4F3180 的四维公共读取，下界在消费者读取时钳制。
+    pub fn primary_stats(&self) -> Result<[i32; 4]> {
+        Ok([
+            self.integer("[physical attack]")?.max(-1500),
+            self.integer("[magical attack]")?.max(-1500),
+            self.integer("[physical defense]")?.max(-1500),
+            self.integer("[magical defense]")?.max(-1500),
+        ])
+    }
+    /// 原 4C94B0/4C4570/4C9520 的动作速度下限一，面板百分比另读同一倍率字段。
+    pub fn action_speed(&self, tag: &str) -> Result<i32> {
+        Ok(self.integer(tag)?.max(1))
+    }
+    /// 原 4BCCC0 的普通面板攻击与 +2E8/+300 无视防御追加分别消费，禁止重复乘四维。
+    pub fn panel_attack(
+        &self,
+        kind: usize,
+        rules: &crate::combat::damage::DamageRules,
+    ) -> Result<i32> {
+        ensure!(kind < 2, "attack kind outside native pair");
+        Ok(self
+            .normal_attack_power(kind as i32, self.weapon_attack[kind].integer(), rules)?
+            .wrapping_add(self.armor_ignore_attack[kind]))
+    }
+    /// 原 4BCE20 → 936960 的同等级说明使用公共减伤消费者，模式追加由所属场景提供。
+    pub fn defense_reduction(
+        &self,
+        kind: usize,
+        rules: &crate::combat::damage::DamageRules,
+    ) -> Result<crate::combat::defense::DefenseReduction> {
+        ensure!(kind < 2, "defense kind outside native pair");
+        Ok(crate::combat::defense::DefenseContext {
+            attack_type: kind as i32,
+            mode: if self.pvp.is_some() { 4 } else { 0 },
+            defender_level: self.level,
+            mode6_level: 0,
+            mode7_level: 0,
+            physical_defense: self.equipment_defense[0].integer().max(-1500),
+            magical_defense: self.equipment_defense[1].integer().max(-1500),
+            physical_defense_bonus: self.defense_bonus_percent[0],
+            magical_defense_bonus: self.defense_bonus_percent[1],
+            physical_flat_reduction: self.flat_reduction[0],
+            magical_flat_reduction: self.flat_reduction[1],
+            physical_level_coefficient: rules.physical_defense_level_coefficient,
+            magical_level_coefficient: rules.magical_defense_level_coefficient,
+            double_level_term: false,
+            defense_scaling: self.scaling(1),
+        }
+        .resolve())
+    }
+    /// 原 4BBFE0 将公共减伤率反算为面板防御，最大 0.99，449F70 在 f32 写回后四舍五入。
+    pub fn panel_defense(
+        &self,
+        kind: usize,
+        rules: &crate::combat::damage::DamageRules,
+    ) -> Result<i32> {
+        let reduction = self.defense_reduction(kind, rules)?;
+        let rate = (reduction.defense_rate + reduction.flat_reduction).min(0.99_f32);
+        let coefficient = if kind == 0 {
+            rules.physical_defense_level_coefficient
+        } else {
+            rules.magical_defense_level_coefficient
+        };
+        let value = (f64::from(self.level) * f64::from(rate) * f64::from(coefficient)
+            / (1.0 - f64::from(rate))) as f32;
+        Ok(truncate_i32(f64::from(value).round()).wrapping_add(self.armor_ignore_defense[kind]))
+    }
+    /// 原 4BCCC0 的普通模式、无攻击追加路径；基础攻击由对象属性来源提供，不在此装载装备。
+    /// 结果只供攻击力消费者，伤害链仍读取基础攻击与四维，不能再输入本结果而重复计算四维。
+    pub fn normal_attack_power(
+        &self,
+        attack_type: i32,
+        base_attack: i32,
+        rules: &crate::combat::damage::DamageRules,
+    ) -> Result<i32> {
+        let stats = self.primary_stats()?;
+        Ok(crate::combat::attack_power::AttackPowerContext {
+            attack_type,
+            mode: if self.pvp.is_some() { 4 } else { 0 },
+            base_attack: base_attack.max(-1500),
+            primary_stat: if attack_type == 0 { stats[0] } else { stats[1] },
+            stat_divisor: if attack_type == 0 {
+                rules.physical_strength_divisor
+            } else {
+                rules.magical_intelligence_divisor
+            },
+            bonus: self.attack_bonus_percent[usize::from(attack_type != 0)],
+            // 原 CF6C70 把公共百分比除数 +108C9A8 初始化为单精度 100。
+            bonus_divisor: 100.0,
+            stat_scaling: 1.0,
+            base_scaling: self.scaling(0),
+        }
+        .resolve())
+    }
+    /// 属性来源发生变化时替换同一份基础值；所有派生消费者随后读取本所有者，禁止缓存另一份四维。
+    pub fn set_base(&mut self, tag: &str, base: i32) -> Result<()> {
+        self.values
+            .get_mut(&tag.to_ascii_lowercase())
+            .with_context(|| format!("unknown character attribute: {tag}"))?
+            .base = base;
+        Ok(())
+    }
+    /// 45BD25..45C1B7 读取原倍率，按单精度常量换算，每条来源相加后写回单精度。
+    pub(crate) fn add_multiplier(&mut self, tag: &str, amount: f32, unit: f32) -> Result<()> {
+        let current = self
+            .values
+            .get(&tag.to_ascii_lowercase())
+            .context("missing base attribute")?
+            .multiplier;
+        self.set_multiplier(
+            tag,
+            (f64::from(current) + f64::from(amount) * f64::from(unit)) as f32,
+        )
+    }
+    /// 原属性记录拥有独立倍率；调用者必须提供已由所属机制求出的值。
+    pub fn set_multiplier(&mut self, tag: &str, multiplier: f32) -> Result<()> {
+        ensure!(
+            multiplier.is_finite(),
+            "non-finite character attribute multiplier"
+        );
+        self.values
+            .get_mut(&tag.to_ascii_lowercase())
+            .with_context(|| format!("unknown character attribute: {tag}"))?
+            .multiplier = multiplier;
+        Ok(())
+    }
+    /// 原 7A3330 重置属性存储：基值零、倍率一，移动/攻击/施放速度基值一千。
+    /// 保留脚本声明和独立的跳跃速度；此操作不修改当前 HP 或死亡标记。
+    pub fn reset_values(&mut self) {
+        self.hp_changes.clear();
+        self.status_control = Default::default();
+        self.status_modifiers = Default::default();
+        self.weapon_attack = Default::default();
+        self.attack_bonus_percent = [0; 2];
+        self.equipment_defense = Default::default();
+        self.armor_ignore_attack = [0; 2];
+        self.armor_ignore_defense = [0; 2];
+        self.defense_bonus_percent = [0; 2];
+        self.flat_reduction = [0.; 2];
+        self.back_critical_hit = [0.; 2];
+        self.critical_hit = [0.; 2];
+        self.hit_rate = 0.;
+        self.stuck_on_attack = 0.;
+        self.back_stuck = 0.;
+        self.counter_stuck = 0;
+        self.equipment_stuck = 0.;
+        self.elemental_damage = Default::default();
+        self.hit_stun = Default::default();
+        self.exorcism = 0;
+        for value in self.values.values_mut() {
+            *value = AttributeValue {
+                base: 0,
+                multiplier: 1.0,
+            };
+        }
+        for tag in ["[move speed]", "[attack speed]", "[cast speed]"] {
+            self.values
+                .get_mut(tag)
+                .expect("initialized speed attribute")
+                .base = 1000;
+        }
+    }
+    /// 重新装入同一真实初始声明；HP 是否重置由 HP 所有者决定，不在属性读取中回满。
+    pub fn reload_initial(&mut self, archive: &Archive, path: &str) -> Result<()> {
+        *self = Self::load_initial(archive, path)?;
+        Ok(())
+    }
+}
+
+/// 原 899610→乘十→f32→8FE040；正负半值均远离零，不能直接截断原声明。
+pub fn declaration_storage(value: f64) -> i32 {
+    let scaled = (value as f32 * 10.0) as f64;
+    truncate_i32(if scaled < 0.0 {
+        scaled - 0.5
+    } else {
+        scaled + 0.5
+    })
+}

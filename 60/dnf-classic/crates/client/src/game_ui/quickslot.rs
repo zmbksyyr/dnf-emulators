@@ -1,0 +1,475 @@
+//! CNRDBaseInterface 的两排技能槽。键帽控件同时提供绘制原点和原始命中区域。
+use crate::{
+    assets::Assets,
+    canvas::{Canvas, SpriteStyle},
+    layout,
+    scene::{Action, EventKind, Scene},
+};
+use anyhow::{Context, Result};
+use dnf_game::{
+    character::skill_use::SkillUseEnvironment,
+    jobs::player::PlayerCharacter,
+    skill::{SkillLevels, SkillType},
+};
+use dnf_protocol::skill::QUICK_SLOTS;
+use dnf_pvf::ui::parameters::SpriteRef;
+use serde::Serialize;
+
+const EXTENDED: &str = "interface/exskillquickslot.img";
+pub(super) const SIZE: i32 = 28;
+
+#[derive(Serialize)]
+pub(crate) struct SkillSlot {
+    pub slot: u8,
+    key: i32,
+    icon: Option<SkillIcon>,
+}
+
+#[derive(Serialize)]
+pub(super) struct SkillIcon {
+    pub(super) id: i32,
+    #[serde(flatten)]
+    pub(super) levels: SkillLevels,
+    #[serde(skip)]
+    kind: SkillType,
+    #[serde(skip)]
+    page: u8,
+    #[serde(skip)]
+    pub(super) has_command: bool,
+    normal: SpriteRef,
+    disabled: Option<SpriteRef>,
+    pub(super) command_blocked: bool,
+    duration_ms: i32,
+    remaining_ms: i32,
+}
+
+impl SkillIcon {
+    /// 561AB0 绘制图标、等级和指令封印，冷却遮罩在等级之后，键帽之前。
+    fn draw(&self, assets: &mut Assets, canvas: &mut Canvas, [x, y]: [i32; 2]) -> Result<()> {
+        let icon = self.disabled.as_ref().unwrap_or(&self.normal);
+        canvas.sprite(&assets.sprite(&icon.path, icon.frame)?, x, y);
+        super::skill_level::draw(
+            assets,
+            canvas,
+            [x, y],
+            self.levels,
+            self.kind,
+            self.disabled.is_some(),
+        )?;
+        if self.command_blocked {
+            canvas.sprite(&assets.sprite("interface/base.img", 0x9c)?, x, y);
+        }
+        draw_cool_time(
+            assets,
+            canvas,
+            [x, y],
+            [self.duration_ms, self.remaining_ms],
+        )
+    }
+}
+
+/// 483D1A、561DC6 共用 483A20 的截断高度和结束动画，负差值每 50 毫秒换一帧。
+pub(super) fn draw_cool_time(
+    assets: &mut Assets,
+    canvas: &mut Canvas,
+    position: [i32; 2],
+    [duration_ms, remaining_ms]: [i32; 2],
+) -> Result<()> {
+    let [x, y] = position;
+    if duration_ms == 0 {
+        return Ok(());
+    }
+    if remaining_ms > 0 || duration_ms == -1 {
+        let height = (i64::from(remaining_ms) * i64::from(SIZE) / i64::from(duration_ms))
+            .clamp(0, i64::from(SIZE)) as i32;
+        let mask = assets.sprite("interface/base.img", 0x54)?;
+        let old = canvas.intersect_clip([x, y, SIZE, height]);
+        canvas.sprite_styled(
+            &mask,
+            position,
+            SpriteStyle {
+                rgba: [255, 255, 255, 128],
+                ..Default::default()
+            },
+        );
+        canvas.clip(old);
+    } else if remaining_ms > -450 {
+        canvas.sprite_styled(
+            &assets.sprite("common/etc/cooltimeend.img", -remaining_ms / 50)?,
+            position,
+            SpriteStyle {
+                effect: 2,
+                ..Default::default()
+            },
+        );
+    }
+    Ok(())
+}
+
+impl super::GameUi {
+    /// 正式会话与离屏回放都从已安装的 SKL 和当前槽位生成换位顺序。
+    pub(crate) fn skill_moves(
+        &self,
+        player: &PlayerCharacter,
+        from: u8,
+        to: Option<u8>,
+    ) -> Option<Vec<[u8; 2]>> {
+        dnf_game::skill::slots::skill_moves(self.data.skill_info.as_ref()?, from, to, |id| {
+            player
+                .runtime
+                .skills
+                .skills
+                .get(&i32::from(id))
+                .map(|skill| &skill.data)
+        })
+    }
+
+    /// 正式服确认换位后和本地测试直接换位时，同步已学技能目录与输入引用。
+    pub(crate) fn move_skill_slot(
+        &mut self,
+        player: &mut PlayerCharacter,
+        slots: [u8; 2],
+    ) -> Result<()> {
+        let info = self
+            .data
+            .skill_info
+            .as_mut()
+            .context("missing SKILL_INFO")?;
+        info.swap(slots);
+        player
+            .runtime
+            .skill_input
+            .entries
+            .swap(usize::from(slots[0]), usize::from(slots[1]));
+        Ok(())
+    }
+}
+
+impl Scene {
+    /// 98C255..98C2AD 的两种指令光标指定最终状态，重复点击同一状态不能翻转。
+    pub(crate) fn apply_command_mode(&mut self, index: usize, blocked: bool) {
+        if let Some(s) = self.skill_slots.get(&index)
+            && let Some(icon) = &s.icon
+            && icon.command_blocked != blocked
+        {
+            self.emit(
+                index,
+                crate::scene::EventKind::SkillCommandToggled {
+                    slot: s.slot,
+                    skill: icon.id,
+                },
+            );
+        }
+    }
+
+    /// 98BC20、98C8C9 的图标命中面不显示键帽。透明控件只为 Scene 保存原点与所属窗口。
+    pub(super) fn panel_skill_slot(
+        &mut self,
+        assets: &mut Assets,
+        slot: u8,
+        position: [i32; 2],
+    ) -> Result<()> {
+        let id = layout::image(
+            self,
+            assets,
+            &format!("skills:slot:{slot}"),
+            layout::COMMON,
+            57,
+            position,
+        )?;
+        self.set_alpha(id, 0)?;
+        self.skill_slots.insert(
+            id.index(),
+            SkillSlot {
+                slot,
+                key: -1,
+                icon: None,
+            },
+        );
+        Ok(())
+    }
+
+    /// 封印只影响技能指令。配置写入由有账号的会话处理。
+    pub(crate) fn toggle_skill_command(
+        &mut self,
+        player: &mut PlayerCharacter,
+        slot: u8,
+        skill: i32,
+    ) -> Result<bool> {
+        let Some(blocked) = player.runtime.toggle_skill_command(slot, skill)? else {
+            return Ok(false);
+        };
+        self.audio
+            .play(if blocked { "SEAL_ON" } else { "SEAL_OFF" });
+        Ok(true)
+    }
+
+    /// A42F90 的三排槽共用 ShortCut 帧。超过 0x6A 时不画键帽，保留槽位交互。
+    pub(super) fn shortcut_key(
+        &mut self,
+        assets: &mut Assets,
+        name: &str,
+        action: usize,
+        position: [i32; 2],
+    ) -> Result<(crate::scene::ControlId, i32)> {
+        let key = i32::from(assets.options.keys.0[action]);
+        let visible = key <= 0x6a;
+        let id = layout::image(
+            self,
+            assets,
+            name,
+            "interface/option/shortcut.img",
+            if visible { key } else { 0 },
+            position,
+        )?;
+        if !visible {
+            self.set_alpha(id, 0)?;
+        }
+        Ok((id, key))
+    }
+
+    /// A4BD90 构造六个普通槽和六个扩展槽。键位取与输入同源的设置表，空位也保留键帽。
+    pub(crate) fn build_skill_slots(&mut self, assets: &mut Assets, extended: bool) -> Result<()> {
+        for (column, slot) in QUICK_SLOTS.into_iter().enumerate() {
+            let upper = column >= 6;
+            if upper && !extended {
+                break;
+            }
+            let position = [
+                378 + 30 * (column % 6) as i32,
+                if upper { 405 } else { 441 },
+            ];
+            let (id, key) =
+                self.shortcut_key(assets, &format!("hud:skill:{slot}"), 20 + column, position)?;
+            self.skill_slots.insert(
+                id.index(),
+                SkillSlot {
+                    slot,
+                    key,
+                    icon: None,
+                },
+            );
+        }
+        Ok(())
+    }
+
+    /// 每次场景重建从同一技能实例取得当前帧数据。拖动、换位和重绘均不重启冷却。
+    pub(crate) fn update_skill_slots(&mut self, player: &mut PlayerCharacter) -> Result<()> {
+        if let Some(window) = &self.skill_info {
+            window
+                .borrow_mut()
+                .bind(&player.skill_environment, &player.usage.use_counts);
+        }
+        let runtime = &player.runtime;
+        self.items.bind_actor(runtime);
+        for slot in self.skill_slots.values_mut() {
+            let Some(id) = runtime
+                .skill_input
+                .entries
+                .get(usize::from(slot.slot))
+                .copied()
+                .flatten()
+            else {
+                slot.icon = None;
+                continue;
+            };
+            let skill = runtime
+                .skills
+                .skills
+                .get(&id)
+                .context("skill slot without skill")?;
+            let Some([normal, disabled]) = skill.data.icons.as_ref() else {
+                slot.icon = None;
+                continue;
+            };
+            let insufficient = QUICK_SLOTS.contains(&slot.slot)
+                && player.usage.mp.value < player.skill_environment.mp_cost(skill)?;
+            let sprite = |(path, frame): &(String, i32)| SpriteRef {
+                path: path.clone(),
+                frame: *frame,
+            };
+            slot.icon = Some(SkillIcon {
+                id,
+                levels: skill.levels(),
+                kind: skill.data.skill_type,
+                page: dnf_game::skill::slots::panel_class(u8::try_from(id)?, &skill.data),
+                has_command: !skill.command_bindings.commands.is_empty(),
+                normal: sprite(normal),
+                disabled: insufficient.then(|| sprite(disabled)),
+                command_blocked: skill.command_blocked,
+                duration_ms: skill.cool_time_duration_ms,
+                remaining_ms: skill.remaining_cool_time(runtime.resources.now_ms),
+            });
+        }
+        Ok(())
+    }
+
+    /// 98C8E5..98C96A 教程外露出的技能栏仍可绘制空格高亮，点击和拖动由模态层拦截。
+    fn skill_slot_hover(&self, index: usize, slot: u8, rect: [i32; 4]) -> bool {
+        let Some(p) = self.pointer else { return false };
+        if !self.window_focused
+            || !crate::input::contains(rect, p)
+            || !self.window_allows_hover(index, p)
+        {
+            return false;
+        }
+        if index >= self.modal_start {
+            return true;
+        }
+        let Some(cover) = self.tutorial_cover.filter(|_| !QUICK_SLOTS.contains(&slot)) else {
+            return false;
+        };
+        let state = &self.states[cover.index()];
+        let [x, y] = state.position;
+        state
+            .size
+            .is_some_and(|[w, h]| !crate::input::contains([x, y, w, h], p))
+    }
+
+    /// A53E8F..A54000 与 4839E0。源槽捕获时隐藏技能，悬停高亮仍受窗口和模态层遮挡。
+    pub(crate) fn draw_skill_slot(
+        &mut self,
+        index: usize,
+        assets: &mut Assets,
+        canvas: &mut Canvas,
+    ) -> Result<()> {
+        let slot = &self.skill_slots[&index];
+        let position = self.states[index].position;
+        let [x, y] = position;
+        if slot.slot >= 216 {
+            canvas.sprite(&assets.sprite(EXTENDED, 0)?, x, y);
+        }
+        if let Some(icon) = &slot.icon
+            && (self.cursor_action.command().is_some() || self.pressed != Some((index, 0)))
+        {
+            icon.draw(assets, canvas, position)?;
+        }
+        let rect = [x, y, SIZE, SIZE];
+        if self.skill_slot_hover(index, slot.slot, rect) {
+            draw_slot_highlight(assets, canvas, position)?;
+        }
+        self.add_hit(index, 0, rect, Action::SkillSlot);
+        Ok(())
+    }
+
+    /// A6C1A5 用普通帧的逻辑画布中心跟随鼠标，图标只在捕获期间出现在窗口之上。
+    pub(crate) fn draw_dragged_icon(&self, assets: &mut Assets, canvas: &mut Canvas) -> Result<()> {
+        if self.cursor_action.command().is_some() {
+            return Ok(());
+        }
+        if let Some((index, _)) = self.pressed
+            && let Some([x, y]) = self.pointer
+        {
+            let sprite = if let Some(id) = self.dragged_item() {
+                let catalog = assets.equipment()?;
+                let icon = catalog.icon(id)?;
+                assets.sprite(&icon.path, icon.frame)?
+            } else if let Some(icon) = self.skill_slots.get(&index).and_then(|s| s.icon.as_ref()) {
+                assets.sprite(&icon.normal.path, icon.normal.frame)?
+            } else {
+                return Ok(());
+            };
+            canvas.sprite(&sprite, x - sprite.canvas[0] / 2, y - sprite.canvas[1] / 2);
+        }
+        Ok(())
+    }
+
+    /// 94F3A0 同时保存技能与槽号。空槽不建立捕获，不能用于反向拖走其它技能。
+    pub(crate) fn skill_source(&self, index: usize) -> Option<(u8, i32)> {
+        let slot = self.skill_slots.get(&index)?;
+        Some((slot.slot, slot.icon.as_ref()?.id))
+    }
+
+    /// 98C2C0 按当前命中的窗口与快捷栏捕获决定切页，遮挡或封印光标不触发。
+    fn shortcut_over_panel(&self, source: usize) -> Option<(u8, usize)> {
+        if !self.window_focused
+            || self.cursor_action.command().is_some()
+            || source < self.modal_start
+        {
+            return None;
+        }
+        let slot = self.skill_slots.get(&source)?;
+        if !QUICK_SLOTS.contains(&slot.slot) {
+            return None;
+        }
+        let window = &self.control_windows[self.control_window(self.hit()?.0)?];
+        let (&first, panel) = self.skill_slots.range(window.first..window.end).next()?;
+        if QUICK_SLOTS.contains(&panel.slot) || !self.window_allows_hover(first, self.pointer?) {
+            return None;
+        }
+        Some((slot.icon.as_ref()?.page, first))
+    }
+
+    /// 98C337..98C354 在悬停时就切到快捷技能所属页，重建后仍按槽号和技能号续接捕获。
+    pub(crate) fn dragged_skill_page(&self) -> Option<usize> {
+        let (page, _) = self.shortcut_over_panel(self.pressed?.0)?;
+        Some(usize::from(page))
+    }
+
+    /// 98C1B8 调 98BC20(0)，按格序将图标左上各扩四像素，命中宽高为 37。
+    fn panel_drop_slot(&self, page: u8, first: usize) -> Option<u8> {
+        let pointer = self.pointer?;
+        if dnf_game::skill::slots::panel_page(self.skill_slots[&first].slot) != Some(page) {
+            return None;
+        }
+        self.skill_slots
+            .range(first..)
+            .take(42)
+            .find_map(|(&index, slot)| {
+                let [x, y] = self.states[index].position;
+                crate::input::contains([x - 4, y - 4, 37, 37], pointer).then_some(slot.slot)
+            })
+    }
+
+    /// 仅从快捷栏放回技能窗口时允许未命中格子，由技能管理器寻找所属页的空位。
+    pub(crate) fn skill_drop(&self, source: usize, from: u8) -> Option<EventKind> {
+        let to = if let Some((page, first)) = self.shortcut_over_panel(source) {
+            self.panel_drop_slot(page, first)
+        } else {
+            Some(self.skill_slots.get(&self.hit()?.0)?.slot)
+        };
+        (to != Some(from)).then_some(EventKind::SkillSlotMoved { from, to })
+    }
+
+    /// 与图标共用当前槽的等级及封印快照，换位期间不按旧索引查找技能。
+    pub(super) fn hovered_skill(&self) -> Option<(&SkillIcon, [i32; 2])> {
+        let (index, _) = self.hit()?;
+        let icon = self.skill_slots.get(&index)?.icon.as_ref()?;
+        let point = self.pointer?;
+        self.window_allows_hover(index, point)
+            .then_some((icon, self.states[index].position))
+    }
+
+    /// 副本逐帧重建控件，只有地图和槽内技能都没变时才能继续原拖拽。
+    pub(crate) fn inherit_skill_drag(&mut self, previous: &Self) {
+        if self.path == previous.path
+            && self.window_focused
+            && self.modal_start == 0
+            && let Some((old, _)) = previous.pressed
+            && let Some(source) = previous.skill_source(old)
+            && let Some(&index) = self
+                .skill_slots
+                .keys()
+                .find(|&&i| self.skill_source(i) == Some(source))
+        {
+            self.pressed = Some((index, 0));
+        }
+    }
+}
+
+/// 原 4839E0 统一使用加法混合，在格子四侧各外扩一像素。
+pub(crate) fn draw_slot_highlight(
+    assets: &mut Assets,
+    canvas: &mut Canvas,
+    [x, y]: [i32; 2],
+) -> Result<()> {
+    canvas.sprite_styled(
+        &assets.sprite("interface/iteminventorywindow.img", 6)?,
+        [x - 1, y - 1],
+        SpriteStyle {
+            effect: 2,
+            ..Default::default()
+        },
+    );
+    Ok(())
+}

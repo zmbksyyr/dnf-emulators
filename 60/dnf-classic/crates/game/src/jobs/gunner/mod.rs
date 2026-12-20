@@ -1,0 +1,107 @@
+//! 男神枪手的构造参数、职业状态与初始技能。
+use super::{
+    JumpFrames,
+    basic::{ActionTable, Launch, initial_job},
+};
+use crate::character::state::{CharacterState, JobState};
+use anyhow::Result;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GunnerState {
+    AerialKnee,
+    NormalAttackSkill,
+}
+super::basic::job_state!(GunnerState, AerialKnee, 20, NormalAttackSkill, 28);
+pub(super) const LIFT_SHOT: i32 = 47;
+pub(super) const TABLE: ActionTable = ActionTable {
+    jump: JumpFrames {
+        start: 1,
+        fall: 7,
+        landing: 13,
+    },
+    combo: &[],
+    dash: 8,
+    death: "R_GN_DIE",
+    // 707E9D 起的职业构造字段。
+    sounds: crate::character::runtime_resources::CharacterSounds {
+        attack: "",
+        jump: "GN_JUMP",
+        back_step: "GN_BACK_STEP",
+        jump_attack: "",
+        dash_attack: "R_GN_SLIDING",
+        damage: "R_GN_DMG",
+        no_mana: "R_GN_NOMANA",
+        cool_time: "R_GN_NOMANA",
+    },
+    release: [0, 0],
+    forward: [0, 0],
+};
+initial_job!(
+    CNGunner,
+    GunnerState,
+    [super::gunner::LIFT_SHOT, 85],
+    super::gunner::enable_shooting
+);
+/// 原职业入口的技能下标、参数与 CHR 资源索引。
+pub(super) fn launch() -> Launch {
+    Launch {
+        state: CharacterState::for_job(GunnerState::AerialKnee),
+        skill: 4,
+        passive: 84,
+        arguments: &[4],
+        motion: 11,
+        attack: 1,
+        effects: &["character/gunner/effect/animation/aerialkneekick.ani"],
+    }
+}
+mod shooting;
+mod slide;
+pub(super) use shooting::Gunner;
+
+use super::basic::{LaunchPhase, directions};
+use crate::character::{movement::MovementDirection, runtime::CharacterRuntime};
+
+/// 70D975..70DA75 两种性别共用等级列与动作倍率。
+pub(super) fn parameters(v: &mut super::basic::LaunchValues<'_>) -> (i32, i32, i32, f32) {
+    (v.percent(0), v.damage(3), v.level(2), 1. + v.level(1) as f32 * 0.01)
+}
+/// 70DB95..70DBD1 只在入口采样一次前方向。
+pub(super) fn start(r: &mut CharacterRuntime, female: bool) -> Result<LaunchPhase> {
+    // 70DA8A 和 71EB01..71EB3C，播放门先于前移标志检查。
+    r.resources.play(if female {
+        "R_FG_MROSE"
+    } else {
+        "R_GN_JACKSPIKE"
+    });
+    r.resources.sound_at_frame(1, "JACKSPIKE_SWING");
+    let forward = r.controlling && r.resources.input_directions[0] == r.resources.facing;
+    directions(r, [r.resources.facing, MovementDirection::Stopped])?;
+    Ok(if forward {
+        LaunchPhase::AerialKnee
+    } else {
+        LaunchPhase::Complete
+    })
+}
+/// 71EAFB..71EB61 首个攻击帧才执行前移。
+pub(super) fn kick(r: &mut CharacterRuntime, frame: i32) -> Result<bool> {
+    if frame < 1 {
+        return Ok(false);
+    }
+    super::basic::decelerate(r, 0, 600, -8000)?;
+    Ok(true)
+}
+
+/// 72130E..721394 在跳射次数未用完时仍查询攻击键，时间门和实际请求由射击阶段处理。
+pub(super) fn enable_shooting(
+    state: &crate::character::skill_availability::SkillAvailabilityState,
+    access: &mut impl crate::character::skill_availability::SkillAvailabilityAccess,
+) -> Result<()> {
+    if state.state == CharacterState::JumpAttack
+        && state.jump_attack_count < state.jump_attack_limit
+    {
+        access.set_basic_enabled(
+            crate::character::skill_availability::BasicCommand::Attack,
+            true,
+        )?;
+    }
+    Ok(())
+}
