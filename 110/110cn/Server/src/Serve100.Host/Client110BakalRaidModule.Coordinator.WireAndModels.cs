@@ -405,9 +405,11 @@ public static partial class Client110BakalRaidModule
         {
             long nowUnixSec = _clock.GetUtcNow().ToUnixTimeSeconds();
             var leader = raid.Members.FirstOrDefault(m => m.SessionId == raid.LeaderSessionId) ?? raid.Members[0];
+            // 110CN 建房时用 +0x146 选择攻坚难度平衡表，+0x13A 单独控制困难标记。
+            byte raidDifficulty = raid.IsHard ? (byte)1 : (byte)0;
             var flags = new LocalRaidMetadataFlagsView(
                 SingleRaw: raid.SingleRaw,
-                HardRaw: raid.IsHard ? (byte)1 : (byte)0,
+                HardRaw: raidDifficulty,
                 Raw13B: 0,
                 Raw13C: 0,
                 Raw13D: 0,
@@ -417,7 +419,7 @@ public static partial class Client110BakalRaidModule
                 RecruitRolesRaw: raid.RecruitRolesRaw,
                 Raw145: 0,
                 Raw142: 0,
-                Raw146: 0);
+                Raw146: raidDifficulty);
 
             return new Client110RaidMetadataView(
                 Id: raid.WireRaidId,
