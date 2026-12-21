@@ -38,6 +38,9 @@ public sealed partial class CharStore
 
 		public Dictionary<string, List<byte>> AccountTutorialFlags { get; set; } = new Dictionary<string, List<byte>>();
 
+		// 110CN 皮肤仓库账号级数据（含账号级皮肤/表情快捷语），按账号存 JSON。
+		public Dictionary<string, string> AccountSkinStorage { get; set; } = new Dictionary<string, string>();
+
 
 	}
 

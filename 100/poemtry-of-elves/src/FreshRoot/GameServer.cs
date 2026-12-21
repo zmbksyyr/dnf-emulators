@@ -432,7 +432,7 @@ public sealed partial class GameServer
 		}
 	}
 
-	private static byte[] FillTownAvatarSummary(byte[] packet, GameSession session, bool dungeon=false)
+	private byte[] FillTownAvatarSummary(byte[] packet, GameSession session, bool dungeon=false)
     {
         if (session.Selected == null) return packet;
         // The frozen Mode0 has a bounded name followed by job/grow/level/reserved,
@@ -461,6 +461,24 @@ public sealed partial class GameServer
                 .CopyTo(packet, rows + slot * 25 + 1);
         foreach(var (slot,visual) in AvatarLooks.Resolve(session.Selected))
             BitConverter.GetBytes(visual).CopyTo(packet, rows + slot * 25 + 12);
+        // 100CN 140B 角色头 raw+0x78（正文偏移 5+0x78=125）为武器幻化外观编号：
+        // 客户端 Mode0 解析到该 dword 变化后会以外观槽 12 刷新武器外观。
+        if (packet.Length >= 129)
+        {
+            uint weaponSkin = 0;
+            try
+            {
+                var skinChar = CharStore.GetSkinState(session.Selected);
+                if (skinChar.WeaponSkin != 0)
+                {
+                    var account = _store.GetAccountSkinState(session.Selected.AccountId);
+                    var clean = SkinStorageRules.SanitizeSelections(skinChar, account, (byte)session.Selected.Job, DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+                    weaponSkin = clean.WeaponSkin;
+                }
+            }
+            catch { weaponSkin = 0; }
+            BitConverter.GetBytes(weaponSkin).CopyTo(packet, 125);
+        }
         // Client 0x3365760 reads a separate visual item at row+12. For slot 9,
         // a positive visual item also requires a length-prefixed payload after
         // row+19 (0x33658db..0x33658f9 -> 0x35f9f50 -> 0x4954320).
@@ -953,6 +971,12 @@ public sealed partial class GameServer
 		uint action = Wire.ReadU32(body, ref off);
 		uint zero2 = Wire.ReadU32(body, ref off);
 		uint zero3 = Wire.ReadU32(body, ref off);
+		// 110CN 皮肤仓库券：action 200/203（[add skin storage]）与 264（[use emotion expression]）。
+		if (SkinStorageCatalog.IsVoucherAction(action))
+		{
+			await HandleSkinVoucher507Async(stream, s, slot, zero0, zero1, action, zero2, zero3);
+			return;
+		}
 		if (zero0 == 0 && zero1 == 0 && zero2 == 0 && zero3 == 0 && s.Selected != null && CurrentPlayer(s))
 		{
 			var expansionRow = _store.FindCharacter(s.Selected.Id);
@@ -2506,11 +2530,8 @@ public sealed partial class GameServer
 		array2[1] = (byte)s.Selected.Id;
 		await SendAsync(stream, s, 0, 86, array2, "town-86");
 		await SendAsync(stream, s, 0, 251, S100LogBytes.Town251.ToArray(), "town-251");
-		await SendAsync(stream, s, 0, 1546, S100LogBytes.Town1546_0.ToArray(), "town-1546-0");
-		await SendAsync(stream, s, 0, 1546, S100LogBytes.Town1546_1.ToArray(), "town-1546-1");
-		await SendAsync(stream, s, 0, 1546, S100LogBytes.Town1546_2.ToArray(), "town-1546-2");
-		await SendAsync(stream, s, 0, 1546, S100LogBytes.Town1546_3.ToArray(), "town-1546-3");
-		await SendAsync(stream, s, 0, 19, SkillInfoFor(s, true, AvailableSp(s, s.Selected?.Level ?? 1), AvailableTp(s)), "town-skill19");
+		await SendSkinStorageSyncAsync(stream, s, "town");
+		await SendAsync(stream, s, 0, 19, Packets.SkillInfoTown(AvailableSp(s, s.Selected?.Level ?? 1), SkillList(s), AvailableTp(s)), "town-skill19");
 		await SendAsync(stream, s, 0, 120, S100LogBytes.TownOp120Noti.ToArray(), "town-noti120");
 		await SendSkillSwitchAsync(stream, s, "town-1361");
 		await SendAsync(stream, s, 0, 172, S100LogBytes.Town172.ToArray(), "town-172");
@@ -2644,6 +2665,12 @@ public sealed partial class GameServer
         case 988: await SealCreatureAsync(stream,s,body);break;
         case 272: await HandleBeadEnchantAsync(stream,s,body);break;
         case 404: case 405: await HandleTitleBookOpAsync(stream,s,op,body);break;
+        case 1565: await HandleSelectSkinAsync(stream,s,body);break;
+        case 1591: await HandleMakeWeaponSkinAsync(stream,s,body);break;
+        case 1551: await HandleSendEmoticonAsync(stream,s,body);break;
+        case 2038: await HandleEmoticonShortcutAsync(stream,s,body);break;
+        case 2139: await HandleUseSprayAsync(stream,s,body);break;
+        case 254: await HandleChangeEmotionAsync(stream,s,body);break;
         case 1421: await HandleSkillSwitchAsync(stream,s,body);break;
         case 316 when s.Selected!=null && Packets.RetainGateRoom(s.DungeonId,s.SirocoChainQuest) && s.LoadedStoryRooms.Contains(s.MapId) && body.Length==7 && body[0] is 1 or 2 or 3 && BitConverter.ToUInt32(body,1)==61235 && (s.Phase=="Dungeon" || (s.Phase=="Town" && body[0]==3)):
             await SendAsync(stream,s,1,316,Packets.Ack(),"ghent-at5t-operation316");
@@ -3969,10 +3996,7 @@ public sealed partial class GameServer
 			array[1] = (byte)s.Selected.Id;
 			await SendAsync(stream, s, 0, 86, array, "dungeon-86");
 			await SendAsync(stream, s, 0, 251, S100LogBytes.Town251.ToArray(), "dungeon-251");
-			await SendAsync(stream, s, 0, 1546, S100LogBytes.Town1546_0.ToArray(), "dungeon-1546-0");
-			await SendAsync(stream, s, 0, 1546, S100LogBytes.Town1546_1.ToArray(), "dungeon-1546-1");
-			await SendAsync(stream, s, 0, 1546, S100LogBytes.Town1546_2.ToArray(), "dungeon-1546-2");
-			await SendAsync(stream, s, 0, 1546, S100LogBytes.Town1546_3.ToArray(), "dungeon-1546-3");
+			await SendSkinStorageSyncAsync(stream, s, "dungeon");
 			byte[] dungeonInfo28 = Packets.DungeonInfo(s.DungeonId, s.DungeonDifficulty);
             SirocoQuestChain.ApplyDungeonInfo(dungeonInfo28,sirocoLayout);
             if(sirocoLayout==null&&AutogenDungeons.TryGeneric(s.DungeonId,out var autogenInfo))dungeonInfo28[7]=autogenInfo.Maze;
