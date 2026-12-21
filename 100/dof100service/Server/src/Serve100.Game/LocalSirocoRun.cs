@@ -47,12 +47,24 @@ public sealed record LocalSirocoRun(bool Single)
         if(!Done(100000261)||!Done(100000262)||!Done(100000263)||!Done(100000264))
             return [100000261,100000262,100000263,100000264];
         if(!Done(100000267)||!Done(100000268))return [100000265,100000266,100000267,100000268];
-        if(!Done(100000272))return [100000272,100000273];
-        if(!Done(100000274))return [100000273,100000274];
-        return [100000269,100000270,100000271,100000273];
+        // 成品服抓包：第二阶段第三层 269–274 一次全开（状态 0），直接进 271 打倒希洛克即通关。
+        return [100000269,100000270,100000271,100000272,100000273,100000274];
     }
 
     public IEnumerable<uint> Available(int elapsed)=>elapsed is >=0 and <PhaseSeconds?Floor().Where(id=>!Cleared.Contains(id)):[];
+    // 测试开关：dist\Server\runtime\siroco-fast.flag 存在（或环境变量 SERVE100_SIROCO_FAST=1）时，
+    // 普通攻坚同一层并列的门打通一扇即整层通关。只缩短单人测试，奖励仍按阶段各发一次。
+    public static Func<bool> FastTest {get;set;}=()=>Environment.GetEnvironmentVariable("SERVE100_SIROCO_FAST")=="1"
+        ||File.Exists(Path.Combine(Environment.CurrentDirectory,"runtime","siroco-fast.flag"));
+    public static uint[] Siblings(bool single,uint id)
+    {
+        if(single)return [id];
+        foreach(var group in (uint[][])[[100000231,100000232,100000233,100000234],[100000239,100000240],[100000245,100000246],
+            [100000261,100000262,100000263,100000264],[100000267,100000268]])
+            if(group.Contains(id))return group;
+        return [id];
+    }
+
     public static bool DeadBoss(LocalDungeonState run,LocalDungeonRoom room)
     {
         if(run.Definition is not {} map||!IsMap(map.Id)||map.BossX!=room.X||map.BossY!=room.Y)return false;
@@ -76,7 +88,7 @@ public sealed record LocalSirocoRun(bool Single)
         if(!current.Available(elapsed).Contains(map.Id)||assets.Receipts.ContainsKey(key)||!LocalRaid.CanClear(raid,assets,now)
             ||current.LastRun!=Guid.Empty&&!assets.Receipts.ContainsKey(Key(current.LastRun)))
             throw new InvalidDataException("Unavailable Siroco clear");
-        var next=current with {Cleared=current.Cleared.Add(map.Id),LastRun=run.RunId};
+        var next=current with {Cleared=current.Cleared.Union(FastTest()?Siblings(current.Single,map.Id):[map.Id]),LastRun=run.RunId};
         bool first=current.Phase!=next.Phase;
         string slot=first?weekly+":first":weekly;
         long mail=0;

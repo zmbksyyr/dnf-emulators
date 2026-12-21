@@ -1,3 +1,4 @@
+using Serve100.Game;
 using Serve100.Protocol;
 
 namespace Serve100.Tests;
@@ -142,6 +143,33 @@ internal static class SirocoPacketTests
             Check.Throws<ProtocolException>(()=>LocalRaidPackets.ReadSirocoDamage(body));
             Check.Throws<ProtocolException>(()=>LocalRaidPackets.SirocoDamage(symbol,damage));
         }
+        // 成品服希洛克普通单人抓包 #506/#507、#1290/#1291：守门 Boss 倒下后四个守门符号全部置 1，本门在后。
+        Check.Equal((203u,1u),LocalRaidPackets.ReadSirocoDamage(Convert.FromHexString("CB0000000100000000000000")));
+        Check.Bytes(Convert.FromHexString("04CC00000001000000CD00000001000000CE00000001000000CB00000001000000"),LocalRaidPackets.SirocoGuardianDefeated(203));
+        Check.Bytes(Convert.FromHexString("04CB00000001000000CC00000001000000CE00000001000000CD00000001000000"),LocalRaidPackets.SirocoGuardianDefeated(205));
+        Check.Throws<ProtocolException>(()=>LocalRaidPackets.ReadSirocoDamage(Convert.FromHexString("CB0000000200000000000000")));
+        Check.Throws<ProtocolException>(()=>LocalRaidPackets.ReadSirocoDamage(Convert.FromHexString("CF0000000100000000000000")));
+        Check.Equal(4,LocalSirocoRun.Siblings(false,100000233).Length);
+        Check.Equal(1,LocalSirocoRun.Siblings(false,100000238).Length);
+        Check.Equal(1,LocalSirocoRun.Siblings(true,100000233).Length);
+        Check.True(LocalSirocoRun.Siblings(false,100000246).SequenceEqual([100000245u,100000246u]));
+        // 团本进度存库：Siroco 队伍状态 JSON 往返，计时按开团 Unix 秒换算回本进程。
+        var time=TimeProvider.System;
+        uint startedAt=checked((uint)(time.GetUtcNow().ToUnixTimeSeconds()-600));
+        var raid=new Serve100.Game.LocalRaidState((67u<<16)|3,new(6,"攻坚",0,0,0,7))
+        {
+            Instance=Guid.NewGuid(),Timer=new(0,startedAt,595),
+            Siroco=new LocalSirocoRun(false){Cleared=[100000231,100000232,100000238],LastRun=Guid.NewGuid()}
+        };
+        Check.True(raid.ValidSiroco);
+        string json=Serve100.Host.LocalRaidModule.SerializeProgress(67,raid,[("local",new(1,"勇士",3,1,100),1,Guid.Empty)]);
+        var back=Serve100.Host.LocalRaidModule.DeserializeProgress(json,time)??throw new InvalidOperationException("round trip");
+        Check.Equal(67,back.Channel);Check.Equal(raid.Key,back.State.Key);Check.Equal(raid.Instance,back.State.Instance);
+        Check.True(back.State.ValidSiroco);Check.Equal(raid.LastRun,back.State.LastRun);
+        Check.True(back.State.Siroco!.Cleared.SetEquals(raid.Siroco!.Cleared));
+        Check.Equal(595,back.State.Timer!.Reported);Check.True(back.State.Timer.Elapsed(time) is >=599 and <=601);
+        Check.Equal("勇士",back.Seats.Single().Actor.Name);
+        Check.True(Serve100.Host.LocalRaidModule.DeserializeProgress(json.Replace("\"Version\":1","\"Version\":2"),time) is null);
         return Task.CompletedTask;
     }
 }

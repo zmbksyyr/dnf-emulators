@@ -23,6 +23,8 @@ public sealed record LocalDungeonSettlementState(Guid Owner,long Epoch,ushort Ch
         && CharacterId==account.Selected?.Id && RunId==run.RunId && run.Current(account);
     public bool Exited(LocalAccountSnapshot account,LocalDungeonState run)=>Owner==account.OwnerGuid && Epoch==account.Epoch
         && CharacterId==account.Selected?.Id && ExitOption is not null && run.Phase==LocalDungeonPhase.Idle;
+    public bool WeiyangTownReturn()=>ResultSent && ExitOption==2 && ExitGate==LocalWeiyangRules.Gate
+        && LocalWeiyangRules.IsEntrance(ExitDungeon);
 }
 public sealed record LocalDungeonBossConfirmationCommand(ushort Actor,ushort ReportedOwnerKey,ImmutableArray<byte> CompleteBody) : SessionCommand;
 public sealed record LocalDungeonCinematicClearCommand : SessionCommand;
@@ -48,7 +50,7 @@ public sealed record LocalDungeonFreeCardCommand(byte Member=0,bool Automatic=fa
 public sealed record LocalDungeonCardTimeoutCommand(Guid RunId,long OpenedAt) : SessionCommand;
 public sealed record LocalDungeonPaidCardCommand(byte Member,ImmutableArray<byte> CompleteBody) : SessionCommand;
 public sealed record LocalDungeonSettlementExitCommand(byte Action,byte Option,ImmutableArray<byte> CompleteBody) : SessionCommand;
-public enum LocalDungeonSettlementStatus { Entered,EntryReplay,Completed,ResultReplay,Scroll,Layout,FreeCard,EmptyPaidCard,ChoicePreview,Exited,ExitReplay,Rejected,LeaseLost,PersistenceFailure,ObjectConfirmed,PendingConfirmation,ConfirmationSkipped,PaidCard,ExitConfirmed,MovieCompleted,MovieReplay,CardTimeoutSkipped,RetiredWindow,NoResult,CardTimeoutBlocked }
+public enum LocalDungeonSettlementStatus { Entered,EntryReplay,Completed,ResultReplay,Scroll,Layout,FreeCard,EmptyPaidCard,ChoicePreview,Exited,ExitReplay,Rejected,LeaseLost,PersistenceFailure,ObjectConfirmed,SirocoExitAcknowledged,PendingConfirmation,ConfirmationSkipped,PaidCard,ExitConfirmed,MovieCompleted,MovieReplay,CardTimeoutSkipped,RetiredWindow,NoResult,CardTimeoutBlocked }
 public sealed record LocalDungeonSettlementReceiptInput(string Version,Guid Owner,long Epoch,ushort CharacterId,Guid RunId,
     uint Dungeon,byte Maze,uint BossMap,ushort BossActor,string ResourceHash,uint ElapsedMilliseconds,
     ImmutableArray<uint> MonsterExperienceTotals,string Body)
@@ -119,7 +121,8 @@ public sealed record LocalDungeonSettlementOutcome(LocalDungeonSettlementStatus 
         {
             if(!Apply)return [];
             ImmutableArray<IModuleState> changes=Settlement is null?[]:Return is {} returned
-                ? (Settlement.ExitOption is 0 or 1 ? returned.StateChanges.Add(LocalTownRecovery.Empty) : returned.StateChanges).Add(Settlement)
+                ? (Settlement.ExitOption is 0 or 1 || Settlement.WeiyangTownReturn()
+                    ? returned.StateChanges.Add(LocalTownRecovery.Empty) : returned.StateChanges).Add(Settlement)
                 : Assets is null?[Settlement]:[Account,Assets,Settlement];
             if(PendingConfirmation is {} pending)changes=changes.Add(pending);
             return Oculus is {} oculus?changes.Add(oculus):changes;
@@ -826,13 +829,24 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
                     }
                     var specialResult=(LocalDungeonPlayResultCommand)command;
                     int length=specialResult.CompleteBody.Length;
-                    if(length<42||length>46+7*byte.MaxValue||length!=52&&(length-42)%7!=0&&(length-46)%7!=0||specialResult.CompleteBody[10]!=specialResult.RankPoint)
+                    bool sirocoResult=run.Gate==LocalSirocoRun.Gate;
+                    // 希洛克 C46 由守门 Boss 倒下后的 N31 触发，长度随评分项变化；只校验评分字节。
+                    if(sirocoResult?length<11||length>46+7*byte.MaxValue||specialResult.CompleteBody[10]!=specialResult.RankPoint
+                        :length<42||length>46+7*byte.MaxValue||length!=52&&(length-42)%7!=0&&(length-46)%7!=0||specialResult.CompleteBody[10]!=specialResult.RankPoint)
                         return Fail(LocalDungeonSettlementStatus.Rejected,"Wisdom C46 shape is unsupported");
                     if(guide)
                     {
                         if(!run.DungeonCleared||context.Snapshot.Get<LocalRaidState>()?.LastRun!=run.RunId
                             ||!currentAssets.Receipts.ContainsKey(LocalRaid.ClearKey(run)))
                             return Fail(LocalDungeonSettlementStatus.Rejected,"Guide clear receipt missing");
+                        if(sirocoResult)
+                        {
+                            // 成品服：C46 后推 N34/N37 并回到希洛克地图。ResultSent 是回营的唯一闸门。
+                            bool first=old?.Current(account,run)!=true||!old.ResultSent;
+                            var settled=first?new LocalDungeonSettlementState(run.Owner,run.Epoch,run.CharacterId,run.RunId,1,ResultSent:true):old;
+                            return new("LocalDungeonSettlement",new LocalDungeonSettlementOutcome(LocalDungeonSettlementStatus.NoResult,
+                                account,run,settled,currentAssets,Apply:first){NoResultRankPoint=specialResult.RankPoint});
+                        }
                     }
                     else if(LocalRubyCurse.Supported(run.Definition?.Id??0))_=LocalRubyCurse.RequireClear(account,currentAssets,run);
                     else if(run.Gate==LocalSirocoChallenge.Gate)_=LocalSirocoChallenge.RequireClear(account,currentAssets,run);
@@ -1317,6 +1331,11 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
             || command.CompleteBody[0]!=command.Action || command.CompleteBody[1]!=command.Option
             || command.Action==2 && (command.CompleteBody.Length!=3 || command.CompleteBody[2]!=1))
             return Reject("Unsupported native settlement exit");
+        // 成品服希洛克：门结算后客户端可能再发 C72(2,2,1)/(1,2,1)，服务端只回 S72(1,action,option)，
+        // 回图由 C46 或这里触发，不走普通副本的翻牌/离开流程。战斗中的门不接受。
+        if(context.Snapshot.Get<LocalRaidState>() is {ValidSiroco:true,Timer.Running:true}
+            &&(run.Gate==LocalSirocoRun.Gate&&run.DungeonCleared||run.Phase is LocalDungeonPhase.Idle or LocalDungeonPhase.Selecting))
+            return new("LocalDungeonSettlement",new LocalDungeonSettlementOutcome(LocalDungeonSettlementStatus.SirocoExitAcknowledged,account,run,old));
         if(run.Definition?.Id==LocalWisdomRules.Dungeon||LocalRubyCurse.Supported(run.Definition?.Id??0)
             ||run.Gate==LocalSirocoChallenge.Gate)
             return await ExitWisdomAsync(command,context,account,run,old,token);
@@ -1370,7 +1389,8 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
                 return Reject("The native town return did not commit");
             // Native retry/select options continue with real15/16, without a town35.
             // Keep the same committed return facts but release only this scene barrier.
-            if(command.Option is 0 or 1)returned=returned with {Recovery=null};
+            // The Weiyang client may send C1782 immediately after the town projection, without C35.
+            if(command.Option is 0 or 1 || state.WeiyangTownReturn())returned=returned with {Recovery=null};
             return new("LocalDungeonSettlement",new LocalDungeonSettlementOutcome(LocalDungeonSettlementStatus.Exited,
                 returned.Account,returned.Run,state,returned.Assets,Apply:true){Return=returned});
         }

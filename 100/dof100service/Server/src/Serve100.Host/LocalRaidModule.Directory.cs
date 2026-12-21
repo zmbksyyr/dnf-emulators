@@ -33,24 +33,28 @@ public static partial class LocalRaidModule
         public ValueTask Send(ushort op,byte[] body,ushort sequence=0,byte kind=0)=>
             Context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,kind,op,sequence,body),CancellationToken.None);
     }
-    private sealed class Seat(Peer peer)
+    private sealed class Seat
     {
-        public readonly string Account=peer.Account;
-        public readonly LocalRaidMember Actor=peer.Actor;
-        public Peer? Online=peer;
+        public Seat(Peer peer):this(peer.Account,peer.Actor){Online=peer;}
+        public Seat(string account,LocalRaidMember actor){Account=account;Actor=actor;}
+        public readonly string Account;
+        public readonly LocalRaidMember Actor;
+        public Peer? Online;
         public byte Squad;
         public long Expires;
         public Guid CompletedMovie;
         public readonly List<LocalRaidCredit> Pending=[];
         public bool Owns(Peer p)=>Account==p.Account&&Actor.Actor==p.Id;
     }
-    private sealed class Lobby(Peer leader,LocalRaidState state)
+    private sealed class Lobby
     {
-        public LocalRaidState State=state;
+        public Lobby(Peer leader,LocalRaidState state):this(leader.Channel,state,[new(leader)]){}
+        public Lobby(int channel,LocalRaidState state,List<Seat> seats){Channel=channel;State=state;Seats=seats;}
+        public LocalRaidState State;
         public uint Key=>State.Key;
-        public readonly int Channel=leader.Channel;
+        public readonly int Channel;
         public int Capacity=>Channel==67?16:12;
-        public readonly List<Seat> Seats=[new(leader)];
+        public readonly List<Seat> Seats;
         public readonly Dictionary<byte,int> Orders=[];
         public LocalRaidRoom[] Rooms=[];
         public Seat Leader=>Seats[0];
@@ -125,6 +129,7 @@ public static partial class LocalRaidModule
                     if(prior.Live)return;
                     await Drop(prior,false);
                 }
+                await Restore();
                 await Expire();
                 var p=new Peer(this,context,owner);
                 peers.Add(context.Session.Id,p);Connected.Add(context.Session,p);
@@ -166,7 +171,7 @@ public static partial class LocalRaidModule
         {
             if(team.Seats.All(s=>s.Online==null))
             {
-                if(team.Seats.Count==0)lobbies.Remove(team.Key);
+                if(team.Seats.Count==0){lobbies.Remove(team.Key);await Persist(team);}
                 team.View=[];await Cancel(i=>i.Team==team);
                 foreach(var p in peers.Values.Where(p=>p.Channel==team.Channel))await Notify(p,RosterOpcode,Removed(team.Key));
                 return;
@@ -212,6 +217,7 @@ public static partial class LocalRaidModule
         private async ValueTask Publish(Lobby team)
         {
             team.Refresh();
+            await Persist(team);
             foreach(var p in peers.Values.Where(p=>p.Channel==team.Channel))
             {
                 await Notify(p,ListOpcode,team.DirectoryBody);

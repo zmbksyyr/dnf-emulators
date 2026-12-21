@@ -190,7 +190,15 @@ internal static class RaidCardTests
         await Report([2],651);Check.Bytes([0,19,0],frames[0].Body);
         await Report([0],651,586);Check.Bytes([1],frames[0].Body);Check.Bytes([],frames[1].Body);
         await Report([0],651);Check.Bytes([1],frames[0].Body);
-        await Report([1,0,0],651,574);Check.Bytes([1],frames[0].Body);Check.Bytes(RewardState(true,final),frames[1].Body);
+        // 成品服希洛克第一阶段：翻牌完成后 N584(1,300) 与 N574(5) 进入第二阶段准备。
+        bool sirocoWait=!ozma&&!final&&team.Siroco?.Phase==1;
+        if(sirocoWait)
+        {
+            await Report([1,0,0],651,574,584,574);
+            Check.Bytes(new PacketWriter(5).U8(1).I32(300).Bytes(),frames[2].Body);Check.Equal((byte)5,frames[3].Body[0]);
+        }
+        else await Report([1,0,0],651,574);
+        Check.Bytes([1],frames[0].Body);Check.Bytes(RewardState(true,final),frames[1].Body);
         await Report([1],651);Check.Bytes([1],frames[0].Body);
         frames.Clear();await LocalRaidCardsModule.StageAsync(context,4,mail.MailId,default);Check.Equal(0,frames.Count);
         Check.True(!await LocalRaidCardsModule.ShowAsync(context,4,default));

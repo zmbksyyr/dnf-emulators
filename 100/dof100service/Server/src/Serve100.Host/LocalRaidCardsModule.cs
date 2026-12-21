@@ -210,6 +210,7 @@ public static class LocalRaidCardsModule
             }
             finally{screen.Gate.Release();}
             await LocalRaidAuctionModule.AfterCardsAsync(context,packet.Sequence,token);
+            await LocalRaidModule.BeginSirocoPhaseWaitAsync(context,packet.Sequence,token);
             return new("LocalRaidMovieCompleted");
 
             ValueTask Send(byte cls,ushort opcode,byte[] body)=>context.SendAsync(

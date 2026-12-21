@@ -36,6 +36,7 @@ public static partial class LocalRaidModule
             {
                 await leader.Send(StartOpcode,body,sequence,1);return new("LocalRaidAdmissionUnavailable");
             }
+            if(team.State.Timer!=null&&await TryStartSirocoPhaseAsync(leader.Context,sequence,token))return new("LocalRaidSirocoPhaseTwo");
             if(team.State.Timer!=null||team.Active.Length!=team.Seats.Count)return await Reject(StartRejected());
             var members=team.Active;
             if(members.Length==1)

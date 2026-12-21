@@ -63,7 +63,10 @@ public static partial class LocalRaidModule
             await Notice(RosterOpcode,RosterBytes(context,raid,true));
         }
         if(Current()&&context.Session.Snapshot.Get<LocalDungeonState>() is {Gate:LocalOzmaGuide.Gate or LocalSirocoRun.Gate,DungeonCleared:true} cleared
-            &&raid.LastRun==cleared.RunId)
+            &&raid.LastRun==cleared.RunId
+            // 成品服希洛克：Boss 倒下后客户端还要发 C117/C46 结算，服务端在 C46 结算之后才回营。
+            // 提前回营会让结算 owner 失效，随后的 C117 被判协议错误并断线。
+            &&(cleared.Gate!=LocalSirocoRun.Gate||context.Session.Snapshot.Get<LocalDungeonSettlementState>() is {ResultSent:true} settled&&settled.RunId==cleared.RunId))
         {
             var returned=await context.Session.SubmitAsync(new LocalDungeonReturnCommand {OzmaRun=cleared.RunId},token);
             if(returned.Outcome is LocalRevivalOutcome {Result:LocalRevivalStatus.Returned} town)
@@ -76,6 +79,41 @@ public static partial class LocalRaidModule
         if(Current())await BoardAsync(context,0,token,opening:result.Status=="Opened");
     }
 
+    // 成品服希洛克：第一阶段翻牌结束后推 N584(1,300) 与 N574(5) 进入准备，客户端再发一次 C658 才开第二阶段。
+    // 准备期间不推第二阶段地图，否则客户端拿不到开团按钮。
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<object,object> SirocoPhaseWait=new();
+    internal static async ValueTask BeginSirocoPhaseWaitAsync(RouteContext context,ushort sequence,CancellationToken token)
+    {
+        if(context.Session.Snapshot.Get<LocalRaidState>() is not {ValidSiroco:true,Finished:false,Siroco.Phase:1,Timer.Running:true})return;
+        SirocoPhaseWait.AddOrUpdate(context.Session,new object());
+        await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,584,sequence,new PacketWriter(5).U8(1).I32(300).Bytes()),token);
+        await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,StateOpcode,sequence,[5,0,..new byte[14]]),token);
+    }
+    internal static bool SirocoPhaseWaiting(RouteContext context)=>SirocoPhaseWait.TryGetValue(context.Session,out _);
+    internal static async ValueTask<bool> TryStartSirocoPhaseAsync(RouteContext context,ushort sequence,CancellationToken token)
+    {
+        // 服务端重启后准备标记会丢；第二阶段一扇门都没打时同样接受这次 C658。
+        if(context.Session.Snapshot.Get<LocalRaidState>() is not {ValidSiroco:true,Finished:false,Siroco:{Phase:1} siroco,Timer.Running:true}
+            ||!SirocoPhaseWait.TryGetValue(context.Session,out _)&&siroco.Cleared.Any(id=>id is >=100000261 and <=100000274 or >=100000403 and <=100000416))return false;
+        SirocoPhaseWait.Remove(context.Session);
+        await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,StartOpcode,sequence,StartAccepted()),token);
+        await BoardAsync(context,0,token,changed:true);
+        return true;
+    }
+
+    // 希洛克每扇门 C46 结算后立即回到攻坚地图，不等 5 秒的计时脉冲。
+    internal static async ValueTask ReturnClearedSirocoAsync(RouteContext context,CancellationToken token)
+    {
+        if(context.Session.Snapshot.Get<LocalDungeonState>() is not {Gate:LocalSirocoRun.Gate,DungeonCleared:true} cleared
+            ||context.Session.Snapshot.Get<LocalRaidState>()?.LastRun!=cleared.RunId)return;
+        var returned=await context.Session.SubmitAsync(new LocalDungeonReturnCommand {OzmaRun=cleared.RunId},token);
+        if(returned.Outcome is LocalRevivalOutcome {Result:LocalRevivalStatus.Returned} town)
+        {
+            await LocalRevivalModule.SendAsync(town,context,0,42,token);
+            await BoardAsync(context,0,token,changed:true);
+        }
+    }
+
     private static LocalRaidMember Member(LocalCharacter c)=>new(c.Id,c.Name,c.Job,c.Gameplay.Progression.GrowType,c.Level);
     internal static async ValueTask BoardAsync(RouteContext context,ushort sequence,CancellationToken token,
         bool opening=false,bool entered=false,bool status=false,bool changed=false)
@@ -83,6 +121,7 @@ public static partial class LocalRaidModule
         var snapshot=context.Session.Snapshot;
         if(snapshot.Get<LocalRaidState>() is not {Timer:{Running:true} timer,GuideFailed:false} raid
             ||snapshot.Get<LocalAccountSnapshot>()?.Selected is not {} leader)return;
+        if(raid.ValidSiroco&&SirocoPhaseWaiting(context))return;
         if(await LocalRaidCardsModule.ShowAsync(context,sequence,token))return;
         var run=snapshot.Get<LocalDungeonState>();
         bool inside=run is {Gate:LocalOzmaGuide.Gate or LocalSirocoRun.Gate,Definition:not null,DungeonCleared:false,Phase:LocalDungeonPhase.Loading or LocalDungeonPhase.Ready};
