@@ -100,7 +100,7 @@ public static class LocalAdventureModule
             try{arg=Parse(op,packet.Body);}
             catch(ProtocolException){return await Reject("Malformed");}
             var command=new LocalAdventureCommand(op,arg,packet.Sequence);
-            if(op is 1798 or 1793 or 1794)command=command with {Payload=packet.Body.ToArray()};
+            if(op is 1798 or 1793 or 1794 or 1406)command=command with {Payload=packet.Body.ToArray()};
             var effect=await context.Session.SubmitAsync(command,token);
             if(effect.Outcome is not LocalAdventureOutcome outcome)throw new ProtocolException("Missing adventure outcome");
             if(!outcome.Accepted||outcome.Profile is not {} profile)return await Reject(outcome.Reason);

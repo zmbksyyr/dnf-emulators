@@ -365,6 +365,7 @@ internal static class Program
             tests=tests.Concat(Group(nameof(EvildomWarTests),EvildomWarTests.Cases()))
                 .Concat(Group(nameof(ExileTests),ExileTests.Cases()))
                 .Concat(Group(nameof(BlackCrowTests),BlackCrowTests.Cases()))
+                .Concat(Group(nameof(AdventureShopTests),AdventureShopTests.Cases()))
                 .Concat(Group(nameof(OculusProtocolTests),OculusProtocolTests.Cases()))
                 .Concat(Group(nameof(MercenaryTests),MercenaryTests.Cases()))
                 .Concat(suite=="full"?Group(nameof(MercenaryTests),MercenaryTests.FullCases()):[])

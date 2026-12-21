@@ -48,12 +48,17 @@ public sealed record LocalMercenaryTemplate(int CharacterId,byte Job,byte Branch
 public sealed record LocalMercenaryDraw(int Id,int Grade,byte Job,byte Branch,bool Duplicate);
 public sealed record LocalMercenaryResult(LocalMercenaryState State,uint Gold,int AddedTokens,ImmutableArray<LocalMercenaryDraw> Draws);
 
+/// <summary>商店一行：PVF 五元组“模板、冒险团等级、价格、每月限购、类型”中的前四项。</summary>
+public sealed record LocalAdventureShopItem(byte Shop,uint Template,int Level,int Price,int Limit,LocalItemTemplate Item);
+
 public sealed record LocalMercenaryRules(ImmutableArray<LocalMercenaryTemplate> Pool,ImmutableArray<int> Weights,
     ImmutableArray<int> Duplicates,ImmutableArray<int> Power,ImmutableArray<ImmutableArray<int>> Experience,
     int LevelPower,int CapsuleLimit,int WeeklyGoldLimit,int GoldPrice,int SinglePrice,int MultiPrice,
     int ConnectTokens,int TokenLimit,int RubyPrice,int RubyLimit)
 {
     public LocalItemTemplate? Ruby {get;init;}
+    /// <summary>冒险团商店（PVF adventurersystem2018 的 0 骁勇结晶、1 荣耀结晶、3 冒险硬币），不含佣兵红宝石。</summary>
+    public ImmutableArray<LocalAdventureShopItem> Shop {get;init;}=[];
     public (int Level,int Power) Project(LocalMercenaryRole role)
     {
         if(role.Grade is <0 or >3 || role.Experience<0)throw new InvalidDataException("Invalid mercenary grade or experience");

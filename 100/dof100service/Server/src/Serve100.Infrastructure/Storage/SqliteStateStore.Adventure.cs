@@ -115,6 +115,7 @@ public sealed partial class SqliteStateStore : ILocalAdventureStore
             }
             if(purchases.Count<255)purchases[entry.Template]=entry.Count;
         }
+        int purchaseMonth=expedition.Month.ValueKind==JsonValueKind.Number&&expedition.Month.TryGetInt32(out int stored)?stored:0;
         if(state is {Month:0,Bought:>0}&&expedition.Month.ValueKind==JsonValueKind.Number
             &&expedition.Month.TryGetInt32(out int month)&&month is >=200001 and <=999912&&month%100 is >=1 and <=12)
             state=state with {Month=month};
@@ -124,7 +125,7 @@ public sealed partial class SqliteStateStore : ILocalAdventureStore
             Created=row?.Created is >0 and <=uint.MaxValue?(uint)row.Created:fallback.Created,
             Experience=Math.Max(0,row?.Experience??0),CapsuleExperience=(ulong)Math.Max(0,capsule),Mercenary=state,
             Version=Version(uid,json)+Version(uid,expeditionJson)+Version(uid,aradJson),Arad=arad,
-            Characters=characters,Selections=choices.ToImmutable(),Purchases=purchases.ToImmutable(),
+            Characters=characters,Selections=choices.ToImmutable(),Purchases=purchases.ToImmutable(),PurchaseMonth=purchaseMonth,
             Honor=Math.Min(9999,expedition.Honor),Valor=Math.Min(250,expedition.Valor),Days=expedition.ConsecutiveLoginDays
         };
     }
@@ -171,7 +172,8 @@ public sealed partial class SqliteStateStore : ILocalAdventureStore
         LocalAssetsSnapshot before,LocalAdventurePlan plan,CancellationToken token)
     {
         if(_playersRoot==null||plan.Before.Version==null||plan.Assets.Gold>before.Gold
-            ||plan.Assets.Gold!=plan.Result.Gold||!LocalItemRules.SameAssets(plan.Assets with {Gold=before.Gold},before))
+            ||plan.Assets.Gold!=plan.Result.Gold
+            ||plan.Shop is null&&!LocalItemRules.SameAssets(plan.Assets with {Gold=before.Gold},before))
             throw new InvalidDataException("Invalid adventure wallet plan");
         return PrepareGameplayChangeCore(account,before,account.Selected!,plan.Assets,null,token,adventure:plan);
     }
@@ -183,7 +185,35 @@ public sealed partial class SqliteStateStore : ILocalAdventureStore
         if(Version(uid,AdventureDoc(sql,uid,MercenaryDomain))+Version(uid,AdventureDoc(sql,uid,ExpeditionDomain))
             +Version(uid,AdventureDoc(sql,uid,AradDomain))!=plan.Before.Version)
             throw new LocalEntryLeaseException();
-        if(plan.Arad is not null)
+        if(plan.Shop is {} shop)
+        {
+            // 商店购买：远征文档只改 Valor/Honor/Purchases/Month，其他字段（Rotation、ValorRemainder 等）原样保留。
+            var doc=System.Text.Json.Nodes.JsonNode.Parse(AdventureDoc(sql,uid,ExpeditionDomain)??"{}") as System.Text.Json.Nodes.JsonObject
+                ??throw new InvalidDataException("Invalid expedition save");
+            var rows=new System.Text.Json.Nodes.JsonArray();
+            var shops=new Dictionary<uint,int>{[shop.Template]=shop.Shop};
+            // 同月的旧行：佣兵红宝石限购行由佣兵存档接管，原样保留；其余行只取商店号。
+            if(doc["Month"]?.GetValue<int>()==shop.Month&&doc["Purchases"] is System.Text.Json.Nodes.JsonArray old)
+                foreach(var row in old)
+                {
+                    if(row is not System.Text.Json.Nodes.JsonObject o||o["Template"]?.GetValue<long>() is not long t||t is <=0 or >uint.MaxValue)continue;
+                    if(t==LocalAdventureShop.Ruby){rows.Add(o.DeepClone());continue;}
+                    shops.TryAdd((uint)t,o["Shop"]?.GetValue<int>()??0);
+                }
+            foreach(var (template,count) in shop.Purchases.OrderBy(p=>p.Key))
+                rows.Add(new System.Text.Json.Nodes.JsonObject{["Shop"]=shops.GetValueOrDefault(template),
+                    ["Template"]=template,["Count"]=count});
+            doc["Valor"]=shop.Valor;doc["Honor"]=shop.Honor;doc["Month"]=shop.Month;doc["Purchases"]=rows;
+            var expeditionJson=doc.ToJsonString();
+            sql.Execute("""
+                INSERT INTO native_account_doc(account_id,domain,payload,updated_utc)
+                VALUES(@p0,'adventure_expedition',@p1,@p2)
+                ON CONFLICT(account_id,domain) DO UPDATE SET payload=excluded.payload,updated_utc=excluded.updated_utc
+                """,uid,expeditionJson,DateTimeOffset.UtcNow.ToString("O"));
+            if(AdventureDoc(sql,uid,ExpeditionDomain)!=expeditionJson)throw new InvalidDataException("Expedition write was not retained");
+            if(shop.Shop!=3)return;
+        }
+        else if(plan.Arad is not null)
         {
             var aradJson=JsonSerializer.Serialize(plan.Arad);
             sql.Execute("""

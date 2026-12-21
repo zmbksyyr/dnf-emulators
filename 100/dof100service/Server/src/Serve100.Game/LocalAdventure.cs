@@ -20,6 +20,9 @@ public sealed record LocalAdventureProfile(string Name,uint Created,long Experie
     public LocalAdventureArad Arad {get;init;}=new();
     public int RemainingTraitPoints=>(int)Math.Max(0L,LevelStarts.Count(start=>start<=Experience)-Arad.Points);
     public ImmutableDictionary<uint,uint> Purchases {get;init;}=ImmutableDictionary<uint,uint>.Empty;
+    /// <summary>远征文档 Month（yyyyMM）：Purchases 只算这个月的限购。</summary>
+    public int PurchaseMonth {get;init;}
+    public int Level=>Math.Max(1,LevelStarts.Count(start=>start<=Experience));
     public ImmutableDictionary<(byte Job,byte Branch),uint> Selections {get;init;}=ImmutableDictionary<(byte,byte),uint>.Empty;
     public ImmutableDictionary<ushort,uint> Characters {get;init;}=ImmutableDictionary<ushort,uint>.Empty;
     public static LocalAdventureProfile Default(LocalAccountSnapshot account)
@@ -64,11 +67,13 @@ public sealed class LocalAdventurePlan
     public LocalMercenaryResult Result {get;}
     public LocalAssetsSnapshot Assets {get;}
     public LocalAdventureArad? Arad {get;}
+    /// <summary>商店购买：扣完的骁勇/荣耀、本月购买次数和月份；冒险硬币扣在 Result.State.Tokens。</summary>
+    public LocalAdventureShopChange? Shop {get;private init;}
     public bool AradChanged=>Arad is not null&&!Arad.Traits.SequenceEqual(Before.Arad.Traits);
     private LocalAdventurePlan(LocalAdventureProfile before,LocalAdventureCommand command,LocalMercenaryResult result,
         LocalAssetsSnapshot assets,LocalAdventureArad? arad)
         =>(Before,Command,Result,Assets,Arad)=(before,command,result,assets,arad);
-    internal static LocalAdventurePlan? Create(LocalAdventureProfile profile,
+    internal static LocalAdventurePlan? Create(LocalAccountSnapshot account,LocalAdventureProfile profile,
         LocalAssetsSnapshot before,LocalAdventureCommand command,LocalMercenaryRules? rules,DateTimeOffset now)
     {
         if(command.Opcode==LocalAdventureAradRules.Opcode)
@@ -80,6 +85,12 @@ public sealed class LocalAdventurePlan
             return new(profile,command,unchanged,before,arad);
         }
         if(rules is null)return null;
+        if(command.Opcode==1406&&LocalAdventureShop.Read(command.Payload) is {Template:not LocalAdventureShop.Ruby})
+        {
+            var shop=LocalAdventureShop.Plan(account,profile,before,command.Payload,rules,now);
+            if(shop is not {} planned)return null;
+            return new(profile,command,new(planned.Mercenary,checked((uint)before.Gold),0,[]),planned.Assets,null){Shop=planned.Change};
+        }
         var state=profile.Mercenary;
         var result=LocalMercenary.Apply(state,command.Opcode,command.Argument,checked((uint)before.Gold),now,rules,payload:command.Payload);
         if(result is null)return null;
@@ -131,15 +142,18 @@ public sealed class LocalAdventureExecutor(ILocalAdventureStore store,LocalMerce
             // A delayed retry may follow other successful spends. Sequences wrap and are local to the selection.
             if(request.Opcode is 1406 or 1801)
             {
-                if(recent.Contains(request))return Reject("Repeated");
+                // Payload 是字节数组，按内容比较；否则带包体的商店购买永远判不出重复。
+                if(recent.Any(r=>r.Opcode==request.Opcode&&r.Argument==request.Argument&&r.Sequence==request.Sequence
+                    &&r.Payload.AsSpan().SequenceEqual(request.Payload)))return Reject("Repeated");
                 if(recent.Length>=16)recent=recent.RemoveAt(0);
                 recent=recent.Add(request);
             }
             var receipt=new LocalAdventureReceipt(character.Id,selection,recent);
-            var plan=LocalAdventurePlan.Create(profile,assets,request,rules!,now);
+            var plan=LocalAdventurePlan.Create(account,profile,assets,request,rules!,now);
             if(plan is null)return Reject("Requirements");
             var result=plan.Result;
             var next=profile with {Mercenary=result.State,Arad=plan.Arad??profile.Arad};
+            if(plan.Shop is {} bought)next=next with {Valor=bought.Valor,Honor=bought.Honor,Purchases=bought.Purchases,PurchaseMonth=bought.Month};
             if(traits&&!plan.AradChanged)
                 return new("LocalAdventure",new LocalAdventureOutcome(true,account,next,assets,result));
             if(request.Opcode==1800||request.Opcode==1805&&result.State.LoginDay==profile.Mercenary.LoginDay)
