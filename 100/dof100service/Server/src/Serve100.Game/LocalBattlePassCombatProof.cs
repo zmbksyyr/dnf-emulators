@@ -81,7 +81,7 @@ public sealed record LocalBattlePassCombatProof(LocalDungeonState BeforeRun,Loca
              ||!NextRun.InCinematicLayer||NextRun.Room!=stage||!NextRun.InitializedLayers.Contains((Room.X,Room.Y))
              ||BeforeRun.DungeonCleared||!NextRun.DungeonCleared||!NextRun.ClearedRooms.Contains((Room.X,Room.Y))
              ||!account.Selected.Gameplay.Quests.Active.TryGetValue(LocalWeiyangStory.Quest,out var active)
-             ||active.ObjectiveHash!=LocalWeiyangStory.QuestHash||active.Remaining is not [1]))
+             ||!ResourcePins.Matches(active.ObjectiveHash,LocalWeiyangStory.QuestHash,"quest#8720")||active.Remaining is not [1]))
             throw new InvalidDataException("Battle Pass combat proof is not the loaded Weiyang story boss");
         ushort first=LocalDungeonNavigation.SceneActorBase(BeforeRun);int index=Actor-first;
         if(index<0||index>=Room.Monsters.Length||Room.Monsters[index].Dummy||Room.Monsters[index].AiScriptIndex is not null)

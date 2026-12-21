@@ -182,7 +182,10 @@ internal static class TownNpcPlacements
             throw new InvalidDataException("NPC range hidden-NPC list or visibility sequence is malformed");
         if (ids.Contains(checked((int)npcId))) throw new InvalidDataException($"NPC range target {npcId} is hidden by the resource default");
         if (sequence.Contains(checked((int)npcId))) throw new InvalidDataException($"NPC range target {npcId} participates in an unsupported visibility sequence");
-        if (!npcHash.Equals(expectedHash, StringComparison.OrdinalIgnoreCase) || string.IsNullOrWhiteSpace(npcText)
+        // Route the whole-file pin through Resources:StrictContentPins. A direct
+        // comparison ignored the relaxed deployment and broke mainline quests
+        // 3162/3224/3281/3672; the structural visibility checks always apply.
+        if (!Serve100.Game.ResourcePins.Matches(npcHash, expectedHash, $"npc{npcId}") || string.IsNullOrWhiteSpace(npcText)
             || Regex.IsMatch(npcText, @"^[ \t]*\[/?upgrade\]", RegexOptions.Multiline | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, Timeout))
             throw new InvalidDataException($"NPC range target {npcId} upgrade/visibility script differs from the confirmed resource");
     }

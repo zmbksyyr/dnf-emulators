@@ -24,7 +24,7 @@ public static class LocalWeiyangCatalog
             {
                 string text=resources.ReadText(dungeons.Entries[id],budget);
                 if(!selector.Contains($"{id} -1",StringComparison.Ordinal)
-                    ||Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)))!=hash
+                    ||!Serve100.Game.ResourcePins.Matches(Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text))),hash,"weiyang-dungeon#"+id)
                     ||LocalWeiyangRules.CommonMonsters(id).Any(code=>!monsters.Entries.ContainsKey(code)))
                     throw new InvalidDataException($"Unexpected Weiyang resource {id}");
                 var mazes=ImmutableArray.CreateBuilder<LocalDungeonDefinition>(5);

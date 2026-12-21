@@ -21,6 +21,8 @@ public sealed record LocalQuestTicketDefinition(uint TemplateId,LocalQuestTicket
     // PVF [need material] is shop purchase metadata, not a demonstrated use fee.
     public ImmutableArray<LocalQuestItemRequirement> PurchaseMaterials {get;init;}=[];
     public string? UnsupportedReason {get;init;}
+    // Only for LevelUp: grades in scope (see LocalLevelTicketDefinition.QuestGrades).
+    public ImmutableArray<string> LevelUpGrades {get;init;}=["side"];
 }
 
 // Completing a quest with a ticket does not require its ordinary combat/event

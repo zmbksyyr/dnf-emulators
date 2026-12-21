@@ -403,7 +403,7 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
             8720=>"320B674A3A3215E82F5824DDF72BB564A36CFD0C1E1CCD0E11AA0A48976B5D40",
             _=>null
         };
-        return expected!=null&&Hash(text)==expected;
+        return expected!=null&&Serve100.Game.ResourcePins.Matches(Hash(text),expected,"quest#"+id);
     }
     private static ImmutableArray<LocalQuestItemRequirement> ParseAcceptanceItems(string text,LocalQuestKind kind,
         ImmutableArray<LocalQuestItemRequirement> materials)

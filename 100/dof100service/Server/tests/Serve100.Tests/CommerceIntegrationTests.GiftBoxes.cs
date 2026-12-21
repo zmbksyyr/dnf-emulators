@@ -219,7 +219,9 @@ internal static partial class CommerceIntegrationTests
         Check.Equal(Hash,blueprint.ResourceHash);Check.Equal(LocalItemKind.Stackable,blueprint.Kind);
         var granted=LocalGiftBoxRules.Grant(blueprint,1,GiftNow);
         Check.Equal(1U,granted.Count);Check.Equal(119,granted.Raw119.Length);Check.Equal((byte)0,granted.Attributes.Binding);
-        foreach(string unsupported in new[]{"`[recipe]` 0","`[recipe]` 6"})
+        // Recipe0/1 share the ordinary constructor; unproven subtypes stay closed.
+        Check.Equal((ushort)65,LocalPvfGiftItemTemplates.Parse(GiftBoxId,false,recipe.Replace("`[recipe]` 1","`[recipe]` 0",StringComparison.Ordinal),Hash).FirstBagSlot);
+        foreach(string unsupported in new[]{"`[recipe]` 6"})
             Check.Throws<InvalidDataException>(()=>LocalPvfGiftItemTemplates.Parse(GiftBoxId,false,recipe.Replace("`[recipe]` 1",unsupported,StringComparison.Ordinal),Hash));
         foreach(string attach in new[]{"`[trade limit]`","`[trade limit account]`"})
         {

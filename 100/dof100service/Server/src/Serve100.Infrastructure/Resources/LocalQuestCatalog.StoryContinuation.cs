@@ -29,7 +29,7 @@ public sealed partial class LocalQuestCatalog
             3418=>"17D18904DFF0138251583DCEFC75CFFBD74E192F424E0561161AF07B76E8A106",
             _=>null
         };
-        if(expected is null||Hash(text)!=expected)return targets;
+        if(expected is null||!Serve100.Game.ResourcePins.Matches(Hash(text),expected,"story-continuation#"+id))return targets;
         return targets.SelectMany(t=>t.Awakening==1
             ?new[]{t,t with {Awakening=2},t with {Awakening=3}}:new[]{t}).ToImmutableArray();
     }
