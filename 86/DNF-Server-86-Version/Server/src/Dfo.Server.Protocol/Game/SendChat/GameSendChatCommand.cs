@@ -7,6 +7,7 @@ using Dfo.Server.Abstractions.Inventory;
 using Dfo.Server.Abstractions.Mail;
 using Dfo.Server.Abstractions.Networking;
 using Dfo.Server.Abstractions.Notifications;
+using Dfo.Server.Abstractions.Raids;
 using Dfo.Server.Abstractions.Relations;
 using Dfo.Server.Abstractions.Sessions;
 using Dfo.Server.Abstractions.World;
@@ -20,6 +21,7 @@ using Dfo.Server.Data.Inventory;
 using Dfo.Server.Data.Networking;
 using Dfo.Server.Data.World;
 using Dfo.Server.Protocol.Game.GuildAttendance;
+using Dfo.Server.Protocol.Game.AntonRaid;
 using Microsoft.Extensions.Logging;
 
 namespace Dfo.Server.Protocol.Game.SendChat;
@@ -33,8 +35,8 @@ public sealed record GameSendChatCommand(NetworkDispatchContext Dispatch, SendCh
 /// <summary>The one entry every chat line takes: wire mode to scope, scope to recipients, one line to each.</summary>
 /// <remarks>
 /// A line that went through, or that reached no one, is not answered: the A21 client does not wait
-/// for an answer to a chat line. Nor does it show its own line when sending, so every scope but a
-/// whisper includes the speaker. A whisper reaches only its target, as on the 70 server.
+/// for an answer to a chat line. The main chat window needs its own line back. For whispers the
+/// named line goes to the target and the speaker gets a separate echo only if the target is eligible.
 /// <para>
 /// A line in a 1:1 conversation window is the exception on both counts: the client writes it into
 /// its own window as it sends it, so it goes only to the other member, and it is never refused --
@@ -48,6 +50,13 @@ public sealed record GameSendChatCommand(NetworkDispatchContext Dispatch, SendCh
 /// </para>
 /// </remarks>
 internal sealed partial class GameSendChatCommandHandler(
+    IAntonRaidDomainService raids,
+    ISelectedCharacterCurrentViewDomainService views,
+#if ANTON_RAID_LAB
+    IDungeonRunSettlementDomainService labRuns,
+    Dungeons.DungeonPartyRecipients labRecipients,
+    Dfo.Server.Abstractions.Quests.IQuestQueryDomainService labQuests,
+#endif
     ISelectedSessionDomainService sessions,
     IChatScopeDomainService scopes,
     IChatConversationDomainService conversations,
@@ -96,6 +105,15 @@ internal sealed partial class GameSendChatCommandHandler(
             return await DeclineAsync(speaker, route, request, isItemLink, "TextLength", ct).ConfigureAwait(false);
         if (!ChatPreSendChecks.Passes(speaker))
             return await DeclineAsync(speaker, route, request, isItemLink, "PreSendCheck", ct).ConfigureAwait(false);
+        var raidMembers = route.Kind is ChatKind.Raid or ChatKind.RaidLeader
+            ? raids.ChatRecipients(speaker, route.Kind == ChatKind.RaidLeader) : null;
+        if (raidMembers is { Count: 0 })
+            return await RefuseAsync(speaker, request, isItemLink, "RaidMembershipOrRole", ct).ConfigureAwait(false);
+#if ANTON_RAID_LAB
+        if (!isItemLink && (route.Kind is ChatKind.Area or ChatKind.Party || raidMembers is not null)
+            && request.Text.AsSpan().SequenceEqual("clear"u8) && LabAccounts.Contains(speaker.AccountId.Value))
+            return await ClearRaidAsync(execution, speaker, dispatch, request, ct).ConfigureAwait(false);
+#endif
         ChatConversationId? conversation = null;
         if (route.Kind == ChatKind.Conversation)
         {
@@ -128,6 +146,30 @@ internal sealed partial class GameSendChatCommandHandler(
             if (items.Count == 0 || ItemLinkChatPayload.ProjectText(request.Text, items, route.TextLimit) is not { } text)
                 return await RefuseAsync(speaker, request, true, "InvalidItemLink", ct).ConfigureAwait(false);
             request = request with { Text = text };
+        }
+        if (raidMembers is not null)
+        {
+            var blockers = await units.ReadOnlyAsync(execution, new("ChatBlockers", [recipient]),
+                token => BlockersAsync(speaker, token), ct).ConfigureAwait(false);
+            var view = await views.TryLoadAsync(speaker, ct).ConfigureAwait(false);
+            execution.Request!.DemandCurrent();
+            if (view is null)
+                return await RefuseAsync(speaker, request, isItemLink, "RaidSpeakerUnavailable", ct).ConfigureAwait(false);
+            var profile = AntonRaidRecruitmentProjection.ProfileOf(view);
+            IGameNotiMessage line = new ChatLineMessage(request.Mode, speaker.WireUserId, request.Text);
+            if (items is not null) line = WithItems(line, items);
+            var delivered = 0;
+            foreach (var member in raidMembers)
+            {
+                if (blockers.Contains(member.CharacterId) || !sessions.IsInWorld(member))
+                    continue;
+                IReadOnlyList<IGameServerMessage> frames = member == speaker ? [line] : [profile, line];
+                await outbox.RegisterSessionExplicitAsync(member, new(frames, []), ct).ConfigureAwait(false);
+                delivered++;
+            }
+            logger.LogInformation("Anton chat character={Character} mode={Mode} recipients={Recipients}",
+                speaker.CharacterId, request.Mode, delivered);
+            return true;
         }
         var facts = route.NameLimit is null ? new ChatFacts(null, null, null, null)
             : await units.ReadOnlyAsync(execution, new("ChatParticipants", [recipient]),
@@ -176,6 +218,13 @@ internal sealed partial class GameSendChatCommandHandler(
             await projections.ProjectAsync(new NotificationAudience.TheseCharacters(members),
                 new ChatMessagePosted(line, speaker.CharacterId, followUp), ct)
                 .ConfigureAwait(false);
+            if (route.Kind == ChatKind.Whisper)
+            {
+                // The target may be on another channel, but the speaker can resolve its own local UID.
+                var echo = new ChatLineMessage(request.Mode, speaker.WireUserId, request.Text);
+                await outbox.RegisterSessionNotiAsync(speaker, items is null ? echo : new ItemLinkChatLine(echo, items), ct)
+                    .ConfigureAwait(false);
+            }
         }
         else if (followUp.Count != 0)
             await outbox.RegisterExplicitAsync(connection.ConnectionId, new(followUp, []), ct).ConfigureAwait(false);
