@@ -209,7 +209,8 @@ public sealed partial class GameServer
                     st.Mails = JsonSerializer.Deserialize<List<AuctionMail>>(await File.ReadAllTextAsync(MailFilePath())) ?? st.Mails;
             }
             catch (Exception ex) { _log.Write($"DIAG mailbox-load-failed err={ex.Message}"); }
-            if (st.NextId < 1) st.NextId = 1;
+            // The mailbox snapshot may be newer than the auction counter after a split.
+            st.NextId = Math.Max(st.NextId, checked(st.Mails.Select(m=>m.Id).DefaultIfEmpty(0UL).Max()+1));
             if (SplitOversizedMails(st)) SaveMailboxState(st);
             if (st.BotGoldPool <= 0 && st.BotListedCount == 0 && st.BotBoughtCount == 0) st.BotGoldPool = AuctionBotPoolStart;
             // Retire only obsolete, unbid system templates absent from the current catalog.
@@ -6978,6 +6979,8 @@ public sealed partial class GameServer
         };
         if (items != null) foreach (var (id, c) in items) mail.Items.Add(new AuctionMailItem { ItemId = id, Count = c, RawItem = rawItem != null ? (byte[])rawItem.Clone() : MiangAuction.Handles(id) ? MiangAuction.Roll(id) : null });
         st.Mails.Add(mail);
+        if (mail.Items.Count > MailMaxAttachments && SplitOversizedMails(st))
+            mail = st.Mails.Single(m=>m.Id==mail.Id);
         SaveAuctionState(st);
         _log.Write($"DIAG auction-mail to={toCharId} mailId={mail.Id} sender={sender} gold={gold} cera={cera} items={mail.Items.Count} title={title}");
         return mail;
@@ -7337,7 +7340,12 @@ public sealed partial class GameServer
         var list = new List<(uint, uint)>();
         int rarity = EquipmentMetadata.Rarity(itemId);
         known = rarity >= 0;
-        list.Add((3037u, (uint)rnd.Next(5, 11)));
+        // Local epic rule using the PVF sell price and disjoint.etc base 150,
+        // rarity 4 multiplier 1.8. Keep the existing roll for other rarities
+        // and for templates without a positive sale price.
+        int sell = rarity == 4 ? EquipmentMetadata.SellPrice(itemId) : -1;
+        uint cubes = sell > 0 ? (uint)Math.Max(1L, (long)sell * 18 / 1500) : (uint)rnd.Next(5, 11);
+        list.Add((3037u, cubes));
         int level = EquipmentMetadata.Level(itemId);
         switch (rarity)
         {
@@ -7416,6 +7424,12 @@ public sealed partial class GameServer
             await SendAsync(stream,s,1,op,Packets.Fail(20),"shop-closed235");return;
         }
         var committed=_store.CommitDisassembly(row0,slots,planned,personal,provider,guest?visit.Fee:0);if(committed.Row==null){await SendAsync(stream,s,1,op,Packets.Fail(20),"disjoint-transaction-rejected");return;}ApplyTicketRow(s,committed.Row);var rewards=committed.Rewards;
+        if(Activities.Active(Festival.Explore)||Activities.Active(Festival.Tiger)){
+            var progress=_store.GetSeason(s.Account);progress.Reset(DateTimeOffset.UtcNow);
+            if(Activities.Active(Festival.Explore))Festival.Milestone(progress,"disjoint",slots.Count,1);
+            if(Activities.Active(Festival.Tiger))Festival.Bump(progress,"fest/disjoint",slots.Count);
+            await CommitSeasonAsync(stream,s,progress);
+        }
         var machineRow=committed.Row;
         if(guest){
             machineRow=_store.FindCharacter(toolSlot);
