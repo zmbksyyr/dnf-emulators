@@ -7106,7 +7106,7 @@ public sealed partial class GameServer
 
     // Native cmd186 RVA 0x3001340: result, mode U8, total U32, count U16,
     // followed by count raw 0xd0-byte records. Item structure starts at 0x19;
-    // item ID at +2 (0x1b), quantity at +6 (0x1f)，与 153 字节物品行布局一致。
+    // item ID at +2 (0x1b), quantity/durability at +7 (0x20).
     private static void PutListingRecord(List<byte> w, AuctionListing l, long now)
     {
         var record = new byte[208];

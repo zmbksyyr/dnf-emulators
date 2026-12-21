@@ -11101,7 +11101,7 @@ public static partial class Packets
 		foreach (uint num2 in array2)
 		{
 			Wire.PutU16(list, (ushort)num2);
-			Wire.PutU32(list, row != null && SeriaDailyQuest.Handles(num2) ? SeriaDailyQuest.Remaining(row, DateTimeOffset.UtcNow) : row != null && CharStore.WisdomReady(row,num2) ? 0u : row != null && AwakeningDialogue.Handles(num2) ? AwakeningDialogue.Remaining(row,num2) : row != null && NpcQuests.Handles(num2) ? NpcQuests.Remaining(row,num2) : row != null && QuestCollectionDrops.Handles(num2) ? QuestCollectionDrops.Remaining(row,num2) : row != null && EpicQuests.IsHunt(num2) ? EpicQuests.HuntProgressBits(row,num2) : row != null && EpicQuests.IsQuestClear(num2) ? (EpicQuests.QuestClearReady(row,num2) ? 0u : 1u) : row != null && ((num2 == 5154 && CharStore.GhostHuntReady(row)) || (num2==SirocoStory.Quest&&CharStore.SirocoStoryReady(row)) || (num2==CharStore.EnlightenmentQuest&&CharStore.EnlightenmentReady(row))) ? 0u : 1u);
+			Wire.PutU32(list, row != null && CharStore.WisdomReady(row,num2) ? 0u : row != null && AwakeningDialogue.Handles(num2) ? AwakeningDialogue.Remaining(row,num2) : row != null && NpcQuests.Handles(num2) ? NpcQuests.Remaining(row,num2) : row != null && QuestCollectionDrops.Handles(num2) ? QuestCollectionDrops.Remaining(row,num2) : row != null && EpicQuests.IsHunt(num2) ? EpicQuests.HuntProgressBits(row,num2) : row != null && EpicQuests.IsQuestClear(num2) ? (EpicQuests.QuestClearReady(row,num2) ? 0u : 1u) : row != null && ((num2 == 5154 && CharStore.GhostHuntReady(row)) || (num2==SirocoStory.Quest&&CharStore.SirocoStoryReady(row)) || (num2==CharStore.EnlightenmentQuest&&CharStore.EnlightenmentReady(row))) ? 0u : 1u);
 		}
 		return list.ToArray();
 	}
@@ -12034,7 +12034,7 @@ if (buffSkill > 0)
 
 	// DIAG fix-cleared-room: exclude actors already killed in this run so a
 	// cleared room stays empty when the player walks back into it.
-	public static byte[] StartMap(uint mapId, uint seed, HashSet<uint>? excludeActors, byte wisdomType = 0, (ushort,uint,byte,byte,byte,byte)[]? placements=null, uint? spawnTeam=null, byte? roomX = null, byte? roomY = null)
+public static byte[] StartMap(uint mapId, uint seed, HashSet<uint>? excludeActors, byte wisdomType = 0, (ushort,uint,byte,byte,byte,byte)[]? placements=null, uint? spawnTeam=null, byte? roomX = null, byte? roomY = null)
 	{
 		List<byte> list = new List<byte>();
 		(byte, byte, (ushort, uint, byte, byte, byte, byte)[]) tuple = ((byte, byte, (ushort, uint, byte, byte, byte, byte)[]))(TryGetRoom(mapId, out (byte, byte, (ushort, uint, byte, byte, byte, byte)[]) value) ? (((int, int, (ushort, uint, byte, byte, byte, byte)[]))value) : (0, 0, Array.Empty<(ushort, uint, byte, byte, byte, byte)>()));
@@ -12097,6 +12097,7 @@ if (buffSkill > 0)
             100000164u => new uint[]{100000302u,100000303u,100000304u,100000305u,100000306u},
             100000163u => new uint[]{100000297u,100000298u,100000299u,100000300u,100000301u},
             400000186u => new uint[]{400000710u,400000713u,400000712u,400000711u,400000714u,400000715u,400000716u,400000717u,400000709u},
+            100002576u => new uint[]{100003453u,100003512u},
             100000197u => new uint[]{100000483u,100000484u,100000485u},
             100000195u => new uint[]{100000480u,100000481u,100000482u},
             

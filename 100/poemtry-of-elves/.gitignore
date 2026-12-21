@@ -27,9 +27,4 @@ s100_*.log
 
 # Local activity-switch backups
 成长活动保留/backups/
-
-/docker
-/docs
-/Launcher
-/.workbuddy
 /tmp

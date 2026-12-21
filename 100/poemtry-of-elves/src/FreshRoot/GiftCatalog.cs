@@ -115,7 +115,7 @@ public static partial class GiftCatalog
         // 满级邮件发放的最高天礼盒（CharStore.Level100Mail）是服务端自己发出的，
         // 其 PVF 材料要求（诺斯匹斯的文书 10313056 ×400）属于官服的兑换途径，
         // 若照常校验，免费的礼盒会全部被拒，且客户端只会提示“物品栏空间不足”。
-        // NPC 商店在售商品的 [need material] 是购买价格（如圣者金币 490709560），
+                // NPC 商店在售商品的 [need material] 是购买价格（如圣者金币 490709560），
         // 开盒时不能再次扣除；110 同源注释也明确“do not charge an owned box a second time”。
         long[] need=IssuedFreeBoxes.Contains(source.ItemId)||NpcShopCatalog.Current.IsShopGood(source.ItemId)||Section(text,"need material").Length==0?Array.Empty<long>():Numbers(Section(text,"need material"));
         if(need.Length%2!=0 || need.Any(v=>v<=0))throw new InvalidDataException("Malformed gift material list");

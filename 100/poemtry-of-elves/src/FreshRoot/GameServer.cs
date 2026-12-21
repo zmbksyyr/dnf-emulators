@@ -20,7 +20,7 @@ public sealed partial class GameServer
 	private readonly AppConfig _cfg;
 
     private ActivityControl? _activities;
-    public ActivityControl Activities => System.Threading.LazyInitializer.EnsureInitialized(ref _activities, () => new ActivityControl(_store, _log));
+    public ActivityControl Activities => System.Threading.LazyInitializer.EnsureInitialized(ref _activities, () => new ActivityControl(_store.StateDir));
 
 	private readonly CharStore _store;
 
@@ -612,7 +612,9 @@ public sealed partial class GameServer
 		List<(int, int)> list = Mode1SkillsFor(s);
 		ulong num = (((object)s.Selected == null) ? 0 : CharStore.GetExp(s.Selected));
 		if(GaleActive(s)) readOnlyList=readOnlyList.Select(e=>(e.Item1,GaleDisplay(e.Item1,e.Item2))).ToArray();
-		byte[] array = Packets.Mode1Dynamic(readOnlyList, list, num, S100LogBytes.DungeonOp2_549, ((object)s.Selected == null) ? null : CharStore.GetWornAvatars(s.Selected), CharStore.GetUnsealed(s.Selected), s.Selected?.Job ?? 0, s.Selected?.Level ?? 1, (object)s.Selected == null ? 0 : CharStore.GetGrowType(s.Selected), CharStore.GetEquipSlotStat(s.Selected),CharStore.GetCraftState(s.Selected),CharStore.GetDurability(s.Selected),CharStore.GetChangeAbility(s.Selected),BuffSkillFor(s),(object)s.Selected == null ? null : CharStore.GetWornAvatarSockets(s.Selected),CharStore.GetInactiveSkillTreeClient(s.Selected));        FillUserChannel(array, s);
+        var craft=CharStore.GetCraftState(s.Selected);
+        byte[] array = Packets.Mode1Dynamic(readOnlyList, list, num, S100LogBytes.DungeonOp2_549, ((object)s.Selected == null) ? null : CharStore.GetWornAvatars(s.Selected), CharStore.GetUnsealed(s.Selected), s.Selected?.Job ?? 0, s.Selected?.Level ?? 1, (object)s.Selected == null ? 0 : CharStore.GetGrowType(s.Selected), CharStore.GetEquipSlotStat(s.Selected),craft,CharStore.GetDurability(s.Selected),CharStore.GetChangeAbility(s.Selected),BuffSkillFor(s),(object)s.Selected == null ? null : CharStore.GetWornAvatarSockets(s.Selected),CharStore.GetInactiveSkillTreeClient(s.Selected));
+        FillUserChannel(array, s);
 		if(s.Selected!=null){array=PetInventory.Actor(array,s.Selected);array=InjectTalismansAndRunesIntoMode1(array,s.Selected);}
         ushort num2 = (ushort)(s.Selected?.Id ?? 0);
 		array[26] = (byte)(num2 & 0xFF);
@@ -736,7 +738,8 @@ public sealed partial class GameServer
         if(!IsDuelChannel(s)&&s.Selected!=null){var fixedSkillRow=_store.NormalizeSkillQuestDiscount(s.Selected);if(fixedSkillRow!=null){s.Selected=fixedSkillRow;int fixedSkillIndex=s.Roster.FindIndex(c=>c.Id==fixedSkillRow.Id);if(fixedSkillIndex>=0)s.Roster[fixedSkillIndex]=fixedSkillRow;}}
         if(IsDuelChannel(s)&&s.Selected!=null){var duelSkillRow=_store.NormalizeDuelSkillQuestDiscount(s.Selected);if(duelSkillRow!=null){s.Selected=duelSkillRow;int duelSkillIndex=s.Roster.FindIndex(c=>c.Id==duelSkillRow.Id);if(duelSkillIndex>=0)s.Roster[duelSkillIndex]=duelSkillRow;}}
         // 达人契约过期回收超上限技能并退 SP/TP（110 LocalSkillMasterRules.Expire，选角/登录时执行）。
-        if(s.Selected!=null&&s.Account!=null&&!IsDuelChannel(s)){var exRow=_store.ExpireSkillMaster(s.Selected,DateTimeOffset.UtcNow.ToUnixTimeSeconds());if(exRow!=null&&!ReferenceEquals(exRow,s.Selected)){ApplyTicketRow(s,exRow);_log.Write($"DIAG skill-master-expired-select char={s.Selected.Id} sp={CharStore.GetSpSpent(s.Selected)}");}}        await RefreshDailyFatigueAsync(stream,s);
+        if(s.Selected!=null&&s.Account!=null&&!IsDuelChannel(s)){var exRow=_store.ExpireSkillMaster(s.Selected,DateTimeOffset.UtcNow.ToUnixTimeSeconds());if(exRow!=null&&!ReferenceEquals(exRow,s.Selected)){ApplyTicketRow(s,exRow);_log.Write($"DIAG skill-master-expired-select char={s.Selected.Id} sp={CharStore.GetSpSpent(s.Selected)}");}}
+        await RefreshDailyFatigueAsync(stream,s);
 		// Client clears EventMgr+0x38 (0x0325B78B -> 0x033B3C30) on channel switch and skips op8,
 		// so re-publish Noti 108 on every op4 to keep raid channels (414/462/482/2449) & events active.
 		await SendAsync(stream, s, 0, 108, Wire.ZlibCompress(Activities.VisibilityPacket()), "select-activities108", compressed: true);
@@ -2331,7 +2334,7 @@ public sealed partial class GameServer
         await TryAutomaticRepairIfBrokenAsync(stream,s,s.Selected,"town-enter");
 	}
 
-    public static bool CanRetryWisdom(GameSession s)=>s.Selected!=null&&s.Account==s.Selected.AccountId&&CharStore.GetFatigue(s.Selected)>0&&CharStore.WisdomStoneCount(s.Selected)>=18;
+    public static bool CanRetryWisdom(GameSession s)=>s.Selected!=null&&s.Account==s.Selected.AccountId&&CharStore.GetFatigue(s.Selected)>0&&CharStore.GetInventory(s.Selected).Where(i=>i.ItemId==10312874).Sum(i=>i.Count)>=18;
     private async Task DispatchAsync(Stream stream,GameSession s,string remote,ushort op,byte[] body){
         try{
             if (_testCommandContext.Value) { await DispatchTestSerializedAsync(stream,s,remote,op,body); return; }
@@ -3247,7 +3250,6 @@ public sealed partial class GameServer
             if(quest==12177){await HandleWisdomRangeAsync(stream,s,body);break;}
             if(quest==CharStore.EnlightenmentQuest){await HandleEnlightenmentNpcAsync(stream,s,body);break;}
             if(AwakeningDialogue.Handles(quest)){await HandleRoyDialogueAsync(stream,s,quest,body);break;}
-            if(SeriaDailyQuest.Handles(quest)){await TriggerSeriaDailyQuestAsync(stream,s,quest,body);break;}
             if(NpcQuests.Handles(quest)){await HandleQuestNpcAsync(stream,s,quest,body);break;}
 			if (s.Selected == null || !s.AcceptedQuests.Contains(quest) || !(CharStore.WisdomReady(s.Selected,quest) || quest == 5154 && CharStore.GhostHuntReady(s.Selected) || quest==SirocoStory.Quest&&CharStore.SirocoStoryReady(s.Selected) || QuestCollectionDrops.Handles(quest) || EpicQuests.IsHunt(quest) || (EpicQuests.IsQuestClear(quest) && EpicQuests.QuestClearReady(s.Selected,quest))))
 			{ await SendAsync(stream,s,1,33,Packets.Fail(7),"quest-trigger33-unproven"); break; }
@@ -3271,7 +3273,6 @@ public sealed partial class GameServer
             }
             if(item4==CharStore.EnlightenmentQuest){await FinishEnlightenmentScrollAsync(stream,s,body);break;}
             if(AwakeningDialogue.Handles(item4)){await FinishRoyDialogueAsync(stream,s,item4,body);break;}
-            if(SeriaDailyQuest.Handles(item4)){await FinishSeriaDailyQuestAsync(stream,s,item4);break;}
             if(NpcQuests.Handles(item4)){await FinishQuestNpcAsync(stream,s,item4,rewardChoice);break;}
             if(item4==3476) {
                 // The map-clear handler is the only source of proof for this child.
@@ -3888,10 +3889,11 @@ public sealed partial class GameServer
 			}
 			bool cappedKill = s.Selected?.Level>=100;
             long adventureKill = sid<=ushort.MaxValue && monCode!=0 && !Packets.IsExtendedFriend(s.MapId,sid) ? (long)killExp : 0;
-			if (s.Selected?.Level >= 100 || Packets.IsExtendedFriend(s.MapId,sid)) killExp = 0;
+            if (s.Selected?.Level >= 100 || Packets.IsExtendedFriend(s.MapId,sid)) killExp = 0;
 			// 成长之契约（type84）：普通副本击杀经验 +20%（110 GrowthContractBonusPercent）。
 			if (killExp > 0 && PremiumActive(s, PremiumContracts.GrowthType, DateTimeOffset.UtcNow.ToUnixTimeSeconds()))
-				killExp = (uint)Math.Min(uint.MaxValue, killExp * 120UL / 100UL);			ushort noti = 0;
+				killExp = (uint)Math.Min(uint.MaxValue, killExp * 120UL / 100UL);
+			ushort noti = 0;
 			byte clearCtr = 0;
 			if (s.DungeonId == 7115)
 			{
@@ -4226,13 +4228,6 @@ public sealed partial class GameServer
             if(GuildDungeon.Find(s.DungeonId)!=null)await CreditGuildClearAsync(stream,s);
             await ReviveClearedPartyAsync(s);
             s.SettlementPublished = true;
-            var seriaClearRow = SeriaDailyQuest.IsRecommendedDungeon(s.DungeonId) ? _store.RecordSeriaDailyClear(s.Selected, DateTimeOffset.UtcNow) : s.Selected;
-            if (!ReferenceEquals(seriaClearRow, s.Selected))
-            {
-                ApplyTicketRow(s, seriaClearRow);
-                _log.Write($"DIAG seria-daily-clear char={seriaClearRow.Id} dungeon={s.DungeonId} count={SeriaDailyQuest.Progress(seriaClearRow).Count}");
-                await SendAsync(stream,s,0,561,Packets.ActiveQuestList(QuestCatalog.EffectiveAccepted(seriaClearRow,s.AcceptedQuests),seriaClearRow),"seria-daily-progress561");
-            }
             await BattlePassFactAsync(stream,s,0,1);
             // Oculus: entry counts were taken at start (PlanSpecialRun); settlement only
             // records the reward quota — weekly flip reward (modes 0/2/6) or the daily
@@ -4274,11 +4269,12 @@ public sealed partial class GameServer
 				if (elapsedMs > 2147483647L) elapsedMs = 2147483647L;
 			}
 			uint adventureClear = BladeSongDungeons.IsBladeSongDungeon(s.DungeonId) ? Packets.BladeClearExp(s.DungeonId,s.Selected.Level,s.DungeonDifficulty) : (uint)Math.Min(uint.MaxValue, (ulong)Packets.ClearExpFor(s.DungeonId, 1.0, s.DungeonDifficulty) * 3uL); // DIAG blade-song: 通关经验按 basis+etc修正
-			uint clearExp = s.Selected.Level >= 100 ? 0u : adventureClear;
+			uint clearExp=s.Selected.Level>=100?0u:adventureClear;
 			// 成长之契约（type84）：通关经验 +20%（110 GrowthContractBonusPercent）。
 			if (clearExp > 0 && PremiumActive(s, PremiumContracts.GrowthType, DateTimeOffset.UtcNow.ToUnixTimeSeconds()))
 				clearExp = (uint)Math.Min(uint.MaxValue, (ulong)clearExp * 120UL / 100UL);
-			int oldLevel46 = s.Selected.Level;			int newLevel = s.Selected.Level;
+            int oldLevel46 = s.Selected.Level;
+			int newLevel = s.Selected.Level;
 			ulong newTotalExp = CharStore.GetExp(s.Selected);
 			if (clearExp > 0)
 			{

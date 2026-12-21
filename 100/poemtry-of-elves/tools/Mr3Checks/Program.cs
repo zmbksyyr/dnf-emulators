@@ -3,13 +3,13 @@ using System.Reflection;
 using System.Collections.Concurrent;
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using TestSupport;
 
 Mode1CraftChecks.Run();
-using var db = new TestDatabase("mr3");
-var root = db.Root;
-var cfg = db.Cfg;
-var log = db.Log;
+var root = Directory.CreateTempSubdirectory("freshroot-check-").FullName;
+Directory.CreateDirectory(root+"/state");
+var cfg = new AppConfig();
+cfg.Database.Port=1;
+var log = new FileLog(root);
 CharRow Row(int id,int cash)
 {
     var j=JsonNode.Parse(CharStore.NewState(0,55))!.AsObject();
@@ -17,9 +17,12 @@ CharRow Row(int id,int cash)
     return new CharRow(id,"mock",id-1,"test"+id,55,0,j.ToJsonString());
 }
 void Check(bool ok,string key){if(!ok)throw new Exception(key);}
-db.Seed(Row(1,1000),Row(2,600));
-var store=db.Open();
+var path=root+"/state/store.json";
+File.WriteAllText(path,JsonSerializer.Serialize(new{Characters=new[]{Row(1,1000),Row(2,600)}}));
+var store=new CharStore(cfg,log,root);
+Check(!store.PostgresUp,"isolated file mode");
 Check(store.AlignAccountCera()>0 && store.AlignAccountCera()==0,"one migration");
+Check(Directory.GetFiles(root+"/state","*.bak").Length==1,"backup");
 var wallet=store.GetAccountCera("mock");
 Check(wallet==1000,"max");
 var after=store.SetCera("mock",1,975,wallet);
@@ -27,7 +30,7 @@ Check(wallet-store.GetCera(after)==25 && store.GetCera(store.FindCharacter(2))==
 Check(store.SetCera("other",1,1)==null && store.SetCera("mock",1,0,wallet)==null,"ownership and stale balance");
 after=store.BuySewingBasket(after,new uint[]{1999001});
 Check(after!=null && store.GetCera(after)==675,"sewing");
-store=db.Open();
+store=new CharStore(cfg,log,root);
 Check(store.AlignAccountCera()==0 && store.GetCera(store.FindCharacter(2))==675,"restart");
 var server=new GameServer(cfg,store,log);
 var s=new GameSession{Selected=after,Account="mock",Authed=true,Phase="Town"};
@@ -47,7 +50,7 @@ var flags=BindingFlags.Instance|BindingFlags.NonPublic;
     Check(CharStore.GetInventory(r).Single(x=>x.ItemId==id).Count==1,"consume once");
     Check(r.Level==95 && s.Seq-seq>=8,"level and projection");
 }
-Console.WriteLine("PASS wallet, restart, capsule, duplicate, projection");
+Console.WriteLine("PASS wallet, backup, restart, capsule, duplicate, projection");
 
 foreach(var retired in new long[]{490016725,490021624})
 {
@@ -66,12 +69,11 @@ GiftCatalog.Plan Open(long item, bool package=false, int materials=0)
     var row=Row(3,0) with{StateJson=JsonSerializer.Serialize(new{inventory=inv})};
     return GiftCatalog.Build(row,package?new byte[]{200,0,0}:new byte[]{200,0,1,0,0,0},(ushort)(package?510:511),0);
 }
-foreach(var (code,id,price) in new[]{(1999003u,490710469,39000),(1999005u,490709151,26800),(1999006u,490709651,33800)})
+foreach(var (code,id,price) in new[]{(1999003u,490710469,39000),(1999004u,490708666,26800),(1999005u,490706700,22800),(1999006u,490709651,33800)})
 {
     Check(CashShopCatalog.TryGet(code,out var offer)&&offer.Item==id&&offer.Cera==price&&offer.Count==1,"offer "+code);
     Check(Open(id,code!=1999006).Rewards.Count>0,"open "+code);
 }
-Check(!CashShopCatalog.TryGet(1999004u,out _),"removed 2021 labor package");
 foreach(var box in new[]{490016720,490021603})
 {
     var rewards=Open(box).Rewards;
@@ -80,7 +82,7 @@ foreach(var box in new[]{490016720,490021603})
 // 490711078 是赛丽亚商店商品（[need material] 490708133x1 是购买价），开盒不再二次扣材料。
 Check(Open(490711078).Rewards.Count>0,"shop gift opens without charging need material again");
 Check(Open(490711078,false,2).Inventory.Single(i=>i.ItemId==490708133).Count==2,"shop gift keeps owned material on open");
-Console.WriteLine("PASS three seasonal packages, costs, retired items and event boxes");
+Console.WriteLine("PASS four seasonal packages, costs, retired items and event boxes");
 
 var title=store.AddInventoryItem("mock",1,100331161,1);
 var bead=store.AddInventoryItem("mock",1,490710441,1);

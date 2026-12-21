@@ -14,6 +14,10 @@ public sealed partial class CharStore
 {
     internal long AdventureCreated(string account)
     {
+        if (!PostgresUp)
+        {
+            lock (_gate) return _file.Accounts.FirstOrDefault(a => a.Id == account)?.Created ?? 0;
+        }
         using var db = new NpgsqlConnection(_cfg.ConnectionString);
         db.Open();
         using var cmd = new NpgsqlCommand("SELECT created FROM accounts WHERE id=@id", db);
@@ -157,7 +161,7 @@ public sealed partial class GameServer
         lock(_adventureLock)
         {
             // 账号级图鉴进度存 settings(kind=-18831)，旧档案文件仅作为一次性迁移来源。
-            string? stored=_store.AdventureGalleryRead(account);
+            string? stored=_store.PostgresUp?_store.AdventureGalleryRead(account):null;
             if(stored==null && File.Exists(legacy))stored=File.ReadAllText(legacy);
             var record=stored!=null?JsonSerializer.Deserialize<AdventureRecord>(stored):new AdventureRecord();
             if(record?.Picks==null)throw new InvalidDataException("Invalid adventure record");
@@ -194,7 +198,16 @@ public sealed partial class GameServer
                 int offset=18+7360+3*AdventureCategories[key/16];
                 reply=[1,3,0,0,0,..profile.AsSpan(offset,3),52,0,0,0,..AdventureCharacter(picks[key],false)];
             }
-            if(dirty)_store.AdventureGallerySave(account,JsonSerializer.Serialize(record));
+            if(dirty)
+            {
+                if(_store.PostgresUp)_store.AdventureGallerySave(account,JsonSerializer.Serialize(record));
+                else
+                {
+                    Directory.CreateDirectory(Path.GetDirectoryName(legacy)!);
+                    File.WriteAllText(legacy+".tmp",JsonSerializer.Serialize(record));
+                    File.Move(legacy+".tmp",legacy,true);
+                }
+            }
             return (reply,profile);
         }
     }
