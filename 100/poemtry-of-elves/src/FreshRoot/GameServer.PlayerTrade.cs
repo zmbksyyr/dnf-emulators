@@ -138,7 +138,7 @@ public sealed partial class GameServer
         await _tradeGate.WaitAsync();
         try
         {
-            if (!TradeEligible(inviter) || inviter.Selected == null)
+            if (!_store.PostgresUp || !TradeEligible(inviter) || inviter.Selected == null)
             {
                 await SendAsync(stream, inviter, 1, 10, Packets.Fail(20), "trade-invite-invalid");
                 return;

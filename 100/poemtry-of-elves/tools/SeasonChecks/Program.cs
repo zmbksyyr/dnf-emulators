@@ -1,0 +1,966 @@
+using FreshRoot;
+using System.Collections.Concurrent;
+using System.Reflection;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using static System.BitConverter;
+using System.Text;
+Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+var root = Directory.CreateTempSubdirectory("SeasonChecks-").FullName;
+Console.WriteLine("Sandbox " + root);
+var channel = Path.GetFullPath("channel_info.etc");
+Directory.SetCurrentDirectory(root);
+Directory.CreateDirectory("state");
+var cfg = new AppConfig(); cfg.Database.Host = "127.0.0.1"; cfg.Database.Port = 1;
+var log = new FileLog(root);
+string Init(int job, int level, byte grow, params uint[] quests)
+{
+    var n = JsonNode.Parse(CharStore.NewState(job, level, grow)).AsObject();
+    if (job == 11 && grow == 53 && quests.Contains(8884u))
+        n["skills"] = new JsonArray(new JsonArray(281, 1, 1), new JsonArray(297, 1, 2), new JsonArray(300, 1, 3));
+    n["exp"] = CharStore.TotalExpForLevel(level);
+    n["tutorial_finished"] = true;
+    n["fatigue"] = 156; n["fatigue_day"] = CharStore.FatigueDay(DateTimeOffset.UtcNow);
+    n["completed_quests"] = JsonSerializer.SerializeToNode(quests);
+    return n.ToJsonString();
+}
+CharRow[] rows = [
+ new(1,"elite",0,"模拟满级",100,11,Init(11,100,53,649,650,2636,8884,8885,12211,12212)),
+ new(2,"elite",1,"未报名",100,11,Init(11,100,53)),
+ new(3,"other",0,"其他职业",100,3,Init(3,100,51)),
+ new(4,"other",1,"测试二号",100,3,Init(3,100,51)),
+ new(5,"tickets",0,"任务券",100,11,Init(11,100,5)),
+ new(6,"full",0,"背包满",100,11,Init(11,100,53)),
+ new(8,"watcher",0,"注视者",100,11,Init(11,100,53,12196,6030,6370,7916,12143,12375,8661)),
+ new(9,"tower",0,"特殊任务",100,11,Init(11,100,53,10022)),
+ new(11,"practice",0,"风拳流",100,0,Init(0,100,49,2671,2675)),
+ new(12,"trial",0,"试炼",100,11,Init(11,100,53,12312)),
+ new(20,"towerA",0,"测塔甲",100,11,Init(11,100,53)),
+ new(21,"towerB",0,"测塔乙",100,11,Init(11,100,53)),
+ new(22,"towerC",0,"测塔丙",100,11,Init(11,100,53)),
+ new(23,"towerD",0,"测塔丁",100,11,Init(11,100,53)),
+ new(24,"towerE",0,"测塔戊",100,11,Init(11,100,53)),
+ new(7,"retired",0,"历史残留",100,11,Init(11,100,53))
+];
+var historical=JsonNode.Parse(rows[^1].StateJson);
+historical["accepted_quests"]=new JsonArray(8746,20501,8885);
+rows[^1]=rows[^1] with{StateJson=historical.ToJsonString()};
+if(rows[^3].Id!=23)throw new InvalidDataException("title fixture");
+var titleFixture=JsonNode.Parse(rows[^3].StateJson).AsObject();
+titleFixture["inventory"]=new JsonArray(new JsonArray(9,26596,1));
+titleFixture["equipment_craft"]=JsonSerializer.SerializeToNode(new Dictionary<int,CharStore.CraftState>{{9,new(26596,EnchantCard:1234)}});
+rows[^3]=rows[^3] with {StateJson=titleFixture.ToJsonString()};
+File.WriteAllText("state/store.json", JsonSerializer.Serialize(new { Characters = rows, NextCharId = 25 }));
+var db = new CharStore(cfg, log, root);
+var server = new GameServer(cfg, db, log, table: ChannelTable.Load(channel, log));
+var flags = BindingFlags.NonPublic | BindingFlags.Instance;
+var online = (ConcurrentDictionary<int, GameSession>)typeof(GameServer).GetField("_online", flags).GetValue(server);
+var activities = server.Activities;
+var ev = activities.Read();
+activities.Update(ev.Revision, true, ev.Events.Where(e => e.Id is 2107 or 4180 or 4181 or 4182 or 4188 or 4171 or 2552).Select(e => e with { Enabled = true }).ToArray());
+int tests = 0;
+void Check(bool ok, string message) { tests++; if (!ok) throw new Exception(message); }
+void Pass(string message) => Console.WriteLine($"PASS {tests} {message}");
+{
+    var bell = new ActivityControl(Path.Combine(root, "bell"));
+    ushort[] Visible()
+    {
+        var packet = bell.VisibilityPacket();
+        int count = ToUInt16(packet, 0);
+        Check(packet.Length == 3 + count * 15 && packet[^1] == 0, "N108 row layout");
+        return Enumerable.Range(0, count).Select(i => ToUInt16(packet, 2 + i * 15)).ToArray();
+    }
+    var baseline = Visible();
+    var entries = new ActivityControl.Entry[] {
+        new(62005,"异界",true), new(62006,"集图章",true), new(62007,"探索",true),
+        new(62010,"快车道",true), new(62008,"采矿",true), new(62004,"史诗之路",true),
+        new(62009,"最强大作战",true), new(62012,"刃影登录",true), new(2107,"刃影之歌",true),
+        new(4171,"命运抉择",true), new(62003,"黎明之光",true)
+    };
+    bell.Update(0,true,entries);
+    var ids = Visible();
+    Check(new ushort[]{368,851,4171}.All(id => ids.Count(x=>x==id)==1)
+        && ids.All(id=>id<62000), "V34 native events and deduplication");
+    ushort[] buttons = [2500,2622,2585,143,4170,2598,374,2603];
+    Check(buttons.All(id=>ids.Count(x=>x==id)==1), "All eight V34 bell entries");
+    foreach(var entry in entries) Check(bell.Active(entry.Id), $"Gameplay still active {entry.Name}");
+    bell.Update(1,true,[entries[0] with {Enabled=false},entries[1] with {EndUtc=DateTimeOffset.UtcNow.AddDays(-1)},
+        entries[2] with {StartUtc=DateTimeOffset.UtcNow.AddDays(1)}]);
+    Check(Visible().SequenceEqual(ids.Where(id=>id is not (2500 or 2585 or 2622))) && !bell.Active(62005) && !bell.Active(62006)
+        && !bell.Active(62007) && bell.Active(62010), "V34 bell schedule");
+    for(int i=0;i<buttons.Length;i++)
+    {
+        bell.Update(bell.Read().Revision,true,entries.Select((entry,k)=>entry with {Enabled=k!=i}).ToArray());
+        Check(Visible().SequenceEqual(ids.Where(id=>id!=buttons[i])), $"Independent bell switch {entries[i].Name}");
+    }
+    bell.Update(bell.Read().Revision,false,entries);
+    Check(Visible().SequenceEqual(baseline), "V34 bell master switch preserves permanent events");
+    Pass("V34 bell visibility");
+}
+GameSession Player(int id)
+{
+    var row = db.FindCharacter(id);
+    var player = new GameSession { Account = row.AccountId, Stream = new MemoryStream(), Selected = row, Phase = "Town", Town = 38, Area = 0, GamePort = 20012, Authed = true, Roster = db.ListCharacters(row.AccountId) };
+    player.AcceptedQuests.AddRange(CharStore.GetAcceptedQuests(row));
+    online[id] = player; return player;
+}
+var s = new GameSession { Account = "blade", Phase = "CharacterList", GamePort = 20012, Authed = true, Stream = new MemoryStream() };
+var dispatch = typeof(GameServer).GetMethod("DispatchAsync", flags);
+async Task Op(ushort op, byte[] data)
+{
+    ((MemoryStream)s.Stream).SetLength(0);
+    await (Task)dispatch.Invoke(server, [s.Stream, s, "sim", op, data]);
+}
+byte[] Words(params int[] values) => values.SelectMany(v => GetBytes(v)).ToArray();
+long Count(long id) => CharStore.GetInventory(s.Selected).Where(x => x.ItemId == id).Sum(x => x.Count);
+void Give(long id, int count)
+{
+    var row = db.AddInventoryItem(s.Account, s.Selected.Id, id, count).Row;
+    Check(row != null, "grant " + id); s.Selected = row;
+}
+async Task Enter(uint id, bool expected = true)
+{
+    var b = new byte[25]; GetBytes(id).CopyTo(b, 0);
+    await Op(16, b);
+    Check(expected ? s.DungeonId == id && s.Phase == "DungeonSelect" : s.Phase == "Town", "entry " + id + " " + s.DungeonId + " " + s.Phase + " " + expected);
+    if (expected) await Op(37, []);
+}
+async Task KillAll()
+{
+    var mobs = s.Season?.Monsters ?? Packets.BaseRoomMonsters(s.MapId);
+    foreach (var m in mobs) await Op(39, Words(m.Item1, 0, 0, 0));
+}
+async Task Leave()
+{
+    await Op(42, []);
+    Check(s.Phase == "Town", "leave");
+}
+async Task Clear()
+{
+    Check(s.SettlementStarted, "clear " + s.MapId);
+    await Op(46, new byte[12]);
+    Check(s.SettlementPublished, "settle " + s.DungeonId);
+    var prev = db.GetSeason(s.Account).Revision;
+    await Op(46, new byte[12]);
+    Check(prev == db.GetSeason(s.Account).Revision, "duplicate settlement");
+    await Leave();
+}
+async Task BladeClear(uint id)
+{
+    await Enter(id);
+    var layout = BladeSongDungeons.Find(id);
+    var start = layout.Rooms.First(r => r.Id == layout.First);
+    var seen = new HashSet<uint> { start.Id };
+    var q = new Queue<BladeSongDungeons.Room[]>(); q.Enqueue([start]);
+    while (q.TryDequeue(out var path))
+    {
+        var end = path[^1];
+        if (end.Id == layout.Boss)
+        {
+            foreach (var r in path)
+            {
+                if (r.Id != start.Id) { await Op(45, [r.X, r.Y, .. new byte[62]]); await Op(37, []); }
+                Check(s.MapId == r.Id, "blade move " + id);
+                await KillAll();
+            }
+            await Clear(); return;
+        }
+        foreach (var r in layout.Rooms.Where(r => Math.Abs(r.X - end.X) + Math.Abs(r.Y - end.Y) == 1 && seen.Add(r.Id))) q.Enqueue([.. path, r]);
+    }
+    throw new Exception("unreachable blade " + id);
+}
+List<SeasonCatalog.Room> Route(SeasonCatalog.Dungeon d)
+{
+    var start = d.At(d.First);
+    var seen = new HashSet<uint> { start.Id };
+    var q = new Queue<List<SeasonCatalog.Room>>(); q.Enqueue([start]);
+    while (q.TryDequeue(out var path))
+    {
+        var last = path[^1];
+        if (last.Id == d.Boss) return path;
+        foreach (var r in d.Rooms.Where(r => d.Move(last, r.X, r.Y) != null && seen.Add(r.Id))) q.Enqueue([.. path, r]);
+    }
+    throw new Exception("unreachable " + d.Id);
+}
+async Task Run(uint id, int? watcherCost = null)
+{
+    long beforeStones = Count(10312874);
+    await Enter(id);
+    var run = s.Season;
+    if (watcherCost.HasValue)
+        Check(id == 100002511 && Count(10312874) == beforeStones - watcherCost.Value, "watcher entry cost");
+    if (id == 400002101 && s.Selected.Id == 1)
+    {
+        foreach (ushort skill in new ushort[] { 297, 300 })
+            await Op(38, [0, .. GetBytes(skill), .. new byte[12]]);
+        var logbook = db.GetBladeSong("elite");
+        Check(logbook.Mission(13).Progress == 1 && logbook.Mission(22).Progress == 1, "awakening casts");
+    }
+    foreach (var r in Route(run.Dungeon))
+    {
+        if (r.Id != run.Dungeon.First) { await Op(45, [r.X, r.Y, .. new byte[62]]); await Op(37, []); }
+        Check(s.MapId == r.Id, "move " + id + " " + s.MapId + " expected " + r.Id);
+        await KillAll();
+    }
+    int lightBefore = id == 100002511 ? db.GetSeason(s.Account).WatcherGauge.GetValueOrDefault(s.Selected.Id) : 0;
+    await Clear();
+    if (id == 100002511)
+        Check(db.GetSeason(s.Account).WatcherGauge[s.Selected.Id] == Math.Min(300000, lightBefore + (run.Dungeon.Maze == 3 ? 25004 : 4800)), "watcher gauge");
+}
+byte[] Quest(ushort op, uint id) => [.. GetBytes(op), .. GetBytes((ushort)id), 0, 0];
+async Task Accept(uint id)
+{
+    await Op(31, Quest(31, id));
+    Check(s.AcceptedQuests.Contains(id), "accept " + id + " lv=" + s.Selected.Level + " offers=" + string.Join(',', QuestCatalog.Available(s.Selected).Take(20)));
+}
+async Task Finish(uint id)
+{
+    await Op(34, Quest(34, id));
+    Check(CharStore.GetCompletedQuests(s.Selected).Contains(id), "finish " + id);
+}
+
+if(args.Contains("--objectives")){await CheckObjectives();return;}
+foreach (var d in SeasonCatalog.Data.Dungeons) Check(Route(d).Count > 0, "layout " + d.Id);
+foreach (var d in BladeSongDungeons.Layouts.Value)
+{
+    foreach (var r in d.Rooms) Check(Packets.RoomAt(d.Id, r.X, r.Y).MapId == r.Id, "coord " + d.Id + " " + r.Id);
+    Check((TutorialCatalog.IsTutorial(d.Id) || Packets.RoomMonsterCount(d.Boss) > 0) && Packets.BladeKillExp(d.BasisLevel, d.MinLevel, 0) > 0, "blade boss " + d.Id);
+}
+Pass("163 blade layouts and 53 event mazes");
+var name = Encoding.GetEncoding(54936).GetBytes("刃影模拟");
+db.EnsureAccount("blade");
+await Op(5, [11, .. GetBytes(name.Length), .. name, 0, 0, 255, 0, 5, 0, 0, 0]);
+Check(s.Roster.Count == 1 && s.NewBladeCandidateId == s.Roster[0].Id && s.Roster[0].Level == 1, "create");
+await Op(681, Words(368, 1, 0, 0));
+var chosen = db.GetBladeSong("blade");
+Check(chosen.CharId > 0 && chosen.InitialLevel == 1, "register");
+s = Player(chosen.CharId); Check(TutorialCatalog.For(s.Selected).Dungeon == 100002457, "tutorial route"); await Enter(100002457); await Leave();
+Check(BladeSongRestrictions.IsRestricted(s.Selected), "marked");
+await Op(681, Words(851, 0, 16));
+Check(db.GetBladeSong("blade").Mission(1).Progress == 1, "login");
+await Op(680, Words(851, 1)); await Op(680, Words(851, 1));
+Check(db.GetBladeSong("blade").Mission(1).Claimed, "daily reward");
+await Enter(400001401, false);
+Pass("create branch 5, register, login and duplicate claim");
+for (uint quest = 12450; quest <= 12461; quest++)
+{
+    await Accept(quest);
+    await Op(34, Quest(34, quest));
+    Check(!CharStore.GetCompletedQuests(s.Selected).Contains(quest), "premature quest");
+    if (quest == 12451) await Op(33, Quest(33, quest));
+    else await BladeClear(quest == 12450 ? 100002458 : 100002459 + quest - 12452);
+    await Finish(quest);
+}
+Check(s.Selected.Level >= 17, "level 17");
+await Op(680, Words(368, 1)); await Op(680, Words(368, 1));
+Check(Count(490022926) == 1, "lv17 box");
+for (uint quest = 12443; quest <= 12446; quest++)
+{
+    await Accept(quest);
+    if (quest == 12446) await Op(33, Quest(33, quest));
+    else await BladeClear(400001401 + (quest - 12443) * 50);
+    await Finish(quest);
+}
+Pass("12 scenario acts and 4 guides, level " + s.Selected.Level);
+s = Player(3); await Enter(400001401, false);
+s = Player(2); await Enter(400001401, false);
+s = Player(1);
+await Op(681, Words(368, 1, 0, 0)); await Op(681, Words(368, 1, 1, 0));
+Check(db.GetBladeSong("elite").CharId == 1, "one per account");
+await Op(680, Words(368, 1)); await Op(680, Words(368, 1));
+Check(BladeSongShopCatalog.LevelRewards.All(r => Count(r.Items[0].Item) == 1), "18 level boxes");
+await Enter(400002101, false);
+await Op(1421, [.. GetBytes((ushort)281), 38, 49, 255, 255]);
+Check(db.GetBladeSong("elite").Mission(15).Progress == 1, "track switch");
+Give(490025849, 5);
+foreach (uint d in new uint[] { 400002101, 400002102, 400002103, 400002104, 400002101 }) await Run(d);
+Check(Count(490025849) == 0 && db.GetBladeSong("elite").Mission(3).Progress == 5, "cards and progress");
+Pass("18 level gifts and four growth maps");
+s = Player(3); s.Town = 156;
+await Enter(500000003, false);
+await Enter(500000002); s.Season.Started = DateTimeOffset.UtcNow.AddSeconds(-90);
+await Op(45, [1, 0]); Check(s.MapId == s.Season.Dungeon.First, "forest timeout"); await Leave();
+for (uint i = 500000002; i <= 500000021; i++) await Run(i);
+Check(db.GetSeason(s.Account).ForestStage == 20 && Count(490025700) == 1 && Count(490025720) == 1 && Count(490025721) == 0, "forest 20");
+Pass("forest 20 stages, timeout and first/daily rewards");
+
+
+async Task Open(int item)
+{
+    var slot = CharStore.GetInventory(s.Selected).First(i => i.ItemId == item).Slot;
+    long before = Count(item);
+    await Op(160, [.. GetBytes((ushort)slot), .. Words(1)]);
+    Check(Count(item) == before - 1, "open gift " + item);
+}
+async Task Buy(int item, int qty = 1)
+{
+    var offer = SeasonCatalog.Data.Shop.First(o => o.Item == item);
+    await Op(21, [.. Words(item, qty, (int)offer.Shop, (int)offer.Npc), 0]);
+}
+long leaves = Count(490025698); await Open(490025700); Check(Count(490025698) == leaves + 5, "forest gift");
+Give(490025698, 150);
+await Buy(490025794); Check(Count(490025698) == leaves + 150 && Count(490025794) == 1, "tree shop debit");
+await Open(490025794); Check(Count(490025698) == leaves + 150, "double charge");
+await Buy(490025794); Check(Count(490025698) == leaves + 150, "day limit");
+s = Player(4); Give(490025698, 10); await Buy(490025794); Check(Count(490025698) == 10, "cross char limit");
+s = Player(3); s.Town = 156;
+await Op(1954, Words(101)); Check(!db.GetSeason("other").Counts.ContainsKey("tech/101"), "research prerequisite");
+await Op(1954, Words(100)); Check(db.GetSeason("other").Counts.ContainsKey("tech/100"), "research");
+await Op(1955, Words(30)); Check(s.DefenseStage == 0, "tower skip");
+await Op(1955, Words(0)); Check(s.DefenseStart != default, "tower");
+for (int stage = 1; stage <= 30; stage++) { await Op(1953, [1]); await Op(1955, Words(stage)); Check(s.DefenseStage == stage, "stage " + stage); }
+Check(db.GetSeason("other").Tree[5] == 1 && db.GetSeason("other").Tree[12] == 3, "stage 30");
+Check(SeasonCatalog.Data.DefenseTries == 5 && db.GetSeason(s.Account).Research > 25, "tower resources");
+for (int attempt = 2; attempt <= 5; attempt++)
+{
+    await Op(1955, Words(0)); Check(s.DefenseStage == 0, "try " + attempt);
+    for (int i = 1; i <= 30; i++) { await Op(1953, [1]); await Op(1955, Words(i)); }
+    Check(s.DefenseStage == 30, "last stage");
+}
+await Op(1955, Words(0)); Check(s.DefenseStage == 30, "attempt limit");
+await Buy(490026072);
+int ticketSlot = CharStore.GetInventory(s.Selected).First(i => i.ItemId == 490026072).Slot;
+await Op(44, [.. GetBytes((ushort)ticketSlot), 0, .. Words(0, 490026072, 0)]);
+await Op(1955, Words(0)); Check(s.DefenseStage == 0 && Count(490026072) == 0, "ticket");
+foreach (var gem in SeasonCatalog.Data.Gems) Give(gem, 35);
+foreach (var recipe in SeasonCatalog.Data.Recipes)
+{
+    int[] g = recipe.Key.Reverse().Select(c => SeasonCatalog.Data.Gems[c - 'A']).ToArray();
+    await Op(681, Words(4181, 1, g[0], g[1], g[2]));
+    Check(db.GetSeason("other").Ring == recipe.Value, "ring " + recipe.Key);
+}
+var beforeGems = Count(490025758);
+await Op(681, Words(4181, 1, 490025758, 490025758, 490025758));
+Check(db.GetSeason("other").Recipes.Count == 35 && Count(490025758) == beforeGems, "gem duplicate");
+Pass("tree shop, tower stages and 35 recipes");
+s = Player(1); s.Town = 77;
+await Accept(12213); await Run(100000286); await Finish(12213);
+await Accept(12214); await Run(100000286); await Finish(12214);
+await Accept(12215); await Op(33, Quest(33, 12215)); await Finish(12215);
+await Accept(12216); await Run(100000287); await Finish(12216);
+await Accept(12217); await Op(33, Quest(33, 12217)); await Finish(12217);
+await Run(9650); await Run(100000285); await Run(9651);
+Check(Count(10315595) == 2 && Count(10315739) == 1, "traces");
+await Buy(10315595); Check(Count(10315739) == 0 && Count(10315595) == 3, "Santorini");
+await Enter(400000898, false);
+var fatigue = CharStore.GetFatigue(s.Selected);
+for (uint floor = 400000897; floor <= 400000916; floor++) await Run(floor);
+Check(Count(490016958) == 20 && CharStore.GetFatigue(s.Selected) == fatigue - 20, "courtyard costs");
+await Run(400000916); Check(Count(490016958) == 20, "weekly repeat");
+Pass("two quest mazes, traces, courtyard 20 floors, weekly limit");
+s.Town = 135; await Accept(8886);
+await Enter(400001963);
+var rs = s.Season;
+await Op(1920, Words(14)); Check(rs.Node == 0, "invalid node");
+for (int phase = 0; phase < 5; phase++)
+{
+    int steps = 0;
+    while (phase == rs.Phase && ++steps < 20)
+    {
+        var grid = SeasonCatalog.Data.Grids[phase];
+        int id = grid[rs.Node].Next[0];
+        await Op(1920, Words(id)); Check(rs.InNode && rs.Node == id, "node " + id); await Op(37, []);
+        if (rs.Monsters.Length > 0) { await Op(1921, Words(id)); Check(rs.InNode, "unearned"); }
+        await KillAll();
+        await Op(1921, Words(id)); Check(!rs.InNode, "clear node");
+    }
+    Check(rs.Phase == phase + 1 && Count(490023499 + phase) == 1, "phase " + phase);
+}
+await Clear(); await Finish(8886);
+Check(db.GetSeason("elite").AngelPoints > 0, "angel points");
+Check(Enumerable.Range(490023499, 5).All(i => Count(i) == 1) && Count(490023497) == 1, "phase items");
+await Open(490023499); Check(Count(490023498) == 10, "stamps");
+Pass("destiny five phases, invalid nodes and reward boxes");
+
+
+
+s = Player(5);
+await Op(681, Words(368, 1, 0, 0));
+await Op(680, Words(368, 1));
+foreach (var (gift, ticket, action) in new[] { (933, 727, 119), (935, 728, 130), (936, 729, 130), (938, 730, 122), (941, 731, 130) })
+{
+    await Open(490022000 + gift);
+    int item = 490022000 + ticket;
+    Check(Count(item) == 1, "ticket in gift " + item);
+    int slot = CharStore.GetInventory(s.Selected).First(i => i.ItemId == item).Slot;
+    s.LastTicketUse = default;
+    await Op(507, [.. GetBytes((ushort)slot), 0, .. Words(0, action == 130 ? 119 : 130, 0, 0)]);
+    Check(Count(item) == 1, "wrong ticket action");
+    await Op(507, [.. GetBytes((ushort)slot), 0, .. Words(0, action, 0, 0)]);
+    Check(Count(item) == 0, "use ticket " + item);
+}
+Check(CharStore.GetGrowType(s.Selected) == 37 && (CharStore.GetEquipSlotStat(s.Selected) & 19) == 19 &&
+  new uint[] { 649, 650, 2636 }.All(q => CharStore.GetCompletedQuests(s.Selected).Contains(q)), "awaken and unlock");
+await Open(490022932);
+var badges = Count(490022512); var pots = Count(490022735);
+await Op(21, [.. Words(490022735, 1, 0, 100000775), 0]);
+Check(badges >= 1 && Count(490022512) == badges - 1 && Count(490022735) == pots + 1, "blade badge shop");
+Pass("five native event tickets and badge shop");
+s = Player(1);
+var fixture = JsonNode.Parse(s.Selected.StateJson);
+fixture["equipment"] = new JsonArray(new JsonArray(32, 10000001));
+fixture["skill_switch"] = new JsonObject { ["skill"] = 281 };
+var model = s.Selected with { StateJson = fixture.ToJsonString() };
+var progress = db.GetBladeSong(s.Account);
+var refresh = typeof(GameServer).GetMethod("RefreshBladeSongProgress", BindingFlags.NonPublic | BindingFlags.Static);
+var today = DateTimeOffset.UtcNow;
+void Fact(uint d = 0, int raid = 0, int cast = 0) => refresh.Invoke(null, [progress, model, today, d, raid, cast]);
+Fact(cast: 297); Fact(cast: 300);
+for (int i = 0; i < 180; i++) Fact(100000151);
+for (int i = 0; i < 200; i++) Fact((uint)(400002101 + i % 4));
+for (int i = 0; i < 4; i++) { Fact(raid: 6); Fact(raid: 7); }
+var incomplete = BladeSongCatalog.Missions.Where(m => progress.Mission(m.Id).Progress != m.Target).ToList();
+Check(incomplete.Count == 0, "missions " + string.Join(",", incomplete.Select(m => m.Id + " " + m.Type)));
+Check(db.SaveBladeSong(progress), "save simulated facts");
+foreach (var m in BladeSongCatalog.Missions)
+{
+    await Op(680, Words(851, m.Id));
+    Check(db.GetBladeSong(s.Account).Mission(m.Id).Claimed == (m.RewardItem > 0), "mission claim " + m.Id);
+}
+progress = db.GetBladeSong(s.Account);
+today = new DateTimeOffset(2026, 12, 23, 5, 59, 59, TimeSpan.FromHours(8)); Fact();
+foreach (var m in progress.Missions) m.Claimed = true;
+today = today.AddSeconds(1); Fact();
+Check(BladeSongCatalog.Missions.All(m => progress.Mission(m.Id).Claimed == (m.ResetType != 1)), "06 daily");
+today = today.AddDays(1); Fact();
+Check(BladeSongCatalog.Missions.All(m => progress.Mission(m.Id).Claimed == (m.ResetType == 0)), "Thursday 06 weekly");
+Pass("57 mission targets, mail claims and reset clocks");
+
+
+
+s = Player(6);
+var settle = typeof(CharStore).GetMethod("SettleSeason", flags);
+var state = db.GetSeason(s.Account);
+var full = CharStore.GetInventory(s.Selected);
+var original = full.ToList();
+var range = CharStore.CategoryRange(490025698);
+for (int slot = range.Start; slot <= range.End; slot++)
+    if (!full.Any(i => i.Slot == slot)) full.Add((slot, 500000 + slot, 1));
+state.Grant(490025698, 10);
+s.Selected = (CharRow)settle.Invoke(db, [s.Selected, state, full]);
+Check(Count(490025698) == 0 && db.GetSeason(s.Account).Undelivered[6][490025698] == 10, "full");
+var reload = new CharStore(cfg, log, root);
+Check(reload.GetSeason("other").Recipes.Count == 35 && reload.GetBladeSong("elite").Mission(57).Claimed &&
+    reload.GetSeason("full").Undelivered.ContainsKey(6), "disk persistence");
+state = db.GetSeason(s.Account);
+s.Selected = (CharRow)settle.Invoke(db, [s.Selected, state, original]);
+Check(Count(490025698) == 10 && db.GetSeason(s.Account).Undelivered.Count == 0, "retry");
+s.Selected = (CharRow)settle.Invoke(db, [s.Selected, state, null]);
+Check(Count(490025698) == 10, "no duplicate");
+Pass("full bag, persistence and pending retry");
+await Enter(100002511, false);
+Give(10312874, 53);
+await Run(100002511, 27);
+long afterWatcher = Count(10312874);
+await Enter(100002512, false); Check(Count(10312874) == afterWatcher, "insufficient light");
+s.Town = 156;
+foreach (char letter in "ACF") Give(SeasonCatalog.Data.Gems[letter - 'A'], 1);
+await Op(681, Words(4181, 1, 490025758, 490025742, 490025745));
+s.Town = 78;
+await Run(100002511, 26);
+Check(db.GetSeason("full").RingUses == 9, "discount");
+Give(490025679, 1);
+await Run(100002511, 0);
+Check(Count(490025679) == 1 && db.GetSeason("full").RingUses == 9, "infinite pass");
+state = db.GetSeason(s.Account);
+state.WatcherGauge[6] = 100000;
+s.Selected = (CharRow)settle.Invoke(db, [s.Selected, state, null]);
+int Gear() => CharStore.GetInventory(s.Selected).Count(i => i.Slot is >= 9 and <= 64);
+int oldGear = Gear();
+await Run(100002512);
+Check(db.GetSeason("full").WatcherGauge[6] == 0 && Gear() == oldGear + 1 && Count(490025679) == 1, "guaranteed epic");
+Pass("watcher, lead, gauge, entry stones, ring discount and pass");
+s = Player(1); s.Town = 135;
+await Enter(400001963);
+while (s.Season.Phase == 0)
+{
+    var id = SeasonCatalog.Data.Grids[0][s.Season.Node].Next[0];
+    await Op(1920, Words(id)); await Op(37, []); await KillAll(); await Op(1921, Words(id));
+}
+await Leave();
+Check(Count(490023499) == 0 && Count(490023497) == 1, "partial repeat");
+Pass("destiny abandoned replay awards nothing twice");
+
+
+foreach (var item in Enumerable.Range(490022926, 18).Concat([490025757, 490016958, 490016959, 490016960]).Concat(Enumerable.Range(490023499, 5)))
+{
+    var copy = JsonNode.Parse(Init(11, 100, 53));
+    copy["inventory"] = new JsonArray(new JsonArray(65, item, 1));
+    var row = s.Selected with { StateJson = copy.ToJsonString() };
+    var plan = GiftCatalog.Build(row, [65, 0, 1, 0, 0, 0], 160, DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+    Check(plan.Rewards.Count > 0, "gift " + item);
+}
+Pass("18 level boxes, gem bag, 3 courtyard and 5 phase gift definitions");
+
+
+var saturday = new DateTimeOffset(2026, 12, 19, 8, 0, 0, TimeSpan.FromHours(8));
+Check(!SeasonCatalog.DarkHunt(saturday.AddSeconds(-1)) && SeasonCatalog.DarkHunt(saturday) &&
+    !SeasonCatalog.DarkHunt(saturday.AddMinutes(10)) && SeasonCatalog.DarkHunt(saturday.AddHours(40)) &&
+    !SeasonCatalog.DarkHunt(saturday.AddDays(2)), "hunt windows");
+var hunt = db.GetSeason("full");
+hunt.CourtClear(6, 20, saturday);
+hunt.CourtClear(6, 20, saturday.AddHours(1));
+s = Player(6); s.Selected = (CharRow)settle.Invoke(db, [s.Selected, hunt, null]);
+Check(Count(490016960) == 1 && Count(490016959) == 1 && Count(490016958) == 1, "hunt rewards");
+Pass("weekend hunt and weekly reward caps");
+if (!args.Contains("--fast"))
+{
+    s = Player(chosen.CharId);
+    var date = DateTimeOffset.UtcNow;
+    int runs = 0, refills = 0;
+    while (s.Selected.Level < 100 && ++runs <= 500)
+    {
+        if (CharStore.GetFatigue(s.Selected) == 0)
+        {
+            date = date.AddDays(1); s.Selected = db.RefreshDailyFatigue(s.Selected, date); refills++;
+        }
+        // Clear surplus flip gear in this fixture to isolate the XP curve.
+        if (Gear() > 22)
+        {
+            var inv = CharStore.GetInventory(s.Selected);
+            inv.RemoveAll(i => i.Slot is >= 9 and <= 64);
+            s.Selected = (CharRow)settle.Invoke(db, [s.Selected, db.GetSeason(s.Account), inv]);
+        }
+        int stage = Array.FindIndex(BladeSongDungeons.RecommendLevelByStage, x => s.Selected.Level >= x.Min && s.Selected.Level <= x.Max) + 1;
+        var xp = CharStore.GetExp(s.Selected);
+        await BladeClear((uint)(400001400 + stage));
+        Check(CharStore.GetExp(s.Selected) > xp, "level progression " + s.Selected.Level + " stage=" + stage);
+        if (runs % 10 == 0) Console.WriteLine($"PROGRESS blade {runs} lv={s.Selected.Level} exp={CharStore.GetExp(s.Selected)}");
+    }
+    Check(s.Selected.Level == 100 && !BladeSongRestrictions.IsRestricted(s.Selected), "graduation");
+    await Op(680, Words(368, 1));
+    Check(db.GetBladeSong("blade").ClaimedLevelReward == 100 && Count(490022943) == 1, "level 100 last box");
+    Pass($"same character level 1 to 100, post-guide runs={runs} simulated fatigue resets={refills}");
+}
+
+
+var visitor = typeof(SeasonRun).GetMethod("Visitor", BindingFlags.Static | BindingFlags.NonPublic);
+uint Visit(uint id, int ring, int value) => (uint)visitor.Invoke(null, [id, ring, value]);
+Check(Visit(100002511, 0, 165000) == 0 && Visit(100002511, 21, 165000) == 109013261, "good fortune");
+Check(Visit(100002512, 0, 90000) == 0 && Visit(100002512, 31, 90000) != 0, "fortune");
+long Fixed(long bound) => bound == 100000 ? 50000 : bound * 6 / 100;
+Check(DungeonRewards.PrepareWisdom(0, Fixed).NativeType == 0 && DungeonRewards.PrepareWisdom(0, Fixed, true).NativeType == 3, "lucky");
+s = Player(5); s.Town = 156;
+foreach (char letter in "ABF") Give(SeasonCatalog.Data.Gems[letter - 'A'], 1);
+await Op(681, Words(4181, 1, 490025758, 490025741, 490025745));
+Check(db.GetSeason(s.Account).ActiveRing(5) == 14 && db.GetSeason(s.Account).HasOpal, "opal");
+Give(10312874, 18); await Enter(100000151);
+Check(Count(10312874) == 0 && db.GetSeason(s.Account).RingUses == 9, "lucky debit");
+await Leave();
+Pass("jewel bonuses, drop rates and visitor rates");
+s = Player(4); s.Town = 156; s.Area = 0;
+long initial = Count(490025698);
+foreach (uint quest in new uint[] { 9758, 9759 })
+{
+    s.X = (ushort)(quest == 9758 ? 697 : 594); s.Y = (ushort)(quest == 9758 ? 378 : 237);
+    await Accept(quest);
+    await Op(33, Quest(33, quest));
+    await Finish(quest);
+}
+Check(Count(490025698) == initial + 14, "world tree story");
+Pass("both world tree town quests and leaves");
+
+
+s=Player(7);
+Check(s.AcceptedQuests.SequenceEqual(new uint[]{8885}),"active filter");
+var retired=Enumerable.Range(1,29999).Select(n=>(uint)n).Where(QuestCatalog.IsRetired).ToArray();
+Check(retired.Length==317 && !QuestCatalog.Available(s.Selected).Intersect(retired).Any(),"retired list");
+Check(Packets.ActiveQuestList(retired,s.Selected).Length==4 &&
+    Packets.QuestList(100,retired).SequenceEqual(Packets.QuestList(100,Array.Empty<uint>())),"retired packets");
+foreach(var id in retired)
+    Check(!QuestCatalog.CanRequestStory(s.Selected,id) && !QuestCatalog.CharacterEligible(s.Selected,id),"reject "+id);
+var previousRow=s.Selected;
+foreach(ushort op in new ushort[]{31,32,33,34})await Op(op,Quest(op,8746));
+Check(previousRow==db.FindCharacter(7),"no side effects");
+var revised=db.SkipPastQuests(s.Selected,[3145u]);
+var savedActive=JsonNode.Parse(revised.StateJson)["accepted_quests"].Deserialize<uint[]>();
+Check(savedActive.Contains(8746u) && savedActive.Contains(20501u),"preserve historical data");
+foreach(uint id in new uint[]{3145,649,650,2636,8885,8895,9758,12212,12450,12462,8717,20737,20738,20743})
+    Check(!QuestCatalog.IsRetired(id),"preserve "+id);
+Pass("317 retired quests, hidden active entries, blocked claims and dormant progress");
+s=Player(8);
+await Accept(12483);
+await Op(34,Quest(34,12483));
+Check(Count(490022949)==0,"no early box");
+await Enter(100002576);await KillAll();
+await Op(45,[1,0,..new byte[62]]);await Op(37,[]);await KillAll();
+Check(CharStore.WisdomReady(s.Selected,12483),"watcher ready");
+await Clear();
+Check(!Packets.HasMichelleShield(s.DungeonId),"town shield");
+await Finish(12483);
+await Op(34,Quest(34,12483));
+Check(Count(490022949)==1,"single watcher box");
+var boxSlot=CharStore.GetInventory(s.Selected).Single(x=>x.ItemId==490022949).Slot;
+await Op(44,[..GetBytes((ushort)boxSlot),0,..Words(0,490022949,0)]);
+Check(Count(490022949)==0 && db.GetSeason(s.Account).WatcherGauge[8]==30000,"open box");
+Pass("watcher quest, reward, duplicate claim and 30000 light");
+var recent=new Queue<uint>();
+for(int i=0;i<200;i++){
+    var old=recent.ToArray();
+    Check(!old.Contains(Packets.NextStorm(recent)),"storm recent");
+}
+foreach(uint id in Enumerable.Range(100000008,131).Select(n=>(uint)n).Append(100000003u)){
+    var route=Packets.StormRoute(id);
+    var info=Packets.DungeonInfo(id,4);
+    Check(route.Length==6 && info[8]==route[5][0] && info[9]==route[5][1],"storm coords");
+    foreach(int pos in new[]{1,4})Check(Packets.BaseRoomMonsters(route[pos][2]).Any(m=>StormMaterials.IsAioliteEnemy(route[pos][2],m.Item2)),"storm ore "+id);
+    foreach(var point in route){
+        var map=Packets.RoomAt(id,(byte)point[0],(byte)point[1]).MapId;
+        Check(map==point[2] && Packets.RoomMonsterCount(map)>0 && Packets.IsBossRoom(map)==(map==route[5][2]),"storm room "+map);
+    }
+}
+for(int i=0;i<14;i++){
+    var entry=new byte[25];GetBytes(100000003u).CopyTo(entry,0);
+    await Op(16,entry);await Op(37,[]);
+    // Test each hidden route in an isolated session without a live route override.
+    if(i>=2){
+        s.DungeonId=100000139u+(uint)i-2;
+        s.MapId=Packets.DungeonFirstRoom(s.DungeonId);s.LoadedStoryRooms.Clear();await Op(37,[]);
+    }
+    bool secret=s.DungeonId>=100000139;
+    var route=Packets.StormRoute(s.DungeonId);
+    if(secret){
+        var hdr=Packets.DungeonInfo(s.DungeonId);
+        Check(hdr[8]==route[3][0] && hdr[9]==route[3][1] && route[3][2]==100000218,"hidden boss");
+    }
+    await Op(45,[(byte)route[^1][0],(byte)route[^1][1],..new byte[62]]);
+    Check(s.MapId==route[0][2],"no skipping storm rooms");
+    foreach(var point in route.Take(secret?4:6)){
+        if(point!=route[0]){await Op(45,[(byte)point[0],(byte)point[1],..new byte[62]]);await Op(37,[]);}
+        Check(s.MapId==point[2],"storm move "+s.MapId+" "+point[2]);await KillAll();
+        if(secret && point==route[1]){
+            foreach(var again in route.Take(2)){
+                await Op(45,[(byte)again[0],(byte)again[1],..new byte[62]]);await Op(37,[]);
+                Check(s.MapId==again[2] && s.KilledByMap[again[2]].Count>0,"hidden revisit");
+            }
+        }
+    }
+    Check(s.GroundDrops.Values.Count(d=>d.Item==10312876)==2 && (!secret || s.GroundDrops.Values.Count(d=>d.Item==10312876 && d.Map==100000218)==1),"storm ore drops including hidden Prion");
+    await Clear();
+    Check(s.DungeonId==0 && s.MapId==0,"storm town cleanup");
+}
+Check(!Packets.HasMichelleShield(100000002) && !Packets.HasMichelleShield(100000152) && !Packets.HasMichelleShield(3),"unrelated shield");
+Pass("132 normal routes, all 12 Prion clears, revisit and town cleanup");
+var resetDate=DateTimeOffset.Parse("2026-12-20T05:59:00+08:00");
+var dayState=CharStore.NormalizeFatigueState("""{"completed_quests":[12483,6117],"epic_hunt_counts":{"6117":[1],"12186":[3]}}""",resetDate);
+Check(CharStore.NormalizeFatigueState(dayState,resetDate)==dayState,"daily before reset");
+var reset=JsonNode.Parse(CharStore.NormalizeFatigueState(dayState,resetDate.AddMinutes(1)));
+Check(reset["completed_quests"].Deserialize<uint[]>().SequenceEqual(new uint[]{12483}) && reset["epic_hunt_counts"]["6117"]==null && reset["epic_hunt_counts"]["12186"]!=null,"daily reset");
+Pass("daily reset and non-daily preservation");
+
+await Accept(6117);
+await Op(34,Quest(34,6117));
+Check(!CharStore.GetCompletedQuests(s.Selected).Contains(6117u),"daily early");
+await Enter(7322);
+for(byte x=0;x<=8;x++){
+    if(x!=0){await Op(45,[x,0,..new byte[62]]);await Op(37,[]);}
+    await KillAll();
+    Check(EpicQuests.HuntRemaining(s.Selected,6117)==(x==8?0u:1u),"daily boss only "+x);
+}
+await Clear();await Finish(6117);
+Pass("daily sleepy hollow, boss only and delivery");
+await Accept(7917);
+for(int i=0;i<20;i++)s.Selected=db.RecordEpicHuntKill(s.Selected,154,59054).Row;
+Check(EpicQuests.HuntRemaining(s.Selected,7917)==0,"adventure 20 kills");await Finish(7917);
+await Accept(12184);
+for(int i=0;i<10;i++)s.Selected=db.GrantQuestCollections(s.Selected,100000177,0,107002223).Row;
+Check(Count(10313606)==10,"collection grant");await Finish(12184);Check(Count(10313606)==0,"collection debit");
+Pass("adventure kill and collection quest");
+foreach(var id in new uint[]{6371,12376}){
+    var route=SirocoQuestChain.ForQuest(id);
+    await Accept(id);
+    await Enter(route.Dungeon);
+    foreach(var r in route.Rooms){
+        if(r.Id!=route.First){await Op(45,[r.X,r.Y,..new byte[62]]);await Op(37,[]);}
+        Check(s.MapId==r.Id,"episode move "+id+" "+r.Id);
+        foreach(var m in Packets.BaseRoomMonsters(s.MapId).Where(m=>!Packets.IsExtendedFriend(s.MapId,m.Item1)))await Op(39,Words(m.Item1,0,0,0));
+        if(r.Id==route.Target)break;
+    }
+    await Clear();await Finish(id);
+}
+Pass("episode 6371 and 12376 clear, town and delivery");
+
+await Accept(8662);
+s.Town=39;s.Area=0;s.X=100;s.Y=100;
+await Op(33,Quest(33,8662));
+Check(!CharStore.WisdomReady(s.Selected,8662),"outside npc range");
+s.X=838;s.Y=156;
+await Op(33,Quest(33,8662));await Finish(8662);
+Pass("8662 range rejection and NPC proximity");
+await CheckObjectives();
+async Task CheckObjectives(){
+s=Player(9);
+async Task StartObjective(uint id)
+{
+    await Accept(id);
+    await Op(34,Quest(34,id));
+    Check(!CharStore.GetCompletedQuests(s.Selected).Contains(id),"early delivery "+id);
+}
+var initialFatigue=CharStore.GetFatigue(s.Selected);
+async Task Tower(uint dungeon)
+{
+    await Enter(dungeon);await KillAll();
+    if(!s.SettlementStarted){await Op(45,[1,0,..new byte[62]]);await Op(37,[]);await KillAll();}
+    await Clear();
+}
+int floorNo=0;
+foreach(uint dungeon in Enumerable.Range(7601,20).Concat(Enumerable.Range(7651,10)).Concat(Enumerable.Range(7701,3)).Select(x=>(uint)x)){
+    Check(Packets.IsBossRoom(Packets.DungeonRooms(dungeon)[^1]),"tower boss "+dungeon);
+    if(floorNo%7==0)s=Player(20+floorNo/7);
+    await Tower(dungeon);
+    if(++floorNo%7==0){
+        Check(Count(10307466)==3,"tower weekly keys");
+        await Enter(7601,false);
+    }
+}
+s=Player(9);
+await StartObjective(6400);await Tower(7601);await Finish(6400);
+await StartObjective(6401);await Op(33,Quest(33,6401));await Finish(6401);
+await StartObjective(6402);await Tower(7651);Check(!CharStore.WisdomReady(s.Selected,6402),"no early key");
+await Tower(7701);Check(Count(10307466)==1,"third floor key");await Finish(6402);
+await StartObjective(6403);
+await Op(1584,[99]);Check(!CharStore.WisdomReady(s.Selected,6403),"no invalid claim");
+await Op(1584,[0]);var chestBefore=s.Selected.StateJson;await Op(1584,[0]);Check(s.Selected.StateJson==chestBefore,"no duplicate chest");
+Check(Count(10307466)==0,"chest consumes key");await Finish(6403);Check(CharStore.GetFatigue(s.Selected)==initialFatigue,"tower fatigue");
+Pass("tower 33 layouts, 6401-6403, 3 floors, key, chest and replay");
+await StartObjective(10023);Give(10163130,1);await Finish(10023);
+await StartObjective(10024);
+await Op(1409,Words(101000747));
+Check(!CharStore.WisdomReady(s.Selected,10024)&&Count(10163130)==1,"selection alone cannot process");
+await Op(1411,Words(10163130));await Op(1411,Words(10163130));
+Check(Count(10163135)==0 && Count(10163130)==0,"production debit once");
+await Finish(10024);await StartObjective(10025);Give(10163132,1);await Finish(10025);
+await StartObjective(10026);await Op(1411,[]);
+Check(Count(10163132)==1 && !CharStore.WisdomReady(s.Selected,10026),"no catalyst loss without carbon");
+await Tower(7602);Check(Count(10163135)==0,"no carbon for zero fatigue");
+await Enter(7322);
+for(byte x=0;x<=8;x++){
+    if(x!=0){await Op(45,[x,0,..new byte[62]]);await Op(37,[]);}
+    await KillAll();
+}
+await Clear();Check(Count(10163135)==1,"carbon from level 55+ boss");
+await Op(1411,[]);
+Check(JsonNode.Parse(s.Selected.StateJson)["production_points"].GetValue<int>()==8000 && Count(10163135)==0,"weapon points");
+await Finish(10026);Pass("weapon selection, two processing tasks and debits");
+s=Player(11);
+await StartObjective(355);
+int baseTp=CharStore.AvailableTp(s.Selected);
+foreach(uint id in new uint[]{2672,2673,2674,2676,2677,2678,2679}){
+    await StartObjective(id);
+    s.GamePort=ChannelTable.FreeDuelPort;s.Phase="DuelLobby";
+    await Op(1262,[0]);await Op(1264,[]);await Op(1263,[1]);
+    Check(!CharStore.WisdomReady(s.Selected,id),"timeout "+id);
+    if(id is 2672 or 2674 or 2676 or 2678){
+        await Op(1262,[2]);await Op(1263,[1]);
+        Check(!CharStore.WisdomReady(s.Selected,id),"combo required");
+        await Op(29,[0,1,1,0,0,1,1,0,0,0,0]);
+        Check(s.PracticeAuto==s.Selected.Id,"practice auto skill "+id);
+    }
+    await Op(1262,[2]);await Op(403,[1]);await Op(1263,[1]);
+    s.GamePort=20012;s.Phase="Town";await Finish(id);
+}
+await Finish(355);Check(CharStore.AvailableTp(s.Selected)==baseTp+2,"practice tp");
+Pass("seven training steps and Albert 355");
+s=Player(12);await StartObjective(8736);
+for(int n=0;n<12;n++){
+    s.Sirocco=new SiroccoRun(12,DateTimeOffset.UtcNow){TrialMode=true};
+    s.SpecialRunKind=10;s.SpecialRunMembers=1;s.Phase="Dungeon";
+    foreach(uint id in new uint[]{8737,8738,8739,8740,8741,8742}){
+        int required=id<=8739?10:5;
+        s.Sirocco.Phase=(byte)(id<=8739?1:2);
+        s.MapId=id switch {8737=>100000720u,8738=>100000743u,8739=>100000766u,_=>100000862u};
+        s.DungeonId=id switch{8737=>100000235u,8738=>100000238u,8739=>100000245u,_=>100000269u};
+        if(n%3!=0){
+            s.DungeonId=(id switch{8737=>100000391u,8738=>100000394u,8739=>100000401u,_=>100000411u})+(n%3==2?60u:0u);
+            s.MapId=id switch{8737=>100001547u,8738=>100001570u,8739=>100001593u,_=>100001690u};
+        }
+        s.LoadedStoryRooms.Add(s.MapId);
+        s.Sirocco.TrialMode=false;
+        uint previous=EpicQuests.HuntRemaining(s.Selected,id);
+        await Op(33,Quest(33,id));Check(EpicQuests.HuntRemaining(s.Selected,id)==previous,"normal raid excluded");
+        s.Sirocco.TrialMode=true;
+        await Op(33,Quest(33,id));await Op(33,Quest(33,id));
+        Check(EpicQuests.HuntRemaining(s.Selected,id)==Math.Max(0,required-n-1),"trial count "+id);
+    }
+    await (Task)typeof(GameServer).GetMethod("SeriesFactAsync",flags).Invoke(server,[s.Stream,s,"raid",6u]);
+}
+s.Phase="Town";s.SpecialRunKind=0;s.Sirocco=null;
+await Finish(8736);
+Check(Enumerable.Range(8737,7).All(x=>CharStore.GetCompletedQuests(s.Selected).Contains((uint)x)),"all seven subgoals");
+Pass("six sirocco patterns, replay, 12 raid facts, parent delivery");
+}
+{
+    var blank=new CharStore.SeasonState();
+    var strong=Packets.StrongPanel(blank);
+    Check(strong.Length==26 && strong[0]==4 && strong.Skip(1).All(x=>x==0),"empty four-week vector");
+    for(int n=0;n<=5;n++){
+        blank.Counts["fest/strong"]=n;blank.Counts["w/strong/clear"]=n>=4?3:2;
+        strong=Packets.StrongPanel(blank);
+        for(int i=0;i<4;i++)
+            Check(ToInt32(strong,1+4*i)==(i<n?3:i==n?2:0),"strong week "+i);
+        Check(ToInt32(strong,17)==(1<<Math.Min(n,4))-1,"claimed week bits");
+    }
+    var newMine=Packets.MiningPanel(blank,0);
+    int selected=Enumerable.Range(0,10).Count(k=>newMine[16+72*k]==1)-1;
+    Check(selected==0 && blank.Mines.Zones.Count==0,"empty state has valid initial mine index without side effects");
+    var tiger=Packets.TigerPanel(blank);
+    Check(tiger.Length==89 && tiger[9]==4,"tiger groups");
+    int cursor=10;
+    for(int g=0;g<4;g++){
+        int size=tiger[cursor++];
+        Check(size==(g==3?3:4),"tiger task count");
+        for(int i=0;i<size;i++){
+            Check(tiger[cursor]==g && tiger[cursor+1]==i &&
+                tiger[cursor+2]==0 && ToInt16(tiger,cursor+3)==0,"tiger row");
+            cursor+=5;
+        }
+    }
+    Check(cursor==tiger.Length,"tiger exact end");
+    Check(Packets.ExplorePanel(blank).Length==373 && Packets.OtherPanel(blank).Length==40
+        && Packets.RoadPanel(blank).Length==25 && Packets.MiningPanel(blank,0).Length==950
+        && Packets.WatchPanel(blank).Length==41,"native panel sizes");
+    ushort[] keys=[62004,62005,62006,62007,62008,62009,62010,62012];
+    activities.Update(activities.Read().Revision,true,keys.Select(k=>new ActivityControl.Entry(k,k.ToString(),true)).ToArray());
+    s=Player(1);s.Phase="Town";
+    var publish=typeof(GameServer).GetMethod("PublishPanelsAsync",flags);
+    int start=File.ReadLines(log.Path).Count();
+    await (Task)publish.Invoke(server,[s.Stream,s]);
+    var panelLog=File.ReadLines(log.Path).Skip(start).ToArray();
+    foreach(var (op,len) in new[]{(1616,26),(2152,89),(2093,1),(1748,40),(2035,373),(1981,950),(2123,25),(538,41)})
+        Check(panelLog.Count(x=>x.Contains($"opcode={op} body={len} "))==1,"panel dispatch "+op);
+    long revision=db.GetSeason(s.Account).Revision;
+    for(int attempt=0;attempt<2;attempt++){
+        await Op(680,Words(374,1,0));
+        await Op(680,Words(2598,1,1));
+        await Op(1949,[..new byte[13],..Words(1),0,0]);
+        await Op(1949,[..new byte[13],..Words(1),255,255]);
+        await Op(1873,[..new byte[13],..Words(7,0,0)]);
+        await Op(681,Words(4170,4,0,999,-1));
+    }
+    Check(db.GetSeason(s.Account).Revision==revision,"status and invalid claims do not mutate inventory");
+    Pass("native festival panel initialization and replay");
+    s=Player(22);
+    var seasonLogin=typeof(GameServer).GetMethod("PublishSeasonAsync",flags);
+    await (Task)seasonLogin.Invoke(server,[s.Stream,s]);
+    var init=db.GetSeason(s.Account);
+    Check(init.Counts.ContainsKey("fest/blade-ready") && Packets.TigerPanel(init)[14]==1,"eligible login and first stamp");
+    Check(QuestCatalog.Available(s.Selected).Contains(8891u)&&!QuestCatalog.Available(s.Selected).Contains(8892u),"Luther prerequisite offered in order");
+    Check(NpcQuests.Handles(8891)&&NpcQuests.Handles(8892)&&NpcQuests.Handles(8893),"Luther dialogue handlers");
+    var xpPanel=Packets.ExplorePanel(init);
+    Check(BitConverter.ToInt32(xpPanel,153)==1 && BitConverter.ToInt32(xpPanel,113)==1,"weekly and daily login progress");
+    Check(CharStore.GetInventory(s.Selected).Any(x=>x.ItemId==490024893 && x.Slot>=121 && x.Slot<=176 && x.Count==5),"actual second season coin in material tab");
+    init.Counts["fest/xp"]=15;
+    xpPanel=Packets.ExplorePanel(init);
+    Check(xpPanel[0]==2&&BitConverter.ToInt32(xpPanel,1)==5,"15 total XP is Lv2 + 5");
+    init.Counts["fest/strong"]=1;
+    init.Counts["fest/strong-ready/0"]=1;
+    init.Counts["d/other-clears"]=3;
+    init.Counts["w/fest/road"]=10;
+    init.Counts["fest/road-ready/1"]=1;
+    init.Counts["d/fest/watcher"]=5;
+    init.Counts["d/watch-ready/1"]=1;
+    init.Counts["fest/xp"]=20;
+    init.Counts["fest/explore-ready/2"]=1;
+    s.Selected=(CharRow)typeof(CharStore).GetMethod("SettleSeason",flags).Invoke(db,[s.Selected,init,null]);
+    Check(s.Selected!=null && Packets.StrongPanel(init)[17]==0,"unpaid first week");
+    foreach(var (opcode,data,reward) in new (ushort,byte[],long)[]{
+        (680,Words(374,1,0),490023680),(680,Words(374,2),490023684),
+        (1949,[..new byte[13],..Words(1),0,0],490025195),
+        (1913,new byte[21],490023014),(1710,[..new byte[13],..Words(0)],490025075),
+        (680,Words(2598,1,1),490023773),(680,Words(2598,2),490023770)})
+    {
+        long beforeItem=Count(reward);
+        await Op(opcode,data);await Op(opcode,data);
+        Check(Count(reward)==beforeItem+1,"one reward on repeat "+reward);
+    }
+    await Op(681,Words(4170,0,0));
+    await Op(681,Words(4170,0,0));
+    var after=db.GetSeason(s.Account);
+    await Op(681,Words(4170,10,123));
+    var mp=Packets.MiningPanel(after,0);
+    Check(Enumerable.Range(0,29).All(i=>mp[736+7*i]!=0 && mp[737+7*i]==(i<4?1:0))&&mp[939]==0,"mine mission layout");
+    long mc=Count(490023733);
+    foreach(int index in new[]{-1,29,9,4,4})await Op(681,Words(4170,7,123,index));
+    Check(Count(490023733)==mc+50 && Packets.MiningPanel(db.GetSeason(s.Account),0)[766]==1,"mine claim once");
+    Check(after.Mines.Zones.Count==1 && Packets.MiningPanel(after,0)[16]==1,"mine open twice");
+    Check(Packets.StrongPanel(after)[17]==1&&Packets.StrongPanel(after)[25]==1,"weekly and bonus paid");
+    Check(Packets.TigerPanel(after)[13]==1 && Packets.OtherPanel(after)[32]==1,"stamp and daily paid");
+    long tickets=Count(490023471),coins=Count(490024893);
+    for(int retry=0;retry<2;retry++){
+        await Op(614,[1]);
+        await Op(1873,[..new byte[13],..Words(1,2,0)]);
+    }
+    Check(Count(490023471)==tickets+5 && Count(490024893)==coins+10,"watch and explore click once");
+    var snapshot=db.GetSeason(s.Account);
+    var legacy=CharStore.GetInventory(s.Selected);
+    int oldCoin=legacy.FindIndex(x=>x.ItemId==490024893);
+    int emptySlot=Enumerable.Range(65,32).First(i=>legacy.All(v=>v.Slot!=i));
+    long oldQty=legacy[oldCoin].Count;
+    legacy[oldCoin]=(emptySlot,490023476,oldQty);
+    s.Selected=(CharRow)typeof(CharStore).GetMethod("SettleSeason",flags).Invoke(db,[s.Selected,snapshot,legacy]);
+    Check(s.Selected!=null && Count(490024893)==oldQty && Count(490023476)==0,"legacy coins preserved");
+    await (Task)seasonLogin.Invoke(server,[s.Stream,s]);
+    Check(Count(490024893)==oldQty,"legacy relog no duplicate");
+    var dimensionTest=new CharStore.SeasonState();
+    var dim=typeof(GameServer).Assembly.GetType("FreshRoot.Festival").GetMethod("Dimension",BindingFlags.NonPublic|BindingFlags.Static);
+    for(int i=0;i<12;i++)dim.Invoke(null,[dimensionTest]);
+    Check(Packets.OtherPanel(dimensionTest)[12]==0,"no early tier 13");
+    for(int i=0;i<400;i++)dim.Invoke(null,[dimensionTest]);
+    Check(Packets.OtherPanel(dimensionTest)[12]==1 && Packets.OtherPanel(dimensionTest)[16]==1,"dimension tier 13 and level 60");
+    var earnedTiger=db.GetSeason(s.Account);
+    foreach(var (tigerKey,n) in new (string,int)[]{
+        ("daily",3),("disjoint",15),("other-weeks",1),("dimension-level",21),
+        ("event-clears",160),("tiger-logins",25),("tiger-weekly",15),("upgrades",7),("dimension-days",20),
+        ("xp",15000),("tiger-coins",20),("proper",300),("tiger-raid",8)})
+        earnedTiger.Counts["fest/"+tigerKey]=n;
+    s.Selected=(CharRow)typeof(CharStore).GetMethod("SettleSeason",flags).Invoke(db,[s.Selected,earnedTiger,null]);
+    for(int k=1;k<15;k++){
+        byte[] cmd=[..new byte[13],..Words(1),(byte)(k/4),(byte)(k%4)];
+        await Op(1949,cmd);
+        var rev=db.GetSeason(s.Account).Revision;
+        await Op(1949,cmd);
+        Check(db.GetSeason(s.Account).Revision==rev,"duplicate stamp "+k);
+    }
+    var fullTiger=Packets.TigerPanel(db.GetSeason(s.Account));
+    Check(fullTiger[0]==3 && fullTiger[4]==7,"all 3 stamp groups + 3 spare");
+    for(int j=0;j<2;j++)await Op(1949,[..new byte[13],..Words(3),0,0]);
+    Check(Count(490024939)==1,"tiger final once");
+    var oldStatus=db.GetSeason(s.Account).Revision;
+    await Op(1949,[..new byte[13],..Words(4),0,1]);
+    await Op(1873,[..new byte[13],..Words(4,0,0)]);
+    Check(db.GetSeason(s.Account).Revision==oldStatus,"real auto status requests never consume spare stamps");
+    foreach(uint questId in new uint[]{8891,8892,8893}){
+        if(questId==8893)s.Town=138;
+        await Accept(questId);await Op(33,Quest(33,questId));await Finish(questId);
+    }
+    Check(Count(490025141)==1,"Luther third quest once");
+    s=Player(23);
+    var moved=db.MigrateTitlesToBook(s.Selected);
+    Check(CharStore.TitleBookHas(moved,26596)&&!CharStore.GetInventory(moved).Any(i=>i.ItemId==26596),"title moved once");
+    Check(CharStore.GetCraftState(moved).Single(kv=>kv.Value.Item==26596 && kv.Value.EnchantCard==1234).Key==0x100000,"title enchant retained");
+    Check(ReferenceEquals(db.MigrateTitlesToBook(moved),moved),"title migration idempotent");
+    s=Player(23);
+    var blade0=s.Selected with{StateJson=Init(11,100,5,3356,3427,12462,12463)};
+    Check(QuestCatalog.Available(blade0).Contains(12464u),"Blade first awakening chain");
+    s.Phase="CharacterList";s.Selected=null;
+    await Op(681,Words(368,1,0,0));
+    Check(db.GetBladeSong(s.Account).CharId==23,"existing Lv100 registration");
+    // A mailbox saved after the auction counter must still allocate fresh ids.
+    var testRoot=Directory.CreateTempSubdirectory("mail-split-").FullName;
+    var mailLog=new FileLog(testRoot);
+    var mailStore=new CharStore(cfg,mailLog,testRoot);
+    Directory.CreateDirectory(mailStore.StateDir);
+    var mailbox=Path.Combine(mailStore.StateDir,"mails.json");
+    var attachments=Enumerable.Range(1,21).Select(id=>new {ItemId=id,Count=1,Claimed=id==12}).ToArray();
+    File.WriteAllText(mailbox,JsonSerializer.Serialize(new[]{new {Id=1,ToCharId=23,Gold=30,Cera=5,Items=attachments}}));
+    for(int pass=0;pass<2;pass++){
+        var mailServer=new GameServer(cfg,mailStore,mailLog,table:ChannelTable.Load(channel,mailLog));
+        await (Task)typeof(GameServer).GetMethod("EnsureAuctionStateAsync",flags).Invoke(mailServer,null);
+        var letters=JsonNode.Parse(File.ReadAllText(mailbox)).AsArray();
+        Check(letters.Select(m=>m["Id"].GetValue<int>()).Distinct().Count()==3 &&
+            letters.Select(m=>m["Items"].AsArray().Count).SequenceEqual(new[]{10,10,1}),"split and restart");
+        Check(letters.Sum(m=>m["Gold"].GetValue<int>())==30 && letters.Sum(m=>m["Cera"].GetValue<int>())==5 &&
+            letters[1]["Items"][1]["Claimed"].GetValue<bool>(),"mail assets and flags");
+    }
+    Pass("native festival claims and duplicate clicks");
+}

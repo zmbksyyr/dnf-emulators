@@ -2142,11 +2142,11 @@ using (var lkDb=new TestDatabase("inventory_lock"))
 {
     using var gbDb=new TestDatabase("growth_both_activities");
     var gbSeed=gbDb.Open();
-    gbSeed.TrySaveActivitiesSnapshot(new ActivityControl.Snapshot(1,true,new[]{
+    new ActivityControl(gbSeed.StateDir).Update(0,true,new[]{
         new ActivityControl.Entry(368,"升级加速作战",true),
         new ActivityControl.Entry(851,"升级加速作战·任务奖励",true),
         new ActivityControl.Entry(2107,"刃影之歌",true)
-    }),0);
+    });
     gbSeed.CreateAccount("growthboth","fixture-0");
     var gbChar=gbSeed.CreateCharacter("growthboth","gtone",0,0,1)!;
     gbSeed.CreateAccount("growthid","fixture-0");

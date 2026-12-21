@@ -55,6 +55,7 @@ public static partial class GiftCatalog
     }
     private static string Kind(long id,string declared)
     {
+        if(id>0 && id<=uint.MaxValue && CharStore.PetCapsules.ContainsKey((uint)id))return "creature";
         // 复活币（道具 1/42）无论礼包池声明为 etc/stackable/cera，都发放到复活币货币槽（slot 1）。
         // 42（stackable/cash/coin_general.stk）在本客户端没有可右键使用的动作，作为背包物品只会
         // 占格且无法使用，按 110 参考实现直接记入复活币货币（1 个 42 = 1 个复活币）。
@@ -115,9 +116,11 @@ public static partial class GiftCatalog
         // 满级邮件发放的最高天礼盒（CharStore.Level100Mail）是服务端自己发出的，
         // 其 PVF 材料要求（诺斯匹斯的文书 10313056 ×400）属于官服的兑换途径，
         // 若照常校验，免费的礼盒会全部被拒，且客户端只会提示“物品栏空间不足”。
-                // NPC 商店在售商品的 [need material] 是购买价格（如圣者金币 490709560），
-        // 开盒时不能再次扣除；110 同源注释也明确“do not charge an owned box a second time”。
-        long[] need=IssuedFreeBoxes.Contains(source.ItemId)||NpcShopCatalog.Current.IsShopGood(source.ItemId)||Section(text,"need material").Length==0?Array.Empty<long>():Numbers(Section(text,"need material"));
+        long[] need=SeasonCatalog.Purchased(source.ItemId)||IssuedFreeBoxes.Contains(source.ItemId)||Section(text,"need material").Length==0?Array.Empty<long>():Numbers(Section(text,"need material"));
+        // The spring package supplies two boxes and two cubes. Older builds spent both
+        // cubes on the first box. Still require and consume one actual box per selection.
+        if(source.ItemId==490710478 && need is [490710480,2])
+            need=inventory.Any(x=>x.ItemId==490710480 && x.Count>0)?[490710480,1]:[];
         if(need.Length%2!=0 || need.Any(v=>v<=0))throw new InvalidDataException("Malformed gift material list");
         for(int i=0;i<need.Length;i+=2)
             if(inventory.Where(x=>x.ItemId==need[i]).Sum(x=>x.Count)<need[i+1])
@@ -126,7 +129,7 @@ public static partial class GiftCatalog
         var rewards=new List<Reward>();
         if(opcode==510)
         {
-            if(body.Length!=3 || body[2]!=0 || !type.StartsWith("`[usable cera package]`"))
+            if(body.Length!=3 || body[2]!=0 || (!type.StartsWith("`[usable cera package]`") && !(type.StartsWith("`[cera package]`") && CashShopCatalog.WeddingJobs.Keys.Any(id=>CashShopCatalog.Offers[id].Item==source.ItemId))))
                 throw new InvalidDataException("Invalid fixed package request");
             long[] values=Numbers(Section(text,"package data"));
             if(values.Length==0 || values.Length%2!=0)throw new InvalidDataException("Invalid package data");

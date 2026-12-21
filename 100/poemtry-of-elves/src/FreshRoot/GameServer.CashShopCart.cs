@@ -77,6 +77,7 @@ public sealed partial class GameServer
     // 旧实现强制整单同一 commodity，结算两种商品时被 malformed 拒绝。
     private async Task HandleCashShopCartAsync(Stream stream, GameSession s, byte[] body)
     {
+        if(body.Length>0 && body[0]==1){await HandleMileageAsync(stream,s,body);return;}
         if (await HandleSewingBasketAsync(stream, s, body)) return;
         await EnsureBackpackInitAsync(stream, s);
         int ceraBefore = s.Selected != null ? _store.GetCera(s.Selected) : 0;
@@ -125,6 +126,14 @@ public sealed partial class GameServer
                 await RejectAsync(20, commodity, "coupon-mismatch", "coupon-mismatch");
                 return;
             }
+            if (commodity is 100043 or 100061 or 100122 or 292735 or 102232)
+            {
+                await RejectAsync(20,commodity,"display","premium-display-row");return;
+            }
+            if (commodity is >=105723 and <=105735 or >=101650 and <=101661 or 101801 or 108054 or 108248 or 108514 or 103156)
+            {
+                await RejectAsync(20,commodity,"hidden","hidden-legacy");return;
+            }
             CashShopCatalog.Offer offer = null;
             bool isAvatar = false;
             if (CashShopCatalog.TryGet(commodity, out CashShopCatalog.Offer ordinary) && (object)ordinary != null)
@@ -148,7 +157,19 @@ public sealed partial class GameServer
                 await RejectAsync(20, commodity, "unknown", "unknown");
                 return;
             }
-            if (offer.Cera <= 0)
+            // V34: the reroll ticket expired with the 2022 promotion.
+            // The key requires the notebook event to be enabled explicitly.
+            if (commodity == 106191 || (commodity == 106202 && !Activities.Active(2636)))
+            {
+                await RejectAsync(20, commodity, "inactive", "inactive-event");
+                return;
+            }
+            if ((CashShopCatalog.WeddingJobs.ContainsKey(commodity)||commodity is 102401 or 102463)
+                && (s.Phase!="Town"||!CurrentPlayer(s)||!_store.EligibleWedding(s.Selected,commodity)))
+            {
+                await RejectAsync(20,commodity,"wedding","wedding-eligibility");return;
+            }
+            if (offer.Cera <= 0 && offer.Gold <= 0)
             {
                 _log.Write($"DIAG buy-cerashop64-no-cera-price id={s.Selected?.Id} commodity={commodity} item={offer.Item} count={offer.Count} cera={offer.Cera} -> Rejected(20)");
                 await SendAsync(stream, s, 1, 64, Packets.CashShopRejected(20, commodity), "buy-cerashop64-rejected-noprice");
@@ -277,6 +298,13 @@ public sealed partial class GameServer
             return;
         }
 
+        int goldCost = lines.Sum(line => line.Offer.Gold);
+        int kingPacks = lines.Count(line => line.Commodity == 105773);
+        if (kingPacks > 1 || (goldCost > 0 && (s.Selected == null || CharStore.GetGold(s.Selected) < goldCost)))
+        {
+            await RejectAsync(kingPacks > 1 ? (ushort)20 : (ushort)11, firstCommodity, "gold", $"gold cost={goldCost} packs={kingPacks}");
+            return;
+        }
         long total = 0;
         foreach (var line in lines) total = checked(total + line.Offer.Cera);
         if (total > ceraBefore)
@@ -413,8 +441,21 @@ public sealed partial class GameServer
                     notices.Add(new CashCartNotice{Slot=slot,ItemId=item,Count=count,IsNew=idx<0});
                 }
             }
-            var saved=_store.CommitCart(s.Selected,inv,avatars,(int)total,premiums);
+            if(lines.Any(l=>l.Commodity==102401) && lineCount!=1)
+            { await RejectAsync(20,firstCommodity,"limit","wedding-limit");return; }
+            var packs=lines.Where(l=>Festival.IsStore(l.Commodity)).Select(l=>l.Commodity).ToArray();
+            if(packs.Length>0 && (premiums.Count>0 || kingPacks!=0 || packs.Any(code=>!PackAllowed(code))))
+            { await RejectAsync(20,firstCommodity,"festival","festival-unavailable-or-mixed-contract"); return; }
+            var bonuses=new List<(int Slot,long Item,long Count)>();
+            var saved=_store.CommitCart(s.Selected,inv,avatars,(int)total,premiums,goldCost,kingPacks==1,lines.Sum(l=>MileageShop.Earn(l.Commodity,l.Offer.Cera)),firstCommodity==102401,packs,bonuses);
             if(saved==null){await RejectAsync(20,firstCommodity,"changed","cart");return;}
+            foreach(var group in bonuses.GroupBy(x=>x.Slot))
+            {
+                var last=group.Last();
+                bool fresh=!CharStore.GetInventory(s.Selected).Any(x=>x.Slot==last.Slot);
+                notices.RemoveAll(x=>!x.IsAvatar && x.Slot==last.Slot);
+                notices.Add(new CashCartNotice{Slot=last.Slot,ItemId=last.Item,Count=last.Count,IsNew=fresh});
+            }
             UpdateCashCartSelectedRow(s,saved);
             newCera=_store.GetCera(saved);
             premiumChanged=premiums.Count>0;
@@ -484,6 +525,13 @@ public sealed partial class GameServer
                 _log.Write($"DIAG buy-cerashop64-item-granted item={notice.ItemId} slot={notice.Slot} slotCount={notice.Count} isNew={notice.IsNew}");
             }
         }
+        if (goldCost > 0)
+        {
+            int balance = CharStore.GetGold(s.Selected);
+            _log.Write($"DIAG cart-gold char={s.Selected.Id} cost={goldCost} balance={balance}");
+            await SendAsync(stream,s,0,14,Packets.GoldWallet14((uint)balance),"cart-gold14");
+        }
+        if(total>0)await SendMileageAsync(stream,s);
         if (premiumChanged) await SendPremiumContractsAsync(stream, s);
         await SendAsync(stream, s, 0, 53, Packets.CeraWallet53(newCera), "buy-cerashop64-noti53");
     }

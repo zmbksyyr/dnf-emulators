@@ -601,12 +601,13 @@ foreach(bool rightFirst in new[]{true,false})
     // no replayed entry animation, player keeps the portal entry position).
     Check(!Packets.CanResumeLoadedRoom(148,53629,new HashSet<uint>())
         && Packets.CanResumeLoadedRoom(148,53629,new HashSet<uint>{53629}),"loaded room helper 3442");
-    using var testDb=new TestDatabase("prison3442");
+    var prisonRoot=Directory.CreateTempSubdirectory("prison3442-").FullName;
     var hero=new CharRow(1,"prison",0,"test",53,2,"""{"level":53,"job":2,"accepted_quests":[3442],"completed_quests":[3441]}""");
-    testDb.Seed(hero);
-    var cfg=testDb.Cfg;
-    var log=testDb.Log;
-    var store=testDb.Open();
+    var cfg=new AppConfig(); cfg.Database.Host="127.0.0.1"; cfg.Database.Port=1;
+    var log=new FileLog(prisonRoot);
+    Directory.CreateDirectory(Path.Combine(prisonRoot,"state"));
+    File.WriteAllText(Path.Combine(prisonRoot,"state","store.json"), JsonSerializer.Serialize(new {Characters=new[]{hero},NextCharId=2}));
+    var store=new CharStore(cfg,log,prisonRoot);
     var game=new GameServer(cfg,store,log);
     using var wire=new MemoryStream();
     var session=new GameSession{Selected=hero,Account=hero.AccountId,Authed=true,Phase="Dungeon",Stream=wire,
@@ -910,7 +911,7 @@ foreach(var n in new[]{2,3,4}){
 {
  var steps=Enumerable.Range(1,30000).Select(i=>(uint)i).Where(i=>EpicQuests.ParentOf(i)!=0).ToArray();
  var groups=steps.GroupBy(EpicQuests.ParentOf).ToArray();
- Check(groups.Length==31,"all epic quest groups");
+ Check(groups.Length==32 && groups.Single(g=>g.Key==8736u).Order().SequenceEqual(Enumerable.Range(8737,7).Select(i=>(uint)i)),"31 epic groups and seven linked objectives under 8736");
  CharRow StoryState(uint[] active,uint[] done)=>row with{Level=100,StateJson=JsonSerializer.Serialize(new{accepted_quests=active,completed_quests=done})};
  var idle=StoryState([],[]);
  Check(!QuestCatalog.Available(idle).Intersect(steps).Any(),"no standalone story steps");
