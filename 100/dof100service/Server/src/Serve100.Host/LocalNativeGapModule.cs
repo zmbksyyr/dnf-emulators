@@ -18,8 +18,8 @@ public static class LocalNativeGapModule
 {
     public const ushort TitleQuestOpcode=409,RaidMovieOpcode=651,BookRegisterOpcode=1469,BookRemoveOpcode=1470,
         FameRefreshOpcode=1723;
-    // 无直接回包的上报：两种心跳和客户端运行日志。
-    private static readonly ushort[] Silent=[1928,1270,585];
+    // 无直接回包的上报：两种心跳、客户端运行日志，以及成品服抓包里同样不回包的 465/468/498/687/781/1256/1314/1426/1532/1563/1927。
+    private static readonly ushort[] Silent=[1928,1270,585,465,468,498,687,781,1256,1314,1426,1532,1563,1927];
     // 本服暂无玩法状态的请求及失败码：碧血玉/玉荣合成封装 4（与罗盘操作失败同码），回归签到 7。
     private static readonly (ushort Op,ushort Code)[] Unavailable=
     [
