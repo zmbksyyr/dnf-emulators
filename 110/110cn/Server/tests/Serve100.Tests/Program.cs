@@ -1026,6 +1026,7 @@ internal static class Program
                 .Concat(Group(nameof(Client110EquipmentSpecificityTests),Client110EquipmentSpecificityTests.Cases()))
                 .Concat(Group(nameof(Client110EndgameEntryCostTests),Client110EndgameEntryCostTests.Cases()))
                 .Concat(Group(nameof(Client110SettlementGaeBolgWeiyangFixesTests),Client110SettlementGaeBolgWeiyangFixesTests.Cases()))
+                .Concat(Group(nameof(NextTaskDifficultyInheritTests),NextTaskDifficultyInheritTests.Cases()))
                 .Concat(suite=="full"?Group(nameof(Client110EndgameEntryCostTests),Client110EndgameEntryCostTests.CandidateCases()):[])
                 .Concat(Group(nameof(Client110ActiveEventsFixTests),Client110ActiveEventsFixTests.Cases()))
                 .Concat(Group(nameof(Client110CloudAuditBatch6Tests),Client110CloudAuditBatch6Tests.Cases()))
