@@ -1,3 +1,0 @@
-# 本项目源码混用 CRLF/LF 且部分文件为 GBK 编码，禁止 Git 做换行符转换，
-# 否则 Windows 上失真的换行/编码会影响 Miniblink 页面与 C# 编译。
-* -text
