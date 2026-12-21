@@ -384,6 +384,12 @@ public static class NativeFinishedModule
                     1761=>periodState!,
                     _=>PushBody(context,push)
                 };
+                if(push.Opcode==413&&context.Session.Snapshot.Get<LocalAssetsSnapshot>() is {} mileageWallet
+                    &&body.Length>=5&&BitConverter.ToUInt32(body,1)==mileageWallet.Mileage)
+                {
+                    var (earned,daily)=await LocalMileageLedger.ReadAsync(context,mileageWallet.Mileage,token);
+                    body=LocalMileagePackets.Login(mileageWallet.Mileage,earned,daily);
+                }
                 if(push.Opcode==1981&&mining!=null&&context.Session.Snapshot.Get<LocalAccountSnapshot>() is {Selected:not null} mineOwner)
                 {
                     var flags=Sessions.GetOrCreateValue(context.Session);

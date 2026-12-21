@@ -263,7 +263,11 @@ public static class LocalCommerceModule
                         await Ack(LocalCommercePackets.CashBought(cash.Commodities[i],(uint)i,(uint)(cash.Commodities.Length-1),cash.Lines[i].Ordinary?-1:0));
                     await Notice(53,LocalEntryPackets.AccountWallet(assets.Cera));
                     // 成品服：0/53 之后紧跟 0/524 积分变动（点券实际扣除额的 1%）。
-                    if(mileageBefore>=0&&assets.Mileage>mileageBefore)await Notice(524,LocalMileagePackets.Change(mileageBefore,assets.Mileage));
+                    if(mileageBefore>=0&&assets.Mileage>mileageBefore)
+                    {
+                        var (earned,daily)=await LocalMileageLedger.EarnAsync(context,assets.Mileage-mileageBefore,assets.Mileage,token);
+                        await Notice(524,LocalMileagePackets.Change(mileageBefore,assets.Mileage,earned,daily));
+                    }
                     // 145343:1296-1302,1366-1372. Send the committed stack count, then the list-1 snapshot.
                     bool stackUpdate=Serve100.Protocol.Native.NativeGameCodec.Enabled &&
                         cash.Lines is [{Ordinary:true,Commodity:105313,CouponTemplate:0}] && outcome.Grants is [{Location:0}];
