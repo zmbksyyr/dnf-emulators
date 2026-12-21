@@ -13,6 +13,11 @@ public sealed record LocalQuestDungeonEvent(string Key,int Dungeon,LocalQuestDun
 {
     // The accepted combat owner supplies the frozen spawn type, never C33.
     public byte MonsterType {get;init;}
+    public short DuskyOperation {get;init;}
+
+    internal static LocalQuestDungeonEvent Cleared(LocalDungeonState run,uint mapId)
+        =>new($"dungeon-clear:{run.RunId:N}",checked((int)run.Definition!.Id),LocalQuestDungeonEventKind.DungeonCleared,
+            MapId:mapId,Difficulty:run.Definition.Difficulty) { DuskyOperation=run.DuskyOperation };
 }
 public sealed record LocalQuestTarget(int Job,int Grow,int Awakening)
 {public bool Matches(LocalCharacter c)=> (Job<0||Job==c.Job)&&(Grow<0||Grow==(c.Gameplay.Progression.GrowType&15))&&(Awakening<0||Awakening==(c.Gameplay.Progression.GrowType>>4));}
@@ -313,8 +318,7 @@ public static partial class LocalQuestsRules
             :q.Kind==LocalQuestKind.ClearDungeonIndex
                 ?(q.Client110Verified&&q.Subtype==2?[1u]:q.Data.Length>=2&&q.Data[1]>1?[checked((uint)Math.Min(q.Data[1],511))]:[1u])
             :q.Kind==LocalQuestKind.LegionContentClear
-                ?(q.ObjectiveType=="legion operation clear"&&!q.Data.IsEmpty&&q.Data[^1]>1?[checked((uint)Math.Min(q.Data[^1],511))]
-                    :q.Data.Length>=2&&q.Data[1]>1?[checked((uint)Math.Min(q.Data[1],511))]:[1u])
+                ?[LegionRequiredCount(q)]
             :[checked((uint)(q.Kind==LocalQuestKind.ClearCondition&&q.Subtype is 6 or 11&&q.Data.Length==3&&q.Data[2] is >1 and <=511?q.Data[2]:1))];
         var receipts=q.Kind==LocalQuestKind.DuelTraining?ImmutableHashSet.Create("duel-accept:"+Guid.NewGuid().ToString("N"))
             :q.Kind==LocalQuestKind.ExpertTutorial?ImmutableHashSet.Create("expert-accept:"+Guid.NewGuid().ToString("N")):ImmutableHashSet<string>.Empty;
@@ -382,6 +386,8 @@ public static partial class LocalQuestsRules
             // guide objectives read the character's saved facts on every projection.
             if(satisfied||ReadsGrowthGuideProgress(q))return satisfied?0u:1u;
         }
+        // Old operation quests stored the operation id as the count when the required count was one.
+        if(q.Kind==LocalQuestKind.LegionContentClear)return Math.Min(active.Remaining[0],LegionRequiredCount(q));
         return active.Remaining[0];
     }
     // NPC dialogue and the narrowly supported native movie-end callback are
@@ -538,6 +544,17 @@ public static partial class LocalQuestsRules
     public static bool IsDungeonObjective(LocalQuestDefinition q)=>q.Kind is LocalQuestKind.ClearMap
         or LocalQuestKind.HuntEnemy or LocalQuestKind.HuntMonster or LocalQuestKind.ClearCondition
         or LocalQuestKind.ClearDungeonIndex or LocalQuestKind.LegionContentClear;
+    private static uint LegionRequiredCount(LocalQuestDefinition quest)
+        =>quest.Data.Length<2?1u:(uint)Math.Clamp(quest.ObjectiveType=="legion operation clear"?quest.Data[^1]:quest.Data[1],1,511);
+
+    private static bool MatchesLegionClear(LocalQuestDefinition quest,LocalQuestDungeonEvent evidence)
+    {
+        // 幽暗岛因果毁灭之力 [103, 17, 1]：作战卡 17 只对应最终关，不计前两关或普通拉尔戈。
+        if(quest.ObjectiveType=="legion operation clear" && quest.Data is [103, 17, _])
+            return evidence.Dungeon==100003433 && evidence.DuskyOperation==17;
+        return !quest.Data.IsEmpty && MatchesClient110LegionDungeon(quest.Data[0],evidence.Dungeon);
+    }
+
     internal static bool MatchesClient110LegionDungeon(int legionId,int dungeonId)=>legionId switch
     {
         0=>dungeonId is 100002985 or 100002986 or 100002987 or 100002988 or 100003223,
@@ -1457,8 +1474,8 @@ public static partial class LocalQuestsRules
             {next[0]--;changed=true;}
             else if(q.Kind==LocalQuestKind.ClearDungeonIndex&&evidence.Kind==LocalQuestDungeonEventKind.DungeonCleared&&MatchesClearDungeonIndex(q,evidence.Dungeon)&&next[0]>0)
             {next[0]--;changed=true;}
-            else if(q.Kind==LocalQuestKind.LegionContentClear&&evidence.Kind==LocalQuestDungeonEventKind.DungeonCleared&&!q.Data.IsEmpty&&MatchesClient110LegionDungeon(q.Data[0],evidence.Dungeon)&&next[0]>0)
-            {next[0]--;changed=true;}
+            else if(q.Kind==LocalQuestKind.LegionContentClear&&evidence.Kind==LocalQuestDungeonEventKind.DungeonCleared&&MatchesLegionClear(q,evidence)&&next[0]>0)
+            {next[0]=Math.Min(next[0],LegionRequiredCount(q))-1;changed=true;}
             else if(q.Client110Verified&&q.Kind==LocalQuestKind.RaidPhaseClear&&q.Id!=8746&&evidence.Kind==LocalQuestDungeonEventKind.DungeonCleared&&next[0]>0)
             {next[0]--;changed=true;}
             if(changed)c=Set(c,q.Id,active with {Remaining=next.ToImmutableArray(),Receipts=active.Receipts.Add(evidence.Key)});

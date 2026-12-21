@@ -249,6 +249,9 @@ public sealed record LocalDungeonState(Guid Owner, long Epoch, ushort CharacterI
     int Gate, ImmutableArray<uint> Permissions, LocalDungeonDefinition? Definition=null, uint Seed=0) : IModuleState
 {
     public static LocalDungeonState Empty { get; } = new(Guid.Empty,0,0,LocalDungeonPhase.Idle,-1,[]);
+    // Freeze the operation projected in N2468 for this run, before the party selects its next card.
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
+    public short DuskyOperation { get; init; }
     // Keep legacy wire/storage property names. One committed world is shared by every
     // member view. Changing a fact while planning forks only that immutable value.
     internal LocalDungeonProgress Progress { get; init; } = LocalDungeonProgress.Empty;
@@ -603,6 +606,7 @@ public sealed record LocalDungeonSelectCommand(uint Target) : SessionCommand
 public sealed record LocalOperationHopeSelectCommand : SessionCommand;
 public sealed record LocalDungeonEnterCommand(uint Dungeon, bool NormalOptions, uint QuestHint, bool TrainingOptions=false) : SessionCommand
 {
+    public short DuskyOperation { get; init; }
     public byte Difficulty { get; init; }
     public ushort ChallengeStage { get; init; }
     public bool DirectMoveReplaceActive { get; init; }
@@ -1551,6 +1555,7 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                     }
                     :run;
                 var started=destinationState with {Phase=LocalDungeonPhase.Loading,Definition=definition,RunId=effectiveIdentity?.RunId??Guid.NewGuid(),Damage=null,ActorFirst=allocation.First,
+                    DuskyOperation=enter.DuskyOperation,
                     RewardLevel=character.Level,StartedAtTimestamp=effectiveIdentity?.StartedAtTimestamp??Stopwatch.GetTimestamp(),DeadActors=ImmutableHashSet<ushort>.Empty,
                     DeadPassiveObjects=ImmutableHashSet<(byte,byte,uint)>.Empty,
                     ClearedRooms=ImmutableHashSet<(byte,byte)>.Empty,DungeonCleared=false,ClearElapsedMilliseconds=0,MonsterExperienceTotals=[0,0,0,0],
@@ -2051,8 +2056,7 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                             :(uint)Math.Min(uint.MaxValue,(clearedAt-run.StartedAtTimestamp)*1000d/System.Diagnostics.Stopwatch.Frequency);
                         ready=ready with {DungeonCleared=true,ClearElapsedMilliseconds=elapsed};
                         nextCharacter=LocalQuestsRules.AdvanceDungeon(nextCharacter,assets,
-                            new($"dungeon-clear:{run.RunId:N}",checked((int)run.Definition.Id),LocalQuestDungeonEventKind.DungeonCleared,
-                                MapId:loadedRoom.MapId,Difficulty:run.Definition.Difficulty),quests);
+                            LocalQuestDungeonEvent.Cleared(run,loadedRoom.MapId),quests);
                     }
                     nextCharacter=LocalDungeonCheckpoint.Capture(nextCharacter,ready);
                     IPreparedLocalAssetsWrite write;
