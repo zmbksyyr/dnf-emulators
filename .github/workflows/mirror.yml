@@ -28,6 +28,22 @@ jobs:
       - name: Set mirror timestamp (Asia/Shanghai)
         run: echo "MIRROR_TS=$(TZ=Asia/Shanghai date +'%Y-%m-%d-%H%M%S')" >> "$GITHUB_ENV"
 
+      # 一次性清理：dnf-gmtool 为台服 1031 桌面 GM 工具，非模拟端，按用户要求从聚合中移除
+      - name: Remove retired dnf-gmtool directory (one-time)
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          if [ -d 85/dnf-gmtool ] || [ -f docs/history-map/85__dnf-gmtool.tsv ]; then
+            git rm -r -q --ignore-unmatch 85/dnf-gmtool docs/history-map/85__dnf-gmtool.tsv
+            git commit -q -m "chore: remove 85/dnf-gmtool from aggregation" || true
+            pushed=0
+            for attempt in 1 2 3 4 5; do
+              if git push origin HEAD:main; then pushed=1; break; fi
+              sleep $((10 * attempt))
+            done
+            if [ "$pushed" -ne 1 ]; then echo "::error::Failed to push dnf-gmtool removal"; exit 1; fi
+          fi
+
       - name: Install git-filter-repo
         run: |
           if command -v git-filter-repo >/dev/null 2>&1; then
@@ -81,7 +97,6 @@ jobs:
             "70|Server-70s3a3|https://github.com/Meowmeow-creator/Server-70s3a3.git"
             "70|Launcher-70s3a3|https://github.com/Meowmeow-creator/Launcher-70s3a3.git"
             "85|rednf|https://github.com/LoyieKing/rednf.git"
-            "85|dnf-gmtool|https://gitee.com/nnlt/dnf-gmtool.git"
             "86|86JP|https://gitgud.io/rewio/86JP.git"
             "86|86JPGMTool|https://gitgud.io/rewio/86JPGMTool.git"
             "86|S4A12ClientPatch|https://gitgud.io/rewio/S4A12ClientPatch.git"
@@ -105,6 +120,7 @@ jobs:
           TMP="$(mktemp -d)"
           MAP_DIR="$PWD/docs/history-map"
           mkdir -p "$MAP_DIR" "$TMP/src"
+          : > "$TMP/last-updates.tsv"
           ok=0
           merged=0
           failed=0
@@ -156,6 +172,12 @@ jobs:
               continue
             fi
 
+            # 记录上游默认分支最后一次提交日期，供 README 自动生成“上游最后提交日期”表
+            last_date="$(git -C "$src" log -1 --date=short --format=%ad 2>/dev/null || true)"
+            if [ -n "$last_date" ]; then
+              printf '%s\t%s\t%s\n' "$level" "$dir" "$last_date" >> "$TMP/last-updates.tsv"
+            fi
+
             # ① 剔除历史中单个超过 20MB 的 blob；② 把全部历史重写进 <level>/<dir>/ 子目录。
             # 两步合并在同一次 filter-repo 调用中完成，commit-map 直接是「上游原始 SHA → 最终 SHA」。
             if ! (cd "$src" && git filter-repo --strip-blobs-bigger-than 20M --to-subdirectory-filter "$rel" --force >/dev/null); then
@@ -201,6 +223,13 @@ jobs:
             fi
           done
 
+          # 自动更新 README 中“上游最后提交日期”表格（只改标记区，不影响手工维护的内容）
+          python3 -c 'import sys,re,os; tsv,path=sys.argv[1:3]; new={}; [new.__setitem__(p[0]+"/"+p[1],p[2]) for p in (l.rstrip("\n").split("\t") for l in open(tsv,encoding="utf-8")) if len(p)==3 and re.fullmatch(r"\d{4}-\d{2}-\d{2}",p[2])] if os.path.exists(tsv) else None; txt=open(path,encoding="utf-8").read(); s="<!-- LAST-UPDATE:START -->"; e="<!-- LAST-UPDATE:END -->"; m=re.search(re.escape(s)+r"(.*?)"+re.escape(e),txt,re.S); sys.exit(0) if not m else None; cur={}; [cur.__setitem__(mm.group(1),mm.group(2)) for mm in (re.match(r"\|\s*`([^`]+)`\s*\|\s*([\d-]{10})",l) for l in m.group(1).splitlines()) if mm]; cur.update(new); rows=[f"| `{k}` | {cur[k]} |" for k in sorted(cur,key=lambda p:(int(p.partition("/")[0]) if p.partition("/")[0].isdigit() else 999,p.partition("/")[2]))]; block=s+"\n| 仓库 | 上游最后提交日期 |\n|---|---|\n"+"\n".join(rows)+"\n"+e; open(path,"w",encoding="utf-8",newline="\n").write(txt[:m.start()]+block+txt[m.end():]); print("Updated last-commit dates for",len(new),"upstreams")' "$TMP/last-updates.tsv" README.md
+          git add README.md
+          if ! git diff --cached --quiet; then
+            git commit -q -m "docs: auto-update upstream last commit dates ($MIRROR_TS)"
+          fi
+
           # 已是最新但对照表有变化的仓库（如首次补齐 map），一并提交
           git add -A docs/history-map
           if [ -n "$(git diff --cached --name-only)" ]; then
@@ -230,6 +259,6 @@ jobs:
         run: |
           {
             echo "### Daily mirror $MIRROR_TS"
-            echo "- Upstreams configured: ${SYNC_TOTAL:-23}"
+            echo "- Upstreams configured: ${SYNC_TOTAL:-22}"
             echo "- Synced: ${SYNC_OK:-0}; newly merged: ${SYNC_MERGED:-0}; failed: ${SYNC_FAILED:-0}"
           } >> "$GITHUB_STEP_SUMMARY"
