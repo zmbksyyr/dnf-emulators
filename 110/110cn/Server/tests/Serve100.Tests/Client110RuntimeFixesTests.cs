@@ -7082,8 +7082,10 @@ public static class Client110RuntimeFixesTests
         Check.True(selfSent.Any(f => f.Class == 1 && f.Opcode == 462 && f.Body.Length == 1 && f.Body[0] == 1));
         Check.True(selfSent.Any(f => f.Class == 0 && f.Opcode == 2), "Arriving player must receive target town peer N2 Mode0");
         Check.True(oldPeer.Queued.Any(f => f.Class == 0 && f.Opcode == 23), "Old town peer must receive N23 area departure");
-        Check.True(targetPeer.Queued.Any(f => f.Class == 0 && f.Opcode == 2) && targetPeer.Queued.Any(f => f.Class == 0 && f.Opcode == 24),
-            "Target town peer must receive arriving player N2 Mode0 + N24 Town");
+        Check.True(targetPeer.Queued.Any(f => f.Class == 0 && f.Opcode == 2)
+            && targetPeer.Queued.Any(f => f.Class == 0 && f.Opcode == 23)
+            && targetPeer.Queued.All(f => f.Class != 0 || f.Opcode != 24),
+            "Target town peer must receive arriving player N2 Mode0 + N23 Area without N24 Town");
 
         // 3) 真实 110CN PVF 验证：异性职业 /at_avatar/aura/ 与全职业个人移动光环全部加载，群体召唤光环不误授个人移动
         string pvf110 = @"C:\Games\110CN\110CN\Script.pvf";
