@@ -56,6 +56,13 @@ pub const MAX_CHARACTERS: usize = 16;
 pub const DEFAULT_SERVER: &str = "127.0.0.1:18002";
 #[cfg(feature = "packaged")]
 pub const DEFAULT_SERVER: &str = "localhost:18002";
+/// 安装到应用程序目录后，两端使用同一用户的可写数据目录，避免写入签名包。
+#[cfg(all(target_os = "macos", feature = "packaged"))]
+pub fn macos_data_dir() -> Option<std::path::PathBuf> {
+    std::env::var_os("HOME")
+        .filter(|home| !home.is_empty())
+        .map(|home| std::path::PathBuf::from(home).join("Library/Application Support/dnf-classic"))
+}
 
 /// 频道目录和中继使用 IPv4，localhost 在双栈系统也固定走本机 IPv4 回环，TLS 仍校验原主机名。
 pub fn channel_endpoint(address: &str) -> std::borrow::Cow<'_, str> {
@@ -565,7 +572,10 @@ impl Client {
     /// 房主将原包送交已认证频道登记，不占用普通命令的序号。
     pub fn prepare_peer(&mut self, p: nudp::PeerMessage) -> Result<Option<nudp::PeerMessage>> {
         // 42 的第二项可能是召唤 APC 的运行编号。先把原 2E 交给已认证连接，再广播给队友。
-        if (p.kind, p.opcode) == (2, peer::CREATE_APC) {
+        if (p.kind, p.opcode) == (2, peer::CREATE_APC) && p.body.len() == peer::MAP_APC_BODY {
+            // 预留 APC 已由通知 29 登记，只经对等通道传递，不能作为装备 APC 写入 TLS。
+            peer::MapApcPacket::decode(&p.body)?;
+        } else if (p.kind, p.opcode) == (2, peer::CREATE_APC) {
             let actor = peer::SummonActorPacket::decode(p.opcode, &p.body)?;
             if actor.options == peer::SummonOptions::equipment(actor.options.duration) {
                 self.stream.write_all(&p.encode())?;
@@ -762,6 +772,9 @@ impl Client {
         let selection = town::Selection::parse(&body)?;
         self.player_data.actor_id = Some(selection.actor_id);
         self.player_data.cera = Some(selection.cera);
+        for (&kind, &seconds) in &selection.premiums {
+            self.player_data.set_premium(kind, seconds);
+        }
         self.player_data.fatigue = Some(selection.fatigue);
         Ok(body)
     }
@@ -792,15 +805,8 @@ impl Client {
         self.send(town::START_GAME, &[])?;
         self.ok(town::START_GAME)?;
         let frame = self.wait(0, town::WORLD_MAP_NOTIFICATION)?;
-        let mut r = Reader::new(&frame.body);
-        r.u32()?;
-        r.u8()?;
-        let count = r.u8()?;
-        ensure!(count <= 4, "invalid party count");
-        for _ in 0..count {
-            r.u16()?;
-        }
-        r.finish()
+        town::WorldMapSelection::parse(&frame.body)?;
+        Ok(())
     }
     /// 入场和过门等待同一组区域通知，不能只凭命令应答换图。
     fn confirm_area(
