@@ -47,7 +47,7 @@ Call(1469,[1,1,0,0,0,11,36]);
 server=Server();
 Check(Call(1331,[])[18+72]==11);
 session.Selected=b;session.Account="beta";
-Check(Call(1331,[])[18+72]==0);
+Check(Call(1331,[])[18+72]==11);
 session.Selected=a;session.Account="alpha";
 Call(1470,[11,36]);Check(Call(1331,[])[18+72]==0);
 session.Phase="Dungeon";Call(1469,[1,1,0,0,0,11,36],false);

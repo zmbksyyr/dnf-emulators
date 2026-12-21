@@ -20,6 +20,25 @@ public sealed partial class CharStore
         cmd.Parameters.AddWithValue("id", account);
         return cmd.ExecuteScalar() is long ts ? ts : 0;
     }
+
+    internal string? AdventureGalleryRead(string account)
+    {
+        using var db = new NpgsqlConnection(_cfg.ConnectionString);
+        db.Open();
+        using var cmd = new NpgsqlCommand("SELECT body FROM settings WHERE account_id=@a AND kind=-18831", db);
+        cmd.Parameters.AddWithValue("a", account);
+        return cmd.ExecuteScalar() is byte[] bytes ? Encoding.UTF8.GetString(bytes) : null;
+    }
+
+    internal void AdventureGallerySave(string account, string json)
+    {
+        using var db = new NpgsqlConnection(_cfg.ConnectionString);
+        db.Open();
+        using var cmd = new NpgsqlCommand("INSERT INTO settings(account_id,kind,body) VALUES(@a,-18831,@b) ON CONFLICT(account_id,kind) DO UPDATE SET body=excluded.body", db);
+        cmd.Parameters.AddWithValue("a", account);
+        cmd.Parameters.AddWithValue("b", Encoding.UTF8.GetBytes(json));
+        cmd.ExecuteNonQuery();
+    }
 }
 
 public sealed partial class GameServer
@@ -134,11 +153,13 @@ public sealed partial class GameServer
         if(created<=0)created=rows.Select(CharStore.GetCreated).Where(t=>t>0).DefaultIfEmpty(0L).Min();
         if(created<=0)return fail;
         int date=AdventureDate(DateTimeOffset.FromUnixTimeSeconds(created));
-        string dir=Path.Combine(_store.StateDir,"adventure");
-        string path=Path.Combine(dir,Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(account)))+".json");
+        string legacy=Path.Combine(_store.StateDir,"adventure",Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(account)))+".json");
         lock(_adventureLock)
         {
-            var record=File.Exists(path)?JsonSerializer.Deserialize<AdventureRecord>(File.ReadAllText(path)):new AdventureRecord();
+            // 账号级图鉴进度存 settings(kind=-18831)，旧档案文件仅作为一次性迁移来源。
+            string? stored=_store.AdventureGalleryRead(account);
+            if(stored==null && File.Exists(legacy))stored=File.ReadAllText(legacy);
+            var record=stored!=null?JsonSerializer.Deserialize<AdventureRecord>(stored):new AdventureRecord();
             if(record?.Picks==null)throw new InvalidDataException("Invalid adventure record");
             int today=AdventureDate(DateTimeOffset.UtcNow);
             bool dirty=today>record.LastDate;
@@ -150,13 +171,21 @@ public sealed partial class GameServer
                 record.Picks[key]=id;
                 dirty=true;
             }
-            if(op==1470)dirty|=record.Picks.Remove(key);
+            // Negative means explicitly cleared. Old zero IDs are unassigned.
+            if(op==1470){record.Picks[key]=-1;dirty=true;}
             var picks=new SortedDictionary<int,CharRow>();
             foreach(var pair in record.Picks)
             {
                 var owned=rows.FirstOrDefault(c=>c.Id==pair.Value&&AdventureEligible(c,pair.Key));
                 if(owned!=null)picks.Add(pair.Key,owned);
             }
+            foreach(var row in rows.OrderByDescending(c=>c.Level).ThenByDescending(c=>CharStore.GetGrowType(c)).ThenBy(c=>c.Id))
+            {
+                int branch=row.Job*16+(CharStore.GetGrowType(row)&15);
+                if(record.Picks.GetValueOrDefault(branch)<0 || !AdventureEligible(row,branch))continue;
+                picks.TryAdd(branch,row);
+            }
+            _log.Write($"DIAG adventure-gallery char={actor.Id} entries={picks.Count} roster={rows.Count}");
             var profile=AdventureProfile(actor,name,date,rows.Count,record.Days,picks);
             byte[] reply=[1];
             if(op==1395)reply=[1,..profile];
@@ -165,12 +194,7 @@ public sealed partial class GameServer
                 int offset=18+7360+3*AdventureCategories[key/16];
                 reply=[1,3,0,0,0,..profile.AsSpan(offset,3),52,0,0,0,..AdventureCharacter(picks[key],false)];
             }
-            if(dirty)
-            {
-                Directory.CreateDirectory(dir);
-                File.WriteAllText(path+".tmp",JsonSerializer.Serialize(record));
-                File.Move(path+".tmp",path,true);
-            }
+            if(dirty)_store.AdventureGallerySave(account,JsonSerializer.Serialize(record));
             return (reply,profile);
         }
     }
