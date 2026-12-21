@@ -1,0 +1,14 @@
+<Project>
+  <!-- Load the same output layout and target framework before the SDK sets up obj/. -->
+  <PropertyGroup>
+    <DirectoryBuildPropsPath>$(MSBuildThisFileDirectory)../../../Server/Directory.Build.props</DirectoryBuildPropsPath>
+  </PropertyGroup>
+  <Import Project="Sdk.props" Sdk="Microsoft.NET.Sdk" />
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../../Server/src/Serve100.Infrastructure/Serve100.Infrastructure.csproj" />
+  </ItemGroup>
+  <Import Project="Sdk.targets" Sdk="Microsoft.NET.Sdk" />
+</Project>

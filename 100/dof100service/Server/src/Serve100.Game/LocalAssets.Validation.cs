@@ -1,0 +1,237 @@
+using System.Collections.Immutable;
+
+namespace Serve100.Game;
+
+public static partial class LocalAssetsRules
+{
+    public static void ValidateGameplayPlan(LocalAccountSnapshot account,LocalAssetsSnapshot before,LocalCharacter character,LocalAssetsSnapshot next,
+        ILocalCommerceCatalog? repairCatalog=null,ILocalEquipmentCraftCatalog? craftCatalog=null,ILocalItemTemplates? craftTemplates=null,
+        LocalCashFreePurchaseProof? freePurchase=null,ILocalCommerceCatalog? freeCatalog=null,ILocalItemTemplates? freeTemplates=null,LocalSeriaExchangeProof? seriaPurchase=null,ILocalCommerceCatalog? seriaCatalog=null,LocalNpcPurchaseProof? npcPurchase=null,ILocalCommerceCatalog? npcCatalog=null,
+        ImmutableHashSet<Guid>? socketedAvatars=null,ImmutableHashSet<Guid>? socketedItems=null,LocalContractGrantProof? contractGrant=null)
+    {
+        LocalNpcPurchaseRules.RequireUnchanged(account,before,character,next,npcPurchase,seriaPurchase);
+        if(npcPurchase is not null)LocalNpcPurchaseRules.Validate(account,before,character,next,npcPurchase,
+            npcCatalog??throw new InvalidDataException("NPC catalog is absent"));
+        if(seriaPurchase is not null)LocalSeriaExchangeRules.Validate(account,before,character,next,seriaPurchase,
+            seriaCatalog??throw new InvalidDataException("Seria catalog is absent"));
+        if(before.CashPurchases.GetValueOrDefault(LocalSeriaExchangeRules.Counter)!=next.CashPurchases.GetValueOrDefault(LocalSeriaExchangeRules.Counter)&&seriaPurchase is null&&npcPurchase is null)
+            throw new InvalidDataException("Seria quota changes require their exact purchase proof");
+        if(freePurchase is not null)LocalCashFreePurchaseRules.Validate(account,before,character,next,freePurchase,
+            freeCatalog??throw new InvalidDataException("Free checkout catalog is absent"),
+            freeTemplates??throw new InvalidDataException("Free checkout templates are absent"));
+        if(next.AccountCargoGold!=before.AccountCargoGold)throw new InvalidDataException("Account cargo gold requires its dedicated transfer proof");
+        if(next.UniqueAvatarGauge!=before.UniqueAvatarGauge)throw new InvalidDataException("Unique avatar gauge requires its dedicated proof");
+        var previous=account.Selected!;
+        LocalCrystalContractRules.RequireUnchanged(previous.Gameplay,character.Gameplay);
+        LocalCharacterServiceRules.Validate(account.Premium.Services,character.Gameplay.CharacterServices);
+        if(character.Gameplay.CharacterServices!=previous.Gameplay.CharacterServices)
+            throw new InvalidDataException("Character service uses require their dedicated atomic proof");
+        if(before.Premium!=next.Premium&&(contractGrant is null||next.Premium!=contractGrant.Premium))
+            throw new InvalidDataException("Account premium changes require their dedicated purchase proof");
+        LocalCharacterRenameRules.RequireUnchanged(previous,character);
+        if(!LocalWeaponSkinRules.Same(previous.Gameplay.WeaponSkins,character.Gameplay.WeaponSkins))
+            throw new InvalidDataException("Weapon skin state requires its dedicated proof");
+        if(previous.Gameplay.AuraSkinUnlocked!=character.Gameplay.AuraSkinUnlocked||previous.Gameplay.PetSkinUnlocked!=character.Gameplay.PetSkinUnlocked)
+            throw new InvalidDataException("Aura skin unlock requires its dedicated ticket proof");
+        if(before.TreasureGauge!=next.TreasureGauge)throw new InvalidDataException("Treasure gauge changes require their dedicated lucky-box proof");
+        LocalMileageRules.ValidateTransition(before,next);
+        LocalPremiumRules.ValidateNewWear(account,before,character,next);
+        LocalSkillBuilds.Validate(character.Gameplay);
+        LocalSkillStyles.ValidateTransition(previous.Gameplay,character.Gameplay,previous.Level!=character.Level);
+        LocalGoldExpansionRules.ValidateTransition(account,before,character,next);
+        Guid unsealed=LocalMagicSealRules.ValidateTransition(account,before,character,next);
+        var repaired=LocalEquipmentRepairRules.ValidateTransition(account,before,character,next,repairCatalog);
+        var crafted=LocalEquipmentCraftRules.ValidateTransition(account,before,character,next,craftCatalog,craftTemplates);
+        LocalSharedMaterialRules.ValidateImports(previous,character,before,next);
+        LocalFateExchangeRules.ValidateTransition(account,before,character,next);
+        LocalFateRules.ValidateCollectionTransition(account,before,character,next);
+        LocalSpecialAssetsRules.ValidateSpecialTransition(previous.Gameplay,character.Gameplay,socketedAvatars);
+        LocalCashCargoRules.ValidateTransition(account,before,character,next);
+        LocalCashAccountCargoRules.ValidateTransition(account,before,character,next);
+        LocalCashAvatarCapacityRules.ValidateTransition(account,before,character,next);
+        LocalCashNameTagRules.ValidateTransition(account,before,character,next);
+        if((character with {Level=previous.Level,Stats=previous.Stats,Gameplay=previous.Gameplay,Revision=previous.Revision,Weapon=previous.Weapon,Worn=previous.Worn,State=previous.State})!=previous
+            || character.State!=previous.State && character.State!=0
+            || character.Level==0 || next.Revision!=before.Revision && next.Revision!=checked(before.Revision+1)
+            || next.AccountRevision!=before.AccountRevision)
+            throw new InvalidDataException("Gameplay mutation changes unrelated character facts or revision");
+        if(next.BagExpansion!=before.BagExpansion
+            && (next.BagExpansion!=before.BagExpansion+8 || next.BagExpansion>24 || next.Cera>=before.Cera
+                || !LocalItemRules.SameAssets(before,next with {Cera=before.Cera,BagExpansion=before.BagExpansion})
+                || character.Level!=previous.Level || character.State!=previous.State
+                || !character.Stats.Values.OrderBy(p=>p.Key).SequenceEqual(previous.Stats.Values.OrderBy(p=>p.Key))
+                || !LocalItemRules.SameProfile(character.Gameplay,previous.Gameplay)))
+            throw new InvalidDataException("Inventory expansion must buy one next stage without changing any other character or asset fact");
+        foreach(var pair in before.Receipts)
+            if(!next.Receipts.TryGetValue(pair.Key,out var receipt)||!LocalItemRules.SameReceipt(pair.Value,receipt))
+                throw new InvalidDataException("A permanent reward receipt cannot be removed or overwritten");
+        if(before.CashPurchases.Any(p=>!next.CashPurchases.TryGetValue(p.Key,out var current) || current.PeriodStart<p.Value.PeriodStart
+                || current.PeriodStart==p.Value.PeriodStart && current.Count<p.Value.Count)
+            || next.CashPurchases.Any(p=>p.Key==0 || p.Value.Count==0 || p.Value.PeriodStart<0)
+            || !LocalItemRules.SameCashPurchases(before,next) && next.Cera>=before.Cera && freePurchase is null && seriaPurchase is null && npcPurchase is null)
+            throw new InvalidDataException("Account cash purchase history must advance with the same committed payment");
+        foreach(var pair in next.Receipts.Where(p=>!before.Receipts.ContainsKey(p.Key)))
+        {
+            if(pair.Key!=pair.Value.Key || string.IsNullOrWhiteSpace(pair.Key) || pair.Key.Length>256 || pair.Value.Input.Length>65536
+                || pair.Value.Result.Length>65536 || pair.Value.Revision!=0 || !pair.Value.Grants.IsEmpty)
+                throw new InvalidDataException("New receipt must contain a bounded frozen input/result and no uncommitted identities");
+            LocalSpecialReceiptRules.ValidatePending(pair.Value.SpecialGrants);
+        }
+        var oldItems=LocalItemRules.All(before);var oldReserved=previous.Gameplay.ReservedAssets();
+        ValidateMailHistory(previous.Gameplay.Mailbox,character.Gameplay.Mailbox);
+        var transferred=ValidateMailTransfers(previous.Gameplay.Mailbox,character.Gameplay.Mailbox,before,next);
+        var original=oldItems.Concat(oldReserved).ToDictionary(x=>x.InstanceId);
+        var inventory=LocalItemRules.All(next);var reserved=character.Gameplay.ReservedAssets();
+        if(inventory.Any(row=>row.Location==12&&row.Template.TemplateId==LocalWeaponSkinRules.CharacterSkin
+            &&!oldItems.Any(old=>old.Location==12&&old.InstanceId==row.InstanceId)))
+            throw new InvalidDataException("Character-bound weapon skins cannot enter account cargo");
+        foreach(var row in inventory.Where(row=>row.Location==0&&LocalMedalInventory.IsMedal(row.Template)))
+            if(!oldItems.Any(old=>LocalItemRules.Same(old,row)))
+                throw new InvalidDataException("A medal grant or move must use its native inventory38");
+        var previouslyWornWeapons=oldItems.Where(row=>row.Location==3&&row.Template.Kind==LocalItemKind.Weapon)
+            .Select(row=>row.InstanceId).ToHashSet();
+        foreach(var row in inventory.Where(row=>row.Location==3&&row.Template.Kind==LocalItemKind.Weapon
+            &&!previouslyWornWeapons.Contains(row.InstanceId)))
+            if(!row.Template.WeaponQualification.Allows(character.Job,character.Gameplay.Skills))
+                throw new InvalidDataException("A newly worn weapon requires its current positive job skill");
+        foreach(var row in inventory.Where(a=>a.Location==0 && a.Slot>LocalItemRules.BagLastSlot(a,next)))
+        {
+            var old=oldItems.SingleOrDefault(a=>a.InstanceId==row.InstanceId && a.Location==0 && a.Slot==row.Slot);
+            if(old is null || row.Count>old.Count)
+                throw new InvalidDataException("A new or increased bag destination must be within the character's opened capacity");
+        }
+        var future=inventory.Concat(reserved).ToArray();
+        if(future.Where(x=>x.InstanceId!=Guid.Empty).Select(x=>x.InstanceId).Distinct().Count()!=future.Count(x=>x.InstanceId!=Guid.Empty))
+            throw new InvalidDataException("Gameplay mutation duplicates a reserved or inventory identity");
+        foreach(var row in future)
+        {
+            LocalItemRules.Validate(row,next,pending:true);
+            if(row.InstanceId==Guid.Empty)
+            {
+                bool split=oldItems.Any(old=>old.Template.Kind==LocalItemKind.Stackable && Frozen(old,row) && row.Count<=old.Count);
+                if(!LocalItemRules.SupportedNew(row)&&!split)throw new InvalidDataException("New asset has unsupported special attributes, opaque core or detail");
+            }
+            else if(!original.TryGetValue(row.InstanceId,out var old)
+                || (!Frozen(old,row) && !(socketedItems is {} socketed && socketed.Contains(row.InstanceId)
+                        && LocalEmblemRules.SameExceptEquipmentSockets(old,row))
+                    && row.InstanceId!=unsealed && !repaired.Contains(row.InstanceId) && !crafted.Contains(row.InstanceId))
+                || oldReserved.Any(x=>x.InstanceId==row.InstanceId) && row.Count!=old.Count && !transferred.Contains(row.InstanceId))
+                throw new InvalidDataException("Gameplay mutation forges an identity or changes a frozen asset");
+        }
+        foreach(var old in oldReserved)
+            if(!reserved.Any(x=>LocalItemRules.Same(old,x))
+                && !inventory.Any(x=>x.InstanceId==old.InstanceId && Frozen(old,x) && x.Count==old.Count)
+                && !transferred.Contains(old.InstanceId))
+                throw new InvalidDataException("An unclaimed reserved asset must remain saved or transfer in full to inventory");
+        foreach(var old in original.Values.Where(row=>!LocalItemRules.SupportedNew(row)))
+            if(future.Where(row=>QuantityCompatible(old,row)).Sum(row=>(long)row.Count)>original.Values.Where(row=>QuantityCompatible(old,row)).Sum(row=>(long)row.Count))
+                throw new InvalidDataException("A preserved special asset cannot be duplicated by a new grant or stack split");
+    }
+
+    private static void ValidateMailHistory(LocalMailboxState previous,LocalMailboxState next)
+    {
+        LocalMailboxRules.Validate(previous);LocalMailboxRules.Validate(next);
+        foreach(var pair in previous.DeliveryReceipts)
+            if(!next.DeliveryReceipts.TryGetValue(pair.Key,out var retained) || retained!=pair.Value)
+                throw new InvalidDataException("A committed mail delivery receipt cannot be removed or overwritten");
+        foreach(var old in previous.Mails)
+        {
+            var current=next.Mails.SingleOrDefault(m=>m.MailId==old.MailId);
+            if(current is null || current.Attachments.Length!=old.Attachments.Length
+                || (current with {Attachments=old.Attachments,Read=old.Read,Saved=old.Saved,Deleted=old.Deleted,GoldClaimed=old.GoldClaimed})!=old
+                || old.Read && !current.Read || old.Deleted && !current.Deleted || old.GoldClaimed && !current.GoldClaimed)
+                throw new InvalidDataException("A committed mail payload or terminal claim state cannot be removed, changed or reversed");
+            for(int index=0;index<old.Attachments.Length;index++)
+            {
+                var source=old.Attachments[index];var retained=current.Attachments[index];
+                if(source.ClaimId!=retained.ClaimId || !LocalItemRules.Same(source.Asset,retained.Asset) || source.Claimed && !retained.Claimed)
+                    throw new InvalidDataException("A committed mail attachment core or claim state cannot be changed or reversed");
+            }
+        }
+    }
+
+    private static HashSet<Guid> ValidateMailTransfers(LocalMailboxState previous,LocalMailboxState next,
+        LocalAssetsSnapshot before,LocalAssetsSnapshot after)
+    {
+        foreach(var pair in previous.ClaimTransfers)
+            if(!next.ClaimTransfers.TryGetValue(pair.Key,out var retained) || !SameTransfer(pair.Value,retained))
+                throw new InvalidDataException("A committed mail transfer receipt cannot be removed or overwritten");
+        var sources=new HashSet<Guid>();var deltas=new Dictionary<Guid,long>();
+        var inventory=LocalItemRules.All(after);var oldInventory=LocalItemRules.All(before);
+        var newTransfers=next.ClaimTransfers.Where(p=>!previous.ClaimTransfers.ContainsKey(p.Key)).ToArray();
+        var retainedSources=newTransfers.Select(p=>p.Value).Where(r=>!r.Targets.IsDefaultOrEmpty && r.Targets.Any(t=>t.InstanceId==r.Source.InstanceId))
+            .GroupBy(r=>r.Source.InstanceId).ToDictionary(g=>g.Key,g=>g.ToArray());
+        foreach(var pair in newTransfers)
+        {
+            var receipt=pair.Value;
+            var candidates=previous.Mails.SelectMany(m=>m.Attachments).Where(a=>!a.Claimed && a.ClaimId==pair.Key).ToArray();
+            var committed=next.Mails.SelectMany(m=>m.Attachments).SingleOrDefault(a=>a.ClaimId==pair.Key);
+            if(receipt.ClaimId!=pair.Key || candidates.Length!=1 || committed is null || !committed.Claimed
+                || !LocalItemRules.Same(candidates[0].Asset,receipt.Source) || !LocalItemRules.Same(committed.Asset,receipt.Source)
+                || !sources.Add(receipt.Source.InstanceId) || receipt.Targets.IsDefaultOrEmpty
+                || receipt.Targets.Select(t=>t.InstanceId).Distinct().Count()!=receipt.Targets.Length
+                || receipt.Targets.Sum(t=>(long)t.Count)!=receipt.Source.Count)
+                throw new InvalidDataException("Mail transfer receipt does not consume one exact committed claim");
+            foreach(var target in receipt.Targets)
+            {
+                var row=inventory.SingleOrDefault(a=>a.InstanceId==target.InstanceId);
+                var old=oldInventory.SingleOrDefault(a=>a.InstanceId==target.InstanceId);
+                var retained=retainedSources.GetValueOrDefault(target.InstanceId);
+                bool batchTarget=old is null && retained is {Length:1} && LocalItemRules.Stack(retained[0].Source,receipt.Source);
+                if(target.Count==0 || row is null || row.Location!=LocalItemRules.BagLocation(receipt.Source.Template) || row.Slot!=target.Slot
+                    ||!(target.InstanceId==receipt.Source.InstanceId?Frozen(receipt.Source,row):LocalItemRules.Stack(receipt.Source,row))
+                    || target.InstanceId!=receipt.Source.InstanceId && !(old is not null && LocalItemRules.Stack(old,receipt.Source) || batchTarget)
+                    || target.InstanceId==receipt.Source.InstanceId && old is not null)
+                    throw new InvalidDataException("Mail transfer target is not an exact existing stack or the retained source identity");
+                deltas[target.InstanceId]=checked(deltas.GetValueOrDefault(target.InstanceId)+target.Count);
+            }
+        }
+        foreach(var pair in deltas)
+        {
+            var row=inventory.Single(a=>a.InstanceId==pair.Key);
+            var old=oldInventory.SingleOrDefault(a=>a.InstanceId==pair.Key);
+            if((long)row.Count-(old?.Count??0)!=pair.Value)
+                throw new InvalidDataException("Mail transfer target quantity differs from its complete receipt");
+        }
+        return sources;
+        static bool SameTransfer(LocalMailTransferReceipt a,LocalMailTransferReceipt b)=>a.ClaimId==b.ClaimId
+            && LocalItemRules.Same(a.Source,b.Source) && a.Targets.SequenceEqual(b.Targets);
+    }
+
+    // Plans keep pending identities internal; only a prepared transaction may materialize them.
+    public static bool MatchesMaterialization(LocalAssetsSnapshot before,LocalAssetsSnapshot planned,LocalAssetsSnapshot actual)
+    {
+        var candidates=LocalItemRules.All(actual).ToList();
+        foreach(var row in LocalItemRules.All(planned))
+        {
+            int index=candidates.FindIndex(other=>LocalItemRules.Same(row.InstanceId==Guid.Empty?row with {InstanceId=other.InstanceId}:row,other));
+            if(index<0)return false;candidates.RemoveAt(index);
+        }
+        if(candidates.Count!=0 || actual.Revision!=checked(before.Revision+1) || actual.Owner!=planned.Owner || actual.Epoch!=planned.Epoch
+            || actual.CharacterId!=planned.CharacterId || actual.Gold!=planned.Gold || actual.AccountCargoGold!=planned.AccountCargoGold || actual.Coin!=planned.Coin || actual.Cera!=planned.Cera
+            || actual.PersonalCargoCapacity!=planned.PersonalCargoCapacity || actual.AccountCargoCapacity!=planned.AccountCargoCapacity
+            || actual.UniqueAvatarGauge!=planned.UniqueAvatarGauge || actual.BagExpansion!=planned.BagExpansion || !LocalItemRules.SameCashPurchases(actual,planned)
+            || !LocalOculusGuideBindingRules.Same(actual,planned)
+            || actual.Receipts.Count!=planned.Receipts.Count || actual.LastMove!=planned.LastMove || actual.Premium!=planned.Premium || actual.TreasureGauge!=planned.TreasureGauge || actual.Mileage!=planned.Mileage)return false;
+        bool shared=before.AccountCargoGold!=planned.AccountCargoGold || before.UniqueAvatarGauge!=planned.UniqueAvatarGauge || before.Cera!=planned.Cera || before.Mileage!=planned.Mileage || before.Premium!=planned.Premium || before.TreasureGauge!=planned.TreasureGauge || before.AccountCargoCapacity!=planned.AccountCargoCapacity
+            || !LocalItemRules.SameCashPurchases(before,planned) || !LocalOculusGuideBindingRules.Same(before,planned)
+            || !Cargo(before).SequenceEqual(Cargo(planned));
+        if(actual.AccountRevision!=before.AccountRevision+(shared?1:0))return false;
+        var grants=LocalAssetMutations.Granted(before,actual);
+        return planned.Receipts.All(pair=>actual.Receipts.TryGetValue(pair.Key,out var receipt)
+            && (before.Receipts.ContainsKey(pair.Key)?LocalItemRules.SameReceipt(pair.Value,receipt):
+                pair.Value.Key==receipt.Key && pair.Value.Input==receipt.Input && pair.Value.Result==receipt.Result
+                && receipt.Revision==actual.Revision && receipt.Grants.SequenceEqual(pair.Value.MetadataOnly?[]:grants)
+                && LocalSpecialReceiptRules.Matches(pair.Value.SpecialGrants,receipt.SpecialGrants)));
+        static IEnumerable<string> Cargo(LocalAssetsSnapshot assets)=>LocalItemRules.All(assets).Where(x=>LocalItemRules.SharedLocation(x.Location)||LocalSharedMaterialRules.IsShared(x))
+            .OrderBy(x=>x.Slot).Select(x=>System.Text.Json.JsonSerializer.Serialize(x));
+    }
+    private static bool Frozen(LocalItemAsset a,LocalItemAsset b)
+    {
+        a=LocalBindingOnWearRules.FrozenIdentity(a);b=LocalBindingOnWearRules.FrozenIdentity(b);
+        return a.Template==b.Template && a.Attributes==b.Attributes
+            && LocalItemRules.Bytes(a.Raw119,b.Raw119) && LocalItemRules.Bytes(a.Detail,b.Detail);
+    }
+    private static bool QuantityCompatible(LocalItemAsset a,LocalItemAsset b)
+        =>a.Template.Kind==LocalItemKind.Stackable?CargoStack(a,b):Frozen(a,b);
+}

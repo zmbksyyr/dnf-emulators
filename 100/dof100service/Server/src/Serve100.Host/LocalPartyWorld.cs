@@ -1,0 +1,1210 @@
+using System.Buffers.Binary;
+using System.Collections.Immutable;
+using System.Net;
+using System.Text;
+using Microsoft.Extensions.Logging;
+using Serve100.Game;
+using Serve100.Protocol;
+
+namespace Serve100.Host;
+
+public sealed record LocalPartySettings(byte KindRaw,byte TitleStyle,byte Capacity,byte Difficulty,byte DetailRaw8,byte OptionsRaw)
+{
+    public static LocalPartySettings FromCreate(LocalPartyCreateRequest request)
+        =>new(request.KindRaw,request.TitleStyle,request.Capacity,request.Difficulty,request.DetailRaw8,request.OptionsRaw);
+}
+
+public sealed record LocalPartyMemberView(byte Slot,ushort Actor,string Name);
+public sealed record LocalPartyView(ushort Id,ushort LeaderActor,byte LeaderSlot,LocalPartySettings Settings,bool Implicit,
+    IReadOnlyList<LocalPartyMemberView> Members);
+
+public enum OrdinaryPartyCreateCheck { Allow,Reject }
+
+/// <summary>
+/// 跨会话的城镇在线世界与普通队伍 owner。会话本身的角色/资产仍由各 GameSession
+/// 的串行命令维护；这里只拥有“谁在哪个频道/城镇/区域、和谁一队”这类多连接共享
+/// 瞬态，所有变更在一把异步门内串行完成，出站统一走各连接已注册的有界发送委托。
+/// 旧兼容单机路径不创建本服务。
+/// </summary>
+public sealed partial class LocalPartyWorld : IAsyncDisposable
+{
+    private const int TownChannelId=19;
+    private sealed class Peer(GameSession session,Func<byte[],CancellationToken,ValueTask> send)
+    {
+        public Guid Id {get;}=session.Id;
+        public GameSession Session {get;}=session;
+        public Func<byte[],CancellationToken,ValueTask> Send {get;}=send;
+        public IPAddress? RemoteAddress {get;set;}
+        public string Account {get;set;}="";
+        public ushort Actor {get;set;}
+        public uint RoutingKey {get;set;}
+        public int ChannelId {get;set;}=TownChannelId;
+        public LocalCharacterView? View {get;set;}
+        public byte[]? Profile {get;set;}
+        // The player's own 0/2 mode1 (actor @26); forwarded to viewers after mode0.
+        public byte[]? Binding {get;set;}
+        public string Name {get;set;}="";
+        public uint Town {get;set;}
+        public byte Area {get;set;}
+        public ushort X {get;set;}
+        public ushort Y {get;set;}
+        public byte Direction {get;set;}
+        public byte State {get;set;}
+        public bool Located {get;set;}
+        public bool Ready {get;set;}
+        public bool Closed {get;set;}
+        public uint PathMtu {get;set;}=512;
+        public ushort ReportedUdpPort {get;set;}
+        public ushort? PartyId {get;set;}
+        public Dictionary<Guid,ushort> Known {get;}=[];
+        // 组队副本：连接的路由上下文与串行信箱（在该连接自己的上下文里执行跟随进图/重放），
+        // 以及当前所在的组队副本运行。
+        public RouteContext? Context {get;set;}
+        public System.Threading.Channels.Channel<Func<RouteContext,CancellationToken,ValueTask>>? Mailbox {get;set;}
+        public PartyDungeonRun? Dungeon {get;set;}
+        public byte Group=>LocalChannelInformationPackets.ServerGroup;
+        public byte Channel=>checked((byte)ChannelId);
+        public bool Current=>!Closed&&Actor!=0&&Profile is not null;
+    }
+    private sealed class Party(ushort id,Peer leader,LocalPartySettings settings,bool isImplicit)
+    {
+        public ushort Id {get;}=id;
+        public Guid Leader {get;set;}=leader.Id;
+        public readonly Peer?[] Slots=new Peer?[4];
+        public LocalPartySettings Settings {get;set;}=settings;
+        public bool Implicit {get;set;}=isImplicit;
+        public HashSet<(Guid Target,Guid Peer)> PublishedRoutes {get;}=[];
+        public IEnumerable<Peer> Members=>Slots.OfType<Peer>().Where(p=>!p.Closed&&p.Actor!=0&&p.Profile is not null);
+        public int Capacity=>Math.Clamp((int)Settings.Capacity,1,4);
+        public Peer? LeaderPeer=>Slots.OfType<Peer>().FirstOrDefault(p=>p.Id==Leader&&!p.Closed);
+    }
+    private sealed class Pending(Peer source,Peer target,Peer anchor,Party party,uint value0,ushort value1,uint value2)
+    {
+        public Peer Source {get;}=source;
+        public Peer Target {get;}=target;
+        public Peer Anchor {get;}=anchor;
+        public Party Party {get;}=party;
+        public uint Value0 {get;}=value0;
+        public ushort Value1 {get;}=value1;
+        public uint Value2 {get;}=value2;
+        public long Created {get;}=System.Diagnostics.Stopwatch.GetTimestamp();
+    }
+
+    private readonly LocalPartyOptions _options;
+    private readonly ILogger _log;
+    private readonly SemaphoreSlim _gate=new(1,1);
+    private readonly Dictionary<Guid,Peer> _peers=[];
+    private readonly Dictionary<ushort,Guid> _byActor=[];
+    private readonly Dictionary<ushort,Party> _parties=[];
+    private readonly Dictionary<(Guid Source,Guid Target,byte Mode),Pending> _pending=[];
+    private readonly HashSet<uint> _routingKeys=[];
+    private readonly HashSet<string> _publicAreas;
+    private readonly UdpProbeObservations? _observations;
+    private readonly LocalPartyRelay? _relay;
+    private readonly LocalPartyUdpProbe? _probe;
+    private ushort _nextParty=0x6000;
+    private int _disposed;
+
+    public bool UdpEnabled=>_relay is not null;
+    public int ProbeFirstPort=>_probe?.Ports.FirstOrDefault()??0;
+    public int ProbeSecondPort=>_probe?.Ports.Skip(1).FirstOrDefault()??0;
+
+    public LocalPartyWorld(LocalPartyOptions options,ServerOptions server,ILogger log)
+    {
+        _options=options;_log=log;_publicAreas=new(options.PublicAreas,StringComparer.Ordinal);
+        if(options.Enabled&&options.EnableUdp)
+        {
+            _observations=new();
+            var bind=options.BindAddress(server);var advertise=options.AdvertisedAddress(server);
+            _relay=new LocalPartyRelay(bind,advertise,options.RelayPortBase,options.RelayPortCount,options.RequireSameSourceAddress,log,_observations);
+            try
+            {
+                _probe=new LocalPartyUdpProbe(bind,options.ProbeFirstPort,options.ProbeSecondPort,log,_observations);
+            }
+            catch
+            {
+                _relay.Dispose();throw;
+            }
+            log.LogInformation("PartyWorldReady RelayBind={Bind} Advertise={Advertise} RelayPorts={Base}-{End} ProbePorts={P1},{P2}",
+                bind,advertise,options.RelayPortBase,options.RelayPortBase+options.RelayPortCount-1,options.ProbeFirstPort,options.ProbeSecondPort);
+        }
+        else if(options.Enabled)
+        {
+            _observations=new();
+            log.LogInformation("PartyWorldReady Udp=false");
+        }
+    }
+
+    /// <summary>每个城镇连接唯一、非零的 NoPack 路由键；仅 ACL 入口调用。</summary>
+    public uint AllocateRoutingKey()
+    {
+        lock(_routingKeys)
+        {
+            for(int attempt=0;attempt<1024;attempt++)
+            {
+                uint key=(uint)Random.Shared.Next(1,int.MaxValue);
+                if(key==0||key==LocalEntryPackets.DefaultRoutingKey)continue;
+                if(_routingKeys.Add(key))return key;
+            }
+            throw new InvalidOperationException("Native routing key allocation exhausted");
+        }
+    }
+    public void ReleaseRoutingKey(uint key)
+    {
+        if(key==0||key==LocalEntryPackets.DefaultRoutingKey)return;
+        lock(_routingKeys)_routingKeys.Remove(key);
+    }
+
+    public async ValueTask RegisterAsync(GameSession session,Func<byte[],CancellationToken,ValueTask> send,IPEndPoint? remote,
+        int channelId,string account,uint routingKey,CancellationToken token,RouteContext? context=null)
+    {
+        if(channelId!=TownChannelId&&!MegaphoneTown(session,channelId))return;
+        await _gate.WaitAsync(token);
+        try
+        {
+            _log.LogDebug("PartyPeerRegister Session={Session} Account={Account} Remote={Remote}",session.Id,account,remote);
+            var peer=new Peer(session,send){RemoteAddress=remote?.Address,Account=account,ChannelId=channelId,RoutingKey=routingKey,Context=context};
+            // 其它普通城镇频道只登记服务器喇叭收发，不加入 19 频道的队伍、交易或场景。
+            if(channelId!=TownChannelId){_megaphonePeers[session.Id]=peer;return;}
+            _peers[session.Id]=peer;
+            StartMailbox(peer);
+        }
+        finally{_gate.Release();}
+    }
+
+    public async ValueTask DisconnectAsync(GameSession session,CancellationToken token)
+    {
+        await _gate.WaitAsync(token);
+        try
+        {
+            _megaphonePeers.Remove(session.Id);
+            if(!_peers.TryGetValue(session.Id,out var peer))return;
+            await RemovePeerCoreAsync(peer,token);
+        }
+        finally{_gate.Release();}
+    }
+
+    /// <summary>返回角色列表/切角/退出时清理当前场景与队伍，但保留连接注册。</summary>
+    public async ValueTask ClearCharacterAsync(GameSession session,CancellationToken token)
+    {
+        await _gate.WaitAsync(token);
+        try
+        {
+            if(!_peers.TryGetValue(session.Id,out var peer))return;
+            await CancelTradeForAsync(peer,"CharacterCleared",token);
+            LeaveDungeonCore(peer);
+            await LeavePartyCoreAsync(peer,requested:false,sequence:0,kicked:false,deleteToLeaver:false,token);
+            await RemoveFromSceneCoreAsync(peer,token);
+            QueuePresence(peer,false);
+        }
+        finally{_gate.Release();}
+    }
+
+    public async ValueTask<LocalPartyView?> PartyOfAsync(GameSession session,CancellationToken token)
+    {
+        await _gate.WaitAsync(token);
+        try
+        {
+            return _peers.TryGetValue(session.Id,out var peer)&&PartyOfCore(peer) is {} party?Snapshot(party):null;
+        }
+        finally{_gate.Release();}
+    }
+
+    public async ValueTask<bool> PartyHasMultipleMembersAsync(GameSession session,CancellationToken token)
+    {
+        await _gate.WaitAsync(token);
+        try
+        {
+            return _peers.TryGetValue(session.Id,out var peer)&&PartyOfCore(peer) is {} party&&party.Members.Count()>1;
+        }
+        finally{_gate.Release();}
+    }
+
+    public async ValueTask<bool> InPartyAsync(GameSession session,CancellationToken token)
+    {
+        await _gate.WaitAsync(token);
+        try {return _peers.TryGetValue(session.Id,out var peer)&&PartyOfCore(peer) is not null;}
+        finally{_gate.Release();}
+    }
+
+    /// <summary>普通 C12 建队前的资格判断；保持单人 C12 与既有测试行为不变。</summary>
+    public async ValueTask<OrdinaryPartyCreateCheck> CheckOrdinaryCreateAsync(GameSession session,LocalPartySettings settings,CancellationToken token)
+    {
+        await _gate.WaitAsync(token);
+        try
+        {
+            if(!_peers.TryGetValue(session.Id,out var peer)||peer.Closed||peer.ChannelId!=TownChannelId)return OrdinaryPartyCreateCheck.Allow;
+            var party=PartyOfCore(peer);
+            if(party is null)return OrdinaryPartyCreateCheck.Allow;
+            if(party.Implicit)return party.Members.Count()==1?OrdinaryPartyCreateCheck.Allow:OrdinaryPartyCreateCheck.Reject;
+            return party.Leader==peer.Id&&party.Settings==settings?OrdinaryPartyCreateCheck.Allow:OrdinaryPartyCreateCheck.Reject;
+        }
+        finally{_gate.Release();}
+    }
+
+    /// <summary>C12 成功提交后登记/刷新队伍。返回 true 表示多成员名单由本 owner 发送，调用方不再发单人 N9。</summary>
+    public async ValueTask<bool> ApplyOrdinaryCreateAsync(GameSession session,LocalPartySettings settings,ushort partyIndex,CancellationToken token)
+    {
+        await _gate.WaitAsync(token);
+        try
+        {
+            if(!_peers.TryGetValue(session.Id,out var peer)||peer.Closed||peer.ChannelId!=TownChannelId)return false;
+            var party=PartyOfCore(peer);
+            if(party is null)
+            {
+                if(peer.Actor==0||peer.Profile is null)return false;
+                party=new Party(partyIndex,peer,settings,false);
+                party.Slots[0]=peer;peer.PartyId=party.Id;_parties[party.Id]=party;
+                _log.LogInformation("PartyC12Created Party={Party} Leader={Actor}",party.Id,peer.Actor);
+                await BroadcastDirectoryAsync(null,token);
+                return false;
+            }
+            if(party.Implicit)
+            {
+                // 单人隐式队允许被正式建队替换；多人隐式队不能被改组。
+                if(party.Members.Count()!=1)return true;
+                RetirePendingFor(peer);
+                if(partyIndex!=0&&!_parties.ContainsKey(partyIndex))
+                {
+                    _parties.Remove(party.Id);
+                    foreach(var member in party.Slots.OfType<Peer>().ToArray())member.PartyId=null;
+                    _relay?.Remove(party.Id);
+                    var replaced=new Party(partyIndex,peer,settings,false);
+                    replaced.Slots[0]=peer;peer.PartyId=replaced.Id;_parties[replaced.Id]=replaced;
+                    _log.LogInformation("PartyC12ReplacedImplicit Party={Party} Leader={Actor}",replaced.Id,peer.Actor);
+                }
+                else
+                {
+                    party.Implicit=false;party.Settings=settings;
+                    _log.LogInformation("PartyC12ReplacedImplicit Party={Party} Leader={Actor}",party.Id,peer.Actor);
+                }
+                await BroadcastDirectoryAsync(null,token);
+                return false;
+            }
+            if(party.Leader!=peer.Id)
+            {
+                // 非队长 C12 已由 Check 拒绝；防御性返回 true 不发单人 N9。
+                return party.Members.Count()>1;
+            }
+            party.Settings=settings;
+            if(party.Members.Count()>1||party.Id!=partyIndex)
+            {
+                await PublishPartyAsync(party,0,token);
+                return true;
+            }
+            await BroadcastDirectoryAsync(null,token);
+            return false;
+        }
+        finally{_gate.Release();}
+    }
+
+    public async ValueTask EnterTownAsync(GameSession session,LocalCharacterView view,byte[] profile,CancellationToken token,byte[]? binding=null)
+    {
+        await _gate.WaitAsync(token);
+        try
+        {
+            if(!_peers.TryGetValue(session.Id,out var peer)||peer.Closed)return;
+            await CancelTradeForAsync(peer,"EnterTown",token);
+            bool actorChanged=peer.Actor!=view.Id;
+            if(actorChanged&&_byActor.TryGetValue(peer.Actor,out var previous)&&previous==peer.Id)_byActor.Remove(peer.Actor);
+            if(actorChanged&&_byActor.TryGetValue(view.Id,out var other)&&other!=peer.Id)
+            {
+                // 同角色旧连接尚未清理时，先撤销旧 peer 的城镇身份与队伍关系。
+                if(_peers.TryGetValue(other,out var stale))
+                {
+                    stale.Closed=true;
+                    await LeavePartyCoreAsync(stale,requested:false,sequence:0,kicked:false,deleteToLeaver:false,token);
+                    await RemoveFromSceneCoreAsync(stale,token);
+                }
+            }
+            peer.Actor=view.Id;peer.View=view;peer.Profile=profile;peer.Name=NameOf(profile,view);
+            peer.Binding=binding is {Length:>=40}&&BinaryPrimitives.ReadUInt16LittleEndian(binding.AsSpan(26))==view.Id?binding:null;
+            peer.Town=view.Town;peer.Area=view.Area;peer.X=view.X;peer.Y=view.Y;
+            peer.Direction=view.Direction;peer.State=view.AreaState;peer.Located=true;peer.Ready=true;
+            _byActor[peer.Actor]=peer.Id;
+            if(actorChanged)QueuePresence(peer.Actor,peer.Name,true);
+            // Town user state for the player itself, as the reference server restores after 0/36.
+            await SendFramesAsync(peer,0,[(0,LocalPartyWorldPackets.UserStateOpcode,
+                LocalPartyWorldPackets.UserState(peer.Actor,LocalPartyWorldPackets.TownState))],token);
+            await ReconcileAroundAsync(peer,token);
+            await BroadcastDirectoryAsync(peer,token);
+            QueuePresence(peer,true);
+            _log.LogInformation("PartyPeerEnterTown Session={Session} Actor={Actor} Town={Town}/{Area} Party={Party}",peer.Id,peer.Actor,peer.Town,peer.Area,peer.PartyId);
+        }
+        finally{_gate.Release();}
+    }
+
+    public async ValueTask UpdateTownAsync(GameSession session,LocalCharacterView view,CancellationToken token)
+    {
+        await _gate.WaitAsync(token);
+        try
+        {
+            if(!_peers.TryGetValue(session.Id,out var peer)||peer.Closed||peer.Profile is null)return;
+            if(peer.Actor!=view.Id)return;
+            if(peer.Town!=view.Town||peer.Area!=view.Area)await CancelTradeForAsync(peer,"AreaChanged",token);
+            peer.View=view;peer.Town=view.Town;peer.Area=view.Area;peer.X=view.X;peer.Y=view.Y;
+            peer.Direction=view.Direction;peer.State=view.AreaState;peer.Located=true;peer.Ready=true;
+            await ReconcileAroundAsync(peer,token);
+            _log.LogInformation("PartyPeerTownChanged Session={Session} Actor={Actor} Town={Town}/{Area}",peer.Id,peer.Actor,peer.Town,peer.Area);
+        }
+        finally{_gate.Release();}
+    }
+
+    public async ValueTask<bool> MoveAsync(GameSession session,byte[] seven,ushort sequence,CancellationToken token)
+    {
+        if(seven.Length!=7)return false;
+        await _gate.WaitAsync(token);
+        try
+        {
+            if(!_peers.TryGetValue(session.Id,out var peer)||peer.Closed||!peer.Ready||!peer.Located||peer.Actor==0)return false;
+            peer.X=BinaryPrimitives.ReadUInt16LittleEndian(seven);
+            peer.Y=BinaryPrimitives.ReadUInt16LittleEndian(seven[2..]);
+            byte[] body=new byte[9];BinaryPrimitives.WriteUInt16LittleEndian(body,peer.Actor);seven.CopyTo(body,2);
+            foreach(var target in _peers.Values.Where(p=>p!=peer&&!p.Closed&&p.Ready&&p.Located&&SameScene(peer,p)).ToArray())
+                await SendFramesAsync(target,0,[(0,LocalPartyWorldPackets.PositionNoticeOpcode,body)],token);
+            return true;
+        }
+        finally{_gate.Release();}
+    }
+
+    /// <summary>进入副本时把 actor 从城镇场景隐藏（保留队伍名册与身份），回归城镇由 C35 确认后重新加入。</summary>
+    public async ValueTask SetInDungeonAsync(GameSession session,bool inDungeon,CancellationToken token)
+    {
+        await _gate.WaitAsync(token);
+        try
+        {
+            if(!_peers.TryGetValue(session.Id,out var peer)||peer.Closed)return;
+            if(inDungeon)
+            {
+                await CancelTradeForAsync(peer,"EnterDungeon",token);
+                if(!peer.Ready&&!peer.Located)return;
+                // 同队队友保留彼此的角色对象：组队副本里客户端经中继按 actor 同步队友。
+                foreach(var other in _peers.Values.Where(p=>p!=peer&&!p.Closed&&!SameParty(p,peer)).ToArray())
+                    if(other.Known.Remove(peer.Id,out var actor))
+                        await SendFramesAsync(other,0,[(0,LocalPartyWorldPackets.ActorRemoveOpcode,ActorBody(actor))],token);
+                foreach(var known in peer.Known.Keys.ToArray())
+                    if(!_peers.TryGetValue(known,out var mate)||!SameParty(mate,peer))peer.Known.Remove(known);
+                peer.Ready=false;peer.Located=false;
+                await ReconcileAllAsync(token);
+                _log.LogInformation("PartyPeerInDungeon Session={Session} Actor={Actor}",peer.Id,peer.Actor);
+            }
+            else
+            {
+                if(peer.Actor==0||peer.Profile is null||peer.View is null)return;
+                peer.Ready=true;peer.Located=true;
+                await ReconcileAroundAsync(peer,token);
+            }
+        }
+        finally{_gate.Release();}
+    }
+
+    /// <summary>普通回城由 C35 确认，教程回城也可由阶段 31 后的 C120 确认。确认后重新加入城镇场景。</summary>
+    public async ValueTask<bool> ReturnToTownAsync(GameSession session,LocalCharacterView view,CancellationToken token)
+    {
+        await _gate.WaitAsync(token);
+        try
+        {
+            if(!_peers.TryGetValue(session.Id,out var peer)||peer.Closed||peer.Actor==0||peer.Actor!=view.Id||peer.Profile is null)return false;
+            peer.View=view;peer.Town=view.Town;peer.Area=view.Area;peer.X=view.X;peer.Y=view.Y;
+            peer.Direction=view.Direction;peer.State=view.AreaState;peer.Ready=true;peer.Located=true;
+            LeaveDungeonCore(peer);
+            await ReconcileAroundAsync(peer,token);
+            await BroadcastDirectoryAsync(peer,token);
+            _log.LogInformation("PartyPeerReturnedTown Session={Session} Actor={Actor} Town={Town}/{Area}",peer.Id,peer.Actor,peer.Town,peer.Area);
+            return true;
+        }
+        finally{_gate.Release();}
+    }
+
+    public async ValueTask<bool> PathReportAsync(GameSession session,LocalPartyWorldPackets.PathReport report,ushort sequence,CancellationToken token)
+    {
+        await _gate.WaitAsync(token);
+        try
+        {
+            if(!_peers.TryGetValue(session.Id,out var peer)||peer.Closed)return false;
+            peer.PathMtu=report.Mtu;peer.ReportedUdpPort=report.Port;
+            if(_relay is not null&&PartyOfCore(peer) is {} party)_relay.SeedFromProbe(party.Id,peer.Id,report.Port);
+            await ReplyAsync(peer,LocalPartyWorldPackets.PathReportOpcode,sequence,LocalPartyWorldPackets.PathReportAccepted(),token);
+            return true;
+        }
+        finally{_gate.Release();}
+    }
+
+    /// <summary>按角色名查找同频道在线玩家，供社交好友请求生成 0/274 行。</summary>
+    public async ValueTask<(ushort Actor,string Name,bool SameArea)?> FindPeerByNameAsync(GameSession requester,string name,CancellationToken token)
+    {
+        await _gate.WaitAsync(token);
+        try
+        {
+            if(!_peers.TryGetValue(requester.Id,out var me)||!Usable(me))return null;
+            var target=_peers.Values.FirstOrDefault(p=>Usable(p)&&string.Equals(p.Name,name,StringComparison.OrdinalIgnoreCase));
+            if(target is null)return null;
+            return (target.Actor,target.Name,SameScene(me,target));
+        }
+        finally{_gate.Release();}
+    }
+
+    public async ValueTask InviteAsync(GameSession session,LocalPartyWorldPackets.PeerRequest request,ushort sequence,CancellationToken token)
+    {
+        await _gate.WaitAsync(token);
+        try
+        {
+            if(!_peers.TryGetValue(session.Id,out var source)||!Usable(source))
+            {
+                if(_peers.TryGetValue(session.Id,out var invalid))await ReplyAsync(invalid,LocalPartyWorldPackets.InviteRequestOpcode,
+                    sequence,LocalPartyWorldPackets.PeerRejected(19,request.Mode),token);
+                return;
+            }
+            var target=FindActor(request.Target);
+            bool eligibleTarget=target is not null&&target!=source&&Usable(target);
+            if(request.Mode==15)
+            {
+                // Player menu: current NoPack/90CN references acknowledge C10 first,
+                // then publish the 0/7 mode15 selection notice that opens the menu.
+                // The ACK is the client's command barrier; without it the click only
+                // reaches the server and no menu is shown.
+                if(!eligibleTarget)return;
+                await ReplyAsync(source,LocalPartyWorldPackets.InviteRequestOpcode,sequence,
+                    LocalPartyWorldPackets.CommandAccepted(),token);
+                await SendFramesAsync(source,sequence,[(0,LocalPartyWorldPackets.InviteNoticeOpcode,
+                    LocalPartyWorldPackets.MenuNotice(request.Target,request.Value0,PartyOfCore(target!) is not null))],token);
+                return;
+            }
+            if(request.Mode==LocalTradePackets.Kind)
+            {
+                await TradeRequestCoreAsync(source,target,request,sequence,token);
+                return;
+            }
+            if(request.Mode!=0)
+            {
+                // 决斗(2,3)/附魔邀请(6,7)等其他种类：尚未接入时按该种类回失败，
+                // 不能套组队种类，否则客户端提示“对方无法加入队伍”。目标不在时回 3（对方已离开）。
+                await ReplyAsync(source,LocalPartyWorldPackets.InviteRequestOpcode,sequence,
+                    LocalPartyWorldPackets.PeerRejected(eligibleTarget?(ushort)0x13:(ushort)3,request.Mode),token);
+                return;
+            }
+            if(!eligibleTarget||!InviteAnchor(source,target!,out var anchor,out var party))
+            {
+                await ReplyAsync(source,LocalPartyWorldPackets.InviteRequestOpcode,sequence,LocalPartyWorldPackets.CommandRejected(),token);
+                return;
+            }
+            if(party is null)
+            {
+                party=CreateImplicitParty(anchor);
+                _log.LogInformation("PartyImplicitCreated Party={Party} Leader={Actor}",party.Id,anchor.Actor);
+            }
+            if(party.Members.Count()>=party.Capacity)
+            {
+                await ReplyAsync(source,LocalPartyWorldPackets.InviteRequestOpcode,sequence,LocalPartyWorldPackets.CommandRejected(),token);
+                return;
+            }
+            ExpirePending();
+            var key=(source.Id,target!.Id,(byte)0);
+            if(_pending.TryGetValue(key,out var previous))
+            {
+                if(System.Diagnostics.Stopwatch.GetElapsedTime(previous.Created)<TimeSpan.FromSeconds(1))
+                {
+                    await ReplyAsync(source,LocalPartyWorldPackets.InviteRequestOpcode,sequence,LocalPartyWorldPackets.CommandAccepted(),token);
+                    return;
+                }
+                _pending.Remove(key);
+            }
+            if(_pending.Keys.Count(k=>k.Source==source.Id)>=4)
+            {
+                await ReplyAsync(source,LocalPartyWorldPackets.InviteRequestOpcode,sequence,LocalPartyWorldPackets.CommandRejected(),token);
+                return;
+            }
+            var pending=new Pending(source,target,anchor,party,request.Value0,request.Value1,request.Value2);
+            _pending[key]=pending;
+            var notices=new List<(byte,ushort,byte[])>();
+            if(!target.Known.ContainsKey(source.Id)&&source.Profile is not null)
+                notices.AddRange(Projection(source,placed:false));
+            var sourceView=source.View;
+            notices.Add((0,LocalPartyWorldPackets.InviteNoticeOpcode,
+                LocalPartyWorldPackets.Invite(source.Actor,request.Value0,sourceView?.FatigueUsed??0,100,
+                    sourceView?.Level??1,0)));
+            if(!await SendFramesAsync(target,0,notices.ToArray(),token))
+            {
+                _pending.Remove(key);
+                await ReplyAsync(source,LocalPartyWorldPackets.InviteRequestOpcode,sequence,LocalPartyWorldPackets.CommandRejected(),token);
+                return;
+            }
+            if(notices.Any(n=>n.Item2==2))target.Known[source.Id]=source.Actor;
+            await ReplyAsync(source,LocalPartyWorldPackets.InviteRequestOpcode,sequence,LocalPartyWorldPackets.CommandAccepted(),token);
+            _log.LogInformation("PartyInviteSent Party={Party} Source={Source} Target={Target} Anchor={Anchor}",party.Id,source.Actor,target.Actor,anchor.Actor);
+        }
+        finally{_gate.Release();}
+    }
+
+    public async ValueTask AnswerAsync(GameSession session,LocalPartyWorldPackets.PeerAnswer answer,ushort sequence,CancellationToken token)
+    {
+        await _gate.WaitAsync(token);
+        try
+        {
+            if(!_peers.TryGetValue(session.Id,out var target)||!Usable(target))
+            {
+                if(_peers.TryGetValue(session.Id,out var invalid))
+                    await ReplyAsync(invalid,LocalPartyWorldPackets.InviteAnswerOpcode,sequence,LocalPartyWorldPackets.AnswerRejected(answer.Mode),token);
+                return;
+            }
+            if(answer.Mode!=0)
+            {
+                // 非组队种类的应答（尚未接入的交易/决斗等）：按种类回失败，不断开连接。
+                await ReplyAsync(target,LocalPartyWorldPackets.InviteAnswerOpcode,sequence,LocalPartyWorldPackets.AnswerRejected(answer.Mode),token);
+                return;
+            }
+            var source=FindActor(answer.Source);
+            if(source is null||source==target||!Usable(source))
+            {
+                await ReplyAsync(target,LocalPartyWorldPackets.InviteAnswerOpcode,sequence,LocalPartyWorldPackets.AnswerRejected(answer.Mode),token);
+                return;
+            }
+            ExpirePending();
+            var key=(source.Id,target.Id,answer.Mode);
+            if(!_pending.Remove(key,out var pending)||pending.Anchor!=source&&pending.Anchor!=target)
+            {
+                await ReplyAsync(target,LocalPartyWorldPackets.InviteAnswerOpcode,sequence,LocalPartyWorldPackets.AnswerRejected(answer.Mode),token);
+                return;
+            }
+            if(answer.Refused)
+            {
+                if(answer.Mode==0)
+                {
+                    await ReplyAsync(target,LocalPartyWorldPackets.InviteAnswerOpcode,sequence,LocalPartyWorldPackets.AnswerAccepted(answer.Source,0),token);
+                    await SendFramesAsync(source,0,[(0,LocalPartyWorldPackets.DeclineNoticeOpcode,LocalPartyWorldPackets.Decline(target.Actor))],token);
+                    CleanupImplicitAfterDecline(pending);
+                }
+                else
+                {
+                    await ReplyAsync(target,LocalPartyWorldPackets.InviteAnswerOpcode,sequence,LocalPartyWorldPackets.AnswerRejected(answer.Mode),token);
+                }
+                return;
+            }
+            if(answer.Mode!=0)
+            {
+                await ReplyAsync(target,LocalPartyWorldPackets.InviteAnswerOpcode,sequence,LocalPartyWorldPackets.AnswerRejected(answer.Mode),token);
+                return;
+            }
+            var party=pending.Party;
+            if(!_parties.ContainsKey(party.Id)||!InviteAnchor(source,target,out var anchor,out var current)||current!=party||anchor!=pending.Anchor
+                ||PartyOfCore(source) is not null&&PartyOfCore(source)!=party||PartyOfCore(target) is not null&&PartyOfCore(target)!=party)
+            {
+                await ReplyAsync(target,LocalPartyWorldPackets.InviteAnswerOpcode,sequence,LocalPartyWorldPackets.AnswerRejected(0),token);
+                return;
+            }
+            var joining=anchor==source?target:source;
+            if(PartyOfCore(joining) is not null)
+            {
+                await ReplyAsync(target,LocalPartyWorldPackets.InviteAnswerOpcode,sequence,LocalPartyWorldPackets.AnswerRejected(0),token);
+                return;
+            }
+            int slot=Array.FindIndex(party.Slots,p=>p is null);
+            if(slot<0||slot>=party.Capacity)
+            {
+                await ReplyAsync(target,LocalPartyWorldPackets.InviteAnswerOpcode,sequence,[0,20,0],token);
+                return;
+            }
+            party.Slots[slot]=joining;joining.PartyId=party.Id;
+            if(_relay is not null)
+            {
+                var prospective=party.Slots.OfType<Peer>().ToArray();
+                // 动态路由键时每个成员必须互异；关闭动态键时退化为同一固定键，
+                // 仅要求非零。
+                bool invalid=prospective.Any(p=>p.RoutingKey==0||p.RemoteAddress is null)
+                    ||_options.DynamicRoutingKey&&prospective.Select(p=>p.RoutingKey).Distinct().Count()!=prospective.Length;
+                if(invalid)
+                {
+                    party.Slots[slot]=null;joining.PartyId=null;
+                    await ReplyAsync(target,LocalPartyWorldPackets.InviteAnswerOpcode,sequence,LocalPartyWorldPackets.AnswerRejected(0),token);
+                    _log.LogWarning("PartyTransportAdmissionDeferred Party={Party} Actor={Actor}",party.Id,joining.Actor);
+                    return;
+                }
+                try {_relay.Sync(party.Id,RelayMembers(party));}
+                catch(Exception e) when(e is IOException or System.Net.Sockets.SocketException)
+                {
+                    party.Slots[slot]=null;joining.PartyId=null;
+                    await ReplyAsync(target,LocalPartyWorldPackets.InviteAnswerOpcode,sequence,LocalPartyWorldPackets.AnswerRejected(0),token);
+                    _log.LogWarning(e,"PartyTransportUnavailable Party={Party}",party.Id);
+                    return;
+                }
+            }
+            foreach(var member in party.Slots.OfType<Peer>().ToArray())ClearPendingFor(member);
+            await ReplyAsync(target,LocalPartyWorldPackets.InviteAnswerOpcode,sequence,LocalPartyWorldPackets.AnswerAccepted(answer.Source,0),token);
+            await PublishPartyAsync(party,0,token);
+            _log.LogInformation("PartyJoined Party={Party} Actor={Actor} Leader={Leader}",party.Id,joining.Actor,party.LeaderPeer?.Actor);
+            await ReconcileAllAsync(token);
+        }
+        finally{_gate.Release();}
+    }
+
+    /// <summary>主动退队（C13）。调用方已提交并确认 Game 侧退队命令；本方法负责 ACK13、删除通知与剩余成员发布。</summary>
+    public async ValueTask<bool> LeaveAsync(GameSession session,ushort expectedPartyId,byte group,byte channel,ushort sequence,CancellationToken token)
+    {
+        await _gate.WaitAsync(token);
+        try
+        {
+            if(!_peers.TryGetValue(session.Id,out var peer)||peer.Closed||PartyOfCore(peer) is not {} party||party.Id!=expectedPartyId)return false;
+            await ReplyAsync(peer,13,sequence,LocalPartyWorldPackets.CommandAccepted(),token);
+            await LeavePartyCoreAsync(peer,requested:true,sequence,kicked:false,deleteToLeaver:true,token);
+            return true;
+        }
+        finally{_gate.Release();}
+    }
+
+    /// <summary>单人 C12 队伍由旧路径发送 N9 删除后，清理本 owner 中对应的单人登记。</summary>
+    public async ValueTask ForgetSoloPartyAsync(GameSession session,CancellationToken token)
+    {
+        await _gate.WaitAsync(token);
+        try
+        {
+            if(!_peers.TryGetValue(session.Id,out var peer)||PartyOfCore(peer) is not {} party||party.Members.Count()!=1)return;
+            foreach(var member in party.Slots.OfType<Peer>().ToArray())member.PartyId=null;
+            RetirePendingFor(peer);
+            _parties.Remove(party.Id);_relay?.Remove(party.Id);party.PublishedRoutes.Clear();
+            await BroadcastDirectoryAsync(null,token);
+        }
+        finally{_gate.Release();}
+    }
+
+    public async ValueTask KickAsync(GameSession session,byte slot,ushort sequence,CancellationToken token)
+    {
+        await _gate.WaitAsync(token);
+        try
+        {
+            if(!_peers.TryGetValue(session.Id,out var peer)||!Usable(peer))
+            {
+                if(_peers.TryGetValue(session.Id,out var invalid))await ReplyAsync(invalid,LocalPartyWorldPackets.KickOpcode,sequence,LocalPartyWorldPackets.CommandRejected(),token);
+                return;
+            }
+            var party=PartyOfCore(peer);
+            if(party is null||party.Leader!=peer.Id||slot>=4||party.Slots[slot] is not {} target||target==peer)
+            {
+                await ReplyAsync(peer,LocalPartyWorldPackets.KickOpcode,sequence,LocalPartyWorldPackets.CommandRejected(),token);
+                return;
+            }
+            await ReplyAsync(peer,LocalPartyWorldPackets.KickOpcode,sequence,LocalPartyWorldPackets.CommandAccepted(),token);
+            byte group=party.LeaderPeer?.Group??peer.Group;byte channel=party.LeaderPeer?.Channel??peer.Channel;
+            await SendFramesAsync(target,0,[
+                (0,LocalPartyWorldPackets.KickNoticeOpcode,LocalPartyWorldPackets.KickNotice(slot)),
+                (0,LocalPartyWorldPackets.RosterOpcode,DeleteBody(party.Id,group,channel))],token);
+            party.Slots[slot]=null;target.PartyId=null;ClearPendingFor(target);
+            if(_relay is not null){if(party.Members.Count()>=2)_relay.Sync(party.Id,RelayMembers(party));else _relay.Remove(party.Id);}
+            await PublishPartyAsync(party,0,token);
+            await ReconcileAllAsync(token);
+            _log.LogInformation("PartyKicked Party={Party} Actor={Actor}",party.Id,target.Actor);
+        }
+        finally{_gate.Release();}
+    }
+
+    public async ValueTask LeaderAsync(GameSession session,byte slot,ushort sequence,CancellationToken token)
+    {
+        await _gate.WaitAsync(token);
+        try
+        {
+            if(!_peers.TryGetValue(session.Id,out var peer)||!Usable(peer))
+            {
+                if(_peers.TryGetValue(session.Id,out var invalid))await ReplyAsync(invalid,LocalPartyWorldPackets.LeaderOpcode,sequence,LocalPartyWorldPackets.CommandRejected(),token);
+                return;
+            }
+            var party=PartyOfCore(peer);
+            if(party is null||party.Leader!=peer.Id||slot>=4||party.Slots[slot] is not {} target||target==peer)
+            {
+                await ReplyAsync(peer,LocalPartyWorldPackets.LeaderOpcode,sequence,LocalPartyWorldPackets.CommandRejected(),token);
+                return;
+            }
+            party.Leader=target.Id;
+            foreach(var member in party.Slots.OfType<Peer>().ToArray())ClearPendingFor(member);
+            await PublishPartyAsync(party,0,token);
+            _log.LogInformation("PartyLeaderChanged Party={Party} Leader={Actor} Slot={Slot}",party.Id,target.Actor,slot);
+        }
+        finally{_gate.Release();}
+    }
+
+    public async ValueTask RefreshVitalsAsync(GameSession session,CancellationToken token)
+    {
+        await _gate.WaitAsync(token);
+        try
+        {
+            if(!_peers.TryGetValue(session.Id,out var peer)||!peer.Current||!SessionCurrent(peer))return;
+            if(PartyOfCore(peer) is not {} party||VitalsBody(party) is not {} vitals)return;
+            await SendFramesAsync(peer,0,[(0,LocalPartyWorldPackets.VitalsNoticeOpcode,vitals)],token);
+        }
+        finally{_gate.Release();}
+    }
+
+    public async ValueTask ChatAsync(GameSession session,byte mode,byte[] text,CancellationToken token,ushort sequence=0)
+    {
+        await _gate.WaitAsync(token);
+        try
+        {
+            if(!_peers.TryGetValue(session.Id,out var peer)||!peer.Current||!SessionCurrent(peer)||peer.ChannelId!=TownChannelId)return;
+            var party=PartyOfCore(peer);
+            var snapshot=session.Snapshot;
+            var dungeon=snapshot.Get<LocalDungeonState>();
+            // 三批成品服抓包中的聊天均无建队。城镇 mode3、命运单人副本 mode2
+            // 本人先收到空姓名 N12，再收到 ACK17。副本中不向城镇旁观者转发。
+            bool soloFate=mode==2&&party is null&&dungeon is {Phase:LocalDungeonPhase.Ready}
+                &&snapshot.Get<LocalAccountSnapshot>() is {} account&&LocalEntryRules.Owns(account,session.Id,session.Account)
+                &&snapshot.Get<LocalFateState>()?.Current(account,dungeon)==true;
+            if(!soloFate&&!Usable(peer))return;
+            bool echo=soloFate||mode==3&&party is null&&(dungeon is null or {Phase:LocalDungeonPhase.Idle});
+            if(echo)
+            {
+                await SendFramesAsync(peer,sequence,[
+                    (0,LocalPartyWorldPackets.ChatNoticeOpcode,LocalPartyWorldPackets.ChatEcho(mode,peer.Actor,peer.Group,text)),
+                    (1,LocalPartyWorldPackets.ChatOpcode,LocalPartyWorldPackets.CommandAccepted())],token);
+                if(soloFate)return;
+            }
+            // Native names stay in the client's GBK-compatible encoding; a UTF-8
+            // re-encoding would both corrupt Chinese names and change the count.
+            byte[] name=EncodeName(peer.Name);
+            if(name.Length is <1 or >30)return;
+            byte[] notice=LocalPartyWorldPackets.Chat(mode,peer.Actor,peer.Group,text,name);
+            IEnumerable<Peer> targets=mode==2
+                ?(party is not null?party.Members.ToArray():[])
+                :mode is LocalPartyWorldPackets.GuildChatMode or LocalPartyWorldPackets.GuildChatLegacyMode
+                ?GuildChatPeers(peer)
+                :_peers.Values.Where(p=>p==peer||SameScene(peer,p)).ToArray();
+            if(mode==2&&!targets.Contains(peer))return;
+            foreach(var target in targets)
+                if((!echo||target!=peer)&&target.Current&&SessionCurrent(target))
+                    await SendFramesAsync(target,0,[(0,LocalPartyWorldPackets.ChatNoticeOpcode,notice)],token);
+        }
+        finally{_gate.Release();}
+    }
+
+    // The helpers below must be called under _gate.
+
+    private static bool SessionCurrent(Peer p)
+    {
+        var snapshot=p.Session.Snapshot;
+        if(!snapshot.Active)return false;
+        var account=snapshot.Get<LocalAccountSnapshot>();
+        // 合成测试会话可以只有在线世界状态；真实会话必须仍是 TownReady 的同一角色，
+        // 避免顶号/切角后的旧会话继续操作队伍。
+        return account is null||account is {Phase:LocalEntryPhase.TownReady,Selected:{} selected}&&selected.Id==p.Actor;
+    }
+    private bool Usable(Peer p)=>!p.Closed&&SessionCurrent(p)&&p.ChannelId==TownChannelId&&p.Actor!=0&&p.Profile is not null&&p.Located&&p.Ready;
+    private Peer? FindActor(ushort actor)=>_byActor.TryGetValue(actor,out var id)&&_peers.TryGetValue(id,out var peer)?peer:null;
+    private Party? PartyOfCore(Peer peer)=>peer.PartyId is {} id&&_parties.TryGetValue(id,out var party)&&party.Slots.OfType<Peer>().Any(p=>p.Id==peer.Id)?party:null;
+    private LocalPartyView Snapshot(Party party)
+    {
+        var members=party.Slots.Select((p,slot)=>(p,slot)).Where(r=>r.p is not null&&!r.p.Closed&&r.p.Actor!=0&&r.p.Profile is not null)
+            .Select(r=>new LocalPartyMemberView((byte)r.slot,r.p!.Actor,r.p.Name)).ToArray();
+        var leader=party.Slots.OfType<Peer>().FirstOrDefault(p=>p.Id==party.Leader)??party.Slots.OfType<Peer>().FirstOrDefault();
+        byte leaderSlot=(byte)Array.IndexOf(party.Slots,leader);
+        return new(party.Id,leader?.Actor??0,leaderSlot,party.Settings,party.Implicit,members);
+    }
+
+    private bool SameParty(Peer a,Peer b)=>a.PartyId is {} id&&b.PartyId==id;
+    private bool PublicArea(Peer p)=>(_publicAreas.Count==0||_publicAreas.Contains($"{p.Town}/{p.Area}"));
+    private bool SameScene(Peer a,Peer b)=>!a.Closed&&!b.Closed&&a.ChannelId==b.ChannelId&&a.Ready&&b.Ready&&a.Located&&b.Located
+        &&a.Actor!=0&&b.Actor!=0&&a.Profile is not null&&b.Profile is not null&&a.Town==b.Town&&a.Area==b.Area
+        &&((PublicArea(a)&&PublicArea(b))||SameParty(a,b));
+
+    private static string NameOf(byte[] profile,LocalCharacterView view)
+    {
+        if(profile.Length>=151)
+        {
+            int length=BinaryPrimitives.ReadInt32LittleEndian(profile.AsSpan(147));
+            if(length is >=1 and <=30&&151+length<=profile.Length)
+            {
+                try{return NameEncoding.GetString(profile,151,length);}catch{}
+            }
+        }
+        return view.Name;
+    }
+    private static readonly Encoding NameEncoding=CreateNameEncoding();
+    private static Encoding CreateNameEncoding()
+    {
+        Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+        return Encoding.GetEncoding(54936,EncoderFallback.ReplacementFallback,DecoderFallback.ReplacementFallback);
+    }
+    private static byte[] EncodeName(string name)=>NameEncoding.GetBytes(name);
+
+    private byte[] Placement(Peer peer)
+    {
+        byte direction=peer.Direction is 0 or 1 or 5?peer.Direction:(byte)5;
+        return new PacketWriter(13).U16(peer.Actor).U32(peer.Town).U8(peer.Area).U16(peer.X).U16(peer.Y)
+            .U8(direction).U8(peer.State).Bytes();
+    }
+    // Reference order: appearance (mode0), the player's own mode1 user info,
+    // user state, placement. FreshRoot (same client build) always sends the
+    // mode1 for town peers; without it the native peer stays half-initialized.
+    private (byte Class,ushort Opcode,byte[] Body)[] Projection(Peer source,bool placed)
+    {
+        var frames=new List<(byte Class,ushort Opcode,byte[] Body)>{(0,2,source.Profile!)};
+        if(source.Binding is not null)frames.Add((0,2,source.Binding));
+        frames.Add((0,LocalPartyWorldPackets.UserStateOpcode,LocalPartyWorldPackets.UserState(source.Actor,LocalPartyWorldPackets.TownState)));
+        if(placed)frames.Add((0,LocalPartyWorldPackets.AreaNoticeOpcode,Placement(source)));
+        return [..frames];
+    }
+    private static byte[] ActorBody(ushort actor)=>new PacketWriter(2).U16(actor).Bytes();
+    private static byte[] DeleteBody(ushort party,byte group,byte channel)=>new PacketWriter(12).U16(1).U16(9999).U16(party)
+        .U8(group).U8(channel).U8(0).U8(3).U16(0).Bytes();
+
+    private async ValueTask ReconcileAroundAsync(Peer peer,CancellationToken token)
+    {
+        foreach(var other in _peers.Values.Where(p=>p!=peer&&!p.Closed&&p.Actor!=0&&p.Profile is not null).ToArray())
+        {
+            bool same=SameScene(peer,other);bool party=SameParty(peer,other);
+            if(same)
+            {
+                if(await SendFramesAsync(other,0,Projection(peer,placed:true),token))
+                    other.Known[peer.Id]=peer.Actor;
+                if(await SendFramesAsync(peer,0,Projection(other,placed:true),token))
+                    peer.Known[other.Id]=other.Actor;
+            }
+            else if(party)
+            {
+                if(!other.Known.ContainsKey(peer.Id))
+                    if(await SendFramesAsync(other,0,Projection(peer,placed:false),token))other.Known[peer.Id]=peer.Actor;
+                if(!peer.Known.ContainsKey(other.Id))
+                    if(await SendFramesAsync(peer,0,Projection(other,placed:false),token))peer.Known[other.Id]=other.Actor;
+            }
+            else
+            {
+                if(other.Known.Remove(peer.Id,out var actor))await SendFramesAsync(other,0,[(0,LocalPartyWorldPackets.ActorRemoveOpcode,ActorBody(actor))],token);
+                if(peer.Known.Remove(other.Id,out var otherActor))await SendFramesAsync(peer,0,[(0,LocalPartyWorldPackets.ActorRemoveOpcode,ActorBody(otherActor))],token);
+            }
+        }
+    }
+
+    private async ValueTask ReconcileAllAsync(CancellationToken token)
+    {
+        var peers=_peers.Values.Where(p=>!p.Closed).ToArray();
+        foreach(var target in peers)
+        {
+            foreach(var (sourceId,actor) in target.Known.ToArray())
+            {
+                bool keep=_peers.TryGetValue(sourceId,out var source)&&!source.Closed&&(SameScene(source,target)||SameParty(source,target));
+                if(keep)continue;
+                await SendFramesAsync(target,0,[(0,LocalPartyWorldPackets.ActorRemoveOpcode,ActorBody(actor))],token);
+                target.Known.Remove(sourceId);
+            }
+        }
+        foreach(var target in peers)
+        {
+            if(!target.Ready||!target.Located||target.Actor==0||target.Profile is null)continue;
+            foreach(var source in peers)
+            {
+                if(source==target||source.Actor==0||source.Profile is null||target.Known.ContainsKey(source.Id))continue;
+                if(SameScene(source,target))
+                {
+                    if(await SendFramesAsync(target,0,Projection(source,placed:true),token))
+                        target.Known[source.Id]=source.Actor;
+                }
+                else if(SameParty(source,target))
+                {
+                    if(await SendFramesAsync(target,0,Projection(source,placed:false),token))target.Known[source.Id]=source.Actor;
+                }
+            }
+        }
+    }
+
+    private async ValueTask RemoveFromSceneCoreAsync(Peer peer,CancellationToken token)
+    {
+        foreach(var other in _peers.Values.Where(p=>p!=peer&&!p.Closed).ToArray())
+        {
+            if(other.Known.Remove(peer.Id,out var actor))
+                await SendFramesAsync(other,0,[(0,LocalPartyWorldPackets.ActorRemoveOpcode,ActorBody(actor))],token);
+        }
+        peer.Known.Clear();
+        if(peer.Actor!=0&&peer.Profile is not null)QueuePresence(peer.Actor,peer.Name,false);
+        if(peer.Actor!=0&&_byActor.TryGetValue(peer.Actor,out var owner)&&owner==peer.Id)_byActor.Remove(peer.Actor);
+        peer.Actor=0;peer.Profile=null;peer.View=null;peer.Name="";peer.Ready=false;peer.Located=false;peer.Town=0;peer.Area=0;
+        await ReconcileAllAsync(token);
+    }
+
+    private async ValueTask RemovePeerCoreAsync(Peer peer,CancellationToken token)
+    {
+        await CancelTradeForAsync(peer,"Disconnect",token);
+        peer.Closed=true;
+        QueuePresence(peer,false);
+        LeaveDungeonCore(peer);
+        peer.Mailbox?.Writer.TryComplete();
+        await LeavePartyCoreAsync(peer,requested:false,sequence:0,kicked:false,deleteToLeaver:false,token);
+        await RemoveFromSceneCoreAsync(peer,token);
+        RetirePendingFor(peer);
+        _peers.Remove(peer.Id);
+        if(peer.Actor!=0&&_byActor.TryGetValue(peer.Actor,out var owner)&&owner==peer.Id)_byActor.Remove(peer.Actor);
+        if(peer.RoutingKey!=0)ReleaseRoutingKey(peer.RoutingKey);
+    }
+
+    private Party CreateImplicitParty(Peer leader)
+    {
+        ushort id=AllocatePartyId();
+        var party=new Party(id,leader,new LocalPartySettings(0,0,4,0,0,0),true);
+        party.Slots[0]=leader;leader.PartyId=id;_parties[id]=party;
+        return party;
+    }
+    private ushort AllocatePartyId()
+    {
+        for(int i=0;i<65534;i++)
+        {
+            ushort candidate=_nextParty;
+            _nextParty=_nextParty==65534?(ushort)0x6000:(ushort)(_nextParty+1);
+            if(candidate is 0 or ushort.MaxValue)continue;
+            if(!_parties.ContainsKey(candidate)&&!_byActor.ContainsKey(candidate))return candidate;
+        }
+        throw new InvalidOperationException("Party identifiers exhausted");
+    }
+
+    private bool InviteAnchor(Peer source,Peer target,out Peer anchor,out Party? party)
+    {
+        anchor=source;party=PartyOfCore(source);
+        if(party is not null)
+        {
+            if(PartyOfCore(target) is not null)return false;
+            if(party.Leader!=source.Id||party.Members.Count()>=party.Capacity)return false;
+            return true;
+        }
+        party=PartyOfCore(target);
+        if(party is not null)
+        {
+            anchor=target;
+            if(party.Leader!=target.Id||party.Members.Count()>=party.Capacity)return false;
+            return true;
+        }
+        return true;
+    }
+
+    private void ExpirePending()
+    {
+        long now=System.Diagnostics.Stopwatch.GetTimestamp();
+        foreach(var key in _pending.Where(r=>System.Diagnostics.Stopwatch.GetElapsedTime(r.Value.Created,now)>TimeSpan.FromSeconds(_options.InvitationSeconds)).Select(r=>r.Key).ToArray())
+            _pending.Remove(key);
+    }
+    private void RetirePendingFor(Peer peer)
+    {
+        foreach(var key in _pending.Where(r=>r.Value.Source.Id==peer.Id||r.Value.Target.Id==peer.Id).Select(r=>r.Key).ToArray())_pending.Remove(key);
+    }
+    private void ClearPendingFor(Peer peer) => RetirePendingFor(peer);
+
+    private void CleanupImplicitAfterDecline(Pending pending)
+    {
+        var party=pending.Party;
+        if(!party.Implicit)return;
+        if(party.Members.Count()!=1)return;
+        if(_pending.Values.Any(p=>p.Party.Id==party.Id))return;
+        foreach(var peer in party.Slots.OfType<Peer>().ToArray()){peer.PartyId=null;RetirePendingFor(peer);}
+        _parties.Remove(party.Id);
+        _relay?.Remove(party.Id);
+        party.PublishedRoutes.Clear();
+    }
+
+    private LocalRelayMember[] RelayMembers(Party party)=>party.Slots.OfType<Peer>()
+        .Where(p=>!p.Closed&&p.Actor!=0&&p.Profile is not null)
+        .Select(p=>new LocalRelayMember(p.Id,p.Actor,p.RemoteAddress)).ToArray();
+
+    private static byte[]? VitalsBody(Party party)
+    {
+        var rows=new List<LocalPartyVitalRow>();
+        for(byte slot=0;slot<4;slot++)
+        {
+            if(party.Slots[slot] is {Current:true} member&&SessionCurrent(member))
+                rows.Add(new(member.Actor,100,0,slot,0));
+        }
+        return rows.Count==0?null:LocalPartyWorldPackets.Vitals(rows);
+    }
+
+    private async ValueTask PublishPartyAsync(Party party,int depth,CancellationToken token)
+    {
+        await PublishPartyCoreAsync(party,depth,token);
+        // 成员变化后同步寻找队伍目录；重发递归只在最外层广播一次。
+        if(depth==0)await BroadcastDirectoryAsync(null,token);
+    }
+
+    private bool DirectoryReceiver(Peer p)=>Usable(p);
+
+    // 寻找队伍目录：参考台服 CGameManager::SendPartyList，频道内所有 C12 正式队伍
+    // 组成一份 0/9 快照（邀请自动生成的隐式队不列，同台服 IsAutoCreated 过滤）。
+    private byte[] DirectorySnapshot()
+    {
+        var rosters=new List<byte[]>();
+        foreach(var party in _parties.Values.OrderBy(p=>p.Id))
+        {
+            if(party.Implicit)continue;
+            var members=party.Slots.Select((p,slot)=>(p,slot)).Where(r=>r.p is {Current:true}&&SessionCurrent(r.p)).ToArray();
+            if(members.Length==0)continue;
+            var leader=members.FirstOrDefault(r=>r.p!.Id==party.Leader);
+            if(leader.p is null)leader=members[0];
+            var s=party.Settings;
+            try
+            {
+                rosters.Add(LocalPartyPackets.Roster(party.Id,leader.p!.Group,leader.p.Channel,
+                    new LocalPartyPackets.RosterSettings(s.KindRaw,s.TitleStyle,s.Capacity,s.Difficulty,s.DetailRaw8,s.OptionsRaw),
+                    members.Select(r=>new LocalPartyPackets.RosterMember((byte)r.slot,r.p!.Actor)).ToArray(),(byte)leader.slot));
+            }
+            catch(ProtocolException e){_log.LogWarning(e,"PartyDirectoryEntrySkipped Party={Party}",party.Id);}
+        }
+        return LocalPartyPackets.Directory(rosters);
+    }
+
+    /// <summary>向 only（为空时为城镇内所有就绪玩家）发送寻找队伍目录快照。调用方持有 _gate。</summary>
+    private async ValueTask BroadcastDirectoryAsync(Peer? only,CancellationToken token)
+    {
+        var body=DirectorySnapshot();
+        var targets=only is null?_peers.Values.Where(DirectoryReceiver).ToArray():DirectoryReceiver(only)?[only]:[];
+        foreach(var target in targets)
+            await SendFramesAsync(target,0,[(0,LocalPartyWorldPackets.RosterOpcode,body)],token);
+    }
+
+    /// <summary>C1396 寻找队伍：向请求者发送当前目录快照。</summary>
+    public async ValueTask SendDirectoryAsync(GameSession session,CancellationToken token)
+    {
+        await _gate.WaitAsync(token);
+        try
+        {
+            if(_peers.TryGetValue(session.Id,out var peer))await BroadcastDirectoryAsync(peer,token);
+        }
+        finally{_gate.Release();}
+    }
+
+    private async ValueTask PublishPartyCoreAsync(Party party,int depth,CancellationToken token)
+    {
+        if(depth>4)return;
+        if(!_parties.TryGetValue(party.Id,out var current))return;
+        // 剔除不可用成员并保留槽位号；单人队保留原 ID 与槽位。
+        for(int slot=0;slot<4;slot++)
+        {
+            if(party.Slots[slot] is {} member&&(member.Closed||member.Actor==0||member.Profile is null))
+            {
+                party.Slots[slot]=null;member.PartyId=null;ClearPendingFor(member);
+            }
+        }
+        var members=party.Slots.OfType<Peer>().ToArray();
+        if(members.Length==0)
+        {
+            _relay?.Remove(party.Id);party.PublishedRoutes.Clear();_parties.Remove(party.Id);return;
+        }
+        bool leaderChanged=party.Slots.OfType<Peer>().All(p=>p.Id!=party.Leader);
+        if(leaderChanged)party.Leader=members[0].Id;
+        byte leaderSlot=(byte)Array.IndexOf(party.Slots,party.Slots.OfType<Peer>().First(p=>p.Id==party.Leader));
+        var settings=party.Settings;
+        var roster=LocalPartyPackets.Roster(party.Id,members[0].Group,members[0].Channel,
+            new LocalPartyPackets.RosterSettings(settings.KindRaw,settings.TitleStyle,settings.Capacity,settings.Difficulty,settings.DetailRaw8,settings.OptionsRaw),
+            members.Select((m,i)=>(m,slot:(byte)Array.IndexOf(party.Slots,m))).Select(r=>new LocalPartyPackets.RosterMember(r.slot,r.m.Actor)).ToArray(),leaderSlot);
+        var vitals=VitalsBody(party);
+        if(members.Length==1)
+        {
+            _relay?.Remove(party.Id);party.PublishedRoutes.Clear();
+        }
+        else if(_relay is not null)
+        {
+            try {_relay.Sync(party.Id,RelayMembers(party));}
+            catch(Exception e) when(e is IOException or System.Net.Sockets.SocketException)
+            {
+                _log.LogWarning(e,"PartyTransportSyncFailed Party={Party}",party.Id);
+            }
+        }
+        // 1) 补齐每个接收者尚未创建的队友身份；已存在的演员不重放。
+        foreach(var target in members)
+            foreach(var source in members.Where(p=>p!=target&&!target.Known.ContainsKey(p.Id)))
+                if(await SendFramesAsync(target,0,[(0,2,source.Profile!)],token))target.Known[source.Id]=source.Actor;
+        // 2) 全队端点表屏障：所有接收者的 0/11 先发，再发任何 0/9。
+        if(_relay is not null&&members.Length>=2)
+        {
+            party.PublishedRoutes.RemoveWhere(r=>members.All(m=>m.Id!=r.Target)||members.All(m=>m.Id!=r.Peer));
+            var notices=new List<(Peer Target,(Guid PeerId,ushort Actor)[] Peers,byte[] Body)>();
+            foreach(var target in members)
+            {
+                var additions=members.Where(p=>p!=target&&!party.PublishedRoutes.Contains((target.Id,p.Id))).ToArray();
+                if(additions.Length==0)continue;
+                var rows=additions.Select(p=>new LocalPartyEndpointRow(p.Actor,_relay.Advertise,
+                    checked((ushort)_relay.Endpoint(party.Id,target.Id,p.Id)),p.RoutingKey,p.PathMtu,100)).ToArray();
+                try{notices.Add((target,additions.Select(p=>(p.Id,p.Actor)).ToArray(),LocalPartyWorldPackets.Endpoints(rows)));}
+                catch(ProtocolException e){_log.LogWarning(e,"PartyEndpointsUnavailable Party={Party}",party.Id);}
+            }
+            foreach(var notice in notices)
+            {
+                if(await SendFramesAsync(notice.Target,0,[(0,LocalPartyWorldPackets.EndpointOpcode,notice.Body)],token))
+                    foreach(var peer in notice.Peers)party.PublishedRoutes.Add((notice.Target.Id,peer.PeerId));
+            }
+        }
+        // 3) 队伍名册与血蓝条；发送失败者从队伍剔除后重发。
+        var failed=new List<Peer>();
+        foreach(var target in members)
+        {
+            // 0/11 之后客户端按端点表建立连接，并用 0/26 指定 UDP host/队长槽位；
+            // 单人队不发端点与槽位。随后紧跟 0/9 名册和 0/153 血蓝条。
+            var batch=new List<(byte Class,ushort Opcode,byte[] Body)>
+            {
+                (0,LocalPartyWorldPackets.RosterOpcode,roster)
+            };
+            if(_relay is not null&&members.Length>=2)
+                batch.Add((0,LocalPartyWorldPackets.LeaderNoticeOpcode,LocalPartyWorldPackets.LeaderSlot(leaderSlot)));
+            if(vitals is not null&&SessionCurrent(target))batch.Add((0,LocalPartyWorldPackets.VitalsNoticeOpcode,vitals));
+            if(!await SendFramesAsync(target,0,batch,token))
+                failed.Add(target);
+        }
+        if(failed.Count>0)
+        {
+            foreach(var member in failed)
+                for(int slot=0;slot<4;slot++)if(party.Slots[slot]==member){party.Slots[slot]=null;member.PartyId=null;ClearPendingFor(member);}
+            if(_relay is not null){if(party.Members.Count()>=2)_relay.Sync(party.Id,RelayMembers(party));else _relay.Remove(party.Id);}
+            await PublishPartyAsync(party,depth+1,token);
+        }
+    }
+
+    private async ValueTask LeavePartyCoreAsync(Peer peer,bool requested,ushort sequence,bool kicked,bool deleteToLeaver,CancellationToken token)
+    {
+        if(PartyOfCore(peer) is not {} party)return;
+        if(deleteToLeaver&&!peer.Closed)
+        {
+            byte group=party.LeaderPeer?.Group??peer.Group;byte channel=party.LeaderPeer?.Channel??peer.Channel;
+            await SendFramesAsync(peer,0,[(0,LocalPartyWorldPackets.RosterOpcode,DeleteBody(party.Id,group,channel))],token);
+        }
+        int slot=Array.IndexOf(party.Slots,peer);
+        if(slot>=0)party.Slots[slot]=null;
+        peer.PartyId=null;ClearPendingFor(peer);
+        foreach(var member in party.Slots.OfType<Peer>().ToArray())ClearPendingFor(member);
+        if(_relay is not null){if(party.Members.Count()>=2)_relay.Sync(party.Id,RelayMembers(party));else _relay.Remove(party.Id);}
+        await PublishPartyAsync(party,0,token);
+        await ReconcileAllAsync(token);
+        if(requested)_log.LogInformation("PartyLeft Party={Party} Actor={Actor} Kicked={Kicked}",party.Id,peer.Actor,kicked);
+    }
+
+    private async ValueTask ReplyAsync(Peer target,ushort opcode,ushort sequence,byte[] body,CancellationToken token)
+    {
+        using var cts=CancellationTokenSource.CreateLinkedTokenSource(token);cts.CancelAfter(TimeSpan.FromSeconds(5));
+        try
+        {
+            byte[] raw=PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,opcode,sequence,body);
+            await target.Send(raw,cts.Token);
+        }
+        catch(Exception e) when(e is IOException or OperationCanceledException or ObjectDisposedException or System.Net.Sockets.SocketException)
+        {
+            _log.LogWarning(e,"PartyReplyFailed Session={Session} Opcode={Opcode}",target.Id,opcode);
+        }
+    }
+
+    private async ValueTask<bool> SendFramesAsync(Peer target,ushort sequence,IReadOnlyList<(byte Class,ushort Opcode,byte[] Body)> frames,CancellationToken token)
+    {
+        try
+        {
+            foreach(var frame in frames)
+            {
+                using var cts=CancellationTokenSource.CreateLinkedTokenSource(token);cts.CancelAfter(TimeSpan.FromSeconds(5));
+                byte[] raw=PacketCodec.EncodeGame(PacketDirection.ServerToClient,frame.Class,frame.Opcode,sequence,frame.Body);
+                await target.Send(raw,cts.Token);
+            }
+            return true;
+        }
+        catch(Exception e) when(e is IOException or OperationCanceledException or ObjectDisposedException or System.Net.Sockets.SocketException)
+        {
+            _log.LogWarning(e,"PartySendFailed Session={Session} Frames={Count}",target.Id,frames.Count);
+            return false;
+        }
+    }
+
+    public ValueTask DisposeAsync()
+    {
+        if(Interlocked.Exchange(ref _disposed,1)!=0)return ValueTask.CompletedTask;
+        _presence.Writer.TryComplete();
+        _probe?.Dispose();
+        _relay?.Dispose();
+        _gate.Dispose();
+        return ValueTask.CompletedTask;
+    }
+}

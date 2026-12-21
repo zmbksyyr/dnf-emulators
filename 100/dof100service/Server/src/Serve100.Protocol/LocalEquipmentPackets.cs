@@ -1,0 +1,154 @@
+using System.Buffers.Binary;
+
+namespace Serve100.Protocol;
+
+// Actor33EDC30 has a conditional grammar. Raw119 supplies frozen fields, never a truncated actor row.
+public sealed record LocalEquipmentView(byte Slot,uint TemplateId,uint QualitySeed,ushort Durability,byte[] Raw119)
+{
+    public byte Reinforcement { get; init; }
+    public byte Forge { get; init; }
+    public byte AmplificationType { get; init; }
+    public ushort AmplificationValue { get; init; }
+    public uint LinkedTemplateId { get; init; }
+    public byte[] LinkedRaw { get; init; } = [];
+    public byte[] AvatarSockets { get; init; } = [];
+    public byte[] AvatarColors { get; init; } = [];
+    public int AvatarLifetimeSeconds { get; init; }
+}
+
+public static class LocalEquipmentPackets
+{
+    public static void Validate(LocalEquipmentView row)=>Validate(row,false);
+    private static void Validate(LocalEquipmentView row,bool creature)
+    {
+        if(row.TemplateId is 0 or uint.MaxValue || (row.QualitySeed==0 || !creature && row.QualitySeed>=999999999)
+            || (creature?row.Slot is not (26 or 33):row.Slot is >32 or 26 or 30 or 31) || row.Raw119 is not {Length:119}
+            || row.LinkedTemplateId==uint.MaxValue || row.LinkedRaw is null || row.LinkedRaw.Length>30
+            || row.AvatarSockets is null || row.AvatarSockets.Length>30 || row.AvatarColors is null || row.AvatarColors.Length>4
+            || row.Slot>11 && (row.AvatarSockets.Length!=0 || row.AvatarColors.Length!=0)
+            || (row.LinkedTemplateId==0 || row.Slot!=9) && row.LinkedRaw.Length!=0
+            || row.Raw119[0x27]>2 || row.Raw119[0x3c]>2 || row.Raw119[0x47]>3)
+            throw new ProtocolException("Invalid native equipment identity, slot or bounded conditional fields");
+    }
+    public static byte[] Summary(LocalEquipmentView row)
+    {
+        Validate(row);
+        var w=new PacketWriter(64).U8(row.Slot).U32(row.TemplateId).Block(row.AvatarColors)
+            .U8(row.Slot==12?unchecked((byte)(row.Reinforcement<<1)):(byte)0)
+            .U32(row.LinkedTemplateId);
+        if(row.LinkedTemplateId>0 && row.Slot==9)w.Block(row.LinkedRaw);return w.U32(0).U8(0).Bytes();
+    }
+    // 37.9.13 的 Mode0 基础行占 25 字节。每件都带染色块，只有借用外观的光环再带一个块。
+    internal static void WriteNativeSummary(PacketWriter writer,LocalEquipmentView row)
+    {
+        writer.U8(row.Slot).U32(row.TemplateId).Block(row.AvatarColors)
+            .U8(row.Slot==12?unchecked((byte)(row.Reinforcement<<1)):(byte)0).U16(0)
+            .U32(row.LinkedTemplateId).U32(0);
+        if(row.Slot==9 && row.LinkedTemplateId!=0)writer.Block(row.LinkedRaw);
+        writer.U32(0).U8(0);
+    }
+    // 37.9.13 Mode1 的固定部分。以下偏移均不计可变块。
+    public const int NativeActorRowWidth=103;
+    private static byte[] NativeActorCore(LocalEquipmentView row,bool creature)
+    {
+        Validate(row,creature);
+        return NativeActorFields(row,creature);
+    }
+    private static byte[] NativeActorFields(LocalEquipmentView row,bool creature)
+    {
+        // 3060 145343 第1523行：26槽从1199开始，107字节。永久宠物的附加四字节为零。
+        int extra=creature?4:0;
+        var r=new byte[NativeActorRowWidth+extra];
+        r[0]=row.Slot;BinaryPrimitives.WriteUInt32LittleEndian(r.AsSpan(1),row.TemplateId);
+        BinaryPrimitives.WriteUInt32LittleEndian(r.AsSpan(5),row.Slot<=11?unchecked((uint)row.AvatarLifetimeSeconds):row.QualitySeed);
+        r[9]=row.Reinforcement;BinaryPrimitives.WriteUInt16LittleEndian(r.AsSpan(10),row.Durability);
+        BinaryPrimitives.WriteUInt32LittleEndian(r.AsSpan(14),row.LinkedTemplateId);
+        r[58+extra]=5;r[67+extra]=1;r[72+extra]=1;r[77+extra]=1;r[86+extra]=4;r[94+extra]=5;
+        return r;
+    }
+    internal static byte[] NativeActorCreature(LocalCreatureView pet,byte slot)
+        =>NativeActorCore(new(slot,pet.TemplateId,pet.NativeSerial,0,pet.Core119??new byte[119]),true);
+    // 3060 121438 N2 Mode1: slot 30 has a 103-byte fixed row. Keep it out of
+    // ordinary equipment validation and project the account-backed expiry at +31.
+    internal static byte[] NativeActorNameTag(LocalNameTagView tag)
+    {
+        var row=NativeActorFields(new(30,tag.TemplateId,1,0,[]),false);
+        BinaryPrimitives.WriteUInt32LittleEndian(row.AsSpan(31),tag.ExpiresAt);
+        return row;
+    }
+    public static byte[] NameTagStatus(LocalNameTagView tag)
+        =>new PacketWriter(8).U32(tag.TemplateId).U32(tag.ExpiresAt).Bytes();
+    public static byte[] NativeActorRow(LocalEquipmentView row)
+    {
+        var r=NativeActorCore(row,false);
+        // 原生 Mode1 普通装备行的 103 字节固定部分携带附魔、增幅和锻造：
+        // 22..25 为附魔卡片 ID，26 为卡片升级数，27/28..29 为增幅类型/数值，39 为锻造等级。
+        // 这些与库存核心 raw119[14..18]、raw119[19..21]、raw119[0x57] 同义，不能只写耐久与强化。
+        var raw=row.Raw119;
+        if(row.Slot>11)
+        {
+            BinaryPrimitives.WriteUInt32LittleEndian(r.AsSpan(22),BinaryPrimitives.ReadUInt32LittleEndian(raw.AsSpan(14,4)));
+            r[26]=raw[18];r[27]=row.AmplificationType;BinaryPrimitives.WriteUInt16LittleEndian(r.AsSpan(28),row.AmplificationValue);r[39]=row.Forge;
+            // 与背包、N14 及 115 的穿戴行共用绝对到期时间，避免后发的 Mode1 把期限清零。
+            raw.AsSpan(56,4).CopyTo(r.AsSpan(31,4));
+            // Mode1 最后一个长度为 5 的自定义属性块与背包的神话词条共用原始值。
+            raw.AsSpan(114,5).CopyTo(r.AsSpan(98,5));
+            // 0340A4AE 读完期限后，0340A4BF 读普通装备的孔位块。与库存核心一样，
+            // 每个已开孔都有一个 U32（空孔为 FFFFFFFF），锻造及后续字段整体顺延。
+            if(raw[60]==0&&raw[0x47]==0)return r;
+            var equipped=new PacketWriter(NativeActorRowWidth+2*4+3*3+6).Raw(r.AsSpan(0,35));
+            WriteSocketsAndOptions(equipped,raw);
+            return equipped.Raw(r.AsSpan(39)).Bytes();
+        }
+        // 原生读取器在耐久后多读两个字节，借用模板后多读一个 U32。
+        // 光环附加块在第 22 字节后，徽章孔和染色在第 30 字节后，即使为空也要写长度。
+        bool linkedAura=row.Slot==9 && row.LinkedTemplateId!=0;
+        var w=new PacketWriter(NativeActorRowWidth+8+row.AvatarSockets.Length+row.AvatarColors.Length
+            +(linkedAura?4+row.LinkedRaw.Length:0));
+        w.Raw(r.AsSpan(0,22));
+        if(linkedAura)w.Block(row.LinkedRaw);
+        return w.Raw(r.AsSpan(22,8)).Block(row.AvatarSockets).Block(row.AvatarColors).Raw(r.AsSpan(30)).Bytes();
+    }
+    // The two worn formats place the same variable fields between expiry and forge.
+    private static void WriteSocketsAndOptions(PacketWriter writer,byte[] raw)
+    {
+        writer.Raw(raw.AsSpan(60,1+raw[60]*4)).Raw(raw.AsSpan(0x45,3));
+        for(int i=0;i<raw[0x47];i++)writer.U8(raw[0x48+i]).U8(raw[0x4b+i]).U8(raw[0x4e+i]);
+        if(raw[0x47]==0)return;
+        writer.U8(raw[0x51]).U8(raw[0x52]);
+        if(raw[0x52]!=255)writer.Raw(raw.AsSpan(0x53,4));
+    }
+    public static byte[] ActorRow(LocalEquipmentView row)
+    {
+        Validate(row);return ActorRowBody(row,null);
+    }
+    // 033EDEBF -> CreateData+28 -> object+1308: type26 adds signed remaining seconds.
+    public static byte[] ActorCreature(LocalCreatureView pet,byte slot=26)
+    {
+        _=LocalSpecialAssetsPackets.Creatures([pet]);
+        byte[] raw=pet.Core119??new byte[119];
+        var row=new LocalEquipmentView(slot,pet.TemplateId,pet.NativeSerial,0,raw);
+        if(pet.RemainingSeconds< -1)throw new ProtocolException("Invalid creature remaining lifetime");
+        Validate(row,true);return ActorRowBody(row,unchecked((uint)pet.RemainingSeconds));
+    }
+    private static byte[] ActorRowBody(LocalEquipmentView row,uint? creatureRemainingSeconds)
+    {
+        byte[] raw=row.Raw119;
+        uint U32(int at)=>BinaryPrimitives.ReadUInt32LittleEndian(raw.AsSpan(at,4));
+        ushort U16(int at)=>BinaryPrimitives.ReadUInt16LittleEndian(raw.AsSpan(at,2));
+        var w=new PacketWriter(160).U8(row.Slot).U32(row.TemplateId).U32(row.Slot<=11?unchecked((uint)row.AvatarLifetimeSeconds):row.QualitySeed)
+            .U8(row.Reinforcement).U16(row.Durability).U32(row.LinkedTemplateId);
+        if(row.LinkedTemplateId>0 && row.Slot==9)w.Block(row.LinkedRaw);
+        w.U32(U32(14)).U8(raw[18]).U8(row.AmplificationType).U16(row.AmplificationValue);
+        if(creatureRemainingSeconds is {} seconds)w.U32(seconds);
+        if(row.Slot<=11)w.Block(row.AvatarSockets).Block(row.AvatarColors);
+        w.U8(raw[0x27]);
+        for(int i=0;i<raw[0x27];i++)w.U32(U32(0x28+i*4)).U8(raw[0x30+i]).U8(raw[0x32+i]).U8(raw[0x34+i]).U8(raw[0x36+i]);
+        w.U32(U32(0x38));
+        WriteSocketsAndOptions(w,raw);
+        w.U8(row.Forge).U8(raw[0x58]).U8(raw[0x59]).U16(U16(0x5a)).Raw(raw.AsSpan(0x5c,5));
+        Late(0x61,4);Late(0x65,8);w.U8(raw[0x6d]);Late(0x72,5);return w.Bytes();
+        void Late(int at,int width)
+        {var data=raw.AsSpan(at,width);w.Block(data.IndexOfAnyExcept((byte)0)>=0?data:ReadOnlySpan<byte>.Empty);}
+    }
+}

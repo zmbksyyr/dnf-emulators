@@ -1,0 +1,438 @@
+using System.Runtime.CompilerServices;
+using Serve100.Game;
+using Serve100.Protocol;
+using Serve100.Protocol.Native;
+
+namespace Serve100.Host;
+
+/// <summary>
+/// 原生客户端（Server:NativeGameCodec=true）需要的回包和推送，字节来自 NativeFinishedTemplates（由抓包生成）。
+/// 1c：客户端会发、原本没有路由的请求，回固定包。
+/// 1d：原生服务端在选角、1/63、进城、1/143 之后主动推送的包，挂在原处理器之后补发。
+/// 关闭 NativeGameCodec 时路由原样返回，不影响 S9A1 原有行为。
+/// </summary>
+public static class NativeFinishedModule
+{
+    private sealed class Flags
+    {
+        public bool Bootstrap,RosterSent,MiningSent;
+        public int Selections;
+        public readonly List<byte[]> Deferred=new();
+        public readonly List<Func<CancellationToken,Task>> Actions=new();
+    }
+    public static void Defer(GameSession session,byte[] frame)
+    {var flags=Sessions.GetOrCreateValue(session);lock(flags)flags.Deferred.Add(frame);}
+    /// <summary>在延迟帧（如首登 N24）写完后再执行的连接级动作；用于把队友投影排到自身名册之后。</summary>
+    public static void DeferAction(GameSession session,Func<CancellationToken,Task> action)
+    {var flags=Sessions.GetOrCreateValue(session);lock(flags)flags.Actions.Add(action);}
+    private static async ValueTask FlushDeferred(RouteContext context,CancellationToken token)
+    {
+        var flags=Sessions.GetOrCreateValue(context.Session);byte[][] frames;Func<CancellationToken,Task>[] actions;
+        lock(flags){frames=[..flags.Deferred];flags.Deferred.Clear();actions=[..flags.Actions];flags.Actions.Clear();}
+        foreach(var frame in frames)await context.SendAsync(frame,token);
+        foreach(var action in actions)await action(token);
+    }
+    private static readonly ConditionalWeakTable<GameSession,Flags> Sessions=new();
+
+    /// <summary>
+    /// 原生服务端有两种会话包序。首登模式（新角色能进教程）：
+    /// 1/8 后发 0/2+0/1767+0/173+0/108，回 1/433、1/637、1/2，选角后推 0/13 + 17 个账号包，1/63 后推 0/53…0/1547，
+    /// 1/1499、1/1873 有固定回包（1/1873 之后客户端才发 1/37 加载完成）。
+    /// 再登模式选角后只发 0/1378+0/1734，走不到 1/37，不能当参照。
+    /// 默认首登模式；SERVE100_NATIVE_FIRST_LOGIN_MODE=0 关闭。
+    /// </summary>
+    public static bool FirstLoginMode {get;} = Environment.GetEnvironmentVariable("SERVE100_NATIVE_FIRST_LOGIN_MODE")!="0";
+
+    // fin-create #578..586: only the pending opening puts N124 after N24
+    // and the live N1141 immediately before fatigue and guide status.
+    internal static bool OpeningTown(WirePacket packet,RouteContext context)=>
+        packet.Opcode==120&&FirstLoginMode&&NativeGameCodec.Enabled
+        &&context.Session.Snapshot.Get<LocalAccountSnapshot>() is {Phase:LocalEntryPhase.TownLoading,Selected:{Gameplay.Tutorial.Completed:false}}
+        &&context.Session.Snapshot.Get<LocalChannelState>() is not {Kind:not LocalChannelKind.Town};
+
+    // 1/8 的角色列表 0/2 之后紧跟 0/1767（16 字节 0）和 0/108（活动列表，与选角后那份相同）。
+    // 首登顺序：0/2、0/1767、0/173（已存客户端设置）、0/108。0/173 登录时不发（LocalEntryModule），只在这里发一次。
+    private static NativeFinishedTemplates.Push[] AfterList(RouteContext context)
+    {
+        var list=new List<NativeFinishedTemplates.Push>{new(1767,"00000000000000000000000000000000")};
+        // 成品服 020727、022819 两次同连接回选都只有 N2、N1767。新连接仍需恢复设置和活动列表。
+        var flags=Sessions.GetOrCreateValue(context.Session);
+        lock(flags)
+        {
+            if(flags.RosterSent)return [..list];
+            flags.RosterSent=true;
+        }
+        var options=context.Session.Snapshot.Get<LocalAccountSnapshot>()?.GameOptions??default;
+        if(!options.IsDefaultOrEmpty)
+            list.Add(new(LocalGameOptionPackets.NotificationOpcode,Convert.ToHexString(LocalGameOptionPackets.Restore(options.AsSpan()))));
+        list.Add(NativeFinishedTemplates.AfterSelect.First(p=>p.Opcode==108));
+        return [..list];
+    }
+    // 1/4 回包之后第一个推送是 0/13 = 02 18 …。
+    private static readonly NativeFinishedTemplates.Push[] AfterSelect=
+        [new(13,"0218000000000000"),..NativeFinishedTemplates.AfterSelect];
+
+    public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> routes,
+        Func<LocalBattlePassDefinition?>? battlePass=null,LocalBattlePassSchedule? schedule=null,ILocalMiningStore? mining=null)
+    {
+        if(!NativeGameCodec.Enabled){foreach(var route in routes)yield return route;yield break;}
+        var registered=new HashSet<RouteKey>();
+        foreach(var route in routes)
+        {
+            registered.Add(route.Key);
+            if(route.Key is not {Transport:TransportKind.Game,Direction:PacketDirection.ClientToServer,Class:1})
+            {yield return route;continue;}
+            IFrameHandler handler=route.Key.Opcode is 4 or 8 or 36 or 63 or 120 or 143
+                ?new PushAfter(route.Value,battlePass,schedule,mining):route.Value;
+            if(RosterReplies.ContainsKey(route.Key.Opcode))handler=new BeforeSelection(handler);
+            yield return new(route.Key,handler);
+        }
+        foreach(var (op,hex) in FirstLoginMode ? NativeFinishedTemplates.FixedReplies : new Dictionary<ushort,string>())
+        {
+            RouteKey key=new(TransportKind.Game,PacketDirection.ClientToServer,1,op);
+            if(registered.Contains(key))continue;
+            // C1873 的 32 字节请求末尾有零。若选首个候选，活动动作会被裁为 25 字节，误入普通进城分支。
+            if(op==1873)BodyProbes.Register(op,new ParseProbe(payload=>
+            {
+                if(payload.Length is not (0 or LocalWiseDnfLifeRules.RequestLength))
+                    throw new ProtocolException("Invalid native exploration request length");
+            }));
+            yield return new(key,new LoginQuery(op,Convert.FromHexString(hex)));
+        }
+        RouteKey burningFatigue=new(TransportKind.Game,PacketDirection.ClientToServer,1,LocalBurningFatigueModule.RequestOpcode);
+        if(!registered.Contains(burningFatigue))
+            yield return new(burningFatigue,new LocalBurningFatigueModule.ToggleHandler());
+        RouteKey story=new(TransportKind.Game,PacketDirection.ClientToServer,1,1438),guide=new(TransportKind.Game,PacketDirection.ClientToServer,1,495);
+        if(!registered.Contains(story))yield return new(story,new NativeClientViewFlags.StoryDigestAccepted());
+        if(!registered.Contains(guide))yield return new(guide,new NativeClientViewFlags.UiGuideCompleted());
+        RouteKey support=new(TransportKind.Game,PacketDirection.ClientToServer,1,LocalSupportGuidePackets.Request);
+        if(!registered.Contains(support))
+        {
+            BodyProbes.Register(support.Opcode,new ParseBodyProbe(body=>LocalSupportGuidePackets.Read(body)));
+            yield return new(support,new NativeClientViewFlags.SupportGuideCompleted());
+        }
+        // 1/19 移动物品：末尾两个 U8 常为 0，会被当成块补齐裁掉，需要按解析结果选真实长度。
+        BodyProbes.Register(19,new ParseProbe(body=>RequestParser.Move(body)));
+        // 1/44 用药：保留字段全 0，同样会被裁短。
+        BodyProbes.Register(44,new ParseProbe(body=>LocalPotionPackets.Read(body)));
+        // 1/30 技能书：原生16字节道具使用信封，末尾十四个零会被裁短，须保留槽位供原处理器读取。
+        BodyProbes.Register(30,new ParseProbe(body=>LocalExperienceBookPackets.Read(body)));
+        // 1/117 首领/对象确认：40 字节，末尾两个字节为 0，不注册会被裁成 38 字节并判协议错误断线。
+        BodyProbes.Register(117,new ParseProbe(body=>LocalDungeonSettlementPackets.ReadBossConfirmation(body)));
+    }
+
+    private sealed class ParseProbe(ParseProbe.Parse parse) : IBodyProbe
+    {
+        public delegate void Parse(ReadOnlySpan<byte> body);
+        public bool Accepts(WirePacket packet)
+        {
+            try {parse(packet.Body);return true;}
+            catch(ProtocolException) {return false;}
+        }
+    }
+
+    // 教程副本里 1/1873 回 01 之后紧跟 0/2035（376 字节），客户端随后才发 1/37 加载完成。
+    private const string After1873Hex="0100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000008C361E6B0000000000000000000000000000000000000000B0040000000000000000000000000000010000000000000000000000000000000000000000000000201C000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000A3230000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000";
+
+    // fin-enter / scan2-fin: after an unsuccessful selection these requests have a failure
+    // envelope even before town bootstrap. Empty probes only prove the zero-length branch.
+    private static readonly IReadOnlyDictionary<ushort,(byte Error,int Size,bool EmptyOnly)> RosterReplies=
+        new Dictionary<ushort,(byte,int,bool)>
+        {
+            [2]=(0,16,true),[16]=(4,16,false),[17]=(1,16,false),[120]=(2,8,false),[143]=(2,16,false),
+            [140]=(1,16,false),[352]=(1,16,false),[737]=(1,16,false),[1445]=(1,16,false),
+            [41]=(22,8,true),[44]=(2,16,true),[45]=(4,16,true),[201]=(4,8,true),[206]=(17,4,true),
+            [256]=(2,16,true),[897]=(1,8,true),[907]=(4,8,true),[908]=(4,16,true),
+            [1122]=(2,16,true),[1772]=(1,8,true),[1830]=(2,4,true)
+        };
+    private static bool InRoster(GameSession session)=>session.Snapshot.Get<LocalAccountSnapshot>() is {Selected:null} account
+        && LocalEntryRules.CanManageRoster(account)&&LocalEntryRules.Owns(account,session.Id);
+    private sealed class BeforeSelection(IFrameHandler inner):IFrameHandler,IBodyProbe
+    {
+        public bool Accepts(WirePacket packet)=>inner is not IBodyProbe probe||probe.Accepts(packet);
+        public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
+        {
+            var (error,size,emptyOnly)=RosterReplies[packet.Opcode];
+            bool zeroBlock=packet.Opcode is 2 or 41 or 44 or 45&&packet.Body.Length==16&&packet.Body.AsSpan().IndexOfAnyExcept((byte)0)<0;
+            if(emptyOnly&&packet.Body.Length!=0&&!zeroBlock||!InRoster(context.Session))
+                return await inner.HandleAsync(packet,context,token);
+            var response=new byte[size];
+            if(packet.Opcode==2)response[0]=1;
+            else response[1]=error;
+            await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,packet.Opcode,packet.Sequence,response),token);
+            return new(packet.Opcode==2?"NativeEmptyPathReport":"NativeSelectionRequired",$"op={packet.Opcode}");
+        }
+    }
+
+    private sealed class LoginQuery(ushort opcode,byte[] body) : IFrameHandler
+    {
+        public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
+        {
+            // ACTIVE-SCAN 364-371,397-401 distinguishes an empty query from an all-zero block.
+            bool selected=context.Session.Snapshot.Get<LocalAccountSnapshot>() is {} account
+                &&LocalEntryRules.CanTownSync(account)&&LocalEntryRules.Owns(account,context.Session.Id);
+            byte error=opcode switch
+            {
+                433 when packet.Body.Length==0||packet.Body[0]==0=>7,
+                637 when packet.Body.Length!=0=>2,
+                1499 when packet.Body.Length==0||!selected=>2,
+                1873 when packet.Body.Length==0||!selected=>1,
+                _=>0
+            };
+            if(error!=0)
+            {
+                byte[] rejected=[0,error,0,0,0,0,0,0];
+                await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,opcode,packet.Sequence,rejected),token);
+                return new("NativeLoginQueryRejected",$"op={opcode}; error={error}");
+            }
+            byte[] reply=opcode==433
+                ?LocalAdventureExpeditionPackets.Info(body,ExpeditionCandidate(context.Session.Snapshot.Get<LocalAccountSnapshot>()))
+                :body;
+            LocalWiseDnfLifeOutcome? explore=null;
+            if(opcode==1873)
+            {
+                try
+                {
+                    var explored=await context.Session.SubmitAsync(new LocalWiseDnfLifeCommand(packet.Body),token);
+                    explore=explored.Outcome as LocalWiseDnfLifeOutcome;
+                }
+                catch(NotSupportedException) { }
+            }
+            await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,opcode,packet.Sequence,reply),token);
+            if(opcode==1873)
+            {
+                if(LocalWiseDnfLifeRules.Read(packet.Body)==LocalWiseDnfLifeAction.DailyLogin
+                    &&explore is {Result:LocalWiseDnfLifeStatus.Changed,Assets:{} changedAssets})
+                    await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,13,packet.Sequence,
+                        LocalAssetsModule.CommonInventoryPacket(changedAssets)),token);
+                byte flags=explore?.Flags??LocalWiseDnfLifeRules.Flags(context.Session.Snapshot.Get<LocalAssetsSnapshot>());
+                await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,2035,packet.Sequence,
+                    LocalWiseDnfLifeModule.State(flags,checked((uint)DateTimeOffset.UtcNow.ToUnixTimeSeconds()))),token);
+            }
+            return new("NativeLoginQueryAccepted",$"op={opcode}");
+        }
+    }
+
+    // C433 区域 0 是账号自己的待命候选：3060 成功回包里只出现过满级角色，同账号的 1 级角色不在候选内。
+    // 当前服务端没有远征占用状态，满级角色都按待命处理；每次只投影一名以保持已证的 136 字节形状，
+    // 有当前选角且满级时优先它，否则按名册顺序取第一名满级角色。无满级角色时保留 112 字节模板。
+    // 多满级角色的多行候选表和属性轮换均无实抓，不在此扩展。
+    internal static LocalAdventureExpeditionCandidate? ExpeditionCandidate(LocalAccountSnapshot? account)
+    {
+        if(account is null)return null;
+        LocalAdventureExpeditionCandidate? Pick(LocalCharacter character,int index)=>
+            character.Level==LocalProgressionRules.MaximumLevel&&LocalAdventureExpeditionPackets.CanName(character.Name)
+            ?new((ushort)index,character.Name,character.Level,character.Job,(byte)(character.Gameplay.Progression.GrowType&0x0f))
+            :null;
+        int selected=-1;
+        if(account.Selected is {} current)
+            for(int index=0;index<account.Characters.Length;index++)
+                if(account.Characters[index].Id==current.Id){selected=index;break;}
+        if(selected>=0&&Pick(account.Selected!,selected) is {} chosen)return chosen;
+        for(int index=0;index<account.Characters.Length;index++)
+            if(Pick(account.Characters[index],index) is {} candidate)return candidate;
+        return null;
+    }
+
+    // Captured 0/36 templates carry the capture character's fatigue (used 0, limit
+    // 156). The native client applies the pushed value locally, so login must send
+    // the current character's used/limit; a static full bar makes fatigue items
+    // fail the client's local check and no 1/507 request is ever sent.
+    public static byte[] PushBody(NativeFinishedTemplates.Push push,LocalAccountSnapshot? account,LocalBattlePassSchedule? schedule=null,
+        LocalAssetsSnapshot? assets=null)
+        =>push.Opcode switch
+        {
+            36 when account?.Selected is {} selected=>LocalEntryPackets.Fatigue(LocalEntryModule.View(selected)),
+            1545 when push.Hex.StartsWith("04",StringComparison.Ordinal)&&account?.Selected?.Gameplay.WeaponSkins is {Owned.IsDefaultOrEmpty:false} skins
+                =>LocalWeaponSkinPackets.Owned(skins.Owned),
+            1546 when push.Hex.StartsWith("04",StringComparison.Ordinal)&&account?.Selected?.Gameplay.WeaponSkins is {Selected:>0} skin
+                =>LocalWeaponSkinPackets.Selected(skin.Selected),
+            1330 when account?.Selected is {Gameplay.Tutorial:{Completed:false}} opening=>LocalRaidPackets.GuideStatus(opening.Id),
+            // 角色列表和选角共用此模板。尚无回归资格判定，不把样本中的回归活动推给所有账号。
+            108=>NativeEventListTemplate.WithoutEvent(push.Body,2531,schedule?.Active(DateTimeOffset.UtcNow)==true
+                ?(checked((uint)schedule.StartsAt),checked((uint)schedule.EndsAt)):(0u,0u)),
+            // 模板 0/342 是成品服样本角色的空已完成表，会把刚发的真实表覆盖掉。
+            342 when account?.Selected is {} cleared=>LocalQuestsModule.NativeCleared(cleared),
+            1370=>NativeClientViewFlags.StoryDigest(push.Body,account),
+            // 保留兼容值。未下发欢迎信时也观察到 0102，不能据此判断回归资格或弹窗状态。
+            2078=>Convert.FromHexString("0104000000000000"),
+            426=>NativeClientViewFlags.UiGuides(push.Body,account),
+            LocalSupportGuidePackets.Notice=>NativeClientViewFlags.SupportGuides(push.Body,account),
+            // EV143 每日登录状态：未领时显示可领，收据存在时显示已领。
+            538 when account?.Selected is not null=>LocalFissureWatcherModule.DailyLoginState(LocalFissureWatcherRules.DailyLoginClaimed(assets)),
+            _=>push.Body
+        };
+    // 与 108 中隐藏的活动 2531 保持一致，避免套用样本账号的回归奖励可领状态和欢迎信。
+    // N1141 已由 LocalClassChangeModule 在加载角色时发送。补发零表会抹掉次数和资格。
+    public static bool Sent(NativeFinishedTemplates.Push push)=>push.Opcode is not (1141 or 1811 or 1935);
+    // Opening exit has its own short town sequence. The full first-login list is
+    // for regular town entry and must not start another guide during this transition.
+    private static readonly NativeFinishedTemplates.Push[] AfterOpening=[
+        ..NativeFinishedTemplates.AfterBootstrap.Where(p=>p.Opcode is 183 or 1896),
+        NativeFinishedTemplates.AfterSelect.Single(p=>p.Opcode==108)];
+    private static readonly NativeFinishedTemplates.Push[] MiningSnapshot=
+        [NativeFinishedTemplates.AfterBootstrap.Single(p=>p.Opcode==1981)];
+    private sealed class PushAfter(IFrameHandler inner,Func<LocalBattlePassDefinition?>? battlePass,LocalBattlePassSchedule? schedule,ILocalMiningStore? mining) : IFrameHandler
+    {
+        public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
+        {
+            // 每次选角后的首个城镇 1/143：先发完城镇推送，最后回 1/143。
+            // 先回 1/143 再推的话客户端不会发 1/1873，所以先推再交给原处理器回 1/143。
+            if(packet.Opcode==143&&InTown(context.Session)&&FirstBootstrap(context.Session))
+            {
+                var recovery=context.Session.Snapshot.Get<LocalTownRecovery>();
+                bool opening=context.Session.Snapshot.Get<LocalAccountSnapshot>() is {} player&&recovery?.AtTutorialReturn(player)==true;
+                await SendPushes(opening?AfterOpening:NativeFinishedTemplates.AfterBootstrap,"before",packet,context,token);
+                var early=await inner.HandleAsync(packet,context,token);
+                await FlushDeferred(context,token);
+                return early;
+            }
+            var result=await inner.HandleAsync(packet,context,token);
+            if(packet.Opcode==36&&result.Outcome!="LocalEntryTutorialReturnEcho")return result;
+            // 返回选角不换连接。只有新的选角成功才开始下一轮城镇初始化。
+            bool selected=packet.Opcode==4&&result.Outcome=="LocalEntrySelected";
+            if(selected)
+            {
+                var flags=Sessions.GetOrCreateValue(context.Session);
+                lock(flags){flags.Bootstrap=false;flags.MiningSent=false;flags.Selections++;}
+            }
+            if(result.Outcome=="LocalEntryTownLoading"&&OpeningTown(packet,context))
+            {
+                await SendPushes(NativeFinishedTemplates.AfterTownLoading,"opening",packet,context,token,openingTown:true);
+                await FlushDeferred(context,token);
+                return result;
+            }
+            await FlushDeferred(context,token);
+            // A same-connection reselect can go from C120 TownReady straight to
+            // C35/C1873, skipping the C143 that normally carries N1981.
+            if(mining!=null&&packet.Opcode==120&&result.Outcome=="LocalEntryTownReady"
+                &&InTown(context.Session)&&context.ChannelId>0
+                &&context.ChannelId is not (LocalChannelCatalog.FreeDuelId or LocalChannelCatalog.RankedDuelId)
+                &&context.Session.Snapshot.Get<LocalAccountSnapshot>() is {Selected:not null,Phase:LocalEntryPhase.TownReady} owner
+                &&LocalEntryRules.Owns(owner,context.Session.Id))
+            {
+                var flags=Sessions.GetOrCreateValue(context.Session);
+                bool reselected;
+                lock(flags)reselected=flags.Selections>1&&!flags.MiningSent&&!flags.Bootstrap;
+                if(reselected)await SendPushes(MiningSnapshot,"reselect",packet,context,token);
+            }
+            NativeFinishedTemplates.Push[]? pushes=packet.Opcode switch
+            {
+                36 when result.Outcome=="LocalEntryTutorialReturnEcho"&&FirstBootstrap(context.Session)=>AfterOpening,
+                8 when FirstLoginMode&&result.Outcome.Contains("List",StringComparison.Ordinal)=>AfterList(context),
+                4 when FirstLoginMode&&selected=>AfterSelect,
+                63 when FirstLoginMode&&result.Outcome.Contains("AccountInfo",StringComparison.Ordinal)=>NativeFinishedTemplates.AfterAccountInfo,
+                // 再登模式进城没有 0/342、0/1367、0/1330，且 0/1141 已由原处理器发出，补发会重复。
+                120 when FirstLoginMode&&result.Outcome.Contains("TownLoading",StringComparison.Ordinal)=>NativeFinishedTemplates.AfterTownLoading,
+                _=>null
+            };
+            if(pushes is null)return result;
+            await SendPushes(pushes,"after",packet,context,token);
+            return result;
+        }
+        private async ValueTask SendPushes(NativeFinishedTemplates.Push[] pushes,string when,WirePacket packet,
+            RouteContext context,CancellationToken token,bool openingTown=false)
+        {
+            int sent=0;
+            uint now=checked((uint)DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+            var season=pushes.Any(p=>p.Opcode is 1850 or 1851 or 1852)?battlePass?.Invoke():null;
+            (byte[] Profile,byte[] Counters)? adventure=null;
+            bool bootstrap=ReferenceEquals(pushes,NativeFinishedTemplates.AfterBootstrap);
+            bool attendance=bootstrap;
+            // A fresh login has not necessarily materialized its character assets
+            // yet. Read the committed snapshot before projecting attendance state.
+            if(bootstrap
+                &&context.Session.Snapshot.Get<LocalAccountSnapshot>() is {Selected:not null} owner
+                &&context.Session.Snapshot.Get<LocalAssetsSnapshot>()?.Current(owner)!=true)
+            {
+                try
+                {
+                    var read=await context.Session.SubmitAsync(new LocalAssetsReadCommand(),token);
+                    if(read.Outcome is not LocalAssetsOutcome {Result:LocalAssetsStatus.Projected})
+                        throw new InvalidDataException("Daily attendance requires the committed character assets");
+                }
+                catch(NotSupportedException) { attendance=false; }
+            }
+            if(bootstrap)
+                pushes=LocalPeriodConnectionModule.WithBootstrapStatus(pushes,context.Session.Snapshot.Get<LocalAccountSnapshot>());
+            if(attendance)
+                pushes=LocalDailyAttendanceModule.WithBootstrapStatus(pushes,context.Session.Snapshot.Get<LocalAssetsSnapshot>(),true);
+            foreach(var push in pushes)
+            {
+                if(!Sent(push))continue;
+                if(push.Opcode is LocalAdventurePackets.ProfileOpcode or 1883)
+                    adventure??=await LocalAdventureModule.Bootstrap(context.Session,token);
+                // Older tests and hosts without the period-connection executor
+                // have no persisted online-session projection. Keep their
+                // bootstrap sequence unchanged instead of retiring the owner.
+                byte[]? periodState=null;
+                if(push.Opcode==1761)
+                {
+                    periodState=await LocalPeriodConnectionModule.TryBootstrap(context.Session,token);
+                    if(periodState is null)continue;
+                }
+                var body=push.Opcode switch
+                {
+                    1850 or 1851 or 1852 or 1863=>LocalBattlePassModule.NativeBody(push,context.Session.Snapshot.Get<LocalAccountSnapshot>(),season),
+                    LocalSupportGuidePackets.WelcomeNotice=>await LocalSupportGiftModule.Bootstrap(context.Session,push.Body,token),
+                    LocalAdventurePackets.ProfileOpcode=>adventure!.Value.Profile,
+                    1883=>adventure!.Value.Counters,
+                    1981 when mining!=null=>NativeEventClock.Project(push.Opcode,push.Body,now),
+                    1981=>LocalFateModule.ProjectEvent4170(context.Session,NativeEventClock.Project(push.Opcode,push.Body,now)),
+                    2035=>LocalWiseDnfLifeModule.Bootstrap(context.Session.Snapshot.Get<LocalAccountSnapshot>(),
+                        context.Session.Snapshot.Get<LocalAssetsSnapshot>(),push.Body,now),
+                    1761=>periodState!,
+                    _=>PushBody(context,push)
+                };
+                if(push.Opcode==1981&&mining!=null&&context.Session.Snapshot.Get<LocalAccountSnapshot>() is {Selected:not null} mineOwner)
+                {
+                    var flags=Sessions.GetOrCreateValue(context.Session);
+                    lock(flags)if(flags.MiningSent)continue;
+                    var state=await mining.ReadMiningAsync(mineOwner,token);
+                    state.Settle(DateTimeOffset.UtcNow);
+                    LocalFateModule.ProjectMining(state,body);
+                    lock(flags)flags.MiningSent=true;
+                }
+                var frame=PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,push.Opcode,packet.Sequence,body);
+                if(openingTown&&push.Opcode is 36 or 1330)Defer(context.Session,frame);
+                else await context.SendAsync(frame,token);
+                sent++;
+                // Official native sequence sends N476 right after N1863. The
+                // state comes from the character receipt, never the template.
+                if(push.Opcode==1863)
+                {
+                    var state=await LocalBurningFatigueModule.ProjectAsync(context.Session,token);
+                    await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,
+                        LocalBurningFatigueModule.StateOpcode,packet.Sequence,state),token);
+                    sent++;
+                }
+            }
+            await context.RecordResultAsync("NativeFinishedPushes",$"{when}=1/{packet.Opcode}; count={sent}");
+        }
+        // 0/413 商城积分：模板是 0，换成账号钱包里的真实积分。
+        private byte[] PushBody(RouteContext context,NativeFinishedTemplates.Push push)
+        {
+            var snapshot=context.Session.Snapshot;
+            var account=snapshot.Get<LocalAccountSnapshot>();
+            if(push.Opcode is 413 or 851&&account?.Selected is {} character
+                &&snapshot.Get<LocalAssetsSnapshot>() is {} wallet&&wallet.Current(account)&&wallet.AccountRevision==account.AssetRevision)
+            {
+                if(push.Opcode==413)return LocalMileagePackets.Login(wallet.Mileage);
+                // C63 can also arrive after the asset projection. Never replace the live limits with zero rows.
+                if(wallet.CashPurchases.Keys.Any(id=>!LocalNpcPurchaseRules.IsCounter(id))
+                    ||context.CharacterCashPurchaseLimits?.Count>0||context.CashPurchasePolicies?.Count>0)
+                    return LocalCommerceModule.CashLimitsPacket(wallet,context.CashPurchaseLimits,character:character,
+                        characterLimits:context.CharacterCashPurchaseLimits,policies:context.CashPurchasePolicies,
+                        characterPolicies:context.CharacterCashPurchasePolicies);
+            }
+            return NativeFinishedModule.PushBody(push,account,schedule,snapshot.Get<LocalAssetsSnapshot>());
+        }
+        private static bool InTown(GameSession session)=>
+            session.Snapshot.Get<LocalDungeonState>()?.Phase is null or LocalDungeonPhase.Idle;
+        private static bool FirstBootstrap(GameSession session)
+        {
+            var flags=Sessions.GetOrCreateValue(session);
+            lock(flags){if(flags.Bootstrap)return false;flags.Bootstrap=true;return true;}
+        }
+    }
+}

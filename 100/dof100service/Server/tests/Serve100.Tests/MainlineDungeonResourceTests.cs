@@ -1,0 +1,416 @@
+using System.Collections.Immutable;
+using System.Buffers.Binary;
+using Serve100.Infrastructure.Resources.NativePvf100;
+using System.Text.Json;
+using Serve100.Game;
+using Serve100.Infrastructure.Resources;
+
+namespace Serve100.Tests;
+
+internal static partial class MainlineDungeonResourceTests
+{
+    private sealed class Quests:ILocalQuestCatalog
+    {
+        internal Dictionary<ushort,LocalQuestDefinition> Rows=new()
+        {
+            [100]=LocalQuestCatalog.Parse(100,LocalGameplayRulesTests.MeetNpc),
+            [101]=LocalQuestCatalog.Parse(101,LocalGameplayRulesTests.MeetNpc.Replace("normal","epic",StringComparison.Ordinal)
+                .Replace("meet npc","clear map",StringComparison.Ordinal).Replace("100\n[/int data]","201\n[/int data]",StringComparison.Ordinal)
+                +"[dungeon info]\n14 -1\n[/dungeon info]\n[pre required quest]\n100\n[/pre required quest]\n")
+        };
+        public LocalQuestDefinition? Get(ushort id)=>Rows.GetValueOrDefault(id);
+        public ImmutableArray<LocalQuestDefinition> All=>Rows.Values.ToImmutableArray();
+        public uint ExperienceReward(LocalQuestDefinition q,byte level)=>0;
+    }
+    private const string World="[dungeon]\n14 [is clear quest] 100 15 [in progress] 101\n[/dungeon]\n[extra map]\n`other`\n[dungeon]\n16 -1\n[/dungeon]\n";
+    private const string Room="[monster]\n51 1 0 100 200 0 1 1 `[fixed]` `[boss]`\n[/monster]\n";
+    private static string Maze(int map,ushort quest=0)=>"[maze info]\n"+(quest==0?"":"[quest connection]\n0 "+quest+" -1\n")
+        +"[size]\n2 1\n[greed]\n`BBEE`\n[map specification]\n`map` 0 0 "+map+" `boss` 1 0 "+(map+1)
+        +"\n[/map specification]\n[start map]\n0 0\n[/start map]\n[boss map]\n1 0\n[/boss map]\n";
+    private static string Dungeon=>"[minimum required level]\n21\n[basis level]\n23\n"+Maze(100)+Maze(200,101);
+    private static LocalMainlineDungeonCatalog Catalog(Quests quests,string? dungeon=null,Func<uint,string>? readMap=null)=>
+        LocalMainlineDungeonCatalog.Parse(new Dictionary<int,string>{{20,World},{21,"[dungeon]\n[/dungeon]\n"}},[14U,15U,16U],new HashSet<ushort>{101},quests,
+            _=>dungeon??Dungeon,readMap??(_=>Room),code=>code==51,code=>code is 1 or 27011 or 27012);
+    private static LocalCharacter Character(Quests quests,bool active=true)=>TownRouteCatalogTests.Character(25,[100]) with
+    {
+        Gameplay=LocalGameplayProfile.Empty with {Initialized=true,Quests=LocalQuestState.Empty with
+        {
+            Cleared=ImmutableDictionary<ushort,byte>.Empty.Add(100,1),
+            Active=active?ImmutableDictionary<ushort,LocalActiveQuest>.Empty.Add(101,new(quests.Get(101)!.Hash,[1],ImmutableHashSet<string>.Empty))
+                :ImmutableDictionary<ushort,LocalActiveQuest>.Empty
+        }}
+    };
+    public static IEnumerable<(string,Func<Task>)> Cases()
+    {
+        yield return ("PVF preparation cache restores mainline dungeon rooms and quest gates without reusing owners",PreparationCache);
+        yield return ("Wisdom introduction episode requires its accepted quest and keeps unrelated high level mazes closed",WisdomIntroduction);
+        yield return ("Wisdom and ordinary episode objectives retain owner and objective refusals",EpisodeObjectives);
+        yield return ("Los Chest farming admission preserves Mine Pain Dark aliases quests difficulty fatigue and maze qualification",LosChestFarmingAdmission);
+        yield return ("Ghent farming admission binds both difficulties completed quest entry-only fatigue and every maze",GhentAdmission);
+        yield return ("Memory Land farming admission preserves gate184 completed quest98 level and native difficulty1 and2",MemoryLandAdmission);
+        yield return ("Mainline map display names retain raw references while gameplay strings remain strict",MapNames);
+        yield return ("Mainline admission preserves gate level completed and active quest qualifications and frozen hashes",Admission);
+        yield return ("Mainline parent hint selects only its accepted qualified child maze and retains blocked failures",ParentHint);
+        yield return ("Mainline resources reject disconnected conditional and unavailable quest mazes without ordinary fallback",Failures);
+        yield return ("Mainline deterministic placement and resource companions retain native row identities",Placements);
+        yield return ("Mainline designated nonzero difficulty retains admission and isolates ordinary reward pools",Difficulty);
+        yield return ("Brazier cinematic layer70487 is the only stage for quest3858 and stays a scene rather than an alias",BrazierCinematicLayer);
+    }
+    public static IEnumerable<(string,Func<Task>)> FullCases()
+    {
+        yield return ("Actual Abaddon opening story 6069 through 6071 checks movie receipts and gate",LocalDungeonSettlementTests.AbaddonStory);
+        yield return ("Actual Dark Dimension story gate 187 matches the three quest rooms and excludes repeatable entry",DarkDimensionEpisode);
+        yield return ("Actual Poongjin training gate 102 C15 C16 C37 admits room 5000 without fatigue or rewards",PoongjinTraining);
+        yield return ("Actual Weiyang 8720 selector entry cinematic proof rollback replay and settlement",LocalDungeonSettlementTests.WeiyangStory);
+        yield return ("Actual Soldoros tower episode and Elting Memorial story gates validate quests and rooms",SoldorosEpisode);
+        yield return ("Actual Ghent emergency 6371 selects only world 12 maze 0 and advances at room 35916",GhentEmergency);
+        yield return ("Actual Wisdom introduction episode prepares native route experience rewards and target room progress",WisdomIntroductionResources);
+        yield return ("Actual Wisdom series validates all five quests story layer settlement and repeatable dungeon unlock",WisdomSeriesResources);
+        yield return("Actual farming special rewards Ghent Memory Land daily pools epic branches premium materials and frozen replay",GhentSpecialSource);
+        yield return ("Actual mainline resources prepare all qualified gates mazes and level100 rewards with explicit coverage gaps",Actual);
+    }
+    private static Task DarkDimensionEpisode()
+    {
+        using var resources=new PvfResourceProvider(Path.Combine(Program.Root,"Data/Pvf/Script.pvf"),Path.Combine(Program.Root,"Data/Pvf/Client100Profile.json"));
+        var quests=new LocalQuestCatalog(resources);quests.Prepare();var catalog=new LocalDungeonCatalog(resources,quests);
+        Check.True(new LocalTownRoutes(resources).DungeonGate(77,0)==187);
+        foreach(var (id,map,start,target) in new (ushort,uint,uint,uint)[]{
+            (12213,100000286,100000976,100000980),(12214,100000286,100000981,100000987),(12216,100000287,100000988,100000995)})
+        {
+            var quest=quests.Get(id)!;
+            var state=LocalQuestState.Empty with
+            {
+                Cleared=LocalQuestState.Empty.Cleared.Add((ushort)(id-1),1),
+                Active=LocalQuestState.Empty.Active.Add(id,LocalQuestsRules.ImportActive(quest,1))
+            };
+            var actor=TownRouteCatalogTests.Character(100,(ushort)(id-1)) with {Town=77,Area=0,
+                Gameplay=LocalGameplayProfile.Empty with {Initialized=true,Quests=state}};
+            Check.True(catalog.AvailableForCharacter(187,actor).Contains(map),
+                LocalQuestsRules.AcceptanceIssue(actor,quest,quests)??string.Join(" | ",catalog.UnavailableMainlineMazes.Where(r=>r.Dungeon==map)));
+            var dungeon=catalog.GetForCharacter(187,map,actor,id,[id],0)!;
+            Check.True(dungeon.QuestConnections.SetEquals([id])&&dungeon.Start.MapId==start);
+            Check.True(catalog.GetForCharacter(187,map,actor,0,[id],0)==dungeon);
+            Check.True(catalog.GetForCharacter(188,map,actor,id,[id],0) is null);
+            Check.True(catalog.GetForCharacter(187,map,actor,id,[id],1) is null);
+            Check.True(!catalog.AvailableForCharacter(187,actor).Contains(9650));
+            LocalCharacter With(LocalQuestState changed)=>actor with {Gameplay=actor.Gameplay with {Quests=changed}};
+            foreach(var invalid in new[]{actor with {Level=99},With(state with {Active=state.Active.Clear()}),
+                With(state with {Cleared=state.Cleared.Clear()}),With(state with {Cleared=state.Cleared.Add(id,1)}),
+                With(state with {Active=state.Active.SetItem(id,state.Active[id] with {Remaining=[0]})}),
+                With(state with {Active=state.Active.SetItem(id,state.Active[id] with {ObjectiveHash="stale"})})})
+                Check.True(!catalog.AvailableForCharacter(187,invalid).Contains(map));
+            var boss=dungeon.Rooms.Single(room=>room.MapId==target);
+            var assets=new LocalAssetsSnapshot(Guid.NewGuid(),1,actor.Id,actor.Revision,[]);
+            var run=new LocalDungeonState(assets.Owner,1,actor.Id,LocalDungeonPhase.Ready,187,[map],dungeon){Room=boss,RunId=Guid.NewGuid()};
+            Check.Equal(1U,LocalDungeonCombatRules.AdvanceRoom(actor,assets,run,dungeon.Start,quests).Gameplay.Quests.Active[id].Remaining[0]);
+            Check.Equal(0U,LocalDungeonCombatRules.AdvanceRoom(actor,assets,run,boss,quests).Gameplay.Quests.Active[id].Remaining[0]);
+        }
+        return Task.CompletedTask;
+    }
+    private static Task GhentEmergency()
+    {
+        using var resources=new PvfResourceProvider(Path.Combine(Program.Root,"Data/Pvf/Script.pvf"),Path.Combine(Program.Root,"Data/Pvf/Client100Profile.json"));
+        var quests=new LocalQuestCatalog(resources);quests.Prepare();var catalog=new LocalDungeonCatalog(resources,quests);
+        var quest=quests.Get(6371)!;
+        var state=LocalQuestState.Empty with
+        {
+            Cleared=ImmutableDictionary<ushort,byte>.Empty.Add(6370,1),
+            Active=ImmutableDictionary<ushort,LocalActiveQuest>.Empty.Add(6371,LocalQuestsRules.ImportActive(quest,1))
+        };
+        var actor=TownRouteCatalogTests.Character(90,6370) with {Gameplay=LocalGameplayProfile.Empty with {Initialized=true,Quests=state}};
+        Check.True(catalog.AvailableForCharacter(12,actor).Contains(5107),
+            LocalQuestsRules.AcceptanceIssue(actor,quest,quests)??string.Join(";",catalog.UnavailableMainlineMazes.Where(r=>r.Dungeon==5107).Select(r=>r.Reason)));
+        var dungeon=catalog.GetForCharacter(12,5107,actor,6371,[6371],0)!;
+        Check.True(dungeon is {MazeIndex:0,Rooms.Length:8} && dungeon.QuestConnections.SetEquals([6371]));
+        Check.Equal(35909U,dungeon!.Start.MapId);
+        Check.True(catalog.GetForCharacter(12,5107,actor,6371,[6371],1) is null);
+        Check.True(catalog.GetForCharacter(17,5107,actor,6371,[6371],0) is null);
+        LocalCharacter With(LocalQuestState changed)=>actor with {Gameplay=actor.Gameplay with {Quests=changed}};
+        var next=quests.Get(6372)!;
+        foreach(var denied in new[]{actor with {Level=89},With(state with {Cleared=state.Cleared.Clear()}),
+            With(state with {Active=state.Active.Clear()}),With(state with {Cleared=state.Cleared.Add(6371,1)}),
+            With(state with {Active=state.Active.SetItem(6371,state.Active[6371] with {Remaining=[0]})}),
+            With(state with {Active=state.Active.SetItem(6371,state.Active[6371] with {ObjectiveHash=next.Hash})}),
+            With(state with {Cleared=state.Cleared.Add(6371,1),Active=state.Active.Clear().Add(6372,LocalQuestsRules.ImportActive(next,1))})})
+        {
+            Check.True(!catalog.AvailableForCharacter(12,denied).Contains(5107));
+            Check.True(catalog.GetForCharacter(12,5107,denied,6371,[6371],0) is null);
+        }
+        var target=dungeon.Rooms.Single(room=>room.MapId==35916);
+        var assets=new LocalAssetsSnapshot(Guid.NewGuid(),1,actor.Id,actor.Revision,[]);
+        var run=new LocalDungeonState(assets.Owner,1,actor.Id,LocalDungeonPhase.Ready,12,[5107],dungeon){Room=target,RunId=Guid.NewGuid()};
+        Check.Equal(1U,LocalDungeonCombatRules.AdvanceRoom(actor,assets,run,dungeon.Start,quests).Gameplay.Quests.Active[6371].Remaining[0]);
+        Check.Equal(0U,LocalDungeonCombatRules.AdvanceRoom(actor,assets,run,target,quests).Gameplay.Quests.Active[6371].Remaining[0]);
+        return Task.CompletedTask;
+    }
+    private static Task MapNames()
+    {
+        byte[] raw=new byte[20];raw[0]=3;raw[5]=8;raw[10]=3;raw[15]=6;
+        for(int i=0;i<4;i++)BinaryPrimitives.WriteInt32LittleEndian(raw.AsSpan(i*5+1),i);
+        string Original(int value)=>value switch {0=>"[map name]",1=>"<missing::name>",2=>"[monster]",_=>"[boss]"};
+        string Display(int value)=>value==1?throw new InvalidDataException("missing display registry"):Original(value);
+        string text=PvfArchive.DecodeDungeonMapScriptBounded(raw,Original,Display,true,1000);
+        Check.True(text.Contains("<missing::name>")&&text.Contains("[boss]"));
+        Check.Throws<InvalidDataException>(()=>PvfArchive.DecodeDungeonMapScriptBounded(raw,Original,Display,true,10));
+        Check.Throws<InvalidDataException>(()=>PvfArchive.DecodeDungeonMapScriptBounded(raw[..19],Original,Display,true,1000));
+        raw[6]=3; // Missing text moved into gameplay field must still fail.
+        raw[16]=1;
+        Check.Throws<InvalidDataException>(()=>PvfArchive.DecodeDungeonMapScriptBounded(raw,Original,Display,true,1000));
+        return Task.CompletedTask;
+    }
+    private static Task Admission()
+    {
+        var quests=new Quests();var catalog=Catalog(quests);var c=Character(quests);
+        Check.True(catalog.Available(20,c).SequenceEqual(new uint[]{14,15}));
+        Check.True(catalog.Available(21,c).IsEmpty);Check.True(!catalog.Issues.Any(i=>i.Dungeon==0));Check.True(catalog.Available(20,c with {Level=20}).IsEmpty);
+        Check.Equal((byte?)21,catalog.MinimumEntryLevel(20,14,c with {Level=20}));
+        Check.True(catalog.MinimumEntryLevel(21,14,c) is null);
+        Check.True(catalog.MinimumEntryLevel(20,15,Character(quests,false)) is null);
+        Check.Equal((byte)1,catalog.Get(20,14,c,101,[101])!.MazeIndex);
+        Check.Equal((byte)0,catalog.Get(20,14,Character(quests,false),0,[])!.MazeIndex);
+        Check.True(catalog.Available(20,Character(quests,false)).SequenceEqual(new uint[]{14}));
+        var lost=c with {Gameplay=c.Gameplay with {Quests=c.Gameplay.Quests with {Cleared=ImmutableDictionary<ushort,byte>.Empty}}};
+        Check.True(catalog.MinimumEntryLevel(20,14,lost) is null);
+        Check.True(catalog.Available(20,lost).IsEmpty);Check.True(catalog.Get(20,14,lost,0,[]) is null);
+        Check.Throws<InvalidDataException>(()=>catalog.Get(20,14,c,101,[]));
+        quests.Rows[101]=quests.Rows[101] with {Hash=new string('E',64)};
+        Check.Equal((byte)0,catalog.Get(20,14,c,0,[101])!.MazeIndex);
+        Check.True(catalog.Issues.Any(i=>i.Dungeon==16&&i.Reason.Contains("selector",StringComparison.Ordinal)));
+        return Task.CompletedTask;
+    }
+    private static Task ParentHint()
+    {
+        var quests=new Quests();var child=quests.Rows[101];
+        var parent=child with {Id=102,Kind=LocalQuestKind.QuestClear,Subtype=2,Data=[103,101],Children=[103,101],Hash=new('B',64)};
+        quests.Rows[102]=parent;quests.Rows[103]=child with {Id=103,Parent=102,Hash=new('C',64)};
+        quests.Rows[101]=child with {Parent=102};
+        var c=Character(quests);c=c with {Gameplay=c.Gameplay with {Quests=c.Gameplay.Quests with
+            {Active=c.Gameplay.Quests.Active.Add(102,new(parent.Hash,[1],ImmutableHashSet<string>.Empty)),
+             Cleared=c.Gameplay.Quests.Cleared.Add(103,1)}}};
+        var catalog=Catalog(quests,"[minimum required level]\n21\n[basis level]\n23\n"+Maze(200,101));
+        Check.Equal((byte)0,catalog.Get(20,14,c,102,[101,102])!.MazeIndex);
+        Check.True(catalog.Get(20,14,c,102,[102]) is null,"A parent hint cannot accept its child");
+        var absent=c with {Gameplay=c.Gameplay with {Quests=c.Gameplay.Quests with {Active=c.Gameplay.Quests.Active.Remove(101)}}};
+        Check.True(catalog.Get(20,14,absent,102,[101,102]) is null);
+        var unordered=c with {Gameplay=c.Gameplay with {Quests=c.Gameplay.Quests with {Cleared=c.Gameplay.Quests.Cleared.Remove(103)}}};
+        Check.True(catalog.Get(20,14,unordered,102,[101,102]) is null);
+        var stale=c with {Gameplay=c.Gameplay with {Quests=c.Gameplay.Quests with {Active=c.Gameplay.Quests.Active.SetItem(101,
+            c.Gameplay.Quests.Active[101] with {ObjectiveHash=new('D',64)})}}};
+        Check.True(catalog.Get(20,14,stale,102,[101,102]) is null);
+        quests.Rows[101]=child;
+        Check.True(Catalog(quests,"[minimum required level]\n21\n[basis level]\n23\n"+Maze(200,101)).Get(20,14,c,102,[101,102]) is null,
+            "A parent hint does not fall back to an unrelated accepted quest");
+        quests.Rows[101]=child with {Parent=102};
+        var blocked=Catalog(quests,readMap:id=>id==201?throw new InvalidDataException("missing child room"):Room);
+        Check.Throws<InvalidDataException>(()=>blocked.Get(20,14,c,102,[101,102]));
+        return Task.CompletedTask;
+    }
+    private static Task Failures()
+    {
+        var entryOnly=LocalDungeonCatalog.ParseDefinition(14,Dungeon+"[use fatigue only start dungeon]\n8\n[/use fatigue only start dungeon]\n",_=>Room,_=>true,0,true)!;
+        Check.Equal((ushort)8,entryOnly.EntryFatigueCost);Check.Equal((ushort)0,entryOnly.RoomFatigueCost);
+        foreach(string invalid in new[]{"-1","65536","8 1"})
+            Check.Throws<InvalidDataException>(()=>LocalDungeonCatalog.ParseDefinition(14,Dungeon+"[use fatigue only start dungeon]\n"+invalid+"\n[/use fatigue only start dungeon]\n",_=>Room,_=>true,0,true));
+        var q=new Quests();var c=Character(q);
+        var catalog=Catalog(q,readMap:id=>id==201?Room+"[ai character]\n1 0 0 0 `[character]` `[normal]` 0 256\n[/ai character]\n":Room);
+        Check.True(catalog.Issues.Any(i=>i.Dungeon==14&&i.Maze==1));
+        Check.Throws<InvalidDataException>(()=>catalog.Get(20,14,c,101,[101]));
+        Check.True(catalog.Get(20,14,Character(q,false),0,[]) is not null);
+        var disconnected=Catalog(q,Dungeon.Replace("`BBEE`","`AAAA`",StringComparison.Ordinal));
+        Check.True(disconnected.Definitions.IsEmpty&&disconnected.Available(20,c).IsEmpty);
+        return Task.CompletedTask;
+    }
+    private static Task Placements()
+    {
+        var q=new Quests();var catalog=Catalog(q,Dungeon.Replace("[start map]\n0 0","[start map]\n0 0 1 0",StringComparison.Ordinal),
+            _=>Room+"[ai character]\n27011 1 2 0 `[character]` `[normal]` 0 0 27012 3 4 0 `[character]` `[normal]` 0 0\n[/ai character]\n");
+        Check.Equal(4,catalog.Definitions.Length);
+        foreach(var d in catalog.Definitions)
+        {
+            Check.Equal((byte)0,d.Start.X);Check.Equal(2,d.Start.Companions.Length);
+            Check.Equal((byte)1,d.Start.Companions[1].ScriptIndex);Check.True(d.Start.Companions.All(c=>c.CreditsPlayerKills&&c.Level==23&&c.Type==5));
+        }
+        var scripted=Catalog(q,readMap:_=>Room.Replace("`[boss]`","`[dummy]` `[boss]`",StringComparison.Ordinal)
+            +"[passive object]\n0 1 2 0 77 3 4 0\n[/passive object]\n");
+        Check.True(scripted.Definitions.Length>0);
+        Check.True(scripted.Definitions.All(d=>d.Start.Monsters.Single().Type==3
+            &&d.Start.PassiveObjectCodes.SequenceEqual(new uint[]{0,77})));
+        Check.True(Catalog(q,readMap:_=>Room.Replace("`[boss]`","`[unknown]` `[boss]`",StringComparison.Ordinal)).Definitions.IsEmpty);
+        foreach(var (tag,type) in new (string,byte)[]{("`[NPC]` 1069 `[boss]`",3),
+            ("`[displayhuntdummy]` `[boss]`",3),("`[champion]` 0",1),("`[super champion]` 0",2)})
+        {
+            var modified=Catalog(q,readMap:_=>Room.Replace("`[boss]`",tag,StringComparison.Ordinal));
+            Check.True(modified.Definitions.Length>0&&modified.Definitions.All(d=>d.Start.Monsters.Single().Type==type));
+        }
+        foreach(string bad in new[]{"`[champion]` 1 123","`[champion]`","`[NPC]` `[boss]`","`[unknown]`"})
+            Check.True(Catalog(q,readMap:_=>Room.Replace("`[boss]`",bad,StringComparison.Ordinal)).Definitions.IsEmpty);
+        byte[] zeroBody=new byte[74];zeroBody[4]=255;zeroBody[5]=255;
+        Check.True(!LocalDungeonCombatRules.PassiveBodyMatches(new(0,ushort.MaxValue,zeroBody.ToImmutableArray())));
+        return Task.CompletedTask;
+    }
+    private static Task Difficulty()
+    {
+        var quests=new Quests();var c=Character(quests);
+        foreach(int difficulty in new[]{1,2,3,4})
+        {
+            var catalog=Catalog(quests,"[designate dungeon difficulty]\n"+difficulty+"\n"+Dungeon);
+            Check.True(catalog.Definitions.Length>0&&catalog.Definitions.All(d=>d.Difficulty==difficulty&&!d.UsesOrdinaryRewards));
+            var definition=catalog.Get(20,14,c,101,[101])!;
+            Check.True(!definition.DisableExperience&&!definition.DisableDrops&&!definition.DisableClearReward,
+                "Reward-pool eligibility does not rewrite native flags or the local monster EXP policy");
+            var room=definition.Rooms.Single(r=>r.MapId==201);
+            var run=new LocalDungeonState(Guid.NewGuid(),1,c.Id,LocalDungeonPhase.Ready,20,[14],definition){Room=room};
+            var changed=LocalDungeonCombatRules.AdvanceRoom(c,new(run.Owner,1,c.Id,0,[]),run,room,quests);
+            Check.Equal(0U,changed.Gameplay.Quests.Active[101].Remaining[0]);
+        }
+        Check.True(Catalog(quests,"[designate dungeon difficulty]\n5\n"+Dungeon).Definitions.IsEmpty);
+        return Task.CompletedTask;
+    }
+
+    private static Task BrazierCinematicLayer()
+    {
+        const string maze="[maze info]\n[quest connection]\n0 3858 -1\n[clear condition]\n[destroy object]\n69292 1\n[/clear condition]\n"
+            +"[size]\n4 2\n[greed]\n`BBBBBBBB`\n[map specification]\n`map` 0 1 70475 `boss` 3 1 70484 `layered` 3 1 70487\n[/map specification]\n"
+            +"[start map]\n0 1\n[/start map]\n[boss map]\n3 1\n[/boss map]\n";
+        // 目标迷宫是第4段（index3），前面保留空段只为对齐原生 maze 序号。
+        string dungeon="[basis level]\n89\n[maze info]\n[maze info]\n[maze info]\n"+maze;
+        const string boss="[monster]\n70201 1 0 543 228 0 1 1 `[fixed]` `[boss]`\n[/monster]\n"
+            +"[ai character]\n56501 146 143 0 `[character]` `[normal]` 0 0\n[/ai character]\n";
+        const string stage="[passive object]\n69292 279 274 0\n[/passive object]\n";
+        LocalDungeonDefinition Parse(string layer,string connection="0 3858 -1")=>LocalDungeonCatalog.ParseDefinition(193,
+            dungeon.Replace("0 3858 -1",connection, StringComparison.Ordinal),
+            id=>id==70484?boss:id==70487?layer:"",code=>code==70201,3,true,code=>code==56501)!;
+        var definition=Parse(stage);var room=definition.Rooms.Single(r=>r.X==3&&r.Y==1);
+        Check.Equal(70484U,room.MapId);Check.Equal(70487U,room.CinematicLayer!.MapId);
+        Check.True(room.CinematicLayer.Monsters.IsEmpty&&room.CinematicLayer.PassiveObjectCodes.Contains(69292));
+        Check.True(!room.MapAliases.Contains(70487U));
+        Check.True(room.Monsters.Single() is {Code:70201,Type:3,Dummy:false,BlocksRoom:true});
+        Check.Throws<InvalidDataException>(()=>Parse(stage,"0 3857 -1"));
+        Check.Throws<InvalidDataException>(()=>Parse(stage+"[monster]\n70202 1 0 0 0 0 1 1 `[fixed]` `[normal]`\n[/monster]\n"));
+        Check.Throws<InvalidDataException>(()=>Parse(stage.Replace("69292","69293",StringComparison.Ordinal)));
+        return Task.CompletedTask;
+    }
+
+    private static Task Actual()
+    {
+        using var resources=new PvfResourceProvider(Path.Combine(Program.Root,"Data","Pvf","Script.pvf"),Path.Combine(Program.Root,"Data","Pvf","Client100Profile.json"));
+        var quests=new LocalQuestCatalog(resources);quests.Prepare();MainlineQuestResourceTests.ActualResources(quests);MainlineQuestionTests.ActualResources(quests);MainlineHuntSelectorTests.ActualResources(quests);
+        var towns=new LocalTownRoutes(resources);MainlineNpcRangeTests.ActualResources(quests,towns);
+        MainlineChildNpcRangeTests.ActualResources(quests,towns);
+        var catalog=new LocalDungeonCatalog(resources,quests);var definitions=catalog.PreparedDefinitions();
+        var noire=definitions.Single(d=>d.Id==239&&d.MazeIndex==2);
+        var noireRoom=noire.Rooms.Single(r=>r.MapId==70168);
+        Check.True(LocalNoireCinematic.SharedLayer(noire,noireRoom));Check.True(LocalNoireCinematic.Quest(quests.Get(3275)!));
+        Check.Equal(1,noireRoom.CinematicDestroys.Length);Check.Equal(426U,noireRoom.CinematicDestroys[0].Movie);
+        Check.Equal((byte)0,noireRoom.CinematicDestroys[0].Index);Check.True(noireRoom.CinematicDestroys[0].TriggerIndex is null);
+        var treant=definitions.Single(d=>d.Id==164&&d.MazeIndex==4&&d.QuestConnections.SetEquals([3498]));
+        var treantRoom=treant.Rooms.Single(r=>r.MapId==91638);
+        Check.True(LocalDungeonCombatRules.TreantBreedingRoom(treantRoom));
+        Check.Equal(8,treantRoom.Monsters.Length);
+        var guardQuest=quests.Get(3265)!;
+        Check.Equal(LocalQuestKind.ClearMap,guardQuest.Kind);Check.True(guardQuest.Data.SequenceEqual(new[]{70174}));
+        var guardDungeon=definitions.Single(d=>d.Id==154&&d.QuestConnections.Contains(3265));
+        var guardRoom=guardDungeon.Rooms.Single(r=>r.X==1&&r.Y==0);
+        Check.Equal(70138U,guardRoom.MapId);Check.True(guardRoom.MapAliases.SetEquals(new uint[]{70172,70173,70174}));
+        var guardActor=TownRouteCatalogTests.Character(49,3264);
+        guardActor=guardActor with {Gameplay=guardActor.Gameplay with {Initialized=true,Quests=guardActor.Gameplay.Quests with
+            {Active=ImmutableDictionary<ushort,LocalActiveQuest>.Empty.Add(3265,new(guardQuest.Hash,[1],ImmutableHashSet<string>.Empty))}}};
+        var guardOwner=Guid.NewGuid();var guardAssets=new LocalAssetsSnapshot(guardOwner,1,guardActor.Id,guardActor.Revision,[]);
+        var guardRun=new LocalDungeonState(guardOwner,1,guardActor.Id,LocalDungeonPhase.Ready,5,[154],guardDungeon){Room=guardRoom,RunId=Guid.NewGuid()};
+        Check.Equal(1U,LocalDungeonCombatRules.AdvanceRoom(guardActor,guardAssets,guardRun,guardDungeon.Start,quests).Gameplay.Quests.Active[3265].Remaining[0]);
+        var guardCleared=LocalDungeonCombatRules.AdvanceRoom(guardActor,guardAssets,guardRun,guardRoom,quests);
+        Check.Equal(0U,guardCleared.Gameplay.Quests.Active[3265].Remaining[0]);
+        Check.Equal(1,guardCleared.Gameplay.Quests.Active[3265].Receipts.Count);
+        Check.Equal(1,LocalDungeonCombatRules.AdvanceRoom(guardCleared,guardAssets,guardRun,guardRoom,quests).Gameplay.Quests.Active[3265].Receipts.Count);
+        // 674/675 pin 勇士(2) in the hunt row and in [dungeon info]; the row is a minimum,
+        // so 王者(3) also counts while 普通/冒险 stay rejected.
+        foreach(var (id,data) in new (ushort,int[])[]{
+            (674,[163,2,63021,1,163,2,59018,1,163,2,59046,1]),(675,[82,2,61710,1,82,2,56503,1,82,2,56502,1])})
+        {
+            var difficultyQuest=quests.Get(id)!;
+            Check.True(difficultyQuest.UnsupportedReason is null,id+": "+(difficultyQuest.UnsupportedReason??"null"));
+            Check.Equal(LocalQuestKind.HuntMonster,difficultyQuest.Kind);
+            Check.True(difficultyQuest.Data.SequenceEqual(data),string.Join(",",difficultyQuest.Data));
+            Check.Equal(data[0],difficultyQuest.DestinationDungeons.Single());
+            var difficultyActor=TownRouteCatalogTests.Character(100) with {Gameplay=LocalGameplayProfile.Empty with {Initialized=true,
+                Quests=LocalQuestState.Empty with {Active=ImmutableDictionary<ushort,LocalActiveQuest>.Empty.Add(id,
+                    new(difficultyQuest.Hash,ImmutableArray.Create(1U,1U,1U),ImmutableHashSet<string>.Empty))}}};
+            var difficultyAssets=new LocalAssetsSnapshot(Guid.NewGuid(),1,difficultyActor.Id,difficultyActor.Revision,[]);
+            foreach(int difficulty in new[]{2,3})
+                Check.Equal(0U,LocalQuestsRules.AdvanceDungeon(difficultyActor,difficultyAssets,
+                    new($"difficulty-{id}-{difficulty}",data[0],LocalQuestDungeonEventKind.MonsterKilled,data[2],Difficulty:difficulty),quests)
+                    .Gameplay.Quests.Active[id].Remaining[0]);
+            foreach(int difficulty in new[]{0,1})
+                Check.True(ReferenceEquals(difficultyActor,LocalQuestsRules.AdvanceDungeon(difficultyActor,difficultyAssets,
+                    new($"below-{id}-{difficulty}",data[0],LocalQuestDungeonEventKind.MonsterKilled,data[2],Difficulty:difficulty),quests)));
+        }
+        QuestDungeonCompletionTests.MixedActualResources(quests,catalog);
+        Check.True(definitions.Select(d=>d.Id).Distinct().Count()>100);Check.True(definitions.Length>300&&definitions.Length<=4096);
+        foreach(uint id in new uint[]{14,15,17,21,31,80,310,291100268,100000325})Check.True(definitions.Any(d=>d.Id==id));
+        Check.True(definitions.Any(d=>d.Id==190&&d.QuestConnections.Contains(3838)));
+        // I-0122：能源熔炉(193) maze3 Boss 房(3,1) 的剧情舞台层70487：钢铁意志-耐梅盖特
+        // 死亡后客户端切层播放电影2710（quest3858 [look cinematic]）。
+        var brazier=definitions.Single(d=>d.Id==193&&d.MazeIndex==3);
+        var brazierRoom=brazier.Rooms.Single(r=>r.X==3&&r.Y==1);
+        Check.Equal(70484U,brazierRoom.MapId);
+        Check.Equal(70487U,brazierRoom.CinematicLayer!.MapId);
+        Check.True(brazierRoom.CinematicLayer.Monsters.IsEmpty);
+        Check.True(!brazierRoom.MapAliases.Contains(70487U));
+        Check.True(brazierRoom.Monsters.Any(m=>m is {Code:70201,Type:3,Dummy:false,BlocksRoom:true}));
+        var brazierMovie=quests.Get(3858)!;
+        Check.True(brazierMovie.DungeonCinematicTarget is {Movie:2710,Map:70487});
+        Check.True(LocalDungeonNavigation.Scenes(LocalDungeonNavigation.OrderedRooms(brazier)).Any(r=>r.MapId==70487U));
+        Check.True(definitions.SelectMany(d=>d.Rooms).SelectMany(r=>r.Monsters).Any(m=>m.Level==100));
+        var ordinary=definitions.Where(d=>d.UsesOrdinaryRewards).ToArray();
+        var destructionSong=definitions.Single(d=>d.Id==100002476);
+        var cinematicRoom=destructionSong.Rooms.Single(room=>room.MapId==100003288);
+        Check.True(cinematicRoom.Monsters.Single().Code==109013068&&!cinematicRoom.Monsters[0].BlocksRoom);
+        var anton=definitions.Single(d=>d.Id==233);
+        Check.Equal((byte)1,anton.MazeIndex);Check.True(anton.QuestConnections.SetEquals([3778]));
+        Check.True(anton.Rooms.Select(room=>room.MapId).ToHashSet().SetEquals(new uint[]{310064,310065}));
+        Check.Equal((byte)2,anton.Difficulty);Check.True(!anton.UsesOrdinaryRewards&&!anton.DisableExperience);
+        var antonQuest=quests.Get(3778)!;Check.Equal(LocalQuestKind.ClearMap,antonQuest.Kind);
+        var actor=TownRouteCatalogTests.Character(84,3777);
+        actor=actor with {Gameplay=actor.Gameplay with {Initialized=true,Quests=actor.Gameplay.Quests with
+            {Active=ImmutableDictionary<ushort,LocalActiveQuest>.Empty.Add(3778,new(antonQuest.Hash,[1],ImmutableHashSet<string>.Empty))}}};
+        Check.Equal(anton,catalog.GetForCharacter(28,233,actor,3778,[3778],0));
+        // 客户端剧情入场包发送 difficulty=0；固定难度2的任务迷宫按 hint 命中固定难度进入。
+        Check.Equal(anton,anton.SelectEnterDifficulty(3778,0));
+        Check.Equal(anton,anton.SelectEnterDifficulty(3778,2));
+        Check.True(anton.SelectEnterDifficulty(9999,0) is null);
+        Check.True(anton.SelectEnterDifficulty(3778,1) is null);
+        var target=anton.Rooms.Single(room=>LocalDungeonCombatRules.RoomMaps(room).Contains(310065U));
+        var owner=Guid.NewGuid();var account=new LocalAccountSnapshot("local",owner,1,LocalEntryPhase.TownReady,[actor],actor);
+        var assets=new LocalAssetsSnapshot(owner,1,actor.Id,actor.Revision,[]);
+        var antonRun=new LocalDungeonState(owner,1,actor.Id,LocalDungeonPhase.Ready,20,[233],anton){Room=target,RunId=Guid.NewGuid()};
+        Check.Equal(0U,LocalDungeonCombatRules.AdvanceRoom(actor,assets,antonRun,target,quests).Gameplay.Quests.Active[3778].Remaining[0]);
+        var noItems=LocalQuestDrops.Plan(account,assets,antonRun,"difficulty2",target.Monsters[0].Code,1,quests,null);
+        Check.True(noItems.Grants.IsEmpty&&noItems.Receipt is null);
+
+        Check.Equal(ordinary.Length,ordinary.Select(d=>(d.Id,d.MazeIndex)).Distinct().Count());
+        // Ruby Curse 按 ResourceVariant 区分同一迷宫的不同资源；共享迷宫约束只看同一变体。
+        foreach(var shared in definitions.GroupBy(d=>(d.Id,d.MazeIndex,d.ResourceVariant)).Where(g=>g.Count()>1))
+            Check.True(shared.All(d=>!d.UsesOrdinaryRewards)&&shared.Select(d=>d.ResourceHash).Distinct().Count()==1,
+                "Only advancement quest qualifications may share an identical frozen maze: "+
+                string.Join(" | ",shared.Select(d=>$"id={d.Id} maze={d.MazeIndex} diff={d.Difficulty} ord={d.UsesOrdinaryRewards} quests=[{string.Join(",",d.QuestConnections)}] hash={d.ResourceHash[..Math.Min(8,d.ResourceHash.Length)]}")));
+        Check.True(catalog.UnavailableMainlineMazes.All(issue=>issue.Dungeon is 45 or 233 or 517),
+            "Matched PVF introduced an unexpected mainline resource gap");
+        Check.True(ordinary.Where(d=>d.Id<100000000||d.Id==100000325).All(d=>d.Difficulty==0));
+        var items=new LocalPvfItemTemplates(resources);
+        items.Prepare(quests.All.SelectMany(q=>q.DropRules).Select(r=>r.Template).Distinct());
+        MainlineQuestDropTests.ActualResources(quests,items);
+        var drops=new LocalDungeonDropCatalog(resources,items);drops.Prepare(definitions);
+        Check.True(drops.PreparedLevels.Contains(100));
+        var paid=new LocalDungeonPaidCardRewardCatalog(resources,items);paid.Prepare(definitions);
+        GhentActual(resources,catalog,drops,paid);
+        MemoryLandActual(resources,catalog,drops,paid);
+        File.WriteAllText(Path.Combine(Program.Work,"mainline-coverage.json"),JsonSerializer.Serialize(new
+        {
+            Dungeons=definitions.Select(d=>d.Id).Distinct().Order(),Mazes=definitions.Select(d=>(d.Id,d.MazeIndex)).Distinct().Count(),QualifiedDefinitions=definitions.Length,
+            Rooms=definitions.GroupBy(d=>(d.Id,d.MazeIndex)).Sum(g=>g.First().Rooms.Length),Levels=drops.PreparedLevels,Issues=catalog.UnavailableMainlineMazes,
+            UnsupportedQuests=quests.All.Where(q=>q.UnsupportedReason is not null).Select(q=>new{q.Id,q.UnsupportedReason}),
+            ClientUI="NOT_OBSERVED"
+        },new JsonSerializerOptions{WriteIndented=true}));
+        return Task.CompletedTask;
+    }
+}

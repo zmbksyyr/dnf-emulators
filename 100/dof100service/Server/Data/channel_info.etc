@@ -1,0 +1,166 @@
+[dungeon]
+  `[deathtower]` `亡者峡谷`
+[/dungeon]
+[dungeon]
+  `[mirror_arad]` `镜像阿拉德`
+[/dungeon]
+[dungeon]
+  `[ispin_island]` `皇都`
+[/dungeon]
+[dungeon]
+  `[eaton_industrial]` `伊顿工业区`
+[/dungeon]
+[dungeon]
+  `[sujue]` `虚祖`
+[/dungeon]
+[dungeon]
+  `[central_park]` `中央公园`
+[/dungeon]
+[dungeon]
+  `[north_bel_myre]` `贝尔玛尔公国北部`
+[/dungeon]
+[dungeon]
+  `[south_bel_myre]` `贝尔玛尔公国南部`
+[/dungeon]
+[dungeon]
+  `[pennes_kingdom]` `暗精灵王国`
+[/dungeon]
+[dungeon]
+  `[none]` `传统决斗场 - 新手`
+[/dungeon]
+[dungeon]
+  `[none]` `传统决斗场 - 初级`
+[/dungeon]
+[dungeon]
+  `[none]` `传统决斗场 - 中级`
+[/dungeon]
+[dungeon]
+  `[none]` `传统决斗场 - 高级`
+[/dungeon]
+[dungeon]
+  `[none]` `传统决斗场 - 至尊`
+[/dungeon]
+[dungeon]
+  `[none]` `自由练习场`
+[/dungeon]
+[dungeon]
+  `[none]` `无双决斗场`
+[/dungeon]
+[dungeon]
+  `[fiendwar]` `超时空漩涡`
+[/dungeon]
+[dungeon]
+  `[tag_tournament]` `帝国竞技场`
+[/dungeon]
+[dungeon]
+  `[new_harlem]` `哈林`
+[/dungeon]
+[dungeon]
+  `[normalfiend]` `超时空之战`
+[/dungeon]
+[dungeon]
+  `[Prey_Raid]` `伊希斯攻坚战`
+[/dungeon]
+[dungeon]
+  `[xian_village]` `五陵`
+[/dungeon]
+[dungeon]
+  `[evildom]` `再战魔界`
+[/dungeon]
+[dungeon]
+  `[evildom_war]` `魔界大战`
+[/dungeon]
+[dungeon]
+  `[abyssalskytower]` `沉入深渊的天空之城`
+[/dungeon]
+[dungeon]
+  `[oculus]` `洞察之眼`
+[/dungeon]
+[dungeon]
+  `[miang]` `云上长安`
+[/dungeon]
+[dungeon]
+  `[dark_dimension]` `冥域时空`
+[/dungeon]
+[dungeon]
+  `[siroco_raid]` `希洛克攻坚战`
+[/dungeon]
+[dungeon]
+  `[siroco_guide]` `希洛克攻坚战(单人)`
+[/dungeon]
+[dungeon]
+  `[MTRangeOfExile]` `流放者山脉`
+[/dungeon]
+[dungeon]
+  `[night_revelation]` `启示之夜`
+[/dungeon]
+[dungeon]
+  `[black_purgatory]` `黑鸦之境`
+[/dungeon]
+[dungeon]
+  `[ozma_raid]` `奥兹玛攻坚战`
+[/dungeon]
+[dungeon]
+  `[ozma_raid_single]` `奥兹玛攻坚战(单人)`
+[/dungeon]
+[dungeon]
+  `[ilrustrea]` `永恒大陆`
+[/dungeon]
+[dungeon]
+  `[empire_de_los]` `德洛斯帝国`
+[/dungeon]
+[dungeon]
+  `[flying_ship]` `飞空艇`
+[/dungeon]
+[server] 1
+1 `亡者峡谷` 11 `[deathtower]` 0 0 0 0 0 0 100 0 0 0 0 ``
+3 `镜像阿拉德` 22 `[mirror_arad]` 0 0 0 0 0 0 100 0 0 0 0 ``
+4 `镜像阿拉德` 22 `[mirror_arad]` 0 0 0 0 0 0 100 0 0 0 0 ``
+5 `镜像阿拉德` 22 `[mirror_arad]` 0 0 0 0 0 0 100 0 0 0 0 ``
+6 `镜像阿拉德` 22 `[mirror_arad]` 0 0 0 0 0 0 100 0 0 0 0 ``
+7 `镜像阿拉德` 22 `[mirror_arad]` 0 0 0 0 0 0 100 0 0 0 0 ``
+8 `皇都` 22 `[ispin_island]` 0 0 0 0 0 0 100 0 0 0 0 ``
+9 `皇都` 22 `[ispin_island]` 0 0 0 0 0 0 100 0 0 0 0 ``
+10 `伊顿工业区` 22 `[eaton_industrial]` 0 0 0 0 0 0 100 0 0 0 0 ``
+11 `虚祖` 22 `[sujue]` 0 0 0 0 0 0 100 0 0 0 0 ``
+15 `伊顿工业区` 22 `[eaton_industrial]` 0 0 0 0 0 0 100 0 0 0 0 ``
+20 `伊顿工业区` 22 `[eaton_industrial]` 0 0 0 0 0 0 100 0 0 0 0 ``
+24 `中央公园` 22 `[central_park]` 0 0 0 0 0 0 100 0 0 0 0 ``
+28 `贝尔玛尔公国北部` 22 `[north_bel_myre]` 0 0 0 0 0 0 100 0 0 0 0 ``
+19 `贝尔玛尔公国南部` 22 `[south_bel_myre]` 0 0 0 0 0 0 100 0 0 0 0 ``
+30 `贝尔玛尔公国南部` 22 `[south_bel_myre]` 0 0 0 0 0 0 100 0 0 0 0 ``
+31 `暗精灵王国` 22 `[pennes_kingdom]` 0 0 0 0 0 0 100 0 0 0 0 ``
+32 `暗精灵王国` 22 `[pennes_kingdom]` 0 0 0 0 0 0 100 0 0 0 0 ``
+33 `贝尔玛尔公国北部` 22 `[north_bel_myre]` 0 0 0 0 0 0 100 0 0 0 0 ``
+34 `贝尔玛尔公国南部` 22 `[south_bel_myre]` 0 0 0 0 0 0 100 0 0 0 0 ``
+35 `镜像阿拉德` 22 `[mirror_arad]` 0 0 0 0 0 0 100 0 0 0 0 ``
+39 `传统决斗场 - 新手` 34 `[none]` 0 0 0 0 0 50 100 0 0 0 0 ``
+40 `传统决斗场 - 初级` 34 `[none]` 0 0 0 0 0 50 100 0 0 0 0 ``
+41 `传统决斗场 - 中级` 34 `[none]` 0 0 0 0 0 50 100 0 0 0 0 ``
+42 `传统决斗场 - 高级` 34 `[none]` 0 0 0 0 0 50 100 0 0 0 0 ``
+43 `传统决斗场 - 至尊` 34 `[none]` 0 0 0 0 0 50 100 0 0 0 0 ``
+251 `自由练习场` 13 `[none]` 0 0 0 0 0 50 100 0 0 0 0 ``
+252 `无双决斗场` 8 `[none]` 0 0 0 0 0 50 100 0 0 0 0 ``
+45 `超时空漩涡` 45 `[fiendwar]` 0 0 0 0 0 0 100 0 0 0 0 ``
+49 `帝国竞技场` 39 `[tag_tournament]` 0 0 0 0 0 0 100 0 0 0 0 ``
+150 `哈林` 22 `[new_harlem]` 0 0 0 0 0 0 100 0 0 0 0 ``
+52 `超时空之战` 51 `[normalfiend]` 0 0 0 0 0 0 100 0 0 0 0 ``
+50 `伊希斯攻坚战` 50 `[Prey_Raid]` 0 0 0 0 0 0 100 0 0 0 0 ``
+55 `五陵` 56 `[xian_village]` 0 0 0 0 0 0 100 0 0 0 0 ``
+57 `再战魔界` 53 `[evildom]` 0 0 0 0 0 0 100 0 0 0 0 ``
+62 `魔界大战` 54 `[evildom_war]` 0 0 0 0 0 0 100 0 0 0 0 ``
+64 `沉入深渊的天空之城` 62 `[abyssalskytower]` 0 0 0 0 0 0 100 0 0 0 0 ``
+65 `洞察之眼` 63 `[oculus]` 0 0 0 0 0 0 100 0 0 0 0 ``
+69 `云上长安` 69 `[miang]` 0 0 0 0 0 0 100 0 0 0 0 ``
+167 `冥域时空` 71 `[dark_dimension]` 0 0 0 0 0 0 100 0 0 0 0 ``
+67 `希洛克攻坚战` 67 `[siroco_raid]` 0 0 0 0 0 0 100 0 0 0 0 ``
+68 `希洛克攻坚战(单人)` 68 `[siroco_guide]` 0 0 0 0 0 0 100 0 0 0 0 ``
+71 `流放者山脉` 72 `[MTRangeOfExile]` 0 0 0 0 0 0 100 0 0 0 0 ``
+72 `启示之夜` 74 `[night_revelation]` 0 0 0 0 0 0 100 0 0 0 0 ``
+73 `黑鸦之境` 73 `[black_purgatory]` 0 0 0 0 0 0 100 0 0 0 0 ``
+76 `奥兹玛攻坚战` 76 `[ozma_raid]` 0 0 0 0 0 0 100 0 0 0 0 ``
+78 `奥兹玛攻坚战(单人)` 78 `[ozma_raid_single]` 0 0 0 0 0 0 100 0 0 0 0 ``
+80 `永恒大陆` 75 `[ilrustrea]` 0 0 0 0 0 0 100 0 0 0 0 ``
+180 `德洛斯帝国` 22 `[empire_de_los]` 0 0 0 0 0 0 100 0 0 0 0 ``
+181 `飞空艇` 22 `[flying_ship]` 0 0 0 0 0 0 100 0 0 0 0 ``
+[/server]

@@ -1,0 +1,137 @@
+using System.Collections.Immutable;
+using System.Text.Json;
+
+namespace Serve100.Game;
+
+// A dungeon clear and its stage mail share the death commit. Normal and guide
+// boards have separate map sets, and never grant permissions to one another.
+public sealed record LocalOzmaRun
+{
+    public const uint Fork=400001551,Terror=400001552,Tower=400001554,Throne=400001555;
+    public bool Normal {get;init;}
+    public ImmutableHashSet<uint> Cleared {get;init;}=ImmutableHashSet<uint>.Empty;
+    public byte Phase=>Cleared.Contains(Normal?100000601u:Terror)?(byte)1:(byte)0;
+    public bool Finished=>Normal?Cleared.Any(IsThrone):Cleared.Contains(Throne);
+    public static bool IsThrone(uint id)=>id is >=100000610 and <=100000612;
+    public static bool StageReward(uint id)=>id is Terror or Throne or 100000601||IsThrone(id);
+    public int AuxiliaryReset {get;init;}
+    public Guid LastRun {get;init;}
+    public static string Key(Guid run)=>$"ozma-guide:clear:v1:{run:N}";
+    private static readonly uint[] Maps=[Fork,Terror,Tower,Throne];
+    private static readonly uint[] NormalMaps=Enumerable.Range(100000592,21).Select(i=>(uint)i).ToArray();
+    public IEnumerable<uint> Available(int elapsed)=>(Normal?NormalMaps:Maps).Where(id=>Open(id,elapsed));
+    public int Limit=>Normal?(Phase==0?1800:1200):LocalRaidTimer.Duration;
+    public bool Open(uint id,int elapsed)=>elapsed>=0&&elapsed<Limit&&!Finished&&(Normal?NormalOpen(id,elapsed):id switch
+    {
+        Fork=>Phase==0&&!Cleared.Contains(Fork),
+        Terror=>Phase==0&&Cleared.Contains(Fork),
+        Tower=>Phase==0&&elapsed-AuxiliaryReset>=300,
+        Throne=>Phase==1&&Cleared.Contains(Fork),
+        _=>false
+    });
+
+    private bool NormalOpen(uint id,int elapsed)
+    {
+        if(Phase==1)return IsThrone(id)||id is 100000608 or 100000609&&!Cleared.Contains(id);
+        if(id==100000607)return elapsed-AuxiliaryReset>=300;
+        if(Cleared.Contains(id))return false;
+        return id switch
+        {
+            100000592 or 100000593 or 100000594 or 100000595=>!Cleared.Contains(100000596),
+            100000596=>Cleared.Contains(100000594),
+            100000602 or 100000604 or 100000605 or 100000606=>!Cleared.Contains(100000603),
+            100000603=>Cleared.Contains(100000604),
+            100000597 or 100000598 or 100000599 or 100000600=>Cleared.Contains(100000596)&&Cleared.Contains(100000603),
+            100000601=>Cleared.Contains(100000599),
+            _=>false
+        };
+    }
+
+    // ozma.etc CHECK ENTER DUNGEON is keyed by the actual exit MAP,
+    // not just the parent area or a client-supplied destination.
+    public bool CanSwitch(LocalDungeonState run,uint destination,int elapsed)
+    {
+        if(!Normal||run is not {Gate:LocalOzmaGuide.Gate,Phase:LocalDungeonPhase.Ready,DungeonCleared:false,
+            Definition:{} dungeon,Room:{} room,PartyMemberCount:1}||!Open(destination,elapsed))return false;
+        if(IsThrone(dungeon.Id))return destination is 100000608 or 100000609;
+        if(run.Death is not null||!run.InitializedRooms.Contains((room.X,room.Y))
+            ||room.Monsters.Any(m=>m.BlocksRoom)&&!run.ClearedRooms.Contains((room.X,room.Y)))return false;
+        return (dungeon.Id,room.MapId,destination) is
+            (100000592,100002960,100000593) or (100000592,100002966,100000594)
+            or (100000592,100002968,100000595) or (100000592,100002964,100000596)
+            or (100000597,100003126,100000598) or (100000597,100003130,100000599)
+            or (100000597,100003125,100000600) or (100000597,100003121,100000601)
+            or (100000602,100002250,100000604) or (100000602,100002247,100000605)
+            or (100000602,100002237,100000606) or (100000602,100002243,100000603);
+    }
+
+    public static uint Boss(uint dungeon)=>dungeon switch
+    {
+        Fork or 100000596=>109012547,Terror or 100000601=>109012541,Tower or 100000607=>109012561,
+        Throne or >=100000610 and <=100000612=>109010898,
+        100000593=>109012551,100000594=>109012549,100000595=>109012552,100000598=>109012545,
+        100000599=>109012543,100000600=>109012546,100000603=>109012554,100000604=>109012556,
+        100000605=>109012559,100000606=>109012560,100000608=>109012564,100000609=>109012570,_=>0
+    };
+    public static bool DeadBoss(LocalDungeonState run,LocalDungeonRoom room)
+    {
+        if(run.Definition is not {} map||map.BossX!=room.X||map.BossY!=room.Y||Boss(map.Id)==0)return false;
+        int first=LocalDungeonNavigation.ActorBase(run);
+        return room.Monsters.Select((m,i)=>(m,i)).Any(row=>row.m.Type==3&&!row.m.Dummy&&row.m.Code==Boss(map.Id)
+            &&run.DeadActors.Contains(checked((ushort)(first+row.i))));
+    }
+
+    public static (LocalRaidState Raid,LocalCharacter Character,LocalAssetsSnapshot Assets,long Mail) Complete(
+        LocalRaidState? raid,LocalDungeonState run,LocalCharacter character,LocalAssetsSnapshot assets,
+        string death,TimeProvider time)
+    {
+        if(raid is not {Timer:{Running:true} timer,ValidOzma:true}
+            ||run.Gate!=LocalOzmaGuide.Gate||run.Phase!=LocalDungeonPhase.Ready||run.CharacterId!=character.Id
+            ||run.RunId==Guid.Empty||run.Death!=null||!run.DungeonCleared||run.Definition is not {} map
+            ||run.Room is not {} room||!run.InitializedRooms.Contains((room.X,room.Y))
+            ||!DeadBoss(run,room)||!LocalDungeonCombatRules.RoomCleared(run,room)||!assets.Receipts.ContainsKey(death))
+            throw new InvalidDataException("Ozma guide requires a committed terminal room");
+        var elapsed=timer.Elapsed(time);
+        var key=Key(run.RunId);
+        if(!raid.Guide.Open(map.Id,elapsed)||assets.Receipts.ContainsKey(key)
+            ||raid.Guide.LastRun!=Guid.Empty&&!assets.Receipts.ContainsKey(Key(raid.Guide.LastRun)))
+            throw new InvalidDataException("Ozma guide stage unavailable or already cleared");
+        var progress=raid.Guide with {Cleared=raid.Guide.Cleared.Add(map.Id),LastRun=run.RunId,
+            AuxiliaryReset=map.Id is Tower or 100000607?elapsed:map.Id==100000601?0:raid.Guide.AuxiliaryReset};
+        long mail=0;
+        var now=time.GetUtcNow();
+        // Keep first-phase grants bound to the next *completed* raid slot.
+        // A second-phase timeout or disconnect can spend another ticket but
+        // must not mint a fresh first-phase mail for that slot.
+        string weekly=WeeklyKey(now,assets.Receipts.ContainsKey(WeeklyKey(now,1))?2:1);
+        string stageKey=weekly+":first";
+        if(progress.Normal&&assets.Receipts.ContainsKey(weekly))
+            throw new InvalidDataException("Ozma weekly clear limit reached");
+        if(StageReward(map.Id)&&(map.Id!=100000601||!assets.Receipts.ContainsKey(stageKey)))
+        {
+            if(map.OzmaRewards is not {} rewards||rewards.Dungeon!=map.Id||rewards.ResourceHash.Length!=64)
+                throw new InvalidDataException("Missing confirmed Ozma stage reward");
+            var delivery=LocalMailboxRules.Deliver(character.Id,character.Gameplay.Mailbox,key,
+                rewards.Plan(run.RunId),checked((uint)now.ToUnixTimeSeconds()));
+            if(!delivery.Created)throw new InvalidDataException("Duplicate Ozma reward");
+            mail=delivery.MailId;
+            character=character with {Gameplay=character.Gameplay with {Mailbox=delivery.Next}};
+        }
+        var input=JsonSerializer.Serialize(new{run.Owner,run.Epoch,run.CharacterId,run.RunId,Dungeon=map.Id,map.ResourceHash,
+            Raid=raid.Key,Previous=raid.Guide.LastRun,Death=death,RewardHash=map.OzmaRewards?.ResourceHash});
+        var result=JsonSerializer.Serialize(new{progress.Phase,progress.Finished,Elapsed=elapsed,MailId=mail});
+        var receipts=assets.Receipts.Add(key,new(key,input,result));
+        if(map.Id==100000601&&mail!=0)receipts=receipts.Add(stageKey,new(stageKey,input,result));
+        if(progress.Normal&&progress.Finished)receipts=receipts.Add(weekly,new(weekly,input,result));
+        if(map.Id==100000601)timer=new(time.GetTimestamp(),checked((uint)now.ToUnixTimeSeconds()),0);
+        return (raid with {Guide=progress,Timer=timer},character,assets with {Receipts=receipts},mail);
+    }
+
+    public static string WeeklyKey(DateTimeOffset now,int ordinal)
+    {
+        // Use the normal Ozma ticket's Saturday 06:00 server reset.
+        var local=now.ToOffset(TimeSpan.FromHours(8)).AddHours(-6);
+        var start=local.AddDays(-((7+(int)local.DayOfWeek-(int)DayOfWeek.Saturday)%7));
+        return FormattableString.Invariant($"ozma-normal:week:{start:yyyyMMdd}:{ordinal}");
+    }
+}

@@ -1,0 +1,31 @@
+{
+  "Schema": 1,
+  "Distribution": "SourceRepositoryWithExternalPvf",
+  "PVFSource": "Byte-identical copy of the matching client Script.pvf",
+  "Files": [
+    {
+      "Path": "channel_info.etc",
+      "IncludedInGit": true,
+      "Bytes": 5582,
+      "SHA256": "6AEF9B586E3E15979A68AB0D82357DE0A012F10793A0B98F07CFCEB188C1885F"
+    },
+    {
+      "Path": "Pvf/Script.pvf",
+      "IncludedInGit": false,
+      "Bytes": 300546005,
+      "SHA256": "4CA336BC122863B9FB17214243D11396AB28D59760ED286411A7A3A4F8962F7C"
+    },
+    {
+      "Path": "Pvf/sk.dat",
+      "IncludedInGit": true,
+      "Bytes": 1024,
+      "SHA256": "9AFB865E56D5AC5436EA9077327B985D83C92F087A37BC5C41F99ABF1BF46C13"
+    },
+    {
+      "Path": "Pvf/Client100Profile.json",
+      "IncludedInGit": true,
+      "Bytes": 1025,
+      "SHA256": "24DA3749BF8802C52B6E31CEE01EDF4C34459133BA8D915982010D92CD56ACAE"
+    }
+  ]
+}

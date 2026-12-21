@@ -1,0 +1,343 @@
+using System.Buffers.Binary;
+using System.Collections.Concurrent;
+using System.Net;
+using System.Net.Sockets;
+using System.Text;
+using Microsoft.Extensions.Logging.Abstractions;
+using Serve100.Game;
+using Serve100.Host;
+using Serve100.Infrastructure.Storage;
+using Serve100.Protocol;
+
+namespace Serve100.Tests;
+
+internal static class LocalChannelTests
+{
+    private const string Prefix="[dungeon]\n`[pvp]`\n`Synthetic duel`\n[/dungeon]\n";
+    private const string Town="19 `Synthetic town` 1 `[town]` 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 ``";
+    private const string Free="501 `Synthetic free` 13 `[pvp]` 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 ``";
+    // Distinct opaque fields catch off-by-one edits around the native min/max columns.
+    private const string Ranked="252 `Synthetic ranked` 8 `[pvp]` 1 2 3 4 5 50 90 8 9 10 11 ``";
+    private const string RankedPublished="252 `无双决斗场` 8 `[none]` 1 2 3 4 5 50 100 8 9 10 11 ``";
+    private static string Script=>Prefix+"[server] 1\n"+Town+"\n251 `Synthetic unused` 40 `[crack]` 0\n"+Free+"\n"+Ranked+"\n[/server]\n";
+    public static IEnumerable<(string,Func<Task>)> Cases()
+    {
+        yield return("Local channel catalog preserves confirmed ids and types and refuses invalid source rows",Catalog);
+        yield return("Published full channel catalog lists all confirmed rows with distinct actual endpoints",FullCatalog);
+        yield return("Evildom War channel 62 real TCP admits type 54 and serves the roster",EvildomWar);
+        yield return("Native channel script uses GBK labels, separate categories and real town and raid identities",NativeNames);
+        yield return("Local channel directory has independent fixed byte fields and distinct actual ports",DirectoryBytes);
+        yield return("Local channel endpoints reject duplicate configured ports",EndpointConfiguration);
+        yield return("Local legacy501 configuration preserves endpoint and rejects ambiguous aliases",LegacyConfiguration);
+        yield return("Real TCP legacy501 configuration starts published251 listener only",LegacyEndpoint);
+        yield return("Real TCP local channel endpoints retain their identities and disposal releases every listener",Endpoints);
+    }
+
+    private static Task Catalog()
+    {
+        var catalog=LocalChannelCatalog.Parse(Script);
+        Check.True(catalog.Entries.Select(c=>(c.Id,c.Type)).SequenceEqual(new (ushort,byte)[]{(19,22),(251,13),(252,8)}));
+        Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+        string published=Encoding.GetEncoding(936).GetString(catalog.ChannelScript);
+        Check.Equal("[dungeon]\n  `[south_bel_myre]` `贝尔玛尔公国南部`\n[/dungeon]\n[dungeon]\n  `[none]` `自由练习场`\n[/dungeon]\n[server]\n0\n"
+            +Town.Replace("19 `Synthetic town` 1 `[town]`","19 `贝尔玛尔公国南部` 22 `[south_bel_myre]`",StringComparison.Ordinal)+"\n"
+            +Free.Replace("501 `Synthetic free` 13 `[pvp]`","251 `自由练习场` 13 `[none]`",StringComparison.Ordinal)+"\n"+RankedPublished+"\n[/server]\n",published);
+        // Independently read the native level columns; the old 50..90 row must
+        // reject level100 while the published row admits both supported edges.
+        var fields=published.Split('\n').Single(line=>line.StartsWith("252 ",StringComparison.Ordinal))
+            .Split("`[none]`",StringSplitOptions.None)[1].Split(' ',StringSplitOptions.RemoveEmptyEntries);
+        int minimum=int.Parse(fields[5]),maximum=int.Parse(fields[6]);
+        int legacyMaximum=int.Parse(Ranked.Split("`[pvp]`",StringSplitOptions.None)[1]
+            .Split(' ',StringSplitOptions.RemoveEmptyEntries)[6]);
+        Check.True(100>legacyMaximum && 50>=minimum && 50<=maximum && 100>=minimum && 100<=maximum);
+        Check.True(49<minimum && 101>maximum);
+        Check.Bytes(catalog.ChannelScript,LocalChannelCatalog.Parse(published).ChannelScript);
+        var mutable=catalog.ChannelScript;mutable[0]=0;Check.Equal((byte)'[',catalog.ChannelScript[0]);
+        foreach(string invalid in new[]{Script.Replace(Free+"\n","",StringComparison.Ordinal),
+            Script.Replace(Free,Free+"\n"+Free,StringComparison.Ordinal),
+            Script.Replace("13 `[pvp]`","8 `[pvp]`",StringComparison.Ordinal),
+            Script.Replace("8 `[pvp]`","15 `[pvp]`",StringComparison.Ordinal),
+            Script.Replace("1 `[town]`","8 `[town]`",StringComparison.Ordinal),
+            Script.Replace(Free,"501 malformed",StringComparison.Ordinal),
+            Script.Replace(Ranked,"252 `ranked` 8 `[pvp]`",StringComparison.Ordinal),
+            Script.Replace("50 90","50 bad",StringComparison.Ordinal),
+            Script.Replace("[/server]","",StringComparison.Ordinal),Script+"[server] 2\n[/server]\n"})
+            Check.Throws<InvalidDataException>(()=>LocalChannelCatalog.Parse(invalid));
+        string path=Path.Combine(Program.Work,"synthetic-channel-"+Guid.NewGuid().ToString("N")+".etc");
+        File.WriteAllText(path,Script,new UTF8Encoding(false));Check.Bytes(catalog.ChannelScript,LocalChannelCatalog.Read(path).ChannelScript);
+        File.WriteAllBytes(path,[0xFF]);Check.Throws<DecoderFallbackException>(()=>LocalChannelCatalog.Read(path));
+        Check.Throws<InvalidDataException>(()=>LocalChannelCatalog.Parse(new string('x',65537)));
+        return Task.CompletedTask;
+    }
+
+    private static Task NativeNames()
+    {
+        string source=Script.Replace("Synthetic town","<4::channel_info_dname_0>",StringComparison.Ordinal)
+            .Replace("Synthetic ranked","<chn_channel_info_045>",StringComparison.Ordinal);
+        var catalog=LocalChannelCatalog.Parse(source,includeOculus:true,includeRaids:true,includeTowns:true);
+        var bytes=catalog.ChannelScript;
+        Check.True(bytes.AsSpan().IndexOf(Convert.FromHexString("B6B4B2ECD6AED1DB"))>=0);
+        Check.True(bytes.AsSpan().IndexOf(Convert.FromHexString("B0C2D7C8C2EAB9A5BCE1D5BD28B5A5C8CB29"))>=0);
+        Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+        string text=Encoding.GetEncoding(936,EncoderFallback.ExceptionFallback,DecoderFallback.ExceptionFallback).GetString(bytes);
+        Check.True(!text.Contains("#ch.",StringComparison.Ordinal)&&!text.Contains("<",StringComparison.Ordinal));
+        Check.Equal(12,catalog.Entries.Count);
+        var primary=text.Split('\n').Single(line=>line.StartsWith("19 ",StringComparison.Ordinal));
+        var levels=primary.Split("`[south_bel_myre]`",StringSplitOptions.None)[1].Split(' ',StringSplitOptions.RemoveEmptyEntries);
+        Check.Equal("0",levels[5]);Check.Equal("100",levels[6]);
+        var complete=catalog.Directory(id=>10000+id);
+        Check.Bytes(ChannelDirectoryPackets.Directory([new(19,10019)]),
+            catalog.Directory(id=>id==19?10019:throw new InvalidOperationException("Unexpected initial port"),localStartup:true));
+        Check.Bytes(complete,catalog.Directory(id=>10000+id));
+        var options=new ServerOptions();
+        options.ConfigureLocalGameChannels(true,true);
+        Check.Equal(10069,options.AdditionalGameChannels[LocalChannelCatalog.WeiyangId]);
+        var admission=LocalEntryPackets.Login(10069,catalog.Entries.Single(row=>row.Id==69).Type);
+        Check.Bytes(Convert.FromHexString("01010145"),admission.AsSpan(0,4).ToArray());
+        Check.Throws<ProtocolException>(()=>LocalEntryPackets.Login(10070,70));
+        foreach(var (id,type,name,category) in new (ushort,byte,string,string)[]{
+            (8,22,"皇都","ispin_island"),(24,22,"中央公园","central_park"),(150,22,"哈林","new_harlem"),
+            (69,69,"云上长安","miang"),
+            (63,63,"洞察之眼","oculus"),(67,67,"希洛克攻坚战","siroco_raid"),(68,68,"希洛克攻坚战(单人)","siroco_guide"),
+            (76,76,"奥兹玛攻坚战","ozma_raid"),(78,78,"奥兹玛攻坚战(单人)","ozma_raid_single")})
+        {
+            Check.True(catalog.Entries.Single(row=>row.Id==id).Type==type);
+            Check.True(text.Contains($"[dungeon]\n  `[{category}]` `{name}`\n[/dungeon]",StringComparison.Ordinal));
+            Check.True(text.Contains($"\n{id} `{name}` {type} `[{category}]` 0 0 0 0 0 {(type==22?0:100)} 100 ",StringComparison.Ordinal));
+        }
+        Check.Bytes(bytes,LocalChannelCatalog.Parse(text,includeOculus:true,includeRaids:true,includeTowns:true).ChannelScript);
+        return Task.CompletedTask;
+    }
+
+    private static Task FullCatalog()
+    {
+        var catalog=LocalChannelCatalog.Read(Path.Combine(Program.Root,"Data","channel_info.etc"),
+            includeOculus:true,includeRaids:true,includeTowns:true,publishAll:true);
+        Check.Equal(50,catalog.Entries.Count);
+        ushort[] expected=[1,3,4,5,6,7,8,9,10,11,15,20,24,28,19,30,31,32,33,34,35,39,40,41,42,43,
+            251,252,45,49,150,52,50,55,57,62,64,65,69,167,67,68,71,72,73,76,78,80,180,181];
+        Check.True(catalog.Entries.Select(row=>row.Id).SequenceEqual(expected));
+        Check.Equal((byte)22,catalog.Entries.Single(row=>row.Id==11).Type);
+        Check.Equal((byte)34,catalog.Entries.Single(row=>row.Id==39).Type);
+        Check.Equal((byte)69,catalog.Entries.Single(row=>row.Id==69).Type);
+        Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+        string text=Encoding.GetEncoding(936).GetString(catalog.ChannelScript);
+        Check.True(text.Contains("[dungeon]\n  `[sujue]` `虚祖`\n[/dungeon]",StringComparison.Ordinal));
+        Check.True(text.Contains("\n11 `虚祖` 22 `[sujue]` 0 0 0 0 0 0 100 0 0 0 0 ``\n",StringComparison.Ordinal));
+        Check.True(text.Contains("\n251 `自由练习场` 13 `[none]` 0 0 0 0 0 50 100 0 0 0 0 ``\n",StringComparison.Ordinal));
+        Check.Bytes(catalog.ChannelScript,LocalChannelCatalog.Parse(text,publishAll:true).ChannelScript);
+        byte[] directory=catalog.Directory(id=>10000+id);
+        Check.Equal(12+50*48,directory.Length);
+        Check.Equal(50u,BinaryPrimitives.ReadUInt32LittleEndian(directory.AsSpan(8)));
+        for(int index=0;index<50;index++)
+        {
+            int offset=12+index*48;
+            Check.Equal("#ch."+expected[index],Encoding.ASCII.GetString(directory,offset,20).TrimEnd('\0'));
+            Check.Equal(600u,BinaryPrimitives.ReadUInt32LittleEndian(directory.AsSpan(offset+20)));
+            Check.Equal(0u,BinaryPrimitives.ReadUInt32LittleEndian(directory.AsSpan(offset+24)));
+            Check.Equal((uint)(10000+expected[index]),BinaryPrimitives.ReadUInt32LittleEndian(directory.AsSpan(offset+44)));
+        }
+        var options=new ServerOptions{ChannelPort=7101,GamePort=11019};
+        options.ConfigureLocalGameChannels(includeRaids:true,includeTowns:true,includeCatalog:true);
+        Check.Equal(50,options.AdditionalGameChannels.Count+1);
+        Check.Equal(10501,options.AdditionalGameChannels[251]);
+        Check.Equal(10003,options.AdditionalGameChannels[3]);
+        Check.Equal(10011,options.AdditionalGameChannels[11]);
+        return Task.CompletedTask;
+    }
+
+    private static async Task EvildomWar()
+    {
+        var catalog=LocalChannelCatalog.Read(Path.Combine(Program.Root,"Data","channel_info.etc"),publishAll:true);
+        const int id=62;
+        Check.Equal((byte)54,catalog.Entries.Single(row=>row.Id==id).Type);
+        Check.True(Encoding.GetEncoding(936).GetString(catalog.ChannelScript)
+            .Contains("62 `魔界大战` 54 `[evildom_war]` ",StringComparison.Ordinal));
+        Check.Throws<ProtocolException>(()=>LocalEntryPackets.Login(10062,62));
+        var db=new SqliteStateStore(Path.Combine(Program.Work,"evildom-war.db"));
+        await db.InitializeLocalEntryAsync(default);
+        TcpServer? listener=null;
+        using var module=new LocalEntryModule(db,catalog.ChannelScript,()=>listener!.GamePort,catalog,
+            channel=>listener!.GameChannelPort(channel));
+        var sink=new MemorySink();
+        await using var server=new TcpServer(new(){ChannelPort=0,GamePort=0,AdditionalGameChannels=new(){[id]=0}},
+            RouteRegistry.Foundation(module.Routes(),preserveEntryEvidence:false),sink,NullLogger.Instance,
+            ()=>new GameSession(8,new ChannelEntryExecutor(new LocalEntryExecutor(db,new LocalEntryTests.SyntheticTemplates()))),module);
+        listener=server;
+        await server.StartAsync();
+        using var client=new Socket(AddressFamily.InterNetwork,SocketType.Stream,ProtocolType.Tcp);
+        var port=server.GameChannelPort(id);
+        await client.ConnectAsync(IPAddress.Loopback,port);
+        var login=await LocalEntryTests.ReadExpected(client,1,1,0);
+        Check.Bytes([1,1,1,54,1],login.Body[..5]);
+        Check.Equal((uint)port,BinaryPrimitives.ReadUInt32LittleEndian(login.Body.AsSpan(22)));
+        await LocalEntryTests.List(client);
+        Check.Equal(0,sink.Count("ConnectionFailure"));
+    }
+
+    private static Task DirectoryBytes()
+    {
+        // Independent synthetic plaintext: one server0, three rows, Fixed20 name,
+        // capacity/load U32, Fixed16 loopback, actual-port U32. No production builder for the expected bytes.
+        byte[] expected=Convert.FromHexString("010000000000000003000000"+
+            "2363682e3139000000000000000000000000000058020000000000003132372e302e302e310000000000000023270000"+
+            "2363682e3235310000000000000000000000000058020000000000003132372e302e302e310000000000000005290000"+
+            "2363682e3235320000000000000000000000000058020000000000003132372e302e302e31000000000000000c280000");
+        var catalog=LocalChannelCatalog.Parse(Script);
+        Check.Bytes(expected,catalog.Directory(id=>id switch {19=>10019,251=>10501,252=>10252,_=>throw new InvalidOperationException()}));
+        Check.Throws<ProtocolException>(()=>catalog.Directory(_=>0));
+        Check.Throws<ProtocolException>(()=>catalog.Directory(_=>65536));
+        Check.Throws<ProtocolException>(()=>ChannelDirectoryPackets.Directory([new(19,10019),new(19,10501)]));
+        return Task.CompletedTask;
+    }
+
+    private static Task EndpointConfiguration()
+    {
+        new ServerOptions{ChannelPort=0,GamePort=0,AdditionalGameChannels=new(){[251]=0,[252]=0}}.Validate();
+        foreach(var invalid in new[]{
+            new ServerOptions{ChannelPort=7001,GamePort=10019,AdditionalGameChannels=new(){[251]=10019}},
+            new ServerOptions{ChannelPort=7001,GamePort=10019,AdditionalGameChannels=new(){[251]=7001}},
+            new ServerOptions{ChannelPort=0,GamePort=0,AdditionalGameChannels=new(){[251]=10501,[252]=10501}},
+            new ServerOptions{ChannelPort=0,GamePort=0,AdditionalGameChannels=new(){[19]=0}}})
+            Check.Throws<InvalidOperationException>(invalid.Validate);
+        return Task.CompletedTask;
+    }
+
+    private static Task LegacyConfiguration()
+    {
+        foreach(int port in new[]{10501,12501,0})
+        {
+            var options=new ServerOptions{AdditionalGameChannels=new(){[501]=port,[63]=12063}};
+            options.Validate(); // The same initial validation as the real startup path.
+            options.ConfigureLocalGameChannels();
+            Check.True(!options.AdditionalGameChannels.ContainsKey(501));
+            Check.Equal(port,options.AdditionalGameChannels[251]);
+            Check.Equal(12063,options.AdditionalGameChannels[63]);
+            Check.Equal(3,options.AdditionalGameChannels.Count);
+            options.ConfigureLocalGameChannels();
+            Check.Equal(port,options.AdditionalGameChannels[251]);
+            Check.Equal(3,options.AdditionalGameChannels.Count);
+        }
+        var current=new ServerOptions{AdditionalGameChannels=new(){[251]=12501}};
+        current.ConfigureLocalGameChannels();Check.Equal(12501,current.AdditionalGameChannels[251]);
+        foreach(int port in new[]{10501,12501})
+        {
+            var ambiguous=new ServerOptions{AdditionalGameChannels=new(){[501]=10501,[251]=port}};
+            Check.Throws<InvalidOperationException>(ambiguous.ConfigureLocalGameChannels);
+            Check.Equal(2,ambiguous.AdditionalGameChannels.Count);
+            Check.Equal(10501,ambiguous.AdditionalGameChannels[501]);
+            Check.Equal(port,ambiguous.AdditionalGameChannels[251]);
+        }
+        Check.Throws<InvalidOperationException>(()=>new ServerOptions{AdditionalGameChannels=new(){[501]=10019}}.ConfigureLocalGameChannels());
+        return Task.CompletedTask;
+    }
+
+    private static async Task LegacyEndpoint()
+    {
+        using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var options=new ServerOptions{ChannelPort=0,GamePort=0,AdditionalGameChannels=new(){[501]=0}};
+        options.Validate();options.ConfigureLocalGameChannels();
+        var lifecycle=new IdentityLifecycle();var sink=new MemorySink();
+        await using var server=new TcpServer(options,new RouteRegistry([]),sink,NullLogger.Instance,
+            lifecycle:lifecycle,nativeChannelInformation:true);
+        await server.StartAsync(timeout.Token);
+        int[] ports=[server.ChannelPort,server.GamePort,server.GameChannelPort(251),server.GameChannelPort(252),server.GameChannelPort(63)];
+        Check.Equal(5,ports.Distinct().Count());
+        Check.Throws<InvalidOperationException>(()=>server.GameChannelPort(501));
+        using var client=new Socket(AddressFamily.InterNetwork,SocketType.Stream,ProtocolType.Tcp);
+        await client.ConnectAsync(IPAddress.Loopback,server.GameChannelPort(251),timeout.Token);
+        await IdentityReply(client,251,1,0,timeout.Token);
+        await server.DisposeAsync().AsTask().WaitAsync(timeout.Token);
+        Check.Equal(0,server.ActiveConnections);
+        foreach(int port in ports)
+        {
+            using var released=new Socket(AddressFamily.InterNetwork,SocketType.Stream,ProtocolType.Tcp);
+            released.Bind(new IPEndPoint(IPAddress.Loopback,port));
+        }
+        Check.Equal(0,sink.Count("ConnectionFailure"));
+    }
+
+    private sealed class IdentityLifecycle:IConnectionLifecycle,IFrameHandler
+    {
+        public ConcurrentDictionary<int,Guid> Opened { get; }=new();
+        public ConcurrentDictionary<Guid,bool> Closed { get; }=new();
+        public ValueTask OpenedAsync(TransportKind transport,RouteContext context,CancellationToken token)
+        {
+            if(transport!=TransportKind.Game)return ValueTask.CompletedTask;
+            Check.True(Opened.TryAdd(context.ChannelId,context.Session.Id));
+            return Reply(context,1,0,token);
+        }
+        public ValueTask ClosedAsync(TransportKind transport,GameSession session)
+        {
+            if(transport==TransportKind.Game)Closed.TryAdd(session.Id,!session.Snapshot.Active && session.Completion.IsCompleted);
+            return ValueTask.CompletedTask;
+        }
+        public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
+        {
+            Check.Equal(Opened[context.ChannelId],context.Session.Id);
+            await Reply(context,packet.Opcode,packet.Sequence,token);return new("SyntheticChannelIdentity");
+        }
+        private static ValueTask Reply(RouteContext context,ushort opcode,ushort sequence,CancellationToken token)
+        {
+            var body=new byte[4];BinaryPrimitives.WriteInt32LittleEndian(body,context.ChannelId);
+            return context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,opcode,sequence,body),token);
+        }
+    }
+
+    private static async Task Endpoints()
+    {
+        using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var lifecycle=new IdentityLifecycle();var sink=new MemorySink();
+        var routes=new RouteRegistry([new(new(TransportKind.Game,PacketDirection.ClientToServer,1,37),lifecycle)]);
+        await using var server=new TcpServer(new(){ChannelPort=0,GamePort=0,AdditionalGameChannels=new(){[251]=0,[252]=0}},
+            routes,sink,NullLogger.Instance,lifecycle:lifecycle);
+        var clients=new List<Socket>();
+        try
+        {
+            await server.StartAsync(timeout.Token);
+            int[] ids=[19,251,252];int[] ports=ids.Select(server.GameChannelPort).ToArray();
+            Check.Equal(server.GamePort,ports[0]);Check.Equal(4,ports.Append(server.ChannelPort).Distinct().Count());Check.True(ports.All(p=>p>0));
+            Check.Throws<InvalidOperationException>(()=>server.GameChannelPort(999));
+            byte[] directory=LocalChannelCatalog.Parse(Script).Directory(id=>server.GameChannelPort(id));
+            for(int index=0;index<ids.Length;index++)
+            {
+                Check.Equal((uint)ports[index],BinaryPrimitives.ReadUInt32LittleEndian(directory.AsSpan(12+index*48+44,4)));
+                var client=new Socket(AddressFamily.InterNetwork,SocketType.Stream,ProtocolType.Tcp){NoDelay=true};clients.Add(client);
+                await client.ConnectAsync(IPAddress.Loopback,ports[index],timeout.Token);
+                await IdentityReply(client,ids[index],1,0,timeout.Token);
+                byte[] request=PacketCodec.EncodeGame(PacketDirection.ClientToServer,1,37,7,[]);
+                int sent=0;
+                while(sent<request.Length)
+                {
+                    int count=await client.SendAsync(request.AsMemory(sent),SocketFlags.None,timeout.Token);
+                    Check.True(count>0);sent+=count;
+                }
+                await IdentityReply(client,ids[index],37,7,timeout.Token);
+            }
+            Check.Equal(3,lifecycle.Opened.Count);Check.Equal(3,lifecycle.Opened.Values.Distinct().Count());
+            await server.DisposeAsync().AsTask().WaitAsync(timeout.Token);
+            Check.Equal(0,server.ActiveConnections);Check.Equal(3L,server.ClosedConnections);
+            Check.Equal(3,lifecycle.Closed.Count);Check.True(lifecycle.Closed.Values.All(value=>value));
+            foreach(int port in ports.Append(server.ChannelPort))
+            {
+                using var released=new Socket(AddressFamily.InterNetwork,SocketType.Stream,ProtocolType.Tcp);
+                released.Bind(new IPEndPoint(IPAddress.Loopback,port));Check.True(true);
+            }
+            Check.Equal(0,sink.Count("ConnectionFailure"));
+        }
+        finally {timeout.Cancel();foreach(var client in clients)client.Dispose();}
+    }
+
+    private static async Task IdentityReply(Socket client,int channelId,ushort opcode,ushort sequence,CancellationToken token)
+    {
+        byte[] raw=new byte[WireRules.HeaderSize(TransportKind.Game,PacketDirection.ServerToClient)+4];int received=0;
+        while(received<raw.Length)
+        {
+            int count=await client.ReceiveAsync(raw.AsMemory(received),SocketFlags.None,token);
+            Check.True(count>0,"Channel endpoint closed before its identity reply");received+=count;
+        }
+        var reply=PacketCodec.Decode(raw,TransportKind.Game,PacketDirection.ServerToClient);
+        Check.Equal((byte)1,reply.Class);Check.Equal(opcode,reply.Opcode);Check.Equal(sequence,reply.Sequence);
+        Check.Equal(channelId,BinaryPrimitives.ReadInt32LittleEndian(reply.Body));
+    }
+}

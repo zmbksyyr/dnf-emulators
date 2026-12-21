@@ -1,0 +1,147 @@
+using Serve100.Protocol;
+
+namespace Serve100.Tests;
+
+internal static class SirocoPacketTests
+{
+    private const uint Start=0x60000000;
+    private static readonly LocalRaidMember Leader=new(735,"队长",9,0x25,100);
+
+    public static IEnumerable<(string,Func<Task>)> Cases()
+    {
+        yield return("Siroco guide opens the central gate, updates the selected actor and counts down without Ozma notices",Guide);
+        yield return("Siroco ordinary gates and guide branches reflect the current floor without crediting skipped nodes",Floors);
+        yield return("Siroco second phase closes the true coffins until available and stops its clock on victory",Second);
+        yield return("Siroco C654 accepts only bounded coffin damage and publishes a single N570 symbol",Damage);
+    }
+
+    private static HashSet<uint> Maps(params uint[] ids)=>new(ids);
+    private static Dictionary<int,int> Symbols(byte[] body)
+    {
+        var reader=new PacketReader(body);
+        Check.Equal((byte)89,reader.U8());
+        var symbols=new Dictionary<int,int>();
+        for(int i=0;i<89;i++)symbols.Add(reader.I32(),reader.I32());
+        reader.End();
+        return symbols;
+    }
+
+    private static Task Guide()
+    {
+        var cleared=Maps();
+        var open=Maps(100000387);
+        var start=LocalRaidPackets.SirocoNotices(new(Start,0),Leader,0,cleared,open,true,false,opening:true).ToArray();
+        Check.True(start.Select(row=>row.Opcode).SequenceEqual(new ushort[]{570,572,584,574,1330}));
+        var values=Symbols(start[0].Body);
+        Check.True(values.Where(row=>row.Value!=0).Select(row=>row.Key).SequenceEqual(new[]{107,204,205,206}));
+        Check.Bytes(Convert.FromHexString("001083E2F5050084E2F5050385E2F5050386E2F5050387E2F5050288E2F5050289E2F505028AE2F50502"+
+            "8BE2F505028CE2F505028DE2F505028EE2F505028FE2F5050290E2F5050291E2F5050292E2F5050200000000"),start[1].Body);
+        Check.Bytes([0,0x60,9,0,0],start[2].Body);
+        Check.Bytes([2,0,..new byte[14]],start[3].Body);
+        Check.Bytes([1,0xDF,2,..new byte[13]],start[4].Body);
+        Check.Equal(0,cleared.Count);
+
+        var inside=new LocalRaidClock(Start,264,100000387);
+        var entry=LocalRaidPackets.SirocoNotices(inside,Leader,0,cleared,open,true,false,entered:true,status:true).ToArray();
+        Check.True(entry.Select(row=>row.Opcode).SequenceEqual(new ushort[]{571,572,584,1330}));
+        Check.Bytes(Convert.FromHexString("0183E2F5050101DF02"),entry[0].Body);
+        Check.Bytes(Convert.FromHexString("83E2F505"),entry[1].Body[^4..]);
+        Check.Bytes([0,0x58,8,0,0],entry[2].Body);
+        Check.Bytes(start[4].Body,entry[3].Body);
+        var loaded=LocalRaidPackets.SirocoNotices(inside,Leader,0,cleared,open,true,false,status:true);
+        Check.True(loaded.Select(row=>row.Opcode).SequenceEqual(new ushort[]{572,584,1330}));
+        var expired=LocalRaidPackets.SirocoNotices(new(Start,2400),Leader,0,cleared,open,true,false).ToArray();
+        Check.True(expired.Select(row=>row.Opcode).SequenceEqual(new ushort[]{572,584}));
+        Check.Bytes(new byte[5],expired[1].Body);
+        Check.Throws<ProtocolException>(()=>LocalRaidPackets.SirocoNotices(inside,Leader,0,cleared,open,false,false));
+        Check.Throws<ProtocolException>(()=>LocalRaidPackets.SirocoNotices(inside with {CurrentDungeon=100000388},Leader,0,cleared,open,true,false));
+        Check.Throws<ProtocolException>(()=>LocalRaidPackets.SirocoNotices(new(Start,1),Leader,0,cleared,open,true,false,entered:true));
+        return Task.CompletedTask;
+    }
+
+    private static Task Floors()
+    {
+        var ordinary=LocalRaidPackets.SirocoNotices(new(Start,0),Leader,0,Maps(),Maps(100000231,100000232,100000233,100000234),
+            false,false,opening:true).ToArray();
+        Check.Bytes(Convert.FromHexString("0010E7E1F50500E8E1F50500E9E1F50500EAE1F50500"),ordinary[1].Body[..22]);
+        Check.Equal(0,Symbols(ordinary[0].Body)[204]);
+        var progress=LocalRaidPackets.SirocoNotices(new(Start,70),Leader,0,Maps(100000232),Maps(100000231,100000233,100000234),
+            false,false,changed:true).ToArray();
+        Check.Equal(1,Symbols(progress[0].Body)[204]);
+        Check.Equal((byte)3,progress[1].Body[11]);
+        foreach(uint route in new uint[]{0,1})
+        {
+            var next=LocalRaidPackets.SirocoNotices(new(Start,180),Leader,0,Maps(100000387,100000394),
+                Maps(100000395+route,100000397+route),true,false,changed:true).ToArray();
+            var values=Symbols(next[0].Body);
+            Check.Equal(2,values[201]);
+            Check.Equal((int)route,values[129]);
+            byte[] board=next[1].Body;
+            Check.Equal((byte)2,board[6]);
+            Check.Equal((byte)0,board[46+5*route]);
+            Check.Equal((byte)3,board[51-5*route]);
+        }
+        return Task.CompletedTask;
+    }
+
+    private static Task Second()
+    {
+        var second=LocalRaidPackets.SirocoNotices(new(Start,0),Leader,1,Maps(100000401),Maps(100000403),true,false,changed:true).ToArray();
+        Check.True(second.Select(row=>row.Opcode).SequenceEqual(new ushort[]{570,572,584,574}));
+        var symbols=Symbols(second[0].Body);
+        Check.Equal(4,symbols[201]);
+        Check.Equal(10000,symbols[226]);
+        Check.Bytes(Convert.FromHexString("010E93E2F5050094E2F5050395E2F5050396E2F50503"),second[1].Body[..22]);
+        Check.Bytes([0,0x60,9,0,0],second[2].Body);
+        Check.Bytes([2,1,..new byte[14]],second[3].Body);
+
+        var last=LocalRaidPackets.SirocoNotices(new(Start,165),Leader,1,Maps(100000403,100000409),Maps(100000414,100000415),
+            true,false,changed:true).ToArray();
+        Check.Equal(6,Symbols(last[0].Body)[201]);
+        Check.Bytes(Convert.FromHexString("9BE2F505019CE2F505019DE2F505019EE2F505009FE2F50500A0E2F50501"),last[1].Body[42..^4]);
+        var matching=LocalRaidPackets.SirocoNotices(new(Start,191),Leader,1,Maps(100000272),Maps(100000273,100000274),
+            false,false,changed:true).ToArray();
+        var forms=Symbols(matching[0].Body);
+        Check.Equal((0,1,2),(forms[221],forms[222],forms[223]));
+        Check.Equal(forms[221],forms[224]);
+        Check.Equal(1,forms[230]);
+        Check.Bytes(Convert.FromHexString("0DE2F505010EE2F505010FE2F50501"),matching[1].Body[42..57]);
+        foreach(bool single in new[]{true,false})
+        {
+            var result=LocalRaidPackets.SirocoNotices(new(Start,500),Leader,1,single?Maps(100000414,100000416,100000411):Maps(100000269),
+                Maps(),single,true,changed:true).ToArray();
+            Check.True(result.Select(row=>row.Opcode).SequenceEqual(new ushort[]{570,572}));
+            var values=Symbols(result[0].Body);
+            Check.Equal(0,values[226]);
+            Check.Equal(single?0:1,values[231]);
+            Check.Equal((byte)3,result[1].Body[46]);
+            if(!single)Check.Bytes(Convert.FromHexString("0DE2F505030EE2F505030FE2F50503"),result[1].Body[42..57]);
+        }
+        return Task.CompletedTask;
+    }
+
+    private static Task Damage()
+    {
+        var lethal=Convert.FromHexString("E30000001027000000");
+        foreach(int length in new[]{9,12,16})
+        {
+            var body=new byte[length];
+            lethal.CopyTo(body,0);
+            Check.Equal((227u,10000u),LocalRaidPackets.ReadSirocoDamage(body));
+            body[^1]=1;
+            Check.Throws<ProtocolException>(()=>LocalRaidPackets.ReadSirocoDamage(body));
+        }
+        Check.Equal((228u,1u),LocalRaidPackets.ReadSirocoDamage(Convert.FromHexString("E40000000100000000")));
+        Check.Equal((229u,5000u),LocalRaidPackets.ReadSirocoDamage(Convert.FromHexString("E50000008813000000")));
+        Check.Bytes(Convert.FromHexString("01E300000010270000"),LocalRaidPackets.SirocoDamage(227,10000));
+        foreach(int length in new[]{0,8,10,11,13,15,17})
+            Check.Throws<ProtocolException>(()=>LocalRaidPackets.ReadSirocoDamage(lethal.Concat(new byte[8]).Take(length).ToArray()));
+        foreach(var (symbol,damage) in new (uint,uint)[]{(225,1),(226,1),(230,1),(231,1),(227,0),(228,10001),(229,uint.MaxValue)})
+        {
+            var body=new PacketWriter().U32(symbol).U32(damage).U8(0).Bytes();
+            Check.Throws<ProtocolException>(()=>LocalRaidPackets.ReadSirocoDamage(body));
+            Check.Throws<ProtocolException>(()=>LocalRaidPackets.SirocoDamage(symbol,damage));
+        }
+        return Task.CompletedTask;
+    }
+}

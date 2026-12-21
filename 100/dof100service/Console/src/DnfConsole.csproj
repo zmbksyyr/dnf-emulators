@@ -1,0 +1,44 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    DNF100 控制台：启停服务端、进游戏、注册账号、打开网页 GM。
+    由仓库根目录的 BUILD.bat 发布成 dist\DNF控制台.exe（自带运行库的单文件，目标机器不用装 .NET）。
+  -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <UseWindowsForms>true</UseWindowsForms>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <!-- 程序集名用英文，BUILD.bat 发布后再改名成 DNF控制台.exe -->
+    <AssemblyName>DnfConsole</AssemblyName>
+    <RootNamespace>DnfConsole</RootNamespace>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Assets\app.ico</ApplicationIcon>
+    <!-- 控件全在代码里创建，不走设计器序列化 -->
+    <NoWarn>$(NoWarn);WFO1000</NoWarn>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <ApplicationDefaultFont>Microsoft YaHei UI, 9.75pt</ApplicationDefaultFont>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>true</SelfContained>
+    <PublishSingleFile>true</PublishSingleFile>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+    <SatelliteResourceLanguages>zh-Hans</SatelliteResourceLanguages>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    <!-- BUILD.bat 传入 日期_当天第几次编译，例如 20261216_3 -->
+    <InformationalVersion Condition="'$(InformationalVersion)'==''">dev</InformationalVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="..\..\Server\src\Serve100.Game\LocalDuelRoster.cs" Link="LocalDuelRoster.cs" />
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.9" />
+    <!-- 和服务端一样钉住新版 SQLite 原生库（旧版有安全公告） -->
+    <PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3" Version="2.1.13" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- 精简启动器（TCLS / 回环频道 / native-notify）编进控制台，payload 内嵌。 -->
+    <EmbeddedResource Include="MiniLauncher\native-notify-blocks.bin" LogicalName="MiniLauncher.NativeNotify.Blocks.bin" />
+    <!-- 原创壁纸和图标，由 Console\tools\Generate-Art.ps1 生成 -->
+    <EmbeddedResource Include="Assets\wallpaper.jpg" LogicalName="Assets.wallpaper.jpg" />
+    <EmbeddedResource Include="Assets\app-256.png" LogicalName="Assets.app-256.png" />
+  </ItemGroup>
+</Project>

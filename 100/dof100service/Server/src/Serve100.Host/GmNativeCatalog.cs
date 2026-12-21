@@ -1,0 +1,34 @@
+using System.IO.Compression;
+using System.Text.Json;
+
+namespace Serve100.Host;
+
+// Only the non-player catalog is cached. No arbitrary HTTP paths become local file names.
+internal static class GmNativeCatalog
+{
+    static IReadOnlyDictionary<string,JsonElement> data=new Dictionary<string,JsonElement>();
+    static IReadOnlyDictionary<int,JsonElement> dungeons=new Dictionary<int,JsonElement>();
+    internal static void Load(string root)
+    {
+        var rows=new Dictionary<string,JsonElement>(StringComparer.Ordinal);
+        foreach(var name in new[]{"dungeon-difficulty/catalog","dungeon-difficulty/details","drop-catalog","weiyang/catalog",
+            "creature-effects","skin-cards","equipment-options","quests","drop-preview"})
+        {
+            string path=Path.Combine(root,"GmCatalog",name.Replace('/','-')+".json.gz");
+            if(!File.Exists(path))continue;
+            try
+            {
+                using var file=File.OpenRead(path);
+                using var stream=new GZipStream(file,CompressionMode.Decompress);
+                using var doc=JsonDocument.Parse(stream);
+                rows[name]=doc.RootElement.Clone();
+            }
+            catch(Exception e) when(e is IOException or JsonException or InvalidDataException){Console.Error.WriteLine("GM 目录不可用 "+name);}
+        }
+        if(rows.TryGetValue("dungeon-difficulty/catalog",out var all)&&all.TryGetProperty("dungeons",out var list))
+            dungeons=list.EnumerateArray().DistinctBy(x=>x.GetProperty("id").GetInt32()).ToDictionary(x=>x.GetProperty("id").GetInt32());
+        data=rows;
+    }
+    internal static JsonElement? Get(string name)=>data.TryGetValue(name,out var value)?value:null;
+    internal static JsonElement? Dungeon(int id)=>dungeons.TryGetValue(id,out var value)?value:null;
+}

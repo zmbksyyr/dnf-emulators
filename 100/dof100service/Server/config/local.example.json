@@ -1,0 +1,19 @@
+{
+  "Gameplay": {
+    "LocalAccountEnabled": true,
+    "ClientDelegatedCombatEnabled": true,
+    "ExperienceMultiplier": 1,
+    "GmAccounts": ["local"],
+    "ChannelScript": "Data/channel_info.etc"
+  },
+  "Resources": {
+    "Pvf": "Data/Pvf/Script.pvf",
+    "ClientProfile": "Data/Pvf/Client100Profile.json",
+    "StrictContentPins": false
+  },
+  "Server": {
+    "AliasAddresses": ["127.0.0.2"],
+    "ChannelAddressWidth": 32,
+    "NativeGameCodec": true
+  }
+}

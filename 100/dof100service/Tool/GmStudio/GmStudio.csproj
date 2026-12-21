@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <OutputType>WinExe</OutputType>
+    <AssemblyName>GmStudio</AssemblyName>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <GmSdk Condition="'$(GmSdk)' == ''">$(MSBuildThisFileDirectory)..\..\..\_gm_extract\full\login</GmSdk>
+    <GmInstall Condition="'$(GmInstall)' == ''">$(MSBuildThisFileDirectory)..\..\..\service100</GmInstall>
+  </PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <Reference Include="Dnf100.Launcher.Core"><HintPath>$(GmInstall)\Dnf100.Launcher.Core.dll</HintPath></Reference>
+    <Reference Include="DNF100CN.GM"><HintPath>$(GmSdk)\DNF100CN.GM.dll</HintPath></Reference>
+    <Reference Include="DNF100CN.Pvf"><HintPath>$(GmSdk)\DNF100CN.Pvf.dll</HintPath></Reference>
+    <Reference Include="Microsoft.Data.Sqlite"><HintPath>$(GmSdk)\Microsoft.Data.Sqlite.dll</HintPath></Reference>
+    <Reference Include="SQLitePCLRaw.batteries_v2"><HintPath>$(GmSdk)\SQLitePCLRaw.batteries_v2.dll</HintPath></Reference>
+    <Reference Include="SQLitePCLRaw.core"><HintPath>$(GmSdk)\SQLitePCLRaw.core.dll</HintPath></Reference>
+    <Reference Include="SQLitePCLRaw.provider.e_sqlite3"><HintPath>$(GmSdk)\SQLitePCLRaw.provider.e_sqlite3.dll</HintPath></Reference>
+    <Content Include="$(GmSdk)\e_sqlite3.dll" CopyToOutputDirectory="PreserveNewest"/>
+    <Content Include="$(GmInstall)\GM-LICENSE.txt" CopyToOutputDirectory="PreserveNewest"/>
+  </ItemGroup>
+</Project>

@@ -1,0 +1,24 @@
+# 四大攻坚战协议对照
+
+对照《组队和团本联机源码》的 `work/multiplayer-runtime/` 与《100HY-S9A1 联机合并版》的 `Multiplayer/work/multiplayer-runtime/`。按相对路径逐文件比对 SHA-256，两边各有 162 个 C# 文件，内容全部相同。其中 `Raids/*.cs` 57 个、`Town*Raid*.cs` 7 个。两个包只算一份源码证据。
+
+C 表示客户端请求，N 表示服务端通知。状态按 S9A1 实际处理范围判定。「已接」限表中指定模式，「部分」列出可用分支，「仍缺」表示尚未接通对应业务。
+
+| 范围 | 状态 | 核心消息 | 本服行为与缺口 | 源码索引 |
+|---|---|---|---|---|
+| 单人建团与退团 | 已接 | C656、C1353、C650、C658、C657，N578、N585、N581、N574 | 希洛克 67/68、奥兹玛 76/78 支持建团、查队、入场资格、开战及离队。队号绑定当前选角。 | [LocalRaidModule](../../Server/src/Serve100.Host/LocalRaidModule.cs)、[LocalRaid](../../Server/src/Serve100.Game/LocalRaid.cs) |
+| 招募与重连 | 部分 | C825 → N743，C814 → N745，C659/661/662，C660 与 N823/2034 | 搜索只列本人未开战的团。仍缺跨玩家申请、全团列表 N577、候补名单 N579/580、分队、转让及掉线归队。 | `RaidApplication100`、`TownRaidLobby`、`RaidClient100Wire` |
+| 希洛克普通单人推进与引导 | 已接 | C15/16/37/45、C40/35，N570/571/572/574/584/1330 | 入口 190，普通逐门推进，引导走类型 0，首图 100000387。两阶段各 2400 秒，阵亡 20 秒后返回等待区。困难、小队与多人同步仍缺。 | [LocalSirocoRun](../../Server/src/Serve100.Game/LocalSirocoRun.cs)、[战况板](../../Server/src/Serve100.Protocol/LocalRaidPackets.Siroco.cs) |
+| 希洛克真理之棺 | 部分 | C654 → N570，C39 | 普通 100000269–100000271 对应符号 227–229，引导 100000411 对应 227。无贡献的控制怪移除需等累计伤害达 10000。未做跨队共享伤害和多轮形态轮换。 | [LocalSirocoDamage](../../Server/src/Serve100.Game/LocalSirocoDamage.cs)、`SiroccoFinalBattle100` |
+| 奥兹玛普通与引导 | 部分 | C15/16/37/45、C39，N570/571/572/583/584/2066 | 入口 196。已有两阶段路线、普通王座切支图与阶段邮件。N2066 发送初始理智值，仍缺完整理智变化、多人共享血量与小队模式。 | [LocalOzmaRun](../../Server/src/Serve100.Game/LocalOzmaRun.cs)、[战况板](../../Server/src/Serve100.Protocol/LocalRaidPackets.Progress.cs) |
+| 战况指令与分队显示 | 仍缺 | C1634 → N1786，N573/621 | 现有 N572 地图快照未覆盖地图标记、单图增量及分队复活币状态。 | `TownLateRaidBoard`、`LateRaidBoard100` |
+| 阶段演出、翻牌与竞拍 | 仍缺 | C651、N586/587/588，C1901、N2067/2068/2069 | 阶段奖励已走邮件。C650 附带的 N1448/1449 不能证明翻牌完成。参考包的奥兹玛竞拍需单独处理拍品、竞价和结算。 | `RaidRewardCards100Wire`、`TownRaidRewards`、`TownOzmaAuction` |
+| 普雷·伊希斯 | 仍缺 | C35/36，N22/23/24/570 | 参考频道 50、团本类型 3。仍缺登船、机翼编队、航线计时与到站入场。 | `TownPreyFlight`、`PreyFlightProjection100` |
+| 超时空漩涡 | 仍缺 | C1546，N1511–1518、N1542、N584 | 参考频道 45、团本类型 2。仍缺三路战场、敌军推进及首领轮次。已有的武器外观通知 N1546 与此请求方向不同。 | `FiendwarClient100Commands`、`FiendwarClient100Packets`、`FiendwarBattlefield` |
+| 四团本专用药剂 | 部分 | C44、N13 | 已按道具和地下城编号限制使用、扣除库存。普雷和漩涡的药剂规则不开放对应频道。 | [LocalRaidPotions](../../Server/src/Serve100.Game/LocalRaidPotions.cs)、[LocalPotionModule](../../Server/src/Serve100.Host/LocalPotionModule.cs) |
+
+## 验证范围
+
+12 月 18 日的成品服交接记录覆盖奥兹玛和希洛克引导首图。普雷和漩涡停在前置任务提示，频道与消息编号取自联机源码。希洛克后续路线依据本版 `etc/raid/siroco/siroco.etc` 和符号表。
+
+[希洛克两阶段测试](../../Server/tests/Serve100.Tests/LocalDungeonSettlementTests.SirocoRaid.cs) 用真实 PVF 与 SQLite 验证普通 18 次、引导 9 次地下城清除，包含回滚、重放和冷启动读取。[频道 68 回环 TCP 测试](../../Server/tests/Serve100.Tests/LocalEntryTests.Siroco.cs) 覆盖首图、转房、阵亡返回和退团。[协议用例](../../Server/tests/Serve100.Tests/SirocoPacketTests.cs) 覆盖包序和伤害字段。尚未验证客户端完整通关及演出。

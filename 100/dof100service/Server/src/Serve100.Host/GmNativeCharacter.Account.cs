@@ -1,0 +1,159 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+
+namespace Serve100.Host;
+
+internal static partial class GmNativeCharacter
+{
+    private const int LoveLimit=999;
+
+    private static void TouchInventory(Store s)
+    {
+        if(s.Execute("""
+            UPDATE native_inventory SET revision=revision+1,updated_utc=$p0
+            WHERE character_id=$c AND revision<9223372036854775807
+            """,s.Stamp)!=1)
+            throw new InvalidDataException("角色背包尚未初始化或版本已达上限。");
+    }
+
+    private static object Wedding(Store s)
+    {
+        var pair=s.Rows("""
+            SELECT w.couple_id,w.state,w.ring_level,w.ceremony_type,p.id,coalesce(p.name,w.virtual_partner_name)
+            FROM native_wedding_couple w
+            LEFT JOIN character p ON p.id=CASE WHEN w.first_char_id=$c THEN w.second_char_id ELSE w.first_char_id END
+            WHERE w.first_char_id=$c OR w.second_char_id=$c ORDER BY w.couple_id DESC LIMIT 1
+            """,r=>new {id=r.GetInt64(0),state=r.GetInt32(1),ring=r.GetInt32(2),type=r.GetInt32(3),
+                partner=r.IsDBNull(4)?(long?)null:r.GetInt64(4),name=r.IsDBNull(5)?null:r.GetString(5)}).FirstOrDefault();
+        var member=s.Rows("""
+            SELECT love_points,capsule_gage,capsule_owned,capsule_taken FROM native_wedding_member WHERE character_id=$c
+            """,r=>new {love=r.GetInt32(0),gage=r.GetInt32(1),owned=r.GetInt32(2),taken=r.GetInt32(3)}).FirstOrDefault();
+        int state=pair?.state??0;
+        return new
+        {
+            s.AccountId,s.CharacterId,coupleId=pair?.id,state,stateLabel=state==0?"单身":$"婚姻状态 {state}",
+            partnerCharacterId=pair?.partner,partnerName=pair?.name,partnerVirtual=pair is {partner:null,name:not null},
+            ceremonyType=pair?.type??0,ringLevel=pair?.ring??-1,lovePoints=member?.love??0,maxLovePoints=LoveLimit,
+            capsuleGage=member?.gage??0,capsuleMaxGage=10,capsuleOwned=member?.owned??0,capsuleTaken=member?.taken??0,
+            healingUntilUnix=(long?)s.Scalar("SELECT until_unix FROM native_wedding_healing WHERE character_id=$c")??0,
+            s.Revision,editable=true,online=false
+        };
+    }
+
+    private static object SetLove(Store s,JsonElement body)
+    {
+        long lovePoints=Integer(body,"lovePoints",0,LoveLimit);
+        TouchInventory(s);
+        s.Execute("""
+            INSERT INTO native_wedding_member(character_id,love_points) VALUES($c,$p0)
+            ON CONFLICT(character_id) DO UPDATE SET love_points=excluded.love_points
+            """,lovePoints);
+        return new {message="心意点已保存。",lovePoints};
+    }
+
+    private sealed record Contract(int Type,string? Name,int Term,int Tickets,int? TargetItem,int? DailyLimit,
+        Dictionary<string,int[]> Effects);
+
+    // 只取目录中的类型、道具与效果参数。到期时间一律由目标账号的 native_premium 读取。
+    private static readonly Contract[] Contracts=
+    [
+        new(1,null,30,1,9,null,new(){["[items]"]=[8,150,10,50],["[fatigue]"]=[25],["[coin]"]=[3]}),
+        new(3,null,51,1,11,null,new(){["[items]"]=[8,300,10,100],["[fatigue]"]=[25],["[coin]"]=[3]}),
+        new(5,null,0,0,null,null,new(){["[fatigue]"]=[50],["[exp]"]=[5],["[coin]"]=[0]}),
+        new(8,null,30,1,16,null,new(){}),
+        new(9,null,30,1,18,null,new(){["[items]"]=[10,50],["[coin]"]=[2],["[gold bonus]"]=[1],["[over equipinfo]"]=[1,1,5],["[return iteminfo]"]=[1,1,10],["[inventory limit]"]=[50]}),
+        new(10,null,30,1,19,null,new(){["[items]"]=[1085,50],["[coin]"]=[2],["[gold bonus]"]=[1],["[over equipinfo]"]=[1,2,5],["[return iteminfo]"]=[1,1,10],["[inventory limit]"]=[50]}),
+        new(11,null,30,1,20,null,new(){["[items]"]=[8,50],["[coin]"]=[2],["[gold bonus]"]=[1],["[over equipinfo]"]=[1,3,5],["[return iteminfo]"]=[1,1,10],["[inventory limit]"]=[50]}),
+        new(12,null,1,0,null,null,new(){["[fatigue]"]=[50],["[exp]"]=[10]}),
+        new(13,null,30,1,22,null,new(){["[fatigue]"]=[20]}),
+        new(14,null,30,1,23,null,new(){["[fatigue]"]=[30]}),
+        new(16,null,30,1,29,null,new(){["[expire time]"]=[1189198800],["[unlimit fatigue]"]=[1]}),
+        new(22,"霸王之契约特惠",1,18,35,null,new(){["[over equipinfo]"]=[5,1,10,2,10,3,10,4,10,5,10]}),
+        new(27,"达人之契约特惠",1,17,47,null,new(){["[over skill]"]=[5]}),
+        new(29,"拍卖行优惠券",1,3,137,null,new(){}),
+        new(33,"遗忘之契约特惠",1,14,197,null,new(){}),
+        new(56,null,1,0,null,null,new(){["[fatigue]"]=[21],["[exp]"]=[5]}),
+        new(80,"加百利的契约特惠",1,6,2660357,null,new(){}),
+        new(84,"成长之契约特惠",1,12,2660408,null,new(){["[bonus exp]"]=[20],["[quest item drop rate]"]=[20],["[independent drop rate]"]=[20,23,27,30]}),
+        new(88,"表情A礼包",1,2,2660544,null,new(){}),
+        new(92,"表情B礼包",1,2,2660546,null,new(){}),
+        new(97,"晶之契约礼包",1,12,10000387,null,new(){}),
+        new(100,"疲劳值燃烧契约礼包",1,5,10012575,null,new(){}),
+        new(121,null,1,2,10314129,null,new(){}),
+        new(128,"QQ PC S",0,0,null,null,new(){["[exp]"]=[20]}),
+        new(129,"QQ PC A",0,0,null,null,new(){["[exp]"]=[20]}),
+        new(130,"QQ PC B",0,0,null,null,new(){["[exp]"]=[10]}),
+        new(131,null,0,1,null,null,new(){}),
+        new(249,"魔王之契约：双倍袖珍罐服务",7,0,null,8,new(){["[lottery_onemore]"]=[8]}),
+        new(250,"魔王之契约：任务助手",7,0,null,1,new(){["[quest_helper]"]=[1]}),
+        new(251,"魔王之契约：7 种 Buff 效果",7,0,null,10,new(){["[buff_service]"]=[10]}),
+        new(252,"魔王之契约：HP/MP 自动恢复",7,0,null,1,new(){["[recovery_hp_mp]"]=[1]}),
+        new(253,"魔王之契约：免费解除虚弱状态",7,0,null,10,new(){["[free_stamina]"]=[10]}),
+        new(254,"魔王之契约：自动修理",7,0,null,6,new(){["[auto_repair]"]=[6]}),
+        new(255,"魔王之契约：高效开罐",7,0,null,60,new(){["[lottery_fastbreak]"]=[60]})
+    ];
+
+    private static object Premiums(Store s)
+    {
+        long now=s.Now.ToUnixTimeSeconds();
+        var deadlines=s.Rows("SELECT type,until_utc FROM native_premium WHERE account_id=$a",
+            r=>(type:r.GetInt32(0),until:r.GetInt64(1))).ToDictionary(x=>x.type,x=>(long?)x.until);
+        var types=Contracts.Select(c=>
+        {
+            long? until=deadlines.GetValueOrDefault(c.Type);
+            long remainingSeconds=Math.Max(0,(until??0)-now);
+            return new
+            {
+                c.Type,c.Name,c.Term,c.Tickets,c.TargetItem,c.Effects,until,active=remainingSeconds>0,remainingSeconds,
+                dailyUsed=(int?)null,c.DailyLimit
+            };
+        }).ToArray();
+        return new {s.AccountId,s.CharacterId,now,types,s.Revision,editable=true};
+    }
+
+    private static object Grant(Store s,JsonElement body,bool diamond)
+    {
+        long days=Integer(body,diamond?"value":"days",1,3650);
+        int type=diamond?0:(int)Integer(body,"type",1,255);
+        if(!diamond&&!Contracts.Any(c=>c.Type==type))throw new InvalidDataException("本版契约目录没有此类型。");
+        long? old=(long?)(diamond?s.Scalar("SELECT until_utc FROM native_black_diamond WHERE account_id=$a")
+            :s.Scalar("SELECT until_utc FROM native_premium WHERE account_id=$a AND type=$p0",type));
+        long now=s.Now.ToUnixTimeSeconds(),start=Math.Max(now,old??0);
+        if(start>DateTimeOffset.MaxValue.ToUnixTimeSeconds()-days*86400)throw new InvalidDataException("到期时间超出范围。");
+        long until=start+days*86400;
+        if(diamond)
+            s.Execute("""
+                INSERT INTO native_black_diamond(account_id,until_utc) VALUES($a,$p0)
+                ON CONFLICT(account_id) DO UPDATE SET until_utc=excluded.until_utc
+                """,until);
+        else
+        {
+            TouchInventory(s);
+            s.Execute("""
+                INSERT INTO native_premium(account_id,type,until_utc) VALUES($a,$p0,$p1)
+                ON CONFLICT(account_id,type) DO UPDATE SET until_utc=excluded.until_utc
+                """,type,until);
+        }
+        return new {message=diamond?"黑钻到期时间已保存。":"契约到期时间已保存。",
+            detail=new {before=new {active=old>now,until=old},after=new {active=true,until}}};
+    }
+
+    private static object Mercenary(Store s)
+    {
+        var doc=s.Document("adventure_mercenary",true);
+        return new
+        {
+            s.AccountId,s.CharacterId,capsules=(int?)doc["Capsules"]??0,goldRecruits=(int?)doc["GoldRecruits"]??0,
+            freeRecruit=!((bool?)doc["FreeRecruit"]??false),selectedRegion=(int?)doc["SelectedRegion"]??0,week=(int?)doc["Week"]??0,
+            rubyBalance=(int?)doc["S9A1RubyBalance"]??0,rubyPurchases=(int?)doc["S9A1RubyPurchases"]??0,
+            roles=Members("Roles"),runs=Members("Runs"),parties=Members("Parties"),
+            entrances=doc["Entrances"]??new JsonObject(),clears=doc["Clears"]??new JsonObject(),online=false
+        };
+        JsonObject[] Members(string key)
+        {
+            if(doc[key] is not JsonArray array)return [];
+            return array.OfType<JsonObject>().Select(row=>new JsonObject(row.Select(kv=>
+                new KeyValuePair<string,JsonNode?>(JsonNamingPolicy.CamelCase.ConvertName(kv.Key),kv.Value?.DeepClone())))).ToArray();
+        }
+    }
+}
