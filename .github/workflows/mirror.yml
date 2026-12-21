@@ -81,6 +81,7 @@ jobs:
             "70|Server-70s3a3|https://github.com/Meowmeow-creator/Server-70s3a3.git"
             "70|Launcher-70s3a3|https://github.com/Meowmeow-creator/Launcher-70s3a3.git"
             "85|rednf|https://github.com/LoyieKing/rednf.git"
+            "85|dnf-gmtool|https://gitee.com/nnlt/dnf-gmtool.git"
             "86|86JP|https://gitgud.io/rewio/86JP.git"
             "86|86JPGMTool|https://gitgud.io/rewio/86JPGMTool.git"
             "86|S4A12ClientPatch|https://gitgud.io/rewio/S4A12ClientPatch.git"
@@ -228,6 +229,6 @@ jobs:
         run: |
           {
             echo "### Daily mirror $MIRROR_TS"
-            echo "- Upstreams configured: ${SYNC_TOTAL:-21}"
+            echo "- Upstreams configured: ${SYNC_TOTAL:-22}"
             echo "- Synced: ${SYNC_OK:-0}; newly merged: ${SYNC_MERGED:-0}; failed: ${SYNC_FAILED:-0}"
           } >> "$GITHUB_STEP_SUMMARY"
