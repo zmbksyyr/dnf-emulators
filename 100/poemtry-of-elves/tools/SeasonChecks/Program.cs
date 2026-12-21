@@ -974,3 +974,23 @@ Pass("six sirocco patterns, replay, 12 raid facts, parent delivery");
     }
     Pass("native festival claims and duplicate clicks");
 }
+
+{
+    s=Player(2);
+    int beforeCera=db.GetCera(s.Selected);
+    Give(2681917,7);
+    Give(490023015,1);
+    var tokenSourceRow=s.Selected;
+    var slot=(ushort)CharStore.GetInventory(tokenSourceRow).Single(i=>i.ItemId==490023015).Slot;
+    byte[] openToken=[..GetBytes(slot),1,0,0,0];
+    var stale=GiftCatalog.Build(tokenSourceRow,openToken,160,DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+    await Op(160,openToken);
+    Check(Count(2681917)==7 && Count(490023015)==0,"leave legacy material intact");
+    Check(db.GetHappyTokens(s.Account)==2500 && db.GetCera(s.Selected)==beforeCera,"separate account wallet");
+    Check(db.CommitGift(tokenSourceRow,stale)==null && db.GetHappyTokens(s.Account)==2500,"reject stale box replay");
+    var persisted=new CharStore(cfg,log,root);
+    Check(persisted.GetHappyTokens(persisted.FindCharacter(1).AccountId)==2500 && persisted.GetHappyTokens("other")==0,"token reload and isolation");
+    var snapshot=Packets.CeraWallet53(600,2500);
+    Check(snapshot.Length==13 && BitConverter.ToInt32(snapshot,1)==600 && BitConverter.ToInt32(snapshot,5)==0 && BitConverter.ToInt32(snapshot,9)==2500,"wallet layout");
+    Pass("happy token box, replay, isolation and persistence");
+}

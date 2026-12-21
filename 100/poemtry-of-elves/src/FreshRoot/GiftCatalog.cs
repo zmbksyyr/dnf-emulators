@@ -175,7 +175,7 @@ public static partial class GiftCatalog
         var medalGrants=new List<(long Item,long Count)>();var medalBag=CharStore.GetMedals(row);
         foreach(var reward in rewards)
         {
-                        if(reward.Kind=="premium")continue;
+                        if(reward.Kind=="premium" || reward.Item==CharStore.HappyTokenItem)continue;
                         if(reward.Kind is "talisman" or "rune")
                         {
                             // 护石进护石栏 0..79（随机 3 个 1..5 符文气息孔），符文进 80..319。

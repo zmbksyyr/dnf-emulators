@@ -3298,7 +3298,7 @@ public sealed partial class GameServer
 			await SendAsync(stream, s, 1, 63, new byte[1] { 1 }, "ack-63");
 			int num26 = (((object)s.Selected != null) ? _store.GetCera(s.Selected) : 0);
 			_log.Write($"DIAG cera53 id={s.Selected?.Id} cera={num26}");
-			await SendAsync(stream, s, 0, 53, Packets.CeraWallet53(num26), "noti-53");
+			await SendAsync(stream, s, 0, 53, Wallet53(s,num26), "noti-53");
             await SendMileageAsync(stream,s);
             await CompleteEntryQuestSyncAsync(stream, s);
 			break;

@@ -85,7 +85,7 @@ public sealed partial class GameServer
         {
             _log.Write($"DIAG buy-cerashop64-{diag} id={s.Selected?.Id} commodity={commodity} -> Rejected({error})");
             await SendAsync(stream, s, 1, 64, Packets.CashShopRejected(error, commodity), "buy-cerashop64-rejected-" + tag);
-            await SendAsync(stream, s, 0, 53, Packets.CeraWallet53(ceraBefore), "buy-cerashop64-noti53");
+            await SendAsync(stream, s, 0, 53, Wallet53(s,ceraBefore), "buy-cerashop64-noti53");
         }
 
         // header: [0]=mileage页(0/1) [1]=0 [2]=行数 [3]=是否带优惠券(0/1)；每行 15B：
@@ -96,7 +96,7 @@ public sealed partial class GameServer
         {
             _log.Write($"DIAG buy-cerashop64-malformed id={s.Selected?.Id} body={body.Length} count={(body.Length >= 3 ? body[2] : 0)} commodity={firstCommodity} -> Rejected(20)");
             await SendAsync(stream, s, 1, 64, Packets.CashShopRejected(20, firstCommodity), "buy-cerashop64-rejected-malformed");
-            await SendAsync(stream, s, 0, 53, Packets.CeraWallet53(ceraBefore), "buy-cerashop64-noti53");
+            await SendAsync(stream, s, 0, 53, Wallet53(s,ceraBefore), "buy-cerashop64-noti53");
             return;
         }
 
@@ -145,7 +145,7 @@ public sealed partial class GameServer
                 {
                     _log.Write($"DIAG buy-cerashop64-avatar-period id={s.Selected?.Id} commodity={commodity} rowPeriod={avatar.Period} reqPeriod={period} ability={ability} -> Rejected(20)");
                     await SendAsync(stream, s, 1, 64, Packets.CashShopRejected(20, commodity), "buy-cerashop64-rejected-avatar-period");
-                    await SendAsync(stream, s, 0, 53, Packets.CeraWallet53(ceraBefore), "buy-cerashop64-noti53");
+                    await SendAsync(stream, s, 0, 53, Wallet53(s,ceraBefore), "buy-cerashop64-noti53");
                     return;
                 }
                 offer = new CashShopCatalog.Offer(avatar.Item, 1L, avatar.Cera);
@@ -172,7 +172,7 @@ public sealed partial class GameServer
             {
                 _log.Write($"DIAG buy-cerashop64-no-cera-price id={s.Selected?.Id} commodity={commodity} item={offer.Item} count={offer.Count} cera={offer.Cera} -> Rejected(20)");
                 await SendAsync(stream, s, 1, 64, Packets.CashShopRejected(20, commodity), "buy-cerashop64-rejected-noprice");
-                await SendAsync(stream, s, 0, 53, Packets.CeraWallet53(ceraBefore), "buy-cerashop64-noti53");
+                await SendAsync(stream, s, 0, 53, Wallet53(s,ceraBefore), "buy-cerashop64-noti53");
                 return;
             }
             lines.Add(new CashCartLine { Commodity = commodity, Offer = offer, IsAvatar = isAvatar, Period = period, Ability = ability, CouponTemplate = couponTemplate, CouponSlot = couponSlot });
@@ -281,28 +281,28 @@ public sealed partial class GameServer
         {
             _log.Write($"DIAG buy-cerashop64-expansion-stage id={s.Selected?.Id} commodity={lines[0].Commodity} stage={CharStore.GetExpansionStage(s.Selected)} want={expansionIndex} -> Rejected(20)");
             await SendAsync(stream, s, 1, 64, Packets.CashShopRejected(20, lines[0].Commodity), "buy-cerashop64-rejected-expansion-stage");
-            await SendAsync(stream, s, 0, 53, Packets.CeraWallet53(ceraBefore), "buy-cerashop64-noti53");
+            await SendAsync(stream, s, 0, 53, Wallet53(s,ceraBefore), "buy-cerashop64-noti53");
             return;
         }
         if (isCargo && CharStore.GetCargoStage(s.Selected) != cargoIndex)
         {
             _log.Write($"DIAG buy-cerashop64-cargo-stage id={s.Selected?.Id} commodity={lines[0].Commodity} stage={CharStore.GetCargoStage(s.Selected)} want={cargoIndex} -> Rejected(20)");
             await SendAsync(stream, s, 1, 64, Packets.CashShopRejected(20, lines[0].Commodity), "buy-cerashop64-rejected-cargo-stage");
-            await SendAsync(stream, s, 0, 53, Packets.CeraWallet53(ceraBefore), "buy-cerashop64-noti53");
+            await SendAsync(stream, s, 0, 53, Wallet53(s,ceraBefore), "buy-cerashop64-noti53");
             return;
         }
         if (isAvatarExpansion && CharStore.GetAvatarStage(s.Selected) != avatarIndex)
         {
             _log.Write($"DIAG buy-cerashop64-avatar-stage id={s.Selected?.Id} commodity={lines[0].Commodity} stage={CharStore.GetAvatarStage(s.Selected)} want={avatarIndex} -> Rejected(20)");
             await SendAsync(stream, s, 1, 64, Packets.CashShopRejected(20, lines[0].Commodity), "buy-cerashop64-rejected-avatar-stage");
-            await SendAsync(stream, s, 0, 53, Packets.CeraWallet53(ceraBefore), "buy-cerashop64-noti53");
+            await SendAsync(stream, s, 0, 53, Wallet53(s,ceraBefore), "buy-cerashop64-noti53");
             return;
         }
         if (isSkillTree && (s.Selected == null || CharStore.IsSkillTreeExpanded(s.Selected)))
         {
             _log.Write($"DIAG buy-cerashop64-skilltree-expanded id={s.Selected?.Id} commodity={lines[0].Commodity} -> Rejected(20)");
             await SendAsync(stream, s, 1, 64, Packets.CashShopRejected(20, lines[0].Commodity), "buy-cerashop64-rejected-skilltree");
-            await SendAsync(stream, s, 0, 53, Packets.CeraWallet53(ceraBefore), "buy-cerashop64-noti53");
+            await SendAsync(stream, s, 0, 53, Wallet53(s,ceraBefore), "buy-cerashop64-noti53");
             return;
         }
 
@@ -319,7 +319,7 @@ public sealed partial class GameServer
         {
             _log.Write($"DIAG buy-cerashop64-insufficient id={s.Selected?.Id} commodity={firstCommodity} item={lines[0].Offer.Item} count={lineCount} price={lines[0].Offer.Cera} total={total} cera={ceraBefore} -> Rejected(11)");
             await SendAsync(stream, s, 1, 64, Packets.CashShopRejected(11, firstCommodity), "buy-cerashop64-rejected-insufficient");
-            await SendAsync(stream, s, 0, 53, Packets.CeraWallet53(ceraBefore), "buy-cerashop64-noti53");
+            await SendAsync(stream, s, 0, 53, Wallet53(s,ceraBefore), "buy-cerashop64-noti53");
             return;
         }
 
@@ -484,7 +484,7 @@ public sealed partial class GameServer
         if (avatarExpansionNew >= 0)
         {
             _log.Write($"DIAG buy-cerashop64-avatar-expansion commodity={lines[0].Commodity} stage={avatarIndex}->{avatarIndex + 1} extra={avatarExpansionNew} capacity={CharStore.AvatarBaseCapacity + avatarExpansionNew}");
-            await SendAsync(stream, s, 0, 53, Packets.CeraWallet53(newCera), "buy-cerashop64-avatar-expansion-53");
+            await SendAsync(stream, s, 0, 53, Wallet53(s,newCera), "buy-cerashop64-avatar-expansion-53");
             await SendAvatarInventoryAsync(stream, s);
             return;
         }
@@ -542,6 +542,6 @@ public sealed partial class GameServer
         }
         if(total>0)await SendMileageAsync(stream,s);
         if (premiumChanged) await SendPremiumContractsAsync(stream, s);
-        await SendAsync(stream, s, 0, 53, Packets.CeraWallet53(newCera), "buy-cerashop64-noti53");
+        await SendAsync(stream, s, 0, 53, Wallet53(s,newCera), "buy-cerashop64-noti53");
     }
 }

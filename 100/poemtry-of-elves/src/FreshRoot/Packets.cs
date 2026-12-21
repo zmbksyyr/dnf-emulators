@@ -11593,12 +11593,12 @@ if (buffSkill > 0)
 		return array;
 	}
 
-	public static byte[] CeraWallet53(long cera)
+	public static byte[] CeraWallet53(long cera,int happyTokens=0)
 	{
 		List<byte> list = new List<byte> { 1 };
 		Wire.PutU32(list, (uint)Math.Clamp(cera, 0L, 2147483647L));
 		Wire.PutU32(list, 0u);
-		Wire.PutU32(list, 0u);
+		Wire.PutU32(list, (uint)Math.Max(0,happyTokens));
 		return list.ToArray();
 	}
 

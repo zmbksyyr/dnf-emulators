@@ -36,6 +36,8 @@ public sealed partial class GameServer
         // Publish the committed compass rows before the result window is built.
         if(plan.Rewards.Any(r=>JadeInventory.IsCompass(r.Item)))await SendCompassesAsync(stream,s);
         await SendAsync(stream,s,1,opcode,opcode==510?Packets.CeraPackageOpened510(plan.Slot):GiftCatalog.Opened(plan),"gift-open-ack");
+        if(plan.Rewards.Any(r=>r.Item==CharStore.HappyTokenItem))
+            await SendAsync(stream,s,0,53,Wallet53(s,_store.GetCera(updated)),"gift-happy-wallet53");
         // Publish only changed slots: an unrelated quickbar item must not be re-announced.
         var seals=CharStore.GetUnsealed(updated);var durability=CharStore.GetDurability(updated);var craft=CharStore.GetItemEnchant(updated);
         var finalInv=CharStore.GetInventory(updated);
