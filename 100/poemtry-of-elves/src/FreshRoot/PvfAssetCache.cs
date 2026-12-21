@@ -83,9 +83,16 @@ public static class PvfAssetCache
         return new MemoryStream(Bytes(resourceName, module), writable: false);
     }
 
+    // 嵌入基线变化时提升对应模块 schema，避免旧 PVF 指纹下的库缓存继续命中旧数据。
+    private static int AssetSchema(string module) => module switch
+    {
+        "miang-dungeons" => 2,
+        _ => 1
+    };
+
     public static byte[] Bytes(string resourceName, string module)
     {
-        byte[]? cached = PvfModuleCache.LoadOrBuild<byte[]>(module, 1, () => ReadEmbedded(resourceName));
+        byte[]? cached = PvfModuleCache.LoadOrBuild<byte[]>(module, AssetSchema(module), () => ReadEmbedded(resourceName));
         return cached ?? ReadEmbedded(resourceName);
     }
 
