@@ -1,4 +1,5 @@
 using FreshRoot;
+using TestSupport;
 using System.Text.Json;
 using System.Collections.Concurrent;
 using System.Reflection;
@@ -8,7 +9,6 @@ if(!File.Exists(channels))throw new FileNotFoundException(channels);
 var tmp=Directory.CreateTempSubdirectory("RaidChecks-").FullName;
 Directory.SetCurrentDirectory(tmp);
 Console.WriteLine("AUDIT "+tmp);
-var cfg=new AppConfig();cfg.Database.Host="127.0.0.1";cfg.Database.Port=1;
 var flags=BindingFlags.NonPublic|BindingFlags.Instance;
 bool edge=args.Contains("--edge");
 bool hard=args.Contains("--hard");
@@ -104,11 +104,10 @@ int squads=n/groupSize;
 var route=baseRoute;
 if(edge && (n!=max || raid is not ("Prey" or "CosmoFiend")))continue;
 try{
- var dir=Path.Combine(tmp,raid+n);
- Directory.CreateDirectory(Path.Combine(dir,"state"));
+ using var testDb=new TestDatabase("raid_"+raid+n);
  var chars=Enumerable.Range(1,n).Select(i=>new CharRow(i,"account"+i,0,"hero"+i,100,0,JsonSerializer.Serialize(new{level=100,job=0,completed_quests=new[]{8672,8935,12312,12422},inventory=new long[][]{[65,ticket,2]}}))).ToArray();
- File.WriteAllText(Path.Combine(dir,"state/store.json"),JsonSerializer.Serialize(new{Characters=chars}));
- var log=new FileLog(dir);var db=new CharStore(cfg,log,dir);var table=ChannelTable.Load(channels,log);
+ testDb.Seed(chars);
+ var cfg=testDb.Cfg;var log=testDb.Log;var db=testDb.Open();var table=ChannelTable.Load(channels,log);
  var channelGroup=raid switch{"Ozma"=>109,"Prey"=>114,"Sirocco"=>113,_=>115};
  var port=table.Endpoints.First(e=>e.Def.Group==channelGroup).Port;
  var game=new GameServer(cfg,db,log,table:table);
@@ -629,7 +628,7 @@ try{
   if(disconnect)Console.WriteLine("AUDIT PASS full bag, leader disconnect, reconnect twice, survivor cards and exit");
   if(final)Console.WriteLine($"AUDIT remaining={online.Values.Count(s=>s.SpecialRunKind!=0)}");
  }
- var reload=new CharStore(cfg,log,dir);
+ var reload=testDb.Open();
  var mismatch=expected.Count(e=>e.Value.Any(t=>Qty(reload.FindCharacter(e.Key.Selected.Id),t.Key)!=t.Value));
  Console.WriteLine($"AUDIT {raid} {n} mismatch={mismatch} otherTeamsWithLoot={players.Skip(4).Count(s=>CharStore.GetInventory(reload.FindCharacter(s.Selected.Id)).Any(x=>x.ItemId!=ticket))}");
  foreach(var p in players){
