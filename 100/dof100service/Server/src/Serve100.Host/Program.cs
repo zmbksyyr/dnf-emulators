@@ -529,6 +529,7 @@ public static class Program
         routes=LocalDailyAttendanceModule.Routes(routes);
         if(delegatedCombat)routes=LocalEvildomWarModule.Routes(routes);
         if(delegatedCombat)routes=LocalExileModule.Routes(routes);
+        if(delegatedCombat)routes=LocalBlackCrowModule.Routes(routes);
         return LocalNativeGapModule.Routes(LocalPartyDungeonModule.Routes(NativeFinishedModule.Routes(LocalTutorialModule.Routes(LocalInventoryAcquisitionModule.Routes(LocalPetCareModule.Routes(LocalCommerceModule.WithCatalog(LocalFateBoxModule.Routes(LocalFateModule.Routes(routes,services.GetRequiredService<ILocalFateCatalog>(),services.GetRequiredService<LocalCommerceCatalog>().BattlePassSchedule,mining:true),
             services.GetRequiredService<ILocalFateCatalog>(),services.GetRequiredService<ILocalFateRewardBoxCatalog>()),services.GetRequiredService<ILocalCommerceCatalog>()),services.GetRequiredService<LocalCommerceCatalog>().PetCare))),
             ()=>services.GetRequiredService<LocalCommerceCatalog>().BattlePass,services.GetRequiredService<LocalCommerceCatalog>().BattlePassSchedule,services.GetRequiredService<SqliteStateStore>()),services.GetService<LocalPartyWorld>()),

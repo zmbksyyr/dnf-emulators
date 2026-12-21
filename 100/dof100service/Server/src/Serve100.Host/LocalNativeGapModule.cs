@@ -9,7 +9,7 @@ namespace Serve100.Host;
 /// 其他模块都没接的原生请求。规则：
 /// 1. 能按本地存档完成的（角色收藏簿登记/解除）走真逻辑；
 /// 2. 原生服务端本身固定回失败的（C1723）照原样回；
-/// 3. 能复用本服已有流程的（黑鸦之境开局复用普通进图）走已有流程；
+/// 3. 黑鸦之境已移到 LocalBlackCrowModule；
 /// 4. 本服还没有对应玩法状态的，回失败包让客户端界面解锁，不伪造成功；
 /// 5. 心跳和客户端上报，原生服务端不回包，这里只记录结果。
 /// 只在没有其他路由接管同一个 opcode 时生效。
@@ -26,25 +26,18 @@ public static class LocalNativeGapModule
         (1783,4),(1784,4),(1822,4),(1823,4),
         (1759,7)
     ];
-    public const ushort BlackCrowStartOpcode=1851,BlackCrowResetSkillsOpcode=1853;
 
     public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> routes,
         SqliteStateStore? store)
     {
         var taken=new HashSet<RouteKey>();
-        RouteKey enterKey=new(TransportKind.Game,PacketDirection.ClientToServer,1,16);
-        IFrameHandler? enter=null;
         foreach(var route in routes)
         {
             taken.Add(route.Key);
-            if(route.Key==enterKey)enter=route.Value;
             yield return route;
         }
-        var crow=new BlackCrow(enter);
         var extra=new List<(ushort Op,IFrameHandler Handler)>
         {
-            (BlackCrowStartOpcode,crow),
-            (BlackCrowResetSkillsOpcode,crow),
             (TitleQuestOpcode,new TitleQuest()),
             (RaidMovieOpcode,new RaidMovie()),
             (FameRefreshOpcode,new FameRefresh()),
@@ -120,63 +113,6 @@ public static class LocalNativeGapModule
             await Send(context,packet,1,RaidMovieOpcode,[1],token);
             if(packet.Body[0]==0)await Send(context,packet,0,586,[],token);
             return new("NativeRaidMovieSkipped",$"stage={packet.Body[0]}");
-        }
-    }
-
-    // 黑鸦之境。C1851（空体）开始：按普通进图走本服 C16 流程进入地下城 100002663（难度 2），
-    // 吞掉 C16 自己的 S1/16 回包，成功时先回 S1851 01 和 N2002 开局状态，再放出进图推送。
-    // C1853（空体）是战斗中的技能初始化：回 01 + u32 本局已用次数。开新局时次数清零。
-    private sealed class BlackCrow(IFrameHandler? enter):IFrameHandler
-    {
-        public const uint Dungeon=100002663;
-        private sealed class Counter{public int Used;}
-        private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<GameSession,Counter> Resets=new();
-
-        public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
-        {
-            if(packet.Opcode==BlackCrowResetSkillsOpcode)
-            {
-                var counter=Resets.GetOrCreateValue(context.Session);
-                int used=Interlocked.Increment(ref counter.Used);
-                var reply=new byte[5];reply[0]=1;
-                BinaryPrimitives.WriteInt32LittleEndian(reply.AsSpan(1),used);
-                await Send(context,packet,1,BlackCrowResetSkillsOpcode,reply,token);
-                return new("LocalBlackCrowSkillsReset",$"used={used}");
-            }
-            if(enter is null)
-            {
-                await Send(context,packet,1,BlackCrowStartOpcode,Failure(20),token);
-                return new("LocalBlackCrowRejected","NoDungeonRoute");
-            }
-            // 与普通 C16 相同的 21 字节布局：u32 地下城、u8 难度、u16、u8、u8 FF、u16 FF、u32、u8、u32、u8。
-            var body=new byte[21];
-            BinaryPrimitives.WriteUInt32LittleEndian(body,Dungeon);
-            body[4]=2;body[8]=0xFF;body[9]=0xFF;
-            var buffered=new List<byte[]>();
-            bool started=false;
-            var inner=context with
-            {
-                SendAsync=(frame,_)=>
-                {
-                    if(frame.Length>=3&&frame[0]==1&&BinaryPrimitives.ReadUInt16LittleEndian(frame.AsSpan(1))==16)
-                        return ValueTask.CompletedTask;
-                    if(frame.Length>=3&&frame[0]==0&&BinaryPrimitives.ReadUInt16LittleEndian(frame.AsSpan(1))==29)started=true;
-                    buffered.Add(frame);
-                    return ValueTask.CompletedTask;
-                }
-            };
-            var synthetic=new WirePacket(packet.Transport,packet.Direction,1,16,packet.Sequence,false,body,packet.Raw);
-            var result=await enter.HandleAsync(synthetic,inner,token);
-            if(started)
-            {
-                Resets.AddOrUpdate(context.Session,new Counter());
-                await Send(context,packet,1,BlackCrowStartOpcode,[1],token);
-                var state=new byte[22];state[0]=1;state[21]=5;
-                await Send(context,packet,0,2002,state,token);
-            }
-            else await Send(context,packet,1,BlackCrowStartOpcode,Failure(20),token);
-            foreach(var frame in buffered)await context.SendAsync(frame,token);
-            return new(started?"LocalBlackCrowStarted":"LocalBlackCrowRejected",$"enter={result.Outcome};{result.Detail}");
         }
     }
 
