@@ -140,6 +140,20 @@ public static class LocalAdventurePackets
             .U16(0).U32(0).U16(0).U8(0).Bytes();
     }
 
+    // 从 N1331 取某个 (职业,转职) 的 52 字节名册行；块前是 u16 角色、u32 创建日、u64 和 u32 块长。
+    public static byte[]? MemberRow(ReadOnlySpan<byte> profile,byte job,byte branch)
+    {
+        const int block=18;
+        if(profile.Length<block+72)return null;
+        int count=BinaryPrimitives.ReadUInt16LittleEndian(profile[(block+68)..]);
+        for(int i=0;i<count&&block+72+(i+1)*MemberBytes<=profile.Length;i++)
+        {
+            var row=profile.Slice(block+72+i*MemberBytes,MemberBytes);
+            if(row[0]==job&&(row[1]&15)==branch)return row.ToArray();
+        }
+        return null;
+    }
+
     // C1468 的 52 字节候选行和 N1331 名册行字段位置不同。空列表只有成功与空标志。
     public static byte[] CandidatesReply(IReadOnlyList<LocalAdventureMember> members,byte server=0)
     {
