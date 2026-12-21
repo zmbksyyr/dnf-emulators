@@ -243,7 +243,7 @@ public static partial class GiftCatalog
                 if(reward.Model is <0 or >65535)throw new InvalidDataException("Invalid avatar socket row");
                 for(long count=0;count<reward.Count;count++)
                 {
-                    int free=CharStore.FirstFreeSlot(avatars.Select(a=>a.Slot).ToHashSet(),0,201);
+                    int free=CharStore.FirstFreeSlot(avatars.Select(a=>a.Slot).ToHashSet(),0,CharStore.GetAvatarCapacity(row)-1);
                     if(free<0)throw new InvalidDataException("Avatar inventory is full");
                     int ability=reward.Ability;
                     if(UniqueAvatars.Parts.TryGetValue(reward.Item,out var part))

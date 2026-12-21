@@ -22,7 +22,7 @@ public sealed partial class CharStore {
   int tier=0,ticket=System.Security.Cryptography.RandomNumberGenerator.GetInt32(100000);for(;tier<SewingPool.Value.Length-1;tier++){ticket-=SewingPool.Value[tier].Weight;if(ticket<0)break;}
   var g=SewingPool.Value[tier];ticket=System.Security.Cryptography.RandomNumberGenerator.GetInt32(g.Rows.Sum(r=>r[1]));var reward=g.Rows[^1];foreach(var r in g.Rows){ticket-=r[1];if(ticket<0){reward=r;break;}}
   int slot;string state;
-  if(g.Kind==1){var av=GetAvatarInventory(expected);slot=Enumerable.Range(0,300).FirstOrDefault(i=>av.All(a=>a.Slot!=i),-1);if(slot<0)return(null,0,0,0,0);av.Add((slot,reward[0],3,DateTimeOffset.UtcNow.ToUnixTimeSeconds(),reward[2],AvatarOptionRules.Default(reward[0])));state=WithAvatarInventory(WithInventory(expected.StateJson,inv),av);}
+  if(g.Kind==1){var av=GetAvatarInventory(expected);slot=Enumerable.Range(0,GetAvatarCapacity(expected)).FirstOrDefault(i=>av.All(a=>a.Slot!=i),-1);if(slot<0)return(null,0,0,0,0);av.Add((slot,reward[0],3,DateTimeOffset.UtcNow.ToUnixTimeSeconds(),reward[2],AvatarOptionRules.Default(reward[0])));state=WithAvatarInventory(WithInventory(expected.StateJson,inv),av);}
   else {var range=CategoryRange(reward[0]);slot=FirstFreeSlot(inv.Select(i=>i.Slot).ToHashSet(),range.Start,range.End);if(slot<0)return(null,0,0,0,0);inv.Add((slot,reward[0],reward[2]));state=WithInventory(expected.StateJson,inv);}
   var row=CommitCharacterState(expected,state);return(row,slot,reward[0],g.Kind,tier);
  }
