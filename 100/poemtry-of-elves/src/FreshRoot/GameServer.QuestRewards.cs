@@ -23,6 +23,26 @@ public sealed partial class GameServer
     {
         if (s.Selected == null || s.Account == null) return 0u;
         var (exp, gold, items) = QuestRewards.Resolve(s.Selected, questId, selection);
+        // These class-specific acts are missing from the general reward table.
+        if(questId is >=12450 and <=12461 && IsBladeSongChar(s.Selected))
+        {
+            long[] gear=questId switch
+            {
+                12450=>[101010438,10403,12403,14403,16403,18403],
+                12456=>[101010440,10407,12407,14407,16407,18407],
+                12457=>[20008,24007,22006],
+                12461=>[101010373,100060157,100110146,100160110,100210132,100260138],
+                _=>[]
+            };
+            if(items.Count==0)items.AddRange(gear.Select(id=>(id,1L)));
+            int target=BladeSongRestrictions.QuestEntries.FirstOrDefault(q=>q.Id==questId+1)?.Min??17;
+            if(s.Selected.Level<target)
+            {
+                var needed=CharStore.TotalExpForLevel(target);
+                var actual=CharStore.GetExp(s.Selected);
+                if(needed>actual)exp=(uint)Math.Min(uint.MaxValue,needed-actual);
+            }
+        }
         if (skipItems) items.Clear();
         if (exp == 0 && gold == 0 && items.Count == 0) return 0u;
 
@@ -30,10 +50,10 @@ public sealed partial class GameServer
         {
             var before = CharStore.GetInventory(s.Selected);
             var safeItems = items.Where(i => !CharStore.IsTalisman(i.Item)).ToList();
-            var lootRow = _store.GrantDungeonLoot(s.Selected, $"quest:{questId}", safeItems, checked((int)gold));
+            var lootRow = _store.GrantDungeonLoot(s.Selected, $"quest:{QuestSeries.Receipt(questId)}", safeItems, checked((int)gold));
             if (lootRow == null && gold > 0)
             {
-                lootRow = _store.GrantDungeonLoot(s.Selected, $"quest-gold:{questId}", new List<(long, long)>(), checked((int)gold));
+                lootRow = _store.GrantDungeonLoot(s.Selected, $"quest-gold:{QuestSeries.Receipt(questId)}", new List<(long, long)>(), checked((int)gold));
             }
             if (lootRow != null)
             {
@@ -64,7 +84,7 @@ public sealed partial class GameServer
                 _log.Write($"DIAG quest-reward-levelup id={s.Selected.Id} quest={questId} level={oldLv}->{newLv} totalExp={totalExp}");
             }
         }
-        int nextEpicMin = QuestCatalog.NextBlockedEpicMinLevel(s.Selected);
+        int nextEpicMin = BladeSongRestrictions.IsRestricted(s.Selected)?0:QuestCatalog.NextBlockedEpicMinLevel(s.Selected);
         if (nextEpicMin > s.Selected.Level)
         {
             ulong needExp = CharStore.TotalExpForLevel(nextEpicMin);

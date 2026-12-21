@@ -10,6 +10,7 @@ namespace FreshRoot;
 // Slot layout (category/index -> quest/item) comes from TitleBookCatalog (etc/titlebook.etc).
 public sealed partial class CharStore
 {
+    internal static int TitleCraftSlot(int category, int index) => 0x100000 + (category << 16) + index;
     public readonly record struct TitleBookEntry(int Category, int Index, long ItemId);
 
     public static List<TitleBookEntry> GetTitleBook(CharRow row)
@@ -68,9 +69,11 @@ public sealed partial class CharStore
     // move in one revision.
     public CharRow? CommitTitleBook(CharRow expected, IReadOnlyList<TitleBookEntry> book,
         List<(int Slot, long ItemId, long Count)> inventory, IReadOnlyList<(int EquipSlot, uint ItemId)> equipment,
-        int clearBagSlot = -1)
+        int clearBagSlot, int source, int target, int displacedBag)
     {
         string state = WithTitleBook(WithInventory(WithEquipment(expected.StateJson, equipment), inventory), book);
+        if (displacedBag >= 0) state = MoveCraftRecords(state, target, displacedBag, false);
+        state = MoveCraftRecords(state, source, target, target >= 0x100000 && displacedBag < 0);
         if (clearBagSlot >= 0) state = WithoutDurability(state, clearBagSlot);
         return CommitCharacterState(expected, state);
     }
@@ -104,7 +107,7 @@ public sealed partial class CharStore
         {
             var inv = GetInventory(expected);
             var book = GetTitleBook(expected);
-            var removedSlots = new List<int>();
+            var removedSlots = new List<(int Slot,int Target)>();
             bool changed = false;
             for (int i = inv.Count - 1; i >= 0; i--)
             {
@@ -114,7 +117,7 @@ public sealed partial class CharStore
                 if (!TitleBookCatalog.Fits(category, index, it.ItemId)) continue;
                 if (book.Any(e => e.Category == category && e.Index == index)) continue;
                 book.Add(new TitleBookEntry(category, index, it.ItemId));
-                removedSlots.Add(it.Slot);
+                removedSlots.Add((it.Slot, TitleCraftSlot(category,index)));
                 inv.RemoveAt(i);
                 changed = true;
             }
@@ -123,7 +126,7 @@ public sealed partial class CharStore
             // Old bag slots may carry a zero durability record written by the
             // former bag-ticket commit; drop it so a later item in that slot
             // does not inherit it.
-            foreach (int slot in removedSlots) state = WithoutDurability(state, slot);
+            foreach (var (slot,target) in removedSlots) state = MoveCraftRecords(WithoutDurability(state, slot), slot, target, false);
             var saved = CommitCharacterState(expected, state);
             if (saved == null) return expected;
             return saved;

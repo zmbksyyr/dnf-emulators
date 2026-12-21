@@ -49,6 +49,11 @@ public static class SirocoQuestChain {
   }
   using var sub=PvfAssetCache.Open("FreshRoot.story-sub-layouts.json");
   layouts.AddRange(JsonSerializer.Deserialize<Layout[]>(sub)!);
+  // A handmade series route takes precedence over the generic PVF layout.
+  var series=Packets.SeriesLayouts.ToArray();
+  var seriesIds=series.Select(l=>l.Quest).ToHashSet();
+  layouts.RemoveAll(l=>seriesIds.Contains(l.Quest));
+  layouts.AddRange(series);
   foreach(var al in AutogenDungeons.StoryLayouts){
    if(layouts.Any(l=>l.Quest==al.Quest))continue;
    layouts.Add(new Layout(al.Quest,al.Dungeon,al.First,al.Boss,al.Target,al.Rooms.Select(r=>new Room(r.Id,r.X,r.Y,false)).ToArray(),al.Maze));

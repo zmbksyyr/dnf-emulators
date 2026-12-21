@@ -22,7 +22,7 @@ public sealed partial class CharStore
             int index = bag.FindIndex(x => x.Slot == slot);
             if (index < 0) return false;
             var item = bag[index];
-            if (item.Count < count) return false;
+            if (item.Count < count || item.ItemId is >=490009752 and <=490009792) return false;
             bool gear = IsKnownEquipment(item.ItemId);
             int unit = gear ? EquipmentMetadata.SellPrice(item.ItemId) : 10;
             if (unit <= 0 || (gear && count != 1)) return false;

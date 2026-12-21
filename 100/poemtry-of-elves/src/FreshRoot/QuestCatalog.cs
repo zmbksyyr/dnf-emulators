@@ -19,7 +19,8 @@ public static partial class QuestCatalog
         var known=main.Select(q=>q.Id).ToHashSet();
         var blade=BladeSongRestrictions.QuestEntries.Where(e=>!known.Contains(e.Id))
             .Select(e=>new Quest(e.Id,e.Min,e.Max,e.Job,e.Grade,e.Previous,Array.Empty<uint>(),e.Grow,-1,0,Array.Empty<int[]>(),Array.Empty<int[]>()));
-        return main.Concat(blade).ToArray();
+        var dimension=Enumerable.Range(8891,3).Select(i=>new Quest((uint)i,100,10000,"`[all]`","`[special]`",i==8891?[]:[(uint)i-1],[]));
+        return main.Concat(blade).Concat(dimension.Where(q=>!known.Contains(q.Id))).ToArray();
     }
 
     // Main-story quests that carry a cinematic (PVF cinematic.lst,
@@ -78,19 +79,20 @@ public static partial class QuestCatalog
     public static IReadOnlyList<uint> EffectiveAccepted(CharRow? row, IReadOnlyList<uint> accepted)
     {
         var completed=row==null?new HashSet<uint>():EffectiveCompleted(row).ToHashSet();
-        return accepted.Where(id=>!completed.Contains(id)&&!EpicQuests.IsSubOfCompletedParent(id,completed)&&(row==null||CharacterEligible(row,id))).Distinct().ToArray();
+        return accepted.Where(id=>FactionQuests.Visible(row,id)&&!IsRetired(id)&&!completed.Contains(id)&&!EpicQuests.IsSubOfCompletedParent(id,completed)&&(row==null||CharacterEligible(row,id))).Distinct().ToArray();
     }
     public static bool CharacterEligible(CharRow row,uint id)
     {
         // DIAG blade-song-quests: 专属任务只有活动角色可接；12486-12497 无 PVF 原文，
         // 条件没查到，一律不可接（不猜等级/前置）。
-        if(BladeSongRestrictions.IsUnmappedBladeQuest(id))return false;
+        if(IsRetired(id) || BladeSongRestrictions.IsUnmappedBladeQuest(id))return false;
         if(BladeSongRestrictions.IsBladeQuest(id)&&!BladeSongRestrictions.IsBladeSongChar(row))return false;
         var q=Quests.Value.FirstOrDefault(q=>q.Id==id);
         return q==null || CharacterEligible(row,q);
     }
     private static bool CharacterEligible(CharRow row,Quest q, int? knownGrow = null)
     {
+        if(q.Id is >=8891 and <=8893 && (row.Level<100 || ((knownGrow??CharStore.GetGrowType(row))>>4)<2))return false;
         if(q.Chain==20) return ExpertJobs.Eligible(row,q.Id,q.Previous);
         int grow=knownGrow ?? CharStore.GetGrowType(row),branch=grow&15,stage=grow>>4;
         string job=row.Job>=0&&row.Job<Jobs.Length?"`["+Jobs[row.Job]+"]`":"";
@@ -100,26 +102,73 @@ public static partial class QuestCatalog
             &&(q.Targets==null||q.Targets.Length==0||q.Targets.Any(Target))
             &&!(q.NonTargets??Array.Empty<int[]>()).Any(Target);
     }
-    public static byte[] Completed(CharRow row)
+    public static byte[] Completed(CharRow row) => Completed(row,0,0);
+    public static byte[] Completed(CharRow row, uint town, uint area)
     {
         var bytes=new byte[30004];BitConverter.GetBytes(30000u).CopyTo(bytes,0);
         if(row!=null)foreach(uint id in EffectiveCompleted(row))if(id>0&&id<30000)bytes[4+id]=1;
+        // The Oculus 12154 hides Dana (331). Replay the earlier Jelva scene only
+        // while talking to her. Never change server completion or quest eligibility.
+        if (town == 22 && area == 3 && bytes[4 + 12154] != 0 &&
+            CharStore.GetAcceptedQuests(row).Any(id => (id is 3868 or 3869 or 3871 or 3872)
+                && bytes[4 + id] == 0 && FactionQuests.Visible(row,id) && CharacterEligible(row,id)))
+            bytes[4 + 12154] = 0;
         return Wire.ZlibCompress(bytes);
     }
     // Cache by immutable row identity during the offer and finish sequence.
     private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<CharRow,IReadOnlyList<uint>> Offers = new();
     public static IReadOnlyList<uint> Available(CharRow row) => Offers.GetValue(row, BuildOffers);
 
-    // PVF event 9999 has six empty mission names and conditions. The two
-    // orphaned Luke steps reference 3878, absent from this client's quest.lst.
-    // Old circus, infected area upgrades and PvP resets. Preserve accepted progress.
-    private static bool RetiredOffer(uint id) => id is
-        3879 or 3880 or >= 5612 and <= 5617 or >= 8505 and <= 8512 or >= 20670 and <= 20672 or >= 20698 and <= 20701;
+    // Frozen V34 quest IDs. Keep real marriage, normal progression, and current event chains.
+    public static bool IsRetired(uint id) => id is
+        // 旧卢克孤立任务或旧决斗场重置
+        >= 3879 and <= 3880 or
+        >= 20698 and <= 20701 or
+        // 旧活动与称号
+        >= 5612 and <= 5617 or
+        >= 6700 and <= 6711 or
+        >= 6713 and <= 6718 or
+        >= 6748 and <= 6753 or
+        >= 8317 and <= 8318 or
+        >= 8501 and <= 8513 or
+        >= 8516 and <= 8525 or
+        >= 8529 and <= 8531 or
+        >= 8534 and <= 8536 or
+        >= 8538 and <= 8555 or
+        >= 8557 and <= 8558 or
+        8562 or
+        >= 8566 and <= 8567 or
+        >= 8901 and <= 8906 or
+        >= 9592 and <= 9598 or
+        >= 20501 and <= 20537 or
+        >= 20539 and <= 20546 or
+        >= 20552 and <= 20568 or
+        20571 or
+        >= 20580 and <= 20584 or
+        >= 20624 and <= 20633 or
+        >= 20638 and <= 20652 or
+        >= 20666 and <= 20668 or
+        >= 20670 and <= 20692 or
+        >= 20696 and <= 20697 or
+        >= 20702 and <= 20719 or
+        20736 or
+        20739 or
+        >= 20741 and <= 20742 or
+        >= 20744 and <= 20746 or
+        >= 20750 and <= 20753 or
+        >= 20815 and <= 20862 or
+        >= 20994 and <= 20996 or
+        // 旧装备支援、庆典或已关闭的周任务
+        >= 8722 and <= 8724 or
+        8734 or
+        8746 or
+        // 圣域预热及绝望之塔限时挑战
+        >= 17000 and <= 17007;
 
     // Event quests actually implemented by a server system. Every other PVF
     // event quest is an old unopened activity; its client-side reward panel is
     // empty, so keep it out of the quest manual until an event is implemented.
-    private static readonly HashSet<uint> ActiveEventQuests = [SeriaDailyQuest.QuestId, 9758u, 9759u];
+    private static readonly HashSet<uint> ActiveEventQuests = [8891u,8892u,8893u,SeriaDailyQuest.QuestId, 9758u, 9759u];
     private static bool IsUnopenedEventQuest(uint id, bool eventPath, bool eventTag, HashSet<uint> accepted)
         => (eventPath || eventTag) && !ActiveEventQuests.Contains(id) && !accepted.Contains(id);
     private static bool IsUnopenedEventQuest(uint id)
@@ -133,6 +182,9 @@ public static partial class QuestCatalog
     // any complete group qualifies, but every quest within that group is required.
     private static bool PrerequisitesMet(Quest q, HashSet<uint> complete, uint? finished = null)
     {
+        // 2679 has two separate [pre required quest] blocks in V34.
+        if(q.Id==2679)return finished.HasValue?finished.Value is 2674 or 2678 && complete.Contains(finished.Value)
+            : complete.Contains(2674u) || complete.Contains(2678u);
         var branch = PastQuests.EpicBranch(q.Id);
         if (branch != null && branch.Collisions.Any(complete.Contains)) return false;
         if (branch != null && branch.Required.Length > 1)
@@ -149,25 +201,27 @@ public static partial class QuestCatalog
         var complete=EffectiveCompleted(row).ToHashSet();var accepted=CharStore.GetAcceptedQuests(row).ToHashSet();
         // DIAG blade-song-quests: 限制中的活动角色可接列表只剩 etc [acceptable quest list]；
         // 非活动角色看不到专属任务。活动结束的转换在角色列表阶段已落标记，这里不用再判结束。
-        // etc/pvpquestlist.etc lists 2670-2674. Do not offer the retired
-        // Lv45 PvP reset group, but keep existing accepted quests visible.
         return Array.AsReadOnly(Quests.Value.Where(q=>
             (EpicQuests.ParentOf(q.Id)==0 || accepted.Contains(EpicQuests.ParentOf(q.Id)))
-            && (!RetiredOffer(q.Id) || accepted.Contains(q.Id))
+            && !IsRetired(q.Id)
             && !IsUnopenedEventQuest(q.Id,q.EventPath,q.EventTag,accepted)
             && !complete.Contains(q.Id)&&!EpicQuests.IsSubOfCompletedParent(q.Id,complete)&&BladeSongRestrictions.CanAcceptQuest(blade,row.Level,q.Id)&&FactionQuests.Visible(row,q.Id)&&CharacterEligible(row,q,grow)&&(accepted.Contains(q.Id)||
             row.Level>=q.Min&&row.Level<=q.Max&&q.Grade!="`[invisible]`"&&q.Grade!="`[system]`"
-            &&PrerequisitesMet(q,complete)&&!q.Excluded.Any(complete.Contains)))
+            &&(PrerequisitesMet(q,complete) || (q.Id==12462 && blade.IsBlade && complete.Contains(12461u)))&&!q.Excluded.Any(complete.Contains)))
             .Select(q=>q.Id).Distinct().Order().ToArray());
     }
     // Validate client story requests before persisting them.
     public static bool CanRequestStory(CharRow row, uint id)
     {
         var active = CharStore.GetAcceptedQuests(row);
+        if (IsRetired(id) || !FactionQuests.Visible(row,id)) return false;
         if (active.Contains(id)) return true;
-        if (RetiredOffer(id)) return false;
+        if (id is >=8737 and <=8743) return active.Contains(8736u) && Available(row).Contains(id);
+        if (id==8736) return Available(row).Contains(id);
+        if (QuestSeries.Catalog.TryGetValue(id,out var series) && series.Mode!="existing" && EpicQuests.ParentOf(id)==0)
+            return Available(row).Contains(id);
+        if (id is >=8891 and <=8893 || SeasonCatalog.ProofQuest(id) || id is >=8884 and <=8885 or >=12211 and <=12217 or >=6062 and <=6065) return Available(row).Contains(id);
         if (IsUnopenedEventQuest(id)) return false;
-        if (id is >=6062 and <=6065) return Available(row).Contains(id);
         uint parent = EpicQuests.ParentOf(id);
         if (parent != 0 && Quests.Value.Any(q=>q.Id==parent && q.Grade=="`[epic]`"))
             return active.Contains(parent);

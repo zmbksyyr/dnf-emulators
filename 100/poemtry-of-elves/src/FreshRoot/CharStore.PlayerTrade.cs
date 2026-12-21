@@ -66,6 +66,7 @@ public sealed partial class CharStore
     {
         try
         {
+            if (!PostgresUp) return null; // Never cross storage backends during trade.
             using var connection = new NpgsqlConnection(_cfg.ConnectionString);
             connection.Open();
             using var tx = connection.BeginTransaction();

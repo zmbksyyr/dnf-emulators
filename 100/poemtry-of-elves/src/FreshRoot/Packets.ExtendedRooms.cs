@@ -25,6 +25,12 @@ public static partial class Packets {
   }
   using var input=PvfAssetCache.Open("FreshRoot.extended-quest-rooms.json");
   foreach(var r in JsonSerializer.Deserialize<ExtendedRoom[]>(input)!)map[r.Id]=r;
+  foreach(var r in SeriesMaps.Value.Rooms)map.TryAdd(r.Id,r);
+  foreach(var r in StormData.Value.Rooms){
+   var elite=r.Monsters.FirstOrDefault(m=>StormMaterials.IsAioliteEnemy(r.Id,(uint)m[1]));
+   if(elite!=null && elite[3]==0)elite[3]=1;
+   map[r.Id]=r;
+  }
   // White Night Q3204: cinematic 213/215 references APC 0 in the base
   // room, 214 references APC 0 and 1 on the layer. Enemy actors end at 456.
   // Keep the friendly cast out of Enemies, including after a revisit.

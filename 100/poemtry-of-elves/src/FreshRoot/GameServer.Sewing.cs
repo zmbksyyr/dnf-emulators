@@ -12,7 +12,7 @@ public sealed partial class GameServer {
   var ids=Enumerable.Range(0,body[2]).Select(i=>BitConverter.ToUInt32(body,7+15*i)).ToArray();if(ids.Any(id=>id is not (1999001u or 1999002u)))return false;
   var row=CurrentPlayer(s)?_store.BuySewingBasket(s.Selected,ids):null;
   if(row==null){await SendAsync(stream,s,1,64,Packets.CashShopRejected(20,ids[0],ids.Length),"sewing-basket-rejected64");return true;}
-  ApplyTicketRow(s,row);
+  ApplyTicketRow(s,row);await SendMileageAsync(stream,s);
   await SendBasketResultsAsync(stream,s,ids,"sewing-basket-purchased64");
   await SendItemMain13Async(stream,s);await SendAsync(stream,s,0,53,Packets.CeraWallet53(_store.GetCera(row)),"sewing-basket-wallet53");return true;
  }

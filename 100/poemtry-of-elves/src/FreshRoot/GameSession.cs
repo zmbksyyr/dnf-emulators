@@ -8,12 +8,18 @@ namespace FreshRoot;
 
 public sealed class GameSession
 {
+    public (int Char,uint Quest,bool Combo)? PracticeRound;
+    public int PracticeAuto;
+    public bool ProductionFatiguePaid;
+    public readonly System.Collections.Generic.HashSet<(SiroccoRun Run,uint Id)> TrialFacts = new();
+    public readonly System.Collections.Generic.Queue<uint> RecentStorm = new();
 	public (int Character,ushort Quest,long Until) ReadyStoryTrigger;
 	public int NewBladeCandidateId;
 	public uint SirocoChainQuest;
     public bool LayerBossConfirmed, LayerSceneConfirmed;
     public (int Character,uint Town,uint Area,long Until)? DefaultStorySelection;
     public readonly Dictionary<(uint Map, uint Object), int> StoryObjectReports = new();
+    public readonly HashSet<uint> FatigueRooms = new();
     public readonly HashSet<uint> LoadedStoryRooms = new();
 	public string? Account;
 
@@ -116,6 +122,11 @@ public sealed class GameSession
     public int ActiveDoll;
     public long DollExpires;
     public DateTimeOffset DungeonEnteredAt;
+    public SeasonRun Season;
+    public (int Character, DateTimeOffset Until, byte[] Presets)? DestinyEntry;
+    public long JewelExpUntil;
+    public int DefenseStage; public bool DefenseAction;
+    public DateTimeOffset DefenseStart;
     public DateTimeOffset? LastCombatWearRun;
     public Dictionary<byte,long>? PremiumDeadlines;
     public string? ClientGuildName;
@@ -224,4 +235,5 @@ public sealed class GameSession
 	// 最近一次发给客户端的大区共享材料列表45内容（op13 list45），用于背包变动后按需补发。
 	public byte[]? LastCommonInventory45;
 }
+
 

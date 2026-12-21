@@ -28,7 +28,7 @@ public sealed partial class CharStore {
   if(op==81) {
    if(rule.Kind==5)return null;
    int percent=rule.MinimumPercent<0?System.Security.Cryptography.RandomNumberGenerator.GetInt32(101):System.Security.Cryptography.RandomNumberGenerator.GetInt32(rule.MinimumPercent,rule.MaximumPercent+1);
-   current=current with{Quality=percent==100?999999998u:999999893u+(uint)percent};
+   current=current with{Quality=DungeonRewards.EncodeQuality(percent)};
   } else if(op is 1733 or 1826) {
    if((op==1733&&rule.Kind!=0)||(op==1826&&rule.Kind!=5)||!EquipmentAdjustments.Data.Value.Myth.TryGetValue(target.ItemId,out var opts)||opts.Length==0||opts.Length>5||(op==1826&&option>=opts.Length))return null;
    var bytes=current.Myth.Length==10?Convert.FromHexString(current.Myth):new byte[5];

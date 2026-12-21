@@ -58,7 +58,7 @@ public static partial class PastQuests
         var before=CharStore.GetCompletedQuests(row).ToHashSet();var flags=before.ToHashSet();var active=CharStore.GetAcceptedQuests(row).ToHashSet();var all=Data.Value.ToDictionary(d=>d.Id);
         bool SkipBranchMatches(Definition q){bool T(int[] t)=>t.Length==3&&t[0]==row.Job&&(t[1]<0||t[1]==(CharStore.GetGrowType(row)&15));return q.Targets.Length>0&&q.Targets.Any(T);}
         bool Match(Definition q)=>q.Level<row.Level&&(CharacterMatches(q,row)||SkipBranchMatches(q));
-        bool Tree(Definition q,HashSet<uint> pending,HashSet<uint> visiting){if(FactionQuests.Handles(q.Id)||!Match(q)||q.Answers.Any(a=>a.Length!=2||a[1]!=0||!flags.Contains((uint)a[0]))||!visiting.Add(q.Id)||q.Collisions.Any(id=>pending.Contains(id)||active.Contains(id))||q.Required.Length>0&&!q.Required.Any(g=>g.Length>0&&g.All(id=>flags.Contains(id)||pending.Contains(id))))return false;foreach(uint id in q.Children){if(flags.Contains(id)||pending.Contains(id))continue;if(!all.TryGetValue(id,out var child)||child.Parent!=q.Id||!Tree(child,pending,visiting))return false;}visiting.Remove(q.Id);pending.Add(q.Id);return true;}
+        bool Tree(Definition q,HashSet<uint> pending,HashSet<uint> visiting){if(QuestCatalog.IsRetired(q.Id)||FactionQuests.Handles(q.Id)||!Match(q)||q.Answers.Any(a=>a.Length!=2||a[1]!=0||!flags.Contains((uint)a[0]))||!visiting.Add(q.Id)||q.Collisions.Any(id=>pending.Contains(id)||active.Contains(id))||q.Required.Length>0&&!q.Required.Any(g=>g.Length>0&&g.All(id=>flags.Contains(id)||pending.Contains(id))))return false;foreach(uint id in q.Children){if(flags.Contains(id)||pending.Contains(id))continue;if(!all.TryGetValue(id,out var child)||child.Parent!=q.Id||!Tree(child,pending,visiting))return false;}visiting.Remove(q.Id);pending.Add(q.Id);return true;}
         bool changed;do{changed=false;foreach(var q in Data.Value){if(flags.Contains(q.Id)||(q.Parent!=0&&!flags.Contains(q.Parent))||(!q.Epic&&q.Parent==0))continue;var pending=new HashSet<uint>();if(!Tree(q,pending,new()))continue;flags.UnionWith(pending);changed|=pending.Count>0;}}while(changed);
         return flags.Except(before).Order().ToArray();
     }
@@ -72,7 +72,6 @@ public sealed partial class CharStore
         if(ids.Length==0&&active.SequenceEqual(GetAcceptedQuests(expected)))return expected;
         var state=JsonNode.Parse(expected.StateJson).AsObject();
         state["completed_quests"]=JsonSerializer.SerializeToNode(completed);
-        state["accepted_quests"]=JsonSerializer.SerializeToNode(active);
-        return CommitCharacterState(expected,state.ToJsonString());
+        return CommitCharacterState(expected,WithAcceptedQuests(state.ToJsonString(),active.ToArray()));
     }
 }

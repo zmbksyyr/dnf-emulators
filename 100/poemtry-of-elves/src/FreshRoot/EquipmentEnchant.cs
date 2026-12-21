@@ -121,6 +121,8 @@ public sealed partial class CharStore
         if (list is not (0 or 3)) { reason = $"list={list}"; return null; }
         var inv = GetInventory(expected);
         var src = inv.FirstOrDefault(i => i.Slot == source && i.Count > 0);
+        if (TitleBeads.Supports(src.ItemId) && !EnchantCatalog.Contains(src.ItemId))
+            return EnchantSeasonTitle(expected,checked((ushort)source),(byte)list,checked((ushort)target),context,out reason);
         if (src.ItemId <= 0) { reason = $"material slot {source} empty"; return null; }
         if (!EnchantCatalog.TryGet(src.ItemId, out var def)) { reason = $"not an enchant bead: {src.ItemId}"; return null; }
         if (expected.Level < def.MinLevel || (def.MaxLevel > 0 && expected.Level > def.MaxLevel))

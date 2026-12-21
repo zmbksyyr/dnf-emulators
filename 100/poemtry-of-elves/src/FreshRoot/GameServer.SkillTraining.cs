@@ -94,6 +94,7 @@ public sealed partial class GameServer
             _log.Write($"DIAG skill29 auto-allocation quest-SP allowance id={row.Id} used={spent-spLimit}");
         var updated=duel?_store.SetDuelSkillsAndSpSpent(s.Account,row,planned,spent):_store.SetSkillsAndSpSpent(s.Account,row.Id,planned,spent);if(updated==null){await Fail("persist");return;}
         s.Selected=updated;int index=s.Roster.FindIndex(c=>c.Id==row.Id);if(index>=0)s.Roster[index]=updated;
+        if(duel && autoAllocation)s.PracticeAuto=updated.Id;
         int sp=AvailableSp(s,updated.Level),tp=AvailableTp(s);
         await SendAsync(stream,s,1,29,Packets.BuySkillAck(tree,sp,tp,changed,mode),"skill29-ack");
         await SendAsync(stream,s,0,19,SkillInfoFor(s,true,sp,tp),"skill29-sync");

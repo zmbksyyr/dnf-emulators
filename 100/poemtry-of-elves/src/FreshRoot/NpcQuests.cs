@@ -12,9 +12,14 @@ public static class NpcQuests {
  public static int Warmup()=>Catalog.Value.Count;
  private static Dictionary<uint,Definition> Load(){
   var cached=PvfModuleCache.LoadOrBuild<Definition[]>("npc-quests",CacheSchemaVersion,BuildFromPvf);
-  if(cached!=null)return cached.ToDictionary(q=>q.Id);
+  if(cached!=null)return IncludeDimension(cached.ToDictionary(q=>q.Id));
   var a=typeof(NpcQuests).Assembly;using var f=a.GetManifestResourceStream(a.GetManifestResourceNames().Single(n=>n.EndsWith("npc-quests.json")));
-  return JsonSerializer.Deserialize<Definition[]>(f).ToDictionary(q=>q.Id);
+  var map=JsonSerializer.Deserialize<Definition[]>(f).ToDictionary(q=>q.Id);
+  return IncludeDimension(map);
+ }
+ private static Dictionary<uint,Definition> IncludeDimension(Dictionary<uint,Definition> map){
+  map[8891]=new(8891,"`[meet npc]`",[400001346]);map[8892]=new(8892,"`[meet npc]`",[400001346]);map[8893]=new(8893,"`[meet npc]`",[400001345]);
+  return map;
  }
  private static Definition[]? BuildFromPvf(){
   if(!PvfResources.TryGetList("list/quest.lst",out var list))return null;
@@ -64,6 +69,7 @@ public sealed partial class CharStore {
   var updates=new List<(int Slot,long Item,long Count)>();if(!NpcQuests.Eligible(row,id)||NpcQuests.Remaining(row,id)!=0)return(null,updates);
   var inv=GetInventory(row);var data=NpcQuests.Items(id);
   for(int j=0;j<data.Length;j+=2){long left=data[j+1];for(int i=inv.Count-1;i>=0&&left>0;i--)if(inv[i].ItemId==data[j]){var item=inv[i];long used=Math.Min(left,item.Count);left-=used;inv.RemoveAt(i);if(item.Count>used)inv.Add((item.Slot,item.ItemId,item.Count-used));updates.Add((item.Slot,item.Count>used?item.ItemId:4294967295L,item.Count-used));}if(left>0)return(null,new());}
+  if(id==8893 && !BladeSongGrant(inv,490025141,1,updates,GetExpansionExtraSlots(row)))return(null,new());
   if(!PlanGuideReward(row,id,inv,updates))return(null,new());
   var state=WithCompletedQuests(WithAcceptedQuests(WithInventory(row.StateJson,inv),GetAcceptedQuests(row).Where(q=>q!=id).ToList()),GetCompletedQuests(row).Append(id).Distinct().ToList());
   var root=JsonNode.Parse(state).AsObject();MarkGuideReward(root,id);(root["npc_quest_ready"] as JsonObject)?.Remove(id.ToString());var saved=CommitCharacterState(row,root.ToJsonString());return(saved,saved==null?new():updates);

@@ -15,10 +15,7 @@ namespace FreshRoot;
 // 官方商店另有 buff换装装备礼盒/希洛克材料/胜·深渊之鳞武器升级图纸，
 // 已提取 stk 里没查到带徽记 need material 的对应物品，未上架（blade-shop.json Gaps）。
 //
-// 协议接入点：NPC 商人波西亚商店的 C2S 包体没查到（protocol/FINDINGS.md），
-// 本文件只提供事务接口 TryBladeSongExchangeAsync / TryBladeSongClaimAsync，
-// 核心线 GameServer.BladeSong.cs 或 NPC 商店 handler 解析出物品/数量后调用即可；
-// 不猜 opcode、不发未证实的包。背包变化用已证实的 noti14 差量下发。
+// C21 商店按 NPC、商品和库存校验，C680 处理等级礼盒。交易后通过 N14 刷新背包。
 public static class BladeSongShopCatalog
 {
     public sealed record Offer(long Item, string Name, long Price, string LimitKind,
@@ -230,7 +227,7 @@ public sealed partial class GameServer
         if (s?.Selected == null || s.Account != s.Selected.AccountId)
             return CharStore.BladeSongTxResult.Invalid;
         var reward = BladeSongShopCatalog.FindReward(claimId);
-        if (reward == null || reward.Items.Length == 0)
+        if (reward == null || !reward.Verified || reward.Items.Length == 0)
         {
             _log.Write($"DIAG blade-song-claim-rejected char={s.Selected.Id} claim={claimId} reason={(reward == null ? "no-reward" : "reward-table-unknown")}");
             return CharStore.BladeSongTxResult.Invalid;

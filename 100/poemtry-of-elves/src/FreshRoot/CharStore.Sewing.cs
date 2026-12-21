@@ -10,7 +10,7 @@ public sealed partial class CharStore {
    if(at>=0){var old=inv[at];inv[at]=(old.Slot,old.ItemId,checked(old.Count+count));}
    else {var range=CategoryRange(item);int slot=FirstFreeSlot(inv.Select(i=>i.Slot).ToHashSet(),range.Start,range.End);if(slot<0)return null;inv.Add((slot,item,count));}
   }
-  return CommitCharacterState(expected,WithInventory(expected.StateJson,inv),cost);
+  return SaveMileagePurchase(expected,WithInventory(expected.StateJson,inv),cost,cost/100);
  }
  private sealed record SewingGroup(int Kind,int Weight,int[][] Rows);
  private static readonly Lazy<SewingGroup[]> SewingPool=new(()=>{using var f=PvfAssetCache.Open("FreshRoot.sewing-pool.json.gz");using var z=new System.IO.Compression.GZipStream(f,System.IO.Compression.CompressionMode.Decompress);return System.Text.Json.JsonSerializer.Deserialize<SewingGroup[]>(z)!;});

@@ -20,7 +20,7 @@ public sealed partial class GameServer
         var snapshot = Activities.Read();
         var e = snapshot.Events.FirstOrDefault(x => x.Id == GrowthBoosterActivityId);
         var now = DateTimeOffset.UtcNow;
-        return snapshot.MasterEnabled && e != null && e.Enabled
+        return _store.PostgresUp && snapshot.MasterEnabled && e != null && e.Enabled
             && (e.StartUtc == null || now >= e.StartUtc)
             && (e.EndUtc == null || now < e.EndUtc);
     }
@@ -145,7 +145,7 @@ public sealed partial class GameServer
     private async Task<bool> TryHandleGrowthBoosterRewardAsync(Stream stream, GameSession s, byte[] body)
     {
         var f = BladeSongFields(body);
-        if (f.Length == 0 || f[0] != GrowthBoosterActivityId) return false;
+        if (f.Length == 0 || f[0] != GrowthBoosterActivityId || PrimaryLevelupActivity(s) == LevelupActivity.BladeSong) return false;
         _log.Write($"DIAG growth-booster cmd680 account={s.Account ?? "-"} phase={s.Phase} len={body.Length} fields=[{string.Join(",", f)}] hex={Convert.ToHexString(body)}");
         if (!GrowthBoosterOpen())
         {
@@ -200,7 +200,9 @@ public sealed partial class GameServer
     private async Task<bool> TryHandleGrowthBoosterRequestAsync(Stream stream, GameSession s, byte[] body)
     {
         var f = BladeSongFields(body);
-        if (f.Length == 0 || f[0] != GrowthBoosterActivityId) return false;
+        if (f.Length == 0 || f[0] != GrowthBoosterActivityId || PrimaryLevelupActivity(s) == LevelupActivity.BladeSong) return false;
+        if (s.Authed && !string.IsNullOrEmpty(s.Account) && body.Length==16 && f[1]==1 && f[3]==0 && BladeSongOpen() && f[2]<s.Roster.Count
+            && IsBladeSongChar(s.Roster[(int)f[2]]) && _store.GetGrowthBooster(s.Account).CharId==0) return false;
         _log.Write($"DIAG growth-booster cmd681 account={s.Account ?? "-"} phase={s.Phase} len={body.Length} fields=[{string.Join(",", f)}] hex={Convert.ToHexString(body)}");
         if (!GrowthBoosterOpen())
         {

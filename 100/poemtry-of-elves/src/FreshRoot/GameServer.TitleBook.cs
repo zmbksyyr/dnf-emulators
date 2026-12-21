@@ -27,11 +27,8 @@ public sealed partial class GameServer
 
     private static Packets.TitleBookWireRow BuildTitleBookWireRow(CharStore.TitleBookEntry e, Dictionary<int, CharStore.CraftState> craft)
     {
-        CharStore.CraftState? c = null;
-        foreach (var kv in craft)
-        {
-            if (kv.Value.Item == e.ItemId) { c = kv.Value; break; }
-        }
+        craft.TryGetValue(CharStore.TitleCraftSlot(e.Category, e.Index), out var c);
+        if (c?.Item != e.ItemId) c = null;
         byte upgradeAndAmp = 0;
         ushort ampValue = 0;
         ushort titleTable = 0, titleOption = 0;
@@ -133,6 +130,7 @@ public sealed partial class GameServer
         var inv = CharStore.GetInventory(row);
         var equipment = CharStore.GetEquipment(row).ToList();
         const int TitleEquipSlot = 17; // actor slot 13 = title, internal slot 17
+        int displacedBag = -1;
         int bookPos = book.FindIndex(e => e.Category == category && e.Index == index);
         int wornPos = equipment.FindIndex(e => e.EquipSlot == TitleEquipSlot);
         bool wornChanged = false, bagChanged = false;
@@ -186,6 +184,7 @@ public sealed partial class GameServer
                     var used = inv.Select(i => i.Slot).ToHashSet();
                     int freeBag = CharStore.FirstFreeSlot(used, 9, 64);
                     if (freeBag < 0) { await Fail(11, "bagfull"); return; }
+                    displacedBag = freeBag;
                     inv.Add((freeBag, equipment[wornPos].ItemId, 1));
                     equipment.RemoveAt(wornPos);
                     bagChanged = true;
@@ -218,7 +217,10 @@ public sealed partial class GameServer
                 resolvedSlot = dst;
             }
         }
-        var saved = _store.CommitTitleBook(row, book, inv, equipment, put && container == 0 ? slotReq : -1);
+        int bookKey = CharStore.TitleCraftSlot(category,index);
+        int otherKey = container == 0 ? (put ? slotReq : resolvedSlot) : 65536 + TitleEquipSlot;
+        var saved = _store.CommitTitleBook(row, book, inv, equipment, put && container == 0 ? slotReq : -1,
+            put ? otherKey : bookKey, put ? bookKey : otherKey, displacedBag);
         if (saved == null) { await Fail(2, "persist"); return; }
         ApplyTicketRow(s, saved);
         await SendTitleBookOkAsync(stream, s, op, container, resolvedSlot, category, index, $"titlebook-{verb}-ack");

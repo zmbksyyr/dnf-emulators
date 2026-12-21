@@ -147,6 +147,22 @@ public sealed partial class GameServer
             return;
         }
 
+        // Blessing is a separate free maximization. Never silently fall back to paid materials.
+        if(convertType==1 && CharStore.GetInventory(row).Any(i=>i.ItemId==490710935))
+        {
+            var applied=_store.MaximizeMileageAbility(row,target.Key,target.ItemId,target.IsWeapon?48:24);
+            if(applied==null){await SendAsync(stream,s,1,1854,Packets.Fail(19),"invalid-blessing1854");return;}
+            s.PendingChangeAbility=null;
+            ApplyTicketRow(s,applied);
+            var response=new List<byte>{1};
+            response.AddRange(CharStore.GetChangeAbility(applied)[target.Key].Bytes());
+            Wire.PutU32(response,convertType);
+            await SendAsync(stream,s,1,1854,response.ToArray(),"blessing1854");
+            await SendCraftChangesAsync(stream,s,row);
+            if(list==3)await SendSelfActorAsync(stream,s,TownUserInfo549For(s),"blessing2");
+            else await SendItemMain13Async(stream,s);
+            return;
+        }
         // 材料与金币消耗 (etc/changeability/changeability.etc)
         long matItem = convertType == 0 ? 10319615L : 10319635L;
         int matCount = convertType == 0 ? 165 : convertType == 1 ? 13 : 2;

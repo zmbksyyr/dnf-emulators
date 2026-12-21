@@ -132,6 +132,9 @@ public sealed partial class GameServer
                 p.RaidFinalGold=(uint)gold;
                 p.RaidFinalItems=items;
             }
+            // Delivery of an event notification must never interrupt the raid draw.
+            try { await SeasonRaidAsync(p); }
+            catch(Exception e) { _log.Write($"season raid notification char={p.Selected?.Id} failed: {e.Message}"); }
         }
         foreach(var p in members.Where(p=>p.PartyId!=winner.PartyId))
         {
