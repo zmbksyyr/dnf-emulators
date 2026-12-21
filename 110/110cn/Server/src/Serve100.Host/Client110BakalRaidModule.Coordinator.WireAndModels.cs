@@ -1805,6 +1805,8 @@ public static partial class Client110BakalRaidModule
 
         internal sealed class BakalCardCompletion
         {
+            public uint ClearSeconds { get; init; }
+            public HashSet<Guid> ResultRecipients { get; } = [];
             public SemaphoreSlim AdvanceGate { get; } = new(1, 1);
             public CancellationTokenSource? TimerCts { get; set; }
             public DateTimeOffset? CampReadyDeadline { get; set; }
@@ -1845,6 +1847,7 @@ public static partial class Client110BakalRaidModule
                 if (waitingForCards)
                     PendingSessions.Add(current);
                 MovieRecipients.Remove(previous);
+                ResultRecipients.Remove(previous);
                 InRoomEndingRecipients.Remove(previous);
                 MovieCampInFlight.Remove(previous);
                 MovieCloseRecipients.Remove(previous);
