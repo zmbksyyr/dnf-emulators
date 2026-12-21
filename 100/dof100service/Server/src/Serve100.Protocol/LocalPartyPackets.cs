@@ -81,8 +81,8 @@ public static class LocalPartyPackets
 
     public static byte[] Self(LocalOculusPartySelfView view)
     {
-        if(view is null || view.SelfSlot!=0 || view.SemiRaidType is not (0 or 5 or 6))
-            throw new ProtocolException("Native N9 requires one known slot0 member and ordinary, Evildom or Oculus type");
+        if(view is null || view.SelfSlot!=0 || view.SemiRaidType is not (0 or 5 or 6 or 7))
+            throw new ProtocolException("Native N9 requires one known slot0 member and ordinary, Evildom, Oculus or Exile type");
         var header=view.HeaderRaw;var detail=view.DetailRaw;var member=view.MemberRaw;var post=view.PostRaw;
         var writer=new PacketWriter(74).U16(1).U16(view.HeaderWordRaw).U16(view.PartyIndex)
             .U8(view.ChannelGroup).U8(view.ChannelIndex).U8(header.Raw2).U8(0).U8(header.Raw4).U8(header.Raw5)

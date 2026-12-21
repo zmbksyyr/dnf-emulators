@@ -101,6 +101,9 @@ public sealed class LocalEvildomWarExecutor(LocalEvildomWarRules? rules,ICommand
             return Reject("Selection");
         var dungeon=snapshot.Get<LocalDungeonState>()??LocalDungeonState.Empty;
         bool current=state is not null&&state.Current(account,channel);
+        // 节点副本未清除就结束（撤退、放弃）时释放节点，可重新选图。
+        if(current&&state!.ActiveRun!=Guid.Empty&&dungeon.RunId!=state.ActiveRun)
+            state=state with {ActiveRun=Guid.Empty,ActiveDungeon=0};
         // 倒计时到点后再进入运行阶段；超时只结束挑战，不撤销已提交的副本结果。
         if(current&&state!.Phase==LocalEvildomWarPhase.Countdown&&state.RemainingSeconds(now)==0)
             state=state with {Phase=LocalEvildomWarPhase.Running};

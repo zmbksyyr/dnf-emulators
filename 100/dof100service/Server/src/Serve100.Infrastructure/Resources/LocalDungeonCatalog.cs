@@ -966,6 +966,9 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
             enabled=[0,0,0,0,1];
         if(enabled.Length==0&&Match(text,@"^\[curse of bloodyfruit dungeon\]").Success&&Scalar(text,"designate dungeon difficulty",-1)==2)
             enabled=[0,0,1,0,0];
+        // 流放者山脉终图（100000381/386、100002668）同样省略难度声明，按原文给出五行完整掉落表。
+        if(enabled.Length==0&&Match(text,@"^`Mt range of exile`").Success&&LocalGameplayResourceText.Blocks(body,"item info").Length==5)
+            enabled=[1,1,1,1,1];
         if(enabled.Length!=5||enabled.Any(value=>value is not (0 or 1)))
             throw new InvalidDataException("Dungeon difficulty drop list requires five native difficulty flags");
         var rows=LocalGameplayResourceText.Blocks(body,"item info");

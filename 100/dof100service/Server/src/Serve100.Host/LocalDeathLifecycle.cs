@@ -83,6 +83,10 @@ public sealed class LocalDeathLifecycle(IConnectionLifecycle inner,ILocalOculusC
                     &&account is not null&&evildom.Current(account,snapshot.Get<LocalChannelState>())
                     &&evildom.RemainingSeconds(_time.GetUtcNow())==0)
                     await LocalEvildomWarModule.PulseAsync(context,evildom.Challenge,token);
+                if(snapshot.Get<LocalExileState>() is {Phase:LocalExilePhase.Countdown} exile
+                    &&account is not null&&exile.Current(account,snapshot.Get<LocalChannelState>())
+                    &&exile.RemainingSeconds(_time.GetUtcNow())==0)
+                    await LocalExileModule.PulseAsync(context,exile.Challenge,token);
                 if(!deathTimed&&!ritualDue&&!countdownDue&&!cardDue&&!abaddonDue&&!spiritDue)continue;
                 await LocalRevivalModule.ProjectionGate.WaitAsync(token);
                 try

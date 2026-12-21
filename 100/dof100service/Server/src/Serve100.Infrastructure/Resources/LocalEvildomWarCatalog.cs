@@ -26,6 +26,9 @@ public static class LocalEvildomWarCatalog
             foreach(var group in Groups)
             {
                 var nodes=ImmutableArray.CreateBuilder<LocalDungeonDefinition>(6);
+                // 单个模式资源缺失（如挑战模式引用的地图不在 PVF 中）只跳过该模式，不拖垮其它模式。
+                try
+                {
                 for(uint id=group.First;id<group.First+6;id++)
                 {
                     if(!dungeons.Entries.TryGetValue(id,out string? path))break;
@@ -37,6 +40,8 @@ public static class LocalEvildomWarCatalog
                     // PVF 声明 [no fatigue]/[enter without fatigue]：节点入场和过图都不扣疲劳。
                     nodes.Add(definition with {EntryFatigueCost=0,RoomFatigueCost=0});
                 }
+                }
+                catch(Exception e) when(e is InvalidDataException or KeyNotFoundException or OverflowException){continue;}
                 if(nodes.Count!=6)continue;
                 var all=nodes.MoveToImmutable();
                 modes[group.Mode]=new(group.Mode,group.Capacity,group.Level,all[..5],all[5]);

@@ -8,7 +8,7 @@ public sealed partial class LocalPartyWorld
 {
     private readonly Dictionary<Guid,Peer> _megaphonePeers=new();
     private static bool MegaphoneTown(GameSession session,int channelId)
-        =>channelId is >0 and <=byte.MaxValue and not (LocalChannelCatalog.WeiyangId or LocalChannelCatalog.EvildomWarId)
+        =>channelId is >0 and <=byte.MaxValue and not (LocalChannelCatalog.WeiyangId or LocalChannelCatalog.EvildomWarId or LocalChannelCatalog.ExileId)
             &&session.Snapshot.Get<LocalChannelState>()?.Kind==LocalChannelKind.Town;
 
     private bool MegaphoneOnline(Peer peer,out ushort actor)
