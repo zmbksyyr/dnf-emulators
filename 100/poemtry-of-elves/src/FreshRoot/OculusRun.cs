@@ -2,7 +2,7 @@
 namespace FreshRoot;
 public static class OculusRules {
  public sealed record ModeRules(int Mode,uint Dungeon,int Time,int Day,int Week,int Reward,int[] Recruiting,int[] Waiting,uint[] StartMaps,uint Boss,uint[] Named,uint[] Imposters,uint[] Beasts,uint[] Soryun,int[] CoinBonuses,int[] PrayerBonuses,int[][] Plans,int[]? AttackBonuses=null,int[]? ExtraAttackBonuses=null);
- private static readonly Lazy<ModeRules[]> Data=new(()=>{using var f=typeof(OculusRules).Assembly.GetManifestResourceStream("FreshRoot.oculus-rules.json")!;return JsonSerializer.Deserialize<ModeRules[]>(f)!;});
+ private static readonly Lazy<ModeRules[]> Data=new(()=>{using var f=PvfAssetCache.Open("FreshRoot.oculus-rules.json");return JsonSerializer.Deserialize<ModeRules[]>(f)!;});
  public static ModeRules For(ushort mode)=>Data.Value.FirstOrDefault(r=>r.Mode==mode)??Data.Value.Single(r=>r.Mode==0);
  public static byte[] CountsPacket(CharStore.DungeonCounts c,ushort mode){
   var b=new byte[22];foreach(int m in new[]{0,2,6}){b[m]=(byte)Math.Clamp(c.OculusDaily,0,127);b[7+m]=(byte)Math.Clamp(c.OculusWeekly,0,127);b[14+m]=(byte)Math.Clamp(c.OculusRewardWeekly,0,127);}
@@ -11,13 +11,18 @@ public static class OculusRules {
  // N1734 DUNGEON_SPECIAL_REWARD_INFO is the native weekly-reward UI source.
  // c07870 registers c07a60: U8 count, then (U32 dungeon, U8 remaining).
  // Keep unrelated dungeon entries because the native handler replaces the whole dictionary.
- public static byte[] RewardCountsPacket(CharStore.DungeonCounts c){
+ public static byte[] RewardCountsPacket(CharStore.DungeonCounts c,IReadOnlyDictionary<uint,byte>? extraRows=null){
   var original=S100LogBytes.ExitOp1734;var rows=new Dictionary<uint,byte>();
   for(int i=0;i<original[0];i++)rows[BitConverter.ToUInt32(original,1+i*5)]=original[5+i*5];
   foreach(ushort mode in new ushort[]{0,2,6,3}){var rule=For(mode);rows[rule.Dungeon]=(byte)Math.Clamp(rule.Reward-(mode==3?c.OculusAbyssRewardDaily:c.OculusRewardWeekly),0,127);}
   byte bcReward=(byte)Math.Clamp(BlackCrowRun.WeeklyRewardCap-c.BlackCrowRewardWeekly,0,127);
   rows[BlackCrowRun.Weekly]=bcReward;rows[BlackCrowRun.Guide]=bcReward;rows[BlackCrowRun.Squad]=bcReward;rows[BlackCrowRun.Solo]=bcReward;
-  var b=new List<byte>{checked((byte)rows.Count)};foreach(var row in rows){Wire.PutU32(b,row.Key);b.Add(row.Value);}return b.ToArray();
+  rows[BlackCrowRun.DailyRuined]=(byte)Math.Clamp(BlackCrowRun.DailyEntryCap-c.BlackCrowDaily522,0,127);
+  rows[BlackCrowRun.DailyLosChest]=(byte)Math.Clamp(BlackCrowRun.DailyEntryCap-c.BlackCrowDaily523,0,127);
+  rows[BlackCrowRun.DailyFear]=(byte)Math.Clamp(BlackCrowRun.DailyEntryCap-c.BlackCrowDaily524,0,127);
+  rows[BlackCrowRun.DailyDespair]=(byte)Math.Clamp(BlackCrowRun.DailyEntryCap-c.BlackCrowDaily525,0,127);
+  if(extraRows!=null)foreach(var kv in extraRows)rows[kv.Key]=kv.Value;
+  var b=new List<byte>{checked((byte)Math.Min(rows.Count,255))};foreach(var row in rows.Take(255)){Wire.PutU32(b,row.Key);b.Add(row.Value);}return b.ToArray();
  }
 
 }

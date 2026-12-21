@@ -65,7 +65,24 @@ public sealed partial class GameServer {
   var before=s.Selected;CharStore.NpcBuyResult? result=null;
   if(CurrentPlayer(s)&&s.Phase=="Town"&&body.Length==17&&body[16]==0){
    uint item=BitConverter.ToUInt32(body,0),qty=BitConverter.ToUInt32(body,4),shop=BitConverter.ToUInt32(body,8),npc=BitConverter.ToUInt32(body,12);
-   result=_store.BuyDaphne(before,npc,shop,item,qty)??_store.BuyMiangShop(before,npc,shop,item,qty,DateTimeOffset.UtcNow)??_store.BuyNpcShop(before,npc,shop,item,qty,DateTimeOffset.UtcNow);
+   if(item is >=FestivalFirst and <=FestivalEnd)
+   {
+       if(npc==2 && shop==15)result=BuyFestivalService(s,(int)item,qty);
+   }
+   else if(SeasonCatalog.Data.Shop.FirstOrDefault(o=>o.Item==item && o.Shop==shop && o.Npc==npc) is {} offer)
+   {
+       if(Activities.Active(offer.Activity))result=_store.BuySeason(before,npc,shop,item,qty,DateTimeOffset.UtcNow);
+   }
+   else if(npc is 100000775 or 100000819 or 100000820 && qty is >0 and <=65535 &&
+       BladeSongOpen() && _store.GetBladeSong(s.Account).CharId==before.Id &&
+       BladeSongShopCatalog.FindOffer(item) is {PriceVerified:true} blade &&
+       item is not (490022718 or 490022738 or 490022733))
+   {
+       var tx=_store.BladeSongExchangeTx(before,item,(int)qty,blade.Price,blade.LimitKind,blade.LimitCount,
+            Guid.NewGuid().ToString("N"),DateTimeOffset.UtcNow);
+       if(tx.Result==CharStore.BladeSongTxResult.Ok)result=new(tx.Row,tx.Updates.Last().Slot,item,qty);
+   }
+   else result=_store.BuyDaphne(before,npc,shop,item,qty)??_store.BuyMiangShop(before,npc,shop,item,qty,DateTimeOffset.UtcNow)??_store.BuyNpcShop(before,npc,shop,item,qty,DateTimeOffset.UtcNow);
    if(result==null)_log.Write($"DIAG npc-buy-rejected npc={npc} shop={shop} item={item} qty={qty}");
    else _log.Write($"DIAG npc-buy-ok npc={npc} shop={shop} item={item} qty={qty} grant={result.Item} slot={result.Slot}");
   }

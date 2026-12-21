@@ -4,7 +4,7 @@ namespace FreshRoot;
 
 public static class CashShopCatalog
 {
-	public sealed record Offer(long Item, long Count, long Cera);
+	public sealed record Offer(long Item, long Count, long Cera, int Gold = 0);
 
 	public sealed record AvatarOffer(long Item, byte Period, long Cera);
 
@@ -14,15 +14,35 @@ public static class CashShopCatalog
 		"premium", "creature", "coin"
 	};
 
+	public static readonly Dictionary<uint,int> WeddingJobs=new(){[102317]=0, [102318]=1, [102319]=2, [102320]=3, [102321]=4, [102322]=5, [102323]=6, [102324]=7, [102325]=8, [102403]=9, [102404]=10, [102326]=11, [102810]=12, [103661]=13, [104174]=14, [104831]=15};
 	public static readonly Dictionary<uint, Offer> Offers = new Dictionary<uint, Offer>
 	{
+        { 102317u, new Offer(2683326L, 1L, 18888L) },
+        { 102318u, new Offer(2683327L, 1L, 18888L) },
+        { 102319u, new Offer(2683328L, 1L, 18888L) },
+        { 102320u, new Offer(2683329L, 1L, 18888L) },
+        { 102321u, new Offer(2683330L, 1L, 18888L) },
+        { 102322u, new Offer(2683331L, 1L, 18888L) },
+        { 102323u, new Offer(2683332L, 1L, 18888L) },
+        { 102324u, new Offer(2683333L, 1L, 18888L) },
+        { 102325u, new Offer(2683334L, 1L, 18888L) },
+        { 102403u, new Offer(2683436L, 1L, 18888L) },
+        { 102404u, new Offer(2683437L, 1L, 18888L) },
+        { 102326u, new Offer(2683335L, 1L, 18888L) },
+        { 102810u, new Offer(10007238L, 1L, 18888L) },
+        { 103661u, new Offer(490700151L, 1L, 18888L) },
+        { 104174u, new Offer(490701108L, 1L, 18888L) },
+        { 104831u, new Offer(490702508L, 1L, 18888L) },
+        { 102401u, new Offer(2683401L, 1L, 14888L) },
+        { 102463u, new Offer(2683401L, 1L, 32740L) },
         { 1999001u, new Offer(490710946L, 1L, 300L) },
         { 1999002u, new Offer(490710947L, 1L, 1500L) },
         // 节日礼包（客户端 Script.pvf etc/(r)cerashop.etc 同步上架，价格以 PVF 为准）
         { 1999003u, new Offer(490710469L, 1L, 39000L) },   // 2022 新春礼包
         { 1999004u, new Offer(490708666L, 1L, 26800L) },   // 2021 耕耘礼包（九霄骑士宣言）
         { 1999005u, new Offer(490706700L, 1L, 22800L) },   // 2020 夏日礼包（阿拉德冲浪）
-        { 1999006u, new Offer(490709651L, 1L, 33800L) },   // 2021 金秋礼包
+        { 1999006u, new Offer(490709585L, 1L, 33800L) },   // 2021 金秋礼包，490709651 是第十套赠品
+        { 1999007u, new Offer(490709151L, 1L, 27800L) },   // 2021 仲夏晴天派对，工坊同步提供
 		{
 			100000u,
 			new Offer(1L, 10L, 880L)
@@ -209,7 +229,7 @@ public static class CashShopCatalog
 		},
 		{
 			102237u,
-			new Offer(2683241L, 1L, -1L)
+			new Offer(2683241L, 1L, 9800L)
 		},
 		{
 			102292u,
@@ -325,7 +345,7 @@ public static class CashShopCatalog
 		},
 		{
 			103061u,
-			new Offer(10000389L, 1L, 0L)
+			new Offer(10000389L, 1L, 0L, Gold: 1500000)
 		},
 		{
 			103660u,
@@ -1049,19 +1069,19 @@ public static class CashShopCatalog
 		},
 		{
 			105770u,
-			new Offer(490706833L, 1L, 0L)
+			new Offer(490706833L, 1L, 0L, Gold: 2000000)
 		},
 		{
 			105771u,
-			new Offer(490706834L, 1L, 0L)
+			new Offer(490706834L, 1L, 0L, Gold: 4000000)
 		},
 		{
 			105772u,
-			new Offer(490706835L, 1L, 0L)
+			new Offer(490706835L, 1L, 0L, Gold: 2000000)
 		},
 		{
 			105773u,
-			new Offer(490706836L, 1L, 0L)
+			new Offer(490706836L, 1L, 0L, Gold: 1500000)
 		},
 		{
 			105952u,
@@ -1133,7 +1153,7 @@ public static class CashShopCatalog
 		},
 		{
 			106191u,
-			new Offer(490710881L, 1L, 0L)
+			new Offer(490710881L, 1L, 0L, Gold: 2000000)
 		},
 		{
 			106198u,
@@ -1153,7 +1173,7 @@ public static class CashShopCatalog
 		},
 		{
 			106202u,
-			new Offer(490711014L, 1L, 0L)
+			new Offer(490711014L, 1L, 0L, Gold: 1200000)
 		},
 		{
 			106188u,
@@ -1420,6 +1440,7 @@ public static class CashShopCatalog
 
 	public static bool IsPackageCommodity(uint commodity)
 	{
+		if(WeddingJobs.ContainsKey(commodity))return true;
 		switch (commodity)
 		{
 		case 105659u:
@@ -1433,6 +1454,7 @@ public static class CashShopCatalog
 		case 1999004u:
 		case 1999005u:
 		case 1999006u:
+        case 1999007u:
 			return true;
 		default:
 			return false;

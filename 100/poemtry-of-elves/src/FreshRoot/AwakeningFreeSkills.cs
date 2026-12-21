@@ -14,8 +14,7 @@ public static class AwakeningFreeSkills
     private static readonly Lazy<Dictionary<int, Rule[]>> Rules = new(() =>
     {
         var asm = typeof(AwakeningFreeSkills).Assembly;
-        using var file = asm.GetManifestResourceStream(asm.GetManifestResourceNames()
-            .Single(n => n.EndsWith("awakening-sp-discounts.json")))!;
+        using var file = PvfAssetCache.Open("FreshRoot.awakening-sp-discounts.json");
         var rules = JsonSerializer.Deserialize<Rule[]>(file)!;
         if (rules.Any(r => !r.FullyFree || r.Costs.Length == 0 || r.Discounts.Length == 0 ||
             Enumerable.Range(0, Math.Max(r.Costs.Length, r.Discounts.Length)).Any(i =>

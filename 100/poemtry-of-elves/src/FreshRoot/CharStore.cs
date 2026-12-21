@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Data;
 using System.Data.Common;
@@ -23,12 +24,14 @@ public sealed partial class CharStore
 		public GuildBook GuildRegistry {get;set;}=new();
         public int NextCharId { get; set; } = 1;
         public Dictionary<string,BattlePassState> BattlePass {get;set;} = new();
+        public Dictionary<string,SeasonState> Seasons {get;set;} = new();
         public Dictionary<string,BladeSongState> BladeSong {get;set;} = new(); // 刃影之歌账号状态，旧存档缺此节=默认值
         public Dictionary<string,Dictionary<byte,long>> PremiumExpirations {get;set;} = new();
         public Dictionary<string,string> AccountCargoItems {get;set;} = new();
         public Dictionary<string,int> AccountCargoCapacity {get;set;} = new();
         // 点券（账号级），旧存档没有此节时为空，启动迁移会从角色 state_json 搬过来
         public Dictionary<string,int> AccountCera {get;set;} = new();
+        public Dictionary<string,int> HappyTokens {get;set;} = new();
 
 		public Dictionary<string,string> AdventureLedgers {get;set;} = new();
         public Dictionary<string, string> AdventureGroups { get; set; } = new Dictionary<string, string>();
@@ -1680,6 +1683,7 @@ public sealed partial class CharStore
 
 	public static bool IsKnownEquipment(long itemId)
 	{
+        if (itemId is >=400360013 and <=400360025) return true;
 		if (WornSlotForEquipment(itemId) >= 0)
 		{
 			return true;
@@ -1789,14 +1793,85 @@ public sealed partial class CharStore
 		return changed ? CommitCharacterState(row, state.ToJsonString()) ?? row : row;
 	}
 
+	private static readonly ConcurrentDictionary<long, (int Start, int End)?> PvfStackableTabs = new();
+
+	private static (int Start, int End)? PvfStackableTab(long itemId)
+	{
+		if (!PvfResources.Available) return null;
+		return PvfStackableTabs.GetOrAdd(itemId, static id =>
+		{
+			try
+			{
+				if (id <= 0 || id > uint.MaxValue) return null;
+				if (!PvfResources.TryReadByListId("list/stackable.lst", (uint)id, out string path, out string script)) return null;
+				string type = PvfParse.Token(script, "stackable type") ?? "";
+				if (type.StartsWith("[material expert job]", StringComparison.OrdinalIgnoreCase)) return ((int Start, int End)?)(233, 288);
+				// [material]/[etc] 只是 PVF 堆叠类型，不等于客户端材料栏：调整箱、增幅书、保护券、
+				// 通行证、任务完成券等商城/活动消耗品同样是 [material]/[etc]。只有非商城目录的
+				// [material] 才归材料栏 121-176；[etc] 与 stackable/cash 下的统一留在消耗品栏 65-120。
+				if (type.StartsWith("[material]", StringComparison.OrdinalIgnoreCase) && !path.StartsWith("stackable/cash/", StringComparison.OrdinalIgnoreCase)) return ((int Start, int End)?)(121, 176);
+				if (type.StartsWith("[quest]", StringComparison.OrdinalIgnoreCase)) return ((int Start, int End)?)(177, 232);
+				if (type.StartsWith("[avatar emblem]", StringComparison.OrdinalIgnoreCase)) return ((int Start, int End)?)(289, 360);
+			}
+			catch { }
+			return null;
+		});
+	}
+
+	private static bool IsMaterialTabItem(long itemId)
+	{
+		if (MailMaterialIds.Contains(itemId) || itemId is 490014022 or 490023244 || DungeonRewards.IsStoryMaterial(itemId)) return true;
+		var pvfTab = PvfStackableTab(itemId);
+		return pvfTab.HasValue && pvfTab.Value.Start == 121;
+	}
+
+	// 双向纠正旧存档：材料类误落消耗品栏 65-120 的（如新活动材料、PVF [material] 道具）迁回材料/任务/副职业/徽章栏；
+	// 之前被误按 [material]/[etc] 归进材料栏 121-176 的普通消耗品（调整箱、增幅书、通行证等）迁回消耗品栏 65-120。
+	public CharRow NormalizeMaterialSlots(CharRow expected)
+	{
+		if (expected == null) return expected;
+		var inv = GetInventory(expected);
+		bool changed = false;
+		foreach (var item in inv.Where(i => i.Slot is >= 65 and <= 120).ToArray())
+		{
+			var range = CategoryRange(item.ItemId);
+			if (range.Start is not (121 or 177 or 233 or 289)) continue;
+			var used = inv.Select(i => i.Slot).ToHashSet();
+			int target = FirstFreeSlot(used, range.Start, range.End);
+			if (target < 0) continue;
+			int at = inv.FindIndex(i => i.Slot == item.Slot);
+			if (at < 0) continue;
+			inv[at] = (target, item.ItemId, item.Count);
+			changed = true;
+			_log.Write($"DIAG material-slot-normalize char={expected.Id} item={item.ItemId} {item.Slot}->{target} count={item.Count}");
+		}
+		foreach (var item in inv.Where(i => i.Slot is >= 121 and <= 176).ToArray())
+		{
+			var range = CategoryRange(item.ItemId);
+			if (range.Start != 65 || range.End != 120) continue;
+			var used = inv.Select(i => i.Slot).ToHashSet();
+			int target = FirstFreeSlot(used, range.Start, range.End);
+			if (target < 0) continue;
+			int at = inv.FindIndex(i => i.Slot == item.Slot);
+			if (at < 0) continue;
+			inv[at] = (target, item.ItemId, item.Count);
+			changed = true;
+			_log.Write($"DIAG consumable-slot-normalize char={expected.Id} item={item.ItemId} {item.Slot}->{target} count={item.Count}");
+		}
+		return changed ? CommitCharacterState(expected, WithInventory(expected.StateJson, inv)) ?? expected : expected;
+	}
+
 	public static (int Start, int End) CategoryRange(long itemId)
 	{
+        if(itemId==2683441) return (121,176); // 奇异的矿石
 		// 徽章专属背包：100 客户端固定占主背包槽 289-360（PVF [avatar emblem] 物品）。
 		if (EmblemCatalog.Current.IsEmblem(itemId)) return (Start: 289, End: 360);
 		// 大区共享材料（圣者金币、世界树果实、世界树之叶等，商店 [show account common item inventory on itemshop]
 		// 声明）都是材料，放材料栏 121-176，不能落到 65-120 的消耗品栏。
 		if (NpcShopCatalog.Current.IsAccountCommon(itemId)) return (Start: 121, End: 176);
 		// 小晶块 3033-3037 固定槽 363-367（2026-12-02 用户定 Route A：留在小晶块仓库，	// 不进材料栏），保留原有行为不动。
+		if (itemId is >=400360013 and <=400360025) return (9,64);
+        if (Festival.IsMaterial(itemId) || SeasonCatalog.Materials.Contains(itemId)) return (121,176);
 		if (itemId is 3150 or 3166 or 3167 or 3229 or 3332 or 490023247 or 490025698 or 10316036 or 10308560 or 10306760 or 490021188) return (Start: 121, End: 176);
 		int fixedSlot = FixedCubeSlot(itemId);
 		if (fixedSlot >= 0)
@@ -1808,11 +1883,11 @@ public sealed partial class CharStore
 			return (Start: 9, End: 64);
 		}
 		int storyTab = DungeonRewards.StoryDropTab(itemId);
-		if (storyTab != 0) return (storyTab, storyTab + 55);
-		if (MailMaterialIds.Contains(itemId) || itemId == 490014022 || DungeonRewards.IsStoryMaterial(itemId)) // PVF talisman refine material
+		if (IsMaterialTabItem(itemId))
 		{
 			return (Start: 121, End: 176);
 		}
+		if (storyTab != 0) return (storyTab, storyTab + 55);
 		if (itemId == OldMapId || MailQuestIds.Contains(itemId))
 		{
 			return (Start: 177, End: 232);
@@ -1824,6 +1899,11 @@ public sealed partial class CharStore
 		if (MailAvatarEmblemIds.Contains(itemId) || AdditionalGiftEmblems.Contains(itemId))
 		{
 			return (Start: 289, End: 344);
+		}
+		var pvfTab = PvfStackableTab(itemId);
+		if (pvfTab.HasValue)
+		{
+			return pvfTab.Value;
 		}
 		var questRange = QuestRewards.CategoryRange(itemId);
 		if (questRange.HasValue)
@@ -1882,8 +1962,14 @@ public sealed partial class CharStore
 		{
 			return (Row: null, Slot: -1, NewCount: 0L, IsNew: false);
 		}
+		long usableGrant = ExpansionCatalog.UsableGrantVariant(itemId);
+		if (usableGrant != itemId)
+		{
+			_log.Write($"DIAG expansion-grant-normalize char={charId} item={itemId}->{usableGrant} count={count}");
+			itemId = usableGrant;
+		}
 		if(MedalDaphne.Dedicated(itemId))return AddMedal(charRow,itemId,count);
-		List<(int Slot, long ItemId, long Count)> items = GetInventory(charRow);        if(itemId==1&&count>0){long total=checked(items.Where(i=>i.ItemId==1).Sum(i=>i.Count)+count);if(total>int.MaxValue)return(null,-1,0,false);items.RemoveAll(i=>i.ItemId==1);items.Add((1,1,total));var saved=CommitCharacterState(charRow,WithInventory(charRow.StateJson,items));return(saved,saved==null?-1:1,total,false);}
+		List<(int Slot, long ItemId, long Count)> items = GetInventory(charRow);        if((itemId==1||itemId==42)&&count>0){long total=checked(items.Where(i=>i.ItemId==1||i.ItemId==42).Sum(i=>i.Count)+count);if(total>int.MaxValue)return(null,-1,0,false);items.RemoveAll(i=>i.ItemId==1||i.ItemId==42);items.Add((1,1,total));var saved=CommitCharacterState(charRow,WithInventory(charRow.StateJson,items));return(saved,saved==null?-1:1,total,false);}
 		if (EquipmentMetadata.WornSlot(itemId) >= 0 && CategoryRange(itemId) == (9,64))
         {
             // Each wearable needs its own slot. Reserve the entire grant before committing.
@@ -2568,7 +2654,7 @@ public sealed partial class CharStore
 				List<uint> list = new List<uint>();
 				foreach (JsonElement item in value.EnumerateArray())
 				{
-					if (item.ValueKind == JsonValueKind.Number && item.TryGetUInt32(out var value2))
+					if (item.ValueKind == JsonValueKind.Number && item.TryGetUInt32(out var value2) && !QuestCatalog.IsRetired(value2))
 					{
 						list.Add(value2);
 					}
@@ -2592,7 +2678,12 @@ public sealed partial class CharStore
 		{
 			JsonObject jsonObject = JsonNode.Parse(stateJson)?.AsObject() ?? new JsonObject();
 			JsonArray jsonArray = new JsonArray();
-			foreach (uint quest in quests)
+			// Keep dormant entries in storage when other quests change.
+            if (jsonObject["accepted_quests"] is JsonArray existing)
+                foreach (var node in existing)
+                    if (node is JsonValue v && v.TryGetValue<uint>(out var oldId) && QuestCatalog.IsRetired(oldId))
+                        jsonArray.Add(oldId);
+            foreach (uint quest in quests.Where(id=>!QuestCatalog.IsRetired(id)))
 			{
 				jsonArray.Add(JsonValue.Create(quest));
 			}

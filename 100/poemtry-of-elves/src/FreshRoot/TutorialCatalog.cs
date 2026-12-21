@@ -6,7 +6,7 @@ public static class TutorialCatalog {
  public sealed record Layout(uint Id,byte Maze,byte BossX,byte BossY,Tile[] Rooms);
  public sealed record Room(uint Id,byte X,byte Y,long[][] Monsters,int[] Enemies,Dictionary<ushort,uint> Indexes,Dictionary<ushort,uint> Teams);
  private sealed record Data(Route[] Routes,Layout[] Layouts,Room[] Rooms);
- private static readonly Lazy<Data> Source=new(()=>{using var input=typeof(TutorialCatalog).Assembly.GetManifestResourceStream("FreshRoot.tutorial-data.json")!;return JsonSerializer.Deserialize<Data>(input)!;});
+ private static readonly Lazy<Data> Source=new(()=>{using var input=PvfAssetCache.Open("FreshRoot.tutorial-data.json");return JsonSerializer.Deserialize<Data>(input)!;});
  public static Route[] Routes=>Source.Value.Routes;
  public static Layout[] Layouts=>Source.Value.Layouts.GroupBy(x=>x.Id).Select(x=>x.Last()).ToArray();
  public static Room[] Rooms=>Source.Value.Rooms.GroupBy(x=>x.Id).Select(x=>x.Last()).ToArray();

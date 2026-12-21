@@ -66,13 +66,22 @@ public sealed partial class GameServer {
  }
  private static byte[] TalismanInventory(CharRow row){var items=CharStore.GetTalismanItems(row);var locks=CharStore.GetTalismanSortLocks(row);var data=new List<byte>{46};Wire.PutU16(data,(ushort)items.Count);foreach(var item in items.OrderBy(i=>i.Slot))data.AddRange(TalismanRow(item,locks.Contains(item.Slot)));return data.ToArray();}
  private async Task HandleGuideTalismanBoxAsync(Stream stream,GameSession s,byte[] body){
-  if(!CurrentPlayer(s)||s.Phase!="Town"||body.Length!=4||BitConverter.ToUInt16(body,0)!=0){await SendAsync(stream,s,1,27,Packets.Fail(1),"talisman-box-rejected27");return;}
-  int sourceSlot=BitConverter.ToUInt16(body,2);var result=_store.OpenGuideTalismanBox(s.Selected,sourceSlot);
-  if(result.Row==null){await SendAsync(stream,s,1,27,Packets.Fail(1),"talisman-box-rejected27");return;}
+  ushort sourceSlot=body.Length>=4?BitConverter.ToUInt16(body,2):(ushort)0;
+  if(!CurrentPlayer(s)||s.Phase!="Town"||body.Length!=4||BitConverter.ToUInt16(body,0)!=0){
+   _log.Write($"DIAG talisman-box-reject27 id={s.Selected?.Id} slot={sourceSlot} reason=shape phase={s.Phase} len={body.Length}");
+   await SendAsync(stream,s,1,27,Packets.Fail(1),"talisman-box-rejected27");return;
+  }
+  var result=_store.OpenGuideTalismanBox(s.Selected,sourceSlot);
+  if(result.Row==null){
+   long srcItem=0;try{srcItem=CharStore.GetInventory(s.Selected).FirstOrDefault(i=>i.Slot==sourceSlot).ItemId;}catch{}
+   _log.Write($"DIAG talisman-box-reject27 id={s.Selected.Id} slot={sourceSlot} item={srcItem} reason=open");
+   await SendAsync(stream,s,1,27,Packets.Fail(1),"talisman-box-rejected27");return;
+  }
   ApplyTicketRow(s,result.Row);var ack=new List<byte>{1};Wire.PutU16(ack,(ushort)sourceSlot);ack.AddRange(TalismanRow(result.Reward));Wire.PutU32(ack,0);
   await SendAsync(stream,s,1,27,ack.ToArray(),"talisman-box-open27");
   await SendAsync(stream,s,0,14,Packets.UpdateItem14(sourceSlot,result.Remaining>0?result.SourceItemId:uint.MaxValue,result.Remaining),"talisman-box-consumed14");
   await SendAsync(stream,s,0,13,TalismanInventory(result.Row),"talisman-box-inventory46");
+  _log.Write($"DIAG talisman-box-open27 id={s.Selected.Id} slot={sourceSlot} source={result.SourceItemId} reward={result.Reward.Item} rewardSlot={result.Reward.Slot} remaining={result.Remaining}");
  }
  // C2S op1650 (COMPOUND_RUNE, 39 字节): 符文/护石合成.
  // 线格式 (DNF_unpacked.exe 0x01337500): [13] mode, [14] family, [15..18] slotCount, [23..32] 5*U16 slots (0xFFFF=空).

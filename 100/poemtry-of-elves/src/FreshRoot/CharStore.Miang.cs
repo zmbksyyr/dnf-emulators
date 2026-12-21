@@ -70,6 +70,13 @@ public sealed partial class CharStore
             Wire.PutU32(pairs, (uint)group.Key);
             Wire.PutU32(pairs, (uint)count);
         }
+        var season=GetSeason(row.AccountId);season.Reset(now);
+        foreach(var offer in SeasonCatalog.Data.Shop.DistinctBy(o=>o.Item))
+        {
+            int used=season.Counts.GetValueOrDefault(offer.Key);
+            if(used<=0)continue;
+            Wire.PutU32(pairs,(uint)offer.Item);Wire.PutU32(pairs,(uint)used);
+        }
         var body = new List<byte>{1};
         Wire.PutU32(body,0); Wire.PutU32(body,0);
         Wire.PutU32(body,(uint)(pairs.Count/8)); body.AddRange(pairs);

@@ -47,10 +47,23 @@ public sealed partial class GameServer {
    saved=petTarget?_store.EnchantPet(before,BitConverter.ToUInt16(body,1),body[3],BitConverter.ToUInt16(body,4),BitConverter.ToUInt32(body,6),out reason):
     _store.EnchantEquipment(before,BitConverter.ToUInt16(body,1),body[3],BitConverter.ToUInt16(body,4),BitConverter.ToUInt32(body,6));
   else reason=$"gate: player={CurrentPlayer(s)} phase={s.Phase} length={body.Length} head={body[0]}";
-  if(saved==null){_log.Write($"DIAG pet-bead-rejected char={s.Selected?.Id} slot={BitConverter.ToUInt16(body,1)} list={(body.Length>3?body[3]:-1)} target={(body.Length>5?BitConverter.ToUInt16(body,4):-1)} why={reason} payload={Convert.ToHexString(body)}");await SendAsync(stream,s,1,272,Packets.Fail(20),"pet-bead-rejected272");return;}
+  string kind=petTarget?"pet":"equipment";
+  if(saved==null && reason=="")reason="equipment bead or target restrictions";
+  if(saved==null){_log.Write($"DIAG {kind}-bead-rejected char={s.Selected?.Id} slot={BitConverter.ToUInt16(body,1)} list={(body.Length>3?body[3]:-1)} target={(body.Length>5?BitConverter.ToUInt16(body,4):-1)} why={reason} payload={Convert.ToHexString(body)}");await SendAsync(stream,s,1,272,Packets.Fail(20),$"{kind}-bead-rejected272");return;}
   ApplyTicketRow(s,saved);await SendCraftChangesAsync(stream,s,before);
-  if(petTarget)await SendPetsAsync(stream,s);
+  if(petTarget){
+   await SendPetsAsync(stream,s);
+   if(body[3]==3){
+    var equipped=PetInventory.Read(saved).Single(p=>p.Slot==1000);
+    await SendAsync(stream,s,0,14,PetInventory.WornRow153(equipped,26),"pet-enchant-worn14");
+ }
+}
+  else if(body[3]==3){
+   ushort actor=BitConverter.ToUInt16(body,4);int slot=CharStore.InternalSlotForActorSlot(actor);
+   var item=CharStore.GetEquipment(saved).Single(e=>e.EquipSlot==slot);
+   await SendAsync(stream,s,0,14,Packets.WornUpdate14(actor,slot,(int)item.ItemId,CharStore.GetUnsealed(saved),CharStore.GetDurability(saved)),"equipment-bead14");
+  }
+  await SendAsync(stream,s,1,272,new byte[]{1,body[3],body[4],body[5]},$"{kind}-bead-success272");
   await SendSelfActorAsync(stream, s, TownUserInfo549For(s),"pet-bead-actor2");
-  await SendAsync(stream,s,1,272,new byte[]{1,body[3],body[4],body[5]},"pet-bead-success272");
  }
 }

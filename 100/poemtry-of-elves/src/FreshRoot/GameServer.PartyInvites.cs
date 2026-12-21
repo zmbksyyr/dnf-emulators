@@ -39,6 +39,7 @@ public sealed partial class GameServer
     }
     private async Task HandlePartyReplyAsync(Stream stream,GameSession to,byte[] body)
     {
+        if(body.Length>=3&&body[2]==1&&body.Length is 7 or 9){await HandleTradeReplyAsync(stream,to,body);return;}
         if(body.Length==7&&body[2]==10){await HandleRaidReplyAsync(stream,to,body);return;}
         await _partyGate.WaitAsync();try{
         if(body.Length!=7||body[2]!=0||BitConverter.ToUInt32(body,3)>255||!CurrentPlayer(to)||!_invitations.TryGetValue(to.Selected.Id,out var invite)||invite.To!=to||invite.From.Selected?.Id!=BitConverter.ToUInt16(body,0))return;
@@ -102,6 +103,7 @@ public sealed partial class GameServer
     }
     private async Task ClearPartyOnDisconnectAsync(GameSession s)
     {
+        await CancelPlayerTradeForSessionAsync(s);
         await _partyGate.WaitAsync();
         try
         {

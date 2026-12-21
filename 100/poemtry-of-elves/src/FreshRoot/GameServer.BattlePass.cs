@@ -36,11 +36,12 @@ public sealed partial class GameServer
         bool valid=CurrentPlayer(s)&&s.Phase=="Town"&&BattlePassOpen()&&body.Length==19&&quantity==1&&offer.Count==1&&offer.Cera>0&&offer.Cera<=int.MaxValue;
         if(valid){BattlePassRefresh(st);valid=ActivateBattlePass(st,offer.Item==cat.Package);}
         if(!valid||!SaveBattlePass(s,st,ceraCost:(int)offer.Cera)){
+            _log.Write($"DIAG battlepass-reject char={s.Selected?.Id} commodity={commodity} phase={s.Phase} open={BattlePassOpen()} eligible={valid} premium={st.Premium} deluxe={st.LuxuryPurchased}");
             await SendAsync(stream,s,1,64,Packets.CashShopRejected(20,commodity),"battlepass-purchase-rejected64");
-            await SendAsync(stream,s,0,53,Packets.CeraWallet53(s.Selected==null?0:_store.GetCera(s.Selected)),"battlepass-wallet53");return true;
+            await SendAsync(stream,s,0,53,Wallet53(s,s.Selected==null?0:_store.GetCera(s.Selected)),"battlepass-wallet53");return true;
         }
         await SendAsync(stream,s,1,64,Packets.CashShopPurchased(commodity,0,0),"battlepass-purchased64");
-        await SendAsync(stream,s,0,53,Packets.CeraWallet53(_store.GetCera(s.Selected)),"battlepass-wallet53");
+        await SendAsync(stream,s,0,53,Wallet53(s,_store.GetCera(s.Selected)),"battlepass-wallet53");
         await SendBattlePassProjectionAsync(stream,s,st);
         _log.Write($"DIAG battlepass-purchase account={s.Account} commodity={commodity} premium={st.Premium} deluxe={st.LuxuryPurchased} level={st.Level}");return true;
     }

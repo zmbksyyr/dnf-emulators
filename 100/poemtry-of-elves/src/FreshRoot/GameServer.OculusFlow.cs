@@ -1,10 +1,10 @@
 using System;using System.IO;using System.Linq;using System.Collections.Generic;using System.Threading.Tasks;
 namespace FreshRoot;
 public static partial class Packets {
- public static (ushort,uint,byte,byte,byte,byte)[] BaseRoomMonsters(uint map)=>StartMapRooms.TryGetValue(map,out var room)?room.Item3:Array.Empty<(ushort,uint,byte,byte,byte,byte)>();
+ public static (ushort,uint,byte,byte,byte,byte)[] BaseRoomMonsters(uint map)=>TryGetRoom(map,out var room)?room.Item3:Array.Empty<(ushort,uint,byte,byte,byte,byte)>();
 }
 public sealed partial class GameServer {
- private (ushort,uint,byte,byte,byte,byte)[] RoomMonstersFor(GameSession s)=>s.MiangRun!=null&&s.MiangRun.RoomMonsters.TryGetValue((uint)s.Room,out var mm)?mm:s.SpecialRunKind==6&&s.Oculus!=null?s.Oculus.Monsters(s.MapId):Packets.BaseRoomMonsters(s.MapId);
+ private (ushort,uint,byte,byte,byte,byte)[] RoomMonstersFor(GameSession s)=>s.Season is {} season && season.Dungeon.Id==s.DungeonId ? season.Monsters : s.MiangRun!=null&&s.MiangRun.RoomMonsters.TryGetValue((uint)s.Room,out var mm)?mm:s.SpecialRunKind==6&&s.Oculus!=null?s.Oculus.Monsters(s.MapId):Packets.BaseRoomMonsters(s.MapId);
  private bool TryGetRoomMonsterFor(GameSession s,ushort actor,out uint code,out byte level,out byte special){
   foreach(var m in RoomMonstersFor(s))if(m.Item1==actor){code=m.Item2;level=m.Item3;special=m.Item5;return true;}code=0;level=special=0;return false;
  }
@@ -12,8 +12,13 @@ public sealed partial class GameServer {
  private byte[] StartMapFor(GameSession s,uint map,HashSet<uint>? dead,byte wisdomType=0){if(s.SpecialRunKind==6)s.Oculus?.PrepareRoom(map);if(dead==null)s.KilledByMap.TryGetValue(map,out dead);(ushort,uint,byte,byte,byte,byte)[]? custom=s.MiangRun!=null&&s.MiangRun.RoomMonsters.TryGetValue((uint)s.Room,out var mm)?mm:s.SpecialRunKind==6&&s.Oculus!=null?s.Oculus.Monsters(map):null;if(GuildDungeon.Find(s.DungeonId)!=null&&GuildDungeon.Catalog.Value.Rooms.ContainsKey(map))
     custom=GuildDungeon.Placements(map,s.Selected.Level);
   // Miang event monsters have no story map team entry. Team 100 is hostile.
-  var pkt=Packets.StartMap(map,523124044u,dead,wisdomType,custom,spawnTeam:s.MiangRun!=null ? 100u : null);
-  if(s.MiangRun!=null){var r=s.MiangRun.Template.Rooms[s.Room];if(r!=null&&pkt.Length>=2){pkt[0]=(byte)r.X;pkt[1]=(byte)r.Y;}}return pkt;}
+  if(s.Season is {} run && s.DungeonId==run.Dungeon.Id && map==run.Current.Id)
+  {
+    var room=Packets.StartMap(map,523124044u,dead,0,run.Monsters,100u);
+    room[0]=run.Current.X;room[1]=run.Current.Y;
+    return room;
+  }
+    var pkt=Packets.StartMap(map,523124044u,dead,wisdomType,custom,spawnTeam:s.MiangRun!=null ? 100u : null);if(s.MiangRun!=null){var r=s.MiangRun.Template.Rooms[s.Room];if(r!=null&&pkt.Length>=2){pkt[0]=(byte)r.X;pkt[1]=(byte)r.Y;}}else if(s.SirocoChainQuest!=0&&SirocoQuestChain.ForQuest(s.SirocoChainQuest) is {} sgl){var sroom=s.Room>=0&&s.Room<sgl.Rooms.Length&&sgl.Rooms[s.Room].Id==map?sgl.Rooms[s.Room]:Array.Find(sgl.Rooms,r=>r.Id==map);if(sroom!=null){pkt[0]=sroom.X;pkt[1]=sroom.Y;}}else if(AutogenDungeons.TryGeneric(s.DungeonId,out _)&&AutogenDungeons.TryRoomCoords(s.DungeonId,s.Room,out byte agx,out byte agy)){pkt[0]=agx;pkt[1]=agy;}return pkt;}
  private async Task RecordOculusDeathAsync(GameSession s,uint actor){
   if(s.SpecialRunKind!=6||s.Oculus==null||!s.Oculus.RecordDeath(s.MapId,actor,DateTimeOffset.UtcNow))return;
   if(RoomClearedFor(s))s.Oculus.ClearedRooms.Add(s.MapId);

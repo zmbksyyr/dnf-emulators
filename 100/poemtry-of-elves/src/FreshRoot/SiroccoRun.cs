@@ -51,6 +51,7 @@ public sealed class SiroccoRun
         }
         return true;
     }
+    public bool TrialMode;
     public uint Id;
     public byte Phase;
     public bool InBreak;

@@ -19,6 +19,24 @@ public static partial class Packets
 
 	private static readonly Dictionary<uint, (byte X, byte Y, (ushort Actor, uint Code, byte Level, byte WireType, byte SpecialPassive, byte SpecialPassiveIndex)[] Monsters)> StartMapRooms;
 
+	private static bool TryGetRoom(uint mapId, out (byte X, byte Y, (ushort Actor, uint Code, byte Level, byte WireType, byte SpecialPassive, byte SpecialPassiveIndex)[] Monsters) room)
+	{
+		if (StartMapRooms.TryGetValue(mapId, out room)) return true;
+		if (AutogenDungeons.TryGetRoom(mapId, out var auto))
+		{
+			var monsters = new (ushort, uint, byte, byte, byte, byte)[auto.Monsters.Length];
+			for (int i = 0; i < monsters.Length; i++)
+			{
+				long[] m = auto.Monsters[i];
+				monsters[i] = ((ushort)m[0], (uint)m[1], (byte)m[2], (byte)m[3], (byte)m[4], (byte)m[5]);
+			}
+			room = (auto.X, auto.Y, monsters);
+			return true;
+		}
+		room = default;
+		return false;
+	}
+
 	static Packets()
 	{
 		DefaultSkills = new (ushort, uint, ushort)[7]
@@ -10980,6 +10998,30 @@ public static partial class Packets
 		return list4.ToArray();
 	}
 
+	public static byte[] SkillInfoTrees(IReadOnlyList<SkillTreeSnapshot> trees)
+	{
+		var root = new List<byte>();
+		root.Add(8); PutVarint(root, 19);
+		foreach (var tree in trees)
+		{
+			var block = new List<byte>();
+			block.Add(8); PutVarint(block, (uint)Math.Max(0, tree.Sp));
+			block.Add(16); PutVarint(block, (uint)Math.Max(0, tree.Tp));
+			foreach (var (slot, skill, level) in tree.Skills)
+			{
+				var row = new List<byte>();
+				row.Add(8); PutVarint(row, (uint)slot);
+				row.Add(16); PutVarint(row, (uint)skill);
+				row.Add(24); PutVarint(row, (uint)Math.Max(0, level));
+				block.Add(26); PutVarint(block, (uint)row.Count); block.AddRange(row);
+			}
+			root.Add(18); PutVarint(root, (uint)block.Count); root.AddRange(block);
+		}
+		var result = new List<byte>();
+		Wire.PutU32(result, (uint)root.Count); result.AddRange(root);
+		return result.ToArray();
+	}
+
 	public static byte[] BuySkillAck(int tree, int sp, int tp, IReadOnlyList<(int Slot, int Skill, int Level)> changed, int mode)
 	{
 		List<byte> list = new List<byte>();
@@ -11036,7 +11078,7 @@ public static partial class Packets
 	{
 		List<byte> list = new List<byte> { 1 };
 		Wire.PutU16(list, (ushort)questId);
-		Wire.PutU32(list, row != null && QuestCollectionDrops.Handles(questId)
+		Wire.PutU32(list, row != null && CharStore.WisdomReady(row,questId) ? 0u : row != null && QuestCollectionDrops.Handles(questId)
             ? QuestCollectionDrops.Remaining(row,questId)
             : EpicQuests.IsHunt(questId) ? EpicQuests.HuntProgressBits(row, questId) : 1u);
         list.Add(0);
@@ -11052,7 +11094,7 @@ public static partial class Packets
 
 	public static byte[] ActiveQuestList(IReadOnlyList<uint> questIds, CharRow? row = null)
 	{
-		uint[] array = questIds.OrderBy((uint q) => q).ToArray();
+		uint[] array = questIds.Where(id=>!QuestCatalog.IsRetired(id)&&FactionQuests.Visible(row,id)).OrderBy(q=>q).ToArray();
 		List<byte> list = new List<byte>();
 		Wire.PutU32(list, (uint)array.Length);
 		uint[] array2 = array;
@@ -11064,10 +11106,7 @@ public static partial class Packets
 		return list.ToArray();
 	}
 
-	public static byte[] WorldTreeState()
-	{
-		return new byte[238];
-	}
+	public static byte[] WorldTreeState() => WorldTreeState(new CharStore.SeasonState());
 
 	public static byte[] QuestList(int level, IReadOnlyList<uint> questIds)
 	{
@@ -11081,6 +11120,7 @@ public static partial class Packets
 		PutVarint(list, (uint)level);
 		foreach (uint questId in questIds)
 		{
+            if(QuestCatalog.IsRetired(questId))continue;
 			list.Add(32);
 			PutVarint(list, questId);
 		}
@@ -11209,6 +11249,14 @@ public static partial class Packets
 	{
 		if (enchant == null || itemId <= 0) return;
 		if (!enchant.TryGetValue(key, out var e) || e.Item!=itemId) return;
+		// 强化等级 raw[10]；增幅/异次元属性 raw[19]（128 表示锁定/净化中）与 raw[20..21] 数值。
+		// 与穿戴 115B 行（Mode1 array4[9]/[27]/[28]）及账号金库 153B 行（core[10]/[19]/[20]）同布局。
+		if (e.Upgrade != 0) row[baseOffset + 10] = (byte)e.Upgrade;
+		if (e.Type != 0)
+		{
+			row[baseOffset + 19] = (byte)(e.Type >= 128 ? 128 : e.Type);
+			BitConverter.GetBytes((ushort)(e.Type >= 128 ? 0 : e.Value)).CopyTo(row, baseOffset + 20);
+		}
 		if (e.EnchantCard != 0)
 		{
 			BitConverter.GetBytes(e.EnchantCard).CopyTo(row, baseOffset + 14);
@@ -11240,6 +11288,14 @@ public static partial class Packets
 		List<byte> list = new List<byte>();
 		Wire.PutU16(list, 1);
 		Wire.PutU16(list, capacity);
+		return list.ToArray();
+	}
+
+	public static byte[] AvatarExpanded66(ushort extraSlots)
+	{
+		List<byte> list = new List<byte>();
+		Wire.PutU16(list, 14);
+		Wire.PutU16(list, extraSlots);
 		return list.ToArray();
 	}
 
@@ -11454,7 +11510,7 @@ public static partial class Packets
 	// at offset 132, the byte right after the stats block — S100
 	// CharacterPackets.Mode1: U32(statsLen).Raw(stats).U8(slotState).
 	// The client reads it to unlock the aux/magic-stone/earring UI.
-	public static byte[] Mode1Dynamic(IReadOnlyList<(int EquipSlot, uint ItemId)> equipment, IReadOnlyList<(int Skill, int Level)> skills, ulong totalExp, byte[] template, IReadOnlyList<(int Slot, long ItemId, int Period, long PurchasedAt, int Ability)>? wornAvatars, System.Collections.Generic.Dictionary<int, (byte Count, byte[] Ids, byte[] W1, byte[] W2)>? unsealed, int job, int level, int growType, int equipSlotStat = 0,Dictionary<int,CharStore.CraftState>? craft=null,Dictionary<int,int>? durability=null,Dictionary<int,CharStore.ChangeAbilityState>? abilities=null,int buffSkill=0,IReadOnlyDictionary<int,byte[]>? avatarSockets=null)
+	public static byte[] Mode1Dynamic(IReadOnlyList<(int EquipSlot, uint ItemId)> equipment, IReadOnlyList<(int Skill, int Level)> skills, ulong totalExp, byte[] template, IReadOnlyList<(int Slot, long ItemId, int Period, long PurchasedAt, int Ability)>? wornAvatars, System.Collections.Generic.Dictionary<int, (byte Count, byte[] Ids, byte[] W1, byte[] W2)>? unsealed, int job, int level, int growType, int equipSlotStat = 0,Dictionary<int,CharStore.CraftState>? craft=null,Dictionary<int,int>? durability=null,Dictionary<int,CharStore.ChangeAbilityState>? abilities=null,int buffSkill=0,IReadOnlyDictionary<int,byte[]>? avatarSockets=null,IReadOnlyList<(int Skill, int Level)>? secondSkills=null)
 	{
 		byte[] array = Mode1WithEquipment(equipment, template, wornAvatars, unsealed,craft,durability,abilities,avatarSockets);
 		int num = equipment.Sum(((int EquipSlot, uint ItemId) e) => Mode1RowLength(e.EquipSlot, unsealed)+(craft?.GetValueOrDefault(65536+e.EquipSlot)?.Emblems?.Length??0)*4
@@ -11468,7 +11524,13 @@ public static partial class Packets
 			Wire.PutU16(list, (ushort)num2);
 			list.Add((byte)Math.Clamp(value, 0, 255));
 		}
-		list.Add(0);
+		list.Add((byte)(secondSkills?.Count ?? 0));
+		if (secondSkills != null)
+			foreach (var (secondSkill, secondLevel) in secondSkills.OrderBy(s => s.Skill))
+			{
+				Wire.PutU16(list, (ushort)secondSkill);
+				list.Add((byte)Math.Clamp(secondLevel, 0, 255));
+			}
 		list.AddRange(new byte[21]);
 		byte[] array2 = list.ToArray();
 		BitConverter.GetBytes(ClientExperience(level, totalExp)).CopyTo(array2, 28);
@@ -11531,12 +11593,12 @@ if (buffSkill > 0)
 		return array;
 	}
 
-	public static byte[] CeraWallet53(long cera)
+	public static byte[] CeraWallet53(long cera,int happyTokens=0)
 	{
 		List<byte> list = new List<byte> { 1 };
 		Wire.PutU32(list, (uint)Math.Clamp(cera, 0L, 2147483647L));
 		Wire.PutU32(list, 0u);
-		Wire.PutU32(list, 0u);
+		Wire.PutU32(list, (uint)Math.Max(0,happyTokens));
 		return list.ToArray();
 	}
 
@@ -11598,6 +11660,41 @@ if (buffSkill > 0)
 		return array;
 	}
 
+	// Player trade N15 preview cores are the raw 153-byte item row (no 3-byte
+	// bag-list prefix); bytes [0:2] carry the trade slot instead of the bag slot.
+	public static byte[] TradePreview153(CharRow row, int sourceSlot, long itemId, long count, ushort tradeSlot)
+	{
+		byte[] full = InventoryRow156(sourceSlot, itemId, count, CharStore.GetUnsealed(row), CharStore.GetDurability(row), CharStore.GetItemEnchant(row));
+		byte[] core = new byte[153];
+		Array.Copy(full, 3, core, 0, 153);
+		BitConverter.GetBytes(tradeSlot).CopyTo(core, 0);
+		BitConverter.GetBytes((uint)Math.Clamp(count, 0L, uint.MaxValue)).CopyTo(core, 6);
+		return core;
+	}
+
+	public static byte[] TradeGold153(uint amount)
+	{
+		byte[] core = new byte[153];
+		BitConverter.GetBytes(amount).CopyTo(core, 6);
+		return core;
+	}
+
+	public static byte[] TradeRemove153(ushort tradeSlot)
+	{
+		byte[] core = new byte[153];
+		BitConverter.GetBytes(tradeSlot).CopyTo(core, 0);
+		BitConverter.GetBytes(uint.MaxValue).CopyTo(core, 2);
+		return core;
+	}
+
+	public static byte[] TradeComplete18(IReadOnlyList<(ushort TradeSlot, ushort DestSlot)> rows)
+	{
+		var list = new List<byte>();
+		Wire.PutU16(list, checked((ushort)rows.Count));
+		foreach (var row in rows) { Wire.PutU16(list, row.TradeSlot); Wire.PutU16(list, row.DestSlot); }
+		return list.ToArray();
+	}
+
 	public static byte[] NewItem916(int slot, long itemId, long count, Dictionary<int, (byte Count, byte[] Ids, byte[] W1, byte[] W2)>? unsealed = null, Dictionary<int, int>? durability = null, Dictionary<int,CharStore.CraftState>? enchant = null)
 	{
 		return InventoryRow156(slot, itemId, count, unsealed, durability, enchant);
@@ -11606,6 +11703,63 @@ if (buffSkill > 0)
 	public static byte[] UpdateItem14(int slot, long itemId, long count, Dictionary<int, (byte Count, byte[] Ids, byte[] W1, byte[] W2)>? unsealed = null, Dictionary<int, int>? durability = null, Dictionary<int,CharStore.CraftState>? enchant = null)
 	{
 		return InventoryRow156(slot, itemId, count, unsealed, durability, enchant);
+	}
+
+	// NOTI 344 (100CN TITLE_BOOK_LIST): isOtherUser:u8, peerId:u16, category:u32,
+	// count:u32 (11B head). Own book uses isOtherUser=0, peerId=0; categories 0..4
+	// are sent as five independent 344 packets.
+	// Row (100CN build, verified by client row stride): slot:u16 (index inside
+	// category), itemId:u32, qualitySeed:u32, upgradeAndAmp:u8, durability:u16,
+	// sealFlag:u8, enchantCardId:u32, reserved:u8, reserved:u8, ampValue:u16,
+	// extLen:u32 (0 or 4; 4 => titleTable:u16 + titleOption:u16), expireTime:u32.
+	// No trailing flag byte in 100CN (110CN appends one extra U8, which shifted
+	// the client's row stride and crashed on the 2nd+ title). Row is 30B without
+	// the title-enchant extension, 34B with it.
+	public readonly record struct TitleBookWireRow(
+		ushort Slot,
+		uint ItemId,
+		uint QualitySeed = 0,
+		byte UpgradeAndAmp = 0,
+		ushort Durability = 0,
+		byte SealFlag = 0,
+		uint EnchantCardId = 0,
+		ushort AmpValue = 0,
+		ushort TitleTable = 0,
+		ushort TitleOption = 0,
+		uint ExpireTime = uint.MaxValue);
+
+	public static byte[] TitleBook344(uint category, IReadOnlyList<TitleBookWireRow> rows, bool isOtherUser = false, ushort peerId = 0)
+	{
+		var list = new List<byte>();
+		list.Add(isOtherUser ? (byte)1 : (byte)0);
+		Wire.PutU16(list, peerId);
+		Wire.PutU32(list, category);
+		Wire.PutU32(list, (uint)rows.Count);
+		foreach (var r in rows)
+		{
+			Wire.PutU16(list, r.Slot);
+			Wire.PutU32(list, r.ItemId);
+			Wire.PutU32(list, r.QualitySeed);
+			list.Add(r.UpgradeAndAmp);
+			Wire.PutU16(list, r.Durability);
+			list.Add(r.SealFlag);
+			Wire.PutU32(list, r.EnchantCardId);
+			list.Add(0);
+			list.Add(0);
+			Wire.PutU16(list, r.AmpValue);
+			if (r.TitleTable != 0 && r.TitleOption != 0)
+			{
+				Wire.PutU32(list, 4);
+				Wire.PutU16(list, r.TitleTable);
+				Wire.PutU16(list, r.TitleOption);
+			}
+			else
+			{
+				Wire.PutU32(list, 0);
+			}
+			Wire.PutU32(list, r.ExpireTime);
+		}
+		return list.ToArray();
 	}
 	// VariousBuff（增益/状态图标）：473 写入或更新一行，474 移除一行。
 	// 单行 = U8 行数(1) + U32 buffId + U32 剩余次数/显示值 + U32 0 + U32 0；移除仅 U8 行数 + U32 buffId。
@@ -11857,12 +12011,13 @@ if (buffSkill > 0)
 	{
 		bossX = 0;
 		bossY = 0;
+        if(!HasNativeDungeonRooms(dungeonId)&&AutogenDungeons.TryBossCoords(dungeonId,out bossX,out bossY))return true;
         if(dungeonId==400000186u){bossX=6;bossY=1;return true;}
         if(dungeonId==100000197u){bossX=2;return true;}
         
 		foreach (uint mapId in DungeonRooms(dungeonId))
 		{
-			if (!StartMapRooms.TryGetValue(mapId, out (byte, byte, (ushort, uint, byte, byte, byte, byte)[]) room))
+			if (!TryGetRoom(mapId, out (byte, byte, (ushort, uint, byte, byte, byte, byte)[]) room))
 			{
 				continue;
 			}
@@ -11891,7 +12046,14 @@ if (buffSkill > 0)
 		// as noti 28 DUNGEON_INFO [8]=BossX [9]=BossY; the old code hardcoded
 		// BossX=3 only for 7115/3 and 0 otherwise, so dungeon 53 sent (0,0)
 		// and the bull head landed on the maze's top-left corner.
-		if (TryGetBossRoomCoords(dungeonId, out byte bossX, out byte bossY))
+		if (StormRoute(dungeonId) is {} storm)
+        {
+            // Prion spawns in the fourth room. The two event maps have no boss.
+            var boss = storm[dungeonId >= 100000139 ? 3 : 5];
+            PutU8(list,(byte)boss[0]);
+            PutU8(list,(byte)boss[1]);
+        }
+        else if (TryGetBossRoomCoords(dungeonId, out byte bossX, out byte bossY))
 		{
 			PutU8(list, bossX);
 			PutU8(list, bossY);
@@ -11934,12 +12096,12 @@ if (buffSkill > 0)
 
 	// DIAG fix-cleared-room: exclude actors already killed in this run so a
 	// cleared room stays empty when the player walks back into it.
-	public static byte[] StartMap(uint mapId, uint seed, HashSet<uint>? excludeActors, byte wisdomType = 0, (ushort,uint,byte,byte,byte,byte)[]? placements=null, uint? spawnTeam=null)
+public static byte[] StartMap(uint mapId, uint seed, HashSet<uint>? excludeActors, byte wisdomType = 0, (ushort,uint,byte,byte,byte,byte)[]? placements=null, uint? spawnTeam=null, byte? roomX = null, byte? roomY = null)
 	{
 		List<byte> list = new List<byte>();
-		(byte, byte, (ushort, uint, byte, byte, byte, byte)[]) tuple = ((byte, byte, (ushort, uint, byte, byte, byte, byte)[]))(StartMapRooms.TryGetValue(mapId, out (byte, byte, (ushort, uint, byte, byte, byte, byte)[]) value) ? (((int, int, (ushort, uint, byte, byte, byte, byte)[]))value) : (0, 0, Array.Empty<(ushort, uint, byte, byte, byte, byte)>()));
-		PutU8(list, tuple.Item1);
-		PutU8(list, tuple.Item2);
+		(byte, byte, (ushort, uint, byte, byte, byte, byte)[]) tuple = ((byte, byte, (ushort, uint, byte, byte, byte, byte)[]))(TryGetRoom(mapId, out (byte, byte, (ushort, uint, byte, byte, byte, byte)[]) value) ? (((int, int, (ushort, uint, byte, byte, byte, byte)[]))value) : (0, 0, Array.Empty<(ushort, uint, byte, byte, byte, byte)>()));
+		PutU8(list, roomX ?? tuple.Item1);
+		PutU8(list, roomY ?? tuple.Item2);
 		PutU8(list, 0);
 		Wire.PutU32(list, seed);
 		PutU8(list, 2);
@@ -11982,8 +12144,10 @@ if (buffSkill > 0)
 		return list.ToArray();
 	}
 
-	public static uint[] DungeonRooms(uint dungeonId)
+	private static uint[]? NativeDungeonRoomsOrNull(uint dungeonId)
 	{
+        if(SeriesMaps.Value.Dungeons.TryGetValue(dungeonId,out var seriesRooms))return seriesRooms;
+        if(StormRoute(dungeonId) is {} route)return route.Select(r=>r[2]).ToArray();
         if(dungeonId!=7115 && TutorialCatalog.Find(dungeonId) is {} tutorial)return tutorial.Rooms.Select(r=>r.Id).ToArray();
         var special=SpecialDungeons.Find(dungeonId);if(special!=null)return special.Rooms.OrderBy(r=>r.Id==special.First?0:1).Select(r=>r.Id).ToArray();
 		return dungeonId switch
@@ -11991,11 +12155,10 @@ if (buffSkill > 0)
             // 修炼道场 (Dungeon/PoongjinTrainingRoom/PoongjinTrainingRoom.dgn) 唯一房间 36250，
             // 缺这条会回落到 dungeonId=5000 当 mapId，客户端加载不存在的地图脚本直接崩溃。
             TrainingRoomDungeon => new uint[]{TrainingRoomMap},
-            100000003u => new uint[]{100000090u,100000092u,100000093u,100000096u,100000097u,100000099u},
+
             100000151u => new uint[]{100000221u,100000222u},
             100000196u => new uint[]{100000486u,100000487u,100000548u},
             100000164u => new uint[]{100000302u,100000303u,100000304u,100000305u,100000306u},
-            100000165u => new uint[]{100000307u,100000308u,100000309u,100000310u,100000311u},
             100000163u => new uint[]{100000297u,100000298u,100000299u,100000300u,100000301u},
             400000186u => new uint[]{400000710u,400000713u,400000712u,400000711u,400000714u,400000715u,400000716u,400000717u,400000709u},
             100002576u => new uint[]{100003453u,100003512u},
@@ -12478,16 +12641,22 @@ if (buffSkill > 0)
 			// dungeon 291100434 (Dungeon/KContents3/Oculus/TheOculus.dgn) basisLv=99 minLv=99
 			291100434u => new uint[11] { 292106852u, 292106853u, 292106854u, 292106855u, 292106856u, 292106857u, 292106858u, 292106859u, 292106860u, 292106861u, 292106862u }, 
 			53u => new uint[15] { 16408u, 16400u, 16402u, 16403u, 16404u, 16405u, 16406u, 16407u, 16410u, 16411u, 16412u, 16413u, 16414u, 16415u, 16409u }, 
-			_ => Array.Empty<uint>(), 
+			_ => null,
 		};
 	}
+
+	public static uint[] DungeonRooms(uint dungeonId) => NativeDungeonRoomsOrNull(dungeonId) ?? AutogenDungeons.Rooms(dungeonId);
+
+	public static bool HasNativeDungeonRooms(uint dungeonId) => NativeDungeonRoomsOrNull(dungeonId) is { Length: > 0 };
+
+	public static bool HasCuratedRoom(uint mapId) => StartMapRooms.ContainsKey(mapId);
 
 	// DIAG fix-boss-clear: a room is a boss room if any monster has WireType 3.
 	public static bool IsBossRoom(uint mapId)
 	{
         if(TutorialCatalog.IsBoss(mapId))return true;
         
-		if (!StartMapRooms.TryGetValue(mapId, out (byte, byte, (ushort, uint, byte, byte, byte, byte)[]) room))
+		if (!TryGetRoom(mapId, out (byte, byte, (ushort, uint, byte, byte, byte, byte)[]) room))
 		{
 			return false;
 		}
@@ -12506,7 +12675,8 @@ if (buffSkill > 0)
 	{
         if(TutorialCatalog.Map(mapId) is {} tutorial && !(mapId>=53127&&mapId<=53130))return tutorial.Enemies.Length;
         if(ExtendedQuestRooms.Value.TryGetValue(mapId,out var extended))return extended.Enemies.Length;
-		if (!StartMapRooms.TryGetValue(mapId, out (byte, byte, (ushort, uint, byte, byte, byte, byte)[]) room))
+        if(!StartMapRooms.ContainsKey(mapId)&&AutogenDungeons.TryGetRoom(mapId,out var autoRoom))return autoRoom.Enemies.Length;
+		if (!TryGetRoom(mapId, out (byte, byte, (ushort, uint, byte, byte, byte, byte)[]) room))
 		{
 			return 0;
 		}
@@ -12520,7 +12690,7 @@ if (buffSkill > 0)
 		code = 0;
 		level = 0;
 		specialPassive = 0;
-		if (!StartMapRooms.TryGetValue(mapId, out (byte, byte, (ushort, uint, byte, byte, byte, byte)[]) room))
+		if (!TryGetRoom(mapId, out (byte, byte, (ushort, uint, byte, byte, byte, byte)[]) room))
 		{
 			return false;
 		}
@@ -12677,7 +12847,7 @@ private static readonly Dictionary<uint, int> DungeonBasisLevel = new Dictionary
 	// known basis level (screen still opens via noti 34).
 	public static uint ClearExpFor(uint dungeonId, double dungeonMultiplier, int difficultyIndex)
 	{
-		if (!DungeonBasisLevel.TryGetValue(dungeonId, out int basisLevel)) return 0;
+		if (!DungeonBasisLevel.TryGetValue(dungeonId, out int basisLevel) && !AutogenDungeons.TryBasis(dungeonId, out basisLevel)) return 0;
 		if (basisLevel < 1 || basisLevel > ClearExpByLevel.Length) return 0;
 		if (difficultyIndex < 0 || difficultyIndex > 4) difficultyIndex = 0;
 		double num = Math.Floor((double)ClearExpByLevel[basisLevel - 1] * dungeonMultiplier * DifficultyExpRate[difficultyIndex]);
@@ -12786,13 +12956,31 @@ private static readonly Dictionary<uint, int> DungeonBasisLevel = new Dictionary
 		uint[] array = DungeonRooms(dungeonId);
 		if (array.Length == 0)
 		{
-			return dungeonId;
+			return 0u;
 		}
 		return array[0];
 	}
 
+	// 进副本前统一校验：房间表与全部房间怪物数据必须齐全，否则客户端会加载不存在的 mapId 闪退。
+	public static bool IsDungeonSupported(uint dungeonId)
+	{
+		uint[] rooms = DungeonRooms(dungeonId);
+		if (rooms.Length == 0) return false;
+		for (int i = 0; i < rooms.Length; i++)
+			if (!IsMapDataReady(rooms[i])) return false;
+		return true;
+	}
+
+	// 外传任务/事件任务等特殊副本的房间数据校验（由 SirocoQuestChain 布局提供）。
+	public static bool IsMapDataReady(uint mapId) => StartMapRooms.ContainsKey(mapId) || AutogenDungeons.TryGetRoom(mapId, out _);
+
 	public static (uint MapId, int Index) RoomAt(uint dungeonId, byte x, byte y)
     {
+        if(StormRoute(dungeonId) is {} route){
+            int index=Array.FindIndex(route,r=>r[0]==x && r[1]==y);
+            return index<0?(0u,-1):(route[index][2],index);
+        }
+        if(!HasNativeDungeonRooms(dungeonId)&&AutogenDungeons.TryRoomAt(dungeonId,x,y,out uint autoMap,out int autoIndex))return (autoMap,autoIndex);
         if(TutorialCatalog.Find(dungeonId) is {} tutorial){int ti=Array.FindIndex(tutorial.Rooms,r=>r.X==x&&r.Y==y);return ti<0?(0u,-1):(tutorial.Rooms[ti].Id,ti);}
 		uint[] array = DungeonRooms(dungeonId);
 		for (int i = 0; i < array.Length; i++)

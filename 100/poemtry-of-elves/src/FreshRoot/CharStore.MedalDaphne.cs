@@ -15,7 +15,7 @@ public static class MedalDaphne
 
     public static readonly Lazy<Catalog> Data = new(() =>
     {
-        using var f = typeof(MedalDaphne).Assembly.GetManifestResourceStream("FreshRoot.medal-daphne.json")!;
+        using var f = PvfAssetCache.Open("FreshRoot.medal-daphne.json");
         return JsonSerializer.Deserialize<Catalog>(f)!;
     });
 

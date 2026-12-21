@@ -32,7 +32,7 @@ public sealed partial class GameServer
             return false;
         var dungeon=StorySelector.Resolve(s,body).Dungeon;
         if (!StoryDungeonIds.Value.Contains(dungeon) || SpecialDungeons.Find(dungeon)!=null ||
-            TutorialCatalog.IsTutorial(dungeon) || dungeon is 100000151u or 100000003u) return false;
+            TutorialCatalog.IsTutorial(dungeon) || dungeon == 100000151u || Packets.IsStorm(dungeon)) return false;
         var party=SpecialMembers(s);
         if (party.Length<2 || party[0]!=s || body[4]>4 ||
             party.Any(p=>p.Phase!="Town" || p.SpecialRunPartyId!=0 || p.Area!=s.Area || p.Town!=s.Town ||

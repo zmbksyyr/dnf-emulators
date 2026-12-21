@@ -9,10 +9,10 @@ using System.Threading.Tasks;
 namespace FreshRoot;
 
 // 统一附魔宝珠目录：从当前 100 级客户端 PVF 的 `[enchant waste]` / `[auto enchant]`
-// 全部宝珠生成（enchant-beads.json.gz，由 tools/pvf-s100 gen-enchants 扫描 PVF 得到）。
+// 全部宝珠从 Script.pvf 解析（EquipmentEnchant.Pvf.cs，经 PvfModuleCache 按指纹缓存）。
 // 一条规则同时描述附魔卡（或随机称号表）、目标装备类型、可用品级、目标模板白名单、
 // 等级/职业限制；272 号协议的装备附魔与称号附魔统一走这里，不再维护零散名单。
-public static class EnchantCatalog
+public static partial class EnchantCatalog
 {
     public sealed class Bead
     {
@@ -35,14 +35,7 @@ public static class EnchantCatalog
         public Dictionary<string, int> RandomTitleJobs { get; set; } = new();
     }
 
-    public static readonly Lazy<Catalog> Data = new(() =>
-    {
-        using var raw = typeof(EnchantCatalog).Assembly.GetManifestResourceStream("FreshRoot.enchant-beads.json.gz")
-            ?? throw new InvalidDataException("enchant-beads.json.gz resource missing");
-        using var gzip = new GZipStream(raw, CompressionMode.Decompress);
-        return JsonSerializer.Deserialize<Catalog>(gzip)
-            ?? throw new InvalidDataException("enchant-beads.json.gz is empty");
-    });
+    public static Lazy<Catalog> Data = new(LoadData, true);
 
     public static bool Contains(long itemId) => Data.Value.Beads.ContainsKey(itemId);
 
@@ -128,6 +121,8 @@ public sealed partial class CharStore
         if (list is not (0 or 3)) { reason = $"list={list}"; return null; }
         var inv = GetInventory(expected);
         var src = inv.FirstOrDefault(i => i.Slot == source && i.Count > 0);
+        if (TitleBeads.Supports(src.ItemId) && !EnchantCatalog.Contains(src.ItemId))
+            return EnchantSeasonTitle(expected,checked((ushort)source),(byte)list,checked((ushort)target),context,out reason);
         if (src.ItemId <= 0) { reason = $"material slot {source} empty"; return null; }
         if (!EnchantCatalog.TryGet(src.ItemId, out var def)) { reason = $"not an enchant bead: {src.ItemId}"; return null; }
         if (expected.Level < def.MinLevel || (def.MaxLevel > 0 && expected.Level > def.MaxLevel))

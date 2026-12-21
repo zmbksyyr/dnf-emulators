@@ -13,6 +13,8 @@ public sealed partial class CharStore
     internal static CharRow PreviewGift(CharRow row,GiftCatalog.Plan plan){
         string state=PetInventory.Write(WithAvatarInventory(WithInventory(row.StateJson,plan.Inventory),plan.Avatars,null,plan.InitialSockets),PetInventory.NormalizeArtifactSlots(PetInventory.NormalizeSeeds(plan.Pets)));
         if(plan.Medals.Count>0){var bag=GetMedals(row);if(!TryAddMedals(bag,plan.Medals))throw new InvalidDataException("Medal inventory is full");state=WithMedals(state,bag);}
+        if(plan.Craft.Count>0){var craft=GetCraftState(row);foreach(var kv in plan.Craft)craft[kv.Key]=kv.Value;state=WithCraftState(state,craft);}
+        if(plan.Talismans.Count>0){var root=System.Text.Json.Nodes.JsonNode.Parse(state)!.AsObject();root["talisman_inventory"]=System.Text.Json.JsonSerializer.SerializeToNode(plan.Talismans);state=root.ToJsonString();}
         return row with{StateJson=state};
     }
     public CharRow CommitGift(CharRow expected,GiftCatalog.Plan plan)
@@ -41,13 +43,20 @@ public sealed partial class CharStore
         }
         if(miangChanged){state=WithInventory(state,invClean);state=JadeInventory.WriteState(state,miangJades);state=JadeInventory.WriteCompassState(state,miangCompasses);}
         if(plan.Medals.Count>0){var bag=GetMedals(expected);if(!TryAddMedals(bag,plan.Medals))return null;state=WithMedals(state,bag);}
+        if(plan.Craft.Count>0){var craft=GetCraftState(expected);foreach(var kv in plan.Craft)craft[kv.Key]=kv.Value;state=WithCraftState(state,craft);}
+        if(plan.Talismans.Count>0){var root=System.Text.Json.Nodes.JsonNode.Parse(state)!.AsObject();root["talisman_inventory"]=System.Text.Json.JsonSerializer.SerializeToNode(plan.Talismans);state=root.ToJsonString();}
         var candidate=expected with {StateJson=state};
         if(!GetInventory(candidate).OrderBy(i=>i.Slot).SequenceEqual(invClean.OrderBy(i=>i.Slot))
             || !GetAvatarInventory(candidate).OrderBy(i=>i.Slot).SequenceEqual(plan.Avatars.OrderBy(i=>i.Slot))
             || !PetInventory.Read(candidate).OrderBy(i=>i.Slot).SequenceEqual(planPets.OrderBy(i=>i.Slot)))return null;
-        return plan.Rewards.Any(r=>r.Kind=="premium")?CommitPremiumGift(expected,state,plan.Rewards):CommitCharacterState(expected,state);
+        long tokens=plan.Rewards.Where(r=>r.Item==HappyTokenItem).Sum(r=>r.Count);
+        if(tokens<0 || tokens>int.MaxValue)return null;
+        // A mixed premium plan cannot be split across independent transactions.
+        if(plan.Rewards.Any(r=>r.Kind=="premium"))
+            return tokens==0 ? CommitPremiumGift(expected,state,plan.Rewards) : null;
+        return CommitCharacterState(expected,state,happyCredit:(int)tokens);
     }
-    private CharRow CommitCharacterState(CharRow expected,string state,int ceraCost=0,int? level=null)
+    private CharRow CommitCharacterState(CharRow expected,string state,int ceraCost=0,int? level=null,int happyCredit=0)
     {
         var updated=expected with {StateJson=state,Level=level??expected.Level};
         if(PostgresUp)
@@ -56,13 +65,18 @@ public sealed partial class CharStore
             {
                 using var connection=new NpgsqlConnection(_cfg.ConnectionString);
                 ((DbConnection)(object)connection).Open();
-                using var tx=ceraCost>0 ? connection.BeginTransaction() : null;
+                using var tx=ceraCost>0 || happyCredit>0 ? connection.BeginTransaction() : null;
                 using var command=new NpgsqlCommand("UPDATE characters SET state_json=@next, revision=revision+1 WHERE id=@id AND account_id=@account AND state_json=@previous",connection);
                 command.Parameters.AddWithValue("next",state);command.Parameters.AddWithValue("previous",expected.StateJson);
                 command.Parameters.AddWithValue("id",expected.Id);command.Parameters.AddWithValue("account",expected.AccountId);
                 command.Transaction=tx;
                 if(command.ExecuteNonQuery()!=1)return null;
-                if(tx!=null){DebitInTransaction(connection,tx,expected.AccountId,ceraCost);tx.Commit();}
+                if(tx!=null)
+                {
+                    if(ceraCost>0)DebitInTransaction(connection,tx,expected.AccountId,ceraCost);
+                    if(happyCredit>0)CreditHappyTokens(connection,tx,expected.AccountId,happyCredit);
+                    tx.Commit();
+                }
                 return updated;
             }
             catch(Exception ex)
@@ -77,6 +91,9 @@ public sealed partial class CharStore
             if(index<0)return null;
             int wallet = _file.AccountCera.GetValueOrDefault(expected.AccountId);
             if(ceraCost<0 || wallet<ceraCost)return null;
+            bool hadTokens=_file.HappyTokens.TryGetValue(expected.AccountId,out int previousTokens);
+            if(happyCredit<0 || previousTokens<0 || previousTokens>int.MaxValue-happyCredit)return null;
+            if(happyCredit>0)_file.HappyTokens[expected.AccountId]=previousTokens+happyCredit;
             if(ceraCost>0)_file.AccountCera[expected.AccountId]=wallet-ceraCost;
             _file.Characters[index]=updated;
             string temporary=_filePath+".gift-"+Guid.NewGuid().ToString("N")+".tmp";
@@ -93,6 +110,11 @@ public sealed partial class CharStore
             {
                 _file.Characters[index]=expected;
                 if(ceraCost>0)_file.AccountCera[expected.AccountId]=wallet;
+                if(happyCredit>0)
+                {
+                    if(hadTokens)_file.HappyTokens[expected.AccountId]=previousTokens;
+                    else _file.HappyTokens.Remove(expected.AccountId);
+                }
                 try { if(File.Exists(temporary))File.Delete(temporary); } catch(IOException) {} catch(UnauthorizedAccessException) {}
                 _log.Write("DIAG gift persistence failed; source and rewards rolled back: "+ex.Message);
                 return null;

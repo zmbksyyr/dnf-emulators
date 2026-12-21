@@ -76,9 +76,11 @@ public sealed partial class CharStore
         return saved;
     }
 
-    // 入场智慧的引导时原子扣除 18 个时间引导石；仅单人且增益有效时扣 1 次增益。
+    // 入场智慧的引导时原子扣除 18 个时间引导石并消耗 8 疲劳（最低需 1 点）；仅单人且增益有效时扣 1 次增益。
     public (CharRow? Row, bool Boosted, int Remaining) SpendWisdomEntry(CharRow expected, bool solo, long nowUnix)
     {
+        int fatigue = GetFatigue(expected);
+        if (fatigue < 1) return (null, false, 0);
         var inv = GetInventory(expected);
         if (inv.Where(i => WisdomStoneIds.Contains(i.ItemId)).Sum(i => i.Count) < 18) return (null, false, 0);
         long left = 18;
@@ -110,6 +112,7 @@ public sealed partial class CharStore
         {
             json = WithInventory(expected.StateJson, inv);
         }
+        json = WithFatigue(json, Math.Max(0, fatigue - 8));
         var saved = CommitCharacterState(expected, json);
         return (saved, boosted && saved != null, saved == null ? 0 : remaining);
     }

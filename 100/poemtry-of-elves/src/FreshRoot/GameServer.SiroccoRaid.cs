@@ -119,11 +119,12 @@ public sealed partial class GameServer
                 if (entered == null || !granted) { await SendAsync(stream, s, 1, ackOp, Packets.Fail(22), "sirocco-start-entry667"); return true; }
                 rows[i] = entered;
             }
-            var run = new SiroccoRun((uint)s.Selected.Id, now);
+            var run = new SiroccoRun((uint)s.Selected.Id, now) { TrialMode=party.Length==1 && s.SpecialPartyMode is 2 or 5 or 6 };
             run.Link.Start(party);
             for (int i = 0; i < party.Length; i++)
             {
                 party[i].RaidDraw=null;
+                party[i].TrialFacts.Clear();
                 party[i].Sirocco = run;
                 party[i].SiroccoRewards = Array.Empty<(uint, uint)>();
                 party[i].SpecialRunKind = SiroccoDungeons.Kind;

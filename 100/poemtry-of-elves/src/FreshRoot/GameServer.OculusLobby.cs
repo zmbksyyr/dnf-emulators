@@ -27,12 +27,12 @@ public sealed partial class GameServer {
   var latest=s.Phase=="Town"?_store.FindCharacter(s.Selected.Id):s.Selected;
   if(latest!=null&&latest.AccountId==s.Account&&s.Phase=="Town"&&s.SpecialRunPartyId==0)ApplyTicketRow(s,latest);
   var counts=CharStore.GetDungeonCounts(latest??s.Selected,now);
-  if(isOculus){var packet=OculusRules.CountsPacket(counts,s.SpecialPartyMode);if(!force&&s.LastOculusCounts!=null&&packet.SequenceEqual(s.LastOculusCounts))return;await SendAsync(stream,s,0,1734,OculusRules.RewardCountsPacket(counts),"oculus-reward-counts1734");await SendAsync(stream,s,0,1769,packet,"oculus-entry-counts1769");s.LastOculusCounts=packet;}
+  if(isOculus){var packet=OculusRules.CountsPacket(counts,s.SpecialPartyMode);if(!force&&s.LastOculusCounts!=null&&packet.SequenceEqual(s.LastOculusCounts))return;await SendAsync(stream,s,0,1734,OculusRules.RewardCountsPacket(counts,_store.SpecialRewardCountRows(latest??s.Selected,now)),"oculus-reward-counts1734");await SendAsync(stream,s,0,1769,packet,"oculus-entry-counts1769");s.LastOculusCounts=packet;}
   // S100 DUNGEON_ENTER_COUNT_INFO(537): I32 dungeon + U8 daily remaining + U8 weekly remaining (DungeonEnterCountShape).
   // Fiend War count dungeon 5428 = evildomwar.etc [incount dungeon index]; caps daily 1 / weekly 1.
   if(isFiend){var body=new byte[6];BitConverter.GetBytes(5428u).CopyTo(body,0);body[4]=(byte)Math.Clamp(1-counts.FiendDaily,0,127);body[5]=(byte)Math.Clamp(1-counts.FiendWeekly,0,127);await SendAsync(stream,s,0,537,body,"evildom-entry-counts537");}
   if(isExile){await SendExileCounts1947Async(stream,s);if(s.Exile!=null)await SendExileProgressAsync(stream,s);}
-  if(isBlackCrow){await SendAsync(stream,s,0,537,BlackCrowRun.EntryCounts537(counts),"blackcrow-entry-counts537");await SendAsync(stream,s,0,1734,OculusRules.RewardCountsPacket(counts),"blackcrow-reward-counts1734");}
+  if(isBlackCrow){await SendAsync(stream,s,0,537,BlackCrowRun.EntryCounts537(counts),"blackcrow-entry-counts537");await SendAsync(stream,s,0,1734,OculusRules.RewardCountsPacket(counts,_store.SpecialRewardCountRows(latest??s.Selected,now)),"blackcrow-reward-counts1734");}
   _log.Write($"DIAG special-entry-counts char={s.Selected.Id} oculus={counts.OculusDaily}/{counts.OculusWeekly} evildom={counts.FiendDaily}/{counts.FiendWeekly} blackcrow={counts.BlackCrowDaily}/{counts.BlackCrowWeekly}/rew={counts.BlackCrowRewardWeekly}");
  }
  private byte SpecialPartyKind(GameSession s)=>IsOculusChannel(s)?(byte)6:IsSpecialChannel(s,111)?(byte)5:IsSpecialChannel(s,105)?(byte)7:IsSpecialChannel(s,107)?(byte)11:(byte)0;

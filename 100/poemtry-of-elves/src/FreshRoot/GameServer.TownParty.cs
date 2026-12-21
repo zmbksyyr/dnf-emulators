@@ -21,7 +21,7 @@ public sealed partial class GameServer
         }
         await SendAsync(stream,session,0,23,Packets.UserArea((uint)session.Selected.Id,session.Town,session.Area,session.X,session.Y,session.Dir),"town-transition23");
         // op24 按已完成任务构建目标城镇场景，op342 必须赶在 op24 之前。
-        await SendAsync(stream,session,0,342,QuestCatalog.Completed(session.Selected),"town-transition342",compressed:true);
+        await SendAsync(stream,session,0,342,QuestCatalog.Completed(session.Selected,session.Town,session.Area),"town-transition342",compressed:true);
         await SendAsync(stream,session,0,24,Packets.AreaUsersSelf(session.Town,session.Area,(uint)session.Selected.Id,session.X,session.Y,session.Dir),"town-transition24");
         session.Phase="Town";
     }

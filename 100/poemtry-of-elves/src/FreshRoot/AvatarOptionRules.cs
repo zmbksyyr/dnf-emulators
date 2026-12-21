@@ -2,7 +2,7 @@ using System;using System.Linq;using System.Collections.Generic;using System.Tex
 namespace FreshRoot;
 public static class AvatarOptionRules {
  public sealed record Rule(string[] Jobs,int[] Options);
- private static readonly Lazy<Dictionary<long,Rule>> Rules=new(()=>{using var f=typeof(AvatarOptionRules).Assembly.GetManifestResourceStream("FreshRoot.avatar-option-rules.json")!;var rules=JsonSerializer.Deserialize<Dictionary<long,Rule>>(f)!;
+ private static readonly Lazy<Dictionary<long,Rule>> Rules=new(()=>{using var f=PvfAssetCache.Open("FreshRoot.avatar-option-rules.json");var rules=JsonSerializer.Deserialize<Dictionary<long,Rule>>(f)!;
   foreach(var (id,p) in UniqueAvatars.Parts) rules[id]=new Rule(p.Jobs,p.Options);
   return rules;});
  private static readonly string[] Jobs={"swordman","fighter","gunner","mage","priest","at gunner","thief","at fighter","at mage","demonic swordman","creator mage","at swordman","knight","demonic lancer","at priest","gun blader"};

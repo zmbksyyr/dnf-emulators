@@ -24,6 +24,25 @@ public sealed partial class CharStore
         cmd.Parameters.AddWithValue("id", account);
         return cmd.ExecuteScalar() is long ts ? ts : 0;
     }
+
+    internal string? AdventureGalleryRead(string account)
+    {
+        using var db = new NpgsqlConnection(_cfg.ConnectionString);
+        db.Open();
+        using var cmd = new NpgsqlCommand("SELECT body FROM settings WHERE account_id=@a AND kind=-18831", db);
+        cmd.Parameters.AddWithValue("a", account);
+        return cmd.ExecuteScalar() is byte[] bytes ? Encoding.UTF8.GetString(bytes) : null;
+    }
+
+    internal void AdventureGallerySave(string account, string json)
+    {
+        using var db = new NpgsqlConnection(_cfg.ConnectionString);
+        db.Open();
+        using var cmd = new NpgsqlCommand("INSERT INTO settings(account_id,kind,body) VALUES(@a,-18831,@b) ON CONFLICT(account_id,kind) DO UPDATE SET body=excluded.body", db);
+        cmd.Parameters.AddWithValue("a", account);
+        cmd.Parameters.AddWithValue("b", Encoding.UTF8.GetBytes(json));
+        cmd.ExecuteNonQuery();
+    }
 }
 
 public sealed partial class GameServer
@@ -138,11 +157,13 @@ public sealed partial class GameServer
         if(created<=0)created=rows.Select(CharStore.GetCreated).Where(t=>t>0).DefaultIfEmpty(0L).Min();
         if(created<=0)return fail;
         int date=AdventureDate(DateTimeOffset.FromUnixTimeSeconds(created));
-        string dir=Path.Combine(_store.StateDir,"adventure");
-        string path=Path.Combine(dir,Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(account)))+".json");
+        string legacy=Path.Combine(_store.StateDir,"adventure",Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(account)))+".json");
         lock(_adventureLock)
         {
-            var record=File.Exists(path)?JsonSerializer.Deserialize<AdventureRecord>(File.ReadAllText(path)):new AdventureRecord();
+            // 账号级图鉴进度存 settings(kind=-18831)，旧档案文件仅作为一次性迁移来源。
+            string? stored=_store.PostgresUp?_store.AdventureGalleryRead(account):null;
+            if(stored==null && File.Exists(legacy))stored=File.ReadAllText(legacy);
+            var record=stored!=null?JsonSerializer.Deserialize<AdventureRecord>(stored):new AdventureRecord();
             if(record?.Picks==null)throw new InvalidDataException("Invalid adventure record");
             int today=AdventureDate(DateTimeOffset.UtcNow);
             bool dirty=today>record.LastDate;
@@ -179,9 +200,13 @@ public sealed partial class GameServer
             }
             if(dirty)
             {
-                Directory.CreateDirectory(dir);
-                File.WriteAllText(path+".tmp",JsonSerializer.Serialize(record));
-                File.Move(path+".tmp",path,true);
+                if(_store.PostgresUp)_store.AdventureGallerySave(account,JsonSerializer.Serialize(record));
+                else
+                {
+                    Directory.CreateDirectory(Path.GetDirectoryName(legacy)!);
+                    File.WriteAllText(legacy+".tmp",JsonSerializer.Serialize(record));
+                    File.Move(legacy+".tmp",legacy,true);
+                }
             }
             return (reply,profile);
         }
