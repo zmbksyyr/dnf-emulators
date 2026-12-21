@@ -498,7 +498,7 @@ public static class Program
         if(delegatedCombat)routes=LocalDungeonSpecialRewardsModule.Routes(routes);
         if(delegatedCombat)routes=LocalWeiyangModule.Routes(routes);
         if(delegatedCombat)routes=LocalAbaddonModule.Routes(routes);
-        routes=routes.Concat(LocalRaidModule.Routes());
+        routes=routes.Concat(LocalRaidModule.Routes()).Concat(LocalRaidCardsModule.Routes()).Concat(LocalRaidAuctionModule.Routes());
         routes=LocalRevivalModule.Routes(routes,quests,services.GetRequiredService<ILocalOculusCatalog>()).Concat(new LocalGmModule(services.GetRequiredService<LocalGmPolicy>(),
             quests,services.GetRequiredService<LocalPvfItemTemplates>(),services.GetRequiredService<LocalPlayerMailPolicy>(),
             services.GetRequiredService<LocalCommerceCatalog>(),services.GetRequiredService<LocalCashAvatarCatalog>(),services.GetRequiredService<LocalGmApcCatalog>(),
@@ -518,6 +518,7 @@ public static class Program
         routes=routes.Concat(LocalTeleportModule.AuraRoutes(services.GetRequiredService<LocalPvfItemTemplates>().Teleports.PrepareAura));
         routes=LocalGuildModule.Routes(routes,services.GetService<LocalGuildService>());
         routes=LocalPartyWorldModule.Routes(routes,services.GetService<LocalPartyWorld>());
+        routes=LocalRaidModule.Multiplayer(routes,services.GetRequiredService<SqliteStateStore>());
         routes=LocalPeriodConnectionModule.Routes(routes);
         routes=LocalDailyAttendanceModule.Routes(routes);
         return LocalPartyDungeonModule.Routes(NativeFinishedModule.Routes(LocalTutorialModule.Routes(LocalInventoryAcquisitionModule.Routes(LocalPetCareModule.Routes(LocalCommerceModule.WithCatalog(LocalFateBoxModule.Routes(LocalFateModule.Routes(routes,services.GetRequiredService<ILocalFateCatalog>(),services.GetRequiredService<LocalCommerceCatalog>().BattlePassSchedule,mining:true),

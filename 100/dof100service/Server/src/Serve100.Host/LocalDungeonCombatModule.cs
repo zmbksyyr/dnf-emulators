@@ -290,6 +290,7 @@ public static class LocalDungeonCombatModule
                 }
                 if(outcome.Result==LocalDungeonCombatStatus.Accepted&&outcome.Ozma is {} raid)
                 {
+                    await LocalRaidModule.SyncDirectoryAsync(context,raid,outcome.Run);
                     if(outcome.OzmaMailId!=0)
                     {
                         await LocalCommerceModule.ProjectMailAlarmAsync(context,sequence,outcome.Account,token);
@@ -298,6 +299,7 @@ public static class LocalDungeonCombatModule
                             :raid.Finished?"奥兹玛攻坚成功，二阶段奖励已发至邮箱。":"一阶段攻坚成功，奖励已发至邮箱。混沌王座已开放。";
                         await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,LocalServerNoticePackets.Opcode,
                             sequence,LocalServerNoticePackets.Announcement(message)),token);
+                        await LocalRaidCardsModule.StageAsync(context,sequence,outcome.OzmaMailId,token);
                     }
                     await LocalRaidModule.BoardAsync(context,sequence,token,changed:true);
                     return;

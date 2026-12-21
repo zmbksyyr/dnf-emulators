@@ -45,6 +45,8 @@ public sealed class LocalDeathLifecycle(IConnectionLifecycle inner,ILocalOculusC
             while(await timer.WaitForNextTickAsync(token))
             {
                 var snapshot=context.Session.Snapshot;
+                if(snapshot.Get<LocalRaidState>() is {Finished:true,ValidOzma:true})
+                    await LocalRaidAuctionModule.PulseAsync(context,token);
                 if(snapshot.Get<LocalRaidState>() is {Timer:{} raidTimer} raid&&raidTimer.Due(_time)
                     &&(!raid.Finished||snapshot.Get<LocalDungeonState>() is {Gate:LocalOzmaGuide.Gate or LocalSirocoRun.Gate,DungeonCleared:true}))
                 {
@@ -75,7 +77,8 @@ public sealed class LocalDeathLifecycle(IConnectionLifecycle inner,ILocalOculusC
                 bool abaddonDue=LocalAbaddonMechanicsRules.Due(run,_time.GetTimestamp(),_time.TimestampFrequency);
                 bool spiritDue=run is {Definition.SpiritHeaven:not null,SpiritTimedOut:false,Phase:LocalDungeonPhase.Ready,SpiritLoadedAtTimestamp:>0}
                     &&LocalSpiritHeavenRules.Advance(run,System.Diagnostics.Stopwatch.GetTimestamp(),System.Diagnostics.Stopwatch.Frequency) is not null;
-                if(run?.Death is null&&!ritualDue&&!countdownDue&&!cardDue&&!abaddonDue&&!spiritDue)continue;
+                bool deathTimed=run?.Death is not null&&LocalRevivalRules.UsesDeathTimer(run);
+                if(!deathTimed&&!ritualDue&&!countdownDue&&!cardDue&&!abaddonDue&&!spiritDue)continue;
                 await LocalRevivalModule.ProjectionGate.WaitAsync(token);
                 try
                 {
@@ -134,7 +137,7 @@ public sealed class LocalDeathLifecycle(IConnectionLifecycle inner,ILocalOculusC
                     // A timed-out ritual may already have torn the dungeon
                     // down. Read the now-published death owner again.
                     run=context.Session.Snapshot.Get<LocalDungeonState>();
-                    if(run?.Death is not null&&run.Definition?.SpiritHeaven is null&&!LocalAbaddonMechanicsRules.Failed(run))
+                    if(run?.Death is not null&&LocalRevivalRules.UsesDeathTimer(run)&&!LocalAbaddonMechanicsRules.Failed(run))
                     {
                         var result=await context.Session.SubmitAsync(new LocalDeathExpiryCommand(run.RunId,run.DeathCycle),token);
                         if(result.Outcome is LocalRevivalOutcome {Result:LocalRevivalStatus.Returned or LocalRevivalStatus.Revived} outcome)

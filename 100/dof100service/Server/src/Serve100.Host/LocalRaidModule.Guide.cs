@@ -28,8 +28,19 @@ public static partial class LocalRaidModule
                 await LocalRevivalModule.SendAsync(town,context,0,42,token);
             return;
         }
+        if(result.Status=="GuideFailed")
+        {
+            await LocalRaidCardsModule.GuideFailureAsync(context,raid,Member(leader),token);
+            if(result is {Account:{} account,Assets:{} refunded}&&Current())
+            {
+                await Notice(13,LocalAssetsModule.BagPacket(refunded));
+                if(Current())await LocalCommerceModule.ProjectMailAlarmAsync(context,0,account,token);
+            }
+            return;
+        }
         if(result.Status=="Expired")
         {
+            await SyncDirectoryAsync(context,raid);
             var actor=LocalEntryModule.View(leader) with {Town=checked((byte)point.Town),Area=checked((byte)point.Area),
                 X=point.X,Y=point.Y,Direction=point.Direction,AreaState=1};
             await Notice(RosterOpcode,Removed(result.Key));
@@ -41,6 +52,7 @@ public static partial class LocalRaidModule
         }
         if(result.Status=="Opened")
         {
+            await SyncDirectoryAsync(context,raid);
             var actor=LocalEntryModule.View(leader) with {Town=checked((byte)point.Town),Area=checked((byte)point.Area),
                 X=point.X,Y=point.Y,Direction=point.Direction,AreaState=1};
             await Notice(23,LocalEntryPackets.Area(actor));
@@ -48,9 +60,7 @@ public static partial class LocalRaidModule
             await Notice(2,LocalActorProjection.Mode1(context,actor));
             if(context.Session.Snapshot.Get<LocalAssetsSnapshot>() is {} assets)
                 await Notice(13,LocalAssetsModule.BagPacket(assets));
-            var options=raid.Options!;
-            await Notice(RosterOpcode,Roster(raid.Key,new(options.Raid,options.Title,options.Option0,
-                options.Option1,options.Option2,options.Filter),Member(leader),started:true));
+            await Notice(RosterOpcode,RosterBytes(context,raid,true));
         }
         if(Current()&&context.Session.Snapshot.Get<LocalDungeonState>() is {Gate:LocalOzmaGuide.Gate or LocalSirocoRun.Gate,DungeonCleared:true} cleared
             &&raid.LastRun==cleared.RunId)
@@ -71,18 +81,27 @@ public static partial class LocalRaidModule
         bool opening=false,bool entered=false,bool status=false,bool changed=false)
     {
         var snapshot=context.Session.Snapshot;
-        if(snapshot.Get<LocalRaidState>() is not {Timer:{Running:true} timer} raid
+        if(snapshot.Get<LocalRaidState>() is not {Timer:{Running:true} timer,GuideFailed:false} raid
             ||snapshot.Get<LocalAccountSnapshot>()?.Selected is not {} leader)return;
+        if(await LocalRaidCardsModule.ShowAsync(context,sequence,token))return;
         var run=snapshot.Get<LocalDungeonState>();
         bool inside=run is {Gate:LocalOzmaGuide.Gate or LocalSirocoRun.Gate,Definition:not null,DungeonCleared:false,Phase:LocalDungeonPhase.Loading or LocalDungeonPhase.Ready};
         if(entered&&!inside)return;
-        var progress=new LocalOzmaProgress(raid.Guide.Phase,raid.Guide.Cleared,raid.Guide.AuxiliaryReset);
+        if(entered&&Shared(context)!=null)
+        {
+            await PositionsAsync(context);
+            entered=false;
+        }
+        var progress=new LocalOzmaProgress(raid.Guide.Phase,raid.Guide.Cleared,raid.Guide.AuxiliaryReset,raid.Sanity);
         var clock=new LocalRaidClock(timer.StartedAt,Math.Max(timer.Reported,progress.AuxiliaryReset),inside&&!opening?run!.Definition!.Id:0u);
+        var open=raid.Available(clock.ElapsedSeconds).ToHashSet();
+        // Another squad may advance the floor while this member finishes the old map.
+        if(Shared(context)!=null&&!open.Contains(clock.CurrentDungeon))clock=clock with {CurrentDungeon=0};
         var notices=raid.Siroco is {} siroco
-            ?SirocoNotices(clock,Member(leader),siroco.Phase,siroco.Cleared,siroco.Available(clock.ElapsedSeconds).ToHashSet(),
+            ?SirocoNotices(clock,Member(leader),siroco.Phase,siroco.Cleared,open,
                 siroco.Single,siroco.Finished,opening,entered,status,changed)
             :raid.Guide.Normal
-            ?NormalOzmaNotices(clock,Member(leader),progress,raid.Guide.Available(clock.ElapsedSeconds).ToHashSet(),opening,entered,status,changed)
+            ?NormalOzmaNotices(clock,Member(leader),progress,open,opening,entered,status,changed)
             :OzmaNotices(clock,Member(leader),progress,opening,entered,status,changed);
         foreach(var row in notices)
         {

@@ -180,7 +180,10 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
     private readonly FoundationExecutor _foundation=new();
     public async ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
     {
+        if(command is LocalRaidBind or LocalRaidPark or LocalRaidCredit)
+            return await LocalRaidTeam.ExecuteAsync(command,context,store,guide,token);
         if(command is LocalRaidCommand raid)return await LocalRaid.ExecuteAsync(store,raid,context,token,guide);
+        if(command is LocalRaidAuctionCommand auction)return await auction.ExecuteAsync(store,context,guide,token);
         if(command is LocalOrdinaryPartyCreateCommand createParty)return await LocalOrdinaryParty.CreateAsync(store,createParty,context,token);
         if(command is LocalPartyLeaveCommand leave)return await LocalPartyLeave.ExecuteAsync(store,oculus,leave,context,token);
         if(command is ObserveFrameCommand)return await _foundation.ExecuteAsync(command,context,token);

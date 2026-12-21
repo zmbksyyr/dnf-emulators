@@ -1,0 +1,236 @@
+using System.Runtime.CompilerServices;
+using Serve100.Game;
+using Serve100.Infrastructure.Storage;
+using Serve100.Protocol;
+using static Serve100.Protocol.LocalRaidPackets;
+
+namespace Serve100.Host;
+
+public static partial class LocalRaidModule
+{
+    // A directory belongs to one server. Sessions, including reconnects, are keyed by
+    // account + selected character, never by a client-supplied actor number alone.
+    private static readonly ConditionalWeakTable<ILocalEntryStore,Directory> Worlds=new();
+    private static readonly ConditionalWeakTable<GameSession,Peer> Connected=new();
+    private sealed class Peer(Directory directory,RouteContext context,LocalAccountSnapshot owner)
+    {
+        public readonly Directory Directory=directory;
+        public readonly RouteContext Context=context;
+        public readonly string Account=owner.Account;
+        public readonly LocalRaidMember Actor=Member(owner.Selected!);
+        public ushort Id=>Actor.Actor;
+        public int Channel=>Context.ChannelId;
+        public byte Type=>Channel==67?(byte)6:(byte)7;
+        public bool Waiting;
+        public uint Offer;
+        public long? SelfLeaveAt;
+        public volatile Lobby? Team;
+        public bool Live=>Context.Session.Snapshot is {Active:true} snapshot
+            &&snapshot.Get<LocalAccountSnapshot>() is {Phase:LocalEntryPhase.TownReady,Selected:{} c} account
+            &&account.Account==Account&&c.Id==Id&&account.OwnerGuid==Context.Session.Id;
+        public bool Free=>Live&&Team is null&&Context.Session.Snapshot.Get<LocalRaidState>() is null or {Key:0}
+            &&Context.Session.Snapshot.Get<LocalDungeonState>() is null or {Phase:LocalDungeonPhase.Idle};
+        public ValueTask Send(ushort op,byte[] body,ushort sequence=0,byte kind=0)=>
+            Context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,kind,op,sequence,body),CancellationToken.None);
+    }
+    private sealed class Seat(Peer peer)
+    {
+        public readonly string Account=peer.Account;
+        public readonly LocalRaidMember Actor=peer.Actor;
+        public Peer? Online=peer;
+        public byte Squad;
+        public long Expires;
+        public Guid CompletedMovie;
+        public readonly List<LocalRaidCredit> Pending=[];
+        public bool Owns(Peer p)=>Account==p.Account&&Actor.Actor==p.Id;
+    }
+    private sealed class Lobby(Peer leader,LocalRaidState state)
+    {
+        public LocalRaidState State=state;
+        public uint Key=>State.Key;
+        public readonly int Channel=leader.Channel;
+        public int Capacity=>Channel==67?16:12;
+        public readonly List<Seat> Seats=[new(leader)];
+        public readonly Dictionary<byte,int> Orders=[];
+        public LocalRaidRoom[] Rooms=[];
+        public Seat Leader=>Seats[0];
+        public Peer[] Active=>Seats.Select(x=>x.Online).OfType<Peer>().Where(p=>p.Live).ToArray();
+        public bool Accepts(Peer p)=>p.Free&&p.Channel==Channel&&State.Timer==null&&Leader.Online is {Live:true}
+            &&Seats.Count<Capacity&&!Seats.Any(s=>s.Actor.Actor==p.Id||s.Account==p.Account);
+        public LocalRaidSeat[] Rows()
+        {
+            var counts=new byte[5];
+            return Seats.Where(s=>s.Online!=null).Select(s=>new LocalRaidSeat(s.Actor,s.Squad,s.Squad==0?(byte)0:counts[s.Squad]++,
+                s.Squad>0&&counts[s.Squad]==1)).ToArray();
+        }
+        public LocalRaidListing Listing()=>new(Key,Request(State),Rows()[0],State.Timer is null?(byte)0:(byte)2,State.Siroco?.Phase??State.Guide.Phase);
+        public volatile (RouteContext Context,ushort Actor)[] View=[];
+        public volatile byte[] RosterBody=[];
+        public volatile byte[] DirectoryBody=[];
+        public void Refresh()
+        {
+            View=Active.Select(p=>(p.Context,p.Id)).ToArray();
+            RosterBody=Members(Key,Rows());DirectoryBody=Records([Listing()]);
+        }
+    }
+    private static LocalRaidCreateRequest Request(LocalRaidState raid)
+    {
+        var o=raid.Options!;return new(o.Raid,o.Title,o.Option0,o.Option1,o.Option2,o.Filter);
+    }
+    private static Lobby? Shared(RouteContext context)=>Connected.TryGetValue(context.Session,out var p)&&p.Live?p.Team:null;
+    internal static IReadOnlyList<(RouteContext Context,ushort Actor)> OnlineMembers(RouteContext context)=>
+        Shared(context)?.View??(context.Session.Snapshot.Get<LocalAccountSnapshot>()?.Selected is {} c?[(context,c.Id)]:[]);
+    internal static byte[] RosterBytes(RouteContext context,LocalRaidState raid,bool started)
+        =>Shared(context) is {} team&&team.Key==raid.Key&&team.RosterBody.Length!=0?team.RosterBody:
+            Roster(raid.Key,Request(raid),Member(context.Session.Snapshot.Get<LocalAccountSnapshot>()!.Selected!),started);
+    internal static byte[] DirectoryBytes(RouteContext context,LocalRaidState raid)
+        =>Shared(context) is {} team&&team.Key==raid.Key&&team.DirectoryBody.Length!=0?team.DirectoryBody:
+            Records([new(raid.Key,Request(raid),new(Member(context.Session.Snapshot.Get<LocalAccountSnapshot>()!.Selected!)),2,raid.Siroco?.Phase??raid.Guide.Phase)]);
+    public static async ValueTask EnterDirectoryAsync(ILocalEntryStore store,RouteContext context)
+    {
+        if(context.ChannelId is 67 or 76&&Worlds.TryGetValue(store,out var directory))await directory.Connect(context);
+    }
+    public static async ValueTask ExitDirectoryAsync(ILocalEntryStore store,GameSession session,bool disconnect)
+    {
+        if(Worlds.TryGetValue(store,out var directory)&&Connected.TryGetValue(session,out var p))await directory.Remove(p,disconnect);
+    }
+
+    private sealed record Invite(Lobby Team,Peer From,Peer To,uint Token,byte[]? ApplicationRow,long Until)
+    {
+        public bool Application=>ApplicationRow!=null;
+    }
+    private sealed partial class Directory(SqliteStateStore store,TimeProvider time)
+    {
+        private readonly SemaphoreSlim gate=new(1,1);
+        private readonly Dictionary<Guid,Peer> peers=[];
+        private readonly Dictionary<uint,Lobby> lobbies=[];
+        private readonly List<Invite> invitations=[];
+        private long Now=>time.GetUtcNow().ToUnixTimeSeconds();
+        private IEnumerable<Peer> Same(Peer peer)=>peers.Values.Where(p=>p.Channel==peer.Channel&&p.Live);
+        private static async ValueTask Notify(Peer p,ushort op,byte[] body)
+        {
+            if(!p.Live)return;
+            try{await p.Send(op,body);}
+            catch(Exception ex) when(ex is OperationCanceledException or IOException or ObjectDisposedException or System.Threading.Channels.ChannelClosedException){}
+        }
+        public async ValueTask Connect(RouteContext context)
+        {
+            await gate.WaitAsync();
+            try
+            {
+                if(context.Session.Snapshot.Get<LocalAccountSnapshot>() is not {Phase:LocalEntryPhase.TownReady,Selected:{} c} owner
+                    ||!LocalRaid.Eligible(context.ChannelId==67?LocalChannelKind.Siroco:LocalChannelKind.Ozma,c))return;
+                if(peers.TryGetValue(context.Session.Id,out var prior))
+                {
+                    if(prior.Live)return;
+                    await Drop(prior,false);
+                }
+                await Expire();
+                var p=new Peer(this,context,owner);
+                peers.Add(context.Session.Id,p);Connected.Add(context.Session,p);
+                await Snapshot(p,true);
+                var returning=lobbies.Values.FirstOrDefault(t=>t.Channel==p.Channel&&t.Seats.Any(s=>s.Online==null&&s.Owns(p)&&s.Expires>Now));
+                if(returning==null)return;
+                p.Offer=returning.Key;
+                foreach(var notice in RejoinNotices(p.Offer,p.Type,LocalChannelInformationPackets.ServerGroup,(byte)p.Channel))
+                    await Notify(p,notice.Opcode,notice.Body);
+            }
+            finally{gate.Release();}
+        }
+        public async ValueTask Remove(Peer peer,bool disconnect)
+        {
+            await gate.WaitAsync();
+            try{await Drop(peer,disconnect);}
+            finally{gate.Release();}
+        }
+        private async ValueTask Drop(Peer p,bool disconnect)
+        {
+            peers.Remove(p.Context.Session.Id);Connected.Remove(p.Context.Session);
+            await WaitingFor(p,false);
+            await Cancel(i=>i.From==p||i.To==p);
+            if(p.Team is not {} team)return;
+            var seat=team.Seats.Single(s=>s.Online==p);
+            seat.Online=null;p.Team=null;
+            // siroco.etc 与 ozma.etc 的 [DISCONN MEMBER WAIT TIME] 均为 300 秒。
+            if(disconnect)
+            {
+                var movie=LocalRaidCardsModule.CompletedRun(p.Context.Session);
+                if(movie!=Guid.Empty)seat.CompletedMovie=movie;
+                seat.Expires=Now+300;
+            }
+            else team.Seats.Remove(seat);
+            await Retain(team);
+            await Positions(team);
+        }
+        private async ValueTask Retain(Lobby team,Peer? leaving=null)
+        {
+            if(team.Seats.All(s=>s.Online==null))
+            {
+                if(team.Seats.Count==0)lobbies.Remove(team.Key);
+                team.View=[];await Cancel(i=>i.Team==team);
+                foreach(var p in peers.Values.Where(p=>p.Channel==team.Channel))await Notify(p,RosterOpcode,Removed(team.Key));
+                return;
+            }
+            if(team.Leader.Online==null&&team.Seats.FindIndex(s=>s.Online!=null) is >0 and var next)
+                (team.Seats[0],team.Seats[next])=(team.Seats[next],team.Seats[0]);
+            await Publish(team);
+            // 空团已向全频道移除。仍有人在线时，仅退出者需要清除本团名册。
+            if(leaving!=null)await Notify(leaving,RosterOpcode,Removed(team.Key));
+        }
+        private async ValueTask Expire()
+        {
+            await Cancel(i=>i.Until<=Now||!i.From.Live||!i.To.Live);
+            foreach(var team in lobbies.Values.ToArray())
+            {
+                if(team.Seats.RemoveAll(s=>s.Online==null&&s.Expires<=Now)==0)continue;
+                foreach(var peer in peers.Values.Where(p=>p.Offer==team.Key&&!team.Seats.Any(s=>s.Owns(p))))
+                    peer.Offer=0;
+                await Retain(team);
+            }
+        }
+        private async ValueTask Cancel(Predicate<Invite> condition)
+        {
+            foreach(var item in invitations.FindAll(condition))
+            {
+                invitations.Remove(item);
+                if(item.ApplicationRow is not {} row)continue;
+                // 同一申请可同时投递多个团。撤下时只改原始 78 字节中的移除位。
+                var removed=(byte[])row.Clone();
+                removed[51]=1;
+                await Notify(item.To,ApplicantOpcode,removed);
+            }
+        }
+        private async ValueTask WaitingFor(Peer p,bool active)
+        {
+            if(p.Waiting==active)return;p.Waiting=active;
+            foreach(var watcher in Same(p))
+            {
+                await Notify(watcher,WaitingChangeOpcode,WaitingChanged(p.Id,p.Type,active));
+                await Notify(watcher,WaitingListOpcode,WaitingRows(p));
+            }
+        }
+        private async ValueTask Publish(Lobby team)
+        {
+            team.Refresh();
+            foreach(var p in peers.Values.Where(p=>p.Channel==team.Channel))
+            {
+                await Notify(p,ListOpcode,team.DirectoryBody);
+                await Notify(p,RosterOpcode,Updated(team.Listing()));
+                if(p.Team==team)await Notify(p,RosterOpcode,team.RosterBody);
+            }
+        }
+        private static async ValueTask<bool> Bind(Peer p,LocalRaidState state,bool joining=false,bool rejoin=false)
+        {
+            var result=await p.Context.Session.SubmitAsync(new LocalRaidBind(joining?0:state.Key,state,p.Id,rejoin),CancellationToken.None);
+            return result.Outcome is LocalRaidOutcome {Status:"Bound"};
+        }
+        private static async ValueTask Area(Peer p)
+        {
+            var snap=p.Context.Session.Snapshot;
+            if(snap.Get<LocalChannelState>()?.Position is not {} point||snap.Get<LocalAccountSnapshot>()?.Selected is not {} c)return;
+            var actor=LocalEntryModule.View(c) with {Town=(byte)point.Town,Area=checked((byte)point.Area),X=point.X,Y=point.Y,Direction=point.Direction,AreaState=1};
+            await Notify(p,23,LocalEntryPackets.Area(actor));await Notify(p,24,LocalEntryPackets.Town(actor));
+            await Notify(p,CountersOpcode,Counters());
+        }
+    }
+}

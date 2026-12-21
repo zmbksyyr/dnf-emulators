@@ -539,10 +539,11 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
             if(raid is not {Timer:{Running:true} timer}
                 ||(siroco?channel is not {Kind:LocalChannelKind.Siroco,Ready:true,Position:{Town:83,Area:2}}
                     :!raid.ValidOzma||channel is not {Kind:LocalChannelKind.Ozma,Ready:true,Position:{Town:98,Area:2}})
-                ||command is LocalDungeonSelectCommand or LocalDungeonEnterCommand&&timer.Elapsed(TimeProvider.System)>=raid.Limit
+                ||command is LocalDungeonSelectCommand or LocalDungeonEnterCommand
+                    &&(timer.Elapsed(TimeProvider.System)>=raid.Limit||raid.Guide.RetryPending(DateTimeOffset.UtcNow))
                 ||!LocalRaid.Eligible(channel.Kind,character)
                 ||LocalRaid.EntryFlags(character).GetValueOrDefault(siroco?(ushort)12312:(ushort)12422)==0
-                ||!siroco&&!normalOzma&&(account.Account!=LocalAccountSnapshot.LocalAccount||catalog.OzmaGuideEntrance is not {Id:LocalOzmaGuide.Entrance})
+                ||!siroco&&!normalOzma&&catalog.OzmaGuideEntrance is not {Id:LocalOzmaGuide.Entrance}
                 ||command is LocalDungeonFollowCommand or LocalDungeonPartyRosterCommand
                 ||command is LocalDungeonEnterCommand e&&(!e.NormalOptions||!raid.Available(timer.Elapsed(TimeProvider.System)).Contains(e.Dungeon)
                     ||(siroco?e.Difficulty!=2:normalOzma?e.Difficulty is not (0 or 4):e.Difficulty!=0)||e.ChallengeStage!=0||e.QuestHint!=0)
