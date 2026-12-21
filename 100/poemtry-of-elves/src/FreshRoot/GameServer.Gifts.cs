@@ -60,11 +60,11 @@ public sealed partial class GameServer
         if(s.Selected==null)return;
         // Initial inventory snapshots use NOTI13, with the specialized avatar
         // expansion/count header. NOTI14 can announce an item if absent locally.
-        var rows=CharStore.GetAvatarInventory(s.Selected).OrderBy(r=>r.Slot).ToList();
+        var rows=CharStore.GetAvatarInventory(s.Selected);
         var socketMap=CharStore.GetAvatarBagSockets(s.Selected);
         var locks=CharStore.GetAvatarSortLocks(s.Selected);
         using var bytes=new MemoryStream();using var writer=new BinaryWriter(bytes);
-        writer.Write((byte)1);writer.Write((ushort)CharStore.GetAvatarExpansion(s.Selected));writer.Write((ushort)rows.Count);
+        writer.Write((byte)1);writer.Write((ushort)0);writer.Write((ushort)rows.Count);
         long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         foreach(var row in rows)
             writer.Write(Packets.AvatarRow168(row.Slot,row.ItemId,row.Period,row.PurchasedAt,row.Ability,now,CharStore.GetAvatarBagSocket(s.Selected,row.Slot),locks.Contains(row.Slot)).AsSpan(3));
