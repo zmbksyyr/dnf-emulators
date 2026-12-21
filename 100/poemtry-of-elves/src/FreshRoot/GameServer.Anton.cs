@@ -125,7 +125,6 @@ public sealed partial class GameServer
     }
     private async Task SendRaidInfoAsync(Stream stream,GameSession s,byte[] body)
     {
-        s.ViewedRaid=null;
         byte kind=body.Length>0?body[0]:(byte)3;
         uint id=body.Length==5?BitConverter.ToUInt32(body,1):0;
         var payload=new List<byte>{kind};
@@ -136,13 +135,12 @@ public sealed partial class GameServer
                 p.Selected?.Id==p.Anton.CharacterId && CurrentPlayer(p)) : null;
         var raid=leader?.Anton;
         var row=leader?.Selected;
-        var members=raid!=null?DisplayRoster(leader):Array.Empty<AntonPackets.Seat>();
+        var members=raid!=null?RaidRoster(leader):Array.Empty<AntonPackets.Seat>();
         if(raid==null || raid.Id!=id || row==null || members.Length is 0 or >255 ||
            !members.Any(m => m.Row.Id == raid.CharacterId)){
             await SendAsync(stream,s,1,1353,[..Packets.Fail(21),..payload],$"raid-info-missing1353 raid={id} kind={kind}");
             return;
         }
-        if(s.Anton==null && IsModernRaidChannel(s))s.ViewedRaid=raid;
         AntonPackets.AppendInfo(payload,raid,row,kind,members);
         await SendAsync(stream,s,1,1353,Packets.Ack(payload.ToArray()),
             $"raid-info1353 raid={id} kind={kind} leader={row.Id} members={members.Length}");
@@ -190,13 +188,10 @@ public sealed partial class GameServer
         AntonRaid raid = s.Anton;
         if (raid == null || s.Selected == null) return;
         long now = AntonNow();
-        await SendAsync(stream, s, 0, 578, AntonPackets.Modify(raid, _online.TryGetValue(raid.CharacterId,out var raidLeader)?raidLeader.Selected:s.Selected, create ? 0 : 2, DisplayRoster(s)), "anton-modify578");
-        if(create && IsModernRaidChannel(s) && (raid.RaidType==6 || raid.CharacterId!=s.Selected.Id))
-            await BindRaidRosterAsync(s,DisplayRoster(s));
+        await SendAsync(stream, s, 0, 578, AntonPackets.Modify(raid, _online.TryGetValue(raid.CharacterId,out var raidLeader)?raidLeader.Selected:s.Selected, create ? 0 : 2, RaidRoster(s)), "anton-modify578");
         await SendAsync(stream, s, 0, 574, AntonPackets.State(raid), "anton-state574");
         if(IsModernRaidChannel(s)){
             await SendAsync(stream,s,0,585,ModernRaidEntryCosts(s),"raid-entry-costs585");
-            await SendRaidClockAsync(s,DateTimeOffset.UtcNow);
             return; // Modern raids own their timers and dungeon state; no Anton placeholders.
         }
 
@@ -246,22 +241,10 @@ public sealed partial class GameServer
         long now = AntonNow();
         try
         {
-            if((op==651 || op==652) && (s.RaidDraw?.Has(s)==true || s.Anton?.RaidType==6 && IsModernRaidChannel(s))){
-                await HandleSiroccoDrawAsync(s,op,body,DateTimeOffset.UtcNow);
-                return;
-            }
             switch (op)
             {
                 case 650: // RAID_ENTRY_COST_INFO: 1B stage<=1
                     if (body.Length < 1 || body[0] > 1) throw new InvalidDataException("Anton entry cost stage");
-                    // The search UI requests materials before joining the selected raid.
-                    if(s.Anton==null && s.ViewedRaid is {} viewed && CurrentPlayer(s) && IsModernRaidChannel(s) &&
-                       _online.TryGetValue(viewed.CharacterId,out var owner) && owner.Anton==viewed &&
-                       CurrentPlayer(owner) && owner.GamePort==s.GamePort && viewed.State==AntonState.Recruiting){
-                        await SendAsync(stream,s,1,650,Packets.Ack(),"raid-preview650");
-                        await SendAsync(stream,s,0,585,ModernRaidEntryCosts(owner),"raid-preview-costs585");
-                        break;
-                    }
                     AntonRequire(s);
                     await SendAsync(stream, s, 1, 650, Packets.Ack(), "anton-ack650");
                     if (IsModernRaidChannel(s))
@@ -327,13 +310,6 @@ public sealed partial class GameServer
                             ReturnX = s.X,
                             ReturnY = s.Y,
                         };
-                        if(IsModernRaidChannel(s) && body.Length-off==4){
-                            raid.InviteMode=body[off];
-                            raid.HardMode=body[off+1];
-                            raid.ModeOption=body[off+2];
-                            raid.RoleMask=body[off+3];
-                            _log.Write($"DIAG raid-options type={raidType} flags={Convert.ToHexString(body,off,4)}");
-                        }
                         s.Anton = raid;
                         s.RaidWaiting=false;
                         s.AntonVisitToken = Guid.Empty;
@@ -378,20 +354,6 @@ public sealed partial class GameServer
                     if (IsModernRaidChannel(s))
                     {
                         AntonRequire(s);
-                        if(s.Sirocco is {InBreak:true} pursuit && IsSpecialChannel(s,113)){
-                            var now2=DateTimeOffset.UtcNow;
-                            if(s.Anton.CharacterId!=s.Selected.Id || body.Length!=0 || !pursuit.Resume(now2)){
-                                await AntonFailAsync(stream,s,658,20,"only leader can resume");
-                                return;
-                            }
-                            await SendAsync(stream,s,1,658,Packets.Ack(),"sirocco-resume658");
-                            await RefreshRaidClocksAsync(s,now2);
-                            return;
-                        }
-                        if(ModernRun(s)!=null || s.Anton.State!=AntonState.Recruiting){
-                            await AntonFailAsync(stream,s,658,20,"raid already started");
-                            return;
-                        }
                         bool started = IsSpecialChannel(s,113) ? await StartSiroccoRaidAsync(stream,s,body,658)
                             : IsSpecialChannel(s,109) ? await StartOzmaRaidAsync(stream,s,body,658)
                             : IsSpecialChannel(s,114) ? await StartPreyRaidAsync(stream,s,body,658)
@@ -399,14 +361,7 @@ public sealed partial class GameServer
                         if(!started)await AntonFailAsync(stream,s,658,20,"missing raid entry ticket");
                         else if(s.Sirocco!=null||s.Ozma!=null||s.Prey!=null||s.CosmoFiend!=null){
                             s.Anton.State=AntonState.Fighting;
-                            var roster=RaidRoster(s);
-                            var costs=ModernRaidEntryCosts(s);
-                            foreach(var peer in RaidSessions(s)){
-                                await SendToSessionAsync(peer,0,578,AntonPackets.Modify(s.Anton,s.Selected,0,roster),"raid-start-roster578");
-                                await BindRaidRosterAsync(peer,roster);
-                                await SendToSessionAsync(peer,0,585,costs,"raid-start-costs585");
-                                await SendRaidClockAsync(peer,DateTimeOffset.UtcNow);
-                            }
+                            foreach(var peer in RaidSessions(s))await SendToSessionAsync(peer,0,578,AntonPackets.Modify(s.Anton,s.Selected,2),"raid-start-object578");
                         }
 
                         return;
@@ -426,9 +381,7 @@ public sealed partial class GameServer
                         throw new InvalidDataException("Raid waiting channel");
                     await SendAsync(stream, s, 1, 659, Packets.Ack(), "anton-ack659");
                     await SendAsync(stream, s, 0, 577, AntonPackets.Directory(ChannelRaidsFor(s)), "anton-list577");
-                    // C659 carries the current button state. Zero requests entry.
-                    s.RaidWaiting=body[0]==0 && s.Anton==null && s.Phase=="Town";
-                    _log.Write($"DIAG raid-standby char={s.Selected.Id} button={body[0]} type={body[1]} phase={s.Phase} waiting={s.RaidWaiting}");
+                    s.RaidWaiting=body[0]!=0;
                     foreach(var peer in _online.Values.Where(p=>p.GamePort==s.GamePort&&p.Stream!=null))
                         await SendToSessionAsync(peer,0,579,RaidWaitingPacket(s),"raid-waiting579");
                     break;

@@ -33,6 +33,8 @@ public sealed partial class GameServer
         s.Selected=updated;
         int index=s.Roster.FindIndex(c=>c.Id==updated.Id);
         if(index>=0)s.Roster[index]=updated;
+        // Publish the committed compass rows before the result window is built.
+        if(plan.Rewards.Any(r=>JadeInventory.IsCompass(r.Item)))await SendCompassesAsync(stream,s);
         await SendAsync(stream,s,1,opcode,opcode==510?Packets.CeraPackageOpened510(plan.Slot):GiftCatalog.Opened(plan),"gift-open-ack");
         // Publish only changed slots: an unrelated quickbar item must not be re-announced.
         var seals=CharStore.GetUnsealed(updated);var durability=CharStore.GetDurability(updated);var craft=CharStore.GetItemEnchant(updated);
@@ -72,6 +74,3 @@ public sealed partial class GameServer
         await SendAsync(stream,s,0,13,bytes.ToArray(),"avatar-bag-snapshot");
     }
 }
-
-
-

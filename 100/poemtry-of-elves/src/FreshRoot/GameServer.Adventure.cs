@@ -14,10 +14,6 @@ public sealed partial class CharStore
 {
     internal long AdventureCreated(string account)
     {
-        if (!PostgresUp)
-        {
-            lock (_gate) return _file.Accounts.FirstOrDefault(a => a.Id == account)?.Created ?? 0;
-        }
         using var db = new NpgsqlConnection(_cfg.ConnectionString);
         db.Open();
         using var cmd = new NpgsqlCommand("SELECT created FROM accounts WHERE id=@id", db);
@@ -154,21 +150,13 @@ public sealed partial class GameServer
                 record.Picks[key]=id;
                 dirty=true;
             }
-            // Negative means explicitly cleared. Old zero IDs are unassigned.
-            if(op==1470){record.Picks[key]=-1;dirty=true;}
+            if(op==1470)dirty|=record.Picks.Remove(key);
             var picks=new SortedDictionary<int,CharRow>();
             foreach(var pair in record.Picks)
             {
                 var owned=rows.FirstOrDefault(c=>c.Id==pair.Value&&AdventureEligible(c,pair.Key));
                 if(owned!=null)picks.Add(pair.Key,owned);
             }
-            foreach(var row in rows.OrderByDescending(c=>c.Level).ThenByDescending(c=>CharStore.GetGrowType(c)).ThenBy(c=>c.Id))
-            {
-                int branch=row.Job*16+(CharStore.GetGrowType(row)&15);
-                if(record.Picks.GetValueOrDefault(branch)<0 || !AdventureEligible(row,branch))continue;
-                picks.TryAdd(branch,row);
-            }
-            _log.Write($"DIAG adventure-gallery char={actor.Id} entries={picks.Count} roster={rows.Count}");
             var profile=AdventureProfile(actor,name,date,rows.Count,record.Days,picks);
             byte[] reply=[1];
             if(op==1395)reply=[1,..profile];

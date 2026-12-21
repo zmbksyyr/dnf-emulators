@@ -7106,7 +7106,7 @@ public sealed partial class GameServer
 
     // Native cmd186 RVA 0x3001340: result, mode U8, total U32, count U16,
     // followed by count raw 0xd0-byte records. Item structure starts at 0x19;
-    // item ID at +2 (0x1b), quantity/durability at +7 (0x20).
+    // item ID at +2 (0x1b), quantity at +6 (0x1f)，与 153 字节物品行布局一致。
     private static void PutListingRecord(List<byte> w, AuctionListing l, long now)
     {
         var record = new byte[208];
@@ -7117,7 +7117,8 @@ public sealed partial class GameServer
         BitConverter.GetBytes(l.IsConsignment ? (uint)l.CeraAmount : l.TotalPrice).CopyTo(record,16);
         // Keep the unverified optional item attributes zeroed.
         BitConverter.GetBytes((uint)l.ItemId).CopyTo(record, 0x1b);
-        BitConverter.GetBytes((uint)Math.Clamp(l.Count, 1L, uint.MaxValue)).CopyTo(record, 0x20);
+        // 数量偏移原写成 0x20（+7），比标准物品行布局（+6）多错一位，客户端读到的数量是原值的 256 倍。
+        BitConverter.GetBytes((uint)Math.Clamp(l.Count, 1L, uint.MaxValue)).CopyTo(record, 0x1f);
         if(MiangAuction.Handles(l.ItemId) && MiangAuction.CanSell(l.ItemId,l.RawItem))
             JadeInventory.AuctionFields(record,l.RawItem);
         w.AddRange(record);
@@ -7616,7 +7617,7 @@ public sealed partial class GameServer
             if (itemId > 0)
             {
                 var attachment=m.Items.Single(i=>m.Id*1000+(ulong)(m.Items.IndexOf(i)+1)==claimId);
-                byte[] row153 = attachment.RawItem is {} rawAttachment ? JadeWire.ForClient(rawAttachment) : BuildFreshMailRow153(itemId, count);
+                byte[] row153 = attachment.RawItem ?? BuildFreshMailRow153(itemId, count);
                 w.AddRange(BuildMailSummary16(row153));
                 w.AddRange(row153);
             }

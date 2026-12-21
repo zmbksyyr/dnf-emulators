@@ -11252,7 +11252,7 @@ public static partial class Packets
 		if (enchant == null || itemId <= 0) return;
 		if (!enchant.TryGetValue(key, out var e) || e.Item!=itemId) return;
 		// 强化等级 raw[10]；增幅/异次元属性 raw[19]（128 表示锁定/净化中）与 raw[20..21] 数值。
-		// 与穿戴 115B 行（Mode1 array4[9]/[18]/[19]）及账号金库 153B 行（core[10]/[19]/[20]）同布局。
+		// 与穿戴 115B 行（Mode1 array4[9]/[27]/[28]）及账号金库 153B 行（core[10]/[19]/[20]）同布局。
 		if (e.Upgrade != 0) row[baseOffset + 10] = (byte)e.Upgrade;
 		if (e.Type != 0)
 		{
@@ -12034,7 +12034,7 @@ if (buffSkill > 0)
 
 	// DIAG fix-cleared-room: exclude actors already killed in this run so a
 	// cleared room stays empty when the player walks back into it.
-	public static byte[] StartMap(uint mapId, uint seed, HashSet<uint>? excludeActors, byte wisdomType = 0, (ushort,uint,byte,byte,byte,byte)[]? placements=null, byte? roomX = null, byte? roomY = null)
+	public static byte[] StartMap(uint mapId, uint seed, HashSet<uint>? excludeActors, byte wisdomType = 0, (ushort,uint,byte,byte,byte,byte)[]? placements=null, byte? roomX = null, byte? roomY = null, uint? spawnTeam=null)
 	{
 		List<byte> list = new List<byte>();
 		(byte, byte, (ushort, uint, byte, byte, byte, byte)[]) tuple = ((byte, byte, (ushort, uint, byte, byte, byte, byte)[]))(TryGetRoom(mapId, out (byte, byte, (ushort, uint, byte, byte, byte, byte)[]) value) ? (((int, int, (ushort, uint, byte, byte, byte, byte)[]))value) : (0, 0, Array.Empty<(ushort, uint, byte, byte, byte, byte)>()));
@@ -12072,7 +12072,7 @@ if (buffSkill > 0)
 			PutU8(list, 0);
 			PutU8(list, monsters[i].Item5);
 			PutU8(list, monsters[i].Item6);
-			Wire.PutU32(list, NativeMonsterTeam(mapId,monsters[i].Item1));
+			Wire.PutU32(list, spawnTeam ?? NativeMonsterTeam(mapId,monsters[i].Item1));
 			// A hostile cinematic double still belongs to the enemy faction on the wire.
 			bool stagedEnemy=IsStoryExtra(mapId,monsters[i].Item1) && NativeMonsterTeam(mapId,monsters[i].Item1)==100;
 			PutU8(list, !stagedEnemy&&WisdomPhase(mapId,monsters[i].Item1)==0&&IsExtendedFriend(mapId,monsters[i].Item1)?(byte)1:(byte)0);

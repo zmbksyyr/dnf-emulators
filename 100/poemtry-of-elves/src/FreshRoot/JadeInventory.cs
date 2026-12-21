@@ -52,11 +52,7 @@ public static class JadeInventory
     public static List<JadeItem> ReadCompassState(string state)
     {
         var node = JsonNode.Parse(state)!;
-        var items = node["miang_compasses"]?.Deserialize<List<JadeItem>>() ?? new();
-        foreach (var item in items)
-            if (item.Raw is { Length:153 } && MiangCatalog.Current.FindCompass(item.ItemId) is {} def)
-                MiangCatalog.Current.NormalizeCounts(def,item.Raw);
-        return items;
+        return node["miang_compasses"]?.Deserialize<List<JadeItem>>() ?? new();
     }
 
     public static string WriteCompassState(string state, List<JadeItem> items)
@@ -150,7 +146,7 @@ public static class JadeInventory
         w.Write((ushort)items.Count);
         foreach (var i in items.OrderBy(i => i.Slot))
         {
-            var raw = JadeWire.ForClient(Validate(i.ItemId, i.Raw));
+            var raw = (byte[])Validate(i.ItemId, i.Raw).Clone();
             BitConverter.GetBytes((ushort)i.Slot).CopyTo(raw, 0);
             w.Write(raw);
         }
@@ -179,7 +175,7 @@ public static class JadeInventory
         // Client 34D09A0 (inventory) and 34D0320 (auction) populate the same
         // preview fields at +E4 and +F4. The auction item starts at row +19h.
         const int item = 0x19;
-        JadeWire.ForClient(raw).AsSpan(0x80, 16).CopyTo(record.AsSpan(item + 0x5c));
+        raw.AsSpan(0x80, 16).CopyTo(record.AsSpan(item + 0x5c));
         raw.AsSpan(0x90, 4).CopyTo(record.AsSpan(item + 0x70));
         record[0x19 + 6] = raw[10];
         raw.AsSpan(11, 2).CopyTo(record.AsSpan(0x19 + 0xb));
