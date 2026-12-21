@@ -78,6 +78,11 @@ public sealed class LocalDeathLifecycle(IConnectionLifecycle inner,ILocalOculusC
                 bool spiritDue=run is {Definition.SpiritHeaven:not null,SpiritTimedOut:false,Phase:LocalDungeonPhase.Ready,SpiritLoadedAtTimestamp:>0}
                     &&LocalSpiritHeavenRules.Advance(run,System.Diagnostics.Stopwatch.GetTimestamp(),System.Diagnostics.Stopwatch.Frequency) is not null;
                 bool deathTimed=run?.Death is not null&&LocalRevivalRules.UsesDeathTimer(run);
+                // 魔界大战 5 秒倒计时到点后推进到运行阶段，只刷新 N1659。
+                if(snapshot.Get<LocalEvildomWarState>() is {Phase:LocalEvildomWarPhase.Countdown} evildom
+                    &&account is not null&&evildom.Current(account,snapshot.Get<LocalChannelState>())
+                    &&evildom.RemainingSeconds(_time.GetUtcNow())==0)
+                    await LocalEvildomWarModule.PulseAsync(context,evildom.Challenge,token);
                 if(!deathTimed&&!ritualDue&&!countdownDue&&!cardDue&&!abaddonDue&&!spiritDue)continue;
                 await LocalRevivalModule.ProjectionGate.WaitAsync(token);
                 try

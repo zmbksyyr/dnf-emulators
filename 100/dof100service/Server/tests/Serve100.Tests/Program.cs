@@ -362,7 +362,8 @@ internal static class Program
             tests=tests.Concat(suite=="full"?Group(nameof(CommerceIntegrationTests),CommerceIntegrationTests.FullCashProductCases()):[]).ToArray();
             tests=tests.Concat(suite=="full"?Group(nameof(CommerceIntegrationTests),CommerceIntegrationTests.FullAuraGiftCases()):[]).ToArray();
             tests=tests.Concat(suite=="full"?Group(nameof(Level100ResourceTests),Level100ResourceTests.FullCases()):[]).ToArray();
-            tests=tests.Concat(Group(nameof(OculusProtocolTests),OculusProtocolTests.Cases()))
+            tests=tests.Concat(Group(nameof(EvildomWarTests),EvildomWarTests.Cases()))
+                .Concat(Group(nameof(OculusProtocolTests),OculusProtocolTests.Cases()))
                 .Concat(Group(nameof(MercenaryTests),MercenaryTests.Cases()))
                 .Concat(suite=="full"?Group(nameof(MercenaryTests),MercenaryTests.FullCases()):[])
                 .Concat(Group(nameof(AdventureStoreTests),AdventureStoreTests.Cases()))
