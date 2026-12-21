@@ -11078,7 +11078,7 @@ public static partial class Packets
 	{
 		List<byte> list = new List<byte> { 1 };
 		Wire.PutU16(list, (ushort)questId);
-		Wire.PutU32(list, row != null && QuestCollectionDrops.Handles(questId)
+		Wire.PutU32(list, row != null && CharStore.WisdomReady(row,questId) ? 0u : row != null && QuestCollectionDrops.Handles(questId)
             ? QuestCollectionDrops.Remaining(row,questId)
             : EpicQuests.IsHunt(questId) ? EpicQuests.HuntProgressBits(row, questId) : 1u);
         list.Add(0);
@@ -11094,7 +11094,7 @@ public static partial class Packets
 
 	public static byte[] ActiveQuestList(IReadOnlyList<uint> questIds, CharRow? row = null)
 	{
-		uint[] array = questIds.OrderBy((uint q) => q).ToArray();
+		uint[] array = questIds.Where(id=>!QuestCatalog.IsRetired(id)&&FactionQuests.Visible(row,id)).OrderBy(q=>q).ToArray();
 		List<byte> list = new List<byte>();
 		Wire.PutU32(list, (uint)array.Length);
 		uint[] array2 = array;
@@ -11106,10 +11106,7 @@ public static partial class Packets
 		return list.ToArray();
 	}
 
-	public static byte[] WorldTreeState()
-	{
-		return new byte[238];
-	}
+	public static byte[] WorldTreeState() => WorldTreeState(new CharStore.SeasonState());
 
 	public static byte[] QuestList(int level, IReadOnlyList<uint> questIds)
 	{
@@ -11123,6 +11120,7 @@ public static partial class Packets
 		PutVarint(list, (uint)level);
 		foreach (uint questId in questIds)
 		{
+            if(QuestCatalog.IsRetired(questId))continue;
 			list.Add(32);
 			PutVarint(list, questId);
 		}
@@ -12048,7 +12046,14 @@ if (buffSkill > 0)
 		// as noti 28 DUNGEON_INFO [8]=BossX [9]=BossY; the old code hardcoded
 		// BossX=3 only for 7115/3 and 0 otherwise, so dungeon 53 sent (0,0)
 		// and the bull head landed on the maze's top-left corner.
-		if (TryGetBossRoomCoords(dungeonId, out byte bossX, out byte bossY))
+		if (StormRoute(dungeonId) is {} storm)
+        {
+            // Prion spawns in the fourth room. The two event maps have no boss.
+            var boss = storm[dungeonId >= 100000139 ? 3 : 5];
+            PutU8(list,(byte)boss[0]);
+            PutU8(list,(byte)boss[1]);
+        }
+        else if (TryGetBossRoomCoords(dungeonId, out byte bossX, out byte bossY))
 		{
 			PutU8(list, bossX);
 			PutU8(list, bossY);
@@ -12141,6 +12146,8 @@ public static byte[] StartMap(uint mapId, uint seed, HashSet<uint>? excludeActor
 
 	private static uint[]? NativeDungeonRoomsOrNull(uint dungeonId)
 	{
+        if(SeriesMaps.Value.Dungeons.TryGetValue(dungeonId,out var seriesRooms))return seriesRooms;
+        if(StormRoute(dungeonId) is {} route)return route.Select(r=>r[2]).ToArray();
         if(dungeonId!=7115 && TutorialCatalog.Find(dungeonId) is {} tutorial)return tutorial.Rooms.Select(r=>r.Id).ToArray();
         var special=SpecialDungeons.Find(dungeonId);if(special!=null)return special.Rooms.OrderBy(r=>r.Id==special.First?0:1).Select(r=>r.Id).ToArray();
 		return dungeonId switch
@@ -12148,7 +12155,7 @@ public static byte[] StartMap(uint mapId, uint seed, HashSet<uint>? excludeActor
             // 修炼道场 (Dungeon/PoongjinTrainingRoom/PoongjinTrainingRoom.dgn) 唯一房间 36250，
             // 缺这条会回落到 dungeonId=5000 当 mapId，客户端加载不存在的地图脚本直接崩溃。
             TrainingRoomDungeon => new uint[]{TrainingRoomMap},
-            100000003u => new uint[]{100000090u,100000092u,100000093u,100000096u,100000097u,100000099u},
+
             100000151u => new uint[]{100000221u,100000222u},
             100000196u => new uint[]{100000486u,100000487u,100000548u},
             100000164u => new uint[]{100000302u,100000303u,100000304u,100000305u,100000306u},
@@ -12969,6 +12976,10 @@ private static readonly Dictionary<uint, int> DungeonBasisLevel = new Dictionary
 
 	public static (uint MapId, int Index) RoomAt(uint dungeonId, byte x, byte y)
     {
+        if(StormRoute(dungeonId) is {} route){
+            int index=Array.FindIndex(route,r=>r[0]==x && r[1]==y);
+            return index<0?(0u,-1):(route[index][2],index);
+        }
         if(!HasNativeDungeonRooms(dungeonId)&&AutogenDungeons.TryRoomAt(dungeonId,x,y,out uint autoMap,out int autoIndex))return (autoMap,autoIndex);
         if(TutorialCatalog.Find(dungeonId) is {} tutorial){int ti=Array.FindIndex(tutorial.Rooms,r=>r.X==x&&r.Y==y);return ti<0?(0u,-1):(tutorial.Rooms[ti].Id,ti);}
 		uint[] array = DungeonRooms(dungeonId);
