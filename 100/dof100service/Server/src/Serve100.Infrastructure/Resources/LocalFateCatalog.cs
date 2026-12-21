@@ -185,13 +185,12 @@ public sealed class LocalFateCatalog : ILocalFateCatalog
         string ability=source.Ability();
         foreach(string tag in new[]{"camp passive equipment","equipment limit table","type probability","equipment subtype probability","type price","equipment subtype price"})
             Require(Matches(ability,@"^\["+Regex.Escape(tag)+@"\][ \t]*$").Length>0,"Activity ability definition lacks a required source table");
-        // The large client-owned random-attribute grammar is deliberately qualified
-        // by the audited target member identity. A changed or truncated table needs
-        // another review; merely finding one header is not sufficient authorization.
+        // The client still owns effect selection and application. Only freeze
+        // the shop's per-job identifiers and prices from the reviewed member.
         Require(ResourcePins.Matches(source.AbilityHash,"FECF68CFC317F8B55F60F17C45A539516D4A22B8BE1FF44FAC41D19577A39245","fate-ability"),
             "Activity random-attribute table is not the reviewed source definition");
-        // The source owns the client-side effect machinery; this snapshot owns its
-        // exact identity and the typed equipment references, not an invented buff table.
+        var offers=ParseShopAbilityPrices(ability);
+        Require(offers.Keys.Select(k=>k.Job).Distinct().Count()==16,"Incomplete activity shop job coverage");
         string carrier=source.Text(Root+"monster/itemdropmonster/action/proc.act");
         var behaviors=Blocks(carrier,"BEHAVIOR");Require(behaviors.Length==5 && Has(behaviors[1],"DESTROY"),"Carrier drop branch lacks its audited destruction behavior");
         int[] weights=Integers(Block(carrier,"RANDOM GACHA"));Require(weights.Length==4 && weights[0]==1 && weights[2]==2 && weights[1]>0 && weights[3]>0,
@@ -220,6 +219,7 @@ public sealed class LocalFateCatalog : ILocalFateCatalog
             InstanceBuff=buff,BuffMinimumLevel=(byte)buffLevels[0],BuffMaximumLevel=(byte)buffLevels[1],
             ShopMapId=shopMap,ShopNpc=shopNpc,ShopNodeTypes=[5],NodeMaps=nodeMaps.ToImmutable(),
             ShopProducts=collection.Select(item=>checked((int)item.Template.TemplateId)).ToImmutableHashSet(),
+            ShopAbilityPrices=offers,
             DropWeight=weights[1],NoDropWeight=weights[3],CarrierResetX=resetX,CarrierResetY=resetY,
             GoldenMonsterId=goldenMonster,GoldenWave=goldenWave,GoldenPoints=points[7][0],
             ArchivedEventReactivated=true,OpeningPolicy="ArchivedEventReactivated",SourceExpiration="2021-11-11 06:00:00",
@@ -230,6 +230,61 @@ public sealed class LocalFateCatalog : ILocalFateCatalog
             SelectCollectionEffect=CreateSelector(sinLimit,weights[1],weights[3],effects)
         };
         return new(definition,maps.ToImmutable());
+    }
+
+    internal static ImmutableDictionary<(byte Job,int Kind,int Product),int> ParseShopAbilityPrices(string ability)
+    {
+        string[] jobs=["swordman","fighter","gunner","mage","priest","at gunner","thief","at fighter",
+            "at mage","demonic swordman","creator mage","at swordman","knight","demonic lancer","at priest","gun blader"];
+        static string Header(string block)
+        {
+            int end=block.IndexOf('\n');
+            return (end<0?block:block[..end]).Trim();
+        }
+        var camps=new HashSet<string>();
+        ImmutableDictionary<(byte Job,int Kind,int Product),int>? common=null;
+        foreach(var camp in Blocks(ability,"camp"))
+        {
+            string name=Quoted(Header(camp));
+            Require((name is "basilica" or "cappella") && camps.Add(name),"Invalid or repeated activity shop camp");
+            string[] tables=Blocks(camp,"table").Where(t=>Header(t)=="3").ToArray();
+            Require(tables.Length==1,"Missing or ambiguous activity shop table");
+            string table=tables[0];
+            var prices=Tokens(Block(table,"type price"));
+            var subtypes=Tokens(Block(table,"equipment subtype price"));
+            Require(prices is ["`status`","0","`skill`",_,"`equipment`","0"]
+                && subtypes is ["`talisman`",_,"`normal`",_],"Unexpected activity shop price fields");
+            int skill=Int(prices[3]),talisman=Int(subtypes[1]),normal=Int(subtypes[3]);
+            Require(skill>0&&talisman>0&&normal>0,"Invalid activity shop price");
+            var seenJobs=new HashSet<int>();
+            var offers=ImmutableDictionary.CreateBuilder<(byte Job,int Kind,int Product),int>();
+            foreach(var group in Blocks(table,"job"))
+            {
+                string jobTag=Quoted(Header(group));
+                int job=Array.FindIndex(jobs,j=>jobTag=="["+j+"]");
+                Require(job>=0&&seenJobs.Add(job),"Unknown or repeated activity shop job");
+                var rows=Blocks(group,"type");
+                Require(rows.Length>0,"Empty activity shop job");
+                foreach(var row in rows)
+                {
+                    var (kind,product,price)=Header(row) switch
+                    {
+                        "`skill`"=>(1,Scalar(row,"skill index"),skill),
+                        "`equipment`"=>(2,Scalar(row,"equipment index"),Has(row,"talisman")?talisman:normal),
+                        _=>throw new InvalidDataException("Unknown activity shop product type")
+                    };
+                    Require(product>0&&offers.TryAdd(((byte)job,kind,product),price),"Invalid or duplicated activity shop product");
+                }
+            }
+            // The two camps have different skill effects but the same shop IDs
+            // and prices. Do not silently union divergent lists.
+            Require(offers.Count>0,"Empty activity shop");
+            if(common is null)common=offers.ToImmutable();
+            else Require(common.Count==offers.Count&&common.All(p=>offers.TryGetValue(p.Key,out int value)&&value==p.Value),
+                "Activity shop offers differ between camps");
+        }
+        Require(camps.Count==2,"Activity shop is missing a camp");
+        return common!;
     }
 
     // A separate closure scope is essential: retaining Read's shared closure would

@@ -11,7 +11,6 @@ namespace Serve100.Infrastructure.Resources;
 public sealed class LocalFateExchangeCatalog : ILocalFateExchangeCatalog
 {
     private const int Budget=1024*1024;
-    private const string Expiration="2030-11-11 06:00:00";
     private readonly object _gate=new();
     private PvfResourceProvider? _provider;
     private LocalFateDefinition? _fate;
@@ -75,6 +74,7 @@ public sealed class LocalFateExchangeCatalog : ILocalFateExchangeCatalog
             RequirePlacement(source,shop);
         }
         string materialPath=ItemPath(490023498),materialText=source.ResolveText("stackable",490023498,materialPath);
+        string expiration=Quoted(Section(materialText,"expiration date"));
         LocalItemTemplate material=Item(source,490023498,materialText,materialPath,common:true);
         Require(fate.StageBoxes.Count==5 && fate.StageBoxes.Values.All(box=>box.Reward==material),
             "Exchange material differs from the already-frozen phase box template");
@@ -83,15 +83,16 @@ public sealed class LocalFateExchangeCatalog : ILocalFateExchangeCatalog
         {
             string path=ItemPath(pair.Key),text=source.ResolveText("stackable",pair.Key,path);
             LocalItemTemplate product=Item(source,pair.Key,text,path,common:false);
+            Require(Quoted(Section(text,"expiration date"))==expiration,"Exchange product and material editions differ");
             uint[] cost=Integers(Block(text,"need material"));
             Require(cost.Length==2 && cost[0]==material.TemplateId && cost[1]==pair.Value.Cost,
                 "Exchange product has a different material cost");
             string[] limit=Tokens(Block(text,"purchase limit"));
             string period=pair.Value.Period switch {0=>"`accumulate`",1=>"`daily`",2=>"`weekly`",_=>throw new InvalidDataException("Unknown exchange period")};
             Require(limit.SequenceEqual(new[]{"`account`",period,"1"}),"Exchange product lacks its reviewed account maximum and period");
-            offers.Add(pair.Key,new(product,material,cost[1],pair.Value.Period,Expiration));
+            offers.Add(pair.Key,new(product,material,cost[1],pair.Value.Period,LocalFateExchangeRules.ReceiptExpiration));
         }
-        return new(shops,offers.ToImmutable(),source.RuleHash(),ArchivedEventReactivated:true);
+        return new(shops,offers.ToImmutable(),source.RuleHash(),ArchivedEventReactivated:true){PvfExpiration=expiration};
     }
 
     private static LocalItemTemplate Item(Source source,uint id,string text,string path,bool common)
@@ -116,7 +117,6 @@ public sealed class LocalFateExchangeCatalog : ILocalFateExchangeCatalog
         Require(Section(text,"stackable type")==expectedType && Section(text,"attach type")=="`[account]`"
             && Block(text,"usable job").Trim()=="`[all]`" && Scalar(text,"minimum level")==1,
             "Exchange acquisition type, ownership or qualification differs");
-        Require(Quoted(Section(text,"expiration date"))==Expiration,"Exchange static source expiration differs");
         if(common)Require(Section(text,"stack in account common item inventory").Length==0,
             "Common inventory permission must be the native presence-only marker");
         string stack=Section(text,"stack limit",optional:true);

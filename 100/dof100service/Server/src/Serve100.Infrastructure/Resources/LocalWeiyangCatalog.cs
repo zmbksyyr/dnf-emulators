@@ -13,6 +13,7 @@ public static class LocalWeiyangCatalog
         try
         {
             var worlds=resources.ReadIndex("worldmap",budget);
+            var floorOne=LocalWeiyangDropCatalog.Load(resources);
             var dungeons=resources.ReadIndex("dungeon",budget);
             var maps=resources.ReadIndex("map",budget);
             var monsters=resources.ReadIndex("monster",budget);
@@ -45,7 +46,7 @@ public static class LocalWeiyangCatalog
                     }
                     LocalMainlineDungeonCatalog.RequireReachable(definition);
                     mazes.Add(definition with {DisableDrops=true,DisableExperience=true,UsesOrdinaryRewards=false,
-                        UsesOrdinaryMonsterDrops=false});
+                        UsesOrdinaryMonsterDrops=false,WeiyangDrops=id<=400000204?floorOne:null});
                 }
                 return mazes.MoveToImmutable();
             }
@@ -54,6 +55,8 @@ public static class LocalWeiyangCatalog
             bound[490015182]=Read(400000194,"132DBA84A661B184D1FD2AE3F6266FBDDD53599C5EFD36790BFE3EE22CB9B8E4",400000866,400000854,407000681);
             bound[490015187]=Read(400000199,"FF69D0BB3E81B4F2AFB57AB052EECE624D1F2D133CE42DE150A4BD76E1E97666",400000867,400000859,407000682);
             bound[490015192]=Read(400000204,"FEC825BD6676AD4038E4A9647B161617DAAB17B13BD77505DBBC4C031BF42704",400000868,400000862,407000679);
+            bound[490015200]=Read(400000212,"3E0FDD9482702C21FAD526D282EA182843111B8718794B359C9E2E43A7565E9E",400000866,400000854,407000681);
+            bound[490015207]=Read(400000219,"9632A326DB7A9A54160AF4B52BE316D846F2E3CAE4E2B339580851067387DF39",400000867,400000859,407000682);
             return new(Read(LocalWeiyangRules.Entrance,"E8D5087743F0C8BBC25F9B2D34F35DE8FD2296339363B9A5E638243B111E2D82",
                 400000865,400000850,407000680)){BoundMazes=bound.ToImmutable()};
         }

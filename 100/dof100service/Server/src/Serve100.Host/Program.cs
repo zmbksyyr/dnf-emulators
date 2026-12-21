@@ -496,7 +496,11 @@ public static class Program
         routes=routes.Concat(new LocalLevelTicketModule(quests).Routes());
         if(delegatedCombat)routes=LocalRubyTreasureModule.Routes(LocalTournamentModule.Routes(LocalDungeonSettlementModule.Routes(LocalDungeonDropsModule.Routes(LocalDungeonCombatModule.Routes(routes,quests)))));
         if(delegatedCombat)routes=LocalDungeonSpecialRewardsModule.Routes(routes);
-        if(delegatedCombat)routes=LocalWeiyangModule.Routes(routes);
+        if(delegatedCombat)
+        {
+            services.GetRequiredService<LocalPvfItemTemplates>().Prepare([490015886,490015887]);
+            routes=LocalWeiyangModule.Routes(routes);
+        }
         if(delegatedCombat)routes=LocalAbaddonModule.Routes(routes);
         routes=routes.Concat(LocalRaidModule.Routes()).Concat(LocalRaidCardsModule.Routes()).Concat(LocalRaidAuctionModule.Routes());
         routes=LocalRevivalModule.Routes(routes,quests,services.GetRequiredService<ILocalOculusCatalog>()).Concat(new LocalGmModule(services.GetRequiredService<LocalGmPolicy>(),
@@ -544,6 +548,8 @@ public static class Program
         {
             executor=new LocalWeiyangExecutor(services.GetRequiredService<SqliteStateStore>(),
                 services.GetRequiredService<Lazy<LocalWeiyangRules?>>().Value,executor,services.GetRequiredService<ILocalTownRoutes>());
+            executor=new LocalWeiyangCraftExecutor(services.GetRequiredService<SqliteStateStore>(),
+                services.GetRequiredService<ILocalItemTemplates>(),executor);
             executor=new LocalDungeonCombatExecutor(assets,quests,progression,services.GetRequiredService<ILocalDungeonExperienceCatalog>(),
                 executor,true,services.GetRequiredService<ILocalDungeonDropCatalog>(),services.GetRequiredService<ILocalSkillCatalog>(),services.GetRequiredService<ILocalItemTemplates>().Get,
                 materialDrops:services.GetRequiredService<ILocalAwakeningMaterialDropCatalog>(),oculus:services.GetRequiredService<ILocalOculusCatalog>(),

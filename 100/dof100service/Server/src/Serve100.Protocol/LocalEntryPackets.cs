@@ -359,7 +359,7 @@ public static class LocalEntryPackets
         if(routingKey==0)throw new ProtocolException("Native login routing key must be nonzero");
         // fae ScenePackets.Login: native local login state and loopback endpoint;
         // no user-supplied account/password request exists in this profile.
-        if(channelType is not (1 or 8 or 13 or 22 or 54 or 63 or 67 or 68 or 69 or 76 or 78))throw new ProtocolException("Unsupported local channel type");
+        if(channelType is not (1 or 8 or 13 or 22 or 54 or 56 or 63 or 67 or 68 or 69 or 76 or 78))throw new ProtocolException("Unsupported local channel type");
         // Native ACK1 third payload byte after result is game+1148's channel type.
         return new PacketWriter(64).Raw([1,1,1,channelType,1]).U32(routingKey)
             .Block(Encoding.ASCII.GetBytes(ChannelDirectoryPackets.AdvertisedAddress)).U32(gamePort).U32(0).Raw(new byte[2]).Raw([1,1]).Raw(new byte[20]).Bytes();
@@ -414,7 +414,7 @@ public static class LocalEntryPackets
     private static bool NativeFirstLoginLayout=>Native.NativeGameCodec.Enabled
         &&Environment.GetEnvironmentVariable("SERVE100_NATIVE_FIRST_LOGIN_MODE")!="0";
     public static byte[] Select(LocalCharacterView character,uint initialTown=0,ulong conquerorRemaining=0,ulong skillMasterRemaining=0,ulong crystalRemaining=0,bool nativeOpening=false,
-        IReadOnlyList<(ushort Id,uint Value)>? activeQuests=null)
+        IReadOnlyList<(ushort Id,uint Value)>? activeQuests=null,bool wulingChannel=false)
     {
         Validate(character);
         if(conquerorRemaining>253402300799UL||skillMasterRemaining>253402300799UL||crystalRemaining>253402300799UL)throw new ProtocolException("Premium duration exceeds supported native range");
@@ -434,6 +434,8 @@ public static class LocalEntryPackets
         for(int index=0;index<30;index++)
             if(index<questSlots.Length)writer.U16(questSlots[index].Id).U32(questSlots[index].Value);
             else writer.U16(ushort.MaxValue).U32(0);
+        // CH55 conn143 S1/4 carries 117 in the town byte, not in initialTown.
+        byte town=wulingChannel&&character is {Town:117,Area:0}?(byte)117:(byte)38;
         if(nativeOpening)
         {
             // 0338CAED's installed TownByte reader consumes one byte. The next
@@ -444,11 +446,11 @@ public static class LocalEntryPackets
         {
             // 首登 1/4：town 38 之后是 U32 0 + 数量 + 已完成键。
             // 再登布局才是 38 00 01 1F。两种混用时客户端在首登位置读到数量 0，以为教程没完成，进城后自动开教程副本 7115。
-            writer.U32(0).U32(initialTown).Raw(new byte[12]).U8(38).U32(0);
+            writer.U32(0).U32(initialTown).Raw(new byte[12]).U8(town).U32(0);
             if(character.TutorialDone)writer.U8(3).U8(1).U8(30).U8(31);else writer.U8(0);
             return writer.U16(0).U16(0).U8(0).U16(0).U8(0).Bytes();
         }
-        else writer.U32(0).U32(initialTown).Raw(new byte[12]).U8(38).U8(0);
+        else writer.U32(0).U32(initialTown).Raw(new byte[12]).U8(town).U8(0);
         if(character.TutorialDone)writer.U8(1).U8(31);else writer.U8(0);
         // Legacy profiles retain their direct-town policy. Native opening
         // profiles project the persisted pending/completed state instead.

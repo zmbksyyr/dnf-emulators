@@ -11,7 +11,19 @@ public static class LocalWeiyangModule
         {
             if(route.Key is {Transport:TransportKind.Game,Direction:PacketDirection.ClientToServer,Class:1,Opcode:120 or 143})
                 yield return new(route.Key,new Login(route.Value));
+            else if(route.Key is {Transport:TransportKind.Game,Direction:PacketDirection.ClientToServer,Class:1,Opcode:19 or 26})
+                yield return new(route.Key,new LocalWeiyangCraftHandler(route.Value));
             else yield return route;
+        }
+        BodyProbes.Register(26,new ParseBodyProbe(body=>
+        {
+            if(!body.IsEmpty&&body[0]==47)LocalWeiyangCraftPackets.ReadDisassembly(body);
+            else LocalCommercePackets.ReadDisassembly(body);
+        }));
+        foreach(ushort opcode in new ushort[]{1783,1784,1822,1823})
+        {
+            BodyProbes.Register(opcode,new ParseBodyProbe(body=>LocalWeiyangCraftPackets.Read(opcode,body)));
+            yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,opcode),new LocalWeiyangCraftHandler(null));
         }
         BodyProbes.Register(LocalWeiyangPackets.Opcode,new ParseBodyProbe(body=>LocalWeiyangPackets.Read(body)));
         yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,LocalWeiyangPackets.Opcode),new Compass());
@@ -24,6 +36,9 @@ public static class LocalWeiyangModule
         if(read.Outcome is not LocalWeiyangOutcome {Status:"Inventory"} inventory)return null;
         if(inventory.Imported is {} assets)
             await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,13,sequence,LocalAssetsModule.BagPacket(assets)),token);
+        if(login&&!inventory.Odd.IsEmpty)
+            await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,13,sequence,
+                LocalWeiyangCraftPackets.Delta(47,inventory.Odd.Select(x=>x.Core.ToArray()).ToArray())),token);
         if(inventory.Inventory.Length>0&&(login||inventory.Imported is not null))
         {
             var body=LocalWeiyangPackets.Inventory(inventory.Inventory.Select(row=>row.Core.ToArray()).ToArray());
@@ -76,7 +91,7 @@ public static class LocalWeiyangModule
             if(outcome is {Status:"Selected",Ticket:{} selected})
             {
                 await Notice(1927,LocalWeiyangPackets.Selection(selected.Core.AsSpan()));
-                await Notice(1926,LocalWeiyangPackets.RunState(selected.Core.AsSpan(),LocalWeiyangRules.Count));
+                await Notice(1926,LocalWeiyangPackets.RunState(selected.Core.AsSpan(),selected.Population,selected.Floor));
                 await Ack(reply);
             }
             else if(outcome.Status=="Removed")await Ack(reply);
@@ -90,7 +105,7 @@ public static class LocalWeiyangModule
                     start.X,start.Y,start.MapId,run.Seed,[],run.ActorFirst){Difficulty=definition.Difficulty};
                 await Notice(27,LocalDungeonPackets.SelectorPreparation47());
                 await Notice(14,LocalWeiyangPackets.Deleted(ticket.Slot));
-                await Notice(1926,LocalWeiyangPackets.RunState(ticket.Core.AsSpan(),LocalWeiyangRules.Count));
+                await Notice(1926,LocalWeiyangPackets.RunState(ticket.Core.AsSpan(),ticket.Population,ticket.Floor));
                 await Notice(5,LocalDungeonPackets.Permissions([definition.Id]));
                 await Notice(2,LocalActorProjection.Mode0(context,actor));
                 await Notice(2,LocalActorProjection.Mode1(context,actor));

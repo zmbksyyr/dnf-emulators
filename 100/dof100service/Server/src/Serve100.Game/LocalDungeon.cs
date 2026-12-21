@@ -73,6 +73,7 @@ public sealed record LocalDungeonDefinition(uint Id, byte MinimumLevel, byte Maz
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
     public byte PartyLimit {get;init;}
     public LocalWisdomReward? WisdomReward {get;init;}
+    [JsonIgnore] public LocalWeiyangDropTable? WeiyangDrops {get;init;}
     [JsonIgnore] public LocalRaidRewards? SirocoRewards {get;init;}
     [JsonIgnore] public LocalOzmaRewards? OzmaRewards {get;init;}
     public ImmutableArray<LocalWisdomPass> WisdomPasses {get;init;}=[];

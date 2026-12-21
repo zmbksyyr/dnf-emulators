@@ -105,7 +105,10 @@ public sealed record LocalSaveGameOptionsCommand(ImmutableArray<byte> Options) :
 public sealed record LocalDuelChannelInfoCommand : SessionCommand;
 public sealed record LocalNameCheckCommand(string Name) : SessionCommand;
 public sealed record LocalCreateCommand(byte Job,string Name,byte GrowType=0) : SessionCommand;
-public sealed record LocalSelectCommand(ushort DisplayIndex) : SessionCommand;
+public sealed record LocalSelectCommand(ushort DisplayIndex) : SessionCommand
+{
+    public bool WulingChannel {get;init;}
+}
 public sealed record LocalTownSyncCommand(bool BootstrapOnly=false) : SessionCommand;
 public sealed record LocalPositionCommand(ushort X,ushort Y,byte GridDirection,ushort WireTail=100) : SessionCommand;
 public sealed record LocalReturnCommand : SessionCommand;
@@ -142,6 +145,8 @@ public sealed class LocalEntryPersistenceException(string phase,Exception inner)
 
 public static class LocalEntryRules
 {
+    // 025615 conn143 N23/N24: CH55 has its own spawn, not the Seria menu's 117/1.
+    public static LocalTownPoint WulingSpawn {get;}=new(117,0,474,234,0);
     public const int MaximumCharacters=LocalCharacterSlots.MaximumCapacity;
     public const long InitialRevivalCoins=10;
     public static bool ValidName(string? name)
@@ -266,10 +271,21 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
                     if(duel && selected.Level<LocalDuelEntryRules.MinimumLevel)return Result(LocalEntryStatus.Invalid);
                     if(oculusChannel&&(!LocalOculusLobbyRules.Eligible(selected)||LocalOculusLobbyRules.RecruitPoint(oculus) is null))
                         return Result(LocalEntryStatus.OculusSelectionUnavailable);
-                    // Character selection starts in the resource-backed home room.
+                    if(select.WulingChannel && channel.Kind==LocalChannelKind.Town && !LocalTutorialRules.Pending(selected)
+                        && towns?.AllowsPosition(selected,LocalEntryRules.WulingSpawn)==true)
+                    {
+                        var spawn=LocalEntryRules.WulingSpawn;
+                        if(LocalTownRules.Point(selected)!=spawn || selected.State!=0)
+                        {
+                            selected=selected with {Town=spawn.Town,Area=spawn.Area,X=spawn.X,Y=spawn.Y,
+                                Direction=spawn.Direction,State=0,Revision=checked(selected.Revision+1)};
+                            current=current with {Characters=current.Characters.Select(c=>c.Id==selected.Id?selected:c).ToImmutableArray()};
+                        }
+                    }
+                    // Character selection otherwise starts in the resource-backed home room.
                     // Keep the region, but leave via its resource-defined room
                     // exit rather than teleporting back to the logout coordinates.
-                    if(channel.Kind==LocalChannelKind.Town && !LocalTutorialRules.Pending(selected) && towns?.RoomEntry(selected) is {} home)
+                    else if(channel.Kind==LocalChannelKind.Town && !LocalTutorialRules.Pending(selected) && towns?.RoomEntry(selected) is {} home)
                     {
                         bool inRoom=towns.IsRoom(selected.Town,selected.Area);
                         var outdoor=LocalTownRules.Point(selected);

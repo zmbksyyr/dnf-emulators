@@ -39,10 +39,11 @@ public sealed record LocalBattlePassCombatProof(LocalDungeonState BeforeRun,Loca
         var input=RequirePlayerSource(receipt);
         var result=JsonSerializer.Deserialize<LocalDungeonDeathReceiptResult>(receipt.Result)
             ??throw new InvalidDataException("Battle Pass combat result is absent");
-        ushort first=LocalDungeonNavigation.ActorBase(BeforeRun);var monster=Room.Monsters[Actor-first];
+        ushort first=LocalDungeonNavigation.SceneActorBase(BeforeRun);var monster=Room.Monsters[Actor-first];
         var body=Convert.FromBase64String(input.Body).ToImmutableArray();
         var report=new LocalDungeonDeathCommand(Actor,body.Length>=6?BinaryPrimitives.ReadUInt16LittleEndian(body.AsSpan()[4..]):(ushort)0,body);
         if(!LocalDungeonCombatRules.BodyMatches(report)||report.ReportedOwnerKey!=account.Selected!.Id
+            ||BeforeRun.InCinematicLayer&&!LocalWeiyangStory.PlayerKill(report,account.Selected.Id)
             ||LocalDungeonCombatRules.Input(account,BeforeRun,Room,Actor,monster,report,input.ExperienceHash,input.ExperienceAward)!=receipt.Input
             ||JsonSerializer.Serialize(result)!=receipt.Result||result.Actor!=Actor||result.ExperienceAward>input.ExperienceAward
             ||result.Maps.IsDefault||!result.Maps.SequenceEqual(LocalDungeonCombatRules.RoomMaps(Room))
@@ -64,7 +65,7 @@ public sealed record LocalBattlePassCombatProof(LocalDungeonState BeforeRun,Loca
     private string ValidateRun(LocalAccountSnapshot account,LocalAssetsSnapshot before)
     {
         if(!BeforeRun.Current(account)||BeforeRun.Phase!=LocalDungeonPhase.Ready||BeforeRun.RunId==Guid.Empty
-            ||BeforeRun.Definition is null||BeforeRun.InCinematicLayer||BeforeRun.Scene!=Room
+            ||BeforeRun.Definition is null||BeforeRun.Scene!=Room
             ||!BeforeRun.InitializedRooms.Contains((Room.X,Room.Y))
             ||BeforeRun.Death is not null||account.Selected!.Gameplay.Progression.Hp==0
             ||before.Owner!=account.OwnerGuid||before.Epoch!=account.Epoch||before.CharacterId!=account.Selected.Id
@@ -72,7 +73,17 @@ public sealed record LocalBattlePassCombatProof(LocalDungeonState BeforeRun,Loca
             ||NextRun.Definition!=BeforeRun.Definition||NextRun.Scene!=Room||NextRun.ActorFirst!=BeforeRun.ActorFirst
             ||BeforeRun.DeadActors.Contains(Actor)||!NextRun.DeadActors.SetEquals(BeforeRun.DeadActors.Add(Actor)))
             throw new InvalidDataException("Battle Pass combat proof lacks a current first player death transition");
-        ushort first=LocalDungeonNavigation.ActorBase(BeforeRun);int index=Actor-first;
+        // 8720's base room is empty. Only its loaded single-boss layer can
+        // supply a player kill; a cinematic DESTROY is not a player receipt.
+        if(BeforeRun.InCinematicLayer&&
+            (BeforeRun.Room is not {} stage||!LocalWeiyangStory.Layer(BeforeRun.Definition,stage)
+             ||stage.CinematicLayer!=Room||!BeforeRun.InitializedLayers.Contains((Room.X,Room.Y))
+             ||!NextRun.InCinematicLayer||NextRun.Room!=stage||!NextRun.InitializedLayers.Contains((Room.X,Room.Y))
+             ||BeforeRun.DungeonCleared||!NextRun.DungeonCleared||!NextRun.ClearedRooms.Contains((Room.X,Room.Y))
+             ||!account.Selected.Gameplay.Quests.Active.TryGetValue(LocalWeiyangStory.Quest,out var active)
+             ||active.ObjectiveHash!=LocalWeiyangStory.QuestHash||active.Remaining is not [1]))
+            throw new InvalidDataException("Battle Pass combat proof is not the loaded Weiyang story boss");
+        ushort first=LocalDungeonNavigation.SceneActorBase(BeforeRun);int index=Actor-first;
         if(index<0||index>=Room.Monsters.Length||Room.Monsters[index].Dummy||Room.Monsters[index].AiScriptIndex is not null)
             throw new InvalidDataException("Battle Pass combat actor is not an ordinary generated monster");
         string key=LocalDungeonCombatRules.DeathKey(BeforeRun,Room,Actor);

@@ -196,6 +196,19 @@ public static class LocalCommerceModule
                     // The result window reads the updated inventory; clear common command pending after the absolute update.
                     await Notice(14,update);await Ack([1]);break;
                 case LocalCashPackageOpenCommand open:
+                    if(opcode==160&&!outcome.CompassGrants.IsDefaultOrEmpty)
+                    {
+                        // 233256 #1143..1191: N14 only adds the new compasses. The two result
+                        // flags are zero even though the granted ticket is account-bound.
+                        var added=LocalWeiyangPackets.Inventory(outcome.CompassGrants.Select(t=>t.Core.ToArray()).ToArray());
+                        var rows=outcome.GiftRewards.Select(r=>new LocalSelectionBoxReward(r.TemplateId,r.Count,0)).ToArray();
+                        var ack=LocalCommercePackets.SelectionBoxOpened(outcome.OpenedBoxTemplate,open.Slot,rows,open.OpenCount);
+                        var bag=LocalAssetsModule.BagPacket(assets);
+                        await Notice(14,added);
+                        await Ack(ack);
+                        await Notice(13,bag);
+                        break;
+                    }
                     if(opcode==160 && Serve100.Protocol.Native.NativeGameCodec.Enabled && MaterialGiftResult(open,outcome) is {} material)
                     {
                         await Ack(material.Ack);
@@ -320,9 +333,7 @@ public static class LocalCommerceModule
                     if(change.State!=0)await Mail();break;
                 default:throw new ProtocolException("Commerce wire command unsupported");
             }
-            if(!outcome.CompassInventory.IsDefaultOrEmpty)
-                await Notice(13,LocalWeiyangPackets.Inventory(outcome.CompassInventory.Select(t=>t.Core.ToArray()).ToArray()));
-            else if(!outcome.Grants.IsDefaultOrEmpty&&outcome.Grants.Any(grant=>grant.TemplateId==LocalWeiyangCompass.FirstFloor))
+            if(!outcome.Grants.IsDefaultOrEmpty&&outcome.Grants.Any(grant=>grant.TemplateId==LocalWeiyangCompass.FirstFloor))
                 await LocalWeiyangModule.InventoryAsync(context,packet.Sequence,false,token);
             return new("LocalCommerce"+outcome.Result);
             ValueTask Ack(byte[] body)=>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,opcode,packet.Sequence,body),token);

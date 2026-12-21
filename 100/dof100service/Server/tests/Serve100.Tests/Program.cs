@@ -340,6 +340,7 @@ internal static class Program
                 .Concat(Group(nameof(FateExchangeStorageTests),FateExchangeStorageTests.Cases())).Concat(Group(nameof(FateExchangeTcpTests),FateExchangeTcpTests.Cases()))
                 .Concat(Group(nameof(FateHostTests),FateHostTests.Cases())).Concat(Group(nameof(FateIntroductionTests),FateIntroductionTests.Cases()))
                 .Concat(Group(nameof(FateProtocolTests),FateProtocolTests.Cases())).Concat(Group(nameof(FateResourceTests),FateResourceTests.Cases()))
+                .Concat(suite=="full"?Group(nameof(FateResourceTests),FateResourceTests.FullCases()):[])
                 .Concat(Group(nameof(FateRewardBoxGameTests),FateRewardBoxGameTests.Cases())).Concat(Group(nameof(FateRewardBoxResourceTests),FateRewardBoxResourceTests.Cases()))
                 .Concat(Group(nameof(FateRewardBoxTcpTests),FateRewardBoxTcpTests.Cases())).Concat(Group(nameof(FateRulesTests),FateRulesTests.Cases()))
                 .Concat(Group(nameof(FateStorageTests),FateStorageTests.Cases())).Concat(Group(nameof(FateStoryCloseTests),FateStoryCloseTests.Cases()))
@@ -352,6 +353,8 @@ internal static class Program
                 .Concat(Group(nameof(GmWebCargoTests),GmWebCargoTests.Cases()))
                 .Concat(Group(nameof(LocalGmWebOfflineTests),LocalGmWebOfflineTests.Cases()))
                 .Concat(Group(nameof(LocalWeiyangTests),LocalWeiyangTests.Cases()))
+                .Concat(Group(nameof(LocalWeiyangCraftPacketTests),LocalWeiyangCraftPacketTests.Cases()))
+                .Concat(suite=="full"?Group(nameof(WeiyangCraftFlowTests),WeiyangCraftFlowTests.Cases()):[])
                 .Concat(suite=="full"?Group(nameof(LocalWeiyangTests),LocalWeiyangTests.FullCases()):[])
                 .Concat(Group(nameof(LocalGmHostTests),LocalGmHostTests.Cases()))
                 .Concat(suite=="full"?Group(nameof(LocalGmHostTests),LocalGmHostTests.FullCases()):[]).ToArray();

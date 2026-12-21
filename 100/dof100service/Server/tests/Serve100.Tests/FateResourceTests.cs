@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using System.Text.Json;
+using Microsoft.Extensions.Configuration;
 using Serve100.Game;
 using Serve100.Host;
 using Serve100.Infrastructure.Resources;
@@ -43,6 +44,7 @@ internal static class FateResourceTests
         yield return ("Fate resources: native graph edges hidden fixed waves and preset ordinals are frozen",Layouts);
         yield return ("Fate resources: incomplete duplicate and invalid graph definitions are rejected",InvalidLayouts);
         yield return ("Fate resources: seven rank capacities costs and quoted descriptions retain row boundaries",Ranks);
+        yield return ("Fate resources: shop table 3 freezes per-job skill, equipment and talisman prices",ShopAbilities);
         yield return ("Fate resources: source35/65 and explicit local sin progression have bounded deterministic selection",Selection);
         yield return ("Fate resources: valid source expiration dates are retained; malformed calendars are rejected",ExpirationDates);
     }
@@ -105,6 +107,64 @@ internal static class FateResourceTests
         Check.Throws<InvalidDataException>(()=>LocalFateCatalog.ParseRanks(bless,true));
         return Task.CompletedTask;
     }
+    private static Task ShopAbilities()
+    {
+        const string first="""
+            [camp]
+            `basilica`
+            [table]
+            0
+            [job]
+            `[swordman]`
+            [type]
+            `equipment`
+            [equipment index]
+            400050198
+            [/type]
+            [/job]
+            [/table]
+            [table]
+            3
+            [type price]
+            `status` 0 `skill` 100 `equipment` 0
+            [/type price]
+            [equipment subtype price]
+            `talisman` 350 `normal` 300
+            [/equipment subtype price]
+            [job]
+            `[swordman]`
+            [type]
+            `skill`
+            [skill index]
+            107
+            [/type]
+            [type]
+            `equipment`
+            [equipment index]
+            400311028
+            [/type]
+            [type]
+            `equipment`
+            [talisman]
+            [equipment index]
+            400310575
+            [/type]
+            [/job]
+            [/table]
+            [/camp]
+            """;
+        string second=first.Replace("basilica","cappella",StringComparison.Ordinal);
+        var prices=LocalFateCatalog.ParseShopAbilityPrices(first+"\n"+second);
+        Check.Equal(3,prices.Count);
+        Check.Equal(100,prices[(0,1,107)]);Check.Equal(300,prices[(0,2,400311028)]);
+        Check.Equal(350,prices[(0,2,400310575)]);
+        Check.True(!prices.ContainsKey((0,2,400050198))&&!prices.ContainsKey((1,1,107)));
+        foreach(string malformed in new[]{first,second.Replace("107","108",StringComparison.Ordinal),
+            second.Replace("300","0",StringComparison.Ordinal),second.Replace("swordman","invalid",StringComparison.Ordinal),
+            second.Replace("400310575","400311028",StringComparison.Ordinal)})
+            Check.Throws<InvalidDataException>(()=>LocalFateCatalog.ParseShopAbilityPrices(first+"\n"+malformed));
+        return Task.CompletedTask;
+    }
     private static Task ExpirationDates()
     {
         foreach(string value in new[]{"2021-11-11 06:00:00","2030-11-11 06:00:00","2024-02-29 23:59:59"})
@@ -128,11 +188,19 @@ internal static class FateResourceTests
         Check.Throws<InvalidDataException>(()=>LocalFateCatalog.SelectEffect(0,77000,35,65,effects,bound=>bound==24?24:0));
         return Task.CompletedTask;
     }
-    private static Task ActualResources()
+    private static async Task ActualResources()
     {
         using var effective=EffectiveConfiguration.Load(Program.Root);
         using var provider=new PvfResourceProvider(effective.PvfPath,effective.ClientProfilePath);
-        return ActualResources(provider);
+        // This standalone startup check must use the same build selection as Host.
+        // Do not leak the local PVF policy into other catalog tests.
+        bool strict=ResourcePins.Strict;
+        try
+        {
+            ResourcePins.Strict=effective.Settings.GetValue("Resources:StrictContentPins",true);
+            await ActualResources(provider);
+        }
+        finally {ResourcePins.Strict=strict;}
     }
     internal static Task ActualResources(PvfResourceProvider provider)
     {
@@ -149,6 +217,11 @@ internal static class FateResourceTests
         Check.Equal(30,definition.NodeMaps.Count);Check.True(Enumerable.Range(0,5).All(phase=>definition.NodeMaps[(phase,5)]==400005357));
         Check.True(definition.ShopNodeTypes.SetEquals(new[]{5}));Check.Equal(35,definition.DropWeight);Check.Equal(65,definition.NoDropWeight);
         Check.True(definition.ShopProducts.SetEquals(Enumerable.Range(490023189,24)));
+        var prices=definition.ShopAbilityPrices;
+        Check.Equal(802,prices.Keys.Count(k=>k.Kind==1));Check.Equal(786,prices.Keys.Count(k=>k.Kind==2));
+        Check.Equal(100,prices[(0,1,107)]);Check.Equal(300,prices[(0,2,400311028)]);
+        Check.Equal(300,prices[(0,2,400310575)]);
+        Check.True(!prices.ContainsKey((1,1,107))&&!prices.ContainsKey((0,2,400050198)));
         var selector=definition.SelectCollectionEffect!;
         Check.True(selector.Target is not null && selector.Target.GetType().GetFields(System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.Public|System.Reflection.BindingFlags.NonPublic)
             .All(field=>field.FieldType!=typeof(PvfResourceProvider) && field.FieldType.Name!="Source"));
@@ -156,6 +229,15 @@ internal static class FateResourceTests
         Check.Equal(57,definition.GoldenWave);Check.Equal(600,definition.GoldenPoints);Check.Equal((uint)407003954,definition.GoldenMonsterId);
         Check.True(definition.ArchivedEventReactivated && definition.OpeningPolicy=="ArchivedEventReactivated");
         Check.Equal(30,definition.SourceExpirationDates.Count);
+        var exchange=new LocalFateExchangeCatalog(provider,definition);
+        Check.Equal(1,exchange.Prepare());
+        var shop=exchange.Definition!;
+        Check.Equal(definition.SourceExpirationDates[490023498],shop.PvfExpiration);
+        Check.Equal(7,shop.Offers.Count);
+        Check.True(shop.Offers.Values.All(o=>o.SourceExpiration=="2030-11-11 06:00:00"));
+        var boxes=new LocalFateRewardBoxCatalog(provider,shop);
+        Check.Equal(1,boxes.Prepare());
+        Check.Equal(3,boxes.Definition!.Boxes.Count);
         Check.True(definition.StageBoxes.Keys.Order().SequenceEqual(Enumerable.Range(490023499,5).Select(id=>(uint)id)));
         Check.True(definition.StageBoxes.OrderBy(pair=>pair.Key).Select(pair=>pair.Value.RewardCount).SequenceEqual(new uint[]{10,10,15,10,5}));
         Check.True(definition.StageBoxes.Values.All(box=>box.Reward.TemplateId==490023498 && box.Reward.AccountCommonInventory

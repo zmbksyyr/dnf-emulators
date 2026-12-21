@@ -76,6 +76,8 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
         var (kind,type)=context.ChannelId switch
         {
             19=>(LocalChannelKind.Town,(byte)1),
+            LocalChannelCatalog.WulingId=>row is {Type:56}?(LocalChannelKind.Town,(byte)56)
+                :throw new InvalidOperationException("Unexpected Wuling channel type"),
             // 频道目录中的魔界大战是 62 号、类型 54。仅接入频道，副本仍按原有资格和目录判断。
             LocalChannelCatalog.EvildomWarId when row is {Type:54}
                 =>(LocalChannelKind.Town,(byte)54),
@@ -363,7 +365,8 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                         await Reply(5,LocalEntryPackets.Failure(18));return new("PENDING","Unconfirmed create options rejected; no state/database change");
                     }
                     command=new LocalCreateCommand(create.Job,create.Name,LocalEntryPackets.ReadCreateGrowType(create.Job,create.Options));break;
-                case 4: command=new LocalSelectCommand(LocalEntryPackets.ReadSelectRequest(packet.Body).Index);break;
+                case 4: command=new LocalSelectCommand(LocalEntryPackets.ReadSelectRequest(packet.Body).Index)
+                    {WulingChannel=context.ChannelId==LocalChannelCatalog.WulingId};break;
                 case 143:
                     var bootstrap=LocalEntryPackets.ReadBootstrapRequest(packet.Body);
                     command=bootstrap.CompletesOpening
@@ -551,7 +554,8 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                         nativeOpening:!Serve100.Protocol.Native.NativeGameCodec.Enabled&&state.Selected!.Gameplay.Tutorial is not null,
                         // 原生 1/4 任务槽：已接任务按 id 排序，值取存档 Remaining[0]。
                         activeQuests:state.Selected!.Gameplay.Quests.Active.OrderBy(q=>q.Key)
-                            .Select(q=>(q.Key,q.Value.Remaining.IsDefaultOrEmpty?0u:q.Value.Remaining[0])).ToArray()));
+                            .Select(q=>(q.Key,q.Value.Remaining.IsDefaultOrEmpty?0u:q.Value.Remaining[0])).ToArray(),
+                        wulingChannel:context.ChannelId==LocalChannelCatalog.WulingId));
                     // 首登模式选角后不发 0/1378；再登模式发 0/1378=等级U32。
                     if(!Serve100.Protocol.Native.NativeGameCodec.Enabled||!NativeFinishedModule.FirstLoginMode)await Notice(1378,LocalEntryPackets.Level(selected));
                     await ClearWorld();break;

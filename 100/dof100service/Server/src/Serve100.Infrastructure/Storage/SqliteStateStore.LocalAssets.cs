@@ -279,7 +279,7 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
         LocalGmCargoCommand? webCargo=null,LocalGmItemCommand? webItems=null,LocalAdventurePlan? adventure=null,LocalSupportPlan? support=null,
         LocalWeiyangCompass? weiyang=null,LocalWeaponSkinPlan? weaponSkin=null,LocalPeriodConnectionPlan? periodConnection=null,
         LocalItemProtectionTarget? itemProtection=null,ImmutableArray<LocalWeiyangCompass> compassImport=default,
-        LocalMiningState? mining=null,LocalDungeonState? sirocoReturn=null)
+        LocalMiningState? mining=null,LocalDungeonState? sirocoReturn=null,LocalWeiyangChange? weiyangChange=null)
     {
         LocalAssetsRules.Validate(before,expected);
         if(itemProtection is not null)LocalItemProtectionRules.ValidatePlan(before,itemProtection);
@@ -414,7 +414,7 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
         try
         {
             db=await OpenAssetsDatabase(token);
-            bool readOnly=unchanged&&adventure is null&&mining is null;
+            bool readOnly=unchanged&&adventure is null&&mining is null&&weiyangChange is null;
             transaction=db.BeginTransaction(deferred:readOnly);
             if(!readOnly)BeginPlayersWrite(db,transaction);
             var source=await ReadLocalSnapshot(db,transaction,token);
@@ -492,6 +492,7 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
             if(support is not null)SaveSupportGift(db,transaction,current,support);
             if(periodConnection is not null)SavePeriodConnection(db,transaction,current,periodConnection);
             if(mining is not null)SaveMining(db,transaction,current,mining);
+            if(weiyangChange is not null)WriteWeiyangRows(db,transaction,current,weiyangChange);
             if(!compassImport.IsDefaultOrEmpty)InsertCompasses(db,transaction,current,compassImport);
             if(weiyang is not null)
             {
@@ -501,7 +502,7 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
             if(unchanged)
             {
                 token.ThrowIfCancellationRequested();
-                if(adventure is not null||mining is not null)FlushPlayers(db,transaction,token);
+                if(adventure is not null||mining is not null||weiyangChange is not null)FlushPlayers(db,transaction,token);
                 return new AssetsWrite(db,transaction,expected,before);
             }
             var identityIndex=await ReadGlobalAssetIdentityIndex(db,transaction,current,token);var used=identityIndex.Identities;

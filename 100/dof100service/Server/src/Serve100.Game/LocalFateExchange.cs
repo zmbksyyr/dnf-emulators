@@ -8,7 +8,11 @@ public sealed record LocalFateExchangeOffer(LocalItemTemplate Product,LocalItemT
     string SourceExpiration);
 public sealed record LocalFateExchangeShop(uint Npc,uint Shop,ushort Town,ushort Area);
 public sealed record LocalFateExchangeDefinition(ImmutableArray<LocalFateExchangeShop> Shops,
-    ImmutableDictionary<uint,LocalFateExchangeOffer> Offers,string ResourceHash,bool ArchivedEventReactivated);
+    ImmutableDictionary<uint,LocalFateExchangeOffer> Offers,string ResourceHash,bool ArchivedEventReactivated)
+{
+    // Source edition is independent of the immutable SQLite receipt format.
+    public string PvfExpiration {get;init;}=LocalFateExchangeRules.ReceiptExpiration;
+}
 public interface ILocalFateExchangeCatalog { LocalFateExchangeDefinition? Definition { get; } }
 public sealed record LocalFateExchangePurchase(uint Product,byte Period,string PeriodKey,ushort Buyer,long AccountRevision,
     LocalRewardReceipt Receipt);
@@ -36,6 +40,8 @@ public sealed record LocalFateExchangeQueryOutcome(LocalFateExchangeQueryStatus 
 public static class LocalFateExchangeRules
 {
     public const uint Event=4171,MaterialId=490023498;
+    // local_fate_exchange_purchases pins Offer.SourceExpiration to the reopened edition.
+    public const string ReceiptExpiration="2030-11-11 06:00:00";
     public static readonly ImmutableDictionary<uint,(uint Cost,byte Period)> Products=
         new Dictionary<uint,(uint,byte)>{[490023504]=(300,0),[490023506]=(15,1),[490023507]=(60,2),
             [490023509]=(200,0),[490023510]=(20,2),[490023514]=(200,0),[490023515]=(30,0)}.ToImmutableDictionary();
@@ -47,6 +53,8 @@ public static class LocalFateExchangeRules
         if(!Hash(definition.ResourceHash) || !definition.ArchivedEventReactivated || definition.Shops.IsDefault || definition.Shops.Length!=2
             || !definition.Shops.Contains(new(400001285,400000197,38,1)) || !definition.Shops.Contains(new(400001286,400000199,135,0))
             || definition.Offers.Count!=Products.Count)throw new InvalidDataException("Frozen activity exchange definition is incomplete");
+        if(definition.PvfExpiration is not ("2021-11-11 06:00:00" or ReceiptExpiration))
+            throw new InvalidDataException("Unknown activity exchange material edition");
         foreach(var pair in definition.Offers)
             if(pair.Key!=pair.Value.Product.TemplateId)throw new InvalidDataException("Exchange offer identity changed");
             else ValidateOffer(pair.Value);
@@ -60,7 +68,7 @@ public static class LocalFateExchangeRules
             || offer.Product.MinimumLevel!=1 || offer.Product.UsableJobs!=ushort.MaxValue
             || !LocalItemRules.ValidTemplate(offer.Material) || offer.Material.TemplateId!=MaterialId || !offer.Material.AccountCommonInventory
             || offer.Material.Kind!=LocalItemKind.Stackable || offer.Material.FateCollection || offer.Material.MinimumLevel!=1
-            || offer.SourceExpiration!="2030-11-11 06:00:00")throw new InvalidDataException("Unsupported frozen activity exchange offer");
+            || offer.SourceExpiration!=ReceiptExpiration)throw new InvalidDataException("Unsupported frozen activity exchange offer");
     }
     public static void ValidateState(LocalFateExchangeState state,long accountRevision,bool pending=false)
     {

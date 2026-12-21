@@ -47,11 +47,11 @@ public static class LocalWeiyangPackets
     {
         var result=new byte[160];Copy(core,result.AsSpan(1));return result;
     }
-    public static byte[] RunState(ReadOnlySpan<byte> core,byte population)
+    public static byte[] RunState(ReadOnlySpan<byte> core,byte population,byte floor=1)
     {
         if(core.Length!=153)throw new ProtocolException("Invalid compass item core");
         var result=new byte[24];core.Slice(128,8).CopyTo(result);
-        result[8]=population;result[10]=1;
+        result[8]=population;result[10]=floor;
         return result;
     }
 }

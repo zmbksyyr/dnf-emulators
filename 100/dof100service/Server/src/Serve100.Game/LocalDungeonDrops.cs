@@ -8,6 +8,8 @@ public sealed record LocalDungeonDropReward(uint Gold,LocalItemTemplate? Templat
 {
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public LocalSpecialTemplate? Artifact {get;init;}
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public LocalWeiyangGround? Weiyang {get;init;}
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public byte Reinforcement {get;init;}
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
@@ -15,7 +17,7 @@ public sealed record LocalDungeonDropReward(uint Gold,LocalItemTemplate? Templat
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public ushort AmplificationValue {get;init;}
     [System.Text.Json.Serialization.JsonIgnore]
-    public bool IsGold=>Template is null&&Artifact is null;
+    public bool IsGold=>Template is null&&Artifact is null&&Weiyang is null;
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public LocalMythologyState? Mythology {get;init;}
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
@@ -77,12 +79,17 @@ public sealed record LocalDungeonPickupOutcome(LocalDungeonPickupStatus Result,L
     public string Status=>Result.ToString();
     public ImmutableArray<LocalAssetGrantResult> GrantedRows {get;init;}=[];
     public LocalSpecialAsset? SpecialGranted {get;init;}
+    public LocalWeiyangRow? WeiyangGranted {get;init;}
     public ImmutableArray<IModuleState> StateChanges=>Apply&&Assets is not null?[Account,Assets,Run]:[];
 }
 public sealed record LocalDungeonPickupReceiptInput(string Version,string Account,Guid OwnerGuid,long Epoch,
     ushort Character,Guid RunId,uint Dungeon,byte Maze,uint MapId,LocalDungeonGroundDrop Drop,
     string DropRuleHash,string DeathInput,string DeathResult,string Body);
-public sealed record LocalDungeonPickupReceiptResult(LocalDungeonGroundDrop Drop,ushort DestinationSlot);
+public sealed record LocalDungeonPickupReceiptResult(LocalDungeonGroundDrop Drop,ushort DestinationSlot)
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? WeiyangIdentity {get;init;}
+}
 
 public static class LocalDungeonDropRules
 {
@@ -97,6 +104,12 @@ public static class LocalDungeonDropRules
     public static void ValidateReward(LocalDungeonDropReward reward)
     {
         if(reward is null)throw new InvalidDataException("Ground reward is absent");
+        if(reward.Weiyang is {} special)
+        {
+            if(!special.Valid||reward!=new LocalDungeonDropReward(0){Weiyang=special})
+                throw new InvalidDataException("Invalid Weiyang ground reward");
+            return;
+        }
         if(!LocalItemAmplificationRules.Complete(reward.AmplificationType,reward.AmplificationValue)
             ||reward.AmplificationType!=0&&(reward.Reinforcement!=0||reward.Artifact is not null
                 ||reward.Template?.Kind is not (LocalItemKind.Weapon or LocalItemKind.Equipment)))
@@ -216,6 +229,8 @@ public static class LocalDungeonDropRules
                 || drop.SceneSlot is 0 or ushort.MaxValue || !slots.Add(drop.SceneSlot))
                 throw new InvalidDataException("Committed ground object differs from its generated death qualification");
             ValidateReward(drop.Reward);
+            if(drop.Reward.Weiyang is not null&&(passive||run.Definition?.WeiyangDrops is null))
+                throw new InvalidDataException("Weiyang pickup has no first-floor origin");
             if(TimedSource(drop.Reward)&&drop.Reward.ExpiresAt is null)
                 throw new InvalidDataException("Committed timed ground item lacks its frozen deadline");
         }
@@ -275,6 +290,14 @@ public static class LocalDungeonDropRules
             return null;
         }
         if(!receipt.SpecialGrants.IsDefault)throw new InvalidDataException("Ordinary pickup contains a special grant");
+        if(drop.Reward.Weiyang is {} special)
+        {
+            if(!receipt.Grants.IsEmpty||!special.Accepts(result.DestinationSlot)
+                ||!Guid.TryParseExact(result.WeiyangIdentity,"N",out var id)||id==Guid.Empty)
+                throw new InvalidDataException("Weiyang pickup receipt differs from its frozen reward");
+            return null;
+        }
+        if(result.WeiyangIdentity is not null)throw new InvalidDataException("Unexpected Weiyang pickup identity");
         if(drop.Reward.Template is null)
         {
             if(result.DestinationSlot!=0 || !receipt.Grants.IsEmpty)
@@ -321,7 +344,9 @@ public sealed class LocalDungeonPickupExecutor(ILocalAssetsStore store,ICommandE
             || run.RunId==Guid.Empty || run.Death is not null || account.Selected is not {Gameplay.Initialized:true} character
             || character.Gameplay.Progression.Hp==0 || !LocalDungeonDropRules.BodyMatches(pickup))
             return Reject("Pickup requires a living current loaded player and complete native input");
-        var room=run.Room??run.Definition!.Start;
+        // Quest 8720 keeps the empty movie scene in run.Room. Its real C39 receipt
+        // and possible drops belong to the loaded boss layer instead.
+        var room=run.Definition?.Id==LocalWeiyangStory.Dungeon?LocalWisdomStory.Room(run):run.Room??run.Definition!.Start;
         if(!run.InitializedRooms.Contains((room.X,room.Y)))return Reject("The pickup room was not confirmed loaded");
         try
         {
@@ -330,7 +355,14 @@ public sealed class LocalDungeonPickupExecutor(ILocalAssetsStore store,ICommandE
             // snapshot. PrepareGameplayChange revalidates the durable owner,
             // revision and complete assets before granting anything. Replays
             // and absent objects still read the actual committed state first.
-            if(assets is null||!assets.Current(account)||!run.GroundDrops.ContainsKey(pickup.ObjectKey)||assets.Receipts.ContainsKey(key))
+            ImmutableArray<LocalWeiyangRow> inventory=[];
+            if(run.GroundDrops.TryGetValue(pickup.ObjectKey,out var published)&&published.Reward.Weiyang is not null)
+            {
+                if(store is not ILocalWeiyangCraftStore inventoryStore)return Reject("Missing Weiyang inventory store");
+                (inventory,assets)=await inventoryStore.ReadWeiyangRowsAsync(account,true,token);
+                if(assets is null)return Reject("Missing native Weiyang inventory");
+            }
+            else if(assets is null||!assets.Current(account)||!run.GroundDrops.ContainsKey(pickup.ObjectKey)||assets.Receipts.ContainsKey(key))
                 assets=await store.ReadAssetsAsync(account,token);
             token.ThrowIfCancellationRequested();
             LocalAssetsRules.Validate(assets,account);
@@ -394,17 +426,20 @@ public sealed class LocalDungeonPickupExecutor(ILocalAssetsStore store,ICommandE
                 if(special.Length!=1)throw new InvalidDataException("Artifact pickup must create exactly one complete instance");
                 slot=special[0].Slot;nextCharacter=character with {Gameplay=profile};
             }
-            string result=JsonSerializer.Serialize(new LocalDungeonPickupReceiptResult(drop,slot));
+            var weiyang=drop.Reward.Weiyang?.Grant(inventory);
+            if(weiyang is not null)slot=weiyang.Slot;
+            string result=JsonSerializer.Serialize(new LocalDungeonPickupReceiptResult(drop,slot){WeiyangIdentity=weiyang?.Identity});
             next=LocalAssetMutations.PlanChange(account,next,[],[],new(),new LocalRewardReceipt(key,input,result){SpecialGrants=special});
             var nextRun=run with {GroundDrops=run.GroundDrops.Remove(pickup.ObjectKey)};
-            var write=await store.PrepareGameplayChangeAsync(account,assets,nextCharacter,next,token);
+            var write=weiyang is null?await store.PrepareGameplayChangeAsync(account,assets,nextCharacter,next,token)
+                :await ((ILocalWeiyangCraftStore)store).PrepareWeiyangChangeAsync(account,assets,next,new([], [weiyang]),token);
             try
             {
                 LocalPreparedGameplayProof.Validate(write,account,assets,nextCharacter,next);
                 var granted=LocalDungeonDropRules.ReadPickupReceipt(write.ProposedAssets.Receipts[key],key,input,drop,write.ProposedAssets.Revision);
                 var success=new CommandEffect("LocalDungeonPickup",new LocalDungeonPickupOutcome(LocalDungeonPickupStatus.Accepted,
                     write.ProposedAccount,write.ProposedAssets,nextRun,drop,granted,true)
-                    {GrantedRows=write.ProposedAssets.Receipts[key].Grants,
+                    {GrantedRows=write.ProposedAssets.Receipts[key].Grants,WeiyangGranted=weiyang,
                         SpecialGranted=write.ProposedAssets.Receipts[key].SpecialGrants.IsDefault?null:write.ProposedAssets.Receipts[key].SpecialGrants.Single()});
                 return new("LocalDungeonPickup",Prepared:new LocalDungeonPreparedEffect(write,success,Reject("Pickup commit rolled back")));
             }

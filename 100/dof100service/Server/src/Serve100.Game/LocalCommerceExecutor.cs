@@ -70,7 +70,8 @@ public sealed record LocalCommerceOutcome(LocalCommerceStatus Result,LocalAccoun
     // 开包实际抽到的完整奖励列表。回包必须用它，不能从背包差异反推：
     // 帐号共同库存/共享材料的合并行不在 Location==0，反推会漏项，导致回包空或数量不符。
     public ImmutableArray<LocalGiftBoxReward> GiftRewards { get; init; }=[];
-    public ImmutableArray<LocalWeiyangCompass> CompassInventory { get; init; }=[];
+    // Keep the exact committed rows for the list-48 delta, including command replay.
+    public ImmutableArray<LocalWeiyangCompass> CompassGrants { get; init; }=[];
     public uint GiftCoins { get; init; }
     public uint GiftGold { get; init; }
     public ImmutableArray<IModuleState> StateChanges=>!Apply || Assets is null?[]:Replay is null?[Account,Assets]:[Account,Assets,Replay];
@@ -213,7 +214,7 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
             LocalCommerceStatus status;ImmutableArray<(long Mail,long Claim)> claims=[];long mailId=0;bool refreshPets=false;
             uint openedBoxTemplate=0;var giftAttachments=ImmutableDictionary<uint,byte>.Empty;
             ImmutableArray<LocalGiftBoxReward> giftRewards=[];
-            ImmutableArray<LocalWeiyangCompass> compasses=[],compassInventory=[];
+            ImmutableArray<LocalWeiyangCompass> compasses=[];
             ImmutableArray<LocalAssetDebit> giftDebits=[];
             LocalContractGrantProof? contractGrant=null;
             LocalItemTemplate Template(uint id)=>templates.Get(id)??throw new InvalidDataException("Ordinary item template is unavailable or needs a special detail owner");
@@ -291,9 +292,8 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                         {
                             if(store is not ILocalWeiyangStore compassStore||!open.Selections.IsEmpty||open.Category!=0||open.Subcategory!=0)
                                 throw new InvalidDataException("Compass gift requires a native inventory and a random request");
-                            var (existing,_,slots)=await compassStore.ReadWeiyangAsync(account,true,token);
+                            var (_,_,slots)=await compassStore.ReadWeiyangAsync(account,true,token);
                             compasses=LocalGiftBoxRules.DrawCompasses(character,before,box,gift,openTime,open.OpenCount,slots);
-                            compassInventory=existing.AddRange(compasses).OrderBy(c=>c.Slot).ToImmutableArray();
                             giftDebits=[new(box.InstanceId,open.OpenCount,box)];
                             next=LocalAssetsRules.Consume(account,before,giftDebits[0]);
                             giftRewards=compasses.GroupBy(c=>c.Template).Select(g=>new LocalGiftBoxReward(g.Key,(uint)g.Count(),null)
@@ -495,7 +495,7 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                 :await store.PrepareGameplayChangeAsync(account,before,nextCharacter,next,token);
             try{return new("LocalCommerce",Prepared:new Prepared(write,account,before,nextCharacter,next,status,claims,mailId,
                 commerce is LocalSystemMailCommand?null:request,scene,refreshPets,openedBoxTemplate,giftAttachments,giftRewards,giftDebits,
-                seriaPurchase,clock,catalog,compassInventory));}catch{write.Dispose();throw;}
+                seriaPurchase,clock,catalog,compasses));}catch{write.Dispose();throw;}
         }
         catch(LocalEntryLeaseException){return Failure(LocalCommerceStatus.LeaseLost);}
         catch(LocalEntryPersistenceException ex){return Failure(LocalCommerceStatus.PersistenceFailure,ex.Phase);}
@@ -542,7 +542,7 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
         public Prepared(IPreparedLocalAssetsWrite write,LocalAccountSnapshot beforeAccount,LocalAssetsSnapshot before,LocalCharacter plannedCharacter,
             LocalAssetsSnapshot planned,LocalCommerceStatus status,ImmutableArray<(long Mail,long Claim)> claims,long mailId,string? request,string scene,bool refreshPets,
             uint openedBoxTemplate,ImmutableDictionary<uint,byte> giftAttachments,ImmutableArray<LocalGiftBoxReward> giftRewards,ImmutableArray<LocalAssetDebit> giftDebits,
-            LocalSeriaExchangeProof? seria,Func<DateTimeOffset>? clock,ILocalCommerceCatalog catalog,ImmutableArray<LocalWeiyangCompass> compassInventory)
+            LocalSeriaExchangeProof? seria,Func<DateTimeOffset>? clock,ILocalCommerceCatalog catalog,ImmutableArray<LocalWeiyangCompass> compassGrants)
         {
             _seria=seria;_clock=clock;
             _write=write;var account=write.ProposedAccount;var assets=write.ProposedAssets;
@@ -561,7 +561,7 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                     RefreshAvatarCapacity=account.Selected!.Gameplay.SpecialAssets.AvatarExpansion!=beforeAccount.Selected!.Gameplay.SpecialAssets.AvatarExpansion,
                     RefreshNameTag=account.Selected!.Gameplay.NameTag!=beforeAccount.Selected!.Gameplay.NameTag,
                     PremiumChanged=account.Premium!=beforeAccount.Premium,
-                    OpenedBoxTemplate=openedBoxTemplate,GiftRewardAttachTypes=giftAttachments,GiftRewards=giftRewards,CompassInventory=compassInventory,
+                    OpenedBoxTemplate=openedBoxTemplate,GiftRewardAttachTypes=giftAttachments,GiftRewards=giftRewards,CompassGrants=compassGrants,
                     SingleGiftSourceSlot=giftDebits is [{Expected:{Location:0} source}] && source.Template.TemplateId==openedBoxTemplate
                         ?source.Slot:null,
                     GiftCoins=openedBoxTemplate!=0?checked((uint)Math.Max(0,assets.Coin-before.Coin)):0,
