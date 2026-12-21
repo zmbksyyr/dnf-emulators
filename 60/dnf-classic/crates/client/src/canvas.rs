@@ -24,6 +24,8 @@ pub struct Canvas {
     retained: Option<retained::Frame>,
     recording: bool,
     pub(crate) gpu_recording: bool,
+    #[cfg(windows)]
+    pub(crate) probe: Option<gpu::Snapshot>,
     outline_clip: Option<[i32; 4]>,
     pub(crate) frame_damage: [usize; 3],
 }
@@ -519,6 +521,7 @@ mod tests {
         for (width, height, expected) in [
             (7, 5, [0, 0, 7, 5]),
             (9, 6, [1, 0, 7, 5]),
+            (14, 10, [0, 0, 14, 10]),
             (17, 11, [1, 0, 14, 10]),
             (21, 15, [0, 0, 21, 15]),
             (6, 4, [0, 0, 5, 4]),
@@ -609,6 +612,8 @@ impl SpriteStyle {
 impl Canvas {
     /// 表面重建后旧的变化记录不再对应新设备的像素。运行中回退时先重绘本帧。
     pub(crate) fn reset_backend(&mut self, replay: Option<bool>) {
+        #[cfg(windows)]
+        { self.probe = None; }
         self.gpu_recording = false;
         self.recording = false;
         if let Some(frame) = self.retained.take()
@@ -637,6 +642,8 @@ impl Canvas {
             retained: None,
             recording: false,
             gpu_recording: false,
+            #[cfg(windows)]
+            probe: None,
             outline_clip: None,
             frame_damage: [0; 3],
         })
@@ -667,7 +674,7 @@ impl Canvas {
     }
 
     /// Windows 提交器与像素合成共用同一组变化矩形，未启用缓存时必须提交完整画布。
-    #[cfg(windows)]
+    #[cfg(any(windows, test))]
     pub(crate) fn damage_regions(&self) -> Option<&[[i32; 4]]> {
         self.retained.as_ref().map(|frame| frame.regions.as_slice())
     }
@@ -677,8 +684,24 @@ impl Canvas {
         if !self.recording {
             return false;
         }
+        #[cfg(windows)]
+        if let Some(probe) = &mut self.probe
+            && !matches!(operation, retained::Operation::Hit(..))
+        {
+            probe.push(operation.clone(), self.clip);
+        }
         self.retained.as_mut().unwrap().push(operation, self.clip);
         true
+    }
+
+    /// 仅在后台采样需要的两帧中，额外保留软件命中缓存所对应的 GPU 原图和变换。
+    #[cfg(windows)]
+    pub(crate) fn probe_sprite(&mut self, sprite: &Sprite, position: [i32; 2], offset: [i32; 2], style: SpriteStyle) {
+        if let Some(probe) = &mut self.probe {
+            probe.push(retained::Operation::Sprite {
+                sprite: sprite.clone(), position, offset, style, outline: false,
+            }, self.clip);
+        }
     }
 
     /// 只在显式诊断时取得计时起点，普通绘制不逐控件读取时钟。
@@ -828,6 +851,8 @@ impl Canvas {
         if self.recording && !self.gpu_recording
             && let Some(image) = sprite.tinted_frame(offset, style)
         {
+            #[cfg(windows)]
+            self.probe_sprite(sprite, position, offset, style);
             self.hit_raster(image, position, false);
             return;
         }
@@ -1451,6 +1476,21 @@ impl Canvas {
     pub fn present(&self, target: &mut [u32], width: usize, height: usize) {
         if width == self.width && height == self.height && target.len() == self.pixels.len() {
             target.copy_from_slice(&self.pixels);
+            return;
+        }
+        // Retina 的完整两倍客户区每行只展开一次。相邻两行相同，无需逐像素除法和预填留边。
+        if width == self.width * 2 && height == self.height * 2 && target.len() == width * height {
+            for (src, rows) in self
+                .pixels
+                .chunks_exact(self.width)
+                .zip(target.chunks_exact_mut(width * 2))
+            {
+                let (first, second) = rows.split_at_mut(width);
+                for (&pixel, pair) in src.iter().zip(first.chunks_exact_mut(2)) {
+                    pair.copy_from_slice(&[pixel, pixel]);
+                }
+                second.copy_from_slice(first);
+            }
             return;
         }
         target.fill(0x101010);

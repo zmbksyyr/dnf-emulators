@@ -40,6 +40,10 @@ fn sample_sprite(c:Command,p:vec2i)->vec4u {
     } else if c.image.x>=5u {
         let index=c.transform.xy+vec2u(p-c.bounds.xy+vec2i(1));
         uv=vec2i(i32(tiles[index.x]),i32(tiles[index.y]));
+    } else if (c.transform.z & 0x7fffffffu)==0u {
+        // Batch::axes 已将缩放和展开改为查表。原尺寸镜像只需围绕像素中心作整数反向。
+        let d=p-c.origin.xy;
+        uv=select(d,-d-vec2i(1),bitcast<vec2f>(c.transform.xy)<vec2f(0.0))-c.origin.zw;
     } else {
         let tr=bitcast<vec4f>(c.transform);
         let d=vec2f(p-c.origin.xy)+vec2f(0.5);
@@ -61,6 +65,7 @@ fn sample_sprite(c:Command,p:vec2i)->vec4u {
     }
     if any(vec2u(uv)>=c.image.zw) {return vec4u(0);}
     let pixel=unpack(atlas[c.image.y+u32(uv.y)*c.image.z+u32(uv.x)]);
+    if c.style.x==0xffffffffu && c.style.y==0u && (c.style.w & 255u)==0u {return pixel;}
     let color=(pixel*unpack(c.style.x)+vec4u(127))/255u;
     if color.a<=(c.style.w & 255u) {return vec4u(0);}
     return vec4u(select(color.rgb,unpack(c.style.y).rgb,c.style.y!=0u),color.a);
@@ -92,24 +97,36 @@ fn vignette(c:Command,p:vec2i,dst:vec3u)->vec3u {
     return (dst*light+vec3u(128))>>vec3u(8);
 }
 
+// 不含描边的批次无需在每个像素上保留八邻域取样的临时值。
+override outlines: bool = true;
+
 // Z 维索引对应一个变化块，XY 维覆盖块内的像素。未变化区域保留在显存。
 @compute @workgroup_size(8,8,1)
 fn composite(@builtin(global_invocation_id) id:vec3u){
-    let head=4u+id.z*4u;
+    let head=4u+id.z*5u;
     let pos=id.xy+vec2u(tiles[head+2u],tiles[head+3u]);
     if pos.x>=tiles[0] || pos.y>=tiles[1] {return;}
     let p=vec2i(pos);
     let address=pos.y*tiles[0]+pos.x;
-    var rgb=unpack(output_pixels[address]).bgr;
+    // 第二屏只存各块未变化的底层颜色。1 表示恢复，实际指令索引均从块头之后开始。
+    let backdrop=address+tiles[0]*tiles[1];
+    let saved=tiles[head+4u];
+    var rgb=unpack(output_pixels[select(address,backdrop,saved==1u)]).bgr;
     for(var i=tiles[head];i<tiles[head+1u];i++){
-        let c=commands[tiles[i]];
-        if any(p<c.bounds.xy) || any(p>=c.bounds.zw){continue;}
+        if i==saved {
+            output_pixels[backdrop]=(rgb.r<<16u)|(rgb.g<<8u)|rgb.b;
+        }
+        let index=tiles[i];
+        let bounds=commands[index].bounds;
+        if any(p<bounds.xy) || any(p>=bounds.zw){continue;}
+        let c=commands[index];
         switch c.image.x {
             case 0u: {rgb=blend(rgb,unpack(c.style.x),0u);}
             case 1u: {rgb=vignette(c,p,rgb);}
-            case 4u,6u: {rgb=outline(c,p,rgb);}
+            case 4u,6u: {if outlines {rgb=outline(c,p,rgb);}}
             default: {rgb=blend(rgb,sample_sprite(c,p),c.style.z);}
         }
     }
-    output_pixels[address]=(rgb.r<<16u)|(rgb.g<<8u)|rgb.b;
+    // 最终画布不透明，BGRA8 颜色附件可按行直接复制，底图仍只保留 RGB。
+    output_pixels[address]=0xff000000u|(rgb.r<<16u)|(rgb.g<<8u)|rgb.b;
 }

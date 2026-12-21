@@ -1,5 +1,9 @@
 //! PVF 窗口和控件示例共用的平台后端，鼠标、IME、剪贴板和计时保持同一实现。
+#[cfg(windows)]
+mod adaptive;
 mod damage;
+#[cfg(target_os = "macos")]
+mod macos;
 pub(crate) mod metrics;
 #[cfg(windows)]
 mod popup;
@@ -11,10 +15,12 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
+#[cfg(not(target_os = "macos"))]
+use winit::event::MouseScrollDelta;
 use winit::{
     application::ApplicationHandler,
     dpi::{PhysicalPosition, PhysicalSize},
-    event::{ElementState, Ime, MouseButton, MouseScrollDelta, StartCause, WindowEvent},
+    event::{ElementState, Ime, MouseButton, StartCause, WindowEvent},
     event_loop::{ActiveEventLoop, ControlFlow, EventLoop},
     keyboard::{Key, ModifiersState},
     window::{Window, WindowId},
@@ -60,7 +66,9 @@ pub type Decoration = fn(&Scene, &mut Font, &mut Canvas) -> Result<()>;
 /// 页面控制器在同一窗口事件循环消费业务通知，不复制平台输入和绘制实现。
 pub trait Controller {
     /// 全屏页面可在保留采样的同时隐藏顶层性能文字。
-    fn show_metrics(&self) -> bool { true }
+    fn show_metrics(&self) -> bool {
+        true
+    }
 
     /// 仅正式客户端提供本机窗口配置，预览和测试控制器不读写。
     fn load_window_position(&self, _assets: &Assets) -> Result<Option<[i32; 2]>> {
@@ -109,13 +117,19 @@ struct Prepared {
 /// 异步呈现返回前只保存本帧计时和统计，不持有可变的游戏场景。
 struct Submitted {
     now: Instant,
+    #[cfg(windows)]
+    ready: Instant,
+    #[cfg(windows)]
+    draw_time: Duration,
+    #[cfg(windows)]
+    surface: [u32; 2],
     render_end: Option<Instant>,
     sample: Option<crate::frame_profile::FrameSample>,
 }
 
 struct App {
     prepared: Option<Prepared>,
-    submitted: Option<Submitted>,
+    submitted: std::collections::VecDeque<Submitted>,
     audio: Option<crate::audio::Output>,
     assets: Assets,
     font: Font,
@@ -123,12 +137,19 @@ struct App {
     canvas: Canvas,
     window: Option<Arc<Window>>,
     gpu: Option<Box<crate::canvas::gpu::GpuWindow>>,
+    selection: crate::canvas::gpu::Selection,
+    #[cfg(windows)]
+    adaptive: adaptive::Adaptive,
     surface: Option<softbuffer::Surface<Arc<Window>, Arc<Window>>>,
     error: Option<anyhow::Error>,
     smoke: bool,
     frames: usize,
     last_tick: Instant,
     modifiers: ModifiersState,
+    #[cfg(target_os = "macos")]
+    scroll_remainder: f64,
+    #[cfg(target_os = "macos")]
+    metal_skipped: bool,
     clipboard: Option<arboard::Clipboard>,
     decorate: Option<Decoration>,
     controller: Option<Box<dyn Controller>>,
@@ -161,6 +182,71 @@ fn reachable(
 }
 
 impl App {
+    /// Mac 的原生窗口按点布局，画布继续使用原始游戏坐标。其他平台沿用物理客户区尺寸。
+    fn window_size(&self) -> winit::dpi::Size {
+        let (w, h) = (self.canvas.width, self.canvas.height);
+        if cfg!(target_os = "macos") {
+            winit::dpi::LogicalSize::new(w as f64, h as f64).into()
+        } else {
+            PhysicalSize::new(w as u32, h as u32).into()
+        }
+    }
+
+    /// macOS 前台客户端从登录页起沿用游戏设置。文字输入和战斗按键的切换不改变呈现模式。
+    fn vertical_sync(&self) -> bool {
+        if cfg!(target_os = "macos") {
+            return self.controller.is_none()
+                || !self.scene.window_focused
+                || self.assets.options.game.vertical_sync_enabled();
+        }
+        self.controller.as_ref().is_some_and(|c| c.game_keyboard())
+            && self.assets.options.game.vertical_sync_enabled()
+    }
+
+    /// 各平台共用选区和剪贴板，只有写入系统剪贴板成功后才删除原文。
+    fn clipboard_shortcut(&mut self, text: &str, shift: bool) -> Result<()> {
+        match text.to_lowercase().as_str() {
+            "a" => self.scene.key("SelectAll", shift, true)?,
+            "c" | "x" => {
+                let cut = text.eq_ignore_ascii_case("x");
+                if let Some(text) = self.scene.copy_selection(false) {
+                    if self.clipboard.is_none() {
+                        self.clipboard = Some(arboard::Clipboard::new()?);
+                    }
+                    self.clipboard
+                        .as_mut()
+                        .expect("clipboard created")
+                        .set_text(text)?;
+                    if cut {
+                        self.scene.copy_selection(true);
+                    }
+                }
+            }
+            "v" => {
+                if self.clipboard.is_none() {
+                    self.clipboard = Some(arboard::Clipboard::new()?);
+                }
+                let text = self
+                    .clipboard
+                    .as_mut()
+                    .expect("clipboard created")
+                    .get_text()?;
+                self.scene.text_input(&text, &mut self.font)?;
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    /// 切换应用或暂停后不能沿用上一轮焦点中的修饰键和触控板余量。
+    fn reset_input(&mut self) {
+        self.modifiers = ModifiersState::default();
+        #[cfg(target_os = "macos")]
+        {
+            self.scroll_remainder = 0.0;
+        }
+    }
+
     /// 移动时只更新内存。最小化、最大化及全屏坐标不能覆盖普通窗口位置。
     fn remember_position(&mut self) {
         if !self.smoke
@@ -195,7 +281,7 @@ impl App {
             .then(|| PhysicalPosition::from(point))
     }
 
-    /// 只处理游戏逻辑和 CPU 侧绘制指令，与前一帧的 Vulkan 呈现并行。
+    /// 只处理游戏逻辑和 CPU 侧绘制指令，可与前一帧的硬件绘制或呈现并行。
     fn prepare(&mut self) -> Result<Prepared> {
         let now = Instant::now();
         let elapsed = now
@@ -239,10 +325,7 @@ impl App {
                 window.set_fullscreen(None);
                 window.set_maximized(mode == 1);
                 if mode == 0 {
-                    let _ = window.request_inner_size(PhysicalSize::new(
-                        self.canvas.width as u32,
-                        self.canvas.height as u32,
-                    ));
+                    let _ = window.request_inner_size(self.window_size());
                 }
             }
             #[cfg(windows)]
@@ -272,7 +355,9 @@ impl App {
             decorate(&self.scene, &mut self.font, &mut self.canvas)?;
         }
         // 场景、弹窗、转场遮罩和光标均已绘完。顶层文字不参与控件命中。
-        if let Some(metrics) = &mut self.metrics && self.controller.as_ref().is_none_or(|c| c.show_metrics()) {
+        if let Some(metrics) = &mut self.metrics
+            && self.controller.as_ref().is_none_or(|c| c.show_metrics())
+        {
             let ping = self
                 .controller
                 .as_ref()
@@ -294,6 +379,8 @@ impl App {
 
     /// 计时与 FPS 都以图形 API 实际返回的时间为准，不能把任务入队当作呈现。
     fn presented(&mut self, submitted: Submitted, end: Instant, swap: Option<Duration>) {
+        #[cfg(windows)]
+        self.observe_load(end, submitted.ready, submitted.draw_time, submitted.surface);
         self.frames += 1;
         if let (Some(profile), Some(mut frame)) = (&mut self.profile, submitted.sample) {
             use crate::frame_profile::nanos;
@@ -311,17 +398,34 @@ impl App {
         }
     }
 
-    /// 同一时刻最多一张交换链图像在呈现，确认前不得取下一张、重配表面或覆盖缓冲区。
+    /// 按提交顺序确认上一帧。交换链重配和复用纹理前必须完成交付。
     fn complete_previous(&mut self) -> Result<bool> {
-        let Some(previous) = self.submitted.take() else {
+        let Some(previous) = self.submitted.pop_front() else {
             return Ok(true);
         };
-        let Some((end, elapsed)) = self.gpu.as_ref().context("缺少 GPU 窗口")?.completion()?
-        else {
-            self.submitted = Some(previous);
-            return Ok(false);
+        let (end, elapsed) = match self.gpu.as_mut().context("缺少 GPU 窗口")?.completion() {
+            Ok(Some(done)) => done,
+            Ok(None) => {
+                self.submitted.push_front(previous);
+                return Ok(false);
+            }
+            Err(err) => {
+                // 失败的呈现不计帧。若已录制下一帧，则直接在软件画布重放它。
+                self.fallback(err, self.close_requested)?;
+                return Ok(true);
+            }
         };
         self.presented(previous, end, Some(elapsed));
+        Ok(true)
+    }
+
+    /// 尾帧、切换交换链与退出必须排空所有未交付的纹理。异步呈现超时交还事件循环。
+    fn drain_previous(&mut self) -> Result<bool> {
+        while !self.submitted.is_empty() {
+            if !self.complete_previous()? {
+                return Ok(false);
+            }
+        }
         Ok(true)
     }
 
@@ -329,15 +433,36 @@ impl App {
     fn redraw(&mut self) -> Result<()> {
         use crate::canvas::gpu::Presentation;
         if self.close_requested {
-            self.complete_previous()?;
+            self.drain_previous()?;
             return Ok(());
         }
+        #[cfg(windows)]
+        self.adjust_backend()?;
         let prepared = match self.prepared.take() {
             Some(frame) => frame,
             None => self.prepare()?,
         };
-        let waiting = self.submitted.is_some();
-        if !self.complete_previous()? {
+        let waiting = !self.submitted.is_empty();
+        // 同尺寸前台 Metal 允许先提交下一帧，再等待上一帧完成；尾帧、失焦和重配仍先排空。
+        #[cfg(target_os = "macos")]
+        let pipeline = waiting
+            && !self.close_requested
+            && !self.vertical_sync()
+            && self
+                .profile
+                .as_ref()
+                .map_or(!self.smoke, |p| p.has_next(self.submitted.len()))
+            && self
+                .window
+                .as_ref()
+                .zip(self.gpu.as_ref())
+                .is_some_and(|(w, g)| {
+                    let size = w.inner_size();
+                    g.can_pipeline([size.width, size.height])
+                });
+        #[cfg(not(target_os = "macos"))]
+        let pipeline = false;
+        if !pipeline && !self.drain_previous()? {
             self.prepared = Some(prepared);
             return Ok(());
         }
@@ -347,7 +472,7 @@ impl App {
             report,
             ready,
         } = prepared;
-        let wait = if waiting {
+        let wait = if waiting && !pipeline {
             ready.elapsed()
         } else {
             Duration::ZERO
@@ -359,6 +484,16 @@ impl App {
         } else {
             self.canvas.finish_frame();
         }
+        #[cfg(windows)]
+        let draw_time = if self.selection.adaptive && self.gpu.is_none() {
+            ready.elapsed().saturating_sub(wait)
+        } else {
+            Duration::ZERO
+        };
+        #[cfg(windows)]
+        let switching = self.switching();
+        #[cfg(not(windows))]
+        let switching = false;
         self.assets.finish_frame();
         let render_end = self.profile.as_ref().map(|_| Instant::now());
         if self.frames == 0 {
@@ -408,16 +543,19 @@ impl App {
         if let (Some(w), Some(h)) = (NonZeroU32::new(size.width), NonZeroU32::new(size.height)) {
             let mut gpu_sample = None;
             let mut pending = false;
+            let vsync = self.vertical_sync();
             let present_damage = if let Some(gpu) = &mut self.gpu {
-                let vsync = self.assets.options.game.vertical_sync_enabled()
-                    && self.controller.as_ref().is_some_and(|c| c.game_keyboard());
                 let sample = self
                     .profile
                     .as_ref()
                     .map(|_| gpu_sample.insert(Default::default()));
-                let overlap = !self.close_requested
+                let overlap = !switching
+                    && !self.close_requested
                     && self.frames > 0
-                    && self.profile.as_ref().map_or(!self.smoke, |p| p.has_next());
+                    && self
+                        .profile
+                        .as_ref()
+                        .map_or(!self.smoke, |p| p.has_next(self.submitted.len()));
                 match gpu.present(
                     &self.canvas,
                     [size.width, size.height],
@@ -425,7 +563,19 @@ impl App {
                     overlap,
                     sample,
                 ) {
-                    Ok(Presentation::Skipped) => return Ok(()),
+                    #[cfg(target_os = "macos")]
+                    Ok(Presentation::Busy) => {
+                        self.complete_previous()?;
+                        return Ok(());
+                    }
+                    Ok(Presentation::Skipped) => {
+                        #[cfg(target_os = "macos")]
+                        {
+                            ensure!(!self.smoke, "隐藏 Metal 图层未取得可绘制纹理");
+                            self.metal_skipped = true;
+                        }
+                        return Ok(());
+                    }
                     Ok(state) => {
                         pending = matches!(state, Presentation::Pending);
                         [1, size.width as usize * size.height as usize]
@@ -439,6 +589,10 @@ impl App {
             } else {
                 self.present_software(w, h)?
             };
+            #[cfg(target_os = "macos")]
+            {
+                self.metal_skipped = false;
+            }
             self.surface_invalidated = false;
             let end = Instant::now();
             let sample = self.profile.as_ref().map(|_| {
@@ -468,11 +622,24 @@ impl App {
             });
             let submitted = Submitted {
                 now,
+                #[cfg(windows)]
+                ready,
+                #[cfg(windows)]
+                draw_time,
+                #[cfg(windows)]
+                surface: [size.width, size.height],
                 render_end,
                 sample,
             };
             if pending {
-                self.submitted = Some(submitted);
+                #[cfg(target_os = "macos")]
+                if pipeline && self.submitted.len() + 1 >= crate::canvas::gpu::MAX_IN_FLIGHT {
+                    self.complete_previous()?;
+                    if self.gpu.is_none() {
+                        return Ok(());
+                    }
+                }
+                self.submitted.push_back(submitted);
             } else {
                 self.presented(submitted, end, None);
             }
@@ -497,11 +664,14 @@ impl App {
 
     /// 自动模式下设备丢失后使用同一组指令恢复本帧，显式诊断不隐藏错误。
     fn fallback(&mut self, error: anyhow::Error, committed: bool) -> Result<()> {
-        if std::env::var("DNF_RENDERER").is_ok_and(|s| s != "auto") {
+        if !self.selection.automatic {
             return Err(error);
         }
         eprintln!("GPU 绘制失败，切换软件合成 {error:#}");
+        self.submitted.clear();
         self.gpu = None;
+        #[cfg(windows)]
+        self.retire_failed_device();
         self.canvas.reset_backend(Some(committed));
         let window = self.window.clone().context("window missing")?;
         self.create_software(&window)
@@ -550,7 +720,7 @@ impl App {
         Ok(present_damage)
     }
 
-    /// 按画布物理像素创建窗口，避免系统 DPI 把原始小字和素材非整数放大。
+    /// 按平台创建客户区，文字与素材统一由画布按整数倍呈现。
     fn create(&mut self, event_loop: &ActiveEventLoop) -> Result<()> {
         if self.window.is_some() {
             return Ok(());
@@ -571,10 +741,7 @@ impl App {
                     // BA4ACA…BA4B52 的游戏窗口使用 WS_POPUP，保留任务栏标题及原客户区大小。
                     .with_decorations(!cfg!(windows))
                     .with_resizable(!cfg!(windows))
-                    .with_inner_size(PhysicalSize::new(
-                        self.canvas.width as u32,
-                        self.canvas.height as u32,
-                    ))
+                    .with_inner_size(self.window_size())
                     .with_min_inner_size(PhysicalSize::new(
                         self.canvas.width as u32,
                         self.canvas.height as u32,
@@ -589,8 +756,33 @@ impl App {
         if let Some(point) = position {
             window.set_outer_position(point);
         }
-        self.gpu = crate::canvas::gpu::GpuWindow::open(&window, &self.canvas)?;
-        if self.gpu.is_none() {
+        #[cfg(target_os = "macos")]
+        if self.smoke {
+            let size = window.inner_size();
+            eprintln!(
+                "macOS canvas={}x{} surface={}x{} scale={}",
+                self.canvas.width,
+                self.canvas.height,
+                size.width,
+                size.height,
+                window.scale_factor()
+            );
+        }
+        self.gpu = if self.selection.adaptive {
+            None
+        } else {
+            self.selection
+                .open(&window, &self.canvas, |instance, window| {
+                    #[cfg(target_os = "macos")]
+                    if self.smoke {
+                        return macos::smoke_surface(instance);
+                    }
+                    Ok(instance.create_surface(window.clone())?)
+                })?
+        };
+        if let Some(gpu) = &self.gpu {
+            gpu.log();
+        } else {
             self.create_software(&window)?;
         }
         self.window = Some(window);
@@ -606,6 +798,10 @@ impl ApplicationHandler for App {
     fn memory_warning(&mut self, _: &ActiveEventLoop) {
         if let Some(gpu) = &mut self.gpu {
             gpu.trim();
+        }
+        #[cfg(windows)]
+        if self.gpu.is_none() {
+            self.adaptive = adaptive::Adaptive::default();
         }
     }
 
@@ -648,11 +844,16 @@ impl ApplicationHandler for App {
         }
         let result: Result<()> = (|| {
             match event {
-                WindowEvent::CloseRequested if self.submitted.is_some() => self.close_requested = true,
+                WindowEvent::CloseRequested if !self.submitted.is_empty() => {
+                    self.close_requested = true
+                }
                 WindowEvent::CloseRequested => event_loop.exit(),
                 WindowEvent::Moved(_) => self.remember_position(),
                 WindowEvent::ModifiersChanged(value) => self.modifiers = value.state(),
                 WindowEvent::Focused(value) => {
+                    if !value {
+                        self.reset_input();
+                    }
                     // 激活和失活都重新提交整个客户区，不能沿用焦点切换前的局部提交缓存。
                     self.surface_invalidated = true;
                     #[cfg(windows)]
@@ -678,6 +879,43 @@ impl ApplicationHandler for App {
                     self.scene.ime_preedit(String::new(), None, &mut self.font);
                 }
                 WindowEvent::KeyboardInput { event, .. } => {
+                    #[cfg(target_os = "macos")]
+                    if event.state == ElementState::Pressed {
+                        use macos::Shortcut;
+                        let action = macos::shortcut(
+                            &event.logical_key,
+                            self.modifiers,
+                            self.scene.is_editing(),
+                            self.scene.is_composing(),
+                            event.repeat,
+                        );
+                        let shift = self.modifiers.shift_key();
+                        match action {
+                            Shortcut::Pass => {}
+                            Shortcut::Consume => return Ok(()),
+                            Shortcut::Close => event_loop.exit(),
+                            Shortcut::Minimize => window.set_minimized(true),
+                            Shortcut::Fullscreen => {
+                                self.remember_position();
+                                window.set_fullscreen(
+                                    window
+                                        .fullscreen()
+                                        .is_none()
+                                        .then_some(winit::window::Fullscreen::Borderless(None)),
+                                );
+                            }
+                            Shortcut::Clipboard => {
+                                if let Key::Character(text) = &event.logical_key {
+                                    self.clipboard_shortcut(text, shift)?;
+                                }
+                            }
+                            Shortcut::Edit(name) => self.scene.key(name, shift, true)?,
+                        }
+                        if action != Shortcut::Pass {
+                            window.request_redraw();
+                            return Ok(());
+                        }
+                    }
                     // 自动重复不产生第二个改键沿，编辑框仍由平台处理重复按键。
                     if event.repeat
                         && !self.scene.is_editing()
@@ -745,36 +983,7 @@ impl ApplicationHandler for App {
                     if let Key::Character(text) = &event.logical_key
                         && control
                     {
-                        match text.to_lowercase().as_str() {
-                            "a" => self.scene.key("SelectAll", shift, true)?,
-                            "c" | "x" => {
-                                let cut = text.eq_ignore_ascii_case("x");
-                                if let Some(text) = self.scene.copy_selection(false) {
-                                    if self.clipboard.is_none() {
-                                        self.clipboard = Some(arboard::Clipboard::new()?);
-                                    }
-                                    self.clipboard
-                                        .as_mut()
-                                        .expect("clipboard created")
-                                        .set_text(text)?;
-                                    if cut {
-                                        self.scene.copy_selection(true);
-                                    }
-                                }
-                            }
-                            "v" => {
-                                if self.clipboard.is_none() {
-                                    self.clipboard = Some(arboard::Clipboard::new()?);
-                                }
-                                let text = self
-                                    .clipboard
-                                    .as_mut()
-                                    .expect("clipboard created")
-                                    .get_text()?;
-                                self.scene.text_input(&text, &mut self.font)?;
-                            }
-                            _ => {}
-                        }
+                        self.clipboard_shortcut(text, shift)?;
                     } else {
                         if let Key::Named(key) = event.logical_key {
                             let key = format!("{key:?}");
@@ -788,7 +997,8 @@ impl ApplicationHandler for App {
                             }
                         }
                         if !control
-                            && !self.modifiers.alt_key()
+                            && (!self.modifiers.alt_key()
+                                || (cfg!(target_os = "macos") && self.scene.is_editing()))
                             && let Some(text) = event.text
                             && text.chars().any(|c| !c.is_control())
                         {
@@ -797,13 +1007,25 @@ impl ApplicationHandler for App {
                     }
                     window.request_redraw();
                 }
-                WindowEvent::MouseWheel { delta, .. } => {
+                WindowEvent::MouseWheel { delta, phase, .. } => {
+                    #[cfg(target_os = "macos")]
+                    let lines = macos::scroll(
+                        &mut self.scroll_remainder,
+                        delta,
+                        phase,
+                        window.scale_factor(),
+                    );
+                    #[cfg(not(target_os = "macos"))]
+                    let _ = phase;
+                    #[cfg(not(target_os = "macos"))]
                     let lines = match delta {
                         MouseScrollDelta::LineDelta(_, y) => y as i32,
                         MouseScrollDelta::PixelDelta(p) => (p.y / 16.0) as i32,
                     };
-                    self.scene.wheel(lines)?;
-                    window.request_redraw();
+                    if lines != 0 {
+                        self.scene.wheel(lines)?;
+                        window.request_redraw();
+                    }
                 }
                 WindowEvent::CursorMoved { position, .. } => {
                     #[cfg(windows)]
@@ -855,6 +1077,15 @@ impl ApplicationHandler for App {
                         .mouse(state == ElementState::Pressed, &mut self.font)?;
                     window.request_redraw();
                 }
+                #[cfg(target_os = "macos")]
+                WindowEvent::ScaleFactorChanged { .. } => {
+                    // 让 AppKit 保持点尺寸，下一帧按新屏幕的实际像素重建视口与候选框。
+                    self.surface_invalidated = true;
+                    self.platform_ime = None;
+                    self.scroll_remainder = 0.0;
+                    window.request_redraw();
+                }
+                #[cfg(not(target_os = "macos"))]
                 WindowEvent::ScaleFactorChanged {
                     mut inner_size_writer,
                     ..
@@ -898,8 +1129,8 @@ impl ApplicationHandler for App {
 
     /// 为隐藏窗口自动验证设置退出上限，不长期占用用户会话。
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
-        if self.close_requested && self.submitted.is_some() {
-            match self.complete_previous() {
+        if self.close_requested && !self.submitted.is_empty() {
+            match self.drain_previous() {
                 Ok(false) => {
                     event_loop.set_control_flow(ControlFlow::Poll);
                     return;
@@ -918,10 +1149,13 @@ impl ApplicationHandler for App {
             if minimized && let Some(metrics) = &mut self.metrics {
                 *metrics = Default::default();
             }
+            let pace = self.gpu.is_none() && self.vertical_sync();
+            // 被遮挡时 Metal 不等垂直同步，仍按显示器频率更新会话，避免事件循环空转。
+            #[cfg(target_os = "macos")]
+            let pace = pace || self.metal_skipped;
             event_loop.set_control_flow(if minimized {
                 ControlFlow::Wait
-            } else if self.gpu.is_none() && self.assets.options.game.vertical_sync_enabled()
-                && self.controller.as_ref().is_some_and(|c| c.game_keyboard())
+            } else if pace
                 && let Some(hz) = self
                     .window
                     .as_ref()
@@ -952,6 +1186,10 @@ impl ApplicationHandler for App {
     /// 释放暂停期间的平台表面和窗口，让恢复事件重新创建。
     fn suspended(&mut self, _: &ActiveEventLoop) {
         self.remember_position();
+        self.reset_input();
+        if let Some(controller) = &mut self.controller {
+            controller.window_focus(false);
+        }
         self.scene.window_focus(false);
         #[cfg(windows)]
         self.window_drag.cancel(&mut self.scene);
@@ -959,6 +1197,12 @@ impl ApplicationHandler for App {
             *metrics = Default::default();
         }
         self.gpu = None;
+        self.prepared = None;
+        self.submitted.clear();
+        #[cfg(windows)]
+        {
+            self.adaptive = adaptive::Adaptive::default();
+        }
         self.canvas.reset_backend(None);
         self.surface = None;
         self.window = None;
@@ -1034,7 +1278,20 @@ fn run_window(
         use winit::platform::windows::EventLoopBuilderExtWindows;
         EventLoop::builder().with_any_thread(true).build()?
     };
-    #[cfg(not(all(test, windows)))]
+    #[cfg(target_os = "macos")]
+    let event_loop = {
+        use winit::platform::macos::{ActivationPolicy, EventLoopBuilderExtMacOS};
+        let mut builder = EventLoop::builder();
+        if smoke {
+            // 隐藏窗口测试无需激活应用或在 Dock 和菜单栏展示入口。
+            builder
+                .with_activation_policy(ActivationPolicy::Prohibited)
+                .with_activate_ignoring_other_apps(false)
+                .with_default_menu(false);
+        }
+        builder.build()?
+    };
+    #[cfg(not(any(all(test, windows), target_os = "macos")))]
     let event_loop = EventLoop::new()?;
     if smoke {
         event_loop.set_control_flow(ControlFlow::WaitUntil(
@@ -1043,7 +1300,7 @@ fn run_window(
     }
     let mut app = App {
         prepared: None,
-        submitted: None,
+        submitted: Default::default(),
         audio: if smoke {
             None
         } else {
@@ -1059,12 +1316,19 @@ fn run_window(
         canvas,
         window: None,
         gpu: None,
+        selection: crate::canvas::gpu::Selection::new()?,
+        #[cfg(windows)]
+        adaptive: adaptive::Adaptive::default(),
         surface: None,
         error: None,
         smoke,
         frames: 0,
         last_tick: Instant::now(),
         modifiers: ModifiersState::default(),
+        #[cfg(target_os = "macos")]
+        scroll_remainder: 0.0,
+        #[cfg(target_os = "macos")]
+        metal_skipped: false,
         clipboard: None,
         decorate,
         metrics,

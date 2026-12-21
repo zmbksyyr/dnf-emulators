@@ -1,13 +1,27 @@
-//! 共享指令的 GPU 合成器。逻辑画布常驻显存，只有显式截图和测试回读像素。
+//! 共享指令的 GPU 合成器。逻辑画布常驻显存，仅设备自检、显式截图和测试读回像素。
+mod backend;
 mod batch;
+#[cfg(windows)]
+mod dx11;
+#[cfg(target_os = "macos")]
+mod metal;
 mod surface;
 #[cfg(test)]
 mod tests;
 use super::{Canvas, Sprite, retained};
 use anyhow::{Result, ensure};
+#[cfg(windows)]
+pub(crate) use backend::Snapshot;
+pub(crate) use backend::{GpuWindow, Selection};
 use std::sync::{Arc, OnceLock};
-pub(crate) use surface::{GpuWindow, Presentation};
+pub(crate) use surface::Presentation;
+#[cfg(test)]
+pub(super) use tests::TestDevice;
 use wgpu::{Buffer, BufferUsages as Usage, Device, Queue};
+
+// 限制输入到呈现的排队深度，同时允许 Metal 处理连续的独立颜色附件。
+#[cfg(target_os = "macos")]
+pub(crate) const MAX_IN_FLIGHT: usize = 3;
 
 /// 平台差异只在设备入口处理，全部后端运行同一套着色器。
 fn backends() -> &'static [wgpu::Backends] {
@@ -87,9 +101,10 @@ pub(super) struct Renderer {
     device: Device,
     queue: Queue,
     pipeline: wgpu::ComputePipeline,
+    plain: Option<wgpu::ComputePipeline>,
     pixels: Buffer,
     inputs: [Buffer; 3],
-    group: Option<wgpu::BindGroup>,
+    group: [Option<wgpu::BindGroup>; 2],
     pending: Option<wgpu::CommandEncoder>,
     batch: batch::Batch,
     error: Arc<OnceLock<String>>,
@@ -98,7 +113,7 @@ pub(super) struct Renderer {
 impl Renderer {
     /// 内存告警时释放纹理及命令缓存，逻辑画布仍保留上次已合成区域。
     fn trim(&mut self) {
-        self.group = None;
+        self.group = [None, None];
         self.inputs = std::array::from_fn(|i| input_buffer(&self.device, i, 4));
         self.batch = batch::Batch::default();
     }
@@ -125,15 +140,23 @@ impl Renderer {
             let _ = errors.set(e.to_string());
         }));
         let module = device.create_shader_module(wgpu::include_wgsl!("gpu/composite.wgsl"));
-        let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-            label: Some("Canvas"),
-            layout: None,
-            module: &module,
-            entry_point: Some("composite"),
-            compilation_options: Default::default(),
-            cache: None,
-        });
-        let size = (canvas.pixels.len() * 4) as u64;
+        let create = |outlines: f64| {
+            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some("Canvas"),
+                layout: None,
+                module: &module,
+                entry_point: Some("composite"),
+                compilation_options: wgpu::PipelineCompilationOptions {
+                    constants: &[("outlines", outlines)],
+                    ..Default::default()
+                },
+                cache: None,
+            })
+        };
+        let pipeline = create(1.);
+        let plain = cfg!(target_os = "macos").then(|| create(0.));
+        // 前半段为逻辑画布，后半段为逐块缓存的底图。
+        let size = (canvas.pixels.len() * 8) as u64;
         ensure!(
             size <= device.limits().max_storage_buffer_binding_size,
             "逻辑画布超出显存绑定范围"
@@ -144,9 +167,10 @@ impl Renderer {
             device,
             queue,
             pipeline,
+            plain,
             pixels,
             inputs,
-            group: None,
+            group: [None, None],
             pending: None,
             batch: Default::default(),
             error,
@@ -166,16 +190,7 @@ impl Renderer {
     /// 沿用软件路径的帧边界和指令队列。未变化帧不提交计算任务。
     fn draw(&mut self, canvas: &mut Canvas) -> Result<()> {
         self.check()?;
-        canvas.recording = false;
-        canvas.gpu_recording = false;
-        let mut frame = canvas.retained.take().expect("已开始记录绘制指令");
-        frame.damage(canvas);
-        let result = self.dispatch(&frame, canvas.width, canvas.height);
-        if result.is_ok() {
-            frame.commit();
-        }
-        canvas.retained = Some(frame);
-        result
+        draw_frame(canvas, |frame, w, h| self.dispatch(frame, w, h))
     }
 
     /// 每帧一次计算调度，各变化块独立合成。纹理仅在首次引用或缓存压紧时上传。
@@ -217,16 +232,22 @@ impl Renderer {
                     encoder.copy_buffer_to_buffer(input, 0, &next, 0, offset);
                 }
                 *input = next;
-                self.group = None;
+                self.group = [None, None];
             }
             if !bytes.is_empty() {
                 self.queue.write_buffer(input, offset, bytes);
             }
         }
-        let group = self.group.get_or_insert_with(|| {
+        // 布局由各管线独立生成，重新分配缓冲区时两组绑定同时失效。
+        let simple = self
+            .plain
+            .as_ref()
+            .filter(|_| !b.commands.iter().any(|c| matches!(c[1][0], 4 | 6)));
+        let pipeline = simple.unwrap_or(&self.pipeline);
+        let group = self.group[usize::from(simple.is_some())].get_or_insert_with(|| {
             bindings(
                 &self.device,
-                self.pipeline.get_bind_group_layout(0),
+                pipeline.get_bind_group_layout(0),
                 &[
                     &self.inputs[0],
                     &self.inputs[1],
@@ -237,7 +258,7 @@ impl Renderer {
         });
         {
             let mut pass = encoder.begin_compute_pass(&Default::default());
-            pass.set_pipeline(&self.pipeline);
+            pass.set_pipeline(pipeline);
             pass.set_bind_group(0, &*group, &[]);
             let groups = retained::TILE as u32 / 8;
             pass.dispatch_workgroups(groups, groups, b.count);
@@ -255,7 +276,7 @@ impl Renderer {
 
     /// 仅在帧外诊断时等待队列，读取逻辑 RGB，避免把窗口缩放引入对照。
     fn readback(&mut self, canvas: &mut Canvas) -> Result<()> {
-        let size = self.pixels.size();
+        let size = self.pixels.size() / 2;
         let dst = buffer(&self.device, size, Usage::COPY_DST | Usage::MAP_READ);
         let mut encoder = self.encoder();
         encoder.copy_buffer_to_buffer(&self.pixels, 0, &dst, 0, size);
@@ -267,7 +288,28 @@ impl Renderer {
         self.device.poll(wgpu::PollType::wait_indefinitely())?;
         rx.recv()??;
         bytemuck::cast_slice_mut(&mut canvas.pixels).copy_from_slice(&dst.get_mapped_range(..)?);
+        // 软件画布保留 0x00RRGGBB，颜色附件的固定不透明位只用于呈现。
+        for pixel in &mut canvas.pixels {
+            *pixel &= 0x00ff_ffff;
+        }
         dst.unmap();
         self.check()
     }
+}
+
+/// 两种硬件实现共用帧边界。合成失败时保留本帧指令供软件恢复。
+fn draw_frame(
+    canvas: &mut Canvas,
+    dispatch: impl FnOnce(&retained::Frame, usize, usize) -> Result<()>,
+) -> Result<()> {
+    canvas.recording = false;
+    canvas.gpu_recording = false;
+    let mut frame = canvas.retained.take().expect("已开始记录绘制指令");
+    frame.damage(canvas);
+    let result = dispatch(&frame, canvas.width, canvas.height);
+    if result.is_ok() {
+        frame.commit();
+    }
+    canvas.retained = Some(frame);
+    result
 }
