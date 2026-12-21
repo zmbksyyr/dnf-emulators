@@ -8,8 +8,7 @@ namespace Serve100.Host;
 /// C1/268 explicitly unlocks equipment. C1/267 keeps toggle compatibility.
 /// Both complete unlocks immediately with S1/268 zero seconds and N251 state 0.
 /// C1/705 remains the observed position-lock set only.
-/// N251 is also replayed after full inventory/equipment projections so the lock
-/// icon survives sorting, moves and character reselection.
+/// Rebuild both lock icons after sorting, moves and character reselection.
 /// </summary>
 public static class LocalItemProtectionModule
 {
@@ -20,6 +19,17 @@ public static class LocalItemProtectionModule
             .OrderBy(row=>row.Location).ThenBy(row=>row.Slot)
             .Select(row=>new LocalItemProtectionState(row.Location,row.Slot,1)).ToArray();
         return rows.Length==0?null:LocalItemProtectionPackets.States(rows);
+    }
+
+    public static async ValueTask ReplayLocksAsync(RouteContext context,ushort sequence,LocalAssetsSnapshot assets,CancellationToken token)
+    {
+        if(LockStates(assets) is {} locks)
+            await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,
+                LocalItemProtectionPackets.StateChangedOpcode,sequence,locks),token);
+        // N13 replaces the bag objects. Blue pins use S1/705, independently of the yellow N251 state.
+        foreach(var row in LocalItemRules.All(assets).Where(r=>r.Location==0 && r.Attributes.NativeSortLocked).OrderBy(r=>r.Slot))
+            await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,
+                LocalItemProtectionPackets.PositionLockOpcode,sequence,LocalItemProtectionPackets.Accepted(0,row.Slot)),token);
     }
 
     public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> RouteHandlers()

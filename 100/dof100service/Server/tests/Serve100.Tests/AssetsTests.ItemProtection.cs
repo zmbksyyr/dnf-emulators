@@ -56,8 +56,9 @@ internal static partial class AssetsTests
         var primary=ProtectionItem(19,0x1234,Guid.Empty);
         var secondary=ProtectionItem(21,identical?0x1234u:0x2345u,Guid.Empty);
         var tertiary=ProtectionItem(25,0x3456,Guid.Empty);
-        var stack=ProtectionItem(66,1,Guid.Empty,LocalItemKind.Stackable);
-        await source.Save(source.Account.Selected!,source.Assets with {Items=[..source.Assets.Items,primary,secondary,tertiary,stack]});
+        var stack=ProtectionItem(66,1,Guid.Empty,LocalItemKind.Stackable) with {Count=3};
+        var loose=ProtectionItem(68,1,Guid.Empty,LocalItemKind.Stackable);
+        await source.Save(source.Account.Selected!,source.Assets with {Items=[..source.Assets.Items,primary,secondary,tertiary,stack,loose]});
         primary=source.Assets.Items.Single(row=>row.Slot==19);
         secondary=source.Assets.Items.Single(row=>row.Slot==21);
         tertiary=source.Assets.Items.Single(row=>row.Slot==25);
@@ -86,7 +87,7 @@ internal static partial class AssetsTests
         fixture.Sent.Clear();
         _=await ProtectionRoute(command).HandleAsync(ProtectionPacket((ushort)command,body,sequence),fixture.Context,default);
     }
-    private enum HttpCommand:ushort { EquipmentLock=267,EquipmentUnlock=268,PositionLock=705 }
+    private enum HttpCommand:ushort { Sort=20,EquipmentLock=267,EquipmentUnlock=268,PositionLock=705 }
 
     private static object? ProtectionSql(string path,string text)
     {
@@ -216,10 +217,14 @@ internal static partial class AssetsTests
             long lockedRevision=fixture.Assets.Revision;
             await SendProtection(fixture,HttpCommand.PositionLock,target,302);
             Check.Equal(0,fixture.Sent.Count);Check.Equal(lockedRevision,fixture.Assets.Revision);
-            // Sorting through the real owner after a cold read keeps both protected slots fixed.
-            var sort=await fixture.Session.SubmitAsync(new LocalInventorySortCommand(1,0){List=0});
-            var sorted=sort.Outcome as LocalAssetsOutcome??throw new InvalidOperationException("Sort omitted its outcome");
-            Check.Equal(LocalAssetsStatus.Sorted,sorted.Result);
+            // The full bag rebuild must restore both blue pins, including the blue-only item.
+            await SendProtection(fixture,HttpCommand.Sort,Convert.FromHexString("06000000100018012000"),303);
+            Check.True(fixture.Sent.Select(p=>(p.Class,p.Opcode)).SequenceEqual(
+                new (byte,ushort)[]{(0,13),(0,251),(1,705),(1,705),(1,20)}));
+            Check.Bytes(Convert.FromHexString("0100001300010000"),fixture.Sent[1].Body);
+            Check.Bytes(Convert.FromHexString("0100130000000000"),fixture.Sent[2].Body);
+            Check.Bytes(Convert.FromHexString("0100150000000000"),fixture.Sent[3].Body);
+            Check.True(fixture.Sent.All(p=>p.Sequence==303));
             var afterSort=await fixture.Store.ReadAssetsAsync(fixture.Account,default);
             Check.Equal((ushort)19,afterSort.Items.Single(row=>row.InstanceId==fixture.Primary).Slot);
             Check.Equal((ushort)21,afterSort.Items.Single(row=>row.InstanceId==fixture.Secondary).Slot);
@@ -249,6 +254,23 @@ internal static partial class AssetsTests
             Check.True(restored.Items.Single(row=>row.InstanceId==fixture.Secondary).Attributes is
                 {Locked:false,NativeSortLocked:true});
         }
+    }
+
+    private static async Task StackPositionLock()
+    {
+        await using var f=await NewProtectionFixture("stack-position");
+        var before=await f.Store.ReadAssetsAsync(f.Account,default);
+        var pinned=before.Items.Single(row=>row.Slot==66);
+        var loose=before.Items.Single(row=>row.Slot==68);
+        await SendProtection(f,HttpCommand.PositionLock,Convert.FromHexString("0042000000000000"),340);
+        Check.Bytes(Convert.FromHexString("0100420000000000"),f.Sent.Single().Body);
+        await SendProtection(f,HttpCommand.Sort,Convert.FromHexString("06000000100018022000"),341);
+        Check.True(f.Sent.Select(p=>p.Opcode).SequenceEqual(new ushort[]{13,705,20}));
+        Check.Bytes(Convert.FromHexString("0100420000000000"),f.Sent[1].Body);
+        var after=await f.Store.ReadAssetsAsync(f.Account,default);
+        Check.True(after.Items.Single(row=>row.InstanceId==pinned.InstanceId) is
+            {Slot:66,Count:3,Attributes:{NativeSortLocked:true,Locked:false}});
+        Check.Equal((ushort)65,after.Items.Single(row=>row.InstanceId==loose.InstanceId).Slot);
     }
 
     private static async Task ItemProtectionExplicitUnlock()
@@ -349,6 +371,7 @@ internal static partial class AssetsTests
     private static IEnumerable<(string,Func<Task>)> ItemProtectionCases()
     {
         yield return("Item protection captured 267/268/705 request ACK and 251 push bytes",ItemProtectionWire);
+        yield return("Item protection Ctrl pins an ordinary stack through consumable sorting and readback",StackPositionLock);
         yield return("Item protection explicit C268 unlocks immediately, preserves sort pin and never relocks on repeat",ItemProtectionExplicitUnlock);
         yield return("Item protection locked wear, worn unlock, relock and unequip keep the actor and UID in sync",ItemProtectionWear);
         yield return("Item protection native storage ACK push sort protection invalid and repeated requests",ItemProtectionHandlersAndStorage);

@@ -605,11 +605,8 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                 case LocalEntryStatus.OculusReady:
                 case LocalEntryStatus.TownReady:
                     await Sync();await Notice(2,LocalActorProjection.Mode1(context,TownView(),full:true));
-                    // Full actor/inventory projections rebuild client item objects;
-                    // replay the native equipment-lock state after them so the
-                    // icon survives character reselection and continued syncs.
-                    if(LocalItemProtectionModule.LockStates(context.Session.Snapshot.Get<LocalAssetsSnapshot>()) is {} lockStates)
-                        await Notice(LocalItemProtectionPackets.StateChangedOpcode,lockStates);
+                    if(context.Session.Snapshot.Get<LocalAssetsSnapshot>() is {} lockAssets)
+                        await LocalItemProtectionModule.ReplayLocksAsync(context,packet.Sequence,lockAssets,token);
                     if(Serve100.Protocol.Native.NativeGameCodec.Enabled)
                         foreach(var row in LocalRaidPackets.ReadyNotices(context.ChannelId))
                             await Notice(row.Opcode,row.Body);
