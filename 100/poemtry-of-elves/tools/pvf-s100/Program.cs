@@ -24,6 +24,12 @@ class Program
         {
             using PvfArchive archive = PvfArchive.Open(pvfPath);
             Console.WriteLine($"fileCount={archive.FileCount} format={archive.Format}");
+            if (mode == "check-blade" && args[2]=="v34-file")
+            {
+                foreach (var edit in BladeV34.Build(archive))
+                    Console.WriteLine($"{archive.GetPath(edit.Key)} bytes={edit.Value.Length}");
+                return 0;
+            }
             if (mode == "list")
             {
                 string sub = args[2];

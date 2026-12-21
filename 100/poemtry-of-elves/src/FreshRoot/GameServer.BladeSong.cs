@@ -54,7 +54,7 @@ public sealed partial class GameServer
         }
         var state = _store.GetBladeSong(s.Account);
         int index = state.CharId == 0 ? -1 : s.Roster.FindIndex(c => c.Id == state.CharId);
-        body[0] = (byte)(state.FirstRewardSent ? 1 : 0);
+        body[0] = 1; // No Growth Booster first-login item on the Blade Song channel.
         if (index >= 0)
         {
             body[1] = 1;
@@ -76,7 +76,8 @@ public sealed partial class GameServer
         var info = new byte[43];
         info[0] = (byte)(participating ? 1 : 0);
         BitConverter.GetBytes((ushort)(participating ? state.ClaimedLevelReward : 0)).CopyTo(info, 1);
-        info[4] = (byte)(participating && state.InfoFirstPending ? 0 : 1);
+        // V34 uses zero to open the Growth Booster login window, even for Blade Song.
+        info[4] = 1;
         info[10] = (byte)(state.GuidePreference ? 1 : 0);
         await SendAsync(stream, s, 0, 1589, info, "blade-song-info1589");
 
@@ -235,7 +236,7 @@ public sealed partial class GameServer
                 state.RosterIndex = index;
                 state.InitialLevel = target.Level;
                 state.RegisteredAt = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-                state.InfoFirstPending = true;
+                state.InfoFirstPending = false;
                 ok = _store.SaveBladeSong(state);
                 if (!ok) state = _store.GetBladeSong(s.Account);
             }
@@ -306,6 +307,8 @@ public sealed partial class GameServer
                 var claimed=BladeSongRestrictions.Parse(s.Selected).Claimed.ToHashSet();
                 foreach(var reward in BladeSongShopCatalog.LevelRewards.OrderBy(r=>r.RequiredLevel))
                 {
+                    // A character registered at cap earns its current milestone only.
+                    if (reward.RequiredLevel < state.InitialLevel) continue;
                     if (!reward.Verified || reward.RequiredLevel>s.Selected.Level || reward.RequiredLevel<=state.ClaimedLevelReward) continue;
                     if (!claimed.Contains(reward.ClaimId) &&
                         await TryBladeSongClaimAsync(stream,s,reward.ClaimId,reward.ClaimId)!=CharStore.BladeSongTxResult.Ok) break;

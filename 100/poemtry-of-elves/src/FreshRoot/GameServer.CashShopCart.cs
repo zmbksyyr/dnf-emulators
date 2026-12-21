@@ -47,8 +47,7 @@ public sealed partial class GameServer
     };
 
     private static int CargoStageIndex(uint commodity) => commodity switch
-    {
-        100063u => 0,
+    {        100063u => 0,
         100064u => 1,
         100065u => 2,
         100066u => 3,
@@ -269,6 +268,15 @@ public sealed partial class GameServer
         bool isExpansion = expansionIndex >= 0 && s.Selected != null;
         bool isCargo = cargoIndex >= 0 && s.Selected != null;
         bool isAvatarExpansion = avatarIndex >= 0 && s.Selected != null;
+        // Ordinary cash rows (including avatar capacity services) carry ability=255
+        // and purchase model 0/255 from the native client; only the avatar flag and
+        // an attached coupon invalidate an expansion row.
+        if (avatarIndex >= 0 && (s.Selected == null || lines[0].IsAvatar || lines[0].CouponTemplate != 0 || s.Account != s.Selected.AccountId))
+        {
+            _log.Write($"DIAG buy-cerashop64-avatar-expansion-malformed id={s.Selected?.Id} commodity={lines[0].Commodity} avatarFlag={lines[0].IsAvatar} coupon={lines[0].CouponTemplate} ability={lines[0].Ability} period={lines[0].Period} -> Rejected(20)");
+            await RejectAsync(20, lines[0].Commodity, "avatar-expansion-malformed", "avatar-expansion-malformed");
+            return;
+        }
         if (isExpansion && CharStore.GetExpansionStage(s.Selected) != expansionIndex)
         {
             _log.Write($"DIAG buy-cerashop64-expansion-stage id={s.Selected?.Id} commodity={lines[0].Commodity} stage={CharStore.GetExpansionStage(s.Selected)} want={expansionIndex} -> Rejected(20)");
@@ -320,8 +328,6 @@ public sealed partial class GameServer
         int expansionExtra = 0;
         int cargoNewStage = -1;
         int cargoNewCapacity = 0;
-        int avatarNewStage = -1;
-        int avatarNewExtra = 0;
         bool skillTreeUnlocked = false;
         bool premiumChanged = false;
         var notices = new List<CashCartNotice>();
@@ -332,7 +338,19 @@ public sealed partial class GameServer
             await RejectAsync(20,firstCommodity,"context","context");
             return;
         }
-        if (isExpansion || isCargo || isAvatarExpansion || isSkillTree)
+        int avatarExpansionNew = -1;
+        if (isAvatarExpansion)
+        {
+            var adv = _store.ExpandAvatarCapacity(s.Account, s.Selected.Id, avatarIndex, (int)total);
+            if (adv.Row == null)
+            {
+                await RejectAsync(20, firstCommodity, "avatar-expansion", "avatar-expansion");
+                return;
+            }
+            UpdateCashCartSelectedRow(s, adv.Row);
+            avatarExpansionNew = adv.NewExpansion;
+        }
+        else if (isExpansion || isCargo || isSkillTree)
         {
             var updated=_store.SetCera(s.Account,s.Selected.Id,newCera,ceraBefore);
             if(updated==null){await RejectAsync(20,firstCommodity,"wallet","wallet");return;}
@@ -355,16 +373,6 @@ public sealed partial class GameServer
                     UpdateCashCartSelectedRow(s, adv.Row);
                     cargoNewStage = adv.NewStage;
                     cargoNewCapacity = 8 + adv.NewStage * 16;
-                }
-            }
-            else if (isAvatarExpansion)
-            {
-                var adv = _store.AdvanceAvatarStage(s.Account, s.Selected.Id, avatarIndex);
-                if (adv.Row != null)
-                {
-                    UpdateCashCartSelectedRow(s, adv.Row);
-                    avatarNewStage = adv.NewStage;
-                    avatarNewExtra = adv.NewStage * 8;
                 }
             }
             else if (isSkillTree)
@@ -399,7 +407,7 @@ public sealed partial class GameServer
                 if(line.IsAvatar)
                 {
                     int idx=avatars.FindIndex(x=>x.ItemId==item && x.Period==line.Period && x.Ability==line.Ability);
-                    int slot=idx>=0?avatars[idx].Slot:CharStore.FirstFreeSlot(avatars.Select(x=>x.Slot).ToHashSet(),0,ushort.MaxValue-1);
+                    int slot=idx>=0?avatars[idx].Slot:CharStore.FirstFreeSlot(avatars.Select(x=>x.Slot).ToHashSet(),0,CharStore.GetAvatarCapacity(s.Selected)-1);
                     if(slot<0 || (idx>=0 && avatars[idx].Count>=int.MaxValue)){await RejectAsync(20,line.Commodity,"full","avatar");return;}
                     long purchased=idx>=0?avatars[idx].PurchasedAt:now;
                     count=idx>=0?avatars[idx].Count+1:1;
@@ -473,6 +481,13 @@ public sealed partial class GameServer
             await SendBasketResultsAsync(stream, s, lines.Select(l => l.Commodity).ToArray(), "buy-cerashop64-purchased");
         }
 
+        if (avatarExpansionNew >= 0)
+        {
+            _log.Write($"DIAG buy-cerashop64-avatar-expansion commodity={lines[0].Commodity} stage={avatarIndex}->{avatarIndex + 1} extra={avatarExpansionNew} capacity={CharStore.AvatarBaseCapacity + avatarExpansionNew}");
+            await SendAsync(stream, s, 0, 53, Packets.CeraWallet53(newCera), "buy-cerashop64-avatar-expansion-53");
+            await SendAvatarInventoryAsync(stream, s);
+            return;
+        }
         if (isExpansion)
         {
             _log.Write($"DIAG buy-cerashop64-expansion-granted commodity={lines[0].Commodity} stage={expansionIndex}->{expansionNewStage} extraSlots={expansionExtra}");
@@ -484,12 +499,6 @@ public sealed partial class GameServer
             _log.Write($"DIAG buy-cerashop64-cargo-granted commodity={lines[0].Commodity} stage={cargoIndex}->{cargoNewStage} capacity={cargoNewCapacity}");
             if (cargoNewStage >= 1)
                 await SendAsync(stream, s, 0, 66, Packets.CargoExpanded66((ushort)cargoNewCapacity), "buy-cerashop64-noti66-cargo-expanded");
-        }
-        else if (isAvatarExpansion)
-        {
-            _log.Write($"DIAG buy-cerashop64-avatar-granted commodity={lines[0].Commodity} stage={avatarIndex}->{avatarNewStage} extraSlots={avatarNewExtra}");
-            if (avatarNewStage >= 1)
-                await SendAsync(stream, s, 0, 66, Packets.AvatarExpanded66((ushort)avatarNewExtra), "buy-cerashop64-noti66-avatar-expanded");
         }
         else if (isSkillTree)
         {

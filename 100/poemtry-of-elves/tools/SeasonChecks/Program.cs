@@ -268,14 +268,19 @@ s = Player(1);
 await Op(681, Words(368, 1, 0, 0)); await Op(681, Words(368, 1, 1, 0));
 Check(db.GetBladeSong("elite").CharId == 1, "one per account");
 await Op(680, Words(368, 1)); await Op(680, Words(368, 1));
-Check(BladeSongShopCatalog.LevelRewards.All(r => Count(r.Items[0].Item) == 1), "18 level boxes");
+Check(BladeSongShopCatalog.LevelRewards.All(r => Count(r.Items[0].Item) == (r.RequiredLevel == 100 ? 1 : 0)), "bound at cap: one Lv100 box on replay, no retroactive levels");
+Check(CharStore.AvatarExpansionStages.Length == 45 && Enumerable.Range(0,45).All(i =>
+    CharStore.AvatarExpansionStages[i].Commodity == ExpansionCatalog.CashAvatarCommodity(i)
+    && CharStore.AvatarExpansionStages[i].Expansion == (i+1)*8), "avatar commodities");
+foreach (string legacy in new[]{"""{"avatar_expansion_stage":3}""","""{"avatar_expansion":24}""","""{"avatar_expansion":8,"avatar_expansion_stage":3}"""})
+    Check(CharStore.GetAvatarCapacity(s.Selected with { StateJson=legacy })==144,"avatar legacy capacity");
 await Enter(400002101, false);
 await Op(1421, [.. GetBytes((ushort)281), 38, 49, 255, 255]);
 Check(db.GetBladeSong("elite").Mission(15).Progress == 1, "track switch");
 Give(490025849, 5);
 foreach (uint d in new uint[] { 400002101, 400002102, 400002103, 400002104, 400002101 }) await Run(d);
 Check(Count(490025849) == 0 && db.GetBladeSong("elite").Mission(3).Progress == 5, "cards and progress");
-Pass("18 level gifts and four growth maps");
+Pass("bound at cap and four growth maps");
 s = Player(3); s.Town = 156;
 await Enter(500000003, false);
 await Enter(500000002); s.Season.Started = DateTimeOffset.UtcNow.AddSeconds(-90);
@@ -339,9 +344,12 @@ await Accept(12214); await Run(100000286); await Finish(12214);
 await Accept(12215); await Op(33, Quest(33, 12215)); await Finish(12215);
 await Accept(12216); await Run(100000287); await Finish(12216);
 await Accept(12217); await Op(33, Quest(33, 12217)); await Finish(12217);
+// The V34 special-reward table also rolls trace items, independently of event grants.
+long traceBase=Count(10315595), traceTrade=Count(10315739);
 await Run(9650); await Run(100000285); await Run(9651);
-Check(Count(10315595) == 2 && Count(10315739) == 1, "traces");
-await Buy(10315595); Check(Count(10315739) == 0 && Count(10315595) == 3, "Santorini");
+long traces=Count(10315595), trade=Count(10315739);
+Check(traces >= traceBase+2 && trade >= traceTrade+1, "traces");
+await Buy(10315595); Check(Count(10315739) == trade-1 && Count(10315595) == traces+1, "Santorini");
 await Enter(400000898, false);
 var fatigue = CharStore.GetFatigue(s.Selected);
 for (uint floor = 400000897; floor <= 400000916; floor++) await Run(floor);
@@ -379,6 +387,7 @@ await Op(681, Words(368, 1, 0, 0));
 await Op(680, Words(368, 1));
 foreach (var (gift, ticket, action) in new[] { (933, 727, 119), (935, 728, 130), (936, 729, 130), (938, 730, 122), (941, 731, 130) })
 {
+    Give(490022000 + gift, 1); // isolate ticket tests from registration level
     await Open(490022000 + gift);
     int item = 490022000 + ticket;
     Check(Count(item) == 1, "ticket in gift " + item);
@@ -391,7 +400,7 @@ foreach (var (gift, ticket, action) in new[] { (933, 727, 119), (935, 728, 130),
 }
 Check(CharStore.GetGrowType(s.Selected) == 37 && (CharStore.GetEquipSlotStat(s.Selected) & 19) == 19 &&
   new uint[] { 649, 650, 2636 }.All(q => CharStore.GetCompletedQuests(s.Selected).Contains(q)), "awaken and unlock");
-await Open(490022932);
+Give(490022932, 1); await Open(490022932);
 var badges = Count(490022512); var pots = Count(490022735);
 await Op(21, [.. Words(490022735, 1, 0, 100000775), 0]);
 Check(badges >= 1 && Count(490022512) == badges - 1 && Count(490022735) == pots + 1, "blade badge shop");
@@ -530,6 +539,7 @@ if (!args.Contains("--fast"))
     Check(s.Selected.Level == 100 && !BladeSongRestrictions.IsRestricted(s.Selected), "graduation");
     await Op(680, Words(368, 1));
     Check(db.GetBladeSong("blade").ClaimedLevelReward == 100 && Count(490022943) == 1, "level 100 last box");
+    Check(BladeSongShopCatalog.LevelRewards.All(r=>Count(r.Items[0].Item)==1), "new character earned all milestones");
     Pass($"same character level 1 to 100, post-guide runs={runs} simulated fatigue resets={refills}");
 }
 

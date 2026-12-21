@@ -62,7 +62,7 @@ public sealed partial class GameServer
         if(s.Selected==null)return;
         // Initial inventory snapshots use NOTI13, with the specialized avatar
         // expansion/count header. NOTI14 can announce an item if absent locally.
-        var rows=CharStore.GetAvatarInventory(s.Selected);
+        var rows=CharStore.GetAvatarInventory(s.Selected).OrderBy(r=>r.Slot).ToList();
         var socketMap=CharStore.GetAvatarBagSockets(s.Selected);
         var locks=CharStore.GetAvatarSortLocks(s.Selected);
         using var bytes=new MemoryStream();using var writer=new BinaryWriter(bytes);

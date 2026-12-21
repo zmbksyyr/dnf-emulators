@@ -7,30 +7,11 @@ namespace FreshRoot;
 
 public sealed partial class CharStore
 {
-    public static int GetAvatarStage(CharRow row)
-    {
-        try
-        {
-            using var doc = System.Text.Json.JsonDocument.Parse(row.StateJson);
-            if (doc.RootElement.TryGetProperty("avatar_expansion_stage", out var value) && value.ValueKind == System.Text.Json.JsonValueKind.Number)
-                return Math.Clamp(value.GetInt32(), 0, 45);
-        }
-        catch { }
-        return 0;
-    }
+    public static int GetAvatarStage(CharRow row) => GetAvatarExpansionStage(row);
 
     public static ushort GetAvatarExpansionExtraSlots(CharRow row) => (ushort)(GetAvatarStage(row) * 8);
 
-    private static string WithAvatarStage(string stateJson, int stage)
-    {
-        try
-        {
-            var obj = JsonNode.Parse(stateJson)?.AsObject() ?? new JsonObject();
-            obj["avatar_expansion_stage"] = Math.Clamp(stage, 0, 45);
-            return obj.ToJsonString();
-        }
-        catch { return stateJson; }
-    }
+    private static string WithAvatarStage(string stateJson, int stage) => WithAvatarExpansion(stateJson, Math.Clamp(stage, 0, AvatarExpansionStages.Length) * AvatarExpansionStep);
 
     public (CharRow? Row, int NewStage) AdvanceAvatarStage(string accountId, int charId, int expectedBefore)
     {

@@ -80,10 +80,13 @@ public sealed partial class CharStore
         try
         {
             using JsonDocument jsonDocument = JsonDocument.Parse(row.StateJson);
+            int stored = jsonDocument.RootElement.TryGetProperty("avatar_expansion_stage", out var stage)
+                && stage.ValueKind == JsonValueKind.Number && stage.TryGetInt32(out var count)
+                ? Math.Clamp(count, 0, AvatarExpansionStages.Length) * AvatarExpansionStep : 0;
             if (jsonDocument.RootElement.TryGetProperty("avatar_expansion", out var value) && value.ValueKind == JsonValueKind.Number)
             {
                 int extra = Math.Clamp(value.GetInt32(), 0, AvatarMaxExpansion);
-                return extra / AvatarExpansionStep * AvatarExpansionStep;
+                stored = Math.Max(stored, extra / AvatarExpansionStep * AvatarExpansionStep);
             }
             // 旧档若已有超出原生基础容量的装扮，按覆盖最大槽位的阶段向上对齐，避免升级后丢显示。
             int maxSlot = -1;
@@ -95,9 +98,9 @@ public sealed partial class CharStore
                         maxSlot = Math.Max(maxSlot, entry[0].GetInt32());
                 }
             }
-            if (maxSlot < AvatarBaseCapacity) return 0;
+            if (maxSlot < AvatarBaseCapacity) return stored;
             int needed = (int)Math.Ceiling((maxSlot - AvatarBaseCapacity + 1) / (double)AvatarExpansionStep) * AvatarExpansionStep;
-            return Math.Min(AvatarMaxExpansion, needed);
+            return Math.Clamp(needed, stored, AvatarMaxExpansion);
         }
         catch
         {
@@ -115,6 +118,7 @@ public sealed partial class CharStore
         {
             JsonObject obj = JsonNode.Parse(stateJson)?.AsObject() ?? new JsonObject();
             int extra = Math.Clamp(expansion, 0, AvatarMaxExpansion);
+            obj["avatar_expansion_stage"] = extra / AvatarExpansionStep;
             obj["avatar_expansion"] = extra / AvatarExpansionStep * AvatarExpansionStep;
             return obj.ToJsonString();
         }
@@ -134,42 +138,5 @@ public sealed partial class CharStore
         if (ceraCost <= 0 || GetAvatarExpansion(charRow) != stage.PreviousExpansion) return (Row: null, NewExpansion: -1);
         CharRow saved = CommitCharacterState(charRow, WithAvatarExpansion(charRow.StateJson, stage.Expansion), ceraCost);
         return saved == null ? (Row: null, NewExpansion: -1) : (Row: saved, NewExpansion: stage.Expansion);
-    }
-
-    // 旧版本把这些商城服务当成普通 [etc] 道具发进了背包（道具本身没有 action 无法使用）。
-    // 启动时把这些残留券按其阶段折算为装扮栏扩展并移除，修复旧存档。
-    public int RepairAvatarExpansionTickets()
-    {
-        List<int> ids;
-        lock (_gate) ids = _file.Characters.Select(c => c.Id).ToList();
-        int repaired = 0;
-        foreach (int id in ids)
-        {
-            CharRow row = FindCharacter(id);
-            if ((object)row == null) continue;
-            List<(int Slot, long ItemId, long Count)> inventory = GetInventory(row);
-            int before = GetAvatarExpansion(row);
-            int target = before;
-            bool changed = false;
-            var keep = new List<(int Slot, long ItemId, long Count)>(inventory.Count);
-            foreach (var item in inventory)
-            {
-                if (TryGetAvatarExpansionTicket(item.ItemId, out AvatarExpansionStage stage))
-                {
-                    target = Math.Max(target, stage.Expansion);
-                    changed = true;
-                }
-                else keep.Add(item);
-            }
-            if (!changed) continue;
-            string state = WithAvatarExpansion(WithInventory(row.StateJson, keep), target);
-            CharRow saved = CommitCharacterState(row, state);
-            if (saved != null)
-            {
-                repaired++;
-                _log.Write($"DIAG avatar-expansion-repair char={row.Id} extra={before}->{target} removed={inventory.Count - keep.Count}");
-            }
-        }
-        return repaired;
     }
 }
