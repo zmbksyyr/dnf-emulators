@@ -1,0 +1,10 @@
+# upstream: https://gitee.com/nnlt/dnf-gmtool.git
+# rewritten_to: 85/dnf-gmtool/
+# command: git filter-repo --strip-blobs-bigger-than 20M --to-subdirectory-filter 85/dnf-gmtool --force
+# note: new=0000000000000000000000000000000000000000 means the commit became empty after stripping blobs >20MB and was dropped
+old                                      new
+919b6f547e757e04a7f1068a9eb0dba0871c93dd 5c4af24ff4341ebad6b2475d86ba909eb42838e7
+b70c64c015248f8a6f9e9724aed92536ffcd47ed 220085f90e353b7accf47569f3035d472989ee0c
+b8da7acc365f3602bed4cf72820a62c64951bf4e 6b98eb5e0a2e541e402b81dd5cbc259d947d5337
+c8dc1aabfa04696b02bf234186b77fd25ec4702b 55b3dcab0ceac6649f9e1098b9af7aa7784af844
+e0b870fc9f924b076974f3376d555974412158fd 6611ecfeb0faa54b730bcc8d7db8ab26718e7ae7

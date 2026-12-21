@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>老唐GMTool</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="css/app.css">
+  <link rel="stylesheet" href="css/compat-miniblink.css">
+  <link rel="stylesheet" href="css/classic.css">
+  <link rel="stylesheet" href="css/minimal.css">
+  <link rel="stylesheet" href="css/ui.css">
+  <script>
+    (function () {
+      var t = "light";
+      try { if (localStorage.getItem("gm-theme-v2") === "dark") t = "dark"; } catch (e) {}
+      document.documentElement.setAttribute("data-theme", t);
+      document.documentElement.className = "theme-" + t;
+    })();
+  </script>
+  <script src="js/polyfill.js"></script>
+  <script src="js/diag.js"></script>
+</head>
+<body>
+  <div id="app">
+  <div class="shell classic" ref="shellRoot" :class="{ 'theme-light': state.theme === 'light', 'theme-dark': state.theme !== 'light' }">
+    <!-- 第一行：数据库连接栏（111 风格常驻；连上后收成一行摘要） -->
+    <header class="cl-conn">
+      <conn-bar :info="state.info" @db-connected="onDbConnected" @db-disconnected="onDbDisconnected" @open="openPage"></conn-bar>
+    </header>
+
+    <div class="cl-main">
+      <!-- 左栏：查询 + 账号表 + 角色表（右键菜单 = 全部账号 / 角色操作） -->
+      <aside class="cl-left">
+        <account-picker
+          ref="pickerRef"
+          :info="state.info"
+          :current="state.current"
+          :focus="pickerFocus"
+          @open="openPage"
+          @select-account="onSelectAccount"
+          @select-char="onSelectChar"
+          @chars-loaded="onPickerCharsLoaded"
+          @focus-done="onPickerFocusDone"
+        ></account-picker>
+      </aside>
+
+      <!-- 带上 main：app.css 里输入框配色、物品稀有度颜色等 57 条规则都挂在 .main 下 -->
+      <section class="cl-right main">
+        <char-bar :current="state.current" :row="state.currentRow" :info="state.info" @menu="openCharMenu" @login="loginCurrent" @open="openPage"></char-bar>
+
+        <nav class="cl-tabs">
+          <template v-for="(tab, idx) in tabs" :key="tab.key">
+            <span v-if="idx > 0 && tabs[idx - 1].group !== tab.group" class="cl-tab-gap"></span>
+            <button
+              type="button"
+              class="cl-tab"
+              :class="{ on: state.activeTab === tab.key, danger: tab.danger }"
+              @click="selectTab(tab)"
+            >{{ tab.title }}</button>
+          </template>
+        </nav>
+
+        <div class="cl-work" ref="workArea">
+          <main class="workspace">
+            <keep-alive :max="10">
+              <component
+                :is="activePage"
+                :info="state.info"
+                :current="state.current"
+                :focus="state.pageFocus[state.activeId] || null"
+                :picker-chars="state.pickerChars"
+                :launcher="state.launcher"
+                :sync-seq="state.launcherSyncSeq"
+                :inner-override="accountInner"
+                @open="openPage"
+                @focus-used="clearPageFocus(state.activeId)"
+                @select-char="onSelectChar"
+                @select-account="onSelectAccount"
+                @pvf-changed="onPvfChanged"
+                @db-connected="onDbConnected"
+                @db-disconnected="onDbDisconnected"
+                @launcher-changed="onLauncherChanged"
+                @save-launcher="saveLauncherSettings"
+                @reload-launcher="loadLauncherSettings"
+                @inner-changed="onInnerChanged"
+              ></component>
+            </keep-alive>
+          </main>
+        </div>
+      </section>
+    </div>
+
+    <!-- 底部：操作日志整行（111 风格），可收起成一行、拖动调高（shell.js 的 log-panel） -->
+    <log-panel></log-panel>
+  </div>
+  </div>
+
+  <script src="assets/vendor/vue.global.prod.js"></script>
+  <script src="js/ui.js"></script>
+  <script src="js/api.js"></script>
+  <script src="js/util.js"></script>
+  <script src="js/menu.js"></script>
+  <script src="js/pvf-pick.js"></script>
+  <script src="js/pages.js"></script>
+  <script src="js/pages-ops.js"></script>
+  <script src="js/pages-server.js"></script>
+  <script src="js/shell.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
