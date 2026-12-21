@@ -41,7 +41,11 @@ public interface ILocalAdventureStore
 
 public readonly record struct LocalAdventureProgress(long Experience,ulong CapsuleExperience);
 public sealed record LocalAdventureProgressCommand(long Epoch,ushort Character,long Revision,long Selection):SessionCommand;
-public sealed record LocalAdventureCommand(ushort Opcode,int Argument=0,ushort Sequence=0):SessionCommand;
+public sealed record LocalAdventureCommand(ushort Opcode,int Argument=0,ushort Sequence=0):SessionCommand
+{
+    // 小队编队/开战需要原始请求体。
+    public byte[] Payload {get;init;}=[];
+}
 public sealed record LocalAdventureReceipt(ushort Character,long Selection,ImmutableArray<LocalAdventureCommand> Recent):IModuleState;
 public sealed record LocalAdventureOutcome(bool Accepted,LocalAccountSnapshot Account,LocalAdventureProfile? Profile=null,
     LocalAssetsSnapshot? Assets=null,LocalMercenaryResult? Result=null,LocalAdventureReceipt? Receipt=null,
@@ -77,7 +81,7 @@ public sealed class LocalAdventurePlan
         }
         if(rules is null)return null;
         var state=profile.Mercenary;
-        var result=LocalMercenary.Apply(state,command.Opcode,command.Argument,checked((uint)before.Gold),now,rules);
+        var result=LocalMercenary.Apply(state,command.Opcode,command.Argument,checked((uint)before.Gold),now,rules,payload:command.Payload);
         if(result is null)return null;
         return new(profile,command,result,before with {Gold=result.Gold},null);
     }
@@ -110,7 +114,7 @@ public sealed class LocalAdventureExecutor(ILocalAdventureStore store,LocalMerce
             bool overview=request.Opcode is 1331 or 1395 or 1468;
             bool traits=request.Opcode==LocalAdventureAradRules.Opcode;
             if(request.Opcode==1395&&request.Argument!=character.Id)return Reject("Actor");
-            if(!overview&&(request.Opcode is not (1800 or 1801 or 1805 or 1406 or LocalAdventureAradRules.Opcode)
+            if(!overview&&(request.Opcode is not (1800 or 1801 or 1805 or 1406 or 1793 or 1794 or 1798 or LocalAdventureAradRules.Opcode)
                 ||!traits&&rules is null
                 ||account.Phase!=LocalEntryPhase.TownReady
                 ||channel?.Kind is LocalChannelKind.FreeDuel or LocalChannelKind.RankedDuel
