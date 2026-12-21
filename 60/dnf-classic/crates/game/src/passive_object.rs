@@ -1809,7 +1809,11 @@ impl PassiveObject {
         }
         if let Some(p) = &self.particle {
             let previous = self.motion.position;
-            let step = self.motion.step(p, now)?;
+            let step = if self.tracking.is_some() {
+                self.advance_homing_particle(now, age, delta)?
+            } else {
+                self.motion.step(p, now)?
+            };
             if step == ParticleStep::Expired {
                 return self.destroy();
             }
@@ -1877,12 +1881,15 @@ impl PassiveObject {
                 return self.destroy();
             }
         } else {
+            let rolling = self.stone_acceleration();
             for i in 0..3 {
                 let gravity = doc.under_gravity && i == 2;
                 let mut axis = crate::physics::MotionAxis {
                     position: self.motion.position[i],
                     velocity: self.motion.velocity[i],
-                    acceleration: if i == 2 {
+                    acceleration: if i == 0 {
+                        rolling
+                    } else if i == 2 {
                         self.z_acceleration.unwrap_or(if gravity {
                             crate::physics::BASE_GRAVITY
                         } else {
@@ -1909,6 +1916,10 @@ impl PassiveObject {
                     if self.blocked(other, now)? {
                         return Ok(());
                     }
+                } else if i == 0 && rolling != 0 {
+                    // 长帧跨过零速时停住，不能由减速转成反向加速。
+                    let stopped = axis.velocity.signum() != self.motion.velocity[0].signum();
+                    self.roll(if stopped { 0. } else { axis.velocity }, now)?;
                 } else {
                     self.motion.velocity[i] = axis.velocity;
                 }
@@ -1917,7 +1928,9 @@ impl PassiveObject {
         if self.face_movement && self.motion.velocity[0] != 0. {
             self.motion.right = self.motion.velocity[0] > 0.;
         }
-        self.advance_homing(age, delta);
+        if self.particle.is_none() {
+            self.advance_homing(age, delta);
+        }
         let pos = self.position();
         for (created, p) in self.created_particles.iter_mut().zip(&doc.particles) {
             if !*created && (age as u32) > p.delay as u32 {
@@ -2507,12 +2520,14 @@ impl ObjectWorld {
             width: definition.document.width,
             pass_type: definition.document.pass_type.clone(),
             passage: Default::default(),
-            // 4AC159 初始为 200。地图机关没有 4AA360 的角色父对象覆盖队伍。
-            team: definition
-                .document
-                .team
-                .filter(|&team| team != -1)
-                .or_else(|| (definition.document.trap && master.is_none()).then_some(200)),
+            // 4AD9CE 先装 OBJ 队伍，944E75 → 4AA383 再从直接父对象复制。地图物件没有这次覆盖。
+            team: if let Some(key) = master {
+                parent.and_then(|p| p.team)
+                    .or_else(|| self.scene.iter().find(|c| c.key == key)?.team)
+            } else {
+                definition.document.team.filter(|&team| team != -1)
+                    .or_else(|| definition.document.trap.then_some(200))
+            },
             tracking: None,
             indexes_created: false,
             frame_sound_played: false,

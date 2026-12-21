@@ -89,7 +89,7 @@ pub(crate) struct DungeonScene {
     pub(crate) status_hud: crate::game_ui::ActiveStatusHud,
     pub(super) materials: equipment::Materials,
     pub(crate) equipment_cool_times: dnf_game::character::equipment::EquipmentCoolTimes,
-    equipment_state: Option<dnf_game::character::state::CharacterState>,
+    equipment_state: Option<(dnf_game::character::state::CharacterState, u64)>,
     equipment_dead: bool,
     npcs: Vec<npc::FieldNpc>,
     summons: dnf_game::character::equipment_effects::summon::Summons,
@@ -822,6 +822,8 @@ impl DungeonScene {
         {
             self.skill_mp = Some(value);
         }
+        // 05 的本地回放在技能通知之后进入动作，当前帧判交前提交该次装备事件。
+        self.equipment_state_changed(active, &assets.pvf, now)?;
         // 公共指令先入队，只有成功安装拾取主体后才发 46。
         if let Some(uid) = pickup
             && active.player.runtime.action.state == dnf_game::character::state::CharacterState::PickUp
@@ -1222,6 +1224,12 @@ impl DungeonScene {
           "jump_mode":r.action.jump_mode.native_code(),
           "frame":r.resources.motions.motion_snapshot().map(|s|s.frame),"facing":r.resources.facing,
           "velocity":r.physics.axes.map(|a|a.velocity),"attack_boxes":r.resources.motions.current_attack_boxes()});
+        // 离屏检查直接读取角色采样使用的设备快照和快捷栏，不以连发计时器代替实际输入。
+        snapshot["keyboard"] = serde_json::json!({
+            "scan_codes": self.devices.primary.current_scan_codes,
+            "shortcuts_pressed": r.skill_input.shortcuts_pressed,
+            "extended_pressed": r.skill_input.extended_shortcuts_pressed,
+        });
         snapshot["status_layers"] = serde_json::json!(r.resources.statuses.layers().map(|layer|layer.path.as_str()).collect::<Vec<_>>());
         snapshot["field_npcs"] = serde_json::json!(self.npcs.iter().map(|npc| (npc.uid, npc.position, npc.end)).collect::<Vec<_>>());
         snapshot["experience_percent"] = serde_json::json!(self.status_hud.experience);
