@@ -140,6 +140,10 @@ ACK237仅共同成功字节`01`，失败`00 0000`；提交成功后按既有23�
 
 同一AF044客户端、基址0x140000000，RVA03DC38D0 `IRDCharacter::useSkill`每次创建材料列表，03DC4636调用03D27CC0检查技能所需物品；03DC46BC按来源选择03DC4708或03DC47DC调用03B28BE0，两个发送分支互斥，不是跨技能汇总。3037路径经0337A570设置`SAFE_MODE_SKIP_MOOCU_SKILL`，发送者03B291F2..03B2920D读取并清除，因此尾1不表示“在副本”。ACK消费者033A4C48读取slot/count、033A4CA1选择容器、033A4ED2调用03B1F110；后者内部混淆体未完整恢复。REA6.5.0/Ghidra12.1.4对03D27CC0定向分析成功，关键分支另与原始汇编核对。上述证据只授权已匹配的单条3037请求，不扩展其它operation2来源。
 
+## 110CN 普通融合分离（C1739）
+
+普通贴膜分离不消耗金币或材料。装备须已融合且未锁定，背包须能容纳返还物。`equipmentupgradesystem.etc` 中的 `[need item]` 和 `[refusion need item]` 分别用于融合与再融合，均不作为普通分离的费用。共用 C1739 的第 19 组星辰提炼保留原有费用与部件返还。见[配方解析](../Server/src/Serve100.Infrastructure/Resources/Client110GrowthCatalog.EquipmentBook.cs)和[分离事务](../Server/src/Serve100.Game/LocalClient110Growth.EquipmentBook.cs)。
+
 ## 装备效果材料18
 
 C18实际正文`1000000010001A0A080310EF0218DD172001200000`为list0/context0、单行operation3、槽367/模板3037/数量1/state0。成功ACK18保留operation3：`010D0000000800120708EF02100118031800`，随后N13发送已提交绝对库存；拒绝使用下节完整11字节ACK。该路径的装备来源资格和事务独立于operation1丢弃、operation2技能耗材，见[资产模块](Modules/Assets.md#装备效果材料扣除)。
