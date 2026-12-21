@@ -11,8 +11,8 @@
   dnf-60-server/  dnf-classic/
 70/          70S3A3（第三季第三章「异世界风云再起」）
   Server-70s3a3/  Launcher-70s3a3/
-85/        台服 1031 原版服务端源码重建
-  rednf/
+85/        台服 1031（原版服务端源码重建 / 配套桌面 GM 工具）
+  rednf/  dnf-gmtool/
 86/          86JP，含 S4A12（早期）与 S4A21（较完善）两代
   86JP/  86JPGMTool/  S4A12ClientPatch/  ServerS4A21/  S4A21GmTool/  S4A21ClientPatch/  DNF-Server-86-Version/
 90/          90CN「轻装上阵」S5A3
@@ -49,11 +49,12 @@
 | [`Server-70s3a3`](70/Server-70s3a3) | 服务端 | Meowmeow-creator | NA、、 · [p/11286611562](https://tieba.baidu.com/p/11286611562)《70S3A3 CN模拟端 2.0》 | 以 FG175 的 145 份源码为基线，现有 150 份开发候选 / 155 份联合修复候选，稳定区与研究区分离；楼主在 2.0 帖 Q&A 称「基本完结」，后续只修影响游戏的新 BUG，GM 工具 BUG 已修，PVF 可自定义；CI 只验证结构与编译，真人游戏验收需独立环境。 |
 | [`Launcher-70s3a3`](70/Launcher-70s3a3) | 启动器 | Meowmeow-creator | NA、、 · 2025-11-12 · [p/11188162551](https://tieba.baidu.com/p/11188162551)《70S3A3 CN模拟端源码 v0.8》 | Tauri 2 + Rust + TypeScript；一键起服、查存档账号角色、本机 GM。作者称距首版二十天修复了数百个群友汇报的 BUG，开源相对完善的单机版本，并承诺持续更新、完善组队与 PVP；起服/角色/GM 已实测，清图/自动拾取已接入但未在真实客户端验证。 |
 
-### 85 · 台服 1031（原版服务端源码重建）
+### 85 · 台服 1031（原版服务端源码重建 / 配套桌面 GM 工具）
 
 | 目录 | 组件 | 代码作者 | 贴吧作者 / 原帖 | 版本阶段与进度 |
 |---|---|---|---|---|
 | [`rednf`](85/rednf) | 服务端（源码重建） | LoyieKing | 紫烟阿夜 · 2025-10-14 · [p/11104835079](https://tieba.baidu.com/p/11104835079)《rednf - 台服服务端源码重建版，源码公开！》 | 14 个 `df_*_r` 服务由 C++ / CMake 重建，可直接替换原版 ELF；提供 Docker、MySQL 初始化、启停脚本、拍卖行机器人；运行时源自 llnut 的清风 1031。作者称 24 年挖坑、今年 6 月重启并完成，用 llnut 客户端 + PVF 玩到 35 级，仍有新 BUG 发现。`secsvr` 三件套暂无一键构建、仍用原版；CC BY-NC-SA 4.0，禁止商用。 |
+| [`dnf-gmtool`](85/dnf-gmtool) | 桌面 GM 工具（Windows） | nnlt（Gitee 城北徐公没我帅） | 贴吧原帖未定位 | 面向台服 1031 服务端的 WinForms + Miniblink（Blink 60）宿主，内嵌 Vue 3 免构建前端，直连 MySQL；.NET Framework 3.5（x86），含账号检索/改密/GM 标记/封禁、角色与背包修复、装备查询发放、NPC 商店/任务/活动配置、邮件与批量邮件、整库/单角色备份恢复、在线福利、全服搜索；自写 PVF/NPK 解析（Big5/GBK 编码识别）与增量缓存，炸角色扫描修复规则逐条移植自台服服务端源码，并带 PVF 炸弹检测；服务器页集成 SSH 终端与 SFTP 文件管理（tar 压缩传输），另有悬浮登录器与离线角色查找小工具（仅显示 85 级）；`vendor/miniblink/node.dll`（约 33 MB）与 mysql 客户端未入库，需从发布包补齐；未附 LICENSE 文件，README 声明仅用于自有/授权服务器的运维管理、请勿用于未授权环境。 |
 
 ### 86 · 86JP（S4A12 早期 / S4A21 较完善）
 
@@ -115,6 +116,6 @@
 ## 来源、许可与免责声明
 
 - 各仓库代码著作权归各自上游作者与贡献者所有，本聚合只做镜像与索引，不改变上游许可。
-- `rednf` 为 CC BY-NC-SA 4.0 禁止商用；90CN 轻装上阵项目组声明 GPLv3、完全公益、反对商用；`dnf-classic` 与 `DNF-Server-86-Version` 为 AGPL-3.0-only；`dnf-60-server` 声明仅供学习和技术交流、禁止商用；其余以各自上游 README 为准。
+- `rednf` 为 CC BY-NC-SA 4.0 禁止商用；90CN 轻装上阵项目组声明 GPLv3、完全公益、反对商用；`dnf-classic` 与 `DNF-Server-86-Version` 为 AGPL-3.0-only；`dnf-60-server` 声明仅供学习和技术交流、禁止商用；`dnf-gmtool` 未附开源许可证文件，README 声明仅用于自有/授权服务器的运维管理、请勿用于未授权环境；其余以各自上游 README 为准。
 - 仅用于开源代码保存、研究、学习，不提供官方游戏服务，不隶属于任何游戏开发商或发行商。
 - "可运行"仅表示本地能起服，不代表所有功能经过真实客户端/网络/生产数据验证；使用前请自行确认所在地法律法规与数据安全要求。
