@@ -44,7 +44,7 @@ public static class SiroccoDungeons
 
     public static readonly Lazy<SpecialDungeons.Layout[]> Layouts = new(() =>
     {
-        using var f = typeof(SiroccoDungeons).Assembly.GetManifestResourceStream("FreshRoot.sirocco-raid-layouts.json")!;
+        using var f = PvfAssetCache.Open("FreshRoot.sirocco-raid-layouts.json");
         return JsonSerializer.Deserialize<SpecialDungeons.Layout[]>(f)!;
     });
 
@@ -52,7 +52,7 @@ public static class SiroccoDungeons
 
     internal static void LoadRooms()
     {
-        using var f = typeof(SiroccoDungeons).Assembly.GetManifestResourceStream("FreshRoot.sirocco-raid-rooms.json")!;
+        using var f = PvfAssetCache.Open("FreshRoot.sirocco-raid-rooms.json");
         foreach (var r in JsonSerializer.Deserialize<SiroccoChallengeDungeons.SpecialRoom[]>(f)!)
             Packets.RegisterStartMapRoom(r.Id, r.X, r.Y, r.Monsters);
     }

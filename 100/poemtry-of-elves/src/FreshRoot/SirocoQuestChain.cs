@@ -3,12 +3,36 @@ namespace FreshRoot;
 public static class SirocoQuestChain {
  public sealed record Room(uint Id,byte X,byte Y,bool Layer);
  public sealed record Layout(uint Quest,uint Dungeon,uint First,uint Boss,uint Target,Room[] Rooms,byte Maze=255);
+ internal static readonly Lazy<HashSet<uint>> ExistingQuestIds=new(()=>{
+  var asm=typeof(SirocoQuestChain).Assembly;
+  var set=new HashSet<uint>();
+  using(var input=PvfAssetCache.Open("FreshRoot.siroco-quest-layouts.json"))
+   foreach(var l in JsonSerializer.Deserialize<Layout[]>(input)!)set.Add(l.Quest);
+  using(var gzRaw=PvfAssetCache.Open("FreshRoot.epic-quest-layouts.json.gz")){
+   if(gzRaw!=null){using var gz=new GZipStream(gzRaw,CompressionMode.Decompress);foreach(var l in JsonSerializer.Deserialize<Layout[]>(gz)!)set.Add(l.Quest);}
+  }
+  using(var sub=PvfAssetCache.Open("FreshRoot.story-sub-layouts.json"))
+   foreach(var l in JsonSerializer.Deserialize<Layout[]>(sub)!)set.Add(l.Quest);
+  return set;
+ });
+ internal static readonly Lazy<HashSet<uint>> ExistingLayoutDungeons=new(()=>{
+  var asm=typeof(SirocoQuestChain).Assembly;
+  var set=new HashSet<uint>();
+  using(var input=PvfAssetCache.Open("FreshRoot.siroco-quest-layouts.json"))
+   foreach(var l in JsonSerializer.Deserialize<Layout[]>(input)!)set.Add(l.Dungeon);
+  using(var gzRaw=PvfAssetCache.Open("FreshRoot.epic-quest-layouts.json.gz")){
+   if(gzRaw!=null){using var gz=new GZipStream(gzRaw,CompressionMode.Decompress);foreach(var l in JsonSerializer.Deserialize<Layout[]>(gz)!)set.Add(l.Dungeon);}
+  }
+  using(var sub=PvfAssetCache.Open("FreshRoot.story-sub-layouts.json"))
+   foreach(var l in JsonSerializer.Deserialize<Layout[]>(sub)!)set.Add(l.Dungeon);
+  return set;
+ });
  public static readonly Lazy<Layout[]> Layouts=new(()=>{
   var asm=typeof(SirocoQuestChain).Assembly;
-  using var input=asm.GetManifestResourceStream("FreshRoot.siroco-quest-layouts.json")!;
+  using var input=PvfAssetCache.Open("FreshRoot.siroco-quest-layouts.json");
   var main=JsonSerializer.Deserialize<Layout[]>(input)!;
   var known=main.Select(l=>l.Quest).ToHashSet();
-  using var gzRaw=asm.GetManifestResourceStream("FreshRoot.epic-quest-layouts.json.gz");
+  using var gzRaw=PvfAssetCache.Open("FreshRoot.epic-quest-layouts.json.gz");
   if(gzRaw==null)return main;
   using var gz=new GZipStream(gzRaw,CompressionMode.Decompress);
   var extra=JsonSerializer.Deserialize<Layout[]>(gz)!;
@@ -23,8 +47,17 @@ public static class SirocoQuestChain {
    var layout=layouts[hamelin];
    layouts[hamelin]=layout with { Boss=76329, Rooms=layout.Rooms.Where(r=>r.Id!=76327).ToArray() };
   }
-  using var sub=asm.GetManifestResourceStream("FreshRoot.story-sub-layouts.json")!;
+  using var sub=PvfAssetCache.Open("FreshRoot.story-sub-layouts.json");
   layouts.AddRange(JsonSerializer.Deserialize<Layout[]>(sub)!);
+  // A handmade series route takes precedence over the generic PVF layout.
+  var series=Packets.SeriesLayouts.ToArray();
+  var seriesIds=series.Select(l=>l.Quest).ToHashSet();
+  layouts.RemoveAll(l=>seriesIds.Contains(l.Quest));
+  layouts.AddRange(series);
+  foreach(var al in AutogenDungeons.StoryLayouts){
+   if(layouts.Any(l=>l.Quest==al.Quest))continue;
+   layouts.Add(new Layout(al.Quest,al.Dungeon,al.First,al.Boss,al.Target,al.Rooms.Select(r=>new Room(r.Id,r.X,r.Y,false)).ToArray(),al.Maze));
+  }
   // D94 maze 0 has two successive drops at the same coordinate.
   int cartel=layouts.FindIndex(l=>l.Quest==3600 && l.Dungeon==94);
   if(cartel>=0 && !layouts[cartel].Rooms.Any(r=>r.Id==37055)){

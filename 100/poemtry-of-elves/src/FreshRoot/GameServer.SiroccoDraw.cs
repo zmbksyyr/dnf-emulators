@@ -111,3 +111,4 @@ public sealed partial class GameServer
         foreach(var p in draw.Members.Values.Where(p=>p.RaidDraw==draw))p.RaidDraw=null;
     }
 }
+

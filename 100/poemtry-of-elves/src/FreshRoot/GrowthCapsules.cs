@@ -27,7 +27,7 @@ public sealed partial class GameServer
         await SendAsync(stream, s, 0, 37, Packets.ExpBody((byte)target, exp, (ushort)AvailableSp(s, target), (ushort)AvailableTp(s)), "use-capsule-exp37");
         await SendAsync(stream, s, 0, 2, UserInfo637For(s, 2), "use-capsule-state2");
         await SendSelfActorAsync(stream, s, TownUserInfo549For(s), "use-capsule-state2-details");
-        await SendAsync(stream, s, 0, 19, Packets.SkillInfoTown(AvailableSp(s, target), SkillList(s), CharStore.AvailableTp(s.Selected)), "use-capsule-skills19");
+        await SendAsync(stream, s, 0, 19, SkillInfoFor(s, true, AvailableSp(s, target), CharStore.AvailableTp(s.Selected)), "use-capsule-skills19");
         await SendAsync(stream, s, 0, 21, Packets.QuestList(target, QuestCatalog.Available(s.Selected)), "use-capsule-questlist21");
         await SendAsync(stream, s, 0, 561, Packets.ActiveQuestList(QuestCatalog.EffectiveAccepted(s.Selected, s.AcceptedQuests), s.Selected), "use-capsule-active561");
     }

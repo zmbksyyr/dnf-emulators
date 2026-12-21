@@ -127,9 +127,42 @@ public static class Program
 	{
 		Directory.CreateDirectory(Path.Combine(root, "state"));
 		File.WriteAllText(PidPath(root), Environment.ProcessId.ToString());
+		PvfResources.Initialize(cfg, log, root);
 		CharStore charStore = new CharStore(cfg, log, root);
 		// 点券是账号级的：启动时把同一账号下各角色的余额对齐成该账号最大值（幂等）。
 		charStore.AlignAccountCera();
+		PvfModuleCache.Initialize(cfg, log);
+		try
+		{
+			Stopwatch cacheWatch = Stopwatch.StartNew();
+			string autoReport = AutogenDungeons.Warmup();
+			int noDropCount = DungeonDropRules.Warmup();
+			int questCount = QuestCatalog.Warmup();
+			int skillCount = SkillBranches.Warmup();
+			string equipReport = EquipmentCatalog.Warmup();
+			int npcQuestCount = NpcQuests.Warmup();
+			int pastQuestCount = PastQuests.Warmup();
+			int rewardCount = QuestRewards.Warmup();
+			int shopCount = NpcShopCatalog.Warmup();
+			int emblemCount = EmblemCatalog.Warmup();
+			int enchantCount = EnchantCatalog.Warmup();
+			int giftCount = GiftCatalog.Warmup();
+			int cargoCount = AccountCargoPolicy.Warmup();
+			int growthCount = GrowthBoosterCatalog.Warmup();
+			int battlePassCount = BattlePassCatalog.Warmup();
+			int namedMonsterCount = NamedMonsterCatalog.Warmup();
+			string talismanPoolReport = CharStore.WarmupTalismanPools();
+			string runeBoxReport = RuneBoxCatalog.Warmup();
+			string specialRewardReport = SpecialRewardCatalog.Warmup()+" "+SpecialRewardCatalog.BuildReport;
+			string bossDropReport = BossDropCatalog.Warmup()+" "+BossDropCatalog.BuildReport;
+			string assetReport = PvfAssetCache.WarmupAll();
+			log.Write($"DIAG pvf-cache warmup autogen=[{autoReport}] noDrop={noDropCount} quests={questCount} skills={skillCount} equip=[{equipReport}] npcQuests={npcQuestCount} pastQuests={pastQuestCount} rewards={rewardCount} shops={shopCount} emblems={emblemCount} enchants={enchantCount} gifts={giftCount} cargoPolicy={cargoCount} growth={growthCount} battlePass={battlePassCount} namedMonsters={namedMonsterCount} talisman=[{talismanPoolReport}] runeBoxes=[{runeBoxReport}] specialRewards=[{specialRewardReport}] bossDrops=[{bossDropReport}] {assetReport} ms={cacheWatch.ElapsedMilliseconds}");
+		}
+		catch (Exception ex)
+		{
+			log.Write($"DIAG pvf-cache warmup-failed reason=\"{ex.Message}\"");
+		}
+		PvfResources.ReleaseArchive();
 		ChannelTable channelTable = ChannelTable.Load(Path.Combine(root, cfg.ChannelScriptPath), log);
 		log.Write($"freshroot starting backend={charStore.Backend} channels={channelTable.Channels.Count} endpoints={channelTable.Endpoints.Count} channelPort={cfg.ChannelPort} gamePort={cfg.GamePort} public={cfg.PublicAddress}");
 		TcpListener channelListener = new TcpListener(IPAddress.Any, cfg.ChannelPort);

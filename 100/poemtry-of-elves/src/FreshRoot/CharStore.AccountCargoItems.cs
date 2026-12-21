@@ -1,7 +1,6 @@
 ﻿using System;using System.IO;using System.Linq;using System.Collections.Generic;using System.Text.Json;using System.Text.Json.Nodes;using System.IO.Compression;using System.Threading.Tasks;using Npgsql;
 namespace FreshRoot;
-public static class AccountCargoPolicy {
- private static readonly Lazy<Dictionary<long,string>> Attach=new(()=>{using var f=typeof(AccountCargoPolicy).Assembly.GetManifestResourceStream("FreshRoot.account-cargo-policy.json.gz");using var z=new GZipStream(f,CompressionMode.Decompress);return JsonSerializer.Deserialize<Dictionary<long,string>>(z);});
+public static partial class AccountCargoPolicy {
  public static bool Allows(long item,bool unsealed){var attach=Attach.Value.GetValueOrDefault(item);return attach is "[trade]" or "[free]" or "[account]" or "[trade limit]" or "[trade limit] 1" || !unsealed&&attach is "[sealing]" or "[sealing trade]";}
 }
 public sealed partial class CharStore {
@@ -12,10 +11,18 @@ public sealed partial class CharStore {
  }
  private static void ReplaceCargoAttributes(JsonObject target,JsonObject source){foreach(string key in CargoAttributes){var attrs=target[key] as JsonObject??new JsonObject();foreach(string old in attrs.Select(x=>x.Key).Where(k=>int.TryParse(k,out int n)&&n>=131072&&n<196608).ToArray())attrs.Remove(old);if(source[key] is JsonObject saved)foreach(var pair in saved)if(int.TryParse(pair.Key,out int n)&&n>=131072&&n<196608)attrs[pair.Key]=pair.Value?.DeepClone();target[key]=attrs;}}
  public static CharRow AccountCargoVirtual(CharRow row,JsonObject snapshot){var state=JsonNode.Parse(row.StateJson)!.AsObject();state["personal_cargo_items"]=snapshot["Items"]?.DeepClone()??new JsonArray();ReplaceCargoAttributes(state,snapshot["Attributes"] as JsonObject??new JsonObject());return row with{StateJson=state.ToJsonString()};}
- public (CharRow Row,int Slot) MoveAccountCargo(CharRow expected,bool deposit,int source,int target,uint count,long item){
+ public (CharRow Row,int Slot) MoveAccountCargo(CharRow expected,bool deposit,int source,int target,uint count,long item,bool transport=false){
   if(expected==null)return(null,0);var snapshot=AccountCargoSnapshot(expected.AccountId);int capacity=snapshot["Capacity"]?.GetValue<int>()??0;if(capacity<=0)return(null,0);
-  if(deposit&&(!AccountCargoPolicy.Allows(item,GetUnsealed(expected).ContainsKey(source))||source<=1))return(null,0);
-  var virtualRow=AccountCargoVirtual(expected,snapshot);var plan=PlanPersonalCargo(virtualRow,deposit,source,target,count,item,capacity);if(plan.State==null)return(null,0);
+  // V34 cargo transport stone 4059 lists exactly the thirteen permanent charms below.
+  if(transport && (!deposit || count!=1 || source is <9 or >64 || item is <400360013 or >400360025))return(null,0);
+  if(!transport&&deposit&&(!AccountCargoPolicy.Allows(item,GetUnsealed(expected).ContainsKey(source))||source<=1))return(null,0);
+  var virtualRow=AccountCargoVirtual(expected,snapshot);
+  if(transport){
+   var inventory=GetInventory(virtualRow);
+   if(!BladeSongConsume(inventory,490710936,1,new()))return(null,0);
+   virtualRow=virtualRow with{StateJson=WithInventory(virtualRow.StateJson,inventory)};
+  }
+  var plan=PlanPersonalCargo(virtualRow,deposit,source,target,count,item,capacity);if(plan.State==null)return(null,0);
   var state=JsonNode.Parse(plan.State)!.AsObject();var next=(JsonObject)snapshot.DeepClone();next["Items"]=state["personal_cargo_items"]!.DeepClone();var attributes=new JsonObject();
   foreach(string key in CargoAttributes){var selected=new JsonObject();if(state[key] is JsonObject all)foreach(var pair in all)if(int.TryParse(pair.Key,out int n)&&n>=131072&&n<196608)selected[pair.Key]=pair.Value?.DeepClone();attributes[key]=selected;}next["Attributes"]=attributes;
   var original=JsonNode.Parse(expected.StateJson)!.AsObject();if(original["personal_cargo_items"]==null)state.Remove("personal_cargo_items");else state["personal_cargo_items"]=original["personal_cargo_items"]!.DeepClone();ReplaceCargoAttributes(state,original);

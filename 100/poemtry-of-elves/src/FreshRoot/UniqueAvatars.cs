@@ -11,7 +11,7 @@ public static class UniqueAvatars
     public static readonly IReadOnlyDictionary<long,Part> Parts = Load();
     private static Dictionary<long,Part> Load()
     {
-        using var stream=typeof(UniqueAvatars).Assembly.GetManifestResourceStream("FreshRoot.unique-avatars.json")!;
+        using var stream=PvfAssetCache.Open("FreshRoot.unique-avatars.json");
         return JsonSerializer.Deserialize<Dictionary<long,Part>>(stream)!;
     }
 

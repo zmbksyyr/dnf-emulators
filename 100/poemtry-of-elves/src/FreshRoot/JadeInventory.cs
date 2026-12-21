@@ -302,22 +302,31 @@ public sealed partial class GameServer
             await SendAsync(stream, session, 0, 13, JadeInventory.CompassBag(session.Selected), "compass-list48");
     }
 
-    private (CharRow? Row, int Slot, long NewCount, bool IsNew) ClaimAuctionItem(string account, int id, AuctionMailItem item)
+    private (CharRow? Row, int Slot, long NewCount, bool IsNew, bool TitleBookChanged) ClaimAuctionItem(string account, int id, AuctionMailItem item)
     {
         if (JadeInventory.IsJade(item.ItemId))
         {
-            if (item.Count != 1) return (null, -1, 0, false);
+            if (item.Count != 1) return (null, -1, 0, false, false);
             var raw = item.RawItem ?? JadeInventory.Create(item.ItemId, 15);
             var row = _store.AddJadeItem(account, id, item.ItemId, raw);
-            return (row, -1, row == null ? 0 : 1, row != null);
+            return (row, -1, row == null ? 0 : 1, row != null, false);
         }
         if (JadeInventory.IsCompass(item.ItemId))
         {
-            if (item.Count != 1) return (null, -1, 0, false);
+            if (item.Count != 1) return (null, -1, 0, false, false);
             var raw = item.RawItem ?? JadeInventory.CreateCompass(item.ItemId);
             var row = _store.AddCompassItem(account, id, item.ItemId, raw);
-            return (row, -1, row == null ? 0 : 1, row != null);
+            return (row, -1, row == null ? 0 : 1, row != null, false);
         }
-        return _store.AddInventoryItem(account, id, item.ItemId, item.Count);
+        // Titles go straight into their etc/titlebook.etc slot instead of the
+        // ordinary bag; an already owned title claims as a no-op without dupe.
+        if (item.Count == 1 && CharStore.WornSlotForEquipment(item.ItemId) == 17 &&
+            TitleBookCatalog.TryFindItem(item.ItemId, out int tbCategory, out int tbIndex))
+        {
+            var row = _store.AddTitleBookItem(account, id, item.ItemId, tbCategory, tbIndex, out bool bookChanged);
+            return (row, -1, row == null ? 0 : 1, bookChanged, bookChanged);
+        }
+        var add = _store.AddInventoryItem(account, id, item.ItemId, item.Count);
+        return (add.Row, add.Slot, add.NewCount, add.IsNew, false);
     }
 }

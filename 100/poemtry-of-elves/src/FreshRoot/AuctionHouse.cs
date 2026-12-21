@@ -133,6 +133,10 @@ public sealed partial class GameServer
     // 里的 Mails 仅作旧版兼容，加载时以 mails.json 为准。
     private string MailFilePath() => Path.Combine(_store.StateDir, "mails.json");
 
+    // 客户端邮件详情弹窗只有 10 个附件控件（DNF.exe 遍历固定 10 格，超出后取到空控件指针闪退），
+    // 所以单封邮件附件数硬上限 10；超出的邮件加载时自动拆成多封。
+    private const int MailMaxAttachments = 10;
+
     private void SaveMailboxState(AuctionState st)
     {
         try
@@ -143,6 +147,45 @@ public sealed partial class GameServer
             File.Move(tmp, path, true);
         }
         catch (Exception ex) { _log.Write($"DIAG mailbox-save-failed err={ex.Message}"); }
+    }
+
+    // 把附件超过 MailMaxAttachments 的邮件按每封最多 10 个拆开；第一封沿用原 MailId，
+    // 其余封分配新 Id。原邮件的金币/点券和已领标记归第一封，物品按原顺序切块、保留已领标记。
+    private bool SplitOversizedMails(AuctionState st)
+    {
+        bool changed = false;
+        var result = new List<AuctionMail>(st.Mails.Count);
+        foreach (var m in st.Mails)
+        {
+            if (m.Items.Count <= MailMaxAttachments) { result.Add(m); continue; }
+            changed = true;
+            var chunks = m.Items.Chunk(MailMaxAttachments).ToArray();
+            for (int c = 0; c < chunks.Length; c++)
+            {
+                var mail = new AuctionMail
+                {
+                    Id = c == 0 ? m.Id : st.NextId++,
+                    ToCharId = m.ToCharId,
+                    ToAccount = m.ToAccount,
+                    Sender = m.Sender,
+                    Title = $"{m.Title}（第{c + 1}/{chunks.Length}封）",
+                    Body = $"{m.Body}（附件较多已分为 {chunks.Length} 封发送，本封为第 {c + 1} 封，共 {chunks[c].Length} 个附件。）",
+                    Gold = c == 0 ? m.Gold : 0,
+                    Cera = c == 0 ? m.Cera : 0,
+                    Items = chunks[c].ToList(),
+                    CreatedAt = m.CreatedAt + c,
+                    ExpiresAt = m.ExpiresAt,
+                    Read = m.Read,
+                    Claimed = m.Claimed,
+                    GoldClaimed = c == 0 ? m.GoldClaimed : true,
+                    Saved = m.Saved,
+                };
+                result.Add(mail);
+            }
+            _log.Write($"DIAG mailbox-split mailId={m.Id} char={m.ToCharId} attachments={m.Items.Count} into={chunks.Length}");
+        }
+        if (changed) st.Mails = result;
+        return changed;
     }
 
     private async Task<AuctionState> EnsureAuctionStateAsync()
@@ -166,7 +209,9 @@ public sealed partial class GameServer
                     st.Mails = JsonSerializer.Deserialize<List<AuctionMail>>(await File.ReadAllTextAsync(MailFilePath())) ?? st.Mails;
             }
             catch (Exception ex) { _log.Write($"DIAG mailbox-load-failed err={ex.Message}"); }
-            if (st.NextId < 1) st.NextId = 1;
+            // The mailbox snapshot may be newer than the auction counter after a split.
+            st.NextId = Math.Max(st.NextId, checked(st.Mails.Select(m=>m.Id).DefaultIfEmpty(0UL).Max()+1));
+            if (SplitOversizedMails(st)) SaveMailboxState(st);
             if (st.BotGoldPool <= 0 && st.BotListedCount == 0 && st.BotBoughtCount == 0) st.BotGoldPool = AuctionBotPoolStart;
             // Retire only obsolete, unbid system templates absent from the current catalog.
             st.Listings.RemoveAll(l=>l.IsBot && l.TopBidderCharId==0 && l.TopBidPrice==0 &&
@@ -6934,6 +6979,8 @@ public sealed partial class GameServer
         };
         if (items != null) foreach (var (id, c) in items) mail.Items.Add(new AuctionMailItem { ItemId = id, Count = c, RawItem = rawItem != null ? (byte[])rawItem.Clone() : MiangAuction.Handles(id) ? MiangAuction.Roll(id) : null });
         st.Mails.Add(mail);
+        if (mail.Items.Count > MailMaxAttachments && SplitOversizedMails(st))
+            mail = st.Mails.Single(m=>m.Id==mail.Id);
         SaveAuctionState(st);
         _log.Write($"DIAG auction-mail to={toCharId} mailId={mail.Id} sender={sender} gold={gold} cera={cera} items={mail.Items.Count} title={title}");
         return mail;
@@ -7117,7 +7164,8 @@ public sealed partial class GameServer
         BitConverter.GetBytes(l.IsConsignment ? (uint)l.CeraAmount : l.TotalPrice).CopyTo(record,16);
         // Keep the unverified optional item attributes zeroed.
         BitConverter.GetBytes((uint)l.ItemId).CopyTo(record, 0x1b);
-        BitConverter.GetBytes((uint)Math.Clamp(l.Count, 1L, uint.MaxValue)).CopyTo(record, 0x20);
+        // 数量偏移原写成 0x20（+7），比标准物品行布局（+6）多错一位，客户端读到的数量是原值的 256 倍。
+        BitConverter.GetBytes((uint)Math.Clamp(l.Count, 1L, uint.MaxValue)).CopyTo(record, 0x1f);
         if(MiangAuction.Handles(l.ItemId) && MiangAuction.CanSell(l.ItemId,l.RawItem))
             JadeInventory.AuctionFields(record,l.RawItem);
         w.AddRange(record);
@@ -7292,7 +7340,12 @@ public sealed partial class GameServer
         var list = new List<(uint, uint)>();
         int rarity = EquipmentMetadata.Rarity(itemId);
         known = rarity >= 0;
-        list.Add((3037u, (uint)rnd.Next(5, 11)));
+        // Local epic rule using the PVF sell price and disjoint.etc base 150,
+        // rarity 4 multiplier 1.8. Keep the existing roll for other rarities
+        // and for templates without a positive sale price.
+        int sell = rarity == 4 ? EquipmentMetadata.SellPrice(itemId) : -1;
+        uint cubes = sell > 0 ? (uint)Math.Max(1L, (long)sell * 18 / 1500) : (uint)rnd.Next(5, 11);
+        list.Add((3037u, cubes));
         int level = EquipmentMetadata.Level(itemId);
         switch (rarity)
         {
@@ -7371,6 +7424,12 @@ public sealed partial class GameServer
             await SendAsync(stream,s,1,op,Packets.Fail(20),"shop-closed235");return;
         }
         var committed=_store.CommitDisassembly(row0,slots,planned,personal,provider,guest?visit.Fee:0);if(committed.Row==null){await SendAsync(stream,s,1,op,Packets.Fail(20),"disjoint-transaction-rejected");return;}ApplyTicketRow(s,committed.Row);var rewards=committed.Rewards;
+        if(Activities.Active(Festival.Explore)||Activities.Active(Festival.Tiger)){
+            var progress=_store.GetSeason(s.Account);progress.Reset(DateTimeOffset.UtcNow);
+            if(Activities.Active(Festival.Explore))Festival.Milestone(progress,"disjoint",slots.Count,1);
+            if(Activities.Active(Festival.Tiger))Festival.Bump(progress,"fest/disjoint",slots.Count);
+            await CommitSeasonAsync(stream,s,progress);
+        }
         var machineRow=committed.Row;
         if(guest){
             machineRow=_store.FindCharacter(toolSlot);
@@ -8398,6 +8457,7 @@ public sealed partial class GameServer
         long now = AuctionNow();
         await _auctionLock.WaitAsync();
         CharRow? after = null;
+        bool titleBookChanged = false;
         var claimed = new List<(ulong MailId, ulong ClaimId)>();
         try
         {
@@ -8424,6 +8484,7 @@ public sealed partial class GameServer
                             break;
                         }
                         tmpAll = add.Row;
+                        titleBookChanged |= add.TitleBookChanged;
                         it.Claimed = true;
                     }
                     if (!okAll) continue;
@@ -8449,6 +8510,7 @@ public sealed partial class GameServer
                     continue;
                 }
                 after = addOne.Row;
+                titleBookChanged |= addOne.TitleBookChanged;
                 item.Claimed = true;
                 if (idx == 0 && !m.GoldClaimed && (m.Gold > 0 || m.Cera > 0))
                 {
@@ -8492,7 +8554,8 @@ public sealed partial class GameServer
             await SendItemMain13Async(stream, s);
             await SendJadesAsync(stream,s);
             await SendCompassesAsync(stream,s);
-            _log.Write($"DIAG fix3b-mail-refresh char={charId} claimed={claimed.Count}");
+            if (titleBookChanged) await SendTitleBookAsync(stream, s, "mail-titlebook358");
+            _log.Write($"DIAG fix3b-mail-refresh char={charId} claimed={claimed.Count} titlebook={titleBookChanged}");
         }
     }
 

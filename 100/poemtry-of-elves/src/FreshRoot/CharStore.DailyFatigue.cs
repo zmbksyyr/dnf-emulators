@@ -20,6 +20,7 @@ public sealed partial class CharStore
         // Legacy states without a reset date keep their saved balance on migration.
         // Only a known older date authorizes a daily refill.
         if(previous!=null||json["fatigue"]==null)json["fatigue"]=limit;
+        if(previous!=null)QuestSeries.ResetDaily(json);
         json["fatigue_day"]=today;return json.ToJsonString();
     }
     public CharRow RefreshDailyFatigue(CharRow expected,DateTimeOffset now)
@@ -40,6 +41,9 @@ public sealed partial class GameServer
         if(updated==null||updated.StateJson==s.Selected.StateJson)return;
         s.Selected=updated;int at=s.Roster.FindIndex(c=>c.Id==updated.Id);if(at>=0)s.Roster[at]=updated;
         await SendAsync(stream,s,0,36,FatiguePacketFor(s),"daily-fatigue-reset");
+        await SendAsync(stream,s,0,342,QuestCatalog.Completed(updated),"daily-completed342",compressed:true);
+        await SendAsync(stream,s,0,561,Packets.ActiveQuestList(s.AcceptedQuests,updated),"daily-progress561");
+        await SendAsync(stream,s,0,21,Packets.QuestList(updated.Level,QuestCatalog.Available(updated)),"daily-available21");
     }
 }
 

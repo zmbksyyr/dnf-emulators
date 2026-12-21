@@ -6,8 +6,10 @@ namespace FreshRoot;
 public static class QuestCollectionDrops {
  public sealed record Definition(uint Id,int[] Requirements,int[] Dungeons,int[][] Rules);
  private static readonly Lazy<Dictionary<uint,Definition>> Catalog=new(()=>{
-  var asm=typeof(QuestCollectionDrops).Assembly;using var file=asm.GetManifestResourceStream(asm.GetManifestResourceNames().Single(n=>n.EndsWith("quest-collection-drops.json")));
+  var asm=typeof(QuestCollectionDrops).Assembly;using var file=PvfAssetCache.Open("FreshRoot.quest-collection-drops.json");
   var entries=JsonSerializer.Deserialize<Definition[]>(file).ToDictionary(q=>q.Id);
+  foreach(var (id,r) in QuestSeries.Catalog)
+   if(r.Mode=="collect")entries.TryAdd(id,new Definition(id,r.Args,r.Dungeons,r.Rules));
   foreach(var (id,item,count) in ExpertJobs.Collections)
    entries[id]=new Definition(id,new[]{item,count},Array.Empty<int>(),Array.Empty<int[]>());
   entries[3473]=new Definition(3473,new[]{(int)CharStore.DestructionFragment,3},Array.Empty<int>(),Array.Empty<int[]>());

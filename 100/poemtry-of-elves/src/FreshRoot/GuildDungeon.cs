@@ -16,7 +16,7 @@ public static class GuildDungeon
     public record Rules(SpecialDungeons.Layout[] Layouts,Dictionary<uint,int[][]> Rooms,
         Dictionary<int,Doll> Dolls,Dictionary<uint,Dictionary<int,Dictionary<string,string[]>>> Cards,HashSet<int> BeadItems);
     public static readonly Lazy<Rules> Catalog=new(()=>{
-        using var file=typeof(GuildDungeon).Assembly.GetManifestResourceStream("FreshRoot.guild-workshop.json.gz")!;
+        using var file=PvfAssetCache.Open("FreshRoot.guild-workshop.json.gz");
         using var gzip=new GZipStream(file,CompressionMode.Decompress);
         return JsonSerializer.Deserialize<Rules>(gzip)!;
     });

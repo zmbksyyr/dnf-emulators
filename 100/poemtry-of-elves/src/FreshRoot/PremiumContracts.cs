@@ -56,14 +56,24 @@ public sealed partial class CharStore {
   return CommitCharacterState(expected,WithServiceUsage(expected.StateJson,slot,(byte)Math.Min(255,usage[slot]+1),now));
  }
  public Dictionary<byte,long> PremiumExpirations(string account){
-  try{using var c=new NpgsqlConnection(_cfg.ConnectionString);c.Open();using var q=new NpgsqlCommand("SELECT body FROM settings WHERE account_id=@a AND kind=10003",c);q.Parameters.AddWithValue("a",account);return q.ExecuteScalar() is byte[] bytes?JsonSerializer.Deserialize<Dictionary<byte,long>>(bytes):new();}
-  catch(Exception e){_log.Write("postgres premium-expirations failed: "+e.Message);return new();}
+  if(!PostgresUp){lock(_gate)return new(_file.PremiumExpirations.GetValueOrDefault(account)??new());}
+  using var c=new NpgsqlConnection(_cfg.ConnectionString);c.Open();using var q=new NpgsqlCommand("SELECT body FROM settings WHERE account_id=@a AND kind=10003",c);q.Parameters.AddWithValue("a",account);return q.ExecuteScalar() is byte[] bytes?JsonSerializer.Deserialize<Dictionary<byte,long>>(bytes):new();
  }
- private CharRow CommitPremiumGift(CharRow expected,string state,IEnumerable<GiftCatalog.Reward> rewards,int cost=0){
+ private CharRow CommitPremiumGift(CharRow expected,string state,IEnumerable<GiftCatalog.Reward> rewards,int cost=0,bool kingPack=false){
+  // Commodity 105773: account purchase window, server-only key outside the service and contract ranges.
+  Dictionary<byte,long> ApplyOrder(Dictionary<byte,long> old){
+   const byte kingPackReset=250;
+   var now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+   if(kingPack && old.GetValueOrDefault(kingPackReset)>now)return null;
+   var result=PremiumContracts.Extend(old,rewards,now);
+   if(kingPack)result[kingPackReset]=((now+7200)/86400+1)*86400-7200; // 06:00 CN
+   return result;
+ }
+  if(!PostgresUp){lock(_gate){var old=_file.PremiumExpirations.GetValueOrDefault(expected.AccountId);var order=ApplyOrder(old??new());if(order==null)return null;_file.PremiumExpirations[expected.AccountId]=order;var saved=CommitCharacterState(expected,state,cost);if(saved==null){if(old==null)_file.PremiumExpirations.Remove(expected.AccountId);else _file.PremiumExpirations[expected.AccountId]=old;}return saved;}}
   try{using var c=new NpgsqlConnection(_cfg.ConnectionString);c.Open();using var tx=c.BeginTransaction();using(var guard=new NpgsqlCommand("SELECT id FROM accounts WHERE id=@a FOR UPDATE",c,tx)){guard.Parameters.AddWithValue("a",expected.AccountId);if(guard.ExecuteScalar()==null)return null;}
    Dictionary<byte,long> old;using(var read=new NpgsqlCommand("SELECT body FROM settings WHERE account_id=@a AND kind=10003",c,tx)){read.Parameters.AddWithValue("a",expected.AccountId);old=read.ExecuteScalar() is byte[] bytes?JsonSerializer.Deserialize<Dictionary<byte,long>>(bytes):new();}
    using(var write=new NpgsqlCommand("UPDATE characters SET state_json=@n,revision=revision+1 WHERE id=@id AND account_id=@a AND state_json=@old",c,tx)){write.Parameters.AddWithValue("n",state);write.Parameters.AddWithValue("id",expected.Id);write.Parameters.AddWithValue("a",expected.AccountId);write.Parameters.AddWithValue("old",expected.StateJson);if(write.ExecuteNonQuery()!=1)return null;}
-   var next=PremiumContracts.Extend(old,rewards,DateTimeOffset.UtcNow.ToUnixTimeSeconds());using(var save=new NpgsqlCommand("INSERT INTO settings(account_id,kind,body) VALUES(@a,10003,@b) ON CONFLICT(account_id,kind) DO UPDATE SET body=excluded.body",c,tx)){save.Parameters.AddWithValue("a",expected.AccountId);save.Parameters.AddWithValue("b",JsonSerializer.SerializeToUtf8Bytes(next));save.ExecuteNonQuery();}if(cost>0)DebitInTransaction(c,tx,expected.AccountId,cost);tx.Commit();return expected with{StateJson=state};
+   var next=ApplyOrder(old);if(next==null)return null;using(var save=new NpgsqlCommand("INSERT INTO settings(account_id,kind,body) VALUES(@a,10003,@b) ON CONFLICT(account_id,kind) DO UPDATE SET body=excluded.body",c,tx)){save.Parameters.AddWithValue("a",expected.AccountId);save.Parameters.AddWithValue("b",JsonSerializer.SerializeToUtf8Bytes(next));save.ExecuteNonQuery();}if(cost>0)DebitInTransaction(c,tx,expected.AccountId,cost);tx.Commit();return expected with{StateJson=state};
   }catch(Exception e){_log.Write("DIAG premium gift rejected "+e.Message);return null;}
  }
  // 同时保存契约消耗和账号权益期限。

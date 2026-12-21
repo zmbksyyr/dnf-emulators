@@ -30,28 +30,21 @@ public static class RepairCatalog
 
 	// (Price, Grade, Maximum) —— .equ 实测值。称号（400330435）无 [durability]，不可修，不在表内。
 	// 101011020 太刀 / 100160672 护肩 / 100060745 上衣 / 100210696 腰带 / 100110732 下装 / 100260712 鞋。
-    private static readonly Dictionary<int,(int Price,int Grade,int Maximum)> Rules=LoadRules();
-    private static Dictionary<int,(int Price,int Grade,int Maximum)> LoadRules(){
-        var asm=typeof(RepairCatalog).Assembly;
-        using var input=asm.GetManifestResourceStream("FreshRoot.equipment-repair.json")!;
-        return System.Text.Json.JsonSerializer.Deserialize<Dictionary<int,int[]>>(input)!
-            .ToDictionary(pair=>pair.Key,pair=>(pair.Value[0],pair.Value[1],pair.Value[2]));
-    }
-
+    // 修理规则统一经 EquipmentCatalog 从 PVF 解析并缓存。
 	public static (int Price, int Grade, int Maximum)? Rule(int itemId)
 	{
-		return Rules.TryGetValue(itemId, out var r) ? r : null;
+		return EquipmentCatalog.Repair.TryGetValue(itemId, out var r) ? (r[0], r[1], r[2]) : null;
 	}
 
 	// 耐久上限（PVF [durability]）；未知/不可修返回 0。
 	public static int MaxDurability(int itemId)
 	{
-		return Rules.TryGetValue(itemId, out var r) ? r.Maximum : 0;
+		return EquipmentCatalog.Repair.TryGetValue(itemId, out var r) ? r[2] : 0;
 	}
 
 	public static bool IsRepairable(int itemId)
 	{
-		return Rules.ContainsKey(itemId);
+		return EquipmentCatalog.Repair.ContainsKey(itemId);
 	}
 
 	// S100 Cost：(Price*(Grade+5)/10) * rate / Maximum * (Maximum-current)

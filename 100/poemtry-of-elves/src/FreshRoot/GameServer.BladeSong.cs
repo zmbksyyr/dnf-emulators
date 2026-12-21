@@ -25,15 +25,7 @@ public sealed partial class GameServer
     // 做到幂等（见 HandleBladeSongRewardAsync）。
     private readonly SemaphoreSlim _bladeSongClaimGate = new(1, 1);
 
-    private bool BladeSongOpen()
-    {
-        var snapshot = Activities.Read();
-        var e = snapshot.Events.FirstOrDefault(e => e.Id == BladeSongActivityId);
-        var now = DateTimeOffset.UtcNow;
-        return snapshot.MasterEnabled && e != null && e.Enabled
-            && (e.StartUtc == null || now >= e.StartUtc)
-            && (e.EndUtc == null || now < e.EndUtc);
-    }
+    private bool BladeSongOpen() => Activities.Active(BladeSongActivityId);
 
     private static bool IsBladeSongChar(CharRow row)
         => row != null && row.Job == BladeSongJob
@@ -62,7 +54,7 @@ public sealed partial class GameServer
         }
         var state = _store.GetBladeSong(s.Account);
         int index = state.CharId == 0 ? -1 : s.Roster.FindIndex(c => c.Id == state.CharId);
-        body[0] = (byte)(state.FirstRewardSent ? 1 : 0);
+        body[0] = 1; // No Growth Booster first-login item on the Blade Song channel.
         if (index >= 0)
         {
             body[1] = 1;
@@ -84,7 +76,8 @@ public sealed partial class GameServer
         var info = new byte[43];
         info[0] = (byte)(participating ? 1 : 0);
         BitConverter.GetBytes((ushort)(participating ? state.ClaimedLevelReward : 0)).CopyTo(info, 1);
-        info[4] = (byte)(participating && state.InfoFirstPending ? 0 : 1);
+        // V34 uses zero to open the Growth Booster login window, even for Blade Song.
+        info[4] = 1;
         info[10] = (byte)(state.GuidePreference ? 1 : 0);
         await SendAsync(stream, s, 0, 1589, info, "blade-song-info1589");
 
@@ -106,10 +99,12 @@ public sealed partial class GameServer
     // 活动关着或不是当前在线角色就不发新包）。
     private async Task PublishBladeSongAsync(Stream stream, GameSession s)
     {
-        if (!CurrentPlayer(s) || !BladeSongOpen()) return;
+        if (!CurrentPlayer(s) || PrimaryLevelupActivity(s) != LevelupActivity.BladeSong) return;
         var state = _store.GetBladeSong(s.Account);
         if (s.Selected.Id == state.CharId && state.CharId != 0)
         {
+            if (!BladeSongRestrictions.IsBladeSongChar(s.Selected) && _store.MarkBladeSongChar(s.Selected) is {} marked)
+                ApplyTicketRow(s,marked);
             RefreshBladeSongProgress(state, s.Selected);
             if (state.InfoFirstPending)
             {
@@ -125,33 +120,42 @@ public sealed partial class GameServer
         await SendBladeSongInfoAsync(stream, s, state);
     }
 
-    // 只从角色现有状态推导语义明确的进度，只增不减：
-    // - character levelup（任务 17）：进度 = 角色等级；
-    // - character awakening：条件是觉醒阶（1/2/3），grow 高 4 位达到即 1；
-    // - clear quest：条件是任务 id，已完成列表里有即 1；
-    // - clear mission：条件是子任务 index，进度 = 已达标子任务数。
-    // 其余类型（dungeon clear / clear raid / daily login / equip item /
-    // use awakening skill / set switching skill / clear proper dungeon）
-    // 需要打本/登录/操作事件钩子，本线不做，进度保持存档值（缺口，
-    // 等地下城线和事件钩子接进来时由它们增进度）。每日/每周重置
-    // （reset type 1/2）的日界线原文没写，当前不重置（缺口）。
-    private static void RefreshBladeSongProgress(CharStore.BladeSongState state, CharRow row)
+    internal static void RefreshBladeSongProgress(CharStore.BladeSongState state, CharRow row,
+        DateTimeOffset? clock=null, uint dungeon=0, int raid=0, int cast=0)
     {
-        if (row == null) return;
-        int stage = CharStore.GetGrowType(row) >> 4;
-        var completed = CharStore.GetCompletedQuests(row).ToHashSet();
+        if (row==null || row.Id!=state.CharId || row.AccountId!=state.AccountId || !IsBladeSongChar(row)) return;
+        var now=clock??DateTimeOffset.UtcNow;
+        var day=CharStore.FatigueDay(now);
+        var week=CharStore.DungeonCountsWeek(now);
+        int stage=CharStore.GetGrowType(row)>>4;
+        var completed=CharStore.GetCompletedQuests(row).ToHashSet();
         foreach (var mission in BladeSongCatalog.Missions)
         {
-            var stored = state.Mission(mission.Id);
-            int derived = mission.Type switch
+            var stored=state.Mission(mission.Id);
+            if ((mission.ResetType==1 && state.Day.Length!=0 && state.Day!=day) ||
+                (mission.ResetType==2 && state.Week.Length!=0 && state.Week!=week))
             {
+                stored.Claimed=false;
+                stored.Progress=0;
+            }
+            int derived=mission.Type switch
+            {
+                "daily login" => 1,
                 "character levelup" => row.Level,
-                "character awakening" => mission.Conditions.Length > 0 && stage >= mission.Conditions[0] ? 1 : 0,
-                "clear quest" => mission.Conditions.Any(c => completed.Contains((uint)c)) ? 1 : 0,
+                "character awakening" when stage>=mission.Conditions[0] => 1,
+                "clear quest" when mission.Conditions.Any(c=>completed.Contains((uint)c)) => 1,
+                "equip item" when CharStore.GetEquipment(row).Any(i=>i.EquipSlot==mission.Conditions[0] && i.ItemId>0) => 1,
+                "set switching skill" when CharStore.ProjectSkillSwitch(row).Skill==281 => 1,
+                "use awakening skill" when stage>=mission.Conditions[0] && cast==(mission.Conditions[0]==2?297:300) => 1,
+                "dungeon clear" when dungeon!=0 && mission.Conditions.Contains((int)dungeon) => stored.Progress+1,
+                "clear proper dungeon" when Packets.SeasonRecommended(row,dungeon) => stored.Progress+1,
+                "clear raid" when raid!=0 && mission.Conditions.Contains(raid) => stored.Progress+1,
                 _ => stored.Progress,
             };
-            if (derived > stored.Progress) stored.Progress = derived;
+            stored.Progress=Math.Clamp(Math.Max(stored.Progress,derived),0,mission.Target);
         }
+        state.Day=day;
+        state.Week=week;
         // clear mission 聚合在子任务进度更新后再算一遍（聚合套聚合时
         // 目录里没有这种嵌套，一遍够；只增不减所以重复调用安全）。
         foreach (var mission in BladeSongCatalog.Missions.Where(m => m.Type == "clear mission"))
@@ -208,9 +212,9 @@ public sealed partial class GameServer
     {
         var f = BladeSongFields(body);
         _log.Write($"DIAG blade-song cmd681 account={s.Account ?? "-"} phase={s.Phase} len={body.Length} fields=[{string.Join(",", f)}] hex={Convert.ToHexString(body)}");
-        if (!BladeSongOpen() || f.Length == 0 || (f[0] != 368 && f[0] != 851 && f[0] != BladeSongActivityId)) return;
+        if (f.Length == 0 || (f[0] != 368 && f[0] != 851 && f[0] != BladeSongActivityId)) return;
         uint replyEvent = f[0] == 368 ? 368u : 851u;
-        if (!s.Authed || string.IsNullOrEmpty(s.Account))
+        if (!BladeSongOpen() || !s.Authed || string.IsNullOrEmpty(s.Account))
         {
             await SendBladeSongReplyAsync(stream, s, 681, false, eventId: replyEvent);
             return;
@@ -223,36 +227,29 @@ public sealed partial class GameServer
             // 已指定同一角色重复请求按成功回（幂等）；指定别的角色拒绝。
             if (s.Roster.Count == 0) s.Roster = _store.ListCharacters(s.Account);
             int index = f[2] <= int.MaxValue ? (int)f[2] : -1;
-            var target = index >= 0 && index < s.Roster.Count ? s.Roster[index] : null;
+            var target = index >= 0 && index < s.Roster.Count ? _store.FindCharacter(s.Roster[index].Id) : null;
             var state = _store.GetBladeSong(s.Account);
-            bool wasRegistered = state.CharId != 0;
-            bool ok = target != null && CanRegisterBlade(target, s.NewBladeCandidateId, state.CharId);
+            bool ok = target != null && target.AccountId==s.Account && CanRegisterBlade(target, s.NewBladeCandidateId, state.CharId);
             if (ok && state.CharId == 0)
             {
                 state.CharId = target.Id;
                 state.RosterIndex = index;
                 state.InitialLevel = target.Level;
                 state.RegisteredAt = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-                state.InfoFirstPending = true;
+                state.InfoFirstPending = false;
                 ok = _store.SaveBladeSong(state);
-                if (ok)
-                {
-                    // 同步写角色级 blade_song 标记（限制/兑换线契约）。
-                    // 标记写失败不回滚账号指定（账号状态是参加判定的主存），
-                    // 打 DIAG，下次指定同一角色时会重试补写。
-                    var marked = _store.MarkBladeSongChar(target);
-                    if (marked == null)
-                        _log.Write($"DIAG blade-song mark-failed account={s.Account} char={target.Id}");
-                    else if (index < s.Roster.Count) s.Roster[index] = marked;
-                }
                 if (!ok) state = _store.GetBladeSong(s.Account);
             }
-            if (ok && wasRegistered && target != null)
-            {
-                var marked = _store.MarkBladeSongChar(target);
-                if (marked != null && index >= 0 && index < s.Roster.Count) s.Roster[index] = marked;
+                if (ok)
+                {
+                    var marked = _store.MarkBladeSongChar(target);
+                ok=marked!=null;
+                if(ok)s.Roster[index]=marked;
+                else _log.Write($"DIAG blade-song mark-failed account={s.Account} char={target.Id}");
             }
             _log.Write($"DIAG blade-song register account={s.Account} index={index} char={target?.Id} job={target?.Job} grow={(target == null ? -1 : CharStore.GetGrowType(target))} existing={state.CharId} ok={ok}");
+            if (ok && s.Selected?.Id==state.CharId)
+                ApplyTicketRow(s,s.Roster[index]);
             if (ok)
             {
                 // 顺序按证据：先发 noti1588 更新，再回 cmd681 应答。
@@ -277,7 +274,10 @@ public sealed partial class GameServer
         {
             var state = _store.GetBladeSong(s.Account);
             if (s.Selected != null && s.Selected.Id == state.CharId && state.CharId != 0)
+            {
                 RefreshBladeSongProgress(state, s.Selected);
+                _store.SaveBladeSong(state);
+            }
             await SendBladeSongInfoAsync(stream, s, state);
             await SendBladeSongReplyAsync(stream, s, 681, true, eventId: replyEvent);
             return;
@@ -287,30 +287,43 @@ public sealed partial class GameServer
         await SendBladeSongReplyAsync(stream, s, 681, false, eventId: replyEvent);
     }
 
-    // ---- cmd680 EVENT_REWARD ----
-    // [2107,1] 8B 领等级奖励；[2107,任务index] 8B 领任务奖励。
-    // 注意字段 1 与任务 index 1（每日登录）重叠：S100 线里 [368,1] 是
-    // 等级奖励、[851,id] 是任务奖励，靠活动号区分。官方线只剩一个
-    // 活动号 2107 时 [2107,1] 到底是哪种没证据——当前按等级奖励读
-    // （等级表为空所以回失败），任务 1 的奖励因此领不到，待实测确认
-    // 客户端实际发的字段再定。DIAG 会记录原始字段。
+    // C680 routes level boxes on 368 and mission rows on 851.
     private async Task HandleBladeSongRewardAsync(Stream stream, GameSession s, byte[] body)
     {
-        var f = BladeSongFields(body);
-        _log.Write($"DIAG blade-song cmd680 account={s.Account ?? "-"} phase={s.Phase} len={body.Length} fields=[{string.Join(",", f)}] hex={Convert.ToHexString(body)}");
-        if (!BladeSongOpen() || f.Length == 0 || (f[0] != 851 && f[0] != BladeSongActivityId)) return;
-        if (body.Length != 8 || !CurrentPlayer(s))
+        var f=BladeSongFields(body);
+        if (f.Length==0 || f[0] is not (368 or 851 or BladeSongActivityId)) return;
+        uint channel=f[0]==368 ? 368u : 851u;
+        if (!BladeSongOpen() || body.Length!=8 || !CurrentPlayer(s) || s.Selected.AccountId!=s.Account)
         {
-            await SendBladeSongReplyAsync(stream, s, 680, false);
+            await SendBladeSongReplyAsync(stream,s,680,false,eventId:channel);
             return;
         }
-
-        if (f[1] == 1)
+        if (channel==368)
         {
-            // 等级奖励表原文没查到（BladeSongCatalog.LevelRewards 为空），
-            // 不编奖励，回失败。表填上后在这里按 ClaimedLevelReward 推进。
-            _log.Write($"DIAG blade-song level-reward-unavailable account={s.Account} char={s.Selected.Id} reason=no-level-reward-table");
-            await SendBladeSongReplyAsync(stream, s, 680, false);
+            var state=_store.GetBladeSong(s.Account);
+            bool ok=false;
+            if (f[1]==1 && state.CharId==s.Selected.Id && IsBladeSongChar(s.Selected))
+            {
+                var claimed=BladeSongRestrictions.Parse(s.Selected).Claimed.ToHashSet();
+                foreach(var reward in BladeSongShopCatalog.LevelRewards.OrderBy(r=>r.RequiredLevel))
+                {
+                    // A character registered at cap earns its current milestone only.
+                    if (reward.RequiredLevel < state.InitialLevel) continue;
+                    if (!reward.Verified || reward.RequiredLevel>s.Selected.Level || reward.RequiredLevel<=state.ClaimedLevelReward) continue;
+                    if (!claimed.Contains(reward.ClaimId) &&
+                        await TryBladeSongClaimAsync(stream,s,reward.ClaimId,reward.ClaimId)!=CharStore.BladeSongTxResult.Ok) break;
+                    state.ClaimedLevelReward=reward.RequiredLevel;
+                    ok=true;
+                }
+                if (ok)
+                {
+                    state.FirstRewardSent=true;
+                    RefreshBladeSongProgress(state,s.Selected);
+                    ok=_store.SaveBladeSong(state);
+                    if(ok) await SendBladeSongInfoAsync(stream,s,state);
+                }
+            }
+            await SendBladeSongReplyAsync(stream,s,680,ok,eventId:channel);
             return;
         }
 
@@ -326,7 +339,7 @@ public sealed partial class GameServer
         try
         {
             var state = _store.GetBladeSong(s.Account);
-            bool participating = state.CharId != 0 && s.Selected.Id == state.CharId;
+            bool participating = state.CharId != 0 && s.Selected.Id == state.CharId && IsBladeSongChar(s.Selected);
             if (participating) RefreshBladeSongProgress(state, s.Selected);
             var row = state.Mission(missionId);
             // [enable mission reward] 前置：按前置任务已达标（完成）读，
@@ -339,7 +352,7 @@ public sealed partial class GameServer
             _log.Write($"DIAG blade-song claim account={s.Account} char={s.Selected.Id} mission={missionId} participating={participating} progress={row.Progress}/{mission.Target} claimed={row.Claimed} prerequisite={mission.EnableMissionReward}/{prerequisiteOk} item={mission.RewardItem}x{mission.RewardCount} ok={ok}");
             if (!ok)
             {
-                _store.SaveBladeSong(state);
+                if (participating) _store.SaveBladeSong(state);
                 await SendBladeSongReplyAsync(stream, s, 680, false);
                 return;
             }
@@ -348,7 +361,8 @@ public sealed partial class GameServer
             // 幂等三层：进程内领奖锁串行化；已领标记；邮件按确定性标题
             // 去重——发信后存标记失败/崩溃时，重复领奖查到同标题邮件就
             // 不再发第二封，只补标记。
-            string title = $"刃影之歌任务奖励（任务{missionId}）";
+            string period=mission.ResetType switch {1=>state.Day,2=>state.Week,_=>""};
+            string title = $"刃影之歌任务奖励（任务{missionId}）"+period;
             var auction = await EnsureAuctionStateAsync();
             bool mailExists;
             await _auctionLock.WaitAsync();
@@ -367,15 +381,16 @@ public sealed partial class GameServer
                 _log.Write($"DIAG blade-song claim-mail-dedup account={s.Account} char={s.Selected.Id} mission={missionId}");
 
             row.Claimed = true;
-            if (!_store.SaveBladeSong(state))
+            bool saved=_store.SaveBladeSong(state);
+            if (!saved)
                 _log.Write($"DIAG blade-song claim-mark-failed account={s.Account} char={s.Selected.Id} mission={missionId} mailAlreadySent=True");
 
             // 顺序按证据：邮件提醒 -> 1589+2085 -> cmd680 应答。
             // （证据里的“邮件列表 noti”在本服没有对应下发包，只有
             // noti99 邮箱提醒，缺口待实测。）
             await AlarmMailboxAsync(s.Selected.Id);
-            await SendBladeSongInfoAsync(stream, s, state);
-            await SendBladeSongReplyAsync(stream, s, 680, true);
+            await SendBladeSongInfoAsync(stream, s, saved ? state : _store.GetBladeSong(s.Account));
+            await SendBladeSongReplyAsync(stream, s, 680, saved);
         }
         finally { _bladeSongClaimGate.Release(); }
     }

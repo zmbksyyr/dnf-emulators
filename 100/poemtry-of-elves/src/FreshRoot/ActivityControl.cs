@@ -25,7 +25,7 @@ public sealed class ActivityControl
         // 368 保留原设置；刃影配置2107在下发时联动选角368和任务851。
         _state = File.Exists(_path)
             ? JsonSerializer.Deserialize<Snapshot>(File.ReadAllText(_path)) ?? throw new InvalidDataException("活动设置为空")
-            : new Snapshot(0, false, new[]{new Entry(368,"升级加速作战",true),new Entry(389,"与土罐携手·阿拉德流浪之旅",false),new Entry(427,"奇迹缝纫机",false),new Entry(601,"像素勇士大创造",false),new Entry(615,"土罐的特别袖珍罐商店",false),new Entry(851,"升级加速作战·任务奖励",true),new Entry(2107,"刃影之歌",false),new Entry(2208,"累计签到",false),new Entry(2347,"在线福利",false),new Entry(2365,"骑士大竞猜",false),new Entry(2370,"赛丽亚的花篮",false),new Entry(2483,"DNF优享礼遇特权·主入口",true),new Entry(2484,"DNF优享礼遇特权",true),new Entry(2520,"阿拉德探险记",false),new Entry(2535,"云上长安战未央",true),new Entry(2552,"冥域时空",true),new Entry(2557,"飞空艇传说",false),new Entry(2615,"每周任务",false),new Entry(2636,"土罐的笔记本",false),new Entry(4171,"命运抉择Ⅱ：混沌的余响",false),new Entry(4180,"精灵战歌",false),new Entry(4181,"精灵宝戒",false),new Entry(4182,"精灵传说·世界树",false),new Entry(4188,"精灵之森大冒险",false)}.ToArray());
+            : new Snapshot(0, false, new[]{new Entry(266,"积分商城",true),new Entry(609,"成长支援司令部·装备装置",true),new Entry(368,"升级加速作战",true),new Entry(389,"与土罐携手·阿拉德流浪之旅",false),new Entry(427,"奇迹缝纫机",false),new Entry(601,"像素勇士大创造",false),new Entry(615,"土罐的特别袖珍罐商店",false),new Entry(851,"升级加速作战·任务奖励",true),new Entry(2107,"刃影之歌",false),new Entry(2208,"累计签到",false),new Entry(2347,"在线福利",false),new Entry(2365,"骑士大竞猜",false),new Entry(2370,"赛丽亚的花篮",false),new Entry(2483,"DNF优享礼遇特权·主入口",true),new Entry(2484,"DNF优享礼遇特权",true),new Entry(2520,"阿拉德探险记",false),new Entry(2535,"云上长安战未央",true),new Entry(2552,"冥域时空",true),new Entry(2557,"飞空艇传说",false),new Entry(2615,"每周任务",false),new Entry(2636,"土罐的笔记本",false),new Entry(4171,"命运抉择Ⅱ：混沌的余响",false),new Entry(4180,"精灵战歌",false),new Entry(4181,"精灵宝戒",false),new Entry(4182,"精灵传说·世界树",false),new Entry(4188,"精灵之森大冒险",false)}.ToArray());
         Validate(_state.Events);
         if(_state.Revision<0) throw new InvalidDataException("活动版本号无效");
     }
@@ -36,6 +36,15 @@ public sealed class ActivityControl
             throw new InvalidDataException("活动编号必须在1~65535之间且不能重复，名称1~80字，最多256项");
         if(entries.Any(e=>e.StartUtc.HasValue && e.EndUtc.HasValue && e.StartUtc.Value>=e.EndUtc.Value))
             throw new InvalidDataException("活动开始时间必须早于结束时间");
+    }
+    public bool Active(ushort id)
+    {
+        lock(_gate)
+        {
+            var now=DateTimeOffset.UtcNow;
+            return _state.MasterEnabled && _state.Events.Any(e=>e.Id==id && e.Enabled &&
+                (!e.StartUtc.HasValue || now>=e.StartUtc) && (!e.EndUtc.HasValue || now<e.EndUtc));
+        }
     }
     public Snapshot Read() { lock(_gate) return _state with {Events=_state.Events.ToArray()}; }
     public Snapshot Update(long revision, bool masterEnabled, IReadOnlyList<Entry> changes)
@@ -64,15 +73,33 @@ public sealed class ActivityControl
     //   2449 (0x991) = 超时空漩涡   (ch_type=45)
     private static readonly ushort[] PermanentRaidEventIds = new ushort[] { 414, 462, 482, 2449 };
 
+    // V34 ui/event/informationbuttoninfo.evn uses native event IDs, not GM keys.
+    private static IEnumerable<ushort> ClientEvents(ushort id) => id switch
+    {
+        2107 => [368, 851],
+        // Some V34 tooltips are stale. Match the popup and its event script.
+        Festival.Road => [2598],    // epic road support window, dungeons 400002062/63
+        Festival.Other => [2500],   // 魂·异界冲锋
+        Festival.Tiger => [2622],   // 虎虎新春集图章
+        Festival.Explore => [2585], // 机智的畅玩探索
+        Festival.Mining => [4170],  // AioliteMining
+        Festival.Strong => [374],   // proper mission, weekly reward 490023680
+        Festival.Watch => [143],    // 裂缝注视者快车道
+        Festival.Blade => [2603],   // just login event, separate from 2107
+        _ when Festival.Owns(id) => [],
+        _ => [id]
+    };
+
     // Same N108 row layout as the existing four-event packet; one extras tail after all rows.
     public byte[] VisibilityPacket()
     {
         var snapshot=Read();var now=DateTimeOffset.UtcNow;
         var activeEvents=snapshot.MasterEnabled?snapshot.Events.Where(e=>e.Enabled && (e.StartUtc==null || now>=e.StartUtc.Value) && (e.EndUtc==null || now<e.EndUtc.Value)).Select(e=>e.Id):Array.Empty<ushort>();
+        // V34 shop tab 4 is filtered at 0294B9BE when N108 event 266 is absent.
         // Native SongOfBlade HUD (A1D8BD) and info2085 (58F8F3) use event851.
         // 2107 is the PVF control-panel name, retained as the GM/storage key.
         // N1588 (12ACBC0) resolves 368 before updating the character selection UI.
-        activeEvents=activeEvents.SelectMany(id=>id==2107 ? new ushort[]{368,851} : new ushort[]{id});
+        activeEvents=activeEvents.SelectMany(ClientEvents);
         var active=activeEvents.Concat(PermanentRaidEventIds).Append(WorldTreeStory.PortalEvent).Distinct().OrderBy(id=>id).ToArray();
         var bytes=new List<byte>();Wire.PutU16(bytes,(ushort)active.Length);
         foreach(var id in active) {Wire.PutU16(bytes,id);bytes.Add(1);Wire.PutU32(bytes,0);Wire.PutU32(bytes,0);Wire.PutU32(bytes,0);}

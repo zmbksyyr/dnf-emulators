@@ -2,6 +2,7 @@ using FreshRoot;
 using Npgsql;
 using System.Text.Json;
 using System.Reflection;
+using System.Collections.Concurrent;
 using TestSupport;
 
 using var db=new TestDatabase("workshop");
@@ -663,11 +664,11 @@ using (var wbDb=new TestDatabase("wisdom_buff"))
         "wisdom buff icon uses 473/474 buff 1301");
     var wbSolo=wb.SpendWisdomEntry(wb1!,true,nowUnix+2);
     Check(wbSolo.Row!=null&&wbSolo.Boosted&&wbSolo.Remaining==4&&CharStore.WisdomBuffRemaining(wbSolo.Row,nowUnix+2)==4
-        &&CharStore.WisdomStoneCount(wbSolo.Row)==32,
-        "wisdom solo entry consumes stones and one buff charge");
+        &&CharStore.WisdomStoneCount(wbSolo.Row)==32&&CharStore.GetFatigue(wbSolo.Row)==148,
+        "wisdom solo entry consumes stones, 8 fatigue and one buff charge");
     var wbParty=wb.SpendWisdomEntry(wbSolo.Row!,false,nowUnix+3);
-    Check(wbParty.Row!=null&&!wbParty.Boosted&&wbParty.Remaining==4&&CharStore.WisdomStoneCount(wbParty.Row)==14,
-        "wisdom party entry consumes stones but no buff charge");
+    Check(wbParty.Row!=null&&!wbParty.Boosted&&wbParty.Remaining==4&&CharStore.WisdomStoneCount(wbParty.Row)==14&&CharStore.GetFatigue(wbParty.Row)==140,
+        "wisdom party entry consumes stones and 8 fatigue but no buff charge");
     int wc0=0;var wp0=DungeonRewards.PrepareWisdom(0,bound=>{wc0++;return wc0==1?50000L:wc0==2?bound/10:0L;},false);
     int wc1=0;var wp1=DungeonRewards.PrepareWisdom(0,bound=>{wc1++;return wc1==1?50000L:wc1==2?bound/10:0L;},true);
     Check(wp0.NativeType==0&&wp1.NativeType==3,"wisdom buff doubles epic hit rate: "+wp0.NativeType+"/"+wp1.NativeType);
@@ -699,6 +700,34 @@ using (var gdb=new TestDatabase("gift_presockets"))
         "clone avatar shoes gets S/C/C sockets: "+(shoesSock==null?"null":Convert.ToHexString(shoesSock)));
 }
 
+
+// 礼盒奖励 42（coin_general.stk 复活币）：本客户端不能右键使用，礼包直接记入 slot 1 复活币余额；
+// 旧存档背包里的 42 由 NormalizeRevivalCoins 1:1 合并，op507 兜底使用也按同样口径。
+using (var r42db=new TestDatabase("gift_revival_coin_42"))
+{
+    var r42hero=Hero(82,0,[[65,490025818,1],[1,1,100]],0);
+    var r42legacy=Hero(84,0,[[118,42,6],[1,1,104]],0);
+    var r42useHero=Hero(85,0,[[118,42,6],[1,1,104]],0);
+    r42db.Seed(r42hero,r42legacy,r42useHero);
+    var r42store=r42db.Open();
+    var r42plan=GiftCatalog.Build(r42hero,new byte[]{65,0,1,0,0,0},160,1700000000);
+    var r42after=r42store.CommitGift(r42hero,r42plan);
+    Check(r42plan.Rewards.Any(r=>r.Item==42&&r.Kind=="coin"&&r.Count==3)
+        &&r42plan.Inventory.All(i=>i.ItemId!=42)
+        &&r42after!=null
+        &&CharStore.GetInventory(r42after!).Where(i=>i.ItemId==1&&i.Slot==1).Sum(i=>i.Count)==103
+        &&CharStore.GetInventory(r42after!).All(i=>i.ItemId!=42),
+        "gift box revival coin reward 42 credits slot1 currency (100->103)");
+    var r42bag=r42legacy;
+    var r42norm=r42store.NormalizeRevivalCoins(r42bag);
+    Check(CharStore.GetInventory(r42norm).Where(i=>i.ItemId==1&&i.Slot==1).Sum(i=>i.Count)==110
+        &&CharStore.GetInventory(r42norm).All(i=>i.ItemId!=42),
+        "legacy item42 stack merges into revival currency 104+6=110");
+    var r42used=r42store.UseRevivalCoinItem(r42useHero,118,42);
+    Check(r42used!=null&&CharStore.GetInventory(r42used!).Where(i=>i.ItemId==1&&i.Slot==1).Sum(i=>i.Count)==110
+        &&CharStore.GetInventory(r42used!).All(i=>i.ItemId!=42),
+        "op507 item42 use consumes one and credits revival currency");
+}
 
 // 带孔穿戴时装（Mode1 123B扩展行）叠加宠物注入时行遍历不得错位。
 {
@@ -1694,6 +1723,225 @@ using (var acDb=new TestDatabase("account_cargo"))
     }
 }
 
+// 副本入口统一校验：5107 根特城外可进入；缺房间表的副本拒绝进入而不是发无效 mapId 导致客户端闪退。
+using (var dgDb=new TestDatabase("dungeon_guard"))
+{
+    var dgHero=new CharRow(902,"local902",0,"dungeon902",100,0,JsonSerializer.Serialize(new{
+        level=100,job=11,gold=0,fatigue=156,accepted_quests=new uint[]{6371},inventory=new object[]{new object[]{65,10312874,54}},equipment=new object[]{new object[]{13,100060745}}}));
+    dgDb.Seed(dgHero);
+    Check(!Packets.IsDungeonSupported(5107)&&!Packets.IsDungeonSupported(100000165)
+        &&Packets.IsDungeonSupported(100000151)
+        &&!Packets.IsDungeonSupported(1)&&!Packets.IsDungeonSupported(3600)
+        &&Packets.IsDungeonSupported(200)&&Packets.IsDungeonSupported(530)&&Packets.IsDungeonSupported(4)
+        &&Packets.IsDungeonSupported(100000018)&&Packets.IsDungeonSupported(100002511)&&Packets.IsDungeonSupported(100002512)
+        &&Packets.RoomMonsterCount(100003442u)==0&&Packets.RoomMonsterCount(100003443u)==19&&Packets.IsBossRoom(100003443u)
+        &&Packets.TryGetBossRoomCoords(100002511u,out byte abx,out byte aby)&&abx==1&&aby==0,
+        "autogen dungeon rooms/layouts loaded from PVF dgn+map; no-map legacy entries still rejected");
+    var q6371=SirocoQuestChain.ForDungeon(5107,new[]{6371u},6371);
+    var q6372=SirocoQuestChain.ForDungeon(5107,new[]{6372u},6372);
+    var q6378=SirocoQuestChain.ForDungeon(5107,new[]{6378u},6378);
+    var q6228=SirocoQuestChain.ForDungeon(100000165,new[]{6228u},6228);
+    Check(q6371!=null&&q6371.First==35909u&&q6371.Boss==35916u&&q6371.Target==35916u&&q6371.Maze==0&&q6371.Rooms.Length==8
+        &&q6372!=null&&q6372.First==35917u&&q6372.Boss==35925u&&q6372.Maze==1&&q6372.Rooms.Length==9
+        &&q6378!=null&&q6378.First==292101549u&&q6378.Boss==292101555u&&q6378.Maze==7&&q6378.Rooms.Length==7
+        &&q6228!=null&&q6228.First==100000307u&&q6228.Boss==100000311u&&q6228.Rooms.Length==5
+        &&SirocoQuestChain.ForDungeon(5107,Array.Empty<uint>(),0)==null
+        &&CharStore.WisdomQuest(6371)&&CharStore.WisdomQuest(6378),
+        "quest special dungeon layouts for 6371-6378/6228");
+    Check(Packets.RoomMonsterCount(35909u)==4&&Packets.RoomMonsterCount(35916u)==5
+        &&Packets.RoomMonsterCount(35925u)==8&&Packets.RoomMonsterCount(292101555u)==1
+        &&Packets.IsMapDataReady(35901u)&&Packets.IsMapDataReady(292101137u)&&!Packets.IsMapDataReady(5107u),
+        "quest special dungeon rooms loaded from map scripts");
+    var q12483=SirocoQuestChain.ForDungeon(100002576,new[]{12483u},0);
+    Check(!Packets.IsDungeonSupported(100002576)&&CharStore.WisdomQuest(12483)
+        &&q12483!=null&&q12483.Quest==12483&&q12483.First==100003453u&&q12483.Boss==100003512u&&q12483.Target==100003512u&&q12483.Maze==0&&q12483.Rooms.Length==2
+        &&Packets.IsMapDataReady(100003453u)&&Packets.IsMapDataReady(100003512u)
+        &&Packets.RoomMonsterCount(100003453u)==0&&Packets.RoomMonsterCount(100003512u)==18
+        &&!Packets.IsBossRoom(100003453u)&&Packets.IsBossRoom(100003512u),
+        "watcher of crack quest 12483 layout/rooms (18 monsters, boss 109013276)");
+    var dgStore=dgDb.Open();
+    var dgGame=new GameServer(dgDb.Cfg,dgStore,dgDb.Log);
+    const BindingFlags dgFlags=BindingFlags.Instance|BindingFlags.NonPublic;
+    var dgOnline=(System.Collections.Concurrent.ConcurrentDictionary<int,GameSession>)typeof(GameServer).GetField("_online",dgFlags)!.GetValue(dgGame)!;
+    var dgs=new GameSession{Authed=true,Selected=dgHero,Account=dgHero.AccountId,Phase="Town",Town=6,Area=1,Stream=new MemoryStream()};
+    dgs.AcceptedQuests.Add(6371);
+    dgOnline[dgHero.Id]=dgs;
+    async Task SendDg(ushort op,byte[] body)=>await (Task)typeof(GameServer).GetMethod("DispatchAsync",dgFlags)!.Invoke(dgGame,[dgs.Stream,dgs,"local",op,body])!;
+    List<(byte Cls,ushort Op,byte[] Body)> DgFrames(){
+        var raw=((MemoryStream)dgs.Stream).ToArray();var list=new List<(byte Cls,ushort Op,byte[] Body)>();
+        for(int at=0;at+16<=raw.Length;){ushort op=BitConverter.ToUInt16(raw,at+1);int total=BitConverter.ToInt32(raw,at+3);int len=total-16;
+            if(len<0||at+total>raw.Length)break;list.Add((raw[at],op,raw.AsSpan(at+16,len).ToArray()));at+=total;}
+        dgs.Stream.SetLength(0);dgs.Stream.Position=0;return list;
+    }
+    int dgFatigueBefore=CharStore.GetFatigue(dgHero);
+    var dgBad=new byte[25];BitConverter.GetBytes(1u).CopyTo(dgBad,0);
+    await SendDg(16,dgBad);
+    var dgBadFrames=DgFrames();
+    Check(dgBadFrames.Any(f=>f.Cls==1&&f.Op==16&&f.Body.SequenceEqual(new byte[]{0,20,0}))
+        &&dgBadFrames.Any(f=>f.Cls==0&&f.Op==488)
+        &&!dgBadFrames.Any(f=>f.Op==29||f.Op==28)
+        &&dgs.Phase=="Town"&&dgs.DungeonId==0&&dgs.MapId==0
+        &&CharStore.GetFatigue(dgStore.FindCharacter(902))==dgFatigueBefore,
+        "unsupported dungeon rejected without invalid mapId or fatigue charge: "+string.Join(",",dgBadFrames.Select(f=>$"{f.Cls}:{f.Op}:{f.Body.Length}")));
+    var dgNoQuest=new byte[25];BitConverter.GetBytes(5107u).CopyTo(dgNoQuest,0);BitConverter.GetBytes(6371u).CopyTo(dgNoQuest,16);
+    dgs.AcceptedQuests.Clear();
+    await SendDg(16,dgNoQuest);
+    var dgNoQuestFrames=DgFrames();
+    Check(dgNoQuestFrames.Any(f=>f.Cls==1&&f.Op==16&&f.Body.SequenceEqual(new byte[]{0,20,0}))
+        &&dgNoQuestFrames.Any(f=>f.Cls==0&&f.Op==488)&&!dgNoQuestFrames.Any(f=>f.Op==29||f.Op==28)
+        &&dgs.Phase=="Town"&&dgs.DungeonId==0&&dgs.MapId==0,
+        "quest dungeon 5107 rejected when quest not accepted");
+    dgs.AcceptedQuests.Add(6371);
+    var dgGood=new byte[25];BitConverter.GetBytes(5107u).CopyTo(dgGood,0);BitConverter.GetBytes(6371u).CopyTo(dgGood,16);
+    await SendDg(16,dgGood);
+    var dgGoodFrames=DgFrames();
+    Check(dgGoodFrames.Any(f=>f.Cls==1&&f.Op==16&&f.Body.Length==4&&f.Body[0]==1&&f.Body[1]==3)
+        &&dgGoodFrames.Any(f=>f.Cls==0&&f.Op==28)&&dgGoodFrames.Any(f=>f.Cls==0&&f.Op==29)
+        &&dgs.DungeonId==5107&&dgs.MapId==35909u&&dgs.SirocoChainQuest==6371&&dgs.Phase=="DungeonSelect",
+        "quest dungeon 5107 enters via quest layout 6371: "+string.Join(",",dgGoodFrames.Select(f=>$"{f.Cls}:{f.Op}:{f.Body.Length}")));
+    dgs.Phase="Dungeon";
+    var dgMove=new byte[100];dgMove[0]=4;dgMove[1]=0;
+    await SendDg(45,dgMove);
+    var dgMoveFrames=DgFrames();
+    Check(dgMoveFrames.Any(f=>f.Cls==1&&f.Op==45&&f.Body.SequenceEqual(new byte[]{1}))
+        &&dgMoveFrames.Any(f=>f.Cls==0&&f.Op==29)
+        &&dgs.MapId==35910u&&dgs.Phase=="DungeonSelect"&&dgs.SirocoChainQuest==6371,
+        "quest dungeon 5107 moves rooms via quest layout");
+    dgs.AcceptedQuests.Clear();dgs.AcceptedQuests.Add(12483);
+    dgs.Phase="Town";dgs.DungeonId=0;dgs.MapId=0;dgs.Room=0;dgs.SirocoChainQuest=0;dgs.LoadedStoryRooms.Clear();
+    var dgW=new byte[25];BitConverter.GetBytes(100002576u).CopyTo(dgW,0);
+    await SendDg(16,dgW);
+    var dgWFrames=DgFrames();
+    Check(dgWFrames.Any(f=>f.Cls==1&&f.Op==16&&f.Body.Length==4&&f.Body[0]==1&&f.Body[1]==3)
+        &&dgWFrames.Any(f=>f.Cls==0&&f.Op==29)&&!dgWFrames.Any(f=>f.Op==488)
+        &&dgs.DungeonId==100002576&&dgs.MapId==100003453u&&dgs.SirocoChainQuest==12483&&dgs.Phase=="DungeonSelect",
+        "watcher of crack story dungeon enters via quest 12483 layout");
+    dgs.Phase="Dungeon";
+    var dgWMove=new byte[100];dgWMove[0]=1;dgWMove[1]=0;
+    await SendDg(45,dgWMove);
+    var dgWMoveFrames=DgFrames();
+    Check(dgWMoveFrames.Any(f=>f.Cls==1&&f.Op==45&&f.Body.SequenceEqual(new byte[]{1}))
+        &&dgWMoveFrames.Any(f=>f.Cls==0&&f.Op==29)
+        &&dgs.MapId==100003512u&&dgs.Phase=="DungeonSelect",
+        "watcher of crack story dungeon moves to boss room 100003512");
+    dgs.Phase="Dungeon";
+    for(int waj=6400;waj<6418;waj++){var kb=new byte[4];BitConverter.GetBytes((uint)waj).CopyTo(kb,0);await SendDg(39,kb);}
+    var dgWKillFrames=DgFrames();
+    var dgWRow=dgStore.FindCharacter(902)!;
+    Check(dgWKillFrames.Any(f=>f.Cls==0&&f.Op==31)&&CharStore.WisdomReady(dgWRow,12483),
+        "watcher of crack boss room clear marks quest 12483 ready");
+    // 完成任务12483后解锁裂缝注视者/终末的引导（原版要求通关任务12483）。
+    var dgDone=dgStore.CompleteQuests("local902",902,new[]{12483u});
+    Check(dgDone.Row!=null&&CharStore.GetCompletedQuests(dgDone.Row).Contains(12483),
+        "watcher unlock quest 12483 marked completed");
+    dgs.Selected=dgDone.Row!;
+    // 自动生成副本 100002511（裂缝注视者重复版）：直接进入首房、切首领房、清完19只怪触发结算。
+    dgs.AcceptedQuests.Clear();dgs.Phase="Town";dgs.DungeonId=0;dgs.MapId=0;dgs.Room=0;dgs.SirocoChainQuest=0;dgs.LoadedStoryRooms.Clear();dgs.Op31Sent=false;dgs.SettlementStarted=false;
+    var agEnter=new byte[25];BitConverter.GetBytes(100002511u).CopyTo(agEnter,0);
+    await SendDg(16,agEnter);
+    var agFrames=DgFrames();
+    Check(agFrames.Any(f=>f.Cls==1&&f.Op==16&&f.Body.Length==4&&f.Body[0]==1&&f.Body[1]==3)
+        &&agFrames.Any(f=>f.Cls==0&&f.Op==28)&&agFrames.Any(f=>f.Cls==0&&f.Op==29)
+        &&dgs.DungeonId==100002511&&dgs.MapId==100003442u&&dgs.Phase=="DungeonSelect"&&dgs.SirocoChainQuest==0,
+        "autogen dungeon 100002511 enters first room 100003442");
+    dgs.Phase="Dungeon";
+    var agMove=new byte[100];agMove[0]=1;agMove[1]=0;
+    await SendDg(45,agMove);
+    var agMoveFrames=DgFrames();
+    Check(agMoveFrames.Any(f=>f.Cls==1&&f.Op==45&&f.Body.SequenceEqual(new byte[]{1}))
+        &&agMoveFrames.Any(f=>f.Cls==0&&f.Op==29)&&dgs.MapId==100003443u&&dgs.Room==1,
+        "autogen dungeon 100002511 moves to boss room 100003443");
+    var agDropMethod=typeof(GameServer).GetMethod("RollStoryDropsWithRandom",dgFlags)!;
+    var agDropSample=new List<DungeonGroundDrop>();
+    for(int agSeed=0;agSeed<200&&agDropSample.Count==0;agSeed++){
+        var rolled=(List<DungeonGroundDrop>)agDropMethod.Invoke(dgGame,new object[]{dgs,(ushort)402,new Random(agSeed)})!;
+        if(rolled.Count>0)agDropSample=rolled;
+    }
+    Check(agDropSample.Count>0&&agDropSample.All(d=>d.Map==100003443u)&&agDropSample.Any(d=>d.Count>0),
+        "autogen dungeon 100002511 monsters roll PVF ground drops");
+    dgs.Phase="Dungeon";
+    for(int agActor=402;agActor<421;agActor++){var ab=new byte[4];BitConverter.GetBytes((uint)agActor).CopyTo(ab,0);await SendDg(39,ab);}
+    var agKillFrames=DgFrames();
+    Check(agKillFrames.Any(f=>f.Cls==0&&f.Op==31)&&dgs.SettlementStarted,
+        "autogen dungeon 100002511 boss room clear triggers settlement31");
+    var agRowAfter=dgStore.FindCharacter(902)!;
+    Check(CharStore.WisdomStoneCount(agRowAfter)==27&&CharStore.GetFatigue(agRowAfter)==146,
+        "watcher entry consumes 27 guidance stones and 8 fatigue");
+    // 门票不足拒绝进入：再进一次消耗剩余27石；第三次无票被拒绝且不扣疲劳。
+    dgs.Phase="Town";dgs.DungeonId=0;dgs.MapId=0;dgs.Room=0;dgs.SirocoChainQuest=0;dgs.LoadedStoryRooms.Clear();dgs.SettlementStarted=false;dgs.Op31Sent=false;dgs.KilledByMap.Clear();dgs.GroundDrops.Clear();
+    await SendDg(16,agEnter);
+    var agSecondFrames=DgFrames();
+    var agRowSecond=dgStore.FindCharacter(902)!;
+    Check(agSecondFrames.Any(f=>f.Cls==1&&f.Op==16&&f.Body.Length==4&&f.Body[0]==1&&f.Body[1]==3)
+        &&dgs.DungeonId==100002511&&dgs.MapId==100003442u
+        &&CharStore.WisdomStoneCount(agRowSecond)==0&&CharStore.GetFatigue(agRowSecond)==138,
+        "second watcher entry consumes remaining stones and 8 fatigue");
+    dgs.Phase="Town";dgs.DungeonId=0;dgs.MapId=0;dgs.Room=0;dgs.SirocoChainQuest=0;dgs.LoadedStoryRooms.Clear();dgs.SettlementStarted=false;dgs.Op31Sent=false;
+    await SendDg(16,agEnter);
+    var agNoTicketFrames=DgFrames();
+    var agRowDenied=dgStore.FindCharacter(902)!;
+    Check(agNoTicketFrames.Any(f=>f.Cls==1&&f.Op==16&&f.Body.SequenceEqual(new byte[]{0,20,0}))
+        &&agNoTicketFrames.Any(f=>f.Cls==0&&f.Op==488)
+        &&!agNoTicketFrames.Any(f=>f.Op==28||f.Op==29)
+        &&dgs.Phase=="Town"&&dgs.DungeonId==0
+        &&CharStore.WisdomStoneCount(agRowDenied)==0&&CharStore.GetFatigue(agRowDenied)==138,
+        "watcher entry rejected when tickets insufficient without charging fatigue");
+    // 同一地图占多个格子的副本（60：11101 在 (1,0) 和 (1,1)）：换格子清空旧击杀并重新可杀。
+    dgs.Phase="Town";dgs.DungeonId=0;dgs.MapId=0;dgs.Room=0;dgs.KilledByMap.Clear();dgs.SettlementStarted=false;dgs.Op31Sent=false;
+    var agDup=new byte[25];BitConverter.GetBytes(60u).CopyTo(agDup,0);
+    await SendDg(16,agDup);DgFrames();
+    dgs.Phase="Dungeon";
+    var agKill1=new byte[4];BitConverter.GetBytes(402u).CopyTo(agKill1,0);await SendDg(39,agKill1);DgFrames();
+    bool killedBefore=dgs.KilledByMap.TryGetValue(11101u,out var agKilledSet)&&agKilledSet.Contains(402u);
+    var dupMove=new byte[100];dupMove[0]=1;dupMove[1]=1;
+    await SendDg(45,dupMove);var dupMoveFrames=DgFrames();
+    bool resetAfterMove=!dgs.KilledByMap.TryGetValue(11101u,out var agKilledAfter)||!agKilledAfter.Contains(402u);
+    Check(killedBefore&&resetAfterMove&&dgs.MapId==11101u&&dgs.Room==3,
+        "autogen repeated map cell resets kills when moving to another cell");
+    // 自动生成的剧情任务布局（Quest 12430 -> 副本 400001383，迷宫0）：接任务后走 Siroco 任务布局并切房。
+    var agLayouts=SirocoQuestChain.Layouts.Value;
+    Check(agLayouts.GroupBy(l=>l.Quest).All(g=>g.Count()==1)
+        &&SirocoQuestChain.ForDungeon(400001383u,new[]{12430u},12430) is {} aql&&aql.Quest==12430u&&aql.First==400004000u&&aql.Boss==400004001u&&aql.Maze==0&&aql.Rooms.Length==2,
+        "autogen quest layout 12430 merged into SirocoQuestChain without duplicate quests");
+    dgs.AcceptedQuests.Clear();dgs.AcceptedQuests.Add(12430);dgs.Phase="Town";dgs.DungeonId=0;dgs.MapId=0;dgs.Room=0;dgs.SirocoChainQuest=0;dgs.LoadedStoryRooms.Clear();dgs.SettlementStarted=false;dgs.Op31Sent=false;
+    var aqEnter=new byte[25];BitConverter.GetBytes(400001383u).CopyTo(aqEnter,0);
+    await SendDg(16,aqEnter);
+    var aqFrames=DgFrames();
+    Check(aqFrames.Any(f=>f.Cls==1&&f.Op==16&&f.Body.Length==4&&f.Body[0]==1&&f.Body[1]==3)
+        &&aqFrames.Any(f=>f.Cls==0&&f.Op==29)&&dgs.DungeonId==400001383&&dgs.MapId==400004000u&&dgs.SirocoChainQuest==12430,
+        "autogen quest dungeon 400001383 enters via quest 12430 layout");
+    dgs.Phase="Dungeon";
+    var aqMove=new byte[100];aqMove[0]=1;aqMove[1]=0;
+    await SendDg(45,aqMove);
+    var aqMoveFrames=DgFrames();
+    Check(aqMoveFrames.Any(f=>f.Cls==1&&f.Op==45&&f.Body.SequenceEqual(new byte[]{1}))
+        &&aqMoveFrames.Any(f=>f.Cls==0&&f.Op==29)&&dgs.MapId==400004001u&&dgs.Room==1,
+        "autogen quest dungeon 400001383 moves to boss room 400004001 via quest layout");
+    // 空首领房自动结算：501 两房都无怪，进入首领房 15092 读图完成(op37)即发 noti31。
+    dgs.AcceptedQuests.Clear();dgs.Phase="Town";dgs.DungeonId=0;dgs.MapId=0;dgs.Room=0;dgs.SirocoChainQuest=0;dgs.LoadedStoryRooms.Clear();dgs.SettlementStarted=false;dgs.Op31Sent=false;dgs.KilledByMap.Clear();
+    var zbEnter=new byte[25];BitConverter.GetBytes(501u).CopyTo(zbEnter,0);
+    await SendDg(16,zbEnter);DgFrames();
+    dgs.Phase="Dungeon";
+    var zbMove=new byte[100];zbMove[0]=1;zbMove[1]=0;
+    await SendDg(45,zbMove);DgFrames();
+    dgs.Phase="DungeonSelect";
+    await SendDg(37,Array.Empty<byte>());
+    var zbFrames=DgFrames();
+    Check(zbFrames.Any(f=>f.Cls==0&&f.Op==31)&&dgs.SettlementStarted&&dgs.DungeonId==501&&dgs.MapId==15092u,
+        "autogen empty-enemy boss room triggers clear31 after loading");
+    // 共享已有地图但布局坐标不同（100000018 的 100000097 布局在 (1,0)，全局表是 (3,1)）：op29 坐标按布局覆盖。
+    dgs.Phase="Town";dgs.DungeonId=0;dgs.MapId=0;dgs.Room=0;dgs.LoadedStoryRooms.Clear();dgs.SettlementStarted=false;dgs.Op31Sent=false;dgs.KilledByMap.Clear();
+    var ovEnter=new byte[25];BitConverter.GetBytes(100000018u).CopyTo(ovEnter,0);
+    await SendDg(16,ovEnter);DgFrames();
+    dgs.Phase="Dungeon";
+    var ovMove=new byte[100];ovMove[0]=1;ovMove[1]=0;
+    await SendDg(45,ovMove);
+    var ovFrames=DgFrames();
+    var ov29=ovFrames.LastOrDefault(f=>f.Cls==0&&f.Op==29);
+    Check(dgs.MapId==100000097u&&dgs.Room==1&&ov29.Body!=null&&ov29.Body.Length>=2&&ov29.Body[0]==1&&ov29.Body[1]==0,
+        "autogen shared map StartMap uses per-layout room coords");
+}
+
 // 背包整理锁定：C705/C706 锁定栏位、整理跳过锁定槽、N13 行 [96]=1、打开数据持久化。
 using (var lkDb=new TestDatabase("inventory_lock"))
 {
@@ -1748,4 +1996,639 @@ using (var lkDb=new TestDatabase("inventory_lock"))
     await SendLk(705,LockBody(0,150));
     var lkBad=LkFrames();
     Check(lkBad.Any(f=>f.Cls==1&&f.Op==705&&f.Body.SequenceEqual(new byte[]{0,1,0,0})),"bag lock rejects empty slot");
+}
+
+// 通关过的房间再次进入统一按已加载房间恢复(create=0)：不重建地图、不重放房间动作/过场、不重置角色位置。
+// 以幽冥监狱 3442 (53628/53629) 为例，53629 不在旧屏障/剧情角色白名单中，仍应恢复为已加载房间。
+{
+    Check(!Packets.CanResumeLoadedRoom(148,53629,new HashSet<uint>())
+        && Packets.CanResumeLoadedRoom(148,53629,new HashSet<uint>{53629}),"loaded room resume helper");
+    using var roomDb=new TestDatabase("story_room_3442");
+    var roomHero=new CharRow(1,"prison",0,"test",53,2,"""{"level":53,"job":2,"accepted_quests":[3442],"completed_quests":[3441]}""");
+    roomDb.Seed(roomHero);
+    var roomStore=roomDb.Open();
+    var roomGame=new GameServer(roomDb.Cfg,roomStore,roomDb.Log);
+    using var roomWire=new MemoryStream();
+    var roomSession=new GameSession{Selected=roomHero,Account=roomHero.AccountId,Authed=true,Phase="Dungeon",Stream=roomWire,
+        DungeonId=148,SirocoChainQuest=3442,MapId=53628,AcceptedQuests=[3442]};
+    roomSession.Roster.Add(roomHero);
+    const BindingFlags roomFlags=BindingFlags.Instance|BindingFlags.NonPublic;
+    ((System.Collections.Concurrent.ConcurrentDictionary<int,GameSession>)typeof(GameServer).GetField("_online",roomFlags)!.GetValue(roomGame)!)[1]=roomSession;
+    void RoomDispatch(ushort op,byte x=0,byte y=0)
+    {
+        var data=new byte[op==45?100:8];
+        if(op==45){data[0]=x;data[1]=y;}
+        ((Task)typeof(GameServer).GetMethod("DispatchCoreAsync",roomFlags)!.Invoke(roomGame,[roomWire,roomSession,"local",op,data])!).GetAwaiter().GetResult();
+    }
+    void RoomMove(byte x,byte y,uint map,string expect)
+    {
+        RoomDispatch(45,x,y);
+        Check(roomSession.MapId==map&&roomSession.Phase=="DungeonSelect","story room 3442 move "+map);
+        RoomDispatch(37);
+        Check(roomSession.Phase=="Dungeon","story room 3442 loaded "+map);
+        Check(File.ReadLines(roomDb.Log.Path).Any(line=>line.Contains("story-room quest=3442")
+            &&line.Contains($"to={map} ")&&line.Contains(expect)),"story room 3442 state "+map+" "+expect);
+    }
+    RoomDispatch(37);
+    RoomMove(2,2,53629,"create=1 resume=False");
+    RoomMove(2,3,53628,"create=0 resume=True");
+    RoomMove(2,2,53629,"create=0 resume=True");
+    Console.WriteLine("PASS story room 3442 revisit restores loaded rooms with create=0");
+}
+
+// 防具耐久归零无客户端 C23 请求时，服务端在耐久结算/进图后按生效的自动修理契约主动触发免费全修；
+// 未购契约或无角色服务时保持只掉耐久不修理。
+{
+    long arNow=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+    int arMax=RepairCatalog.MaxDurability(100060745);
+    using var arDb=new TestDatabase("auto_repair_trigger");
+    var arHero=new CharRow(120,"local120",0,"auto120",100,0,JsonSerializer.Serialize(new{
+        level=100,job=0,gold=500000,inventory=Array.Empty<object>(),
+        equipment=new object[]{new object[]{13,100060745}},
+        durability=new Dictionary<string,int>{["65549"]=1}}));
+    var arNoContract=new CharRow(121,"local121",0,"auto121",100,0,JsonSerializer.Serialize(new{
+        level=100,job=0,gold=500000,inventory=Array.Empty<object>(),
+        equipment=new object[]{new object[]{13,100060745}},
+        durability=new Dictionary<string,int>{["65549"]=1}}));
+    arDb.Seed(arHero,arNoContract);
+    using(var arConn=new NpgsqlConnection(arDb.Cfg.ConnectionString)){
+        arConn.Open();
+        using var arCmd=new NpgsqlCommand("INSERT INTO settings(account_id,kind,body) VALUES(@a,10003,@b)",arConn);
+        arCmd.Parameters.AddWithValue("a",arHero.AccountId);
+        arCmd.Parameters.AddWithValue("b",JsonSerializer.SerializeToUtf8Bytes(new Dictionary<byte,long>{
+            {PremiumContracts.ServiceKey(PremiumContracts.AutoRepairSlot),arNow+604800}}));
+        arCmd.ExecuteNonQuery();
+    }
+    var arStore=arDb.Open();
+    var arGame=new GameServer(arDb.Cfg,arStore,arDb.Log);
+    const BindingFlags arFlags=BindingFlags.Instance|BindingFlags.NonPublic;
+    var arWear=typeof(GameServer).GetMethod("ApplyEquipmentWearAsync",arFlags)!;
+    async Task<List<(byte Cls,ushort Op,byte[] Body)>> arWearOnce(CharRow hero){
+        var session=new GameSession{Authed=true,Selected=hero,Account=hero.AccountId,Phase="Dungeon",
+            DungeonEnteredAt=DateTimeOffset.UtcNow,Stream=new MemoryStream()};
+        await (Task)arWear.Invoke(arGame,[session.Stream,session,false])!;
+        var raw=((MemoryStream)session.Stream).ToArray();var list=new List<(byte Cls,ushort Op,byte[] Body)>();
+        for(int at=0;at+16<=raw.Length;){ushort op=BitConverter.ToUInt16(raw,at+1);int total=BitConverter.ToInt32(raw,at+3);int len=total-16;
+            if(len<0||at+total>raw.Length)break;list.Add((raw[at],op,raw.AsSpan(at+16,len).ToArray()));at+=total;}
+        return list;
+    }
+    var arFrames=await arWearOnce(arStore.FindCharacter(120)!);
+    Check(arFrames.Any(f=>f.Cls==1&&f.Op==23&&f.Body.Length==10&&f.Body[0]==1)
+        &&arFrames.Any(f=>f.Cls==0&&f.Op==13&&f.Body.Length>0&&f.Body[0]==3)
+        &&arFrames.Any(f=>f.Cls==1&&f.Op==897&&f.Body.Length==77&&f.Body[5+6*9+8]==1)
+        &&CharStore.GetDurabilityFor(arStore.FindCharacter(120),100060745,65549)==arMax
+        &&CharStore.GetServiceUsage(arStore.FindCharacter(120),DateTimeOffset.UtcNow)[6]==1,
+        "auto repair triggers on zero durability wear without C23: "+string.Join(",",arFrames.Select(f=>$"{f.Cls}:{f.Op}:{f.Body.Length}")));
+    var noFrames=await arWearOnce(arStore.FindCharacter(121)!);
+    Check(!noFrames.Any(f=>f.Cls==1&&f.Op==23)
+        &&CharStore.GetDurabilityFor(arStore.FindCharacter(121),100060745,65549)==0,
+        "no auto repair without active contract");
+    Console.WriteLine("PASS auto repair server trigger on armor zero durability");
+}
+
+// [rune random box] 护石/符文礼盒统一开盒：魔界大战/圣痕/符文礼盒按 runesystem.etc 的职业与品质概率发放。
+{
+    using var rbDb=new TestDatabase("rune_random_box");
+    var rbHero=new CharRow(130,"local130",0,"rune130",100,0,JsonSerializer.Serialize(new{
+        level=100,job=0,grow_type=1,gold=0,inventory=new object[]{
+            new object[]{3,490708142,2},
+            new object[]{4,490708141,1},
+            new object[]{5,490014161,1},
+            new object[]{6,10317422,1},
+            new object[]{7,490022746,1},
+            new object[]{8,490022747,1},
+            new object[]{10,490708180,1}
+        }}));
+    rbDb.Seed(rbHero);
+    var rbStore=rbDb.Open();
+    var rbFirst=rbStore.OpenGuideTalismanBox(rbHero,3);
+    Check(rbFirst.Row!=null&&rbFirst.Reward!=null&&rbFirst.Reward.Slot is >=0 and <80&&rbFirst.Remaining==1
+        &&CharStore.IsTalisman(rbFirst.Reward.Item),"talisman box opens magic-box stone 490708142");
+    var rbInfo=CharStore.FindTalisman(rbFirst.Reward!.Item);
+    Check(rbInfo!=null&&rbInfo.Value.Level==95&&rbInfo.Value.Rarity is 2 or 3,"talisman box reward from pool");
+    var rbSecond=rbStore.OpenGuideTalismanBox(rbFirst.Row!,3);
+    Check(rbSecond.Row!=null&&rbSecond.Remaining==0&&CharStore.GetInventory(rbSecond.Row).All(i=>i.Slot!=3),"talisman box consumes last stack");
+    var rbJob=rbStore.OpenGuideTalismanBox(rbSecond.Row!,4);
+    var rbJobInfo=rbJob.Reward==null?null:CharStore.FindTalisman(rbJob.Reward.Item);
+    Check(rbJobInfo!=null&&rbJobInfo.Value.Level==95&&rbJobInfo.Value.Rarity==3
+        &&rbJobInfo.Value.Jobs.Contains("swordman")&&rbJobInfo.Value.Grows.Contains(1),"talisman box 490708141 job unique");
+    var rbRare=rbStore.OpenGuideTalismanBox(rbJob.Row!,5);
+    var rbRareInfo=rbRare.Reward==null?null:CharStore.FindTalisman(rbRare.Reward.Item);
+    Check(rbRareInfo!=null&&rbRareInfo.Value.Level==95&&rbRareInfo.Value.Rarity==2
+        &&rbRareInfo.Value.Jobs.Contains("swordman")&&rbRareInfo.Value.Grows.Contains(1),"talisman box 490014161 job rare");
+    var rbRune=rbStore.OpenGuideTalismanBox(rbRare.Row!,6);
+    Check(rbRune.Reward!=null&&rbRune.Reward.Slot is >=80 and <320&&rbRune.Remaining==0
+        &&CharStore.IsRune(rbRune.Reward.Item)&&RuneBoxCatalog.RuneMeta(rbRune.Reward.Item)!=null,"rune stone 10317422 opens rune");
+    var rbRuneJob=rbStore.OpenGuideTalismanBox(rbRune.Row!,7);
+    var rbRuneMeta=rbRuneJob.Reward==null?null:RuneBoxCatalog.RuneMeta(rbRuneJob.Reward.Item);
+    Check(rbRuneMeta!=null&&rbRuneMeta.Job=="swordman"&&rbRuneMeta.Grow==1
+        &&EvildomBossRewards.RuneRarity(rbRuneJob.Reward!.Item)==3,"rune box 490022746 job unique");
+    var rbRuneMid=rbStore.OpenGuideTalismanBox(rbRuneJob.Row!,8);
+    var rbRuneMidMeta=rbRuneMid.Reward==null?null:RuneBoxCatalog.RuneMeta(rbRuneMid.Reward.Item);
+    Check(rbRuneMidMeta!=null&&rbRuneMidMeta.Job=="swordman"&&rbRuneMidMeta.Grow==1
+        &&EvildomBossRewards.RuneRarity(rbRuneMid.Reward!.Item)<=2,"rune box 490022747 job normal~rare");
+    var rbWrong=rbStore.OpenGuideTalismanBox(rbRuneMid.Row!,10);
+    Check(rbWrong.Row==null,"non-box item rejected by rune box open");
+    var rbReload=rbDb.Open().FindCharacter(130)!;
+    Check(CharStore.GetInventory(rbReload).All(i=>i.ItemId is not (490708142 or 490708141 or 490014161 or 10317422 or 490022746 or 490022747))
+        &&CharStore.GetInventory(rbReload).Any(i=>i.Slot==10&&i.ItemId==490708180)
+        &&CharStore.GetTalismanItems(rbReload).Count==7
+        &&CharStore.GetTalismanItems(rbReload).All(t=>t.Item!=100400000),"rune box rewards persisted");
+    Console.WriteLine("PASS rune random boxes open with job/rarity rules");
+}
+
+// 升级加速作战(368) 与刃影之歌(2107) 同时开启：681 按活动号分流、创建新角色回传角色ID可绑定、
+// 选角 1588 优先显示已指定的升级加速角色；刃影之歌绑定仍独立可用。
+{
+    using var gbDb=new TestDatabase("growth_both_activities");
+    var gbSeed=gbDb.Open();
+    new ActivityControl(gbSeed.StateDir).Update(0,true,new[]{
+        new ActivityControl.Entry(368,"升级加速作战",true),
+        new ActivityControl.Entry(851,"升级加速作战·任务奖励",true),
+        new ActivityControl.Entry(2107,"刃影之歌",true)
+    });
+    gbSeed.CreateAccount("growthboth","fixture-0");
+    var gbChar=gbSeed.CreateCharacter("growthboth","gtone",0,0,1)!;
+    gbSeed.CreateAccount("growthid","fixture-0");
+    var gbIdChar=gbSeed.CreateCharacter("growthid","gtid",3,0,1)!;
+    gbSeed.CreateAccount("bladeboth","fixture-0");
+    var gbBladeChar=gbSeed.CreateCharacter("bladeboth","bladeone",11,0,5)!;
+    var gbStore=gbDb.Open();
+    var gbGame=new GameServer(gbDb.Cfg,gbStore,gbDb.Log);
+    const BindingFlags gbFlags=BindingFlags.Instance|BindingFlags.NonPublic;
+    var gbDispatch=typeof(GameServer).GetMethod("DispatchCoreAsync",gbFlags)!;
+    (GameSession Session,MemoryStream Wire) gbNewSession(string account,CharRow? candidate=null){
+        var s=new GameSession{Account=account,Authed=true,Phase="CharacterList",Stream=new MemoryStream(),NewBladeCandidateId=candidate?.Id??0};
+        s.Roster=gbStore.ListCharacters(account);
+        return(s,(MemoryStream)s.Stream);
+    }
+    List<(byte Cls,ushort Op,byte[] Body)> gbFrames(MemoryStream wire){
+        var raw=wire.ToArray();var list=new List<(byte,ushort,byte[])>();
+        for(int at=0;at+16<=raw.Length;){ushort op=BitConverter.ToUInt16(raw,at+1);int total=BitConverter.ToInt32(raw,at+3);int len=total-16;
+            if(len<0||at+total>raw.Length)break;list.Add((raw[at],op,raw.AsSpan(at+16,len).ToArray()));at+=total;}
+        return list;
+    }
+    byte[] gbFields(params uint[] values){var b=new byte[values.Length*4];for(int i=0;i<values.Length;i++)BitConverter.GetBytes(values[i]).CopyTo(b,i*4);return b;}
+    void gbSend(GameSession s,MemoryStream wire,ushort op,byte[] body){
+        ((Task)gbDispatch.Invoke(gbGame,[wire,s,"local",op,body])!).GetAwaiter().GetResult();
+    }
+    // 1) 两个活动都开：368 指定已有角色成功（不再被刃影之歌拦截）
+    var gbS1=gbNewSession("growthboth");
+    gbSend(gbS1.Session,gbS1.Wire,681,gbFields(368,1,0,0));
+    var gbReply=gbFrames(gbS1.Wire).LastOrDefault(f=>f.Op==681);
+    Check(gbReply.Body.Length==45&&gbReply.Body[0]==1&&BitConverter.ToUInt32(gbReply.Body,1)==368
+        &&gbStore.GetGrowthBooster("growthboth").CharId==gbChar.Id,"growth booster binds with blade song open");
+    var gbInfo=gbFrames(gbS1.Wire).Where(f=>f.Op==1588).LastOrDefault();
+    Check(gbInfo.Body.Length==9&&gbInfo.Body[1]==1&&BitConverter.ToUInt32(gbInfo.Body,2)==0,"growth booster bind 1588 index");
+    // 2) 选角刷新 1588 仍显示升级加速角色（不被刃影之歌空状态覆盖）
+    gbS1.Wire.SetLength(0);gbSend(gbS1.Session,gbS1.Wire,8,[0,0,0]);
+    var gbRoster1588=gbFrames(gbS1.Wire).LastOrDefault(f=>f.Op==1588);
+    Check(gbRoster1588.Body.Length==9&&gbRoster1588.Body[1]==1&&BitConverter.ToUInt32(gbRoster1588.Body,2)==0
+        &&BitConverter.ToUInt16(gbRoster1588.Body,6)==gbChar.Level,"growth booster roster keeps primary state");
+    // 3) 创建新角色后客户端回传角色ID（超出名单下标范围）也能绑定
+    var gbS2=gbNewSession("growthid");
+    gbSend(gbS2.Session,gbS2.Wire,681,gbFields(368,1,(uint)gbIdChar.Id,0));
+    var gbReply2=gbFrames(gbS2.Wire).LastOrDefault(f=>f.Op==681);
+    Check(gbReply2.Body.Length==45&&gbReply2.Body[0]==1&&gbStore.GetGrowthBooster("growthid").CharId==gbIdChar.Id,
+        "growth booster accepts created character id");
+    // 4) 刃影之歌同时开启时仍可独立指定刃影角色（2107 走刃影逻辑）
+    var gbS3=gbNewSession("bladeboth",gbBladeChar);
+    gbSend(gbS3.Session,gbS3.Wire,681,gbFields(2107,1,0,0));
+    var gbReply3=gbFrames(gbS3.Wire).LastOrDefault(f=>f.Op==681);
+    Check(gbReply3.Body.Length==45&&gbReply3.Body[0]==1&&gbStore.GetBladeSong("bladeboth").CharId==gbBladeChar.Id
+        &&gbStore.GetGrowthBooster("bladeboth").CharId==0,"blade song still binds independently");
+    gbS3.Wire.SetLength(0);gbSend(gbS3.Session,gbS3.Wire,8,[0,0,0]);
+    var gbRosterBlade=gbFrames(gbS3.Wire).LastOrDefault(f=>f.Op==1588);
+    Check(gbRosterBlade.Body.Length==9&&gbRosterBlade.Body[1]==1&&BitConverter.ToUInt32(gbRosterBlade.Body,2)==0,
+        "blade song roster shows bound blade character");
+    Console.WriteLine("PASS growth booster and blade song coexist for create/bind");
+}
+
+// 特殊副本：每日特殊奖励次数按角色/账号持久化并在 N1734 反映；
+// 根特皇宫/德洛斯矿山通关按 PVF dungeonspecialreward.etc 发特殊奖励；
+// 黑鸦之境每日 4 图允许从普通城镇（切斯特小镇 80/3）进入。
+{
+    SpecialRewardCatalog.ResetForTests();
+    Check(SpecialRewardCatalog.Warmup() == 15 && SpecialRewardCatalog.TryGet(100000180, out var srAlias)
+        && srAlias.Id == 100000179 && srAlias.Cap == 2
+        && SpecialRewardCatalog.TryGet(400001011, out var srWeek) && srWeek.CountId == 400001010, "special reward catalog blocks");
+    using var srDb = new TestDatabase("special_rewards");
+    var now = DateTimeOffset.UtcNow;
+    string FreshState() => JsonSerializer.Serialize(new { level = 100, job = 0, gold = 0, inventory = Array.Empty<object>() });
+    var srHero = new CharRow(910, "sracct", 0, "srhero", 100, 0, FreshState());
+    var srHero2 = new CharRow(911, "sracct", 1, "srhero2", 100, 0, FreshState());
+    var srGrant = new CharRow(912, "grantacct", 0, "srgrant", 100, 0, FreshState());
+    srDb.Seed(srHero, srHero2, srGrant);
+    var st = srDb.Open();
+    var cur = srHero;
+    for (int i = 0; i < 6; i++)
+    {
+        var q = st.ConsumeSpecialReward(cur, 100000002, now);
+        Check(q.Ok && q.Granted && q.Row != null, "special reward consume ghent " + i);
+        cur = q.Row!;
+    }
+    var q7 = st.ConsumeSpecialReward(cur, 100000002, now);
+    Check(q7.Ok && !q7.Granted && st.RemainingSpecialReward(cur, 100000002, now) == 0, "special reward ghent daily cap");
+    Check(st.RemainingSpecialReward(cur, 100000002, now.AddDays(1)) == 6, "special reward daily reset 06:00");
+    var q179 = st.ConsumeSpecialReward(cur, 100000179, now);
+    var q180 = st.ConsumeSpecialReward(q179.Row!, 100000180, now);
+    var q181 = st.ConsumeSpecialReward(q180.Row!, 100000181, now);
+    Check(q179.Granted && q180.Granted && !q181.Granted && st.RemainingSpecialReward(q181.Row!, 100000179, now) == 0,
+        "special reward dark temple shared cap");
+    cur = q181.Row!;
+    for (int i = 0; i < 6; i++) cur = st.ConsumeSpecialReward(cur, 100000548, now).Row ?? cur;
+    Check(st.RemainingSpecialReward(cur, 100000548, now) == 0
+        && st.RemainingSpecialReward(srHero2, 100000548, now) == 0
+        && st.RemainingSpecialReward(cur, 100000548, now.AddDays(8)) == 6, "special reward account-shared weekly cap");
+    var countRows = st.SpecialRewardCountRows(cur, now);
+    var srPkt = OculusRules.RewardCountsPacket(CharStore.GetDungeonCounts(cur, now), countRows);
+    var pktRows = new Dictionary<uint, byte>();
+    int pc = 1;
+    for (int i = 0; i < srPkt[0]; i++) { pktRows[BitConverter.ToUInt32(srPkt, pc)] = srPkt[pc + 4]; pc += 5; }
+    Check(pktRows.TryGetValue(100000002, out byte gRem) && gRem == 0
+        && pktRows.TryGetValue(100000179, out byte dtRem) && dtRem == 0
+        && pktRows.TryGetValue(100000180, out byte dtAliasRem) && dtAliasRem == 0
+        && pktRows.TryGetValue(100000548, out byte revRem) && revRem == 0
+        && pktRows.TryGetValue(100000522, out byte bc522Rem) && bc522Rem == 1, "special reward N1734 updated counts");
+
+    var srStore = srDb.Open();
+    var srGame = new GameServer(srDb.Cfg, srStore, srDb.Log);
+    var srSession = new GameSession
+    {
+        Selected = srGrant, Account = "grantacct", Authed = true, Phase = "Dungeon",
+        DungeonId = 100000002, DungeonDifficulty = 1, DungeonEnteredAt = now,
+        Stream = new MemoryStream(), Roster = new List<CharRow> { srGrant }
+    };
+    var srMethod = typeof(GameServer).GetMethod("GrantSpecialRewardLootAsync", BindingFlags.Instance | BindingFlags.NonPublic)!;
+    var grantedRow = ((Task<CharRow>)srMethod.Invoke(srGame, new object[] { srSession.Stream, srSession })!).GetAwaiter().GetResult();
+    Check(grantedRow != null && srSession.SpecialRewards.Length >= 2 && srSession.FreeCardClaimed
+        && CharStore.GetInventory(grantedRow).Any(i => i.ItemId == 10313056 && i.Count is >= 54 and <= 58)
+        && CharStore.GetInventory(grantedRow).Any(i => i.ItemId == 490023243)
+        && srStore.RemainingSpecialReward(grantedRow, 100000002, now) == 5,
+        "special reward grant ghent materials and decrement count");
+
+    using var bcDb = new TestDatabase("blackcrow_daily_entry");
+    var bcHero = new CharRow(920, "bcacct", 0, "bcher", 100, 0, FreshState());
+    bcDb.Seed(bcHero);
+    var bcStore = bcDb.Open();
+    var bcGame = new GameServer(bcDb.Cfg, bcStore, bcDb.Log);
+    var bcSession = new GameSession { Selected = bcHero, Account = "bcacct", Authed = true, Phase = "Town", Town = 80, Area = 3, X = 302, Y = 188, GamePort = 20001, Stream = new MemoryStream(), Roster = new List<CharRow> { bcHero } };
+    var bcOnline = (ConcurrentDictionary<int, GameSession>)typeof(GameServer).GetField("_online", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(bcGame)!;
+    bcOnline[bcHero.Id] = bcSession;
+    var bcDispatch = typeof(GameServer).GetMethod("DispatchCoreAsync", BindingFlags.Instance | BindingFlags.NonPublic)!;
+    var bcBody = new byte[25];
+    BitConverter.GetBytes(100000524u).CopyTo(bcBody, 0);
+    bcBody[4] = 2;
+    ((Task)bcDispatch.Invoke(bcGame, new object[] { bcSession.Stream, bcSession, "local", (ushort)16, bcBody })!).GetAwaiter().GetResult();
+    var bcRaw = ((MemoryStream)bcSession.Stream).ToArray();
+    var bcOps = new List<ushort>();
+    for (int at = 0; at + 16 <= bcRaw.Length;)
+    {
+        ushort op = BitConverter.ToUInt16(bcRaw, at + 1); int total = BitConverter.ToInt32(bcRaw, at + 3);
+        bcOps.Add(op); if (total <= 0) break; at += total;
+    }
+    Check(bcSession.DungeonId == 100000524 && bcSession.Phase is "DungeonSelect" or "Dungeon" && bcSession.SpecialRunKind == 0
+        && bcOps.Contains(16) && CharStore.GetFatigue(bcSession.Selected) == 155,
+        "blackcrow daily 524 enters as ordinary dungeon from chest town 80/3");
+    // 周常 521 仍要求黑鸦之境特殊频道 107（普通城镇 80/3 拒绝）
+    var bcSession2 = new GameSession { Selected = bcHero, Account = "bcacct", Authed = true, Phase = "Town", Town = 80, Area = 3, X = 302, Y = 188, GamePort = 20001, Stream = new MemoryStream(), Roster = new List<CharRow> { bcHero } };
+    bcOnline[bcHero.Id] = bcSession2;
+    var bcBody521 = new byte[25]; BitConverter.GetBytes(100000521u).CopyTo(bcBody521, 0); bcBody521[4] = 0;
+    ((Task)bcDispatch.Invoke(bcGame, new object[] { bcSession2.Stream, bcSession2, "local", (ushort)16, bcBody521 })!).GetAwaiter().GetResult();
+    Check(bcSession2.Phase == "Town" && bcSession2.SpecialRunKind == 0 && File.ReadAllText(bcDb.Log.Path).Contains("blackcrow-entry-denied16"),
+        "blackcrow weekly still requires special channel");
+    Console.WriteLine("PASS special reward quotas, grants and blackcrow daily entry");
+}
+
+// 扩展类物品统一逻辑：商城购买直接生效（物品栏/金库/装扮栏/技能类型），
+// 活动发放保留可右键物品；专用 opcode 400/422/260 与 507 兜底均可生效。
+{
+    using var exDb = new TestDatabase("expansion_items");
+    string ExState(params object[] inv) => JsonSerializer.Serialize(new
+    {
+        level = 100, job = 0, grow_type = 1, gold = 0, cera = 0, fatigue = 156,
+        inventory = inv
+    });
+    var exHero = new CharRow(950, "expteam", 0, "exptester", 100, 0, ExState(
+        new object[] { 65, 490025819, 1 },
+        new object[] { 66, 490005371, 1 },
+        new object[] { 67, 490025817, 1 },
+        new object[] { 68, 821, 1 },
+        new object[] { 69, 110, 1 },
+        new object[] { 70, 2683901, 1 }));
+    var exCash = new CharRow(951, "cashacct", 0, "cashtester", 100, 0, ExState());
+    var exLegacy = new CharRow(952, "legacyacct", 0, "legacytester", 100, 0, ExState(
+        new object[] { 10, 110, 1 },
+        new object[] { 11, 821, 2 },
+        new object[] { 12, 2683901, 1 },
+        new object[] { 13, 490005371, 1 }));
+    exDb.Seed(exHero, exCash, exLegacy);
+    var exStore = exDb.Open();
+    Check(exStore.SetCera("expteam", 950, 1000000) != null, "expansion test setup cera exp");
+    Check(exStore.SetCera("cashacct", 951, 1000000) != null, "expansion test setup cera cash");
+    var exGame = new GameServer(exDb.Cfg, exStore, exDb.Log);
+    var exDispatch = typeof(GameServer).GetMethod("DispatchCoreAsync", BindingFlags.Instance | BindingFlags.NonPublic)!;
+    var exUserInfo = typeof(GameServer).GetMethod("UserInfo637For", BindingFlags.Instance | BindingFlags.NonPublic)!;
+    var exOnline = (ConcurrentDictionary<int, GameSession>)typeof(GameServer).GetField("_online", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(exGame)!;
+    GameSession ExSession(CharRow row)
+    {
+        var s = new GameSession { Selected = row, Account = row.AccountId, Authed = true, Phase = "Town", Town = 38, Area = 0, Stream = new MemoryStream(), Roster = new List<CharRow> { row } };
+        exOnline[row.Id] = s;
+        return s;
+    }
+    List<(byte Cls, ushort Op, byte[] Body)> ExFrames(GameSession session)
+    {
+        var raw = ((MemoryStream)session.Stream).ToArray();
+        var list = new List<(byte, ushort, byte[])>();
+        for (int at = 0; at + 16 <= raw.Length;)
+        {
+            ushort op = BitConverter.ToUInt16(raw, at + 1); int total = BitConverter.ToInt32(raw, at + 3); int len = total - 16;
+            if (len < 0 || at + total > raw.Length) break;
+            list.Add((raw[at], op, raw.AsSpan(at + 16, len).ToArray())); at += total;
+        }
+        return list;
+    }
+    void ExSend(GameSession session, ushort op, byte[] body)
+    {
+        ((Task)exDispatch.Invoke(exGame, new object[] { session.Stream, session, "local", op, body })!).GetAwaiter().GetResult();
+    }
+    byte[] ExSlot(ushort slot) { var b = new byte[2]; BitConverter.GetBytes(slot).CopyTo(b, 0); return b; }
+    byte[] ExUse507(ushort slot, uint action)
+    {
+        var b = new byte[19]; BitConverter.GetBytes(slot).CopyTo(b, 0); BitConverter.GetBytes(action).CopyTo(b, 7); return b;
+    }
+    byte[] ExBuy64(uint commodity)
+    {
+        var b = new byte[19]; b[2] = 1; BitConverter.GetBytes(commodity).CopyTo(b, 7); return b;
+    }
+
+    var exS = ExSession(exHero);
+    // 1) 成长物品栏扩展券：客户端专用 C2S 422（body U16 slot）直接 +8 格
+    ExSend(exS, 422, ExSlot(65));
+    var exF422 = ExFrames(exS);
+    Check(exF422.Any(f => f.Op == 422 && f.Body.Length == 1 && f.Body[0] == 1)
+        && exF422.Any(f => f.Op == 66 && f.Body.SequenceEqual(new byte[] { 11, 0, 8, 0 }))
+        && CharStore.GetExpansionStage(exS.Selected!) == 1
+        && !CharStore.GetInventory(exS.Selected!).Any(i => i.Slot == 65),
+        "C422 inventory expansion ticket +8 slots");
+    // 2) 成长银质金库工具 490025817：右键 booster（op160）直接升银质 40 格，不再产出不可用的 110
+    exS.Stream!.SetLength(0);
+    var exOpenBody = new byte[8]; BitConverter.GetBytes((ushort)67).CopyTo(exOpenBody, 0); BitConverter.GetBytes(1u).CopyTo(exOpenBody, 4);
+    ExSend(exS, 160, exOpenBody);
+    var exF160 = ExFrames(exS);
+    Check(exF160.Any(f => f.Op == 160 && f.Body.Length > 0 && f.Body[0] == 1)
+        && exF160.Any(f => f.Op == 66 && f.Body.SequenceEqual(new byte[] { 1, 0, 40, 0 }))
+        && CharStore.GetCargoStage(exS.Selected!) == 2 && CharStore.GetCargoCapacity(exS.Selected!) == 40
+        && !CharStore.GetInventory(exS.Selected!).Any(i => i.Slot == 67),
+        "growth silver cargo booster opens into direct 40-slot cargo upgrade");
+    // 3) 通用装扮栏扩展券 490005371 右键（507 任意 action）-> +8 格 + op66 type14 + 装扮栏快照
+    exS.Stream!.SetLength(0);
+    ExSend(exS, 507, ExUse507(66, 294));
+    var exF507 = ExFrames(exS);
+    var exAvSnap = exF507.FirstOrDefault(f => f.Op == 13 && f.Body.Length >= 5 && f.Body[0] == 1);
+    Check(exF507.Any(f => f.Op == 507 && f.Body.Length == 8 && f.Body[0] == 1)
+        && exF507.Any(f => f.Op == 66 && f.Body.SequenceEqual(new byte[] { 14, 0, 8, 0 }))
+        && CharStore.GetAvatarStage(exS.Selected!) == 1 && exAvSnap.Body.Length > 0
+        && BitConverter.ToUInt16(exAvSnap.Body, 1) == 8,
+        "generic avatar expansion ticket via 507 expands avatar bag and snapshot header");
+    // 4) 通用金库扩展券（[upgrade cargo]）：专用 C2S 400 + U16 slot
+    var exCargoRow = new CharRow(953, "cargoacct", 0, "cargotester", 100, 0, ExState(new object[] { new object[] { 5, 10302218, 1 } }));
+    exDb.Seed(exCargoRow);
+    var exCS = ExSession(exCargoRow);
+    ExSend(exCS, 400, ExSlot(5));
+    var exF400 = ExFrames(exCS);
+    Check(exF400.Any(f => f.Op == 400 && f.Body.Length == 1 && f.Body[0] == 1)
+        && exF400.Any(f => f.Op == 66 && f.Body.SequenceEqual(new byte[] { 1, 0, 24, 0 }))
+        && CharStore.GetCargoStage(exCS.Selected!) == 1 && CharStore.GetCargoCapacity(exCS.Selected!) == 24,
+        "C400 cargo expansion ticket advances one stage");
+
+    // 5) 商城装扮栏扩展券(1阶段)：commodity 102644 直接生效，不发 2683901 物品
+    var exCashS = ExSession(exCash);
+    ExSend(exCashS, 64, ExBuy64(102644));
+    var exF64a = ExFrames(exCashS);
+    Check(exF64a.Any(f => f.Op == 64 && f.Body.Length >= 1 && f.Body[0] == 1)
+        && exF64a.Any(f => f.Op == 66 && f.Body.SequenceEqual(new byte[] { 14, 0, 8, 0 }))
+        && CharStore.GetAvatarStage(exCashS.Selected!) == 1
+        && !CharStore.GetInventory(exCashS.Selected!).Any(i => i.ItemId == 2683901 || i.ItemId == 490005371),
+        "cash shop avatar expansion purchases directly without item");
+    // 6) 商城技能类型扩展券：commodity 100494 直接解锁第二套技能类型，不发 821 物品
+    exCashS.Stream!.SetLength(0);
+    ExSend(exCashS, 64, ExBuy64(100494));
+    var exF64b = ExFrames(exCashS);
+    var exMode0 = (byte[])exUserInfo.Invoke(exGame, new object[] { exCashS, (byte)2, false })!;
+    Check(exF64b.Any(f => f.Op == 64 && f.Body.Length >= 1 && f.Body[0] == 1)
+        && exF64b.Any(f => f.Op == 2 && f.Body.Length >= 620 && f.Body[619] == 0)
+        && exF64b.Any(f => f.Op == 19)
+        && CharStore.IsSkillTreeExpanded(exCashS.Selected!)
+        && !CharStore.GetInventory(exCashS.Selected!).Any(i => i.ItemId == 821)
+        && CharStore.GetSkillTreeSnapshots(exCashS.Selected!).Count == 2
+        && exMode0[619] == 0,
+        "cash shop skill tree expansion directly unlocks dual skill trees");
+    // 再用第二张应被拒绝（已解锁），不扣点券
+    int exCeraBefore = exStore.GetCera(exCashS.Selected);
+    exCashS.Stream!.SetLength(0);
+    ExSend(exCashS, 64, ExBuy64(100494));
+    var exF64c = ExFrames(exCashS);
+    Check(exF64c.Any(f => f.Op == 64 && f.Body.Length >= 1 && f.Body[0] == 0)
+        && exStore.GetCera(exCashS.Selected) == exCeraBefore,
+        "cash shop second skill tree purchase rejected without charge");
+    // 7) 技能类型切换 C2S 260：第一/第二套技能独立保存并按 active 回包
+    var exDistinct = new Dictionary<int, (int Level, int Slot)> { [1] = (1, 1) };
+    var exWithActive = exStore.SetSkillsAndSpSpent("cashacct", 951, exDistinct, 0);
+    Check(exWithActive != null, "expansion skill tree setup active skills");
+    exCashS.Selected = exWithActive!; exCashS.Roster[0] = exWithActive!;
+    exCashS.Stream!.SetLength(0);
+    ExSend(exCashS, 260, new byte[] { 0 });
+    var exF260a = ExFrames(exCashS);
+    Check(exF260a.Any(f => f.Op == 260 && f.Body.SequenceEqual(new byte[] { 1, 1 }))
+        && CharStore.GetActiveSkillTree(exCashS.Selected!) == 1
+        && CharStore.GetSkills(exCashS.Selected!).Count >= 1
+        && exF260a.Any(f => f.Op == 19),
+        "C260 switches to second skill tree and projects skill info");
+    exCashS.Stream!.SetLength(0);
+    ExSend(exCashS, 260, new byte[] { 1 });
+    var exF260b = ExFrames(exCashS);
+    Check(exF260b.Any(f => f.Op == 260 && f.Body.SequenceEqual(new byte[] { 1, 0 }))
+        && CharStore.GetActiveSkillTree(exCashS.Selected!) == 0
+        && CharStore.GetSkills(exCashS.Selected!).TryGetValue(1, out var exRestored) && exRestored.Level == 1 && exRestored.Slot == 1,
+        "C260 switches back and restores first skill tree");
+    var exMode1 = (byte[])typeof(GameServer).GetMethod("TownUserInfo549For", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(exGame, new object[] { exCashS })!;
+    Check(exMode1.Length > 200, "dual skill tree projects Mode1 with second tree block");
+
+    // 8) 修复前遗留物品：110 转可右键 490025817，821 自动解锁，阶段装扮券自动生效
+    var exLegacySaved = exStore.NormalizeExpansionItems(exLegacy);
+    Check(exLegacySaved != null
+        && CharStore.GetInventory(exLegacySaved!).Any(i => i.Slot == 10 && i.ItemId == 490025817)
+        && !CharStore.GetInventory(exLegacySaved!).Any(i => i.ItemId == 821 || i.ItemId == 2683901)
+        && CharStore.GetInventory(exLegacySaved!).Any(i => i.Slot == 13 && i.ItemId == 490005371)
+        && CharStore.IsSkillTreeExpanded(exLegacySaved!)
+        && CharStore.GetAvatarStage(exLegacySaved!) == 1,
+        "legacy unusable expansion items normalized");
+    // 9) 活动/邮件发放归一化：110 -> 490025817，阶段装扮券 -> 可右键 490005371
+    var exGrant = exStore.AddInventoryItem("legacyacct", 952, 110, 1);
+    var exGrant2 = exStore.AddInventoryItem("legacyacct", 952, 2683902, 1);
+    Check(ExpansionCatalog.UsableGrantVariant(110) == 490025817
+        && ExpansionCatalog.UsableGrantVariant(2683902) == 490005371
+        && exGrant.Row != null && CharStore.GetInventory(exGrant.Row).Any(i => i.ItemId == 490025817)
+        && exGrant2.Row != null && CharStore.GetInventory(exGrant2.Row).Any(i => i.ItemId == 490005371),
+        "activity/mail grants supply usable expansion item variants");
+    Console.WriteLine("PASS expansion item unified purchase/use/normalize");
+}
+// 材料栏归类与旧存档迁移：非商城 [material] 材料（490023244 精炼的魂灭结晶等）进材料栏 121-176；
+// [etc] 与 stackable/cash 下的 [material]/[etc] 消耗品（调整箱 15、通行证 490710281、保护券 490710315、奇异矿石 2683441 等）留在消耗品栏 65-120；
+// BOSS 掉落池按 PVF 独立掉落/智能掉落/特殊奖励 booster 包含 100 级神器/传说/史诗/神话装备，而不是固定保底旧装备。
+{
+    Check(CharStore.CategoryRange(490023244)==(121,176) && CharStore.CategoryRange(2683441)==(65,120)
+        && CharStore.CategoryRange(15)==(65,120) && CharStore.CategoryRange(490710281)==(65,120)
+        && CharStore.CategoryRange(490710315)==(65,120) && CharStore.CategoryRange(1117)==(65,120),
+        "material tab keeps only real materials; consumables stay in 65-120");
+    using var matDb=new TestDatabase("material_slots");
+    var matHero=new CharRow(960,"matacct",0,"mather",100,0,
+        JsonSerializer.Serialize(new{level=100,job=0,gold=0,inventory=new object[]{
+            new object[]{66,490023244,115}, new object[]{67,15,1}, new object[]{68,1117,1},
+            new object[]{121,3166,5}, new object[]{122,10313057,10}, new object[]{150,490710281,5}}}));
+    matDb.Seed(matHero);
+    var matStore=matDb.Open();
+    var matSaved=matStore.NormalizeMaterialSlots(matHero);
+    var matInv=CharStore.GetInventory(matSaved);
+    Check(matInv.Single(i=>i.ItemId==490023244).Slot is >=121 and <=176
+        && matInv.Single(i=>i.ItemId==15).Slot is >=65 and <=120
+        && matInv.Single(i=>i.ItemId==1117).Slot is >=65 and <=120
+        && matInv.Single(i=>i.ItemId==490710281).Slot is >=65 and <=120
+        && matInv.Single(i=>i.ItemId==10313057).Slot==122,
+        "misplaced materials migrate to material tab and misrouted consumables migrate back to 65-120");
+    (long Item,long Count) indepHit=(0,0);
+    for(int seed=0;seed<200000 && indepHit.Item==0;seed++)
+        indepHit=BossDropCatalog.RollIndependent(109010644,0,new Random(seed)).FirstOrDefault();
+    Check(indepHit.Item>0 && EquipmentMetadata.Rarity(indepHit.Item)==6 && EquipmentMetadata.Level(indepHit.Item)>=100,
+        "pain basement boss independent drop pool contains lv100 legendary equipment");
+    (long Item,long Count) indepHit2=(0,0);
+    for(int seed=0;seed<200000 && indepHit2.Item==0;seed++)
+        indepHit2=BossDropCatalog.RollIndependent(109010778,0,new Random(seed)).FirstOrDefault();
+    Check(indepHit2.Item>0 && EquipmentMetadata.Rarity(indepHit2.Item)==6 && EquipmentMetadata.Level(indepHit2.Item)>=100,
+        "dark temple boss independent drop pool contains lv100 legendary equipment");
+    uint smart100176=0,smart100177=0,smart100002=0;
+    for(int seed=0;seed<5000 && smart100176==0;seed++) SpecialRewardCatalog.TryRollSmartDrop(100000176,-1,new Random(seed),out smart100176);
+    for(int seed=0;seed<5000 && smart100177==0;seed++) SpecialRewardCatalog.TryRollSmartDrop(100000177,-1,new Random(seed),out smart100177);
+    for(int seed=0;seed<5000 && smart100002==0;seed++) SpecialRewardCatalog.TryRollSmartDrop(100000002,-1,new Random(seed),out smart100002);
+    Check(smart100176>0 && EquipmentMetadata.Rarity(smart100176)==6 && EquipmentMetadata.Level(smart100176)>=100
+        && smart100177>0 && EquipmentMetadata.Rarity(smart100177)==6 && EquipmentMetadata.Level(smart100177)>=100
+        && smart100002>0 && EquipmentMetadata.Rarity(smart100002)==3 && EquipmentMetadata.Level(smart100002)>=100,
+        "dungeon smart drop pools contain lv100 legendary/unique equipment");
+    bool srEpic=false,srMythic=false;
+    for(int seed=0;seed<20000 && !(srEpic&&srMythic);seed++){
+        var rolled=SpecialRewardCatalog.Roll(100000178,2,-1,new Random(seed));
+        if(rolled.Any(x=>EquipmentMetadata.Rarity(x.Item)==4)) srEpic=true;
+        if(rolled.Any(x=>EquipmentMetadata.Rarity(x.Item)==7)) srMythic=true;
+    }
+    Check(srEpic && srMythic, "pain basement special reward booster contains lv100 epic and mythic equipment");
+    // 任务 3499 树精繁殖地：epic-quest-layouts 的 Rooms[0] 不是起始图 91644，首房坐标必须按 map id 解析。
+    var layout3499=SirocoQuestChain.ForQuest(3499);
+    Check(layout3499!=null && layout3499.First==91644 && layout3499.Rooms[0].Id==91641,
+        "breeding quest 3499 layout keeps pvf start map 91644");
+    var coordGame=new GameServer(matDb.Cfg,matStore,matDb.Log);
+    var coordSession=new GameSession{Selected=matHero,Account="matacct",Authed=true,Phase="Dungeon",
+        DungeonId=164,SirocoChainQuest=3499,MapId=91644,Room=0,Stream=new MemoryStream(),Roster=new List<CharRow>{matHero}};
+    var coordMethod=typeof(GameServer).GetMethod("StartMapFor",BindingFlags.Instance|BindingFlags.NonPublic)!;
+    var start29a=(byte[])coordMethod.Invoke(coordGame,new object[]{coordSession,(uint)91644,null!,(byte)0})!;
+    coordSession.Room=5;
+    var start29b=(byte[])coordMethod.Invoke(coordGame,new object[]{coordSession,(uint)91644,null!,(byte)0})!;
+    coordSession.Room=0;
+    var start29c=(byte[])coordMethod.Invoke(coordGame,new object[]{coordSession,(uint)91641,null!,(byte)0})!;
+    Check(start29a.Length>=2 && start29a[0]==0 && start29a[1]==4
+        && start29b[0]==0 && start29b[1]==4 && start29c[0]==0 && start29c[1]==1,
+        "story layout start room coordinates resolve by map id");
+    Console.WriteLine("PASS material tab classification/migration and special dungeon boss/smart drop pools");
+}
+// 玩家交易与 C136 好友申请：协议字段、N15 153B 预览行、双角色原子提交与旧存档回滚。
+{
+    Check(ContactBook.ReadFriendAddName(Convert.FromHexString("08000000B4E0C6A4C8E9D6ED64"))=="脆皮乳猪",
+        "C136 friend add request name parse");
+    var tradeHeroA=new CharRow(970,"tradea",0,"tradea",100,0,
+        JsonSerializer.Serialize(new{level=100,job=0,gold=5000,inventory=new object[]{new object[]{10,100060745,1},new object[]{12,3166,20}}}));
+    var tradeHeroB=new CharRow(971,"tradeb",0,"tradeb",100,0,
+        JsonSerializer.Serialize(new{level=100,job=0,gold=3000,inventory=new object[]{new object[]{15,3714,5}}}));
+    using var tradeDb=new TestDatabase("player_trade");
+    tradeDb.Seed(tradeHeroA,tradeHeroB);
+    var tradeStore=tradeDb.Open();
+    var previewBytes=Packets.TradePreview153(tradeHeroA,12,3166,7,5);
+    Check(previewBytes.Length==153 && BitConverter.ToUInt16(previewBytes,0)==5 && BitConverter.ToUInt32(previewBytes,2)==3166 && BitConverter.ToUInt32(previewBytes,6)==7,
+        "player trade N15 preview row is a 153-byte core with trade slot");
+    var tradeGold=Packets.TradeGold153(1234);
+    var tradeRemoved=Packets.TradeRemove153(4);
+    Check(tradeGold.Length==153 && BitConverter.ToUInt32(tradeGold,6)==1234
+        && BitConverter.ToUInt16(tradeRemoved,0)==4 && BitConverter.ToUInt32(tradeRemoved,2)==uint.MaxValue,
+        "player trade gold/remove preview cores");
+    string nextA=CharStore.BuildPlayerTradeState(tradeHeroA,tradeHeroB,
+        new List<(int,long,long)>{(3,3714,2),(12,3166,20)},4000,new[]{10},new[]{(15,3)});
+    string nextB=CharStore.BuildPlayerTradeState(tradeHeroB,tradeHeroA,
+        new List<(int,long,long)>{(3,100060745,1),(15,3714,3)},4000,new List<int>(),new[]{(10,3)});
+    var committed=tradeStore.CommitPlayerTrade(tradeHeroA,nextA,tradeHeroB,nextB);
+    Check(committed!=null,"player trade atomic commit succeeds");
+    var savedA=tradeStore.FindCharacter(970)!;
+    var savedB=tradeStore.FindCharacter(971)!;
+    Check(CharStore.GetGold(savedA)==4000 && CharStore.GetGold(savedB)==4000
+        && CharStore.GetInventory(savedA).Any(i=>i.Slot==3&&i.ItemId==3714&&i.Count==2)
+        && CharStore.GetInventory(savedB).Any(i=>i.Slot==3&&i.ItemId==100060745&&i.Count==1)
+        && CharStore.GetInventory(savedB).Any(i=>i.Slot==15&&i.ItemId==3714&&i.Count==3),
+        "player trade persists item and gold exchange on both characters");
+    Check(tradeStore.CommitPlayerTrade(tradeHeroA,nextA,tradeHeroB,nextB)==null,
+        "stale player trade commit rolls back");
+    Console.WriteLine("PASS C136 friend add and player trade state helpers");
+}
+// 冒险团好友刷新协议：C1676 应答的 N273/N1690/N1364/N1365 与 C1431/C1675 解析。
+{
+    static byte[] Cat(params byte[][] parts)
+    {
+        var all = new List<byte>();
+        foreach (var p in parts) all.AddRange(p);
+        return all.ToArray();
+    }
+    var groups = FriendPackets.AccountFriendGroups(AccountFriendBook.DefaultGroups());
+    Check(groups.Length == 48 && groups[0] == 0 && BitConverter.ToUInt32(groups, 1) == 8
+        && FriendPackets.DecodeText(groups.AsSpan(5, 8).ToArray()) == "我的好友",
+        "N1690 four friend groups without count byte");
+    var accInfo = FriendPackets.AccountFriendInfo(new[]
+    {
+        new AccountFriendInfoRow(0, 1, "宁小白", 66, 8, 0, 0, "宁小白", "好友", 0, false, 1, 0, 0)
+    });
+    Check(accInfo[0] == 1 && accInfo[1] == 0 && accInfo[2] == 0 && accInfo[3] == 1
+        && BitConverter.ToUInt32(accInfo, 4) == 6,
+        "N1364 account friend info row header");
+    var accRequests = FriendPackets.AccountFriendRequests(new[]
+    {
+        new AccountFriendRequestRow(0, "脆皮乳猪", "hello", 2000000000u)
+    });
+    Check(accRequests[0] == 1 && accRequests[1] == 0 && BitConverter.ToUInt32(accRequests, 2) == 8,
+        "N1365 account friend request snapshot");
+    var accList = FriendPackets.FriendList(true, new[]
+    {
+        new FriendListRow(1, 2, "脆皮乳猪", 66, 8, 0, 1)
+    });
+    Check(BitConverter.ToUInt32(accList, 0) == 0 && BitConverter.ToUInt32(accList, 4) == 1
+        && accList[8] == 1 && BitConverter.ToUInt16(accList, 9) == 2 && accList[11] == 8,
+        "N273 character friend list full rows");
+    var addBody = Cat(FriendPackets.Block("脆皮乳猪", 24), FriendPackets.Block("加个好友", 48),
+        new byte[] { 1 }, FriendPackets.Block("备注", 48));
+    var parsedAdd = FriendPackets.ReadAddRequest(addBody);
+    Check(parsedAdd != null && parsedAdd.AdventureName == "脆皮乳猪" && parsedAdd.Message == "加个好友"
+        && parsedAdd.GroupIndex == 1 && parsedAdd.Memo == "备注",
+        "C1431 account friend add request parse");
+    Check(FriendPackets.FriendAddReply(true).SequenceEqual(new byte[] { 1 })
+        && FriendPackets.FriendAddReply(false, 18).SequenceEqual(new byte[] { 0, 18, 0 }),
+        "account friend add reply layout");
+    var groupReq = new byte[61];
+    for (int i = 0; i < 4; i++)
+    {
+        groupReq[13 + i] = (byte)i;
+        var nameBytes = FriendPackets.Block("组" + i, 10);
+        Array.Copy(nameBytes, 4, groupReq, 17 + i * 11, nameBytes.Length - 4);
+    }
+    var parsedGroups = FriendPackets.ReadUpdateGroupsRequest(groupReq);
+    Check(parsedGroups != null && parsedGroups.Length == 4 && parsedGroups[2].Icon == 2
+        && parsedGroups[2].Name == "组2", "C1675 account friend group update parse");
+    var defaultBook = AccountFriendBook.Normalize(null);
+    Check(defaultBook.Groups.Length == 4 && defaultBook.Groups.All(g => g.Name.Length > 0),
+        "account friend default groups are initialized");
+    Console.WriteLine("PASS account friend refresh protocol builders and parsers");
 }

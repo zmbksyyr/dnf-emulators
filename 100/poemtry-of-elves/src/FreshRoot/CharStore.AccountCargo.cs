@@ -45,7 +45,7 @@ public sealed partial class GameServer {
   if(Array.IndexOf(CharStore.AccountCargoSales,sale)<0)return false;
   var row=CurrentPlayer(s)&&s.Phase=="Town"&&count==1?_store.BuyAccountCargo(s.Selected,sale,offer.Cera):null;
   if(row==null){await SendAsync(stream,s,1,64,Packets.CashShopRejected(20,sale),"account-cargo-cash-rejected");return true;}
-  ApplyTicketRow(s,row);await SendAsync(stream,s,1,64,Packets.CashShopPurchased(sale,1,1),"account-cargo-cash-accepted");await SendAsync(stream,s,0,53,Packets.CeraWallet53(_store.GetCera(row)),"account-cargo-cera");await SendAsync(stream,s,0,13,AccountCargo13(s),"account-cargo12");return true;
+  ApplyTicketRow(s,row);await SendAsync(stream,s,1,64,Packets.CashShopPurchased(sale,1,1),"account-cargo-cash-accepted");await SendAsync(stream,s,0,53,Wallet53(s,_store.GetCera(row)),"account-cargo-cera");await SendAsync(stream,s,0,13,AccountCargo13(s),"account-cargo12");return true;
  }
 
 }

@@ -31,10 +31,13 @@ public sealed partial class GameServer {
   await SendAsync(stream,s,1,33,ack.ToArray(),"wisdom-range33");await SendAsync(stream,s,0,561,Packets.ActiveQuestList(s.AcceptedQuests,row),"wisdom-range561");
  }
  private async Task FinishWisdomAsync(Stream stream,GameSession s,uint quest,ushort rewardChoice=0xFFFF) {
+  var before=s.Selected;
   var row=s.Selected!=null&&s.Account==s.Selected.AccountId?_store.FinishWisdom(s.Selected,quest):null;
   if(row==null){await SendAsync(stream,s,1,34,Packets.Fail(7),"wisdom-finish-rejected34");return;}
   ApplyTicketRow(s,row);s.AcceptedQuests.Remove(quest);
-  uint grantedExp=await GrantQuestRewardsAsync(stream,s,quest,rewardChoice);
+  if(quest==12483)await SendCraftChangesAsync(stream,s,before);
+  uint grantedExp=await GrantQuestRewardsAsync(stream,s,quest,rewardChoice,skipItems:quest==12483);
+  if(quest==2674)await SendAsync(stream,s,0,19,Packets.SkillInfoTown(AvailableSp(s,s.Selected.Level),SkillList(s),AvailableTp(s)),"practice-tp19");
   await OfferNextEpicAsync(stream,s,quest);
   var latest=s.Selected??row;
   var ack=new List<byte>{1};Wire.PutU16(ack,(ushort)quest);ack.Add(0);Wire.PutU32(ack,grantedExp);ack.AddRange(new byte[3]);

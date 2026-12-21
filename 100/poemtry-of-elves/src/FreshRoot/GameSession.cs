@@ -8,12 +8,18 @@ namespace FreshRoot;
 
 public sealed class GameSession
 {
+    public (int Char,uint Quest,bool Combo)? PracticeRound;
+    public int PracticeAuto;
+    public bool ProductionFatiguePaid;
+    public readonly System.Collections.Generic.HashSet<(SiroccoRun Run,uint Id)> TrialFacts = new();
+    public readonly System.Collections.Generic.Queue<uint> RecentStorm = new();
 	public (int Character,ushort Quest,long Until) ReadyStoryTrigger;
 	public int NewBladeCandidateId;
 	public uint SirocoChainQuest;
     public bool LayerBossConfirmed, LayerSceneConfirmed;
     public (int Character,uint Town,uint Area,long Until)? DefaultStorySelection;
     public readonly Dictionary<(uint Map, uint Object), int> StoryObjectReports = new();
+    public readonly HashSet<uint> FatigueRooms = new();
     public readonly HashSet<uint> LoadedStoryRooms = new();
 	public string? Account;
 
@@ -116,6 +122,11 @@ public sealed class GameSession
     public int ActiveDoll;
     public long DollExpires;
     public DateTimeOffset DungeonEnteredAt;
+    public SeasonRun Season;
+    public (int Character, DateTimeOffset Until, byte[] Presets)? DestinyEntry;
+    public long JewelExpUntil;
+    public int DefenseStage; public bool DefenseAction;
+    public DateTimeOffset DefenseStart;
     public DateTimeOffset? LastCombatWearRun;
     public Dictionary<byte,long>? PremiumDeadlines;
     public string? ClientGuildName;
@@ -140,6 +151,7 @@ public sealed class GameSession
 	public byte DungeonDifficulty;
 
 	public bool OculusMovieDone; public int OculusNotifyState=-1; public (uint Item,uint Count)[] OculusRewards=Array.Empty<(uint,uint)>();
+	public (uint Item,uint Count)[] SpecialRewards=Array.Empty<(uint,uint)>();
 	public (uint Item,uint Count)[] ExileRewards=Array.Empty<(uint,uint)>(); public (uint Item,uint Count)[] ExileTalismanRewards=Array.Empty<(uint,uint)>();
 	public (uint Item,uint Count)[] BlackCrowRewards=Array.Empty<(uint,uint)>();
 	public (byte List, ushort Slot, int Key, uint ItemId, byte[] Rolled, uint ConvertType)? PendingChangeAbility;
@@ -163,7 +175,7 @@ public sealed class GameSession
     public HashSet<int> ThroneVisibleActors = new();
     // Dungeon actor lifetime spans multiple independently loaded rooms.
     public HashSet<int> ThroneInitializedActors = new();
-	public uint SpecialPeerReadyMap, SpecialPeerPublishedMap; public bool PlayerDead; public Dictionary<uint,DungeonGroundDrop> GroundDrops=new(); public uint CardEquipment; public bool WisdomLootGranted; public DungeonRewards.WisdomPlan? WisdomRewardPlan; public bool WisdomPillarInitialized; public List<(long Item,long Count)>? WisdomLootPlan; public uint WisdomBossMap; public uint MapId;
+	public uint SpecialPeerReadyMap, SpecialPeerPublishedMap; public bool PlayerDead; public Dictionary<uint,DungeonGroundDrop> GroundDrops=new(); public int GroundDropCounter; public uint CardEquipment; public bool WisdomLootGranted; public DungeonRewards.WisdomPlan? WisdomRewardPlan; public bool WisdomPillarInitialized; public List<(long Item,long Count)>? WisdomLootPlan; public uint WisdomBossMap; public uint MapId;
 	public int WisdomBuffShown=-1; // 最近一次已同步给客户端的智慧的引导增益剩余次数（-1=未同步）
 
 	public int Kills;
@@ -223,4 +235,5 @@ public sealed class GameSession
 	// 最近一次发给客户端的大区共享材料列表45内容（op13 list45），用于背包变动后按需补发。
 	public byte[]? LastCommonInventory45;
 }
+
 

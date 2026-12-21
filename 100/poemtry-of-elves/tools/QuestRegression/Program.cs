@@ -597,6 +597,47 @@ foreach(bool rightFirst in new[]{true,false})
 }
 
 {
+    // Any previously loaded room is restored with create=0 (no rebuilt buildings,
+    // no replayed entry animation, player keeps the portal entry position).
+    Check(!Packets.CanResumeLoadedRoom(148,53629,new HashSet<uint>())
+        && Packets.CanResumeLoadedRoom(148,53629,new HashSet<uint>{53629}),"loaded room helper 3442");
+    var prisonRoot=Directory.CreateTempSubdirectory("prison3442-").FullName;
+    var hero=new CharRow(1,"prison",0,"test",53,2,"""{"level":53,"job":2,"accepted_quests":[3442],"completed_quests":[3441]}""");
+    var cfg=new AppConfig(); cfg.Database.Host="127.0.0.1"; cfg.Database.Port=1;
+    var log=new FileLog(prisonRoot);
+    Directory.CreateDirectory(Path.Combine(prisonRoot,"state"));
+    File.WriteAllText(Path.Combine(prisonRoot,"state","store.json"), JsonSerializer.Serialize(new {Characters=new[]{hero},NextCharId=2}));
+    var store=new CharStore(cfg,log,prisonRoot);
+    var game=new GameServer(cfg,store,log);
+    using var wire=new MemoryStream();
+    var session=new GameSession{Selected=hero,Account=hero.AccountId,Authed=true,Phase="Dungeon",Stream=wire,
+        DungeonId=148,SirocoChainQuest=3442,MapId=53628,AcceptedQuests=[3442]};
+    session.Roster.Add(hero);
+    const System.Reflection.BindingFlags flags=System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic;
+    ((System.Collections.Concurrent.ConcurrentDictionary<int,GameSession>)typeof(GameServer).GetField("_online",flags)!.GetValue(game)!)[1]=session;
+    void Dispatch(ushort op,byte x=0,byte y=0)
+    {
+        var data=new byte[op==45?100:8];
+        if(op==45){data[0]=x;data[1]=y;}
+        ((Task)typeof(GameServer).GetMethod("DispatchCoreAsync",flags)!.Invoke(game,[wire,session,"local",op,data])!).GetAwaiter().GetResult();
+    }
+    void Move(byte x,byte y,uint map,string expect)
+    {
+        Dispatch(45,x,y);
+        Check(session.MapId==map && session.Phase=="DungeonSelect","3442 move "+map);
+        Dispatch(37);
+        Check(session.Phase=="Dungeon","3442 loaded "+map);
+        Check(File.ReadLines(log.Path).Any(line=>line.Contains("story-room quest=3442")
+            && line.Contains($"to={map} ") && line.Contains(expect)),"3442 room state "+map);
+    }
+    Dispatch(37);
+    Move(2,2,53629,"create=1 resume=False");
+    Move(2,3,53628,"create=0 resume=True");
+    Move(2,2,53629,"create=0 resume=True");
+    Console.WriteLine("PASS story room 3442 revisit restores loaded rooms with create=0");
+}
+
+{
     // Arden 3597 uses a normal-rank soldier as the only enemy in the boss room.
     System.Text.Encoding.RegisterProvider(System.Text.CodePagesEncodingProvider.Instance);
     var folder=Directory.CreateTempSubdirectory("arden3597-").FullName;
@@ -661,7 +702,8 @@ foreach(bool rightFirst in new[]{true,false})
     {
         int tab=rule[3];
         // 徽章专属背包按 110 规则固定为 72 格（289-360）；其它故事页签仍为 56 格。
-        var expectedRange = tab == 289 ? (289, 360) : (tab, tab + 55);
+        // 奇异的矿石 2683441 为 [etc] 材料，归材料栏 121-176。
+        var expectedRange = rule[2] == 2683441 ? (121, 176) : tab == 289 ? (289, 360) : (tab, tab + 55);
         Check(CharStore.CategoryRange(rule[2])==expectedRange, $"story tab {rule[2]}");
         Check(!DungeonRewards.IsStoryMaterial(rule[2]), $"duplicate material {rule[2]}");
         Check(rule.Length==(rule[0]>=2 ? 14 : 6), "drop rule shape");
@@ -869,7 +911,7 @@ foreach(var n in new[]{2,3,4}){
 {
  var steps=Enumerable.Range(1,30000).Select(i=>(uint)i).Where(i=>EpicQuests.ParentOf(i)!=0).ToArray();
  var groups=steps.GroupBy(EpicQuests.ParentOf).ToArray();
- Check(groups.Length==31,"all epic quest groups");
+ Check(groups.Length==32 && groups.Single(g=>g.Key==8736u).Order().SequenceEqual(Enumerable.Range(8737,7).Select(i=>(uint)i)),"31 epic groups and seven linked objectives under 8736");
  CharRow StoryState(uint[] active,uint[] done)=>row with{Level=100,StateJson=JsonSerializer.Serialize(new{accepted_quests=active,completed_quests=done})};
  var idle=StoryState([],[]);
  Check(!QuestCatalog.Available(idle).Intersect(steps).Any(),"no standalone story steps");

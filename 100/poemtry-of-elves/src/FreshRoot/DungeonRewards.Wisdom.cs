@@ -12,7 +12,7 @@ public static partial class DungeonRewards
     public sealed record WisdomPoolItem(long Id, int Weight);
     private static readonly Lazy<Dictionary<string, WisdomPoolItem[]>> WisdomPools = new(() =>
     {
-        using var stream = typeof(DungeonRewards).Assembly.GetManifestResourceStream("FreshRoot.wisdom-pools.json")!;
+        using var stream = PvfAssetCache.Open("FreshRoot.wisdom-pools.json");
         var pools = JsonSerializer.Deserialize<Dictionary<string, WisdomPoolItem[]>>(stream)!;
         foreach (var key in new[] { "1", "2", "3" })
         {
@@ -24,19 +24,20 @@ public static partial class DungeonRewards
     });
     private static readonly Lazy<JsonDocument> WisdomRules = new(() =>
     {
-        using var stream = typeof(DungeonRewards).Assembly.GetManifestResourceStream("FreshRoot.wisdom-drops.json")!;
+        using var stream = PvfAssetCache.Open("FreshRoot.wisdom-drops.json");
         return JsonDocument.Parse(stream);
     });
 
     // These are the workspace's configured compatibility rates, not recovered official rates.
     // Freeze this complete plan at admission; rendering, death and settlement reuse it.
-    public static WisdomPlan PrepareWisdom(byte difficulty, Func<long, long>? draw = null, bool potionBoost = false)
+    public static WisdomPlan PrepareWisdom(byte difficulty, Func<long, long>? draw = null, bool luckyRing=false, bool watcher=false)
     {
         var cfg = WisdomRules.Value.RootElement;
         int scale = cfg.GetProperty("scale").GetInt32();
         var rates = cfg.GetProperty("rates");
         int epic = rates.GetProperty("epicWeight").GetInt32();
-        if (potionBoost) epic = Math.Min(scale, checked(epic * 2)); // 智慧的引导增益：史诗命中率翻倍
+        // Jewel_Craft 1364 uses millionths. Keep the configured base rates unmodified.
+        if(luckyRing) epic=Math.Min(scale,epic+(int)((long)scale*50000/1000000));
         int mythic = rates.GetProperty("mythicWeight").GetInt32();
         int gold = rates.GetProperty("goldPillarWeight").GetInt32();
         int companion = rates.TryGetProperty("rainbowEpicWeight", out var companionValue) ? companionValue.GetInt32() : epic;
@@ -80,8 +81,8 @@ public static partial class DungeonRewards
                 ticket -= weight;
             }
             int quantity = WisdomEpicCount(attempts, (double)epic / scale, Next(1L << 53) / (double)(1L << 53));
-            // Existing policy includes the eight Wisdom products as separately weighted epic outcomes.
-            var pool = WisdomPools.Value["2"].Concat(WisdomPools.Value["1"]).ToArray();
+            // Pool 1 contains tradable products, separate from standard epic drops.
+            var pool = WisdomPools.Value["2"];
             for (int i = 0; i < quantity; i++) Pick(pool);
         }
         foreach (var material in cfg.GetProperty("materials").EnumerateArray())
@@ -90,14 +91,15 @@ public static partial class DungeonRewards
             if (Next(scale) >= material.GetProperty("weight").GetInt32()) continue;
             var range = material.GetProperty("quantities")[difficulty == 0 ? 0 : 1];
             int minimum = range.GetProperty("minimum").GetInt32(), maximum = range.GetProperty("maximum").GetInt32();
-            rewards.Add((material.GetProperty("itemId").GetInt64(), minimum + Next(maximum - minimum + 1)));
+            long item = material.GetProperty("itemId").GetInt64();
+            rewards.Add((watcher && item == 10313633 ? 490022671 : item, minimum + Next(maximum - minimum + 1)));
         }
         return new WisdomPlan(rainbow ? (byte)6 : epicHit ? (byte)3 : (byte)0, pillar, rewards);
     }
 
     public static long RollWisdomEquipment(bool mythic)
     {
-        var pool = WisdomPools.Value[mythic ? "2" : "1"];
+        var pool = WisdomPools.Value[mythic ? "3" : "2"];
         long total = pool.Sum(r => (long)r.Weight);
         long ticket = Random.Shared.NextInt64(total);
         foreach (var row in pool)

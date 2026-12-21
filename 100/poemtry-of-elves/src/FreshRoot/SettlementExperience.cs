@@ -26,17 +26,7 @@ public sealed class SettlementExperience
     }
 
     // Script.pvf monster list, only .mob entries with [is named monster] 1.
-    private static readonly FrozenSet<uint> NamedMonsters = LoadNamedMonsters();
-
-    private static FrozenSet<uint> LoadNamedMonsters()
-    {
-        using var stream = typeof(SettlementExperience).Assembly
-            .GetManifestResourceStream("FreshRoot.named-monsters.json")
-            ?? throw new InvalidDataException("Missing named monster catalog");
-        var ids = JsonSerializer.Deserialize<uint[]>(stream);
-        if (ids is not { Length: > 0 }) throw new InvalidDataException("Empty named monster catalog");
-        return ids.ToFrozenSet();
-    }
+    private static readonly FrozenSet<uint> NamedMonsters = NamedMonsterCatalog.Ids.ToFrozenSet();
 
     // Legacy .mob files can omit the flag, including Axion (57967) and
     // the named guards of the Despot King's altar. Do not match by display name.

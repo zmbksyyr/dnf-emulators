@@ -16,7 +16,7 @@ public sealed partial class GameServer
     {
         var row = s.Selected;
         bool child = IsActiveStoryStep(s, id);
-        Task Completed() => SendAsync(stream,s,0,342,QuestCatalog.Completed(row),completedTag,compressed:true);
+        Task Completed() => SendAsync(stream,s,0,342,QuestCatalog.Completed(row,s.Town,s.Area),completedTag,compressed:true);
         Task Active() => SendAsync(stream,s,0,561,
             Packets.ActiveQuestList(QuestCatalog.EffectiveAccepted(row,s.AcceptedQuests),row),activeTag);
 

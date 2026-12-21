@@ -20,11 +20,17 @@ public static partial class Packets {
  private static readonly Lazy<Dictionary<uint,ExtendedRoom>> ExtendedQuestRooms=new(()=>{
   var asm=typeof(Packets).Assembly;
   var map=new Dictionary<uint,ExtendedRoom>();
-  using(var gzRaw=asm.GetManifestResourceStream("FreshRoot.epic-quest-rooms.json.gz")){
+  using(var gzRaw=PvfAssetCache.Open("FreshRoot.epic-quest-rooms.json.gz")){
    if(gzRaw!=null){using var gz=new GZipStream(gzRaw,CompressionMode.Decompress);foreach(var r in JsonSerializer.Deserialize<ExtendedRoom[]>(gz)!)map[r.Id]=r;}
   }
-  using var input=asm.GetManifestResourceStream("FreshRoot.extended-quest-rooms.json")!;
+  using var input=PvfAssetCache.Open("FreshRoot.extended-quest-rooms.json");
   foreach(var r in JsonSerializer.Deserialize<ExtendedRoom[]>(input)!)map[r.Id]=r;
+  foreach(var r in SeriesMaps.Value.Rooms)map.TryAdd(r.Id,r);
+  foreach(var r in StormData.Value.Rooms){
+   var elite=r.Monsters.FirstOrDefault(m=>StormMaterials.IsAioliteEnemy(r.Id,(uint)m[1]));
+   if(elite!=null && elite[3]==0)elite[3]=1;
+   map[r.Id]=r;
+  }
   // White Night Q3204: cinematic 213/215 references APC 0 in the base
   // room, 214 references APC 0 and 1 on the layer. Enemy actors end at 456.
   // Keep the friendly cast out of Enemies, including after a revisit.
@@ -100,7 +106,7 @@ public static partial class Packets {
   map.TryAdd(76331,new ExtendedRoom(76331,1,0,new long[][]{
    new long[]{402,75067,48,0,0,255},new long[]{403,75072,48,0,0,255},
    new long[]{404,75099,48,3,0,255}},Array.Empty<int>(),Teams:new(){{404,100}}));
-  using var sub=asm.GetManifestResourceStream("FreshRoot.story-sub-rooms.json")!;
+  using var sub=PvfAssetCache.Open("FreshRoot.story-sub-rooms.json");
   foreach(var r in JsonSerializer.Deserialize<ExtendedRoom[]>(sub)!)map.TryAdd(r.Id,r);
   // 37055_21424.map: preserve the native placement order for scene 16415.
   int[] guards={61243,61244,61243,61243,61244,61244,61243};

@@ -42,6 +42,19 @@ public sealed record ContactBook
         }
         catch(DecoderFallbackException){return null;}
     }
+    // 100 client C136 好友申请: [U32 nameLen][GBK name][optional trailing byte].
+    public static string ReadFriendAddName(byte[] body)
+    {
+        if(body.Length<5||body.Length>40)return null;
+        uint len=BinaryPrimitives.ReadUInt32LittleEndian(body);
+        if(len<1||len>32||body.Length!=4+len&&body.Length!=5+len)return null;
+        try
+        {
+            string name=Names.GetString(body,4,(int)len);
+            return name.Any(char.IsControl)||name.Trim()!=name?null:name;
+        }
+        catch(DecoderFallbackException){return null;}
+    }
     public static byte[] NamesPacket(Contact[] contacts,bool ack)
     {
         var bytes=new List<byte>();
@@ -87,7 +100,7 @@ public sealed partial class GameServer
     {
         if(!CurrentPlayer(s))return;
         var row=s.Selected;
-        var name=ContactBook.ReadName(body);
+        var name=op is 136 or 290?ContactBook.ReadFriendAddName(body):ContactBook.ReadName(body);
         CharRow target=null;
         if(name!=null)
         {
@@ -101,13 +114,21 @@ public sealed partial class GameServer
         }
         else if(body.Length==2&&_online.TryGetValue(BinaryPrimitives.ReadUInt16LittleEndian(body),out var peer)
             &&CurrentPlayer(peer)&&SharesTown(s,peer))target=peer.Selected;
-        if(target!=null&&op==60&&_store.Contacts(target).Blocks(row.Id))target=null;
-        var saved=target!=null&&CurrentPlayer(s)&&s.Selected.Id==row.Id?_store.EditContact(row,op,target):null;
+        if(target!=null&&(op is 60 or 136 or 290)&&_store.Contacts(target).Blocks(row.Id))target=null;
+        var editOp=op is 136 or 290?60:op;
+        var saved=target!=null&&CurrentPlayer(s)&&s.Selected.Id==row.Id?_store.EditContact(row,editOp,target):null;
         if(saved!=null)ApplyTicketRow(s,saved);
         _log.Write($"contacts char={row.Id} op={op} length={body.Length} updated={saved!=null}");
         await SendAsync(stream,s,1,op,saved!=null?Packets.Ack():Packets.Fail(20),"contact-edit");
         if(saved!=null&&op is 118 or 119)
             await SendAsync(stream,s,1,120,ContactBook.NamesPacket(_store.Contacts(saved).Blocked,true),"contact-blacklist");
+        if(saved!=null&&op is 136 or 290)
+        {
+            var rows=new List<FriendListRow>();
+            var targets=new List<CharRow>();
+            CollectFriendList(saved,true,rows,targets);
+            await SendAsync(stream,s,0,FriendPackets.FriendListNoticeOpcode,FriendPackets.FriendList(true,rows),"friend-list273");
+        }
     }
 
     // The same visibility and leader checks used by the invitation flow apply to browsing.

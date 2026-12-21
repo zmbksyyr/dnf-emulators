@@ -23,14 +23,20 @@ public static class EpicQuests
     private static readonly Lazy<Meta> Data = new(() =>
     {
         var asm = typeof(EpicQuests).Assembly;
-        using var input = asm.GetManifestResourceStream("FreshRoot.epic-quests-meta.json")!;
+        using var input = PvfAssetCache.Open("FreshRoot.epic-quests-meta.json");
         return JsonSerializer.Deserialize<Meta>(input)!;
     });
 
     private static readonly Lazy<Dictionary<uint, int[]>> RangeMap = new(() =>
         Data.Value.Ranges.ToDictionary(kv => uint.Parse(kv.Key), kv => kv.Value));
     private static readonly Lazy<HashSet<uint>> NpcRangeSet = new(() => Data.Value.NpcRanges.ToHashSet());
-    private static readonly Lazy<Dictionary<uint, HuntDef>> HuntMap = new(() => Data.Value.Hunts.ToDictionary(h => h.Quest));
+    private static readonly Lazy<Dictionary<uint, HuntDef>> HuntMap = new(() => {
+        var hunts = Data.Value.Hunts.ToDictionary(h => h.Quest);
+        foreach (var (id,r) in QuestSeries.Catalog)
+            if (r.Targets.Length > 0 && !SirocoQuestChain.Handles(id))
+                hunts.TryAdd(id,new HuntDef(id,r.Targets.Select(t => new HuntTarget(t[0],t[1],t[2])).ToArray()));
+        return hunts;
+    });
     private static readonly Lazy<Dictionary<uint, QuestClearDef>> QuestClearMap = new(() => Data.Value.QuestClears.ToDictionary(q => q.Quest));
     private static readonly Lazy<HashSet<uint>> SimpleSet = new(() => Data.Value.SimpleTriggers.ToHashSet());
     private static readonly Lazy<SubMapClearDef[]> SubMapClearList = new(() => Data.Value.SubMapClears ?? Array.Empty<SubMapClearDef>());
@@ -89,6 +95,7 @@ public static class EpicQuests
         // Midnight Operation is sequential: speak with NPC 57 (3564),
         // then clear Night Raid (3565). The dialogue alone must not
         // expose the final turn-in or remove the dungeon route.
+        if (quest == 8736) return def.Required.All(q => completed.Contains(q) || HuntRemaining(row,q)==0);
         if (quest == 3540) return def.Required.All(completed.Contains);
         return def.SubType == 2
             ? def.Required.Any(completed.Contains)
@@ -145,10 +152,12 @@ public static class EpicQuests
 
 public sealed partial class CharStore
 {
-    public (CharRow? Row, bool Changed) RecordEpicHuntKill(CharRow? expected, uint dungeonId, uint monsterCode, uint objectQuest = 0)
+    public (CharRow? Row, bool Changed) RecordEpicHuntKill(CharRow? expected, uint dungeonId, uint monsterCode, uint objectQuest = 0, int difficulty = 0, int kind = 0, string fact = "kill", bool solo = false)
     {
         if (expected == null) return (null, false);
         var accepted = GetAcceptedQuests(expected);
+        if (accepted.Contains(8736u) && fact is "raid" or "trial")
+            accepted = accepted.Union(EpicQuests.RequiredSubs(8736)).ToList();
         var completed = GetCompletedQuests(expected).ToHashSet();
         JsonObject? root = null;
         JsonObject? huntsObj = null;
@@ -162,6 +171,10 @@ public sealed partial class CharStore
             var def = EpicQuests.GetHunt(qid);
             if (def == null || !QuestCatalog.CharacterEligible(expected, qid)) continue;
 
+            var rule = QuestSeries.Catalog.GetValueOrDefault(qid);
+            bool series = rule?.Targets.Length > 0;
+            if (series ? rule.Mode != fact && !(rule.Mode=="repeat" && fact=="clear") : fact!="kill") continue;
+            if (fact=="raid" && qid is 8743 or 8744 && !solo) continue;
             int[] counts = EpicQuests.GetHuntCounts(expected, qid);
             bool questChanged = false;
             for (int i = 0; i < def.Targets.Length; i++)
@@ -172,7 +185,7 @@ public sealed partial class CharStore
                 // Q3472 uses story Jamal (70176), while normal Decay Area room 95015 spawns 59054.
                 bool monMatch = t.Monster < 0 || (uint)t.Monster == monsterCode ||
                     (qid == 3472 && dungeonId == 158 && t.Monster == 70176 && monsterCode == 59054);
-                if (dgnMatch && monMatch)
+                if (series ? QuestSeries.Match(rule,i,dungeonId,monsterCode,difficulty,kind) : dgnMatch && monMatch)
                 {
                     counts[i]++;
                     questChanged = true;

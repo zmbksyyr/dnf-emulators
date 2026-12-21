@@ -10,10 +10,10 @@ public sealed partial class CharStore {
    if(at>=0){var old=inv[at];inv[at]=(old.Slot,old.ItemId,checked(old.Count+count));}
    else {var range=CategoryRange(item);int slot=FirstFreeSlot(inv.Select(i=>i.Slot).ToHashSet(),range.Start,range.End);if(slot<0)return null;inv.Add((slot,item,count));}
   }
-  return CommitCharacterState(expected,WithInventory(expected.StateJson,inv),cost);
+  return SaveMileagePurchase(expected,WithInventory(expected.StateJson,inv),cost,cost/100);
  }
  private sealed record SewingGroup(int Kind,int Weight,int[][] Rows);
- private static readonly Lazy<SewingGroup[]> SewingPool=new(()=>{using var f=typeof(CharStore).Assembly.GetManifestResourceStream("FreshRoot.sewing-pool.json.gz")!;using var z=new System.IO.Compression.GZipStream(f,System.IO.Compression.CompressionMode.Decompress);return System.Text.Json.JsonSerializer.Deserialize<SewingGroup[]>(z)!;});
+ private static readonly Lazy<SewingGroup[]> SewingPool=new(()=>{using var f=PvfAssetCache.Open("FreshRoot.sewing-pool.json.gz");using var z=new System.IO.Compression.GZipStream(f,System.IO.Compression.CompressionMode.Decompress);return System.Text.Json.JsonSerializer.Deserialize<SewingGroup[]>(z)!;});
  public (CharRow Row,int Slot,long Item,int Kind,int Tier) OpenSewing(CharRow expected,int sourceSlot,int keySlot=-1){
   if(expected==null)return(null,0,0,0,0);var inv=GetInventory(expected);var source=inv.FirstOrDefault(i=>i.Slot==sourceSlot&&i.ItemId==490710946&&i.Count>0);if(source.ItemId==0||inv.Where(i=>i.ItemId==490710947).Sum(i=>i.Count)<2)return(null,0,0,0,0);
   if(keySlot>=0&&!inv.Any(i=>i.Slot==keySlot&&i.ItemId==490710947&&i.Count>0))return(null,0,0,0,0);
@@ -22,7 +22,7 @@ public sealed partial class CharStore {
   int tier=0,ticket=System.Security.Cryptography.RandomNumberGenerator.GetInt32(100000);for(;tier<SewingPool.Value.Length-1;tier++){ticket-=SewingPool.Value[tier].Weight;if(ticket<0)break;}
   var g=SewingPool.Value[tier];ticket=System.Security.Cryptography.RandomNumberGenerator.GetInt32(g.Rows.Sum(r=>r[1]));var reward=g.Rows[^1];foreach(var r in g.Rows){ticket-=r[1];if(ticket<0){reward=r;break;}}
   int slot;string state;
-  if(g.Kind==1){var av=GetAvatarInventory(expected);slot=Enumerable.Range(0,300).FirstOrDefault(i=>av.All(a=>a.Slot!=i),-1);if(slot<0)return(null,0,0,0,0);av.Add((slot,reward[0],3,DateTimeOffset.UtcNow.ToUnixTimeSeconds(),reward[2],AvatarOptionRules.Default(reward[0])));state=WithAvatarInventory(WithInventory(expected.StateJson,inv),av);}
+  if(g.Kind==1){var av=GetAvatarInventory(expected);slot=Enumerable.Range(0,GetAvatarCapacity(expected)).FirstOrDefault(i=>av.All(a=>a.Slot!=i),-1);if(slot<0)return(null,0,0,0,0);av.Add((slot,reward[0],3,DateTimeOffset.UtcNow.ToUnixTimeSeconds(),reward[2],AvatarOptionRules.Default(reward[0])));state=WithAvatarInventory(WithInventory(expected.StateJson,inv),av);}
   else {var range=CategoryRange(reward[0]);slot=FirstFreeSlot(inv.Select(i=>i.Slot).ToHashSet(),range.Start,range.End);if(slot<0)return(null,0,0,0,0);inv.Add((slot,reward[0],reward[2]));state=WithInventory(expected.StateJson,inv);}
   var row=CommitCharacterState(expected,state);return(row,slot,reward[0],g.Kind,tier);
  }

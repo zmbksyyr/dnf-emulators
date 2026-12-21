@@ -14,7 +14,7 @@ public static class StorySelector
     private sealed record Rules(Dictionary<string,int> Areas, Dictionary<int,int[][]> Gates);
     private static readonly Lazy<Rules> Data = new(() =>
     {
-        using var input = typeof(StorySelector).Assembly.GetManifestResourceStream("FreshRoot.story-selector.json")!;
+        using var input = PvfAssetCache.Open("FreshRoot.story-selector.json");
         return JsonSerializer.Deserialize<Rules>(input)!;
     });
 
