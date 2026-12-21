@@ -744,7 +744,11 @@ public sealed partial class GameServer
         await SendDungeonCountsAsync(stream,s);
         // ENTER_SELECT_DUNGEON is acknowledged only in response to C15.
 		await SendAsync(stream, s, 0, 36, FatiguePacketFor(s), "select-fatigue36");
-		await SendTitleBookAsync(stream, s, "select-titlebook344");
+		await SendAsync(stream, s, 0, 344, S100LogBytes.Select344_0.ToArray(), "select-344-0");
+		await SendAsync(stream, s, 0, 344, S100LogBytes.Select344_1.ToArray(), "select-344-1");
+		await SendAsync(stream, s, 0, 344, S100LogBytes.Select344_2.ToArray(), "select-344-2");
+		await SendAsync(stream, s, 0, 344, S100LogBytes.Select344_3.ToArray(), "select-344-3");
+		await SendAsync(stream, s, 0, 344, S100LogBytes.Select344_4.ToArray(), "select-344-4");
 		await SendAsync(stream, s, 0, 1585, S100LogBytes.Select1585.ToArray(), "select-1585");
 		await SendAsync(stream, s, 0, 362, S100LogBytes.Select362.ToArray(), "select-362");
 		await SendAsync(stream, s, 0, 1, ChannelOp1For(s), "select-op1-28");
@@ -934,7 +938,7 @@ public sealed partial class GameServer
 		uint action = Wire.ReadU32(body, ref off);
 		uint zero2 = Wire.ReadU32(body, ref off);
 		uint zero3 = Wire.ReadU32(body, ref off);
-		if (zero0 != 0 || zero1 != 0 || zero2 != 0 || zero3 != 0)
+		if (zero0 != 0 || zero1 != 0 || zero2 != 0 || zero3 != 0 || (action != 130 && action != 119 && action != 122))
 		{
 			// Match the action to the actual inventory item in HandleGenericUse507Async.
 			if ((action is 193 or 58) && zero0 == 0 && zero1 == 0 && zero2 == 0 && zero3 == 0)
@@ -947,28 +951,6 @@ public sealed partial class GameServer
 		}
 		int charId = s.Selected!.Id;
 		string account = s.Account!;
-		// Ordinary stackable (193) / fatigue potion (58) packets are not owned by
-		// the ticket handler: keep the previous behaviour and drop them here.
-		if (action is 193 or 58)
-		{
-			_log.Write($"DIAG ticket507-badbody slot={slot} action={action}");
-			return;
-		}
-		// Ticket actions handled here: 130 slot tickets, 119/122 awakening
-		// tickets and 99/183 achievement-title tickets. The [third awaken clear]
-		// ticket (10314891) is recognised by item id because its client action
-		// number is not part of the reference label table; any action is
-		// accepted and echoed back unchanged.
-		if (action is not (130 or 119 or 122 or 99 or 183))
-		{
-			var peekRow = _store.FindCharacter(charId);
-			var peekItem = peekRow == null ? default : CharStore.GetInventory(peekRow).FirstOrDefault(i => i.Slot == slot);
-			if (!CompletionTicketCatalog.IsThirdAwakeningTicket(peekItem.ItemId))
-			{
-				_log.Write($"DIAG ticket507-badbody slot={slot} action={action} zeros={zero0}/{zero1}/{zero2}/{zero3}");
-				return;
-			}
-		}
 		if (s.Phase != "Town")
 		{
 			_log.Write($"DIAG ticket507-notown char={charId} phase={s.Phase}");
@@ -993,21 +975,18 @@ public sealed partial class GameServer
 			await HandleAwakeningTicketAsync(stream, s, slot, action, item.ItemId, charId, account, row);
 			return;
 		}
-		if (action == 99 || action == 183)
+		uint[] quests;
+		int minLevel;
+		int slotBit;
+		switch (item.ItemId)
 		{
-			await HandleAchievementTicketAsync(stream, s, slot, action, item.ItemId, charId, account, row);
-			return;
-		}
-		if (CompletionTicketCatalog.IsThirdAwakeningTicket(item.ItemId))
-		{
-			await HandleThirdAwakeningTicketAsync(stream, s, slot, action, item.ItemId, charId, account, row);
-			return;
-		}
-		if (!CompletionTicketCatalog.TrySlotTicket(item.ItemId, out var quests, out int minLevel, out int slotBit))
-		{
-			_log.Write($"DIAG ticket507-notticket char={charId} slot={slot} item={item.ItemId} action={action}");
-			await SendTicket507FailAsync(stream, s, slot, action);
-			return;
+			case 490710143: quests = new uint[] { 674, 649 }; minLevel = 60; slotBit = 1; break;
+			case 490710144: quests = new uint[] { 675, 650 }; minLevel = 65; slotBit = 2; break;
+			case 490710145: quests = new uint[] { 2635, 2636 }; minLevel = 90; slotBit = 16; break;
+			default:
+				_log.Write($"DIAG ticket507-notticket char={charId} slot={slot} item={item.ItemId}");
+				await SendTicket507FailAsync(stream, s, slot, action);
+				return;
 		}
 		if (s.Selected.Level < minLevel)
 		{
@@ -1048,13 +1027,9 @@ public sealed partial class GameServer
     // publish mode0, mode1 and skills after the single durable ticket commit.
 	private async Task HandleAwakeningTicketAsync(Stream stream, GameSession s, ushort slot, uint action, long ticketItemId, int charId, string account, CharRow row)
     {
-        int stage=action==119?1:2;
-        bool knownTicket=stage==1?CompletionTicketCatalog.FirstAwakeningTicketIds.Contains(ticketItemId):CompletionTicketCatalog.SecondAwakeningTicketIds.Contains(ticketItemId);
-        // Single-parameter tickets (1 / 0) declare "外传角色无法使用": jobs 9/10
-        // are the 外传 classes (dark knight / creator).
-        bool outcastExcluded=row.Job is 9 or 10&&(stage==1?CompletionTicketCatalog.FirstAwakeningNoOutcastIds.Contains(ticketItemId):CompletionTicketCatalog.SecondAwakeningNoOutcastIds.Contains(ticketItemId));
+        int stage=action==119?1:2;long expectedTicket=stage==1?490710141L:490710142L;
         byte oldGrow=CharStore.GetGrowType(row);var profile=AwakeningProfiles.Get(row.Job,oldGrow&15,stage);
-        if(!knownTicket || outcastExcluded || profile==null || profile.Quests.Length==0 || (oldGrow>>4)!=stage-1 || row.Level<profile.MinLevel ||
+        if(ticketItemId!=expectedTicket || profile==null || profile.Quests.Length==0 || (oldGrow>>4)!=stage-1 || row.Level<profile.MinLevel ||
            (DateTimeOffset.UtcNow-s.LastTicketUse).TotalMilliseconds<1000)
         {await SendTicket507FailAsync(stream,s,slot,action);return;}
         byte newGrow=(byte)((oldGrow&15)|(stage<<4));
@@ -1067,108 +1042,6 @@ public sealed partial class GameServer
         await ProjectCompletionTicketsAsync(stream,s,profile.Quests);
         _log.Write($"DIAG ticket507-awaken-ok id={charId} job={row.Job} branch={oldGrow&15} stage={stage} grow={oldGrow}->{newGrow} remaining={committed.Remaining}");
     }
-
-	// 99/183 achievement-title ticket. Both actions share the reference rule:
-	// complete the title-book general (普通成就) quests whose level is at or
-	// below the character, grant only their title items (no exp/gold/other
-	// items) and leave every other quest category untouched. Titles go straight
-	// into their etc/titlebook.etc general slots; titles already owned (worn, in
-	// the bag or already stored) are not duplicated.
-	private async Task HandleAchievementTicketAsync(Stream stream, GameSession s, ushort slot, uint action, long ticketItemId, int charId, string account, CharRow row)
-	{
-		bool achievement = action == 99;
-		bool idMatch = achievement ? CompletionTicketCatalog.AchievementTicketIds.Contains(ticketItemId) : CompletionTicketCatalog.SideTicketIds.Contains(ticketItemId);
-		if (!idMatch)
-		{
-			_log.Write($"DIAG ticket507-notticket char={charId} slot={slot} item={ticketItemId} action={action}");
-			await SendTicket507FailAsync(stream, s, slot, action);
-			return;
-		}
-		var completed = CharStore.GetCompletedQuests(row);
-		var targets = CompletionTicketCatalog.GeneralTitleQuests
-			.Where(t => t.MinLevel <= row.Level && !completed.Contains(t.QuestId))
-			.ToList();
-		if (targets.Count == 0)
-		{
-			_log.Write($"DIAG ticket507-noachievement char={charId} ticket={ticketItemId} action={action} level={row.Level}");
-			await SendTicket507FailAsync(stream, s, slot, action);
-			return;
-		}
-		var titles = new List<(int Category, int Index, long Item)>();
-		var seen = new HashSet<long>();
-		foreach (var target in targets)
-		{
-			if (seen.Contains(target.TitleItemId) || CharStore.OwnsTitle(row, target.TitleItemId)) continue;
-			if (!TitleBookCatalog.TryFindItem(target.TitleItemId, out int category, out int index) || category != 0) continue;
-			titles.Add((category, index, target.TitleItemId));
-			seen.Add(target.TitleItemId);
-		}
-		var questIds = targets.Select(t => t.QuestId).ToArray();
-		var committed = _store.CommitAchievementTicket(row, slot, ticketItemId, questIds, titles);
-		if (committed.Row == null)
-		{
-			await SendTicket507FailAsync(stream, s, slot, action);
-			return;
-		}
-		ApplyTicketRow(s, committed.Row);
-		// op507 ACK 8B echoes the native action (99 or 183).
-		byte[] ack = new byte[8];
-		ack[0] = 1;
-		BitConverter.GetBytes(slot).CopyTo(ack, 1);
-		ack[3] = 0;
-		BitConverter.GetBytes(action).CopyTo(ack, 4);
-		await SendAsync(stream, s, 1, 507, ack, "ack-ticket507-achievement");
-		await SendAsync(stream, s, 0, 14, committed.Remaining > 0
-			? Packets.UpdateItem14(slot, ticketItemId, committed.Remaining)
-			: Packets.UpdateItem14(slot, 0xFFFFFFFF, 0), "ticket507-achievement-item14");
-		await ProjectCompletionTicketsAsync(stream, s, questIds);
-		await SendTitleBookAsync(stream, s, "ticket507-titlebook358");
-		_log.Write($"DIAG ticket507-achievement-ok id={charId} action={action} ticket={ticketItemId} level={row.Level} completed={questIds.Length} titles={titles.Count} remaining={committed.Remaining}");
-	}
-
-	// [third awaken clear] (10314891): level 100 and stage 2 (second awakening)
-	// required. Finishes the stage-3 quest chain stored in AwakeningProfiles
-	// (6413/12313/6420..6423) and applies the same grow/skill transition as
-	// finishing 6423 with Roy, in one durable commit.
-	private async Task HandleThirdAwakeningTicketAsync(Stream stream, GameSession s, ushort slot, uint action, long ticketItemId, int charId, string account, CharRow row)
-	{
-		byte oldGrow = CharStore.GetGrowType(row);
-		var profile = AwakeningProfiles.Get(row.Job, oldGrow & 15, 3);
-		if (!CompletionTicketCatalog.IsThirdAwakeningTicket(ticketItemId) || profile == null || profile.Quests.Length == 0 ||
-			(oldGrow >> 4) != 2 || row.Level < 100 || row.Level < profile.MinLevel ||
-			(DateTimeOffset.UtcNow - s.LastTicketUse).TotalMilliseconds < 1000)
-		{
-			_log.Write($"DIAG ticket507-third-awaken-fail id={charId} ticket={ticketItemId} action={action} job={row.Job} grow={oldGrow} level={row.Level}");
-			await SendTicket507FailAsync(stream, s, slot, action);
-			return;
-		}
-		var completed = CharStore.GetCompletedQuests(row);
-		var quests = profile.Quests.Where(q => !completed.Contains(q)).ToArray();
-		if (quests.Length == 0)
-		{
-			await SendTicket507FailAsync(stream, s, slot, action);
-			return;
-		}
-		var committed = _store.CommitThirdAwakeningTicket(row, slot, ticketItemId, profile.Quests);
-		if (committed.Row == null)
-		{
-			await SendTicket507FailAsync(stream, s, slot, action);
-			return;
-		}
-		ApplyTicketRow(s, committed.Row);
-		s.LastTicketUse = DateTimeOffset.UtcNow;
-		byte[] ack = new byte[8];
-		ack[0] = 1;
-		BitConverter.GetBytes(slot).CopyTo(ack, 1);
-		ack[3] = 0;
-		BitConverter.GetBytes(action).CopyTo(ack, 4);
-		await SendAsync(stream, s, 1, 507, ack, "ack-ticket507-third-awaken");
-		await SendAsync(stream, s, 0, 14, committed.Remaining > 0
-			? Packets.UpdateItem14(slot, ticketItemId, committed.Remaining)
-			: Packets.UpdateItem14(slot, 0xFFFFFFFF, 0), "ticket507-third-awaken-item14");
-		await ProjectCompletionTicketsAsync(stream, s, profile.Quests);
-		_log.Write($"DIAG ticket507-third-awaken-ok id={charId} job={row.Job} branch={oldGrow & 15} action={action} grow={oldGrow}->{CharStore.GetGrowType(committed.Row)} remaining={committed.Remaining}");
-	}
 
 	// The client asks to use an ordinary stackable (193) or a fatigue potion (58).
 	// Ticket handling above only owns 130/119/122, so without this every normal
@@ -1834,10 +1707,7 @@ public sealed partial class GameServer
             return false;
         if (actor == ushort.MaxValue) return reportedBag != 0;
         var equipped = CharStore.GetEquipment(row).FirstOrDefault(e => CharStore.ActorSlotForEquipSlot(e.EquipSlot) == actor);
-        // Dragging a bag item onto an already-occupied worn slot (equipment swap) sends
-        // dstInst=0, so only validate reportedWorn when the client actually reported one.
-        // An empty-source move (reportedBag==0) still cannot replace an occupied slot.
-        if (equipped.ItemId != reportedWorn && !(reportedWorn == 0 && reportedBag != 0)) return false;
+        if (equipped.ItemId != reportedWorn) return false;
         // The client can request an unsolicited main-hand removal as it
         // receives appearance data, before the worn inventory has arrived.
         return !(s.Phase == "Town" && actor == 12 && reportedBag == 0 &&
@@ -2240,10 +2110,6 @@ public sealed partial class GameServer
     {
         var row = s.Selected;
         if (row == null) return;
-        // Title-book migration: any title still sitting in the bag moves into its
-        // etc/titlebook.etc slot before the bag snapshot and NOTI 358 go out.
-        var migrated = _store.MigrateTitlesToBook(row);
-        if (!ReferenceEquals(migrated, row)) { ApplyTicketRow(s, migrated); row = migrated; }
         // Publish learned passives before the client checks a Vagabond's
         // light saber on town entry. Keep the normal post-load skill refresh.
         if (row.Job == 11 && CharStore.GetEquipment(row).Any(e =>
@@ -2259,7 +2125,6 @@ public sealed partial class GameServer
         var worn = Packets.WornSnapshot13(row);
         await SendAsync(stream, s, 0, 13, bag, reason + "-bag13");
         await SendAsync(stream, s, 0, 13, worn, reason + "-worn13");
-        await SendTitleBookAsync(stream, s, reason + "-titlebook358");
     }
 
     private async Task SyncTownWeaponAsync(Stream stream, GameSession s, string reason)
@@ -2481,7 +2346,6 @@ public sealed partial class GameServer
         case 21: await HandleDaphneBuyAsync(stream,s,body);break;
         case 707: await HandleShopPurchaseCountAsync(stream,s,body);break;
         case 272: await HandleBeadEnchantAsync(stream,s,body);break;
-        case 404: case 405: await HandleTitleBookOpAsync(stream,s,op,body);break;
         case 1421: await HandleSkillSwitchAsync(stream,s,body);break;
         case 316 when s.Selected!=null && Packets.RetainGateRoom(s.DungeonId,s.SirocoChainQuest) && s.LoadedStoryRooms.Contains(s.MapId) && body.Length==7 && body[0] is 1 or 2 or 3 && BitConverter.ToUInt32(body,1)==61235 && (s.Phase=="Dungeon" || (s.Phase=="Town" && body[0]==3)):
             await SendAsync(stream,s,1,316,Packets.Ack(),"ghent-at5t-operation316");
