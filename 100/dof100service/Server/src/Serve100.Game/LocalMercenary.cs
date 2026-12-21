@@ -116,7 +116,7 @@ public static class LocalMercenary
             // 72 字节：u32 区域、u32 地下城、u32 难度、u32 阶级、u32 保留，然后四个 12 字节成员（u32 是否角色、u32 角色号、u32 佣兵号）。
             if(state.Run is not null || payload.Length<68)return null;
             var members=ImmutableArray.CreateBuilder<long>(4);
-            var known=state.Summoned.Select(r=>r.Id).ToHashSet();
+            var squad=state.Summoned.Select(r=>r.Id).ToHashSet();
             for(int i=0;i<4;i++)
             {
                 var m=payload.Slice(20+12*i,12);
@@ -126,7 +126,7 @@ public static class LocalMercenary
                 if(isCharacter==1&&character>0)members.Add(1_000_000L+character);
                 else if(isCharacter==0&&mercenary>0)
                 {
-                    if(!known.Contains(mercenary))return null;
+                    if(!squad.Contains(mercenary))return null;
                     members.Add(mercenary);
                 }
                 else if(isCharacter!=0||character!=0||mercenary!=0)return null;
