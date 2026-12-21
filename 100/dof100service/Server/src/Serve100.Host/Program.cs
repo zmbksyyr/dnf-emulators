@@ -664,7 +664,8 @@ public static class Program
         executor=new LocalFateBoxExecutor(assets,services.GetRequiredService<ILocalFateCatalog>(),executor,
             services.GetRequiredService<ILocalFateRewardBoxCatalog>());
         executor=new LocalSupportExecutor(services.GetRequiredService<SqliteStateStore>(),assets,
-            services.GetRequiredService<LocalPvfItemTemplates>().SupportRewards,executor);
+            services.GetRequiredService<LocalPvfItemTemplates>().SupportRewards,executor,
+            attendance:services.GetRequiredService<LocalPvfItemTemplates>().AttendanceRewards);
         executor=new LocalAdventureExecutor(services.GetRequiredService<SqliteStateStore>(),
             services.GetRequiredService<AdventureResources>().Rules,executor);
         executor=new LocalFateExchangeExecutor(assets,services.GetRequiredService<ILocalFateExchangeCatalog>(),executor);

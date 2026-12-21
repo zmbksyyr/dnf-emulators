@@ -17,14 +17,13 @@ namespace Serve100.Host;
 public static class LocalNativeGapModule
 {
     public const ushort TitleQuestOpcode=409,RaidMovieOpcode=651,BookRegisterOpcode=1469,BookRemoveOpcode=1470,
-        FameRefreshOpcode=1723;
+        FameRefreshOpcode=1723,SquadSaveOpcode=1718,SquadNoticeOpcode=1762;
     // 无直接回包的上报：两种心跳、客户端运行日志，以及成品服抓包里同样不回包的 465/468/498/687/781/1256/1314/1426/1532/1563/1927。
     private static readonly ushort[] Silent=[1928,1270,585,465,468,498,687,781,1256,1314,1426,1532,1563,1927];
     // 本服暂无玩法状态的请求及失败码：碧血玉/玉荣合成封装 4（与罗盘操作失败同码），回归签到 7。
     private static readonly (ushort Op,ushort Code)[] Unavailable=
     [
-        (1783,4),(1784,4),(1822,4),(1823,4),
-        (1759,7)
+        (1783,4),(1784,4),(1822,4),(1823,4)
     ];
 
     public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> routes,
@@ -41,6 +40,8 @@ public static class LocalNativeGapModule
             (TitleQuestOpcode,new TitleQuest()),
             (RaidMovieOpcode,new RaidMovie()),
             (FameRefreshOpcode,new FameRefresh()),
+            (SquadSaveOpcode,new SquadSave()),
+            (1759,new AttendanceClaim()),
             (BookRegisterOpcode,new Book(store)),
             (BookRemoveOpcode,new Book(store))
         };
@@ -85,6 +86,33 @@ public static class LocalNativeGapModule
         {
             await Send(context,packet,1,FameRefreshOpcode,[0,1],token);
             return new("NativeFameRefresh",Convert.ToHexString(packet.Body));
+        }
+    }
+
+    // C1718 保存小队模式精锐角色（成品服 20261222-012611 #666/#667）：成品服只推 N1762 = 01 + 原包体回显，
+    // 不回 S1718，同时把编成写进 raid_squad 文档。本服的攻坚小队还不读这份编成，这里只按原样回显让界面完成保存。
+    // 客户端 1762 应答处理（IDA sub_140E13220）读 I32 类型 + I32 错误码弹失败提示，空包时按类型 1/码 14 拒绝。
+    // C1759 回归活动签到领取，失败仍回原来的码 7。
+    private sealed class AttendanceClaim:IFrameHandler
+    {
+        public ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
+            =>LocalSupportGiftModule.ClaimAttendance(packet,context,token);
+    }
+
+    private sealed class SquadSave:IFrameHandler
+    {
+        public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
+        {
+            if(packet.Body.Length<20||context.Session.Snapshot.Get<LocalAccountSnapshot>() is not {Selected:not null,Phase:LocalEntryPhase.TownReady})
+            {
+                var failure=new byte[8];
+                BinaryPrimitives.WriteInt32LittleEndian(failure,1);
+                BinaryPrimitives.WriteInt32LittleEndian(failure.AsSpan(4),14);
+                await Send(context,packet,1,SquadNoticeOpcode,failure,token);
+                return new("NativeSquadSaveRejected",$"length={packet.Body.Length}");
+            }
+            await Send(context,packet,0,SquadNoticeOpcode,[1,..packet.Body],token);
+            return new("NativeSquadSaved",$"length={packet.Body.Length}");
         }
     }
 

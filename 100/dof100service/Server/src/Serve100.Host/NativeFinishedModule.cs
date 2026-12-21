@@ -359,6 +359,16 @@ public static class NativeFinishedModule
                 pushes=LocalDailyAttendanceModule.WithBootstrapStatus(pushes,context.Session.Snapshot.Get<LocalAssetsSnapshot>(),true);
             foreach(var push in pushes)
             {
+                // N1811 回归签到只发给活动期内的账号（没有回归资格的账号成品服也不发）。
+                if(push.Opcode==1811)
+                {
+                    if(await LocalSupportGiftModule.AttendanceBootstrap(context.Session,token) is {} attendanceBody)
+                    {
+                        await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,1811,packet.Sequence,attendanceBody),token);
+                        sent++;
+                    }
+                    continue;
+                }
                 if(!Sent(push))continue;
                 if(push.Opcode is LocalAdventurePackets.ProfileOpcode or 1883)
                     adventure??=await LocalAdventureModule.Bootstrap(context.Session,token);
