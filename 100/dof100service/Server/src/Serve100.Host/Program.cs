@@ -520,9 +520,10 @@ public static class Program
         routes=LocalPartyWorldModule.Routes(routes,services.GetService<LocalPartyWorld>());
         routes=LocalPeriodConnectionModule.Routes(routes);
         routes=LocalDailyAttendanceModule.Routes(routes);
-        return LocalPartyDungeonModule.Routes(NativeFinishedModule.Routes(LocalTutorialModule.Routes(LocalInventoryAcquisitionModule.Routes(LocalPetCareModule.Routes(LocalCommerceModule.WithCatalog(LocalFateBoxModule.Routes(LocalFateModule.Routes(routes,services.GetRequiredService<ILocalFateCatalog>(),services.GetRequiredService<LocalCommerceCatalog>().BattlePassSchedule,mining:true),
+        return LocalNativeGapModule.Routes(LocalPartyDungeonModule.Routes(NativeFinishedModule.Routes(LocalTutorialModule.Routes(LocalInventoryAcquisitionModule.Routes(LocalPetCareModule.Routes(LocalCommerceModule.WithCatalog(LocalFateBoxModule.Routes(LocalFateModule.Routes(routes,services.GetRequiredService<ILocalFateCatalog>(),services.GetRequiredService<LocalCommerceCatalog>().BattlePassSchedule,mining:true),
             services.GetRequiredService<ILocalFateCatalog>(),services.GetRequiredService<ILocalFateRewardBoxCatalog>()),services.GetRequiredService<ILocalCommerceCatalog>()),services.GetRequiredService<LocalCommerceCatalog>().PetCare))),
-            ()=>services.GetRequiredService<LocalCommerceCatalog>().BattlePass,services.GetRequiredService<LocalCommerceCatalog>().BattlePassSchedule,services.GetRequiredService<SqliteStateStore>()),services.GetService<LocalPartyWorld>());
+            ()=>services.GetRequiredService<LocalCommerceCatalog>().BattlePass,services.GetRequiredService<LocalCommerceCatalog>().BattlePassSchedule,services.GetRequiredService<SqliteStateStore>()),services.GetService<LocalPartyWorld>()),
+            services.GetService<SqliteStateStore>());
     }
     private static LocalGmExecutor GmExecutor(IServiceProvider services,ICommandExecutor inner,bool delegatedCombat)
         =>new(services.GetRequiredService<ILocalAssetsStore>(),services.GetRequiredService<ILocalQuestCatalog>(),

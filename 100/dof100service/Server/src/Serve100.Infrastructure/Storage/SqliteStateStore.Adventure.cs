@@ -129,6 +129,44 @@ public sealed partial class SqliteStateStore : ILocalAdventureStore
         };
     }
 
+    // 角色收藏簿：每个 (职业,转职) 最多登记一名本账号角色，写在远征文档的 BookSelections，其他字段原样保留。
+    public async Task<bool> WriteAdventureBookSelectionAsync(LocalAccountSnapshot account,byte job,byte branch,uint? character,
+        CancellationToken token)
+    {
+        try
+        {
+            using var db=await OpenAssetsDatabase(token);
+            if(db is not NativeStorageSql.PlayersConnection)return false;
+            using var tx=db.BeginTransaction();
+            var current=await ReadLocalSnapshot(db,tx,token);
+            FenceAssets(current,account);
+            var sql=new Db(db,tx);
+            long uid=AdventureUid(sql,current.Account);
+            if(character is {} id&&sql.Value("SELECT count(*) FROM character WHERE id=@p0 AND account_id=@p1",(long)id,uid) is not >0L)
+                return false;
+            var doc=System.Text.Json.Nodes.JsonNode.Parse(AdventureDoc(sql,uid,ExpeditionDomain)??"{}") as System.Text.Json.Nodes.JsonObject
+                ??throw new InvalidDataException("Invalid expedition save");
+            var rows=new System.Text.Json.Nodes.JsonArray();
+            if(doc["BookSelections"] is System.Text.Json.Nodes.JsonArray old)
+                foreach(var row in old)
+                    if(row is System.Text.Json.Nodes.JsonObject o&&!(o["Job"]?.GetValue<int>()==job&&o["Branch"]?.GetValue<int>()==branch))
+                        rows.Add(o.DeepClone());
+            if(character is {} add)rows.Add(new System.Text.Json.Nodes.JsonObject{["Job"]=job,["Branch"]=branch,["CharacterId"]=(long)add});
+            doc["BookSelections"]=rows.Count==0?null:rows;
+            var json=doc.ToJsonString();
+            sql.Execute("""
+                INSERT INTO native_account_doc(account_id,domain,payload,updated_utc)
+                VALUES(@p0,'adventure_expedition',@p1,@p2)
+                ON CONFLICT(account_id,domain) DO UPDATE SET payload=excluded.payload,updated_utc=excluded.updated_utc
+                """,uid,json,DateTimeOffset.UtcNow.ToString("O"));
+            token.ThrowIfCancellationRequested();
+            tx.Commit();
+            return true;
+        }
+        catch(SqliteException ex){throw new LocalEntryPersistenceException("AdventureBookSelection",ex);}
+        catch(JsonException ex){throw new InvalidDataException("Malformed adventure save",ex);}
+    }
+
     public ValueTask<IPreparedLocalAssetsWrite> PrepareAdventureAsync(LocalAccountSnapshot account,
         LocalAssetsSnapshot before,LocalAdventurePlan plan,CancellationToken token)
     {
