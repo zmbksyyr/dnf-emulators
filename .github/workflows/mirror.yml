@@ -28,22 +28,6 @@ jobs:
       - name: Set mirror timestamp (Asia/Shanghai)
         run: echo "MIRROR_TS=$(TZ=Asia/Shanghai date +'%Y-%m-%d-%H%M%S')" >> "$GITHUB_ENV"
 
-      # 一次性清理：dnf-gmtool 为台服 1031 桌面 GM 工具，非模拟端，按用户要求从聚合中移除
-      - name: Remove retired dnf-gmtool directory (one-time)
-        run: |
-          git config user.name 'github-actions[bot]'
-          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          if [ -d 85/dnf-gmtool ] || [ -f docs/history-map/85__dnf-gmtool.tsv ]; then
-            git rm -r -q --ignore-unmatch 85/dnf-gmtool docs/history-map/85__dnf-gmtool.tsv
-            git commit -q -m "chore: remove 85/dnf-gmtool from aggregation" || true
-            pushed=0
-            for attempt in 1 2 3 4 5; do
-              if git push origin HEAD:main; then pushed=1; break; fi
-              sleep $((10 * attempt))
-            done
-            if [ "$pushed" -ne 1 ]; then echo "::error::Failed to push dnf-gmtool removal"; exit 1; fi
-          fi
-
       - name: Install git-filter-repo
         run: |
           if command -v git-filter-repo >/dev/null 2>&1; then
