@@ -83,6 +83,15 @@ internal static partial class LocalGmHostTests
         }
     }
 
+    private sealed class OzmaCountdownClock:TimeProvider
+    {
+        private readonly DateTimeOffset origin=DateTimeOffset.UtcNow;
+        public long Seconds;
+        public override long TimestampFrequency=>1;
+        public override long GetTimestamp()=>Seconds;
+        public override DateTimeOffset GetUtcNow()=>origin.AddSeconds(Seconds);
+    }
+
     private static async Task NormalOzmaAdmission(PvfResourceProvider resources,LocalDungeonCatalog catalog)
     {
         var f=await QuestCinematicTests.Fixture.Create("normal-ozma");
@@ -90,6 +99,8 @@ internal static partial class LocalGmHostTests
         var channel=new LocalChannelState(LocalChannelKind.Ozma,true,LocalRaid.Spawn(LocalChannelKind.Ozma));
         var raid=LocalRaidState.Empty;
         var guide=new LocalOzmaGuide(catalog,new([]));
+        var clock=new OzmaCountdownClock();
+        var solo=new LocalOzmaGuide(catalog,new([]),clock);
         var create=new LocalRaidCommand(LocalRaidAction.Create,0,76,Options:new(7,"Test",0,0,0,7),AllocateNumber:()=>9);
         CommandContext Context(LocalDungeonState? run=null)
         {
@@ -99,7 +110,7 @@ internal static partial class LocalGmHostTests
         }
         async Task<LocalRaidOutcome> Command(LocalRaidCommand cmd)
         {
-            var effect=await LocalRaid.ExecuteAsync(f.Store,cmd,Context(),default,guide);
+            var effect=await LocalRaid.ExecuteAsync(f.Store,cmd,Context(),default,cmd.Channel==78?solo:guide);
             using var prepared=effect.Prepared;
             var result=(LocalRaidOutcome)(prepared is null?effect:prepared.Commit()??prepared.Success).Outcome!;
             if(result.Next is not null){raid=result.Next;channel=result.Channel!;}
@@ -112,6 +123,79 @@ internal static partial class LocalGmHostTests
         var funded=LocalAssetsRules.PlanGrant(f.Account,f.Assets,[LocalGiftBoxRules.Grant(ticket,2,DateTimeOffset.UtcNow)]);
         using(var write=await f.Store.PrepareGameplayChangeAsync(f.Account,f.Assets,f.Account.Selected!,funded,default))
         {write.Commit();f.Assets=write.ProposedAssets;f.Account=write.ProposedAccount;}
+        // CH78: the normal pass cannot start a guide run. The room stays available
+        // while the leader obtains the correct item. Replaying C658 never charges again.
+        var guideRoom=new LocalRaidCommand(LocalRaidAction.Create,0,78,Options:new(7,"solo01o",1,0,0,7),AllocateNumber:()=>6);
+        Check.Equal("Created",(await Command(guideRoom)).Status);
+        Check.Equal(0u,(await Command(new(LocalRaidAction.Query,0,78))).TicketCount);
+        Check.Equal("AdmissionUnavailable",(await Command(new(LocalRaidAction.Start,0,78))).Status);
+        Check.True(raid.Timer is null);
+        string singlePath=resources.ReadCommerceIndex("stackable").Entries[LocalOzmaGuide.GuideTicket];
+        var single=LocalPvfGiftItemTemplates.Parse(LocalOzmaGuide.GuideTicket,false,resources.ReadText(singlePath,1024*1024),resources.Probe(singlePath).Sha256);
+        var added=LocalAssetsRules.PlanGrant(f.Account,f.Assets,[LocalGiftBoxRules.Grant(single,2,clock.GetUtcNow())]);
+        using(var write=await f.Store.PrepareGameplayChangeAsync(f.Account,f.Assets,f.Account.Selected!,added,default))
+        {write.Commit();f.Assets=write.ProposedAssets;f.Account=write.ProposedAccount;}
+        async Task<long> SingleTickets()=>LocalItemRules.All(await f.Store.ReadAssetsAsync(f.Account,default))
+            .Where(item=>item.Template.TemplateId==LocalOzmaGuide.GuideTicket).Sum(item=>(long)item.Count);
+        Check.Equal(2u,(await Command(new(LocalRaidAction.Query,0,78,1))).TicketCount);
+        long beforeStart=f.Assets.Revision;
+        Check.Equal("Starting",(await Command(new(LocalRaidAction.Start,0,78))).Status);
+        Check.Equal("AdmissionUnavailable",(await Command(new(LocalRaidAction.Start,0,78))).Status);
+        Check.True(raid.Timer is {Running:false});
+        Check.Equal(beforeStart,f.Assets.Revision);Check.Equal(2L,await SingleTickets());
+        var pulse=new LocalRaidCommand(LocalRaidAction.Pulse,0,78,raid.Key);
+        clock.Seconds=2;
+        Check.Equal("Rejected",(await Command(pulse)).Status);Check.Equal(2L,await SingleTickets());
+        clock.Seconds=3;
+        var opened=await Command(pulse);
+        Check.True(opened is {Status:"Opened",Next.Timer.Running:true,Assets:not null});
+        Check.Equal(beforeStart+1,f.Assets.Revision);Check.Equal(1L,await SingleTickets());
+        Check.Equal("Rejected",(await Command(pulse)).Status);
+        raid=raid with {Sanity=77};
+        clock.Seconds=8;
+        Check.Equal("Pulse",(await Command(pulse)).Status);
+        Check.Equal(87u,raid.Sanity);
+        clock.Seconds=18;
+        Check.Equal("Pulse",(await Command(pulse)).Status);
+        Check.Equal(100u,raid.Sanity);
+        Check.Equal(beforeStart+1,f.Assets.Revision);Check.Equal(1L,await SingleTickets());
+        var paidPass=raid.PaidGuideTicket!;
+        clock.Seconds=3602;
+        Check.Equal("Pulse",(await Command(pulse)).Status);
+        Check.True(!raid.GuideFailed);
+        int priorMail=f.Account.Selected!.Gameplay.Mailbox.Mails.Length;
+        clock.Seconds=3603;
+        Check.Equal("GuideFailed",(await Command(pulse)).Status);
+        Check.True(raid.GuideFailed&&!raid.Finished);
+        Check.Equal(1L,await SingleTickets());
+        var saved=await f.Store.ReadLocalEntryAsync(f.Account.OwnerGuid,f.Account.Epoch,default);
+        var box=saved.Selected!.Gameplay.Mailbox;
+        Check.Equal(priorMail+1,box.Mails.Length);
+        var refund=box.Mails.Single(m=>m.DeliveryKey==$"ozma-guide:refund:v1:{raid.Instance:N}");
+        var attachment=refund.Attachments.Single();
+        Check.True(!attachment.Claimed&&attachment.Asset.InstanceId!=Guid.Empty);
+        Check.Equal(LocalOzmaGuide.GuideTicket,attachment.Asset.Template.TemplateId);
+        Check.Equal(1u,attachment.Asset.Count);
+        Check.True(attachment.Asset.Attributes.ExpiresAt==paidPass.Attributes.ExpiresAt);
+        Check.True(!f.Assets.Receipts.ContainsKey(LocalOzmaRun.DailyKey(clock.GetUtcNow())));
+        Check.Equal("Rejected",(await Command(pulse)).Status);
+        Check.Equal(priorMail+1,f.Account.Selected!.Gameplay.Mailbox.Mails.Length);
+        Check.Equal("Left",(await Command(new(LocalRaidAction.Leave,0,78,f.Account.Selected!.Id))).Status);
+
+        // The guide pass can disappear between C658 and the opening transaction.
+        Check.Equal("Created",(await Command(guideRoom)).Status);
+        Check.Equal("Starting",(await Command(new(LocalRaidAction.Start,0,78))).Status);
+        var last=LocalRaid.Tickets(raid,f.Assets,clock.GetUtcNow()).Single();
+        var spent=LocalAssetsRules.Consume(f.Account,f.Assets,[new(last.InstanceId,1,last)]);
+        using(var write=await f.Store.PrepareGameplayChangeAsync(f.Account,f.Assets,f.Account.Selected!,spent,default))
+        {write.Commit();f.Assets=write.ProposedAssets;f.Account=write.ProposedAccount;}
+        clock.Seconds+=3;
+        Check.Equal("Expired",(await Command(new(LocalRaidAction.Pulse,0,78,raid.Key))).Status);
+        Check.Equal(priorMail+1,f.Account.Selected!.Gameplay.Mailbox.Mails.Length);
+        Check.True(raid==LocalRaidState.Empty&&channel.Position==LocalRaid.Spawn(LocalChannelKind.Ozma));
+        var remaining=LocalItemRules.All(await f.Store.ReadAssetsAsync(f.Account,default)).Single();
+        Check.Equal(LocalOzmaGuide.Ticket,remaining.Template.TemplateId);
+        Check.Equal(2u,remaining.Count);
         Check.Equal("Created",(await Command(create)).Status);
         Check.Equal(2u,(await Command(new(LocalRaidAction.Query,0,76))).TicketCount);
         Check.Equal("Starting",(await Command(new(LocalRaidAction.Start,0,76))).Status);
@@ -168,12 +252,14 @@ internal static partial class LocalGmHostTests
             return (result.Raid,result.Mail);
         }
         Check.True(Stage(firstPhase,100000601).Mail>0);
+        Check.True(!bag.Receipts.ContainsKey(LocalOzmaRun.DailyKey(DateTimeOffset.UtcNow)));
         var retry=Stage(firstPhase,100000601);
         Check.True(retry is {Mail:0,Raid.Guide.Phase:1});
         Check.True(Stage(retry.Raid,100000610).Mail>0);
-        Check.True(Stage(firstPhase,100000601).Mail>0);
-        var saturday=new DateTimeOffset(2026,12,19,6,0,0,TimeSpan.FromHours(8));
-        Check.True(LocalOzmaRun.WeeklyKey(saturday.AddSeconds(-1),1)!=LocalOzmaRun.WeeklyKey(saturday,1));
-        Check.Equal(LocalOzmaRun.WeeklyKey(saturday,1),LocalOzmaRun.WeeklyKey(saturday.AddDays(6),1));
+        Check.True(bag.Receipts.ContainsKey(LocalOzmaRun.DailyKey(DateTimeOffset.UtcNow)));
+        Check.Throws<InvalidDataException>(()=>Stage(firstPhase,100000601));
+        var thursday=new DateTimeOffset(2026,12,17,6,0,0,TimeSpan.FromHours(8));
+        Check.True(LocalOzmaRun.WeeklyKey(thursday.AddSeconds(-1),1)!=LocalOzmaRun.WeeklyKey(thursday,1));
+        Check.Equal(LocalOzmaRun.WeeklyKey(thursday,1),LocalOzmaRun.WeeklyKey(thursday.AddDays(6),1));
     }
 }

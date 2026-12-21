@@ -17,12 +17,10 @@ public sealed record LocalSirocoRun(bool Single)
     public static bool IsMap(uint id)=>id is >=100000231 and <=100000246 or >=100000261 and <=100000274 or >=100000387 and <=100000416;
     public static bool RewardMap(uint id)=>id is 100000245 or 100000246 or 100000401 or 100000411 or >=100000269 and <=100000271;
     public static string Key(Guid run)=>$"siroco:clear:v1:{run:N}";
+    public static string DailyKey(DateTimeOffset now)
+        =>FormattableString.Invariant($"siroco:day:{LocalOculusEntryRules.Periods(now).Day}");
     public static string WeeklyKey(DateTimeOffset now,int ordinal)
-    {
-        var day=now.ToOffset(TimeSpan.FromHours(8)).AddHours(-6);
-        var saturday=day.AddDays(-((7+(int)day.DayOfWeek-(int)DayOfWeek.Saturday)%7));
-        return FormattableString.Invariant($"siroco:week:{saturday:yyyyMMdd}:{ordinal}");
-    }
+        =>FormattableString.Invariant($"siroco:week:{LocalOculusEntryRules.Periods(now).Week}:{ordinal}");
 
     private uint[] Floor()
     {
@@ -75,7 +73,7 @@ public sealed record LocalSirocoRun(bool Single)
         int elapsed=timer.Elapsed(time);
         string key=Key(run.RunId);
         string weekly=WeeklyKey(now,assets.Receipts.ContainsKey(WeeklyKey(now,1))?2:1);
-        if(!current.Available(elapsed).Contains(map.Id)||assets.Receipts.ContainsKey(key)||assets.Receipts.ContainsKey(weekly)
+        if(!current.Available(elapsed).Contains(map.Id)||assets.Receipts.ContainsKey(key)||!LocalRaid.CanClear(raid,assets,now)
             ||current.LastRun!=Guid.Empty&&!assets.Receipts.ContainsKey(Key(current.LastRun)))
             throw new InvalidDataException("Unavailable Siroco clear");
         var next=current with {Cleared=current.Cleared.Add(map.Id),LastRun=run.RunId};
@@ -96,6 +94,11 @@ public sealed record LocalSirocoRun(bool Single)
         string result=JsonSerializer.Serialize(new{next.Phase,next.Finished,Elapsed=elapsed,MailId=mail});
         var receipts=assets.Receipts.Add(key,new(key,input,result));
         if(mail!=0)receipts=receipts.Add(slot,new(slot,input,result));
+        if(next.Finished)
+        {
+            string day=DailyKey(now);
+            receipts=receipts.Add(day,new(day,input,result));
+        }
         if(first)timer=new(time.GetTimestamp(),checked((uint)now.ToUnixTimeSeconds()),0);
         return (raid with {Siroco=next,Timer=timer},character,assets with {Receipts=receipts},mail);
     }

@@ -220,6 +220,8 @@ public static class LocalPvfGiftItemTemplates
                 "unlimited waste" when shopProductSource&&match.Groups[2].Value=="0"=>"waste",
                 "creature" when creatureConsumable=>"waste",
                 "upgradable legacy" when lotterySource=>"waste",
+                // Ozma auctions mail these two sealed pots intact. Opening a pot is a separate operation.
+                "remodel lottery" when lotteryCatalogSource&&id is 490021204 or 490021645&&stackableType=="`[remodel lottery]` 0"=>"waste",
                 "random upgradable legacy" when keyedRandomBox=>"waste",
                 "lucky box" when ancientLuckyBox=>"waste",
                 "coupon" when couponSource=>"waste",

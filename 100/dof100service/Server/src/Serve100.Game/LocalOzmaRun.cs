@@ -15,6 +15,8 @@ public sealed record LocalOzmaRun
     public static bool IsThrone(uint id)=>id is >=100000610 and <=100000612;
     public static bool StageReward(uint id)=>id is Terror or Throne or 100000601||IsThrone(id);
     public int AuxiliaryReset {get;init;}
+    public DateTimeOffset RetryAfter {get;init;}
+    public bool RetryPending(DateTimeOffset now)=>now<RetryAfter;
     public Guid LastRun {get;init;}
     public static string Key(Guid run)=>$"ozma-guide:clear:v1:{run:N}";
     private static readonly uint[] Maps=[Fork,Terror,Tower,Throne];
@@ -105,9 +107,10 @@ public sealed record LocalOzmaRun
         // must not mint a fresh first-phase mail for that slot.
         string weekly=WeeklyKey(now,assets.Receipts.ContainsKey(WeeklyKey(now,1))?2:1);
         string stageKey=weekly+":first";
-        if(progress.Normal&&assets.Receipts.ContainsKey(weekly))
-            throw new InvalidDataException("Ozma weekly clear limit reached");
-        if(StageReward(map.Id)&&(map.Id!=100000601||!assets.Receipts.ContainsKey(stageKey)))
+        if(!LocalRaid.CanClear(raid,assets,now))
+            throw new InvalidDataException("Ozma clear limit reached");
+        bool first=progress.Phase!=raid.Guide.Phase;
+        if(StageReward(map.Id)&&(!first||!assets.Receipts.ContainsKey(stageKey)))
         {
             if(map.OzmaRewards is not {} rewards||rewards.Dungeon!=map.Id||rewards.ResourceHash.Length!=64)
                 throw new InvalidDataException("Missing confirmed Ozma stage reward");
@@ -121,17 +124,18 @@ public sealed record LocalOzmaRun
             Raid=raid.Key,Previous=raid.Guide.LastRun,Death=death,RewardHash=map.OzmaRewards?.ResourceHash});
         var result=JsonSerializer.Serialize(new{progress.Phase,progress.Finished,Elapsed=elapsed,MailId=mail});
         var receipts=assets.Receipts.Add(key,new(key,input,result));
-        if(map.Id==100000601&&mail!=0)receipts=receipts.Add(stageKey,new(stageKey,input,result));
-        if(progress.Normal&&progress.Finished)receipts=receipts.Add(weekly,new(weekly,input,result));
+        if(first&&mail!=0)receipts=receipts.Add(stageKey,new(stageKey,input,result));
+        if(progress.Finished)
+        {
+            string day=DailyKey(now);
+            receipts=receipts.Add(weekly,new(weekly,input,result)).Add(day,new(day,input,result));
+        }
         if(map.Id==100000601)timer=new(time.GetTimestamp(),checked((uint)now.ToUnixTimeSeconds()),0);
         return (raid with {Guide=progress,Timer=timer},character,assets with {Receipts=receipts},mail);
     }
 
+    public static string DailyKey(DateTimeOffset now)
+        =>FormattableString.Invariant($"ozma-normal:day:{LocalOculusEntryRules.Periods(now).Day}");
     public static string WeeklyKey(DateTimeOffset now,int ordinal)
-    {
-        // Use the normal Ozma ticket's Saturday 06:00 server reset.
-        var local=now.ToOffset(TimeSpan.FromHours(8)).AddHours(-6);
-        var start=local.AddDays(-((7+(int)local.DayOfWeek-(int)DayOfWeek.Saturday)%7));
-        return FormattableString.Invariant($"ozma-normal:week:{start:yyyyMMdd}:{ordinal}");
-    }
+        =>FormattableString.Invariant($"ozma-normal:week:{LocalOculusEntryRules.Periods(now).Week}:{ordinal}");
 }

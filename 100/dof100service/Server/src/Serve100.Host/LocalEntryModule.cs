@@ -13,6 +13,8 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
     LocalDuelLobby? duelLobby=null) : IConnectionLifecycle, IDisposable
 {
     private readonly SemaphoreSlim _admission=new(1,1);
+    private ValueTask EnterRaidAsync(RouteContext context)=>LocalRaidModule.EnterDirectoryAsync(store,context);
+    private ValueTask LeaveRaidAsync(GameSession session,bool disconnect)=>LocalRaidModule.ExitDirectoryAsync(store,session,disconnect);
     private readonly byte[] _channelScript=channelScript;
     private readonly Func<int> _gamePort=gamePort;
     private readonly LocalChannelCatalog? _channels=channels;
@@ -143,6 +145,7 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
             if(old!=null && old!=context.Session)
             {
                 old.Cancel();await old.Completion.WaitAsync(token);
+                await LeaveRaidAsync(old,true);
                 if(_world!=null)await _world.DisconnectAsync(old,token);
             }
             _active[accountKey]=context.Session;
@@ -179,6 +182,7 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
         if(transport!=TransportKind.Game)return;
         // No login was attempted, so this connection never acquired a lease or world registration.
         lock(_pendingAdmission)if(_pendingAdmission.Remove(session))return;
+        await LeaveRaidAsync(session,true);
         if(_world!=null)
         {
             try{await _world.DisconnectAsync(session,CancellationToken.None);}catch(Exception){}
@@ -610,6 +614,7 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                     if(Serve100.Protocol.Native.NativeGameCodec.Enabled)
                         foreach(var row in LocalRaidPackets.ReadyNotices(context.ChannelId))
                             await Notice(row.Opcode,row.Body);
+                    await module.EnterRaidAsync(context);
                     await context.RecordResultAsync("TownSynchronizationConfirmed","Native visual loading barrier PENDING; UI=NOT_OBSERVED");break;
                 case LocalEntryStatus.AlreadyTownReady:
                     await Sync();
@@ -722,6 +727,7 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
             ValueTask Wallet()=>Notice(53,LocalEntryPackets.AccountWallet(state.Cera));
             ValueTask ClearWorld()
             {
+                if(context.ChannelId is 67 or 76)return module.LeaveRaidAsync(context.Session,false);
                 if(module._world==null||context.ChannelId!=19)return ValueTask.CompletedTask;
                 return module._world.ClearCharacterAsync(context.Session,token);
             }

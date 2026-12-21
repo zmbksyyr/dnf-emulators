@@ -1,0 +1,114 @@
+using System.Text.Json;
+
+namespace Serve100.Game;
+
+// These commands are issued only by the server's raid directory. A packet never supplies a snapshot.
+public sealed record LocalRaidBind(uint Previous,LocalRaidState Team,ushort Character,bool Rejoin=false) : SessionCommand;
+public sealed record LocalRaidAdmission(LocalAccountSnapshot Account,LocalAssetsSnapshot Assets);
+public sealed record LocalRaidPark(uint Key,ushort Character) : SessionCommand
+{
+    public TaskCompletionSource<LocalRaidAdmission?> Ready {get;}=new(TaskCreationOptions.RunContinuationsAsynchronously);
+    public TaskCompletionSource<(LocalRaidAdmission Paid,LocalRaidState Team)?> Release {get;}=new(TaskCreationOptions.RunContinuationsAsynchronously);
+}
+public sealed record LocalRaidCredit(LocalRaidState Team,uint Dungeon,ushort Winner,ushort Recipient,
+    LocalRaidRewards? Rewards,DateTimeOffset At,int Elapsed) : SessionCommand;
+public static class LocalRaidTeam
+{
+    private static CommandEffect Reject()=>new("LocalRaid",new LocalRaidOutcome("Rejected"));
+    public static async ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,
+        ILocalEntryStore store,LocalOzmaGuide? guide,CancellationToken token)
+    {
+        var account=context.Snapshot.Get<LocalAccountSnapshot>();
+        var channel=context.Snapshot.Get<LocalChannelState>();
+        var prior=context.Snapshot.Get<LocalRaidState>()??LocalRaidState.Empty;
+        if(account is not {Phase:LocalEntryPhase.TownReady,Selected:{} character}||!LocalEntryRules.Owns(account,context.SessionId)
+            ||channel is not {Ready:true,Position:{} position,Kind:LocalChannelKind.Siroco or LocalChannelKind.Ozma}
+            ||!LocalRaid.Eligible(channel.Kind,character)||guide is null||store is not ILocalAssetsStore inventory)
+        {
+            if(command is LocalRaidPark refused)refused.Ready.TrySetResult(null);
+            return Reject();
+        }
+        bool idle=context.Snapshot.Get<LocalDungeonState>() is null or {Phase:LocalDungeonPhase.Idle}
+            &&context.Snapshot.Get<LocalTownRecovery>()?.Current(account)!=true;
+        if(command is LocalRaidBind bind)
+        {
+            var team=bind.Team;
+            if(bind.Character!=character.Id||prior.Key!=bind.Previous||team.Key==0||team.Channel is not (67 or 76)
+                ||bind.Previous!=0&&team.Key!=prior.Key||bind.Previous==0&&!idle
+                ||team.Timer!=null&&prior.Timer==null&&!bind.Rejoin
+                ||prior.Instance!=Guid.Empty&&team.Instance!=prior.Instance)return Reject();
+            var waiting=channel with {Position=new(position.Town,2,560,team.ValidSiroco?(ushort)243:(ushort)376,0),LastTransition=null};
+            if(!guide.NormalReady(account,waiting,team)&&!guide.SirocoReady(account,waiting,team))return Reject();
+            if(bind.Previous==0&&!bind.Rejoin&&!LocalRaid.CanClear(team,await inventory.ReadAssetsAsync(account,token),guide.Time.GetUtcNow()))
+                return Reject();
+            return new("LocalRaid",new LocalRaidOutcome("Bound",character,team.Key,team,bind.Previous==0?waiting:channel));
+        }
+        if(command is LocalRaidPark park)
+        {
+            try
+            {
+                if(!idle||prior.Key!=park.Key||prior.Timer!=null||park.Character!=character.Id
+                    ||!guide.NormalReady(account,channel,prior)&&!guide.SirocoReady(account,channel,prior))return Reject();
+                var bag=await inventory.ReadAssetsAsync(account,token);
+                if(!bag.Current(account)||LocalRaid.Tickets(prior,bag,guide.Time.GetUtcNow()).Length==0)return Reject();
+                park.Ready.TrySetResult(new(account,bag));
+                if(await park.Release.Task.WaitAsync(token) is not {} result)return Reject();
+                return new("LocalRaid",new LocalRaidOutcome("Starting",result.Paid.Account.Selected,prior.Key,result.Team,channel)
+                    {Account=result.Paid.Account,Assets=result.Paid.Assets});
+            }
+            finally{park.Ready.TrySetResult(null);}
+        }
+        if(command is not LocalRaidCredit credit||prior.Key!=credit.Team.Key||prior.Instance!=credit.Team.Instance
+            ||prior.Instance==Guid.Empty||credit.Team.LastRun==Guid.Empty||credit.Recipient!=character.Id||credit.Winner==character.Id
+            ||prior.Timer==null||credit.Rewards!=null&&credit.Rewards.Dungeon!=credit.Dungeon
+            ||!(credit.Team.Siroco?.Cleared??credit.Team.Guide.Cleared).Contains(credit.Dungeon))return Reject();
+        var run=credit.Team.LastRun;
+        var key=prior.ValidSiroco?LocalSirocoRun.Key(run):LocalOzmaRun.Key(run);
+        var before=await inventory.ReadAssetsAsync(account,token);
+        string Weekly(int ordinal)=>prior.ValidSiroco?LocalSirocoRun.WeeklyKey(credit.At,ordinal):LocalOzmaRun.WeeklyKey(credit.At,ordinal);
+        string slot=Weekly(before.Receipts.ContainsKey(Weekly(1))?2:1)+(credit.Team.Finished?"":":first");
+        if(before.Receipts.ContainsKey(key))
+            return new("LocalRaid",new LocalRaidOutcome("Credited",character,prior.Key));
+        if(!LocalRaid.CanClear(prior,before,credit.At))return Reject();
+        var actor=character;long mail=0;
+        if(credit.Rewards is {} rewards&&!before.Receipts.ContainsKey(slot))
+        {
+            var delivery=prior.ValidSiroco
+                ?LocalMailboxRules.DeliverSiroco(character.Id,character.Gameplay.Mailbox,key,rewards,run,credit.At)
+                :LocalMailboxRules.Deliver(character.Id,character.Gameplay.Mailbox,key,rewards.Plan(run),
+                    checked((uint)credit.At.ToUnixTimeSeconds()));
+            if(!delivery.Created)return Reject();
+            actor=character with {Gameplay=character.Gameplay with {Mailbox=delivery.Next}};
+            mail=delivery.MailId;
+        }
+        string input=JsonSerializer.Serialize(new{RunId=run,prior.Instance,Raid=prior.Key,CharacterId=character.Id,
+            credit.Dungeon,credit.Winner,RewardHash=credit.Rewards?.ResourceHash});
+        string output=JsonSerializer.Serialize(new{credit.Elapsed,MailId=mail,credit.Team.Finished});
+        var receipts=before.Receipts.Add(key,new(key,input,output));
+        if(mail!=0||credit.Team.Finished)receipts=receipts.Add(slot,new(slot,input,output));
+        if(credit.Team.Finished)
+        {
+            string day=prior.ValidSiroco?LocalSirocoRun.DailyKey(credit.At):LocalOzmaRun.DailyKey(credit.At);
+            receipts=receipts.Add(day,new(day,input,output));
+        }
+        var next=before with {Receipts=receipts};
+        var write=await inventory.PrepareGameplayChangeAsync(account,before,actor,next,token);
+        try
+        {
+            LocalPreparedGameplayProof.Validate(write,account,before,actor,next);
+            return new("LocalRaid",Prepared:new CreditWrite(write,credit.Team,channel,mail));
+        }
+        catch{write.Dispose();throw;}
+    }
+    private sealed class CreditWrite(IPreparedLocalAssetsWrite write,LocalRaidState team,LocalChannelState channel,long mail):IPreparedCommandEffect
+    {
+        public CommandEffect Success {get;}=new("LocalRaid",new LocalRaidOutcome("Credited",write.ProposedAccount.Selected,team.Key,team,channel)
+            {Account=write.ProposedAccount,Assets=write.ProposedAssets,SharedMail=mail});
+        public CommandEffect? Commit()
+        {
+            try{write.Commit();return null;}
+            catch(LocalEntryPersistenceException){return Reject();}
+        }
+        public void Dispose()=>write.Dispose();
+    }
+}
