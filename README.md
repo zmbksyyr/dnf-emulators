@@ -19,8 +19,8 @@
   ServerS5A3/  PurpleMagic/  DNF90GM/
 95/          95 级（95JP 魔界大战 / S5A9 多人）
   95JP-Store/  ServerS5A9/
-100/         100 级（精灵之诗，100 早期）
-  poemtry-of-elves/
+100/         100 级（100CN：精灵之诗 100 早期 / DNF100 本地服务端）
+  poemtry-of-elves/  dof100service/
 110/         110 级（幽暗岛 / S9A5 = DOF 110 末期外传）
   110cn/  S9A5Server/  S9A5ClientPatch/
 ```
@@ -39,8 +39,8 @@
 
 | 目录 | 组件 | 代码作者 | 贴吧作者 / 原帖 | 版本阶段与进度 |
 |---|---|---|---|---|
-| [`dnf-60-server`](60/dnf-60-server) | 服务端 / 登录器 / 补丁 / Web 控制台 | onlyGuo | [p/11314177799](https://tieba.baidu.com/p/11314177799)《我把 2008 年的那个 DNF，又重写了》 | Java 27 + Spring Boot 4.2 + Netty + Vue 3.6 + MySQL 8.4，Docker Compose 一键部署；210 个协议脚本用 JavaScript 跑在 GraalJS 上，Web 控制台内 Monaco 编辑保存即生效热更新，频道增删/改端口/转 PVP 即时生效；网页直接编辑 PVF 并让自带登录器自动同步更新，支持 MCP（AI 运维）、DDNS/固定 IP；自带客户端补丁与登录器让老客户端在新 Windows 运行。在「进化之光」客户端上测试通过，理论上支持大部分 60 版本；仓库不含游戏资源，需自备客户端，仅供学习交流、禁止商用。历史中的 `client-patch/DNF_test.exe`（约 24.6 MiB）超 20 MB 阈值，同步时从历史和快照中剔除。 |
-| [`dnf-classic`](60/dnf-classic) | 客户端 + 服务端 | 1moreScene | 贴吧原帖未定位 | 以本地 Citris 60 客户端为参考、用 Rust 源码级重制 DNF60 客户端+服务端，目标跨平台；已接入资源版本清单、PVF 原格式读写、ANI 与 UI 记录解析、NPK/IMG 读取、UI 窗口与离屏渲染、wav/MP3 音效与背景音乐；玩法覆盖频道选区、角色创建、装备强化/附魔/增幅/异界气息、徽章、金库、商城、邮件、材料、副职业、副本、怪物 AI/APC、组队联机、聊天、GM 指令、PVP 全链路、提前回城虚弱、异常状态结算、任务（转职/觉醒）、新手引导与 wgpu 跨平台绘制；客户端内存约 200 MB、服务端约 400 MB、发布包约 0.9 GB。AGPL-3.0-only；完整游戏运行与脚本语义仍在开发。 |
+| [`dnf-60-server`](60/dnf-60-server) | 服务端 / 登录器 / 补丁 / Web 控制台 | onlyGuo | 张萌萌的 · 2026-12-20 13:41 · [p/11314177799](https://tieba.baidu.com/p/11314177799)《我把 2008 年的那个 DNF，又重写了》 | Java 27 + Spring Boot 4.2 + Netty + Vue 3.6 + MySQL 8.4，Docker Compose 一键部署；210 个协议脚本用 JavaScript 跑在 GraalJS 上，Web 控制台内 Monaco 编辑保存即生效热更新，频道增删/改端口/转 PVP 即时生效；网页直接编辑 PVF 并让自带登录器自动同步更新，支持 MCP（AI 运维）、DDNS/固定 IP；自带客户端补丁与登录器让老客户端在新 Windows 运行。在「进化之光」客户端上测试通过，理论上支持大部分 60 版本；仓库不含游戏资源，需自备客户端，仅供学习交流、禁止商用。楼主在帖中说明只重制了服务端（客户端重写尝试后因逻辑复杂、手感差异放弃），60 各小版本协议仍有差异、正逐一适配，后续计划支持 macOS 与 Web 控制台编辑 IMG。历史中的 `client-patch/DNF_test.exe`（约 24.6 MiB）超 20 MB 阈值，同步时从历史和快照中剔除。 |
+| [`dnf-classic`](60/dnf-classic) | 客户端 + 服务端 | 1moreScene | 薄许烟一缕_ · 2026-12-20 23:01 · [p/11315560536](https://tieba.baidu.com/p/11315560536)《rust开源重制客户端&服务端发布》 | 以本地 Citris 60 客户端为参考（楼主称基于 Citris60 开源模拟端、耗时一周重制），用 Rust 源码级重制 DNF60 客户端+服务端，目标跨平台；已接入资源版本清单、PVF 原格式读写、ANI 与 UI 记录解析、NPK/IMG 读取、UI 窗口与离屏渲染、wav/MP3 音效与背景音乐；玩法覆盖频道选区、角色创建、装备强化/附魔/增幅/异界气息、徽章、金库、商城、邮件、材料、副职业、副本、怪物 AI/APC、组队联机、聊天、GM 指令、PVP 全链路、提前回城虚弱、异常状态结算、任务（转职/觉醒）、新手引导与 wgpu 跨平台绘制；客户端内存约 200 MB、服务端约 400 MB；原帖称发布包约 0.9 GB，但帖内与 GitHub 仓库（0 Release / 0 Tag）均未给出下载链接，需按仓库 README 自行构建并用 `tools/package_windows.py` 打包。AGPL-3.0-only；完整游戏运行与脚本语义仍在开发。 |
 
 ### 70 · 70S3A3（第三季第三章「异世界风云再起」）
 
@@ -73,7 +73,7 @@
 | [`ServerS4A21`](86/ServerS4A21) | 服务端 | rewio | 风骑士 · 相关讨论 [p/11256337453](https://tieba.baidu.com/p/11256337453)（帖文称「rewio大佬的86S4A21」） | 含 Patch/Server/Tool/Docs，持续补业务规范、副本、背包/GM、副职业、ClockService、拍卖与持久化；BUG 较多；不再附 SQLite 种子库，需自备或生成 `inventory.db`。A12 与 A21 的 ItemCore 结构不同，数据库与 DLL 不可混用。 |
 | [`S4A21GmTool`](86/S4A21GmTool) | Web GM | rewio | 风骑士 · 同上 | 由 A12 工具迁移，端口 5051，适配 A21 的 99 字节 ItemCore 与新背包/任务/称号/成就表；源码自包含可独立构建，仅兼容 A21 数据库。 |
 | [`S4A21ClientPatch`](86/S4A21ClientPatch) | 客户端补丁 | rewio | 风骑士 · 同上 | `az.dll` 修复 EXE IAT、明文字符串与加密改 memcpy、socket staging、回城 UDP 监听修复，加载 `GameGaurd.dll` 插件；含 Extensions 扩展示例；README 有完整调用链与构建部署说明。 |
-| [`DNF-Server-86-Version`](86/DNF-Server-86-Version) | 服务端 + GM 后台 | Gloria-GK-406 | 贴吧原帖未定位 | 日服 Act.86 的 .NET 10 服务端（致谢 rewio 的 ServerS4A21 开源基础）；单进程含游戏服务、登录网关与网页 GM 后台，默认 SQLite 开箱即用，提供 Windows/Linux 自包含发布包（v0.4.1）；已实现角色成长、技能/转职/觉醒、地下城/深渊/塔/异界、掉落/翻牌/袖珍罐、装备强化/增幅、分解/合成、副职业、商店/拍卖/金币寄售、契约/黑钻、组队匹配、公会/结婚、任务/邮件/宠物/决斗场及数十个限时活动；数据帧解析/领域实现/持久化分层，PVF 按需读取（内存映射+有界解压缓存），多线程所有权模型；AGPL-3.0-only；目标补齐 A21 全部协议，仍在持续更新。 |
+| [`DNF-Server-86-Version`](86/DNF-Server-86-Version) | 服务端 + GM 后台 | Gloria-GK-406 | 落叶丶无痕😇 · 2026-12-20 18:06 · [p/11314895277](https://tieba.baidu.com/p/11314895277)《【JP 86 A21】0.4.2 服务端堂堂发布》 | 日服 Act.86 的 .NET 10 服务端（致谢 rewio 的 ServerS4A21 开源基础）；单进程含游戏服务、登录网关与网页 GM 后台，默认 SQLite 开箱即用，提供 Windows/Linux 自包含发布包（当前 Release v0.4.2，2026-12-21 发布）；已实现角色成长、技能/转职/觉醒、地下城/深渊/塔/异界、掉落/翻牌/袖珍罐、装备强化/增幅、分解/合成、副职业、商店/拍卖/金币寄售、契约/黑钻、组队匹配、公会/结婚、任务/邮件/宠物/决斗场及数十个限时活动；数据帧解析/领域实现/持久化分层，PVF 按需读取（内存映射+有界解压缓存），多线程所有权模型；AGPL-3.0-only；目标补齐 A21 全部协议，仍在持续更新。楼主在原帖中称服务端为完全重写（并非 rewio 版）、功能覆盖与内存占用优于 rewio 版，兼容 rewio 登录器，GM 工具 1/2 已内置无需单独安装，并公布交流 QQ 群 1127289592。 |
 
 ### 90 · 90CN「轻装上阵」S5A3（V218 Final → V221 完结封版）
 
@@ -90,11 +90,12 @@
 | [`95JP-Store`](95/95JP-Store) | 服务端（非官方联机修复分支） | skyhen | 苍茫云海间▫ · 2025-12-13 · [p/11286142819](https://tieba.baidu.com/p/11286142819)《95JP开源贴 12.12》 | C#/.NET 10 + SQLite，含 PVF 解析库、自测、架构检查、第三方客户端插件；保留 UDP 组队中继、漩涡退场/撤退、黑白世界入口修复。楼主称「魔界大战修复得差不多了」，不接众筹、纯热爱；鸣谢 95JP 开发组等，完整 Boss 流程待验证。 |
 | [`ServerS5A9`](95/ServerS5A9) | 服务端（S5A9 多人） | Cec1c | 袜子不干怎么办 · [p/11276759986](https://tieba.baidu.com/p/11276759986)《说好的95版本》；关联帖 [p/11275355355](https://tieba.baidu.com/p/11275355355)、[p/11275664459](https://tieba.baidu.com/p/11275664459) | C#/.NET 10 + Docker/MariaDB 10.11+，Rust 零 GC UDP 组队边车，PVF 只读解析与 Roslyn 架构守卫；覆盖魔界大战、普雷、超时空漩涡、泰波尔斯。作者称 SQLite 转 MariaDB 是为支撑多人高并发，SQLite 仅历史留档、后续不再维护。 |
 
-### 100 · 100CN 精灵之诗（100 早期）
+### 100 · 100CN（精灵之诗 100 早期 / DNF100 S9A1 本地服务端）
 
 | 目录 | 组件 | 代码作者 | 贴吧作者 / 原帖 | 版本阶段与进度 |
 |---|---|---|---|---|
 | [`poemtry-of-elves`](100/poemtry-of-elves) | 服务端 | ilzr1314 | 雠花无情 · 2025-12-12 · [p/11284699384](https://tieba.baidu.com/p/11284699384)《Poetry of elves 服务端源码 + 客户端》 | dof 单机游戏吧原帖，帖内 base64 解出的仓库地址与本仓库一一对应，已确认。V34.1.6.0 客户端；C#/.NET 10 + 文件存储，含 GM Web、服务端管理器、测试探针。进度：账号注册登录、角色存档；主线任务已接入未完整测完；拍卖行机器人自动上架/补货/扫货、金币寄售；洞察之眼、魔界大战、流放者山脉可进可打，黑鸦之境与团本处理中、团本未开；作者 2026-12-15 又修复点券共享、成长胶囊、地图背包分类等。 |
+| [`dof100service`](100/dof100service) | 服务端 + GM 控制台（DNF100） | nnlt（城北徐公没我帅） | 唐泽雪穗狐 · 2026-12-14 21:48 · [p/11292994537](https://tieba.baidu.com/p/11292994537)《Y佬100cn版本开源客户端可以复用告别mod时代》 | DNF100 本地学习/测试服务端（S9A1 / Server100），面向 WeGame DNF100 37.9.13 客户端；.NET 10 + SQLite，`BUILD.bat` 一键生成 `dist/`（原生 WinForms「DNF控制台.exe」+ `Server/`，目标机无需装 .NET），控制台集成启停、本机单机 / 局域网·外网开服 / 连服、内置精简启动器（TCLS 5 个调用点、回环频道、native-notify 11 块 39 处改写）与网页 GM，不再加载或分发 `DNF100CN.Launcher.Kernel.dll`（HEAD 已移除，历史中最大 blob 10.28 MB 未超 20 MB 阈值）；已实现账号/角色创建选择、城镇频道传送、技能任务、装备背包仓库商店邮件、主线与多副本、原生 codec、外网组队 UDP 中继（多人共享副本尚未接入）、GM 聊天命令（`//item` `//quest` `//questclear2` `//apc` `//kill`）与 QuickTest100 测试插件源码（后两者需原登录器/客户端工具链，内置精简启动器不加载）；`Script.pvf` 与客户端不随仓库（首次启动可从客户端目录复制，禁止再提交进 Git）；顶层许可证待定（`LICENSE_STATUS.md`，非开源许可，第三方组件保留各自 LICENSE），仅声明个人本机单机学习测试、不提供公网联机或对外运营。仓库自 2026-10-11 起提交、持续更新；帖内另附配套客户端「100客户端-Y」网盘 https://pan.baidu.com/s/1mEIW1furSG8LO2GppW49AQ?pwd=BLG0 （提取码 BLG0）与导航资源站 https://docs.qq.com/doc/DQnNIZU5QZkRSYXVG 。 |
 
 ### 110 · 110CN 幽暗岛 / S9A5（DOF 110 末期外传）
 
@@ -116,6 +117,6 @@
 ## 来源、许可与免责声明
 
 - 各仓库代码著作权归各自上游作者与贡献者所有，本聚合只做镜像与索引，不改变上游许可。
-- `rednf` 为 CC BY-NC-SA 4.0 禁止商用；90CN 轻装上阵项目组声明 GPLv3、完全公益、反对商用；`dnf-classic` 与 `DNF-Server-86-Version` 为 AGPL-3.0-only；`dnf-60-server` 声明仅供学习和技术交流、禁止商用；`dnf-gmtool` 未附开源许可证文件，README 声明仅用于自有/授权服务器的运维管理、请勿用于未授权环境；其余以各自上游 README 为准。
+- `rednf` 为 CC BY-NC-SA 4.0 禁止商用；90CN 轻装上阵项目组声明 GPLv3、完全公益、反对商用；`dnf-classic` 与 `DNF-Server-86-Version` 为 AGPL-3.0-only；`dof100service` 顶层许可证待定（`LICENSE_STATUS.md` 明示非开源许可，第三方组件保留各自 LICENSE），仅声明个人本机单机学习测试、不提供公网联机或对外运营；`dnf-60-server` 声明仅供学习和技术交流、禁止商用；`dnf-gmtool` 未附开源许可证文件，README 声明仅用于自有/授权服务器的运维管理、请勿用于未授权环境；其余以各自上游 README 为准。
 - 仅用于开源代码保存、研究、学习，不提供官方游戏服务，不隶属于任何游戏开发商或发行商。
 - "可运行"仅表示本地能起服，不代表所有功能经过真实客户端/网络/生产数据验证；使用前请自行确认所在地法律法规与数据安全要求。
