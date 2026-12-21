@@ -20,7 +20,7 @@ public sealed partial class GameServer {
   // Mode0 only refreshing the actor and a generic completion ACK are insufficient.
   int stage=CharStore.GetGrowType(s.Selected)>>4;
   var awakening=AwakeningProfiles.Get(s.Selected.Job,CharStore.GetGrowType(s.Selected)&15,stage);
-  if(awakening!=null&&stage is >=1 and <=2&&awakening.Quests.Length>0) {
+  if(awakening!=null&&stage is >=1 and <=3&&awakening.Quests.Length>0) {
    var skills=SkillList(s);var ack=new List<byte>{1};Wire.PutU16(ack,(ushort)awakening.Quests.Last());ack.Add(0);Wire.PutU32(ack,0);ack.Add(0);ack.Add(2);ack.Add((byte)stage);
    for(int preset=0;preset<2;preset++){ack.Add((byte)skills.Count);foreach(var skill in skills.OrderBy(x=>x.Skill)){ack.Add((byte)skill.Slot);Wire.PutU16(ack,(ushort)skill.Skill);ack.Add((byte)skill.Level);}}
    await SendAsync(stream,s,1,34,ack.ToArray(),"ticket-awakening-skill-state34");

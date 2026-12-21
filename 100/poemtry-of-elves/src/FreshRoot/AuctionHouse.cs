@@ -133,6 +133,10 @@ public sealed partial class GameServer
     // 里的 Mails 仅作旧版兼容，加载时以 mails.json 为准。
     private string MailFilePath() => Path.Combine(_store.StateDir, "mails.json");
 
+    // 客户端邮件详情弹窗只有 10 个附件控件（DNF.exe 遍历固定 10 格，超出后取到空控件指针闪退），
+    // 所以单封邮件附件数硬上限 10；超出的邮件加载时自动拆成多封。
+    private const int MailMaxAttachments = 10;
+
     private void SaveMailboxState(AuctionState st)
     {
         try
@@ -143,6 +147,45 @@ public sealed partial class GameServer
             File.Move(tmp, path, true);
         }
         catch (Exception ex) { _log.Write($"DIAG mailbox-save-failed err={ex.Message}"); }
+    }
+
+    // 把附件超过 MailMaxAttachments 的邮件按每封最多 10 个拆开；第一封沿用原 MailId，
+    // 其余封分配新 Id。原邮件的金币/点券和已领标记归第一封，物品按原顺序切块、保留已领标记。
+    private bool SplitOversizedMails(AuctionState st)
+    {
+        bool changed = false;
+        var result = new List<AuctionMail>(st.Mails.Count);
+        foreach (var m in st.Mails)
+        {
+            if (m.Items.Count <= MailMaxAttachments) { result.Add(m); continue; }
+            changed = true;
+            var chunks = m.Items.Chunk(MailMaxAttachments).ToArray();
+            for (int c = 0; c < chunks.Length; c++)
+            {
+                var mail = new AuctionMail
+                {
+                    Id = c == 0 ? m.Id : st.NextId++,
+                    ToCharId = m.ToCharId,
+                    ToAccount = m.ToAccount,
+                    Sender = m.Sender,
+                    Title = $"{m.Title}（第{c + 1}/{chunks.Length}封）",
+                    Body = $"{m.Body}（附件较多已分为 {chunks.Length} 封发送，本封为第 {c + 1} 封，共 {chunks[c].Length} 个附件。）",
+                    Gold = c == 0 ? m.Gold : 0,
+                    Cera = c == 0 ? m.Cera : 0,
+                    Items = chunks[c].ToList(),
+                    CreatedAt = m.CreatedAt + c,
+                    ExpiresAt = m.ExpiresAt,
+                    Read = m.Read,
+                    Claimed = m.Claimed,
+                    GoldClaimed = c == 0 ? m.GoldClaimed : true,
+                    Saved = m.Saved,
+                };
+                result.Add(mail);
+            }
+            _log.Write($"DIAG mailbox-split mailId={m.Id} char={m.ToCharId} attachments={m.Items.Count} into={chunks.Length}");
+        }
+        if (changed) st.Mails = result;
+        return changed;
     }
 
     private async Task<AuctionState> EnsureAuctionStateAsync()
@@ -167,6 +210,7 @@ public sealed partial class GameServer
             }
             catch (Exception ex) { _log.Write($"DIAG mailbox-load-failed err={ex.Message}"); }
             if (st.NextId < 1) st.NextId = 1;
+            if (SplitOversizedMails(st)) SaveMailboxState(st);
             if (st.BotGoldPool <= 0 && st.BotListedCount == 0 && st.BotBoughtCount == 0) st.BotGoldPool = AuctionBotPoolStart;
             // Retire only obsolete, unbid system templates absent from the current catalog.
             st.Listings.RemoveAll(l=>l.IsBot && l.TopBidderCharId==0 && l.TopBidPrice==0 &&
@@ -8398,6 +8442,7 @@ public sealed partial class GameServer
         long now = AuctionNow();
         await _auctionLock.WaitAsync();
         CharRow? after = null;
+        bool titleBookChanged = false;
         var claimed = new List<(ulong MailId, ulong ClaimId)>();
         try
         {
@@ -8424,6 +8469,7 @@ public sealed partial class GameServer
                             break;
                         }
                         tmpAll = add.Row;
+                        titleBookChanged |= add.TitleBookChanged;
                         it.Claimed = true;
                     }
                     if (!okAll) continue;
@@ -8449,6 +8495,7 @@ public sealed partial class GameServer
                     continue;
                 }
                 after = addOne.Row;
+                titleBookChanged |= addOne.TitleBookChanged;
                 item.Claimed = true;
                 if (idx == 0 && !m.GoldClaimed && (m.Gold > 0 || m.Cera > 0))
                 {
@@ -8492,7 +8539,8 @@ public sealed partial class GameServer
             await SendItemMain13Async(stream, s);
             await SendJadesAsync(stream,s);
             await SendCompassesAsync(stream,s);
-            _log.Write($"DIAG fix3b-mail-refresh char={charId} claimed={claimed.Count}");
+            if (titleBookChanged) await SendTitleBookAsync(stream, s, "mail-titlebook358");
+            _log.Write($"DIAG fix3b-mail-refresh char={charId} claimed={claimed.Count} titlebook={titleBookChanged}");
         }
     }
 
