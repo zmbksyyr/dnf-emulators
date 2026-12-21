@@ -105,6 +105,22 @@ public static class QuestCatalog
         if(row!=null)foreach(uint id in EffectiveCompleted(row))if(id>0&&id<30000)bytes[4+id]=1;
         return Wire.ZlibCompress(bytes);
     }
+
+    private static readonly Lazy<HashSet<uint>> KnownIds = new(() => Quests.Value.Select(q => q.Id).ToHashSet());
+    public static bool Exists(uint id) => KnownIds.Value.Contains(id);
+
+    // Main-line marks for [gm quest clear] / [lv clear] / [epic quest clear]:
+    // every not-yet-completed epic quest whose minimum level is within 1..maxLevel
+    // and whose job/grow/stage requirements match this character. Prerequisites
+    // are bypassed by design (bulk marking ticket), matching the reference rules.
+    public static uint[] MainLineCandidates(CharRow row, int maxLevel)
+    {
+        var done = CharStore.GetCompletedQuests(row).ToHashSet();
+        return Quests.Value
+            .Where(q => q.Id > 0 && q.Id < 30000 && q.Grade == "`[epic]`" && q.Min >= 1 && q.Min <= maxLevel &&
+                !done.Contains(q.Id) && CharacterEligible(row, q.Id))
+            .Select(q => q.Id).Distinct().OrderBy(id => id).ToArray();
+    }
     // Cache by immutable row identity during the offer and finish sequence.
     private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<CharRow,IReadOnlyList<uint>> Offers = new();
     public static IReadOnlyList<uint> Available(CharRow row) => Offers.GetValue(row, BuildOffers);

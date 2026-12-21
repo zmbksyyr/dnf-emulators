@@ -959,11 +959,14 @@ public sealed partial class GameServer
 		// ticket (10314891) is recognised by item id because its client action
 		// number is not part of the reference label table; any action is
 		// accepted and echoed back unchanged.
-		if (action is not (130 or 119 or 122 or 99 or 183))
+		if (action is not (130 or 119 or 122 or 99 or 183 or 171 or 182 or 181))
 		{
+			// Known ticket items (main-line 171/182/181, third awakening, etc.)
+			// are recognized by item id so the exact client action number does not
+			// drop the request before the handler validates the source item.
 			var peekRow = _store.FindCharacter(charId);
 			var peekItem = peekRow == null ? default : CharStore.GetInventory(peekRow).FirstOrDefault(i => i.Slot == slot);
-			if (!CompletionTicketCatalog.IsThirdAwakeningTicket(peekItem.ItemId))
+			if (!CompletionTicketCatalog.IsKnownTicketItem(peekItem.ItemId))
 			{
 				_log.Write($"DIAG ticket507-badbody slot={slot} action={action} zeros={zero0}/{zero1}/{zero2}/{zero3}");
 				return;
@@ -998,6 +1001,11 @@ public sealed partial class GameServer
 			await HandleAchievementTicketAsync(stream, s, slot, action, item.ItemId, charId, account, row);
 			return;
 		}
+		if (CompletionTicketCatalog.TryMainLineTicket(item.ItemId, out var mainKind, out int mainMaxLevel))
+		{
+			await HandleMainLineTicketAsync(stream, s, slot, action, item.ItemId, charId, row, mainKind, mainMaxLevel);
+			return;
+		}
 		if (CompletionTicketCatalog.IsThirdAwakeningTicket(item.ItemId))
 		{
 			await HandleThirdAwakeningTicketAsync(stream, s, slot, action, item.ItemId, charId, account, row);
@@ -1008,6 +1016,18 @@ public sealed partial class GameServer
 			_log.Write($"DIAG ticket507-notticket char={charId} slot={slot} item={item.ItemId} action={action}");
 			await SendTicket507FailAsync(stream, s, slot, action);
 			return;
+		}
+		// Explicit [any quest clear] lists may name quests retired from the current
+		// quest.lst (old event coupons); only existing quest ids can be marked.
+		if (slotBit == 0)
+		{
+			quests = quests.Where(QuestCatalog.Exists).ToArray();
+			if (quests.Length == 0)
+			{
+				_log.Write($"DIAG ticket507-notarget char={charId} ticket={item.ItemId} action={action}");
+				await SendTicket507FailAsync(stream, s, slot, action);
+				return;
+			}
 		}
 		if (s.Selected.Level < minLevel)
 		{
@@ -2062,7 +2082,7 @@ public sealed partial class GameServer
 				return MoveFail("auto avatar unwear from an empty worn slot");
 			}
 			HashSet<int> used = new HashSet<int>(avatarInventory2.Select(((int Slot, long ItemId, int Period, long PurchasedAt, long Count, int Ability) a) => a.Slot));
-			bagSlot = CharStore.FirstFreeSlot(used, 0, 511);
+			bagSlot = CharStore.FirstFreeSlot(used, 0, CharStore.GetAvatarCapacity(selected)-1);
 			if (bagSlot < 0)
 			{
 				return MoveFail("avatar bag is full");

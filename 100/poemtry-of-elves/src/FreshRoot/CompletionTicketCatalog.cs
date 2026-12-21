@@ -8,13 +8,18 @@ namespace FreshRoot;
 // duplicates work too.
 //   99  [achievement quest clear]  title-book achievement ticket
 //   183 [side quest clear]         side ticket (same achievement-title rule as 99)
-//   130 [any quest clear] a b      explicit slot-unlock tickets (aux / magic stone / earring)
+//   130 [any quest clear] a...     explicit target-list tickets (slot chains + frozen lists)
 //   119 [first awaken clear]       first awakening (1 1 = includes self-awakening)
 //   122 [second awaken clear]      second awakening (0 1 = includes self-awakening)
+//   171 [gm quest clear]           Lv1..90 epic main-line marking (10164630)
+//   182 [lv clear] N               Lv1..N epic main-line + general titles (10301410)
+//   181 [epic quest clear] N       Lv1..N epic main-line only (10162215)
 //   -   [third awaken clear] 0     third awakening (10314891; client action id is not in
 //                                  the reference label table, identified by item id instead)
-public static class CompletionTicketCatalog
+public static partial class CompletionTicketCatalog
 {
+    public enum MainLineTicketKind { Gm, LevelClear, EpicClear }
+
     public readonly record struct GeneralTitleQuest(uint QuestId, int MinLevel, long TitleItemId);
 
     public static readonly uint[][] SlotChains =
@@ -124,6 +129,30 @@ public static class CompletionTicketCatalog
     {
         10314891L
     };
+
+    // Main-line marking tickets (no exp/gold/item rewards, no job/skill change).
+    // [gm quest clear] marks all job-eligible epic quests up to Lv90 (the item's
+    // description range 1~90); [lv clear] N also marks the title-book general
+    // quests up to N and grants the general title set; [epic quest clear] N only
+    // marks epic quests up to N.
+    public static readonly HashSet<long> GmQuestClearTicketIds = new() { 10164630L };
+    public static readonly HashSet<long> LevelClearTicketIds = new() { 10301410L };
+    public static readonly HashSet<long> EpicClearTicketIds = new() { 10162215L };
+
+    public static bool TryMainLineTicket(long itemId, out MainLineTicketKind kind, out int maxLevel)
+    {
+        if (GmQuestClearTicketIds.Contains(itemId)) { kind = MainLineTicketKind.Gm; maxLevel = 90; return true; }
+        if (LevelClearTicketIds.Contains(itemId)) { kind = MainLineTicketKind.LevelClear; maxLevel = 90; return true; }
+        if (EpicClearTicketIds.Contains(itemId)) { kind = MainLineTicketKind.EpicClear; maxLevel = 90; return true; }
+        kind = default; maxLevel = 0; return false;
+    }
+
+    public static bool IsKnownTicketItem(long itemId) =>
+        TryMainLineTicket(itemId, out _, out _) || IsThirdAwakeningTicket(itemId) ||
+        IsAchievementTicket(itemId) || FirstAwakeningTicketIds.Contains(itemId) ||
+        SecondAwakeningTicketIds.Contains(itemId) || AuxSlotTicketIds.Contains(itemId) ||
+        MagicSlotTicketIds.Contains(itemId) || EarringSlotTicketIds.Contains(itemId) ||
+        AnyQuestTickets.ContainsKey(itemId);
 
     // etc/titlebook.etc [title collection info] `general` (普通成就), in slot order.
     // MinLevel 10000 entries are unreachable placeholders kept for completeness.
@@ -243,6 +272,7 @@ public static class CompletionTicketCatalog
         if (AuxSlotTicketIds.Contains(itemId)) { quests = new uint[] { 674, 649 }; minLevel = 60; slotBit = 1; return true; }
         if (MagicSlotTicketIds.Contains(itemId)) { quests = new uint[] { 675, 650 }; minLevel = 65; slotBit = 2; return true; }
         if (EarringSlotTicketIds.Contains(itemId)) { quests = new uint[] { 2635, 2636 }; minLevel = 90; slotBit = 16; return true; }
+        if (AnyQuestTickets.TryGetValue(itemId, out var any)) { quests = any.Quests; minLevel = any.MinLevel; slotBit = 0; return true; }
         quests = null!; minLevel = 0; slotBit = 0; return false;
     }
 }
