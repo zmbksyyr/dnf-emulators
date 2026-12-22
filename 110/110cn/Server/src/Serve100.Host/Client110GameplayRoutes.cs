@@ -270,7 +270,8 @@ internal static class Client110GameplayRoutes
         }
         Client110AvatarAutoPickup.PartyCoordinator = services.GetService<LocalPartyDungeonCoordinator>();
         var dungeonEntryReplaced = new HashSet<ushort>(Client110DungeonModule.EntryReplacedOpcodes);
-        foreach (var route in Client110DungeonModule.CommandRoutes(quests110, monsterCollectionStore110 is not null ? monsterCollectionLoader110 : null))
+        var towns110 = services.GetService<ILocalTownRoutes>();
+        foreach (var route in Client110DungeonModule.CommandRoutes(quests110, monsterCollectionStore110 is not null ? monsterCollectionLoader110 : null, towns110))
         {
             if (dungeonEntryReplaced.Contains(route.Key.Opcode))
                 builder.Replace(route.Key, route.Value, "Client110Dungeon", expectedPreviousOwner: "LocalEntry");
@@ -427,7 +428,7 @@ internal static class Client110GameplayRoutes
         builder.AddRangeUnique(
             new Client110DungeonAndLifeModule(dnlStore110 ?? new InMemoryClient110DungeonAndLifeStore()).Routes(),
             "Client110DungeonAndLife");
-        builder.AddRangeUnique(new Client110TitleBookModule().Routes(), "Client110TitleBook");
+        builder.AddRangeUnique(new Client110TitleBookModule().Routes(skinAudience), "Client110TitleBook");
 
         var guildExt110 = services.GetService<Client110GuildStateStore>() ?? new Client110GuildStateStore();
         Client110GuildRuntimeBridge.Apply(builder, guildExt110, guilds110);

@@ -266,6 +266,7 @@ public static class Client110PacketCodec
             408 => 6,
             375 => 8,
             410 => 3,
+            Client110TitleBookPackets.CloneOpcode => Client110TitleBookPackets.CloneRequestBytes,
             Client110TitleBookPackets.OtherUserListOpcode => Client110TitleBookPackets.OtherUserListRequestBytes,
             416 => Client110SocialPackets.TryLinkedChatLength(decryptedBody),
             417 when decryptedBody.Length >= 5 && decryptedBody[0] == 0
@@ -484,6 +485,7 @@ public static class Client110PacketCodec
             1901 => Client110BakalRaidPackets.TryResolveC2SPaddingLength(opcode, decryptedBody),
             1902 => 25,
             1903 => Client110EquipmentBookPackets.BakalAutoRollRequestBytes,
+            Client110SkillsMailPackets.SkillAdditionalDataOpcode => Client110SkillsMailPackets.SkillAdditionalDataBytes,
             Client110PreferencePackets.DungeonAndLifeTutorialOpcode => Client110PreferencePackets.DungeonAndLifeTutorialBytes,
             Client110DungeonAndLifePackets.RemoveTreeOpcode => Client110DungeonAndLifePackets.RemoveTreeRequestBytes,
             Client110PreferencePackets.DungeonAndLifeBuildOpcode => Client110PreferencePackets.DungeonAndLifeBuildBytes,
