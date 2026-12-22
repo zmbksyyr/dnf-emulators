@@ -502,6 +502,7 @@ public static class Program
         {
             services.GetRequiredService<LocalPvfItemTemplates>().Prepare([490015886,490015887,490017334,490017335,490017336,490017337]);
             routes=LocalWeiyangModule.Routes(routes);
+            routes=routes.Concat(LocalMythConversionModule.Routes());
             var talismans=services.GetRequiredService<LocalPvfItemTemplates>().Talismans;
             routes=LocalTalismanModule.Routes(routes,id=>talismans.Box(id) is not null);
             routes=LocalExpertJobModule.Routes(routes,services.GetRequiredService<LocalPvfItemTemplates>().ExpertJobs,quests);
@@ -560,6 +561,9 @@ public static class Program
                 services.GetRequiredService<Lazy<LocalWeiyangRules?>>().Value,executor,services.GetRequiredService<ILocalTownRoutes>());
             executor=new LocalWeiyangCraftExecutor(services.GetRequiredService<SqliteStateStore>(),
                 services.GetRequiredService<ILocalItemTemplates>(),executor,()=>services.GetRequiredService<Lazy<LocalWeiyangRules?>>().Value);
+            executor=new LocalMythConversionExecutor(services.GetRequiredService<SqliteStateStore>(),new LocalMythConversionCatalog(
+                services.GetRequiredService<PvfResourceProvider>(),services.GetRequiredService<LocalPvfItemTemplates>(),
+                services.GetRequiredService<LocalOculusBossEquipmentCatalog>()),executor);
             executor=new LocalTalismanExecutor(services.GetRequiredService<SqliteStateStore>(),
                 services.GetRequiredService<LocalPvfItemTemplates>().Talismans,executor);
             var expertTemplates=services.GetRequiredService<LocalPvfItemTemplates>();
