@@ -14,7 +14,7 @@ internal static class LostLandShopTests
         yield return("Lost Land nine jewelry drawings preserve fragment order and C25 native result",Drawings);
     }
 
-    private static LocalItemTemplate Template(uint id)
+    internal static LocalItemTemplate Template(uint id)
     {
         string hash=new('D',64);
         if(id>=100000000)return new(id,LocalItemKind.Equipment,9,64,19,1,30,65,ushort.MaxValue,hash){WornSlotIsNative=true};

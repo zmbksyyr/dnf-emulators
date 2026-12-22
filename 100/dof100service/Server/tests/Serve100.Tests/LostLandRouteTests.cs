@@ -36,12 +36,7 @@ internal static class LostLandRouteTests
         public override int Next(int maxValue)=>0;
         public override int Next(int minValue,int maxValue)=>minValue;
     }
-    private static LocalItemTemplate Template(uint id)
-    {
-        bool material=id is 10001802 or >=10092844 and <=10092883;
-        return new(id,LocalItemKind.Stackable,material?(ushort)121:(ushort)65,material?(ushort)176:(ushort)120,
-            ushort.MaxValue,9999,0,1,ushort.MaxValue,new('F',64));
-    }
+    private static LocalItemTemplate Template(uint id)=>LostLandShopTests.Template(id);
 
     public static Task Tcp()=>Run();
     public static Task LoadingTimeout()=>Run(loadingTimeout:true);
@@ -54,7 +49,8 @@ internal static class LostLandRouteTests
         bool handIn=!loadingTimeout&&!disconnect;
         var plan=LocalAssetMutations.PlanChange(f.Account,f.Assets,[],
             [Item(10001802,3),Item(10093343,2),Item(10093452,1),Item(10092886,2)],new(Coin:2));
-        if(handIn)plan=LocalAssetMutations.PlanGrant(f.Account,plan,Item(10092844,29));
+        if(handIn)plan=LocalAssetMutations.PlanGrant(f.Account,plan,Item(10092844,29),
+            Item(10092849,100),Item(10092863,1),Item(10092864,1),Item(10092865,1));
         using(var write=await f.Store.PrepareGameplayChangeAsync(f.Account,f.Assets,f.Account.Selected!,plan,default))
         {write.Commit();f.Account=write.ProposedAccount;}
         await f.Store.ReleaseOwnerAsync(f.Account.OwnerGuid,default);
@@ -140,6 +136,17 @@ internal static class LostLandRouteTests
             await Send(33,new PacketWriter().U16(33).U16(13601).U16(0).Bytes());
             Check.Bytes(LocalQuestsPackets.Triggered(13601,0),await Until(1,33));
             await Claim(13601,true);await Accept(13613);await Claim(13613,false);
+            await Send(21,new PacketWriter().U32(10092905).U32(1).U32(71).U32(146).U8(0).Bytes());
+            Check.Equal((byte)1,(await Until(1,21))[0]);
+            Check.True(Assets().Items.All(i=>i.Template.TemplateId!=10092849));
+            var diagram=Assets().Items.Single(i=>i.Template.TemplateId==10092905);
+            byte[] assembly=new PacketWriter().U32(diagram.Slot).U8(0).U16(1).U8(0).U8(1).Bytes();
+            await Send(25,assembly);var product=await Until(1,25);
+            Check.Equal(186,product.Length);Check.Equal((byte)4,product[1]);
+            Check.Equal(100321882u,BinaryPrimitives.ReadUInt32LittleEndian(product.AsSpan(35)));
+            Check.True(!Assets().Items.Any(i=>i.Template.TemplateId is 10092905 or >=10092863 and <=10092865));
+            long crafted=Assets().Revision;
+            await Send(25,assembly);Check.Equal((byte)0,(await Until(1,25))[0]);Check.Equal(crafted,Assets().Revision);
         }
         await Use(10093452);Check.Bytes([160,15,0,0,2,255],await Until(0,537));
         await Use(10092886);Check.Equal(5,session.Snapshot.Get<LocalLostLandEffects>()!.Remaining);
@@ -228,6 +235,7 @@ internal static class LostLandRouteTests
         {
             await Send(35,new PacketWriter().U16(845).U16(155).U8(5).U16(100).Bytes());await Until(0,120);
             await Claim(13613,true);Check.Equal(crystals-30,Assets().Items.SingleOrDefault(i=>i.Template.TemplateId==10092844)?.Count??0);
+            Check.Equal(1,Assets().Items.Count(i=>i.Template.TemplateId==100321882));
             await Accept(13602);
         }
         var account=session.Snapshot.Get<LocalAccountSnapshot>()!;
