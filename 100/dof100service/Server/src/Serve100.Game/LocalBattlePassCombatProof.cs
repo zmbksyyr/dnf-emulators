@@ -15,8 +15,20 @@ public sealed record LocalBattlePassCombatProof(LocalDungeonState BeforeRun,Loca
         var (input,result)=ValidatePending(account,before,next);
         var events=ImmutableArray.CreateBuilder<LocalBattlePassMissionEvent>();events.Add(new(1));
         if(input.Type==3)events.Add(new(2));
-        if(result.DungeonCleared&&!before.Receipts.Keys.Any(key=>key.StartsWith($"revive:{BeforeRun.RunId:N}:",StringComparison.Ordinal)))
-            events.Add(new(5));
+        if(result.DungeonCleared)
+        {
+            if(!before.Receipts.Keys.Any(key=>key.StartsWith($"revive:{BeforeRun.RunId:N}:",StringComparison.Ordinal)))
+                events.Add(new(5));
+            // Use the admitted dungeon, never the requested route or a room's map ID.
+            // Revival only disqualifies the no-coin objective, not a destination clear.
+            uint dungeon=BeforeRun.Definition!.Id;
+            if(BeforeRun.Gate==LocalStormLaneRules.Gate&&LocalStormLaneRules.Supported(dungeon))
+                events.Add(new(8,Parameter:93));
+            else if(dungeon is LocalWisdomRules.Dungeon or 100002511 or 100002512)
+                events.Add(new(8,Parameter:95));
+            else if(dungeon is >=100000176 and <=100000181)
+                events.Add(new(52));
+        }
         // Type0 requires separately established recommended-dungeon eligibility;
         // type6 requires an authoritative score. Neither follows from this proof.
         return events.ToImmutable();

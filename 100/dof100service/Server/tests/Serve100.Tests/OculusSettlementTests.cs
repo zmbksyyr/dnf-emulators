@@ -22,6 +22,7 @@ internal static partial class OculusSettlementTests
         yield return("Oculus legacy reward templates without the false pet-consumable field retain weekly counts and reject incomplete or altered history",LegacyRewardTemplateHistory);
         yield return("Oculus claimed reward announcement reads zero after commit in all modes and does not repeat on claim replay",WeeklyClaimAnnouncement);
         yield return("Oculus formal two-room clear freezes independent resource rounds and claims one shared weekly reward with exact replays",Success);
+        yield return("Oculus Battle Pass special reward credits only the joint weekly claim and rolls back and replays once",PassCredit);
         yield return("Oculus weekly reward exhaustion frozen empty card cross-week claim and clock rollback retain original qualification",Periods);
         yield return("Oculus reward history rejects orphan mirrors altered grants null shapes and a settlement entry before admission",Tampering);
         yield return("Oculus clear result and item claim SQL ABORT deferred COMMIT rollback preserve prior facts and one reserved draw",Rollback);
@@ -256,6 +257,57 @@ internal static partial class OculusSettlementTests
         Check.Equal(2,free.Grants.Select(grant=>grant.InstanceId).Distinct().Count());
         Check.Equal(0L,assets.Gold);Check.Equal(0L,assets.Coin);
     }
+    private static async Task PassCredit()
+    {
+        await using var f=await OculusPartyTests.Fixture.Create(admission:true,delegatedCombat:true,settlementRooms:true);
+        Configure(f);
+        var definition=BattlePassMissionTests.Definition();
+        definition=definition with
+        {
+            WeeklyMissionRows=[ImmutableArray.Create(23,24,25,26,27,30)],
+            Missions=definition.Missions.SetItem(30,new(30,1,4500,57,"Oculus weekly",96))
+                .SetItem(59,new(59,7,2000,57,"Oculus season",96))
+                .SetItem(60,new(60,15,4000,57,"Oculus season",96))
+                .SetItem(61,new(61,7,2000,57,"different reward",109))
+        };
+        f.Store.BindBattlePassDefinition(definition,()=>f.Clock);
+        await f.EnterOwner(LocalChannelKind.Town);
+        var initial=await f.Store.ReadAssetsAsync(f.Account,f.Token);
+        var refresh=LocalBattlePassMissionRules.PlanRefresh(f.Account,initial,definition,f.Clock);
+        using(var write=await f.Store.PrepareBattlePassMissionAsync(f.Account,initial,refresh,f.Token))write.Commit();
+        await Reconnect(f);await Clear(f);var plan=await FreezeResult(f);
+        void Progress(int amount)
+        {
+            var missions=f.Account.Premium.BattlePass.MissionState;
+            Check.Equal(amount,missions.Weekly.Single(row=>row.Id==30).Progress);
+            foreach(int id in new[]{59,60})Check.Equal(amount,missions.Season.Single(row=>row.Id==id).Progress);
+            Check.Equal(0,missions.Season.Single(row=>row.Id==61).Progress);
+        }
+        Progress(0);
+        var before=await Capture(f);var run=Run(f);
+        var pending=LocalOculusRewardEntitlements.Claim(f.Account,before.Assets,run,plan);
+        var counter=LocalOculusRewardEntitlements.Key(plan.Week,plan.Ordinal);
+        var free=LocalDungeonSettlementRules.FreeCardKey(run);
+        ImmutableArray<LocalBattlePassMissionEvent> Events(LocalAssetsSnapshot next)
+            =>LocalBattlePassGameplayEvents.Events(f.Account,before.Assets,f.Account.Selected!,next);
+        Check.True(Events(pending).SequenceEqual([new(57,Parameter:96)]));
+        Check.True(Events(pending with {Receipts=pending.Receipts.Remove(free)}).IsEmpty);
+        Check.True(Events(pending with {Receipts=pending.Receipts.Remove(counter)}).IsEmpty);
+        Check.True(Events(before.Assets with {Receipts=pending.Receipts}).IsEmpty);
+        Check.True(Events(pending with {Receipts=pending.Receipts.SetItem(counter,pending.Receipts[counter] with {Result="{}"})}).IsEmpty);
+        Sql(f.Database,"CREATE TRIGGER fail_pass BEFORE UPDATE ON local_account_battle_pass BEGIN SELECT RAISE(ABORT,'pass rollback'); END");
+        try
+        {
+            Check.Equal(LocalDungeonSettlementStatus.PersistenceFailure,(await Send(f,Free())).Result);
+            await Unchanged(f,before);Progress(0);
+        }
+        finally{Sql(f.Database,"DROP TRIGGER fail_pass");}
+        Check.Equal(LocalDungeonSettlementStatus.FreeCard,(await Send(f,Free())).Result);Progress(1);
+        var saved=await Capture(f);GrantFacts(saved.Assets,run,plan);
+        Check.Equal(LocalDungeonSettlementStatus.FreeCard,(await Send(f,Free(true))).Result);
+        await Unchanged(f,saved);await Reconnect(f);Progress(1);
+    }
+
     private static async Task Success()
     {
         await using var f=await OculusPartyTests.Fixture.Create(admission:true,delegatedCombat:true,settlementRooms:true);
