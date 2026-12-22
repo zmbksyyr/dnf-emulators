@@ -29,11 +29,12 @@ public static class LocalBlackCrowPackets
             .I32(p.Followers).I32(p.CoinLimit).I32(p.CoinsUsed).I32(p.ClearMilliseconds).U8(p.Leaves).I32(p.LeftAtUnixSeconds).Bytes();
 
     // sub_140874E00：固定 5 个 U8 开关。成品服整局都是 01 00 00 00 00。
-    public static byte[] Flags()=>[1,0,0,0,0];
+    public static byte[] Flags(bool linear=false)=>linear?[0,0,0,0,0]:[1,0,0,0,0];
 
     // sub_140874840：两组 (I32 数量 + 数量×(I32 地图,I32 APC))，即 [select/fix map index for apc] 上可救援的 APC。
     public static byte[] Rescuable(uint selectMap,uint selectApc,uint fixMap,uint fixApc)
-        =>new PacketWriter(24).I32(1).U32(selectMap).U32(selectApc).I32(1).U32(fixMap).U32(fixApc).Bytes();
+        =>selectMap==0&&selectApc==0?new PacketWriter(16).I32(0).I32(1).U32(fixMap).U32(fixApc).Bytes()
+            :new PacketWriter(24).I32(1).U32(selectMap).U32(selectApc).I32(1).U32(fixMap).U32(fixApc).Bytes();
 
     // sub_140874FE0：I32 当前可用 APC、U16 当前编号、I32 行数 + 行数×(U16 玩家场景编号,I32 APC,I32 已用,I32 总次数)。
     public static byte[] Rescued(LocalBlackCrowApcView? current,IReadOnlyList<LocalBlackCrowApcView> rows)

@@ -171,7 +171,10 @@ public sealed class LocalRevivalExecutor(ILocalAssetsStore store,ICommandExecuto
         // the connection before C46/C42 can complete the return.
         if(landExpired&&command is LocalPlayerDeathCommand)return Result(LocalRevivalStatus.Ignored,"Late death after Lost Land expiry");
         if(landExpired&&command is LocalCoinRevivalCommand)return Result(LocalRevivalStatus.Rejected,"Lost Land has expired");
-        bool loadingReturn=landExpired&&command is LocalDungeonReturnCommand&&run.Phase==LocalDungeonPhase.Loading;
+        bool timedOut=LocalSemiRaidDeadline.Expired(context.Snapshot,account,run,DateTimeOffset.UtcNow);
+        if(timedOut&&command is LocalPlayerDeathCommand)return Result(LocalRevivalStatus.Ignored,"Late death after semi-raid expiry");
+        if(timedOut&&command is LocalCoinRevivalCommand)return Result(LocalRevivalStatus.Rejected,"Semi-raid has expired");
+        bool loadingReturn=(landExpired||timedOut)&&command is LocalDungeonReturnCommand&&run.Phase==LocalDungeonPhase.Loading;
         if(!loadingReturn&&!LocalRevivalRules.Active(account,run))return Result(LocalRevivalStatus.Rejected,"No current loaded run");
         if(LocalAbaddonMechanicsRules.Failed(run)&&command is not (LocalDungeonReturnCommand or LocalDungeonSelectionReturnCommand))
             return Result(LocalRevivalStatus.Ignored,"Abaddon failure is awaiting village return");

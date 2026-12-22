@@ -9,8 +9,8 @@ public sealed record LocalExileGroup(byte Draws,ImmutableArray<LocalExileChoice>
 public sealed record LocalExileCard(uint Weight,ImmutableArray<LocalExileGroup> Groups);
 
 /// <summary>
-/// 终图奖励，全部来自 PVF。翻牌（dungeonspecialreward.etc）：基础牌按权重抽 Rounds 轮，再抽一次护石；
-/// Boss 掉落（“流放者山脉掉落奖励礼盒”10318062）：16 个符文，30% 另加 5 个黑夜符文原石。两项每周各 CardLimit/BossLimit 次，三个模式共用。
+/// 终图翻牌按 PVF（dungeonspecialreward.etc）抽 Rounds 轮基础牌，再抽一次护石；
+/// Boss 掉落按典藏版实战模式表。两项每周各 CardLimit/BossLimit 次，三个模式共用。
 /// 轮数取 double reward list，与奥兹玛同一规则；成品服终图结算和入包的密文长度与此吻合，概率未经成品服验证。
 /// </summary>
 public sealed record LocalExileRewards(byte Rounds,byte CardLimit,byte BossLimit,ImmutableArray<LocalExileCard> Cards,
@@ -77,7 +77,8 @@ public static class LocalExileRewardRules
         Func<uint,LocalItemTemplate?> templates,Func<uint> random,DateTimeOffset now)
     {
         if(run.Gate!=LocalExileRules.Gate||monster is not {Type:3,Dummy:false}||run.Definition is not {} map||room.X!=map.BossX||room.Y!=map.BossY
-            ||state is null||!state.Current(account,channel)||state.ActiveRun!=run.RunId||!state.Nodes.Any(n=>n.Kind==2&&n.Dungeon==map.Id)
+            ||state is not {Phase:LocalExilePhase.Running}||state.RemainingSeconds(now)==0||!state.Current(account,channel)
+            ||state.ActiveRun!=run.RunId||!state.Nodes.Any(n=>n.Kind==2&&n.Dungeon==map.Id)
             ||rules?.Modes.GetValueOrDefault(state.Mode)?.Rewards is not {} rewards||!BossDue(rewards,assets,state.Challenge,now))return null;
         var items=rewards.RollBoss(random);
         // 一次死亡最多 16 个地面物，普通掉落已占 ordinary 个、后面的材料最多 3 个；剩下的位置按最小的堆放得下全部奖励。
@@ -94,19 +95,38 @@ public static class LocalExileRewardRules
     }
 
     /// <summary>翻牌奖励，外加没能落地的 Boss 奖励，一次写入。没有可发的返回 null。</summary>
-    public static (LocalAssetsSnapshot Next,ImmutableArray<LocalExileGrant> Cards)? PlanClear(LocalExileRewards rewards,LocalAccountSnapshot account,
+    public static (LocalAssetsSnapshot Next,ImmutableArray<LocalExileGrant> Cards,LocalCharacter Character,long MailId)? PlanClear(LocalExileRewards rewards,LocalAccountSnapshot account,
         LocalAssetsSnapshot assets,Guid challenge,ILocalItemTemplates templates,Func<uint> random,DateTimeOffset now)
     {
+        if(challenge==Guid.Empty||account.Selected is not {} character)throw new InvalidDataException("Missing exile challenge");
         var cards=CardUsed(assets,now)<rewards.CardLimit&&!Claimed(assets,Card,challenge)?rewards.RollCards(random):[];
         var boss=BossDue(rewards,assets,challenge,now)?rewards.RollBoss(random):[];
         var all=cards.AddRange(boss);
         if(all.IsEmpty)return null;
-        var grants=all.GroupBy(i=>i.Item).Select(g=>LocalGiftBoxRules.Grant(templates.Get(g.Key)
-            ??throw new InvalidDataException("Exile reward template is unavailable: "+g.Key),checked((uint)g.Sum(i=>(long)i.Count)),now)).ToImmutableArray();
+        var grants=ImmutableArray.CreateBuilder<LocalAssetGrant>();
+        foreach(var group in all.GroupBy(i=>i.Item))
+        {
+            if(templates.Get(group.Key) is not {StackLimit:>0} row||row.TemplateId!=group.Key)
+                throw new InvalidDataException("Exile reward template is unavailable: "+group.Key);
+            for(uint left=checked((uint)group.Sum(i=>(long)i.Count));left>0;)
+            {
+                uint size=Math.Min(left,row.StackLimit);
+                grants.Add(LocalGiftBoxRules.Grant(row,size,now));left-=size;
+            }
+        }
         var bossReceipt=boss.IsEmpty?null:Receipt(Boss,challenge,now,"exile:boss-bag",boss);
-        var next=LocalAssetMutations.PlanChange(account,assets,[],grants,new(),
-            cards.IsEmpty?bossReceipt:Receipt(Card,challenge,now,"exile:card",cards));
+        var receipt=cards.IsEmpty?bossReceipt!:Receipt(Card,challenge,now,"exile:card",cards);
+        var recipient=character with {Revision=checked(character.Revision+1)};
+        long mailId=0;
+        LocalAssetsSnapshot next;
+        try{next=LocalAssetMutations.PlanChange(account,assets,[],grants.ToImmutable(),new(),receipt);}
+        catch(InvalidDataException ex) when(ex.Message==LocalAssetMutations.DestinationFullReason
+            ||ex.Data[nameof(LocalAssetLimitKind)] is LocalAssetLimitKind.Weight)
+        {
+            (recipient,mailId)=LocalMailboxRules.DeliverSemiRaid(recipient,receipt.Key,"流放者山脉通关奖励",grants.ToImmutable(),now);
+            next=LocalAssetMutations.PlanChange(account,assets,[],[],new(),receipt,recipient);
+        }
         if(!cards.IsEmpty&&bossReceipt is not null)next=next with {Receipts=next.Receipts.Add(bossReceipt.Key,bossReceipt)};
-        return (next,all);
+        return (next,all,recipient,mailId);
     }
 }

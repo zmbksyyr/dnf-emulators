@@ -247,7 +247,8 @@ public static class Program
                     sp.GetRequiredService<LocalPvfItemTemplates>())));
                 builder.Services.AddSingleton(sp=>new Lazy<LocalExileRules?>(()=>LocalExileCatalog.Load(sp.GetRequiredService<PvfResourceProvider>(),
                     sp.GetRequiredService<LocalPvfItemTemplates>())));
-                builder.Services.AddSingleton(sp=>new Lazy<LocalBlackCrowRules?>(()=>LocalBlackCrowCatalog.Load(sp.GetRequiredService<PvfResourceProvider>())));
+                builder.Services.AddSingleton(sp=>new Lazy<LocalBlackCrowRules?>(()=>LocalBlackCrowCatalog.Load(
+                    sp.GetRequiredService<PvfResourceProvider>(),sp.GetRequiredService<LocalPvfItemTemplates>())));
                 builder.Services.AddSingleton<ILocalTeleportCatalog>(sp=>sp.GetRequiredService<LocalPvfItemTemplates>().Teleports);
                 builder.Services.AddSingleton(sp=>new LocalFateCatalog(sp.GetRequiredService<PvfResourceProvider>()));
                 builder.Services.AddSingleton<ILocalFateCatalog>(sp=>sp.GetRequiredService<LocalFateCatalog>());
@@ -309,7 +310,8 @@ public static class Program
                 builder.Services.AddSingleton(sp=>new LocalEntryModule(sp.GetRequiredService<ILocalEntryStore>(),channels.ChannelScript,
                     ()=>sp.GetRequiredService<TcpServer>().GamePort,channels,id=>sp.GetRequiredService<TcpServer>().GameChannelPort(id),sp.GetService<RemoteAccounts>(),
                     sp.GetService<LocalPartyWorld>(),options,partyOptions,sp.GetService<LocalDuelLobby>()));
-                builder.Services.AddSingleton(sp=>new LocalDeathLifecycle(sp.GetRequiredService<LocalEntryModule>(),sp.GetRequiredService<ILocalOculusCatalog>(),
+                builder.Services.AddSingleton<LocalExileReconnect>();
+                builder.Services.AddSingleton(sp=>new LocalDeathLifecycle(sp.GetRequiredService<LocalExileReconnect>().Wrap(sp.GetRequiredService<LocalEntryModule>()),sp.GetRequiredService<ILocalOculusCatalog>(),
                     dropSource:gameplay.ClientDelegatedCombatEnabled?sp.GetRequiredService<ILocalDungeonDropCatalog>():null,
                     blackCrow:gameplay.ClientDelegatedCombatEnabled?()=>sp.GetRequiredService<Lazy<LocalBlackCrowRules?>>().Value:null));
             }
@@ -539,7 +541,8 @@ public static class Program
         routes=LocalDailyAttendanceModule.Routes(routes);
         if(delegatedCombat)routes=LocalEvildomWarModule.Routes(routes,services.GetService<LocalPartyWorld>());
         if(delegatedCombat)routes=LocalExileModule.Routes(routes,services.GetService<LocalPartyWorld>());
-        if(delegatedCombat)routes=LocalSemiRaidLobbyModule.Routes(LocalBlackCrowModule.Routes(routes,()=>services.GetRequiredService<Lazy<LocalBlackCrowRules?>>().Value,services.GetService<LocalPartyWorld>()),services.GetService<LocalPartyWorld>());
+        if(delegatedCombat)routes=routes.Concat(LocalBlackCrowEliteModule.Routes(services.GetService<SqliteStateStore>()));
+        if(delegatedCombat)routes=LocalSemiRaidLobbyModule.Routes(LocalBlackCrowModule.Routes(routes,()=>services.GetRequiredService<Lazy<LocalBlackCrowRules?>>().Value,services.GetService<LocalPartyWorld>()),services.GetService<LocalPartyWorld>(),services.GetService<LocalExileReconnect>());
         routes=LocalWeeklyMissionModule.Routes(routes);
         LocalMileageLedger.Store=services.GetService<SqliteStateStore>();
         return LocalNativeGapModule.Routes(LocalPartyDungeonModule.Routes(NativeFinishedModule.Routes(LocalTutorialModule.Routes(LocalInventoryAcquisitionModule.Routes(LocalPetCareModule.Routes(LocalCommerceModule.WithCatalog(LocalFateBoxModule.Routes(LocalFateModule.Routes(routes,services.GetRequiredService<ILocalFateCatalog>(),services.GetRequiredService<LocalCommerceCatalog>().BattlePassSchedule,mining:true),
@@ -580,6 +583,7 @@ public static class Program
                 store:assets,templates:services.GetRequiredService<ILocalItemTemplates>());
             executor=new LocalExileExecutor(services.GetRequiredService<Lazy<LocalExileRules?>>().Value,executor,store:assets,
                 templates:services.GetRequiredService<ILocalItemTemplates>());
+            executor=new LocalExileReconnectExecutor(services.GetRequiredService<Lazy<LocalExileRules?>>().Value,assets,executor);
             executor=new LocalDungeonCombatExecutor(assets,quests,progression,services.GetRequiredService<ILocalDungeonExperienceCatalog>(),
                 executor,true,services.GetRequiredService<ILocalDungeonDropCatalog>(),services.GetRequiredService<ILocalSkillCatalog>(),services.GetRequiredService<ILocalItemTemplates>().Get,
                 materialDrops:services.GetRequiredService<ILocalAwakeningMaterialDropCatalog>(),oculus:services.GetRequiredService<ILocalOculusCatalog>(),
@@ -587,7 +591,8 @@ public static class Program
                 enableServerQuestDropRolls:true,nativeDropOnly:false,
                 objectDrops:services.GetRequiredService<ILocalDungeonObjectDropCatalog>(),
                 exile:services.GetRequiredService<Lazy<LocalExileRules?>>().Value);
-            executor=new LocalDungeonPickupExecutor(assets,executor);
+            executor=new LocalDungeonPickupExecutor(assets,executor,
+                talismans:services.GetRequiredService<LocalPvfItemTemplates>().Talismans);
         }
         executor=new LocalAssetsExecutor(assets,executor,services.GetRequiredService<ILocalItemTemplates>(),services.GetRequiredService<LocalInventorySortCatalog>());
         executor=new LocalLotteryExecutor(assets,services.GetRequiredService<LocalCommerceCatalog>(),executor,towns:services.GetRequiredService<ILocalTownRoutes>());
@@ -681,10 +686,12 @@ public static class Program
             clearExperience:services.GetRequiredService<LocalDungeonExperienceCatalog>(),progression:progression,
             skills:services.GetRequiredService<ILocalSkillCatalog>());
         if(delegatedCombat)executor=new LocalBlackCrowExecutor(services.GetRequiredService<Lazy<LocalBlackCrowRules?>>().Value,
-            new LocalSemiRaidLobbyExecutor(services.GetRequiredService<ILocalEntryStore>(),services.GetRequiredService<ILocalTownRoutes>(),executor));
+            new LocalSemiRaidLobbyExecutor(services.GetRequiredService<ILocalEntryStore>(),services.GetRequiredService<ILocalTownRoutes>(),executor),
+            store:assets,templates:services.GetRequiredService<ILocalItemTemplates>());
         if(delegatedCombat)executor=new LocalTournamentExitExecutor(assets,new LocalTournamentExecutor(assets,services.GetRequiredService<ILocalItemTemplates>(),executor));
         if(delegatedCombat)executor=new LocalDungeonSpecialRewardCountExecutor(assets,services.GetRequiredService<ILocalDungeonSpecialRewardCatalog>(),executor,
-            oculusRewards:services.GetRequiredService<ILocalOculusRewardCatalog>(),exile:services.GetRequiredService<Lazy<LocalExileRules?>>().Value);
+            oculusRewards:services.GetRequiredService<ILocalOculusRewardCatalog>(),exile:services.GetRequiredService<Lazy<LocalExileRules?>>().Value,
+            blackCrow:services.GetRequiredService<Lazy<LocalBlackCrowRules?>>().Value);
         if(delegatedCombat)executor=new LocalRubyTreasureExecutor(assets,services.GetRequiredService<ILocalDungeonCatalog>(),services.GetRequiredService<ILocalItemTemplates>(),
             services.GetRequiredService<ILocalTownRoutes>(),executor);
         executor=GmExecutor(services,executor,delegatedCombat);

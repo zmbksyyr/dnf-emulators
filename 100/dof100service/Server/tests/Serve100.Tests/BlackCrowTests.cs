@@ -9,6 +9,7 @@ internal static class BlackCrowTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        foreach(var test in BlackCrowEliteTests.Cases())yield return test;
         yield return("BlackCrow N2002 matches the captured clear and resume frames byte for byte",ProgressVector);
         yield return("BlackCrow N2003/N2004/N2005 and S1853 match the captured bodies",FixedVectors);
         yield return("BlackCrow run parks on leave, resumes the same room and settles after the movie",Flow);
@@ -16,6 +17,11 @@ internal static class BlackCrowTests
         yield return("BlackCrow coin revivals stop at the resource limit and only count committed ones",Coins);
         yield return("BlackCrow warp edges allow only listed jumps",Warps);
         yield return("BlackCrow follow-up APC draw follows the resource weights",Weights);
+        yield return("BlackCrow expiry owns the current run only, including parked and loading",Expiry);
+        yield return("BlackCrow live APC target, cooldown and Fosha one-shot reset",Helpers);
+        yield return("BlackCrow weekly cards and admission commit to independent SQLite receipts",Ledger);
+        yield return("BlackCrow C44 and C507 consume exact PVF tickets and refresh shared entry and card panels once",Tickets);
+        yield return("BlackCrow full inventory mails the frozen grants instead of dropping or duplicating them",Mail);
     }
 
     // 成品服 20261222-002751 conn3：#3912（Boss 倒下）与 #3140（没打完回等候区后），各取补齐前的 39 字节。
@@ -33,6 +39,8 @@ internal static class BlackCrowTests
     private static Task FixedVectors()
     {
         Check.Bytes([1,0,0,0,0],LocalBlackCrowPackets.Flags());
+        Check.Bytes(new byte[5],LocalBlackCrowPackets.Flags(true));
+        Check.Bytes([0,0,0,0,1,0,0,0,35,0,0,0,23,0,0,0],LocalBlackCrowPackets.Rescuable(0,0,35,23));
         // #283
         Check.Bytes(Convert.FromHexString("010000004DF0F505C74680060100000053F0F505C5468006"),LocalBlackCrowPackets.Rescuable(100003917,109070023,100003923,109070021));
         Check.Bytes(new byte[10],LocalBlackCrowPackets.Rescued(null,[]));
@@ -111,6 +119,46 @@ internal static class BlackCrowTests
         Check.Equal((LocalBlackCrowRules.DungeonId,LocalBlackCrowRules.SingleMode),(actual.Dungeon.Id,actual.Mode));
         Check.Equal((LocalBlackCrowRules.PartyDungeonId,LocalBlackCrowRules.PartyMode),(actual.Party!.Dungeon.Id,actual.Party.Mode));
         Check.True(actual.For(1) is null&&actual.For(0)==actual.Party);
+        foreach(var (mode,id,fix) in new (ushort,uint,uint)[]{(2,100000526,100003035),(5,100000527,100003067)})
+        {
+            var linear=actual.For(mode)??throw new InvalidDataException($"Missing Black Purgatory mode {mode}");
+            Check.Equal(1,linear.Alternates.Length);
+            for(int index=0;index<2;index++)
+            {
+                var maze=linear.Maze(index);
+                Check.Equal((id,11,0,0,10,0),(maze.Dungeon.Id,maze.Dungeon.Rooms.Length,(int)maze.Dungeon.Start.X,
+                    (int)maze.Dungeon.Start.Y,(int)maze.Dungeon.BossX,(int)maze.Dungeon.BossY));
+                Check.True(maze.Linear&&maze.Dungeon.Warps.IsEmpty&&maze.DarkMaps.IsEmpty&&maze.SelectApc==0&&maze.SelectMap==0);
+                Check.Equal(fix+16u*(uint)index,maze.FixMap);
+                Check.Equal(50,maze.FixApcs.Single(a=>a.Code==109070023).Weight);
+                Check.Equal(5,maze.Cards[0].Cards.Length);
+            }
+            var solo=new Fixture(actual);
+            Check.Equal("Created",(await solo.Crow(new LocalBlackCrowCreateCommand(mode))).Status);
+            Check.Equal("Started",(await solo.Crow(new LocalBlackCrowStartCommand())).Status);
+            Check.Equal(id,solo.Run.Definition!.Id);
+            var map=linear.Maze(solo.State.MazeIndex);
+            var room=map.Dungeon.Rooms.Single(r=>r.MapId==map.FixMap);
+            solo.Set(solo.Run with {Phase=LocalDungeonPhase.Ready,Room=room,ClearedRooms=ImmutableHashSet.Create((room.X,room.Y))});
+            Check.Equal(solo.State.FixApc!.Code,solo.State.Board(map,solo.Run).Rescued.Single().Code);
+            Check.Equal("NoReset",(await solo.Crow(new LocalBlackCrowResetSkillsCommand())).Reason);
+        }
+        foreach(var mode in new[]{actual,actual.Party!})
+        {
+            Check.Equal(2,mode.Alternates.Length);
+            foreach(var maze in mode.Alternates.Prepend(mode))
+            {
+                Check.Equal(mode.Mode==6?(3,0):(0,1),((int)maze.Dungeon.Start.X,(int)maze.Dungeon.Start.Y));
+                Check.Equal(3,maze.Dungeon.Rooms.SelectMany(r=>r.Monsters).Count(m=>m.Code is 109012125 or 109012126&&!m.BlocksRoom));
+                Check.Equal(3,maze.DarkMaps.Count);
+                Check.Equal(3,maze.Dungeon.Rooms.Count(r=>maze.DarkMaps.Contains(r.MapId)&&r.Monsters.Any(m=>maze.Knights.Contains(m.Code))));
+                Check.Equal(15000,maze.FixApcs.Single(a=>a.Code==109070021).CooldownMs);
+                Check.Equal(60000,maze.FixApcs.Single(a=>a.Code==109070023).CooldownMs);
+            }
+            Check.Equal("5,5,6,6,7",string.Join(',',mode.Cards.Select(deck=>deck.Cards.Length)));
+            Check.Equal("137,192,206,220,220",string.Join(',',mode.Cards.Select(deck=>deck.RollCards(()=>0).First().Count)));
+            Check.Equal(10320234u,mode.Cards[4].RollCards(()=>9999).Last().Item);
+        }
 
         var leader=new Fixture(actual);var member=new Fixture(actual);
         Check.Equal("Created",(await leader.Crow(new LocalBlackCrowCreateCommand(0))).Status);
@@ -141,9 +189,13 @@ internal static class BlackCrowTests
         var board=f.State.Board(Rules,f.Run);
         Check.Equal(2,board.DarkKnights);Check.Equal(1,board.Followers);
         Check.Equal(new LocalBlackCrowApcRow(1,109070021,0,2),board.Current!);
-        // 行按玩家场景编号存；清过可选图后换成可选 APC，仍只有一行。
+        // 行按玩家场景编号存；清过可选图后不被固定图替换，队友可领第二位 APC。
         Check.Equal((ushort)7,(f.State with {CharacterId=7}).Board(Rules,f.Run).Rescued.Single().Uid);
         Check.Equal(109070023u,f.State.Board(Rules with {SelectMap=100},f.Run).Rescued.Single().Code);
+        var team=f.Run with {PartyActors=[1,2,3]};
+        var second=f.State with {Mode=0,CharacterId=2};
+        Check.Equal(109070021u,second.Board(Rules with {SelectMap=100},team).Rescued.Single().Code);
+        Check.True((second with {CharacterId=3}).Board(Rules with {SelectMap=100},team).Rescued.IsEmpty);
 
         // 召唤两次用完，第三次拒绝；用过后不再给“当前项”，否则客户端会把次数重置成满。
         Check.Bytes(Convert.FromHexString("01C54680060100000000"[..18]),LocalBlackCrowPackets.ApcUsed(109070021,1));
@@ -193,6 +245,204 @@ internal static class BlackCrowTests
         await f.Submit(coin);await f.Submit(coin);Check.Equal(2,f.State.CoinsUsed);
         Check.Equal(LocalRevivalStatus.Rejected,((LocalRevivalOutcome)await f.Submit(coin)).Result);
         Check.Equal(2,f.State.CoinsUsed);
+    }
+
+    private static async Task Expiry()
+    {
+        var f=new Fixture();await f.Started();
+        var first=f.Run.RunId;
+        f.Now=f.Now.AddMilliseconds(1499999);
+        Check.True(!f.State.Expired(f.Now));
+        Check.Equal("StaleTimeout",(await f.Crow(new LocalBlackCrowTimeoutCommand(first))).Reason!);
+        await f.Submit(new LocalDungeonReturnCommand());
+        await f.Crow(new LocalBlackCrowResumeCommand());
+        Check.Equal(LocalDungeonPhase.Loading,f.Run.Phase);
+        Check.Equal(first,f.State.Challenge);
+        f.Now=f.Now.AddMilliseconds(1);
+        Check.True(f.State.Expired(f.Now));
+        Check.Equal("StaleTimeout",(await f.Crow(new LocalBlackCrowTimeoutCommand(first))).Reason!);
+        f.Backend.Commit=false;
+        await f.Submit(new LocalBlackCrowTimeoutCommand(f.Run.RunId));Check.True(f.State.Active);
+        f.Backend.Commit=true;
+        await f.Submit(new LocalBlackCrowTimeoutCommand(f.Run.RunId));
+        Check.True(!f.State.Active&&f.State.Parked is null&&f.Run.Phase==LocalDungeonPhase.Idle);
+        await f.Started();
+        await f.Submit(new LocalDungeonReturnCommand());
+        f.Now=f.Now.AddSeconds(1500);
+        Check.True(!(await f.Crow(new LocalBlackCrowSelectCommand())).Accepted);
+        Check.True(!(await f.Crow(new LocalBlackCrowResumeCommand())).Accepted);
+        Check.Equal("Expired",(await f.Crow(new LocalBlackCrowTimeoutCommand(f.State.ActiveRun))).Status);
+        Check.True(!f.State.Active&&f.State.Parked is null);
+    }
+
+    private static async Task Helpers()
+    {
+        var f=new Fixture(Rules with {FixApcs=[new(109070021,100,2,15000)]});
+        await f.Started();
+        Check.Equal("NoReset",(await f.Crow(new LocalBlackCrowResetSkillsCommand())).Reason!);
+        var room=new LocalDungeonRoom(10,1,55,[]);
+        f.Set(f.Run with {Room=room,ClearedRooms=[(8,2),(10,1)]});
+        Check.Equal("SkillsReset",(await f.Crow(new LocalBlackCrowResetSkillsCommand())).Status);
+        Check.Equal("NoReset",(await f.Crow(new LocalBlackCrowResetSkillsCommand())).Reason!);
+        Check.Equal("ApcUsed",(await f.Crow(new LocalBlackCrowUseApcCommand())).Status);
+        f.Now=f.Now.AddMilliseconds(14999);
+        Check.Equal("Cooldown",(await f.Crow(new LocalBlackCrowUseApcCommand())).Reason!);
+        f.Now=f.Now.AddMilliseconds(1);
+        Check.Equal("ApcUsed",(await f.Crow(new LocalBlackCrowUseApcCommand())).Status);
+        var g=new Fixture(Rules with {SelectMap=100});
+        await g.Started();
+        g.Set(g.Run with {ClearedRooms=[(4,0)]});
+        Check.Equal("NoTarget",(await g.Crow(new LocalBlackCrowUseApcCommand())).Reason!);
+        g.Set(g.Run with {Room=Rules.Dungeon.Rooms.Single(r=>r.MapId==2)});
+        Check.Equal("ApcUsed",(await g.Crow(new LocalBlackCrowUseApcCommand())).Status);
+        g.Set(g.Run with {DeadActors=[LocalDungeonNavigation.ActorBase(g.Run)]});
+        Check.Equal("NoTarget",(await g.Crow(new LocalBlackCrowUseApcCommand())).Reason!);
+    }
+
+    private static async Task Ledger()
+    {
+        using var resources=new Serve100.Infrastructure.Resources.PvfResourceProvider(
+            Path.Combine(Program.Root,"Data/Pvf/Script.pvf"),Path.Combine(Program.Root,"Data/Pvf/Client100Profile.json"));
+        var templates=new Serve100.Infrastructure.Resources.LocalPvfItemTemplates(resources);
+        var rules=Serve100.Infrastructure.Resources.LocalBlackCrowCatalog.Load(resources,templates)!;
+        var store=new Serve100.Infrastructure.Storage.SqliteStateStore(Path.Combine(Program.Work,"crow-"+Guid.NewGuid().ToString("N")+".sqlite"));
+        await store.InitializeLocalEntryAsync(default);
+        var now=new DateTimeOffset(2026,12,24,12,0,0,TimeSpan.FromHours(8));
+        await using var session=new GameSession(8,new EvildomWarTests.Seed(new LocalBlackCrowExecutor(rules,
+            new LocalEntryExecutor(store,new EvildomWarTests.RewardCharacters()),()=>now,()=>0,store,templates)));
+        await session.SubmitAsync(new LocalLoginCommand());await session.SubmitAsync(new LocalListCommand());
+        await session.SubmitAsync(new LocalCreateCommand(0,"黑鸦奖励"));
+        foreach(SessionCommand command in new SessionCommand[]{new LocalSelectCommand(0),new LocalTownSyncCommand(),new LocalTownSyncCommand()})
+            await session.SubmitAsync(command);
+        LocalAccountSnapshot Account()=>session.Snapshot.Get<LocalAccountSnapshot>()!;
+        async Task Seed(IModuleState state)=>await session.SubmitAsync(new EvildomWarTests.SeedCommand(state));
+        async Task<LocalBlackCrowOutcome> Send(SessionCommand command)=>(LocalBlackCrowOutcome)(await session.SubmitAsync(command)).Outcome!;
+        async Task<LocalBlackCrowOutcome> Start()
+        {
+            var a=Account();
+            await Seed(LocalDungeonState.Empty);
+            await Seed(new LocalBlackCrowState(a.OwnerGuid,a.Epoch,a.Selected!.Id,
+                session.Snapshot.Get<LocalChannelState>()?.SelectionGeneration??0,LocalBlackCrowPhase.Recruiting));
+            return await Send(new LocalBlackCrowStartCommand());
+        }
+        ushort full=Account().Selected!.Gameplay.Progression.Fatigue;
+        var first=await Start();Check.Equal("Started",first.Status);
+        Check.Equal(full,Account().Selected!.Gameplay.Progression.Fatigue);
+        var run=first.Entry!.Run;
+        await Seed(run with {Phase=LocalDungeonPhase.Ready,DungeonCleared=true,ClearedRooms=run.Definition!.Rooms
+            .Where(r=>rules.DarkMaps.Contains(r.MapId)).Take(2).Select(r=>(r.X,r.Y)).ToImmutableHashSet()});
+        Check.Equal("Cleared",(await Send(new LocalBlackCrowClearedCommand())).Status);
+        Check.Equal("MovieClosed",(await Send(new LocalBlackCrowMovieClosedCommand())).Status);
+        Check.Equal("Phase",(await Send(new LocalBlackCrowRewardCommand())).Reason!);
+        await Seed(new LocalDungeonSettlementState(run.Owner,run.Epoch,run.CharacterId,run.RunId,run.ActorFirst));
+        var reward=await Send(new LocalBlackCrowRewardCommand());
+        Check.Equal("Rewarded",reward.Status);
+        Check.Equal(206u,reward.State!.Rewards[0].Count);
+        var again=await Send(new LocalBlackCrowRewardCommand());
+        Check.True(again.Assets is null);
+        var saved=await store.ReadAssetsAsync(Account(),default);
+        Check.Equal(new LocalBlackCrowCounts(0,1,0),LocalBlackCrowCounts.Read(saved,now));
+        Check.Equal(206u,saved.Items.Single(i=>i.Template.TemplateId==10319615).Count);
+        Check.Equal("DailyLimit",(await Start()).Reason!);
+        Check.True(LocalBlackCrowCounts.PlanClear(rules.Cards[0],Account(),saved,first.State!.Challenge,templates,()=>0,now.AddDays(7)) is null);
+        now=now.AddDays(1);
+        Check.Equal("Started",(await Start()).Status);
+        now=now.AddDays(1);
+        Check.Equal("WeeklyLimit",(await Start()).Reason!);
+        Check.Equal(new LocalBlackCrowCounts(1,2,1),LocalBlackCrowCounts.Read(await store.ReadAssetsAsync(Account(),default),now.AddDays(5)));
+    }
+
+    private sealed class Other:IFrameHandler
+    {
+        public ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
+            =>ValueTask.FromResult(new RouteResult("Other"));
+    }
+    private sealed class NoDaily:ILocalDungeonSpecialRewardCatalog
+    {
+        public byte GhentDailyLimit=>0;
+        public LocalDungeonSpecialRewardPlan? Plan(LocalAccountSnapshot a,LocalAssetsSnapshot assets,LocalDungeonState run,DateTimeOffset now)=>null;
+    }
+    private static async Task Tickets()
+    {
+        using var resources=new Serve100.Infrastructure.Resources.PvfResourceProvider(
+            Path.Combine(Program.Root,"Data/Pvf/Script.pvf"),Path.Combine(Program.Root,"Data/Pvf/Client100Profile.json"));
+        var templates=new Serve100.Infrastructure.Resources.LocalPvfItemTemplates(resources);
+        var rules=Serve100.Infrastructure.Resources.LocalBlackCrowCatalog.Load(resources,templates)!;
+        foreach(var (ticket,opcode) in new (uint,ushort)[]{(10319668,44),(10319669,44),(490709260,44),(490709260,507)})
+        {
+            var f=await QuestCinematicTests.Fixture.Create("crow-ticket");
+            var now=DateTimeOffset.UtcNow;
+            var counts=new LocalDungeonSpecialRewardCountExecutor(f.Store,new NoDaily(),new FoundationExecutor(),blackCrow:rules);
+            await using var owner=new GameSession(8,new EvildomWarTests.Seed(new LocalBlackCrowExecutor(rules,counts,()=>now,store:f.Store)));
+            await f.Reconnect(owner.Id);
+            var template=templates.Get(ticket)!;Check.True(template.WeeklyDeletionDay==4);
+            uint quantity=ticket==490709260?2u:1u;
+            var key=Guid.NewGuid();
+            var plan=LocalAssetMutations.PlanChange(f.Account,f.Assets,[],[LocalGiftBoxRules.Grant(template,quantity,now)],new(),
+                new(LocalBlackCrowCounts.EntryKey(key,now),"mode=6","admitted"),preferQuickSlots:false);
+            using(var write=await f.Store.PrepareGameplayChangeAsync(f.Account,f.Assets,f.Account.Selected!,plan,default))
+            {write.Commit();f.Account=write.ProposedAccount;f.Assets=write.ProposedAssets;}
+            var slot=f.Assets.Items.Single(i=>i.Template.TemplateId==ticket).Slot;
+            var request=new LocalBlackCrowTicketCommand(88,slot,ticket,123);
+            if(ticket!=10319668)
+                Check.Throws<InvalidDataException>(()=>LocalBlackCrowCounts.PlanTicket(f.Account,f.Assets,request,now));
+            var card=LocalBlackCrowCounts.PlanClear(rules.Cards[0],f.Account,f.Assets,key,templates,()=>0,now)!.Value;
+            using(var write=await f.Store.PrepareGameplayChangeAsync(f.Account,f.Assets,card.Character,card.Next,default))
+            {write.Commit();f.Account=write.ProposedAccount;f.Assets=write.ProposedAssets;}
+            foreach(var module in new IModuleState[]{f.Account,f.Assets,new LocalChannelState(LocalChannelKind.Town)})
+                await owner.SubmitAsync(new EvildomWarTests.SeedCommand(module));
+            var frames=new List<WirePacket>();
+            var context=new RouteContext(owner,(raw,_)=>{
+                frames.Add(PacketCodec.Decode(raw,TransportKind.Game,PacketDirection.ServerToClient));return ValueTask.CompletedTask;
+            },(_,_)=>ValueTask.CompletedTask){ChannelId=LocalBlackCrowModule.ChannelId};
+            var route=new RouteKey(TransportKind.Game,PacketDirection.ClientToServer,1,opcode);
+            var registry=new RouteRegistry(LocalBlackCrowModule.Routes([new(route,new Other())],()=>rules));
+            Check.True(registry.TryGet(route,out var handler));
+            async Task<RouteResult> Use(uint item,ushort position)
+            {
+                frames.Clear();
+                var body=opcode==507?new PacketWriter(19).U16(position).U8(0).U32(0).U32(item==ticket?198u:101u).U32(0).U32(0).Bytes()
+                    :new PacketWriter(16).U16(position).U8(0).U32(123).U32(item).U32(0).U8(0).Bytes();
+                var raw=PacketCodec.EncodeGame(PacketDirection.ClientToServer,1,opcode,88,body);
+                return await handler.HandleAsync(PacketCodec.Decode(raw,TransportKind.Game,PacketDirection.ClientToServer),context,default);
+            }
+            Check.Equal("Other",(await Use(101,slot)).Outcome);
+            Check.Equal(opcode==507?"Other":"LocalBlackCrowTicketRejected",(await Use(ticket,(ushort)(slot+1))).Outcome);
+            Check.Equal("LocalBlackCrowTicketRestored",(await Use(ticket,slot)).Outcome);
+            Check.Equal($"{opcode},13,537,537,537,537,1734",string.Join(',',frames.Select(p=>p.Opcode)));
+            var saved=await f.Store.ReadAssetsAsync(owner.Snapshot.Get<LocalAccountSnapshot>()!,default);
+            Check.Equal(quantity-1,saved.Items.SingleOrDefault(i=>i.Template.TemplateId==ticket)?.Count??0);
+            var actual=LocalBlackCrowCounts.Read(saved,now);
+            Check.Equal(ticket switch {10319668=>new LocalBlackCrowCounts(1,2,0),10319669=>new(1,2,1),_=>new(0,1,1)},actual);
+            Check.Bytes(LocalDungeonSpecialRewardPackets.Remaining(LocalBlackCrowCounts.Dungeons.Select(d=>(d,actual.RewardRemaining)).ToArray()),frames[^1].Body);
+            Check.Equal("Replay",(await Use(ticket,slot)).Detail);
+            Check.True(LocalBlackCrowCounts.PlanClear(rules.Cards[0],owner.Snapshot.Get<LocalAccountSnapshot>()!,saved,key,templates,()=>0,now) is null);
+        }
+    }
+
+    private sealed class NarrowBag:ILocalItemTemplates
+    {
+        public LocalItemTemplate? Get(uint template)=>PotionTests.Template(template) with {FirstBagSlot=121,LastBagSlot=121};
+    }
+    private static async Task Mail()
+    {
+        var f=await QuestCinematicTests.Fixture.Create("crow-mail");
+        var now=DateTimeOffset.UtcNow;
+        var id=Guid.NewGuid();
+        var admission=LocalAssetMutations.PlanChange(f.Account,f.Assets,[],[],new(),
+            new(LocalBlackCrowCounts.EntryKey(id,now),"mode=6","admitted"));
+        using(var write=await f.Store.PrepareGameplayChangeAsync(f.Account,f.Assets,f.Account.Selected!,admission,default))
+        {write.Commit();f.Account=write.ProposedAccount;f.Assets=write.ProposedAssets;}
+        var deck=new LocalExileRewards(1,1,0,[new(1,[new(1,[new(10001,1,4)]),new(1,[new(10002,1,2)])])],[],[],PotionTests.Hash);
+        var prize=LocalBlackCrowCounts.PlanClear(deck,f.Account,f.Assets,id,new NarrowBag(),()=>0,now)!.Value;
+        Check.True(prize.MailId!=0);
+        using(var write=await f.Store.PrepareGameplayChangeAsync(f.Account,f.Assets,prize.Character,prize.Next,default))
+        {write.Commit();f.Account=write.ProposedAccount;f.Assets=write.ProposedAssets;}
+        var mail=f.Account.Selected!.Gameplay.Mailbox.Mails.Single(m=>m.MailId==prize.MailId);
+        Check.Equal(2,mail.Attachments.Length);
+        Check.True(f.Assets.Items.All(i=>i.Template.TemplateId is not (10001 or 10002)));
+        Check.Equal(new LocalBlackCrowCounts(0,1,0),LocalBlackCrowCounts.Read(f.Assets,now));
+        Check.True(LocalBlackCrowCounts.PlanClear(deck,f.Account,f.Assets,id,new NarrowBag(),()=>0,now) is null);
     }
 
     private static Task Warps()

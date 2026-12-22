@@ -5,20 +5,30 @@ using System.Security.Cryptography;
 namespace Serve100.Game;
 
 /// <summary>[fix map apc enter rate] 的一行：召唤用 APC、权重、可用次数。</summary>
-public sealed record LocalBlackCrowApc(uint Code,int Weight,int Uses);
+public sealed record LocalBlackCrowApc(uint Code,int Weight,int Uses,int CooldownMs=0);
 /// <summary>黑鸦之境单人模式（模式 6，地下城 100002663）的资源规则，全部来自 PVF。</summary>
 public sealed record LocalBlackCrowRules(LocalDungeonDefinition Dungeon,int CoinLimit,ImmutableHashSet<uint> DarkMaps,
     ImmutableHashSet<uint> Followers,uint SelectMap,uint SelectApc,uint FixMap,ImmutableArray<LocalBlackCrowApc> FixApcs)
 {
-    public const ushort SingleMode=6,PartyMode=0;
-    public const uint DungeonId=100002663,PartyDungeonId=100000521;
+    public const ushort SingleMode=6,PartyMode=0,GuideMode=2,SquadMode=5;
+    public const uint DungeonId=100002663,PartyDungeonId=100000521,GuideDungeonId=100000526,SquadDungeonId=100000527;
     public ushort Mode {get;init;}=SingleMode;
     /// <summary>普通模式（四人队，模式 0）的规则；资源缺失时为空，只开放单人。</summary>
     public LocalBlackCrowRules? Party {get;init;}
-    public LocalBlackCrowRules? For(ushort mode)=>mode==Mode?this:Party is {} party&&party.Mode==mode?party:null;
+    public LocalBlackCrowRules? Guide {get;init;}
+    public LocalBlackCrowRules? Squad {get;init;}
+    public bool Linear=>Mode is GuideMode or SquadMode;
+    public ImmutableArray<LocalBlackCrowRules> Alternates {get;init;}=[];
+    public LocalBlackCrowRules Maze(int index)=>index>0&&index<=Alternates.Length?Alternates[index-1]:this;
+    public ImmutableArray<LocalExileRewards> Cards {get;init;}=[];
+    public ImmutableHashSet<uint> Knights {get;init;}=[];
+    public LocalBlackCrowRules? For(ushort mode)=>mode==Mode?this:mode switch
+    {
+        PartyMode=>Party,GuideMode=>Guide,SquadMode=>Squad,_=>null
+    };
     // gate161 是城镇 85/2（73 号频道等候区）的地下城入口。
     public const int Gate=161;
-    // [limit play time] 模式 6。超时后只放开重新建队/开始，不强制判负：成品服的失败帧没有抓到。
+    // [limit play time] 模式 0/6；离场等待和加载时间也计入。
     public const int LimitSeconds=1500;
     public LocalBlackCrowApc Pick(uint random)
     {
@@ -38,6 +48,11 @@ public sealed record LocalBlackCrowState(Guid Owner,long Epoch,ushort CharacterI
     public ushort Mode {get;init;}=LocalBlackCrowRules.SingleMode;
     public long StartedAtUnixMilliseconds {get;init;}
     public Guid ActiveRun {get;init;}
+    public Guid Challenge {get;init;}
+    public int MazeIndex {get;init;}
+    public long ApcReadyUnixMs {get;init;}
+    public ImmutableArray<LocalExileGrant> Rewards {get;init;}=[];
+    public bool Rewarded {get;init;}
     // 没打完就回等候区时停放的副本：再进从同一房间继续。
     public LocalDungeonState? Parked {get;init;}
     // 未通关回等候区的次数（含死亡回城）和最近一次的时刻，客户端据此算 [revival time] 等待。
@@ -50,6 +65,8 @@ public sealed record LocalBlackCrowState(Guid Owner,long Epoch,ushort CharacterI
     // 本局每个 APC 已召唤的次数。
     public ImmutableDictionary<uint,int> ApcUses {get;init;}=ImmutableDictionary<uint,int>.Empty;
     public bool Active=>Phase!=LocalBlackCrowPhase.Recruiting;
+    public bool Expired(DateTimeOffset now)=>Phase==LocalBlackCrowPhase.Running&&ElapsedSeconds(now)>=LocalBlackCrowRules.LimitSeconds;
+    public LocalBlackCrowState Reset()=>new(Owner,Epoch,CharacterId,Generation,LocalBlackCrowPhase.Recruiting){Mode=Mode};
     public bool Current(LocalAccountSnapshot account,LocalChannelState? channel)=>Owner==account.OwnerGuid&&Epoch==account.Epoch
         &&CharacterId==account.Selected?.Id&&Generation==(channel?.SelectionGeneration??0);
     public int ElapsedSeconds(DateTimeOffset now)=>Phase switch
@@ -65,16 +82,19 @@ public sealed record LocalBlackCrowState(Guid Owner,long Epoch,ushort CharacterI
         if(run?.Definition is not {} definition)return new(0,0,null,[]);
         var cleared=definition.Rooms.Where(r=>run.ClearedRooms.Contains((r.X,r.Y))).ToArray();
         // 客户端（sub_140874FE0/sub_1408795D0）按玩家场景编号存 APC，每人只持有一个，重复编号的行会被丢掉。
-        // 两张救援图都清过时持有哪个没有抓包，按后面的可选图替换固定图处理（推断）。
+        // 选救援岔路时先救出珍娜，之后的固定 APC 分给下一位尚未持有 APC 的玩家。队员独立记自己的召唤次数。
+        bool rescuedJenna=rules.SelectMap!=0&&cleared.Any(r=>r.MapId==rules.SelectMap);
+        int slot=Mode==LocalBlackCrowRules.PartyMode?run.PartyActors.Count(a=>a<CharacterId):0;
         LocalBlackCrowApcRow Row(uint code,int total)=>new(CharacterId,code,Math.Min(total,ApcUses.GetValueOrDefault(code)),total);
-        var held=cleared.Any(r=>r.MapId==rules.SelectMap)
+        var held=rescuedJenna&&slot==0
             ?Row(rules.SelectApc,rules.FixApcs.FirstOrDefault(a=>a.Code==rules.SelectApc)?.Uses??1)
-            :FixApc is {} fix&&cleared.Any(r=>r.MapId==rules.FixMap)?Row(fix.Code,fix.Uses):null;
+            :slot==(rescuedJenna?1:0)&&FixApc is {} fix&&cleared.Any(r=>r.MapId==rules.FixMap)?Row(fix.Code,fix.Uses):null;
         // 成品服只在本房间已清、还没结算时给当前可用 APC；换房、回等候区、翻牌后都是 0。
         bool usable=run.RunId==ActiveRun&&run.Phase==LocalDungeonPhase.Ready&&Parked is null
             &&Phase is LocalBlackCrowPhase.Running or LocalBlackCrowPhase.Cleared or LocalBlackCrowPhase.MovieClosed
             &&run.Room is {} room&&run.ClearedRooms.Contains((room.X,room.Y));
-        return new(cleared.Count(r=>rules.DarkMaps.Contains(r.MapId)),
+        return new(Math.Min(3,cleared.Count(r=>rules.DarkMaps.Contains(r.MapId)
+                &&(rules.Knights.IsEmpty||r.Monsters.Any(m=>rules.Knights.Contains(m.Code))))),
             cleared.Sum(r=>r.Monsters.Count(m=>rules.Followers.Contains(m.Code))),
             // 客户端收到“当前项”会把剩余次数重置成总数，所以用过之后不能再带。
             usable&&held is {Used:0}?held:null,held is null?[]:[held]);
@@ -93,17 +113,22 @@ public sealed record LocalBlackCrowSettledCommand : SessionCommand;
 public sealed record LocalBlackCrowResetSkillsCommand : SessionCommand;
 public sealed record LocalBlackCrowUseApcCommand : SessionCommand;
 public sealed record LocalBlackCrowCloseCommand : SessionCommand;
+public sealed record LocalBlackCrowTimeoutCommand(Guid Run) : SessionCommand;
+public sealed record LocalBlackCrowRewardCommand : SessionCommand;
 
 public sealed record LocalBlackCrowOutcome(LocalAccountSnapshot Account,string Status,LocalBlackCrowState? State,LocalDungeonOutcome? Entry=null) : IModuleOutcome
 {
     public bool Accepted=>Status is not ("Rejected" or "Unavailable");
     public string? Reason {get;init;}
+    public LocalAssetsSnapshot? Assets {get;init;}
+    public long MailId {get;init;}
     public ImmutableArray<IModuleState> StateChanges
     {
         get
         {
             if(!Accepted||State is null)return [];
             var changes=Entry is {Apply:true} entry?entry.StateChanges:[];
+            if(Assets is {} assets)changes=changes.Add(Account).Add(assets);
             return changes.Add(State);
         }
     }
@@ -114,7 +139,7 @@ public sealed record LocalBlackCrowOutcome(LocalAccountSnapshot Account,string S
 /// 没打完回等候区时停放副本，再进回到同一房间。复活币、回城命令仍由原执行器提交，这里只在成功结果上附带进度。
 /// </summary>
 public sealed class LocalBlackCrowExecutor(LocalBlackCrowRules? catalog,ICommandExecutor inner,Func<DateTimeOffset>? clock=null,
-    Func<uint>? random=null) : ICommandExecutor
+    Func<uint>? random=null,ILocalAssetsStore? store=null,ILocalItemTemplates? templates=null) : ICommandExecutor
 {
     private readonly Func<DateTimeOffset> _clock=clock??(()=>DateTimeOffset.UtcNow);
     private readonly Func<uint> _random=random??(()=>BitConverter.ToUInt32(RandomNumberGenerator.GetBytes(4)));
@@ -132,9 +157,18 @@ public sealed class LocalBlackCrowExecutor(LocalBlackCrowRules? catalog,ICommand
             :current?state!.Mode:LocalBlackCrowRules.SingleMode);
         bool fighting=current&&state!.Phase==LocalBlackCrowPhase.Running&&dungeon.Phase!=LocalDungeonPhase.Idle&&dungeon.RunId==state.ActiveRun;
         var now=_clock();
+        if(command is LocalBlackCrowTicketCommand voucher)
+            return await LocalBlackCrowCounts.Use(voucher,context,store,now,token);
+        if(command is LocalBlackCrowTimeoutCommand timeout)
+        {
+            if(!current||state!.ActiveRun!=timeout.Run||!state.Expired(now)||!LocalEntryRules.Owns(account,context.SessionId))
+                return Reject("StaleTimeout");
+            if(!fighting)return state.Parked is not null?Done("Expired",state.Reset()):Reject("NoRetainedRun");
+            return Attach(await inner.ExecuteAsync(new LocalDungeonReturnCommand(),context,token),LocalRevivalStatus.Returned,state.Reset());
+        }
         if(command is LocalCoinRevivalCommand&&fighting)
         {
-            if(rules is not null&&state!.CoinsUsed>=rules.CoinLimit)
+            if(state!.Expired(now)||rules is not null&&state.CoinsUsed>=rules.CoinLimit)
                 return new("LocalRevival",new LocalRevivalOutcome(LocalRevivalStatus.Rejected,account,snapshot.Get<LocalAssetsSnapshot>(),dungeon,
                     Reason:"Black Purgatory coin limit reached"));
             return Attach(await inner.ExecuteAsync(command,context,token),LocalRevivalStatus.Revived,
@@ -142,9 +176,9 @@ public sealed class LocalBlackCrowExecutor(LocalBlackCrowRules? catalog,ICommand
         }
         if(command is LocalDungeonReturnCommand or LocalDeathExpiryCommand&&fighting)
             return Attach(await inner.ExecuteAsync(command,context,token),LocalRevivalStatus.Returned,
-                state! with {Parked=dungeon,Leaves=(byte)Math.Min(byte.MaxValue,state!.Leaves+1),LeftAtUnixSeconds=(int)now.ToUnixTimeSeconds()});
+                state!.Expired(now)?state.Reset():state with {Parked=dungeon,Leaves=(byte)Math.Min(byte.MaxValue,state.Leaves+1),LeftAtUnixSeconds=(int)now.ToUnixTimeSeconds()});
         if(command is not (LocalBlackCrowCreateCommand or LocalBlackCrowStartCommand or LocalBlackCrowFollowCommand or LocalBlackCrowSelectCommand or LocalBlackCrowResumeCommand
-            or LocalBlackCrowClearedCommand or LocalBlackCrowMovieClosedCommand or LocalBlackCrowSettledCommand
+            or LocalBlackCrowClearedCommand or LocalBlackCrowMovieClosedCommand or LocalBlackCrowSettledCommand or LocalBlackCrowRewardCommand
             or LocalBlackCrowResetSkillsCommand or LocalBlackCrowUseApcCommand or LocalBlackCrowCloseCommand))
             return await inner.ExecuteAsync(command,context,token);
 
@@ -154,8 +188,14 @@ public sealed class LocalBlackCrowExecutor(LocalBlackCrowRules? catalog,ICommand
         if(rules is null)return Reject("Mode");
         if(!LocalEntryRules.Owns(account,context.SessionId)||account.Selected is not {} character||account.Phase!=LocalEntryPhase.TownReady)
             return Reject("Selection");
+        if(command is LocalBlackCrowCreateCommand or LocalBlackCrowStartCommand or LocalBlackCrowFollowCommand or LocalBlackCrowResumeCommand
+            &&(snapshot.Get<LocalTownRecovery>()?.Current(account)==true
+                ||snapshot.Get<LocalExileState>() is {Phase:not (LocalExilePhase.Recruiting or LocalExilePhase.Failed)} exile&&exile.Current(account,channel)
+                ||snapshot.Get<LocalEvildomWarState>() is {Phase:not (LocalEvildomWarPhase.Recruiting or LocalEvildomWarPhase.Failed)} war&&war.Current(account,channel)))
+            return Reject("Scene");
         bool idle=dungeon.Phase==LocalDungeonPhase.Idle;
-        bool running=current&&state!.Phase==LocalBlackCrowPhase.Running&&state.ElapsedSeconds(now)<=LocalBlackCrowRules.LimitSeconds;
+        bool running=current&&state!.Phase==LocalBlackCrowPhase.Running&&!state.Expired(now);
+        bool alive=fighting&&running&&dungeon.Phase==LocalDungeonPhase.Ready&&dungeon.Death is null&&character.Gameplay.Progression.Hp>0;
         switch(command)
         {
             case LocalBlackCrowCreateCommand create:
@@ -168,6 +208,8 @@ public sealed class LocalBlackCrowExecutor(LocalBlackCrowRules? catalog,ICommand
                 if(!current)return Reject("NoParty");
                 if(running)return Reject("ChallengeActive");
                 if(!idle||character.Gameplay.Progression.Hp==0||snapshot.Get<LocalTownRecovery>()?.Current(account)==true)return Reject("Scene");
+                int maze=(int)(_random()%(rules.Alternates.Length+1u));
+                rules=rules.Maze(maze);
                 var definition=rules.Dungeon;
                 var actors=(snapshot.Get<LocalDungeonActorSpace>()??new(context.SessionId)).Reserve(context.SessionId,definition);
                 var run=new LocalDungeonState(context.SessionId,account.Epoch,character.Id,LocalDungeonPhase.Loading,LocalBlackCrowRules.Gate,[],definition,_random())
@@ -177,8 +219,8 @@ public sealed class LocalBlackCrowExecutor(LocalBlackCrowRules? catalog,ICommand
                     Visited=ImmutableHashSet.Create((definition.Start.X,definition.Start.Y))
                 };
                 var next=new LocalBlackCrowState(state!.Owner,state.Epoch,state.CharacterId,state.Generation,LocalBlackCrowPhase.Running)
-                    {Mode=state.Mode,StartedAtUnixMilliseconds=now.ToUnixTimeMilliseconds(),ActiveRun=run.RunId,FixApc=rules.Pick(_random())};
-                return Done("Started",next,new(LocalDungeonStatus.EntryStarted,account,run,true){ActorSpace=actors.Next});
+                    {Mode=state.Mode,MazeIndex=maze,StartedAtUnixMilliseconds=now.ToUnixTimeMilliseconds(),Challenge=run.RunId,ActiveRun=run.RunId,FixApc=rules.Pick(_random())};
+                return await Admit(next,new(LocalDungeonStatus.EntryStarted,account,run,true){ActorSpace=actors.Next});
             }
             case LocalBlackCrowFollowCommand follow:
             {
@@ -186,26 +228,32 @@ public sealed class LocalBlackCrowExecutor(LocalBlackCrowRules? catalog,ICommand
                 if(!idle||channel is not {Kind:LocalChannelKind.Town}||character.Gameplay.Progression.Hp==0
                     ||snapshot.Get<LocalTownRecovery>()?.Current(account)==true)return Reject("Scene");
                 var lead=follow.Leader;
+                if(lead.Expired(now)||lead.Mode!=LocalBlackCrowRules.PartyMode)return Reject("Party");
                 // 同一局再进时保留自己已经用掉的次数。
-                bool same=current&&state!.Phase==LocalBlackCrowPhase.Running&&state.StartedAtUnixMilliseconds==lead.StartedAtUnixMilliseconds;
+                bool same=current&&state!.Phase==LocalBlackCrowPhase.Running&&state.Challenge==lead.Challenge&&state.Challenge!=Guid.Empty;
                 var mine=same?state!:new LocalBlackCrowState(account.OwnerGuid,account.Epoch,character.Id,channel.SelectionGeneration,LocalBlackCrowPhase.Running)
-                    {Mode=lead.Mode,StartedAtUnixMilliseconds=lead.StartedAtUnixMilliseconds,FixApc=lead.FixApc};
+                    {Mode=lead.Mode,Challenge=lead.Challenge,MazeIndex=lead.MazeIndex,StartedAtUnixMilliseconds=lead.StartedAtUnixMilliseconds,FixApc=lead.FixApc};
                 if(follow.Party is not {Leader:{Definition:{} map,Room:{} room} source} party)
+                {
+                    if(!same&&store is not null&&LocalBlackCrowCounts.Read(await Assets(),now).Refusal is {} why)return Reject(why);
                     return Done("Ready",state??mine with {Phase=LocalBlackCrowPhase.Recruiting});
+                }
+                if(lead.Phase!=LocalBlackCrowPhase.Running||lead.ActiveRun!=source.RunId||map.Id!=rules.Dungeon.Id)return Reject("Party");
                 bool resumed=!source.ClearedRooms.IsEmpty||room!=map.Start;
                 var run=party.Share(new LocalDungeonState(context.SessionId,account.Epoch,character.Id,LocalDungeonPhase.Loading,LocalBlackCrowRules.Gate,[],map,source.Seed)
                 {
                     RunId=Guid.NewGuid(),RequestedDungeon=map.Id,Room=room,RewardLevel=character.Level,
                     StartedAtTimestamp=source.StartedAtTimestamp,ClearedRooms=source.ClearedRooms,Visited=source.Visited,NextGroundSlot=source.NextGroundSlot
                 });
-                return Done(resumed?"Resumed":"Started",mine with {ActiveRun=run.RunId,Parked=null},
-                    new(resumed?LocalDungeonStatus.EntryResumed:LocalDungeonStatus.EntryStarted,account,run,true));
+                var next=mine with {ActiveRun=run.RunId,Parked=null};
+                var entry=new LocalDungeonOutcome(resumed?LocalDungeonStatus.EntryResumed:LocalDungeonStatus.EntryStarted,account,run,true);
+                return same?Done("Resumed",next,entry):await Admit(next,entry);
             }
             case LocalBlackCrowSelectCommand:
-                return current&&idle&&state is {Phase:LocalBlackCrowPhase.Running,Parked:not null}?Done("Selected",state):Reject("NoRetainedRun");
+                return running&&idle&&state is {Parked:not null}?Done("Selected",state):Reject("NoRetainedRun");
             case LocalBlackCrowResumeCommand:
             {
-                if(!current||!idle||state is not {Phase:LocalBlackCrowPhase.Running,Parked:{Definition:{} definition} parked})return Reject("NoRetainedRun");
+                if(!running||!idle||state is not {Parked:{Definition:{} definition} parked})return Reject("NoRetainedRun");
                 if(character.Gameplay.Progression.Hp==0||snapshot.Get<LocalTownRecovery>()?.Current(account)==true)return Reject("Scene");
                 var actors=(snapshot.Get<LocalDungeonActorSpace>()??new(context.SessionId)).Reserve(context.SessionId,definition);
                 var room=parked.Room??definition.Start;
@@ -221,24 +269,97 @@ public sealed class LocalBlackCrowExecutor(LocalBlackCrowRules? catalog,ICommand
                     new(LocalDungeonStatus.EntryResumed,account,run,true){ActorSpace=actors.Next});
             }
             case LocalBlackCrowClearedCommand:
-                if(!fighting||!dungeon.DungeonCleared)return Reject("NotCleared");
+                if(!running||!fighting||!dungeon.DungeonCleared)return Reject("NotCleared");
                 return Done("Cleared",state! with {Phase=LocalBlackCrowPhase.Cleared,
                     ClearMilliseconds=(int)Math.Clamp(now.ToUnixTimeMilliseconds()-state!.StartedAtUnixMilliseconds,1,int.MaxValue)});
             case LocalBlackCrowMovieClosedCommand:
                 return current&&state!.Phase==LocalBlackCrowPhase.Cleared?Done("MovieClosed",state with {Phase=LocalBlackCrowPhase.MovieClosed}):Reject("Phase");
             case LocalBlackCrowSettledCommand:
                 return current&&state!.Phase==LocalBlackCrowPhase.MovieClosed?Done("Settled",state with {Phase=LocalBlackCrowPhase.Settled}):Reject("Phase");
+            case LocalBlackCrowRewardCommand:
+                if(!current||state!.Phase!=LocalBlackCrowPhase.MovieClosed||!dungeon.DungeonCleared||dungeon.RunId!=state.ActiveRun
+                    ||dungeon.Phase!=LocalDungeonPhase.Ready||dungeon.Gate!=LocalBlackCrowRules.Gate||dungeon.Definition?.Id!=rules.Dungeon.Id
+                    ||snapshot.Get<LocalDungeonSettlementState>() is not {ResultSent:false} proof||!proof.Current(account,dungeon))
+                    return Reject("Phase");
+                if(state.Rewarded)return Done("Rewarded",state);
+                return await Reward(state,rules.Maze(state.MazeIndex));
             case LocalBlackCrowResetSkillsCommand:
-                return fighting?Done("SkillsReset",state! with {SkillResets=state!.SkillResets+1}):Reject("NotRunning");
+                if(!alive||rules.Linear||state!.SkillResets!=0||dungeon.Room is not {X:10,Y:1}||!dungeon.ClearedRooms.Contains((10,1)))return Reject("NoReset");
+                return Done("SkillsReset",state with {SkillResets=1});
             case LocalBlackCrowUseApcCommand:
-                if(!fighting||rules is null)return Reject("NotRunning");
-                if(state!.Board(rules,dungeon).Rescued is not [{} apc]||apc.Used>=apc.Total)return Reject("NoApc");
-                return Done("ApcUsed",state with {ApcUses=state.ApcUses.SetItem(apc.Code,apc.Used+1)});
+                if(!alive)return Reject("NotRunning");
+                rules=rules.Maze(state!.MazeIndex);
+                if(state.Board(rules,dungeon).Rescued is not [{} apc]||apc.Used>=apc.Total)return Reject("NoApc");
+                if(state.ApcReadyUnixMs>now.ToUnixTimeMilliseconds())return Reject("Cooldown");
+                if(apc.Code==109070023&&!HasTarget(rules,dungeon))return Reject("NoTarget");
+                int cooldown=rules.FixApcs.Single(a=>a.Code==apc.Code).CooldownMs;
+                return Done("ApcUsed",state with {ApcUses=state.ApcUses.SetItem(apc.Code,apc.Used+1),ApcReadyUnixMs=now.ToUnixTimeMilliseconds()+cooldown});
             case LocalBlackCrowCloseCommand:
                 if(!current||!idle||state!.Phase is not (LocalBlackCrowPhase.Cleared or LocalBlackCrowPhase.MovieClosed or LocalBlackCrowPhase.Settled))return Reject("Phase");
-                return Done("Closed",new(state.Owner,state.Epoch,state.CharacterId,state.Generation,LocalBlackCrowPhase.Recruiting){Mode=state.Mode});
+                return Done("Closed",state.Reset());
         }
         return Reject("Command");
+
+        async ValueTask<LocalAssetsSnapshot> Assets()
+            =>snapshot.Get<LocalAssetsSnapshot>() is {} held&&held.Current(account)?held:await store!.ReadAssetsAsync(account,token);
+
+        async ValueTask<CommandEffect> Admit(LocalBlackCrowState started,LocalDungeonOutcome entry)
+        {
+            if(store is null)return Done("Started",started,entry);
+            try
+            {
+                var assets=await Assets();
+                if(LocalBlackCrowCounts.Read(assets,now).Refusal is {} refusal)return Reject(refusal);
+                var next=LocalAssetMutations.PlanChange(account,assets,[],[],new(),
+                    new(LocalBlackCrowCounts.EntryKey(started.Challenge,now),$"mode={started.Mode}","admitted"));
+                return await Write(assets,next,"Started",started,entry);
+            }
+            catch(InvalidDataException ex){return Reject(ex.Message);}
+            catch(LocalEntryPersistenceException ex){return Reject(ex.Phase);}
+        }
+
+        async ValueTask<CommandEffect> Reward(LocalBlackCrowState before,LocalBlackCrowRules mode)
+        {
+            if(store is null)return Done("Rewarded",before with {Rewarded=true});
+            if(templates is null||mode.Cards.Length!=5)return Reject("Resources");
+            try
+            {
+                var assets=await Assets();
+                int stage=mode.Linear?0:before.Board(mode,dungeon).DarkKnights;
+                var reward=LocalBlackCrowCounts.PlanClear(mode.Cards[stage==3?4:stage],account,assets,before.Challenge,templates,_random,now);
+                if(reward is null)return Done("Rewarded",before with {Rewarded=true});
+                var plan=reward.Value;
+                return await Write(assets,plan.Next,"Rewarded",before with {Rewarded=true,Rewards=plan.Grants},null,plan.Character,plan.MailId);
+            }
+            catch(InvalidDataException ex){return Reject(ex.Message);}
+            catch(LocalEntryPersistenceException ex){return Reject(ex.Phase);}
+        }
+
+        async ValueTask<CommandEffect> Write(LocalAssetsSnapshot assets,LocalAssetsSnapshot next,string status,LocalBlackCrowState changed,
+            LocalDungeonOutcome? entry,LocalCharacter? recipient=null,long mailId=0)
+        {
+            recipient??=character;
+            var write=await store!.PrepareGameplayChangeAsync(account,assets,recipient,next,token);
+            try
+            {
+                if(mailId==0)LocalPreparedGameplayProof.Validate(write,account,assets,recipient,next);
+                else LocalCommerceExecutor.ValidatePrepared(account,assets,recipient,
+                    LocalBattlePassGameplayProgress.Normalize(write,account,assets,recipient,next),write.ProposedAccount,write.ProposedAssets);
+                var success=new CommandEffect("LocalBlackCrow",new LocalBlackCrowOutcome(write.ProposedAccount,status,changed,
+                    entry is null?null:entry with {Account=write.ProposedAccount}){Assets=write.ProposedAssets,MailId=mailId});
+                return new("LocalBlackCrow",Prepared:new LocalDungeonPreparedEffect(write,success,Reject("Persistence")));
+            }
+            catch{write.Dispose();throw;}
+        }
+    }
+
+    private static bool HasTarget(LocalBlackCrowRules rules,LocalDungeonState run)
+    {
+        if(run.Room is not {} room||run.ClearedRooms.Contains((room.X,room.Y)))return false;
+        ushort first=LocalDungeonNavigation.ActorBase(run);
+        return room.Monsters.Select((m,i)=>(m.Code,i)).Any(p=>
+            (rules.Followers.Contains(p.Code)||rules.Knights.Contains(p.Code)||p.Code is 109012093 or 109012760)
+            &&!run.DeadActors.Contains(checked((ushort)(first+p.i))));
     }
 
     // 只在原执行器确实提交了对应结果时附带新进度；拒绝、重放和回滚都保持原状。

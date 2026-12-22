@@ -55,9 +55,11 @@ public sealed partial class LocalPvfItemTemplates : ILocalItemTemplates, ILocalM
                 ||definition.Contains("`[quest_growth_drug]`",StringComparison.Ordinal)
                 ||definition.Contains("`[item upgrad buff ",StringComparison.Ordinal)
                 ||definition.Contains("`[event action]`",StringComparison.Ordinal));
-            // Reparse only the previously unsupported potions and upgrade returns.
+            // Retry tickets expire at the weekly reset. Do not reuse the ordinary
+            // template cache entry that omitted their deletion calendar.
+            bool retry=!equipment&&(LocalBlackCrowCounts.Handles(id)||id==LocalEvildomWarAdmission.Ticket);
             var key=id.ToString(CultureInfo.InvariantCulture)+"|"+path
-                +(eventConsumable?"|event-use-v1":!equipment&&id is 6500 or 6501?"|finish-potion-v1":
+                +(retry?"|semi-raid-retry-v1":eventConsumable?"|event-use-v1":!equipment&&id is 6500 or 6501?"|finish-potion-v1":
                     !equipment&&id is 3243 or 3244?"|upgrade-return-v1":"");
             var parsed=_resources.Cached("ordinary-template",key,()=>
             {
@@ -67,7 +69,7 @@ public sealed partial class LocalPvfItemTemplates : ILocalItemTemplates, ILocalM
                 var template=!equipment&&definition.Contains("[teleport potion]",StringComparison.Ordinal)
                     &&new GiftResourceScript(definition).Section("stackable type")=="`[teleport potion]` 0"
                     ?ParseGm(id,false,definition,hash,tokens)!
-                    :!equipment&&(eventConsumable||LocalPvfPotionCatalog.IsOculusPotion(id)||LocalExperienceBookResources.IsBook(id)||id==490014289)
+                    :!equipment&&(retry||eventConsumable||LocalPvfPotionCatalog.IsOculusPotion(id)||LocalExperienceBookResources.IsBook(id)||id==490014289)
                     ?LocalPvfGiftItemTemplates.Parse(id,false,definition,hash,tokens):Parse(id,equipment,definition,hash,tokens);
                 return new PreparedOrdinaryTemplate(template);
                 }

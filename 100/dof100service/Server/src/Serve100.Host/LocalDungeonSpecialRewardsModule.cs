@@ -59,7 +59,7 @@ public static class LocalDungeonSpecialRewardsModule
         var effect=await context.Session.SubmitAsync(new LocalDungeonSpecialRewardCountCommand(),token);
         var count=effect.Outcome as LocalDungeonSpecialRewardCountOutcome
             ??throw new ProtocolException("Special reward count has no current-owner projection");
-        var rows=count.Rows.AddRange(count.OculusRows).AddRange(count.ExileRows);
+        var rows=count.Rows.AddRange(count.OculusRows).AddRange(count.ExileRows).AddRange(count.BlackCrowRows);
         if(!rows.IsEmpty)
             await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,
                 LocalDungeonSpecialRewardPackets.CountNotification,sequence,
