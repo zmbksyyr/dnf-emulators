@@ -303,6 +303,7 @@ internal static class Program
                 .Concat(Group(nameof(MainlineChildNpcRangeTests),MainlineChildNpcRangeTests.Cases()))
                 .Concat(Group(nameof(MainlineCommunicatorTests),MainlineCommunicatorTests.Cases()))
                 .Concat(Group(nameof(LocalVideoCommunicationTests),LocalVideoCommunicationTests.Cases()))
+                .Concat(suite=="full"?Group(nameof(ReferenceGapResourceTests),ReferenceGapResourceTests.FullCases()):[])
                 .Concat(Group(nameof(MainlineHuntSelectorTests),MainlineHuntSelectorTests.Cases()))
                 .Concat(Group(nameof(MainlineQuestDropTests),MainlineQuestDropTests.Cases()))
                 .Concat(suite=="full"?Group(nameof(MainlineQuestDropTests),MainlineQuestDropTests.FullCases()):[])

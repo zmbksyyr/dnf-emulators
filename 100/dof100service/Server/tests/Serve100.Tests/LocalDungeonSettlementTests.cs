@@ -68,6 +68,7 @@ internal static partial class LocalDungeonSettlementTests
         foreach(var test in CardTimeoutCases())yield return test;
         yield return("Wisdom story battle layer terminal quest proof rollback replay settlement and return",WisdomStorySynthetic);
         yield return("Wisdom story deferred layer rollback stale request and room return",()=>WisdomStorySynthetic(true));
+        yield return("Wisdom story layer drains a deferred cleanup against the layer room",WisdomStoryLayerDrain);
         yield return("Wisdom story early layer TCP waits for committed death and preserves sequence",WisdomStoryDeferredTcp);
     }
     private static Task Wire()
