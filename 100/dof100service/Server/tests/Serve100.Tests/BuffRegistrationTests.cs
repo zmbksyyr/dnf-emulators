@@ -13,6 +13,7 @@ internal static class BuffRegistrationTests
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
         yield return("BUFF registration independent native1421 1360 1361 bytes and UID source rules",Rules);
+        yield return("BUFF registration rechecks wear eligibility and clears expired projections without an inventory move",Eligibility);
         yield return("BUFF registration Mode1 full and lightweight preserve learned selection in native field",ActorSelection);
         yield return("BUFF registration SQLite repeat no writes rollback released preparation and retired owner",Transaction);
         yield return("BUFF registration unknown COMMIT retires owner and reads actual saved preference",Unknown);
@@ -73,10 +74,10 @@ internal static class BuffRegistrationTests
         var next=LocalBuffRegistrationRules.Plan(f.Account,f.Assets,new(12,12,0,source.Slot),new LocalGameplayRulesTests.SkillsCatalog(),1);
         Check.Equal(source.InstanceId,next.Gameplay.BuffRegistration!.Items[12]);Check.True(original.Gameplay.BuffRegistration is null);
         var rows=LocalItemRules.All(f.Assets).Select(r=>r.InstanceId==source.InstanceId?r with {Slot=11}:r);
-        var moved=LocalItemRules.WithItems(f.Assets,rows);var slots=LocalBuffRegistrationRules.Slots(next,moved,1);
+        var moved=LocalItemRules.WithItems(f.Assets,rows);var slots=LocalBuffRegistrationRules.Slots(f.Account with {Selected=next},moved,1,out _);
         Check.Equal((ushort)11,slots.Single().Slot);Check.Equal(2,LocalItemRules.All(moved).Length);
         var missing=LocalItemRules.WithItems(moved,LocalItemRules.All(moved).Where(r=>r.InstanceId!=source.InstanceId));
-        Check.True(LocalBuffRegistrationRules.Slots(next,missing,1).IsEmpty);
+        Check.True(LocalBuffRegistrationRules.Slots(f.Account with {Selected=next},missing,1,out _).IsEmpty);
         Check.Throws<InvalidDataException>(()=>LocalBuffRegistrationRules.Plan(f.Account,f.Assets,new(12,13,0,source.Slot),new LocalGameplayRulesTests.SkillsCatalog(),1));
         Check.Throws<InvalidDataException>(()=>LocalBuffRegistrationRules.Plan(f.Account,f.Assets,new(999,38,49,ushort.MaxValue),new LocalGameplayRulesTests.SkillsCatalog(),1));
         Check.Throws<InvalidDataException>(()=>LocalBuffRegistrationRules.Validate(new(0,ImmutableDictionary<byte,Guid>.Empty.Add(12,Guid.Empty))));
@@ -87,14 +88,20 @@ internal static class BuffRegistrationTests
         Check.Equal(avatar.InstanceId,both.Gameplay.BuffRegistration!.Items[0]);Check.Equal(pet.InstanceId,both.Gameplay.BuffRegistration.Items[26]);
         Check.True(ReferenceEquals(special.Gameplay.SpecialAssets,both.Gameplay.SpecialAssets));
         var relocated=both with {Gameplay=both.Gameplay with {SpecialAssets=new([avatar with {Slot=15},pet with {Slot=3}])}};
-        var specialSlots=LocalBuffRegistrationRules.Slots(relocated,f.Assets,1);Check.Equal((ushort)15,specialSlots.Single(x=>x.Part==0).Slot);Check.Equal((ushort)3,specialSlots.Single(x=>x.Part==26).Slot);
+        var specialSlots=LocalBuffRegistrationRules.Slots(f.Account with {Selected=relocated},f.Assets,1,out _);
+        Check.Equal((ushort)15,specialSlots.Single(x=>x.Part==0).Slot);Check.Equal((ushort)3,specialSlots.Single(x=>x.Part==26).Slot);
 
     }
     internal static async Task<LocalGmGameTests.Fixture> New(string name,Guid? owner=null)
     {
         var f=await LocalGmGameTests.New("buff-"+name,owner);
-        Check.Equal(LocalGmStatus.Granted,(await f.Gm(new LocalGmCommand("//item 120",Guid.NewGuid().ToString("N")))).Result);
-        Check.Equal(LocalGmStatus.Granted,(await f.Gm(new LocalGmCommand("//item 120",Guid.NewGuid().ToString("N")))).Result);
+        // The generic GM fixture issues legacy weapons with an unknown proof.
+        // This positive fixture needs two wearable instances of the same type.
+        var template=new LocalItemTemplate(120,LocalItemKind.Weapon,9,64,12,1,45,1,1,new('A',64))
+            {WeaponQualification=LocalWeaponQualification.None};
+        await f.Save(f.Account.Selected!,LocalAssetMutations.PlanGrant(f.Account,f.Assets,new LocalAssetGrant(template,2,new(77,45))));
+        Check.Equal(2,LocalItemRules.All(f.Assets).Select(row=>row.InstanceId).Distinct().Count());
+        Check.True(LocalItemRules.All(f.Assets).All(row=>row.Template.WeaponQualification.Verified));
         return f;
     }
     private static async Task Transaction()
@@ -121,6 +128,52 @@ internal static class BuffRegistrationTests
         public LocalGmGameTests.Fixture F=null!;public ICommandExecutor Inner=null!;
         public ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
             =>command is ObserveFrameCommand {Name:"BuffBoot"}?ValueTask.FromResult(new CommandEffect("BuffBoot",new Boot(F))):Inner.ExecuteAsync(command,context,token);
+    }
+    private sealed class NoChange:IFrameHandler
+    {
+        public ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
+            =>ValueTask.FromResult(new RouteResult("Unchanged"));
+    }
+    private static async Task Eligibility()
+    {
+        var boot=new Bootstrap();await using var owner=new GameSession(4,boot);
+        var f=boot.F=await New("eligibility",owner.Id);
+        var character=f.Account.Selected!;
+        var item=LocalItemRules.All(f.Assets).First();
+        var skills=new LocalGameplayRulesTests.SkillsCatalog();
+        var register=new LocalBuffRegistrationCommand(12,12,0,item.Slot);
+        var registered=LocalBuffRegistrationRules.Plan(f.Account,f.Assets,register,skills,1);
+        foreach(var bad in new[]{item.Template with {MinimumLevel=100},item.Template with {UsableJobs=2},
+            item.Template with {WeaponQualification=LocalWeaponQualification.Unknown},
+            item.Template with {WeaponQualification=new(true,[new(0,95)])}})
+        {
+            var changed=LocalItemRules.WithItems(f.Assets,LocalItemRules.All(f.Assets).Select(r=>r.InstanceId==item.InstanceId?r with {Template=bad}:r));
+            Check.Throws<InvalidDataException>(()=>LocalBuffRegistrationRules.Plan(f.Account,changed,register,skills,1));
+            Check.True(LocalBuffRegistrationRules.Slots(f.Account with {Selected=registered},changed,1,out _).IsEmpty);
+        }
+        var avatar=SpecialAssetsTests.Asset(LocalSpecialItemKind.Avatar);
+        avatar=avatar with {Attributes=avatar.Attributes with {ExpiresAt=100}};
+        f.Account=f.Account with {Selected=character with {Gameplay=character.Gameplay with {SpecialAssets=new([avatar])}}};
+        var command=new LocalBuffRegistrationCommand(12,0,1,avatar.Slot);
+        Check.Throws<InvalidDataException>(()=>LocalBuffRegistrationRules.Plan(f.Account,f.Assets,command,skills,100));
+        f.Account=f.Account with {Selected=LocalBuffRegistrationRules.Plan(f.Account,f.Assets,command,skills,99)};
+        await owner.SubmitAsync(new ObserveFrameCommand("BuffBoot"));
+        long now=99;
+        var key=new RouteKey(TransportKind.Game,PacketDirection.ClientToServer,1,143);
+        var handler=LocalBuffRegistrationModule.Routes([new(key,new NoChange())],()=>DateTimeOffset.FromUnixTimeSeconds(now)).First().Value;
+        var view=new NativeView();var frames=new List<ushort>();
+        var context=new RouteContext(owner,(bytes,ct)=>
+        {
+            var frame=PacketCodec.Decode(bytes,TransportKind.Game,PacketDirection.ServerToClient);
+            frames.Add(frame.Opcode);view.Apply(frame.Opcode,frame.Body);return ValueTask.CompletedTask;
+        },(_,_)=>ValueTask.CompletedTask);
+        var sync=new WirePacket(TransportKind.Game,PacketDirection.ClientToServer,1,143,1,false,[],[]);
+        await handler.HandleAsync(sync,context,default);
+        Check.True(view.Items.ContainsKey(0));frames.Clear();
+        await handler.HandleAsync(sync,context,default);Check.Equal(0,frames.Count);
+        now=100;await handler.HandleAsync(sync,context,default);await handler.HandleAsync(sync,context,default);
+        Check.True(frames.SequenceEqual(new ushort[]{1360})&&!view.Items.ContainsKey(0));
+        Check.Equal((ushort)12,view.Skill);
     }
     private static async Task Unknown()
     {
