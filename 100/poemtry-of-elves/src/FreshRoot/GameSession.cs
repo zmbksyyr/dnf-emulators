@@ -8,6 +8,19 @@ namespace FreshRoot;
 
 public sealed class GameSession
 {
+    internal (int Character,string Stamp)? TowerPage;
+    internal int[] CompassBalances;
+    internal long NextHorn;
+    internal PrivilegePass PrivilegeView;
+    internal bool ChallengeVisitor;
+    internal int TrialCharacter;
+    internal Guid TrialAdmission;
+    internal GatheringRun Gathering;
+    internal GriefTowerCN.Run Grief;
+    internal BloodAltar Altar;
+    internal SoulTournament Tournament;
+    internal AbaddonCN.Run Abaddon;
+    internal (int Character,uint Dungeon,int Stage,int Day,long Ticks)? DimensionEntry;
     internal EliteParty LoadedEliteParty;
     internal SirocoQuestChain.Layout ActiveDungeonRoute;
     internal (int Character,uint Dungeon,uint Map,long Enter,long Tick,int Count)? PaidSkillCubes;

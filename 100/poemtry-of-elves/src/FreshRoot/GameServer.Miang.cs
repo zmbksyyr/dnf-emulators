@@ -712,7 +712,13 @@ public sealed partial class GameServer
 
     private void OnMiangDungeonCleared(GameSession s)
     {
-        if (s.MiangRun != null) s.MiangRun.Cleared = true;
+        if(s.MiangRun is not {} run)return;
+        run.Cleared=true;
+        if(CurrentPlayer(s) && _store.SettleFragments(s,run) is {} saved)
+        {
+            ApplyTicketRow(s,saved);
+            s.CompassBalances=_store.FragmentBalance(saved);
+        }
     }
 
     private async Task TryIssueDamagedCompassMailAsync(GameSession s)

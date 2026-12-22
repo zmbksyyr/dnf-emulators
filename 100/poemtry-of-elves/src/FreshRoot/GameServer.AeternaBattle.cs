@@ -49,6 +49,9 @@ public sealed partial class GameServer
 
     private async Task ExpeditionClockAsync(Stream stream,GameSession s)
     {
+        if(s.ExpeditionView?.CurrentDisguise is {} active && (!active.Active(Environment.TickCount64) ||
+            !ExpeditionChannel(s) || s.Phase=="Town" && s.Town!=AeternaStory.Town))
+            await ClearExpeditionDisguiseAsync(stream,s,active);
         if(s.ExpeditionView is {} view && Environment.TickCount64>=view.SampleAt)
             await TickExpeditionDailyAsync(stream,s,view);
         if(s.Phase=="Town")

@@ -161,7 +161,7 @@ public sealed partial class GameServer
 						ushort op = tuple.Item2;
 						byte[] body = tuple.Item4;
                         session.EpicFrame++;
-                        session.EpicSequence = op is 18 or 38 or 1858 or 1859 or 1860 or 1861 or 1862 or 1901 or 1919 or 16 or 25 or 39 or 44 or 45 or 72 or 507 or 777 or 1719 or 1875 or 21 or 22 or 1803 or 1804 or 874 or 1902 or 1903 or 1908 or 1561 or 1857 or 490 or 806 or 1718 or 1810 or 100 or 430 or 451 or 783 or 1015 or 1016 or 1017 or 1795 or 1798 or 1799 or 80 or 1721 or 1722 or 1734 or 1738 or 1739 or 1740 or 1854 or 1855 or 1856 or 1923 or 1924 or 160 or 510 or 549 or 780 or 1409 or 1411 or 1412 or 1802 or 1836 or 1652 or 1766 or 1818 or 1819 or 1820 ? tuple.Item3 : null;
+                        session.EpicSequence = op is 18 or 38 or 1858 or 1859 or 1860 or 1861 or 1862 or 1901 or 1919 or 16 or 25 or 39 or 44 or 45 or 72 or 507 or 777 or 1719 or 1875 or 21 or 22 or 1803 or 1804 or 874 or 1902 or 1903 or 1908 or 1561 or 1857 or 490 or 806 or 1718 or 1810 or 100 or 430 or 451 or 783 or 1015 or 1016 or 1017 or 1795 or 1798 or 1799 or 80 or 1721 or 1722 or 1734 or 1738 or 1739 or 1740 or 1854 or 1855 or 1856 or 1923 or 1924 or 160 or 510 or 549 or 780 or 1409 or 1411 or 1412 or 1802 or 1836 or 1652 or 1766 or 1818 or 1819 or 1820 or 1584 or 1530 or 494 or 17 or 416 or 1937 or 1938 or 1939 or 1940 or 1941 or 1942 or 1956 or 1632 or 1633 or 1769 or 37 or 46 or 255 or 258 or 317 or 449 or 450 ? tuple.Item3 : null;
 						_log.LogOp("C2S", "game", op, body.Length, "from=" + remote + " account=" + (session.Account ?? "-"));
 						await RefreshDailyFatigueAsync(stream,session);
                         TracePlayerInteraction(session, op, body);
@@ -424,7 +424,7 @@ public sealed partial class GameServer
 			list.Add(1);
 			await SendAsync(stream, s, 0, 1363, list.ToArray(), "roster-burst1363-named");
 		}
-		await SendAsync(stream, s, 0, 1767, Convert.FromHexString("00000000"), "roster-burst1767");
+		await SendAsync(stream, s, 0, 1767, _store.RosterImages(s.Account), "roster-burst1767");
 	}
 
 	private static void FillMode0Shoulder(byte[] b, GameSession s)
@@ -590,6 +590,7 @@ public sealed partial class GameServer
         byte value = (array[157] = (byte)(s.Selected?.Level ?? 1));
 		FillMode0Shoulder(array, s);
         if(s.Selected!=null)ExpertJobs.FillSummary(array,s.Selected);
+        WriteExpeditionDisguise(array,s);
         array[619] = (byte)CharStore.SkillTreeWireIndex(s.Selected);
         UniqueAvatars.FillBeast(array,s);
         array = FillTownAvatarSummary(array, s);
@@ -616,6 +617,7 @@ public sealed partial class GameServer
         byte value = (array[157] = (byte)(s.Selected?.Level ?? 1));
 		FillMode0Shoulder(array, s);
         if(s.Selected!=null)ExpertJobs.FillSummary(array,s.Selected);
+        WriteExpeditionDisguise(array,s);
         array[619] = (byte)CharStore.SkillTreeWireIndex(s.Selected);
         // Never carry a town ride action into combat.
         if(s.Selected!=null && UniqueAvatars.Equipped(s.Selected).Effect==1040){
@@ -2539,7 +2541,12 @@ public sealed partial class GameServer
         await RestoreTransferPanelsAsync(stream,s);
         await RestoreThirdAsync(stream,s);
         await RestoreFourthAsync(stream,s);
-		var common45 = Packets.CommonInventory45(s.Selected);
+        await PublishPrivilegeAsync(stream,s);
+        await DimensionPanelAsync(stream,s);
+        s.TowerPage=null;
+        await TowerPageAsync(stream,s);
+		s.CompassBalances=_store.FragmentBalance(s.Selected);
+        var common45 = Packets.CommonInventory45(s.Selected,s.CompassBalances);
 		s.LastCommonInventory45 = common45;
 		await SendAsync(stream, s, 0, 13, common45, "town-item13-c45");
 		await SendAsync(stream, s, 0, 205, ExpertJobs.Info(s.Selected), "town-205");
@@ -2619,6 +2626,29 @@ public sealed partial class GameServer
         }
     }
     private async Task DispatchTestSerializedAsync(Stream stream,GameSession s,string remote,ushort op,byte[] body){
+        if(CurrentPlayer(s) && s.Selected.StateJson.Contains("PrivilegeLease"))
+        {
+            var clean=_store.ExpirePrivilege(s.Selected,DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+            if(clean==null)
+            {
+                _log.Write($"rental-mismatch char={s.Selected.Id}");
+                if(op is 16 or 19 or 1769){await SendAsync(stream,s,1,op,Packets.Fail(20),"rental-mismatch");return;}
+                clean=s.Selected;
+            }
+            if(op==19 && body.Length==28)
+            {
+                var marks=CharStore.GetCraftState(clean);
+                bool Lease(int at)=>body[at] is 0 or 3 &&
+                    marks.GetValueOrDefault(BitConverter.ToUInt16(body,at+1)+(body[at]==3?65536:0))?.PrivilegeLease is 9 or 10;
+                if(Lease(0) && body[11] is not (0 or 3) || Lease(11) && body[0] is not (0 or 3))
+                {await SendAsync(stream,s,1,op,Packets.Fail(20),"rental-move-denied");return;}
+            }
+            if(clean!=s.Selected)
+            {
+                await SendObjectiveAsync(stream,s,clean);
+                await SendAsync(stream,s,0,13,Packets.WornSnapshot13(clean),"rental-expired");
+            }
+        }
         var before=s.Selected;
         bool clearBefore=s.SettlementPublished;
         int walletBefore=op==64 ? _store.GetCera(before) : 0;
@@ -2626,8 +2656,12 @@ public sealed partial class GameServer
         uint actor=run==null ? uint.MaxValue : BitConverter.ToUInt32(body,0);
         bool first=run!=null && actor<=ushort.MaxValue && (!s.KilledByMap.TryGetValue(s.MapId,out var killed)||!killed.Contains(actor));
         await DispatchCoreAsync(stream,s,remote,op,body);
+        if(!clearBefore && s.SettlementPublished && CurrentPlayer(s) && op is 39 or 46 or 255 &&
+            (s.MiangRun!=null || s.SpecialRunKind==9 || ChallengeCatalog.Rules.Any(r=>r.Kind=="specific dungeon clear" && r.Conditions.Contains((int)s.DungeonId))))
+            _store.ChallengeProgress(s.Selected,clear:s);
         if(op==46 && !clearBefore && s.SettlementPublished && s.SpecialRunKind is not (8 or 9 or 10 or 12))
             await WeeklyProgressAsync(stream,s,WeeklyEvent.Clear);
+        if(op is 36 or 42 && s.Phase=="Town")await TowerPageAsync(stream,s);
         if(op is 36 or 42 && s.Town==AeternaStory.Town)await PublishExpeditionAsync(stream,s);
         await SyncCommonInventoryAsync(stream,s);
         if(first && run==s.StoryParty) await MirrorStoryDeathAsync(s,run!,(ushort)actor,remote,body);
@@ -2645,7 +2679,7 @@ public sealed partial class GameServer
     private async Task SyncCommonInventoryAsync(Stream stream, GameSession s)
     {
         if (s.Selected == null) return;
-        byte[] body = Packets.CommonInventory45(s.Selected);
+        byte[] body = Packets.CommonInventory45(s.Selected,s.CompassBalances);
         // 没有任何大区共享材料时不必推送空表（避免无意义的多余包）。
         if (s.LastCommonInventory45 == null && body.Length <= 3) { s.LastCommonInventory45 = body; return; }
         if (s.LastCommonInventory45 != null && body.AsSpan().SequenceEqual(s.LastCommonInventory45)) return;
@@ -2671,6 +2705,7 @@ public sealed partial class GameServer
             await SendAsync(stream, s, 1, op, available ? new byte[] { 1, 0, 0, 0, 0, 0 } : Packets.Fail(21), "duel-channel195");
             return;
         }
+        if(await RouteFifthAsync(stream,s,op,body))return;
         if (await SpecialObjectiveAsync(stream,s,op,body)) return;
         if (IsDuelChannel(s) && await RouteDuelAsync(s, op, body)) return;
         if(await HandleOculusMovieAsync(stream,s,remote,op,body))return;
@@ -3240,6 +3275,10 @@ public sealed partial class GameServer
             s.EliteOwner=0;
             _terraniumWindows.Remove(s);
             s.Selected = s.Roster[num32];
+            s.PrivilegeView=null;
+            if(s.Selected.StateJson.Contains("PrivilegeLease") &&
+                _store.ExpirePrivilege(s.Selected,DateTimeOffset.UtcNow.ToUnixTimeSeconds()) is {} clearedRental)
+                s.Selected=s.Roster[num32]=clearedRental;
             s.Season=null;
             s.DefenseStart=default;
             s.DefenseStage=0;
@@ -3874,7 +3913,7 @@ public sealed partial class GameServer
 			await SendAsync(stream, s, 1, 15, new byte[3] { 1, 1, 0 }, "ack-enter-dungeon15");
 			StorySelector.RememberSelection(s,body);
             await SendStoryPermissionsAsync(stream, s);
-			await SendAsync(stream, s, 0, 27, new byte[47], "dungeon-list27-zeros");
+			await SendAsync(stream, s, 0, 27, await TrialSelectorAsync(stream,s), "dungeon-list27-zeros");
             if(s.Town==SiroccoChallengeDungeons.WaitingTown && s.Area==SiroccoChallengeDungeons.WaitingArea)await SendSiroccoChallengeSequentialAsync(stream,s);
 			break;
 		case 16:
@@ -3906,6 +3945,18 @@ public sealed partial class GameServer
                 _parties.Members(s.PartyId).Count>1 || !SpecialObjectives.CanEnterTower(s.Selected)))
             {await SendAsync(stream,s,1,16,Packets.Fail(20),"tower-limit");break;}
             uint fatigueId=BitConverter.ToUInt32(body,0);
+            int stageNeo=body.Length>=7?BitConverter.ToUInt16(body,5):0;
+            s.DimensionEntry=null;
+            if(NeoDimensionCN.Dungeon(fatigueId) && stageNeo!=0)
+            {
+                if(stageNeo>NeoDimensionCN.Gates.Length || !DimensionOpen(s) || s.Phase!="Town" ||
+                    s.Town!=138 || s.Area is not (2 or 4) || s.PartyId!=0 || s.SpecialRunKind!=0 ||
+                    _store.Dimension(s.Selected) is not {} progressNeo ||
+                    progressNeo.Level<NeoDimensionCN.Gates[stageNeo-1].Min ||
+                    progressNeo.Level>NeoDimensionCN.Gates[stageNeo-1].Max ||
+                    progressNeo.Power(s.Selected.Id)<NeoDimensionCN.Gates[stageNeo-1].Power)
+                {await SendAsync(stream,s,1,16,Packets.Fail(20),"dimension-denied");break;}
+            }
             if(s.Selected!=null && DungeonFatigue.Standard(fatigueId) && CharStore.GetFatigue(s.Selected)<DungeonFatigue.Minimum(fatigueId)){
                 await SendAsync(stream,s,1,16,Packets.Fail(20),"insufficient-fatigue16");break;
             }
@@ -4006,9 +4057,10 @@ public sealed partial class GameServer
 			int cargoNewCapacity64 = (((object)s.Selected == null) ? 156 : CharStore.GetFatigue(s.Selected));
 			int cargoNewStage64 = (((object)s.Selected == null) ? 156 : CharStore.GetFatigueLimit(s.Selected));
 			s.ProductionFatiguePaid=guideFatiguePaid;
-            if (!guideFatiguePaid && s.Selected!=null && DungeonFatigue.Standard(s.DungeonId) && DungeonFatigue.Cost(s.DungeonId)!=0)
+            bool ordinaryPrey=s.SpecialRunKind==0 && s.Prey==null && s.DungeonId is >=400000032 and <=400000046 && s.Town==118;
+            if (!guideFatiguePaid && s.Selected!=null && (ordinaryPrey || DungeonFatigue.Standard(s.DungeonId) && DungeonFatigue.Cost(s.DungeonId)!=0))
 			{
-                var tuple3 = _store.ChargeFatigue(s.Account,s.Selected.Id,Math.Abs(DungeonFatigue.Cost(s.DungeonId)));
+                var tuple3 = _store.ChargeFatigue(s.Account,s.Selected.Id,ordinaryPrey?10:Math.Abs(DungeonFatigue.Cost(s.DungeonId)));
 				s.ProductionFatiguePaid=tuple3.Item1<cargoNewCapacity64;
 				cargoNewCapacity64 = tuple3.Item1;
 				int item5 = tuple3.Item2;
@@ -4052,6 +4104,8 @@ public sealed partial class GameServer
             s.FreeCardIndex=s.PaidCardIndex=-1;s.CardRound=null;
 			s.ActiveDoll=0;s.DollExpires=0;
             s.DungeonEnteredAt = DateTimeOffset.UtcNow;
+            if(NeoDimensionCN.Dungeon(s.DungeonId) && stageNeo!=0)
+                s.DimensionEntry=(s.Selected.Id,s.DungeonId,stageNeo,CharStore.DimensionDay(),s.DungeonEnteredAt.UtcTicks);
             EnterStoryParty(s);
 			s.Op31Sent = false;
             s.SpecialPeerActorsInitialized=false;
@@ -4691,6 +4745,13 @@ public sealed partial class GameServer
 			if(s.DungeonId==100000151u&&!await GrantWisdomLootAsync(stream,s,Packets.WisdomRewardActor(s.MapId)))break;
             if(!await SeasonClearAsync(stream,s))break;
             await HandleAntonClearAsync(stream,s);
+            if(s.DimensionEntry is {} mission && mission.Character==s.Selected.Id && mission.Dungeon==s.DungeonId &&
+                mission.Ticks==s.DungeonEnteredAt.UtcTicks && DimensionOpen(s) &&
+                _store.DimensionWin(s.Selected,s.DungeonId,mission.Stage,mission.Day) is {} prizeNeo)
+            {
+                await SendObjectiveAsync(stream,s,prizeNeo);
+                await DimensionPanelAsync(stream,s);
+            }
             OnMiangDungeonCleared(s);
             if(GuildDungeon.Find(s.DungeonId)!=null)await CreditGuildClearAsync(stream,s);
             await ReviveClearedPartyAsync(s);

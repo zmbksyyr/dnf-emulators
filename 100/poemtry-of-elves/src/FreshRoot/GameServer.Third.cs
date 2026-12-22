@@ -10,6 +10,7 @@ public sealed partial class GameServer
     private void ClearThird(GameSession s)
     {
         s.ActiveDungeonRoute=null;
+        s.Grief=null;s.Gathering=null;s.Tournament=null;s.Abaddon=null;s.Altar=null;
         s.Expedition=null;
         s.Land=null;
         s.Hope=null;
@@ -135,6 +136,7 @@ public sealed partial class GameServer
                     if(s.Phase=="Dungeon")break;
                     s.Phase="Dungeon";
                     s.Land?.Load();
+                    s.Abaddon?.Loaded(s);
                     s.Expedition?.Begin();
                     await SendAsync(stream,s,0,30,new byte[5],"third-ready30");
                     await SendAsync(stream,s,0,19,SkillInfoFor(s,false,AvailableSp(s,s.Selected.Level),AvailableTp(s)),"third-skills19");

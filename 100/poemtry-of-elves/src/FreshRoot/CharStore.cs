@@ -1769,7 +1769,9 @@ public sealed partial class CharStore
 
 	public static bool IsTalisman(long itemId)
 	{
-		return (itemId == 100400000) || (itemId >= 100400002 && itemId <= 100400611) || (itemId >= 100400617 && itemId <= 100401470);
+		return (itemId == 100400000) || (itemId >= 100400002 && itemId <= 100400611) || (itemId >= 100400617 && itemId <= 100401470)
+            // 第五转职的护石使用独立编号，只接受实际护石表中存在的条目。
+            || (itemId is >= 400400000 and < 400401000 && FindTalisman((uint)itemId) != null);
 	}
     private static readonly HashSet<long> AdditionalGiftEmblems = new(){2500020,2500023,2500026,2500029,2500030,2510022,2510025,2510028,2510031,2510034,2520022,2520025,2520028,2520031,2520034,2530022,2530025,2530028,2530031,2530034,490706381,490706382,490706383};
 	private const long OldMapId = 10164759;

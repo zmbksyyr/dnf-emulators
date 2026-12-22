@@ -276,6 +276,11 @@ public sealed partial class GameServer {
    if(GuildEntryAllowed(s))return true;
    await SendAsync(stream,s,1,16,Packets.Fail(20),"guild-dungeon-denied16");return false;
   }
+  if(id is >=400000032 and <=400000046 && s.SpecialRunKind==0 && s.Prey==null &&
+     s.SpecialRunPartyId==0 && s.PartyId==0 && s.Town==118 && s.Area==0 && s.Phase=="Town" &&
+     CurrentPlayer(s) && !IsAnyRaidChannel(s) && s.Selected.Level>=95 &&
+     QuestCatalog.EffectiveCompleted(s.Selected).Contains(6211u) && CharStore.GetFatigue(s.Selected)>=10)
+      return true;
   var layout=SpecialDungeons.Find(id);
   if(layout==null)return true;
   byte kind=SpecialPartyKind(s);var members=_parties.Members(s.PartyId);

@@ -94,6 +94,12 @@ public sealed partial class CharStore
         if ((offer.SinglePurchase && quantity != 1) || row.Level < offer.MinimumPurchaseLevel) return null;
 
         // Check daily/weekly/monthly limits
+        if(item is >=490017338 and <=490017341)
+        {
+            if(offer.Gold!=0 || offer.Limits.Any() || offer.Materials is not [var price] ||
+                price.Item!=item-4 || !price.AccountCommon)return null;
+            return ExchangeFragments(row,item,quantity,checked(price.Amount*quantity));
+        }
         var limitUpdates = new List<(string Key, int NextCount)>();
         foreach (var lim in offer.Limits)
         {

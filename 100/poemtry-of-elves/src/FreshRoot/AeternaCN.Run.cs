@@ -11,6 +11,10 @@ internal static partial class AeternaCN
     // between regions. A town refresh is not a new random draw.
     internal sealed class View(int character)
     {
+        internal ushort PendingSlot;
+        internal CharRow? PendingOwner;
+        internal DateTimeOffset PendingAdmission;
+        internal Disguise? CurrentDisguise,PendingDisguise;
         internal readonly int Character=character;
         internal uint Shown=uint.MaxValue;
         internal int Revision=-1;
@@ -67,6 +71,7 @@ internal static partial class AeternaCN
             !s.SettlementPublished && !s.SettlementStarted && (allowDead || !s.PlayerDead) && !_cleared &&
             _deadline!=0 && !Expired && CharStore.ExpeditionPaid(s.Selected!,this);
 
+        internal bool CanUseSupply(GameSession s)=>Active(s);
         internal bool CanPickUp(GameSession s,uint key) =>
             Matches(s) && s.Phase=="Dungeon" && !s.PlayerDead && !Expired &&
             ((_cleared && s.SettlementStarted && s.Op31Sent) || CharStore.ExpeditionPaid(s.Selected!,this)) &&
