@@ -503,7 +503,7 @@ public sealed partial class CharStore
             var refreshed=row with {StateJson=NormalizeFatigueState(row.StateJson,now)};
             int fatigue=GetFatigue(refreshed);
             if (fatigue < compass.MinFatigue) return (null,8);
-            plans[i]=WithFatigue(refreshed.StateJson,Math.Max(0,fatigue-compass.EntryFatigue));
+            plans[i]=WithFatigue(refreshed.StateJson,ApplyFatigueCost(fatigue,compass.EntryFatigue));
         }
         var bag=JadeInventory.ReadCompassState(plans[0]);
         if(bag.Count(x=>x.Slot==placed.Slot)!=1 ||

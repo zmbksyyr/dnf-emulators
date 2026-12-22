@@ -270,6 +270,7 @@ table button:hover{background:#f3f4f6;border-color:#9ca3af}
   </div>
   <div class="card">
     <label style="display:flex;align-items:center;gap:10px"><input type="checkbox" id="eventsMaster" style="width:auto">活动总开关</label>
+    <label style="display:flex;align-items:center;gap:10px"><input type="checkbox" id="eventsUnlimitedFatigue" style="width:auto">无限疲劳活动（所有副本不扣疲劳）</label>
     <p id="eventsSummary" role="status">尚未读取设置</p>
     <section style="margin:12px 0;padding:12px 16px;background:#f3f7ff;border-radius:8px">
       <label style="display:flex;gap:10px;align-items:center;margin:0 0 6px"><input id="jarToggle" type="checkbox" style="width:auto" disabled>土罐的笔记本 · 2636</label>
@@ -277,6 +278,7 @@ table button:hover{background:#f3f4f6;border-color:#9ca3af}
       <button type="button" class="go secondary" onclick="document.getElementById('eventsSearch').value='2636';renderEvents()">查看开放时间</button>
     </section>
     <p>关闭总开关会暂停全部活动，不清除各活动勾选。保存后需完全退出游戏并重新登录生效。</p>
+    <p class="cat-hint">无限疲劳只跳过疲劳扣减，不跳过各副本的最低疲劳门槛；保存后立即生效，无需重启服务端或重新登录。</p>
     <p class="cat-hint">每行可设开始 / 结束时间（留空表示不限）；到时间后活动自动从客户端列表隐藏或显示，无需重启服务端。</p>
     <p class="cat-hint">这些开关控制客户端活动启用；活动奖励和玩法仍取决于本服支持情况。未列出的活动可按编号添加。</p>
     <div class="btn-row"><button class="go" id="eventsSave" disabled onclick="saveEvents()">保存设置</button><button class="go secondary" id="eventsRefresh" onclick="loadEvents()">读取 / 刷新</button></div>
@@ -641,11 +643,11 @@ async function eventsCall(operation,payload){
   const response=await fetch('/api/call',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({operation,payload})});
   const result=await response.json();if(!result.success)throw new Error(result.error||'操作失败');return result.data;
 }
-function eventsSetBusy(busy){eventsBusy=busy;['eventsSave','eventsAdd','eventsMaster'].forEach(id=>document.getElementById(id).disabled=busy||!eventsModel);document.getElementById('eventsRefresh').disabled=busy;renderEvents();}
+function eventsSetBusy(busy){eventsBusy=busy;['eventsSave','eventsAdd','eventsMaster','eventsUnlimitedFatigue'].forEach(id=>document.getElementById(id).disabled=busy||!eventsModel);document.getElementById('eventsRefresh').disabled=busy;renderEvents();}
 async function loadEvents(){
  if(eventsBusy)return;
  eventsSetBusy(true);document.getElementById('eventsOut').textContent='正在读取…';
- try{eventsModel=await eventsCall('events-status',{});eventsChanges.clear();document.getElementById('eventsMaster').checked=eventsModel.masterEnabled;document.getElementById('eventsOut').textContent='已读取服务端设置。';}
+ try{eventsModel=await eventsCall('events-status',{});eventsChanges.clear();document.getElementById('eventsMaster').checked=eventsModel.masterEnabled;document.getElementById('eventsUnlimitedFatigue').checked=eventsModel.unlimitedFatigue===true;document.getElementById('eventsOut').textContent='已读取服务端设置。';}
  catch(error){document.getElementById('eventsOut').textContent='读取失败：'+error.message;}
  finally{eventsSetBusy(false);}
 }
@@ -673,7 +675,8 @@ function renderEvents(){
   (!blade?'未配置活动 2107':!master?'活动总开关已关闭':!blade.enabled?'刃影之歌已关闭':'已启用 · '+eventDateStatus(blade))+
   (blade?' ｜ '+(eventDateToLocal(blade.startUtc).replace('T',' ')||'不限开始时间')+' 至 '+(eventDateToLocal(blade.endUtc).replace('T',' ')||'不限结束时间'):'');
  const enabled=eventsModel.events.filter(e=>e.enabled).length;
- document.getElementById('eventsSummary').textContent=(master?'总开关已开启':'总开关已关闭')+' · 已勾选 '+enabled+' / '+eventsModel.events.length+' 项 · '+(master?'保存后启用勾选活动':'全部活动暂停，各项设置保留');
+ const unlimitedFatigue=document.getElementById('eventsUnlimitedFatigue').checked;
+ document.getElementById('eventsSummary').textContent=(master?'总开关已开启':'总开关已关闭')+' · '+(unlimitedFatigue?'无限疲劳已开启':'无限疲劳已关闭')+' · 已勾选 '+enabled+' / '+eventsModel.events.length+' 项 · '+(master?'保存后启用勾选活动':'全部活动暂停，各项设置保留');
  const q=document.getElementById('eventsSearch').value.trim().toLowerCase();
  const rows=eventsModel.events.filter(e=>(e.id+' '+e.name).toLowerCase().includes(q));
  if(!rows.length){list.textContent='没有匹配的活动。';return;}
@@ -702,6 +705,7 @@ function renderEvents(){
  });
 }
 document.getElementById('eventsMaster').addEventListener('change',renderEvents);
+document.getElementById('eventsUnlimitedFatigue').addEventListener('change',renderEvents);
 document.querySelector('[data-tab="events"]').addEventListener('click',()=>{if(!eventsModel)loadEvents();loadGrowthModeStatus();});
 let growthBusy=false;
 function setGrowthBusy(b){
@@ -777,9 +781,9 @@ function addEventSwitch(){
 async function saveEvents(){
  if(!eventsModel||eventsBusy)return;const out=document.getElementById('eventsOut');
  if([...eventsChanges.values()].some(e=>!e.name.trim())){out.textContent='活动名称不能为空。';return;}
- const payload={revision:eventsModel.revision,masterEnabled:document.getElementById('eventsMaster').checked,changes:[...eventsChanges.values()]};
+ const payload={revision:eventsModel.revision,masterEnabled:document.getElementById('eventsMaster').checked,unlimitedFatigue:document.getElementById('eventsUnlimitedFatigue').checked,changes:[...eventsChanges.values()]};
  eventsSetBusy(true);out.textContent='正在保存…';
- try{eventsModel=await eventsCall('events-update',payload);eventsChanges.clear();out.textContent='保存成功。请完全退出游戏并重新登录；无需重启服务端。';}
+ try{eventsModel=await eventsCall('events-update',payload);eventsChanges.clear();out.textContent='保存成功。无限疲劳立即生效；活动开关需完全退出游戏并重新登录，无需重启服务端。';}
  catch(error){out.textContent='保存失败：'+error.message;}
  finally{eventsSetBusy(false);}
 }

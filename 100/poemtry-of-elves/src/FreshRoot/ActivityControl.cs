@@ -9,10 +9,16 @@ namespace FreshRoot;
 public sealed class ActivityControl
 {
     public sealed record Entry(ushort Id, string Name, bool Enabled, DateTimeOffset? StartUtc = null, DateTimeOffset? EndUtc = null);
-    public sealed record Snapshot(long Revision, bool MasterEnabled, Entry[] Events);
+    public sealed record Snapshot(long Revision, bool MasterEnabled, Entry[] Events)
+    {
+        // 无限疲劳活动：开启后所有副本入场/每房/特殊入场不扣除疲劳（仍保留疲劳门槛检查）。
+        public bool UnlimitedFatigue { get; init; }
+    }
     private readonly object _gate = new();
     private readonly string _path;
     private Snapshot _state;
+    // 由 GameServer 挂接，让存储层同步无限疲劳开关状态。
+    public Action<bool>? OnUnlimitedFatigueChanged { get; set; }
     public ActivityControl(string stateDir)
     {
         _path = Path.Combine(stateDir, "activities.json");
@@ -47,7 +53,7 @@ public sealed class ActivityControl
         }
     }
     public Snapshot Read() { lock(_gate) return _state with {Events=_state.Events.ToArray()}; }
-    public Snapshot Update(long revision, bool masterEnabled, IReadOnlyList<Entry> changes)
+    public Snapshot Update(long revision, bool masterEnabled, IReadOnlyList<Entry> changes, bool? unlimitedFatigue = null)
     {
         lock(_gate)
         {
@@ -55,13 +61,17 @@ public sealed class ActivityControl
             var changed=changes.ToArray();Validate(changed);
             var map=_state.Events.ToDictionary(e=>e.Id);
             foreach(var entry in changed) map[entry.Id]=entry with {Name=entry.Name.Trim()};
-            var next=new Snapshot(checked(_state.Revision+1),masterEnabled,map.Values.OrderBy(e=>e.Id).ToArray());
+            var next=new Snapshot(checked(_state.Revision+1),masterEnabled,map.Values.OrderBy(e=>e.Id).ToArray())
+            {
+                UnlimitedFatigue = unlimitedFatigue ?? _state.UnlimitedFatigue
+            };
             Validate(next.Events);
             Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
             var temp=_path+"."+Guid.NewGuid().ToString("N")+".tmp";
             try {File.WriteAllText(temp,JsonSerializer.Serialize(next,new JsonSerializerOptions{WriteIndented=true}));File.Move(temp,_path,true);}
             finally {if(File.Exists(temp)) File.Delete(temp);}
             _state=next;
+            OnUnlimitedFatigueChanged?.Invoke(next.UnlimitedFatigue);
             return Read();
         }
     }

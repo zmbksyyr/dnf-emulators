@@ -36,17 +36,9 @@ public sealed class GmApplication
             return _game.Activities.Read();
         case "events-update":
         {
-            var revision=payload.GetProperty("revision").GetInt64();
-            var master=payload.GetProperty("masterEnabled").GetBoolean();
-            var current=_game.Activities.Read();
-            var changes=payload.GetProperty("changes").EnumerateArray().Select(e=>{
-                var id=e.GetProperty("id").GetUInt16();
-                var existing=current.Events.FirstOrDefault(x=>x.Id==id);
-                return new ActivityControl.Entry(id,e.GetProperty("name").GetString() ?? "",e.GetProperty("enabled").GetBoolean(),
-                    ReadEventDate(e,"startUtc",existing?.StartUtc),ReadEventDate(e,"endUtc",existing?.EndUtc));
-            }).ToArray();
-            var result=_game.Activities.Update(revision,master,changes);
-            _log.Write($"GM events-update revision={result.Revision} master={result.MasterEnabled} configured={result.Events.Length}");
+            var result=ApplyActivityUpdate(_game.Activities,payload);
+            _store.UnlimitedFatigue=result.UnlimitedFatigue;
+            _log.Write($"GM events-update revision={result.Revision} master={result.MasterEnabled} unlimitedFatigue={result.UnlimitedFatigue} configured={result.Events.Length}");
             return result;
         }
         case "status":
@@ -125,6 +117,26 @@ public sealed class GmApplication
 		if(v.ValueKind==JsonValueKind.Null) return null;
 		if(v.ValueKind==JsonValueKind.String && DateTimeOffset.TryParse(v.GetString(), out var d)) return d;
 		throw new InvalidDataException("活动日期 " + name + " 格式无效");
+	}
+
+	// 活动修改的统一入口，支持无限疲劳开关。
+	public static ActivityControl.Snapshot ApplyActivityUpdate(ActivityControl activities, JsonElement payload)
+	{
+		var revision=payload.GetProperty("revision").GetInt64();
+		var master=payload.GetProperty("masterEnabled").GetBoolean();
+		var current=activities.Read();
+		var changes=payload.GetProperty("changes").EnumerateArray().Select(e=>{
+			var id=e.GetProperty("id").GetUInt16();
+			var existing=current.Events.FirstOrDefault(x=>x.Id==id);
+			return new ActivityControl.Entry(id,e.GetProperty("name").GetString() ?? "",e.GetProperty("enabled").GetBoolean(),
+				ReadEventDate(e,"startUtc",existing?.StartUtc),ReadEventDate(e,"endUtc",existing?.EndUtc));
+		}).ToArray();
+		bool? unlimitedFatigue=null;
+		if(payload.TryGetProperty("unlimitedFatigue", out var unlimited) && unlimited.ValueKind is JsonValueKind.True or JsonValueKind.False)
+			unlimitedFatigue=unlimited.GetBoolean();
+		else if(payload.TryGetProperty("UnlimitedFatigue", out var unlimitedPascal) && unlimitedPascal.ValueKind is JsonValueKind.True or JsonValueKind.False)
+			unlimitedFatigue=unlimitedPascal.GetBoolean();
+		return activities.Update(revision,master,changes,unlimitedFatigue);
 	}
 
 	private static int RequireCharacterId(JsonElement payload)

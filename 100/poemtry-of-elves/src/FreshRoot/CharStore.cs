@@ -3347,6 +3347,12 @@ public sealed partial class CharStore
 		}
 	}
 
+	public bool UnlimitedFatigue { get; internal set; }
+
+	// 统一疲劳扣减入口：无限疲劳活动开启时不扣减；各副本/特殊入场路径都只通过这里计算剩余疲劳。
+	internal int ApplyFatigueCost(int current, int amount) =>
+		UnlimitedFatigue || amount <= 0 ? current : Math.Max(0, current - amount);
+
 	public (int Remaining, int Used) ChargeFatigue(string accountId, int charId, int amount = 1)
 	{
 		//IL_002c: Unknown result type (might be due to invalid IL or missing references)
@@ -3437,7 +3443,7 @@ public sealed partial class CharStore
 		}
 	}
 
-	private static (int Remaining, int Used) ChargeFatigueInState(string stateJson, int amount)
+	private (int Remaining, int Used) ChargeFatigueInState(string stateJson, int amount)
 	{
         stateJson=NormalizeFatigueState(stateJson,DateTimeOffset.UtcNow);
 		int num = 156;
@@ -3457,7 +3463,7 @@ public sealed partial class CharStore
 		catch
 		{
 		}
-		num = Math.Max(0, num - amount);
+		num = ApplyFatigueCost(num, amount);
 		return (Remaining: num, Used: num2 - num);
 	}
 

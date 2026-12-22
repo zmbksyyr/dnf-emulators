@@ -50,7 +50,7 @@ public sealed partial class CharStore {
    if(left!=0)return null;
    source="stones";usedItem=firstItem;usedCount=WatcherEntryTicketCost;
   }
-  int after=Math.Max(0,fatigue-WatcherEntryFatigue);
+  int after=ApplyFatigueCost(fatigue,WatcherEntryFatigue);
   string state=WithFatigue(WithInventory(expected.StateJson,inv),after);
   var saved=CommitCharacterState(expected,state);
   return saved==null?null:new WatcherEntrySpend(saved,source,usedItem,usedCount,reusable);

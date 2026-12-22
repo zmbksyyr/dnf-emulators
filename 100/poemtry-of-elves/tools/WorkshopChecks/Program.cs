@@ -2720,3 +2720,47 @@ using (var lkDb=new TestDatabase("inventory_lock"))
         "account friend default groups are initialized");
     Console.WriteLine("PASS account friend refresh protocol builders and parsers");
 }
+
+// 无限疲劳活动：GM 活动开关写入 activities.json，统一扣减入口在开关开启时不扣疲劳，关闭后恢复扣减。
+{
+    using var ufDb=new TestDatabase("unlimited_fatigue");
+    var ufHero=Hero(140,0,[[65,10312874,60]],0);
+    ufDb.Seed(ufHero);
+    var ufStore=ufDb.Open();
+    var ufStateDir=Path.Combine(ufDb.Root,"state");
+    var ufAct=new ActivityControl(ufStateDir);
+    ufAct.OnUnlimitedFatigueChanged=on=>ufStore.UnlimitedFatigue=on;
+    Check(!ufStore.UnlimitedFatigue&&!ufAct.Read().UnlimitedFatigue,"infinite fatigue defaults off");
+    ufStore.SetFatigue(ufHero.AccountId,ufHero.Id,100);
+    var ufRow=ufStore.FindCharacter(ufHero.Id)!;
+    Check(CharStore.GetFatigue(ufRow)==100,"fatigue fixture set to 100");
+    var ufNow=DateTimeOffset.UtcNow;
+    using(var doc=JsonDocument.Parse("""{"revision":0,"masterEnabled":true,"unlimitedFatigue":true,"changes":[]}"""))
+    {
+        var updated=GmApplication.ApplyActivityUpdate(ufAct,doc.RootElement);
+        Check(updated.UnlimitedFatigue&&ufStore.UnlimitedFatigue,"GM activity update enables infinite fatigue");
+    }
+    var ufCharged=ufStore.ChargeFatigue(ufHero.AccountId,ufHero.Id,8);
+    Check(ufCharged.Remaining==100&&CharStore.GetFatigue(ufStore.FindCharacter(ufHero.Id)!)==100,
+        "ChargeFatigue keeps balance while infinite fatigue is on");
+    var ufWatcher=ufStore.SpendWatcherEntry(ufStore.FindCharacter(ufHero.Id)!);
+    Check(ufWatcher!=null&&CharStore.GetFatigue(ufWatcher.Row)==100,
+        "watcher entry unified deduction keeps balance while infinite fatigue is on");
+    var ufWisdom=ufStore.SpendWisdomEntry(ufStore.FindCharacter(ufHero.Id)!,true,ufNow.ToUnixTimeSeconds());
+    Check(ufWisdom.Row!=null&&CharStore.GetFatigue(ufWisdom.Row)==100,
+        "wisdom entry unified deduction keeps balance while infinite fatigue is on");
+    var ufExile=ufStore.StartExileParty(new[]{ufStore.FindCharacter(ufHero.Id)!},0,ufNow)?.SingleOrDefault();
+    Check(ufExile!=null&&CharStore.GetFatigue(ufExile)==100,
+        "exile entry unified deduction keeps balance while infinite fatigue is on");
+    using(var doc=JsonDocument.Parse("""{"revision":1,"masterEnabled":true,"unlimitedFatigue":false,"changes":[]}"""))
+    {
+        var updated=GmApplication.ApplyActivityUpdate(ufAct,doc.RootElement);
+        Check(!updated.UnlimitedFatigue&&!ufStore.UnlimitedFatigue,"GM activity update disables infinite fatigue");
+    }
+    var ufNormal=ufStore.ChargeFatigue(ufHero.AccountId,ufHero.Id,8);
+    Check(ufNormal.Remaining==92&&CharStore.GetFatigue(ufStore.FindCharacter(ufHero.Id)!)==92,
+        "ChargeFatigue deducts again after infinite fatigue is off");
+    var ufReload=new ActivityControl(ufStateDir);
+    Check(!ufReload.Read().UnlimitedFatigue,"infinite fatigue switch persisted in activities.json");
+    Console.WriteLine("PASS infinite fatigue activity switch and unified deduction");
+}

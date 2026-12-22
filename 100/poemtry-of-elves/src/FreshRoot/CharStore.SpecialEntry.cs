@@ -46,12 +46,13 @@ public sealed partial class CharStore {
   var root = JsonNode.Parse(state)!.AsObject();
   int fatigue = root["fatigue"]?.GetValue<int>() ?? 156;
   if (fatigue < ExileRun.FatigueCost || c.ExileDaily >= ExileRun.DailyCap || c.ExileWeekly >= ExileRun.WeeklyCap) return null;
-  root["fatigue"] = fatigue - ExileRun.FatigueCost;
+  int after = ApplyFatigueCost(fatigue, ExileRun.FatigueCost);
+  root["fatigue"] = after;
   root["exile_daily"] = c.ExileDaily + 1;
   root["exile_weekly"] = c.ExileWeekly + 1;
   root["exile_entry_day"] = DungeonCountsDay(now);
   root["exile_entry_week"] = DungeonCountsWeek(now);
-  root["exile_entry_fatigue"] = ExileRun.FatigueCost;
+  root["exile_entry_fatigue"] = fatigue - after;
   return root.ToJsonString();
  }
  public CharRow[] StartExileParty(CharRow[] rows, ushort mode, DateTimeOffset now)
@@ -87,12 +88,13 @@ public sealed partial class CharStore {
   var root = JsonNode.Parse(state)!.AsObject();
   int fatigue = root["fatigue"]?.GetValue<int>() ?? 156;
   if (fatigue < BlackCrowRun.FatigueCost || c.BlackCrowDaily >= BlackCrowRun.DailyEntryCap || c.BlackCrowWeekly >= BlackCrowRun.WeeklyEntryCap) return null;
-  root["fatigue"] = fatigue - BlackCrowRun.FatigueCost;
+  int after = ApplyFatigueCost(fatigue, BlackCrowRun.FatigueCost);
+  root["fatigue"] = after;
   root["blackcrow_daily"] = c.BlackCrowDaily + 1;
   root["blackcrow_weekly"] = c.BlackCrowWeekly + 1;
   root["blackcrow_entry_day"] = DungeonCountsDay(now);
   root["blackcrow_entry_week"] = DungeonCountsWeek(now);
-  root["blackcrow_entry_fatigue"] = BlackCrowRun.FatigueCost;
+  root["blackcrow_entry_fatigue"] = fatigue - after;
   return root.ToJsonString();
  }
  public CharRow[] StartBlackCrowParty(CharRow[] rows, uint dungeonId, DateTimeOffset now)

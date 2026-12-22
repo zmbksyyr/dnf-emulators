@@ -196,7 +196,7 @@ public sealed partial class CharStore
         int fatigue = GetFatigue(row);
         if (fatigue < DungeonFatigue.Minimum(dungeon)) return null;
         var json = WithFatigue(WithInventory(row.StateJson, inv),
-            Math.Max(0, fatigue - DungeonFatigue.Cost(dungeon)));
+            ApplyFatigueCost(fatigue, DungeonFatigue.Cost(dungeon)));
         bool consume = false;
         if(dungeon == 100000151 && solo)
             json = ApplyWisdomPotion(row,json,DateTimeOffset.UtcNow.ToUnixTimeSeconds(),out consume);

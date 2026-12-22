@@ -20,7 +20,12 @@ public sealed partial class GameServer
 	private readonly AppConfig _cfg;
 
     private ActivityControl? _activities;
-    public ActivityControl Activities => System.Threading.LazyInitializer.EnsureInitialized(ref _activities, () => new ActivityControl(_store.StateDir));
+    public ActivityControl Activities => System.Threading.LazyInitializer.EnsureInitialized(ref _activities, () => {
+        var activities = new ActivityControl(_store.StateDir);
+        _store.UnlimitedFatigue = activities.Read().UnlimitedFatigue;
+        activities.OnUnlimitedFatigueChanged = on => _store.UnlimitedFatigue = on;
+        return activities;
+    });
 
 	private readonly CharStore _store;
 
