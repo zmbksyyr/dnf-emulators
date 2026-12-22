@@ -41,7 +41,7 @@ public static class QuestCollectionDrops {
  }
 }
 public sealed partial class CharStore {
- public (CharRow Row,List<(int Slot,long Item,long Count)> Updates) GrantQuestCollections(CharRow expected,uint dungeon,int difficulty,uint code,int kind=1,Func<int> draw=null,bool growthActive=false) {
+ public (CharRow Row,List<(int Slot,long Item,long Count)> Updates) GrantQuestCollections(CharRow expected,uint dungeon,int difficulty,uint code,int kind=1,Func<int> draw=null,bool growthActive=false,bool helperActive=false) {
   var updates=new Dictionary<int,(int Slot,long Item,long Count)>();if(expected==null||difficulty<0||difficulty>4)return(null,new());
   var inv=GetInventory(expected);bool changed=false;
   foreach(uint id in GetAcceptedQuests(expected).Distinct()) {
@@ -51,7 +51,8 @@ public sealed partial class CharStore {
     if(!QuestCollectionDrops.Matches(q,r,dungeon,difficulty,code,kind))continue;
     long held=inv.Where(i=>i.ItemId==r[4]).Sum(i=>i.Count);long limit=r[7]<0?required[r[4]]:Math.Min(required[r[4]],r[7]);
     if(held>=limit)continue;int awarded=0;
-    for(int trial=0;trial<r[5];trial++)if(QuestGrowth.Roll(r[6],growthActive,draw))awarded++;
+    bool assisted=helperActive && r[6] is >0 and <100 && CategoryRange(r[4]).Start==177;
+    for(int trial=0;trial<r[5];trial++)if(QuestGrowth.Roll(r[6],growthActive,draw,assisted))awarded++;
     long count=Math.Min(awarded,limit-held);if(count<=0)continue;
     int index=inv.FindIndex(i=>i.ItemId==r[4]);int slot;
     if(index>=0){var old=inv[index];slot=old.Slot;inv[index]=(slot,old.ItemId,old.Count+count);updates[slot]=(slot,old.ItemId,old.Count+count);}

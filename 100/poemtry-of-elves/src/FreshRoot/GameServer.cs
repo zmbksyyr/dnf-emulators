@@ -3505,9 +3505,9 @@ public sealed partial class GameServer
             if(quest==CharStore.EnlightenmentQuest){await HandleEnlightenmentNpcAsync(stream,s,body);break;}
             if(AwakeningDialogue.Handles(quest)){await HandleRoyDialogueAsync(stream,s,quest,body);break;}
             if(NpcQuests.Handles(quest)){await HandleQuestNpcAsync(stream,s,quest,body);break;}
-			if (s.Selected == null || !s.AcceptedQuests.Contains(quest) || !(CharStore.WisdomReady(s.Selected,quest) || quest == 5154 && CharStore.GhostHuntReady(s.Selected) || quest==SirocoStory.Quest&&CharStore.SirocoStoryReady(s.Selected) || QuestCollectionDrops.Handles(quest) || EpicQuests.IsHunt(quest) || (EpicQuests.IsQuestClear(quest) && EpicQuests.QuestClearReady(s.Selected,quest))))
+			if (s.Selected == null || !s.AcceptedQuests.Contains(quest) || !(TitleAchievements.Handles(quest) || CharStore.WisdomReady(s.Selected,quest) || quest == 5154 && CharStore.GhostHuntReady(s.Selected) || quest==SirocoStory.Quest&&CharStore.SirocoStoryReady(s.Selected) || QuestCollectionDrops.Handles(quest) || EpicQuests.IsHunt(quest) || (EpicQuests.IsQuestClear(quest) && EpicQuests.QuestClearReady(s.Selected,quest))))
 			{ await SendAsync(stream,s,1,33,Packets.Fail(7),"quest-trigger33-unproven"); break; }
-			uint rem33 = QuestCollectionDrops.Handles(quest) ? QuestCollectionDrops.Remaining(s.Selected,quest) : EpicQuests.IsHunt(quest) ? EpicQuests.HuntProgressBits(s.Selected,quest) : 0u;
+			uint rem33 = TitleAchievements.Handles(quest) ? TitleAchievements.Remaining(s.Selected,quest) : QuestCollectionDrops.Handles(quest) ? QuestCollectionDrops.Remaining(s.Selected,quest) : EpicQuests.IsHunt(quest) ? EpicQuests.HuntProgressBits(s.Selected,quest) : 0u;
 			var response=new List<byte>{1};Wire.PutU16(response,quest);Wire.PutU32(response,rem33);
 			await SendAsync(stream,s,1,33,response.ToArray(),"hunt-quest-trigger33");
 			break;
@@ -3527,6 +3527,22 @@ public sealed partial class GameServer
             if(ExpertJobs.Branch(item4)!=0 && (s.Selected==null || s.Selected.AccountId!=s.Account ||
                !s.AcceptedQuests.Contains(item4) || !QuestCatalog.CharacterEligible(s.Selected,item4))){
                 await SendAsync(stream,s,1,34,Packets.Fail(7),"expert-ineligible34");break;
+            }
+            if (TitleAchievements.Handles(item4))
+            {
+                var titleRow = CurrentPlayer(s) && s.Selected!=null && s.AcceptedQuests.Contains(item4)
+                    ? _store.FinishTitleAchievement(s.Selected,item4) : null;
+                if (titleRow==null)
+                {
+                    await SendAsync(stream,s,1,34,Packets.Fail(7),"title-rejected34");
+                    break;
+                }
+                ApplyTicketRow(s,titleRow);
+                uint titleExp = await GrantQuestRewardsAsync(stream,s,item4,rewardChoice,skipItems:true);
+                await SendQuestSettlementAsync(stream,s,item4,titleExp,"title34","title561","title342");
+                await SendTitleBookAsync(stream,s,"title358");
+                await SendAsync(stream,s,0,21,Packets.QuestList(s.Selected.Level,QuestCatalog.Available(s.Selected)),"title21");
+                break;
             }
             if(item4==CharStore.EnlightenmentQuest){await FinishEnlightenmentScrollAsync(stream,s,body);break;}
             if(AwakeningDialogue.Handles(item4)){await FinishRoyDialogueAsync(stream,s,item4,body);break;}
@@ -4162,7 +4178,8 @@ public sealed partial class GameServer
             }
             if(s.Selected!=null && !Packets.IsExtendedFriend(s.MapId,sid) && TryGetRoomMonsterFor(s,(ushort)sid,out var dropMonster,out _,out _)) {
                 var drops=_store.GrantQuestCollections(s.Selected,s.DungeonId,s.DungeonDifficulty,dropMonster,
-                    growthActive: PremiumActive(s, PremiumContracts.GrowthType, DateTimeOffset.UtcNow.ToUnixTimeSeconds()));
+                    growthActive: PremiumActive(s, PremiumContracts.GrowthType, DateTimeOffset.UtcNow.ToUnixTimeSeconds()),
+                    helperActive: PremiumActive(s, PremiumContracts.ServiceKey(PremiumContracts.QuestHelperSlot), DateTimeOffset.UtcNow.ToUnixTimeSeconds()));
                 if(drops.Row!=null && drops.Updates.Count>0) {
                     s.Selected=drops.Row;
                     foreach(var change in drops.Updates)await SendAsync(stream,s,0,14,Packets.UpdateItem14(change.Slot,change.Item,change.Count),"quest-collection-drop14");
