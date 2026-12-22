@@ -1,0 +1,6 @@
+# upstream: https://github.com/zmbksyyr/dnf60-a4.git
+# rewritten_to: 60/dnf60-a4/
+# command: git filter-repo --strip-blobs-bigger-than 20M --to-subdirectory-filter 60/dnf60-a4 --force
+# note: new=0000000000000000000000000000000000000000 means the commit became empty after stripping blobs >20MB and was dropped
+old                                      new
+9e32eb0f3f7bebe5f4cfc63ef07e8296cebc8582 74be12f671b2f0904c582ad6e307adbf37c5026d
