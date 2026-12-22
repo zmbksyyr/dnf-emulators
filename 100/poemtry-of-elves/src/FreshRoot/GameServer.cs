@@ -158,7 +158,7 @@ public sealed partial class GameServer
 						ushort op = tuple.Item2;
 						byte[] body = tuple.Item4;
                         session.EpicFrame++;
-                        session.EpicSequence = op is 160 or 510 or 549 or 780 or 1409 or 1411 or 1412 ? tuple.Item3 : null;
+                        session.EpicSequence = op is 80 or 1721 or 1722 or 1734 or 1738 or 1739 or 1740 or 1854 or 1855 or 1856 or 1923 or 1924 or 160 or 510 or 549 or 780 or 1409 or 1411 or 1412 ? tuple.Item3 : null;
 						_log.LogOp("C2S", "game", op, body.Length, "from=" + remote + " account=" + (session.Account ?? "-"));
 						await RefreshDailyFatigueAsync(stream,session);
                         TracePlayerInteraction(session, op, body);
@@ -1965,7 +1965,7 @@ public sealed partial class GameServer
            (itemCode!=0&&itemCode!=item.ItemId)||(summon?(s.Phase!="Dungeon"||s.SettlementStarted||s.DollExpires>now):s.Phase!="Town"))){
             await SendAsync(stream,s,1,44,Packets.Fail(20),"profession-invalid44");return;
         }
-        bool adjustment = item.ItemId is 490710935 or 490710936 or 490710937 or 490710940 or 2683241 || tool || bead || EnchantCatalog.Contains(item.ItemId) || TitleBeads.Supports(item.ItemId) || EquipmentAdjustments.Data.Value.Quality.ContainsKey(item.ItemId) || item.ItemId==490710296;
+        bool adjustment = EquipmentInheritance.Device(item.ItemId) || item.ItemId is 490710935 or 490710936 or 490710937 or 490710940 or 2683241 || tool || bead || EnchantCatalog.Contains(item.ItemId) || TitleBeads.Supports(item.ItemId) || EquipmentAdjustments.Data.Value.Quality.ContainsKey(item.ItemId) || item.ItemId==490710296;
 		long remaining = item.Count - (adjustment ? 0 : 1);
 		if(!adjustment){inv.RemoveAt(idx);if (remaining > 0) inv.Add((item.Slot, item.ItemId, remaining));}
 		var saved = summon ? _store.UseDoll(s.Selected,slot,template,now)
@@ -2680,6 +2680,18 @@ public sealed partial class GameServer
             await SendAsync(stream,s,1,op,Packets.Fail(7),"retired-quest");
             return;
         }
+        if (op is 80 or 1721 or 1722 or 1734 or 1738 or 1739 or 1740 or 1854 or 1855 or 1856 or 1923 or 1924)
+        {
+            var sequence=s.EpicSequence;
+            s.EpicSequence=null;
+            if (!CurrentPlayer(s) || s.Selected==null || IsDuelChannel(s) || EpicReplay(s,op,sequence))
+            {
+                if(op is 1923 or 1924)await SendPurgatoryError(stream,s,op);
+                else await SendAsync(stream,s,1,op,Packets.Fail(19),"gear-denied");
+                return;
+            }
+            RememberEpic(s,op,sequence);
+        }
 		switch (op)
 		{
         case 21: await HandleDaphneBuyAsync(stream,s,body);break;
@@ -2750,10 +2762,14 @@ public sealed partial class GameServer
             await StartExileAsync(stream,s,remote,body);break;
         case 1851:
             await StartBlackCrowAsync(stream,s,remote,body);break;
+        case 1721:await HandleEquipmentCarvingAsync(stream,s,body);break;
+        case 1722:await HandleEquipmentInheritanceAsync(stream,s,body);break;
+        case 1738: case 1739: case 1740: await HandleAmalgamationAsync(stream,s,op,body);break;
         case 1734:
             await HandleRemodelAsync(stream,s,body);break;
         case 1854:
             await HandleRandomChangeAbilityAsync(stream,s,body);break;
+        case 1856: await HandleLightUpgradeAsync(stream,s,body);break;
         case 1855:
             await HandleSetChangeAbilityAsync(stream,s,body);break;
         case 1923:

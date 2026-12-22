@@ -368,30 +368,89 @@ public sealed partial class GameServer
     //   9 字节: [0] List (0 背包 / 3 穿戴), [1-2] Slot U16 LE,
     //   [3-6] Item U32 LE (非 0), [7-8] MaterialSlot U16 LE; List==0 时 Slot != MaterialSlot.
     //   失败回 Fail(19) = [0,19,0]; 成功分不爆 27 字节 / 爆 28+N*10 字节.
-    // STUB: 只做线格式解析 + 校验, 一律 Fail(19). 原因: 规则表
-    // etc/upgrade_remodel.etc 是 PVF 数据 (本仓库 grep "remodel" 0 命中),
-    // 且服务端没有装备原始字节存储 (模型只有 (EquipSlot, ItemId),
-    // S100 的 raw byte 10/11/19 无处存放). 有表 + 有存储后才能真做.
-    private async Task HandleRemodelAsync(Stream stream, GameSession s, byte[] body)
+    private async Task ActivityFeedbackAsync(Stream stream,GameSession s,string message) =>
+        await SendAsync(stream,s,0,488,CrystalNotice488(message),"gear-feedback");
+    private bool AtKiri(GameSession s,CharRow row) =>
+        s.Phase=="Town" && s.Town==39 && s.Area==0 &&
+        s.SpecialRunKind==0 && s.SpecialRunPartyId==0 && !IsAnyRaidChannel(s) &&
+        row.Level>=17 && QuestCatalog.EffectiveCompleted(row).Contains(3156u) &&
+        Math.Abs((long)s.X-2701)<=180 && Math.Abs((long)s.Y-156)<=100;
+    private async Task HandleRemodelAsync(Stream stream,GameSession s,byte[] body)
     {
-        if (body.Length != 9)
+        var before=s.Selected;
+        string reason="请在赫顿玛尔凯丽处选择可改造的装备。";
+        if (body.Length!=9 || before==null || !CurrentPlayer(s) || !AtKiri(s,before))
         {
-            await SendAsync(stream, s, 1, 1734, Packets.Fail(19), "remodel-length1734");
-            _log.Write($"DIAG remodel-request-length id={s.Selected?.Id} len={body.Length}");
+            await SendAsync(stream,s,1,1734,Packets.Fail(19),"remodel-location1734");
+            if (before!=null) await ActivityFeedbackAsync(stream,s,reason);
             return;
         }
-        byte list = body[0];
-        ushort slot = BitConverter.ToUInt16(body, 1);
-        uint item = BitConverter.ToUInt32(body, 3);
-        ushort materialSlot = BitConverter.ToUInt16(body, 7);
-        bool shapeOk = list is 0 or 3 && item != 0 && (list != 0 || slot != materialSlot);
-        if (!shapeOk)
+        byte list=body[0];
+        ushort slot=BitConverter.ToUInt16(body,1);
+        uint item=BitConverter.ToUInt32(body,3);
+        ushort material=BitConverter.ToUInt16(body,7);
+        var last=s.LastRemodel;
+        if (last.Until>Environment.TickCount64 && last.Character==before.Id && last.List==list &&
+            last.Slot==slot && last.Item==item && last.Material==material)
         {
-            await SendAsync(stream, s, 1, 1734, Packets.Fail(19), "remodel-shape1734");
-            _log.Write($"DIAG remodel-request-shape id={s.Selected?.Id} list={list} slot={slot} item={item} materialSlot={materialSlot}");
+            await SendAsync(stream,s,1,1734,Packets.Fail(19),"remodel-repeat1734");
             return;
         }
-        await SendAsync(stream, s, 1, 1734, Packets.Fail(19), "remodel-unavailable1734");
-        _log.Write($"DIAG remodel-table-missing id={s.Selected?.Id} list={list} slot={slot} item={item} materialSlot={materialSlot} (upgrade_remodel.etc + equipment raw bytes not available)");
+        CharStore.CraftOutcome result;
+        try
+        {
+            result=_store.RemodelProduct(before,list,slot,item,material,out reason);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or System.Text.Json.JsonException or
+                                   OverflowException or FormatException)
+        {
+            result=null;
+            reason="装备数据有变化，请重新放入。";
+        }
+        if (result==null)
+        {
+            await SendAsync(stream,s,1,1734,Packets.Fail(19),"remodel-denied1734");
+            await ActivityFeedbackAsync(stream,s,reason+" 未扣除材料和金币。");
+            return;
+        }
+        s.PendingChangeAbility=null;
+        ApplyTicketRow(s,result.Row);
+        var ack=new System.Collections.Generic.List<byte>{1,2};
+        Wire.PutU16(ack,material);
+        Wire.PutU32(ack,(uint)result.Remaining);
+        Wire.PutU16(ack,ushort.MaxValue);
+        ack.Add(0);
+        ack.Add(result.Previous);
+        ack.Add(result.Result);
+        ack.Add((byte)result.State.Upgrade);
+        ack.Add(list);
+        Wire.PutU16(ack,slot);
+        Wire.PutU16(ack,ushort.MaxValue);
+        if (result.Result==3)
+        {
+            ack.Add((byte)result.Returns.Count);
+            foreach (var grant in result.Returns)
+            {
+                Wire.PutU16(ack,grant.Slot);
+                Wire.PutU32(ack,grant.Item);
+                Wire.PutU32(ack,grant.Count);
+            }
+        }
+        Wire.PutU16(ack,ushort.MaxValue);
+        Wire.PutU32(ack,0);
+        ack.AddRange(new byte[2]);
+        await SendAsync(stream,s,1,1734,ack.ToArray(),"remodel1734");
+        await SendCraftChangesAsync(stream,s,before);
+        if (list==3)
+        {
+            if (result.Result!=3)
+                await SendAsync(stream,s,0,14,Packets.WornUpdate14(slot,CharStore.InternalSlotForActorSlot(slot),item,
+                    CharStore.GetUnsealed(result.Row),CharStore.GetDurability(result.Row)),"remodel-worn14");
+            await SendAsync(stream,s,0,2,TownUserInfo549For(s),"remodel-worn2");
+        }
+        await SendAsync(stream,s,0,14,Packets.GoldWallet14((uint)CharStore.GetGold(s.Selected)),"remodel-gold14");
+        // Commands are dispatched serially. Start the repeat guard after the
+        // last write so a slow inventory refresh cannot admit a queued click.
+        s.LastRemodel=(before.Id,list,slot,item,material,Environment.TickCount64+900);
     }
 }

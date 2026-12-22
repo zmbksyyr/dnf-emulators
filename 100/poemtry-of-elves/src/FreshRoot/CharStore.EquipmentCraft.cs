@@ -9,7 +9,19 @@ public sealed partial class CharStore {
  // 这里只登记服务端会发放的几种。`fixed` 表示成功后把强化等级直接设为 <等级>（覆盖原强化等级），
  // 失败则保持不变。这几种券都没有 [check usable itemlevel] 等级限制。
  public static readonly System.Collections.ObjectModel.ReadOnlyDictionary<long,(int Level,int Percent)> ReinforceTickets=new(new Dictionary<long,(int,int)>{{10305815L,(10,100)},{10316114L,(10,90)},{10316123L,(10,10)}});
- public sealed record CraftState(long Item,int Type=0,int Value=0,int Upgrade=0,uint Quality=0,string Myth="",string Gems="",uint[] Emblems=null,uint EnchantCard=0,uint TitleRoll=0,int Forge=0,ushort TitleTable=0,ushort TitleOption=0);
+ public sealed record CraftState(long Item,int Type=0,int Value=0,int Upgrade=0,uint Quality=0,string Myth="",string Gems="",uint[] Emblems=null,uint EnchantCard=0,uint TitleRoll=0,int Forge=0,ushort TitleTable=0,ushort TitleOption=0,
+    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool Inherited=false,
+    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] FusionPart Fusion=null,
+    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool BoundByWear=false,
+    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] byte EnchantStage=0,
+    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool NoDisassembly=false,
+    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool NoEpicExchange=false,
+    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] long GrowthUntil=0,
+    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] byte PrivilegeLease=0,
+    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool PurifiedSoul=false,
+    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] int Reinforce11=0,
+    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] int Reinforce12=0);
+ public sealed record FusionPart(uint Item,CraftState Source,int? Durability,string Unsealed,string Options);
  public static Dictionary<int,CraftState> GetCraftState(CharRow row){if(row==null)return new();var values=JsonNode.Parse(row.StateJson)?["equipment_craft"]?.Deserialize<Dictionary<int,CraftState>>()??new();
  foreach(var (key,c) in values.ToArray())if(c.TitleRoll!=0)values[key]=c with{TitleTable=(ushort)c.TitleRoll,TitleOption=(ushort)(c.TitleRoll>>16),TitleRoll=0};
  return values;}
@@ -21,7 +33,7 @@ public sealed partial class CharStore {
  public CraftOutcome UseAmplifyBook(CharRow expected,byte action,int targetSlot,uint targetItem,int bookSlot,uint bookItem,byte choice){
   var cfg=EquipmentCraftCatalog.Data.Value;if(expected==null||!cfg.Books.TryGetValue(bookItem,out var rule)||action!=rule[0])return null;
   var inv=GetInventory(expected);if(!inv.Any(i=>i.Slot==targetSlot&&i.ItemId==targetItem&&i.Count==1)||EquipmentMetadata.Level(targetItem)<55||EquipmentMetadata.Rarity(targetItem)<2||WornSlotForEquipment(targetItem) is <11 or 17 or >23)return null;
-  var states=GetCraftState(expected);var old=states.GetValueOrDefault(targetSlot)??new CraftState(targetItem);if(old.Item!=targetItem)old=new(targetItem);
+  var states=GetCraftState(expected);var old=states.GetValueOrDefault(targetSlot)??new CraftState(targetItem);if(old.Item!=targetItem || RemodelCN.CanRemodel(targetItem) || !GearSlotsOpen(expected,targetSlot,bookSlot))return null;
   if(action==0&&(old.Type!=0||old.Upgrade!=0)||action==1&&(old.Type is <1 or >4||old.Upgrade>rule[3]))return null;
   int type=rule[1]==5?choice:rule[1]==6?System.Security.Cryptography.RandomNumberGenerator.GetInt32(1,5):rule[1];if(type is <1 or >4||type==old.Type)return null;
   if(rule[1] is >=1 and <=4&&choice!=0&&choice!=type)return null;
@@ -37,7 +49,7 @@ public sealed partial class CharStore {
    rule=(ticket[3],ticket[4]);
   }
   if(EquipmentMetadata.Level(targetItem)<=0||WornSlotForEquipment(targetItem) is <11 or 17 or >23)return null;
-  var states=GetCraftState(expected);var old=states.GetValueOrDefault(key)??new CraftState(targetItem);if(old.Item!=targetItem)old=new(targetItem);
+  var states=GetCraftState(expected);var old=states.GetValueOrDefault(key)??new CraftState(targetItem);if(old.Item!=targetItem || RemodelCN.CanRemodel(targetItem) || !GearSlotsOpen(expected,key,materialSlot))return null;
   // Do not amplify, overwrite cursed equipment or downgrade existing upgrades.
   if(old.Type!=0 || old.Upgrade>=rule.Level)return null;
   if(!ConsumeCraft(inv,materialSlot,material.ItemId,1))return null;
@@ -46,7 +58,7 @@ public sealed partial class CharStore {
   var row=CommitCharacterState(expected,WithCraftState(WithInventory(expected.StateJson,inv),states));return row==null?null:new(row,materialSlot,inv.Where(i=>i.Slot==materialSlot).Sum(i=>i.Count),targetSlot,next,(byte)old.Upgrade,success?(byte)0:(byte)1,null);
  }
  public CraftOutcome PurifyEquipment(CharRow expected,int targetSlot,uint targetItem,int materialSlot){
-  var inv=GetInventory(expected);if(!inv.Any(i=>i.Slot==targetSlot&&i.ItemId==targetItem&&i.Count==1))return null;var states=GetCraftState(expected);var old=states.GetValueOrDefault(targetSlot);if(old==null||old.Item!=targetItem||old.Type is <129 or >132)return null;
+  var inv=GetInventory(expected);if(!inv.Any(i=>i.Slot==targetSlot&&i.ItemId==targetItem&&i.Count==1))return null;var states=GetCraftState(expected);var old=states.GetValueOrDefault(targetSlot);if(!GearSlotsOpen(expected,targetSlot,materialSlot)||old==null||old.Item!=targetItem||old.Type is <129 or >132)return null;
   var material=inv.FirstOrDefault(i=>i.Slot==materialSlot);if(!EquipmentCraftCatalog.Data.Value.Purify.TryGetValue(material.ItemId,out int count)||!ConsumeCraft(inv,materialSlot,material.ItemId,count))return null;
   var next=old with{Type=old.Type&127};states[targetSlot]=next;var row=CommitCharacterState(expected,WithCraftState(WithInventory(expected.StateJson,inv),states));return row==null?null:new(row,materialSlot,inv.Where(i=>i.Slot==materialSlot).Sum(i=>i.Count),targetSlot,next);
  }
@@ -54,7 +66,7 @@ public sealed partial class CharStore {
  public CraftOutcome AmplifyEquipment(CharRow expected,byte method,byte list,int targetSlot,uint targetItem,int materialSlot,int protection=-1){
   if(expected==null||list is not (0 or 3))return null;int internalSlot=list==3?InternalSlotForActorSlot(targetSlot):targetSlot;int key=list==3?65536+internalSlot:targetSlot;
   var inv=GetInventory(expected);bool exists=list==0?inv.Any(i=>i.Slot==targetSlot&&i.ItemId==targetItem&&i.Count==1):GetEquipment(expected).Any(i=>i.EquipSlot==internalSlot&&i.ItemId==targetItem);if(!exists)return null;
-  var states=GetCraftState(expected);var old=states.GetValueOrDefault(key)??new CraftState(targetItem);if(old.Item!=targetItem)old=new(targetItem);if(method>1||old.Upgrade>=31||old.Upgrade<0||(method==1?old.Type is <1 or >4:old.Type!=0))return null;
+  var states=GetCraftState(expected);var old=states.GetValueOrDefault(key)??new CraftState(targetItem);if(old.Item!=targetItem || RemodelCN.CanRemodel(targetItem) || !GearSlotsOpen(expected,key,materialSlot,protection))return null;if(method>1||old.Upgrade>=31||old.Upgrade<0||(method==1?old.Type is <1 or >4:old.Type!=0))return null;
   var normal=PortableCraft.Rules.Value;
   int equipLevel=EquipmentMetadata.Level(targetItem);
   if(WornSlotForEquipment(targetItem) is <11 or >23 || equipLevel is <1 or >100)return null;
@@ -73,8 +85,11 @@ public sealed partial class CharStore {
    }else{
    if(gold<=0||GetGold(expected)<gold)return null;
    uint item=(uint)rule[14];int count=(int)rule[15];if(materialSlot>=0&&material.ItemId!=item)return null;if(inv.Where(i=>i.ItemId==item).Sum(i=>i.Count)<count)return null;
-   int left=count;foreach(var m in inv.Where(i=>i.ItemId==item).OrderBy(i=>i.Slot==materialSlot?0:1).ThenBy(i=>i.Slot).ToArray()){int n=(int)Math.Min(left,m.Count);ConsumeCraft(inv,m.Slot,item,n);left-=n;if(left==0)break;}
+   var locks=JsonNode.Parse(expected.StateJson).AsObject();
+   int left=count;foreach(var m in inv.Where(i=>i.ItemId==item && !EpicLocked(locks,i.Slot)).OrderBy(i=>i.Slot==materialSlot?0:1).ThenBy(i=>i.Slot).ToArray()){int n=(int)Math.Min(left,m.Count);if(n<=0 || !ConsumeCraft(inv,m.Slot,item,n))return null;left-=n;if(left==0)break;}if(left!=0)return null;
    }
+   if(protection==-1 && rule[slot==11?10:12]==3 &&
+      (old.Fusion!=null || old.NoDisassembly || ProjectSkillSwitch(expected).Rows.Any(x=>x.List==list && x.Slot==targetSlot)))return null;
    if(protection!=-1&&rule[slot==11?10:12]!=3)return null;
    if(old.Upgrade>=10&&protection==-1){int empty=0;foreach(uint r in new uint[]{3243,3244})if(inv.All(i=>i.ItemId!=r)){var range=CategoryRange(r);if(FirstFreeSlot(inv.Select(i=>i.Slot).ToHashSet(),range.Start,range.End)<0)return null;empty++;}if(empty>0){var range=CategoryRange(3243);if(Enumerable.Range(range.Start,range.End-range.Start+1).Count(i=>inv.All(x=>x.Slot!=i))<empty)return null;}}
    bool weapon=slot==11;int failure=(int)rule[weapon?8:9];bool success=System.Security.Cryptography.RandomNumberGenerator.GetInt32(100000)>=failure;if(success)nextLevel++;
@@ -89,6 +104,8 @@ public sealed partial class CharStore {
    int attempted=old.Upgrade+1;float weight=rarityWeight(EquipmentMetadata.Rarity(targetItem));int quantity=(int)((attempted-10)*(attempted-10)*weight);
    if(attempted>10&&quantity>0)foreach(uint item in new uint[]{3243,3244}){int at=inv.FindIndex(i=>i.ItemId==item);int slot;if(at>=0){var m=inv[at];slot=m.Slot;inv[at]=(slot,item,m.Count+quantity);}else{var range=CategoryRange(item);slot=FirstFreeSlot(inv.Select(i=>i.Slot).ToHashSet(),range.Start,range.End);if(slot<0)return null;inv.Add((slot,item,quantity));}returns.Add(((ushort)slot,item,(uint)quantity));}
   }
-  string state=WithGold(WithCraftState(WithInventory(WithEquipment(expected.StateJson,equipment),inv),states),GetGold(expected)-gold);var saved=CommitCharacterState(expected,state);return saved==null?null:new(saved,materialSlot,inv.Where(i=>i.Slot==materialSlot).Sum(i=>i.Count),targetSlot,next,(byte)old.Upgrade,result,returns);
+  var root=JsonNode.Parse(expected.StateJson).AsObject();
+  if(destroyed)ClearBagPosition(root,expected,key,false);
+  string state=WithGold(WithCraftState(WithInventory(WithEquipment(root.ToJsonString(),equipment),inv),states),GetGold(expected)-gold);var saved=CommitCharacterState(expected,state);return saved==null?null:new(saved,materialSlot,inv.Where(i=>i.Slot==materialSlot).Sum(i=>i.Count),targetSlot,next,(byte)old.Upgrade,result,returns);
  }
 }
