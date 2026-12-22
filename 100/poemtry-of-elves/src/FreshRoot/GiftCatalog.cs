@@ -175,6 +175,12 @@ public static partial class GiftCatalog
         var medalGrants=new List<(long Item,long Count)>();var medalBag=CharStore.GetMedals(row);
         foreach(var reward in rewards)
         {
+            if(EpicPieceCN.SelectBox(source.ItemId))
+            {
+                if(reward.Kind!="stackable" || !EpicPieceCN.ValidGift(source.ItemId,reward.Item,reward.Count))
+                    throw new InvalidDataException("Invalid epic piece selection");
+                continue;
+            }
                         if(reward.Kind=="premium" || reward.Item==CharStore.HappyTokenItem)continue;
                         if(reward.Kind is "talisman" or "rune")
                         {
