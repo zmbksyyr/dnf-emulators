@@ -7,11 +7,12 @@ using Db=Serve100.Infrastructure.Storage.NativeSaveExport.Database;
 
 namespace Serve100.Infrastructure.Storage;
 
-// 活动 2585（wise_dnf_life）和 143（spec_event）的账号进度，字段名与成品服存档一致。
+// 活动 2585（wise_dnf_life）和 143（spec_event）的账号进度，字段名与成品服存档一致；
+// 2615（weekly_mission）没有成品服存档，字段名自定。
 // 只改写本文件负责的字段，其余键原样保留。
-public sealed partial class SqliteStateStore:ILocalWiseDnfLifeStore,ILocalFissureWatcherStore
+public sealed partial class SqliteStateStore:ILocalWiseDnfLifeStore,ILocalFissureWatcherStore,ILocalWeeklyMissionStore
 {
-    private const string WiseDomain="wise_dnf_life",FissureDomain="spec_event";
+    private const string WiseDomain="wise_dnf_life",FissureDomain="spec_event",WeeklyDomain="weekly_mission";
     private ILocalActivityCatalog? _activityCatalog;
     public void BindActivityCatalog(ILocalActivityCatalog catalog)=>_activityCatalog=catalog;
 
@@ -19,6 +20,8 @@ public sealed partial class SqliteStateStore:ILocalWiseDnfLifeStore,ILocalFissur
         =>ReadActivityAsync(account,ReadWise,token);
     public Task<LocalFissureWatcherState> ReadFissureWatcherAsync(LocalAccountSnapshot account,CancellationToken token)
         =>ReadActivityAsync(account,(sql,uid,_)=>ReadFissure(sql,uid),token);
+    public Task<LocalWeeklyMissionState> ReadWeeklyMissionAsync(LocalAccountSnapshot account,CancellationToken token)
+        =>ReadActivityAsync(account,(sql,uid,_)=>ReadWeekly(sql,uid),token);
     private async Task<T> ReadActivityAsync<T>(LocalAccountSnapshot account,Func<Db,long,LocalAccountSnapshot,T> read,CancellationToken token)
     {
         if(_playersRoot==null)throw new InvalidDataException("Activities require a players database");
@@ -65,6 +68,10 @@ public sealed partial class SqliteStateStore:ILocalWiseDnfLifeStore,ILocalFissur
         LocalAssetsSnapshot after,LocalFissureWatcherPlan plan,CancellationToken token)
         =>_playersRoot==null?throw new InvalidDataException("Activities require a players database")
             :PrepareGameplayChangeCore(account,before,account.Selected!,after,null,token,fissure:plan);
+    public ValueTask<IPreparedLocalAssetsWrite> PrepareWeeklyMissionAsync(LocalAccountSnapshot account,LocalAssetsSnapshot before,
+        LocalCharacter character,LocalAssetsSnapshot after,LocalWeeklyMissionPlan plan,CancellationToken token)
+        =>_playersRoot==null?throw new InvalidDataException("Activities require a players database")
+            :PrepareGameplayChangeCore(account,before,character,after,null,token,weekly:plan);
 
     // 进度跟随玩法改动同一事务写入。文档损坏时只放弃活动进度，不能挡住玩法存档。
     private void ApplyActivityFacts(SqliteConnection db,SqliteTransaction tx,LocalAccountSnapshot current,ImmutableArray<LocalActivityFact> facts)
@@ -77,8 +84,10 @@ public sealed partial class SqliteStateStore:ILocalWiseDnfLifeStore,ILocalFissur
             var state=ReadWise(sql,uid,current);
             WriteWise(sql,uid,LocalWiseDnfLifeRules.Apply(state,facts));
         });
-        if(!facts.Any(LocalFissureWatcherRules.Counts))return;
-        IgnoreDamaged(()=>WriteFissure(sql,uid,LocalFissureWatcherRules.Apply(ReadFissure(sql,uid),facts)));
+        if(facts.Any(LocalFissureWatcherRules.Counts))
+            IgnoreDamaged(()=>WriteFissure(sql,uid,LocalFissureWatcherRules.Apply(ReadFissure(sql,uid),facts)));
+        if(facts.Any(LocalWeeklyMissionRules.Counts))
+            IgnoreDamaged(()=>WriteWeekly(sql,uid,LocalWeeklyMissionRules.Apply(ReadWeekly(sql,uid),facts)));
     }
     private void ChangeActivitySession(SqliteConnection db,SqliteTransaction tx,LocalAccountSnapshot account,bool start)
     {
@@ -95,7 +104,9 @@ public sealed partial class SqliteStateStore:ILocalWiseDnfLifeStore,ILocalFissur
             else doc.Remove("S9Online");
             WriteActivityDocument(sql,uid,WiseDomain,doc);
         });
-        if(start)IgnoreDamaged(()=>WriteFissure(sql,uid,ReadFissure(sql,uid)));
+        if(!start)return;
+        IgnoreDamaged(()=>WriteFissure(sql,uid,ReadFissure(sql,uid)));
+        IgnoreDamaged(()=>WriteWeekly(sql,uid,ReadWeekly(sql,uid)));
     }
     private static void IgnoreDamaged(Action action)
     {
@@ -200,6 +211,42 @@ public sealed partial class SqliteStateStore:ILocalWiseDnfLifeStore,ILocalFissur
         doc["Progress"]=new JsonObject(state.Progress.Select(row=>KeyValuePair.Create(row.Key.ToString(),(JsonNode?)row.Value)));
         doc["Claimed"]=new JsonArray(state.Claimed.Select(id=>(JsonNode?)JsonValue.Create(id)).ToArray());
         WriteActivityDocument(sql,uid,FissureDomain,doc);
+    }
+
+    private LocalWeeklyMissionState ReadWeekly(Db sql,long uid)
+    {
+        string? raw=AdventureDoc(sql,uid,WeeklyDomain);
+        var doc=ActivityDocument(raw);
+        var state=Parse(()=>
+        {
+            var result=new LocalWeeklyMissionState
+            {
+                Week=Number(doc,"Week"),LoginDay=Number(doc,"LoginDay"),Version=Version(uid,raw),
+                Progress=(doc["Progress"] as JsonObject??[]).ToImmutableSortedDictionary(row=>int.Parse(row.Key),row=>row.Value!.GetValue<int>()),
+                Claimers=(doc["Claimers"] as JsonArray??[]).Select(row=>new LocalWeeklyMissionClaimer(row!["Character"]!.GetValue<ushort>(),
+                    row["Name"]!.GetValue<string>(),row["Grades"]!.GetValue<byte>())).ToImmutableArray()
+            };
+            LocalWeeklyMissionRules.Validate(result);
+            return result;
+        },WeeklyDomain);
+        return LocalWeeklyMissionRules.Visit(state,OnlineClock.GetUtcNow());
+    }
+    private static void SaveWeekly(SqliteConnection db,SqliteTransaction tx,LocalAccountSnapshot current,LocalWeeklyMissionPlan plan)
+    {
+        var sql=new Db(db,tx);
+        long uid=AdventureUid(sql,current.Account);
+        if(Version(uid,AdventureDoc(sql,uid,WeeklyDomain))!=plan.Before.Version)throw new LocalEntryLeaseException();
+        WriteWeekly(sql,uid,plan.After);
+    }
+    private static void WriteWeekly(Db sql,long uid,LocalWeeklyMissionState state)
+    {
+        LocalWeeklyMissionRules.Validate(state);
+        var doc=ActivityDocument(AdventureDoc(sql,uid,WeeklyDomain));
+        doc["Week"]=state.Week;doc["LoginDay"]=state.LoginDay;
+        doc["Progress"]=new JsonObject(state.Progress.Select(row=>KeyValuePair.Create(row.Key.ToString(),(JsonNode?)row.Value)));
+        doc["Claimers"]=new JsonArray(state.Claimers.Select(row=>(JsonNode?)new JsonObject
+            {["Character"]=row.Character,["Name"]=row.Name,["Grades"]=row.Grades}).ToArray());
+        WriteActivityDocument(sql,uid,WeeklyDomain,doc);
     }
 
     private static JsonObject ActivityDocument(string? raw)

@@ -286,7 +286,8 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
         LocalItemProtectionTarget? itemProtection=null,ImmutableArray<LocalWeiyangCompass> compassImport=default,
         LocalMiningState? mining=null,LocalDungeonState? sirocoReturn=null,LocalWeiyangChange? weiyangChange=null,
         LocalTalismanChange? talismanChange=null,Guid expertEnchanted=default,
-        LocalEquipmentDisassemblyPlan? disassembly=null,LocalWiseDnfLifePlan? wise=null,LocalFissureWatcherPlan? fissure=null)
+        LocalEquipmentDisassemblyPlan? disassembly=null,LocalWiseDnfLifePlan? wise=null,LocalFissureWatcherPlan? fissure=null,
+        LocalWeeklyMissionPlan? weekly=null)
     {
         LocalAssetsRules.Validate(before,expected);
         if(disassembly is not null)LocalEquipmentDisassemblyRules.ValidatePlan(expected,before,disassembly);
@@ -506,6 +507,7 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
             if(periodConnection is not null)SavePeriodConnection(db,transaction,current,periodConnection);
             if(wise is not null)SaveWise(db,transaction,current,wise);
             if(fissure is not null)SaveFissure(db,transaction,current,fissure);
+            if(weekly is not null)SaveWeekly(db,transaction,current,weekly);
             ApplyActivityFacts(db,transaction,current,activityFacts);
             if(mining is not null)SaveMining(db,transaction,current,mining);
             if(weiyangChange is not null)WriteWeiyangRows(db,transaction,current,weiyangChange);
