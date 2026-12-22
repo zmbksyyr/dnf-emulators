@@ -2540,7 +2540,7 @@ public sealed partial class GameServer
 		await SendAsync(stream, s, 0, 86, array2, "town-86");
 		await SendAsync(stream, s, 0, 251, S100LogBytes.Town251.ToArray(), "town-251");
 		await SendSkinStorageSyncAsync(stream, s, "town");
-		await SendAsync(stream, s, 0, 19, Packets.SkillInfoTown(AvailableSp(s, s.Selected?.Level ?? 1), SkillList(s), AvailableTp(s)), "town-skill19");
+		await SendAsync(stream, s, 0, 19, SkillInfoFor(s, true, AvailableSp(s, s.Selected?.Level ?? 1), AvailableTp(s)), "town-skill19");
 		await SendAsync(stream, s, 0, 120, S100LogBytes.TownOp120Noti.ToArray(), "town-noti120");
 		await SendSkillSwitchAsync(stream, s, "town-1361");
 		await SendAsync(stream, s, 0, 172, S100LogBytes.Town172.ToArray(), "town-172");

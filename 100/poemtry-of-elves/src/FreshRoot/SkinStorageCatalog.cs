@@ -1,3 +1,4 @@
+#nullable enable annotations
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -49,6 +50,9 @@ public sealed class CharacterSkinState
 
 public sealed class AccountSkinState
 {
+    // Not serialized. A missing snapshot and a failed read are distinct.
+    internal string? LoadedFor;
+    internal byte[]? Original;
     public List<OwnedSkinEntry> Owned { get; set; } = new();
     public List<EmoticonShortcutEntry> EmoticonShortcuts { get; set; } = new();
 }

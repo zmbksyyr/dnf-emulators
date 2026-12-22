@@ -150,7 +150,7 @@ public sealed partial class GameServer
                 await Reject(20, $"already-owned-account-{item.ItemId}");
                 return;
             }
-            accountState = new AccountSkinState { Owned = merged, EmoticonShortcuts = accountState.EmoticonShortcuts };
+            accountState.Owned = merged;
         }
         else
         {
@@ -314,7 +314,7 @@ public sealed partial class GameServer
         }
         var weapon = inventory[weaponIndex];
         uint weaponId = (uint)weapon.ItemId;
-        if (!catalog.IsWeaponCandidate(weaponId) || CharStore.WornSlotForEquipment(weapon.ItemId) != 11)
+        if (weapon.Count != 1 || inventory.Count(i => i.Slot == itemSlot) != 1 || !catalog.IsWeaponCandidate(weaponId) || CharStore.WornSlotForEquipment(weapon.ItemId) != 11)
         {
             await Reject(101, $"not-weapon-{weapon.ItemId}");
             return;
@@ -337,7 +337,7 @@ public sealed partial class GameServer
                 await Reject(20, $"already-owned-account-{weaponId}");
                 return;
             }
-            accountState = new AccountSkinState { Owned = merged, EmoticonShortcuts = accountState.EmoticonShortcuts };
+            accountState.Owned = merged;
         }
         else
         {
@@ -351,8 +351,7 @@ public sealed partial class GameServer
         charState.RecentAdded = SkinStorageRules.AppendRecentAdded(charState.RecentAdded, SkinStorageRules.TypeWeaponSkin, granted);
 
         var nextInventory = inventory.Select(x => x).ToList();
-        if (weapon.Count > 1) nextInventory[weaponIndex] = (weapon.Slot, weapon.ItemId, weapon.Count - 1);
-        else nextInventory.RemoveAt(weaponIndex);
+        nextInventory.RemoveAt(weaponIndex);
         uint remainingMaterial = materialCount;
         foreach (int matSlot in inventory
             .Where(i => i.ItemId == materialId && i.Count > 0 && i.Slot != itemSlot)
@@ -372,8 +371,7 @@ public sealed partial class GameServer
             await Reject(104, $"missing-material-{materialId}-x{remainingMaterial}");
             return;
         }
-        string nextState = CharStore.WithInventoryState(row.StateJson, nextInventory);
-        if (!nextInventory.Any(x => x.Slot == itemSlot)) nextState = CharStore.WithoutDurability(nextState, itemSlot);
+        string nextState = CharStore.ConsumeSkinWeapon(row, nextInventory, itemSlot);
         nextState = CharStore.WithCharSkinState(nextState, charState);
         var saved = _store.CommitSkinChange(row, nextState, isAccount ? s.Account : null, isAccount ? accountState : null);
         if (saved == null)

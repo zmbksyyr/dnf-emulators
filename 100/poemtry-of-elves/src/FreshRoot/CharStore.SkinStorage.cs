@@ -1,3 +1,4 @@
+#nullable enable annotations
 using System;
 using System.Collections.Generic;
 using System.Data.Common;
@@ -34,58 +35,72 @@ public sealed partial class CharStore
     public static string WithInventoryState(string stateJson, List<(int Slot, long ItemId, long Count)> items)
         => WithInventory(stateJson, items);
 
-    public static string WithCharSkinState(string stateJson, CharacterSkinState state)    {
+    public static string WithCharSkinState(string stateJson, CharacterSkinState state)
+    {
+        var root = JsonNode.Parse(stateJson)!.AsObject();
+        root[SkinStorageStateKey] = JsonSerializer.SerializeToNode(state);
+        return root.ToJsonString();
+    }
 
-        try
-        {
-            var root = JsonNode.Parse(stateJson)?.AsObject() ?? new JsonObject();
-            root[SkinStorageStateKey] = JsonSerializer.SerializeToNode(state);
-            return root.ToJsonString();
-        }
-        catch
-        {
-            return stateJson;
-        }
+    internal static string ConsumeSkinWeapon(CharRow row, List<(int Slot, long ItemId, long Count)> bag, int slot)
+    {
+        var state = WithoutChangeAbility(WithoutDurability(WithoutUnsealed(row.StateJson, slot), slot), slot);
+        var craft = GetCraftState(row);
+        if (craft.Remove(slot)) state = WithCraftState(state, craft);
+        return WithInventory(state, bag);
     }
 
     public AccountSkinState GetAccountSkinState(string accountId)
     {
-        long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-        AccountSkinState? state = null;
-        bool loaded = false;
-        if (PostgresUp && !string.IsNullOrEmpty(accountId))
+        try
         {
-            try
+            byte[]? original = null;
+            if (PostgresUp)
             {
                 using var connection = new NpgsqlConnection(_cfg.ConnectionString);
-                ((DbConnection)connection).Open();
+                connection.Open();
                 using var query = new NpgsqlCommand(
                     "SELECT body FROM settings WHERE account_id=@a AND kind=" + AccountSkinSettingsKind, connection);
                 query.Parameters.AddWithValue("a", accountId);
-                if (((DbCommand)query).ExecuteScalar() is byte[] bytes && bytes.Length > 0)
-                    state = JsonSerializer.Deserialize<AccountSkinState>(bytes);
-                loaded = true;
+                original = (byte[]?)query.ExecuteScalar();
             }
-            catch (Exception ex)
+            else
             {
-                _log.Write("DIAG skin-account-load failed: " + ex.Message);
+                lock (_gate)
+                    if (_file.AccountSkinStorage.TryGetValue(accountId, out var raw))
+                        original = System.Text.Encoding.UTF8.GetBytes(raw);
             }
+            var rawState = original == null ? new AccountSkinState() :
+                JsonSerializer.Deserialize<AccountSkinState>(original) ?? throw new InvalidDataException("empty skin data");
+            var state = SkinStorageRules.NormalizeAccount(rawState, DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+            state.LoadedFor = accountId;
+            state.Original = original;
+            return state;
         }
-        if (!loaded)
+        catch (Exception ex)
         {
-            string? raw;
-            lock (_gate)
-            {
-                _file.AccountSkinStorage.TryGetValue(accountId, out raw);
-            }
-            if (!string.IsNullOrWhiteSpace(raw))
-            {
-                try { state = JsonSerializer.Deserialize<AccountSkinState>(raw); }
-                catch { state = null; }
-            }
+            _log.Write("DIAG skin-account-load failed: " + ex.Message);
+            return new AccountSkinState(); // no write permission after a failed read
         }
-        return SkinStorageRules.NormalizeAccount(state, now);
     }
+
+    private static bool SaveSkinSnapshot(NpgsqlConnection connection, NpgsqlTransaction? tx,
+        string accountId, AccountSkinState state)
+    {
+        if (state.LoadedFor != accountId) return false;
+        using var save = new NpgsqlCommand(state.Original == null
+            ? "INSERT INTO settings(account_id,kind,body) VALUES(@a,@k,@b) ON CONFLICT(account_id,kind) DO NOTHING"
+            : "UPDATE settings SET body=@b WHERE account_id=@a AND kind=@k AND body=@old", connection, tx);
+        save.Parameters.AddWithValue("a", accountId);
+        save.Parameters.AddWithValue("k", AccountSkinSettingsKind);
+        save.Parameters.AddWithValue("b", JsonSerializer.SerializeToUtf8Bytes(state));
+        if (state.Original != null) save.Parameters.AddWithValue("old", state.Original);
+        return save.ExecuteNonQuery() == 1;
+    }
+
+    private static bool MatchesSkinSnapshot(string accountId, AccountSkinState state, string? old)
+        => state.LoadedFor == accountId && (state.Original == null ? old == null :
+            old != null && System.Text.Encoding.UTF8.GetString(state.Original) == old);
 
     private bool WriteStoreFileAtomicLocked()
     {
@@ -112,6 +127,8 @@ public sealed partial class CharStore
     // 一次提交角色 StateJson（可能同时包含背包与 skin_storage）与可选账号级皮肤状态。
     public CharRow? CommitSkinChange(CharRow expected, string nextState, string? accountId = null, AccountSkinState? accountState = null)
     {
+        if ((accountId == null) != (accountState == null) ||
+            (accountId != null && accountId != expected.AccountId)) return null;
         if (PostgresUp)
         {
             try
@@ -135,13 +152,7 @@ public sealed partial class CharStore
                 }
                 if (accountId != null && accountState != null)
                 {
-                    using var save = new NpgsqlCommand(
-                        "INSERT INTO settings(account_id,kind,body) VALUES(@a,@k,@b) ON CONFLICT(account_id,kind) DO UPDATE SET body=excluded.body",
-                        connection, tx);
-                    save.Parameters.AddWithValue("a", accountId);
-                    save.Parameters.AddWithValue("k", AccountSkinSettingsKind);
-                    save.Parameters.AddWithValue("b", JsonSerializer.SerializeToUtf8Bytes(accountState));
-                    save.ExecuteNonQuery();
+                    if (!SaveSkinSnapshot(connection, tx, accountId, accountState)) return null;
                 }
                 tx.Commit();
                 return expected with { StateJson = nextState };
@@ -162,6 +173,7 @@ public sealed partial class CharStore
             if (accountTouched)
             {
                 hadAccount = _file.AccountSkinStorage.TryGetValue(accountId!, out oldAccount);
+                if (!MatchesSkinSnapshot(accountId!, accountState!, oldAccount)) return null;
                 _file.AccountSkinStorage[accountId!] = JsonSerializer.Serialize(accountState);
             }
             var updated = expected with { StateJson = nextState };
@@ -191,14 +203,7 @@ public sealed partial class CharStore
             {
                 using var connection = new NpgsqlConnection(_cfg.ConnectionString);
                 ((DbConnection)connection).Open();
-                using var save = new NpgsqlCommand(
-                    "INSERT INTO settings(account_id,kind,body) VALUES(@a,@k,@b) ON CONFLICT(account_id,kind) DO UPDATE SET body=excluded.body",
-                    connection);
-                save.Parameters.AddWithValue("a", accountId);
-                save.Parameters.AddWithValue("k", AccountSkinSettingsKind);
-                save.Parameters.AddWithValue("b", JsonSerializer.SerializeToUtf8Bytes(state));
-                save.ExecuteNonQuery();
-                return true;
+                return SaveSkinSnapshot(connection, null, accountId, state);
             }
             catch (Exception ex)
             {
@@ -209,6 +214,7 @@ public sealed partial class CharStore
         lock (_gate)
         {
             bool had = _file.AccountSkinStorage.TryGetValue(accountId, out var old);
+            if (!MatchesSkinSnapshot(accountId, state, old)) return false;
             _file.AccountSkinStorage[accountId] = JsonSerializer.Serialize(state);
             if (!WriteStoreFileAtomicLocked())
             {
