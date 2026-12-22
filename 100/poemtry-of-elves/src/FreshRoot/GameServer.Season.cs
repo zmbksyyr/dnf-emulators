@@ -136,14 +136,16 @@ public sealed partial class GameServer
                 if (ok) ApplyTicketRow(s, charged);
             }
             int effect = 0;
+            bool prionBoosted = false;
             if (ok && id is 100002511 or 100002512)
             {
-                var paid = _store.ChargeGuide(s.Selected, id, Activities.Active(4181), true, out effect);
+                var paid = _store.ChargeGuide(s.Selected, id, Activities.Active(4181), true, DateTimeOffset.UtcNow.ToUnixTimeSeconds(), out effect, out _, out prionBoosted);
                 ok = paid != null;
                 if (ok) ApplyTicketRow(s, paid);
             }
             if (ok) {
-                s.Season = new SeasonRun(d, effect);
+                s.Season = new SeasonRun(d, effect, prionBoosted);
+                if (prionBoosted) _log.Write($"DIAG prion-potion-entry char={s.Selected?.Id} dungeon={d.Id} remaining={CharStore.PrionPotionRemaining(s.Selected, DateTimeOffset.UtcNow.ToUnixTimeSeconds())}");
                 if(d.Id==SeasonCatalog.Destiny){
                     if(s.DestinyEntry is {} entry && entry.Character==s.Selected.Id && entry.Until>=DateTimeOffset.UtcNow)
                         s.Season.Presets=entry.Presets;

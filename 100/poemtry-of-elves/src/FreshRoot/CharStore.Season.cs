@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.IO;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Npgsql;
 namespace FreshRoot;
 
@@ -149,12 +150,22 @@ public sealed partial class CharStore
         return SaveSeason(row, state, inventory);
     }
     internal CharRow ChargeGuide(CharRow row, uint dungeon, bool jewels, bool solo, out int effect)
-        => ChargeGuide(row,dungeon,jewels,solo,out effect,out _);
+        => ChargeGuide(row, dungeon, jewels, solo, DateTimeOffset.UtcNow.ToUnixTimeSeconds(), out effect, out _, out _);
+
+    internal CharRow ChargeGuide(CharRow row, uint dungeon, bool jewels, bool solo, long nowUnix, out int effect)
+        => ChargeGuide(row, dungeon, jewels, solo, nowUnix, out effect, out _, out _);
 
     internal CharRow ChargeGuide(CharRow row, uint dungeon, bool jewels, bool solo, out int effect, out bool boosted)
+        => ChargeGuide(row, dungeon, jewels, solo, DateTimeOffset.UtcNow.ToUnixTimeSeconds(), out effect, out boosted, out _);
+
+    internal CharRow ChargeGuide(CharRow row, uint dungeon, bool jewels, bool solo, long nowUnix, out int effect, out bool boosted)
+        => ChargeGuide(row, dungeon, jewels, solo, nowUnix, out effect, out boosted, out _);
+
+    internal CharRow ChargeGuide(CharRow row, uint dungeon, bool jewels, bool solo, long nowUnix, out int effect, out bool boosted, out bool prionBoosted)
     {
         boosted = false;
         effect = 0;
+        prionBoosted = false;
         if (dungeon is not (100000151 or 100002511 or 100002512)) return null;
         var state = GetSeason(row.AccountId);
         var inv = GetInventory(row);
@@ -197,13 +208,24 @@ public sealed partial class CharStore
         if (fatigue < DungeonFatigue.Minimum(dungeon)) return null;
         var json = WithFatigue(WithInventory(row.StateJson, inv),
             ApplyFatigueCost(fatigue, DungeonFatigue.Cost(dungeon)));
+        // 普利昂追击药水：仅单人进入裂缝注视者(100002511)消耗 1 次，令普利昂出现率翻倍。
+        if (dungeon == 100002511 && solo)
+        {
+            var prionRoot = JsonNode.Parse(json)!.AsObject();
+            if (ConsumePrionPotionEntry(prionRoot, nowUnix, out _))
+            {
+                json = prionRoot.ToJsonString();
+                prionBoosted = true;
+            }
+        }
         bool consume = false;
         if(dungeon == 100000151 && solo)
-            json = ApplyWisdomPotion(row,json,DateTimeOffset.UtcNow.ToUnixTimeSeconds(),out consume);
+            json = ApplyWisdomPotion(row,json,nowUnix,out consume);
         var saved = effect != 0 || dungeon == 100002512
             ? CommitSeasonState(row, state, row with { StateJson = json }, 0)
             : CommitCharacterState(row, json);
         boosted = consume && saved != null;
+        if (saved == null) prionBoosted = false;
         return saved;
     }
     internal CharRow ChargeGrowthCard(CharRow row)

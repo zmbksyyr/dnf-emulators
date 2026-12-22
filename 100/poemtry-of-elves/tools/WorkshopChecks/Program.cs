@@ -2585,6 +2585,30 @@ using (var lkDb=new TestDatabase("inventory_lock"))
         && matInv.Single(i=>i.ItemId==490710281).Slot is >=65 and <=120
         && matInv.Single(i=>i.ItemId==10313057).Slot==122,
         "misplaced materials migrate to material tab and misrouted consumables migrate back to 65-120");
+    // 账号金库取出商城 [material] 物品：客户端按材料栏空槽下发 160/161，服务端自动落到消耗品栏允许槽而不是拒绝。
+    using var cargoRuleDb=new TestDatabase("cargo_material_withdraw");
+    var cargoRuleHero=new CharRow(961,"cargorule",0,"cargoruler",100,0,
+        JsonSerializer.Serialize(new{level=100,job=0,gold=0,inventory=new object[]{new object[]{121,3166,5}}}));
+    cargoRuleDb.Seed(cargoRuleHero);
+    using(var cargoRuleConn=new NpgsqlConnection(cargoRuleDb.Cfg.ConnectionString)){
+        cargoRuleConn.Open();
+        using var cargoRuleCmd=new NpgsqlCommand("INSERT INTO settings(account_id,kind,body) VALUES(@a,10002,@b) ON CONFLICT(account_id,kind) DO UPDATE SET body=excluded.body",cargoRuleConn);
+        cargoRuleCmd.Parameters.AddWithValue("a",cargoRuleHero.AccountId);
+        cargoRuleCmd.Parameters.AddWithValue("b",System.Text.Encoding.UTF8.GetBytes("{\"Capacity\":8,\"Gold\":0,\"Items\":[[0,490710281,42],[1,490700411,1]]}"));
+        cargoRuleCmd.ExecuteNonQuery();
+    }
+    var cargoRuleStore=cargoRuleDb.Open();
+    var cargoRuleRow=cargoRuleStore.FindCharacter(961)!;
+    foreach(var (cargoSlot,item,count,requestedSlot) in new (int,long,uint,ushort)[]{(0,490710281,42,160),(1,490700411,1,161)})
+    {
+        var moved=cargoRuleStore.MoveAccountCargo(cargoRuleRow,false,cargoSlot,requestedSlot,count,item);
+        Check(moved.Row!=null&&moved.Slot is >=65 and <=120
+            &&CharStore.GetInventory(moved.Row!).Any(i=>i.Slot==moved.Slot&&i.ItemId==item),
+            "account cargo withdraws cash [material] item into consumable slot: "+item);
+        cargoRuleRow=moved.Row!;
+    }
+    Check(cargoRuleStore.AccountCargoSnapshot(cargoRuleHero.AccountId)["Items"]!.AsArray().Count==0,
+        "account cargo cash material withdrawal removes vault rows");
     (long Item,long Count) indepHit=(0,0);
     for(int seed=0;seed<200000 && indepHit.Item==0;seed++)
         indepHit=BossDropCatalog.RollIndependent(109010644,0,new Random(seed)).FirstOrDefault();
@@ -2763,4 +2787,208 @@ using (var lkDb=new TestDatabase("inventory_lock"))
     var ufReload=new ActivityControl(ufStateDir);
     Check(!ufReload.Read().UnlimitedFatigue,"infinite fatigue switch persisted in activities.json");
     Console.WriteLine("PASS infinite fatigue activity switch and unified deduction");
+}
+
+// 魔界大战入场次数：剧情版5430-5435和挑战版100000225-230不占正式入场次数。
+{
+    using var fwDb=new TestDatabase("fiendwar_counts");
+    var fwHero=Hero(150,0,[],0);
+    fwDb.Seed(fwHero);
+    var fwStore=fwDb.Open();
+    var fwNow=new DateTimeOffset(2026,12,22,23,0,0,TimeSpan.FromHours(8));
+    Check(CharStore.IsFiendWarDungeon(5416)&&CharStore.IsFiendWarDungeon(5427)&&CharStore.IsFiendWarDungeon(5436)
+        &&CharStore.IsFiendWarDungeon(5441)&&CharStore.IsFiendWarDungeon(100002670)
+        &&!CharStore.IsFiendWarDungeon(5430)&&!CharStore.IsFiendWarDungeon(5433)&&!CharStore.IsFiendWarDungeon(100000225),
+        "fiend war count only covers real entry modes");
+    var fwAfter=fwStore.RecordDungeonClear(fwHero,5433,fwNow);
+    var fwCounts=CharStore.GetDungeonCounts(fwAfter,fwNow);
+    Check(fwAfter!=null&&fwCounts.FiendDaily==0&&fwCounts.FiendWeekly==0,"scenario fiend war map does not consume counts");
+    var fwReal=fwStore.RecordDungeonClear(fwAfter!,5416,fwNow);
+    var fwRealCounts=CharStore.GetDungeonCounts(fwReal,fwNow);
+    Check(fwRealCounts.FiendDaily==1&&fwRealCounts.FiendWeekly==1,"real fiend war clear increments entry counts");
+    Console.WriteLine("PASS fiend war scenario maps do not consume weekly entry count");
+}
+// 符文镶嵌1651：兼容客户端字段顺序和目标槽编码。
+{
+    using var trDb=new TestDatabase("rune_equip");
+    var trHero=new CharRow(151,"runeacct",0,"rune151",100,0,JsonSerializer.Serialize(new{
+        level=100,job=0,gold=0,inventory=new object[]{new object[]{121,3166,1}},
+        talisman_inventory=new object[]{
+            new{Slot=80,Item=10608583u,Sockets=new byte[]{0,0,0}},
+            new{Slot=81,Item=10608454u,Sockets=new byte[]{0,0,0}},
+            new{Slot=82,Item=10608452u,Sockets=new byte[]{0,0,0}},
+            new{Slot=83,Item=10608461u,Sockets=new byte[]{0,0,0}}},
+        worn_talisman=new object[]{
+            new{Slot=34,Item=100400804u,Sockets=new byte[]{1,2,3}},
+            new{Slot=35,Item=100400132u,Sockets=new byte[]{5,1,2}},
+            new{Slot=36,Item=100401230u,Sockets=new byte[]{3,5,1}}}}));
+    trDb.Seed(trHero);
+    var trStore=trDb.Open();
+    var trGame=new GameServer(trDb.Cfg,trStore,trDb.Log);
+    const BindingFlags trFlags=BindingFlags.Instance|BindingFlags.NonPublic;
+    var trOnline=(ConcurrentDictionary<int,GameSession>)typeof(GameServer).GetField("_online",trFlags)!.GetValue(trGame)!;
+    var trs=new GameSession{Authed=true,Selected=trHero,Account=trHero.AccountId,Phase="Town",Town=12,Area=0,Stream=new MemoryStream()};
+    trOnline[trHero.Id]=trs;
+    async Task RuneOp(ushort a,ushort b,ushort c=0,ushort d=0){
+        var body=new byte[8];BitConverter.GetBytes(a).CopyTo(body,0);BitConverter.GetBytes(b).CopyTo(body,2);
+        BitConverter.GetBytes(c).CopyTo(body,4);BitConverter.GetBytes(d).CopyTo(body,6);
+        await (Task)typeof(GameServer).GetMethod("DispatchAsync",trFlags)!.Invoke(trGame,[trs.Stream,trs,"local",(ushort)1651,body])!;
+    }
+    void RuneAt(int expected){
+        var items=CharStore.GetTalismanItems(trStore.FindCharacter(151)!);
+        Check(items.Any(x=>x.Slot==expected&&CharStore.IsRune(x.Item)),"rune equipped at "+expected);
+    }
+    await RuneOp(80,321); RuneAt(321);
+    {
+        var rr=((MemoryStream)trs.Stream).ToArray();
+        var seq=new List<(byte Cls,ushort Op,int Off,int Len)>();
+        for(int at=0;at+16<=rr.Length;){ushort rop=BitConverter.ToUInt16(rr,at+1);int total=BitConverter.ToInt32(rr,at+3);int rlen=total-16;if(total<16||at+total>rr.Length)break;seq.Add((rr[at],rop,at+16,rlen));at+=total;}
+        int i13=seq.FindIndex(x=>x.Cls==0&&x.Op==13&&x.Len>=3&&rr[x.Off]==46);
+        int i14=seq.FindIndex(x=>x.Cls==0&&x.Op==14&&x.Len==3+3*153&&rr[x.Off]==3&&BitConverter.ToUInt16(rr,x.Off+1)==3);
+        int iack=seq.FindIndex(x=>x.Cls==1&&x.Op==1651);
+        Check(i13>=0&&i14>i13&&iack>i14,"rune equip refreshes N13(46) then N14(3 slots) before ACK1651");
+        Check(iack>=0&&seq[iack].Len==7&&rr[seq[iack].Off]==1&&BitConverter.ToUInt16(rr,seq[iack].Off+1)==321&&BitConverter.ToUInt32(rr,seq[iack].Off+3)==0u,
+            "rune ACK1651 is 7 bytes with socket and zero reserved field");
+    }
+    await RuneOp(323,81); RuneAt(323);
+    await RuneOp(82,35,2); RuneAt(325);
+    await RuneOp(83,4); RuneAt(324);
+    Check(!CharStore.GetTalismanItems(trStore.FindCharacter(151)!).Any(x=>x.Slot is 80 or 81 or 82 or 83),"runes removed from bag slots after equip");
+    // 1652 取下符文：N13(46) -> N14(3 slots) -> ACK1652 [1][U16 socket]；符文回到 80..319 空槽。
+    ((MemoryStream)trs.Stream).SetLength(0);((MemoryStream)trs.Stream).Position=0;
+    var uneq=new byte[2];BitConverter.GetBytes((ushort)321).CopyTo(uneq,0);
+    await (Task)typeof(GameServer).GetMethod("DispatchAsync",trFlags)!.Invoke(trGame,[trs.Stream,trs,"local",(ushort)1652,uneq])!;
+    {
+        var rr=((MemoryStream)trs.Stream).ToArray();
+        var seq=new List<(byte Cls,ushort Op,int Off,int Len)>();
+        for(int at=0;at+16<=rr.Length;){ushort rop=BitConverter.ToUInt16(rr,at+1);int total=BitConverter.ToInt32(rr,at+3);int rlen=total-16;if(total<16||at+total>rr.Length)break;seq.Add((rr[at],rop,at+16,rlen));at+=total;}
+        int i13=seq.FindIndex(x=>x.Cls==0&&x.Op==13&&x.Len>=3&&rr[x.Off]==46);
+        int i14=seq.FindIndex(x=>x.Cls==0&&x.Op==14&&x.Len==3+3*153&&rr[x.Off]==3&&BitConverter.ToUInt16(rr,x.Off+1)==3);
+        int iack=seq.FindIndex(x=>x.Cls==1&&x.Op==1652);
+        Check(i13>=0&&i14>i13&&iack>i14&&seq[iack].Len==3&&rr[seq[iack].Off]==1&&BitConverter.ToUInt16(rr,seq[iack].Off+1)==321,
+            "rune unequip 1652 sends N13->N14->ACK(3B socket)");
+        var bagAfter=CharStore.GetTalismanItems(trStore.FindCharacter(151)!);
+        Check(bagAfter.Any(x=>x.Slot==80&&x.Item==10608583u)&&!bagAfter.Any(x=>x.Slot==321),
+            "rune unequip 1652 returns rune from socket 321 to bag 80");
+    }
+    // 46 列表内整理：80 -> 84 空槽，仅回 N13(46)，不误发 N14 穿戴删除行。
+    ((MemoryStream)trs.Stream).SetLength(0);((MemoryStream)trs.Stream).Position=0;
+    var mv=new byte[28];
+    mv[0]=46;BitConverter.GetBytes((ushort)80).CopyTo(mv,1);BitConverter.GetBytes(10608583u).CopyTo(mv,3);BitConverter.GetBytes(1u).CopyTo(mv,7);
+    mv[11]=46;BitConverter.GetBytes((ushort)84).CopyTo(mv,12);BitConverter.GetBytes(0u).CopyTo(mv,14);BitConverter.GetBytes(0u).CopyTo(mv,18);BitConverter.GetBytes(uint.MaxValue).CopyTo(mv,22);
+    await (Task)typeof(GameServer).GetMethod("DispatchAsync",trFlags)!.Invoke(trGame,[trs.Stream,trs,"local",(ushort)19,mv])!;
+    {
+        var bagAfter=CharStore.GetTalismanItems(trStore.FindCharacter(151)!);
+        Check(bagAfter.Any(x=>x.Slot==84&&x.Item==10608583u)&&!bagAfter.Any(x=>x.Slot==80),
+            "talisman bag internal move 46:80 -> 46:84");
+        var rr=((MemoryStream)trs.Stream).ToArray();
+        var seq=new List<(byte Cls,ushort Op,int Off,int Len)>();
+        for(int at=0;at+16<=rr.Length;){ushort rop=BitConverter.ToUInt16(rr,at+1);int total=BitConverter.ToInt32(rr,at+3);int rlen=total-16;if(total<16||at+total>rr.Length)break;seq.Add((rr[at],rop,at+16,rlen));at+=total;}
+        Check(seq.Any(x=>x.Cls==0&&x.Op==13&&rr[x.Off]==46)&&!seq.Any(x=>x.Cls==0&&x.Op==14),
+            "talisman bag internal move refreshes N13(46) without spurious N14");
+    }
+    Console.WriteLine("PASS rune equip 1651 compatible layouts");
+}
+// 个人金库内部移动：list 2 -> 2 支持反向拖动（空位在 sourceSlot）、交换与耐久属性跟随。
+{
+    using var pcDb=new TestDatabase("personal_cargo_slots");
+    var pcHero=new CharRow(153,"pcacct",0,"pc153",100,0,JsonSerializer.Serialize(new{
+        level=100,job=0,gold=0,personal_cargo_expansion_stage=2,
+        inventory=new object[]{new object[]{121,3166,1}},
+        personal_cargo_items=new object[]{new object[]{6,106020671,1},new object[]{36,400330435,1}},
+        durability=new Dictionary<string,int>{{"131108",50}}}));
+    pcDb.Seed(pcHero);
+    var pcStore=pcDb.Open();
+    var pcRow=pcStore.FindCharacter(153)!;
+    var pcMove=pcStore.MovePersonalCargoSlot(pcRow,7,36,0,0);
+    Check(pcMove.Row!=null&&pcMove.Slot==7
+        &&CharStore.GetPersonalCargo(pcMove.Row!).Any(i=>i.Slot==7&&i.ItemId==400330435)
+        &&!CharStore.GetPersonalCargo(pcMove.Row!).Any(i=>i.Slot==36),
+        "personal cargo reverse drag moves item 36 -> 7");
+    Check(CharStore.GetDurability(pcMove.Row!).TryGetValue(131079,out int pcDur)&&pcDur==50
+        &&!CharStore.GetDurability(pcMove.Row!).ContainsKey(131108),
+        "personal cargo internal move carries durability attribute");
+    var pcSwap=pcStore.MovePersonalCargoSlot(pcMove.Row!,6,7,0,0);
+    Check(pcSwap.Row!=null
+        &&CharStore.GetPersonalCargo(pcSwap.Row!).Any(i=>i.Slot==7&&i.ItemId==106020671)
+        &&CharStore.GetPersonalCargo(pcSwap.Row!).Any(i=>i.Slot==6&&i.ItemId==400330435),
+        "personal cargo internal swap exchanges slots 6 and 7");
+    Check(CharStore.GetDurability(pcSwap.Row!).TryGetValue(131078,out int pcDur2)&&pcDur2==50,
+        "personal cargo swap swaps durability attribute keys");
+    Console.WriteLine("PASS personal cargo internal move/swap");
+}
+// 频道切换：新连接 C2(31B) 的 MAC 字段不可用时按同 IP 一次性 handoff 票据兜底认证，避免卡在自动连接频道界面。
+{
+    var hd=new ChannelHandoff();
+    hd.Grant("acct_h","00155d532481","183.15.32.106:16472");
+    Check(!hd.TryTake("00155d532482","183.15.32.106:16473",out _),"unrelated MAC does not consume channel handoff ticket");
+    Check(hd.TryTakeByRemoteIp("183.15.32.106:17916",out var hAcc,out var hMac)&&hAcc=="acct_h"&&hMac=="00155d532481",
+        "channel handoff falls back to matching remote IP");
+    Check(!hd.TryTakeByRemoteIp("183.15.32.106:17917",out _,out _),"channel handoff ticket is single use");
+    hd.Grant("acct_h","00155d532481","183.15.32.106:16472");
+    Check(!hd.TryTakeByRemoteIp("183.15.32.107:17916",out _,out _),"channel handoff refuses mismatched remote IP");
+    Console.WriteLine("PASS channel switch handoff falls back to remote IP");
+}
+
+// 普利昂追击药水：使用后下发 VariousBuff 1330=5，入场裂缝注视者(单人)逐次扣减，普利昂概率翻倍。
+{
+    using var ppDb=new TestDatabase("prion_potion");
+    var ppHero=new CharRow(152,"prionacct",0,"prion152",100,0,JsonSerializer.Serialize(new{
+        level=100,job=0,gold=0,inventory=new object[]{new object[]{107,490710356,9},new object[]{108,10312874,200}}}));
+    ppDb.Seed(ppHero);
+    var ppStore=ppDb.Open();
+    var ppGame=new GameServer(ppDb.Cfg,ppStore,ppDb.Log);
+    const BindingFlags ppFlags=BindingFlags.Instance|BindingFlags.NonPublic;
+    var ppOnline=(ConcurrentDictionary<int,GameSession>)typeof(GameServer).GetField("_online",ppFlags)!.GetValue(ppGame)!;
+    var pps=new GameSession{Authed=true,Selected=ppHero,Account=ppHero.AccountId,Phase="Town",Town=12,Area=0,Stream=new MemoryStream()};
+    ppOnline[ppHero.Id]=pps;
+    async Task PpSend(ushort op,byte[] body)=>await (Task)typeof(GameServer).GetMethod("DispatchAsync",ppFlags)!.Invoke(ppGame,[pps.Stream,pps,"local",op,body])!;
+    var ppNow=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+    var ppUse=new byte[15];BitConverter.GetBytes((ushort)107).CopyTo(ppUse,0);
+    BitConverter.GetBytes(0u).CopyTo(ppUse,3);BitConverter.GetBytes(490710356u).CopyTo(ppUse,7);BitConverter.GetBytes(0u).CopyTo(ppUse,11);
+    await PpSend(44,ppUse);
+    var ppRaw=((MemoryStream)pps.Stream).ToArray();
+    bool ppAck=false,ppBuff=false;
+    for(int at=0;at+16<=ppRaw.Length;){
+        ushort op=BitConverter.ToUInt16(ppRaw,at+1);int total=BitConverter.ToInt32(ppRaw,at+3);int len=total-16;
+        if(len<0||at+total>ppRaw.Length)break;
+        if(ppRaw[at]==1&&op==44&&len>=1&&ppRaw[at+16]==1)ppAck=true;
+        if(ppRaw[at]==0&&op==473&&len>=9&&BitConverter.ToInt32(ppRaw,at+17)==1330&&BitConverter.ToInt32(ppRaw,at+21)==5)ppBuff=true;
+        at+=total;
+    }
+    Check(ppAck&&ppBuff,"prion potion op44 ACK and 1330 buff value 5");
+    Check(CharStore.PrionPotionRemaining(ppStore.FindCharacter(152)!,ppNow)==5
+        &&CharStore.GetInventory(ppStore.FindCharacter(152)!).Single(i=>i.ItemId==490710356).Count==8,
+        "prion potion consumes one and stores 5 entries");
+    // 尚有剩余次数时再次使用应被拒绝且不扣道具
+    pps.Stream.SetLength(0);pps.Stream.Position=0;
+    await PpSend(44,ppUse);
+    var ppRaw2=((MemoryStream)pps.Stream).ToArray();
+    bool ppRejected=false;
+    for(int at=0;at+16<=ppRaw2.Length;){ushort op=BitConverter.ToUInt16(ppRaw2,at+1);int total=BitConverter.ToInt32(ppRaw2,at+3);int len=total-16;
+        if(len<0||at+total>ppRaw2.Length)break;if(ppRaw2[at]==1&&op==44&&len>=1&&ppRaw2[at+16]==0)ppRejected=true;at+=total;}
+    Check(ppRejected&&CharStore.GetInventory(ppStore.FindCharacter(152)!).Single(i=>i.ItemId==490710356).Count==8,
+        "prion potion rejects reuse while entries remain");
+    // 单人进入裂缝注视者每次消耗 1 次；第 6 次不再触发
+    var ppCharge=typeof(CharStore).GetMethod("ChargeGuide",BindingFlags.Instance|BindingFlags.NonPublic,null,
+        new[]{typeof(CharRow),typeof(uint),typeof(bool),typeof(bool),typeof(long),typeof(int).MakeByRefType(),typeof(bool).MakeByRefType(),typeof(bool).MakeByRefType()},null)!;
+    var ppRow=ppStore.FindCharacter(152)!;
+    for(int run=0;run<5;run++){
+        var ppArgs=new object?[]{ppRow,100002511u,false,true,ppNow,0,false,false};
+        var ppPaid=ppCharge.Invoke(ppStore,ppArgs) as CharRow;
+        Check(ppPaid!=null&&(bool)ppArgs[7]!=false&&CharStore.PrionPotionRemaining(ppPaid,ppNow)==4-run,
+            "prion potion entry decrements on watcher run "+(run+1));
+        ppRow=ppPaid!;
+    }
+    var ppArgs6=new object?[]{ppRow,100002511u,false,true,ppNow,0,false,false};
+    var ppPaid6=ppCharge.Invoke(ppStore,ppArgs6) as CharRow;
+    Check(ppPaid6!=null&&(bool)ppArgs6[7]==false&&CharStore.PrionPotionRemaining(ppPaid6,ppNow)==0,
+        "prion potion no longer boosts after 5 runs");
+    var visitor=typeof(SeasonRun).GetMethod("Visitor",BindingFlags.Static|BindingFlags.Public|BindingFlags.NonPublic)!;
+    Check((uint)visitor.Invoke(null,new object[]{100002511u,0,149999,false})==109013261u
+        &&(uint)visitor.Invoke(null,new object[]{100002511u,0,150000,false})==109013271u
+        &&(uint)visitor.Invoke(null,new object[]{100002511u,0,299999,true})==109013261u
+        &&(uint)visitor.Invoke(null,new object[]{100002511u,0,300000,true})==109013271u,
+        "prion potion doubles prion appearance chance");
+    Console.WriteLine("PASS prion potion buff icon and 5-entry watcher boost");
 }

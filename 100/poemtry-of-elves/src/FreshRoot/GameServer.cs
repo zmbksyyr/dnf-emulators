@@ -762,7 +762,8 @@ public sealed partial class GameServer
 
 	private async Task SelectBurstAsync(Stream stream, GameSession s)
 	{
-        s.WisdomBuffShown=-1;
+                s.WisdomBuffShown=-1;
+        s.PrionBuffShown=-1;
         if(s.Selected!=null && s.Selected.AccountId==s.Account && s.SpecialRunKind==0)
             ApplyTicketRow(s,_store.RecoverRaidCards(s.Selected));
         if(s.Selected!=null)ApplyTicketRow(s,_store.NormalizeAvatarOptions(s.Selected)??s.Selected);
@@ -1149,7 +1150,7 @@ public sealed partial class GameServer
         var ack=new byte[8];ack[0]=1;BitConverter.GetBytes(slot).CopyTo(ack,1);BitConverter.GetBytes(action).CopyTo(ack,4);
         await SendAsync(stream,s,1,507,ack,"ack-ticket507-awaken");
         await SendAsync(stream,s,0,14,Packets.UpdateItem14(slot,committed.Remaining>0?ticketItemId:4294967295L,committed.Remaining),"ticket507-awaken-item14");
-        await ProjectCompletionTicketsAsync(stream,s,profile.Quests);
+        await ProjectCompletionTicketsAsync(stream,s,profile.Quests,true);
         _log.Write($"DIAG ticket507-awaken-ok id={charId} job={row.Job} branch={oldGrow&15} stage={stage} grow={oldGrow}->{newGrow} remaining={committed.Remaining}");
     }
 
@@ -1251,7 +1252,7 @@ public sealed partial class GameServer
 		await SendAsync(stream, s, 0, 14, committed.Remaining > 0
 			? Packets.UpdateItem14(slot, ticketItemId, committed.Remaining)
 			: Packets.UpdateItem14(slot, 0xFFFFFFFF, 0), "ticket507-third-awaken-item14");
-		await ProjectCompletionTicketsAsync(stream, s, profile.Quests);
+		await ProjectCompletionTicketsAsync(stream, s, profile.Quests, true);
 		_log.Write($"DIAG ticket507-third-awaken-ok id={charId} job={row.Job} branch={oldGrow & 15} action={action} grow={oldGrow}->{CharStore.GetGrowType(committed.Row)} remaining={committed.Remaining}");
 	}
 
@@ -1307,6 +1308,19 @@ public sealed partial class GameServer
 			long coins = CharStore.GetInventory(used).Where(i => i.ItemId == 1).Sum(i => i.Count);
 			await SendAsync(stream, s, 0, 14, Packets.UpdateItem14(1, 1, coins), "use507-revival-coin14");
 			_log.Write($"DIAG use507-revival id={row.Id} slot={slot} item=42 remaining={left} coins={coins}");
+			return;
+		}
+		if (CharStore.IsPrionPotionItem(item.ItemId) && action == 193)
+		{
+			long prionNowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+			var prionUsed = _store.ActivatePrionPotion(row, slot, prionNowMs / 1000, prionNowMs, out string prionWhy);
+			if (prionUsed == null) { _log.Write($"DIAG use507-prion-rejected char={row.Id} slot={slot} item={item.ItemId} why={prionWhy}"); await SendTicket507FailAsync(stream, s, slot, action); return; }
+			ApplyTicketRow(s, prionUsed);
+			byte[] prionAck = new byte[8]; prionAck[0] = 1; BitConverter.GetBytes(slot).CopyTo(prionAck, 1); BitConverter.GetBytes(action).CopyTo(prionAck, 4);
+			await SendAsync(stream, s, 1, 507, prionAck, "ack-use507-prion");
+			await SendAsync(stream, s, 0, 14, Packets.UpdateItem14(slot, item.Count - 1 > 0 ? item.ItemId : uint.MaxValue, item.Count - 1, CharStore.GetUnsealed(prionUsed), CharStore.GetDurability(prionUsed)), "use507-prion-item14");
+			await PublishPrionBuffAsync(stream, s, force: true);
+			_log.Write($"DIAG use507-prion id={row.Id} slot={slot} item={item.ItemId} remaining={item.Count - 1}");
 			return;
 		}
 		bool fatiguePotion = CharStore.FatiguePotionAmount(item.ItemId)>0;
@@ -1851,13 +1865,14 @@ public sealed partial class GameServer
 		}
 		if (IsTalismanMove(srcListOrig, srcSlotOrig, dstListOrig, dstSlotOrig) && (object)s.Selected != null)
 		{
-			// DIAG talisman-move-refresh: 成功后重发护石背包（op13/46）和穿戴增量（op14/3），对齐 Serve100。
+			// DIAG talisman-move-refresh: 成功后重发护石背包（op13/46）；46 列表内整理只刷背包，不碰穿戴列表。
 			await SendAsync(stream, s, 0, 13, TalismanInventory(s.Selected), "op19-talisman13");
-			int talismanWornSlot = (srcListOrig == 46) ? outcome.DstSlot : srcSlotOrig;
-			var wornNow = CharStore.GetWornTalismans(s.Selected).FirstOrDefault(t => t.Slot == talismanWornSlot);
-			byte[] talismanWorn14 = (wornNow != null) ? TalismanWorn14(wornNow) : TalismanWorn14Empty(talismanWornSlot);
-			await SendAsync(stream, s, 0, 14, talismanWorn14, "op19-talisman-worn14");
-			_log.Write($"DIAG op19-talisman-refresh id={s.Selected.Id} wornSlot={talismanWornSlot} item={(wornNow != null ? wornNow.Item : 0)}");
+			if (!(srcListOrig == 46 && dstListOrig == 46))
+			{
+				await SendAsync(stream, s, 0, 14, TalismanWorn14All(s.Selected), "op19-talisman-worn14");
+				int talismanWornSlot = (srcListOrig == 46) ? outcome.DstSlot : srcSlotOrig;
+				_log.Write($"DIAG op19-talisman-refresh id={s.Selected.Id} wornSlot={talismanWornSlot}");
+			}
 		}
 		_log.Write($"DIAG op19-move-ok id={s.Selected?.Id} item={outcome.ItemId} value={outcome.MoveValue} src={srcList}:{srcSlot} dst={dstList}:{outcome.DstSlot}");
 		static bool IsWorn(byte l)
@@ -1917,6 +1932,11 @@ public sealed partial class GameServer
         if (item.ItemId == CharStore.WisdomBuffPotionItem)
         {
             await UseWisdomBuffAsync(stream,s,slot,list,instance,itemCode,item);
+            return;
+        }
+        if (CharStore.IsPrionPotionItem(item.ItemId))
+        {
+            await UsePrionPotionAsync(stream,s,slot,list,instance,itemCode,item);
             return;
         }
         if(item.ItemId is >=490710942 and <=490710944)
@@ -2928,10 +2948,20 @@ public sealed partial class GameServer
                 // A MAC is only a ticket lookup: IP and one-use handoff remain required.
                 if(s.Account==null&&PartyUdp.ParseReport(body)!=null&&body.Length==31&&_handoff!=null){
                     string reconnectMac=Encoding.ASCII.GetString(body,19,12);
-                    if(reconnectMac.All(c=>Uri.IsHexDigit(c))&&_handoff.TryTake(reconnectMac,remote,out string reconnectAccount)){
+                    string c2Payload=Convert.ToHexString(body.AsSpan(19,12));
+                    string reconnectAccount="";
+                    bool handoffOk=false;
+                    if(reconnectMac.All(c=>Uri.IsHexDigit(c))&&_handoff.TryTake(reconnectMac,remote,out reconnectAccount)) handoffOk=true;
+                    else if(_handoff.TryTakeByRemoteIp(remote,out reconnectAccount,out string byIpMac)){
+                        reconnectMac=byIpMac;handoffOk=true;
+                        _log.Write($"DIAG channel-handoff-c2-ip payload={c2Payload} matched={byIpMac}");
+                    }
+                    if(handoffOk){
                         s.Account=reconnectAccount;s.Mac=reconnectMac;s.ChannelReconnect=true;s.Authed=true;
                         _store.EnsureAccount(reconnectAccount);s.Roster=_store.ListCharacters(reconnectAccount);
-                        _log.Write($"DIAG session-account mid={reconnectAccount} remote={remote} from=channel-handoff-C2");
+                        _log.Write($"DIAG session-account mid={reconnectAccount} remote={remote} mac={reconnectMac} from=channel-handoff-C2");
+                    }else{
+                        _log.Write($"DIAG channel-handoff-c2-miss remote={remote} payload={c2Payload}");
                     }
                 }
                 PartyUdp.UdpEndpoint udpEndpoint = PartyUdp.ParseReport(body);
@@ -3256,6 +3286,13 @@ public sealed partial class GameServer
 			break;
 		case 4:
 		{
+			if (!s.Authed && s.Account == null && body.Length >= 2 && _handoff != null
+				&& _handoff.TryTakeByRemoteIp(remote, out string c4Account, out string c4Mac))
+			{
+				s.Account = c4Account; s.Mac = c4Mac; s.ChannelReconnect = true; s.Authed = true;
+				_store.EnsureAccount(c4Account); s.Roster = _store.ListCharacters(c4Account);
+				_log.Write($"DIAG session-account mid={c4Account} remote={remote} mac={c4Mac} from=channel-handoff-C4");
+			}
 			if (!s.Authed || body.Length < 2)
 			{
 				break;
@@ -4181,6 +4218,7 @@ public sealed partial class GameServer
 			await SendAsync(stream, s, 0, 36, Packets.Fatigue(cargoNewStage64 - cargoNewCapacity64, cargoNewStage64), "dungeon-fatigue36");
 			await SendAsync(stream, s, 0, 120, S100LogBytes.TownOp120Noti.ToArray(), "dungeon-noti120");
 			await PublishWisdomBuffAsync(stream,s);
+			await PublishPrionBuffAsync(stream,s);
 			break;
 		}
 		case 37:
@@ -5030,6 +5068,7 @@ public sealed partial class GameServer
 			_log.Write($"DIAG fix-exit-avatar3 id={s.Selected?.Id} TownAvatarRefreshPending set on exit-dungeon");
 			await SendAsync(stream, s, 1, 42, new byte[1] { 1 }, "ack-exit42");
 			await PublishWisdomBuffAsync(stream,s);
+			await PublishPrionBuffAsync(stream,s);
 			if (_specialDispatch.Value != s && s.SpecialRunKind == 7 && s.Exile != null)
 			{
 				s.Exile.ActiveDungeon = 0;
@@ -5163,6 +5202,7 @@ public sealed partial class GameServer
 		}
 		case 1715:
             await FestivalClockAsync(stream,s);
+            await PublishPrionBuffAsync(stream,s);
             await SendRaidClockAsync(s,DateTimeOffset.UtcNow,force:false);
             if(s.Phase=="Town"&&IsOculusChannel(s))await SendDungeonCountsAsync(stream,s,false);
 			if (body.Length >= 16)
@@ -5191,9 +5231,14 @@ public sealed partial class GameServer
 			string text = ((body.Length >= 20) ? Encoding.ASCII.GetString(body, 8, 12) : "");
 			s.Mac = text;
 			_log.Write("DIAG op585 mac=" + text + " remote=" + remote);
-			if (_handoff != null && _handoff.TryTake(text, remote, out string handoffAccount))
+			string handoffAccount = "";
+			string handoffMac = text;
+			bool handoffTaken = _handoff != null && _handoff.TryTake(text, remote, out handoffAccount);
+			if (!handoffTaken && _handoff != null) handoffTaken = _handoff.TryTakeByRemoteIp(remote, out handoffAccount, out handoffMac);
+			if (handoffTaken)
 			{
 				s.Account = handoffAccount;
+				s.Mac = handoffMac;
                 s.ChannelReconnect = true;
 				s.Authed = true;
 				_store.EnsureAccount(handoffAccount);
@@ -5203,7 +5248,7 @@ public sealed partial class GameServer
 				// num32(0) >= Roster.Count(0).
 				s.Roster = _store.ListCharacters(handoffAccount);
 				_log.Write($"DIAG roster-inherited-from-handoff account={handoffAccount} chars={s.Roster.Count}");
-				_log.Write($"DIAG session-account mid={handoffAccount} remote={remote} mac={text} from=channel-handoff");
+				_log.Write($"DIAG session-account mid={handoffAccount} remote={remote} mac={handoffMac} from=channel-handoff");
 				break;
 			}
 			if (_pending != null && _pending.TryTake(text, out string account))
