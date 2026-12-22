@@ -65,6 +65,10 @@ public static class LocalBattlePassGameplayEvents
             else if(pair.Key.StartsWith("dungeon-empty-paid-card:v1:",StringComparison.Ordinal)
                 &&PaidCard(before,nextAssets,receipt))
                 events.Add(new(22,1,1));
+            else if(pair.Key.StartsWith(LocalOculusRewardEntitlements.CounterPrefix,StringComparison.Ordinal)
+                &&Read<LocalOculusRewardClaimReceiptInput>(receipt.Input) is {} claim
+                &&LocalOculusRewardEntitlements.IsPendingGrant(account,before,nextAssets,claim.RunId,pair.Key))
+                events.Add(new(57,Parameter:96));
         }
         if(adventure is not null)foreach(var fact in Adventure(adventure.Command,adventure.Result))events.Add(fact);
         return events.ToImmutable();

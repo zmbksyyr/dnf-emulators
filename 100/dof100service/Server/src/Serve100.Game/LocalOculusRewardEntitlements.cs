@@ -16,7 +16,7 @@ public static class LocalOculusRewardEntitlements
 {
     public const string Policy="OfficialSharedOculusSpecialCnSchedule/v1";
     public const string ClaimVersion="local100-oculus-free-special/v1";
-    private const string CounterPrefix="oculus-reward:week:";
+    internal const string CounterPrefix="oculus-reward:week:";
     private const string FreePrefix="dungeon-free-card:v1:";
     private const string SettlementPrefix="dungeon-settlement:v1:";
     private const string Granted="granted";
@@ -94,6 +94,29 @@ public static class LocalOculusRewardEntitlements
         if(assets.Receipts.ContainsKey(freeKey)||ledger.Weeks.GetValueOrDefault(plan.Week)!=plan.Ordinal-1
             ||assets.Receipts.ContainsKey(Key(plan.Week,plan.Ordinal)))
             throw new InvalidDataException("Oculus special card's frozen weekly ordinal is already consumed");
+        return PlanGrant(account,assets,run,plan);
+    }
+
+    // Rebuild the one pending grant from the committed settlement, not the
+    // proposed reward payload. The weekly marker and free card are one action.
+    internal static bool IsPendingGrant(LocalAccountSnapshot account,LocalAssetsSnapshot before,
+        LocalAssetsSnapshot next,Guid runId,string counter)
+    {
+        if(runId==Guid.Empty||before.Receipts.ContainsKey(counter))return false;
+        var run=Source(before.Owner,before.Epoch,before.CharacterId,runId);
+        if(before.Receipts.ContainsKey(LocalDungeonSettlementRules.FreeCardKey(run)))return false;
+        var ledger=ReadLedger(before);
+        if(!ledger.Results.TryGetValue(LocalDungeonSettlementRules.ResultKey(run),out var frozen)
+            ||frozen.Input.Owner!=run.Owner||frozen.Input.Epoch!=run.Epoch||frozen.Input.CharacterId!=run.CharacterId
+            ||frozen.Plan.Ordinal!=1||counter!=Key(frozen.Plan.Week,frozen.Plan.Ordinal)
+            ||ledger.Weeks.ContainsKey(frozen.Plan.Week))return false;
+        return LocalItemRules.SameAssets(PlanGrant(account,before,run,frozen.Plan),next);
+    }
+
+    private static LocalAssetsSnapshot PlanGrant(LocalAccountSnapshot account,LocalAssetsSnapshot assets,
+        LocalDungeonState run,LocalOculusClearRewardPlan plan)
+    {
+        string freeKey=LocalDungeonSettlementRules.FreeCardKey(run);
         var input=new LocalOculusRewardClaimReceiptInput(ClaimVersion,run.Owner,run.Epoch,run.CharacterId,
             run.RunId,LocalDungeonSettlementRules.ResultKey(run),0,plan);
         var receipt=new LocalRewardReceipt(freeKey,JsonSerializer.Serialize(input),
