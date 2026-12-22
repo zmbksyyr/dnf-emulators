@@ -1320,11 +1320,11 @@ public sealed partial class GameServer
 
 	// DIAG fix5-repair: C2S REPAIR_EQUIPMENT (S100 EquipmentRepairRequest.Read
 	// + RepairEquipmentCommand.RequireSupported + EquipmentService.RepairEquipmentAt).
-	// Body 7/8B: [U8 List][U16 Slot][U16 ToolSlot=0xFFFF][U16 Automatic][U8 Quick?].
+	// Body 7/8B: [U8 List][U16 Slot][U16 ToolSlot][U16 Automatic][U8 Quick?].
 	// len==7 ⟺ Automatic==1 (auto-repair-all, premium daily free in S100);
 	// len==8 ⟺ Automatic==0 (manual). Manual single: List 0=bag slot, 3=worn
 	// actor slot. All: Slot==65535 (List must be 0). RequireSupported:
-	// ToolSlot==65535, Automatic<=1, Quick<=1, Automatic==1 ⟹ List==0 &&
+	// ToolSlot==65535 for gold, otherwise a manual single-item voucher. Automatic<=1, Quick<=1, Automatic==1 ⟹ List==0 &&
 	// All && Quick==0; List ∈ {0,3}; All ⟹ List==0; !All && List==0 ⟹ Slot>=3.
 	// Town or manual post-clear repair. Durability: current from StateJson "durability" (canonical
 	// key: bag=bare slot, worn=65536+EquipSlot), max from PVF [durability].
@@ -1347,15 +1347,16 @@ public sealed partial class GameServer
 		bool all = slot == 65535;
 		// len==7 ⟺ Automatic==1 (S100 EquipmentRepairRequest.Read).
 		if ((body.Length == 7) != (automatic == 1)) { _log.Write($"DIAG fix5-repair-badlen-auto len={body.Length} auto={automatic}"); return; }
-		if (toolSlot != 65535 || automatic > 1 || quick > 1 || (automatic == 1 && (list != 0 || !all || quick != 0)))
+		bool voucher = toolSlot != ushort.MaxValue;
+		if ((voucher && (all || automatic != 0 || quick != 0)) || automatic > 1 || quick > 1 || (automatic == 1 && (list != 0 || !all || quick != 0)))
 		{ _log.Write($"DIAG fix5-repair-unsupported list={list} slot={slot} tool={toolSlot} auto={automatic} quick={quick}"); return; }
 		if ((list != 0 && list != 3) || (all && list != 0) || (!all && list == 0 && slot < 3))
 		{ _log.Write($"DIAG fix5-repair-badtarget list={list} slot={slot}"); return; }
 		bool auto = automatic == 1;
 		// 110 LocalAutomaticRepairRules：自动修理(契约槽6)在城镇或副本内都可触发；
-		// 手动修理仍只在城镇或结算商店（Delilah）可用。
+		// 金币修理限城镇和结算商店，修理券另按道具限制检查。
 		bool resultShop = !auto && s.Phase == "Dungeon" && s.SettlementStarted && s.SettlementPublished;
-		bool phaseOk = s.Phase == "Town" || resultShop || (auto && s.Phase == "Dungeon");
+		bool phaseOk = s.Phase == "Town" || resultShop || ((auto || voucher) && s.Phase == "Dungeon");
 		if (!phaseOk)
 		{
 			_log.Write($"DIAG repair-unavailable id={s.Selected?.Id} phase={s.Phase} settled={s.SettlementPublished} auto={automatic}");
@@ -1365,7 +1366,7 @@ public sealed partial class GameServer
 		int charId = s.Selected!.Id;
 		string account = s.Account!;
 		var row = _store.FindCharacter(charId);
-		if (row == null) { if (auto) await SendAsync(stream, s, 1, 23, Packets.RepairRejected(), "reject-repair23-char"); return; }
+		if (row == null || row.AccountId != account) { if (auto) await SendAsync(stream, s, 1, 23, Packets.RepairRejected(), "reject-repair23-char"); return; }
 		if (auto) { await HandleAutomaticRepairAsync(stream, s, row); return; }
 		var inv = CharStore.GetInventory(row);
 		var equip = CharStore.GetEquipment(row);
@@ -1376,14 +1377,18 @@ public sealed partial class GameServer
 			if (list == 0)
 			{
 				var it = inv.FirstOrDefault(i => i.Slot == slot);
-				if (it.ItemId <= 0) { _log.Write($"DIAG fix5-repair-noslot id={charId} slot={slot}"); return; }
+				if (it.ItemId <= 0 || it.ItemId > int.MaxValue || it.Count != 1 ||
+					slot > 64 || inv.Count(x => x.Slot == slot) != 1) { _log.Write($"DIAG fix5-repair-noslot id={charId} slot={slot}"); return; }
 				targets.Add((0, slot, slot, (int)it.ItemId, -1));
 			}
 			else
 			{
 				int equipSlot = CharStore.InternalSlotForActorSlot(slot);
 				var eq = equip.FirstOrDefault(e => e.EquipSlot == equipSlot);
-				if (eq.ItemId == 0) { _log.Write($"DIAG fix5-repair-noworn id={charId} actorSlot={slot} equipSlot={equipSlot}"); return; }
+				if (eq.ItemId == 0 || eq.ItemId > int.MaxValue ||
+					equipSlot < 11 || equipSlot > CharStore.OffHandSlot ||
+					CharStore.ActorSlotForEquipSlot(equipSlot) != slot ||
+					equip.Count(x => x.EquipSlot == equipSlot) != 1) { _log.Write($"DIAG fix5-repair-noworn id={charId} actorSlot={slot} equipSlot={equipSlot}"); return; }
 				targets.Add((3, slot, 65536 + equipSlot, (int)eq.ItemId, equipSlot));
 			}
 		}
@@ -1411,12 +1416,13 @@ public sealed partial class GameServer
 			if (rule == null) { _log.Write($"DIAG fix5-repair-notrepairable id={charId} item={t.ItemId} list={t.List} slot={t.WireSlot}"); continue; }
 			int cur = CharStore.GetDurabilityFor(row, t.ItemId, t.Key);
 			if (cur >= rule.Value.Maximum) continue;
-			long cost = RepairCatalog.Cost(t.ItemId, cur, 0, quick == 1);
+			long cost = voucher ? 0 : RepairCatalog.Cost(t.ItemId, cur, 0, quick == 1);
 			plans.Add((t.List, t.WireSlot, t.Key, t.ItemId, t.EquipSlot, rule.Value.Maximum, cost));
 			total += cost;
 		}
 		if (plans.Count == 0)
 		{
+			if (voucher) return;
 			// Everything already at full durability: Success with 0 cost.
 			await SendAsync(stream, s, 1, 23, Packets.RepairSuccess((uint)Math.Max(0, CharStore.GetGold(row)), list, slot), "ack-repair23-full");
 			_log.Write($"DIAG fix5-repair-ok id={charId} list={list} slot={slot} already-full total=0 gold={CharStore.GetGold(row)}");
@@ -1425,29 +1431,30 @@ public sealed partial class GameServer
 		int gold = CharStore.GetGold(row);
 		if (gold < total)
 		{ _log.Write($"DIAG fix5-repair-nogold id={charId} total={total} gold={gold}"); return; }
-		// Commit: deduct gold, set each durability to max.
-		CharRow? after = row;
-		if (total > 0)
-			after = _store.SetGold(account, charId, gold - (int)total);
-		foreach (var p in plans)
-			after = _store.SetDurability(account, charId, p.Key, p.Max) ?? after;
-		if (after != null)
-		{
-			s.Selected = after;
-			int ri = s.Roster.FindIndex(c => c.Id == charId);
-			if (ri >= 0) s.Roster[ri] = after;
-		}
-		int goldAfter = CharStore.GetGold(after ?? row);
+		// Deduct payment only if every durability update can be persisted together.
+		var state = CharStore.PlanManualRepair(row, total, plans.Select(p => (p.Key, p.Max)).ToArray(),
+			toolSlot, s.Phase, s.DungeonId);
+		if (state == null) return;
+		var after = _store.CommitState(row, state);
+		if (after == null) return;
+		ApplyTicketRow(s, after);
+		int goldAfter = CharStore.GetGold(after);
 		// ACK first (op507 order), then per-item updates, then gold.
 		await SendAsync(stream, s, 1, 23, Packets.RepairSuccess((uint)Math.Max(0, goldAfter), list, slot), "ack-repair23");
-		var unsealedNow = CharStore.GetUnsealed(after ?? row);
-		var durNow = CharStore.GetDurability(after ?? row);
+		var unsealedNow = CharStore.GetUnsealed(after);
+		var durNow = CharStore.GetDurability(after);
 		foreach (var p in plans)
 		{
 			if (p.List == 3)
 				await SendAsync(stream, s, 0, 14, Packets.WornUpdate14(p.WireSlot, p.EquipSlot, p.ItemId, unsealedNow, durNow), "repair23-worn14");
 			else
 				await SendAsync(stream, s, 0, 14, Packets.UpdateItem14(p.WireSlot, p.ItemId, 1, unsealedNow, durNow), "repair23-item14");
+		}
+		if (voucher)
+		{
+			var left = CharStore.GetInventory(after).FirstOrDefault(x => x.Slot == toolSlot);
+			await SendAsync(stream, s, 0, 14, Packets.UpdateItem14(toolSlot,
+				left.Count > 0 ? left.ItemId : uint.MaxValue, left.Count, unsealedNow, durNow), "repair23-voucher14");
 		}
 		await SendAsync(stream, s, 0, 14, Packets.GoldWallet14((uint)Math.Max(0, goldAfter)), "repair23-gold14");
 		_log.Write($"DIAG fix5-repair-ok id={charId} list={list} slot={slot} plans={plans.Count} total={total} gold={goldAfter} quick={quick}");
@@ -4154,7 +4161,8 @@ public sealed partial class GameServer
                 }
             }
             if(s.Selected!=null && !Packets.IsExtendedFriend(s.MapId,sid) && TryGetRoomMonsterFor(s,(ushort)sid,out var dropMonster,out _,out _)) {
-                var drops=_store.GrantQuestCollections(s.Selected,s.DungeonId,s.DungeonDifficulty,dropMonster);
+                var drops=_store.GrantQuestCollections(s.Selected,s.DungeonId,s.DungeonDifficulty,dropMonster,
+                    growthActive: PremiumActive(s, PremiumContracts.GrowthType, DateTimeOffset.UtcNow.ToUnixTimeSeconds()));
                 if(drops.Row!=null && drops.Updates.Count>0) {
                     s.Selected=drops.Row;
                     foreach(var change in drops.Updates)await SendAsync(stream,s,0,14,Packets.UpdateItem14(change.Slot,change.Item,change.Count),"quest-collection-drop14");
