@@ -15,7 +15,11 @@ public sealed partial class SqliteStateStore : IStateStore, ICounterStore, ILoca
         var prior=Interlocked.CompareExchange(ref _weaponTemplates,templates,null);
         if(prior is not null && !ReferenceEquals(prior,templates))throw new InvalidOperationException("Weapon resource catalog is already bound");
     }
-    private LocalItemAsset RestoreReservedWeapon(LocalItemAsset asset)=>asset with {Template=RestoreWeaponTemplate(asset.Template)};
+    private LocalItemAsset RestoreReservedWeapon(LocalItemAsset asset)
+    {
+        var template=RestoreWeaponTemplate(asset.Template);
+        return ReferenceEquals(template,asset.Template)?asset:asset with {Template=template};
+    }
     private LocalItemTemplate RestoreWeaponTemplate(LocalItemTemplate template)
     {
         if(template.Kind!=LocalItemKind.Weapon)return template;

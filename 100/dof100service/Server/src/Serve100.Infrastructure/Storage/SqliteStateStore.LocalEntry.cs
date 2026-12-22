@@ -367,7 +367,7 @@ public sealed partial class SqliteStateStore
                 var character=characters[index];
                 if(!weapon.IsValidFor(character.Job,byte.MaxValue))throw new InvalidDataException("Saved weapon is incompatible with its character");
                 string attributesJson=reader.GetString(10);
-                var attributes=attributesJson=="null"?null:JsonSerializer.Deserialize<LocalItemAttributes>(attributesJson);
+                var attributes=attributesJson=="null"?null:SavedItemJson.Attributes(attributesJson);
                 ushort weaponSlot=checked((ushort)reader.GetInt32(13));
                 var worn=LocalItemRules.FromWeapon(new(weapon,3,weaponSlot,ImmutableArray.CreateRange((byte[])reader.GetValue(9)),
                     attributes,ImmutableArray.CreateRange((byte[])reader.GetValue(11))){FrozenTemplate=ReadFrozenWeaponTemplate(attributesJson)});
@@ -391,9 +391,9 @@ public sealed partial class SqliteStateStore
                 for(int i=0;i<characters.Count;i++)if(characters[i].Id==wornCharacterId){index=i;break;}
                 if(index<0)throw new InvalidDataException("Ordinary equipment owner is absent");
                 var row=new LocalItemAsset(Guid.ParseExact(reader.GetString(1),"N"),
-                    JsonSerializer.Deserialize<LocalItemTemplate>(reader.GetString(2))??throw new InvalidDataException("Saved worn template is absent"),
+                    SavedItemJson.Template(reader.GetString(2))??throw new InvalidDataException("Saved worn template is absent"),
                     checked((uint)reader.GetInt64(3)),3,checked((ushort)reader.GetInt32(4)),
-                    JsonSerializer.Deserialize<LocalItemAttributes>(reader.GetString(5))??throw new InvalidDataException("Saved worn attributes are absent"),
+                    SavedItemJson.Attributes(reader.GetString(5))??throw new InvalidDataException("Saved worn attributes are absent"),
                     ImmutableArray.CreateRange((byte[])reader.GetValue(6)),ImmutableArray.CreateRange((byte[])reader.GetValue(7)));
                 var character=characters[index];
                 if(!LocalItemRules.ValidTemplate(row.Template) || !LocalItemRules.WearSlot(row) || row.Count!=1

@@ -81,7 +81,7 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
                     {Qualification=WeaponQualification(checked((uint)reader.GetInt64(1)),reader.GetString(7),reader.GetString(13),
                         checked((ushort)reader.GetInt32(4)),checked((byte)reader.GetInt32(5)),checked((ushort)reader.GetInt32(6)),reader.GetString(11))};
                 string attributesJson=reader.GetString(11);
-                var attributes=attributesJson=="null"?null:JsonSerializer.Deserialize<LocalItemAttributes>(attributesJson);
+                var attributes=attributesJson=="null"?null:SavedItemJson.Attributes(attributesJson);
                 weapons.Add(new(weapon,checked((byte)reader.GetInt32(8)),checked((ushort)reader.GetInt32(9)),
                     ImmutableArray.CreateRange((byte[])reader.GetValue(10)),attributes,ImmutableArray.CreateRange((byte[])reader.GetValue(12)))
                     {FrozenTemplate=ReadFrozenWeaponTemplate(attributesJson)});
@@ -99,9 +99,9 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
             BindAccount(command);
             command.Parameters.AddWithValue("$id",account.Selected!.Id);using var reader=await command.ExecuteReaderAsync(token);
             while(await reader.ReadAsync(token))items.Add(new(Guid.ParseExact(reader.GetString(0),"N"),
-                JsonSerializer.Deserialize<LocalItemTemplate>(reader.GetString(1))??throw new InvalidDataException("Saved item template is absent"),
+                SavedItemJson.Template(reader.GetString(1))??throw new InvalidDataException("Saved item template is absent"),
                 checked((uint)reader.GetInt64(2)),checked((byte)reader.GetInt32(3)),checked((ushort)reader.GetInt32(4)),
-                JsonSerializer.Deserialize<LocalItemAttributes>(reader.GetString(5))??throw new InvalidDataException("Saved item attributes are absent"),
+                SavedItemJson.Attributes(reader.GetString(5))??throw new InvalidDataException("Saved item attributes are absent"),
                 ImmutableArray.CreateRange((byte[])reader.GetValue(6)),ImmutableArray.CreateRange((byte[])reader.GetValue(7))));
         }
         var selected=account.Selected!;

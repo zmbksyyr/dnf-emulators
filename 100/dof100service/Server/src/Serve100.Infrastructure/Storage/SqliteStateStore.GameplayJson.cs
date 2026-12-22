@@ -50,7 +50,11 @@ public sealed partial class SqliteStateStore
         token.ThrowIfCancellationRequested();
         string serialized=JsonSerializer.Serialize(profile);
         if(unknown.Length==0)
-        {RememberGameplayJson(character,serialized,profile,Volatile.Read(ref _weaponTemplates));return serialized;}
+        {
+            RememberGameplayJson(character,serialized,profile,Volatile.Read(ref _weaponTemplates));
+            if(db is NativeStorageSql.PlayersConnection)NativeSaveExport.RememberProfile(character,serialized,profile);
+            return serialized;
+        }
         using var current=JsonDocument.Parse(serialized);
         using var buffer=new MemoryStream();
         using(var writer=new Utf8JsonWriter(buffer))
