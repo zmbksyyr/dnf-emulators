@@ -103,7 +103,7 @@ public static class LocalAdventureModule
             if(op is 1798 or 1793 or 1794 or 1406)command=command with {Payload=packet.Body.ToArray()};
             var effect=await context.Session.SubmitAsync(command,token);
             if(effect.Outcome is not LocalAdventureOutcome outcome)throw new ProtocolException("Missing adventure outcome");
-            if(!outcome.Accepted||outcome.Profile is not {} profile)return await Reject(outcome.Reason);
+            if(!outcome.Accepted||outcome.Profile is not {} profile)return await Reject(outcome.Reason,outcome.ErrorCode);
             switch(op)
             {
                 case QueryOpcode:
@@ -179,10 +179,10 @@ public static class LocalAdventureModule
             }
             return new("LocalAdventureAccepted");
 
-            async ValueTask<RouteResult> Reject(string? reason)
+            async ValueTask<RouteResult> Reject(string? reason,ushort code=1)
             {
                 await Ack(op is QueryOpcode or CandidatesOpcode?LocalEntryPackets.Failure(7)
-                    :op==TraitsOpcode?TraitsReply(0,false):LocalMercenaryPackets.Reply(op,false));
+                    :op==TraitsOpcode?TraitsReply(0,false):op==1406?LocalNativeGapModule.Failure(code):LocalMercenaryPackets.Reply(op,false));
                 return new("LocalAdventureRejected",reason);
             }
             ValueTask Ack(byte[] body)=>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,

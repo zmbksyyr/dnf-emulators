@@ -73,6 +73,13 @@ internal static class AdventureShopTests
         var honor=LocalAdventureShop.Plan(account,profile,assets,Body(1,10312670,1),Rules,Now)??throw new InvalidDataException("honor");
         Check.Equal(4u,honor.Change.Honor);
         Check.True(LocalAdventureShop.Plan(account,profile,assets,Body(1,10312670,2),Rules,Now) is null);
+        // 失败码与客户端提示对应：19 限购、235 等级、22 余额，其余 1。
+        Check.Equal((ushort)19,LocalAdventureShop.FailureCode(profile,Body(0,10303908,3),Rules,Now));
+        Check.Equal((ushort)235,LocalAdventureShop.FailureCode(profile with {Experience=0},Body(0,10303908,1),Rules,Now));
+        Check.Equal((ushort)22,LocalAdventureShop.FailureCode(profile,Body(3,10316425,2),Rules,Now));
+        Check.Equal((ushort)22,LocalAdventureShop.FailureCode(profile,Body(1,10312670,2),Rules,Now));
+        Check.Equal((ushort)204,LocalAdventureShop.FailureCode(profile,Body(0,10303908,1),Rules,Now));
+        Check.Equal((ushort)1,LocalAdventureShop.FailureCode(profile,Body(0,10316425,1),Rules,Now));
         // 货架上没有的模板、商店号不对、数量非法都拒绝。
         Check.True(LocalAdventureShop.Plan(account,profile,assets,Body(0,10316425,1),Rules,Now) is null);
         Check.True(LocalAdventureShop.Plan(account,profile,assets,Body(0,10303908,0),Rules,Now) is null);
