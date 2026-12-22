@@ -1,0 +1,257 @@
+﻿职业	职业标签	材料	部位	部位名	有结果池	稀有候选	普通候选	BaseRate	AdvancedRate	职业整组准备异常
+0	swordman	21	0	hat	1	3	32	950	325	—
+0	swordman	21	1	hair	1	3	32	950	325	—
+0	swordman	21	2	face	1	3	30	950	325	—
+0	swordman	21	3	coat	1	3	32	950	325	—
+0	swordman	21	4	pants	1	3	32	950	325	—
+0	swordman	21	5	shoes	1	3	32	950	325	—
+0	swordman	21	6	neck	1	3	32	950	325	—
+0	swordman	21	7	belt	1	3	32	950	325	—
+0	swordman	2683630	0	hat	1	6	32	900	325	—
+0	swordman	2683630	1	hair	1	6	32	900	275	—
+0	swordman	2683630	2	face	1	6	30	900	325	—
+0	swordman	2683630	3	coat	1	6	32	900	275	—
+0	swordman	2683630	4	pants	1	6	32	900	325	—
+0	swordman	2683630	5	shoes	1	6	32	900	275	—
+0	swordman	2683630	6	neck	1	6	32	900	325	—
+0	swordman	2683630	7	belt	1	6	32	900	325	—
+1	fighter	21	0	hat	1	3	32	950	325	—
+1	fighter	21	1	hair	1	3	32	950	325	—
+1	fighter	21	2	face	1	3	29	950	325	—
+1	fighter	21	3	coat	1	3	32	950	325	—
+1	fighter	21	4	pants	1	3	32	950	325	—
+1	fighter	21	5	shoes	1	3	32	950	325	—
+1	fighter	21	6	neck	1	3	32	950	325	—
+1	fighter	21	7	belt	1	3	32	950	325	—
+1	fighter	2683630	0	hat	1	6	32	900	325	—
+1	fighter	2683630	1	hair	1	6	32	900	275	—
+1	fighter	2683630	2	face	1	6	29	900	325	—
+1	fighter	2683630	3	coat	1	6	32	900	275	—
+1	fighter	2683630	4	pants	1	6	32	900	325	—
+1	fighter	2683630	5	shoes	1	6	32	900	275	—
+1	fighter	2683630	6	neck	1	6	32	900	325	—
+1	fighter	2683630	7	belt	1	6	32	900	325	—
+2	gunner	21	0	hat	1	3	32	950	325	—
+2	gunner	21	1	hair	1	3	32	950	325	—
+2	gunner	21	2	face	1	3	29	950	325	—
+2	gunner	21	3	coat	1	3	32	950	325	—
+2	gunner	21	4	pants	1	3	32	950	325	—
+2	gunner	21	5	shoes	1	3	32	950	325	—
+2	gunner	21	6	neck	1	3	32	950	325	—
+2	gunner	21	7	belt	1	3	30	950	325	—
+2	gunner	2683630	0	hat	1	6	32	900	325	—
+2	gunner	2683630	1	hair	1	6	32	900	275	—
+2	gunner	2683630	2	face	1	6	29	900	325	—
+2	gunner	2683630	3	coat	1	6	32	900	275	—
+2	gunner	2683630	4	pants	1	6	32	900	325	—
+2	gunner	2683630	5	shoes	1	6	32	900	275	—
+2	gunner	2683630	6	neck	1	6	32	900	325	—
+2	gunner	2683630	7	belt	1	6	30	900	325	—
+3	mage	21	0	hat	1	3	32	950	325	—
+3	mage	21	1	hair	1	3	32	950	325	—
+3	mage	21	2	face	1	3	29	950	325	—
+3	mage	21	3	coat	1	3	32	950	325	—
+3	mage	21	4	pants	1	3	32	950	325	—
+3	mage	21	5	shoes	1	3	32	950	325	—
+3	mage	21	6	neck	1	3	32	950	325	—
+3	mage	21	7	belt	1	3	30	950	325	—
+3	mage	2683630	0	hat	1	6	32	900	325	—
+3	mage	2683630	1	hair	1	6	32	900	275	—
+3	mage	2683630	2	face	1	6	29	900	325	—
+3	mage	2683630	3	coat	1	6	32	900	275	—
+3	mage	2683630	4	pants	1	6	32	900	325	—
+3	mage	2683630	5	shoes	1	6	32	900	275	—
+3	mage	2683630	6	neck	1	6	32	900	325	—
+3	mage	2683630	7	belt	1	6	30	900	325	—
+4	priest	21	0	hat	1	3	32	950	325	—
+4	priest	21	1	hair	1	3	32	950	325	—
+4	priest	21	2	face	1	3	28	950	325	—
+4	priest	21	3	coat	1	3	32	950	325	—
+4	priest	21	4	pants	1	3	32	950	325	—
+4	priest	21	5	shoes	1	3	32	950	325	—
+4	priest	21	6	neck	1	3	32	950	325	—
+4	priest	21	7	belt	1	3	32	950	325	—
+4	priest	2683630	0	hat	1	6	32	900	325	—
+4	priest	2683630	1	hair	1	6	32	900	275	—
+4	priest	2683630	2	face	1	6	28	900	325	—
+4	priest	2683630	3	coat	1	6	32	900	275	—
+4	priest	2683630	4	pants	1	6	32	900	325	—
+4	priest	2683630	5	shoes	1	6	32	900	275	—
+4	priest	2683630	6	neck	1	6	32	900	325	—
+4	priest	2683630	7	belt	1	6	32	900	325	—
+5	at gunner	21	0	hat	1	3	28	950	325	—
+5	at gunner	21	1	hair	1	3	28	950	325	—
+5	at gunner	21	2	face	1	3	28	950	325	—
+5	at gunner	21	3	coat	1	3	28	950	325	—
+5	at gunner	21	4	pants	1	3	28	950	325	—
+5	at gunner	21	5	shoes	1	3	28	950	325	—
+5	at gunner	21	6	neck	1	3	28	950	325	—
+5	at gunner	21	7	belt	1	3	28	950	325	—
+5	at gunner	2683630	0	hat	1	6	28	900	300	—
+5	at gunner	2683630	1	hair	1	6	28	900	250	—
+5	at gunner	2683630	2	face	1	6	28	900	300	—
+5	at gunner	2683630	3	coat	1	6	28	900	250	—
+5	at gunner	2683630	4	pants	1	6	28	900	300	—
+5	at gunner	2683630	5	shoes	1	6	28	900	250	—
+5	at gunner	2683630	6	neck	1	6	28	900	300	—
+5	at gunner	2683630	7	belt	1	6	28	900	300	—
+6	thief	21	0	hat	1	3	32	950	325	—
+6	thief	21	1	hair	1	3	32	950	325	—
+6	thief	21	2	face	1	3	32	950	325	—
+6	thief	21	3	coat	1	3	32	950	325	—
+6	thief	21	4	pants	1	3	32	950	325	—
+6	thief	21	5	shoes	1	3	32	950	325	—
+6	thief	21	6	neck	1	3	32	950	325	—
+6	thief	21	7	belt	1	3	32	950	325	—
+6	thief	2683630	0	hat	1	6	32	900	325	—
+6	thief	2683630	1	hair	1	6	32	900	275	—
+6	thief	2683630	2	face	1	6	32	900	325	—
+6	thief	2683630	3	coat	1	6	32	900	275	—
+6	thief	2683630	4	pants	1	6	32	900	325	—
+6	thief	2683630	5	shoes	1	6	32	900	275	—
+6	thief	2683630	6	neck	1	6	32	900	325	—
+6	thief	2683630	7	belt	1	6	32	900	325	—
+7	at fighter	21	0	hat	1	3	12	950	325	—
+7	at fighter	21	1	hair	1	3	12	950	325	—
+7	at fighter	21	2	face	1	3	12	950	325	—
+7	at fighter	21	3	coat	1	3	12	950	325	—
+7	at fighter	21	4	pants	1	3	12	950	325	—
+7	at fighter	21	5	shoes	1	3	12	950	325	—
+7	at fighter	21	6	neck	1	3	12	950	325	—
+7	at fighter	21	7	belt	1	3	12	950	325	—
+7	at fighter	2683630	0	hat	1	6	12	900	300	—
+7	at fighter	2683630	1	hair	1	6	12	900	250	—
+7	at fighter	2683630	2	face	1	6	12	900	300	—
+7	at fighter	2683630	3	coat	1	6	12	900	250	—
+7	at fighter	2683630	4	pants	1	6	12	900	300	—
+7	at fighter	2683630	5	shoes	1	6	12	900	250	—
+7	at fighter	2683630	6	neck	1	6	12	900	300	—
+7	at fighter	2683630	7	belt	1	6	12	900	300	—
+8	at mage	21	0	hat	1	3	4	950	325	—
+8	at mage	21	1	hair	1	3	4	950	325	—
+8	at mage	21	2	face	1	3	4	950	325	—
+8	at mage	21	3	coat	1	3	4	950	325	—
+8	at mage	21	4	pants	1	3	4	950	325	—
+8	at mage	21	5	shoes	1	3	4	950	325	—
+8	at mage	21	6	neck	1	3	4	950	325	—
+8	at mage	21	7	belt	1	3	4	950	325	—
+8	at mage	2683630	0	hat	1	6	4	950	325	—
+8	at mage	2683630	1	hair	1	6	4	950	275	—
+8	at mage	2683630	2	face	1	6	4	950	325	—
+8	at mage	2683630	3	coat	1	6	4	950	275	—
+8	at mage	2683630	4	pants	1	6	4	950	325	—
+8	at mage	2683630	5	shoes	1	6	4	950	275	—
+8	at mage	2683630	6	neck	1	6	4	950	325	—
+8	at mage	2683630	7	belt	1	6	4	950	325	—
+9	demonic swordman	21	0	hat	1	3	32	950	325	—
+9	demonic swordman	21	1	hair	1	3	32	950	325	—
+9	demonic swordman	21	2	face	1	3	30	950	325	—
+9	demonic swordman	21	3	coat	1	3	32	950	325	—
+9	demonic swordman	21	4	pants	1	3	32	950	325	—
+9	demonic swordman	21	5	shoes	1	3	32	950	325	—
+9	demonic swordman	21	6	neck	1	3	32	950	325	—
+9	demonic swordman	21	7	belt	1	3	32	950	325	—
+9	demonic swordman	2683630	0	hat	1	6	32	900	325	—
+9	demonic swordman	2683630	1	hair	1	6	32	900	275	—
+9	demonic swordman	2683630	2	face	1	6	30	900	325	—
+9	demonic swordman	2683630	3	coat	1	6	32	900	275	—
+9	demonic swordman	2683630	4	pants	1	6	32	900	325	—
+9	demonic swordman	2683630	5	shoes	1	6	32	900	275	—
+9	demonic swordman	2683630	6	neck	1	6	32	900	325	—
+9	demonic swordman	2683630	7	belt	1	6	32	900	325	—
+10	creator mage	21	0	hat	1	3	32	950	325	—
+10	creator mage	21	1	hair	1	3	32	950	325	—
+10	creator mage	21	2	face	1	3	29	950	325	—
+10	creator mage	21	3	coat	1	3	32	950	325	—
+10	creator mage	21	4	pants	1	3	32	950	325	—
+10	creator mage	21	5	shoes	1	3	32	950	325	—
+10	creator mage	21	6	neck	1	3	32	950	325	—
+10	creator mage	21	7	belt	1	3	30	950	325	—
+10	creator mage	2683630	0	hat	1	6	32	900	325	—
+10	creator mage	2683630	1	hair	1	6	32	900	275	—
+10	creator mage	2683630	2	face	1	6	29	900	325	—
+10	creator mage	2683630	3	coat	1	6	32	900	275	—
+10	creator mage	2683630	4	pants	1	6	32	900	325	—
+10	creator mage	2683630	5	shoes	1	6	32	900	275	—
+10	creator mage	2683630	6	neck	1	6	32	900	325	—
+10	creator mage	2683630	7	belt	1	6	30	900	325	—
+11	at swordman	21	0	hat	1	3	4	950	325	—
+11	at swordman	21	1	hair	1	3	4	950	325	—
+11	at swordman	21	2	face	1	3	4	950	325	—
+11	at swordman	21	3	coat	1	3	4	950	325	—
+11	at swordman	21	4	pants	1	3	4	950	325	—
+11	at swordman	21	5	shoes	1	3	4	950	325	—
+11	at swordman	21	6	neck	1	3	4	950	325	—
+11	at swordman	21	7	belt	1	3	4	950	325	—
+11	at swordman	2683630	0	hat	0					Compound probabilities require bounded PVF rates and the verified rare categories
+11	at swordman	2683630	1	hair	0					Compound probabilities require bounded PVF rates and the verified rare categories
+11	at swordman	2683630	2	face	0					Compound probabilities require bounded PVF rates and the verified rare categories
+11	at swordman	2683630	3	coat	0					Compound probabilities require bounded PVF rates and the verified rare categories
+11	at swordman	2683630	4	pants	0					Compound probabilities require bounded PVF rates and the verified rare categories
+11	at swordman	2683630	5	shoes	0					Compound probabilities require bounded PVF rates and the verified rare categories
+11	at swordman	2683630	6	neck	0					Compound probabilities require bounded PVF rates and the verified rare categories
+11	at swordman	2683630	7	belt	0					Compound probabilities require bounded PVF rates and the verified rare categories
+12	knight	21	0	hat	1	3	4	950	325	—
+12	knight	21	1	hair	1	3	4	950	325	—
+12	knight	21	2	face	1	3	4	950	325	—
+12	knight	21	3	coat	1	3	4	950	325	—
+12	knight	21	4	pants	1	3	4	950	325	—
+12	knight	21	5	shoes	1	3	4	950	325	—
+12	knight	21	6	neck	1	3	4	950	325	—
+12	knight	21	7	belt	1	3	4	950	325	—
+12	knight	2683630	0	hat	0					Memory cube source material table differs
+12	knight	2683630	1	hair	0					Memory cube source material table differs
+12	knight	2683630	2	face	0					Memory cube source material table differs
+12	knight	2683630	3	coat	0					Memory cube source material table differs
+12	knight	2683630	4	pants	0					Memory cube source material table differs
+12	knight	2683630	5	shoes	0					Memory cube source material table differs
+12	knight	2683630	6	neck	0					Memory cube source material table differs
+12	knight	2683630	7	belt	0					Memory cube source material table differs
+13	demonic lancer	21	0	hat	1	3	8	950	325	—
+13	demonic lancer	21	1	hair	1	3	8	950	325	—
+13	demonic lancer	21	2	face	1	3	8	950	325	—
+13	demonic lancer	21	3	coat	1	3	8	950	325	—
+13	demonic lancer	21	4	pants	1	3	8	950	325	—
+13	demonic lancer	21	5	shoes	1	3	8	950	325	—
+13	demonic lancer	21	6	neck	1	3	8	950	325	—
+13	demonic lancer	21	7	belt	1	3	8	950	325	—
+13	demonic lancer	2683630	0	hat	0					Gift integer list is empty
+13	demonic lancer	2683630	1	hair	0					Gift integer list is empty
+13	demonic lancer	2683630	2	face	0					Gift integer list is empty
+13	demonic lancer	2683630	3	coat	0					Gift integer list is empty
+13	demonic lancer	2683630	4	pants	0					Gift integer list is empty
+13	demonic lancer	2683630	5	shoes	0					Gift integer list is empty
+13	demonic lancer	2683630	6	neck	0					Gift integer list is empty
+13	demonic lancer	2683630	7	belt	0					Gift integer list is empty
+14	at priest	21	0	hat	1	3	12	950	325	—
+14	at priest	21	1	hair	1	3	12	950	325	—
+14	at priest	21	2	face	1	3	12	950	325	—
+14	at priest	21	3	coat	1	3	12	950	325	—
+14	at priest	21	4	pants	1	3	12	950	325	—
+14	at priest	21	5	shoes	1	3	12	950	325	—
+14	at priest	21	6	neck	1	3	12	950	325	—
+14	at priest	21	7	belt	1	3	12	950	325	—
+14	at priest	2683630	0	hat	0					Gift integer list is empty
+14	at priest	2683630	1	hair	0					Gift integer list is empty
+14	at priest	2683630	2	face	0					Gift integer list is empty
+14	at priest	2683630	3	coat	0					Gift integer list is empty
+14	at priest	2683630	4	pants	0					Gift integer list is empty
+14	at priest	2683630	5	shoes	0					Gift integer list is empty
+14	at priest	2683630	6	neck	0					Gift integer list is empty
+14	at priest	2683630	7	belt	0					Gift integer list is empty
+15	gun blader	21	0	hat	1	3	8	950	325	—
+15	gun blader	21	1	hair	1	3	8	950	325	—
+15	gun blader	21	2	face	1	3	8	950	325	—
+15	gun blader	21	3	coat	1	3	8	950	325	—
+15	gun blader	21	4	pants	1	3	8	950	325	—
+15	gun blader	21	5	shoes	1	3	8	950	325	—
+15	gun blader	21	6	neck	1	3	8	950	325	—
+15	gun blader	21	7	belt	1	3	8	950	325	—
+15	gun blader	2683630	0	hat	0					Gift integer list is empty
+15	gun blader	2683630	1	hair	0					Gift integer list is empty
+15	gun blader	2683630	2	face	0					Gift integer list is empty
+15	gun blader	2683630	3	coat	0					Gift integer list is empty
+15	gun blader	2683630	4	pants	0					Gift integer list is empty
+15	gun blader	2683630	5	shoes	0					Gift integer list is empty
+15	gun blader	2683630	6	neck	0					Gift integer list is empty
+15	gun blader	2683630	7	belt	0					Gift integer list is empty

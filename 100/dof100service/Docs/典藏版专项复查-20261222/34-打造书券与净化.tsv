@@ -1,0 +1,856 @@
+﻿典藏分类	ID	本地堆叠索引	本地类型	本地动作	FindEquipmentTicket
+Books	1184	1	etc		1
+Books	1185	1	etc		1
+Books	1186	1	etc		1
+Books	1187	1	etc		1
+Books	1188	1	etc		1
+Books	1189	1	etc		1
+Books	1190	1	etc		1
+Books	1191	1	etc		1
+Books	1284	1	etc		1
+Books	1286	1	etc		1
+Books	10000605	1	etc		1
+Books	10160358	1	etc		1
+Books	10160543	0			0
+Books	10160679	1	etc		1
+Books	10161973	0			0
+Books	10302228	0			0
+Books	10303102	1	etc		1
+Books	10306628	0			1
+Books	10307024	0			0
+Books	10310425	0			1
+Books	10310600	0			1
+Books	10315007	1	etc		1
+Books	10315490	1	etc		1
+Books	10315720	1	etc		1
+Books	10316332	1	etc		1
+Books	10316417	1	etc		1
+Books	10316418	1	etc		1
+Books	10317888	1	etc		1
+Books	10319651	1	etc		1
+Books	10320641	1	etc		1
+Books	10320921	1	etc		1
+Books	490000094	0			1
+Books	490001751	0			1
+Books	490003516	0			0
+Books	490003628	0			1
+Books	490004232	0			0
+Books	490007038	0			1
+Books	490007410	0			0
+Books	490008274	0			0
+Books	490010571	0			1
+Books	490012800	0			1
+Books	490013433	0			0
+Books	490013523	1	etc		1
+Books	490013730	1	etc		1
+Books	490013731	1	etc		1
+Books	490013810	1	etc		1
+Books	490014155	1	etc		1
+Books	490014156	1	etc		1
+Books	490014495	1	etc		1
+Books	490014504	1	etc		1
+Books	490014569	1	etc		1
+Books	490014665	1	etc		1
+Books	490014740	1	etc		1
+Books	490015959	1	etc		1
+Books	490015981	1	etc		1
+Books	490017303	1	etc		1
+Books	490017365	1	etc		1
+Books	490017663	1	etc		1
+Books	490018151	1	etc		1
+Books	490018157	1	etc		1
+Books	490018159	1	etc		1
+Books	490018254	1	etc		1
+Books	490018255	1	etc		1
+Books	490018320	1	etc		1
+Books	490018472	1	etc		1
+Books	490018722	1	etc		1
+Books	490018890	1	etc		1
+Books	490019378	1	etc		1
+Books	490019589	1	etc		1
+Books	490019590	1	etc		1
+Books	490019663	1	etc		1
+Books	490019771	1	etc		1
+Books	490020084	1	etc		1
+Books	490020106	1	etc		1
+Books	490020108	1	etc		1
+Books	490020118	1	etc		1
+Books	490020254	1	etc		1
+Books	490020256	1	etc		1
+Books	490020428	1	etc		1
+Books	490020441	1	etc		1
+Books	490020708	1	etc		1
+Books	490020762	1	etc		1
+Books	490020766	1	etc		1
+Books	490020768	1	etc		1
+Books	490021332	1	etc		1
+Books	490021667	1	etc		1
+Books	490021756	1	etc		1
+Books	490021757	1	etc		1
+Books	490021803	1	etc		1
+Books	490022005	1	etc		1
+Books	490022049	1	etc		1
+Books	490022051	1	etc		1
+Books	490022663	1	etc		1
+Books	490022694	1	etc		1
+Books	490022839	1	etc		1
+Books	490022999	1	etc		1
+Books	490023442	1	etc		1
+Books	490023689	1	etc		1
+Books	490023711	1	etc		1
+Books	490024334	0			0
+Books	490024485	0			0
+Books	490024486	0			0
+Books	490024854	0			0
+Books	490025099	0			0
+Books	490025463	0			0
+Books	490025464	0			0
+Books	490025520	0			0
+Books	490025673	0			0
+Books	490025789	0			0
+Books	490026167	0			0
+Books	490701646	1	etc		1
+Books	490702208	0			0
+Books	490703178	0			0
+Books	490704266	0			0
+Books	490704585	1	etc		1
+Books	490704738	1	etc		1
+Books	490705005	0			0
+Books	490705093	1	etc		1
+Books	490705123	1	etc		1
+Books	490705648	1	etc		1
+Books	490705691	1	etc		1
+Books	490706304	1	etc		1
+Books	490706311	1	etc		1
+Books	490706507	1	etc		1
+Books	490706539	1	etc		1
+Books	490706698	1	etc		1
+Books	490706723	1	etc		1
+Books	490706886	1	etc		1
+Books	490706943	1	etc		1
+Books	490707052	1	etc		1
+Books	490707113	1	etc		1
+Books	490707411	1	etc		1
+Books	490707412	1	etc		1
+Books	490707752	1	etc		1
+Books	490707923	1	etc		1
+Books	490707930	1	etc		1
+Books	490708094	1	etc		1
+Books	490708095	1	etc		1
+Books	490708975	1	etc		1
+Books	490709108	1	etc		1
+Books	490709311	1	etc		1
+Books	490709324	1	etc		1
+Books	490709459	1	etc		1
+Books	490709499	1	etc		1
+Books	490709775	1	etc		1
+Books	490710268	0			0
+Books	490710302	0			0
+Books	490710362	0			0
+Books	490710440	0			0
+Books	490710727	0			0
+Books	490711034	0			0
+Books	490711035	0			0
+Purify	1183	1	etc		0
+Purify	10160357	1	etc	equipment purify	0
+Purify	10315008	1	etc	equipment purify	0
+Purify	10315491	1	etc	equipment purify	0
+Purify	10315753	1	etc	equipment purify	0
+Purify	10316333	1	etc	equipment purify	0
+Purify	10316416	1	etc	equipment purify	0
+Purify	10317889	1	etc	equipment purify	0
+Purify	10319652	1	etc	equipment purify	0
+Purify	10320643	1	etc	equipment purify	0
+Purify	10320922	1	etc	equipment purify	0
+Purify	490013751	1	etc	equipment purify	0
+Purify	490014496	1	etc	equipment purify	0
+Purify	490014503	1	etc	equipment purify	0
+Purify	490014568	1	etc	equipment purify	0
+Purify	490014666	1	etc	equipment purify	0
+Purify	490015980	1	etc	equipment purify	0
+Purify	490016505	1	etc	equipment purify	0
+Purify	490016582	1	etc	equipment purify	0
+Purify	490017278	1	etc	equipment purify	0
+Purify	490017302	1	etc	equipment purify	0
+Purify	490017664	1	etc	equipment purify	0
+Purify	490018158	1	etc	equipment purify	0
+Purify	490018256	1	etc	equipment purify	0
+Purify	490018889	1	etc	equipment purify	0
+Purify	490019588	1	etc	equipment purify	0
+Purify	490020109	1	etc	equipment purify	0
+Purify	490020119	1	etc	equipment purify	0
+Purify	490020253	1	etc	equipment purify	0
+Purify	490020440	1	etc	equipment purify	0
+Purify	490020767	1	etc	equipment purify	0
+Purify	490021278	1	etc	equipment purify	0
+Purify	490021331	1	etc	equipment purify	0
+Purify	490021755	1	etc	equipment purify	0
+Purify	490022050	1	etc	equipment purify	0
+Purify	490022133	1	etc	equipment purify	0
+Purify	490023000	1	etc	equipment purify	0
+Purify	490023562	1	etc	equipment purify	0
+Purify	490024333	0			0
+Purify	490024453	0			0
+Purify	490025100	0			0
+Purify	490025432	0			0
+Purify	490025790	0			0
+Purify	490026168	0			0
+Purify	490701706	1	etc	equipment purify	0
+Purify	490705122	1	etc	equipment purify	0
+Purify	490705649	1	etc	equipment purify	0
+Purify	490705690	1	etc	equipment purify	0
+Purify	490706314	1	etc	equipment purify	0
+Purify	490706538	1	etc	equipment purify	0
+Purify	490706696	1	etc	equipment purify	0
+Purify	490706885	1	etc	equipment purify	0
+Purify	490707051	1	etc	equipment purify	0
+Purify	490707112	1	etc	equipment purify	0
+Purify	490707749	1	etc	equipment purify	0
+Purify	490707933	1	etc	equipment purify	0
+Purify	490708972	1	etc	equipment purify	0
+Purify	490709496	1	etc	equipment purify	0
+Purify	490710300	0			0
+Purify	490710417	0			0
+Purify	490711036	0			0
+Tickets	8233	1	etc		1
+Tickets	8234	1	etc		1
+Tickets	8235	1	etc		1
+Tickets	8236	1	etc		1
+Tickets	8237	1	etc		1
+Tickets	8308	1	etc		1
+Tickets	8309	1	etc		1
+Tickets	8310	1	etc		1
+Tickets	8311	1	etc		1
+Tickets	8312	1	etc		1
+Tickets	8313	1	etc		1
+Tickets	8314	1	etc		1
+Tickets	8315	1	etc		1
+Tickets	8316	1	etc		1
+Tickets	8317	1	etc		1
+Tickets	8318	1	etc		1
+Tickets	8319	1	etc		1
+Tickets	8320	1	etc		1
+Tickets	8321	1	etc		1
+Tickets	8322	1	etc		1
+Tickets	8323	1	etc		1
+Tickets	8324	1	etc		1
+Tickets	8440	1	etc		1
+Tickets	8441	1	etc		1
+Tickets	8442	1	etc		1
+Tickets	8443	1	etc		1
+Tickets	8444	1	etc		1
+Tickets	8445	1	etc		1
+Tickets	8446	1	etc		1
+Tickets	8447	1	etc		1
+Tickets	8448	1	etc		1
+Tickets	8449	1	etc		1
+Tickets	8450	1	etc		1
+Tickets	8451	1	etc		1
+Tickets	8452	1	etc		1
+Tickets	8453	1	etc		1
+Tickets	8454	1	etc		1
+Tickets	8455	1	etc		1
+Tickets	10000909	1	etc		1
+Tickets	10006473	1	etc		1
+Tickets	10008086	1	etc		1
+Tickets	10008087	1	etc		1
+Tickets	10008088	1	etc		1
+Tickets	10008089	1	etc		1
+Tickets	10008090	1	etc		1
+Tickets	10008091	1	etc		1
+Tickets	10008092	1	etc		1
+Tickets	10008093	1	etc		1
+Tickets	10008094	1	etc		1
+Tickets	10008095	1	etc		1
+Tickets	10008096	1	etc		1
+Tickets	10008097	1	etc		1
+Tickets	10008098	1	etc		1
+Tickets	10008099	1	etc		1
+Tickets	10008100	1	etc		1
+Tickets	10008101	1	etc		1
+Tickets	10008102	1	etc		1
+Tickets	10008103	1	etc		1
+Tickets	10008104	1	etc		1
+Tickets	10008105	1	etc		1
+Tickets	10008106	1	etc		1
+Tickets	10008107	1	etc		1
+Tickets	10012108	1	etc		1
+Tickets	10089968	1	etc		1
+Tickets	10098478	1	etc		1
+Tickets	10098480	1	etc		1
+Tickets	10098482	1	etc		1
+Tickets	10098484	1	etc		1
+Tickets	10098486	1	etc		1
+Tickets	10098488	1	etc		1
+Tickets	10098490	1	etc		1
+Tickets	10098492	1	etc		1
+Tickets	10098494	1	etc		1
+Tickets	10098496	1	etc		1
+Tickets	10099321	1	etc		1
+Tickets	10151406	1	etc		1
+Tickets	10303101	1	etc		1
+Tickets	10314023	1	etc		1
+Tickets	10314024	1	etc		1
+Tickets	10314025	1	etc		1
+Tickets	10314026	1	etc		1
+Tickets	10314027	1	etc		1
+Tickets	10314028	1	etc		1
+Tickets	10314029	1	etc		1
+Tickets	10314030	1	etc		1
+Tickets	10314031	1	etc		1
+Tickets	10314032	1	etc		1
+Tickets	10314033	1	etc		1
+Tickets	10314034	1	etc		1
+Tickets	10314035	1	etc		1
+Tickets	10314036	1	etc		1
+Tickets	10314037	1	etc		1
+Tickets	10314038	1	etc		1
+Tickets	10314039	1	etc		1
+Tickets	10314040	1	etc		1
+Tickets	10314041	1	etc		1
+Tickets	10314042	1	etc		1
+Tickets	10314043	1	etc		1
+Tickets	10314044	1	etc		1
+Tickets	10314045	1	etc		1
+Tickets	10314046	1	etc		1
+Tickets	10314047	1	etc		1
+Tickets	10314048	1	etc		1
+Tickets	10314059	1	etc		1
+Tickets	10314060	1	etc		1
+Tickets	10314061	1	etc		1
+Tickets	10314062	1	etc		1
+Tickets	10314063	1	etc		1
+Tickets	10314064	1	etc		1
+Tickets	10314065	1	etc		1
+Tickets	10314066	1	etc		1
+Tickets	10314067	1	etc		1
+Tickets	10314068	1	etc		1
+Tickets	10314069	1	etc		1
+Tickets	10314070	1	etc		1
+Tickets	10314071	1	etc		1
+Tickets	10314072	1	etc		1
+Tickets	10314073	1	etc		1
+Tickets	10315925	1	etc		1
+Tickets	10315926	1	etc		1
+Tickets	10315927	1	etc		1
+Tickets	10315928	1	etc		1
+Tickets	10315929	1	etc		1
+Tickets	10315930	1	etc		1
+Tickets	10315931	1	etc		1
+Tickets	10315932	1	etc		1
+Tickets	10315933	1	etc		1
+Tickets	10315934	1	etc		1
+Tickets	10315935	1	etc		1
+Tickets	10315936	1	etc		1
+Tickets	10315937	1	etc		1
+Tickets	10315938	1	etc		1
+Tickets	10315939	1	etc		1
+Tickets	10316130	1	etc		1
+Tickets	10316131	1	etc		1
+Tickets	10316132	1	etc		1
+Tickets	10316133	1	etc		1
+Tickets	10316134	1	etc		1
+Tickets	10316135	1	etc		1
+Tickets	10316136	1	etc		1
+Tickets	10316137	1	etc		1
+Tickets	10316138	1	etc		1
+Tickets	10316139	1	etc		1
+Tickets	10316140	1	etc		1
+Tickets	10316141	1	etc		1
+Tickets	10316142	1	etc		1
+Tickets	10316143	1	etc		1
+Tickets	10316144	1	etc		1
+Tickets	10316145	1	etc		1
+Tickets	10316146	1	etc		1
+Tickets	10316147	1	etc		1
+Tickets	10316148	1	etc		1
+Tickets	10316149	1	etc		1
+Tickets	10316150	1	etc		1
+Tickets	10316151	1	etc		1
+Tickets	10316152	1	etc		1
+Tickets	10316153	1	etc		1
+Tickets	10316154	1	etc		1
+Tickets	10316155	1	etc		1
+Tickets	10316362	1	etc		1
+Tickets	10316363	1	etc		1
+Tickets	10316364	1	etc		1
+Tickets	10316365	1	etc		1
+Tickets	10316366	1	etc		1
+Tickets	10316367	1	etc		1
+Tickets	10316368	1	etc		1
+Tickets	10316369	1	etc		1
+Tickets	10316370	1	etc		1
+Tickets	10316371	1	etc		1
+Tickets	10316372	1	etc		1
+Tickets	10316373	1	etc		1
+Tickets	10318921	1	etc		1
+Tickets	10321221	1	etc		1
+Tickets	10321222	1	etc		1
+Tickets	10321223	1	etc		1
+Tickets	10321224	1	etc		1
+Tickets	10321225	1	etc		1
+Tickets	10321226	1	etc		1
+Tickets	10321227	1	etc		1
+Tickets	10321228	1	etc		1
+Tickets	10321229	1	etc		1
+Tickets	10321230	1	etc		1
+Tickets	10321231	1	etc		1
+Tickets	10321232	1	etc		1
+Tickets	10321233	1	etc		1
+Tickets	10321234	1	etc		1
+Tickets	10321235	1	etc		1
+Tickets	490006072	1	etc		1
+Tickets	490013649	1	etc		1
+Tickets	490013650	1	etc		1
+Tickets	490013651	1	etc		1
+Tickets	490013652	1	etc		1
+Tickets	490013653	1	etc		1
+Tickets	490013885	1	etc		1
+Tickets	490013945	1	etc		1
+Tickets	490013946	1	etc		1
+Tickets	490013947	1	etc		1
+Tickets	490013948	1	etc		1
+Tickets	490013995	1	etc		1
+Tickets	490014028	1	etc		1
+Tickets	490014029	1	etc		1
+Tickets	490014030	1	etc		1
+Tickets	490014047	1	etc		1
+Tickets	490014048	1	etc		1
+Tickets	490014113	1	etc		1
+Tickets	490014124	1	etc		1
+Tickets	490014227	1	etc		1
+Tickets	490014602	1	etc		1
+Tickets	490014697	1	etc		1
+Tickets	490014701	1	etc		1
+Tickets	490016045	1	etc		1
+Tickets	490016130	1	etc		1
+Tickets	490016345	1	etc		1
+Tickets	490016346	1	etc		1
+Tickets	490016347	1	etc		1
+Tickets	490016365	1	etc		1
+Tickets	490016416	1	etc		1
+Tickets	490016459	1	etc		1
+Tickets	490016501	1	etc		1
+Tickets	490016528	1	etc		1
+Tickets	490016529	1	etc		1
+Tickets	490016530	1	etc		1
+Tickets	490016531	1	etc		1
+Tickets	490016532	1	etc		1
+Tickets	490016586	1	etc		1
+Tickets	490016766	1	etc		1
+Tickets	490017078	1	etc		1
+Tickets	490017083	1	etc		1
+Tickets	490017442	1	etc		1
+Tickets	490017665	1	etc		1
+Tickets	490017666	1	etc		1
+Tickets	490017667	1	etc		1
+Tickets	490017985	1	etc		1
+Tickets	490018156	1	etc		1
+Tickets	490018523	1	etc		1
+Tickets	490018603	1	etc		1
+Tickets	490018614	1	etc		1
+Tickets	490018619	1	etc		1
+Tickets	490018638	1	etc		1
+Tickets	490018644	1	etc		1
+Tickets	490018646	1	etc		1
+Tickets	490018648	1	etc		1
+Tickets	490018650	1	etc		1
+Tickets	490018652	1	etc		1
+Tickets	490018654	1	etc		1
+Tickets	490018699	1	etc		1
+Tickets	490018717	1	etc		1
+Tickets	490018803	1	etc		1
+Tickets	490019067	1	etc		1
+Tickets	490019126	1	etc		1
+Tickets	490019127	1	etc		1
+Tickets	490019128	1	etc		1
+Tickets	490019129	1	etc		1
+Tickets	490019130	1	etc		1
+Tickets	490019131	1	etc		1
+Tickets	490019132	1	etc		1
+Tickets	490019323	1	etc		1
+Tickets	490019377	1	etc		1
+Tickets	490019386	1	etc		1
+Tickets	490019388	1	etc		1
+Tickets	490019591	1	etc		1
+Tickets	490019592	1	etc		1
+Tickets	490019593	1	etc		1
+Tickets	490019594	1	etc		1
+Tickets	490019595	1	etc		1
+Tickets	490019596	1	etc		1
+Tickets	490019597	1	etc		1
+Tickets	490019598	1	etc		1
+Tickets	490019599	1	etc		1
+Tickets	490019600	1	etc		1
+Tickets	490019664	1	etc		1
+Tickets	490019665	1	etc		1
+Tickets	490019817	1	etc		1
+Tickets	490019843	1	etc		1
+Tickets	490019868	1	etc		1
+Tickets	490019879	1	etc		1
+Tickets	490019882	1	etc		1
+Tickets	490019891	1	etc		1
+Tickets	490019918	1	etc		1
+Tickets	490019932	1	etc		1
+Tickets	490019959	1	etc		1
+Tickets	490020033	1	etc		1
+Tickets	490020035	1	etc		1
+Tickets	490020257	1	etc		1
+Tickets	490020258	1	etc		1
+Tickets	490020361	1	etc		1
+Tickets	490020385	1	etc		1
+Tickets	490020424	1	etc		1
+Tickets	490020543	1	etc		1
+Tickets	490020570	1	etc		1
+Tickets	490020772	1	etc		1
+Tickets	490020775	1	etc		1
+Tickets	490020888	1	etc		1
+Tickets	490021156	1	etc		1
+Tickets	490021280	1	etc		1
+Tickets	490021287	1	etc		1
+Tickets	490021295	1	etc		1
+Tickets	490021361	1	etc		1
+Tickets	490021673	1	etc		1
+Tickets	490021691	1	etc		1
+Tickets	490021695	1	etc		1
+Tickets	490021759	1	etc		1
+Tickets	490021760	1	etc		1
+Tickets	490021761	1	etc		1
+Tickets	490021762	1	etc		1
+Tickets	490021802	1	etc		1
+Tickets	490021958	1	etc		1
+Tickets	490022043	1	etc		1
+Tickets	490022046	1	etc		1
+Tickets	490022135	1	etc		1
+Tickets	490022143	1	etc		1
+Tickets	490022151	1	etc		1
+Tickets	490022664	1	etc		1
+Tickets	490022695	1	etc		1
+Tickets	490022776	1	etc		1
+Tickets	490022779	1	etc		1
+Tickets	490023124	1	etc		1
+Tickets	490023165	1	etc		1
+Tickets	490023486	1	etc		1
+Tickets	490023509	1	etc		1
+Tickets	490023564	1	etc		1
+Tickets	490023572	1	etc		1
+Tickets	490023580	1	etc		1
+Tickets	490023635	1	etc		1
+Tickets	490023641	1	etc		1
+Tickets	490023687	1	etc		1
+Tickets	490023740	0			0
+Tickets	490024321	0			0
+Tickets	490024332	0			0
+Tickets	490024455	0			0
+Tickets	490024463	0			0
+Tickets	490024471	0			0
+Tickets	490024735	0			0
+Tickets	490024737	0			0
+Tickets	490025074	0			0
+Tickets	490025094	0			0
+Tickets	490025096	0			0
+Tickets	490025142	0			0
+Tickets	490025378	0			0
+Tickets	490025434	0			0
+Tickets	490025441	0			0
+Tickets	490025449	0			0
+Tickets	490025519	0			0
+Tickets	490025536	0			0
+Tickets	490025537	0			0
+Tickets	490025538	0			0
+Tickets	490025539	0			0
+Tickets	490025540	0			0
+Tickets	490025541	0			0
+Tickets	490025542	0			0
+Tickets	490025543	0			0
+Tickets	490025544	0			0
+Tickets	490025545	0			0
+Tickets	490025546	0			0
+Tickets	490025547	0			0
+Tickets	490025677	0			0
+Tickets	490026285	0			0
+Tickets	490026301	0			0
+Tickets	490701304	1	etc		1
+Tickets	490701306	1	etc		1
+Tickets	490701643	1	etc		1
+Tickets	490701645	1	etc		1
+Tickets	490704004	1	etc		1
+Tickets	490704006	1	etc		1
+Tickets	490704583	1	etc		1
+Tickets	490704584	1	etc		1
+Tickets	490704599	1	etc		1
+Tickets	490705094	1	etc		1
+Tickets	490705095	1	etc		1
+Tickets	490705096	1	etc		1
+Tickets	490705097	1	etc		1
+Tickets	490705104	1	etc		1
+Tickets	490705200	1	etc		1
+Tickets	490705201	1	etc		1
+Tickets	490705202	1	etc		1
+Tickets	490705203	1	etc		1
+Tickets	490705231	1	etc		1
+Tickets	490705240	1	etc		1
+Tickets	490705241	1	etc		1
+Tickets	490705242	1	etc		1
+Tickets	490705405	1	etc		1
+Tickets	490705406	1	etc		1
+Tickets	490705407	1	etc		1
+Tickets	490705408	1	etc		1
+Tickets	490705429	1	etc		1
+Tickets	490705430	1	etc		1
+Tickets	490705582	1	etc		1
+Tickets	490705645	1	etc		1
+Tickets	490705676	1	etc		1
+Tickets	490705780	1	etc		1
+Tickets	490705781	1	etc		1
+Tickets	490705920	1	etc		1
+Tickets	490706027	1	etc		1
+Tickets	490706225	1	etc		1
+Tickets	490706226	1	etc		1
+Tickets	490706281	1	etc		1
+Tickets	490706291	1	etc		1
+Tickets	490706297	1	etc		1
+Tickets	490706298	1	etc		1
+Tickets	490706299	1	etc		1
+Tickets	490706332	1	etc		1
+Tickets	490706429	1	etc		1
+Tickets	490706439	1	etc		1
+Tickets	490706455	1	etc		1
+Tickets	490706456	1	etc		1
+Tickets	490706457	1	etc		1
+Tickets	490706458	1	etc		1
+Tickets	490706459	1	etc		1
+Tickets	490706460	1	etc		1
+Tickets	490706461	1	etc		1
+Tickets	490706484	1	etc		1
+Tickets	490706485	1	etc		1
+Tickets	490706486	1	etc		1
+Tickets	490706487	1	etc		1
+Tickets	490706488	1	etc		1
+Tickets	490706489	1	etc		1
+Tickets	490706490	1	etc		1
+Tickets	490706491	1	etc		1
+Tickets	490706492	1	etc		1
+Tickets	490706493	1	etc		1
+Tickets	490706494	1	etc		1
+Tickets	490706495	1	etc		1
+Tickets	490706496	1	etc		1
+Tickets	490706497	1	etc		1
+Tickets	490706498	1	etc		1
+Tickets	490706499	1	etc		1
+Tickets	490706500	1	etc		1
+Tickets	490706501	1	etc		1
+Tickets	490706502	1	etc		1
+Tickets	490706503	1	etc		1
+Tickets	490706504	1	etc		1
+Tickets	490706505	1	etc		1
+Tickets	490706521	1	etc		1
+Tickets	490706721	1	etc		1
+Tickets	490706725	1	etc		1
+Tickets	490706727	1	etc		1
+Tickets	490706782	1	etc		1
+Tickets	490706783	1	etc		1
+Tickets	490706784	1	etc		1
+Tickets	490706785	1	etc		1
+Tickets	490706786	1	etc		1
+Tickets	490706787	1	etc		1
+Tickets	490706788	1	etc		1
+Tickets	490706789	1	etc		1
+Tickets	490706790	1	etc		1
+Tickets	490706791	1	etc		1
+Tickets	490706792	1	etc		1
+Tickets	490706793	1	etc		1
+Tickets	490706876	1	etc		1
+Tickets	490706884	1	etc		1
+Tickets	490706987	1	etc		1
+Tickets	490706988	1	etc		1
+Tickets	490707021	1	etc		1
+Tickets	490707032	1	etc		1
+Tickets	490707033	1	etc		1
+Tickets	490707231	1	etc		1
+Tickets	490707232	1	etc		1
+Tickets	490707351	1	etc		1
+Tickets	490707352	1	etc		1
+Tickets	490707353	1	etc		1
+Tickets	490707354	1	etc		1
+Tickets	490707355	1	etc		1
+Tickets	490707356	1	etc		1
+Tickets	490707357	1	etc		1
+Tickets	490707358	1	etc		1
+Tickets	490707372	1	etc		1
+Tickets	490707379	1	etc		1
+Tickets	490707409	1	etc		1
+Tickets	490707410	1	etc		1
+Tickets	490707415	1	etc		1
+Tickets	490707437	1	etc		1
+Tickets	490707502	1	etc		1
+Tickets	490707503	1	etc		1
+Tickets	490707504	1	etc		1
+Tickets	490707505	1	etc		1
+Tickets	490707506	1	etc		1
+Tickets	490707507	1	etc		1
+Tickets	490707546	1	etc		1
+Tickets	490707547	1	etc		1
+Tickets	490707548	1	etc		1
+Tickets	490707549	1	etc		1
+Tickets	490707550	1	etc		1
+Tickets	490707576	1	etc		1
+Tickets	490707577	1	etc		1
+Tickets	490707578	1	etc		1
+Tickets	490707579	1	etc		1
+Tickets	490707580	1	etc		1
+Tickets	490707581	1	etc		1
+Tickets	490707582	1	etc		1
+Tickets	490707583	1	etc		1
+Tickets	490707584	1	etc		1
+Tickets	490707585	1	etc		1
+Tickets	490707753	1	etc		1
+Tickets	490707754	1	etc		1
+Tickets	490707916	1	etc		1
+Tickets	490707917	1	etc		1
+Tickets	490707918	1	etc		1
+Tickets	490707956	1	etc		1
+Tickets	490707973	1	etc		1
+Tickets	490707977	1	etc		1
+Tickets	490707983	1	etc		1
+Tickets	490707985	1	etc		1
+Tickets	490707996	1	etc		1
+Tickets	490708092	1	etc		1
+Tickets	490708093	1	etc		1
+Tickets	490708098	1	etc		1
+Tickets	490708120	1	etc		1
+Tickets	490708251	1	etc		1
+Tickets	490708252	1	etc		1
+Tickets	490708253	1	etc		1
+Tickets	490708575	1	etc		1
+Tickets	490708576	1	etc		1
+Tickets	490708577	1	etc		1
+Tickets	490708578	1	etc		1
+Tickets	490708583	1	etc		1
+Tickets	490708584	1	etc		1
+Tickets	490708585	1	etc		1
+Tickets	490708586	1	etc		1
+Tickets	490708591	1	etc		1
+Tickets	490708592	1	etc		1
+Tickets	490708593	1	etc		1
+Tickets	490708594	1	etc		1
+Tickets	490708599	1	etc		1
+Tickets	490708600	1	etc		1
+Tickets	490708601	1	etc		1
+Tickets	490708602	1	etc		1
+Tickets	490708607	1	etc		1
+Tickets	490708608	1	etc		1
+Tickets	490708609	1	etc		1
+Tickets	490708613	1	etc		1
+Tickets	490708614	1	etc		1
+Tickets	490708615	1	etc		1
+Tickets	490708619	1	etc		1
+Tickets	490708620	1	etc		1
+Tickets	490708621	1	etc		1
+Tickets	490708625	1	etc		1
+Tickets	490708626	1	etc		1
+Tickets	490708646	1	etc		1
+Tickets	490708791	1	etc		1
+Tickets	490708792	1	etc		1
+Tickets	490708793	1	etc		1
+Tickets	490708976	1	etc		1
+Tickets	490708977	1	etc		1
+Tickets	490709047	1	etc		1
+Tickets	490709048	1	etc		1
+Tickets	490709049	1	etc		1
+Tickets	490709050	1	etc		1
+Tickets	490709051	1	etc		1
+Tickets	490709052	1	etc		1
+Tickets	490709053	1	etc		1
+Tickets	490709055	1	etc		1
+Tickets	490709167	1	etc		1
+Tickets	490709168	1	etc		1
+Tickets	490709171	1	etc		1
+Tickets	490709172	1	etc		1
+Tickets	490709226	1	etc		1
+Tickets	490709329	1	etc		1
+Tickets	490709330	1	etc		1
+Tickets	490709360	1	etc		1
+Tickets	490709361	1	etc		1
+Tickets	490709362	1	etc		1
+Tickets	490709363	1	etc		1
+Tickets	490709364	1	etc		1
+Tickets	490709365	1	etc		1
+Tickets	490709366	1	etc		1
+Tickets	490709367	1	etc		1
+Tickets	490709368	1	etc		1
+Tickets	490709369	1	etc		1
+Tickets	490709370	1	etc		1
+Tickets	490709371	1	etc		1
+Tickets	490709398	1	etc		1
+Tickets	490709399	1	etc		1
+Tickets	490709500	1	etc		1
+Tickets	490709501	1	etc		1
+Tickets	490709653	1	etc		1
+Tickets	490709655	1	etc		1
+Tickets	490709671	1	etc		1
+Tickets	490709672	1	etc		1
+Tickets	490709673	1	etc		1
+Tickets	490710082	0			0
+Tickets	490710083	0			0
+Tickets	490710084	0			0
+Tickets	490710085	0			0
+Tickets	490710086	0			0
+Tickets	490710087	0			0
+Tickets	490710151	0			0
+Tickets	490710225	0			0
+Tickets	490710226	0			0
+Tickets	490710227	0			0
+Tickets	490710228	0			0
+Tickets	490710229	0			0
+Tickets	490710303	0			0
+Tickets	490710304	0			0
+Tickets	490710398	0			0
+Tickets	490710399	0			0
+Tickets	490710400	0			0
+Tickets	490710408	0			0
+Tickets	490710409	0			0
+Tickets	490710410	0			0
+Tickets	490710411	0			0
+Tickets	490710523	0			0
+Tickets	490710526	0			0
+Tickets	490710532	0			0
+Tickets	490710556	0			0
+Tickets	490710590	0			0
+Tickets	490710593	0			0
+Tickets	490710619	0			0
+Tickets	490710637	0			0
+Tickets	490710638	0			0
+Tickets	490710699	0			0
+Tickets	490710700	0			0
+Tickets	490710701	0			0
+Tickets	490710702	0			0
+Tickets	490710703	0			0
+Tickets	490710704	0			0
+Tickets	490710705	0			0
+Tickets	490710706	0			0
+Tickets	490710707	0			0
+Tickets	490710708	0			0
+Tickets	490710709	0			0
+Tickets	490710710	0			0
+Tickets	490710888	0			0
+Tickets	490710893	0			0
+Tickets	490710894	0			0
+Tickets	490710895	0			0
+Tickets	490710896	0			0
+Tickets	490710897	0			0
+Tickets	490711033	0			0
+Tickets	490711050	0			0
+Tickets	490711051	0			0
+Tickets	490711052	0			0
+Tickets	490711053	0			0
+Tickets	490711058	0			0
+Tickets	490711059	0			0
+Tickets	490711060	0			0
+Tickets	490711061	0			0
+Tickets	490711066	0			0
+Tickets	490711067	0			0
+Tickets	490711068	0			0
+Tickets	490711069	0			0
+Tickets	490711070	0			0
+Tickets	490711076	0			0

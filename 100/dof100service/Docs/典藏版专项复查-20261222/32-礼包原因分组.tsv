@@ -1,0 +1,107 @@
+﻿典藏类型	本地类型	本地判定	分类原因	数量	示例ID
+booster	booster	有礼包定义		9315	160,189,420,758,759
+booster selection	booster selection	有礼包定义		5072	8392,8403,8404,8489,8490
+usable cera package	usable cera package	有礼包定义		4109	1007143,1007144,1007145,1007146,1007147
+booster	无类型	本地无堆叠索引		1395	10325756,10325806,10325807,10325808,10325809
+cera package	cera package	未形成礼包定义		1381	27,49,74,75,76
+booster selection	无类型	本地无堆叠索引		627	10325862,10325863,10325864,10325865,490023774
+booster	booster	有拒绝记录	Gift use requires an unsupported source rule: random option unseal	418	2683811,10000109,10012169,10012170,10012171
+booster	booster	有拒绝记录	Gift use requires an unsupported source rule: booster result period restrict item	201	490022160,490022161,490022162,490022163,490022164
+booster selection	booster selection	有拒绝记录	Gift use requires an unsupported source rule: usable expired item	87	10087837,10087838,10087841,10087842,10088717
+booster	booster	有拒绝记录	Gift use requires an unsupported source rule: usable expired item	86	718,2660324,2660325,2660326,2660327
+booster	booster	有拒绝记录	Gift use requires an unsupported source rule: use broadcast	83	2680708,2680798,2680799,2680814,2680815
+booster selection	booster selection	有拒绝记录	Gift use requires an unsupported source rule: booster category autoget from job	62	10147663,10148965,10149706,10149707,10162017
+booster	booster	有拒绝记录	Gift use requires an unsupported source rule: set epic exchange instance type	56	490019788,490019789,490021380,490021538,490021539
+booster	booster	有拒绝记录	Gift acquisition requires unsupported instance metadata: monthly delete	43	10316629,10316630,10316631,10316636,10316637
+booster	booster	有拒绝记录	Gift use requires an unsupported source rule: refund purchase item	41	10304575,10307677,10307678,10309157,10309160
+booster selection	booster selection	有拒绝记录	Gift use requires an unsupported source rule: raid booster item	41	10309675,10309961,10309962,10312302,10312303
+booster	booster	有拒绝记录	Ordinary item integer is invalid	39	2683406,10002555,10002560,10002729,10002730
+booster random	booster random	有礼包定义		36	957,7528,2660120,2660538,2681764
+booster selection	booster selection	有拒绝记录	Gift use requires an unsupported source rule: medal	35	10303038,10303039,10303040,10303041,10303042
+booster selection	booster selection	有拒绝记录	Gift use requires an unsupported source rule: mileage item version	33	10316953,10316954,10316955,10316956,10316957
+booster	booster	有拒绝记录	Gift use requires an unsupported source rule: instantly open	28	10316253,10316254,10316255,10316256,10316257
+booster	booster	有拒绝记录	Gift use requires an unsupported source rule: raid booster item	20	10162065,10306761,10308561,10309055,10309343
+usable cera package	无类型	本地无堆叠索引		20	490709988,490709989,490709990,490709991,490710071
+booster	booster	有拒绝记录	Gift use requires an unsupported source rule: mileage item version	18	10307641,10314049,10314050,10314051,10314052
+booster	booster	有拒绝记录	Item usable-job label unknown	18	10318809,10318810,10318811,10318812,10318813
+booster	booster	有拒绝记录	Gift use requires an unsupported source rule: broadcast type	16	10313391,10313392,10313393,10313394,10313395
+booster	booster	有拒绝记录	Gift acquisition requires unsupported instance metadata: set trade limit	13	10318826,10318829,10318830,10318831,10319246
+usable cera package	usable cera package	有拒绝记录	Ordinary item integer is invalid	13	10002973,10002974,10002975,10002976,10002977
+booster	booster	有拒绝记录	Gift use requires an unsupported source rule: lottery ani type	10	10313417,10315206,10316850,10316897,10318030
+booster	booster	有拒绝记录	Gift use requires an unsupported source rule: effect maintenance	9	490013891,490013896,490013897,490013898,490013899
+booster selection	booster selection	有拒绝记录	Gift use requires an unsupported source rule: booster material	9	10317347,10317348,490019639,490019649,490019650
+booster	booster	有拒绝记录	Gift use requires an unsupported source rule: action usable condition	8	490015902,490015903,490015904,490015905,490015906
+booster	booster	有拒绝记录	Gift use requires an unsupported source rule: action usable server type	8	10313993,10315493,10316331,10317009,10318839
+booster selection	booster selection	有拒绝记录	Gift acquisition requires unsupported instance metadata: monthly delete	8	10307646,10307647,10307648,490019157,490019158
+booster selection	booster selection	有拒绝记录	Gift category dimension grammar is unsupported	8	10313581,10313582,10315923,10315924,10317014
+booster selection	booster selection	有拒绝记录	Gift use requires an unsupported source rule: random option unseal	8	10308573,10308574,10308575,10308576,10308577
+仅本地	booster	有礼包定义		8	490703063,490703065,490703067,490703073,490703075
+booster	booster	有拒绝记录	Gift requires an unsupported contents restriction: jumping server	7	10316765,10316766,10316767,10316768,10316769
+booster selection	booster selection	有拒绝记录	Gift acquisition requires unsupported instance metadata: force insert avatar option	7	10305409,10308787,10309126,10317362,10318290
+booster	booster	有拒绝记录	Gift use requires an unsupported source rule: drop epic bim effect	6	10303668,10305618,10312698,10315779,10319589
+booster	booster	有拒绝记录	Gift use requires an unsupported source rule: scheduled flavor text	6	2682556,2682570,2682608,2682628,2749651
+booster	booster	有拒绝记录	Random gift has ambiguous booster-info blocks	6	2682622,2682623,2682624,2682625,2682626
+仅本地	booster selection	有礼包定义		6	490702967,490702978,490703064,490703066,490703068
+booster	booster	有拒绝记录	Gift use requires an unsupported source rule: dictionary text	5	10309040,10310776,10310777,10312269,10312270
+booster	booster	有拒绝记录	Gift use requires an unsupported source rule: open broadcasting info	4	2749483,2749484,2749485,2749489
+booster selection	booster selection	有拒绝记录	Gift integer list is empty	4	10314604,490022722,490707575,490709030
+booster selection	booster selection	有拒绝记录	Gift selection category coordinates are unsupported or duplicated	4	2749832,2749978,490709000,490709003
+booster	booster	有拒绝记录	Ambiguous gift resource field: item category	3	490010952,490019475,490023437
+booster	booster	有拒绝记录	Ambiguous gift resource field: minimum level	3	490018642,490019116,490019117
+booster	booster	有拒绝记录	Gift acquisition requires unsupported instance metadata: packagable	3	10099876,10099877,10099878
+booster	booster	有拒绝记录	Gift use requires an unsupported source rule: minimum rank	3	1260,1282,1283
+booster	booster	有拒绝记录	Gift use requires an unsupported source rule: string data	3	10303034,10315783,10318037
+booster	booster	有拒绝记录	Random gift exceeds its reward budget	3	10312672,10316988,490017230
+usable cera package	usable cera package	有拒绝记录	Gift use requires an unsupported source rule: usable first growtype	3	490706702,490706703,490706704
+booster	booster	有拒绝记录	Ambiguous gift resource field: stackable type	2	490013849,490018795
+booster	booster	有拒绝记录	Gift requires an unsupported contents restriction: hardcore mode	2	490001866,490002623
+booster	booster	有拒绝记录	Gift use requires an unsupported source rule: custom ability grade	2	10305600,10305601
+booster	booster	有拒绝记录	Gift use requires an unsupported source rule: only use level up spec target character	2	10321237,490023182
+booster	booster	有拒绝记录	Gift use requires an unsupported source rule: use action packet	2	490001385,490706030
+booster selection	booster selection	有拒绝记录	Ambiguous gift source rule: set disjoint instance type	2	490013512,490013513
+booster selection	booster selection	有拒绝记录	Gift category coordinates exceed their declared dimensions	2	10099772,490018091
+booster selection	booster selection	有拒绝记录	Gift use requires an unsupported source rule: usable first growtype	2	490023016,490023049
+usable cera package	usable cera package	有拒绝记录	Gift acquisition requires unsupported instance metadata: packagable	2	10099862,10099863
+usable cera package	usable cera package	有拒绝记录	Gift use requires an unsupported source rule: package data include usable period	2	2683478,2683782
+usable cera package	usable cera package	有拒绝记录	Gift use requires an unsupported source rule: starter package	2	10310043,10310287
+usable cera package	usable cera package	有拒绝记录	Gift use requires an unsupported source rule: usable expired item	2	10088718,10157079
+booster	booster	有拒绝记录	Ambiguous gift resource field: attach type	1	8048
+booster	booster	有拒绝记录	Gift acquisition requires unsupported attachment or sealing state: `[account`	1	10014763
+booster	booster	有拒绝记录	Gift acquisition requires unsupported instance metadata: create date	1	8391
+booster	booster	有拒绝记录	Gift relative lifetime days exceed the native expiration range	1	490007562
+booster	booster	有拒绝记录	Gift usable-place restriction is unsupported	1	10155512
+booster	booster	有拒绝记录	Gift use requires an unsupported source rule: big window booster	1	10315537
+booster	booster	有拒绝记录	Gift use requires an unsupported source rule: booster message item	1	10315812
+booster	booster	有拒绝记录	Gift use requires an unsupported source rule: booster message show item	1	10321236
+booster	booster	有拒绝记录	Gift use requires an unsupported source rule: compound need material info	1	10148064
+booster	booster	有拒绝记录	Gift use requires an unsupported source rule: daybreak drop item	1	10309039
+booster	booster	有拒绝记录	Gift use requires an unsupported source rule: disable level acceleration	1	10093561
+booster	booster	有拒绝记录	Gift use requires an unsupported source rule: medal	1	10315650
+booster	booster	有拒绝记录	Gift use requires an unsupported source rule: resent day	1	2683094
+booster	booster	有拒绝记录	Gift use requires an unsupported source rule: total accumulated usable reset except	1	490708248
+booster	booster	有拒绝记录	Gift use requires an unsupported source rule: usable server type	1	10088328
+booster	booster	有拒绝记录	Gift use requires an unsupported source rule: variable need material	1	490014757
+booster	booster	有拒绝记录	Random gift reward tuple width is invalid	1	7835
+booster random	booster random	有拒绝记录	Gift use requires an unsupported source rule: usable expired item	1	719
+booster selection	booster selection	有拒绝记录	Ambiguous gift resource field: attach type	1	2683715
+booster selection	booster selection	有拒绝记录	Ambiguous gift resource field: expiration date	1	10100267
+booster selection	booster selection	有拒绝记录	Ambiguous gift resource field: stackable type	1	490017627
+booster selection	booster selection	有拒绝记录	Ambiguous gift usage field: impossible contents	1	10315260
+booster selection	booster selection	有拒绝记录	Gift acquisition requires unsupported attachment or sealing state: `[account`	1	10014764
+booster selection	booster selection	有拒绝记录	Gift acquisition requires unsupported instance metadata: create date	1	10001055
+booster selection	booster selection	有拒绝记录	Gift acquisition requires unsupported instance metadata: spend trade limit	1	10164634
+booster selection	booster selection	有拒绝记录	Gift requires an unsupported contents restriction: hardcore mode	1	10157219
+booster selection	booster selection	有拒绝记录	Gift selection category is not closed	1	490021841
+booster selection	booster selection	有拒绝记录	Gift usable-place restriction is unsupported	1	10307649
+booster selection	booster selection	有拒绝记录	Gift use requires an unsupported source rule: Rental Service	1	490016152
+booster selection	booster selection	有拒绝记录	Gift use requires an unsupported source rule: action type	1	490708878
+booster selection	booster selection	有拒绝记录	Gift use requires an unsupported source rule: action usable condition	1	490011953
+booster selection	booster selection	有拒绝记录	Gift use requires an unsupported source rule: booster info	1	10307659
+booster selection	booster selection	有拒绝记录	Gift use requires an unsupported source rule: booster select custom ability info	1	10305599
+booster selection	booster selection	有拒绝记录	Gift use requires an unsupported source rule: custom ability grade	1	490006052
+booster selection	booster selection	有拒绝记录	Gift use requires an unsupported source rule: drop epic bim effect	1	490017545
+booster selection	booster selection	有拒绝记录	Gift use requires an unsupported source rule: impossible jobs	1	490014101
+booster selection	booster selection	有拒绝记录	Gift use requires an unsupported source rule: string data	1	10012114
+cera package	cera package	有拒绝记录	Ambiguous gift resource field: stackable type	1	2660474
+cera package	cera package	有拒绝记录	Ordinary item integer is invalid	1	10012185
+usable cera package	usable cera package	有拒绝记录	Gift use requires an unsupported source rule: booster info	1	10303369

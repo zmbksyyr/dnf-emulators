@@ -1,0 +1,224 @@
+﻿分组	图号	在本地索引	本地准备目录	可选状态机	典藏房数	本地房数集合	典藏房缺本地索引数	首图有资源	尾图有资源	首图命中	尾图命中	地图ID集合相同	本地希洛克奖励定义
+sirocco-challenge-layouts	100000531	1	公共		3	3	0	1	1	1	1	1	—
+sirocco-challenge-layouts	100000532	1	公共		6	6	0	1	1	1	1	1	—
+sirocco-challenge-layouts	100000533	1	公共		4	4	0	1	1	1	1	1	—
+sirocco-challenge-layouts	100000534	1	公共		4	4	0	1	1	1	1	1	—
+sirocco-challenge-layouts	100000535	1	公共		5	5	0	1	1	1	1	1	—
+sirocco-challenge-layouts	100000536	1	公共		2	2	0	1	1	1	1	1	—
+sirocco-challenge-layouts	100000537	1	公共		2	2	0	1	1	1	1	1	—
+sirocco-challenge-layouts	100000538	1	公共		2	2	0	1	1	1	1	1	—
+sirocco-challenge-layouts	100000539	1	公共		2	2	0	1	1	1	1	1	—
+special-dungeon-layouts	5416	1	魔界		6	6	0	1	1	1	1	1	—
+special-dungeon-layouts	5417	1	魔界		4	4	0	1	1	1	1	1	—
+special-dungeon-layouts	5418	1	魔界		4	4	0	1	1	1	1	1	—
+special-dungeon-layouts	5419	1	魔界		4	4	0	1	1	1	1	1	—
+special-dungeon-layouts	5420	1	魔界		4	4	0	1	1	1	1	1	—
+special-dungeon-layouts	5421	1			2		0	1	1				—
+special-dungeon-layouts	5422	1			6		0	1	1				—
+special-dungeon-layouts	5423	1			4		0	1	1				—
+special-dungeon-layouts	5424	1			4		0	1	1				—
+special-dungeon-layouts	5425	1			4		0	1	1				—
+special-dungeon-layouts	5426	1			4		0	1	1				—
+special-dungeon-layouts	5427	1			2		0	1	1				—
+special-dungeon-layouts	5436	1	魔界		6	6	0	1	1	1	1	1	—
+special-dungeon-layouts	5437	1	魔界		4	4	0	1	1	1	1	1	—
+special-dungeon-layouts	5438	1	魔界		4	4	0	1	1	1	1	1	—
+special-dungeon-layouts	5439	1	魔界		4	4	0	1	1	1	1	1	—
+special-dungeon-layouts	5440	1	魔界		4	4	0	1	1	1	1	1	—
+special-dungeon-layouts	5441	1			2		0	1	1				—
+special-dungeon-layouts	100000007	1	洞察		47	47	0	1	1	1	1	1	—
+special-dungeon-layouts	100000213	1			17		0	1	1				—
+special-dungeon-layouts	100002669	1	洞察		47	47	0	1	1	1	1	1	—
+special-dungeon-layouts	100002670	1	魔界		6	6	0	1	1	1	1	1	—
+special-dungeon-layouts	100002671	1	魔界		4	4	0	1	1	1	1	1	—
+special-dungeon-layouts	100002672	1	魔界		4	4	0	1	1	1	1	1	—
+special-dungeon-layouts	100002673	1	魔界		4	4	0	1	1	1	1	1	—
+special-dungeon-layouts	100002674	1	魔界		4	4	0	1	1	1	1	1	—
+special-dungeon-layouts	100002675	1			2		0	1	1				—
+special-dungeon-layouts	400000389	1	洞察		47	47	0	1	1	1	1	1	—
+exile-blackcrow-layouts	100000377	1	流放		5	5	0	1	1	1	1	1	—
+exile-blackcrow-layouts	100000379	1	流放		5	5	0	1	1	1	1	1	—
+exile-blackcrow-layouts	100000380	1	流放		4	4	0	1	1	1	1	1	—
+exile-blackcrow-layouts	100000381	1	流放		2	2	0	1	1	1	1	1	—
+exile-blackcrow-layouts	100000382	1	流放		5	5	0	1	1	1	1	1	—
+exile-blackcrow-layouts	100000383	1	流放		4	4	0	1	1	1	1	1	—
+exile-blackcrow-layouts	100000384	1	流放		5	5	0	1	1	1	1	1	—
+exile-blackcrow-layouts	100000385	1	流放		4	4	0	1	1	1	1	1	—
+exile-blackcrow-layouts	100000386	1	流放		2	2	0	1	1	1	1	1	—
+exile-blackcrow-layouts	100000490	1	流放		4	4	0	1	1	1	1	1	—
+exile-blackcrow-layouts	100000521	1			30		0	1	1				—
+exile-blackcrow-layouts	100000522	1	公共		12	12	0	1	1	1	1	1	—
+exile-blackcrow-layouts	100000523	1	公共		12	12	0	1	1	1	1	1	—
+exile-blackcrow-layouts	100000524	1	公共		12	12	0	1	1	1	1	1	—
+exile-blackcrow-layouts	100000525	1	公共		12	12	0	1	1	1	1	1	—
+exile-blackcrow-layouts	100000526	1			11		0	1	1				—
+exile-blackcrow-layouts	100000527	1			11		0	1	1				—
+exile-blackcrow-layouts	100002663	1			30		0	1	1				—
+exile-blackcrow-layouts	100002664	1	流放		5	5	0	1	1	1	1	1	—
+exile-blackcrow-layouts	100002665	1	流放		4	4	0	1	1	1	1	1	—
+exile-blackcrow-layouts	100002666	1	流放		5	5	0	1	1	1	1	1	—
+exile-blackcrow-layouts	100002667	1	流放		4	4	0	1	1	1	1	1	—
+exile-blackcrow-layouts	100002668	1	流放		2	2	0	1	1	1	1	1	—
+blade-dungeon-layouts	100002457	1			6		0	1	1				—
+blade-dungeon-layouts	100002458	1			6		0	1	1				—
+blade-dungeon-layouts	100002459	1			3		0	1	1				—
+blade-dungeon-layouts	100002460	1			3		0	1	1				—
+blade-dungeon-layouts	100002461	1			5		0	1	1				—
+blade-dungeon-layouts	100002462	1			2		0	1	1				—
+blade-dungeon-layouts	100002463	1			4		0	1	1				—
+blade-dungeon-layouts	100002464	1			5		0	1	1				—
+blade-dungeon-layouts	100002465	1			5		0	1	1				—
+blade-dungeon-layouts	100002466	1			5		0	1	1				—
+blade-dungeon-layouts	100002467	1			5		0	1	1				—
+blade-dungeon-layouts	100002468	1			5		0	1	1				—
+blade-dungeon-layouts	100002469	1			4		0	1	1				—
+blade-dungeon-layouts	400001401	0			7		7	0	0				—
+blade-dungeon-layouts	400001402	0			7		7	0	0				—
+blade-dungeon-layouts	400001403	0			7		7	0	0				—
+blade-dungeon-layouts	400001404	0			7		7	0	0				—
+blade-dungeon-layouts	400001405	0			7		7	0	0				—
+blade-dungeon-layouts	400001406	0			7		7	0	0				—
+blade-dungeon-layouts	400001407	0			7		7	0	0				—
+blade-dungeon-layouts	400001408	0			7		7	0	0				—
+blade-dungeon-layouts	400001409	0			7		7	0	0				—
+blade-dungeon-layouts	400001410	0			7		7	0	0				—
+blade-dungeon-layouts	400001411	0			9		9	0	0				—
+blade-dungeon-layouts	400001412	0			9		9	0	0				—
+blade-dungeon-layouts	400001413	0			9		9	0	0				—
+blade-dungeon-layouts	400001414	0			9		9	0	0				—
+blade-dungeon-layouts	400001415	0			9		9	0	0				—
+blade-dungeon-layouts	400001416	0			9		9	0	0				—
+blade-dungeon-layouts	400001417	0			9		9	0	0				—
+blade-dungeon-layouts	400001418	0			9		9	0	0				—
+blade-dungeon-layouts	400001419	0			9		9	0	0				—
+blade-dungeon-layouts	400001420	0			9		9	0	0				—
+blade-dungeon-layouts	400001421	0			8		8	0	0				—
+blade-dungeon-layouts	400001422	0			8		8	0	0				—
+blade-dungeon-layouts	400001423	0			8		8	0	0				—
+blade-dungeon-layouts	400001424	0			8		8	0	0				—
+blade-dungeon-layouts	400001425	0			8		8	0	0				—
+blade-dungeon-layouts	400001426	0			8		8	0	0				—
+blade-dungeon-layouts	400001427	0			8		8	0	0				—
+blade-dungeon-layouts	400001428	0			8		8	0	0				—
+blade-dungeon-layouts	400001429	0			8		8	0	0				—
+blade-dungeon-layouts	400001430	0			8		8	0	0				—
+blade-dungeon-layouts	400001431	0			7		7	0	0				—
+blade-dungeon-layouts	400001432	0			7		7	0	0				—
+blade-dungeon-layouts	400001433	0			7		7	0	0				—
+blade-dungeon-layouts	400001434	0			7		7	0	0				—
+blade-dungeon-layouts	400001435	0			7		7	0	0				—
+blade-dungeon-layouts	400001436	0			7		7	0	0				—
+blade-dungeon-layouts	400001437	0			7		7	0	0				—
+blade-dungeon-layouts	400001438	0			7		7	0	0				—
+blade-dungeon-layouts	400001439	0			7		7	0	0				—
+blade-dungeon-layouts	400001440	0			7		7	0	0				—
+blade-dungeon-layouts	400001441	0			9		9	0	0				—
+blade-dungeon-layouts	400001442	0			9		9	0	0				—
+blade-dungeon-layouts	400001443	0			9		9	0	0				—
+blade-dungeon-layouts	400001444	0			9		9	0	0				—
+blade-dungeon-layouts	400001445	0			9		9	0	0				—
+blade-dungeon-layouts	400001446	0			9		9	0	0				—
+blade-dungeon-layouts	400001447	0			9		9	0	0				—
+blade-dungeon-layouts	400001448	0			9		9	0	0				—
+blade-dungeon-layouts	400001449	0			9		9	0	0				—
+blade-dungeon-layouts	400001450	0			9		9	0	0				—
+blade-dungeon-layouts	400001451	0			10		10	0	0				—
+blade-dungeon-layouts	400001452	0			10		10	0	0				—
+blade-dungeon-layouts	400001453	0			10		10	0	0				—
+blade-dungeon-layouts	400001454	0			10		10	0	0				—
+blade-dungeon-layouts	400001455	0			10		10	0	0				—
+blade-dungeon-layouts	400001456	0			10		10	0	0				—
+blade-dungeon-layouts	400001457	0			10		10	0	0				—
+blade-dungeon-layouts	400001458	0			10		10	0	0				—
+blade-dungeon-layouts	400001459	0			10		10	0	0				—
+blade-dungeon-layouts	400001460	0			10		10	0	0				—
+blade-dungeon-layouts	400001461	0			9		9	0	0				—
+blade-dungeon-layouts	400001462	0			9		9	0	0				—
+blade-dungeon-layouts	400001463	0			9		9	0	0				—
+blade-dungeon-layouts	400001464	0			9		9	0	0				—
+blade-dungeon-layouts	400001465	0			9		9	0	0				—
+blade-dungeon-layouts	400001466	0			9		9	0	0				—
+blade-dungeon-layouts	400001467	0			9		9	0	0				—
+blade-dungeon-layouts	400001468	0			9		9	0	0				—
+blade-dungeon-layouts	400001469	0			9		9	0	0				—
+blade-dungeon-layouts	400001470	0			9		9	0	0				—
+blade-dungeon-layouts	400001471	0			8		8	0	0				—
+blade-dungeon-layouts	400001472	0			8		8	0	0				—
+blade-dungeon-layouts	400001473	0			8		8	0	0				—
+blade-dungeon-layouts	400001474	0			8		8	0	0				—
+blade-dungeon-layouts	400001475	0			8		8	0	0				—
+blade-dungeon-layouts	400001476	0			8		8	0	0				—
+blade-dungeon-layouts	400001477	0			8		8	0	0				—
+blade-dungeon-layouts	400001478	0			8		8	0	0				—
+blade-dungeon-layouts	400001479	0			8		8	0	0				—
+blade-dungeon-layouts	400001480	0			8		8	0	0				—
+blade-dungeon-layouts	400001481	0			12		12	0	0				—
+blade-dungeon-layouts	400001482	0			12		12	0	0				—
+blade-dungeon-layouts	400001483	0			12		12	0	0				—
+blade-dungeon-layouts	400001484	0			12		12	0	0				—
+blade-dungeon-layouts	400001485	0			12		12	0	0				—
+blade-dungeon-layouts	400001486	0			12		12	0	0				—
+blade-dungeon-layouts	400001487	0			12		12	0	0				—
+blade-dungeon-layouts	400001488	0			12		12	0	0				—
+blade-dungeon-layouts	400001489	0			12		12	0	0				—
+blade-dungeon-layouts	400001490	0			12		12	0	0				—
+blade-dungeon-layouts	400001491	0			11		11	0	0				—
+blade-dungeon-layouts	400001492	0			11		11	0	0				—
+blade-dungeon-layouts	400001493	0			11		11	0	0				—
+blade-dungeon-layouts	400001494	0			11		11	0	0				—
+blade-dungeon-layouts	400001495	0			11		11	0	0				—
+blade-dungeon-layouts	400001496	0			11		11	0	0				—
+blade-dungeon-layouts	400001497	0			11		11	0	0				—
+blade-dungeon-layouts	400001498	0			11		11	0	0				—
+blade-dungeon-layouts	400001499	0			11		11	0	0				—
+blade-dungeon-layouts	400001500	0			11		11	0	0				—
+blade-dungeon-layouts	400001501	0			10		10	0	0				—
+blade-dungeon-layouts	400001502	0			10		10	0	0				—
+blade-dungeon-layouts	400001503	0			10		10	0	0				—
+blade-dungeon-layouts	400001504	0			10		10	0	0				—
+blade-dungeon-layouts	400001505	0			10		10	0	0				—
+blade-dungeon-layouts	400001506	0			10		10	0	0				—
+blade-dungeon-layouts	400001507	0			10		10	0	0				—
+blade-dungeon-layouts	400001508	0			10		10	0	0				—
+blade-dungeon-layouts	400001509	0			10		10	0	0				—
+blade-dungeon-layouts	400001510	0			10		10	0	0				—
+blade-dungeon-layouts	400001511	0			12		12	0	0				—
+blade-dungeon-layouts	400001512	0			12		12	0	0				—
+blade-dungeon-layouts	400001513	0			12		12	0	0				—
+blade-dungeon-layouts	400001514	0			12		12	0	0				—
+blade-dungeon-layouts	400001515	0			12		12	0	0				—
+blade-dungeon-layouts	400001516	0			12		12	0	0				—
+blade-dungeon-layouts	400001517	0			12		12	0	0				—
+blade-dungeon-layouts	400001518	0			12		12	0	0				—
+blade-dungeon-layouts	400001519	0			12		12	0	0				—
+blade-dungeon-layouts	400001520	0			12		12	0	0				—
+blade-dungeon-layouts	400001521	0			9		9	0	0				—
+blade-dungeon-layouts	400001522	0			9		9	0	0				—
+blade-dungeon-layouts	400001523	0			9		9	0	0				—
+blade-dungeon-layouts	400001524	0			9		9	0	0				—
+blade-dungeon-layouts	400001525	0			9		9	0	0				—
+blade-dungeon-layouts	400001526	0			9		9	0	0				—
+blade-dungeon-layouts	400001527	0			9		9	0	0				—
+blade-dungeon-layouts	400001528	0			9		9	0	0				—
+blade-dungeon-layouts	400001529	0			9		9	0	0				—
+blade-dungeon-layouts	400001530	0			9		9	0	0				—
+blade-dungeon-layouts	400001531	0			10		10	0	0				—
+blade-dungeon-layouts	400001532	0			10		10	0	0				—
+blade-dungeon-layouts	400001533	0			10		10	0	0				—
+blade-dungeon-layouts	400001534	0			10		10	0	0				—
+blade-dungeon-layouts	400001535	0			10		10	0	0				—
+blade-dungeon-layouts	400001536	0			10		10	0	0				—
+blade-dungeon-layouts	400001537	0			10		10	0	0				—
+blade-dungeon-layouts	400001538	0			10		10	0	0				—
+blade-dungeon-layouts	400001539	0			10		10	0	0				—
+blade-dungeon-layouts	400001540	0			10		10	0	0				—
+blade-dungeon-layouts	400001541	0			10		10	0	0				—
+blade-dungeon-layouts	400001542	0			10		10	0	0				—
+blade-dungeon-layouts	400001543	0			10		10	0	0				—
+blade-dungeon-layouts	400001544	0			10		10	0	0				—
+blade-dungeon-layouts	400001545	0			10		10	0	0				—
+blade-dungeon-layouts	400001546	0			10		10	0	0				—
+blade-dungeon-layouts	400001547	0			10		10	0	0				—
+blade-dungeon-layouts	400001548	0			10		10	0	0				—
+blade-dungeon-layouts	400001549	0			10		10	0	0				—
+blade-dungeon-layouts	400001550	0			10		10	0	0				—
