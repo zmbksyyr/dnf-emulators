@@ -60,7 +60,7 @@ public sealed record LocalWeiyangDropTable(LocalWeiyangData Data,LocalWeiyangTic
         }
         return extra;
     }
-    internal static bool IsFragment(uint item)=>item is >=490017334 and <=490017337;
+    internal static bool IsFragment(uint item)=>LocalWeiyangReturn.Fragments.Contains(item);
 
     public ImmutableArray<LocalDungeonDropReward> Roll(LocalDungeonState run,LocalDungeonRoom room,ushort actor,
         LocalDungeonMonster monster,LocalAssetsSnapshot assets)

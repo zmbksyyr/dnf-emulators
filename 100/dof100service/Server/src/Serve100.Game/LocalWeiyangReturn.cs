@@ -11,6 +11,8 @@ public static class LocalWeiyangReturn
 {
     // v1 的入场收据没有退票约定，不补发。
     public const string Source="Weiyang/v2";
+    /// <summary>司南碎片 A、S、SS、SSS，进账号通用栏。</summary>
+    public static readonly ImmutableArray<uint> Fragments=[490017334,490017335,490017336,490017337];
     private const string EntryPrefix="weiyang-entry:";
     public static string Key(Guid run)=>$"weiyang-return:{run:N}";
     public sealed record Admission(string Source,ushort Character,Guid RunId,uint Template,string Core);

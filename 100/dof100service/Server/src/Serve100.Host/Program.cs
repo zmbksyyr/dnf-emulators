@@ -504,7 +504,7 @@ public static class Program
         if(delegatedCombat)routes=LocalDungeonSpecialRewardsModule.Routes(routes);
         if(delegatedCombat)
         {
-            services.GetRequiredService<LocalPvfItemTemplates>().Prepare([490015886,490015887,490017334,490017335,490017336,490017337]);
+            services.GetRequiredService<LocalPvfItemTemplates>().Prepare([490015886,490015887]);
             routes=LocalWeiyangModule.Routes(routes);
             routes=routes.Concat(LocalMythConversionModule.Routes());
             var talismans=services.GetRequiredService<LocalPvfItemTemplates>().Talismans;
@@ -952,6 +952,8 @@ internal sealed class FoundationService(TcpServer server,IStateStore store,IReso
             // Event 387 sign/accumulated reward boxes: read the intact PVF
             // booster sources without performing their use effect.
             foreach(uint id in LocalPeriodConnectionRules.RewardTemplates)items.PrepareGm(id);
+            // 司南碎片在 PVF 里进账号通用栏，商店也按这个定义登记；用普通 Prepare 会登记成背包物品并与商店冲突。
+            foreach(uint id in LocalWeiyangReturn.Fragments)items.PrepareGm(id);
             foreach(uint id in LocalMiningFurnace.RewardIds.Concat([490023731u,490023732u,LocalMiningState.Coin]))items.PrepareGm(id);
             // Event 143 daily-login reward is a PVF gift item with a clamped
             // resource deadline; PrepareGm keeps that creation policy.

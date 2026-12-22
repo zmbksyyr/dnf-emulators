@@ -38,6 +38,9 @@ internal static class WeiyangCraftFlowTests
         var weiyang=LocalWeiyangCatalog.Load(resources);
         items.Prepare([soul,essence]);
         Check.True(items.Get(soul)!=null&&items.Get(essence)!=null,"Missing Weiyang material templates");
+        foreach(uint id in LocalWeiyangReturn.Fragments)items.PrepareGm(id);
+        Check.True(LocalWeiyangReturn.Fragments.All(id=>items.Get(id) is {AccountCommonInventory:true,PvfGiftItem:true}),
+            "Compass fragments must use the account common inventory");
         var old=await LocalGmGameTests.New("weiyang-craft",weight:100000);
         var path=Path.Combine(Program.Work,"weiyang-craft-"+Guid.NewGuid().ToString("N"),"players.sqlite3");
         await SqliteStateStore.CreatePlayersAsync(path,old.Path,null,default);

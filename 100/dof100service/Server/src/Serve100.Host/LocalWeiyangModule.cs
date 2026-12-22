@@ -45,7 +45,8 @@ public static class LocalWeiyangModule
             if(!login)
             {
                 if(!change.Put.IsEmpty)await Notice(14,LocalWeiyangCraftPackets.Delta(48,change.Put.Select(x=>x.Core.ToArray()).ToArray()));
-                else await Notice(13,LocalAssetsModule.BagPacket(assets));
+                else await Notice(13,outcome.Grants.Any(g=>g.Location==LocalItemRules.CommonInventoryLocation)
+                    ?LocalAssetsModule.CommonInventoryPacket(assets):LocalAssetsModule.BagPacket(assets));
             }
             await Notice(488,LocalServerNoticePackets.Announcement(change.Put.IsEmpty
                 ?$"未央幻境通关，获得司南碎片 {outcome.Grants.Sum(g=>(long)g.Granted)} 个。"
