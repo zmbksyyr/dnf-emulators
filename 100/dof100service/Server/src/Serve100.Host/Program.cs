@@ -656,13 +656,15 @@ public static class Program
         executor=new LocalPlayerMailExecutor(services.GetRequiredService<ILocalPlayerMailStore>(),services.GetRequiredService<ILocalPlayerMailPolicy>(),executor);
         executor=new LocalTradeExecutor(executor);
         executor=new LocalRevivalExecutor(assets,executor);
-        executor=new LocalWiseDnfLifeExecutor(assets,services.GetRequiredService<ILocalItemTemplates>(),executor);
+        executor=new LocalWiseDnfLifeExecutor(services.GetRequiredService<SqliteStateStore>(),assets,
+            services.GetRequiredService<ILocalItemTemplates>(),executor);
         executor=new LocalBurningFatigueExecutor(assets,executor);
         executor=new LocalPeriodConnectionExecutor(services.GetRequiredService<SqliteStateStore>(),assets,
             services.GetRequiredService<ILocalItemTemplates>(),executor);
         executor=new LocalMiningExecutor(services.GetRequiredService<SqliteStateStore>(),assets,
             services.GetRequiredService<ILocalItemTemplates>(),executor);
-        executor=new LocalFissureWatcherExecutor(assets,services.GetRequiredService<ILocalItemTemplates>(),executor);
+        executor=new LocalFissureWatcherExecutor(services.GetRequiredService<SqliteStateStore>(),assets,
+            services.GetRequiredService<ILocalItemTemplates>(),executor);
         executor=new LocalDailyAttendanceExecutor(assets,executor);
         if(delegatedCombat)executor=new LocalDungeonSettlementExecutor(services.GetRequiredService<ILocalEntryStore>(),assets,executor,
             cardRewards:services.GetRequiredService<ILocalDungeonCardRewardCatalog>(),
@@ -949,18 +951,18 @@ internal sealed class FoundationService(TcpServer server,IStateStore store,IReso
             if(dungeons is LocalDungeonCatalog admissions)
                 foreach(uint id in admissions.PreparedDefinitions().Select(d=>d.EntryMaterialId).Where(id=>id!=0).Distinct())
                     items.PrepareGm(id);
-            // Event 2585 daily-login reward. PrepareGm reads the PVF common
-            // inventory flag; the generic Prepare path does not set it.
-            items.PrepareGm(LocalWiseDnfLifeRules.DailyLoginTemplate);
+            // Event 2585 rewards. PrepareGm reads the PVF common inventory
+            // flag; the generic Prepare path does not set it.
+            foreach(uint id in LocalWiseDnfLifeRules.RewardTemplates)items.PrepareGm(id);
             // Event 387 sign/accumulated reward boxes: read the intact PVF
             // booster sources without performing their use effect.
             foreach(uint id in LocalPeriodConnectionRules.RewardTemplates)items.PrepareGm(id);
             // 司南碎片在 PVF 里进账号通用栏，商店也按这个定义登记；用普通 Prepare 会登记成背包物品并与商店冲突。
             foreach(uint id in LocalWeiyangReturn.Fragments)items.PrepareGm(id);
             foreach(uint id in LocalMiningFurnace.RewardIds.Concat([490023731u,490023732u,LocalMiningState.Coin]))items.PrepareGm(id);
-            // Event 143 daily-login reward is a PVF gift item with a clamped
-            // resource deadline; PrepareGm keeps that creation policy.
-            items.PrepareGm(LocalFissureWatcherRules.DailyLoginTemplate);
+            // Event 143 rewards are PVF gift items with a clamped resource
+            // deadline; PrepareGm keeps that creation policy.
+            foreach(uint id in LocalFissureWatcherRules.RewardTemplates)items.PrepareGm(id);
             int lotteries=commerce.PrepareLottery(commerce.TemplateIds.Concat(commerce.GiftTemplateIds).Concat(existingIds),items);
             log.LogInformation("LocalLotteryReady Sources={Sources} Unavailable={Unavailable} ClientUI=NOT_OBSERVED",lotteries,commerce.LotteryUnavailable.Count);
             Phase("ItemPricesAndLottery");
@@ -977,7 +979,8 @@ internal sealed class FoundationService(TcpServer server,IStateStore store,IReso
             foreach(uint id in items.PreparedTemplateIds)commerce.PreheatItem(id);
             OptionalRun("QualityBoxes",()=>commerce.PrepareQualityBoxes(items.PreparedTemplateIds.Concat(existingIds),items,oculusEquipment));
             if(localStore is SqliteStateStore weaponStore)
-            {weaponStore.BindWeaponTemplates(items);weaponStore.BindBattlePassDefinition(commerce.BattlePass);}
+            {weaponStore.BindWeaponTemplates(items);weaponStore.BindBattlePassDefinition(commerce.BattlePass);
+                if(resources is PvfResourceProvider activityPvf)weaponStore.BindActivityCatalog(new LocalActivityCatalog(activityPvf,equipmentCraft));}
             int carryCount=Optional("MailCarryPolicy",()=>mailPolicy?.Prepare(items.PreparedTemplateIds.Concat(existingIds))??0,0);
             log.LogInformation("LocalMailCarryPolicyReady Templates={Templates} PlayerMail=SameAccount BagCapacity=Persisted ClientUI=NOT_OBSERVED",carryCount);
             cancellationToken.ThrowIfCancellationRequested();

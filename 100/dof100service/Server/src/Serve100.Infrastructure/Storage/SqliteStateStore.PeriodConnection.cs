@@ -80,6 +80,7 @@ public sealed partial class SqliteStateStore:ILocalPeriodConnectionStore
     private void ChangeOnlineSession(SqliteConnection db,SqliteTransaction tx,LocalAccountSnapshot account,bool start)
     {
         if(db is not NativeStorageSql.PlayersConnection||account.Selected is null)return;
+        ChangeActivitySession(db,tx,account,start);
         var sql=new Db(db,tx);
         long uid=AdventureUid(sql,account.Account);
         string? raw=AdventureDoc(sql,uid,"period_connection");

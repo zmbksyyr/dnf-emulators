@@ -17,16 +17,7 @@ public static class LocalBattlePassGameplayEvents
             ||before.Epoch!=account.Epoch||nextAssets.Epoch!=before.Epoch)
             throw new InvalidDataException("Battle Pass gameplay facts require the same selected character and owner");
         var events=ImmutableArray.CreateBuilder<LocalBattlePassMissionEvent>();
-        var oldProgress=previous.Gameplay.Progression;var newProgress=nextCharacter.Gameplay.Progression;
-        if(previous.Gameplay.Initialized&&nextCharacter.Gameplay.Initialized
-            &&newProgress.FatigueDay>=oldProgress.FatigueDay&&oldProgress.FatigueLimit==newProgress.FatigueLimit)
-        {
-            // Match RefreshFatigue's saved day transition, without consulting a
-            // second wall clock during commit verification.
-            int refreshed=oldProgress.FatigueDay!=0&&newProgress.FatigueDay>oldProgress.FatigueDay
-                ?oldProgress.FatigueLimit:oldProgress.Fatigue;
-            if(newProgress.Fatigue<refreshed)events.Add(new(3,refreshed-newProgress.Fatigue));
-        }
+        if(FatigueSpent(previous,nextCharacter) is >0 and var spent)events.Add(new(3,spent));
         foreach(var pair in nextAssets.Receipts)
         {
             if(before.Receipts.ContainsKey(pair.Key))continue;
@@ -72,6 +63,18 @@ public static class LocalBattlePassGameplayEvents
         }
         if(adventure is not null)foreach(var fact in Adventure(adventure.Command,adventure.Result))events.Add(fact);
         return events.ToImmutable();
+    }
+
+    internal static int FatigueSpent(LocalCharacter previous,LocalCharacter next)
+    {
+        var oldProgress=previous.Gameplay.Progression;var newProgress=next.Gameplay.Progression;
+        if(!previous.Gameplay.Initialized||!next.Gameplay.Initialized
+            ||newProgress.FatigueDay<oldProgress.FatigueDay||oldProgress.FatigueLimit!=newProgress.FatigueLimit)return 0;
+        // Match RefreshFatigue's saved day transition, without consulting a
+        // second wall clock during commit verification.
+        int refreshed=oldProgress.FatigueDay!=0&&newProgress.FatigueDay>oldProgress.FatigueDay
+            ?oldProgress.FatigueLimit:oldProgress.Fatigue;
+        return Math.Max(0,refreshed-newProgress.Fatigue);
     }
 
     // The legacy empty card and actual gold card share a key. Recreate the

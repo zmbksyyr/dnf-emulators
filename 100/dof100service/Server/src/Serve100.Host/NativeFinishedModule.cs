@@ -94,7 +94,7 @@ public static class NativeFinishedModule
             // C1873 的 32 字节请求末尾有零。若选首个候选，活动动作会被裁为 25 字节，误入普通进城分支。
             if(op==1873)BodyProbes.Register(op,new ParseProbe(payload=>
             {
-                if(payload.Length is not (0 or LocalWiseDnfLifeRules.RequestLength))
+                if(payload.Length is not (0 or LocalWiseDnfLifeModule.RequestLength))
                     throw new ProtocolException("Invalid native exploration request length");
             }));
             yield return new(key,new LoginQuery(op,Convert.FromHexString(hex)));
@@ -188,27 +188,8 @@ public static class NativeFinishedModule
             byte[] reply=opcode==433
                 ?LocalAdventureExpeditionPackets.Info(body,ExpeditionCandidate(context.Session.Snapshot.Get<LocalAccountSnapshot>()))
                 :body;
-            LocalWiseDnfLifeOutcome? explore=null;
-            if(opcode==1873)
-            {
-                try
-                {
-                    var explored=await context.Session.SubmitAsync(new LocalWiseDnfLifeCommand(packet.Body),token);
-                    explore=explored.Outcome as LocalWiseDnfLifeOutcome;
-                }
-                catch(NotSupportedException) { }
-            }
+            if(opcode==1873)return await LocalWiseDnfLifeModule.HandleAsync(packet,context,reply,token);
             await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,opcode,packet.Sequence,reply),token);
-            if(opcode==1873)
-            {
-                if(LocalWiseDnfLifeRules.Read(packet.Body)==LocalWiseDnfLifeAction.DailyLogin
-                    &&explore is {Result:LocalWiseDnfLifeStatus.Changed,Assets:{} changedAssets})
-                    await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,13,packet.Sequence,
-                        LocalAssetsModule.CommonInventoryPacket(changedAssets)),token);
-                byte flags=explore?.Flags??LocalWiseDnfLifeRules.Flags(context.Session.Snapshot.Get<LocalAssetsSnapshot>());
-                await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,2035,packet.Sequence,
-                    LocalWiseDnfLifeModule.State(flags,checked((uint)DateTimeOffset.UtcNow.ToUnixTimeSeconds()))),token);
-            }
             return new("NativeLoginQueryAccepted",$"op={opcode}");
         }
     }
@@ -258,8 +239,6 @@ public static class NativeFinishedModule
             2078=>Convert.FromHexString("0104000000000000"),
             426=>NativeClientViewFlags.UiGuides(push.Body,account),
             LocalSupportGuidePackets.Notice=>NativeClientViewFlags.SupportGuides(push.Body,account),
-            // EV143 每日登录状态：未领时显示可领，收据存在时显示已领。
-            538 when account?.Selected is not null=>LocalFissureWatcherModule.DailyLoginState(LocalFissureWatcherRules.DailyLoginClaimed(assets)),
             _=>push.Body
         };
     // 与 108 中隐藏的活动 2531 保持一致，避免套用样本账号的回归奖励可领状态和欢迎信。
@@ -389,8 +368,8 @@ public static class NativeFinishedModule
                     1883=>adventure!.Value.Counters,
                     1981 when mining!=null=>NativeEventClock.Project(push.Opcode,push.Body,now),
                     1981=>LocalFateModule.ProjectEvent4170(context.Session,NativeEventClock.Project(push.Opcode,push.Body,now)),
-                    2035=>LocalWiseDnfLifeModule.Bootstrap(context.Session.Snapshot.Get<LocalAccountSnapshot>(),
-                        context.Session.Snapshot.Get<LocalAssetsSnapshot>(),push.Body,now),
+                    2035=>await LocalWiseDnfLifeModule.Bootstrap(context.Session,push.Body,now,token),
+                    538=>await LocalFissureWatcherModule.Bootstrap(context.Session,push.Body,token),
                     1761=>periodState!,
                     _=>PushBody(context,push)
                 };

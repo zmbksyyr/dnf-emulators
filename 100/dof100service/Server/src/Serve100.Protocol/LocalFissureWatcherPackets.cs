@@ -1,19 +1,22 @@
 namespace Serve100.Protocol;
 
-// EV143 "裂缝注视者快车道": the only captured claim is the daily-login row.
-// Its request is a 16-byte body: action U8 = 1 followed by 15 zero bytes.
-// The success reply is 16 bytes: U8(1), template U32, count U32, 7 zero bytes.
+// 活动 143“裂缝注视者快车道”。请求 16 字节，首字节是任务号，其余为补齐。
+// 应答：U8(1)、物品 U32、数量 U32、7 个零。状态包：行数 U8，
+// 每行任务号 U8、进度 I32、可领 U8、已领 I32，补齐到 72 字节。
 public static class LocalFissureWatcherPackets
 {
-    public const ushort ClaimOpcode=614,DailyLoginStateOpcode=538;
+    public const ushort ClaimOpcode=614,StateOpcode=538;
     public const int ClaimLength=16;
-    public static void ReadDailyLoginClaim(ReadOnlySpan<byte> body)
+    public static byte ReadClaim(ReadOnlySpan<byte> body)
+        =>body.Length==ClaimLength&&body[0] is >=1 and <=7?body[0]
+            :throw new ProtocolException("Invalid event 143 claim request");
+    public static byte[] Claimed(uint template,uint count)
+        =>new PacketWriter(16).U8(1).U32(template).U32(count).Raw(new byte[7]).Bytes();
+    public static byte[] State(IReadOnlyCollection<(byte Id,int Progress,bool Claimable,bool Claimed)> rows)
     {
-        if(body.Length!=ClaimLength)
-            throw new ProtocolException("Event 143 daily-login claim requires a 16-byte body");
-        if(body[0]!=1 || body[1..].IndexOfAnyExcept((byte)0)>=0)
-            throw new ProtocolException("Event 143 daily-login claim requires action 1 with a zero tail");
+        var writer=new PacketWriter(72).U8(checked((byte)rows.Count));
+        foreach(var row in rows)
+            writer.U8(row.Id).U32((uint)row.Progress).U8(row.Claimable?(byte)1:(byte)0).U32(row.Claimed?1u:0u);
+        return writer.Raw(new byte[(8-(1+rows.Count*10)%8)%8]).Bytes();
     }
-    public static byte[] DailyLoginClaimed(uint templateId,uint count)
-        =>new PacketWriter(16).U8(1).U32(templateId).U32(count).Raw(new byte[7]).Bytes();
 }
