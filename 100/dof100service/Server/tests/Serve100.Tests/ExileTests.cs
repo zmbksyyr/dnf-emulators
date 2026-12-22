@@ -9,6 +9,12 @@ internal static class ExileTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        foreach(var test in ExileReconnectTests.Cases())yield return test;
+        foreach(var test in LocalSemiRaidRetryTests.Cases())yield return test;
+        foreach(var test in ExileRuneTests.Cases())yield return test;
+        yield return("Exile live deadline rejects stale timer and late clear and permits Loading return",Deadline);
+        yield return("Exile full bag mails one frozen combined roll, without repeating the weekly reward",Mail);
+        yield return("Exile PVF opens fifteen maps and binds optional buff roles in all modes",Maps);
         yield return("Exile N1948 keeps state, subtype, seconds, result and five kind/role/state rows",SnapshotVector);
         yield return("Exile N1947 and C1816 keep the native fixed bodies",FixedVectors);
         yield return("Exile gate role opens kind1, kind1 opens the final, final waits for the movie",Flow);
@@ -18,6 +24,9 @@ internal static class ExileTests
         yield return("Exile node left without a clear is released and can be selected again",Released);
         yield return("Exile reward tables read the doubled base pool, talisman row, weekly limits and boss box",RewardTables);
         yield return("Exile final boss drops once a week, clear cards are granted once a week, a missed drop goes to the bag",RewardFlow);
+        yield return("Exile ticket definitions follow the PVF action tag, not the item name",TicketTags);
+        yield return("Exile tickets restore one used entry, boss drop or clear card, never exceed the limit and are kept when nothing was used",TicketRules);
+        yield return("Exile tickets answer C507 with ACK, bag, N1947, N537 pair and N1734, and leave other special-count tickets to their owner",TicketRoute);
     }
 
     private static Task SnapshotVector()
@@ -58,7 +67,7 @@ internal static class ExileTests
             LocalDungeonDefinition Node(uint id)
             {
                 var room=new LocalDungeonRoom(0,0,900,[new(11,100,3)]);
-                return new LocalDungeonDefinition(id,100,0,0,0,room){Rooms=[room],ResourceHash=new('A',64),EntryFatigueCost=0,RoomFatigueCost=0};
+                return new LocalDungeonDefinition(id,100,0,0,0,room){Rooms=[room],ResourceHash=new('A',64),EntryFatigueCost=0,RoomFatigueCost=0,DedicatedDropsOnly=true};
             }
             var mode=new LocalExileMode(6,1,100,100000381,[Node(100002664),Node(100002665),Node(100002666),Node(100002667),Node(100002668)],new(3600,30,1,2));
             uint draw=0x9E3779B9;
@@ -99,6 +108,91 @@ internal static class ExileTests
         Check.Equal(new LocalExileEntryRule(3600,30,1,2),Serve100.Infrastructure.Resources.LocalExileCatalog.ParseEntry(Cos,6));
         Check.Throws<InvalidDataException>(()=>Serve100.Infrastructure.Resources.LocalExileCatalog.ParseEntry(Cos,2));
         return Task.CompletedTask;
+    }
+
+    private static Task Maps()
+    {
+        using var resources=new Serve100.Infrastructure.Resources.PvfResourceProvider(
+            Path.Combine(Program.Root,"Data/Pvf/Script.pvf"),Path.Combine(Program.Root,"Data/Pvf/Client100Profile.json"));
+        var rules=Serve100.Infrastructure.Resources.LocalExileCatalog.Load(resources)!;
+        Check.Equal("0,2,6",string.Join(',',rules.Modes.Keys.Order()));
+        Check.Equal(15,rules.Modes.Values.SelectMany(m=>m.Nodes).Select(n=>n.Id).Distinct().Count());
+        foreach(var mode in rules.Modes.Values)
+        {
+            Check.Equal("5,4,5,4,2",string.Join(',',mode.Nodes.Select(n=>n.Rooms.Length)));
+            Check.Equal(new LocalExileBuffRule(25,35,2,60000),mode.Entry.Buff);
+            Check.True(mode.Rewards is {CardLimit:1,BossLimit:1}&&mode.Nodes.All(n=>n.EntryFatigueCost==0&&n.RoomFatigueCost==0));
+        }
+        return Task.CompletedTask;
+    }
+
+    private static async Task Deadline()
+    {
+        var f=new Fixture();await f.Running();
+        await f.Submit(new LocalExileEnterCommand(f.State.Nodes[0].Dungeon));
+        var run=f.Run!;
+        var account=(LocalAccountSnapshot)f.Modules[typeof(LocalAccountSnapshot)];
+        var snapshot=new SessionSnapshot(true,0,null,f.Modules);
+        f.Now=DateTimeOffset.FromUnixTimeMilliseconds(f.State.StartedAtUnixMilliseconds).AddSeconds(f.State.Rule.LimitSeconds+3);
+        Check.True(!LocalSemiRaidDeadline.Expired(snapshot,account,run,f.Now.AddMilliseconds(-1)));
+        Check.True(LocalSemiRaidDeadline.Expired(snapshot,account,run,f.Now));
+        Check.True(!LocalSemiRaidDeadline.Expired(snapshot,account,run with {RunId=Guid.NewGuid()},f.Now));
+        Check.Equal("StaleChallenge",(await f.Submit(new LocalExileTickCommand{Challenge=Guid.NewGuid()})).Reason);
+        Check.Equal(LocalExilePhase.Running,f.State.Phase);
+        await f.Submit(new LocalExileTickCommand{Challenge=f.State.Challenge});
+        Check.Equal(LocalExilePhase.Failed,f.State.Phase);Check.Equal(run.RunId,f.State.ActiveRun);
+        f.Modules=f.Modules.SetItem(typeof(LocalDungeonState),run with {Phase=LocalDungeonPhase.Ready,DungeonCleared=true});
+        Check.Equal("Rejected",(await f.Submit(new LocalExileClearedCommand())).Status);
+        var db=await QuestCinematicTests.Fixture.Create("exile-timeout");
+        var me=db.Account;
+        var reuse=run with {Owner=me.OwnerGuid,Epoch=me.Epoch,CharacterId=me.Selected!.Id};
+        var failed=f.State with {Owner=me.OwnerGuid,Epoch=me.Epoch,CharacterId=me.Selected.Id,Generation=0};
+        var ctx=db.Context();
+        var modules=ctx.Snapshot.Modules!.SetItem(typeof(LocalDungeonState),reuse).SetItem(typeof(LocalExileState),failed);
+        var revival=new LocalRevivalExecutor(db.Store,new Unused());
+        async Task<LocalRevivalOutcome> Exit()
+        {
+            var result=await revival.ExecuteAsync(new LocalDungeonReturnCommand(),new(ctx.SessionId,new(true,0,null,modules)),default);
+            using var write=result.Prepared;
+            return (LocalRevivalOutcome)(write?.Commit()??write?.Success??result).Outcome!;
+        }
+        Check.Equal(LocalDungeonPhase.Loading,reuse.Phase);
+        modules=modules.SetItem(typeof(LocalExileState),failed with {ActiveRun=Guid.NewGuid()});
+        Check.Equal(LocalRevivalStatus.Rejected,(await Exit()).Result);
+        modules=modules.SetItem(typeof(LocalExileState),failed);
+        Check.Equal(LocalRevivalStatus.Returned,(await Exit()).Result);
+    }
+
+    private static async Task Mail()
+    {
+        var f=await QuestCinematicTests.Fixture.Create("exile-mail");
+        var now=new DateTimeOffset(2026,12,25,12,0,0,TimeSpan.FromHours(8));
+        var rules=new Fixture().Rules;
+        rules=rules with {Modes=rules.Modes.SetItem(6,rules.Modes[6] with {Rewards=Table()})};
+        var template=new RewardTemplates();
+        var slots=LocalItemQuickSlots.AcquisitionSlots(template.Get(9000)!,f.Assets)
+            .Count(slot=>!f.Assets.Items.Any(i=>i.Location==0&&i.Slot==slot));
+        var filled=LocalAssetMutations.PlanChange(f.Account,f.Assets,[],
+            Enumerable.Range(0,slots).Select(i=>LocalGiftBoxRules.Grant(template.Get((uint)(9000+i))!,1,now)).ToImmutableArray(),new(),null);
+        using(var seed=await f.Store.PrepareGameplayChangeAsync(f.Account,f.Assets,f.Account.Selected!,filled,default))
+        {seed.Commit();f.Account=seed.ProposedAccount;f.Assets=seed.ProposedAssets;}
+        var challenge=Guid.NewGuid();
+        var state=new LocalExileState(f.Account.OwnerGuid,f.Account.Epoch,f.Account.Selected!.Id,0,6,LocalExilePhase.MovieClosed,
+            rules.Modes[6].Nodes.Select((n,i)=>new LocalExileNode(n.Id,LocalExileRules.Kinds[i],0,true)).ToImmutableArray())
+            {Rule=rules.Modes[6].Entry,Challenge=challenge};
+        var ctx=f.Context();
+        var executor=new LocalExileExecutor(rules,new Unused(),()=>now,()=>7000,f.Store,template);
+        var result=await executor.ExecuteAsync(new LocalExileRewardCommand(),new(ctx.SessionId,new(true,0,null,
+            ctx.Snapshot.Modules!.SetItem(typeof(LocalExileState),state))),default);
+        using var write=result.Prepared??throw new InvalidOperationException(((LocalExileOutcome)result.Outcome!).Reason);
+        var outcome=(LocalExileOutcome)(write.Commit()??write.Success).Outcome!;
+        Check.True(outcome.MailId>0);f.Account=outcome.Account;f.Assets=outcome.Assets!;
+        await f.Reconnect(Guid.NewGuid());
+        var mail=f.Account.Selected!.Gameplay.Mailbox.Mails.Single(m=>m.MailId==outcome.MailId);
+        Check.Equal(5,mail.Attachments.Length);
+        Check.Equal((byte)1,LocalExileRewardRules.CardUsed(f.Assets,now));
+        Check.Equal((byte)1,LocalExileRewardRules.BossUsed(f.Assets,now));
+        Check.True(LocalExileRewardRules.PlanClear(Table(),f.Account,f.Assets,challenge,template,()=>7000,now.AddDays(7)) is null);
     }
 
     private static async Task Admission()
@@ -156,9 +250,6 @@ internal static class ExileTests
         {
             101=>Etc("1 201 1000 17")+Etc("1 202 500 1 203 500 1"),
             102=>Etc("1 201 1000 17"),
-            Serve100.Infrastructure.Resources.LocalExileCatalog.BossBox=>Etc("1 10318063 7000 1 10318064 3000 1"),
-            10318063=>Etc("1 10318061 1000 16"),
-            10318064=>Etc("1 10318061 1000 16")+Etc("1 10317422 1000 5"),
             _=>throw new KeyNotFoundException()
         }+"[/booster info]\n";
     }
@@ -172,8 +263,15 @@ internal static class ExileTests
         Check.Equal("201,202,203,10317422,10317433,10317434",string.Join(',',table.Items.Order()));
         Queue<uint> draws=new([0,0,999,700,0,8000]);
         Check.Equal("201x17 203x1 201x17 10317434x8",Text(table.RollCards(draws.Dequeue)));Check.Equal(0,draws.Count);
-        Check.Equal("10317433x16",Text(table.RollBoss(()=>0)));
-        Check.Equal("10317433x16 10317422x5",Text(table.RollBoss(()=>7000)));
+        Check.Equal("10317433x9",Text(table.RollBoss(()=>0)));
+        Check.Equal("10317433x10",Text(table.RollBoss(()=>4999)));
+        Check.Equal("10317433x9 10317422x5",Text(table.RollBoss(()=>5000)));
+        Check.Equal("10317433x10 10317422x5",Text(table.RollBoss(()=>9999)));
+        LocalExileRewards For(uint id)=>Serve100.Infrastructure.Resources.LocalExileCatalog.ParseRewards(
+            Special.Replace("100002668",id.ToString()),id,1,Box);
+        Check.Equal("10317433x16",Text(For(100000381).RollBoss(()=>4999)));
+        Check.Equal("10317433x16 10317422x5",Text(For(100000381).RollBoss(()=>5000)));
+        Check.Equal("10317433x10 10317422x5",Text(For(100000386).RollBoss(()=>9999)));
         Check.Equal((byte)1,Table(Special.Replace("100000007 100002668","100000007")).Rounds);
         // 周期不再是每周、或礼盒格式变了：整张表不用。
         Check.Throws<InvalidDataException>(()=>Table(Special.Replace("100002668 0 1 1","100002668 0 1 0")));
@@ -184,6 +282,13 @@ internal static class ExileTests
     private sealed class RewardTemplates:ILocalItemTemplates
     {
         public LocalItemTemplate? Get(uint template)=>new(template,LocalItemKind.Stackable,65,120,ushort.MaxValue,uint.MaxValue,0,1,ushort.MaxValue,new string('B',64));
+    }
+    // 和真实目录一样：节点不在普通掉落目录里，一旦去抽就抛错，击杀会被退回、尸体留在场上。
+    private sealed class UnpreparedDrops:ILocalDungeonDropCatalog,ILocalAwakeningMaterialDropCatalog
+    {
+        public string Hash=>new('D',64);
+        public ImmutableArray<LocalDungeonDropReward> Roll(LocalDungeonState run,ushort actor,LocalDungeonMonster monster)
+            =>throw new InvalidDataException("Dungeon drop source is not a prepared run definition");
     }
     private sealed class NoExperience:ILocalDungeonExperienceCatalog
     {
@@ -202,7 +307,7 @@ internal static class ExileTests
         await using var session=new GameSession(8,new EvildomWarTests.Seed(new LocalDungeonPickupExecutor(store,new LocalDungeonCombatExecutor(store,quests,
             new LocalGameplayRulesTests.ProgressionCatalog(),new NoExperience(),new LocalExileExecutor(rules,new LocalDungeonSpecialRewardCountExecutor(store,
                 new NoSpecial(),new LocalEntryExecutor(store,new ReadyCharacters()),clock,exile:rules),()=>clock.Now,()=>7000,store,templates),
-            true,questItems:templates.Get,timeProvider:clock,exile:rules,exileRandom:()=>7000),clock)));
+            true,drops:new UnpreparedDrops(),materialDrops:new UnpreparedDrops(),questItems:templates.Get,timeProvider:clock,exile:rules,exileRandom:()=>7000),clock)));
         await session.SubmitAsync(new LocalLoginCommand());await session.SubmitAsync(new LocalListCommand());
         await session.SubmitAsync(new LocalCreateCommand(0,"流放奖励"));
         foreach(SessionCommand command in new SessionCommand[]{new LocalSelectCommand(0),new LocalTownSyncCommand(),new LocalTownSyncCommand()})await session.SubmitAsync(command);
@@ -243,7 +348,7 @@ internal static class ExileTests
         var kill=await Kill();
         Check.Equal(LocalDungeonCombatStatus.Accepted,kill.Result);
         // 地面最多 16 个，留 3 个给材料：每堆 2 个。
-        Check.Equal("2,2,2,2,2,2,2,2 2,2,1",string.Join(' ',kill.Drops.GroupBy(d=>d.Reward.Template!.TemplateId).OrderByDescending(g=>g.Key).Select(g=>string.Join(',',g.Select(d=>d.Reward.ItemCount)))));
+        Check.Equal("2,2,2,2,1 2,2,1",string.Join(' ',kill.Drops.GroupBy(d=>d.Reward.Template!.TemplateId).OrderByDescending(g=>g.Key).Select(g=>string.Join(',',g.Select(d=>d.Reward.ItemCount)))));
         Check.Equal(64,kill.DropRuleHash.Length);
         // 掉落收据能按原样读回，拾取入包；重复上报不重抽。
         LocalDungeonCombatRules.ReadCommittedDeath(Account(),session.Snapshot.Get<LocalAssetsSnapshot>()!,Run(),Run().Room!,Run().ActorFirst);
@@ -269,12 +374,143 @@ internal static class ExileTests
         clock.Now=clock.Now.AddDays(6);await Final();
         await session.SubmitAsync(new EvildomWarTests.SeedCommand(Run() with {DungeonCleared=true}));
         var missed=await Reward();
-        Check.Equal("201x17 202x1 201x17 202x1 10317434x6 10317433x16 10317422x5",Text(missed.State!.Rewards));
-        Check.Equal((18U,5U,68U),(await Bag(10317433),await Bag(10317422),await Bag(201)));
+        Check.Equal("201x17 202x1 201x17 202x1 10317434x6 10317433x9 10317422x5",Text(missed.State!.Rewards));
+        Check.Equal((11U,5U,68U),(await Bag(10317433),await Bag(10317422),await Bag(201)));
         Check.Equal("100002668:0",await Remaining());
         Check.Bytes(Convert.FromHexString("03"+"7DE2F50500"+"82E2F50501"+"6CEBF50500"),
             LocalDungeonSpecialRewardPackets.Remaining([(100000381,0),(100000386,1),(100002668,0)]));
     }
+    private static Task TicketTags()
+    {
+        static LocalExileTicketKind? Kind(string action)=>Serve100.Infrastructure.Resources.LocalExileCatalog.ParseTicket(
+            "[name]\n`流放者山脉追加入场券`\n[action type]\n"+action+"\n[/action type]\n[stack limit]\n1\n");
+        Check.Equal<LocalExileTicketKind?>(LocalExileTicketKind.Entry,Kind("`[mt range of exile retry]` 0"));
+        Check.Equal<LocalExileTicketKind?>(LocalExileTicketKind.Boss,Kind("`[mt range of exile drop count]` 0"));
+        Check.Equal<LocalExileTicketKind?>(LocalExileTicketKind.Card,Kind("`[add dungeon special reward count]` 100000381 1"));
+        Check.True(Kind("`[add dungeon special reward count]` 100000521 1") is null);
+        Check.True(Kind("`[add dungeon special reward count]` 100000381 2") is null);
+        Check.True(Kind("`[oculus retry]` 0") is null);
+        return Task.CompletedTask;
+    }
+
+    private sealed record StockCommand(uint Item,LocalRewardReceipt? Receipt) : SessionCommand;
+    // 测试用：往背包放一张券，或写一条次数收据。
+    private sealed class Stock(ILocalAssetsStore store,ICommandExecutor inner):ICommandExecutor
+    {
+        public async ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
+        {
+            if(command is not StockCommand stock)return await inner.ExecuteAsync(command,context,token);
+            var account=context.Snapshot.Get<LocalAccountSnapshot>()!;var assets=await store.ReadAssetsAsync(account,token);
+            var next=account.Selected! with {Revision=account.Selected!.Revision+1};
+            var planned=LocalAssetMutations.PlanChange(account,assets,[],stock.Item==0?[]:[LocalGiftBoxRules.Grant(new RewardTemplates().Get(stock.Item)!,1,DateTimeOffset.UtcNow)],new(),stock.Receipt);
+            var write=await store.PrepareGameplayChangeAsync(account,assets,next,planned,token);
+            var done=new CommandEffect("Stock",new LocalExileTicketOutcome(write.ProposedAccount,"Used"){Assets=write.ProposedAssets});
+            return new("Stock",Prepared:new LocalDungeonPreparedEffect(write,done,done));
+        }
+    }
+    private static async Task<(GameSession Session,Serve100.Infrastructure.Storage.SqliteStateStore Store)> TicketSession(Clock clock)
+    {
+        var store=new Serve100.Infrastructure.Storage.SqliteStateStore(Path.Combine(Program.Work,"exile-"+Guid.NewGuid().ToString("N")+".sqlite"));
+        await store.InitializeLocalEntryAsync(default);
+        var fixture=new Fixture().Rules;
+        var rules=new LocalExileRules(fixture.Modes.SetItem(6,fixture.Modes[6] with {Rewards=Table()}))
+        {
+            Tickets=ImmutableDictionary<uint,LocalExileTicketKind>.Empty.Add(10318001,LocalExileTicketKind.Entry)
+                .Add(10318002,LocalExileTicketKind.Boss).Add(10318003,LocalExileTicketKind.Card)
+        };
+        var session=new GameSession(8,new EvildomWarTests.Seed(new Stock(store,new LocalExileTicketExecutor(rules,store,
+            new LocalDungeonSpecialRewardCountExecutor(store,new NoSpecial(),new LocalEntryExecutor(store,new ReadyCharacters()),clock,exile:rules),()=>clock.Now))));
+        await session.SubmitAsync(new LocalLoginCommand());await session.SubmitAsync(new LocalListCommand());
+        await session.SubmitAsync(new LocalCreateCommand(0,"流放用券"));
+        foreach(SessionCommand command in new SessionCommand[]{new LocalSelectCommand(0),new LocalTownSyncCommand(),new LocalTownSyncCommand()})await session.SubmitAsync(command);
+        return (session,store);
+    }
+    private static LocalRewardReceipt Claimed(string prefix,DateTimeOffset now)
+        =>new($"{prefix}{LocalOculusEntryRules.Periods(now).Week}:{Guid.NewGuid():N}","test","test");
+    private static LocalRewardReceipt Entered(DateTimeOffset now)=>new(LocalExileCounts.Key(Guid.NewGuid(),now),"mode=6","admitted");
+
+    private static async Task TicketRules()
+    {
+        // 2026-12-24 是周四，新一周第一天。
+        var clock=new Clock{Now=new(2026,12,24,12,0,0,TimeSpan.FromHours(8))};
+        var (session,store)=await TicketSession(clock);await using var owned=session;
+        async Task<LocalAssetsSnapshot> Assets()=>await store.ReadAssetsAsync(session.Snapshot.Get<LocalAccountSnapshot>()!,default);
+        async Task<LocalItemAsset?> Held(uint item)=>LocalItemRules.All(await Assets()).SingleOrDefault(i=>i.Template.TemplateId==item);
+        async Task Put(uint item,LocalRewardReceipt? receipt=null)=>Check.True((await session.SubmitAsync(new StockCommand(item,receipt))).Outcome is LocalExileTicketOutcome);
+        async Task<string> Use(uint item,uint action)
+        {
+            var o=(LocalExileTicketOutcome)(await session.SubmitAsync(new LocalExileTicketCommand((await Held(item))!.Slot,0,action))).Outcome!;
+            return o.Reason is null?o.Status:o.Status+"/"+o.Reason;
+        }
+        async Task<(byte Day,byte Week,byte Boss,byte Card)> Used()
+        {var a=await Assets();var c=LocalExileCounts.Read(a,clock.Now);return (c.DailyUsed,c.WeeklyUsed,c.BossUsed,LocalExileRewardRules.CardUsed(a,clock.Now));}
+
+        foreach(uint item in new uint[]{10318001,10318002,10318003,555})await Put(item);
+        // 什么都没消耗：三种都拒绝，券留着。
+        Check.Equal("Rejected/Unused",await Use(10318001,263));Check.Equal("Rejected/Unused",await Use(10318002,264));Check.Equal("Rejected/Unused",await Use(10318003,198));
+        Check.True(await Held(10318001) is not null&&await Held(10318002) is not null&&await Held(10318003) is not null);
+        // 不是流放的券交给别的处理器；动作号和物品对不上也不扣。
+        Check.Equal("Other",await Use(555,198));Check.Equal("Rejected/Action",await Use(10318001,264));
+
+        await Put(0,Entered(clock.Now));await Put(0,Claimed("exile-boss:",clock.Now));await Put(0,Claimed("exile-card:",clock.Now));
+        Check.Equal(((byte)1,(byte)1,(byte)1,(byte)1),await Used());
+        // 在副本里不能用。
+        await session.SubmitAsync(new EvildomWarTests.SeedCommand(LocalDungeonState.Empty with {Phase=LocalDungeonPhase.Ready}));
+        Check.Equal("Rejected/Scene",await Use(10318002,264));
+        await session.SubmitAsync(new EvildomWarTests.SeedCommand(LocalDungeonState.Empty));
+        // 每张券只影响自己那一项。
+        Check.Equal("Used",await Use(10318002,264));Check.Equal(((byte)1,(byte)1,(byte)0,(byte)1),await Used());Check.True(await Held(10318002) is null);
+        Check.Equal("Used",await Use(10318003,198));Check.Equal(((byte)1,(byte)1,(byte)0,(byte)0),await Used());Check.True(await Held(10318003) is null);
+        Check.Equal("Used",await Use(10318001,263));Check.Equal(((byte)0,(byte)0,(byte)0,(byte)0),await Used());Check.True(await Held(10318001) is null);
+        // 恢复后再进一次照样计数；已恢复的不会重复恢复。
+        await Put(0,Entered(clock.Now));Check.Equal(((byte)1,(byte)1,(byte)0,(byte)0),await Used());
+        await Put(10318003);Check.Equal("Rejected/Unused",await Use(10318003,198));
+
+        // 第二天没进过就用券：只退周次数，今天仍然只能进一次。
+        clock.Now=clock.Now.AddDays(1);await Put(10318001);
+        Check.Equal("Used",await Use(10318001,263));Check.Equal(((byte)0,(byte)0,(byte)0,(byte)0),await Used());
+        await Put(0,Entered(clock.Now));Check.Equal(((byte)1,(byte)1,(byte)0,(byte)0),await Used());
+        // 跨周后旧收据不影响新一周。
+        clock.Now=clock.Now.AddDays(6);Check.Equal(((byte)0,(byte)0,(byte)0,(byte)0),await Used());
+        await Put(0,Entered(clock.Now));Check.Equal(((byte)1,(byte)1,(byte)0,(byte)0),await Used());
+    }
+
+    private sealed class Recorder:IFrameHandler
+    {
+        public int Calls;
+        public ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token){Calls++;return ValueTask.FromResult(new RouteResult("Inner"));}
+    }
+    private static async Task TicketRoute()
+    {
+        var clock=new Clock{Now=DateTimeOffset.UtcNow};
+        var (session,store)=await TicketSession(clock);await using var owned=session;
+        var inner=new Recorder();
+        var handler=LocalExileModule.Routes([new(new(TransportKind.Game,PacketDirection.ClientToServer,1,507),inner)]).Single(r=>r.Key.Opcode==507).Value;
+        var frames=new List<WirePacket>();
+        // 在普通城镇频道使用，不要求身处流放频道。
+        var context=new RouteContext(session,(raw,_)=>{frames.Add(PacketCodec.Decode(raw,TransportKind.Game,PacketDirection.ServerToClient));return ValueTask.CompletedTask;},
+            (_,_)=>ValueTask.CompletedTask);
+        async Task<string> Send(uint item,uint action)
+        {
+            frames.Clear();
+            ushort slot=LocalItemRules.All(await store.ReadAssetsAsync(session.Snapshot.Get<LocalAccountSnapshot>()!,default)).Single(i=>i.Template.TemplateId==item).Slot;
+            var body=new byte[19];System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(body,slot);System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(7),action);
+            return (await handler.HandleAsync(PacketCodec.Decode(PacketCodec.EncodeGame(PacketDirection.ClientToServer,1,507,9,body),TransportKind.Game,PacketDirection.ClientToServer),context,default)).Outcome;
+        }
+        string Order()=>string.Join(' ',frames.Select(f=>$"{f.Class}/{f.Opcode}"));
+        foreach(uint item in new uint[]{10318001,555})await session.SubmitAsync(new StockCommand(item,null));
+        Check.Equal("LocalExileTicketRejected",await Send(10318001,263));
+        Check.Equal((byte)0,frames[0].Body[0]);Check.Equal("1/507 0/"+LocalServerNoticePackets.Opcode,Order());
+        await session.SubmitAsync(new StockCommand(0,Entered(clock.Now)));
+        Check.Equal("LocalExileTicketUsed",await Send(10318001,263));
+        Check.Equal("1/507 0/13 0/1947 0/537 0/537 0/1734",Order());
+        Check.Equal((byte)1,frames[0].Body[0]);Check.Equal(263U,System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(frames[0].Body.AsSpan(4)));
+        Check.Bytes([0,0,0],frames[2].Body.AsSpan(0,3).ToArray());
+        Check.Equal(0,inner.Calls);
+        // 其他副本的“增加特殊奖励次数”券、其他动作都交给原处理器。
+        Check.Equal("Inner",await Send(555,198));Check.Equal("Inner",await Send(555,58));Check.Equal(2,inner.Calls);
+    }
+
     private sealed class Clock:TimeProvider
     {public DateTimeOffset Now;public override DateTimeOffset GetUtcNow()=>Now;}
     private sealed class NoSpecial:ILocalDungeonSpecialRewardCatalog
@@ -314,7 +550,15 @@ internal static class ExileTests
         var gate=f.State.Nodes.Single(n=>n.Kind==0&&n.Role==0);
         var second=f.State.Nodes.Single(n=>n.Kind==1);var final=f.State.Nodes.Single(n=>n.Kind==2);
         // 先打增益图不开放类别1。
-        foreach(var buff in f.State.Nodes.Where(n=>n.Kind==0&&n.Role!=0).ToArray())await f.ClearNode(buff.Dungeon);
+        Check.True(!f.State.ActiveUnlocked&&!f.State.PassiveUnlocked);
+        foreach(var buff in f.State.Nodes.Where(n=>n.Kind==0&&n.Role!=0).ToArray())
+        {
+            await f.ClearNode(buff.Dungeon);
+            Check.True(buff.Role==1?f.State.PassiveUnlocked:f.State.ActiveUnlocked);
+            var board=LocalExileModule.Snapshot(f.State,f.Now);
+            int row=14+7*f.State.Nodes.IndexOf(buff with {Cleared=true});
+            Check.Equal((buff.Role,(byte)2),(board[row+5],board[row+6]));
+        }
         Check.True(!f.State.Selectable(second.Dungeon));
         Check.Equal("Rejected",(await f.Submit(new LocalExileEnterCommand(second.Dungeon))).Status);
         await f.ClearNode(gate.Dungeon);
@@ -331,6 +575,7 @@ internal static class ExileTests
         Check.Equal("MovieReplay",(await f.Submit(new LocalExileMovieClosedCommand())).Status);
         Check.Equal("Closed",(await f.Submit(new LocalExileCloseCommand())).Status);
         Check.Equal(LocalExilePhase.Recruiting,f.State.Phase);Check.True(f.State.Nodes.All(n=>!n.Cleared&&n.Role==0));
+        Check.Equal("NoParty",(await f.Submit(new LocalExileStartCommand())).Reason);
     }
 
     private static async Task Members()

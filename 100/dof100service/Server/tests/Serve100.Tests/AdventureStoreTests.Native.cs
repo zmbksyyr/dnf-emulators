@@ -86,9 +86,10 @@ internal static partial class AdventureStoreTests
             await Send(1800,new byte[8],13,1880,1882,1879,1883,1969,1970,1878,1881,1800);
             await Send(1805,[],13,1880,1882,1879,1883,1969,1970,1878,1881,1331,1805);
             Check.Equal(100,BinaryPrimitives.ReadInt32LittleEndian(frames[^2].Body.AsSpan(5314)));
-            await Send(1406,[3,73,106,157,0,1,..new byte[10]],13,1331,1406);
-            Check.Equal(0,BinaryPrimitives.ReadInt32LittleEndian(frames[1].Body.AsSpan(5314)));
-            Check.Equal(10316361,BinaryPrimitives.ReadInt32LittleEndian(frames[1].Body.AsSpan(5330)));
+            await Send(1406,[3,73,106,157,0,1,..new byte[10]],13,13,1331,1406);
+            Check.Equal((ushort)1,BitConverter.ToUInt16(frames[1].Body,1)); // 红宝石一行
+            Check.Equal(0,BinaryPrimitives.ReadInt32LittleEndian(frames[2].Body.AsSpan(5314)));
+            Check.Equal(10316361,BinaryPrimitives.ReadInt32LittleEndian(frames[2].Body.AsSpan(5330)));
             await Send(1801,new byte[16],13,13,1880,1882,1879,1883,1969,1970,1801);
             Check.Equal((byte)0,frames[0].Body[0]);Check.Equal((byte)44,frames[1].Body[0]);
             Check.Equal(22,frames[^1].Body.Length);

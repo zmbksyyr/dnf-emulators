@@ -25,6 +25,8 @@ public static class LocalActorProjection
             && row.Pet?.NativeSerial==pet.NativeSerial && row.Template.TemplateId==pet.TemplateId
             && names.DefaultName(pet.TemplateId,row.Template.ResourceHash)==pet.Name)
             character=character with {Pet=pet with {Name=""}};
+        if(context.Session.Snapshot.Get<LocalAccountSnapshot>()?.Selected?.Id==character.Id)
+            character=character with {AdventureLevel=LocalAdventureModule.Level(context.Session)};
         return LocalEntryPackets.Mode0(Bind(context,LocalUniqueAvatarActionModule.Decorate(context,LocalDisguiseModule.Decorate(context,character))),context.NativeTownProfile140);
     }
     private static LocalProficiencyView Proficiency(RouteContext context,LocalCharacter character)
@@ -42,7 +44,7 @@ public static class LocalActorProjection
     public static byte[] Mode1(RouteContext context,LocalCharacterView character,bool full=false)
     {
         if(context.Session.Snapshot.Get<LocalAccountSnapshot>()?.Selected is {} current&&current.Id==character.Id)
-            character=character with {Proficiency=Proficiency(context,current)};
+            character=character with {Proficiency=Proficiency(context,current),AdventureLevel=LocalAdventureModule.Level(context.Session)};
         return LocalEntryPackets.Mode1(Bind(context,LocalTalismanModule.Decorate(context,character)),full);
     }
     public static byte[] Mode3(RouteContext context,LocalCharacterView character)

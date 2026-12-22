@@ -1,0 +1,135 @@
+/* Both layouts use the existing Arad palette and the same two lists. */
+#gm-targets {
+    min-width: 0;
+    min-height: 0;
+    height: 100%;
+    background: var(--surface);
+    color: var(--text);
+    font-size: 14px;
+    font-variant-numeric: tabular-nums;
+}
+#workspace > #gm-targets { border-right: 1px solid var(--border); }
+.arad-character-dialog #gm-targets { height: clamp(330px, 100dvh - 150px, 660px); }
+.arad-character-dialog #gm-target-collapse { display: none; }
+#gm-targets aside, #gm-targets .side-card {
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: none;
+    box-shadow: none;
+}
+#gm-targets .side-card {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 12px;
+    overflow: auto;
+}
+.arad-character-dialog #gm-targets .side-card { padding: 4px; }
+.gm-target-tools, .gm-target-bar, .gm-target-notice {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+.gm-target-tools strong { margin-right: auto; font-size: 15px; }
+#gm-targets .gm-target-tools button, #gm-targets .gm-target-notice button {
+    padding: 3px 8px;
+    min-height: 32px;
+    white-space: nowrap;
+}
+#gm-targets #search { width: 100%; flex-shrink: 0; padding: 8px 10px; }
+#gm-targets #characters {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin: 0;
+    min-height: 240px;
+    max-height: none;
+    overflow: visible;
+}
+#gm-targets #characters section {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    padding: 0;
+}
+#gm-targets #characters section:first-child { max-height: 42%; flex: none; }
+#gm-targets #characters section:last-child { flex: 1; }
+.gm-target-bar { flex-shrink: 0; padding: 2px 0 6px; }
+.gm-target-bar strong { font-size: 14px; }
+.gm-target-bar span { color: var(--text-muted); }
+#gm-targets .gm-target-bar button { margin-left: auto; padding: 1px 8px; min-height: 26px; white-space: nowrap; }
+#gm-target-online[aria-pressed=true] { color: var(--accent); background: var(--surface-selected); border-color: var(--accent-border); }
+#gm-targets #characters ul {
+    display: block;
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    min-height: 0;
+    overflow: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+    scrollbar-color: var(--accent-border) transparent;
+}
+#gm-targets #characters .account-empty {
+    text-align: center;
+    padding: 16px 0;
+    color: var(--text-muted);
+}
+#gm-targets #characters ul button {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    width: 100%;
+    min-height: 36px;
+    margin: 0;
+    padding: 4px 10px;
+    text-align: left;
+    border: 1px solid transparent;
+    background: none;
+    color: var(--text);
+    transform: none;
+    box-shadow: none;
+    outline: none;
+}
+#gm-targets #characters ul button:hover:not(:disabled) { background: var(--surface-hover); }
+#gm-targets #characters ul button.active {
+    background: var(--surface-selected);
+    border-color: var(--accent-border);
+    box-shadow: inset 3px 0 var(--accent);
+}
+#gm-targets #characters ul button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+#gm-targets #characters ul .gm-target-name, #gm-targets #characters ul .gm-target-meta {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+#gm-targets .gm-target-name { flex: 1 1 auto; font-size: 15px; font-weight: 500; }
+#gm-targets #characters ul .gm-target-meta { flex: 0 1 auto; max-width: 58%; margin: 0; font-size: 13px; color: var(--text-muted); }
+.gm-target-state { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--text-faint); opacity: .55; }
+.gm-target-state.online { background: var(--success); opacity: 1; box-shadow: 0 0 0 3px color-mix(in srgb, var(--success) 22%, transparent); }
+#gm-targets #gm-target-adventure .account-adventure {
+    display: block;
+    width: 100%;
+    max-width: none;
+    margin: 0 0 4px;
+    padding: 3px 8px;
+    min-height: 32px;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    opacity: 1;
+}
+.gm-target-notice {
+    justify-content: space-between;
+    padding: 5px 8px;
+    background: var(--notice-bg);
+    color: var(--notice-text);
+    border-radius: 6px;
+    overflow-wrap: anywhere;
+}

@@ -22,6 +22,7 @@ internal static partial class AssetsTests
                 LocalTownSyncCommand=>new LocalEntryOutcome(LocalEntryStatus.TownLoading,loading,true),
                 LocalSharedMaterialImportCommand or LocalInventoryExpiryCommand=>new LocalAssetsOutcome(LocalAssetsStatus.Projected,
                     loading,inventory with {Owner=context.SessionId},Apply:true),
+                LocalAdventureProgressCommand=>throw new NotSupportedException(), // This host has no adventure ledger.
                 _=>throw new InvalidOperationException(command.GetType().Name)
             };
             return ValueTask.FromResult(new CommandEffect("WeaponLogin",result));

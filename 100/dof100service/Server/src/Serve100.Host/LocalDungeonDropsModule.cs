@@ -57,13 +57,13 @@ public static class LocalDungeonDropsModule
                 // category's first slot if a legacy committed stack remains
                 // in a client quick position (3..8). The inventory delta
                 // below still carries the committed real slot.
-                ushort destination=outcome.Granted?.Slot??outcome.SpecialGranted?.Slot??outcome.WeiyangGranted?.Slot??0;
+                ushort destination=outcome.Granted?.Slot??outcome.SpecialGranted?.Slot??outcome.WeiyangGranted?.Slot??outcome.RuneSlot??0;
                 if(outcome.Granted is {} granted&&drop.Reward.Template is {Kind:LocalItemKind.Stackable,AccountCommonInventory:false} stackTemplate
                     &&granted.Slot<LocalItemRules.BagFirstSlot(stackTemplate))
                     destination=LocalItemRules.BagFirstSlot(stackTemplate);
                 packets.Add((0,39,LocalDungeonDropPackets.PickupResult(Wire(drop),outcome.Account.Selected!.Id,destination)));
             }
-            if(drop.Reward.Weiyang is null)
+            if(drop.Reward.Weiyang is null&&outcome.Talismans is null)
                 packets.Add((0,14,LocalAssetsPackets.OrdinaryBagUpdate(drop.Reward.IsGold?checked((uint)assets.Gold):null,updates)));
             if(drop.Reward.Artifact is not null)
                 packets.Add((0,13,LocalSpecialAssetsModule.PetBagPacket(outcome.Account.Selected!,assets)));
@@ -74,6 +74,9 @@ public static class LocalDungeonDropsModule
                 packets.Add((0,13,LocalAssetsModule.MedalPacket(assets)));
             }
             packets.Add((0,13,LocalAssetsModule.BagPacket(assets)));
+            if(outcome.Talismans is {} stones)
+                packets.Add((0,13,LocalTalismanPackets.Inventory(stones.Rows.Where(x=>!x.Worn).OrderBy(x=>x.Slot)
+                    .Select(x=>LocalTalismanPackets.Row(x.Slot,x.Template,x.Sockets.AsSpan())).ToArray())));
             if(outcome.WeiyangGranted is {} row)
                 packets.Add((0,14,LocalWeiyangCraftPackets.Delta(row.List,[row.Core.ToArray()])));
             var frames=packets.Select(p=>PacketCodec.EncodeGame(PacketDirection.ServerToClient,p.Class,p.Opcode,packet.Sequence,p.Body)).ToArray();

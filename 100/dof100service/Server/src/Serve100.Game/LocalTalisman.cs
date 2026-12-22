@@ -76,7 +76,7 @@ public sealed record LocalTalismanPlan(LocalTalismanChange Change,LocalAssetsSna
 /// <summary>规则拒绝。Message 直接作为公告发给玩家。</summary>
 public sealed class LocalTalismanException(string message):Exception(message);
 
-public sealed class LocalTalismanRules
+public sealed partial class LocalTalismanRules
 {
     public const uint NightDust=10317419,Cordierite=10312876,RefineShard=490014022,Retuner=10317421,
         RuneCompounder=10317914,StigmaCompounder=10317913;

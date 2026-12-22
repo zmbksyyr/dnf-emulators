@@ -24,7 +24,7 @@ public sealed partial class SqliteStateStore:ILocalTalismanStore
             var rows=TalismanRows(sql,CompassOwner(sql,current));
             var bag=assets?await ReadAssets(db,tx,current,token):null;
             if(bag is not null)LocalAssetsRules.Validate(bag,current);
-            tx.Commit();
+            tx.CommitWrite();
             return (rows,bag);
         }
         catch(SqliteException ex){throw new LocalEntryPersistenceException("TalismanRows",ex);}

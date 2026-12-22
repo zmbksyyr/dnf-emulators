@@ -15,6 +15,7 @@ public static class LocalAssetsModule
         BodyProbes.Register(LocalItemProtectionPackets.EquipmentLockOpcode,new ParseBodyProbe(body=>LocalItemProtectionPackets.Read(body)));
         BodyProbes.Register(LocalItemProtectionPackets.EquipmentUnlockedOpcode,new ParseBodyProbe(body=>LocalItemProtectionPackets.ReadUnlock(body)));
         BodyProbes.Register(LocalItemProtectionPackets.PositionLockOpcode,new ParseBodyProbe(body=>LocalItemProtectionPackets.Read(body)));
+        BodyProbes.Register(LocalItemProtectionPackets.PositionUnlockOpcode,new ParseBodyProbe(body=>LocalItemProtectionPackets.Read(body)));
         yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,19),new MoveHandler());
         yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,20),new SortHandler(prepareSort));
         foreach(var route in LocalItemProtectionModule.RouteHandlers())yield return route;

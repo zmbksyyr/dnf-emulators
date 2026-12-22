@@ -6,7 +6,7 @@ namespace Serve100.Host;
 // One cancellable clock per admitted local game connection. It submits through
 // the existing session queue and never owns or mutates a gameplay snapshot.
 public sealed class LocalDeathLifecycle(IConnectionLifecycle inner,ILocalOculusCatalog? oculus=null,TimeProvider? timeProvider=null,
-    ILocalDungeonDropCatalog? dropSource=null,Func<LocalBlackCrowRules?>? blackCrow=null) : IConnectionLifecycle
+    ILocalDungeonDropCatalog? dropSource=null,Func<LocalBlackCrowRules?>? blackCrow=null,LocalSemiRaidReconnect? reconnect=null) : IConnectionLifecycle
 {
     private readonly TimeProvider _time=timeProvider??TimeProvider.System;
     private sealed record Clock(CancellationTokenSource Cancellation,Task Task);
@@ -44,6 +44,12 @@ public sealed class LocalDeathLifecycle(IConnectionLifecycle inner,ILocalOculusC
         {
             while(await timer.WaitForNextTickAsync(token))
             {
+                if(reconnect?.Due(context.Session.Id)==true)
+                {
+                    await LocalRevivalModule.ProjectionGate.WaitAsync(token);
+                    try{await reconnect.PulseAsync(context,token);}
+                    finally{LocalRevivalModule.ProjectionGate.Release();}
+                }
                 var snapshot=context.Session.Snapshot;
                 if(snapshot.Get<LocalRaidState>() is {Finished:true,ValidOzma:true})
                     await LocalRaidAuctionModule.PulseAsync(context,token);
@@ -84,15 +90,22 @@ public sealed class LocalDeathLifecycle(IConnectionLifecycle inner,ILocalOculusC
                 bool spiritDue=run is {Definition.SpiritHeaven:not null,SpiritTimedOut:false,Phase:LocalDungeonPhase.Ready,SpiritLoadedAtTimestamp:>0}
                     &&LocalSpiritHeavenRules.Advance(run,System.Diagnostics.Stopwatch.GetTimestamp(),System.Diagnostics.Stopwatch.Frequency) is not null;
                 bool deathTimed=run?.Death is not null&&LocalRevivalRules.UsesDeathTimer(run);
-                // 魔界大战 5 秒倒计时到点后推进到运行阶段，只刷新 N1659。
-                if(snapshot.Get<LocalEvildomWarState>() is {Phase:LocalEvildomWarPhase.Countdown} evildom
+                // 半团本倒计时结束和挑战时间耗尽都要推进，即使玩家停留在房间中。
+                if(snapshot.Get<LocalEvildomWarState>() is {Phase:LocalEvildomWarPhase.Countdown or LocalEvildomWarPhase.Running} evildom
                     &&account is not null&&evildom.Current(account,snapshot.Get<LocalChannelState>())
                     &&evildom.RemainingSeconds(_time.GetUtcNow())==0)
                     await LocalEvildomWarModule.PulseAsync(context,evildom.Challenge,token);
-                if(snapshot.Get<LocalExileState>() is {Phase:LocalExilePhase.Countdown} exile
+                if(snapshot.Get<LocalExileState>() is {Phase:LocalExilePhase.Countdown or LocalExilePhase.Running} exile
                     &&account is not null&&exile.Current(account,snapshot.Get<LocalChannelState>())
                     &&exile.RemainingSeconds(_time.GetUtcNow())==0)
                     await LocalExileModule.PulseAsync(context,exile.Challenge,token);
+                if(account is not null&&snapshot.Get<LocalBlackCrowState>() is {} crow
+                    &&crow.Current(account,snapshot.Get<LocalChannelState>())&&crow.Expired(_time.GetUtcNow()))
+                {
+                    await LocalRevivalModule.ProjectionGate.WaitAsync(token);
+                    try{await LocalBlackCrowModule.PulseAsync(context,crow.ActiveRun,blackCrow?.Invoke(),token);}
+                    finally{LocalRevivalModule.ProjectionGate.Release();}
+                }
                 if(!deathTimed&&!ritualDue&&!countdownDue&&!cardDue&&!abaddonDue&&!spiritDue)continue;
                 await LocalRevivalModule.ProjectionGate.WaitAsync(token);
                 try

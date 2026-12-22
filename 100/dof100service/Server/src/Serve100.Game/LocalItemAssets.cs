@@ -1,6 +1,7 @@
 using System.Collections.Immutable;
 using System.Buffers.Binary;
 using System.Text.Json;
+using System.Text.Json.Serialization.Metadata;
 using System.Text.Json.Nodes;
 
 namespace Serve100.Game;
@@ -261,9 +262,35 @@ public static class LocalItemRules
     public static bool SameReceipt(LocalRewardReceipt a,LocalRewardReceipt b)=>ReferenceEquals(a,b) || a.Key==b.Key && a.Input==b.Input
         && a.Result==b.Result && a.Revision==b.Revision && a.Grants.SequenceEqual(b.Grants)
         && LocalSpecialReceiptRules.Same(a.SpecialGrants,b.SpecialGrants);
+    // Null when a field needs serializer settings that only the whole-profile comparison applies.
+    private static readonly JsonPropertyInfo[]? ProfileFields=ReadProfileFields();
+    private static JsonPropertyInfo[]? ReadProfileFields()
+    {
+        var type=JsonSerializerOptions.Default.GetTypeInfo(typeof(LocalGameplayProfile));
+        var fields=type.Properties.Where(field=>field.Get is not null).ToArray();
+        return type.Kind!=JsonTypeInfoKind.Object||type.NumberHandling is not null
+            ||fields.Any(field=>field.IsExtensionData||field.CustomConverter is not null||field.NumberHandling is not null)?null:fields;
+    }
     public static bool SameProfile(LocalGameplayProfile a,LocalGameplayProfile b)
     {
         if(ReferenceEquals(a,b))return true;
+        // Every kill compares profiles that share almost all of their immutable
+        // fields. Only fields holding another object need the JSON comparison.
+        if(ProfileFields is {} fields)
+        {
+            foreach(var field in fields)
+            {
+                object? x=field.Get!(a),y=field.Get(b);
+                if(ReferenceEquals(x,y)||x is ValueType&&x.Equals(y))continue;
+                bool written=field.ShouldSerialize?.Invoke(a,x)??true;
+                if(written!=(field.ShouldSerialize?.Invoke(b,y)??true))return false;
+                if(!written)continue;
+                using var before=JsonSerializer.SerializeToDocument(x,field.PropertyType);
+                using var after=JsonSerializer.SerializeToDocument(y,field.PropertyType);
+                if(!JsonElement.DeepEquals(before.RootElement,after.RootElement))return false;
+            }
+            return true;
+        }
         // Keep full JSON value equality, including every profile extension.
         // Read-only documents avoid allocating a mutable node per quest entry;
         // disposal returns their temporary buffers before the next owner command.

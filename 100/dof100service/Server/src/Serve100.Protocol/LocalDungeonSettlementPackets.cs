@@ -169,6 +169,9 @@ public static class LocalDungeonSettlementPackets
             .U8(i==0&&paidRevealed?(byte)0:(byte)255).U8(0).U8(0);
         return w.Bytes();
     }
+    /// <summary>N261：结算菜单可用项。9 为可以再次挑战，1 为只能离开。</summary>
+    public const ushort OptionsNotification=261;
+    public static byte[] Options(bool retry)=>[retry?(byte)9:(byte)1];
     public static byte[] Exit(byte action,byte option)=>[1,action,option];
     // Native ACK72 still reads the selected option after the common error.
     public static byte[] ExitRejected(byte option,ushort error=0)=>new PacketWriter(4).U8(0).U16(error).U8(option).Bytes();

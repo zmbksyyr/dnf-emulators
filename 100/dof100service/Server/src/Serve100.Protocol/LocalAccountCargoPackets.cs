@@ -12,6 +12,14 @@ public static class LocalAccountCargoPackets
         if(body.Length!=4)throw new ProtocolException("Account cargo gold request must contain exactly one U32");
         return System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(body);
     }
+    // 现网客户端的 C308 是 8 字节分组却发 16 字节：U32 金额后跟全零尾部，比 C307 长。
+    // 尾部含义未知，非零时拒绝，避免误读金额。
+    public static uint ReadWithdrawGold(ReadOnlySpan<byte> body)
+    {
+        if(body.Length is <4 or >16||body[4..].IndexOfAnyExcept((byte)0)>=0)
+            throw new ProtocolException("Account cargo withdrawal must contain one U32 and an all-zero tail");
+        return System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(body);
+    }
     // ACK307/308: 033A55E0 / 033CBDB0 subtract/add this amount to carried gold.
     public static byte[] GoldTransferred(uint amount)=>new PacketWriter().U8(1).U32(amount).Bytes();
 }

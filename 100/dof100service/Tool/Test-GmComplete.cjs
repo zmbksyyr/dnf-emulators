@@ -6,7 +6,7 @@ const path = require('node:path');
 const {chromium} = require('playwright');
 const root = path.resolve(__dirname, '../Server/GmWeb');
 const tabs = ['overview', 'inventory', 'equip-options', 'cargo', 'give', 'stackables', 'weiyang',
-    'quests', 'mercenary', 'wedding', 'mail', 'wardrobe', 'event-center', 'guild-hall', 'market',
+    'quests', 'mercenary', 'wedding', 'mail', 'wardrobe', 'gifts', 'clears', 'save-values', 'event-center', 'guild-hall', 'market',
     'raid-progress', 'drop-rates', 'dungeon-rules'];
 const actions = ['grow', 'complete-quests', 'unlock-special-slots', 'set-sp', 'set-tp',
     'expertjob', 'creature-effect', 'reset-skills', 'reset-fatigue', 'pvp-exp', 'pvp-rank'];
@@ -70,8 +70,8 @@ async function test(browser, nativeEditing) {
     await page.waitForFunction(() => window.GmCapabilities?.loaded && window.DNF100GMContext?.getCharacter()?.id === 7);
     const native = nativeEditing === true;
     assert.equal((await page.locator('[data-panel=event-center] > .hint').textContent()).includes('热推送'), !native);
-    assert.equal((await page.locator('.drop-form > .hint').textContent()).includes('所有角色生效'), !native);
-    assert.equal(await page.locator('.drop-toolbar [type=submit]').textContent(), native ? '保存设置' : '保存并生效');
+    assert.equal((await page.locator('.drop-form > .hint').textContent()).includes('所有角色生效'), true);
+    assert.equal(await page.locator('.drop-toolbar [type=submit]').textContent(), '保存并生效');
     const idle = () => page.waitForFunction(() => !DNF100GMContext.getStatus().busy && !GmOperationActivity.pending());
     const go = async tab => {
         await page.locator('[data-tab="' + tab + '"]').click();
@@ -195,6 +195,7 @@ async function test(browser, nativeEditing) {
         stamp('grow', {value: 2, slot: 1});
 
         await go('drop-rates');
+        await page.getByRole('button', {name: '倍率设置'}).click();
         await page.waitForSelector('[data-drop-key=equipmentDropPercent]:enabled');
         await page.locator('[data-drop-key=equipmentDropPercent]').fill('102');
         let confirmation;

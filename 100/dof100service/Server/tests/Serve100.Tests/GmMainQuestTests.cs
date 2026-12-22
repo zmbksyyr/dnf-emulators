@@ -110,7 +110,7 @@ internal static class GmMainQuestTests
             var effect=await executor.ExecuteAsync(new LocalGmWebValueCommand(command),context,default);
             return ((LocalGmWebValueOutcome)f.Apply(effect).Outcome!).Target;
         }
-        Check.Equal(LocalGmStatus.Rejected,(await Run()).Result);
+        Check.Equal(LocalGmStatus.LeaseLost,(await Run()).Result); // 当前角色走在线会话，不走名单通道
         using(var roster=await store.PrepareSaveAsync(f.Account,f.Account with
             {Phase=LocalEntryPhase.CharacterList,Selected=null},false,default))
         {roster.Commit();f.Account=roster.Proposed;}

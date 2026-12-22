@@ -559,6 +559,28 @@ public sealed class LocalDungeonPvFRewardCatalog : ILocalDungeonCompletionReward
         }
     }
 
+    internal IEnumerable<LocalDropPreviewItem> Preview(LocalDungeonDefinition definition)
+    {
+        if(definition.Difficulty>=5||!_groups.TryGetValue(Key(definition),out var group))yield break;
+        double branches=group.Branches.Sum(branch=>(double)branch.Weight);
+        if(branches<=0)yield break;
+        var chances=new Dictionary<uint,(double Chance,uint Count)>();
+        foreach(var branch in group.Branches)
+        {
+            if(branch.Pool is not {} pool)continue;
+            double total=pool.Candidates.Sum(row=>(double)row.Row.Weight);
+            int picks=Math.Min((int)pool.SelectionCount,pool.Candidates.Length);
+            if(total>0)foreach(var row in pool.Candidates.Where(row=>row.Template is not null))
+            {
+                // 不放回地抽 picks 次；多次抽取时按放回近似，单次抽取时准确。
+                double chance=picks==pool.Candidates.Length?1:1-Math.Pow(1-row.Row.Weight/total,picks);
+                var prior=chances.GetValueOrDefault(row.Row.Item);
+                chances[row.Row.Item]=(prior.Chance+chance*branch.Weight/branches,Math.Max(prior.Count,row.Row.Quantity));
+            }
+        }
+        foreach(var (item,value) in chances)yield return new(item,"通关首领",Math.Min(1,value.Chance),value.Count);
+    }
+
     public ImmutableArray<LocalDungeonDropReward> Roll(LocalDungeonState run,ushort actor,LocalDungeonMonster monster,
         Func<uint,uint>? random=null)
     {

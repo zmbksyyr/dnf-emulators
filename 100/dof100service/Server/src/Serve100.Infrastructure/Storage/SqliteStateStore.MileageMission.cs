@@ -39,7 +39,7 @@ public sealed partial class SqliteStateStore
         {
             using var db=await OpenAssetsDatabase(token);
             if(db is not NativeStorageSql.PlayersConnection)return null;
-            using var tx=db.BeginTransaction();
+            using var tx=await db.BeginWriteAsync(token);
             var sql=new Db(db,tx);
             long uid=AdventureUid(sql,account.Account);
             var doc=JsonNode.Parse(AdventureDoc(sql,uid,MileageMissionDomain)??"{}") as JsonObject
@@ -53,7 +53,7 @@ public sealed partial class SqliteStateStore
                 ON CONFLICT(account_id,domain) DO UPDATE SET payload=excluded.payload,updated_utc=excluded.updated_utc
                 """,uid,doc.ToJsonString(),DateTimeOffset.UtcNow.ToString("O"));
             token.ThrowIfCancellationRequested();
-            tx.Commit();
+            tx.CommitWrite();
             return next;
         }
         catch(SqliteException ex){throw new LocalEntryPersistenceException("MileageMissionWrite",ex);}

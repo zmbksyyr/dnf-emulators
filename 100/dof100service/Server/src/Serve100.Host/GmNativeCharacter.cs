@@ -20,8 +20,6 @@ internal static partial class GmNativeCharacter
                 "premiums"=>Premiums(store),
                 "expertjob"=>Expert(store),
                 "mercenary"=>Mercenary(store),
-                "raid-progress"=>Raids(store),
-                "dungeon-quotas"=>Quotas(store),
                 "dungeon-difficulty"=>Difficulty(store,DungeonId(route)),
                 _=>null
             };
@@ -35,7 +33,6 @@ internal static partial class GmNativeCharacter
             "pvp-exp" or "pvp-rank"=>SetPvp(store,data,action=="pvp-rank"),
             "adventure-exp"=>AdventureExp(store,data),
             "dungeon-difficulty"=>Unlock(store,data),
-            "dungeon-quotas/reset"=>Reset(store,data),
             _=>null
         };
     }

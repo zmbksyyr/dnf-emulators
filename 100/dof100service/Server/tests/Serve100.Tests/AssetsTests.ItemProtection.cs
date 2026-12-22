@@ -87,7 +87,7 @@ internal static partial class AssetsTests
         fixture.Sent.Clear();
         _=await ProtectionRoute(command).HandleAsync(ProtectionPacket((ushort)command,body,sequence),fixture.Context,default);
     }
-    private enum HttpCommand:ushort { Sort=20,EquipmentLock=267,EquipmentUnlock=268,PositionLock=705 }
+    private enum HttpCommand:ushort { Sort=20,EquipmentLock=267,EquipmentUnlock=268,PositionLock=705, PositionUnlock=706 }
 
     private static object? ProtectionSql(string path,string text)
     {
@@ -273,6 +273,34 @@ internal static partial class AssetsTests
         Check.Equal((ushort)65,after.Items.Single(row=>row.InstanceId==loose.InstanceId).Slot);
     }
 
+    // C1/706 body observed from the 100 client: list U8, slot U16, zero tail.
+    private static async Task ItemProtectionPositionUnlock()
+    {
+        await using var f=await NewProtectionFixture("position-unlock");
+        async Task<LocalItemAttributes> At(int slot)=>LocalItemRules.All(await f.Store.ReadAssetsAsync(f.Account,default))
+            .Single(row=>row.Location==0&&row.Slot==slot).Attributes;
+        byte[] stack=Convert.FromHexString("0042000000000000"),gear=Convert.FromHexString("0013000000000000");
+        await SendProtection(f,HttpCommand.PositionUnlock,stack,350);
+        Check.Equal(0,f.Sent.Count);
+        await SendProtection(f,HttpCommand.PositionLock,stack,351);
+        await SendProtection(f,HttpCommand.PositionUnlock,stack,352);
+        var ack=f.Sent.Single();
+        Check.True(ack is {Class:1,Opcode:706});
+        Check.Bytes(Convert.FromHexString("0100420000000000"),ack.Body);
+        Check.True(await At(66) is {NativeSortLocked:false,Locked:false});
+        await SendProtection(f,HttpCommand.PositionUnlock,stack,353);
+        Check.Equal(0,f.Sent.Count);
+        await SendProtection(f,HttpCommand.PositionLock,stack,354);
+        Check.True(await At(66) is {NativeSortLocked:true});
+
+        // Clearing the blue pin never clears the yellow equipment lock.
+        await SendProtection(f,HttpCommand.EquipmentLock,gear,355);
+        await SendProtection(f,HttpCommand.PositionLock,gear,356);
+        await SendProtection(f,HttpCommand.PositionUnlock,gear,357);
+        Check.Equal((ushort)706,f.Sent.Single().Opcode);
+        Check.True(await At(19) is {NativeSortLocked:false,NativeLockOverlay:true,Locked:true});
+    }
+
     private static async Task ItemProtectionExplicitUnlock()
     {
         await using var f=await NewProtectionFixture("explicit-unlock");
@@ -372,6 +400,7 @@ internal static partial class AssetsTests
     {
         yield return("Item protection captured 267/268/705 request ACK and 251 push bytes",ItemProtectionWire);
         yield return("Item protection Ctrl pins an ordinary stack through consumable sorting and readback",StackPositionLock);
+        yield return("Item protection C706 clears only the position lock and allows locking again",ItemProtectionPositionUnlock);
         yield return("Item protection explicit C268 unlocks immediately, preserves sort pin and never relocks on repeat",ItemProtectionExplicitUnlock);
         yield return("Item protection locked wear, worn unlock, relock and unequip keep the actor and UID in sync",ItemProtectionWear);
         yield return("Item protection native storage ACK push sort protection invalid and repeated requests",ItemProtectionHandlersAndStorage);

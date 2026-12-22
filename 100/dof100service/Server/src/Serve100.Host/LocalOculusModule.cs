@@ -167,7 +167,7 @@ public static class LocalOculusModule
     private static string RejectionText(LocalOculusOutcome outcome,ILocalOculusCatalog catalog)=>outcome.Reason switch
     {
         "Insufficient fatigue for Oculus entry"=>outcome.Party is {} party&&catalog.Get(party.Mode) is {} mode
-            ?$"疲劳值不足，进入洞察之眼需要{mode.Rules.NeedFatigue}点疲劳。":"疲劳值不足，无法开始洞察之眼任务。",
+            ?$"疲劳值不足，进入洞察之眼需要{LocalPlayPolicy.Current.FatigueCost(mode.Rules.NeedFatigue)}点疲劳。":"疲劳值不足，无法开始洞察之眼任务。",
         "Oculus shared daily or weekly entry limit is exhausted"=>"洞察之眼的每日或每周入场次数已用尽。",
         "The account already bound four Oculus guide characters this week"=>"本周洞察之眼引导模式已绑定四个角色，请使用已绑定角色挑战。",
         "No current Oculus party"=>"请先创建洞察之眼队伍。",
@@ -192,6 +192,8 @@ public static class LocalOculusModule
     {
         // The official policy shares the known mode0/2/6 entry ledger. Native
         // 025CF920/025CF8E0 read daily/weekly used by mode, not remaining.
+        // 不限次数时按没用过显示，客户端才不会拦住入场。
+        if(LocalPlayPolicy.Current.UnlimitedEntries)counts=counts with {DailyUsed=0,WeeklyUsed=0};
         var daily=new sbyte[7];var weekly=new sbyte[7];
         foreach(int mode in new[]{0,2,6})
         {

@@ -34,7 +34,7 @@ public sealed partial class SqliteStateStore:ILocalWiseDnfLifeStore,ILocalFissur
             var sql=new Db(db,tx);
             var state=read(sql,AdventureUid(sql,current.Account),current);
             token.ThrowIfCancellationRequested();
-            tx.Commit();
+            tx.CommitWrite();
             return state;
         }
         catch(SqliteException ex){throw new LocalEntryPersistenceException("ActivityQuery",ex);}
@@ -46,7 +46,7 @@ public sealed partial class SqliteStateStore:ILocalWiseDnfLifeStore,ILocalFissur
         try
         {
             using var db=await OpenAssetsDatabase(token);
-            using var tx=db.BeginTransaction();
+            using var tx=await db.BeginWriteAsync(token);
             BeginPlayersWrite(db,tx);
             var current=await ReadLocalSnapshot(db,tx,token);
             FenceAssets(current,account);
@@ -55,7 +55,7 @@ public sealed partial class SqliteStateStore:ILocalWiseDnfLifeStore,ILocalFissur
             var saved=ReadWise(sql,AdventureUid(sql,current.Account),current);
             token.ThrowIfCancellationRequested();
             FlushPlayers(db,tx,token);
-            tx.Commit();
+            tx.CommitWrite();
             return saved;
         }
         catch(SqliteException ex){throw new LocalEntryPersistenceException("ActivityCommit",ex);}

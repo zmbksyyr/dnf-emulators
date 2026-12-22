@@ -28,7 +28,7 @@ namespace Serve100.Host;
 public sealed partial class GmWebService(string root,string pvfPath,string? profilePath,string database,
     LocalGmOperatorService operators,LocalPvfItemTemplates items,ILocalQuestCatalog quests,ILocalCommerceCatalog commerce,
     ILogger<GmWebService> log,SqliteStateStore? store=null,LocalSkillCatalog? skillCatalog=null,
-    ILocalProgressionCatalog? growthCatalog=null,string? clientRoot=null) : IHostedService
+    ILocalProgressionCatalog? growthCatalog=null,string? clientRoot=null,ILocalFateCatalog? fates=null) : IHostedService
 {
     // Stable loopback endpoint: the console and an already-open browser tab keep
     // the same address across server restarts. SERVE100_GM_WEB_URL remains an
@@ -63,8 +63,10 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
     ];
     private readonly object catalogSync=new();
     private readonly SemaphoreSlim prepareGate=new(1,1);
-    private readonly ItemIconService icons=new(clientRoot??"");
+    private readonly ItemIconService icons=new(clientRoot??"",Path.Combine(root,"runtime","cache","gm-icons"));
     private Task<GmCatalogItem[]>? catalogTask;
+    private (GmCatalogItem[] Items,Dictionary<long,GmCatalogItem> ById,ILookup<long,string> Sets)? catalogIndex;
+    private (GmCatalogItem[] Items,Dictionary<long,string> Names)? catalogNames;
     private WebApplication? app;
 
     public async Task StartAsync(CancellationToken cancellationToken)
@@ -113,7 +115,11 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
                 }
                 // API responses are live state; static pages/scripts/icons revalidate
                 // with ETag instead of being downloaded again on every refresh.
-                context.Response.Headers.CacheControl=context.Request.Path.StartsWithSegments("/api")?"no-store":"no-cache";
+                // PVF 目录类接口在一次服务运行内不变，短缓存即可避免翻页反复读取。
+                var at=context.Request.Path;
+                context.Response.Headers.CacheControl=!at.StartsWithSegments("/api")?"no-cache"
+                    :HttpMethods.IsGet(context.Request.Method)&&(at.StartsWithSegments("/api/resources")||at=="/api/stackable-types")
+                        ?"private,max-age=600":"no-store";
                 context.Response.Headers["X-Content-Type-Options"]="nosniff";
                 context.Response.Headers["Referrer-Policy"]="no-referrer";
                 await next();
@@ -130,6 +136,8 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
                 File.WriteAllText(Path.Combine(root,"runtime","gm-web.json"),
                     JsonSerializer.Serialize(new {url=address.TrimEnd('/')+"/",port=new Uri(address).Port},Json));
                 log.LogInformation("GmWebReady {Address} ClientUI=NOT_OBSERVED",address);
+                // 物品目录和图标索引先在后台备好，第一次打开页面不用等。
+                if(clientRoot is not null)_=Task.Run(async()=>{try{icons.Warm();await CatalogItemAsync(0);DungeonRows();}catch(Exception error){log.LogWarning(error,"GmWebWarmupFailed");}},CancellationToken.None);
             }
         }
         catch(Exception error)
@@ -206,6 +214,11 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
         web.MapGet("/api/items/{id:long}",(long id)=>ItemDetail(id));
         web.MapGet("/api/items/{id:long}/package",(long id)=>BuildPackageAsync(id));
         web.MapGet("/api/stackables/{id:long}/detail",(long id)=>ItemDetail(id));
+        web.MapGet("/api/characters/{id:long}/save-values",(long id)=>SaveGuard(id,_=>Task.FromResult(JsonResult(ReadSaveValues(id)))));
+        web.MapPost("/api/characters/{id:long}/save-values",(long id,HttpContext context,CancellationToken token)=>SaveValues(id,context,token));
+        web.MapGet("/api/characters/{id:long}/save-table",(long id,string name)=>SaveGuard(id,_=>Task.FromResult(ReadSaveTable(id,name))));
+        web.MapPost("/api/characters/{id:long}/save-table",(long id,HttpContext context,CancellationToken token)=>EditSaveTable(id,context,token));
+        web.MapGet("/api/resources",(HttpContext context,CancellationToken _)=>ItemResources(context));
         web.MapGet("/api/resources/{id:long}",(long id)=>ItemResource(id));
         web.MapGet("/api/equipment/{id:long}/icon",(long id,HttpContext context)=>ItemIcon(id,context));
         web.MapGet("/api/items/{id:long}/icon",(long id,HttpContext context)=>ItemIcon(id,context));
@@ -213,6 +226,7 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
         web.MapGet("/api/sets/{id:long}",(long id,HttpContext context)=>SetItems(id,context));
         web.MapGet("/api/resource-progress",()=>JsonResult(new {state="idle",stage="",completed=0,total=0}));
         web.MapPost("/api/resource-progress/retry",()=>Error("完整的客户端资源索引请在 GM 完整版中重建。",501,true));
+        MapOperations(web);
         web.MapMethods("/api/{**rest}",["GET","POST"],(HttpContext context,CancellationToken token)=>DispatchNative(context,token));
     }
 
@@ -220,24 +234,37 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
     private static IResult Error(string message,int status=400,bool notImplemented=false)=>JsonResult(new {error=message,notImplemented},status);
     private static IResult NotFound()=>Error("未找到请求的资源。",404);
 
-    private async Task<Dictionary<long,string>> NamesAsync()
+    /// <summary>按编号查物品。目录有近 30 万条，图标和悬停不能每次从头找。</summary>
+    private async Task<GmCatalogItem?> CatalogItemAsync(long id)
     {
-        var result=new Dictionary<long,string>();
-        foreach(var item in await CatalogAsync())
-            if(!string.IsNullOrEmpty(item.Name))result[item.Id]=item.Name;
-        return result;
+        var catalog=await CatalogAsync();
+        lock(catalogSync)
+        {
+            if(catalogIndex is not {} index||!ReferenceEquals(index.Items,catalog))
+            {
+                var rows=new Dictionary<long,GmCatalogItem>(catalog.Length);
+                // 同编号有多条时，和原来的查找顺序一样取第一条；第一条没有图标才换成有图标的。
+                foreach(var item in catalog)
+                    if(!rows.TryAdd(item.Id,item)&&rows[item.Id] is {IconPath.Length:0} first&&item.IconPath.Length!=0)
+                        rows[item.Id]=first with {IconPath=item.IconPath,IconIndex=item.IconIndex};
+                catalogIndex=index=(catalog,rows,catalog.Where(item=>item.SetId>0&&item.Name.Length!=0&&!item.Name.StartsWith("name_",StringComparison.Ordinal)).ToLookup(item=>item.SetId,item=>item.Name));
+            }
+            return index.ById.GetValueOrDefault(id);
+        }
     }
 
-    private bool IsAccountOnline(string account)
+    private async Task<Dictionary<long,string>> NamesAsync()
     {
-        using var connection=Open();
-        using var command=connection.CreateCommand();
-        command.CommandText=$"SELECT id FROM {LocalTablePrefix(connection)}local_entry_characters WHERE account=$account";
-        command.Parameters.AddWithValue("$account",account);
-        using var reader=command.ExecuteReader();
-        while(reader.Read())
-            if(operators.IsCharacterOnline(account,checked((ushort)reader.GetInt64(0))))return true;
-        return false;
+        var catalog=await CatalogAsync();
+        lock(catalogSync)
+        {
+            if(catalogNames is {} known&&ReferenceEquals(known.Items,catalog))return known.Names;
+            var result=new Dictionary<long,string>(catalog.Length);
+            foreach(var item in catalog)
+                if(!string.IsNullOrEmpty(item.Name))result[item.Id]=item.Name;
+            catalogNames=(catalog,result);
+            return result;
+        }
     }
 
     private static object? ItemGrowth(string attributes)
@@ -340,7 +367,7 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
             }
             return JsonResult(new
             {
-                created=accountCapacity>0,editable=!IsAccountOnline(row.Account),items,
+                created=accountCapacity>0,editable=true,items,
                 firstCapacity=personalCapacity,accountCapacity,maximumCapacity=CargoMaximum(),accountGold,
                 characterGold=row.Gold,revision=accountRevision.ToString(CultureInfo.InvariantCulture),
                 characterRevision=row.Revision.ToString(CultureInfo.InvariantCulture)
@@ -364,7 +391,7 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
             if(definition is null)return Error("该物品没有可读取的礼盒定义。",404,true);
             var catalog=await CatalogAsync();
             var names=await NamesAsync();
-            var catalogItem=catalog.FirstOrDefault(value=>value.Id==id);
+            var catalogItem=await CatalogItemAsync(id);
             bool openable=true;
             string? Refusal(LocalGiftBoxReward reward,string? category)
                 =>reward.UnavailableReason??category??(reward.Template is null?"开箱目录没有可发放模板":null);
@@ -858,11 +885,12 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
             string? query=context.Request.Query["q"].FirstOrDefault()?.Trim();
             string? type=context.Request.Query["type"].FirstOrDefault()?.Trim();
             int offset=ParseInt(context.Request.Query["offset"],0);
+            int limit=Math.Clamp(ParseInt(context.Request.Query["limit"],30),1,200);
             var filtered=SearchCatalog(catalog.Where(item=>item.Kind=="stackable"),query);
             if(!string.IsNullOrEmpty(type))
                 filtered=filtered.Where(item=>string.Equals(item.Group,type,StringComparison.OrdinalIgnoreCase));
             var rows=filtered.ToArray();
-            object[] page=rows.Skip(offset).Take(30).Select(item=>new
+            object[] page=rows.Skip(offset).Take(limit).Select(item=>new
             {
                 id=item.Id,name=DisplayName(item),type=item.Group,level=item.Level,rarity=item.Rarity
             }).ToArray();
@@ -998,7 +1026,7 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
         try
         {
             var catalog=await CatalogAsync();
-            var item=catalog.FirstOrDefault(value=>value.Id==id);
+            var item=await CatalogItemAsync(id);
             var template=PrepareTemplate(checked((uint)id));
             string kind=item?.Kind??(template switch
             {
@@ -1033,18 +1061,58 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
         }
     }
 
+    /// <summary>一次取多件物品的显示信息。背包、邮件列表不必每件发一次请求。</summary>
+    private async Task<IResult> ItemResources(HttpContext context)
+    {
+        context.Response.Headers.CacheControl="private, max-age=600";
+        var rows=new Dictionary<string,object>();
+        foreach(string text in (context.Request.Query["ids"].FirstOrDefault()??"").Split(',').Take(200))
+        {
+            if(!uint.TryParse(text,out uint id)||rows.ContainsKey(text))continue;
+            var item=await CatalogItemAsync(id);
+            string description="";
+            if(item is not null)
+                try{description=items.GmItemDescription(item.Path);}
+                catch(Exception ex) when(ex is IOException or InvalidDataException or OverflowException)
+                {log.LogDebug(ex,"GmWebDescriptionUnavailable {Item}",id);}
+            rows[text]=item is null?new {kind="unknown",detail=(object?)null}:new
+            {
+                kind=item.Kind,
+                detail=new {item=new {id,name=DisplayName(item),rarity=item.Rarity},
+                    equipment_type=item.Kind=="equipment"?EquipmentType(item.Path):item.Group,minimum_level=item.Level,description,
+                    jobLabel=item.Kind=="equipment"?CatalogJobLabel(item.Jobs):null}
+            };
+        }
+        return JsonResult(rows);
+    }
+
     private async Task<IResult> ItemResource(long id)
     {
         try
         {
-            var catalog=await CatalogAsync();
-            var item=catalog.FirstOrDefault(value=>value.Id==id);
+            var item=await CatalogItemAsync(id);
             if(item is null)return JsonResult(new {kind="unknown",detail=(object?)null});
             string type=item.Kind=="equipment"?EquipmentType(item.Path):item.Group;
+            string description="";
+            Dictionary<string,string[]>? fields=null;
+            try { description=items.GmItemDescription(item.Path);fields=items.GmItemFields(item.Path); }
+            catch(Exception ex) when(ex is IOException or InvalidDataException or OverflowException)
+            {
+                // Retired/unreadable entries still have usable catalog information.
+                log.LogDebug(ex,"GmWebDescriptionUnavailable {Item}",item.Id);
+            }
+            var template=PrepareTemplate(item.Id);
+            uint? stackLimit=item.Kind=="stackable"?template?.StackLimit:null;
+            ushort? durability=template?.MaximumDurability is >0 and var maximum?maximum:null;
+            // CatalogItemAsync 已经建好索引。
+            string[]? set=item.SetId<=0?null:catalogIndex!.Value.Sets[item.SetId].Distinct().Take(12).ToArray();
+            object? contents=item.Kind=="stackable"?await BoxContentsAsync(item.Id):null;
             return JsonResult(new
             {
                 kind=item.Kind,
-                detail=new {item=new {id,item.Name,rarity=0},equipment_type=type,minimum_level=0,description=""}
+                detail=new {item=new {id,name=DisplayName(item),rarity=item.Rarity,stackLimit,durability},
+                    equipment_type=type,minimum_level=item.Level,description,fields,set,contents,
+                    jobLabel=item.Kind=="equipment"?CatalogJobLabel(item.Jobs):null}
             });
         }
         catch(Exception error) when(error is IOException or InvalidDataException or JsonException)
@@ -1054,13 +1122,37 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
         }
     }
 
+    /// <summary>礼盒里有什么。不是礼盒，或礼盒定义读不出来时为空。</summary>
+    private async Task<object?> BoxContentsAsync(uint id)
+    {
+        try
+        {
+            if(commerce.EnsureGiftBox(id) is not {} box)return null;
+            var rows=box.RandomPools.SelectMany(pool=>
+                {
+                    double total=pool.Entries.Sum(entry=>(double)entry.Weight);
+                    return pool.Entries.Select(entry=>(entry.Reward,Chance:total>0?(double?)(entry.Weight/total):null));
+                }).Concat(box.Categories.SelectMany(category=>category.Rewards.Select(reward=>(Reward:reward,Chance:(double?)null)))).ToArray();
+            if(rows.Length==0)return null;
+            var shown=new List<object>();
+            foreach(var (reward,chance) in rows.Take(20))
+                shown.Add(new {id=reward.TemplateId,name=await CatalogItemAsync(reward.TemplateId) is {} item?DisplayName(item):$"物品 #{reward.TemplateId}",
+                    count=reward.Count,chance});
+            return new {total=rows.Length,choose=box.SelectionCount>0?box.SelectionCount:0,items=shown};
+        }
+        catch(Exception error) when(error is IOException or InvalidDataException or OverflowException or InvalidOperationException or KeyNotFoundException)
+        {
+            log.LogDebug(error,"GmWebBoxContentsUnavailable {Item}",id);
+            return null;
+        }
+    }
+
     private async Task<IResult> ItemIcon(long id,HttpContext context)
     {
         try
         {
-            var catalog=await CatalogAsync();
-            var item=catalog.FirstOrDefault(value=>value.Id==id&&value.IconPath.Length>0);
-            if(item is null||!icons.TryGetPng(item.IconPath,item.IconIndex,out byte[] png))return Results.NotFound();
+            var item=await CatalogItemAsync(id);
+            if(item is not {IconPath.Length:>0}||!icons.TryGetPng(item.IconPath,item.IconIndex,out byte[] png))return Results.NotFound();
             // The same immutable client image can be reused across pages; icons
             // dominate the visible character/equipment sheets.
             context.Response.Headers.CacheControl="private,max-age=86400";

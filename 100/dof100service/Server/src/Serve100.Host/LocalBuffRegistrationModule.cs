@@ -7,7 +7,11 @@ namespace Serve100.Host;
 public static class LocalBuffRegistrationModule
 {
     private sealed record Stamp(Guid Owner,long Epoch,ushort Character,long Revision);
-    private sealed class Projection {public Stamp? Last {get;set;}}
+    private sealed class Projection
+    {
+        public Stamp? Last {get;set;}
+        public long RefreshAt {get;set;}=long.MaxValue;
+    }
     public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> routes,
         Func<DateTimeOffset>? clock=null)
     {
@@ -20,12 +24,18 @@ public static class LocalBuffRegistrationModule
                 ?new(route.Key,new ProjectionHandler(route.Value,sent,time)):route;
         yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,1421),new RegistrationHandler(sent,time));
     }
-    private static byte[] Equipment(LocalCharacter character,LocalAssetsSnapshot assets,long now)=>LocalBuffRegistrationPackets.Equipment(
-        LocalBuffRegistrationRules.Slots(character,assets,now).Select(s=>new LocalBuffRegistrationWireSlot(s.Part,s.List,s.Slot)).ToArray());
-    private static async ValueTask Restore(RouteContext context,ushort sequence,LocalCharacter character,LocalAssetsSnapshot assets,long now,CancellationToken token)
+    private static byte[] Equipment(Projection projection,LocalAccountSnapshot account,LocalAssetsSnapshot assets,long now)
+    {
+        var slots=LocalBuffRegistrationRules.Slots(account,assets,now,out long refresh);
+        projection.RefreshAt=refresh;
+        return LocalBuffRegistrationPackets.Equipment(slots.Select(s=>new LocalBuffRegistrationWireSlot(s.Part,s.List,s.Slot)).ToArray());
+    }
+    private static async ValueTask Restore(RouteContext context,ushort sequence,Projection projection,LocalAccountSnapshot account,
+        LocalAssetsSnapshot assets,long now,CancellationToken token)
     {
         // Reset only the selection first: N1361 is a toggle, not an absolute setter.
-        var equipment=Equipment(character,assets,now);
+        var equipment=Equipment(projection,account,assets,now);
+        var character=account.Selected!;
         await Send(context,1361,sequence,LocalBuffRegistrationPackets.Selection(0,equipment),token);
         ushort skill=character.Gameplay.BuffRegistration?.Skill??0;
         if(skill!=0&&character.Gameplay.Skills.Any(s=>s.Id==skill&&s.Level>0))
@@ -54,8 +64,9 @@ public static class LocalBuffRegistrationModule
                 accepted?LocalBuffRegistrationPackets.Accepted():LocalBuffRegistrationPackets.Rejected()),token);
             if(outcome.Account.Selected is {} character&&outcome.Assets is {} assets&&assets.Current(outcome.Account))
             {
-                await Restore(context,packet.Sequence,character,assets,clock().ToUnixTimeSeconds(),token);
-                sent.GetOrCreateValue(context.Session).Last=new(outcome.Account.OwnerGuid,outcome.Account.Epoch,character.Id,assets.Revision);
+                var projection=sent.GetOrCreateValue(context.Session);
+                await Restore(context,packet.Sequence,projection,outcome.Account,assets,clock().ToUnixTimeSeconds(),token);
+                projection.Last=new(outcome.Account.OwnerGuid,outcome.Account.Epoch,character.Id,assets.Revision);
             }
             if(!accepted)await Send(context,488,packet.Sequence,LocalServerNoticePackets.Announcement("BUFF强化登记未保存，请确认装备仍在当前角色背包或穿戴栏内后重试。"),token);
             return new("LocalBuffRegistration"+outcome.Result,outcome.Reason);
@@ -74,11 +85,12 @@ public static class LocalBuffRegistrationModule
             if(assets?.Current(account)!=true||!character.Gameplay.Initialized)return result;
             var projection=sent.GetOrCreateValue(context.Session);var last=projection.Last;
             var stamp=new Stamp(account.OwnerGuid,account.Epoch,character.Id,assets.Revision);
+            long now=clock().ToUnixTimeSeconds();
             if(last is null||last.Owner!=stamp.Owner||last.Epoch!=stamp.Epoch||last.Character!=stamp.Character)
-                await Restore(context,packet.Sequence,character,assets,clock().ToUnixTimeSeconds(),token);
+                await Restore(context,packet.Sequence,projection,account,assets,now,token);
             else if(character.Gameplay.BuffRegistration is {Items.Count:>0}
-                &&(last.Revision!=stamp.Revision||packet.Opcode is 19 or 20))
-                await Send(context,1360,packet.Sequence,Equipment(character,assets,clock().ToUnixTimeSeconds()),token);
+                &&(last.Revision!=stamp.Revision||packet.Opcode is 19 or 20||now>=projection.RefreshAt))
+                await Send(context,1360,packet.Sequence,Equipment(projection,account,assets,now),token);
             projection.Last=stamp;
             return result;
         }

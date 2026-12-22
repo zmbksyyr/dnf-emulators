@@ -91,10 +91,10 @@ public static class LocalGmCargoRules
 
     // Recompute under the same SQLite writer fence as the inventory and both
     // wallets. A generic gameplay write still cannot grant capacity or vault gold.
-    public static void Validate(LocalGmWebTarget target,LocalAccountSnapshot account,LocalAssetsSnapshot before,
+    public static void Validate(LocalGmWebTarget? target,LocalAccountSnapshot account,LocalAssetsSnapshot before,
         LocalAssetsSnapshot next,LocalGmCargoCommand operation)
     {
-        if(target.Live?.Selected!=null||target.Owner!=account.OwnerGuid||target.Character!=operation.Character
+        if(target!=null&&(target.Owner!=account.OwnerGuid||target.Character!=operation.Character)
             ||before.Receipts.ContainsKey(operation.Key))throw new LocalEntryLeaseException();
         var expected=Plan(account,before,operation);
         if(ReferenceEquals(before,expected)||expected.Revision!=next.Revision||expected.LastMove!=next.LastMove
@@ -112,7 +112,7 @@ public static class LocalGmCargoRules
         return result;
     }
 
-    internal static async ValueTask<CommandEffect> ExecuteAsync(ILocalGmWebValueStore store,LocalGmWebTarget target,
+    internal static async ValueTask<CommandEffect> ExecuteAsync(ILocalGmWebValueStore store,LocalGmWebTarget? target,
         LocalAccountSnapshot account,LocalAssetsSnapshot assets,LocalGmCargoCommand operation,CancellationToken token)
     {
         CommandEffect Result(LocalGmStatus status,string? reason=null)=>new("LocalGmCargo",
@@ -131,7 +131,7 @@ public static class LocalGmCargoRules
             {
                 LocalPreparedGameplayProof.Validate(write,account,assets,account.Selected!,next);
                 var success=new CommandEffect("LocalGmCargo",new LocalGmOutcome(LocalGmStatus.Granted,
-                    write.ProposedAccount,write.ProposedAssets));
+                    write.ProposedAccount,write.ProposedAssets,Apply:target==null));
                 return new("LocalGmCargo",Prepared:new LocalDungeonPreparedEffect(write,success,Result(LocalGmStatus.PersistenceFailure)));
             }
             catch{write.Dispose();throw;}

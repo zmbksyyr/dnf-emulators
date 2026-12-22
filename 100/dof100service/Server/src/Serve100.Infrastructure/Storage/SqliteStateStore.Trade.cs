@@ -18,7 +18,7 @@ public sealed partial class SqliteStateStore : ILocalTradeStore
         var inputs=new[]{a,b};
         try
         {
-            using var db=await OpenAssetsDatabase(token);using var transaction=db.BeginTransaction();BeginPlayersWrite(db,transaction);
+            using var db=await OpenAssetsDatabase(token);using var transaction=await db.BeginWriteAsync(token);BeginPlayersWrite(db,transaction);
             var used=new HashSet<Guid>();
             foreach(var side in inputs)
             {
@@ -28,7 +28,7 @@ public sealed partial class SqliteStateStore : ILocalTradeStore
                     throw new LocalEntryLeaseException();
                 var actual=await ReadAssets(db,transaction,current,token);
                 if(!LocalItemRules.SameAssets(actual,side.Assets))throw new LocalEntryLeaseException();
-                used.UnionWith((await ReadGlobalAssetIdentityIndex(db,transaction,current,token)).Identities);
+                used.UnionWith((await ReadAccountAssetIdentities(db,transaction,current,token)).Identities);
             }
             Guid Allocate(){Guid id;do{id=Guid.NewGuid();}while(!used.Add(id));return id;}
             var (nextA,nextB)=LocalTradeRules.Plan(a.Account,a.Assets,a.Give,b.Account,b.Assets,b.Give,policy,Allocate);
@@ -69,7 +69,7 @@ public sealed partial class SqliteStateStore : ILocalTradeStore
                     throw new InvalidDataException("Stored trade facts differ from the authorized complete exchange");
             }
             token.ThrowIfCancellationRequested();
-            FlushPlayers(db,transaction,token);try{transaction.Commit();}
+            FlushPlayers(db,transaction,token);try{transaction.CommitWrite();}
             catch(SqliteException ex) when(ex.SqliteErrorCode is 5 or 6 or 19){throw new LocalEntryPersistenceException("TradeCommit",ex);}
             return(results[0],results[1]);
         }

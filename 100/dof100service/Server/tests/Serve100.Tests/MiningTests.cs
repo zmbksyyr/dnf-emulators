@@ -22,12 +22,14 @@ internal static class MiningTests
     private const uint CoinId=490023733;
     private sealed class Templates:ILocalItemTemplates
     {
+        public bool Furnace {get;set;}
         private static readonly LocalItemTemplate Coin=new(CoinId,LocalItemKind.Stackable,121,176,ushort.MaxValue,
             10000,0,1,ushort.MaxValue,new string('B',64)){PvfGiftItem=true,ResourceExpiration=int.MaxValue};
         public LocalItemTemplate? Get(uint template)=>template switch
         {
             CoinId=>Coin,
             490023731=>Coin with {TemplateId=template},
+            >=490023719 and <=490023729 when Furnace=>Coin with {TemplateId=template},
             _=>null
         };
     }
@@ -58,7 +60,8 @@ internal static class MiningTests
         await store.InitializeLocalEntryAsync(default);
         // The native town bootstrap reads today's saved daily claim as well.
         var now=DateTimeOffset.UtcNow;
-        var executor=new LocalMiningExecutor(store,store,new Templates(),new FoundationExecutor(),()=>now);
+        var templates=new Templates();
+        var executor=new LocalMiningExecutor(store,store,templates,new FoundationExecutor(),()=>now);
         await using var session=new GameSession(4,new Bootstrap(executor));
         LocalAccountSnapshot account;
         using(var login=await store.PrepareLoginAsync(session.Id,default)){login.Commit();account=login.Proposed;}
@@ -92,7 +95,7 @@ internal static class MiningTests
             var sent=new List<WirePacket>();
             var context=new RouteContext(session,(bytes,_)=>{sent.Add(PacketCodec.Decode(bytes,TransportKind.Game,PacketDirection.ServerToClient));return ValueTask.CompletedTask;},(_,_)=>ValueTask.CompletedTask);
             var claim=new WirePacket(TransportKind.Game,PacketDirection.ClientToServer,1,681,41,false,
-                new PacketWriter().U32(4170).U32(11).U32(123).U32(0).Bytes(),[]);
+                new PacketWriter().U32(4170).U32(7).U32(123).U32(0).Bytes(),[]);
             Check.True(BodyProbes.For(681)!.Accepts(claim));
             Check.Equal("LocalMiningUpdated",(await route.HandleAsync(claim,context,default)).Outcome);
             Check.Equal((byte)1,sent.Single(p=>p.Opcode==1983).Body[10]);
@@ -166,7 +169,7 @@ internal static class MiningTests
             Check.Equal(1375,BinaryPrimitives.ReadInt32LittleEndian(sent.Last().Body.AsSpan(8)));
             // No furnace templates are loaded in this fixture. The rejected
             // draw must report the saved balance, not the proposed debit.
-            var furnace=claim with {Body=Convert.FromHexString("4A1000000A00000090C1276B00000000")};
+            var furnace=claim with {Body=Convert.FromHexString("4A1000000B00000090C1276B00000000")};
             sent.Clear();
             Check.Equal("LocalMiningRejected",(await route.HandleAsync(furnace,context,default)).Outcome);
             Check.True(sent.Select(p=>p.Opcode).SequenceEqual(new ushort[]{681,1985}));
@@ -213,7 +216,7 @@ internal static class MiningTests
                 Check.Equal((byte)1,sent[0].Body[10+index*7]);
                 Check.Bytes(LocalFatePackets.Event4170Success(7),sent[2].Body);
                 Check.Equal(total,Coins(session.Snapshot.Get<LocalAssetsSnapshot>()!));
-                foreach(uint action in new uint[]{7,11})
+                foreach(uint action in new uint[]{7})
                 {
                     sent.Clear();
                     var retry=packet with {Body=new PacketWriter().U32(4170).U32(action).U32(124).U32((uint)index).Bytes()};
@@ -238,5 +241,41 @@ internal static class MiningTests
         Check.True(saved.Claimed[3]&&saved.Claimed[19]);
         Check.Equal(80L,Coins(await reopened.ReadAssetsAsync(current,default)));
         await MiningCarbonTests.Verify(session,store);
+
+        // 成品服 20261222-012611：动作 11 合成扣 1000，应答带物品和数量；动作 10 一键收取全部晶炭与特产。
+        await using var smelter=new GameSession(4,new Bootstrap(executor));
+        using(var login=await store.PrepareLoginAsync(smelter.Id,default)){login.Commit();account=login.Proposed;}
+        using(var select=await store.PrepareSaveAsync(account,account with
+            {Phase=LocalEntryPhase.TownReady,Selected=account.Characters.Single()},false,default)){select.Commit();account=select.Proposed;}
+        await smelter.SubmitAsync(new Seed(account,await store.ReadAssetsAsync(account,default)));
+        async Task<LocalMiningState> Mine()=>((LocalMiningOutcome)(await smelter.SubmitAsync(new LocalMiningCommand(0))).Outcome!).State;
+        NativeGameCodec.Enabled=true;
+        try
+        {
+            templates.Furnace=true;
+            var route=LocalFateModule.Routes([],null!,mining:true).Single(r=>r.Key.Opcode==681).Value;
+            var sent=new List<WirePacket>();
+            var context=new RouteContext(smelter,(bytes,_)=>{sent.Add(PacketCodec.Decode(bytes,TransportKind.Game,PacketDirection.ServerToClient));return ValueTask.CompletedTask;},(_,_)=>ValueTask.CompletedTask);
+            WirePacket Click(string hex)=>new(TransportKind.Game,PacketDirection.ClientToServer,1,681,50,false,Convert.FromHexString(hex),[]);
+            int U32(byte[] body,int at)=>BinaryPrimitives.ReadInt32LittleEndian(body.AsSpan(at));
+            int ore=(await Mine()).TotalOre;
+            var made=await route.HandleAsync(Click("4A1000000B0000008061296B00000000"),context,default);
+            Check.True(made.Outcome=="LocalMiningUpdated",made.Detail??"");
+            Check.True(sent.Select(p=>p.Opcode).SequenceEqual(new ushort[]{1981,1985,13,681}));
+            Check.Equal((11,ore-1000,1),(U32(sent[0].Body,0),U32(sent[0].Body,8),U32(sent[0].Body,12)));
+            Check.Bytes(Convert.FromHexString("014A1000000B000000"),sent[3].Body[..9]);
+            Check.True(LocalMiningFurnace.RewardIds.Contains((uint)U32(sent[3].Body,9)));Check.Equal(1,U32(sent[3].Body,13));
+
+            sent.Clear();now=now.AddHours(1);
+            int pending=(int)(await Mine()).Stored;
+            Check.Equal("LocalMiningUpdated",(await route.HandleAsync(Click("4A1000000A0000008461296B00000000"),context,default)).Outcome);
+            Check.True(sent.Select(p=>p.Opcode).SequenceEqual(new ushort[]{1985,1981,13,681}));
+            Check.Equal(ore-1000+pending,U32(sent[0].Body,8));
+            var after=(await Mine());
+            Check.True(pending>0&&after.Stored<1&&after.SpecialReady[0]==0);
+            sent.Clear();
+            Check.Equal("LocalMiningRejected",(await route.HandleAsync(Click("4A1000000A0000008461296B00000000"),context,default)).Outcome);
+        }
+        finally{NativeGameCodec.Enabled=false;}
     }
 }

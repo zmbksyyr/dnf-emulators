@@ -111,6 +111,20 @@ public sealed partial class LocalAwakeningMaterialDropCatalog : ILocalAwakeningM
         LocalOculusSceneRules.Validate(account,assets,party,mode,run);
         return SampleRun(snapshot,run,actor,monster);
     }
+    /// <summary>世界掉落表里这个等级的怪物各物品的实际概率。</summary>
+    public IEnumerable<LocalDropPreviewItem> Preview(LocalDungeonDefinition definition,LocalDungeonMonster monster)
+    {
+        if(!LocalAwakeningMaterialDropRules.Eligible(LocalDungeonState.Empty with {Definition=definition},monster)||monster.Level is <1 or >199)yield break;
+        var snapshot=Current;
+        var columns=snapshot.World.AllRows[monster.Level-1].Columns;
+        ulong total=0;
+        for(int i=2;i<columns.Length;i+=2)total+=columns[i+1];
+        if(total==0)yield break;
+        double chance=LocalPlayPolicy.Scale(total,LocalPlayPolicy.Current.World,100000)/100000d;
+        for(int i=2;i<columns.Length;i+=2)
+            if(columns[i+1]!=0&&chance>0&&snapshot.Templates.ContainsKey(columns[i]))
+                yield return new(columns[i],"世界掉落",Math.Min(1,chance)*columns[i+1]/total,1);
+    }
     private static ImmutableArray<LocalDungeonDropReward> SampleRun(Snapshot snapshot,LocalDungeonState run,
         ushort actor,LocalDungeonMonster monster)
     {
@@ -126,7 +140,7 @@ public sealed partial class LocalAwakeningMaterialDropCatalog : ILocalAwakeningM
         BinaryPrimitives.WriteUInt32LittleEndian(source[22..],monster.Code);source[26]=monster.Level;source[27]=definition.Difficulty;
         Convert.FromHexString(snapshot.Hash).CopyTo(source[28..]);
         uint seed=BinaryPrimitives.ReadUInt32LittleEndian(SHA256.HashData(source));
-        return Sample(snapshot.World,snapshot.Independent,snapshot.Templates,monster.Code,monster.Level,definition.Difficulty,seed)
+        return Sample(snapshot.World,snapshot.Independent,snapshot.Templates,monster.Code,monster.Level,definition.Difficulty,seed,run.Policy.World)
             .Select(id=>
             {
                 var template=snapshot.Templates[id];

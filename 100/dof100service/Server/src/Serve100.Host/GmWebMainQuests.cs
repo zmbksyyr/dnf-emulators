@@ -45,12 +45,13 @@ public sealed partial class GmWebService
             var (first,read)=await operators.RunWebMainQuestsAsync(new(row.Account,(ushort)id,revision,request),token);
             if(first.Result==LocalGmStatus.Unchanged)return Error("暂无待完成的主线任务，请刷新后核对。",409);
             if(first.Result==LocalGmStatus.Forbidden)return Error(AuthorizationMessage,403);
-            if(first.Result==LocalGmStatus.LeaseLost||first.Reason=="gm_account_online")
-                return Error("请让该账号返回选角或退出游戏，再刷新角色资料。",409);
+            if(first.Result==LocalGmStatus.LeaseLost)
+                return Error("角色状态已变化，请刷新角色资料后重试。",409);
             if(first.Result==LocalGmStatus.Rejected)
                 return Error(first.Reason is {Length:>0} reason&&reason[0]>127?reason:"主线任务校验失败，请刷新后重试。",409);
             if(read is not {Result:LocalGmStatus.Replay,Count:>0}||first.Count!=read.Count)
                 return Error("未能确认主线任务处理结果，请刷新后核对。",503);
+            if(first.Result==LocalGmStatus.Granted)await operators.RefreshLiveAsync(row.Account,quests);
             return JsonResult(new {success=true,message=$"已完成 {read.Count} 个主线任务，未发放经验、金币或物品。",
                 questCount=read.Count,replay=first.Result==LocalGmStatus.Replay});
         }

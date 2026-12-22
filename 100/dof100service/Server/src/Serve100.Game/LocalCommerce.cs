@@ -35,8 +35,18 @@ public sealed partial record LocalGameplayProfile
     partial void AppendReservedAssets(List<LocalItemAsset> assets)
     {assets.AddRange(Mailbox.Mails.SelectMany(m=>m.Attachments.Where(a=>!a.Claimed).Select(a=>a.Asset)));}
     partial void MapReservedAssets(Func<LocalItemAsset,LocalItemAsset> map,ref LocalGameplayProfile next)
-    {next=next with {Mailbox=Mailbox with {Mails=Mailbox.Mails.Select(m=>m with
-        {Attachments=m.Attachments.Select(a=>a.Claimed?a:a with {Asset=map(a.Asset)}).ToImmutableArray()}).ToImmutableArray()}};}
+    {
+        // Every save maps the mailbox. Keep the same objects when nothing changes, so
+        // later comparisons do not have to walk the whole mail history again.
+        bool changed=false;
+        var mails=Mailbox.Mails.Select(m=>m with {Attachments=m.Attachments.Select(a=>
+        {
+            if(a.Claimed)return a;
+            var asset=map(a.Asset);if(ReferenceEquals(asset,a.Asset))return a;
+            changed=true;return a with {Asset=asset};
+        }).ToImmutableArray()}).ToImmutableArray();
+        if(changed)next=next with {Mailbox=Mailbox with {Mails=mails}};
+    }
 }
 public sealed record LocalSystemMailDraft(string Sender,string Title,string Body,uint Gold,ImmutableArray<LocalAssetGrant> Attachments);
 public sealed record LocalMailClaimPlan(LocalMailboxState Mailbox,ImmutableArray<LocalAssetGrant> Grants,long Gold,

@@ -80,6 +80,21 @@ internal static partial class WisdomTests
                 reward.Mythology is null?new byte[119].ToImmutableArray():LocalMythologyRules.Raw(reward.Mythology),[])));
         }
         Check.True(LocalWisdomRules.Same(equipment.Plan(77),equipment.Plan(77)));
+        // 指定套装：32 套都能出，史诗只在该套里，神话和不出装备的结果不变。
+        foreach(int set in Enumerable.Range(LocalWiseDnfLifeRules.FirstSet,LocalWiseDnfLifeRules.Sets.Length))
+        {
+            var members=shared.EpicSetItems(set).ToHashSet();Check.True(members.Count==(set<45?5:3),set+":"+members.Count);
+            foreach(uint end in new uint[]{0,1})
+            {
+                int calls=0;var chosen=equipment.Plan(17,bound=>calls++==0?600U:end==0?0U:bound-1,epicSet:set);
+                Check.True(chosen.EpicSet==set&&members.Contains(chosen.Reward!.Template!.TemplateId));LocalWisdomRules.Validate(chosen);
+            }
+        }
+        foreach(uint draw in new uint[]{0,100600,999999})
+        {
+            LocalWisdomReward Roll(int set){int calls=0;return equipment.Plan(17,bound=>calls++==0?draw:bound-1,epicSet:set);}
+            Check.Equal(Roll(0).Reward,Roll(31).Reward);
+        }
         foreach(var (draw,pool) in new (uint,byte)[]{(599,3),(600,2),(100599,2),(100600,1),(101599,1),(101600,2),(201599,2),(201600,0)})
         {
             int calls=0;var boosted=equipment.Plan(17,bound=>calls++==0?draw:bound-1,true);

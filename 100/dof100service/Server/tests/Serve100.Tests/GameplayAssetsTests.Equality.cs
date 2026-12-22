@@ -2,6 +2,7 @@ using System.Collections.Immutable;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Serve100.Game;
+using Serve100.Infrastructure.Storage;
 
 namespace Serve100.Tests;
 
@@ -58,6 +59,21 @@ internal static partial class GameplayAssetsTests
             Check.True(checkedChanges>10);
         }
         var item=new LocalItemAsset(Guid.NewGuid(),Stack,2,0,57,new(0,0),ImmutableArray.CreateRange(new byte[119]),[]);
+        // Each save maps the mailbox. An unchanged one keeps its identity; a changed attachment is still found.
+        var claimed=item with {InstanceId=Guid.NewGuid()};
+        var mailed=profile with {Mailbox=LocalMailboxState.Empty with {Mails=[new(1,"synthetic","fingerprint","GM","title","body",0,1,
+            [new(1,item),new(2,claimed,Claimed:true)])]}};
+        Check.True(ReferenceEquals(mailed.Mailbox,mailed.MapReservedAssets(row=>row).Mailbox));
+        var copied=mailed.MapReservedAssets(row=>row with {});
+        Check.True(!ReferenceEquals(mailed.Mailbox,copied.Mailbox));Check.True(LocalItemRules.SameProfile(mailed,copied));
+        var mapped=mailed.MapReservedAssets(row=>row with {Count=1});
+        Check.Equal(1U,mapped.Mailbox.Mails[0].Attachments[0].Asset.Count);
+        Check.Equal(claimed,mapped.Mailbox.Mails[0].Attachments[1].Asset);Check.True(!LocalItemRules.SameProfile(mailed,mapped));
+        // Equal saved text shares one immutable value; edited text never does.
+        string saved=JsonSerializer.Serialize(item.Attributes),edited=JsonSerializer.Serialize(item.Attributes with {Locked=true});
+        Check.Equal(item.Attributes,SavedItemJson.Attributes(saved));Check.True(SavedItemJson.Attributes(edited)!.Locked);
+        Check.True(!SavedItemJson.Attributes(saved)!.Locked);Check.True(SavedItemJson.Attributes("null") is null);
+        Check.Equal(item.Template,SavedItemJson.Template(JsonSerializer.Serialize(item.Template)));
         var assets=new LocalAssetsSnapshot(Guid.NewGuid(),1,1,1,[]){Items=[item]};
         Check.True(LocalItemRules.SameAssets(assets,assets with {Items=[item with {}]}));
         Check.True(!LocalItemRules.SameAssets(assets,assets with {AccountCargoGold=assets.AccountCargoGold+1}));

@@ -23,8 +23,8 @@ public sealed partial class SqliteStateStore
     public static SqliteStateStore OpenPlayers(string path,string serverRoot,ILocalAssetCarryPolicy? carryPolicy=null,TimeProvider? clock=null)
         =>new(path,serverRoot,carryPolicy){OnlineClock=clock??TimeProvider.System};
 
-    private SqliteConnection NewStoreConnection()=>_playersRoot==null?new SqliteConnection(_connectionString):
-        new NativeStorageSql.PlayersConnection(_connectionString);
+    internal SqliteConnection NewStoreConnection()=>_playersRoot==null?new StoreConnection(_connectionString,_writeQueue):
+        new NativeStorageSql.PlayersConnection(_connectionString,_writeQueue);
 
     public async Task CheckpointPlayersAsync(CancellationToken token)
     {
@@ -43,7 +43,7 @@ public sealed partial class SqliteStateStore
             await pages.ExecuteNonQueryAsync(token);
         }
         await Checkpoint();
-        Volatile.Write(ref _receiptJson,null);
+        ClearReceiptJson();
         Array.Clear(_gameplayJson);
 
         async Task Checkpoint()
@@ -97,9 +97,14 @@ public sealed partial class SqliteStateStore
             if(first)await CreateExtensionsAsync(db,tx,null,token);
             ValidateExtensions(sql);
             UpgradeChangeLog(sql);
+            // Performance only: ordinary indexes are outside the versioned schema, and older builds still open the file.
+            sql.Execute("""
+                CREATE INDEX IF NOT EXISTS s9a1_perf_item_account ON s9a1_local_item_assets(account);
+                CREATE INDEX IF NOT EXISTS s9a1_perf_weapon_account ON s9a1_local_weapon_assets(account);
+                """);
             await RefreshPlayersAsync(db,tx,first,token);
             token.ThrowIfCancellationRequested();
-            tx.Commit();
+            tx.CommitWrite();
             _ready=true;
         }
         finally{_bootstrap.Release();}

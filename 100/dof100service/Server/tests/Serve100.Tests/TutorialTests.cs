@@ -632,6 +632,13 @@ internal static class TutorialTests
             var template=initialized.Get(job)!;Check.Equal(d.Dungeon.Id,template.Gameplay.Tutorial!.Dungeon);
             Check.True(towns.AllowsPosition(d.ReturnPoint.Town,d.ReturnPoint.Area,1,d.ReturnPoint.X,d.ReturnPoint.Y));
         }
+        // 地图自带的敌方 APC 是房间的一部分，漏发会让对应职业的开场无法推进；队友 APC 不计入清房。
+        LocalDungeonRoom Room(byte job,uint map)=>catalog.Get(job)!.Dungeon.Rooms.Single(r=>r.MapId==map);
+        foreach(var (job,map,code,type) in new (byte,uint,uint,byte)[]{(2,53120,10443,0),(2,53121,10445,3),(4,76025,22005,0),(4,76026,22006,0),(13,61032,65004,0)})
+            Check.True(Room(job,map).Monsters.Single(m=>m.AiScriptIndex is not null) is {BlocksRoom:true} apc&&apc.Code==code&&apc.Type==type);
+        Check.Equal("22002,22005,22005",string.Join(",",Room(4,76025).Companions.Select(c=>c.Code)));
+        Check.Equal("316,317",string.Join(",",Room(0,53129).Companions.Select(c=>c.Code)));
+        Check.Equal(23,jobs.Sum(job=>catalog.Get(job)!.Dungeon.Rooms.Count(r=>r.Companions.Length>0||r.Monsters.Any(m=>m.AiScriptIndex is not null))));
         return Task.CompletedTask;
     }
 }

@@ -26,6 +26,11 @@ internal static class AccountCargoGoldTests
         Check.Bytes(Convert.FromHexString("01781B2300"),LocalAccountCargoPackets.GoldTransferred(2300792));
         Check.Bytes(Convert.FromHexString("0C0100781B23000000"),LocalAssetsPackets.Cargo(12,1,[],2300792));
         foreach(int size in new[]{0,1,3,5,8})Check.Throws<ProtocolException>(()=>LocalAccountCargoPackets.ReadGold(new byte[size]));
+        // 2026-12-22 现场 C308 正文：12343315 金币 + 12 字节零。
+        Check.Equal(12343315u,LocalAccountCargoPackets.ReadWithdrawGold(Convert.FromHexString("1358BC00000000000000000000000000")));
+        Check.Equal(300000u,LocalAccountCargoPackets.ReadWithdrawGold(Convert.FromHexString("E0930400")));
+        foreach(var bad in new[]{"","E09304","1358BC00010000000000000000000000","1358BC0000000000000000000000000000"})
+            Check.Throws<ProtocolException>(()=>LocalAccountCargoPackets.ReadWithdrawGold(Convert.FromHexString(bad)));
         Check.Throws<ProtocolException>(()=>LocalAssetsPackets.Cargo(2,8,[],1));
         Check.Throws<ProtocolException>(()=>LocalAssetsPackets.Cargo(12,8,[],uint.MaxValue));
         var f=await QuestCinematicTests.Fixture.Create("bank-rules");
@@ -175,9 +180,9 @@ internal static partial class CommerceIntegrationTests
             await Send(socket,143,Convert.FromHexString("002400000001"),11);await Until(socket,0,13);await Expected(socket,0,14,11);await Expected(socket,0,53,11);await Expected(socket,0,13,11);
             Check.Bytes(Convert.FromHexString("0C0100000000000000"),(await Expected(socket,0,13,11)).Body);
             await Send(socket,120,[],12);await Expected(socket,1,120,12);await Expected(socket,0,2,12);
-            async Task Transferred(ushort opcode,ushort seq,byte[] amount,long gold,long bank)
+            async Task Transferred(ushort opcode,ushort seq,byte[] amount,long gold,long bank,int tail=0)
             {
-                await Send(socket,opcode,amount,seq);
+                await Send(socket,opcode,[..amount,..new byte[tail]],seq);
                 var ack=await Expected(socket,1,opcode,seq);Check.Equal(5,ack.Body.Length);Check.Equal((byte)1,ack.Body[0]);Check.Bytes(amount,ack.Body.AsSpan(1).ToArray());
                 var bag=await Expected(socket,0,13,seq);Check.Equal((byte)0,bag.Body[0]);
                 var cargo=await Expected(socket,0,13,seq);Check.Equal((byte)12,cargo.Body[0]);Check.Equal(9,cargo.Body.Length);
@@ -187,7 +192,7 @@ internal static partial class CommerceIntegrationTests
             }
             await Transferred(307,20,Convert.FromHexString("781B2300"),699208,2300792);
             await Transferred(307,20,Convert.FromHexString("781B2300"),699208,2300792);
-            await Transferred(308,21,Convert.FromHexString("E0930400"),999208,2000792);
+            await Transferred(308,21,Convert.FromHexString("E0930400"),999208,2000792,tail:12);
             await Send(socket,308,Convert.FromHexString("FFFFFFFF"),22);Check.Bytes([0,10,0],(await Expected(socket,1,308,22)).Body);
             await Send(socket,307,[0,0],23);Check.Bytes([0,10,0],(await Expected(socket,1,307,23)).Body);
             Sql(path,"CREATE TRIGGER reject_gold_transfer BEFORE UPDATE OF cargo_gold ON local_entry_accounts BEGIN SELECT RAISE(ABORT,'synthetic rollback'); END");

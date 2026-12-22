@@ -55,6 +55,15 @@ internal static class LocalSemiRaidParty
     public static async ValueTask<bool> CreatedAsync(LocalPartyWorld? world,RouteContext context,LocalPartyCreateRequest create,ushort character,CancellationToken token)
         =>world is not null&&await world.ApplyOrdinaryCreateAsync(context.Session,LocalPartySettings.SemiRaid(create),character,token);
 
+    /// <summary>通关回城：成品服随即发 N9 移除队伍。每个人在自己回城时离队，最后一人离开后队伍消失。</summary>
+    public static async ValueTask DisbandAsync(LocalPartyWorld? world,RouteContext context,ushort sequence,CancellationToken token)
+    {
+        if(world is not null&&await world.LeaveFinishedAsync(context.Session,sequence,token))return;
+        if(context.Session.Snapshot.Get<LocalAccountSnapshot>() is not {Selected:{} character})return;
+        await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,9,sequence,
+            LocalPartyPackets.Remove(character.Id,0,context.NativeChannelInformation?LocalActorProjection.Channel(context):(byte)0)),token);
+    }
+
     public static ValueTask SayAsync(RouteContext context,ushort sequence,string text,CancellationToken token)
         =>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,LocalServerNoticePackets.Opcode,sequence,
             LocalServerNoticePackets.Announcement(text)),token);

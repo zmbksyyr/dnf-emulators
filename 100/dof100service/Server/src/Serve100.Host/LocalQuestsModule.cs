@@ -273,8 +273,12 @@ public sealed class LocalQuestsModule(ILocalQuestCatalog quests,
     }
     private static async ValueTask SendAdventureAsync(RouteContext context,ushort sequence,LocalCharacter character,CancellationToken token)
     {
-        if(await LocalAdventureModule.AfterRewardAsync(context,character,token) is {} body)
-            await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,LocalAdventurePackets.ProgressOpcode,sequence,body),token);
+        uint level=LocalAdventureModule.Level(context.Session);
+        if(await LocalAdventureModule.AfterRewardAsync(context,character,token) is not {} body)return;
+        await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,LocalAdventurePackets.ProgressOpcode,sequence,body),token);
+        // 冒险团升级后本体四维跟着涨；副本里不重发，下次换场景时的角色信息包会带上。
+        if(level!=0&&LocalAdventureModule.Level(context.Session)!=level)
+            await ProjectEquipmentSlotsAsync(context,sequence,character,token);
     }
     // The native equipment window reads the mask in N2 mode 1, not the N342 flag table or the mode 0 appearance.
     internal static ValueTask ProjectEquipmentSlotsAsync(RouteContext context,ushort sequence,LocalCharacter character,CancellationToken token)

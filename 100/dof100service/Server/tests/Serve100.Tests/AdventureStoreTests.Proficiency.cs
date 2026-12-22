@@ -91,10 +91,17 @@ internal static partial class AdventureStoreTests
             Check.Equal(10u,BinaryPrimitives.ReadUInt32LittleEndian(experience.AsSpan(59)));
             Check.Equal(315614UL,BinaryPrimitives.ReadUInt64LittleEndian(actor.AsSpan(11)));
             Check.Equal(315614UL,BinaryPrimitives.ReadUInt64LittleEndian(experience.AsSpan(63)));
+            // 本体四维加成看尾部 +10 的冒险团等级；读到账号累计之前按 1 级。
+            uint AdventureLevel(byte[] body)=>BinaryPrimitives.ReadUInt32LittleEndian(body.AsSpan(body.Length-12));
+            Check.Equal(1u,AdventureLevel(actor));
             var progress=await LocalAdventureModule.ProgressAsync(live,default)??throw new InvalidDataException("Missing account progress");
             Check.Equal(4u,BinaryPrimitives.ReadUInt32LittleEndian(progress.AsSpan(6)));
             Check.Equal(7_090_743UL,BinaryPrimitives.ReadUInt64LittleEndian(progress.AsSpan(14)));
             Check.Equal(12_321_718UL,BinaryPrimitives.ReadUInt64LittleEndian(progress.AsSpan(30)));
+            var leveled=LocalActorProjection.Mode1(context,LocalEntryModule.View(restored),true);
+            Check.Equal(4u,AdventureLevel(leveled));Check.Equal(actor.Length,leveled.Length);
+            var look=LocalActorProjection.Mode0(context,LocalEntryModule.View(restored));
+            Check.Equal(4u,BinaryPrimitives.ReadUInt32LittleEndian(look.AsSpan(look.Length-24)));
             var death=new LocalDungeonCombatOutcome(LocalDungeonCombatStatus.Accepted,
                 live.Snapshot.Get<LocalAccountSnapshot>()!,null,LocalDungeonState.Empty,Actor:402,ExperienceAward:6267);
             await LocalDungeonCombatModule.ProjectDeathAsync(death,quests,context,1,default,drainPending:false);

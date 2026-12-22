@@ -130,14 +130,42 @@ public static partial class NativeSaveExport
             output.Execute("ALTER TABLE s9a1_skill_points_v1 ADD COLUMN local_extra_json TEXT");
     }
 
+    // One save needs its old and new image; the old one is the new one of the last save. Keep both.
+    // The whole text is compared, so the character ID only picks a slot and other stores just miss.
+    private const int ProfileMemoCharacterLimit=512*1024;
+    private sealed record ProfileMemo(string Json,LocalGameplayProfile Profile,ProfileMemo? Older);
+    private static readonly ProfileMemo?[] ProfileMemos=new ProfileMemo?[16];
+    private static LocalGameplayProfile ReadProfile(long character,string json)
+    {
+        if(json=="{}")return LocalGameplayProfile.Empty;
+        for(var memo=Volatile.Read(ref ProfileMemos[ProfileSlot(character)]);memo is not null;memo=memo.Older)
+            if(memo.Json==json)return memo.Profile;
+        var profile=JsonSerializer.Deserialize<LocalGameplayProfile>(json)??throw new InvalidDataException("缺少角色玩法数据。");
+        if(json.Length<=ProfileMemoCharacterLimit)
+        {
+            // A decoded text is usually the old image. Do not let it push out the one just saved.
+            ref var slot=ref ProfileMemos[ProfileSlot(character)];
+            Volatile.Write(ref slot,Volatile.Read(ref slot) is {} newest?newest with {Older=new(json,profile,null)}:new(json,profile,null));
+        }
+        return profile;
+    }
+    private static int ProfileSlot(long character)=>(int)((ulong)character%(ulong)ProfileMemos.Length);
+    // The profile must be the exact value that this text was serialized from or decoded into.
+    internal static void RememberProfile(long character,string json,LocalGameplayProfile profile)
+    {
+        if(json.Length>ProfileMemoCharacterLimit)return;
+        ref var slot=ref ProfileMemos[ProfileSlot(character)];
+        var last=Volatile.Read(ref slot);
+        if(last?.Json!=json)Volatile.Write(ref slot,new(json,profile,last is null?null:last with {Older=null}));
+    }
+
     private static Character ReadCharacter(SqliteDataReader r)=>ReadCharacter(r,true);
 
     private static Character ReadCharacter(SqliteDataReader r,bool loadProfile)
     {
         int? Optional(int i)=>r.IsDBNull(i)?null:r.GetInt32(i);
         string json=loadProfile?r.GetString(16):"{}";
-        var profile=json=="{}"?LocalGameplayProfile.Empty:JsonSerializer.Deserialize<LocalGameplayProfile>(json)
-            ??throw new InvalidDataException("缺少角色玩法数据。");
+        var profile=ReadProfile(r.GetInt64(0),json);
         Origin? origin=null;
         if(json.Contains("NativeOriginV1",StringComparison.Ordinal))
         {

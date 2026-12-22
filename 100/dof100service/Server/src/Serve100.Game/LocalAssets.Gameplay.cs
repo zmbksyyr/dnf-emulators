@@ -38,6 +38,18 @@ public static partial class LocalAssetsRules
         LocalRewardReceipt? receipt=null,LocalCharacter? nextCharacter=null,bool preferQuickSlots=true)
         =>LocalAssetMutations.PlanChange(account,before,debits,grants,wallet,receipt,nextCharacter,preferQuickSlots);
 
+    // The BUFF register is a second way to select gear, not a way to bypass
+    // a locked equipment part, a job skill or a minimum level.
+    internal static bool WearerAllows(LocalAccountSnapshot account,LocalItemAsset row,ushort slot,long now,bool allowPremium)
+        =>account.Selected is {} c&&LocalEquipmentSlotRules.CanWear(c,slot)
+            &&!row.Attributes.HasUnidentifiedAmplification
+            &&LocalPremiumRules.AllowsLevel(account,row.Template.MinimumLevel,LocalPremiumRules.Eligible(row.Template),
+                DateTimeOffset.FromUnixTimeSeconds(now),allowPremium)
+            &&(row.Template.UsableJobs&(1<<c.Job))!=0
+            &&(row.Template.Kind!=LocalItemKind.Weapon||row.Template.WeaponQualification.Allows(c.Job,c.Gameplay.Skills))
+            &&(slot!=LocalOffhandWeaponRules.Slot||LocalOffhandWeaponRules.Allows(c,row.Template))
+            &&LocalQuestRewardWeapons.CanEquip(row.Template.TemplateId,c);
+
     public static (LocalAssetsSnapshot Next,LocalAssetMoveResult Result) PlanContainerMove(LocalAccountSnapshot account,
         LocalAssetsSnapshot before,LocalAssetMove request,bool allowPremium=true)
     {
@@ -116,14 +128,8 @@ public static partial class LocalAssetsRules
             var moved=row with {Location=list,Slot=slot};
             if(!LocalItemRules.Position(moved,before) || list==0&&LocalMedalInventory.IsMedal(row.Template)
                 || list==0 && !LocalSharedMaterialRules.IsShared(moved) && slot>LocalItemRules.BagLastSlot(moved,before)
-                || list==3 && (!LocalEquipmentSlotRules.CanWear(account.Selected!,slot)
-                || row.Attributes.HasUnidentifiedAmplification
-                || !LocalPremiumRules.AllowsLevel(account,row.Template.MinimumLevel,LocalPremiumRules.Eligible(row.Template),
-                    DateTimeOffset.FromUnixTimeSeconds(now),allowPremium)
-                || (row.Template.UsableJobs&(1<<account.Selected!.Job))==0
-                || row.Template.Kind==LocalItemKind.Weapon && !row.Template.WeaponQualification.Allows(account.Selected.Job,account.Selected.Gameplay.Skills)
-                || slot==LocalOffhandWeaponRules.Slot&&!LocalOffhandWeaponRules.Allows(account.Selected!,row.Template)
-                || !LocalQuestRewardWeapons.CanEquip(row.Template.TemplateId,account.Selected)))throw new InvalidDataException("Asset does not fit destination category, capacity or wearer");
+                || list==3 && !WearerAllows(account,row,slot,now,allowPremium))
+                throw new InvalidDataException("Asset does not fit destination category, capacity or wearer");
         }
         LocalItemAsset Placed(LocalItemAsset row,byte list,ushort slot)
         {

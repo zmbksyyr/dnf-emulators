@@ -192,13 +192,15 @@ public static class LocalFateModule
             BinaryPrimitives.WriteUInt32LittleEndian(body,kind);
             await Send(context,packet.Sequence,0,op,body,token);
         }
+        // 成品服：10 一键收取、11 熔炉合成都推带动作号的完整 N1981（非 0 时客户端只刷新、不重开页面）。
+        if(outcome.Accepted&&kind==11)await Push(1981,full);
         if(outcome.Accepted&&kind is 2 or 3 or 4 or 5 or 6 or 9)
         {
             var district=LocalFatePackets.Event4170MiningState(now);
             full.AsSpan(16+72*area,72).CopyTo(district.AsSpan(8));
             await Push(1982,district);
         }
-        if(kind is 2 or 3 or 4 or 5 or 6 or 10)
+        if(kind is 2 or 3 or 4 or 5 or 6 or 10 or 11)
         {
             var balance=LocalFatePackets.Event4170MiningTimer(now);
             full.AsSpan(8,8).CopyTo(balance.AsSpan(8));
@@ -206,7 +208,8 @@ public static class LocalFateModule
         }
         if(kind is 8 or 9)
             await Push(1984,LocalFatePackets.Event4170Timer(now,state.TimerRows()));
-        if(kind is 7 or 11||outcome.Accepted&&kind!=8)
+        if(outcome.Accepted&&kind==10)await Push(1981,full);
+        if(kind==7||outcome.Accepted&&kind is not(8 or 10 or 11))
         {
             var board=LocalFatePackets.Event4170MiningBoard(now);
             full.AsSpan(736,216).CopyTo(board.AsSpan(8));
@@ -215,7 +218,8 @@ public static class LocalFateModule
         if(!outcome.Accepted)return Rejected();
         if(outcome.Reward!=0)
             await Send(context,packet.Sequence,0,13,LocalAssetsModule.BagPacket(outcome.Assets!),token);
-        await Send(context,packet.Sequence,1,681,LocalFatePackets.Event4170Success(kind),token);
+        await Send(context,packet.Sequence,1,681,kind==11
+            ?LocalFatePackets.Event4170Success(kind,outcome.Reward,outcome.Quantity):LocalFatePackets.Event4170Success(kind),token);
         // N1981 initializes the mining screen. Claims already have their
         // incremental updates and must leave the current panel open.
         if(kind==5)

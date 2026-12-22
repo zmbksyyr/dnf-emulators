@@ -36,7 +36,7 @@ public enum OrdinaryPartyCreateCheck { Allow,Reject }
 /// </summary>
 public sealed partial class LocalPartyWorld : IAsyncDisposable
 {
-    private const int TownChannelId=19;
+    internal const byte TownChannelId=19;
     /// <summary>能组队的频道：普通城镇、三个半团本频道，以及按攻坚队分队的普通团本频道。</summary>
     public static bool PartyChannel(int channelId)=>channelId is TownChannelId or LocalChannelCatalog.EvildomWarId
         or LocalChannelCatalog.ExileId or LocalChannelCatalog.BlackCrowId||RaidChannel(channelId);
@@ -671,6 +671,19 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
         {
             if(!_peers.TryGetValue(session.Id,out var peer)||peer.Closed||PartyOfCore(peer) is not {} party||party.Id!=expectedPartyId||party.Raid.Team!=0)return false;
             await ReplyAsync(peer,13,sequence,LocalPartyWorldPackets.CommandAccepted(),token);
+            await LeavePartyCoreAsync(peer,requested:true,sequence,kicked:false,deleteToLeaver:true,token);
+            return true;
+        }
+        finally{_gate.Release();}
+    }
+
+    /// <summary>半团本通关回城后离队：没有 C13 请求，只发删除通知并发布剩余成员。不在队伍里时返回 false。</summary>
+    public async ValueTask<bool> LeaveFinishedAsync(GameSession session,ushort sequence,CancellationToken token)
+    {
+        await _gate.WaitAsync(token);
+        try
+        {
+            if(!_peers.TryGetValue(session.Id,out var peer)||peer.Closed||PartyOfCore(peer) is not {} party||party.Raid.Team!=0)return false;
             await LeavePartyCoreAsync(peer,requested:true,sequence,kicked:false,deleteToLeaver:true,token);
             return true;
         }

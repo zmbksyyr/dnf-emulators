@@ -20,6 +20,7 @@ public sealed class LocalTutorialCatalog(PvfResourceProvider resources):ILocalTu
         var dungeonIndex=resources.ReadIndex("dungeon",budget).Entries;
         var maps=resources.ReadIndex("map",budget).Entries;
         var monsters=resources.ReadIndex("monster",budget).Entries;
+        var aics=resources.ReadIndex("aicharacter",budget).Entries;
         var result=ImmutableDictionary.CreateBuilder<byte,LocalTutorialDefinition>();
         string[] jobs=["swordman","fighter","gunner","mage","priest","at gunner","thief","at fighter","at mage","ds swordman","creator","at swordman","knight","demonic lancer","at priest","gun blader"];
         foreach(Match row in Regex.Matches(flow,@"(?is)\[tutorial flow\](.*?)\[/tutorial flow\]"))
@@ -49,7 +50,9 @@ public sealed class LocalTutorialCatalog(PvfResourceProvider resources):ILocalTu
             if(job is 9 or 10)parsed=NormalizeTimegate(id,raw);
             var mapTexts=new Dictionary<uint,string>();
             var dungeon=LocalDungeonCatalog.ParseDefinition(id,parsed,map=>maps.TryGetValue(map,out var mapPath)
-                ?mapTexts[map]=resources.ReadDungeonMapText(mapPath,budget):throw new InvalidDataException("Tutorial map is absent"),code=>monsters.ContainsKey(code))
+                ?mapTexts[map]=resources.ReadDungeonMapText(mapPath,budget):throw new InvalidDataException("Tutorial map is absent"),code=>monsters.ContainsKey(code),
+                // 部分职业的开场靠地图 APC 推进（男枪手 10443、圣职者 22005/22006、魔枪士 65004），不下发会卡在该房。
+                knownAic:code=>aics.ContainsKey(code))
                 ??throw new InvalidDataException("Tutorial maze is absent");
             dungeon=ReleaseScriptHelpers(dungeon,mapTexts,code=>resources.ReadText(monsters[code],budget));
             // Opening scenes use their client scripts; ordinary economy pools
@@ -78,10 +81,11 @@ public sealed class LocalTutorialCatalog(PvfResourceProvider resources):ILocalTu
         }
         LocalDungeonRoom Release(LocalDungeonRoom room)
         {
-            if(room.Monsters.IsEmpty)return room;
+            int placed=room.Monsters.Count(m=>m.AiScriptIndex is null);
+            if(placed==0)return room;
             var body=Regex.Match(mapTexts[room.MapId],@"(?is)\[monster\](.*?)\[/monster\]");
             var rows=Regex.Matches(body.Groups[1].Value,row).ToArray();
-            if(rows.Length!=room.Monsters.Length)throw new InvalidDataException("Tutorial monster rows differ from the parsed room");
+            if(rows.Length!=placed)throw new InvalidDataException("Tutorial monster rows differ from the parsed room");
             bool terminal=room.X==dungeon.BossX&&room.Y==dungeon.BossY;
             var monsters=room.Monsters.ToBuilder();
             for(int i=0;i<rows.Length;i++)
@@ -92,7 +96,7 @@ public sealed class LocalTutorialCatalog(PvfResourceProvider resources):ILocalTu
                 if(monsters[i].BlocksRoom&&(offscreen&&!terminal||Fixture(monsters[i].Code)))
                     monsters[i]=monsters[i] with {BlocksRoom=false};
             }
-            return room with {Monsters=monsters.MoveToImmutable()};
+            return room with {Monsters=monsters.ToImmutable()};
         }
         var rooms=dungeon.Rooms.Select(Release).ToImmutableArray();
         var start=rooms.Single(r=>r.X==dungeon.Start.X&&r.Y==dungeon.Start.Y);

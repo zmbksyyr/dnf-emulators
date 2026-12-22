@@ -160,6 +160,6 @@ internal static partial class GmNativeGlobal
         return new {revision=Revision(p),equipmentDropPercent=p.Equipment,worldDropPercent=p.World,
             wisdomEpicDropPercent=p.Epic,wisdomMythicDropPercent=p.Mythic,fatigueMultiplier=p.Fatigue,
             freeEntryMaterials=p.Free,ignoreEntryLimits=p.Unlimited,native=p==new Policy(),fatigueLimit=156,
-            maximumDropPercent=10000,maximumFatigueMultiplier=10,gameplayApplied=false,message=body==null?Preview:Stored};
+            maximumDropPercent=10000,maximumFatigueMultiplier=10,gameplayApplied=true,message=body==null?"":"倍率设置已保存并生效。掉率从下一次开局起按新值计算，已经开始的副本不变。"};
     }
 }

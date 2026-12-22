@@ -40,8 +40,11 @@ internal sealed class ItemIconService
     }
     private readonly record struct Crop(int X,int Y,int CanvasWidth,int CanvasHeight,bool LinearDodge);
 
-    internal ItemIconService(string clientRoot)
+    private readonly string _diskCache;
+
+    internal ItemIconService(string clientRoot,string diskCache="")
     {
+        _diskCache=diskCache;
         if(string.IsNullOrWhiteSpace(clientRoot)){_imagePacksPath="";return;}
         string full=Path.GetFullPath(clientRoot);
         _imagePacksPath=Path.GetFileName(full).Equals("ImagePacks2",StringComparison.OrdinalIgnoreCase)
@@ -70,6 +73,12 @@ internal sealed class ItemIconService
         {
             if(_cache.TryGetValue(key,out byte[]? value)){png=value;return true;}
             if(_missing.Contains(key))return false;
+            string? saved=DiskPath(key);
+            if(saved!=null&&File.Exists(saved))
+            {
+                try{png=File.ReadAllBytes(saved);Remember(key,png);return true;}
+                catch(Exception error) when(error is IOException or UnauthorizedAccessException){}
+            }
             LoadIndex();
             if(_entries is null||!_entries.TryGetValue(key.Path,out var choices)){RememberMissing(key);return false;}
             foreach(var entry in choices)
@@ -78,6 +87,7 @@ internal sealed class ItemIconService
                 {
                     png=ReadEntry(entry,key.Index,key.Palette,null);
                     Remember(key,png);
+                    Save(saved,png);
                     return true;
                 }
                 catch(Exception error) when(error is IOException or InvalidDataException or ArgumentOutOfRangeException or OverflowException){}
@@ -87,10 +97,33 @@ internal sealed class ItemIconService
         }
     }
 
+    // 解出的图标落盘，重启后不必再扫描上万个 NPK。客户端资源目录有增删时换一套缓存。
+    private string? DiskPath(IconKey key)
+    {
+        if(_diskCache.Length==0)return null;
+        _stamp??=Directory.GetLastWriteTimeUtc(_imagePacksPath).Ticks.ToString("X");
+        string name=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes($"{key.Path}|{key.Index}|{key.Palette}")));
+        return Path.Combine(_diskCache,_stamp,name[..2],name+".png");
+    }
+    private string? _stamp;
+    private static void Save(string? path,byte[] png)
+    {
+        if(path is null)return;
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllBytes(path+".tmp",png);
+            File.Move(path+".tmp",path,true);
+        }
+        catch(Exception error) when(error is IOException or UnauthorizedAccessException){}
+    }
+    /// <summary>后台先建好索引，避免第一次打开背包时等待。</summary>
+    internal void Warm(){if(Available)lock(_gate)LoadIndex();}
+
     private void Remember(IconKey key,byte[] png)
     {
         _cache[key]=png;_cacheOrder.Enqueue(key);
-        while(_cacheOrder.Count>512)_cache.Remove(_cacheOrder.Dequeue());
+        while(_cacheOrder.Count>4096)_cache.Remove(_cacheOrder.Dequeue());
     }
 
     private void RememberMissing(IconKey key)

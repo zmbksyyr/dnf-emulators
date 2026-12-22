@@ -8,7 +8,7 @@ public static class LocalAdventureModule
 {
     public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(LocalMercenaryRules? rules)
     {
-        foreach(ushort op in new ushort[]{QueryOpcode,CandidatesOpcode,1800,1801,1805,1406,TraitsOpcode,1798,1793,1794})
+        foreach(ushort op in new ushort[]{QueryOpcode,CandidatesOpcode,1800,1801,1805,1406,TraitsOpcode,1798,1793,1794,NameCheckOpcode,NameConfirmOpcode})
         {
             BodyProbes.Register(op,new ParseBodyProbe(body=>Parse(op,body)));
             yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,op),new Handler(rules));
@@ -17,6 +17,7 @@ public static class LocalAdventureModule
 
     private static int Parse(ushort op,ReadOnlySpan<byte> body)
     {
+        if(op is NameCheckOpcode or NameConfirmOpcode){ReadName(body);return 0;}
         if(op==QueryOpcode)return ReadQuery(body);
         if(op==CandidatesOpcode){ReadCandidates(body);return 0;}
         if(op==TraitsOpcode){var (index,level)=ReadTraits(body);return LocalAdventureAradRules.Argument(index,level);}
@@ -45,6 +46,19 @@ public static class LocalAdventureModule
             profile.CapsuleExperience>=11691495?1000000u:0u);
     }
 
+    // 每个连接最近一次读到的冒险团等级，角色信息包（N2 Mode1）按它给本体加四维。
+    private sealed class LevelBox{public uint Value;}
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<GameSession,LevelBox> Levels=[];
+    internal static uint Level(GameSession session)=>Levels.TryGetValue(session,out var box)?Volatile.Read(ref box.Value):0;
+
+    /// <summary>进城发角色信息包之前先读出真实等级。</summary>
+    internal static async ValueTask PrepareLevelAsync(GameSession session,CancellationToken token)
+    {
+        if(!Serve100.Protocol.Native.NativeGameCodec.Enabled)return;
+        try{await ProgressAsync(session,token);}
+        catch(NotSupportedException){} // 没有接入冒险团的宿主沿用 1 级。
+    }
+
     internal static ValueTask<byte[]?> AfterRewardAsync(RouteContext context,LocalCharacter character,CancellationToken token)
     {
         if(!Serve100.Protocol.Native.NativeGameCodec.Enabled||character.Level!=LocalProgressionRules.MaximumLevel
@@ -66,10 +80,11 @@ public static class LocalAdventureModule
             ||current.Get<LocalChannelState>()?.SelectionGeneration!=snapshot.Get<LocalChannelState>()?.SelectionGeneration)
             return null;
         var (level,experience,capsuleProgress)=ProgressValues(profile);
+        Volatile.Write(ref Levels.GetOrCreateValue(session).Value,level);
         return Progress(actor.Id,level,experience,profile.CapsuleExperience,capsuleProgress);
     }
 
-    private static LocalAdventureView View(LocalAccountSnapshot account,LocalAdventureProfile profile,ILocalProficiencyCatalog? proficiency)
+    internal static LocalAdventureView View(LocalAccountSnapshot account,LocalAdventureProfile profile,ILocalProficiencyCatalog? proficiency)
     {
         var members=Members(account,profile,proficiency).GroupBy(c=>(c.Job,c.Grow))
             .Select(g=>g.OrderByDescending(c=>c.RegisteredId!=0).ThenByDescending(c=>c.Level).First())
@@ -78,9 +93,26 @@ public static class LocalAdventureModule
         var purchases=profile.Purchases;
         if(profile.Mercenary.Bought>0)purchases=purchases.SetItem(10316361,(uint)profile.Mercenary.Bought);
         return new(CanName(profile.Name)?profile.Name:"本地冒险团",level,experience,members,
-            account.Selected!.Id,profile.Created,profile.Honor,profile.Valor,(uint)Math.Clamp(profile.Mercenary.Tokens,0,10000),
+            account.Selected?.Id??0,profile.Created,profile.Honor,profile.Valor,(uint)Math.Clamp(profile.Mercenary.Tokens,0,10000),
             purchases,profile.CapsuleExperience,capsuleProgress,profile.Days,
             LocalChannelInformationPackets.ServerGroup);
+    }
+
+    /// <summary>选角界面：已命名时在名单前发名称和概况；未命名时在名单后发空名，由客户端弹出命名窗口。</summary>
+    internal static async ValueTask RosterAsync(RouteContext context,ushort sequence,bool before,CancellationToken token)
+    {
+        if(!Serve100.Protocol.Native.NativeGameCodec.Enabled)return;
+        var effect=await context.Session.SubmitAsync(new LocalAdventureNameCommand(),token);
+        if(effect.Outcome is not LocalAdventureNameOutcome {Accepted:true,Account:{Selected:null} account,Profile:{} profile}
+            ||LocalAdventureName.Named(profile.Name)!=before)return;
+        await SendNameAsync(context,sequence,account,profile,token);
+    }
+    private static async ValueTask SendNameAsync(RouteContext context,ushort sequence,LocalAccountSnapshot account,LocalAdventureProfile profile,CancellationToken token)
+    {
+        bool named=LocalAdventureName.Named(profile.Name);
+        await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,NameOpcode,sequence,Name(named?profile.Name:"")),token);
+        if(named)await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,ProfileOpcode,sequence,
+            Profile(View(account,profile,context.Proficiency))),token);
     }
 
     internal static async ValueTask<(byte[] Profile,byte[] Counters)> Bootstrap(RouteContext context,CancellationToken token)
@@ -108,6 +140,44 @@ public static class LocalAdventureModule
         return new(LocalAdventureRotation.LimitedRegion(day),LocalAdventureRotation.Normal(day),LocalAdventureRotation.Conquest(day));
     }
 
+    private static (ushort Op,byte[] Body)[] SquadPackets(LocalAccountSnapshot account,LocalAdventureProfile profile,LocalMercenaryRules rules)
+    {
+        var squad=profile.Mercenary;
+        var now=DateTimeOffset.UtcNow;
+        var roles=squad.Summoned.Select(role=>
+        {
+            var stats=rules.Project(role);
+            return (role.Id,role.Grade,role.Job,role.Branch,stats.Level,stats.Power);
+        });
+        var characters=Members(account,profile,null).Where(c=>c.Level>=100&&c.Id<=int.MaxValue)
+            .Select(c=>((int)c.Id,c.Name,c.Job,c.Grow,4,1,0));
+        var parties=squad.Parties.Where(p=>p.Slot is >=0 and <LocalMercenary.PartyCount).GroupBy(p=>p.Slot)
+            .ToDictionary(g=>g.Key,g=>LocalMercenary.WriteParty(g.Last()));
+        return LocalMercenaryPackets.State(roles,squad.Capsules,squad.GoldRecruits,squad.FreeRecruit,
+            characters,now.ToUnixTimeSeconds(),Daily(now),parties);
+    }
+
+    /// <summary>账号材料列表 44。佣兵红宝石的余额存在佣兵存档里，客户端从这个列表读数量。</summary>
+    internal static byte[] Materials(LocalAssetsSnapshot assets,int rubies)
+    {
+        var rows=assets.Items.Where(row=>row.Location==44).Select(LocalAssetsModule.ItemView).ToList();
+        if(rubies>0)
+            rows.Add(new((ushort)Enumerable.Range(0,rows.Count+1).First(slot=>rows.All(row=>row.Slot!=slot)),
+                LocalAdventureShop.Ruby,(uint)rubies,0,new byte[119]));
+        return LocalFatePackets.Collection44(rows.OrderBy(row=>row.Slot).Select(LocalAssetsPackets.ItemRow).ToArray());
+    }
+
+    /// <summary>GM 在线改完冒险团后，把能力、佣兵、编队、材料等页面一并重发。</summary>
+    internal static async ValueTask ProjectAsync(RouteContext context,LocalAssetsSnapshot assets,LocalMercenaryRules? rules,CancellationToken token)
+    {
+        var effect=await context.Session.SubmitAsync(new LocalAdventureCommand(ProfileOpcode),token);
+        if(effect.Outcome is not LocalAdventureOutcome {Accepted:true,Profile:{} profile} outcome)return;
+        ValueTask Notice(ushort op,byte[] body)=>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,op,0,body),token);
+        await Notice(13,Materials(assets,profile.Mercenary.Rubies));
+        if(rules is not null)foreach(var row in SquadPackets(outcome.Account,profile,rules))await Notice(row.Op,row.Body);
+        await Notice(TraitsStateOpcode,LocalMercenaryPackets.TraitState(profile.RemainingTraitPoints,profile.Arad.Traits));
+    }
+
     private sealed class Handler(LocalMercenaryRules? rules):IFrameHandler
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
@@ -116,6 +186,14 @@ public static class LocalAdventureModule
             int arg;
             try{arg=Parse(op,packet.Body);}
             catch(ProtocolException){return await Reject("Malformed");}
+            if(op is NameCheckOpcode or NameConfirmOpcode)
+            {
+                var naming=await context.Session.SubmitAsync(new LocalAdventureNameCommand(ReadName(packet.Body),op==NameConfirmOpcode),token);
+                if(naming.Outcome is not LocalAdventureNameOutcome {Accepted:true} named)return await Reject("Name");
+                await Ack(NameReply(packet.Body));
+                if(op==NameConfirmOpcode&&named.Profile is {} renamed)await SendNameAsync(context,packet.Sequence,named.Account,renamed,token);
+                return new("LocalAdventureNameAccepted");
+            }
             var command=new LocalAdventureCommand(op,arg,packet.Sequence);
             if(op is 1798 or 1793 or 1794 or 1406)command=command with {Payload=packet.Body.ToArray()};
             var effect=await context.Session.SubmitAsync(command,token);
@@ -163,9 +241,10 @@ public static class LocalAdventureModule
                     var assets=outcome.Assets!;
                     var result=outcome.Result!;
                     if(op is 1801 or 1406)await Notice(13,LocalAssetsModule.BagPacket(assets));
+                    if(op!=1406||LocalAdventureShop.Read(packet.Body) is {Template:LocalAdventureShop.Ruby})
+                        await Notice(13,Materials(assets,profile.Mercenary.Rubies));
                     if(op!=1406)
                     {
-                        await Notice(13,LocalFateModule.CollectionPacket(assets));
                         await SquadState();
                         if(op!=1801)
                         {
@@ -183,24 +262,13 @@ public static class LocalAdventureModule
             // 角色、佣兵、编队、计数和讨伐状态；only 非空时只发其中几个。
             async ValueTask SquadState(params ushort[] only)
             {
-                var squad=profile.Mercenary;
-                var now=DateTimeOffset.UtcNow;
-                var roles=squad.Summoned.Select(role=>
-                {
-                    var stats=rules!.Project(role);
-                    return (role.Id,role.Grade,role.Job,role.Branch,stats.Level,stats.Power);
-                });
-                var characters=Members(outcome.Account,profile,null).Where(c=>c.Level>=100&&c.Id<=int.MaxValue)
-                    .Select(c=>((int)c.Id,c.Name,c.Job,c.Grow,4,1,0));
-                var parties=squad.Parties.Where(p=>p.Slot is >=0 and <LocalMercenary.PartyCount).GroupBy(p=>p.Slot)
-                    .ToDictionary(g=>g.Key,g=>LocalMercenary.WriteParty(g.Last()));
-                foreach(var row in LocalMercenaryPackets.State(roles,squad.Capsules,squad.GoldRecruits,squad.FreeRecruit,
-                    characters,now.ToUnixTimeSeconds(),Daily(now),parties))
+                foreach(var row in SquadPackets(outcome.Account,profile,rules!))
                     if(only.Length==0||only.Contains(row.Op))await Notice(row.Op,row.Body);
             }
             async ValueTask<RouteResult> Reject(string? reason,ushort code=1)
             {
-                await Ack(op is QueryOpcode or CandidatesOpcode?LocalEntryPackets.Failure(7)
+                await Ack(op is NameCheckOpcode or NameConfirmOpcode?LocalEntryPackets.Failure(1)
+                    :op is QueryOpcode or CandidatesOpcode?LocalEntryPackets.Failure(7)
                     :op==TraitsOpcode?TraitsReply(0,false):op==1406?LocalNativeGapModule.Failure(code):LocalMercenaryPackets.Reply(op,false));
                 return new("LocalAdventureRejected",reason);
             }

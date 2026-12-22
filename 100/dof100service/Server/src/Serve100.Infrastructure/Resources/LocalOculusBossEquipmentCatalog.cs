@@ -92,6 +92,13 @@ public sealed partial class LocalOculusBossEquipmentCatalog(PvfResourceProvider 
             if(sum>uint.MaxValue)throw new InvalidDataException("Oculus equipment pool weight exceeds its bounded draw");
             pools.Add(pool.Key,candidates.ToImmutable());
         }
+        var epics=pools[2].ToDictionary(row=>row.Id);
+        string area=Regex.Matches(table,@"\[drop area\]\s*(\d+)(.*?)\[/drop area\]",RegexOptions.Singleline)
+            .Single(match=>match.Groups[1].Value==areas[0][0].ToString(CultureInfo.InvariantCulture)).Groups[2].Value;
+        _sets=LocalGameplayResourceText.Blocks(area,"drop epic item list").Select(Ints).Where(row=>LocalWiseDnfLifeRules.SetCode(row[0])!=0)
+            .ToImmutableDictionary(row=>row[0],row=>row.Skip(1).Chunk(2).Select(pair=>epics.TryGetValue(checked((uint)pair[0]),out var item)
+                ?item with {Weight=checked((uint)pair[1])}:throw new InvalidDataException("Epic set pool names an item outside the epic pool")).ToImmutableArray());
+        if(_sets.Count!=LocalWiseDnfLifeRules.Sets.Length)throw new InvalidDataException("Epic set pools are incomplete");
         _pools=pools.ToImmutable();_mythology=mythology.ToImmutable();_hash=Sha(source.ToString());
         return _pools.Values.Sum(pool=>pool.Length);
     }
@@ -222,7 +229,11 @@ public sealed partial class LocalOculusBossEquipmentCatalog(PvfResourceProvider 
         }
         throw new InvalidDataException("神话装备词条绘制超出有界预算");
     }
-    public LocalOculusBossEquipmentPlan Plan(Guid run,ushort actor,Func<uint,uint>? random=null)
+    /// <summary>掉落表里编号 31–62 的单套史诗池，供“获得指定套装”增益使用。</summary>
+    public IEnumerable<uint> EpicSetItems(int set)=>_sets.TryGetValue(set,out var rows)?rows.Select(row=>row.Id):[];
+    private ImmutableDictionary<int,ImmutableArray<Candidate>> _sets=ImmutableDictionary<int,ImmutableArray<Candidate>>.Empty;
+    public LocalOculusBossEquipmentPlan Plan(Guid run,ushort actor,Func<uint,uint>? random=null)=>Plan(run,actor,random,0);
+    public LocalOculusBossEquipmentPlan Plan(Guid run,ushort actor,Func<uint,uint>? random,int epicSet)
     {
         if(_pools is null)throw new InvalidOperationException("Oculus equipment catalog is not prepared");
         uint sequence=0;
@@ -242,7 +253,7 @@ public sealed partial class LocalOculusBossEquipmentCatalog(PvfResourceProvider 
         uint outcome=Next(LocalOculusBossEquipmentRules.Denominator);
         byte pool=outcome<mythic?(byte)3:outcome<(ulong)mythic+epic?(byte)2:(byte)0;
         if(pool==0)return new(LocalOculusBossEquipmentRules.Policy,Hash,epic,mythic,outcome,0,0,0,0,0,null);
-        var choices=_pools[pool];uint total=checked((uint)choices.Sum(row=>(long)row.Weight));
+        var choices=epicSet!=0&&pool==2?_sets[epicSet]:_pools[pool];uint total=checked((uint)choices.Sum(row=>(long)row.Weight));
         if(total==0)return new(LocalOculusBossEquipmentRules.Policy,Hash,epic,mythic,outcome,pool,0,0,0,0,null){EmptyPool=true};
         uint draw=Next(total),start=0;
         foreach(var choice in choices)

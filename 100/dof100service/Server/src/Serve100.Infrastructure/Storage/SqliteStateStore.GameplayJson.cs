@@ -11,7 +11,7 @@ public sealed partial class SqliteStateStore
     // every row. Bound retention per store and keep collisions as cache misses.
     private const int GameplayJsonCharacterLimit=512*1024;
     private sealed record GameplayJsonMemo(ushort Character,string Json,ILocalItemTemplates? Templates,LocalGameplayProfile Profile);
-    private readonly GameplayJsonMemo?[] _gameplayJson=new GameplayJsonMemo?[32];
+    private readonly GameplayJsonMemo?[] _gameplayJson=new GameplayJsonMemo?[128];
     private LocalGameplayProfile ReadGameplayJson(ushort character,string json)
     {
         var templates=Volatile.Read(ref _weaponTemplates);
@@ -50,7 +50,11 @@ public sealed partial class SqliteStateStore
         token.ThrowIfCancellationRequested();
         string serialized=JsonSerializer.Serialize(profile);
         if(unknown.Length==0)
-        {RememberGameplayJson(character,serialized,profile,Volatile.Read(ref _weaponTemplates));return serialized;}
+        {
+            RememberGameplayJson(character,serialized,profile,Volatile.Read(ref _weaponTemplates));
+            if(db is NativeStorageSql.PlayersConnection)NativeSaveExport.RememberProfile(character,serialized,profile);
+            return serialized;
+        }
         using var current=JsonDocument.Parse(serialized);
         using var buffer=new MemoryStream();
         using(var writer=new Utf8JsonWriter(buffer))

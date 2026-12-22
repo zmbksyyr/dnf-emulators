@@ -14,6 +14,7 @@ internal static class OculusEntryLedgerTests
         yield return("Oculus ledger releases original periods without touching newer admissions and end observations stop clock rollback",CrossPeriodRelease);
         yield return("Oculus ledger reads golden v1 triplets and inherits their usage and ticket sequence in v2",LegacyInheritance);
         yield return("Oculus ledger refuses orphan conflicting reordered and tampered entry end proofs",Refusals);
+        yield return("GM quota reset releases every Oculus admission of the period and the entry works again in SQLite",QuotaReset);
     }
 
     private static DateTimeOffset At(int day,int hour=12,int minute=0)=>new(2026,10,day,hour,minute,0,TimeSpan.FromHours(8));
@@ -93,6 +94,19 @@ internal static class OculusEntryLedgerTests
         =>Check.Equal(new LocalOculusEntryCounts(day,week,daily,weekly),LocalOculusEntryRules.Read(assets,now));
     private static LocalOculusEntryEndReceipt EndReceipt(LocalAssetsSnapshot assets,Guid run)
         =>JsonSerializer.Deserialize<LocalOculusEntryEndReceipt>(assets.Receipts[LocalOculusEntryRules.EndKey(run)].Input)!;
+
+    private static async Task QuotaReset()
+    {
+        await using var f=await LedgerFixture.Create();
+        await f.Admit(At(8));await f.Admit(At(9));
+        var used=LocalOculusEntryRules.Read(f.Assets,At(9,13));
+        Check.True(used is {DailyUsed:1,WeeklyUsed:2});
+        var reset=LocalEntryQuotas.Reset(f.Assets,["weekly:oculus"],At(9,13));
+        var after=LocalOculusEntryRules.Read(reset,At(9,13));
+        Check.True(after is {DailyUsed:0,WeeklyUsed:0});
+        Check.True(f.Assets.Receipts.All(row=>reset.Receipts.ContainsKey(row.Key)));
+        Check.Equal(0,LocalOculusEntryRules.Read(LocalEntryQuotas.Reset(reset,["weekly:oculus"],At(9,14)),At(9,14)).WeeklyUsed);
+    }
 
     private static async Task RepeatedTimeouts()
     {

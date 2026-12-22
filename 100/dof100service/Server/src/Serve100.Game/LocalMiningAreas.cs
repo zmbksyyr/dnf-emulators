@@ -113,6 +113,22 @@ public sealed partial class LocalMiningState
         SpecialClaimed[index]++;
         return (index<5?490023731u:490023732u,SpecialCount[index]);
     }
+    /// <summary>动作 10：一次收取所有矿区的晶炭和特产。</summary>
+    private (uint Template,uint Count)[] CollectAll()
+    {
+        int ore=0,specials=0;
+        var rewards=new List<(uint Template,uint Count)>();
+        for(int area=0;area<UnlockedAreas;area++)
+        {
+            if(StoredAt(area)>=1)ore=checked(ore+CollectOre(area));
+            for(;SpecialReady[area]>0&&SpecialClaimed[area]<SpecialLimit;specials++)rewards.Add(ClaimSpecial(area));
+        }
+        if(ore==0&&specials==0)throw new InvalidDataException("矿区暂时没有可领取的晶炭或特产");
+        TotalOre=checked(TotalOre+ore);
+        if(ore>0)Progress[2]=Math.Min(Targets[2],Progress[2]+1);
+        Progress[3]=Math.Min(Targets[3],Progress[3]+specials);
+        return rewards.GroupBy(row=>row.Template).Select(g=>(g.Key,(uint)g.Sum(row=>row.Count))).ToArray();
+    }
     public byte[] TimerRows()
     {
         var result=new byte[60];

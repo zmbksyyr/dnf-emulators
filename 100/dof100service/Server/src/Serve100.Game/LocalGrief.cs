@@ -125,7 +125,7 @@ public static class LocalGriefRules
             ||definition.GriefTickets.Any(t=>t.Mode!=1||t.Count==0||t.Count>ushort.MaxValue))
             throw new InvalidDataException("Grief admission qualification is absent");
         long day=Day([history],now);int entries=Entries(history,day);uint ticket=0;ImmutableArray<LocalAssetDebit> debits=[];
-        if(entries>=EnterableCount)
+        if(entries>=EnterableCount&&!LocalPlayPolicy.Current.FreeMaterials)
         {
             long seconds=now.ToUnixTimeSeconds();
             foreach(var required in definition.GriefTickets)

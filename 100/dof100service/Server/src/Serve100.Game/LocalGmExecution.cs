@@ -66,8 +66,16 @@ public sealed class LocalGmExecutor(ILocalAssetsStore store,ILocalQuestCatalog q
             // Resolve the active ordinary page once, in the same owner turn as the reset.
             return await inner.ExecuteAsync(new LocalSkillResetCommand(target.Gameplay.SkillStyles?.Active??0,0),context,token);
         }
+        if(command is LocalGmLiveEditCommand live)
+            return await LocalGmLiveEdits.ExecuteAsync(policy,live,context,token);
         if(command is LocalGmItemCommand edit)
             return await LocalGmItemRules.OnlineAsync(store,policy,edit,context,token);
+        if(command is LocalGmCargoCommand cargo)
+            return await LocalGmItemRules.OnlineAsync(store,policy,cargo.Account,cargo.Character,context,
+                (storage,current,held)=>LocalGmCargoRules.ExecuteAsync(storage,null,current,held,cargo,token),token);
+        if(command is LocalGmMainQuestCommand main)
+            return await LocalGmItemRules.OnlineAsync(store,policy,main.Account,main.Character,context,
+                (storage,current,held)=>LocalGmMainQuests.ExecuteAsync(storage,null,current,held,quests,main,token),token);
         if(command is LocalGmWebValueCommand web)
             return await LocalGmWebValues.ExecuteAsync(store,policy,progression,skills,quests,web,context,token);
         if(command is LocalGmWisdomSupplyCommand supply)
@@ -76,6 +84,8 @@ public sealed class LocalGmExecutor(ILocalAssetsStore store,ILocalQuestCatalog q
             return await LocalGmWalletExecution.ExecuteAsync(store,policy,wallet,context,token);
         if(command is LocalGmWalletDecreaseCommand decrease)
             return await LocalGmWalletDecreaseExecution.ExecuteAsync(store,policy,decrease,context,token);
+        if(command is LocalGiftMailCommand giftMail)
+            return await LocalGiftMailExecution.ExecuteAsync(store,items,giftMail,context,token);
         if(command is LocalGmWebMailCommand webMail)
             return await LocalGmMailExecution.ExecuteAsync(store,policy,items,webMail.Intent,context,token,webOperator:true);
         if(command is LocalGmMailGrantCommand mail)
