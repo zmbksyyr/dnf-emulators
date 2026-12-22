@@ -122,7 +122,7 @@ public sealed partial class GameServer
         await SendCraftChangesAsync(stream,s,before);
         var data=Packets.UpdateAvatar14(slot,costume.ItemId,costume.Period,costume.PurchasedAt,
             costume.Ability,DateTimeOffset.UtcNow.ToUnixTimeSeconds(),CharStore.GetAvatarBagSocket(saved,slot));
-        await SendAsync(stream,s,0,14,data,"avatar-option14");
+        await SendAsync(stream,s,0,14,AvatarTintRows.Bag(data,CharStore.AvatarTints(saved)),"avatar-option14");
         if (CharStore.ProjectSkillSwitch(saved).Rows.Any(r=>r.List==1 && r.Slot==slot))
             await SendSkillSwitchAsync(stream,s,"avatar-option1361");
     }

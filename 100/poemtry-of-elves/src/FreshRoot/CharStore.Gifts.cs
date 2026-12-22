@@ -45,6 +45,10 @@ public sealed partial class CharStore
         if(plan.Medals.Count>0){var bag=GetMedals(expected);if(!TryAddMedals(bag,plan.Medals))return null;state=WithMedals(state,bag);}
         if(plan.Craft.Count>0){var craft=GetCraftState(expected);foreach(var kv in plan.Craft)craft[kv.Key]=kv.Value;state=WithCraftState(state,craft);}
         if(plan.Talismans.Count>0){var root=System.Text.Json.Nodes.JsonNode.Parse(state)!.AsObject();root["talisman_inventory"]=System.Text.Json.JsonSerializer.SerializeToNode(plan.Talismans);state=root.ToJsonString();}
+        if(GiftCatalog.RestrictedChoiceBox(plan.Source)){
+            state=ApplyPurifiedSoulGift(expected,plan,state);
+            if(state==null)return null;
+        }
         var candidate=expected with {StateJson=state};
         if(!GetInventory(candidate).OrderBy(i=>i.Slot).SequenceEqual(invClean.OrderBy(i=>i.Slot))
             || !GetAvatarInventory(candidate).OrderBy(i=>i.Slot).SequenceEqual(plan.Avatars.OrderBy(i=>i.Slot))

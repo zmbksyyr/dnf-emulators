@@ -2106,6 +2106,15 @@ public sealed partial class CharStore
 				jsonArray.Add(jsonArray2);
 			}
 			jsonObject["avatar_inventory"] = jsonArray;
+            if(jsonObject["avatar_dyes"] is JsonObject colors)
+            {
+                foreach(var pair in colors.ToArray())
+                    if(int.TryParse(pair.Key,out int slot) && slot<WornTint && pair.Value is JsonObject v &&
+                        !items.Any(a=>a.Slot==slot && a.ItemId==v["Item"]?.GetValue<long>() &&
+                            v["Period"]?.GetValue<int>()==a.Period && v["Started"]?.GetValue<long>()==a.PurchasedAt && a.Count==1))
+                        colors.Remove(pair.Key);
+                if(colors.Count==0)jsonObject.Remove("avatar_dyes");
+            }
 			return jsonObject.ToJsonString();
 		}
 		catch

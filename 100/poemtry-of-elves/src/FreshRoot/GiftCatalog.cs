@@ -107,7 +107,7 @@ public static partial class GiftCatalog
         // [set epic exchange instance type] 同样只是给产出的史诗装备打"可/不可用于黑暗灵魂转换器"
         // 的语义标记，装备携带的字段由脚本自身决定。两者都不影响服务端开盒与发奖，不再拒绝。
         foreach(var policy in new[]{"usable date","enable period","usable count","use limit","set ban transport stone"})
-            if(Regex.IsMatch(text,@"(?m)^\["+Regex.Escape(policy)+@"\]"))
+            if(!(policy=="set ban transport stone" && RestrictedChoiceBox(source.ItemId)) && Regex.IsMatch(text,@"(?m)^\["+Regex.Escape(policy)+@"\]"))
                 throw new InvalidDataException("Gift requires an unavailable source policy: "+policy);
         string minimum=Section(text,"minimum level"),maximum=Section(text,"maximum level");
         if((int.TryParse(minimum,out var min)&&row.Level<min)||(int.TryParse(maximum,out var max)&&row.Level>max))

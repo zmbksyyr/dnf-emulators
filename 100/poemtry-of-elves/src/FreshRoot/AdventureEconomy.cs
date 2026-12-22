@@ -35,7 +35,8 @@ internal sealed partial class AdventureLedger
     internal static int Day(DateTimeOffset now)=>(int)now.ToOffset(TimeSpan.FromHours(8)).AddHours(-6).Date.Subtract(DateTime.UnixEpoch).TotalDays;
     internal void Refresh(DateTimeOffset now)
     {
-        int day=Day(now),week=day/7; // epoch is Thursday
+        int day=Day(now),week=day/7;
+        if(Gabriel!=null)AradGabriel.RollOver(Gabriel,day); // epoch is Thursday
         var date=DateTime.UnixEpoch.AddDays(day);
         int month=date.Year*100+date.Month;
         if(week>Week){Week=week; GoldPicks=0; Growth=0;}
@@ -173,6 +174,22 @@ public sealed partial class CharStore
             int add=data.LastReward<today?Math.Min(100,10000-data.Points[3]):0;
             data.Points[3]+=add;data.LastReward=Math.Max(today,data.LastReward);
             ack=[1,..BitConverter.GetBytes(add)];break;
+        case 1803:
+        {
+            if(body.Length!=4 || data.Gabriel==null || data.Gabriel.Day!=AdventureServiceDay() ||
+               AradGabriel.Buy(data.Gabriel,BitConverter.ToUInt32(body)) is not {} offer)return Fail(19);
+            if(offer.Price<=0 || offer.Price>data.Points[3])return Fail(22);
+            var available=GetInventory(actor);
+            if(!PlaceInBag(actor,available,offer.Item,1,out var given) ||
+               !AllowedBagPosition(actor,offer.Item,given.Slot) ||
+               WriteReceivedItems(actor,actor.StateJson,available) is not {} state)return Fail(204);
+            next=actor with{StateJson=state};
+            data.Points[3]-=offer.Price;
+            break;
+        }
+        case 1804:
+            if(body.Length!=0 || data.Gabriel==null || !AradGabriel.Close(data.Gabriel))return Fail(19);
+            break;
         case 1406:
             if(body.Length!=9||body[0]>3)return Fail(3);
             int shop=body[0]==2?3:body[0],item=BitConverter.ToInt32(body,1),qty=BitConverter.ToInt32(body,5);
@@ -298,6 +315,7 @@ public sealed partial class GameServer
         if(full){
             await AdventureTokenAsync(stream,s,data.Points[3]);
             await PublishOptionsAsync(stream,s,data,1800);
+            await SendAsync(stream,s,0,1884,Packets.AradGabrielShop(data.Gabriel??new()),"gabriel-list1884");
             await SendAsync(stream,s,0,1880,ConquestBook.Characters(_store.ListCharacters(s.Account),data),"adventure-characters1880");
             await SendAdventureRegionsAsync(stream,s,data.Campaign);
         }
@@ -360,7 +378,8 @@ public sealed partial class GameServer
             await SendAsync(stream,s,0,37,Packets.ExpBody((byte)saved.Level,CharStore.GetExp(saved),(ushort)AvailableSp(s,saved.Level),(ushort)AvailableTp(s)),"adventure-capsule37");
             await AdventureProgressAsync(stream,s,data);
         }
-        if(op is 1406 or 1801)await SendItemMain13Async(stream,s);
+        if(op is 1406 or 1801 or 1803)await SendItemMain13Async(stream,s);
+        if(op is 1803 or 1804)await PublishGabrielAsync(stream,s,data);
         if(op is 1802 or 1836)
         {
             foreach (var peer in _online.Values.Where(p=>p!=s && p.Account==s.Account && p.Phase=="Town" && CurrentPlayer(p)).ToArray())

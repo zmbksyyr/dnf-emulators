@@ -87,6 +87,7 @@ public sealed partial class CharStore
         // The client dgn tables contain no payout. Local rule: one account token per first clear.
         int award=data.Points[3]<10000?1:0;
         data.Points[3]+=award;
+        AradGabriel.Encounter(data.Gabriel??=new(),AdventureServiceDay());
         if(AdventureSave(actor,actor,before,data)==null)return default;
         return (data,award,true);
     }
@@ -127,6 +128,7 @@ public sealed partial class GameServer
             if(result.Ledger==null){await Reject("result");return;}
             s.AdventureBattle=null;
             if(result.First){
+                if(result.Ledger.Gabriel?.Open==true)await PublishGabrielAsync(stream,s,result.Ledger);
                 await SendAdventureRegionsAsync(stream,s,result.Ledger.Campaign);
                 if(result.Award>0){
                     int balance=result.Ledger.Points[3];

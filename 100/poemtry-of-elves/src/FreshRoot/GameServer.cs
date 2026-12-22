@@ -160,7 +160,7 @@ public sealed partial class GameServer
 						ushort op = tuple.Item2;
 						byte[] body = tuple.Item4;
                         session.EpicFrame++;
-                        session.EpicSequence = op is 100 or 430 or 451 or 783 or 1015 or 1016 or 1017 or 1795 or 1798 or 1799 or 80 or 1721 or 1722 or 1734 or 1738 or 1739 or 1740 or 1854 or 1855 or 1856 or 1923 or 1924 or 160 or 510 or 549 or 780 or 1409 or 1411 or 1412 or 1802 or 1836 or 1652 or 1766 or 1818 or 1819 or 1820 ? tuple.Item3 : null;
+                        session.EpicSequence = op is 21 or 22 or 1803 or 1804 or 874 or 1902 or 1903 or 1908 or 1561 or 1857 or 490 or 806 or 1718 or 1810 or 100 or 430 or 451 or 783 or 1015 or 1016 or 1017 or 1795 or 1798 or 1799 or 80 or 1721 or 1722 or 1734 or 1738 or 1739 or 1740 or 1854 or 1855 or 1856 or 1923 or 1924 or 160 or 510 or 549 or 780 or 1409 or 1411 or 1412 or 1802 or 1836 or 1652 or 1766 or 1818 or 1819 or 1820 ? tuple.Item3 : null;
 						_log.LogOp("C2S", "game", op, body.Length, "from=" + remote + " account=" + (session.Account ?? "-"));
 						await RefreshDailyFatigueAsync(stream,session);
                         TracePlayerInteraction(session, op, body);
@@ -600,7 +600,7 @@ public sealed partial class GameServer
 		// Noti 1 CHANNELINFO group/id (0x148D90CD8/0x148D90CE0); only an exact match
 		// inserts the peer into Table A (0x143A88DE0) read by Noti 24 (AREA_USERS) and Noti 22.
 		if (peer) { _log.Write($"DIAG userinfo637-peer-A id={num} b3={result637[3]} b4={result637[4]}"); }
-		return result637;
+		return s.Selected==null ? result637 : AvatarTintRows.Scene(result637,s.Selected);
 	}
 
 	private byte[] DungeonUserInfo637For(GameSession s, bool peer = false)
@@ -627,7 +627,7 @@ public sealed partial class GameServer
 		byte[] result637 = FillActorName(array, s);
 		if(s.Selected!=null)result637=FillGuildSummary(result637,s.Selected);
 		if (peer) { _log.Write($"DIAG dungeon-userinfo637-peer-A id={num} b3={result637[3]} b4={result637[4]}"); }
-		return result637;
+		return s.Selected==null ? result637 : AvatarTintRows.Scene(result637,s.Selected);
 	}
 
 	private byte[] DungeonUserInfo549For(GameSession s)
@@ -645,7 +645,7 @@ public sealed partial class GameServer
 		array[27] = (byte)(num2 >> 8);
 		_log.Write($"DIAG dungeon-userinfo549 id={num2} name={s.Selected?.Name} equip={readOnlyList.Count} exp={num} skills=[{string.Join(",", list.Select(((int Skill, int Level) x) => $"{x.Skill}:{x.Level}"))}]");
 		_log.Write($"DIAG fix-stat-recalc id={num2} job={s.Selected?.Job ?? 0} level={s.Selected?.Level ?? 1} grow={((object)s.Selected == null ? 0 : CharStore.GetGrowType(s.Selected))} hp={BitConverter.ToUInt32(array, 40)} mp={BitConverter.ToUInt32(array, 44)} physAtk={BitConverter.ToUInt16(array, 48)} physDef={BitConverter.ToUInt16(array, 50)}");
-		return array;
+		return s.Selected==null ? array : AvatarTintRows.Actor(array,s.Selected);
 	}
 
 	// Mode0 can destroy an existing scene actor. For the independent throne,
@@ -681,7 +681,7 @@ public sealed partial class GameServer
 		array[27] = (byte)(num2 >> 8);
 		_log.Write($"DIAG town-userinfo549 id={num2} name={s.Selected?.Name} equip={readOnlyList.Count} exp={num} skills=[{string.Join(",", list.Select(((int Skill, int Level) x) => $"{x.Skill}:{x.Level}"))}]");
 		_log.Write($"DIAG fix-stat-recalc id={num2} job={s.Selected?.Job ?? 0} level={s.Selected?.Level ?? 1} grow={((object)s.Selected == null ? 0 : CharStore.GetGrowType(s.Selected))} hp={BitConverter.ToUInt32(array, 40)} mp={BitConverter.ToUInt32(array, 44)} physAtk={BitConverter.ToUInt16(array, 48)} physDef={BitConverter.ToUInt16(array, 50)}");
-		return array;
+		return s.Selected==null ? array : AvatarTintRows.Actor(array,s.Selected);
 	}
 
 	// Mode1 携带的 BuffSkill：客户端在角色包里读到 0 会把已登记的强化选择清空，
@@ -1800,7 +1800,7 @@ public sealed partial class GameServer
 				(int, long, int, long, long, int) tuple = av.FirstOrDefault(((int Slot, long ItemId, int Period, long PurchasedAt, long Count, int Ability) a) => a.Slot == slot);
 				byte[]? avatarSock = tuple.Item2 > 0 ? CharStore.GetAvatarBagSocket(s.Selected,slot) : null;
 				byte[] body3 = ((tuple.Item2 > 0) ? Packets.AvatarRow168(slot, tuple.Item2, tuple.Item3, tuple.Item4, tuple.Item6, now, avatarSock) : Packets.AvatarRow168(slot, 0L, 3, 0L, 0, now));
-				await SendAsync(stream, s, 0, 14, body3, "op19-avatar14-delta");
+				await SendAsync(stream, s, 0, 14, AvatarTintRows.Bag(body3,CharStore.AvatarTints(s.Selected)), "op19-avatar14-delta");
 			}
 		}
 		if (outcome.WornChanged && (object)s.Selected != null)
@@ -2188,7 +2188,7 @@ public sealed partial class GameServer
 				avatarInventory.Remove(item2);
 				avatarInventory.Add((srcSlot, item2.Item2, item2.Item3, item2.Item4, item2.Item5, item2.Item6));
 			}
-			if ((object)_store.ApplyItemMove(s.Account, selected.Id, null, null, avatarInventory, null) == null)
+			if ((object)_store.MoveAvatarWithTint(selected,null,avatarInventory,null,srcSlot,dstSlot) == null)
 			{
 				return MoveFail("persist failed");
 			}
@@ -2311,7 +2311,7 @@ public sealed partial class GameServer
 			list.Add((wornSlot, (uint)item5.Item2));
 			wornAvatars.Add((wornSlot, item5.Item2, item5.Item3, item5.Item4, item5.Item6));
 		}
-		if ((object)_store.ApplyItemMove(s.Account, selected.Id, list, null, avatarInventory2, wornAvatars, wornSlot) == null)
+		if ((object)_store.MoveAvatarWithTint(selected,list,avatarInventory2,wornAvatars,bagSlot,CharStore.WornTint+wornSlot) == null)
 		{
 			return MoveFail("persist failed");
 		}
@@ -2535,6 +2535,7 @@ public sealed partial class GameServer
 		await SendAsync(stream, s, 0, 13, AccountCargo13(s), "town-item13-c12");
         await SendEpicStateAsync(stream,s);
         await RestoreSixAsync(stream,s);
+        await RestoreTransferPanelsAsync(stream,s);
 		var common45 = Packets.CommonInventory45(s.Selected);
 		s.LastCommonInventory45 = common45;
 		await SendAsync(stream, s, 0, 13, common45, "town-item13-c45");
@@ -2671,6 +2672,12 @@ public sealed partial class GameServer
         if((op is 16 or 39 or 654) && await RouteRaidLinkAsync(s,op,body))return;
         if(await RouteSpecialPartyAsync(stream,s,remote,op,body))return;
         if(op==16 && await RouteStoryEntryAsync(stream,s,remote,body))return;
+        if(op is 21 or 707 or 885 && await TryTerraniumAsync(stream,s,op,body))return;
+        if(op is 1803 or 1804 or 874 or 1902 or 1903 or 1908 or 1561 or 1857 or 490 or 806 or 1718 or 1810)
+        {
+            await HandleTransferFeatureAsync(stream,s,op,body);
+            return;
+        }
         if(op==707 && CurrentPlayer(s) && body.Length==4){
             await SendShopUsageAsync(stream,s,BitConverter.ToUInt32(body,0));return;
         }
@@ -3218,6 +3225,9 @@ public sealed partial class GameServer
             s.AuctionSearchRequest = null;
 			s.AdventureBattle = null;
             s.PetRenameTarget=null;
+            s.LoadedEliteParty=null;
+            s.EliteOwner=0;
+            _terraniumWindows.Remove(s);
             s.Selected = s.Roster[num32];
             s.Season=null;
             s.DefenseStart=default;
@@ -4108,6 +4118,8 @@ public sealed partial class GameServer
 		case 37:
 		{
 			s.Phase = "Dungeon";
+                _terraniumWindows.Remove(s);
+                if(s.LoadedEliteParty!=null)RecordEliteEntry(s);
 			if (s.SpecialRunKind is 0 or 10 || s.SirocoChainQuest!=0) s.LoadedStoryRooms.Add(s.MapId);
             if(s.SpecialRunKind==8 && s.Ozma!=null && OzmaRun.IsOzmaDungeon(s.DungeonId))
                 await SyncOzmaMeterAsync(s,"enter");

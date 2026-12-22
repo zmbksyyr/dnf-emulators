@@ -7250,6 +7250,7 @@ public sealed partial class GameServer
         string account = s.Account!;
         var row0 = _store.FindCharacter(charId);
         if (row0 == null) { await SendAsync(stream, s, 1, 22, Packets.Fail(20), "sell-nochar"); return; }
+        if (row0.AccountId == account && await TrySellTerraniumAsync(stream,s,body,row0,items)) return;
         if (row0.AccountId != account || !CharStore.TryPrepareSale(row0, items, out var state, out var total, out var detail))
         { await SendAsync(stream, s, 1, 22, Packets.Fail(20), "sell-invalid"); return; }
         var after = _store.CommitSale(row0, state);

@@ -8,6 +8,8 @@ namespace FreshRoot;
 
 public sealed class GameSession
 {
+    internal EliteParty LoadedEliteParty;
+    internal int EliteOwner;
     internal (int Character,uint Serial)? PetRenameTarget;
     internal (int Character,byte List,ushort Slot,uint Item,long Until) LastLightRoll;
     internal (int Character,byte List,ushort Slot,uint Item,ushort Material,long Until) LastRemodel;
