@@ -117,8 +117,8 @@ internal static partial class AdventureStoreTests
                 new LocalAdventureExecutor(fixture.Store,rules,new LocalEntryExecutor(fixture.Store,
                     new LocalEntryTests.SyntheticTemplates()),()=>AdventureStoreTests.Start)));
             _module=new LocalEntryModule(fixture.Store,[],()=>10019);
-            Handlers=NativeFinishedModule.Routes(_module.Routes().Where(r=>r.Key.Opcode==143)
-                .Concat(LocalAdventureModule.Routes(rules)).Concat(LocalRaidModule.Routes()))
+            Handlers=LocalNativeGapModule.Routes(NativeFinishedModule.Routes(_module.Routes().Where(r=>r.Key.Opcode==143)
+                .Concat(LocalAdventureModule.Routes(rules)).Concat(LocalRaidModule.Routes())),fixture.Store)
                 .ToDictionary(r=>r.Key.Opcode,r=>r.Value);
             Context=new RouteContext(Session,(raw,_)=>
             {
@@ -139,8 +139,8 @@ internal static partial class AdventureStoreTests
             Frames.Clear();
             var raw=PacketCodec.EncodeGame(PacketDirection.ClientToServer,1,op,++Sequence,body);
             WirePacket Decode(byte[] data)=>PacketCodec.Decode(data,TransportKind.Game,PacketDirection.ClientToServer);
-            var probe=BodyProbes.For(op)!;
-            var packet=NativeGameCodec.LengthCandidates(raw).Select(Decode).FirstOrDefault(probe.Accepts)??Decode(raw);
+            var probe=BodyProbes.For(op);
+            var packet=probe is null?Decode(raw):NativeGameCodec.LengthCandidates(raw).Select(Decode).FirstOrDefault(probe.Accepts)??Decode(raw);
             var result=await Handlers[op].HandleAsync(packet,Context,default);
             if(order.Length==0)return;
             Check.True(Frames.Select(p=>p.Opcode).SequenceEqual(order),
@@ -183,6 +183,7 @@ internal static partial class AdventureStoreTests
             byte[] initialize=Convert.FromHexString("04000000000000000000000000000000");
             byte[] zero=[level,0,0,0,0,0,0,0,0,0,0,0];
             byte[] one=[(byte)(level-1),0,0,0,1,0,0,0,0,0,0,0];
+            byte[] full=[0,0,0,0,1,0,(byte)(level-1),0,0,0,0,0];
             Guid owner;
             await using(var client=new NativeAdventureClient(setup.Fixture,Rules))
             {
@@ -201,6 +202,15 @@ internal static partial class AdventureStoreTests
                 Check.Equal(7L,(long)Sql(setup,"SELECT json_extract(payload,'$.Season') FROM native_account_doc WHERE domain='adventure_arad'")!);
                 await client.Send(1795,apply,1795);
                 Check.Bytes(new byte[16],client.Frames.Single().Body);
+                if(level>1)
+                {
+                    // 第二项一次加到剩余点数用完，再多一级就拒绝。
+                    byte[] second=[1,0,0,0,(byte)(level-1),..new byte[11]],over=[2,0,0,0,1,..new byte[11]];
+                    await client.Send(1795,second,1878,1795);
+                    Check.Bytes(full,client.Frames[0].Body);
+                    Check.Bytes(Convert.FromHexString("01010000000000000000000000000000"),client.Frames[1].Body);
+                    await client.Send(1795,over,1795);
+                }
                 await client.Send(1795,initialize,1878,1795);
                 Check.Bytes(zero,client.Frames[0].Body);
                 Check.Bytes(Convert.FromHexString("01040000000000000000000000000000"),client.Frames[1].Body);
@@ -224,6 +234,67 @@ internal static partial class AdventureStoreTests
             Check.Equal(experience,(long)Sql(setup,"SELECT experience FROM native_adventure_account LIMIT 1")!);
             Check.Equal(7L,(long)Sql(setup,"SELECT json_extract(payload,'$.Season') FROM native_account_doc WHERE domain='adventure_arad'")!);
             Check.Equal(2L,(long)Sql(setup,"SELECT json_extract(payload,'$.Other.Nested[1]') FROM native_account_doc WHERE domain='adventure_arad'")!);
+        }
+        finally{NativeGameCodec.Enabled=previous;}
+    }
+
+    private static async Task NativeSquads()
+    {
+        var setup=await Create("native-squads",5000);
+        var grown=setup.Fixture.Account.Selected!;
+        await setup.Fixture.Save(grown with {Level=100,Gameplay=grown.Gameplay with
+            {Progression=grown.Gameplay.Progression with {GrowType=0x33}}},setup.Fixture.Assets);
+        var store=setup.Fixture.Store;
+        await store.ReleaseOwnerAsync(setup.Fixture.Account.OwnerGuid,default);
+        uint id=(uint)(long)Sql(setup,"SELECT id FROM character LIMIT 1")!;
+        bool previous=NativeGameCodec.Enabled;
+        try
+        {
+            NativeGameCodec.Enabled=true;
+            await using var client=new NativeAdventureClient(setup.Fixture,Rules);
+            await client.Start();
+            Check.True(await LocalNativeGapModule.SavedSquads(store,client.Context,default) is null);
+            var squad=new byte[531];
+            squad[0x0D]=2;squad[0x10]=1;squad[0x17]=1;
+            squad.AsSpan(0x23,16).Fill(0xFF);
+            await client.Send(1718,squad);
+            Check.Equal(((byte)0,(ushort)1762),(client.Frames.Single().Class,client.Frames.Single().Opcode));
+            Check.Bytes([1,..squad],client.Frames[0].Body);
+            var saved=await LocalNativeGapModule.SavedSquads(store,client.Context,default);
+            Check.Bytes([1,..squad],saved!);
+            // 重登后普通频道补一次 N1762，团本频道用它替换空编成。
+            Check.True(LocalRaidPackets.ReadyNotices(19,saved).Select(n=>n.Opcode).SequenceEqual(new ushort[]{1762}));
+            Check.Bytes(saved!,LocalRaidPackets.ReadyNotices(78,saved).Single(n=>n.Opcode==1762).Body);
+            var broken=(byte[])squad.Clone();broken[0x0D]=4;
+            await client.Send(1718,broken);
+            Check.Equal((byte)1,client.Frames.Single().Class);
+
+            await client.Send(1801,[1,..new byte[15]],13,13,1880,1882,1879,1883,1969,1970,1801);
+            var party=new byte[80];
+            party[0]=1;party[25]=7;party[41]=1;
+            BinaryPrimitives.WriteUInt32LittleEndian(party.AsSpan(45),id);
+            await client.Send(1798,party,1880,1882,1879,1883,1969,1970,1798);
+            Check.Bytes(party[..73],client.Frames[2].Body[77..150]);
+            Check.Bytes([1],client.Frames[^1].Body);
+            var battle=new byte[72];
+            battle[0]=1;battle[4]=1;battle[20]=1;
+            BinaryPrimitives.WriteUInt32LittleEndian(battle.AsSpan(24),id);
+            await client.Send(1793,battle,1793);
+            await client.Send(1793,battle,1793);
+            Check.Equal((byte)0,client.Frames[0].Body[0]);
+            await client.Send(1794,[2,..new byte[15]],13,1880,1882,1881,1331,1794);
+            Check.Equal(15,client.Frames[^1].Body.Length);
+            Check.Bytes(new byte[14],client.Frames[^1].Body[1..]);
+
+            // 收藏簿登记：应答里的名册行与随后的 N1331 相同，熟练度没有时为 0。
+            await client.Send(1469,[1,(byte)id,(byte)(id>>8),(byte)(id>>16),(byte)(id>>24),0,0x33]);
+            Check.True(client.Frames.Select(f=>(f.Class,f.Opcode)).SequenceEqual(new (byte,ushort)[]{(1,1469),(0,1331)}));
+            Check.Bytes([1,3,0,0,0,0,1,0,52,0,0,0],client.Frames[0].Body[..12]);
+            Check.Bytes(client.Frames[1].Body[90..142],client.Frames[0].Body[12..]);
+            Check.Bytes(new byte[4],client.Frames[0].Body[16..20]);
+            await client.Send(1468,[0,0x33,..new byte[14]],1468);
+            Check.Bytes([1,1,LocalChannelInformationPackets.ServerGroup,1,0,0,0,0,0,0,0,0,100,0,0,0],client.Frames[0].Body[..16]);
+            Check.Equal((ushort)3,BinaryPrimitives.ReadUInt16LittleEndian(client.Frames[0].Body.AsSpan(54)));
         }
         finally{NativeGameCodec.Enabled=previous;}
     }
@@ -264,45 +335,43 @@ internal static partial class AdventureStoreTests
                 Check.Equal(((byte)1,(ushort)433,seq),(frames[0].Class,frames[0].Opcode,frames[0].Sequence));
                 return frames[0].Body;
             }
-            void Candidate(byte[] body,ushort selector)
+            void Candidate(byte[] body)
             {
-                var template=Convert.FromHexString(NativeFinishedTemplates.FixedReplies[433]);
-                // 112 基线 + 13 个候选固定字节 + 6 字节 "GmTest" + 2 个尾部零；9 字节名字时即为 136。
-                Check.Equal(133,body.Length);
+                // 111 字节内容 + 13 个候选固定字节 + 6 字节 "GmTest"，补齐到 136。
+                Check.Equal(136,body.Length);
                 Check.Bytes([1,0],body[13..15]);
-                Check.Equal(selector,BinaryPrimitives.ReadUInt16LittleEndian(body.AsSpan(15)));
+                Check.Equal((ushort)LocalChannelInformationPackets.ServerGroup,BinaryPrimitives.ReadUInt16LittleEndian(body.AsSpan(15)));
                 Check.Equal(6u,BinaryPrimitives.ReadUInt32LittleEndian(body.AsSpan(17)));
                 Check.Bytes("GmTest"u8.ToArray(),body[21..27]);
                 Check.Equal(100u,BinaryPrimitives.ReadUInt32LittleEndian(body.AsSpan(27)));
                 Check.Bytes([0,3,3],body[31..34]);
-                Check.Bytes(template[15..112],body[34..131]);
-                Check.Bytes([0,0,0],body[130..133]);
+                Check.Bytes([1,..new byte[9],1,0xFF],body[34..46]);
             }
             await session.SubmitAsync(new LocalLoginCommand());
             Check.True(session.Snapshot.Get<LocalAccountSnapshot>()!.Selected is null);
             // 选角前 C433 读账号名册：100 级 GmTest 是唯一候选，与 3060 022507/00009 选角前即回 136 一致。
-            Candidate(await Info([6,1,2,3,4,5,6]),0);
+            Candidate(await Info([6,1,2,3,4,5,6]));
             // 空/全零请求仍回已证错误 7 的 8 字节拒绝，候选路径不改变拒绝形状。
             Check.Bytes([0,7,0,0,0,0,0,0],await Info([]));
             Check.Bytes([0,7,0,0,0,0,0,0],await Info(new byte[16]));
             await session.SubmitAsync(new LocalSelectCommand(0));
             Check.True(session.Snapshot.Get<LocalAccountSnapshot>()!.Selected is not null);
-            Candidate(await Info([6,1,2,3,4,5,6,0]),0);
-            // 候选只来自满级角色；有当前选角时优先选角，否则按名册顺序取第一名满级角色。
+            Candidate(await Info([6,1,2,3,4,5,6,0]));
+            // 候选只来自满级角色，每人一行，按名册顺序。
             var account=session.Snapshot.Get<LocalAccountSnapshot>()!;
             var first=account.Characters[0];
             var low=first with {Id=(ushort)(first.Id+1),StorageSlot=1,Name="低级角色",Level=22};
             var second=first with {Id=(ushort)(first.Id+2),StorageSlot=2,Name="满级二号",
                 Gameplay=first.Gameplay with {Progression=first.Gameplay.Progression with {GrowType=0x23}}};
             var roster=account with {Characters=[first,low,second],Selected=null};
-            var plain=NativeFinishedModule.ExpeditionCandidate(roster);
-            Check.True(plain is not null);
-            Check.Equal(((ushort)0,"GmTest"),(plain!.Selector,plain.Name));
-            var chosen=NativeFinishedModule.ExpeditionCandidate(roster with {Selected=second});
-            Check.True(chosen is not null);
-            Check.Equal(((ushort)2,"满级二号",(byte)3),(chosen!.Selector,chosen.Name,chosen.Grow));
-            Check.True(NativeFinishedModule.ExpeditionCandidate(account with {Characters=[low],Selected=null}) is null);
-            Check.True(NativeFinishedModule.ExpeditionCandidate(null) is null);
+            var both=LocalAdventureModule.ExpeditionInfo(roster,Start);
+            Check.Bytes([2,0],both[13..15]);
+            Check.True(both.AsSpan().IndexOf("GmTest"u8)==21);
+            Check.Bytes([8,0,0,0],both[36..40]);
+            Check.Bytes([100,0,0,0,0,3,3],both[48..55]);
+            Check.Bytes(both,LocalAdventureModule.ExpeditionInfo(roster with {Selected=second},Start));
+            Check.Bytes(LocalAdventureModule.ExpeditionInfo(null,Start),
+                LocalAdventureModule.ExpeditionInfo(account with {Characters=[low],Selected=null},Start));
         }
         finally{NativeGameCodec.Enabled=previous;}
     }

@@ -1,22 +1,17 @@
-using System.Buffers.Binary;
 using System.Text;
 
 namespace Serve100.Protocol;
 
-// C433 远征状态区域的待命候选行。3060 成功样本中只出现过满级角色，行内为：
-// U16 选角序号、U32 名字节数 + 名字字节、U32 等级、U8 职业、U8 成长分支（GrowType 低四位）、U8 状态。
-public sealed record LocalAdventureExpeditionCandidate(ushort Selector,string Name,uint Level,byte Job,byte Grow,byte Status=3);
+// C433 远征状态区域 0 的待命候选行：U16 服务器组、U32 名字节数 + 名字、U32 等级、U8 职业、U8 转职（GrowType 低四位）、U8 状态。
+// 成品服多次抓包里只列满级角色，两名满级角色就有两行，首字段都相同，和角色顺序无关。
+public sealed record LocalAdventureExpeditionCandidate(ushort ServerGroup,string Name,uint Level,byte Job,byte Grow,byte Status=3);
 
-// 3060 的 C433 成功回包有两种已证形状：112 字节（区域 0 无候选）和 136 字节（区域 0 多一名 22 字节候选）。
-// 136 字节对应 9 字节名字；候选行随名字长度变化（行 = 13 个固定字节 + 名字），其余布局不变：
-// 在区域 0 成员计数 0→1、追加候选行，并在七区域表末尾多出两个零字节；区域 1–6 的属性逐字节沿用基线模板。
-// 属性集合随样本不同而轮换，公式未证实，因此基线模板完全由调用方给出，不自行推导属性。
+// 应答：01、U8 区域数 7，然后每个区域为 U8 区域号、9 个零字节、U8 属性数、属性、U16 成员数、成员行。
+// 区域 0 是待命候选，没有属性；区域 1..6 的属性每天轮换。
 public static class LocalAdventureExpeditionPackets
 {
     public const ushort InfoOpcode=433;
-    public const int TemplateLength=112,SampleCandidateLength=136,CandidateFixedBytes=13,TrailingExtraBytes=2;
-    public const int MaximumNameBytes=30,MaximumLevel=100;
-    private const int AreaCountOffset=1,FirstCandidateOffset=15,FirstMemberCountOffset=13;
+    public const int AreaCount=6,MaximumNameBytes=30,MaximumLevel=100,MaximumCandidates=100;
     private static readonly Encoding Text=CreateEncoding();
     private static Encoding CreateEncoding()
     {
@@ -33,37 +28,26 @@ public static class LocalAdventureExpeditionPackets
         catch(EncoderFallbackException){return false;}
     }
 
-    /// <summary>
-    /// 把已证的 112 字节基线模板投影为带一名候选的 136 字节形状（9 字节名字；名字变长/变短时长度随之变化）。
-    /// 无候选时原样返回 112 字节模板副本。区域 0 的候选计数、候选行与末尾两个零字节是唯一变化，区域 1–6 原样保留。
-    /// </summary>
-    public static byte[] Info(ReadOnlySpan<byte> template,LocalAdventureExpeditionCandidate? candidate=null)
+    public static byte[] Info(IReadOnlyList<byte[]> attributes,IReadOnlyList<LocalAdventureExpeditionCandidate> candidates)
     {
-        if(template.Length!=TemplateLength||template[0]!=1||template[AreaCountOffset]!=7
-            ||BinaryPrimitives.ReadUInt16LittleEndian(template[FirstMemberCountOffset..])!=0)
-            throw new ProtocolException("Invalid expedition state template");
-        if(candidate is null)return template.ToArray();
-        var row=candidate;
-        if(row.Level is 0 or >MaximumLevel||row.Job>15||row.Grow>15||!CanName(row.Name))
-            throw new ProtocolException("Invalid expedition candidate");
-        byte[] name;
-        try{name=Text.GetBytes(row.Name);}
-        catch(EncoderFallbackException){throw new ProtocolException("Expedition candidate name cannot be encoded");}
-        int length=TemplateLength+CandidateFixedBytes+name.Length+TrailingExtraBytes;
-        var body=new byte[length];
-        // 成功字节、区域数、区域 0 的头/状态/起止时间/属性数沿用模板；成员计数由 0 改为 1。
-        template[..FirstCandidateOffset].CopyTo(body);
-        BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(FirstMemberCountOffset),1);
-        int at=FirstCandidateOffset;
-        BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(at),row.Selector);at+=2;
-        BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(at),(uint)name.Length);at+=4;
-        name.CopyTo(body.AsSpan(at));at+=name.Length;
-        BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(at),row.Level);at+=4;
-        body[at++]=row.Job;body[at++]=row.Grow;body[at++]=row.Status;
-        // 区域 1–6 连同模板末尾的一个零字节原样搬入；136 形状（9 字节名字）在其后还多两个零字节，
-        // 即尾部由 1 个零变成 3 个零（1 + 2×候选数）。
-        template[FirstCandidateOffset..].CopyTo(body.AsSpan(at));at+=TemplateLength-FirstCandidateOffset;
-        if(length-at!=TrailingExtraBytes)throw new InvalidOperationException("Expedition tail length drifted");
-        return body;
+        if(attributes.Count!=AreaCount||attributes.Any(row=>row.Length is 0 or >255)||candidates.Count>MaximumCandidates)
+            throw new ProtocolException("Invalid expedition state");
+        var writer=new PacketWriter(256).U8(1).U8(AreaCount+1).U8(0).Raw(new byte[9]).U8(0).U16((ushort)candidates.Count);
+        int length=15;
+        foreach(var row in candidates)
+        {
+            if(row.Level is 0 or >MaximumLevel||row.Job>15||row.Grow>15||!CanName(row.Name))
+                throw new ProtocolException("Invalid expedition candidate");
+            var name=Text.GetBytes(row.Name);
+            writer.U16(row.ServerGroup).Block(name).U32(row.Level).U8(row.Job).U8(row.Grow).U8(row.Status);
+            length+=13+name.Length;
+        }
+        for(int i=0;i<AreaCount;i++)
+        {
+            writer.U8((byte)(i+1)).Raw(new byte[9]).U8((byte)attributes[i].Length).Raw(attributes[i]).U16(0);
+            length+=13+attributes[i].Length;
+        }
+        // 原生应答按 8 字节对齐补零。
+        return writer.Raw(new byte[-length&7]).Bytes();
     }
 }

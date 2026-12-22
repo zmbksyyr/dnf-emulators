@@ -13,6 +13,7 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
     LocalDuelLobby? duelLobby=null) : IConnectionLifecycle, IDisposable
 {
     private readonly SemaphoreSlim _admission=new(1,1);
+    private ValueTask<byte[]?> SavedSquadsAsync(RouteContext context,CancellationToken token)=>LocalNativeGapModule.SavedSquads(store,context,token);
     private ValueTask EnterRaidAsync(RouteContext context)=>LocalRaidModule.EnterDirectoryAsync(store,context);
     private ValueTask LeaveRaidAsync(GameSession session,bool disconnect)=>LocalRaidModule.ExitDirectoryAsync(store,session,disconnect);
     private readonly byte[] _channelScript=channelScript;
@@ -622,7 +623,8 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                     if(context.Session.Snapshot.Get<LocalAssetsSnapshot>() is {} lockAssets)
                         await LocalItemProtectionModule.ReplayLocksAsync(context,packet.Sequence,lockAssets,token);
                     if(Serve100.Protocol.Native.NativeGameCodec.Enabled)
-                        foreach(var row in LocalRaidPackets.ReadyNotices(context.ChannelId))
+                        foreach(var row in LocalRaidPackets.ReadyNotices(context.ChannelId,
+                            await module.SavedSquadsAsync(context,token)))
                             await Notice(row.Opcode,row.Body);
                     // 团本频道的站位在频道状态里，等频道就绪后才加入在线世界；归队时先有它才能重建小队。
                     if(module._world!=null&&LocalPartyWorld.RaidChannel(context.ChannelId))

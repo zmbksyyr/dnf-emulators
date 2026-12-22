@@ -40,7 +40,7 @@ public static class LocalNativeGapModule
             (TitleQuestOpcode,new TitleQuest()),
             (RaidMovieOpcode,new RaidMovie()),
             (FameRefreshOpcode,new FameRefresh()),
-            (SquadSaveOpcode,new SquadSave()),
+            (SquadSaveOpcode,new SquadSave(store)),
             (1759,new AttendanceClaim()),
             (BookRegisterOpcode,new Book(store)),
             (BookRemoveOpcode,new Book(store))
@@ -89,9 +89,6 @@ public static class LocalNativeGapModule
         }
     }
 
-    // C1718 保存小队模式精锐角色（成品服 20261222-012611 #666/#667）：成品服只推 N1762 = 01 + 原包体回显，
-    // 不回 S1718，同时把编成写进 raid_squad 文档。本服的攻坚小队还不读这份编成，这里只按原样回显让界面完成保存。
-    // 客户端 1762 应答处理（IDA sub_140E13220）读 I32 类型 + I32 错误码弹失败提示，空包时按类型 1/码 14 拒绝。
     // C1759 回归活动签到领取，失败仍回原来的码 7。
     private sealed class AttendanceClaim:IFrameHandler
     {
@@ -99,21 +96,53 @@ public static class LocalNativeGapModule
             =>LocalSupportGiftModule.ClaimAttendance(packet,context,token);
     }
 
-    private sealed class SquadSave:IFrameHandler
+    // C1718 保存小队模式精锐角色（成品服 20261222-012611 #667/#668）：编成写进账号文档 raid_squad、角色文档
+    // raid_squad_write，只推 N1762（账号全部已保存的种类），不回 S1718。重登和进团本频道时再推一次。
+    // 本服的攻坚小队还不读这份编成。cls=1 的 1762（IDA sub_140E13220）读 I32 类型 + I32 错误码弹失败提示，这里固定类型 1/码 14。
+    private sealed class SquadSave(SqliteStateStore? store):IFrameHandler
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
-            if(packet.Body.Length<20||context.Session.Snapshot.Get<LocalAccountSnapshot>() is not {Selected:not null,Phase:LocalEntryPhase.TownReady})
+            byte[]? state=null;
+            string reason="Scene";
+            if(store is not null&&context.Session.Snapshot.Get<LocalAccountSnapshot>() is {Selected:not null,Phase:LocalEntryPhase.TownReady} account)
+                try
+                {
+                    var (kind,rows)=LocalRaidSquadPackets.Read(packet.Body);
+                    var saved=await store.WriteRaidSquadAsync(account,new(kind,[..rows.Select(row=>row is null?null
+                        :new LocalRaidSquadMember(row.CharacterId,[..row.Skills],row.IsEventApc,row.EventApcId))]),packet.Sequence,token);
+                    if(saved is {} squads)state=SquadState(squads);
+                    else reason="Character";
+                }
+                catch(Exception ex) when(ex is ProtocolException or LocalEntryPersistenceException or LocalEntryLeaseException or InvalidDataException)
+                {reason=ex.GetType().Name;}
+            if(state is null)
             {
                 var failure=new byte[8];
                 BinaryPrimitives.WriteInt32LittleEndian(failure,1);
                 BinaryPrimitives.WriteInt32LittleEndian(failure.AsSpan(4),14);
                 await Send(context,packet,1,SquadNoticeOpcode,failure,token);
-                return new("NativeSquadSaveRejected",$"length={packet.Body.Length}");
+                return new("NativeSquadSaveRejected",$"length={packet.Body.Length};{reason}");
             }
-            await Send(context,packet,0,SquadNoticeOpcode,[1,..packet.Body],token);
+            await Send(context,packet,0,SquadNoticeOpcode,state,token);
             return new("NativeSquadSaved",$"length={packet.Body.Length}");
         }
+    }
+
+    internal static byte[] SquadState(IEnumerable<LocalRaidSquad> squads)=>LocalRaidSquadPackets.State(squads.OrderBy(s=>s.Kind)
+        .Select(s=>(s.Kind,s.Members.Select(m=>m is null?null:new LocalRaidSquadRow(m.IsEventApc,m.EventApcId,
+            m.IsEventApc?0:checked((int)m.CharacterId),[..m.Skills])).ToArray())).ToArray());
+
+    /// <summary>已保存的小队编成 N1762；没有保存过时返回 null。读不出来只影响这份界面数据，不拦进城。</summary>
+    internal static async ValueTask<byte[]?> SavedSquads(object store,RouteContext context,CancellationToken token)
+    {
+        if(store is not ILocalRaidSquadStore source||context.Session.Snapshot.Get<LocalAccountSnapshot>() is not {Selected:not null} account)return null;
+        try
+        {
+            var squads=await source.ReadRaidSquadsAsync(account,token);
+            return squads.IsEmpty?null:SquadState(squads);
+        }
+        catch(Exception ex) when(ex is LocalEntryPersistenceException or LocalEntryLeaseException or InvalidDataException or ProtocolException){return null;}
     }
 
     // C409 是称号类任务（6501 起）的进度上报：u32 任务号 + u32 次数。本服不下发 N345 称号任务表，
@@ -146,7 +175,7 @@ public static class LocalNativeGapModule
 
     // 角色收藏簿。C1469：u8 1 + u32 角色号 + u8 职业 + u8 成长字节；C1470：u8 职业 + u8 成长字节。
     // 成长字节低 4 位是转职，高 4 位是觉醒；登记按 (职业,转职) 记一名角色。
-    // 登记成功回 01 + 固定 11 字节头 + 该角色的 52 字节名册行；解除回 01；两者之后都刷新 N1331。
+    // 登记成功回 01 + u32 3 + 三字节分组标记 {职业组,1,0} + u32 52 + 该角色的 52 字节名册行；分组标记只有职业 0 的样本。解除回 01；两者之后都刷新 N1331。
     private sealed class Book(SqliteStateStore? store):IFrameHandler
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
@@ -165,12 +194,12 @@ public static class LocalNativeGapModule
             catch(Exception ex) when(ex is LocalEntryPersistenceException or LocalEntryLeaseException or InvalidDataException)
             {return await Reject(ex.GetType().Name);}
             if(!saved)return await Reject("Character");
-            var (profile,_)=await LocalAdventureModule.Bootstrap(context.Session,token);
+            var (profile,_)=await LocalAdventureModule.Bootstrap(context,token);
             if(register)
             {
                 var row=profile.Length>0?LocalAdventurePackets.MemberRow(profile,job,branch):null;
                 if(row is null)return await Reject("Roster");
-                await Send(context,packet,1,BookRegisterOpcode,[1,3,0,0,0,0,1,0,52,0,0,0,..row],token);
+                await Send(context,packet,1,BookRegisterOpcode,[1,3,0,0,0,job,1,0,52,0,0,0,..row],token);
             }
             else await Send(context,packet,1,BookRemoveOpcode,[1],token);
             if(profile.Length>0)await Send(context,packet,0,LocalAdventurePackets.ProfileOpcode,profile,token);

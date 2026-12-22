@@ -4,7 +4,7 @@ using System.Text;
 namespace Serve100.Protocol;
 
 public sealed record LocalAdventureMember(uint Id,string Name,byte Job,byte Grow,byte Awakening,byte Level,
-    uint RegisteredId=0);
+    uint RegisteredId=0,uint Proficiency=0);
 public sealed record LocalAdventureView(string Name,uint Level,ulong Experience,IReadOnlyList<LocalAdventureMember> Members,
     ushort Actor,uint Created,uint Honor=0,uint Valor=0,uint Coins=0,IReadOnlyDictionary<uint,uint>? Purchases=null,
     ulong CapsuleExperience=0,uint CapsuleProgress=0,uint Days=0,byte Server=0);
@@ -38,26 +38,24 @@ public static class LocalAdventurePackets
         return (body[0],(byte)(body[1]&15),(byte)(body[1]>>4));
     }
 
-    // Only two 16-byte C1/1795 forms are accepted: stamina index 0 to level 1
-    // (00 00 00 00 01 + zeros) and initialize (04 + zeros). Other trait slots and levels are
-    // not supported because no successful sample exists for them.
-    public static int ReadTraits(ReadOnlySpan<byte> body)
+    // C1/1795：u32 能力序号（0..3，4 为初始化）+ u32 目标等级（绝对值），其余补零。
+    // 成品服样本：序号 0 直接到 6 级、序号 1 直接到 5 级都一次成功。
+    public static (int Index,int Level) ReadTraits(ReadOnlySpan<byte> body)
     {
-        if(body.Length!=16)throw new ProtocolException("Invalid adventure trait request length");
-        if(body.SequenceEqual(Convert.FromHexString("00000000010000000000000000000000")))return 1;
-        if(body.SequenceEqual(Convert.FromHexString("04000000000000000000000000000000")))return 4;
-        throw new ProtocolException("Unsupported adventure trait request");
+        if(body.Length!=16||body[8..].IndexOfAnyExcept((byte)0)>=0)throw new ProtocolException("Invalid adventure trait request length");
+        uint index=BinaryPrimitives.ReadUInt32LittleEndian(body),level=BinaryPrimitives.ReadUInt32LittleEndian(body[4..]);
+        if(index>4||index==4!=(level==0)||level>40)throw new ProtocolException("Unsupported adventure trait request");
+        return ((int)index,(int)level);
     }
 
-    // S1/1795 echoes success in byte 0 and the initialize kind in byte 1. The native failure
-    // shape is unknown; a zeroed 16-byte body keeps the success flag clear.
-    public static byte[] TraitsReply(int argument,bool success=true)
+    // S1/1795：01 + u32 能力序号。失败形状没有样本，回全零保持成功标志为 0。
+    public static byte[] TraitsReply(int index,bool success=true)
     {
-        if(!success)return new byte[16];
-        if(argument is not (1 or 4))throw new ProtocolException("Missing adventure trait reply data");
         var body=new byte[16];
+        if(!success)return body;
+        if(index is <0 or >4)throw new ProtocolException("Missing adventure trait reply data");
         body[0]=1;
-        if(argument==4)body[1]=4;
+        BinaryPrimitives.WriteInt32LittleEndian(body.AsSpan(1),index);
         return body;
     }
 
@@ -100,6 +98,13 @@ public static class LocalAdventurePackets
         BinaryPrimitives.WriteUInt32LittleEndian(block,view.Level);
         BinaryPrimitives.WriteUInt64LittleEndian(block.AsSpan(8),view.Experience);
         BinaryPrimitives.WriteUInt32LittleEndian(block.AsSpan(20),view.Days);
+        // 56..63：熟练度最高的角色的职业、转职和熟练度等级；没有任何熟练度时全 0。
+        if(view.Members.Where(m=>m.Proficiency>0).MaxBy(m=>m.Proficiency) is {} master)
+        {
+            block[56]=master.Job;
+            block[57]=master.Grow;
+            BinaryPrimitives.WriteUInt32LittleEndian(block.AsSpan(60),master.Proficiency);
+        }
         BinaryPrimitives.WriteUInt16LittleEndian(block.AsSpan(68),(ushort)view.Members.Count);
         for(int i=0;i<view.Members.Count;i++)
         {
@@ -109,7 +114,7 @@ public static class LocalAdventurePackets
             var row=block.AsSpan(72+i*MemberBytes,MemberBytes);
             row[0]=member.Job;
             row[1]=member.Grow;
-            BinaryPrimitives.WriteUInt32LittleEndian(row[4..],member.RegisteredId);
+            BinaryPrimitives.WriteUInt32LittleEndian(row[4..],member.Proficiency);
             Text.GetBytes(member.Name,row[12..42]);
             row[42]=view.Server;
             BinaryPrimitives.WriteUInt16LittleEndian(row[44..],member.Awakening);
@@ -168,9 +173,11 @@ public static class LocalAdventurePackets
             var member=members[i];
             if(member.Id==0||!CanList(member.Name))throw new ProtocolException("Invalid adventure candidate");
             var row=body.AsSpan(4+i*MemberBytes,MemberBytes);
-            BinaryPrimitives.WriteUInt32LittleEndian(row[8..],1);
+            BinaryPrimitives.WriteUInt32LittleEndian(row[4..],member.Proficiency);
+            BinaryPrimitives.WriteUInt32LittleEndian(row[8..],member.Level);
             BinaryPrimitives.WriteUInt32LittleEndian(row[12..],member.Id);
             Text.GetBytes(member.Name,row[20..50]);
+            BinaryPrimitives.WriteUInt16LittleEndian(row[50..],member.Awakening);
         }
         return body;
     }

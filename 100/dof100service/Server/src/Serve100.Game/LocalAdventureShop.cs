@@ -19,6 +19,20 @@ public static class LocalAdventureShop
 {
     public const uint Ruby=10316361;
 
+    // PVF adventurersystem2018.etc：[exp to get shop point] 15000000 1，[max shop point] 250。
+    public const long ValorExperience=15_000_000;
+    public const uint ValorLimit=250;
+
+    /// <summary>
+    /// 冒险团经验换骁勇结晶：从 CountedExperience 之后的新增经验每 1500 万得 1 个，余数留在 ValorRemainder。
+    /// 成品服存档 CountedExperience 3193146384 对应 212 个加余数 13146384，即从 0 开始累计；到上限后多出的不保留。
+    /// </summary>
+    public static (uint Valor,long Remainder) Accrue(uint valor,long remainder,long counted,long experience)
+    {
+        long total=checked(Math.Max(0,remainder)+Math.Max(0,experience-Math.Max(0,counted)));
+        return ((uint)Math.Min(ValorLimit,valor+total/ValorExperience),total%ValorExperience);
+    }
+
     public static (byte Shop,uint Template,int Count)? Read(ReadOnlySpan<byte> body)
     {
         // 原生请求按加密块补齐，第 9 字节之后必须全是 0。
