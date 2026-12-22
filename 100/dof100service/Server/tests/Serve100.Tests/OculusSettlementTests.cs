@@ -525,12 +525,13 @@ internal static partial class OculusSettlementTests
         var movie=await client.Request(1645,[1]);Check.Bytes([0],Only(movie,0,31).Body);Check.Equal(1,movie.Count);
         Check.Equal(0,(await client.Request(1645,[1])).Count);
         var result=await client.Request(46,PlayBody());Check.True(result.Select(frame=>(frame.Class,frame.Opcode)).SequenceEqual(new (byte,ushort)[]{(0,34),(0,37),(0,35),(0,36)}));
-        var reward=Only(result,0,35).Body;Check.Equal(spent?269:277,reward.Length);Check.Equal(spent?(byte)1:(byte)2,reward[159]);
-        if(spent)Check.Bytes(new byte[8],reward.AsSpan(160,8).ToArray());
+        var reward=Only(result,0,35).Body;Check.Equal(spent?269:285,reward.Length);Check.Equal(spent?(byte)1:(byte)3,reward[159]);
+        // 第一行固定留给金币，金币为 0 也在（魔界大战明文 N35 同样如此），奖励从第二行开始。
+        Check.Bytes(new byte[8],reward.AsSpan(160,8).ToArray());
         if(!spent)
         {
-            Check.Equal(500U,BinaryPrimitives.ReadUInt32LittleEndian(reward.AsSpan(160)));Check.Equal(3U,BinaryPrimitives.ReadUInt32LittleEndian(reward.AsSpan(164)));
-            Check.Equal(501U,BinaryPrimitives.ReadUInt32LittleEndian(reward.AsSpan(168)));Check.Equal(5U,BinaryPrimitives.ReadUInt32LittleEndian(reward.AsSpan(172)));
+            Check.Equal(500U,BinaryPrimitives.ReadUInt32LittleEndian(reward.AsSpan(168)));Check.Equal(3U,BinaryPrimitives.ReadUInt32LittleEndian(reward.AsSpan(172)));
+            Check.Equal(501U,BinaryPrimitives.ReadUInt32LittleEndian(reward.AsSpan(176)));Check.Equal(5U,BinaryPrimitives.ReadUInt32LittleEndian(reward.AsSpan(180)));
         }
         // The native [result board]0 state10 free-card input has no C70 guard.
         // Send the actual manual body immediately after N35; do not synthesize

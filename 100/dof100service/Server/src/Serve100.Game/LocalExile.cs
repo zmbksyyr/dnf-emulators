@@ -6,19 +6,24 @@ namespace Serve100.Game;
 
 /// <summary>一个模式的五张节点图，按资源顺序；类别固定为 0/0/0/1/2，[4] 是终图。CountDungeon 是 N537 次数组。</summary>
 public sealed record LocalExileMode(ushort Mode,byte Capacity,byte MinimumLevel,uint CountDungeon,ImmutableArray<LocalDungeonDefinition> Nodes,
-    LocalExileEntryRule Entry);
+    LocalExileEntryRule Entry)
+{
+    /// <summary>资源读不出来时为 null，只影响发奖。</summary>
+    public LocalExileRewards? Rewards {get;init;}
+}
 /// <summary>mtrangeofexile.cos 的 [play time]、[need fatigue]、[limit daily/weekly enter count]。</summary>
 public sealed record LocalExileEntryRule(int LimitSeconds,ushort Fatigue,byte Daily,byte Weekly);
 public readonly record struct LocalExileCounts(byte DailyUsed,byte WeeklyUsed)
 {
     private const string Prefix="exile-entry:";
+    public byte BossUsed {get;init;}
     // 三个模式共用同一份次数（推断：普通与单人共用 N537 次数组，N1947 也不分模式）。日界 6 点、周界周四，与其它周常一致。
     public static LocalExileCounts Read(LocalAssetsSnapshot assets,DateTimeOffset now)
     {
         var period=LocalOculusEntryRules.Periods(now);
         string week=$"{Prefix}{period.Week}:",day=$"{week}{period.Day}:";
         int Used(string prefix)=>assets.Receipts.Keys.Count(k=>k.StartsWith(prefix,StringComparison.Ordinal));
-        return new((byte)Math.Min(byte.MaxValue,Used(day)),(byte)Math.Min(byte.MaxValue,Used(week)));
+        return new((byte)Math.Min(byte.MaxValue,Used(day)),(byte)Math.Min(byte.MaxValue,Used(week))){BossUsed=LocalExileRewardRules.BossUsed(assets,now)};
     }
     public static string Key(Guid challenge,DateTimeOffset now)
     {
@@ -48,6 +53,9 @@ public sealed record LocalExileState(Guid Owner,long Epoch,ushort CharacterId,lo
     public uint ActiveDungeon {get;init;}
     // 从正式开打（倒计时结束）到终图清除的毫秒数，N1948 state3 带给结算界面。
     public int ClearMilliseconds {get;init;}
+    // 终图奖励已处理（发放、次数用完或背包放不下都算），Rewards 是结算界面要展示的内容。
+    public bool Rewarded {get;init;}
+    public ImmutableArray<LocalExileGrant> Rewards {get;init;}=[];
     public bool Current(LocalAccountSnapshot account,LocalChannelState? channel)=>Owner==account.OwnerGuid&&Epoch==account.Epoch
         &&CharacterId==account.Selected?.Id&&Generation==(channel?.SelectionGeneration??0);
     public bool Open(LocalExileNode node)=>node.Kind switch
@@ -80,6 +88,8 @@ public sealed record LocalExileSelectCommand(uint Dungeon) : SessionCommand;
 public sealed record LocalExileEnterCommand(uint Dungeon) : SessionCommand;
 public sealed record LocalExileClearedCommand : SessionCommand;
 public sealed record LocalExileMovieClosedCommand : SessionCommand;
+/// <summary>终图翻牌前发放本周奖励。</summary>
+public sealed record LocalExileRewardCommand : SessionCommand;
 public sealed record LocalExileCloseCommand : SessionCommand;
 
 public sealed record LocalExileOutcome(LocalAccountSnapshot Account,string Status,LocalExileState? State,LocalDungeonOutcome? Entry=null) : IModuleOutcome
@@ -87,7 +97,7 @@ public sealed record LocalExileOutcome(LocalAccountSnapshot Account,string Statu
     public bool Accepted=>Status is not ("Rejected" or "Unavailable");
     public string? Reason {get;init;}
     public bool FinalCleared {get;init;}
-    /// <summary>开始时扣了疲劳和次数才有值，随新角色状态一起提交。</summary>
+    /// <summary>开始时扣了疲劳和次数、或发了终图奖励才有值，随新角色状态一起提交。</summary>
     public LocalAssetsSnapshot? Assets {get;init;}
     public ImmutableArray<IModuleState> StateChanges
     {
@@ -106,7 +116,7 @@ public sealed record LocalExileOutcome(LocalAccountSnapshot Account,string Statu
 /// 这里只负责队伍、开始、选图/入场门控和节点清除记录，并在开始时一次扣除疲劳和次数。不跨断线保存，不发增益。
 /// </summary>
 public sealed class LocalExileExecutor(LocalExileRules? rules,ICommandExecutor inner,Func<DateTimeOffset>? clock=null,
-    Func<uint>? random=null,ILocalAssetsStore? store=null) : ICommandExecutor
+    Func<uint>? random=null,ILocalAssetsStore? store=null,ILocalItemTemplates? templates=null) : ICommandExecutor
 {
     private readonly Func<DateTimeOffset> _clock=clock??(()=>DateTimeOffset.UtcNow);
     private readonly Func<uint> _random=random??(()=>BitConverter.ToUInt32(RandomNumberGenerator.GetBytes(4)));
@@ -114,7 +124,7 @@ public sealed class LocalExileExecutor(LocalExileRules? rules,ICommandExecutor i
     public async ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
     {
         if(command is not (LocalExileCreateCommand or LocalExileStartCommand or LocalExileJoinCommand or LocalExileFollowCommand or LocalExileTickCommand or LocalExileSelectCommand
-            or LocalExileEnterCommand or LocalExileClearedCommand or LocalExileMovieClosedCommand or LocalExileCloseCommand))
+            or LocalExileEnterCommand or LocalExileClearedCommand or LocalExileMovieClosedCommand or LocalExileRewardCommand or LocalExileCloseCommand))
             return await inner.ExecuteAsync(command,context,token);
         var snapshot=context.Snapshot;
         var account=snapshot.Get<LocalAccountSnapshot>()??LocalAccountSnapshot.Empty(context.SessionId);
@@ -166,7 +176,7 @@ public sealed class LocalExileExecutor(LocalExileRules? rules,ICommandExecutor i
                 }
                 int at=0;
                 var nodes=state.Nodes.Select(n=>n.Kind==0?n with {Role=roles[at++],Cleared=false}:n with {Role=0,Cleared=false}).ToImmutableArray();
-                var started=state with {Phase=LocalExilePhase.Countdown,Nodes=nodes,Challenge=Guid.NewGuid(),ClearMilliseconds=0,
+                var started=state with {Phase=LocalExilePhase.Countdown,Nodes=nodes,Challenge=Guid.NewGuid(),ClearMilliseconds=0,Rewarded=false,Rewards=[],
                     StartedAtUnixMilliseconds=now.ToUnixTimeMilliseconds(),ActiveRun=Guid.Empty,ActiveDungeon=0};
                 return store is null?Done("Started",started):await Admit(started);
             }
@@ -177,7 +187,7 @@ public sealed class LocalExileExecutor(LocalExileRules? rules,ICommandExecutor i
                 if(current&&join.Commit&&state!.Challenge==join.Leader.Challenge)return Done("StartReplay",state);
                 if(dungeon.Phase!=LocalDungeonPhase.Idle||channel is not {Kind:LocalChannelKind.Town}||character.Gameplay.Progression.Hp==0)return Reject("Scene");
                 var joined=join.Leader with {Owner=account.OwnerGuid,Epoch=account.Epoch,CharacterId=character.Id,
-                    Generation=channel.SelectionGeneration,ActiveRun=Guid.Empty,ActiveDungeon=0};
+                    Generation=channel.SelectionGeneration,ActiveRun=Guid.Empty,ActiveDungeon=0,Rewarded=false,Rewards=[]};
                 if(!join.Commit)
                     return (store is null?null:Refusal(await Assets(),joined.Rule))is {} refusal?Reject(refusal):Done("Ready",state??joined with {Phase=LocalExilePhase.Recruiting});
                 return store is null?Done("Started",joined):await Admit(joined);
@@ -219,12 +229,16 @@ public sealed class LocalExileExecutor(LocalExileRules? rules,ICommandExecutor i
                 if(!current)return Reject("NoParty");
                 if(state!.Phase==LocalExilePhase.MovieClosed)return Done("MovieReplay",state);
                 return state.Phase==LocalExilePhase.FinalCleared?Done("MovieClosed",state with {Phase=LocalExilePhase.MovieClosed}):Reject("Phase");
+            case LocalExileRewardCommand:
+                if(!current)return Reject("NoParty");
+                if(state!.Rewarded)return Done("RewardReplay",state);
+                return state.Phase==LocalExilePhase.MovieClosed?await Reward(state):Reject("Phase");
             case LocalExileCloseCommand:
                 if(!current)return Reject("NoParty");
                 if(state!.ActiveRun!=Guid.Empty&&state.Phase is LocalExilePhase.Running)return Reject("NodeActive");
                 if(dungeon.Phase!=LocalDungeonPhase.Idle)return Reject("Scene");
                 return Done("Closed",state with {Phase=LocalExilePhase.Recruiting,Nodes=state.Nodes.Select(n=>n with {Role=0,Cleared=false}).ToImmutableArray(),
-                    Challenge=Guid.Empty,StartedAtUnixMilliseconds=0,ClearMilliseconds=0,ActiveRun=Guid.Empty,ActiveDungeon=0});
+                    Challenge=Guid.Empty,StartedAtUnixMilliseconds=0,ClearMilliseconds=0,ActiveRun=Guid.Empty,ActiveDungeon=0,Rewarded=false,Rewards=[]});
         }
         return Reject("Command");
 
@@ -252,6 +266,29 @@ public sealed class LocalExileExecutor(LocalExileRules? rules,ICommandExecutor i
         }
         async ValueTask<LocalAssetsSnapshot> Assets()
             =>snapshot.Get<LocalAssetsSnapshot>() is {} held&&held.Current(account)?held:await store!.ReadAssetsAsync(account,token);
+        async ValueTask<CommandEffect> Reward(LocalExileState before)
+        {
+            // 发不进背包也要让结算走完，否则玩家卡在终图；次数不扣，原因交给 Host 提示。
+            CommandEffect Empty(string? reason)=>new("LocalExile",new LocalExileOutcome(account,"Rewarded",before with {Rewarded=true}){Reason=reason});
+            if(store is null||templates is null||rules.Modes.GetValueOrDefault(before.Mode)?.Rewards is not {} rewards)return Empty(null);
+            try
+            {
+                var assets=await Assets();
+                if(LocalExileRewardRules.PlanClear(rewards,account,assets,before.Challenge,templates,_random,now) is not {} plan)return Empty(null);
+                var next=character with {Revision=checked(character.Revision+1)};
+                var write=await store.PrepareGameplayChangeAsync(account,assets,next,plan.Next,token);
+                try
+                {
+                    LocalPreparedGameplayProof.Validate(write,account,assets,next,plan.Next);
+                    var success=new CommandEffect("LocalExile",new LocalExileOutcome(write.ProposedAccount,"Rewarded",
+                        before with {Rewarded=true,Rewards=plan.Cards}){Assets=write.ProposedAssets});
+                    return new("LocalExile",Prepared:new LocalDungeonPreparedEffect(write,success,Empty("Persistence")));
+                }
+                catch{write.Dispose();throw;}
+            }
+            catch(InvalidDataException ex){return Empty(ex.Message);}
+            catch(LocalEntryPersistenceException ex){return Empty(ex.Phase);}
+        }
         // 疲劳和次数同一个事务提交；任何一步失败都不开始，也不扣。
         async ValueTask<CommandEffect> Admit(LocalExileState started)
         {

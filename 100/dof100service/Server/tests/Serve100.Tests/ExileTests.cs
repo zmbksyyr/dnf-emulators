@@ -16,6 +16,8 @@ internal static class ExileTests
         yield return("Exile start charges fatigue and one entry in a single commit and stops at the daily, weekly and fatigue limits",Admission);
         yield return("Exile member joins the leader's run and follows into the same map with an own run",Members);
         yield return("Exile node left without a clear is released and can be selected again",Released);
+        yield return("Exile reward tables read the doubled base pool, talisman row, weekly limits and boss box",RewardTables);
+        yield return("Exile final boss drops once a week, clear cards are granted once a week, a missed drop goes to the bag",RewardFlow);
     }
 
     private static Task SnapshotVector()
@@ -143,6 +145,142 @@ internal static class ExileTests
         Check.Equal("WeeklyLimit",(await Start(30)).Reason);
         now=now.AddDays(5);
         Check.Equal(new LocalExileCounts(1,1),(await Start(30)).State!.Counts);
+    }
+
+    private const string Special="[dungeon special reward add]\n[dungeon]\n100002668 0 1 1\n101 0 4 700 0 1\n102 0 4 300 0 1\n109 1 4 10000 0 1 1\n108 4 4 10000 0 1\n"
+        +"10317434 5 4 8000 0 6\n10317434 5 4 2000 0 8\n[/dungeon]\n[/dungeon special reward add]\n[double reward dungeon list]\n100000007 100002668\n[/double reward dungeon list]\n";
+    private static string Box(uint id)
+    {
+        string Etc(string row)=>$"[etc]\n{row}\n[/etc]\n";
+        return "[booster info]\n"+id switch
+        {
+            101=>Etc("1 201 1000 17")+Etc("1 202 500 1 203 500 1"),
+            102=>Etc("1 201 1000 17"),
+            Serve100.Infrastructure.Resources.LocalExileCatalog.BossBox=>Etc("1 10318063 7000 1 10318064 3000 1"),
+            10318063=>Etc("1 10318061 1000 16"),
+            10318064=>Etc("1 10318061 1000 16")+Etc("1 10317422 1000 5"),
+            _=>throw new KeyNotFoundException()
+        }+"[/booster info]\n";
+    }
+    private static string Text(IEnumerable<LocalExileGrant> items)=>string.Join(' ',items.Select(i=>$"{i.Item}x{i.Count}"));
+    private static LocalExileRewards Table(string special=Special)=>Serve100.Infrastructure.Resources.LocalExileCatalog.ParseRewards(special,100002668,1,Box);
+    private static Task RewardTables()
+    {
+        var table=Table();
+        Check.Equal(((byte)2,(byte)1,(byte)1,64),(table.Rounds,table.CardLimit,table.BossLimit,table.Hash.Length));
+        // 网吧牌（1）和活动牌（4）不进基础牌；会过期的 10318061 换成永久版。
+        Check.Equal("201,202,203,10317422,10317433,10317434",string.Join(',',table.Items.Order()));
+        Queue<uint> draws=new([0,0,999,700,0,8000]);
+        Check.Equal("201x17 203x1 201x17 10317434x8",Text(table.RollCards(draws.Dequeue)));Check.Equal(0,draws.Count);
+        Check.Equal("10317433x16",Text(table.RollBoss(()=>0)));
+        Check.Equal("10317433x16 10317422x5",Text(table.RollBoss(()=>7000)));
+        Check.Equal((byte)1,Table(Special.Replace("100000007 100002668","100000007")).Rounds);
+        // 周期不再是每周、或礼盒格式变了：整张表不用。
+        Check.Throws<InvalidDataException>(()=>Table(Special.Replace("100002668 0 1 1","100002668 0 1 0")));
+        Check.Throws<KeyNotFoundException>(()=>Table(Special.Replace("102 0 4","103 0 4")));
+        return Task.CompletedTask;
+    }
+
+    private sealed class RewardTemplates:ILocalItemTemplates
+    {
+        public LocalItemTemplate? Get(uint template)=>new(template,LocalItemKind.Stackable,65,120,ushort.MaxValue,uint.MaxValue,0,1,ushort.MaxValue,new string('B',64));
+    }
+    private sealed class NoExperience:ILocalDungeonExperienceCatalog
+    {
+        public string Hash=>new('C',64);
+        public uint Reward(uint monsterLevel,uint playerLevel,uint type,decimal multiplier)=>0;
+    }
+    private static async Task RewardFlow()
+    {
+        var store=new Serve100.Infrastructure.Storage.SqliteStateStore(Path.Combine(Program.Work,"exile-"+Guid.NewGuid().ToString("N")+".sqlite"));
+        await store.InitializeLocalEntryAsync(default);
+        var clock=new Clock{Now=new(2026,12,24,12,0,0,TimeSpan.FromHours(8))};
+        var fixture=new Fixture().Rules;
+        var rules=new LocalExileRules(fixture.Modes.SetItem(6,fixture.Modes[6] with {Rewards=Table()}));
+        var templates=new RewardTemplates();
+        var quests=new LocalGameplayRulesTests.QuestCatalog([]);
+        await using var session=new GameSession(8,new EvildomWarTests.Seed(new LocalDungeonPickupExecutor(store,new LocalDungeonCombatExecutor(store,quests,
+            new LocalGameplayRulesTests.ProgressionCatalog(),new NoExperience(),new LocalExileExecutor(rules,new LocalDungeonSpecialRewardCountExecutor(store,
+                new NoSpecial(),new LocalEntryExecutor(store,new ReadyCharacters()),clock,exile:rules),()=>clock.Now,()=>7000,store,templates),
+            true,questItems:templates.Get,timeProvider:clock,exile:rules,exileRandom:()=>7000),clock)));
+        await session.SubmitAsync(new LocalLoginCommand());await session.SubmitAsync(new LocalListCommand());
+        await session.SubmitAsync(new LocalCreateCommand(0,"流放奖励"));
+        foreach(SessionCommand command in new SessionCommand[]{new LocalSelectCommand(0),new LocalTownSyncCommand(),new LocalTownSyncCommand()})await session.SubmitAsync(command);
+        LocalAccountSnapshot Account()=>session.Snapshot.Get<LocalAccountSnapshot>()!;
+        LocalDungeonState Run()=>session.Snapshot.Get<LocalDungeonState>()!;
+        async Task<T> Send<T>(SessionCommand command) where T:class=>(await session.SubmitAsync(command)).Outcome as T??throw new InvalidOperationException(command.ToString());
+        async Task<uint> Bag(uint item)=>(uint)LocalItemRules.All(await store.ReadAssetsAsync(Account(),default)).Where(i=>i.Template.TemplateId==item).Sum(i=>(long)i.Count);
+        async Task Final()
+        {
+            var a=Account();
+            await session.SubmitAsync(new EvildomWarTests.SeedCommand(LocalDungeonState.Empty));
+            await session.SubmitAsync(new EvildomWarTests.SeedCommand(new LocalExileState(a.OwnerGuid,a.Epoch,a.Selected!.Id,
+                session.Snapshot.Get<LocalChannelState>()?.SelectionGeneration??0,6,LocalExilePhase.Running,
+                rules.Modes[6].Nodes.Select((n,i)=>new LocalExileNode(n.Id,LocalExileRules.Kinds[i],0,i<4)).ToImmutableArray())
+                {Rule=new(3600,30,1,2),Challenge=Guid.NewGuid(),StartedAtUnixMilliseconds=clock.Now.ToUnixTimeMilliseconds()-10000}));
+            Check.Equal("Entered",(await Send<LocalExileOutcome>(new LocalExileEnterCommand(100002668))).Status);
+            await session.SubmitAsync(new EvildomWarTests.SeedCommand(Run() with {Phase=LocalDungeonPhase.Ready,InitializedRooms=ImmutableHashSet.Create(((byte)0,(byte)0))}));
+        }
+        async Task<LocalDungeonCombatOutcome> Kill()
+        {
+            var body=new byte[88];ushort actor=Run().ActorFirst,owner=Account().Selected!.Id;
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(body,actor);
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(4),owner);body[30]=1;body[^1]=0xA5;
+            return await Send<LocalDungeonCombatOutcome>(new LocalDungeonDeathCommand(actor,owner,body.ToImmutableArray()));
+        }
+        async Task<LocalExileOutcome> Reward()
+        {
+            Check.Equal("NodeCleared",(await Send<LocalExileOutcome>(new LocalExileClearedCommand())).Status);
+            Check.Equal("Rejected",(await Send<LocalExileOutcome>(new LocalExileRewardCommand())).Status);
+            Check.Equal("MovieClosed",(await Send<LocalExileOutcome>(new LocalExileMovieClosedCommand())).Status);
+            return await Send<LocalExileOutcome>(new LocalExileRewardCommand());
+        }
+        async Task<string> Remaining()=>string.Join(' ',(await Send<LocalDungeonSpecialRewardCountOutcome>(new LocalDungeonSpecialRewardCountCommand())).ExileRows
+            .Select(r=>$"{r.Dungeon}:{r.Remaining}"));
+
+        Check.Equal("100002668:1",await Remaining());
+        await Final();
+        var kill=await Kill();
+        Check.Equal(LocalDungeonCombatStatus.Accepted,kill.Result);
+        // 地面最多 16 个，留 3 个给材料：每堆 2 个。
+        Check.Equal("2,2,2,2,2,2,2,2 2,2,1",string.Join(' ',kill.Drops.GroupBy(d=>d.Reward.Template!.TemplateId).OrderByDescending(g=>g.Key).Select(g=>string.Join(',',g.Select(d=>d.Reward.ItemCount)))));
+        Check.Equal(64,kill.DropRuleHash.Length);
+        // 掉落收据能按原样读回，拾取入包；重复上报不重抽。
+        LocalDungeonCombatRules.ReadCommittedDeath(Account(),session.Snapshot.Get<LocalAssetsSnapshot>()!,Run(),Run().Room!,Run().ActorFirst);
+        Check.Equal(LocalDungeonCombatStatus.Replay,(await Kill()).Result);
+        var body=new byte[20];System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(body,kill.Drops[0].ObjectKey);
+        Check.Equal(LocalDungeonPickupStatus.Accepted,(await Send<LocalDungeonPickupOutcome>(new LocalDungeonPickupCommand(kill.Drops[0].ObjectKey,body.ToImmutableArray()))).Result);
+        Check.Equal(2U,await Bag(10317433));
+        var first=await Reward();
+        // 随机源固定 7000：两轮都落在第一种牌，护石落在 6 个。
+        Check.Equal("Rewarded",first.Status);Check.Equal("201x17 202x1 201x17 202x1 10317434x6",Text(first.State!.Rewards));Check.True(first.Reason is null);
+        Check.Equal((34U,2U,6U,2U),(await Bag(201),await Bag(202),await Bag(10317434),await Bag(10317433)));
+        Check.Equal("RewardReplay",(await Send<LocalExileOutcome>(new LocalExileRewardCommand())).Status);Check.Equal(34U,await Bag(201));
+        Check.Equal("100002668:0",await Remaining());
+        var counts=LocalExileCounts.Read(await store.ReadAssetsAsync(Account(),default),clock.Now);Check.Equal((byte)1,counts.BossUsed);
+
+        // 同一周第二场：都不再给，结算照常走完。
+        clock.Now=clock.Now.AddDays(1);await Final();
+        Check.True((await Kill()).Drops.IsEmpty);
+        var second=await Reward();
+        Check.Equal("Rewarded",second.Status);Check.True(second.State!.Rewards.IsEmpty);Check.True(second.Reason is null);Check.Equal(34U,await Bag(201));
+
+        // 下周：Boss 由客户端过场移除、没有掉落时，和翻牌一起进背包。
+        clock.Now=clock.Now.AddDays(6);await Final();
+        await session.SubmitAsync(new EvildomWarTests.SeedCommand(Run() with {DungeonCleared=true}));
+        var missed=await Reward();
+        Check.Equal("201x17 202x1 201x17 202x1 10317434x6 10317433x16 10317422x5",Text(missed.State!.Rewards));
+        Check.Equal((18U,5U,68U),(await Bag(10317433),await Bag(10317422),await Bag(201)));
+        Check.Equal("100002668:0",await Remaining());
+        Check.Bytes(Convert.FromHexString("03"+"7DE2F50500"+"82E2F50501"+"6CEBF50500"),
+            LocalDungeonSpecialRewardPackets.Remaining([(100000381,0),(100000386,1),(100002668,0)]));
+    }
+    private sealed class Clock:TimeProvider
+    {public DateTimeOffset Now;public override DateTimeOffset GetUtcNow()=>Now;}
+    private sealed class NoSpecial:ILocalDungeonSpecialRewardCatalog
+    {
+        public byte GhentDailyLimit=>0;
+        public LocalDungeonSpecialRewardPlan? Plan(LocalAccountSnapshot account,LocalAssetsSnapshot assets,LocalDungeonState run,DateTimeOffset now)=>null;
     }
 
     private sealed class ReadyCharacters:ILocalCharacterTemplates

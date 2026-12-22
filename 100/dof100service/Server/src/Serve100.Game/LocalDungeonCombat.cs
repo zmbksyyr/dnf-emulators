@@ -783,7 +783,8 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
     ILocalAwakeningMaterialDropCatalog? materialDrops=null,ILocalOculusCatalog? oculus=null,
     TimeProvider? timeProvider=null,Func<uint,uint>? oculusRandom=null,ILocalOculusBossEquipmentCatalog? oculusEquipment=null,Func<long>? clock=null,
     bool legacyOculusRewards=true,bool enableServerQuestDropRolls=true,bool nativeDropOnly=false,
-    ILocalDungeonObjectDropCatalog? objectDrops=null,ILocalPetGrowthCatalog? petGrowth=null) : ICommandExecutor
+    ILocalDungeonObjectDropCatalog? objectDrops=null,ILocalPetGrowthCatalog? petGrowth=null,
+    LocalExileRules? exile=null,Func<uint>? exileRandom=null) : ICommandExecutor
 {
     private readonly TimeProvider _time=timeProvider??TimeProvider.System;
     public async ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
@@ -1143,6 +1144,15 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
         if(dropPlan.Luck is {} luckProof&&(luckProof.Before!=character.Gameplay.Progression.LuckPoints||luckProof.CharacterLevel!=character.Level))
             return Result(LocalDungeonCombatStatus.Rejected,actor,"Luck plan differs from the current character");
         ImmutableArray<LocalDungeonDropReward> rewards=dropPlan.Rewards;
+        // 流放终图的每周掉落并进普通前缀，后面的材料段证明按合并后的哈希冻结。
+        var exileDrop=removal||companion!=0?null:LocalExileRewardRules.PlanDrop(exile,context.Snapshot.Get<LocalExileState>(),account,
+            context.Snapshot.Get<LocalChannelState>(),assets,run,room,monster,rewards.Length,questItems??(_=>null),
+            exileRandom??(()=>(uint)Random.Shared.NextInt64(1L<<32)),_time.GetUtcNow());
+        if(exileDrop is not null)
+        {
+            rewards=rewards.AddRange(exileDrop.Rewards);
+            dropHash=LocalAwakeningMaterialDropRules.CombineHash(dropHash,exileDrop.Hash);
+        }
         LocalAwakeningMaterialDropProof? materialProof=null;
         if(materialEligible)
         {
@@ -1258,6 +1268,7 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
             if(clear&&run.Definition.Abaddon)
                 (nextCharacter,nextAssets,abaddonMailId)=LocalAbaddonMailRules.Floor(nextCharacter,nextAssets,nextRun,key,_time.GetUtcNow());
             nextAssets=LocalOculusBossDropRules.Attach(nextAssets,key,bossDrop?.Proof);
+            if(exileDrop is not null)nextAssets=nextAssets with {Receipts=nextAssets.Receipts.Add(exileDrop.Receipt.Key,exileDrop.Receipt)};
             nextAssets=LocalDungeonFirstHuntRules.Attach(nextAssets,key,firstHunt);
             if(dungeonClear&&run.Gate==LocalSirocoRun.Gate)
                 (ozma,nextCharacter,nextAssets,ozmaMailId)=LocalSirocoRun.Complete(context.Snapshot.Get<LocalRaidState>(),

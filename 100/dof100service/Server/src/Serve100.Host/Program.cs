@@ -245,7 +245,8 @@ public static class Program
                 builder.Services.AddSingleton(sp=>new Lazy<LocalWeiyangRules?>(()=>LocalWeiyangCatalog.Load(sp.GetRequiredService<PvfResourceProvider>())));
                 builder.Services.AddSingleton(sp=>new Lazy<LocalEvildomWarRules?>(()=>LocalEvildomWarCatalog.Load(sp.GetRequiredService<PvfResourceProvider>(),
                     sp.GetRequiredService<LocalPvfItemTemplates>())));
-                builder.Services.AddSingleton(sp=>new Lazy<LocalExileRules?>(()=>LocalExileCatalog.Load(sp.GetRequiredService<PvfResourceProvider>())));
+                builder.Services.AddSingleton(sp=>new Lazy<LocalExileRules?>(()=>LocalExileCatalog.Load(sp.GetRequiredService<PvfResourceProvider>(),
+                    sp.GetRequiredService<LocalPvfItemTemplates>())));
                 builder.Services.AddSingleton(sp=>new Lazy<LocalBlackCrowRules?>(()=>LocalBlackCrowCatalog.Load(sp.GetRequiredService<PvfResourceProvider>())));
                 builder.Services.AddSingleton<ILocalTeleportCatalog>(sp=>sp.GetRequiredService<LocalPvfItemTemplates>().Teleports);
                 builder.Services.AddSingleton(sp=>new LocalFateCatalog(sp.GetRequiredService<PvfResourceProvider>()));
@@ -576,13 +577,15 @@ public static class Program
                 id=>{expertTemplates.PrepareGm(id);return expertTemplates.GetGm(id);},services.GetRequiredService<LocalCommerceCatalog>().RequireDisassembly,executor);
             executor=new LocalEvildomWarExecutor(services.GetRequiredService<Lazy<LocalEvildomWarRules?>>().Value,executor,
                 store:assets,templates:services.GetRequiredService<ILocalItemTemplates>());
-            executor=new LocalExileExecutor(services.GetRequiredService<Lazy<LocalExileRules?>>().Value,executor,store:assets);
+            executor=new LocalExileExecutor(services.GetRequiredService<Lazy<LocalExileRules?>>().Value,executor,store:assets,
+                templates:services.GetRequiredService<ILocalItemTemplates>());
             executor=new LocalDungeonCombatExecutor(assets,quests,progression,services.GetRequiredService<ILocalDungeonExperienceCatalog>(),
                 executor,true,services.GetRequiredService<ILocalDungeonDropCatalog>(),services.GetRequiredService<ILocalSkillCatalog>(),services.GetRequiredService<ILocalItemTemplates>().Get,
                 materialDrops:services.GetRequiredService<ILocalAwakeningMaterialDropCatalog>(),oculus:services.GetRequiredService<ILocalOculusCatalog>(),
                 oculusEquipment:services.GetRequiredService<ILocalOculusBossEquipmentCatalog>(),legacyOculusRewards:true,
                 enableServerQuestDropRolls:true,nativeDropOnly:false,
-                objectDrops:services.GetRequiredService<ILocalDungeonObjectDropCatalog>());
+                objectDrops:services.GetRequiredService<ILocalDungeonObjectDropCatalog>(),
+                exile:services.GetRequiredService<Lazy<LocalExileRules?>>().Value);
             executor=new LocalDungeonPickupExecutor(assets,executor);
         }
         executor=new LocalAssetsExecutor(assets,executor,services.GetRequiredService<ILocalItemTemplates>(),services.GetRequiredService<LocalInventorySortCatalog>());
@@ -678,7 +681,7 @@ public static class Program
             new LocalSemiRaidLobbyExecutor(services.GetRequiredService<ILocalEntryStore>(),services.GetRequiredService<ILocalTownRoutes>(),executor));
         if(delegatedCombat)executor=new LocalTournamentExitExecutor(assets,new LocalTournamentExecutor(assets,services.GetRequiredService<ILocalItemTemplates>(),executor));
         if(delegatedCombat)executor=new LocalDungeonSpecialRewardCountExecutor(assets,services.GetRequiredService<ILocalDungeonSpecialRewardCatalog>(),executor,
-            oculusRewards:services.GetRequiredService<ILocalOculusRewardCatalog>());
+            oculusRewards:services.GetRequiredService<ILocalOculusRewardCatalog>(),exile:services.GetRequiredService<Lazy<LocalExileRules?>>().Value);
         if(delegatedCombat)executor=new LocalRubyTreasureExecutor(assets,services.GetRequiredService<ILocalDungeonCatalog>(),services.GetRequiredService<ILocalItemTemplates>(),
             services.GetRequiredService<ILocalTownRoutes>(),executor);
         executor=GmExecutor(services,executor,delegatedCombat);
