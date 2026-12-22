@@ -10,6 +10,7 @@ internal static class EvildomWarTests
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
         yield return("Evildom clear reward commits once to SQLite and never half grants",RewardStorage);
+        yield return("Evildom member joins the leader's war and follows into the same map",Members);
         yield return("Evildom reward table draws each card kind once by weight",RewardTable);
         yield return("Evildom N1659 keeps state, subtype, seconds and complete five-row snapshot",SnapshotVector);
         yield return("Evildom N1661 writes elapsed time, member slots and thirteen-byte reward rows",ResultVector);
@@ -158,6 +159,23 @@ internal static class EvildomWarTests
     {
         public ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
             =>throw new InvalidOperationException("Evildom tests must not reach the inner executor");
+    }
+
+    private static async Task Members()
+    {
+        var leader=new Fixture();var member=new Fixture();
+        await leader.Submit(new LocalEvildomWarCreateCommand(6,1));await leader.Submit(new LocalEvildomWarStartCommand());
+        leader.Now=member.Now=leader.Now.AddSeconds(6);await leader.Submit(new LocalEvildomWarTickCommand());
+        Check.Equal("Started",(await member.Submit(new LocalEvildomWarJoinCommand(leader.State!,true))).Status);
+        var node=leader.State!.Nodes[1].Dungeon;
+        Check.True((await leader.Submit(new LocalEvildomWarEnterCommand(node))).Accepted);
+        var followed=await member.Submit(new LocalEvildomWarFollowCommand(leader.State!,new(leader.Run!,2,[1,2])));
+        Check.True(followed.Accepted&&followed.Entry is not null);
+        Check.Equal((node,leader.Run!.Seed,(byte)2),(member.Run!.Definition!.Id,member.Run.Seed,member.Run.PartyMemberCount));
+        // 已经在图里时不会被重复带进去。
+        Check.True(!(await member.Submit(new LocalEvildomWarFollowCommand(leader.State!,new(leader.Run!,2,[1,2])))).Accepted);
+        foreach(var f in new[]{leader,member}){f.Clear();Check.True((await f.Submit(new LocalEvildomWarClearedCommand())).Accepted);f.Exit();}
+        Check.True(member.State!.Nodes.SequenceEqual(leader.State!.Nodes));
     }
 
     private static async Task Flow()

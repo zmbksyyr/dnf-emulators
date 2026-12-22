@@ -71,6 +71,10 @@ public sealed record LocalExileState(Guid Owner,long Epoch,ushort CharacterId,lo
 
 public sealed record LocalExileCreateCommand(ushort Mode,byte Capacity) : SessionCommand;
 public sealed record LocalExileStartCommand : SessionCommand;
+/// <summary>队员随队长开始：场次、节点和开始时间取自队长，疲劳和次数仍按自己的角色扣。Commit=false 只检查能否开始。</summary>
+public sealed record LocalExileJoinCommand(LocalExileState Leader,bool Commit) : SessionCommand;
+/// <summary>队员跟随队长进入节点图。</summary>
+public sealed record LocalExileFollowCommand(LocalExileState Leader,LocalPartyEntry Party) : SessionCommand;
 public sealed record LocalExileTickCommand : SessionCommand;
 public sealed record LocalExileSelectCommand(uint Dungeon) : SessionCommand;
 public sealed record LocalExileEnterCommand(uint Dungeon) : SessionCommand;
@@ -109,7 +113,7 @@ public sealed class LocalExileExecutor(LocalExileRules? rules,ICommandExecutor i
 
     public async ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
     {
-        if(command is not (LocalExileCreateCommand or LocalExileStartCommand or LocalExileTickCommand or LocalExileSelectCommand
+        if(command is not (LocalExileCreateCommand or LocalExileStartCommand or LocalExileJoinCommand or LocalExileFollowCommand or LocalExileTickCommand or LocalExileSelectCommand
             or LocalExileEnterCommand or LocalExileClearedCommand or LocalExileMovieClosedCommand or LocalExileCloseCommand))
             return await inner.ExecuteAsync(command,context,token);
         var snapshot=context.Snapshot;
@@ -166,6 +170,18 @@ public sealed class LocalExileExecutor(LocalExileRules? rules,ICommandExecutor i
                     StartedAtUnixMilliseconds=now.ToUnixTimeMilliseconds(),ActiveRun=Guid.Empty,ActiveDungeon=0};
                 return store is null?Done("Started",started):await Admit(started);
             }
+            case LocalExileJoinCommand join:
+            {
+                if(!rules.Modes.TryGetValue(join.Leader.Mode,out var mode))return Reject("Mode");
+                if(character.Level<mode.MinimumLevel||!character.Gameplay.Initialized)return Reject("Level");
+                if(current&&join.Commit&&state!.Challenge==join.Leader.Challenge)return Done("StartReplay",state);
+                if(dungeon.Phase!=LocalDungeonPhase.Idle||channel is not {Kind:LocalChannelKind.Town}||character.Gameplay.Progression.Hp==0)return Reject("Scene");
+                var joined=join.Leader with {Owner=account.OwnerGuid,Epoch=account.Epoch,CharacterId=character.Id,
+                    Generation=channel.SelectionGeneration,ActiveRun=Guid.Empty,ActiveDungeon=0};
+                if(!join.Commit)
+                    return (store is null?null:Refusal(await Assets(),joined.Rule))is {} refusal?Reject(refusal):Done("Ready",state??joined with {Phase=LocalExilePhase.Recruiting});
+                return store is null?Done("Started",joined):await Admit(joined);
+            }
             case LocalExileTickCommand:
                 return current?Done("Ticked",state):Reject("NoParty");
             case LocalExileSelectCommand select:
@@ -177,18 +193,15 @@ public sealed class LocalExileExecutor(LocalExileRules? rules,ICommandExecutor i
                 if(!current)return Reject("NoParty");
                 if(dungeon.Phase!=LocalDungeonPhase.Idle||!state!.Selectable(enter.Dungeon))return Reject("Node");
                 if(character.Gameplay.Progression.Hp==0)return Reject("Dead");
-                var definition=rules.Modes[state.Mode].Nodes.Single(n=>n.Id==enter.Dungeon);
-                uint seed=_random();
-                var actors=(snapshot.Get<LocalDungeonActorSpace>()??new(context.SessionId)).Reserve(context.SessionId,definition);
-                var run=new LocalDungeonState(context.SessionId,account.Epoch,character.Id,LocalDungeonPhase.Loading,
-                    LocalExileRules.Gate,[],definition,seed)
-                {
-                    RunId=Guid.NewGuid(),RequestedDungeon=definition.Id,Room=definition.Start,ActorFirst=actors.First,
-                    RewardLevel=character.Level,StartedAtTimestamp=Stopwatch.GetTimestamp(),
-                    Visited=ImmutableHashSet.Create((definition.Start.X,definition.Start.Y))
-                };
-                var entry=new LocalDungeonOutcome(LocalDungeonStatus.EntryStarted,account,run,true){ActorSpace=actors.Next};
-                return Done("Entered",state with {ActiveRun=run.RunId,ActiveDungeon=definition.Id},entry);
+                return Enter(state,enter.Dungeon,null);
+            }
+            case LocalExileFollowCommand follow:
+            {
+                if(!current||state!.Challenge!=follow.Leader.Challenge||state.Challenge==Guid.Empty)return Reject("Challenge");
+                if(dungeon.Phase!=LocalDungeonPhase.Idle||character.Gameplay.Progression.Hp==0||follow.Party.Leader.Definition is not {} map)return Reject("Scene");
+                // 节点进度以队长为准：中途撤退过的队员不会卡在自己的旧进度上。
+                state=state with {Nodes=follow.Leader.Nodes};
+                return state.Selectable(map.Id)?Enter(state,map.Id,follow.Party):Reject("Node");
             }
             case LocalExileClearedCommand:
             {
@@ -215,17 +228,36 @@ public sealed class LocalExileExecutor(LocalExileRules? rules,ICommandExecutor i
         }
         return Reject("Command");
 
+        CommandEffect Enter(LocalExileState before,uint target,LocalPartyEntry? party)
+        {
+            var definition=rules.Modes[before.Mode].Nodes.Single(n=>n.Id==target);
+            uint seed=party is null?_random():0;
+            var actors=(snapshot.Get<LocalDungeonActorSpace>()??new(context.SessionId)).Reserve(context.SessionId,definition);
+            var run=new LocalDungeonState(context.SessionId,account.Epoch,character.Id,LocalDungeonPhase.Loading,
+                LocalExileRules.Gate,[],definition,seed)
+            {
+                RunId=Guid.NewGuid(),RequestedDungeon=definition.Id,Room=definition.Start,ActorFirst=actors.First,
+                RewardLevel=character.Level,StartedAtTimestamp=Stopwatch.GetTimestamp(),
+                Visited=ImmutableHashSet.Create((definition.Start.X,definition.Start.Y))
+            };
+            if(party is not null)run=party.Share(run);
+            var entry=new LocalDungeonOutcome(LocalDungeonStatus.EntryStarted,account,run,true){ActorSpace=party is null?actors.Next:null};
+            return Done("Entered",before with {ActiveRun=run.RunId,ActiveDungeon=definition.Id},entry);
+        }
+        string? Refusal(LocalAssetsSnapshot assets,LocalExileEntryRule rule)
+        {
+            var counts=LocalExileCounts.Read(assets,now);
+            return counts.DailyUsed>=rule.Daily?"DailyLimit":counts.WeeklyUsed>=rule.Weekly?"WeeklyLimit"
+                :LocalProgressionRules.RefreshFatigue(character.Gameplay.Progression,now).Fatigue<rule.Fatigue?"Fatigue":null;
+        }
         async ValueTask<LocalAssetsSnapshot> Assets()
             =>snapshot.Get<LocalAssetsSnapshot>() is {} held&&held.Current(account)?held:await store!.ReadAssetsAsync(account,token);
         // 疲劳和次数同一个事务提交；任何一步失败都不开始，也不扣。
         async ValueTask<CommandEffect> Admit(LocalExileState started)
         {
             var assets=await Assets();
-            var counts=LocalExileCounts.Read(assets,now);
-            if(counts.DailyUsed>=started.Rule.Daily)return Reject("DailyLimit");
-            if(counts.WeeklyUsed>=started.Rule.Weekly)return Reject("WeeklyLimit");
+            if(Refusal(assets,started.Rule) is {} refusal)return Reject(refusal);
             var progress=LocalProgressionRules.RefreshFatigue(character.Gameplay.Progression,now);
-            if(progress.Fatigue<started.Rule.Fatigue)return Reject("Fatigue");
             try
             {
                 var charged=character with {Revision=checked(character.Revision+1),Gameplay=character.Gameplay with

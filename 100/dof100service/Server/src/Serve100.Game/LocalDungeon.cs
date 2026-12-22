@@ -362,6 +362,12 @@ public sealed record LocalDungeonLoadedCommand : SessionCommand;
 /// （同 115cn Cn115PartyRun：每名成员各持一份同源运行）。
 /// </summary>
 public sealed record LocalDungeonFollowCommand(LocalDungeonState Leader,byte PartyMemberCount,ImmutableHashSet<ushort> PartyActors) : SessionCommand;
+/// <summary>队长本局的种子、怪物编号段和全队名单。半团本队员按它建立同源副本，其余状态仍是自己的。</summary>
+public sealed record LocalPartyEntry(LocalDungeonState Leader,byte Count,ImmutableHashSet<ushort> Actors)
+{
+    public LocalDungeonState Share(LocalDungeonState own)=>own with {Seed=Leader.Seed,ActorFirst=Leader.ActorFirst,
+        PartyMemberCount=Count,PartyActors=Actors};
+}
 /// <summary>组队副本开始后回写队长本局的队员集合与人数（掉落表按人数选列、击杀归属按队员校验）。</summary>
 public sealed record LocalDungeonPartyRosterCommand(Guid RunId,byte PartyMemberCount,ImmutableHashSet<ushort> PartyActors) : SessionCommand;
 public sealed record LocalDungeonSceneControlCommand(byte State,byte Kind) : SessionCommand;
@@ -542,16 +548,17 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
             if(raid is not {Timer:{Running:true} timer}
                 ||(siroco?channel is not {Kind:LocalChannelKind.Siroco,Ready:true,Position:{Town:83,Area:2}}
                     :!raid.ValidOzma||channel is not {Kind:LocalChannelKind.Ozma,Ready:true,Position:{Town:98,Area:2}})
-                ||command is LocalDungeonSelectCommand or LocalDungeonEnterCommand
+                ||command is LocalDungeonSelectCommand or LocalDungeonEnterCommand or LocalDungeonFollowCommand
                     &&(timer.Elapsed(TimeProvider.System)>=raid.Limit||raid.Guide.RetryPending(DateTimeOffset.UtcNow))
                 ||!LocalRaid.Eligible(channel.Kind,character)
                 ||LocalRaid.EntryFlags(character).GetValueOrDefault(siroco?(ushort)12312:(ushort)12422)==0
                 ||!siroco&&!normalOzma&&catalog.OzmaGuideEntrance is not {Id:LocalOzmaGuide.Entrance}
-                ||command is LocalDungeonFollowCommand or LocalDungeonPartyRosterCommand
+                ||command is LocalDungeonFollowCommand f&&(f.Leader.Gate!=raid.Gate||f.Leader.Definition is not {} followMap
+                    ||!raid.Available(timer.Elapsed(TimeProvider.System)).Contains(followMap.Id))
                 ||command is LocalDungeonEnterCommand e&&(!e.NormalOptions||!raid.Available(timer.Elapsed(TimeProvider.System)).Contains(e.Dungeon)
                     ||(siroco?e.Difficulty!=2:normalOzma?e.Difficulty is not (0 or 4):e.Difficulty!=0)||e.ChallengeStage!=0||e.QuestHint!=0)
                 ||command is LocalDungeonSelectCommand {Target:>0} s&&!raid.Available(timer.Elapsed(TimeProvider.System)).Contains(s.Target)
-                ||command is not LocalDungeonSelectCommand&&(!current||run.Gate!=raid.Gate))
+                ||command is not (LocalDungeonSelectCommand or LocalDungeonFollowCommand)&&(!current||run.Gate!=raid.Gate))
                 return Result(LocalDungeonStatus.Rejected,run,reason:"Raid requires a running team and an unlocked map");
         }
         else if(command is LocalDungeonSelectCommand {Target:var targetId}&&LocalSirocoRun.IsMap(targetId)
@@ -995,8 +1002,14 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                 var lead=follow.Leader;
                 if(lead.Definition is not {} followDefinition||lead.Phase!=LocalDungeonPhase.Loading||lead.Room is null)
                     return Result(LocalDungeonStatus.Rejected,run,reason:"The leader run is not loading");
-                if(account.Phase!=LocalEntryPhase.TownReady||loading)
+                // 奥兹玛在副本里直接切到相邻地图：队长已通过切图条件，队员带着同一局的房间进度一起过去，倒地的先恢复。
+                bool switching=guide&&loading&&normalOzma
+                    &&team!.Guide.CanSwitch(run with {Death=null},followDefinition.Id,team.Timer!.Elapsed(TimeProvider.System));
+                if(account.Phase!=LocalEntryPhase.TownReady||loading&&!switching)
                     return Result(LocalDungeonStatus.Rejected,run,reason:"Party member is not ready in town");
+                if(switching&&run.Death is not null)
+                    character=character with {Gameplay=character.Gameplay with {Progression=character.Gameplay.Progression with
+                        {Hp=checked((uint)character.Stats.Get("hp_max")),Mp=checked((uint)character.Stats.Get("mp_max"))}}};
                 if(followDefinition.DiscoveredOrdinary&&(followDefinition.PartyLimit>0&&follow.PartyMemberCount>followDefinition.PartyLimit
                     ||!catalog.AvailableForCharacter(lead.Gate,character).Contains(followDefinition.Id)))
                     return Result(LocalDungeonStatus.Rejected,run,reason:"Party member does not meet the dungeon entrance conditions");
@@ -1007,7 +1020,8 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                 var followed=new LocalDungeonState(account.OwnerGuid,account.Epoch,character.Id,LocalDungeonPhase.Loading,lead.Gate,
                     [followDefinition.Id],followDefinition,lead.Seed)
                 {
-                    RunId=Guid.NewGuid(),RequestedDungeon=lead.RequestedDungeon,ActorFirst=lead.ActorFirst,RewardLevel=character.Level,
+                    // 团本小队共用副本编号，攻坚队按它只记一次通关；普通组队各自结算。
+                    RunId=guide?lead.RunId:Guid.NewGuid(),RequestedDungeon=lead.RequestedDungeon,ActorFirst=lead.ActorFirst,RewardLevel=character.Level,
                     PartyMemberCount=follow.PartyMemberCount,PartyActors=follow.PartyActors,StartedAtTimestamp=Stopwatch.GetTimestamp(),Room=followDefinition.Start,
                     Visited=ImmutableHashSet.Create((followDefinition.Start.X,followDefinition.Start.Y))
                 };

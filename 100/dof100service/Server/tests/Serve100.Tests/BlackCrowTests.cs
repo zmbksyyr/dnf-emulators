@@ -12,6 +12,7 @@ internal static class BlackCrowTests
         yield return("BlackCrow N2002 matches the captured clear and resume frames byte for byte",ProgressVector);
         yield return("BlackCrow N2003/N2004/N2005 and S1853 match the captured bodies",FixedVectors);
         yield return("BlackCrow run parks on leave, resumes the same room and settles after the movie",Flow);
+        yield return("BlackCrow party mode follows the leader but keeps each member's own revivals",Members);
         yield return("BlackCrow coin revivals stop at the resource limit and only count committed ones",Coins);
         yield return("BlackCrow warp edges allow only listed jumps",Warps);
         yield return("BlackCrow follow-up APC draw follows the resource weights",Weights);
@@ -51,7 +52,7 @@ internal static class BlackCrowTests
         public ImmutableDictionary<Type,IModuleState> Modules;
         public readonly LocalBlackCrowExecutor Executor;
         public readonly Inner Backend;
-        public Fixture()
+        public Fixture(LocalBlackCrowRules? rules=null)
         {
             var character=new LocalCharacter(1,0,"CROW",0,100,0,0,new(ImmutableDictionary<string,long>.Empty),38,0,0,0,0,0,"")
                 {Gameplay=LocalGameplayProfile.Empty with {Initialized=true,Progression=LocalProgressionState.Empty with {Hp=100}}};
@@ -59,7 +60,7 @@ internal static class BlackCrowTests
             Modules=ImmutableDictionary<Type,IModuleState>.Empty.Add(typeof(LocalAccountSnapshot),account)
                 .Add(typeof(LocalChannelState),new LocalChannelState(LocalChannelKind.Town){SelectionGeneration=2});
             Backend=new(account);
-            Executor=new(Rules,Backend,()=>Now,()=>12);
+            Executor=new(rules??Rules,Backend,()=>Now,()=>12);
         }
         public LocalBlackCrowState State=>(LocalBlackCrowState)Modules[typeof(LocalBlackCrowState)];
         public LocalDungeonState Run=>(LocalDungeonState)Modules[typeof(LocalDungeonState)];
@@ -101,6 +102,27 @@ internal static class BlackCrowTests
     }
     private static readonly LocalBlackCrowRules Rules=new(Dungeon(),2,[100u,300u],[900u],200,109070023,300,
         [new(109070020,10,2),new(109070021,30,2),new(109070023,0,2)]);
+
+    private static async Task Members()
+    {
+        using var resources=new Serve100.Infrastructure.Resources.PvfResourceProvider(
+            Path.Combine(Program.Root,"Data/Pvf/Script.pvf"),Path.Combine(Program.Root,"Data/Pvf/Client100Profile.json"));
+        var actual=Serve100.Infrastructure.Resources.LocalBlackCrowCatalog.Load(resources)!;
+        Check.Equal((LocalBlackCrowRules.DungeonId,LocalBlackCrowRules.SingleMode),(actual.Dungeon.Id,actual.Mode));
+        Check.Equal((LocalBlackCrowRules.PartyDungeonId,LocalBlackCrowRules.PartyMode),(actual.Party!.Dungeon.Id,actual.Party.Mode));
+        Check.True(actual.For(1) is null&&actual.For(0)==actual.Party);
+
+        var leader=new Fixture(actual);var member=new Fixture(actual);
+        Check.Equal("Created",(await leader.Crow(new LocalBlackCrowCreateCommand(0))).Status);
+        Check.Equal("Started",(await leader.Crow(new LocalBlackCrowStartCommand())).Status);
+        Check.Equal(LocalBlackCrowRules.PartyDungeonId,leader.Run.Definition!.Id);
+        Check.Equal("Ready",(await member.Crow(new LocalBlackCrowFollowCommand(leader.State,null))).Status);
+        member.Modules=member.Modules.Remove(typeof(LocalBlackCrowState));
+        Check.Equal("Started",(await member.Crow(new LocalBlackCrowFollowCommand(leader.State,new(leader.Run,2,[1,2])))).Status);
+        Check.Equal((leader.Run.Seed,(byte)2),(member.Run.Seed,member.Run.PartyMemberCount));
+        Check.Equal(leader.State.StartedAtUnixMilliseconds,member.State.StartedAtUnixMilliseconds);
+        Check.True(member.Run.RunId!=leader.Run.RunId&&member.State.ActiveRun==member.Run.RunId);
+    }
 
     private static async Task Flow()
     {

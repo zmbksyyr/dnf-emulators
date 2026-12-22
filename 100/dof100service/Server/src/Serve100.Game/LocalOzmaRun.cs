@@ -54,7 +54,7 @@ public sealed record LocalOzmaRun
     public bool CanSwitch(LocalDungeonState run,uint destination,int elapsed)
     {
         if(!Normal||run is not {Gate:LocalOzmaGuide.Gate,Phase:LocalDungeonPhase.Ready,DungeonCleared:false,
-            Definition:{} dungeon,Room:{} room,PartyMemberCount:1}||!Open(destination,elapsed))return false;
+            Definition:{} dungeon,Room:{} room}||!Open(destination,elapsed))return false;
         if(IsThrone(dungeon.Id))return destination is 100000608 or 100000609;
         if(run.Death is not null||!run.InitializedRooms.Contains((room.X,room.Y))
             ||room.Monsters.Any(m=>m.BlocksRoom)&&!run.ClearedRooms.Contains((room.X,room.Y)))return false;
@@ -95,6 +95,8 @@ public sealed record LocalOzmaRun
             throw new InvalidDataException("Ozma guide requires a committed terminal room");
         var elapsed=timer.Elapsed(time);
         var key=Key(run.RunId);
+        // 小队共用一个副本编号：队友先结算时，本人已经随攻坚队记过这次通关和奖励。
+        if(raid.Guide.LastRun==run.RunId&&assets.Receipts.ContainsKey(key))return (raid,character,assets,0);
         if(!raid.Guide.Open(map.Id,elapsed)||assets.Receipts.ContainsKey(key)
             ||raid.Guide.LastRun!=Guid.Empty&&!assets.Receipts.ContainsKey(Key(raid.Guide.LastRun)))
             throw new InvalidDataException("Ozma guide stage unavailable or already cleared");

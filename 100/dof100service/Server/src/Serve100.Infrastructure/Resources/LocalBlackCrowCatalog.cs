@@ -6,7 +6,7 @@ using Serve100.Game;
 namespace Serve100.Infrastructure.Resources;
 
 /// <summary>
-/// 从 PVF 读取黑鸦之境单人模式：地下城 100002663 第一套迷宫（成品服抓包走的那一套）、传送边、
+/// 从 PVF 读取黑鸦之境：单人 100002663 第一套迷宫（成品服抓包走的那一套）、四人普通 100000521 同一套布局、传送边、
 /// 暗黑骑士/追随者/可救援 APC 的地图与权重（etc/semiraid/blackpurgatory/blackpurgatory.etc）。
 /// </summary>
 public static class LocalBlackCrowCatalog
@@ -23,25 +23,35 @@ public static class LocalBlackCrowCatalog
             var dungeons=resources.ReadIndex("dungeon",budget);
             var maps=resources.ReadIndex("map",budget);
             var monsters=resources.ReadIndex("monster",budget);
-            string text=resources.ReadText(dungeons.Entries[LocalBlackCrowRules.DungeonId],budget);
-            var parsed=LocalDungeonCatalog.ParseDefinition(LocalBlackCrowRules.DungeonId,text,
+            string rules=resources.ReadText(Rules,budget);
+            if(Read(LocalBlackCrowRules.DungeonId,LocalBlackCrowRules.SingleMode) is not {} single)return null;
+            // 普通模式资源不全时只关掉组队，不影响单人。
+            LocalBlackCrowRules? party=null;
+            try{party=Read(LocalBlackCrowRules.PartyDungeonId,LocalBlackCrowRules.PartyMode);}
+            catch(Exception e) when(e is InvalidDataException or KeyNotFoundException or InvalidOperationException or FormatException or OverflowException){}
+            return single with {Party=party};
+
+            LocalBlackCrowRules? Read(uint id,ushort mode)
+            {
+            string text=resources.ReadText(dungeons.Entries[id],budget);
+            var parsed=LocalDungeonCatalog.ParseDefinition(id,text,
                 map=>resources.ReadDungeonMapText(maps.Entries[map],budget),code=>monsters.Entries.ContainsKey(code),mazeIndex:0,mainline:true);
             var start=parsed?.Rooms.SingleOrDefault(r=>r.X==StartX&&r.Y==StartY);
             if(parsed is null||start is null)return null;
             // PVF 声明 [no fatigue]，抓包整局疲劳不变。
             var definition=parsed with {Start=start,Warps=Warps(text,parsed),EntryFatigueCost=0,RoomFatigueCost=0};
-            return Parse(definition,Values(text,"coin limit").Single(),resources.ReadText(Rules,budget));
+            return Parse(definition,Values(text,"coin limit").Single(),rules,mode);
+            }
         }
         catch(Exception e) when(e is InvalidDataException or FileNotFoundException or KeyNotFoundException or InvalidOperationException
             or FormatException or OverflowException)
         {return null;}
     }
 
-    internal static LocalBlackCrowRules Parse(LocalDungeonDefinition definition,int coins,string rules)
+    internal static LocalBlackCrowRules Parse(LocalDungeonDefinition definition,int coins,string rules,ushort mode=LocalBlackCrowRules.SingleMode)
     {
-        string single=Between(rules,"[single]","[/maze specific info]");
-        string maze=Between(single,"[maze]","[/maze]");
-        const int mode=LocalBlackCrowRules.SingleMode;
+        string section=mode==LocalBlackCrowRules.SingleMode?Between(rules,"[single]","[/maze specific info]"):Between(rules,"[normal]","[guide]");
+        string maze=Between(section,"[maze]","[/maze]");
         var weights=Values(rules,"fix map apc enter rate").Chunk(6).Where(r=>r.Length==6&&r[0]==mode)
             .Select(r=>new LocalBlackCrowApc(checked((uint)r[1]),r[3],r[4])).ToImmutableArray();
         var followers=Values(rules,"follower monster index").Chunk(2).Where(r=>r.Length==2&&r[0]==mode).Select(r=>checked((uint)r[1])).ToImmutableHashSet();
@@ -50,8 +60,8 @@ public static class LocalBlackCrowCatalog
         uint selectMap=checked((uint)Values(maze,"select map index for apc").Single()),fixMap=checked((uint)Values(maze,"fix map index for apc").Single());
         if(weights.Sum(w=>w.Weight)<=0||weights.Any(w=>w.Weight<0||w.Uses<=0)||followers.IsEmpty||dark.IsEmpty||coins<0
             ||!dark.Add(selectMap).Add(fixMap).All(map=>definition.Rooms.Any(r=>r.MapId==map)))
-            throw new InvalidDataException("Black Purgatory single rules do not match their maze");
-        return new(definition,coins,dark,followers,selectMap,select,fixMap,weights);
+            throw new InvalidDataException("Black Purgatory rules do not match their maze");
+        return new(definition,coins,dark,followers,selectMap,select,fixMap,weights){Mode=mode};
     }
 
     internal static ImmutableArray<LocalDungeonWarp> Warps(string text,LocalDungeonDefinition definition)

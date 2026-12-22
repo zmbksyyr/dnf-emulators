@@ -16,13 +16,14 @@ public static class LocalSemiRaidLobbyModule
         LocalChannelCatalog.BlackCrowId=>new(85,1,680,130,5),
         _=>null
     };
-    public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> inner)
+    public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> inner,
+        LocalPartyWorld? world=null)
     {
         foreach(var route in inner)
             yield return route.Key is {Transport:TransportKind.Game,Direction:PacketDirection.ClientToServer,Class:1,Opcode:120 or 143}
-                ?new(route.Key,new Login(route.Value)):route;
+                ?new(route.Key,new Login(route.Value,world)):route;
     }
-    private sealed class Login(IFrameHandler inner):IFrameHandler,IBodyProbe
+    private sealed class Login(IFrameHandler inner,LocalPartyWorld? world):IFrameHandler,IBodyProbe
     {
         public bool Accepts(WirePacket packet)=>inner is not IBodyProbe probe||probe.Accepts(packet);
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
@@ -40,6 +41,7 @@ public static class LocalSemiRaidLobbyModule
                 var actor=LocalEntryModule.View(arrived);
                 await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,23,packet.Sequence,LocalEntryPackets.Area(actor)),token);
                 await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,24,packet.Sequence,LocalEntryPackets.Town(actor)),token);
+                if(world is not null)await world.UpdateTownAsync(owner,actor,token);
                 await context.RecordResultAsync("SemiRaidLobby",$"channel={context.ChannelId} town={point.Town} area={point.Area}");
             }
             else await context.RecordResultAsync("SemiRaidLobbyRejected",moved.Status);

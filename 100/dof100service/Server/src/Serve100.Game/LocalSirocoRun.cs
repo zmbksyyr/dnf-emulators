@@ -77,13 +77,15 @@ public sealed record LocalSirocoRun(bool Single)
         LocalRaidState? raid,LocalDungeonState run,LocalCharacter character,LocalAssetsSnapshot assets,string death,TimeProvider time)
     {
         if(raid is not {ValidSiroco:true,Siroco:{} current,Timer:{Running:true} timer}
-            ||run is not {Gate:Gate,Phase:LocalDungeonPhase.Ready,PartyMemberCount:1,Death:null,DungeonCleared:true,Definition:{} map,Room:{} room}
+            ||run is not {Gate:Gate,Phase:LocalDungeonPhase.Ready,Death:null,DungeonCleared:true,Definition:{} map,Room:{} room}
             ||run.CharacterId!=character.Id||run.RunId==Guid.Empty||!run.InitializedRooms.Contains((room.X,room.Y))
             ||!DeadBoss(run,room)||!LocalDungeonCombatRules.RoomCleared(run,room)||!assets.Receipts.ContainsKey(death))
             throw new InvalidDataException("Missing Siroco boss clear");
         var now=time.GetUtcNow();
         int elapsed=timer.Elapsed(time);
         string key=Key(run.RunId);
+        // 小队共用一个副本编号：队友先结算时，本人已经随攻坚队记过这次通关和奖励。
+        if(current.LastRun==run.RunId&&assets.Receipts.ContainsKey(key))return (raid,character,assets,0);
         string weekly=WeeklyKey(now,assets.Receipts.ContainsKey(WeeklyKey(now,1))?2:1);
         if(!current.Available(elapsed).Contains(map.Id)||assets.Receipts.ContainsKey(key)||!LocalRaid.CanClear(raid,assets,now)
             ||current.LastRun!=Guid.Empty&&!assets.Receipts.ContainsKey(Key(current.LastRun)))

@@ -105,6 +105,8 @@ public static partial class LocalRaidModule
     }
     private sealed partial class Directory(SqliteStateStore store,TimeProvider time)
     {
+        // 在线世界：同一小队两人以上在线时，由它发队伍名册、联机端点并带队进图。
+        public LocalPartyWorld? World;
         private readonly SemaphoreSlim gate=new(1,1);
         private readonly Dictionary<Guid,Peer> peers=[];
         private readonly Dictionary<uint,Lobby> lobbies=[];
@@ -173,6 +175,7 @@ public static partial class LocalRaidModule
             {
                 if(team.Seats.Count==0){lobbies.Remove(team.Key);await Persist(team);}
                 team.View=[];await Cancel(i=>i.Team==team);
+                await Squads(team);
                 foreach(var p in peers.Values.Where(p=>p.Channel==team.Channel))await Notify(p,RosterOpcode,Removed(team.Key));
                 return;
             }
@@ -224,19 +227,24 @@ public static partial class LocalRaidModule
                 await Notify(p,RosterOpcode,Updated(team.Listing()));
                 if(p.Team==team)await Notify(p,RosterOpcode,team.RosterBody);
             }
+            await Squads(team);
         }
+        private ValueTask Squads(Lobby team)=>World is null?ValueTask.CompletedTask:World.SyncRaidSquadsAsync(team.Key,
+            team.Seats.Where(s=>s.Squad!=0&&s.Online is {Live:true}).GroupBy(s=>s.Squad)
+                .ToDictionary(g=>g.Key,g=>(IReadOnlyList<GameSession>)g.Select(s=>s.Online!.Context.Session).ToArray()),CancellationToken.None);
         private static async ValueTask<bool> Bind(Peer p,LocalRaidState state,bool joining=false,bool rejoin=false)
         {
             var result=await p.Context.Session.SubmitAsync(new LocalRaidBind(joining?0:state.Key,state,p.Id,rejoin),CancellationToken.None);
             return result.Outcome is LocalRaidOutcome {Status:"Bound"};
         }
-        private static async ValueTask Area(Peer p)
+        private async ValueTask Area(Peer p)
         {
             var snap=p.Context.Session.Snapshot;
             if(snap.Get<LocalChannelState>()?.Position is not {} point||snap.Get<LocalAccountSnapshot>()?.Selected is not {} c)return;
             var actor=LocalEntryModule.View(c) with {Town=(byte)point.Town,Area=checked((byte)point.Area),X=point.X,Y=point.Y,Direction=point.Direction,AreaState=1};
             await Notify(p,23,LocalEntryPackets.Area(actor));await Notify(p,24,LocalEntryPackets.Town(actor));
             await Notify(p,CountersOpcode,Counters());
+            if(World is not null)await World.UpdateTownAsync(p.Context.Session,actor,CancellationToken.None);
         }
     }
 }

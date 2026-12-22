@@ -14,6 +14,7 @@ internal static class ExileTests
         yield return("Exile gate role opens kind1, kind1 opens the final, final waits for the movie",Flow);
         yield return("Exile entry rules come from the matching mode block",EntryRules);
         yield return("Exile start charges fatigue and one entry in a single commit and stops at the daily, weekly and fatigue limits",Admission);
+        yield return("Exile member joins the leader's run and follows into the same map with an own run",Members);
         yield return("Exile node left without a clear is released and can be selected again",Released);
     }
 
@@ -192,6 +193,32 @@ internal static class ExileTests
         Check.Equal("MovieReplay",(await f.Submit(new LocalExileMovieClosedCommand())).Status);
         Check.Equal("Closed",(await f.Submit(new LocalExileCloseCommand())).Status);
         Check.Equal(LocalExilePhase.Recruiting,f.State.Phase);Check.True(f.State.Nodes.All(n=>!n.Cleared&&n.Role==0));
+    }
+
+    private static async Task Members()
+    {
+        var leader=new Fixture();var member=new Fixture();await leader.Running();
+        // 预检不改队员状态；还没加入时不能跟随。
+        Check.Equal("Ready",(await member.Submit(new LocalExileJoinCommand(leader.State with {Phase=LocalExilePhase.Recruiting},false))).Status);
+        member.Modules=member.Modules.Remove(typeof(LocalExileState));
+        var node=leader.State.Nodes[0].Dungeon;
+        Check.Equal("Entered",(await leader.Submit(new LocalExileEnterCommand(node))).Status);
+        var party=new LocalPartyEntry(leader.Run!,2,[1,2]);
+        Check.Equal("Rejected",(await member.Submit(new LocalExileFollowCommand(leader.State,party))).Status);
+        Check.Equal("Started",(await member.Submit(new LocalExileJoinCommand(leader.State,true))).Status);
+        Check.Equal(leader.State.Challenge,member.State.Challenge);Check.Equal(Guid.Empty,member.State.ActiveRun);
+        Check.Equal("StartReplay",(await member.Submit(new LocalExileJoinCommand(leader.State,true))).Status);
+        Check.Equal("Entered",(await member.Submit(new LocalExileFollowCommand(leader.State,party))).Status);
+        Check.Equal((node,leader.Run!.Seed,(byte)2),(member.Run!.Definition!.Id,member.Run.Seed,member.Run.PartyMemberCount));
+        Check.Equal(member.Session,member.Run.Owner);Check.Equal(member.Run.RunId,member.State.ActiveRun);
+        // 各自结算，再打下一张时以队长进度为准。
+        foreach(var f in new[]{leader,member})
+        {
+            f.Modules=f.Modules.SetItem(typeof(LocalDungeonState),f.Run! with {Phase=LocalDungeonPhase.Ready,DungeonCleared=true});
+            Check.Equal("NodeCleared",(await f.Submit(new LocalExileClearedCommand())).Status);
+            f.Modules=f.Modules.SetItem(typeof(LocalDungeonState),LocalDungeonState.Empty);
+        }
+        Check.True(member.State.Nodes.SequenceEqual(leader.State.Nodes));
     }
 
     private static async Task Released()

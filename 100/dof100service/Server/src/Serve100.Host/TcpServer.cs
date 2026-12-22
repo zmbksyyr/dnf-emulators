@@ -51,10 +51,10 @@ public sealed class TcpServer : IAsyncDisposable
     private ILocalProficiencyCatalog? Proficiency { get; }
     public TcpServer(ServerOptions options, RouteRegistry routes, IDiagnosticSink diagnostics, ILogger log,
         Func<GameSession>? sessionFactory = null, IConnectionLifecycle? lifecycle = null, string? runId = null,bool nativePartyNotices=false,bool nativeChannelInformation=false,
-        ILocalPetNameCatalog? petNames=null,bool nativeTownProfile140=false,ILocalProficiencyCatalog? proficiency=null)
+        ILocalPetNameCatalog? petNames=null,bool nativeTownProfile140=false,ILocalProficiencyCatalog? proficiency=null,LocalRelayDirectory? relayDirectory=null)
     {
         options.Validate(); _options=options;_remoteFilter=new(options.AllowedRemoteAddresses); _routes=routes;_diagnostics=diagnostics;_log=log;
-        _tcpRelay=new LocalTcpRelay(log);
+        _tcpRelay=new LocalTcpRelay(log,relayDirectory);
         if(nativeChannelInformation && options.AdditionalGameChannels.Keys.Any(id=>id is <=0 or >255))
             throw new InvalidOperationException("Native channel information requires the published byte-sized local identities");
         _sessionFactory=sessionFactory ?? (()=>new GameSession(options.SessionQueueCapacity,new FoundationExecutor()));

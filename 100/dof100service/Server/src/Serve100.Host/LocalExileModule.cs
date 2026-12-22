@@ -18,7 +18,8 @@ public static class LocalExileModule
     private static readonly uint[] CountDungeons=[100000381,100000386];
     private static readonly ushort[] Wrapped=[12,15,16,46,72,117,1645];
 
-    public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> inner)
+    public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> inner,
+        LocalPartyWorld? world=null)
     {
         var start=new RouteKey(TransportKind.Game,PacketDirection.ClientToServer,1,LocalExilePackets.StartOpcode);
         bool hasStart=false;
@@ -27,9 +28,9 @@ public static class LocalExileModule
             if(route.Key==start)hasStart=true;
             yield return route.Key is {Transport:TransportKind.Game,Direction:PacketDirection.ClientToServer,Class:1} key
                 &&Array.IndexOf(Wrapped,key.Opcode)>=0
-                ?new(route.Key,new Handler(route.Value)):route;
+                ?new(route.Key,new Handler(route.Value,world)):route;
         }
-        if(!hasStart)yield return new(start,new Handler(null));
+        if(!hasStart)yield return new(start,new Handler(null,world));
     }
 
     private static bool InChannel(RouteContext context)=>context.ChannelId==ChannelId;
@@ -68,7 +69,7 @@ public static class LocalExileModule
         return LocalExilePackets.Snapshot(code,subtype,state.RemainingSeconds(now),state.ClearMilliseconds,rows);
     }
 
-    private sealed class Handler(IFrameHandler? inner):IFrameHandler
+    private sealed class Handler(IFrameHandler? inner,LocalPartyWorld? world):IFrameHandler
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
@@ -123,8 +124,13 @@ public static class LocalExileModule
         private ValueTask<RouteResult> Inner(WirePacket packet,RouteContext context,CancellationToken token)
             =>inner?.HandleAsync(packet,context,token)??ValueTask.FromResult(new RouteResult("LocalExileNoInner"));
 
-        private static async ValueTask<RouteResult> CreateAsync(WirePacket packet,RouteContext context,LocalPartyCreateRequest create,CancellationToken token)
+        private async ValueTask<RouteResult> CreateAsync(WirePacket packet,RouteContext context,LocalPartyCreateRequest create,CancellationToken token)
         {
+            if(!await LocalSemiRaidParty.CanCreateAsync(world,context,create,token))
+            {
+                await Reply(context,packet,12,LocalOculusPackets.CommandRejected(),token);
+                return new("LocalExileCreateRejected","NotLeader");
+            }
             var result=await context.Session.SubmitAsync(new LocalExileCreateCommand(create.SemiRaidMode,create.Capacity),token);
             var outcome=result.Outcome as LocalExileOutcome??throw new ProtocolException("Exile owner returned an unexpected result");
             if(!outcome.Accepted||outcome.State is not {} state)
@@ -145,20 +151,31 @@ public static class LocalExileModule
             var view=new LocalOculusPartySelfView(9999,character.Id,0,
                 context.NativeChannelInformation?LocalActorProjection.Channel(context):(byte)0,0,character.Id,0,7,0,7,state.Mode,
                 new(0,0,0),new(0,0,create.Capacity,0,0,0,0,0,0,0,0,0,0,0,0),new(0,0,0,0,0,0,0),new(0,0,0,0,0,0,0,0,0));
-            await Notice(context,packet,9,LocalPartyPackets.Self(view),token);
+            if(!await LocalSemiRaidParty.CreatedAsync(world,context,create,character.Id,token))
+                await Notice(context,packet,9,LocalPartyPackets.Self(view),token);
             await Notify(context,packet,state,token);
             // 建队时先给出真实剩余次数；成品服在进城时下发，这里的时机是本服选择。
             await Counts(context,packet,state,token);
             return new("LocalExileCreated",$"mode={state.Mode}");
         }
 
-        private static async ValueTask<RouteResult> StartAsync(WirePacket packet,RouteContext context,CancellationToken token)
+        private async ValueTask<RouteResult> StartAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
             try{LocalExilePackets.ReadStart(packet.Body);}
             catch(ProtocolException)
             {
                 await Reply(context,packet,LocalExilePackets.StartOpcode,LocalExilePackets.Rejected(),token);
                 return new("LocalExileStartRejected","Malformed");
+            }
+            var recruiting=Current(context);
+            var mates=await LocalSemiRaidParty.MemberAsync(world,context,packet,token)?null
+                :await LocalSemiRaidParty.ReadyAsync(world,context,packet,recruiting is null?null:async mate=>
+                    (await mate.SubmitAsync(new LocalExileJoinCommand(recruiting,false),token)).Outcome is LocalExileOutcome {Accepted:false} refused
+                        ?refused.Reason??"Scene":null,token);
+            if(mates is null)
+            {
+                await Reply(context,packet,LocalExilePackets.StartOpcode,LocalExilePackets.Rejected(),token);
+                return new("LocalExileStartRejected","Party");
             }
             var result=await context.Session.SubmitAsync(new LocalExileStartCommand(),token);
             var outcome=result.Outcome as LocalExileOutcome??throw new ProtocolException("Exile owner returned an unexpected result");
@@ -177,15 +194,32 @@ public static class LocalExileModule
                 return new("LocalExileStartRejected",outcome.Reason);
             }
             await Reply(context,packet,LocalExilePackets.StartOpcode,LocalExilePackets.Accepted(),token);
-            await Notice(context,packet,36,LocalEntryPackets.Fatigue(LocalEntryModule.View(outcome.Account.Selected!)),token);
-            await Notify(context,packet,state,token);
-            await Counts(context,packet,state,token);
+            await ShowAsync(context,outcome.Account.Selected!,state,token);
+            foreach(var (_,mate) in mates)
+                await world!.PostAsync(mate.Session,async(own,ct)=>
+                {
+                    var joined=(await own.Session.SubmitAsync(new LocalExileJoinCommand(state,true),ct)).Outcome as LocalExileOutcome;
+                    if(joined is {Accepted:true,State:{} mine})await ShowAsync(own,joined.Account.Selected!,mine,ct);
+                    else await LocalSemiRaidParty.SayAsync(own,0,"队长已开始，但你当前的状态无法参加本次挑战。",ct);
+                },token);
+
+            async ValueTask ShowAsync(RouteContext to,LocalCharacter character,LocalExileState current,CancellationToken ct)
+            {
+                await Notice(to,packet,36,LocalEntryPackets.Fatigue(LocalEntryModule.View(character)),ct);
+                await Notify(to,packet,current,ct);
+                await Counts(to,packet,current,ct);
+            }
             // 3 秒后由连接时钟（LocalDeathLifecycle）推进到运行阶段。
             return new("LocalExileStarted",$"mode={state.Mode}; nodes={string.Join(',',state.Nodes.Select(n=>$"{n.Dungeon}:{n.Kind}/{n.Role}"))}");
         }
 
-        private static async ValueTask<RouteResult> SelectAsync(WirePacket packet,RouteContext context,uint target,CancellationToken token)
+        private async ValueTask<RouteResult> SelectAsync(WirePacket packet,RouteContext context,uint target,CancellationToken token)
         {
+            if(await LocalSemiRaidParty.MemberAsync(world,context,packet,token))
+            {
+                await Reply(context,packet,15,LocalEntryPackets.Failure(4),token);
+                return new("LocalExileSelectRejected","NotLeader");
+            }
             var result=await context.Session.SubmitAsync(new LocalExileSelectCommand(target),token);
             var outcome=result.Outcome as LocalExileOutcome??throw new ProtocolException("Exile owner returned an unexpected result");
             if(!outcome.Accepted||outcome.State is not {} state)
@@ -201,8 +235,14 @@ public static class LocalExileModule
             return new("LocalExileSelected",$"dungeon={target}");
         }
 
-        private static async ValueTask<RouteResult> EnterAsync(WirePacket packet,RouteContext context,uint target,CancellationToken token)
+        private async ValueTask<RouteResult> EnterAsync(WirePacket packet,RouteContext context,uint target,CancellationToken token)
         {
+            if(await LocalSemiRaidParty.MemberAsync(world,context,packet,token)
+                ||await LocalSemiRaidParty.ReadyAsync(world,context,packet,null,token) is null)
+            {
+                await Reply(context,packet,16,LocalDungeonPackets.EntryRejected(),token);
+                return new("LocalExileEnterRejected","Party");
+            }
             var result=await context.Session.SubmitAsync(new LocalExileEnterCommand(target),token);
             var outcome=result.Outcome as LocalExileOutcome??throw new ProtocolException("Exile owner returned an unexpected result");
             if(!outcome.Accepted||outcome.State is not {} state||outcome.Entry is not {} entry)
@@ -210,10 +250,22 @@ public static class LocalExileModule
                 await Reply(context,packet,16,LocalDungeonPackets.EntryRejected(),token);
                 return new("LocalExileEnterRejected",$"dungeon={target}; {outcome.Reason}");
             }
+            if(world is not null)await world.SetInDungeonAsync(context.Session,true,token);
             var flow=await LocalDungeonFlow.SendAsync(packet,entry,context,token);
             await Notify(context,packet,state,token);
+            if(world is not null)await world.StartPartyDungeonAsync(context.Session,entry.Run,token,Follower(state));
             return new("LocalExileEntered",$"dungeon={target}; run={entry.Run.RunId}; {flow.Outcome}");
         }
+
+        // 队员跟随：用队长的种子和怪物编号建立自己的副本，补发进图帧与进度板。
+        private static LocalPartyWorld.PartyFollower Follower(LocalExileState leader)=>new(
+            async(party,mate,token)=>(await mate.Session.SubmitAsync(new LocalExileFollowCommand(leader,party),token)).Outcome is LocalExileOutcome {Entry:{} entry}?entry:null,
+            async(entry,mate,token)=>
+            {
+                await LocalDungeonFlow.SendFollowEntryAsync(entry,mate,token);
+                if(Current(mate) is {} state)
+                    await mate.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,LocalExilePackets.SnapshotOpcode,0,Snapshot(state,DateTimeOffset.UtcNow)),token);
+            });
 
         // 原处理器确认 Boss 后会发 N115+N31。确认成功时记录节点清除；终图把 N31 换成 N1948 state3（播通关动画）。
         private async ValueTask<RouteResult> BossAsync(WirePacket packet,RouteContext context,CancellationToken token)
