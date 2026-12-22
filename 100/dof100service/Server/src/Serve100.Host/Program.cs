@@ -385,6 +385,14 @@ public static class Program
                  wisdomEquipment:gameplay.ClientDelegatedCombatEnabled?sp.GetRequiredService<LocalWisdomEquipmentCatalog>():null,
                  tutorials:gameplay.LocalAccountEnabled?sp.GetRequiredService<LocalTutorialCatalog>():null));
             if(gameplay.LocalAccountEnabled)builder.Services.AddSingleton<IHostedService>(sp=>sp.GetRequiredService<LocalGmOperatorService>());
+            if(gameplay.LocalAccountEnabled)
+                builder.Services.AddSingleton<IHostedService>(sp=>
+                {
+                    var operators=sp.GetRequiredService<LocalGmOperatorService>();var equipment=sp.GetRequiredService<LocalEquipmentCraftCatalog>();
+                    return new LocalShortcutService(()=>operators.Sessions,session=>sp.GetRequiredService<TcpServer>().GameRoute(session),
+                        opcode=>sp.GetRequiredService<TcpServer>().GameHandler(opcode),sp.GetRequiredService<ILocalCommerceCatalog>(),
+                        template=>equipment.FindEquipment(template)?.Rarity,sp.GetRequiredService<ILogger<LocalShortcutService>>());
+                });
             if(gmWeb && gameplay.LocalAccountEnabled)
                 builder.Services.AddSingleton<IHostedService>(sp=>new GmWebService(root,pvf,effective.ClientProfilePath,database,
                     sp.GetRequiredService<LocalGmOperatorService>(),sp.GetRequiredService<LocalPvfItemTemplates>(),

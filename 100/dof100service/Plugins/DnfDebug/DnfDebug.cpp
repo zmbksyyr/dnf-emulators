@@ -1,4 +1,4 @@
-// DNF100 local playtest helper (v13) for the fixed x64 WeGame client
+// DNF100 local playtest helper for the fixed x64 WeGame client
 // (DNF.exe SHA-256 F8AAF5D9...BE60). Local test server only. All features start OFF.
 //
 // Loading (either way works, the DLL starts itself once):
@@ -7,15 +7,30 @@
 //     hook on the game window thread; DllMain pins the module and starts.
 //   * Legacy DNF100CN.plugins ABI: GetDnf100ModuleAbi / StartDnf100Module.
 //
-// Keys (only while DNF is foreground; polled, never registered globally):
-//   Insert kill-all · F8 knife-kill · Delete ghost/invincible · Home speed · F9 no-CD · End reload ini
-// Flag files in the DLL folder (consumed): dnfdebug-toggle/knife/ghost/speed/nocd/reload.flag
+// v20: 游戏左上角常驻“内辅”按钮，面板跟随游戏窗口。
+// v19: 面板改用客户端自带的原版界面图（Skin.h）。
+// v18: 旧的独立面板、托盘和写死的按键全部去掉，换成 Panel.h 的内辅面板；新增一键拾取、出售、
+// 分解和顺图（请求本机服务端执行）。键位、品质都存在 dnfdebug.ini。功能代码与 v17 相同。
+//
+// Flag files in the DLL folder (consumed): dnfdebug-toggle/knife/dmg/ghost/speed/nocd/reload.flag
 //
 // v16 = v13.3 + 刀刀秒杀 (from the v15 delivery): Insert keeps the direct HP -> 0 kill;
 // F8 only drops high-HP targets (> 1,000,000) to 1 HP and remembers them, so the
 // player's next real hit kills through the normal client path and the raid server
 // accepts the clear (HP -> 0 on a raid boss only vanishes locally; doors stay shut).
 // The two kill modes are mutually exclusive.
+//
+// v17 = v16 + 第三个秒杀 "伤害秒杀" [F10]. The two v16 kills both rewrite HP
+// through the actor HP setter; monsters that the native setter refuses (HP-lock
+// phases, some proxy classes) or that the old 6-id type whitelist never saw
+// could not be killed. F10 hooks the native HP setter base implementations
+// (same idea as 110cn QuickTest110's 100x damage boost) and amplifies the HP
+// loss of every real hit by [Damage] Multiplier (default 100). The engine still
+// runs its normal hit/death/raid-settlement flow, so phase locks are respected.
+// v17 also identifies actor vtables by their native method signatures (all 479
+// actor vtables in this build share the same getter/team/enemy methods) instead
+// of the incomplete numeric type whitelist, so Insert/F8 now recognise every
+// monster class of this client.
 //
 // v13 vs v12 (stutter fixes):
 //   * Native HP setter / ghost calls run on the game window thread (posted tick),
@@ -33,10 +48,13 @@
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
-#include <shellapi.h>
+#include <tlhelp32.h>
+#include <string>
+#include <algorithm>
 #include "dnf100_plugin_api.h"
 
-#define DNFDEBUG_VERSION "v16"
+#define DNFDEBUG_VERSION "v20"
+#define DNFDEBUG_VERSION_W L"v20"
 
 enum : uint32_t {
     O_TYPE = 0x10C,
@@ -54,6 +72,20 @@ static const uint64_t R_PLAYER = 0x14A51DDD0ULL - 0x140000000ULL;
 static const uint64_t R_DECRYPT_ROOT = 0x14A577DA0ULL - 0x140000000ULL;
 static const uint64_t R_GHOST_CALL = 0x144FE8610ULL - 0x140000000ULL;
 static const uint32_t R_NOCD_SITE = 0x3DE1AF5;
+// Verified against the runtime image dump of this exact DNF.exe build
+// (SHA-256 F8AAF5D9...BE60). Every one of the 479 actor vtables in the dump has
+// these four virtual methods at the same slots; the 35 distinct HP-setter
+// entries all tail-call/call one of the five base implementations below.
+static const uint32_t R_CHECK_TYPE = 0x3BF2D30;     // vtable + 0x80
+static const uint32_t R_HP_GETTER_ALL = 0x3C933D0;  // vtable + 0xA20 (all actor classes)
+static const uint32_t R_TEAM_GETTER = 0x3E03440;    // vtable + 0x8C0 (mov eax,[rcx+0xCF8]; ret)
+static const uint32_t R_IS_ENEMY = 0x3E04AF0;       // vtable + 0x8F0
+static const uint32_t R_GETSELF = 0x3C992E0;        // vtable + 0x4E8 (mov rax,rcx; ret)
+static const uint32_t R_HP_BASE_MAIN = 0x3E6AA90;   // 249 vtables (+ wrappers)
+static const uint32_t R_HP_BASE_ALT = 0x47435A0;    // 173 vtables
+static const uint32_t R_HP_CORE = 0x3CB8A80;        // shared core, called by main / alt paths
+static const uint32_t R_HP_BASE_3 = 0x3D010C0;      // 14 vtables + start of player-class setter
+static const uint32_t R_HP_BASE_PLAYER = 0x473D3E0; // player-class vtable
 // Room actor vector (same layout as Plugins/QuickTest100 read_bootstrap_identity).
 static const uint32_t R_ROOM_SCENE = 0xA236BF0;
 static const uint32_t R_ROOM_SCENE_VT = 0x871FC00;
@@ -72,11 +104,11 @@ static HANDLE g_log = INVALID_HANDLE_VALUE;
 static SRWLOCK g_log_lock = SRWLOCK_INIT;
 static volatile LONG g_stop;
 static wchar_t g_dir[MAX_PATH * 2];
-static wchar_t g_kill_flag[MAX_PATH * 2], g_knife_flag[MAX_PATH * 2], g_ghost_flag[MAX_PATH * 2], g_speed_flag[MAX_PATH * 2];
+static wchar_t g_kill_flag[MAX_PATH * 2], g_knife_flag[MAX_PATH * 2], g_dmg_flag[MAX_PATH * 2], g_ghost_flag[MAX_PATH * 2], g_speed_flag[MAX_PATH * 2];
 static wchar_t g_reload_flag[MAX_PATH * 2], g_nocd_flag[MAX_PATH * 2], g_ini_path[MAX_PATH * 2];
 
-static volatile LONG g_kill_enabled, g_knife_enabled, g_ghost_enabled, g_speed_enabled, g_nocd_enabled;
-static volatile LONG g_toggle_kill, g_toggle_knife, g_toggle_ghost, g_toggle_speed, g_toggle_nocd, g_toggle_reload;
+static volatile LONG g_kill_enabled, g_knife_enabled, g_dmg_enabled, g_ghost_enabled, g_speed_enabled, g_nocd_enabled;
+static volatile LONG g_toggle_kill, g_toggle_knife, g_toggle_dmg, g_toggle_ghost, g_toggle_speed, g_toggle_nocd, g_toggle_reload;
 
 // game-thread tick
 static HWND g_game_hwnd;
@@ -86,13 +118,7 @@ static UINT g_tick_msg;
 static volatile LONG g_tick_pending;
 static volatile LONG g_ghost_toggle_req; // 1 = turn on, 2 = turn off (executed on game thread)
 
-// GUI
-static HWND g_gui_hwnd, g_gui_status, g_gui_cfg, g_gui_buttons[8];
-static HFONT g_gui_font;
-static bool g_gui_last[6], g_gui_tray_added, g_gui_last_ready;
-static uint64_t g_gui_last_full_refresh;
-static const UINT WM_TRAYICON = WM_APP + 71;
-enum { GUI_ID_KILL = 101, GUI_ID_GHOST = 102, GUI_ID_SPEED = 103, GUI_ID_RELOAD = 104, GUI_ID_HIDE = 105, GUI_ID_NOCD = 106, GUI_ID_STATS = 107, GUI_ID_KNIFE = 108, GUI_ID_SHOW = 201 };
+static HWND g_gui_hwnd; // 内辅面板（Panel.h）
 
 static SpeedConfig g_cfg = { { 2.0, 2.0, 2.0 } };
 static float g_orig_speed[3];
@@ -185,20 +211,28 @@ static bool read_speed(uint64_t player, int i, float* out) {
 // ---- hostile actor validation -------------------------------------------------
 typedef void (__fastcall *HpSetterFn)(void*, int64_t, void*, uint8_t);
 typedef int64_t (__fastcall *HpGetterFn)(void*);
-// Verified actor classes: 529 monsters/bosses, 33/289/1057/4129 other monster
-// classes, 273 hostile APC. Type 0 / 34 (drops, UI) must never reach a setter.
-static inline bool hostile_type(uint32_t t) { return t == 33 || t == 273 || t == 289 || t == 529 || t == 1057 || t == 4129; }
-// Pure memory check, safe from any thread.
+static __declspec(thread) int t_setter_bypass; // >0 while the plugin calls a setter or a hooked setter calls its original
+// Pure memory check, safe from any thread. The v16 numeric type whitelist only
+// knew the handful of types observed that evening and skipped every other
+// monster class. Match the engine's own actor virtual methods instead: a dump
+// of this client has 479 actor vtables backed by 35 distinct HP-setter
+// implementations, and all of them carry these four methods.
+// A random UI/drop object can never satisfy four exact code pointers plus the
+// self pointer at +0x18, so this is also strictly safer than a type number.
 static bool actor_shape_ok(uint64_t a, uint64_t* getter, uint64_t* setter) {
     __try {
         uint64_t vt = *(volatile uint64_t*)a;
         if (!in_image(vt)) return false;
         if (*(volatile uint64_t*)(a + 0x18) != a) return false;
-        if (!hostile_type(*(volatile uint32_t*)(a + O_TYPE))) return false;
+        if (*(volatile uint64_t*)(vt + 0x80) != (uint64_t)(uintptr_t)(g_base + R_CHECK_TYPE)) return false;
+        if (*(volatile uint64_t*)(vt + 0x8C0) != (uint64_t)(uintptr_t)(g_base + R_TEAM_GETTER)) return false;
+        if (*(volatile uint64_t*)(vt + 0x8F0) != (uint64_t)(uintptr_t)(g_base + R_IS_ENEMY)) return false;
+        uint64_t g = *(volatile uint64_t*)(vt + O_HP_GETTER_SLOT);
+        uint64_t s = *(volatile uint64_t*)(vt + O_HP_SETTER_SLOT);
+        if (g != (uint64_t)(uintptr_t)(g_base + R_HP_GETTER_ALL)) return false;
+        if (!in_image(s)) return false;
         uint32_t camp = *(volatile uint32_t*)(a + O_CAMP);
         if (camp == 0 || camp > 0x1000) return false;
-        uint64_t g = *(volatile uint64_t*)(vt + O_HP_GETTER_SLOT), s = *(volatile uint64_t*)(vt + O_HP_SETTER_SLOT);
-        if (!in_image(g) || !in_image(s)) return false;
         *getter = g; *setter = s;
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
@@ -358,8 +392,14 @@ static bool kill_one(uint64_t a, uint64_t player, bool knife) {
         }
         target = KNIFE_HP_TARGET;
     }
+    // Never let the F10 damage multiplier amplify the plugin's own HP writes:
+    // 1 HP (knife) would otherwise become a direct kill and skip the raid flow.
+    ++t_setter_bypass;
+    bool raised = false;
     __try { ((HpSetterFn)setter)((void*)(uintptr_t)a, target, (void*)(uintptr_t)player, 1); }
-    __except (EXCEPTION_EXECUTE_HANDLER) { log_line("HP setter raised an exception actor=0x%llX", (unsigned long long)a); return false; }
+    __except (EXCEPTION_EXECUTE_HANDLER) { raised = true; }
+    --t_setter_bypass;
+    if (raised) { log_line("HP setter raised an exception actor=0x%llX", (unsigned long long)a); return false; }
     if (knife) {
         uint16_t key = 0; __try { key = *(volatile uint16_t*)(a + O_KEY); } __except (EXCEPTION_EXECUTE_HANDLER) {}
         log_line("KNIFE HP setter(1) actor=0x%llX type=%u key=%u hp=%lld", (unsigned long long)a, read_u32(a + O_TYPE), key, (long long)hp);
@@ -399,6 +439,288 @@ static void kill_tick(uint64_t player) {
     if (g_kill_total && now - g_kill_report_tick >= 2000) {
         log_line(knife ? "KNIFE softened %u high-HP actor(s) to 1 HP; finish with a real hit" : "killed %u hostile actor(s)", g_kill_total);
         g_kill_total = 0; g_kill_report_tick = now;
+    }
+}
+
+// ---- third kill: damage multiplier [F10] -----------------------------------------
+// The HP setter of v16 (Insert/F8) is rejected by some monsters (HP-lock phase,
+// special proxy classes) and v16's numeric whitelist skipped every class not
+// seen on 2026-12-21. This third mode follows 110cn's QuickTest110 "伤害提升
+// 100 倍": hook the game's own HP setter and only make a real hit take more HP.
+// The engine then executes its normal hit -> death -> raid settlement flow and
+// still honours its own phase/HP locks.
+//
+// RVAs below were verified in the runtime image dump of this client:
+//   249 vtables -> 0x3E6AA90, 173 -> 0x47435A0, 14 -> 0x3D010C0,
+//   1 -> 0x3CB8A80, 1 player-class -> 0x473D3E0; the remaining setters are
+//   no-ops or wrappers that call one of these bases. Hook the five bases.
+static volatile LONG g_dmg_multiplier = 100;
+static volatile LONG g_dmg_logged, g_dmg_boost_total;
+static volatile LONG g_dh_tried, g_dh_mask;
+typedef int32_t (*TeamGetterFn)(void*);
+typedef uint8_t (*IsEnemyFn)(void*, void*);
+
+static int64_t damage_boost_hp(int64_t old_hp, int64_t new_hp, int64_t multiplier) {
+    // Same saturating formula as qt110_boost_hp: heal / zero old HP / <=1x is
+    // untouched; a delta large enough to kill drops straight to 0; overflow is
+    // clamped instead of wrapping.
+    if (multiplier <= 1 || old_hp <= 0 || new_hp >= old_hp) return new_hp;
+    int64_t clamped_new = new_hp < 0 ? 0 : new_hp;
+    int64_t delta = old_hp - clamped_new;
+    if (delta <= 0) return new_hp;
+    int64_t boosted = delta > INT64_MAX / multiplier ? INT64_MAX : delta * multiplier;
+    if (boosted >= old_hp) return 0;
+    return old_hp - boosted;
+}
+
+static bool attacker_is_friendly(uint64_t player, uint64_t actor, uint64_t attacker) {
+    if (attacker == player) return true;
+    if (!attacker || attacker == actor) return false;
+    uint64_t pvt = read_u64(player);
+    if (!in_image(pvt)) return false;
+    if (read_u64(pvt + 0x8C0) != (uint64_t)(uintptr_t)(g_base + R_TEAM_GETTER)) return false;
+    if (read_u64(pvt + 0x8F0) != (uint64_t)(uintptr_t)(g_base + R_IS_ENEMY)) return false;
+    if (((TeamGetterFn)(g_base + R_TEAM_GETTER))((void*)(uintptr_t)player) != 0) return false;
+    uint64_t avt = read_u64(attacker);
+    if (in_image(avt) &&
+        read_u64(avt + 0x4E8) == (uint64_t)(uintptr_t)(g_base + R_GETSELF) &&
+        read_u64(avt + 0x8C0) == (uint64_t)(uintptr_t)(g_base + R_TEAM_GETTER) &&
+        read_u64(avt + 0x8F0) == (uint64_t)(uintptr_t)(g_base + R_IS_ENEMY)) {
+        // Known actor class (player, summon, ally, enemy): only same-team,
+        // non-enemy sources are friendly. Enemy-vs-enemy damage is not boosted.
+        if (((TeamGetterFn)(g_base + R_TEAM_GETTER))((void*)(uintptr_t)attacker) != 0) return false;
+        if (((IsEnemyFn)(g_base + R_IS_ENEMY))((void*)(uintptr_t)player, (void*)(uintptr_t)attacker) != 0) return false;
+        return true;
+    }
+    // Skill effect / projectile objects are not actor-shaped. The target has
+    // already been verified as a live enemy and the game itself called the HP
+    // setter with this attacker, so accept this source.
+    return true;
+}
+
+static int64_t damage_boost_for_hit(void* actor_p, int64_t new_hp, void* attacker_p) {
+    uint64_t a = (uint64_t)(uintptr_t)actor_p, attacker = (uint64_t)(uintptr_t)attacker_p;
+    uint64_t player = read_player();
+    if (!player || !a || a == player || !attacker || attacker == a) return new_hp;
+    int64_t mult = (int64_t)g_dmg_multiplier;
+    if (mult <= 1) return new_hp;
+    uint64_t avt = read_u64(a);
+    if (!in_image(avt)) return new_hp;
+    if (read_u64(avt + O_HP_GETTER_SLOT) != (uint64_t)(uintptr_t)(g_base + R_HP_GETTER_ALL)) return new_hp;
+    if (read_u64(avt + 0x8C0) != (uint64_t)(uintptr_t)(g_base + R_TEAM_GETTER)) return new_hp;
+    if (read_u64(avt + 0x8F0) != (uint64_t)(uintptr_t)(g_base + R_IS_ENEMY)) return new_hp;
+    // Same faction contract as the 110 reference: local player team 0, hostile
+    // target team in [100,200), and the native IsEnemy(player, target) == 1.
+    if (((TeamGetterFn)(g_base + R_TEAM_GETTER))((void*)(uintptr_t)a) < 100 ||
+        ((TeamGetterFn)(g_base + R_TEAM_GETTER))((void*)(uintptr_t)a) >= 200) return new_hp;
+    uint64_t pvt = read_u64(player);
+    if (!in_image(pvt) || read_u64(pvt + 0x8F0) != (uint64_t)(uintptr_t)(g_base + R_IS_ENEMY)) return new_hp;
+    if (((IsEnemyFn)(g_base + R_IS_ENEMY))((void*)(uintptr_t)player, (void*)(uintptr_t)a) == 0) return new_hp;
+    if (!attacker_is_friendly(player, a, attacker)) return new_hp;
+    int64_t old_hp = ((HpGetterFn)(g_base + R_HP_GETTER_ALL))((void*)(uintptr_t)a);
+    if (old_hp <= 0 || new_hp >= old_hp) return new_hp; // heal, neutral hit, already dead
+    int64_t out = damage_boost_hp(old_hp, new_hp, mult);
+    if (out != new_hp) {
+        LONG n = InterlockedIncrement(&g_dmg_logged);
+        if (n <= 8) {
+            log_line("DMG x%lld actor=0x%llX type=%u hp=%lld incoming=%lld -> %lld",
+                (long long)mult, (unsigned long long)a, read_u32(a + O_TYPE),
+                (long long)old_hp, (long long)new_hp, (long long)out);
+        }
+        InterlockedIncrement(&g_dmg_boost_total);
+    }
+    return out;
+}
+
+// Five entry points are hooked (see g_dh below). When one original calls a
+// deeper hooked base (0x3E6AA90 -> 0x3CB8A80 etc.), t_setter_bypass makes the
+// inner hook pass through, so one real hit is amplified exactly once.
+static void __fastcall dmg_hook_common(int idx, void* actor, int64_t new_hp, void* attacker, uint8_t flag);
+static void __fastcall dmg_hook0(void* a, int64_t h, void* t, uint8_t f) { dmg_hook_common(0, a, h, t, f); }
+static void __fastcall dmg_hook1(void* a, int64_t h, void* t, uint8_t f) { dmg_hook_common(1, a, h, t, f); }
+static void __fastcall dmg_hook2(void* a, int64_t h, void* t, uint8_t f) { dmg_hook_common(2, a, h, t, f); }
+static void __fastcall dmg_hook3(void* a, int64_t h, void* t, uint8_t f) { dmg_hook_common(3, a, h, t, f); }
+static void __fastcall dmg_hook4(void* a, int64_t h, void* t, uint8_t f) { dmg_hook_common(4, a, h, t, f); }
+
+static const uint8_t DH_MAIN[] = { 0x40, 0x55, 0x53, 0x56, 0x57, 0x41, 0x54 };       // 3E6AA90: push rbp; push rbx; push rsi; push rdi; push r12
+static const uint8_t DH_ALT[] = { 0x48, 0x89, 0x5C, 0x24, 0x18 };                   // 47435A0: mov [rsp+0x18], rbx
+static const uint8_t DH_CORE[] = { 0x40, 0x55, 0x53, 0x56, 0x57, 0x41, 0x54 };       // 3CB8A80: push rbp; push rbx; push rsi; push rdi; push r12
+static const uint8_t DH_BASE3[] = { 0x48, 0x89, 0x5C, 0x24, 0x10 };                 // 3D010C0: mov [rsp+0x10], rbx
+static const uint8_t DH_PLAYER[] = { 0x48, 0x89, 0x5C, 0x24, 0x08 };                // 473D3E0: mov [rsp+8], rbx
+struct DamageHookDef { uint32_t rva; const uint8_t* head; uint8_t len; };
+static const DamageHookDef g_dh[5] = {
+    { R_HP_BASE_MAIN, DH_MAIN, 7 },
+    { R_HP_BASE_ALT, DH_ALT, 5 },
+    { R_HP_CORE, DH_CORE, 7 },
+    { R_HP_BASE_3, DH_BASE3, 5 },
+    { R_HP_BASE_PLAYER, DH_PLAYER, 5 },
+};
+static HpSetterFn g_dh_orig[5];
+static uint8_t* g_dh_page[5];
+static void* const g_dh_handler[5] = { (void*)&dmg_hook0, (void*)&dmg_hook1, (void*)&dmg_hook2, (void*)&dmg_hook3, (void*)&dmg_hook4 };
+
+static void dmg_hook_common(int idx, void* actor, int64_t new_hp, void* attacker, uint8_t flag) {
+    HpSetterFn orig = g_dh_orig[idx];
+    if (!orig) return;
+    int64_t out = new_hp;
+    if (g_dmg_enabled && !t_setter_bypass) {
+        __try { out = damage_boost_for_hit(actor, new_hp, attacker); }
+        __except (EXCEPTION_EXECUTE_HANDLER) {
+            static volatile LONG faulted = 0;
+            if (!InterlockedExchange(&faulted, 1))
+                log_line("damage-kill: boost check raised 0x%08lX; disabling", (unsigned long)GetExceptionCode());
+            InterlockedExchange(&g_dmg_enabled, 0);
+            out = new_hp;
+        }
+    }
+    ++t_setter_bypass;
+    orig(actor, out, attacker, flag);
+    --t_setter_bypass;
+}
+
+static void dmg_write_abs_jmp(uint8_t* p, void* dst) {
+    p[0] = 0xFF; p[1] = 0x25; p[2] = 0; p[3] = 0; p[4] = 0; p[5] = 0;
+    uint64_t d = (uint64_t)(uintptr_t)dst;
+    memcpy(p + 6, &d, 8);
+}
+
+static uint8_t* dmg_alloc_near(uint8_t* target) {
+    SYSTEM_INFO si{}; GetSystemInfo(&si);
+    uintptr_t step = si.dwAllocationGranularity;
+    uintptr_t here = (uintptr_t)target & ~(step - 1), maxaddr = (uintptr_t)si.lpMaximumApplicationAddress;
+    for (uintptr_t dist = step; dist < 0x70000000ULL; dist += step) {
+        for (int dir = 0; dir < 2; ++dir) {
+            uintptr_t a = dir ? (here > dist ? here - dist : 0) : here + dist;
+            if (a < 0x10000 || a > maxaddr - 0x20000) continue;
+            void* p = VirtualAlloc((void*)a, 0x1000, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+            if (p) return (uint8_t*)p;
+        }
+    }
+    return nullptr;
+}
+
+struct DmgPausedThread { HANDLE h; DWORD tid; };
+static int dmg_suspend_others(DmgPausedThread* th, int cap, bool* conflict) {
+    *conflict = false;
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+    if (snap == INVALID_HANDLE_VALUE) return -1;
+    THREADENTRY32 te{}; te.dwSize = sizeof(te);
+    DWORD self_pid = GetCurrentProcessId(), self_tid = GetCurrentThreadId();
+    int n = 0;
+    if (Thread32First(snap, &te)) {
+        do {
+            if (te.th32OwnerProcessID != self_pid || te.th32ThreadID == self_tid) continue;
+            if (n >= cap) { *conflict = true; break; }
+            HANDLE h = OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_QUERY_INFORMATION, FALSE, te.th32ThreadID);
+            if (!h) continue;
+            if (SuspendThread(h) == (DWORD)-1) { CloseHandle(h); continue; }
+            alignas(16) CONTEXT ctx{}; ctx.ContextFlags = CONTEXT_CONTROL;
+            BOOL got = GetThreadContext(h, &ctx);
+            th[n].h = h; th[n].tid = te.th32ThreadID; ++n;
+            if (!got) { *conflict = true; continue; }
+            uint64_t rip = (uint64_t)ctx.Rip;
+            for (int i = 0; i < 5; ++i) {
+                uint64_t begin = (uint64_t)(uintptr_t)(g_base + g_dh[i].rva);
+                if (rip >= begin && rip < begin + g_dh[i].len) { *conflict = true; break; }
+            }
+        } while (Thread32Next(snap, &te));
+    }
+    CloseHandle(snap);
+    return n;
+}
+static void dmg_resume_threads(DmgPausedThread* th, int n) {
+    for (int i = 0; i < n; ++i) { ResumeThread(th[i].h); CloseHandle(th[i].h); }
+}
+
+// Install the five base hooks once, lazily on the first F10 enable. Other
+// threads are suspended while the 5-7 byte entry patches are written, and a
+// thread whose RIP is inside one of those prologues aborts this attempt
+// (retried a few ms later) so no thread executes a half-written instruction.
+static bool damage_hooks_ensure(void) {
+    if (InterlockedCompareExchange(&g_dh_tried, 1, 0)) return (g_dh_mask & 7) != 0;
+    bool prepared[5] = {};
+    for (int i = 0; i < 5; ++i) {
+        uint8_t* site = g_base + g_dh[i].rva;
+        bool match = false;
+        __try { match = memcmp(site, g_dh[i].head, g_dh[i].len) == 0; } __except (EXCEPTION_EXECUTE_HANDLER) { match = false; }
+        if (!match) { log_line("damage-kill: prologue mismatch at +0x%X; that base is skipped", g_dh[i].rva); continue; }
+        uint8_t* page = dmg_alloc_near(site);
+        if (!page) { log_line("damage-kill: no near page for +0x%X; skipped", g_dh[i].rva); continue; }
+        dmg_write_abs_jmp(page, g_dh_handler[i]);
+        uint8_t* tramp = page + 0x20;
+        memcpy(tramp, site, g_dh[i].len);
+        dmg_write_abs_jmp(tramp + g_dh[i].len, site + g_dh[i].len);
+        DWORD oldp = 0;
+        if (!VirtualProtect(page, 0x1000, PAGE_EXECUTE_READ, &oldp)) {
+            log_line("damage-kill: VirtualProtect(page) failed err=%lu", (unsigned long)GetLastError());
+            VirtualFree(page, 0, MEM_RELEASE); continue;
+        }
+        FlushInstructionCache(GetCurrentProcess(), page, 0x1000);
+        g_dh_page[i] = page; g_dh_orig[i] = (HpSetterFn)(uintptr_t)tramp; prepared[i] = true;
+    }
+    bool any = false; for (int i = 0; i < 5; ++i) any |= prepared[i];
+    if (!any) { log_line("damage-kill: no verified HP setter base could be hooked"); return false; }
+    for (int attempt = 0; attempt < 60; ++attempt) {
+        DmgPausedThread th[512];
+        bool conflict = false;
+        int n = dmg_suspend_others(th, 512, &conflict);
+        if (n < 0) { log_line("damage-kill: thread snapshot failed err=%lu", (unsigned long)GetLastError()); return false; }
+        if (conflict) { dmg_resume_threads(th, n); Sleep(1); continue; }
+        bool changed = false;
+        for (int i = 0; i < 5; ++i) {
+            if (!prepared[i] || (g_dh_mask & (1L << i))) continue;
+            uint8_t* site = g_base + g_dh[i].rva;
+            bool ok = false;
+            __try { ok = memcmp(site, g_dh[i].head, g_dh[i].len) == 0; } __except (EXCEPTION_EXECUTE_HANDLER) { ok = false; }
+            if (!ok) continue;
+            intptr_t delta = (intptr_t)(g_dh_page[i] - (site + 5));
+            if (delta < INT32_MIN || delta > INT32_MAX) continue;
+            DWORD prot = 0;
+            if (!VirtualProtect(site, g_dh[i].len, PAGE_EXECUTE_READWRITE, &prot)) continue;
+            site[0] = 0xE9;
+            *(volatile int32_t*)(site + 1) = (int32_t)delta;
+            for (int k = 5; k < g_dh[i].len; ++k) site[k] = 0x90;
+            FlushInstructionCache(GetCurrentProcess(), site, g_dh[i].len);
+            DWORD ignored = 0; VirtualProtect(site, g_dh[i].len, prot, &ignored);
+            InterlockedOr(&g_dh_mask, 1L << i);
+            changed = true;
+        }
+        dmg_resume_threads(th, n);
+        if (g_dh_mask & 7) break;
+        if (!changed) Sleep(1);
+    }
+    if (g_dh_mask & 7) {
+        log_line("damage-kill: HP setter hooks installed mask=0x%lX (main=1 alt=2 core=4 base3=8 player=16)", (unsigned long)g_dh_mask);
+        return true;
+    }
+    log_line("damage-kill: hook install failed (mask=0x%lX)", (unsigned long)g_dh_mask);
+    return false;
+}
+
+static void load_damage_config(void) {
+    LONG v = (LONG)GetPrivateProfileIntW(L"Damage", L"Multiplier", 100, g_ini_path);
+    if (v < 2 || v > 1000000) v = 100;
+    LONG old = InterlockedExchange(&g_dmg_multiplier, v);
+    if (old != v) log_line("damage config: [Damage] Multiplier=%ld", v);
+}
+static void damage_toggle(void) {
+    LONG now = !g_dmg_enabled;
+    if (now) {
+        load_damage_config();
+        if (!damage_hooks_ensure()) {
+            log_line("damage-kill ENABLE failed: no HP setter hook available");
+            MessageBeep(MB_ICONHAND);
+            return;
+        }
+        InterlockedExchange(&g_dmg_logged, 0);
+        InterlockedExchange(&g_dmg_boost_total, 0);
+        InterlockedExchange(&g_dmg_enabled, 1);
+        log_line("ENABLED: DAMAGE-KILL (伤害秒杀) real-hit HP loss x%ld; normal hit/death/raid flow", g_dmg_multiplier);
+        MessageBeep(MB_OK);
+    } else {
+        InterlockedExchange(&g_dmg_enabled, 0);
+        log_line("DISABLED: DAMAGE-KILL (伤害秒杀)");
+        MessageBeep(MB_ICONASTERISK);
     }
 }
 
@@ -447,7 +769,7 @@ static LRESULT CALLBACK tick_hook(int code, WPARAM wp, LPARAM lp) {
 }
 static BOOL CALLBACK find_game_window(HWND hwnd, LPARAM lp) {
     DWORD pid = 0; GetWindowThreadProcessId(hwnd, &pid);
-    if (pid != GetCurrentProcessId() || !IsWindowVisible(hwnd) || GetWindow(hwnd, GW_OWNER) || hwnd == g_gui_hwnd) return TRUE;
+    if (pid != GetCurrentProcessId() || !IsWindowVisible(hwnd) || GetWindow(hwnd, GW_OWNER) || hwnd == g_gui_hwnd || (GetWindowLongW(hwnd, GWL_EXSTYLE) & WS_EX_TOOLWINDOW)) return TRUE;
     wchar_t title[64] = {}; GetWindowTextW(hwnd, title, 63);
     if (wcsstr(title, L"地下城与勇士")) { *(HWND*)lp = hwnd; return FALSE; }
     return TRUE;
@@ -527,7 +849,7 @@ static void nocd_toggle(void) {
 
 // ---- four base stats (力量/智力/体力/精神) ----------------------------------------
 // Offsets are not hard-coded: they come from dnfdebug.ini [Stats] *Offset (hex, in the
-// player object). dnfdebug-attrdump.flag (or PageDown) writes every decodable encrypted
+// player object). dnfdebug-attrdump.flag writes every decodable encrypted
 // attribute of the player to dnfdebug-attrs-<pid>.txt so the offsets can be matched
 // against the in-game character panel, then filled into the ini (no rebuild needed).
 static const wchar_t* const g_stat_keys[4] = { L"Str", L"Int", L"Vit", L"Spr" };
@@ -652,11 +974,14 @@ static void stats_guard(uint64_t player) {
 // ---- speed (unchanged logic; guard thread only does 3 decodes per pass) --------
 static const char* const DEFAULT_INI =
     "; DNF100 DnfDebug settings. Speed: 1.0 = 100%, 0 = leave this stat untouched.\r\n"
-    "; Edit while the game is running and save; it reloads within a second (or press End).\r\n"
+    "; Edit while the game is running and save; it reloads within a second.\r\n"
     "[Speed]\r\nAttack=2.0\r\nCast=2.0\r\nMove=2.0\r\n"
-    "\r\n; Stats (PageUp): target values, 0 = leave untouched. *Offset = hex field offset in the player\r\n"
-    "; object (fill after PageDown attr dump). Type = int or float.\r\n"
-    "[Stats]\r\nStr=9999\r\nInt=9999\r\nVit=9999\r\nSpr=9999\r\nStrOffset=3290,2330,2AE0\r\nIntOffset=32B0,2350,2B00\r\nVitOffset=32A0,2340,2AF0\r\nSprOffset=32C0,2360,2B10\r\nType=int\r\n";
+    "\r\n; Stats: target values, 0 = leave untouched. *Offset = hex field offset in the player\r\n"
+    "; object (fill after dnfdebug-attrdump.flag). Type = int or float.\r\n"
+    "[Stats]\r\nStr=9999\r\nInt=9999\r\nVit=9999\r\nSpr=9999\r\nStrOffset=3290,2330,2AE0\r\nIntOffset=32B0,2350,2B00\r\nVitOffset=32A0,2340,2AF0\r\nSprOffset=32C0,2360,2B10\r\nType=int\r\n"
+    "\r\n; Damage-kill [F10]: multiplies the HP loss of every REAL hit on a hostile\r\n"
+    "; monster by this value (2..1000000). 100 = the QuickTest110-style 100x boost.\r\n"
+    "[Damage]\r\nMultiplier=100\r\n";
 static void ensure_default_ini(void) {
     HANDLE h = CreateFileW(g_ini_path, GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (h != INVALID_HANDLE_VALUE) { DWORD w = 0; WriteFile(h, DEFAULT_INI, (DWORD)strlen(DEFAULT_INI), &w, nullptr); CloseHandle(h); }
@@ -724,6 +1049,7 @@ static void reload_speed_config(void) {
     AcquireSRWLockExclusive(&g_speed_lock);
     load_speed_config();
     load_stats_config();
+    load_damage_config();
     uint64_t p = read_player();
     if (g_speed_enabled && p) apply_speed_targets(p, true);
     ReleaseSRWLockExclusive(&g_speed_lock);
@@ -761,42 +1087,30 @@ static DWORD WINAPI speed_guard_worker(void*) {
     return 0;
 }
 
+#include "Skin.h"
+#include "Tip.h"
+#include "Panel.h"
+
 // ---- input + housekeeping worker ----------------------------------------------------
 static void request_ghost_toggle(void) { InterlockedExchange(&g_ghost_toggle_req, g_ghost_enabled ? 2 : 1); }
 static DWORD WINAPI worker(void*) {
     Sleep(800);
     ensure_default_ini();
     load_speed_config();
-    log_line("ready " DNFDEBUG_VERSION " pid=%lu base=%p; Insert=kill-all F8=knife-kill(刀刀秒杀) Delete=ghost Home=speed F9=noCD End=reload PageUp=stats PageDown=attr-dump; all OFF",
-        (unsigned long)GetCurrentProcessId(), g_base);
+    load_damage_config();
+    log_line("ready " DNFDEBUG_VERSION " pid=%lu base=%p; all features OFF", (unsigned long)GetCurrentProcessId(), g_base);
     Sleep(2000);
     dump_code_once();
-    const UINT keys[8] = { VK_INSERT, VK_DELETE, VK_HOME, VK_F9, VK_END, VK_PRIOR, VK_NEXT, VK_F8 };
-    bool down[8] = {};
     uint64_t next_files = 0, next_tick = 0;
+    bool shown[A_COUNT] = {};
     while (!g_stop) {
         uint64_t now = GetTickCount64();
-        // hotkeys: edge-triggered, only while the game (or our panel) is foreground
-        bool fg = game_foreground();
-        for (int i = 0; i < 8; ++i) {
-            bool d = fg && (GetAsyncKeyState(keys[i]) & 0x8000) != 0;
-            bool mods = (GetAsyncKeyState(VK_CONTROL) | GetAsyncKeyState(VK_SHIFT) | GetAsyncKeyState(VK_MENU)) & 0x8000;
-            if (d && !down[i] && !mods) {
-                if (i == 0) InterlockedExchange(&g_toggle_kill, 1);
-                else if (i == 1) InterlockedExchange(&g_toggle_ghost, 1);
-                else if (i == 2) InterlockedExchange(&g_toggle_speed, 1);
-                else if (i == 3) InterlockedExchange(&g_toggle_nocd, 1);
-                else if (i == 4) InterlockedExchange(&g_toggle_reload, 1);
-                else if (i == 5) InterlockedExchange(&g_toggle_stats, 1);
-                else if (i == 6) InterlockedExchange(&g_toggle_attrdump, 1);
-                else InterlockedExchange(&g_toggle_knife, 1);
-            }
-            down[i] = d;
-        }
+        poll_hotkeys();
         if (now >= next_files) {
             next_files = now + 500;
             if (consume_flag(g_kill_flag)) InterlockedExchange(&g_toggle_kill, 1);
             if (consume_flag(g_knife_flag)) InterlockedExchange(&g_toggle_knife, 1);
+            if (consume_flag(g_dmg_flag)) InterlockedExchange(&g_toggle_dmg, 1);
             if (consume_flag(g_ghost_flag)) InterlockedExchange(&g_toggle_ghost, 1);
             if (consume_flag(g_speed_flag)) InterlockedExchange(&g_toggle_speed, 1);
             if (consume_flag(g_nocd_flag)) InterlockedExchange(&g_toggle_nocd, 1);
@@ -805,7 +1119,7 @@ static DWORD WINAPI worker(void*) {
             if (consume_flag(g_attrdump_flag)) InterlockedExchange(&g_toggle_attrdump, 1);
             if (g_cfg_loaded && cfg_timestamp_changed()) { log_line("dnfdebug.ini changed on disk"); InterlockedExchange(&g_toggle_reload, 1); }
         }
-        if (InterlockedExchange(&g_toggle_reload, 0)) reload_speed_config();
+        if (InterlockedExchange(&g_toggle_reload, 0)) { reload_speed_config(); load_hotkeys(); if (g_gui_hwnd) PostMessageW(g_gui_hwnd, UM_CONFIG, 0, 0); }
         if (InterlockedExchange(&g_toggle_kill, 0)) {
             LONG on = !g_kill_enabled; InterlockedExchange(&g_kill_enabled, on);
             if (on && InterlockedExchange(&g_knife_enabled, 0)) log_line("DISABLED: KNIFE-KILL (刀刀秒杀) [switched to KILL-ALL]");
@@ -818,166 +1132,30 @@ static DWORD WINAPI worker(void*) {
             log_line(on ? "ENABLED: KNIFE-KILL (刀刀秒杀) high HP -> 1 sticky; next real hit finishes" : "DISABLED: KNIFE-KILL (刀刀秒杀)");
             MessageBeep(on ? MB_OK : MB_ICONASTERISK);
         }
+        if (InterlockedExchange(&g_toggle_dmg, 0)) damage_toggle();
+        if (g_dmg_enabled) {
+            static uint64_t next_dmg_report;
+            if (now >= next_dmg_report) {
+                next_dmg_report = now + 3000;
+                LONG hits = InterlockedExchange(&g_dmg_boost_total, 0);
+                if (hits) log_line("damage-kill: amplified %ld hit(s) in the last interval (x%ld)", hits, g_dmg_multiplier);
+            }
+        }
         if (InterlockedExchange(&g_toggle_ghost, 0)) { request_ghost_toggle(); next_tick = 0; }
         if (InterlockedExchange(&g_toggle_speed, 0)) speed_toggle();
         if (InterlockedExchange(&g_toggle_nocd, 0)) nocd_toggle();
         if (InterlockedExchange(&g_toggle_stats, 0)) stats_toggle();
         if (InterlockedExchange(&g_toggle_attrdump, 0)) attr_dump();
 
+        for (int a = A_KILL; a <= A_STATS; ++a) {
+            bool on = *feature_state(a) != 0;
+            if (on != shown[a]) { shown[a] = on; show_tip((std::wstring(g_actions[a].label) + (on ? L" 已开启" : L" 已关闭")).c_str(), false); }
+        }
+
         bool need_tick = g_kill_enabled || g_knife_enabled || g_ghost_enabled || g_ghost_toggle_req;
         if (need_tick && now >= next_tick) { next_tick = now + 60; request_game_tick(); }
         Sleep(20);
     }
-    return 0;
-}
-
-// ---- Win32 control panel (never activates; clicking it keeps DNF focused) ----------
-static bool gui_tray_add(HWND hwnd) {
-    NOTIFYICONDATAW nid{}; nid.cbSize = sizeof(nid); nid.hWnd = hwnd; nid.uID = 1;
-    nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP; nid.uCallbackMessage = WM_TRAYICON;
-    nid.hIcon = LoadIconW(nullptr, IDI_APPLICATION);
-    wcscpy_s(nid.szTip, L"DNF100 调试助手");
-    g_gui_tray_added = Shell_NotifyIconW(NIM_ADD, &nid) != FALSE;
-    return g_gui_tray_added;
-}
-static void gui_tray_remove(HWND hwnd) {
-    if (!g_gui_tray_added) return;
-    NOTIFYICONDATAW nid{}; nid.cbSize = sizeof(nid); nid.hWnd = hwnd; nid.uID = 1;
-    Shell_NotifyIconW(NIM_DELETE, &nid); g_gui_tray_added = false;
-}
-static void gui_tray_tip(HWND hwnd) {
-    if (!g_gui_tray_added) return;
-    NOTIFYICONDATAW nid{}; nid.cbSize = sizeof(nid); nid.hWnd = hwnd; nid.uID = 1; nid.uFlags = NIF_TIP;
-    swprintf_s(nid.szTip, L"DNF100 | 全怪:%ls 刀刀:%ls 无敌:%ls 速度:%ls 无CD:%ls 四维:%ls",
-        g_kill_enabled ? L"开" : L"关", g_knife_enabled ? L"开" : L"关", g_ghost_enabled ? L"开" : L"关", g_speed_enabled ? L"开" : L"关", g_nocd_enabled ? L"开" : L"关", g_stats_enabled ? L"开" : L"关");
-    Shell_NotifyIconW(NIM_MODIFY, &nid);
-}
-static void gui_update_controls(void) {
-    if (!g_gui_status) return;
-    bool k = g_kill_enabled != 0, g = g_ghost_enabled != 0, s = g_speed_enabled != 0, n = g_nocd_enabled != 0;
-    SetWindowTextW(g_gui_buttons[0], k ? L"● 全怪秒杀：开启   [Insert]" : L"○ 全怪秒杀：关闭   [Insert]");
-    SetWindowTextW(g_gui_buttons[1], g ? L"● 透明无敌：开启   [Delete]" : L"○ 透明无敌：关闭   [Delete]");
-    SetWindowTextW(g_gui_buttons[2], s ? L"● 速度修改：开启   [Home]" : L"○ 速度修改：关闭   [Home]");
-    SetWindowTextW(g_gui_buttons[3], n ? L"● 技能无CD：开启   [F9]" : L"○ 技能无CD：关闭   [F9]");
-    bool f = g_knife_enabled != 0;
-    SetWindowTextW(g_gui_buttons[7], f ? L"● 刀刀秒杀：开启   [F8]  团本Boss压1血补刀" : L"○ 刀刀秒杀：关闭   [F8]  团本Boss压1血补刀");
-    bool st = g_stats_enabled != 0;
-    SetWindowTextW(g_gui_buttons[6], st ? L"● 四维修改：开启   [PageUp]" : L"○ 四维修改：关闭   [PageUp]");
-    wchar_t status[160];
-    if (read_player()) swprintf_s(status, L"角色已就绪 · 已开启 %d / 6 项（全怪/刀刀互斥） · " DNFDEBUG_VERSION L"", (int)k + f + g + s + n + st);
-    else wcscpy_s(status, L"等待进入角色 · 所有功能默认关闭");
-    SetWindowTextW(g_gui_status, status);
-    wchar_t sa[24], sc[24], sm[24], cfg[220];
-    if (g_cfg.target[0] > 0.0) swprintf_s(sa, L"%.3gx", g_cfg.target[0]); else wcscpy_s(sa, L"不改");
-    if (g_cfg.target[1] > 0.0) swprintf_s(sc, L"%.3gx", g_cfg.target[1]); else wcscpy_s(sc, L"不改");
-    if (g_cfg.target[2] > 0.0) swprintf_s(sm, L"%.3gx", g_cfg.target[2]); else wcscpy_s(sm, L"不改");
-    swprintf_s(cfg, L"速度目标：攻 %ls · 施 %ls · 移 %ls（改 dnfdebug.ini 自动生效）", sa, sc, sm);
-    SetWindowTextW(g_gui_cfg, cfg);
-}
-static void gui_execute_command(HWND hwnd, UINT id) {
-    switch (id) {
-    case GUI_ID_KILL: InterlockedExchange(&g_toggle_kill, 1); break;
-    case GUI_ID_KNIFE: InterlockedExchange(&g_toggle_knife, 1); break;
-    case GUI_ID_GHOST: InterlockedExchange(&g_toggle_ghost, 1); break;
-    case GUI_ID_SPEED: InterlockedExchange(&g_toggle_speed, 1); break;
-    case GUI_ID_NOCD: InterlockedExchange(&g_toggle_nocd, 1); break;
-    case GUI_ID_STATS: InterlockedExchange(&g_toggle_stats, 1); break;
-    case GUI_ID_RELOAD: InterlockedExchange(&g_toggle_reload, 1); break;
-    case GUI_ID_HIDE: ShowWindow(hwnd, SW_HIDE); break;
-    case GUI_ID_SHOW: ShowWindow(hwnd, SW_SHOWNOACTIVATE); break;
-    default: break;
-    }
-}
-static void gui_tray_menu(HWND hwnd) {
-    HMENU m = CreatePopupMenu(); if (!m) return;
-    AppendMenuW(m, MF_STRING | (g_kill_enabled ? MF_CHECKED : 0), GUI_ID_KILL, L"全怪秒杀");
-    AppendMenuW(m, MF_STRING | (g_knife_enabled ? MF_CHECKED : 0), GUI_ID_KNIFE, L"刀刀秒杀");
-    AppendMenuW(m, MF_STRING | (g_ghost_enabled ? MF_CHECKED : 0), GUI_ID_GHOST, L"透明无敌");
-    AppendMenuW(m, MF_STRING | (g_speed_enabled ? MF_CHECKED : 0), GUI_ID_SPEED, L"速度修改");
-    AppendMenuW(m, MF_STRING | (g_nocd_enabled ? MF_CHECKED : 0), GUI_ID_NOCD, L"技能无CD");
-    AppendMenuW(m, MF_STRING | (g_stats_enabled ? MF_CHECKED : 0), GUI_ID_STATS, L"四维修改");
-    AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(m, MF_STRING, GUI_ID_SHOW, L"显示控制面板");
-    AppendMenuW(m, MF_STRING, GUI_ID_HIDE, L"隐藏控制面板");
-    POINT pt{}; GetCursorPos(&pt);
-    SetForegroundWindow(hwnd);
-    UINT cmd = (UINT)TrackPopupMenu(m, TPM_RIGHTBUTTON | TPM_RETURNCMD | TPM_NONOTIFY, pt.x, pt.y, 0, hwnd, nullptr);
-    DestroyMenu(m);
-    if (cmd) gui_execute_command(hwnd, cmd);
-    PostMessageW(hwnd, WM_NULL, 0, 0);
-}
-static HWND gui_child(const wchar_t* cls, const wchar_t* text, DWORD style, int x, int y, int w, int h, HWND parent, int id) {
-    HWND c = CreateWindowExW(0, cls, text, WS_CHILD | WS_VISIBLE | style, x, y, w, h, parent, (HMENU)(INT_PTR)id, (HINSTANCE)g_module, nullptr);
-    if (c) SendMessageW(c, WM_SETFONT, (WPARAM)(g_gui_font ? g_gui_font : GetStockObject(DEFAULT_GUI_FONT)), TRUE);
-    return c;
-}
-static LRESULT CALLBACK gui_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
-    switch (msg) {
-    case WM_CREATE:
-        g_gui_hwnd = hwnd;
-        g_gui_font = CreateFontW(-15, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
-            CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Microsoft YaHei UI");
-        g_gui_status = gui_child(L"STATIC", L"等待进入角色", SS_LEFT, 14, 10, 402, 22, hwnd, 0);
-        g_gui_cfg = gui_child(L"STATIC", L"", SS_LEFT, 14, 32, 402, 22, hwnd, 0);
-        g_gui_buttons[0] = gui_child(L"BUTTON", L"", BS_PUSHBUTTON, 14, 60, 402, 30, hwnd, GUI_ID_KILL);
-        g_gui_buttons[7] = gui_child(L"BUTTON", L"", BS_PUSHBUTTON, 14, 94, 402, 30, hwnd, GUI_ID_KNIFE);
-        g_gui_buttons[1] = gui_child(L"BUTTON", L"", BS_PUSHBUTTON, 14, 128, 402, 30, hwnd, GUI_ID_GHOST);
-        g_gui_buttons[2] = gui_child(L"BUTTON", L"", BS_PUSHBUTTON, 14, 162, 402, 30, hwnd, GUI_ID_SPEED);
-        g_gui_buttons[3] = gui_child(L"BUTTON", L"", BS_PUSHBUTTON, 14, 196, 402, 30, hwnd, GUI_ID_NOCD);
-        g_gui_buttons[6] = gui_child(L"BUTTON", L"", BS_PUSHBUTTON, 14, 230, 402, 30, hwnd, GUI_ID_STATS);
-        g_gui_buttons[4] = gui_child(L"BUTTON", L"重载配置   [End]", BS_PUSHBUTTON, 14, 268, 196, 28, hwnd, GUI_ID_RELOAD);
-        g_gui_buttons[5] = gui_child(L"BUTTON", L"隐藏到托盘", BS_PUSHBUTTON, 220, 268, 196, 28, hwnd, GUI_ID_HIDE);
-        gui_update_controls();
-        gui_tray_add(hwnd);
-        SetTimer(hwnd, 1, 300, nullptr);
-        return 0;
-    case WM_MOUSEACTIVATE:
-        return MA_NOACTIVATE; // clicks work, but DNF stays the foreground window
-    case WM_TIMER: {
-        bool state[6] = { g_kill_enabled != 0, g_ghost_enabled != 0, g_speed_enabled != 0, g_nocd_enabled != 0, g_stats_enabled != 0, g_knife_enabled != 0 };
-        bool dirty = false;
-        for (int i = 0; i < 6; ++i) if (state[i] != g_gui_last[i]) { g_gui_last[i] = state[i]; dirty = true; }
-        bool ready = read_player() != 0;
-        uint64_t now = GetTickCount64();
-        if (dirty || ready != g_gui_last_ready || now - g_gui_last_full_refresh >= 3000) {
-            g_gui_last_ready = ready; g_gui_last_full_refresh = now;
-            gui_update_controls(); gui_tray_tip(hwnd);
-        }
-        return 0;
-    }
-    case WM_COMMAND:
-        if (HIWORD(wp) == BN_CLICKED || HIWORD(wp) == 0) gui_execute_command(hwnd, LOWORD(wp));
-        return 0;
-    case WM_CLOSE: ShowWindow(hwnd, SW_HIDE); return 0;
-    case WM_TRAYICON:
-        if (lp == WM_LBUTTONUP || lp == WM_LBUTTONDBLCLK) gui_execute_command(hwnd, IsWindowVisible(hwnd) ? GUI_ID_HIDE : GUI_ID_SHOW);
-        else if (lp == WM_RBUTTONUP || lp == WM_CONTEXTMENU) gui_tray_menu(hwnd);
-        return 0;
-    case WM_DESTROY:
-        KillTimer(hwnd, 1); gui_tray_remove(hwnd);
-        if (g_gui_font) { DeleteObject(g_gui_font); g_gui_font = nullptr; }
-        g_gui_hwnd = nullptr; PostQuitMessage(0);
-        return 0;
-    default: break;
-    }
-    return DefWindowProcW(hwnd, msg, wp, lp);
-}
-static DWORD WINAPI gui_worker(void*) {
-    WNDCLASSW wc{};
-    wc.lpfnWndProc = gui_wndproc; wc.hInstance = (HINSTANCE)g_module;
-    wc.hCursor = LoadCursorW(nullptr, IDC_ARROW); wc.hbrBackground = (HBRUSH)(COLOR_BTNFACE + 1);
-    wc.lpszClassName = L"DnfDebugPanel";
-    RegisterClassW(&wc);
-    RECT wa{}; SystemParametersInfoW(SPI_GETWORKAREA, 0, &wa, 0);
-    RECT r = { 0, 0, 430, 310 };
-    AdjustWindowRectEx(&r, WS_POPUP | WS_CAPTION | WS_SYSMENU, FALSE, WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE);
-    int w = r.right - r.left, h = r.bottom - r.top;
-    HWND hwnd = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, L"DnfDebugPanel", L"DNF100 调试助手 " DNFDEBUG_VERSION,
-        WS_POPUP | WS_CAPTION | WS_SYSMENU, wa.right - w - 16, wa.top + 16, w, h, nullptr, nullptr, (HINSTANCE)g_module, nullptr);
-    if (!hwnd) { log_line("GUI CreateWindow failed err=%lu", GetLastError()); return 0; }
-    ShowWindow(hwnd, SW_SHOWNOACTIVATE);
-    MSG msg;
-    while (GetMessageW(&msg, nullptr, 0, 0) > 0) { TranslateMessage(&msg); DispatchMessageW(&msg); }
     return 0;
 }
 
@@ -999,6 +1177,7 @@ static DWORD start_internal(const Dnf100PluginHost* host) {
     g_log = CreateFileW(logPath, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     swprintf_s(g_kill_flag, L"%ls\\dnfdebug-toggle.flag", g_dir);
     swprintf_s(g_knife_flag, L"%ls\\dnfdebug-knife.flag", g_dir);
+    swprintf_s(g_dmg_flag, L"%ls\\dnfdebug-dmg.flag", g_dir);
     swprintf_s(g_ghost_flag, L"%ls\\dnfdebug-ghost.flag", g_dir);
     swprintf_s(g_speed_flag, L"%ls\\dnfdebug-speed.flag", g_dir);
     swprintf_s(g_reload_flag, L"%ls\\dnfdebug-reload.flag", g_dir);
@@ -1009,7 +1188,9 @@ static DWORD start_internal(const Dnf100PluginHost* host) {
     g_tick_msg = RegisterWindowMessageW(L"DnfDebug.GameTick.v13");
     log_line("loaded " DNFDEBUG_VERSION " into pid=%lu (%s)", (unsigned long)GetCurrentProcessId(), to_utf8(g_dir));
 
-    LPTHREAD_START_ROUTINE threads[] = { worker, speed_guard_worker, discovery_worker, gui_worker };
+    g_sc_event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    load_hotkeys();
+    LPTHREAD_START_ROUTINE threads[] = { worker, speed_guard_worker, discovery_worker, shortcut_worker, gui_worker };
     for (auto fn : threads) { HANDLE th = CreateThread(nullptr, 0, fn, nullptr, 0, nullptr); if (th) CloseHandle(th); }
     return 0;
 }

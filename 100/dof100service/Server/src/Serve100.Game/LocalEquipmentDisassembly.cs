@@ -13,7 +13,7 @@ public static class LocalEquipmentDisassemblyRules
         LocalDisassembleCommand request,ILocalCommerceCatalog catalog,ILocalItemTemplates templates,int seed)
     {
         if(!before.Current(account)||account.Selected is not {} character)throw new LocalEntryLeaseException();
-        catalog.RequireDisassembly(character,request.Npc);
+        if(request.Shortcut==Guid.Empty)catalog.RequireDisassembly(character,request.Npc);
         if(request.List!=0||request.Tool!=ushort.MaxValue||request.Slots.IsDefault||request.Slots.Length is <1 or >56
             ||request.Slots.Distinct().Count()!=request.Slots.Length)
             throw new InvalidDataException("Unsupported NPC disassembly list/tool/source");

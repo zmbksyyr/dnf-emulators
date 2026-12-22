@@ -1,10 +1,17 @@
 ﻿using System.Collections.Immutable;
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace Serve100.Game;
 
-public abstract record LocalCommerceCommand(ushort Sequence) : SessionCommand;
+public abstract record LocalCommerceCommand(ushort Sequence) : SessionCommand
+{
+    // 内辅在城镇直接出售、分解时由服务端设置，不经过 NPC；网络包里没有这个字段，客户端无法指定。
+    // 每次操作用新的编号，避免和上一批相同格子的请求被当成重放。
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)] public Guid Shortcut {get;init;}
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)] public long? ExpectedRevision {get;init;}
+}
 public sealed record LocalCashPackageOpenCommand(ushort Seq,ushort Slot) : LocalCommerceCommand(Seq)
 {
     public ImmutableArray<LocalGiftBoxSelection> Selections { get; init; }=[];
@@ -163,6 +170,7 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                 else if(!oculusScene)catalog.RequireRepair(account.Selected!,repairInput.Npc);
             }
             var before=await store.ReadAssetsAsync(account,token);token.ThrowIfCancellationRequested();LocalAssetsRules.Validate(before,account);
+            if(commerce.ExpectedRevision is {} revision&&before.Revision!=revision)throw new InvalidDataException("Inventory changed before the shortcut");
             if(oculusScene&&!deathCoin&&!tool)
             {
                 dungeonRoom=LocalOculusCommerceRules.RequireRoom(account,before,context.Snapshot.Get<LocalChannelState>(),
@@ -443,7 +451,7 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                         next=next with {Mileage=checked(before.Mileage+LocalMileageRules.Earn(before.Cera-next.Cera))};
                     status=LocalCommerceStatus.CashBought;break;
                 case LocalSellCommand sale:
-                    if(dungeonRoom is null)catalog.RequireSale(character,sale.Npc,sale.Shop);
+                    if(dungeonRoom is null&&sale.Shortcut==Guid.Empty)catalog.RequireSale(character,sale.Npc,sale.Shop);
                     if(sale.Rows.IsDefault || sale.Rows.Length is <1 or >255 || sale.Rows.Select(r=>(r.List,r.Slot)).Distinct().Count()!=sale.Rows.Length)throw new InvalidDataException("Sale sources invalid or repeated");
                     var debits=ImmutableArray.CreateBuilder<LocalAssetDebit>();long credit=0;
                     foreach(var line in sale.Rows)

@@ -39,6 +39,9 @@ public sealed class TcpServer : IAsyncDisposable
     public int ActiveConnections => _connections.Count;
     internal RouteContext? GameRoute(GameSession session)
         =>_connections.Values.FirstOrDefault(c=>ReferenceEquals(c.Session,session)&&c.Game&&!c.IsClosing)?.Context();
+    /// <summary>内辅拾取复用正常拾取的完整处理链（投影锁、频道包装）。</summary>
+    internal IFrameHandler? GameHandler(ushort opcode)
+        =>_routes.TryGet(new(TransportKind.Game,PacketDirection.ClientToServer,1,opcode),out var handler)?handler:null;
     public int ClosingConnections => _connections.Values.Count(c=>c.IsClosing);
     public int WaitingForConnectionSlot => Volatile.Read(ref _waitingForSlot);
     public int AvailableConnectionSlots => _slots.CurrentCount;

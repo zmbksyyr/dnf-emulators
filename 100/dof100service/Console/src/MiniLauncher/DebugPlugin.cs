@@ -56,7 +56,7 @@ internal static class DebugPlugin
                 Thread.Sleep(100);
             }
             log(File.Exists(ready)
-                ? $"DnfDebug: 调试插件已加载到 PID {pid}（{dll}），面板右上角，所有功能默认关闭。"
+                ? $"DnfDebug: 调试插件已加载到 PID {pid}（{dll}），按 End 打开内辅面板，所有功能默认关闭。"
                 : "DnfDebug: 10 秒内未确认加载，可重启游戏再试。");
         }
         finally
