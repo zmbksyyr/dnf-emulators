@@ -27,8 +27,8 @@
   rednf/
 86/          86JP，含 S4A12（早期）与 S4A21（较完善）两代
   86JP/  86JPGMTool/  S4A12ClientPatch/  ServerS4A21/  S4A21GmTool/  S4A21ClientPatch/  DNF-Server-86-Version/
-90/          90CN「轻装上阵」S5A3
-  ServerS5A3/  PurpleMagic/  DNF90GM/
+90/          90 级（90CN「轻装上阵」S5A3 / 90USDFO 自建服务端 + 登录器 + GM）
+  ServerS5A3/  PurpleMagic/  DNF90GM/  90UD/
 95/          95 级（95JP 魔界大战 / S5A9 多人）
   95JP-Store/  ServerS5A9/
 100/         100 级（100CN：精灵之诗 100 早期 / DNF100 本地服务端）
@@ -86,13 +86,14 @@
 | [`S4A21ClientPatch`](86/S4A21ClientPatch) | 客户端补丁 | rewio | 风骑士 · 同上 | `az.dll` 修复 EXE IAT、明文字符串与加密改 memcpy、socket staging、回城 UDP 监听修复，加载 `GameGaurd.dll` 插件；含 Extensions 扩展示例；README 有完整调用链与构建部署说明。 |
 | [`DNF-Server-86-Version`](86/DNF-Server-86-Version) 〔非模拟端〕 | 服务端 + GM 后台 | Gloria-GK-406 | 落叶丶无痕😇 · 2026-12-20 18:06 · [p/11314895277](https://tieba.baidu.com/p/11314895277)《【JP 86 A21】0.4.2 服务端堂堂发布》 | 日服 Act.86 的 .NET 10 服务端（致谢 rewio 的 ServerS4A21 开源基础）；单进程含游戏服务、登录网关与网页 GM 后台，默认 SQLite 开箱即用，提供 Windows/Linux 自包含发布包（当前 Release v0.4.2，2026-12-21 发布）；已实现角色成长、技能/转职/觉醒、地下城/深渊/塔/异界、掉落/翻牌/袖珍罐、装备强化/增幅、分解/合成、副职业、商店/拍卖/金币寄售、契约/黑钻、组队匹配、公会/结婚、任务/邮件/宠物/决斗场及数十个限时活动；数据帧解析/领域实现/持久化分层，PVF 按需读取（内存映射+有界解压缓存），多线程所有权模型；AGPL-3.0-only；目标补齐 A21 全部协议，仍在持续更新。楼主在原帖中称服务端为完全重写（并非 rewio 版）、功能覆盖与内存占用优于 rewio 版，兼容 rewio 登录器，GM 工具 1/2 已内置无需单独安装，并公布交流 QQ 群 1127289592。 |
 
-### 90 · 90CN「轻装上阵」S5A3（V218 Final → V221 完结封版）
+### 90 · 90 级（90CN「轻装上阵」S5A3：V218 Final → V221 完结封版 / 90USDFO 自建 90 服务）
 
 | 目录 | 组件 | 代码作者 | 贴吧作者 / 原帖 | 版本阶段与进度 |
 |---|---|---|---|---|
 | [`ServerS5A3`](90/ServerS5A3) | 服务端 | Cec1c | 袜子不干怎么办 · [p/11121850723](https://tieba.baidu.com/p/11121850723)《『90CN轻装上阵』从服务端到登陆器和GM工具——完全开源分享》；发布帖 [p/11259934353](https://tieba.baidu.com/p/11259934353) | 代码源自 16ww/servers5a3；Go + Docker + MariaDB，120 频道表、双组 Buff、公会、排行、组队中继、PVF 镜像，GPLv3；公开包更新至 V221 双版本累计包（Pack A 无剑影 / Pack B 含剑影）。楼主称修复工作尚未完全完成；切勿裸跑二进制，须用 Docker 配置生成器与推荐预设。 |
 | [`PurpleMagic`](90/PurpleMagic) | 登录器 / 网关 / GM | Cec1c | 袜子不干怎么办 · [p/11259934353](https://tieba.baidu.com/p/11259934353)《『轻装上阵』PurpleMagic V218 Final-发布》 | Flutter 登录器 + Go 服务 + React GM Console + .NET 引擎 + MariaDB；玩家登录更新、PVF 索引、自动福利、活动管理、QQ 绑定，兼容 S5A3/S5A9。作者称本发布版为项目组公开完结封版，三团本功能基本修好，重构级性能优化做到两百人在线不卡。 |
 | [`DNF90GM`](90/DNF90GM) | 独立 Web GM | Cec1c | 袜子不干怎么办 · 同上 | 从 ServerS5A3 提取；账号/角色查询、PVF 物品搜索、邮件发物、福利规则、持久回执、在线状态与活动配置管理；部署需 MariaDB、匹配 PVF 与私有管理 API v1 凭据。发布帖称三团本功能基本修好。 |
+| [`90UD`](90/90UD) | 服务端 / 登录器 / GM 后台 / 组队中继 | 90USDFO（jzy76471795-eng） | Meroy鑫 · 2026-12-22 20:11 · [p/11322391183](https://tieba.baidu.com/p/11322391183)《90US 自上次 GitHub 同步以来的更新记录》 | 一套可自建的 90 级游戏服务：Python 3.12.10 服务端（账号会话、频道与角色、城镇与副本、PVF 加载、SQLite 游戏库，源码含 MySQL 适配）+ Go 1.26 GM 后台（账号/角色/邮件/CDK/公告/操作审计、客户端签名发布记录与验签导入、WinRM 运维）+ Go 1.26 组队中继（协调、授权与路径验证，支持玩家间 UDP/WSS 直连）+ WPF/.NET 玩家登录器（注册登录、CDK、签名资源清单逐文件更新与中断回滚）；Windows 自建包，2026-12-22 同步现役 1.5.40 RC9（六频道配套、换线确认热修、称号宝珠、兽人英雄礼盒等）；不含游戏资源与签名构建输入，需自备匹配客户端、`Script.pvf`、运行资源、数据库及实例自己的 HTTPS 证书/管理令牌，仅作自建学习用途；帖内楼中楼提供配套客户端百度网盘；未附 LICENSE 文件；历史中 `gm_manager/cmd/player-launcher/assets/original/RotatingBackground3.png`（约 24.8 MB）超 20 MB 被剔除。 |
 
 ### 95 · 95JP（魔界大战联机修复 / S5A9 多人）
 
@@ -153,12 +154,12 @@
 
 - **单一 `main` 主线**：每个上游仓库都会被完整克隆，先用 `git filter-repo --strip-blobs-bigger-than 20M` 剔除历史中超过 20 MB 的大文件，再用 `--to-subdirectory-filter <等级>/<目录>` 把该上游的全部历史重写进对应子目录，最后把重写后的默认分支历史合并进 `main`。因此所有文件都在等级子目录下：`git log -- 86/ServerS4A21` 可查看该上游的完整历史，`git log --follow -- 86/ServerS4A21/README.md` 可追踪单个文件；上游的变更只发生在各自上游仓库，本仓库不会向上游推送。
 - **版本追溯（`docs/history-map/`）**：历史重写会改变提交 SHA。每次运行都会把 `git filter-repo` 生成的新旧 SHA 对照表写入 [`docs/history-map/<等级>__<目录>.tsv`](docs/history-map/README.md)（`old` 为上游原始 SHA，`new` 为合并进本仓库后的 SHA；`new` 为全零表示该提交剔除大文件后变空被丢弃），并随 `main` 提交。可据此在上游仓库与本仓库之间互相定位任意提交。
-- **大文件瘦身**：`95JP-Store` 历史中包含「再战魔界」客户端资产的 90 MB 分卷（7z / pvf / exe），全量历史会让仓库膨胀 600 MB 以上；剔除单个超过 20 MB 的 blob 后保留全部提交的作者、时间、说明与其他文件历史，`main` 的 `95/95JP-Store/` 当前内容仍保存上游最新完整快照（HEAD 仅约 47 MB，最大文件 1.65 MB）。`dnf-60-server` 的 `client-patch/DNF_test.exe`（约 24.6 MiB）也超过阈值，重写后从历史与快照中一并剔除，其余文件完整。该 20 MB 阈值对所有上游统一生效，除此之外其余上游历史上没有超过 20 MB 的文件。
+- **大文件瘦身**：`95JP-Store` 历史中包含「再战魔界」客户端资产的 90 MB 分卷（7z / pvf / exe），全量历史会让仓库膨胀 600 MB 以上；剔除单个超过 20 MB 的 blob 后保留全部提交的作者、时间、说明与其他文件历史，`main` 的 `95/95JP-Store/` 当前内容仍保存上游最新完整快照（HEAD 仅约 47 MB，最大文件 1.65 MB）。`dnf-60-server` 的 `client-patch/DNF_test.exe`（约 24.6 MiB）也超过阈值，重写后从历史与快照中一并剔除，其余文件完整。`90UD` 历史中的 `gm_manager/cmd/player-launcher/assets/original/RotatingBackground3.png`（约 24.8 MB）同样超过阈值，重写后从历史与快照中一并剔除（同一目录下其余登录器背景图均小于 7 MB，保留）。该 20 MB 阈值对所有上游统一生效，除此之外其余上游历史上没有超过 20 MB 的文件。
 - **幂等与容错**：上游无新提交时，重写得到的提交 SHA 与上次完全一致，合并为 no-op，不会产生空提交；上游有新提交时只合并新增历史。某个上游克隆或合并失败时输出 warning 并保留 `main` 中现有内容，不会中断其他仓库同步。
 
 ## 来源、许可与免责声明
 
 - 各仓库代码著作权归各自上游作者与贡献者所有，本聚合只做镜像与索引，不改变上游许可。
-- `rednf` 为 CC BY-NC-SA 4.0 禁止商用；90CN 轻装上阵项目组声明 GPLv3、完全公益、反对商用；`dnf-classic` 与 `DNF-Server-86-Version` 为 AGPL-3.0-only；`dof100service` 顶层许可证待定（`LICENSE_STATUS.md` 明示非开源许可，第三方组件保留各自 LICENSE），仅声明个人本机单机学习测试、不提供公网联机或对外运营；`dnf-60-server` 声明仅供学习和技术交流、禁止商用；其余以各自上游 README 为准。
+- `rednf` 为 CC BY-NC-SA 4.0 禁止商用；90CN 轻装上阵项目组声明 GPLv3、完全公益、反对商用；`dnf-classic` 与 `DNF-Server-86-Version` 为 AGPL-3.0-only；`dof100service` 顶层许可证待定（`LICENSE_STATUS.md` 明示非开源许可，第三方组件保留各自 LICENSE），仅声明个人本机单机学习测试、不提供公网联机或对外运营；`dnf-60-server` 声明仅供学习和技术交流、禁止商用；`90UD` 未附 LICENSE 文件（仓库内仅有第三方组件自带许可声明），许可状态需向上游确认；其余以各自上游 README 为准。
 - 仅用于开源代码保存、研究、学习，不提供官方游戏服务，不隶属于任何游戏开发商或发行商。
 - "可运行"仅表示本地能起服，不代表所有功能经过真实客户端/网络/生产数据验证；使用前请自行确认所在地法律法规与数据安全要求。
