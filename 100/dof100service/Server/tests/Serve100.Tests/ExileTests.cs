@@ -18,6 +18,9 @@ internal static class ExileTests
         yield return("Exile node left without a clear is released and can be selected again",Released);
         yield return("Exile reward tables read the doubled base pool, talisman row, weekly limits and boss box",RewardTables);
         yield return("Exile final boss drops once a week, clear cards are granted once a week, a missed drop goes to the bag",RewardFlow);
+        yield return("Exile ticket definitions follow the PVF action tag, not the item name",TicketTags);
+        yield return("Exile tickets restore one used entry, boss drop or clear card, never exceed the limit and are kept when nothing was used",TicketRules);
+        yield return("Exile tickets answer C507 with ACK, bag, N1947, N537 pair and N1734, and leave other special-count tickets to their owner",TicketRoute);
     }
 
     private static Task SnapshotVector()
@@ -275,6 +278,137 @@ internal static class ExileTests
         Check.Bytes(Convert.FromHexString("03"+"7DE2F50500"+"82E2F50501"+"6CEBF50500"),
             LocalDungeonSpecialRewardPackets.Remaining([(100000381,0),(100000386,1),(100002668,0)]));
     }
+    private static Task TicketTags()
+    {
+        static LocalExileTicketKind? Kind(string action)=>Serve100.Infrastructure.Resources.LocalExileCatalog.ParseTicket(
+            "[name]\n`流放者山脉追加入场券`\n[action type]\n"+action+"\n[/action type]\n[stack limit]\n1\n");
+        Check.Equal<LocalExileTicketKind?>(LocalExileTicketKind.Entry,Kind("`[mt range of exile retry]` 0"));
+        Check.Equal<LocalExileTicketKind?>(LocalExileTicketKind.Boss,Kind("`[mt range of exile drop count]` 0"));
+        Check.Equal<LocalExileTicketKind?>(LocalExileTicketKind.Card,Kind("`[add dungeon special reward count]` 100000381 1"));
+        Check.True(Kind("`[add dungeon special reward count]` 100000521 1") is null);
+        Check.True(Kind("`[add dungeon special reward count]` 100000381 2") is null);
+        Check.True(Kind("`[oculus retry]` 0") is null);
+        return Task.CompletedTask;
+    }
+
+    private sealed record StockCommand(uint Item,LocalRewardReceipt? Receipt) : SessionCommand;
+    // 测试用：往背包放一张券，或写一条次数收据。
+    private sealed class Stock(ILocalAssetsStore store,ICommandExecutor inner):ICommandExecutor
+    {
+        public async ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
+        {
+            if(command is not StockCommand stock)return await inner.ExecuteAsync(command,context,token);
+            var account=context.Snapshot.Get<LocalAccountSnapshot>()!;var assets=await store.ReadAssetsAsync(account,token);
+            var next=account.Selected! with {Revision=account.Selected!.Revision+1};
+            var planned=LocalAssetMutations.PlanChange(account,assets,[],stock.Item==0?[]:[LocalGiftBoxRules.Grant(new RewardTemplates().Get(stock.Item)!,1,DateTimeOffset.UtcNow)],new(),stock.Receipt);
+            var write=await store.PrepareGameplayChangeAsync(account,assets,next,planned,token);
+            var done=new CommandEffect("Stock",new LocalExileTicketOutcome(write.ProposedAccount,"Used"){Assets=write.ProposedAssets});
+            return new("Stock",Prepared:new LocalDungeonPreparedEffect(write,done,done));
+        }
+    }
+    private static async Task<(GameSession Session,Serve100.Infrastructure.Storage.SqliteStateStore Store)> TicketSession(Clock clock)
+    {
+        var store=new Serve100.Infrastructure.Storage.SqliteStateStore(Path.Combine(Program.Work,"exile-"+Guid.NewGuid().ToString("N")+".sqlite"));
+        await store.InitializeLocalEntryAsync(default);
+        var fixture=new Fixture().Rules;
+        var rules=new LocalExileRules(fixture.Modes.SetItem(6,fixture.Modes[6] with {Rewards=Table()}))
+        {
+            Tickets=ImmutableDictionary<uint,LocalExileTicketKind>.Empty.Add(10318001,LocalExileTicketKind.Entry)
+                .Add(10318002,LocalExileTicketKind.Boss).Add(10318003,LocalExileTicketKind.Card)
+        };
+        var session=new GameSession(8,new EvildomWarTests.Seed(new Stock(store,new LocalExileTicketExecutor(rules,store,
+            new LocalDungeonSpecialRewardCountExecutor(store,new NoSpecial(),new LocalEntryExecutor(store,new ReadyCharacters()),clock,exile:rules),()=>clock.Now))));
+        await session.SubmitAsync(new LocalLoginCommand());await session.SubmitAsync(new LocalListCommand());
+        await session.SubmitAsync(new LocalCreateCommand(0,"流放用券"));
+        foreach(SessionCommand command in new SessionCommand[]{new LocalSelectCommand(0),new LocalTownSyncCommand(),new LocalTownSyncCommand()})await session.SubmitAsync(command);
+        return (session,store);
+    }
+    private static LocalRewardReceipt Claimed(string prefix,DateTimeOffset now)
+        =>new($"{prefix}{LocalOculusEntryRules.Periods(now).Week}:{Guid.NewGuid():N}","test","test");
+    private static LocalRewardReceipt Entered(DateTimeOffset now)=>new(LocalExileCounts.Key(Guid.NewGuid(),now),"mode=6","admitted");
+
+    private static async Task TicketRules()
+    {
+        // 2026-12-24 是周四，新一周第一天。
+        var clock=new Clock{Now=new(2026,12,24,12,0,0,TimeSpan.FromHours(8))};
+        var (session,store)=await TicketSession(clock);await using var owned=session;
+        async Task<LocalAssetsSnapshot> Assets()=>await store.ReadAssetsAsync(session.Snapshot.Get<LocalAccountSnapshot>()!,default);
+        async Task<LocalItemAsset?> Held(uint item)=>LocalItemRules.All(await Assets()).SingleOrDefault(i=>i.Template.TemplateId==item);
+        async Task Put(uint item,LocalRewardReceipt? receipt=null)=>Check.True((await session.SubmitAsync(new StockCommand(item,receipt))).Outcome is LocalExileTicketOutcome);
+        async Task<string> Use(uint item,uint action)
+        {
+            var o=(LocalExileTicketOutcome)(await session.SubmitAsync(new LocalExileTicketCommand((await Held(item))!.Slot,0,action))).Outcome!;
+            return o.Reason is null?o.Status:o.Status+"/"+o.Reason;
+        }
+        async Task<(byte Day,byte Week,byte Boss,byte Card)> Used()
+        {var a=await Assets();var c=LocalExileCounts.Read(a,clock.Now);return (c.DailyUsed,c.WeeklyUsed,c.BossUsed,LocalExileRewardRules.CardUsed(a,clock.Now));}
+
+        foreach(uint item in new uint[]{10318001,10318002,10318003,555})await Put(item);
+        // 什么都没消耗：三种都拒绝，券留着。
+        Check.Equal("Rejected/Unused",await Use(10318001,263));Check.Equal("Rejected/Unused",await Use(10318002,264));Check.Equal("Rejected/Unused",await Use(10318003,198));
+        Check.True(await Held(10318001) is not null&&await Held(10318002) is not null&&await Held(10318003) is not null);
+        // 不是流放的券交给别的处理器；动作号和物品对不上也不扣。
+        Check.Equal("Other",await Use(555,198));Check.Equal("Rejected/Action",await Use(10318001,264));
+
+        await Put(0,Entered(clock.Now));await Put(0,Claimed("exile-boss:",clock.Now));await Put(0,Claimed("exile-card:",clock.Now));
+        Check.Equal(((byte)1,(byte)1,(byte)1,(byte)1),await Used());
+        // 在副本里不能用。
+        await session.SubmitAsync(new EvildomWarTests.SeedCommand(LocalDungeonState.Empty with {Phase=LocalDungeonPhase.Ready}));
+        Check.Equal("Rejected/Scene",await Use(10318002,264));
+        await session.SubmitAsync(new EvildomWarTests.SeedCommand(LocalDungeonState.Empty));
+        // 每张券只影响自己那一项。
+        Check.Equal("Used",await Use(10318002,264));Check.Equal(((byte)1,(byte)1,(byte)0,(byte)1),await Used());Check.True(await Held(10318002) is null);
+        Check.Equal("Used",await Use(10318003,198));Check.Equal(((byte)1,(byte)1,(byte)0,(byte)0),await Used());Check.True(await Held(10318003) is null);
+        Check.Equal("Used",await Use(10318001,263));Check.Equal(((byte)0,(byte)0,(byte)0,(byte)0),await Used());Check.True(await Held(10318001) is null);
+        // 恢复后再进一次照样计数；已恢复的不会重复恢复。
+        await Put(0,Entered(clock.Now));Check.Equal(((byte)1,(byte)1,(byte)0,(byte)0),await Used());
+        await Put(10318003);Check.Equal("Rejected/Unused",await Use(10318003,198));
+
+        // 第二天没进过就用券：只退周次数，今天仍然只能进一次。
+        clock.Now=clock.Now.AddDays(1);await Put(10318001);
+        Check.Equal("Used",await Use(10318001,263));Check.Equal(((byte)0,(byte)0,(byte)0,(byte)0),await Used());
+        await Put(0,Entered(clock.Now));Check.Equal(((byte)1,(byte)1,(byte)0,(byte)0),await Used());
+        // 跨周后旧收据不影响新一周。
+        clock.Now=clock.Now.AddDays(6);Check.Equal(((byte)0,(byte)0,(byte)0,(byte)0),await Used());
+        await Put(0,Entered(clock.Now));Check.Equal(((byte)1,(byte)1,(byte)0,(byte)0),await Used());
+    }
+
+    private sealed class Recorder:IFrameHandler
+    {
+        public int Calls;
+        public ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token){Calls++;return ValueTask.FromResult(new RouteResult("Inner"));}
+    }
+    private static async Task TicketRoute()
+    {
+        var clock=new Clock{Now=DateTimeOffset.UtcNow};
+        var (session,store)=await TicketSession(clock);await using var owned=session;
+        var inner=new Recorder();
+        var handler=LocalExileModule.Routes([new(new(TransportKind.Game,PacketDirection.ClientToServer,1,507),inner)]).Single(r=>r.Key.Opcode==507).Value;
+        var frames=new List<WirePacket>();
+        // 在普通城镇频道使用，不要求身处流放频道。
+        var context=new RouteContext(session,(raw,_)=>{frames.Add(PacketCodec.Decode(raw,TransportKind.Game,PacketDirection.ServerToClient));return ValueTask.CompletedTask;},
+            (_,_)=>ValueTask.CompletedTask);
+        async Task<string> Send(uint item,uint action)
+        {
+            frames.Clear();
+            ushort slot=LocalItemRules.All(await store.ReadAssetsAsync(session.Snapshot.Get<LocalAccountSnapshot>()!,default)).Single(i=>i.Template.TemplateId==item).Slot;
+            var body=new byte[19];System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(body,slot);System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(7),action);
+            return (await handler.HandleAsync(PacketCodec.Decode(PacketCodec.EncodeGame(PacketDirection.ClientToServer,1,507,9,body),TransportKind.Game,PacketDirection.ClientToServer),context,default)).Outcome;
+        }
+        string Order()=>string.Join(' ',frames.Select(f=>$"{f.Class}/{f.Opcode}"));
+        foreach(uint item in new uint[]{10318001,555})await session.SubmitAsync(new StockCommand(item,null));
+        Check.Equal("LocalExileTicketRejected",await Send(10318001,263));
+        Check.Equal((byte)0,frames[0].Body[0]);Check.Equal("1/507 0/"+LocalServerNoticePackets.Opcode,Order());
+        await session.SubmitAsync(new StockCommand(0,Entered(clock.Now)));
+        Check.Equal("LocalExileTicketUsed",await Send(10318001,263));
+        Check.Equal("1/507 0/13 0/1947 0/537 0/537 0/1734",Order());
+        Check.Equal((byte)1,frames[0].Body[0]);Check.Equal(263U,System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(frames[0].Body.AsSpan(4)));
+        Check.Bytes([0,0,0],frames[2].Body.AsSpan(0,3).ToArray());
+        Check.Equal(0,inner.Calls);
+        // 其他副本的“增加特殊奖励次数”券、其他动作都交给原处理器。
+        Check.Equal("Inner",await Send(555,198));Check.Equal("Inner",await Send(555,58));Check.Equal(2,inner.Calls);
+    }
+
     private sealed class Clock:TimeProvider
     {public DateTimeOffset Now;public override DateTimeOffset GetUtcNow()=>Now;}
     private sealed class NoSpecial:ILocalDungeonSpecialRewardCatalog

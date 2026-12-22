@@ -16,7 +16,7 @@ public static class LocalExileModule
     public const ushort ChannelId=LocalChannelCatalog.ExileId;
     // N537 两个次数组（普通/单人共用 100000381，引导 100000386），成品服每次都成对下发。
     private static readonly uint[] CountDungeons=[100000381,100000386];
-    private static readonly ushort[] Wrapped=[12,15,16,46,71,72,117,1645];
+    private static readonly ushort[] Wrapped=[12,15,16,46,71,72,117,507,1645];
 
     public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> inner,
         LocalPartyWorld? world=null)
@@ -86,6 +86,17 @@ public static class LocalExileModule
                 }
                 case LocalExilePackets.StartOpcode:
                     return await StartAsync(packet,context,token);
+                case LocalQuestTicketPackets.UseOpcode:
+                {
+                    LocalQuestTicketDto use;
+                    try{use=LocalQuestTicketPackets.Read(packet.Body);}catch(ProtocolException){break;}
+                    if(use.Action is not (LocalExileTicketRules.EntryAction or LocalExileTicketRules.BossAction or LocalExileTicketRules.CardAction))break;
+                    var ticket=(await context.Session.SubmitAsync(new LocalExileTicketCommand(use.Slot,use.List,use.Action),token)).Outcome as LocalExileTicketOutcome
+                        ??throw new ProtocolException("Exile ticket owner returned an unexpected result");
+                    // 动作 198 是通用的“增加特殊奖励次数”，别的副本的券交给原处理器。
+                    if(ticket.Status=="Other")break;
+                    return await TicketAsync(packet,context,use,ticket,token);
+                }
                 case 15 when state is {Phase:LocalExilePhase.Running or LocalExilePhase.Countdown}&&InChannel(context):
                 {
                     uint target;
@@ -176,6 +187,31 @@ public static class LocalExileModule
             // 建队时先给出真实剩余次数；成品服在进城时下发，这里的时机是本服选择。
             await Counts(context,packet,state,token);
             return new("LocalExileCreated",$"mode={state.Mode}");
+        }
+
+        private static async ValueTask<RouteResult> TicketAsync(WirePacket packet,RouteContext context,LocalQuestTicketDto use,
+            LocalExileTicketOutcome ticket,CancellationToken token)
+        {
+            if(ticket is not {Status:"Used",Assets:{} assets,Rule:{} rule})
+            {
+                await Reply(context,packet,507,LocalQuestTicketPackets.Rejected(use),token);
+                await Notice(context,packet,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(ticket.Reason switch
+                {
+                    "Unused"=>ticket.Kind switch
+                    {
+                        LocalExileTicketKind.Entry=>"本周还没有消耗流放者山脉入场次数，券已保留。",
+                        LocalExileTicketKind.Boss=>"本周还没有领取流放者山脉掉落奖励，券已保留。",
+                        _=>"本周还没有领取流放者山脉通关奖励，券已保留。"
+                    },
+                    "Scene"=>"请回到城镇后再使用流放者山脉次数券。",
+                    _=>"流放者山脉次数券使用失败，券已保留。"
+                }),token);
+                return new("LocalExileTicketRejected",$"{ticket.Kind}; {ticket.Reason}");
+            }
+            await Reply(context,packet,507,LocalQuestTicketPackets.Accepted(use),token);
+            await Notice(context,packet,13,LocalAssetsModule.BagPacket(assets),token);
+            await Counts(context,packet,rule,default,token);
+            return new("LocalExileTicketUsed",ticket.Kind.ToString());
         }
 
         private async ValueTask<RouteResult> StartAsync(WirePacket packet,RouteContext context,CancellationToken token)
@@ -351,13 +387,15 @@ public static class LocalExileModule
             ?Notice(context,packet,13,LocalAssetsModule.BagPacket(assets),token):ValueTask.CompletedTask;
 
     // N1947 是已用次数（日、周、周 Boss 奖励），N537 是剩余次数；成品服每次都紧跟一条 N1734（剩余翻牌次数）。
-    private static async ValueTask Counts(RouteContext context,WirePacket packet,LocalExileState state,CancellationToken token)
+    private static ValueTask Counts(RouteContext context,WirePacket packet,LocalExileState state,CancellationToken token)
+        =>Counts(context,packet,state.Rule,state.Counts,token);
+    private static async ValueTask Counts(RouteContext context,WirePacket packet,LocalExileEntryRule rule,LocalExileCounts held,CancellationToken token)
     {
         // 界面停留跨过日界或周界时重新统计。
         var used=context.Session.Snapshot.Get<LocalAccountSnapshot>() is {} account
             &&context.Session.Snapshot.Get<LocalAssetsSnapshot>() is {} assets&&assets.Current(account)
-            ?LocalExileCounts.Read(assets,DateTimeOffset.UtcNow):state.Counts;
-        byte daily=(byte)Math.Max(0,state.Rule.Daily-used.DailyUsed),weekly=(byte)Math.Max(0,state.Rule.Weekly-used.WeeklyUsed);
+            ?LocalExileCounts.Read(assets,DateTimeOffset.UtcNow):held;
+        byte daily=(byte)Math.Max(0,rule.Daily-used.DailyUsed),weekly=(byte)Math.Max(0,rule.Weekly-used.WeeklyUsed);
         await Notice(context,packet,LocalExilePackets.CountsOpcode,LocalExilePackets.Counts(used.DailyUsed,used.WeeklyUsed,used.BossUsed),token);
         foreach(uint dungeon in CountDungeons)
             await Notice(context,packet,LocalEvildomWarPackets.RemainingOpcode,LocalEvildomWarPackets.Remaining(dungeon,daily,weekly),token);

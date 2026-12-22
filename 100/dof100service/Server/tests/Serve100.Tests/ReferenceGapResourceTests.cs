@@ -13,11 +13,24 @@ internal static class ReferenceGapResourceTests
         yield return("Actual PVF awakening-only skills stay closed to other branches and unawakened characters",AwakeningOnlySkills);
         yield return("Actual PVF adventure quests 7939 and 7940 select their own Mirkwood mazes and clear their target maps",AdventureMazes);
         yield return("Actual PVF quest7917 counts any monster in dungeon154",AnyMonsterQuest);
+        yield return("Actual PVF exile tickets restore their own allowance and can be granted",ExileTickets);
     }
     private static PvfResourceProvider Open()
     {
         using var effective=EffectiveConfiguration.Load(Program.Root);
         return new(effective.PvfPath,effective.ClientProfilePath);
+    }
+    private static Task ExileTickets()
+    {
+        using var resources=Open();var items=new LocalPvfItemTemplates(resources);
+        var tickets=LocalExileCatalog.Load(resources,items)!.Tickets;
+        Check.Equal("10318001:Entry 10318002:Boss 10318003:Card 490709258:Card",string.Join(' ',tickets.OrderBy(t=>t.Key).Select(t=>$"{t.Key}:{t.Value}")));
+        foreach(uint id in tickets.Keys)
+        {
+            items.PrepareGm(id);
+            Check.Equal<byte?>(4,items.GetGm(id)!.WeeklyDeletionDay);
+        }
+        return Task.CompletedTask;
     }
     private static Task AwakeningOnlySkills()
     {
