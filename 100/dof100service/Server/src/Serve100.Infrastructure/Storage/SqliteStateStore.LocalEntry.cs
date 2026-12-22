@@ -74,7 +74,9 @@ public sealed partial class SqliteStateStore
             string key=LocalEntryRules.NameKey(name);
             if(current.Characters.Any(c=>LocalEntryRules.NameKey(c.Name)==key))throw new LocalEntryNameTakenException();
             if(await NameUnavailable(db,transaction,name,DateTimeOffset.UtcNow.ToUnixTimeSeconds(),token))throw new LocalEntryNameTakenException();
-            int slot=Enumerable.Range(0,LocalCharacterSlots.Capacity(current.Premium)).First(index=>current.Characters.All(c=>c.StorageSlot!=index));
+            // 新角色排在列表末尾；删角留下的空位只在末尾用完后才回填。
+            int capacity=LocalCharacterSlots.Capacity(current.Premium),slot=current.Characters.Select(c=>c.StorageSlot+1).DefaultIfEmpty().Max();
+            if(slot>=capacity)slot=Enumerable.Range(0,capacity).First(index=>current.Characters.All(c=>c.StorageSlot!=index));
             using var command=db.StoreCommand();command.Transaction=transaction;
             // Existing templates keep their direct-town policy. New resource-backed
             // openings retain their outdoor return point until completion.
@@ -108,6 +110,43 @@ public sealed partial class SqliteStateStore
             }
             var proposed=await ReadLocalSnapshot(db,transaction,token);
             if(!SameSharedAccount(expected,proposed))throw new InvalidDataException("Character creation cannot change shared account facts");
+            token.ThrowIfCancellationRequested();
+            FlushPlayers(db,transaction,token);return new LocalWrite(db,transaction,proposed);
+        }
+        catch(Exception ex)
+        {
+            try{transaction?.Dispose();}finally{db?.Dispose();}
+            if(ex is SqliteException)throw new LocalEntryPersistenceException("Prepare",ex);
+            throw;
+        }
+    }
+    public async ValueTask<IPreparedLocalEntryWrite> PrepareDeleteAsync(LocalAccountSnapshot expected,ushort character,CancellationToken token)
+    {
+        SqliteConnection? db=null;SqliteTransaction? transaction=null;
+        try
+        {
+            db=await OpenLocal(token);transaction=await db.BeginWriteAsync(token);BeginPlayersWrite(db,transaction);
+            var current=await ReadLocalSnapshot(db,transaction,token);Fence(current,expected);
+            if(current.Phase!=LocalEntryPhase.CharacterList||current.Selected is not null
+                ||current.Characters.All(c=>c.Id!=character))throw new LocalEntryLeaseException();
+            async Task<int> Run(string sql)
+            {
+                using var command=db.StoreCommand();command.Transaction=transaction;command.CommandText=sql;
+                BindAccount(command);LocalExpected(command,current);command.Parameters.AddWithValue("$id",(long)character);
+                return await command.ExecuteNonQueryAsync(token);
+            }
+            foreach(string table in new[]{"local_character_receipts","local_weapon_assets","local_item_assets"})
+                await Run($"DELETE FROM {table} WHERE character_id=$id");
+            await Run("DELETE FROM local_character_social WHERE owner_id=$id OR target_id=$id");
+            // 成品表的角色行由 FlushPlayers 按快照差异删除，其余 native_* 行随外键级联。
+            if(await Run("""
+                DELETE FROM local_entry_characters WHERE id=$id AND account=$account
+                AND EXISTS(SELECT 1 FROM local_entry_accounts WHERE account=$account AND owner=$owner AND epoch=$epoch AND phase=$phase AND selected_id IS NULL)
+                """)!=1)throw new LocalEntryLeaseException();
+            var proposed=await ReadLocalSnapshot(db,transaction,token);
+            if(!SameSharedAccount(expected,proposed)
+                ||!proposed.Characters.Select(c=>c.Id).SequenceEqual(current.Characters.Where(c=>c.Id!=character).Select(c=>c.Id)))
+                throw new InvalidDataException("Character deletion changed another character or shared account facts");
             token.ThrowIfCancellationRequested();
             FlushPlayers(db,transaction,token);return new LocalWrite(db,transaction,proposed);
         }

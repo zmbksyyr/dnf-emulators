@@ -10,7 +10,8 @@ public enum LocalEntryStatus
     PositionSaved, Returned, Exited, EmptyRosterProbeRejected, Invalid, InvalidPhase, JobUnavailable, CapacityReached, LeaseLost, PersistenceFailure,
     PendingQuestRejected, MotionSaved, TownAreaChanged, RoomReturned, TownAreaReplay, RoomReturnReplay, TownRouteUnavailable, DungeonMotionObserved,
     DuelChannelInfo, DuelChannelInfoUnavailable, DuelLoading, DuelReady, OptionsSaved, DuelMovementObserved, DuelArcadeEntrance, DuelAreaChanged,
-    OculusSelectionUnavailable, OculusLoading, OculusReady, OculusMovementObserved, OculusAreaChanged, TutorialReturnEcho, RaidSelectionUnavailable, RaidMovementObserved, RaidAreaChanged
+    OculusSelectionUnavailable, OculusLoading, OculusReady, OculusMovementObserved, OculusAreaChanged, TutorialReturnEcho, RaidSelectionUnavailable, RaidMovementObserved, RaidAreaChanged,
+    Deleted, DeleteRejected
 }
 public enum LocalChannelKind { Town, FreeDuel, RankedDuel, Oculus, Siroco, Ozma }
 public sealed record LocalChannelState(LocalChannelKind Kind,bool Ready=false,LocalTownPoint? Position=null,
@@ -83,7 +84,7 @@ public sealed record LocalEntryOutcome(LocalEntryStatus Status, LocalAccountSnap
     public LocalChannelState? Channel { get; init; }
     string IModuleOutcome.Status=>Status.ToString();
     private ImmutableArray<IModuleState> AccountChanges=>!ApplyState ? []
-        : Status is LocalEntryStatus.LoggedIn or LocalEntryStatus.List or LocalEntryStatus.Created or LocalEntryStatus.Selected
+        : Status is LocalEntryStatus.LoggedIn or LocalEntryStatus.List or LocalEntryStatus.Created or LocalEntryStatus.Deleted or LocalEntryStatus.Selected
             or LocalEntryStatus.Returned or LocalEntryStatus.Exited or LocalEntryStatus.TownAreaChanged or LocalEntryStatus.RoomReturned
             ? Status is LocalEntryStatus.TownAreaChanged or LocalEntryStatus.RoomReturned
                 ?[State,LocalDungeonState.Empty,LocalFateState.Empty,LocalArcadeState.Empty,LocalDuelTrainingSkills.Empty,LocalDuelAutoAllocation.Empty,LocalQuestTicketReplay.Empty,LocalLevel100CapsuleReplay.Empty]:[State,LocalDungeonState.Empty,LocalFateState.Empty,LocalArcadeState.Empty,LocalDuelTrainingSkills.Empty,LocalDuelAutoAllocation.Empty,LocalTownRecovery.Empty,LocalQuestAcceptReplay.Empty,LocalQuestTicketReplay.Empty,LocalLevel100CapsuleReplay.Empty] : [State];
@@ -108,6 +109,8 @@ public sealed record LocalSaveGameOptionsCommand(ImmutableArray<byte> Options) :
 public sealed record LocalDuelChannelInfoCommand : SessionCommand;
 public sealed record LocalNameCheckCommand(string Name) : SessionCommand;
 public sealed record LocalCreateCommand(byte Job,string Name,byte GrowType=0) : SessionCommand;
+// 选角界面删除：列表序号与完整名字必须指向同一个角色。
+public sealed record LocalDeleteCommand(ushort DisplayIndex,string Name) : SessionCommand;
 public sealed record LocalSelectCommand(ushort DisplayIndex) : SessionCommand
 {
     public bool WulingChannel {get;init;}
@@ -133,6 +136,8 @@ public interface ILocalEntryStore
     ValueTask<IPreparedLocalEntryWrite> PrepareLoginAsync(Guid owner,CancellationToken token);
     ValueTask<IPreparedLocalEntryWrite> PrepareCreateAsync(LocalAccountSnapshot expected,string name,
         LocalCharacterTemplate template,uint created,CancellationToken token);
+    ValueTask<IPreparedLocalEntryWrite> PrepareDeleteAsync(LocalAccountSnapshot expected,ushort character,CancellationToken token) =>
+        throw new NotSupportedException("This store cannot delete characters");
     ValueTask<IPreparedLocalEntryWrite> PrepareSaveAsync(LocalAccountSnapshot expected,LocalAccountSnapshot next,
         bool releaseOwner,CancellationToken token);
     ValueTask<IPreparedLocalEntryWrite> PrepareTownArrivalAsync(LocalAccountSnapshot expected,LocalAccountSnapshot next,
@@ -264,6 +269,14 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
                         return Result(LocalEntryStatus.JobUnavailable);
                     uint created=checked((uint)DateTimeOffset.UtcNow.ToUnixTimeSeconds());
                     return Prepared(await store.PrepareCreateAsync(before,create.Name,template,created,token),before,LocalEntryStatus.Created);
+                case LocalDeleteCommand delete:
+                    if(before.Phase!=LocalEntryPhase.CharacterList)return Result(LocalEntryStatus.InvalidPhase);
+                    if(delete.DisplayIndex>=before.Characters.Length)return Result(LocalEntryStatus.DeleteRejected,"Index");
+                    var doomed=before.Characters[delete.DisplayIndex];
+                    if(!string.Equals(doomed.Name,delete.Name,StringComparison.Ordinal)
+                        ||current.Characters.All(c=>c.Id!=doomed.Id))return Result(LocalEntryStatus.DeleteRejected,"Name");
+                    try{return Prepared(await store.PrepareDeleteAsync(before,doomed.Id,token),before,LocalEntryStatus.Deleted);}
+                    catch(LocalEntryPersistenceException ex){return Result(LocalEntryStatus.DeleteRejected,ex.Phase);}
                 case LocalSelectCommand select:
                     if(!LocalEntryRules.CanSelect(before,select.DisplayIndex))return Result(LocalEntryStatus.InvalidPhase);
                     var displayed=before.Characters[select.DisplayIndex];

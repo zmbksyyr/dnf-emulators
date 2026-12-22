@@ -81,6 +81,7 @@ internal static partial class LocalEntryTests
         yield return("Local entry male gunner native create tail accepts available name and preserves duplicate rejection on reconnect",GunnerCreate);
         yield return("Local entry source-derived empty roster probe rejects once with original sample PENDING",EmptyRosterProbe);
         yield return("Local entry real TCP 32 slots dense roster indices and fixed local database ownership",CapacityAndRosterOwnership);
+        yield return("Local entry C6 deletes only the named roster row and survives reconnect",DeleteCharacter);
         yield return("Local entry real SQLite create prepare and deferred COMMIT failures roll back owner publication",CreateRollback);
         yield return("Local entry real SQLite position COMMIT failure leaves memory and durable coordinates equal",PositionRollback);
         yield return("Local entry committed create reply failure restores data on TCP reconnect",CommittedSendFailure);
@@ -930,6 +931,40 @@ internal static partial class LocalEntryTests
         }
     }
 
+    private static async Task DeleteCharacter()
+    {
+        // 2026-12-23 实测包：列表第 5 位，名字 123123；线上尾部补零由 BodyProbes 裁掉。
+        Check.Equal(((ushort)5,"123123"),LocalEntryPackets.ReadDeleteRequest(Convert.FromHexString("050006000000313233313233")));
+        Check.Throws<ProtocolException>(()=>LocalEntryPackets.ReadDeleteRequest(Convert.FromHexString("05000600000031323331323300000000")));
+        await using var f=await Fixture.Create();
+        static byte[] Body(ushort index,string name)
+        {
+            byte[] text=ActorText().GetBytes(name),body=new byte[6+text.Length];
+            BinaryPrimitives.WriteUInt16LittleEndian(body,index);BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(2),(uint)text.Length);
+            text.CopyTo(body,6);return body;
+        }
+        using(var client=await Open(f))
+        {
+            await List(client);
+            await Create(client,"DELA",2,1);ushort second=await Create(client,"DELB",3,2,"DELA");await Create(client,"DELC",4,3,"DELA");
+            // 序号与名字对不上、序号越界都不能删到任何角色。
+            foreach(var (body,sequence) in new[]{(Body(1,"DELC"),(ushort)5),(Body(3,"DELC"),(ushort)6)})
+            {
+                await Send(client,6,body,sequence);Check.Bytes([0,20],(await ReadExpected(client,1,6,sequence)).Body);
+                AssertRoster(await ReadExpected(client,0,2,sequence),3,"DELA");
+            }
+            await Send(client,6,Body(1,"DELB"),7);
+            Check.Bytes([1,(byte)second,(byte)(second>>8)],(await ReadExpected(client,1,6,7)).Body);
+            AssertRoster(await ReadExpected(client,0,2,7),2,"DELA");
+            Check.Equal("DELA,DELC",string.Join(",",f.GameSessions.Last().Snapshot.Get<LocalAccountSnapshot>()!.Characters.Select(c=>c.Name)));
+            await Send(client,6,Body(0,"DELA"),8);await ReadExpected(client,1,6,8);AssertRoster(await ReadExpected(client,0,2,8),1,"DELC");
+            // 删掉后同名可以重建。
+            await Create(client,"DELB",9,2,"DELC");
+        }
+        await Check.Eventually(()=>f.Server.ActiveConnections==0);
+        using(var again=await Open(f)){AssertRoster(await List(again),2,"DELC");}
+        Check.Equal(2L,Scalar(f.Database,"SELECT count(*) FROM local_entry_characters"));
+    }
     private static async Task CreateRollback()
     {
         await using var f=await Fixture.Create();using var client=await Open(f);await List(client);

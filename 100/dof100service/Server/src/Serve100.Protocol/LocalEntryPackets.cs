@@ -182,6 +182,12 @@ public static class LocalEntryPackets
     {
         var reader=new PacketReader(body);string name=ReadName(ref reader);reader.End();return name;
     }
+    // C1/6：列表序号 U16 + 名字（U32 长度 + GBK）。2026-12-23 实测 05 00 | 06 00 00 00 | "123123"。
+    public static (ushort Index,string Name) ReadDeleteRequest(ReadOnlySpan<byte> body)
+    {
+        var reader=new PacketReader(body);ushort index=reader.U16();string name=ReadName(ref reader);reader.End();return (index,name);
+    }
+    public static byte[] DeleteAccepted(ushort character)=>new PacketWriter(3).U8(1).U16(character).Bytes();
     public static LocalCreateCharacterRequest ReadCreateRequest(ReadOnlySpan<byte> body)
     {
         var reader=new PacketReader(body);byte job=reader.U8();

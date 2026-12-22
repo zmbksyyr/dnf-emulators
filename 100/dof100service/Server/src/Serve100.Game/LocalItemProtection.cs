@@ -8,7 +8,7 @@ public sealed record LocalItemProtectionTarget(Guid InstanceId,uint TemplateId,b
 
 /// <summary>
 /// C268 only clears an existing equipment lock. C267 retains the earlier toggle
-/// behavior. Both complete the unlock immediately. Position lock remains set-only.
+/// behavior. Both complete the unlock immediately. C705 sets the position lock, C706 clears it.
 /// </summary>
 public static class LocalItemProtectionRules
 {
@@ -61,8 +61,8 @@ public static class LocalItemProtectionRules
                     throw new InvalidDataException("Item is already locked by a local rule");
             }
         }
-        else if(unlock||row.Attributes.NativeSortLocked)
-            throw new InvalidDataException("Sort position lock is already set");
+        else if(row.Attributes.NativeSortLocked!=unlock)
+            throw new InvalidDataException(unlock?"Sort position lock is not set":"Sort position lock is already set");
     }
 
     /// <summary>
@@ -82,7 +82,7 @@ public static class LocalItemProtectionRules
                 ?target.Unlock
                     ?attributes with {Locked=false,NativeLockOverlay=false}
                     :attributes with {Locked=true,NativeLockOverlay=!attributes.Locked}
-                :attributes with {NativeSortLocked=true};
+                :attributes with {NativeSortLocked=!target.Unlock};
             return row with {Attributes=attributes};
         }).ToArray();
         if(!found)throw new InvalidDataException("Item protection target is absent from the prepared snapshot");

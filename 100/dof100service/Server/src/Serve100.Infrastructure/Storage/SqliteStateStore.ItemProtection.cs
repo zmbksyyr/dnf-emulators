@@ -97,7 +97,7 @@ public sealed partial class SqliteStateStore
                 UnlockAt:r.GetInt64(3),SortLock:r.GetInt32(4)),character,target.List,target.Slot);
         if(existing.Count==0)
         {
-            if(target.Unlock)throw new InvalidDataException("Native equipment lock row is missing");
+            if(target.Unlock)throw new InvalidDataException("Native item lock row is missing");
             int state=target.Kind==LocalItemProtectionKind.EquipmentLock?1:0;
             int sort=target.Kind==LocalItemProtectionKind.PositionLock?1:0;
             sql.Execute("""
@@ -109,6 +109,15 @@ public sealed partial class SqliteStateStore
         var protection=existing.Single();
         if(protection.Template!=target.TemplateId||protection.Instance!=instance)
             throw new InvalidDataException("Existing native protection row belongs to a different item");
+        if(target.Unlock&&target.Kind==LocalItemProtectionKind.PositionLock)
+        {
+            if(protection.SortLock==0)throw new InvalidDataException("Native sort lock state is already clear");
+            sql.Execute("""
+                UPDATE native_item_protection SET sort_lock=0
+                WHERE character_id=@p0 AND list=@p1 AND slot=@p2 AND instance=@p3 AND sort_lock<>0
+                """,character,target.List,target.Slot,instance);
+            return;
+        }
         if(target.Unlock)
         {
             if(protection.State==0)throw new InvalidDataException("Native equipment lock state is already clear");
