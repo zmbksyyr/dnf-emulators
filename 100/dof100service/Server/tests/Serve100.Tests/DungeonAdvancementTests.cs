@@ -9,6 +9,7 @@ internal static class DungeonAdvancementTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        foreach(var test in LostLandTests.Cases())yield return test;
         yield return("Advancement selectors preserve exact in-progress conditions and native difficulty byte",Selectors);
         yield return("First-awakening APC boss keeps script row category8 separate from combat boss classification",ApcProjection);
         yield return("Delayed entry cinematic requires a single bounded self trigger",DelayedEntryCinematic);

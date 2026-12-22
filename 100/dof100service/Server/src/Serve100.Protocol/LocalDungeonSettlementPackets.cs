@@ -90,7 +90,8 @@ public static class LocalDungeonSettlementPackets
         // when its frozen reward is empty. This is UI data, never an asset grant.
         // Native04D3ABF0/04D3AE07 renders item icons from vector index1;
         // index0 is reserved for gold even when its amount is zero.
-        bool goldRow=includeFreeCard&&(freeGold!=0||freeItems.Count==0);
+        // 魔界大战明文抓包：金币为 0 时首行仍是 (0,0)，否则第一件奖励会被当成金币行而不显示。
+        bool goldRow=includeFreeCard;
         int ownCount=includeFreeCard?(goldRow?1:0)+freeItems.Count:0;
         // This native U32 is a display total; durable cumulative EXP is U64.
         uint monsterTotal=(uint)Math.Min(uint.MaxValue,(ulong)normal+champion+superChampion+boss);

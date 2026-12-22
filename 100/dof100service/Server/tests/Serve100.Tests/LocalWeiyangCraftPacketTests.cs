@@ -67,6 +67,11 @@ internal static class LocalWeiyangCraftPacketTests
             LocalAssetsPackets.MoveAccepted(m.SourceList,m.SourceSlot,m.Count,m.DestinationList,m.DestinationSlot));
         exchange[11]=0;
         Check.Throws<ProtocolException>(()=>LocalWeiyangCraftPackets.ReadMove(exchange));
+        byte[] ticket=Convert.FromHexString("3016000000000000000000300000E009351D00000000FFFFFFFF000000000000");
+        m=LocalWeiyangCraftPackets.ReadMove(Probe(19,ticket,b=>LocalWeiyangCraftPackets.ReadMove(b)));
+        Check.True(m.SourceList==48&&m.SourceSlot==22&&m.DestinationSlot==0&&m.DestinationInstance==490015200);
+        ticket[1]=100;
+        Check.Throws<ProtocolException>(()=>LocalWeiyangCraftPackets.ReadMove(ticket));
         byte[] batch=Convert.FromHexString("2FFFFF7888D717030700080009000000");
         var d=LocalWeiyangCraftPackets.ReadDisassembly(Probe(26,batch,b=>LocalWeiyangCraftPackets.ReadDisassembly(b)));
         Check.True(d.List==47&&d.ToolSlot==65535&&d.Npc==400001144&&d.Slots.SequenceEqual(new ushort[]{7,8,9}));

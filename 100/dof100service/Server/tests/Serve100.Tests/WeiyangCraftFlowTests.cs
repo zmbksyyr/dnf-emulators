@@ -133,6 +133,19 @@ internal static class WeiyangCraftFlowTests
         var unequip=Convert.FromHexString("2FC8003BC6DD17000000002F03000000000000000000FFFFFFFF000000000000");
         rows=await Run(19,unequip,19);
         Check.True(rows.Any(x=>x is {List:47,Slot:3,Identity:"47-3"}));
+        // 成品服 233256 #2638 的请求形状：司南栏内换格，换过去再换回来。
+        var ticketMove=Convert.FromHexString("30160000000000000000003003000000000000000000FFFFFFFF000000000000");
+        BitConverter.GetBytes(bound[3]).CopyTo(ticketMove,14);
+        rows=await Run(19,ticketMove,19);
+        Check.Bytes(Convert.FromHexString("013016000000000030030000"),[..frames[0].Body,..new byte[12-frames[0].Body.Length]]);
+        Check.True(rows.Any(x=>x is {List:48,Slot:22,Identity:"48-3"})&&!rows.Any(x=>x is {List:48,Slot:3}));
+        var ticketBack=Convert.FromHexString("30160000000000000000003003000000000000000000FFFFFFFF000000000000");
+        BitConverter.GetBytes(bound[3]).CopyTo(ticketBack,3);
+        rows=await Run(19,ticketBack,19);
+        Check.True(rows.Any(x=>x is {List:48,Slot:3,Identity:"48-3"})&&rows.Count(x=>x.List==48)==4);
+        // 正式路由里副职业分解包在未央外面，容器 47 必须原样交给未央。
+        routes[26]=LocalExpertJobModule.Routes([new(new(TransportKind.Game,PacketDirection.ClientToServer,1,26),routes[26])],null!,null!)
+            .Single(r=>r.Key.Opcode==26).Value;
         rows=await Run(26,Convert.FromHexString("2FFFFF7888D717020700640000000000"),14,13,26);
         Check.True(!rows.Any(x=>x.List==47&&x.Slot is 7 or 100)&&Count(soul)==603&&Count(essence)==3&&Assets().Gold==gold);
         var compound=new PacketWriter().Raw(new byte[13]).U8(1).U32(0).U32(jade).U32(1).U32(jade).U32(materialSlot).Bytes();

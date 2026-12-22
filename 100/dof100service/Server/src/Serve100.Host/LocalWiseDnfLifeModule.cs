@@ -5,31 +5,66 @@ using Serve100.Protocol.Native;
 
 namespace Serve100.Host;
 
-// "机智的畅玩探索" 0/2035 page snapshot (376 bytes). The official capture is the
-// baseline from 20261219-020727 conn3 index 231; every later state differs only
-// by the byte positions below and the unix time at 105..108.
+// 活动 2585 的 C1873 请求和 0/2035 状态页。
 public static class LocalWiseDnfLifeModule
 {
-    private const string Baseline="0100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000A77256B00000000010000000000000000000000000000000100000000000000000000000000000001000000000000000100000000000000000000000000000001000000000000000000000000000000000000000000000000000000000000000200000000000000000000000000000000000000000000002D010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000";
-    public static byte[] Bootstrap(LocalAccountSnapshot? account,LocalAssetsSnapshot? assets,byte[] template,uint now)
+    // 解密后按 8 字节对齐的长度；字段在 13 字节头之后：动作、参数一、参数二，各 I32。
+    public const int RequestLength=32,StateLength=376;
+    public static LocalWiseDnfLifeRequest Read(ReadOnlySpan<byte> body)
     {
-        // Keep the original town template for a new character. Returning players
-        // receive the same committed page as the following C1873 query.
-        if(account?.Selected is not null&&assets?.Current(account)==true&&LocalWiseDnfLifeRules.Flags(assets) is >0 and var flags)
-            return State(flags,now);
-        return NativeEventClock.Project(2035,template,now);
+        if(body.Length<25)return new(LocalWiseDnfLifeAction.Refresh,0,0);
+        int action=BinaryPrimitives.ReadInt32LittleEndian(body[13..]);
+        return new(action is >=1 and <=6?(LocalWiseDnfLifeAction)action:LocalWiseDnfLifeAction.Refresh,
+            BinaryPrimitives.ReadInt32LittleEndian(body[17..]),BinaryPrimitives.ReadInt32LittleEndian(body[21..]));
     }
-    public static byte[] State(byte flags,uint now)
+    public static byte[] State(LocalWiseDnfLifeState state,uint now)
     {
-        var body=Convert.FromHexString(Baseline);
-        if((flags&LocalWiseDnfLifeRules.OpenFlag)!=0)
-        {body[129]=100;body[169]=100;body[225]=144;body[357]=8;}
-        if((flags&LocalWiseDnfLifeRules.DailyFlag)!=0)
-        {body[1]=10;body[109]=10;body[117]=1;body[129]=117;body[169]=117;body[225]=161;}
-        if((flags&LocalWiseDnfLifeRules.LevelFlag)!=0)
-        {body[5]=1;body[129]=123;body[169]=123;body[225]=167;body[362]=1;}
-        if((flags&LocalWiseDnfLifeRules.FinishFlag)!=0)body[357]=9;
+        var body=new byte[StateLength];
+        void I32(int at,int value)=>BinaryPrimitives.WriteInt32LittleEndian(body.AsSpan(at),value);
+        body[0]=state.Level;I32(1,state.Experience);
+        for(int i=0;i<LocalWiseDnfLifeRules.MaximumLevel;i++)body[5+i]=(byte)(state.Gifts>>i&1);
         BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(105),now);
+        I32(109,state.WeeklyExperience);
+        foreach(var (id,mission) in state.Missions){I32(113+8*id,mission.Progress);I32(117+8*id,mission.Claimed);}
+        I32(357,state.GuideFlags);
+        state.BuffCounts.CopyTo(body.AsSpan(361));
+        body[368]=state.ActiveBuff;I32(369,state.SelectedSet);
         return body;
+    }
+    public static async Task<byte[]> Bootstrap(GameSession session,byte[] template,uint now,CancellationToken token)
+        =>await Submit(session,new(LocalWiseDnfLifeAction.Refresh,0,0),token) is {Reason:null} outcome
+            ?State(outcome.State,now):NativeEventClock.Project(2035,template,now);
+    public static async Task<RouteResult> HandleAsync(WirePacket packet,RouteContext context,byte[] accepted,CancellationToken token)
+    {
+        var request=Read(packet.Body);
+        var outcome=await Submit(context.Session,request,token);
+        bool rejected=outcome is {Result:LocalWiseDnfLifeStatus.Rejected};
+        await Send(1,1873,rejected?[0,1,0,0,0,0,0,0]:accepted);
+        if(outcome is {BeforeAssets:{} before,Assets:{} after})
+            foreach(var (opcode,body) in LocalActivityNotices.Rewards(before,after))await Send(0,opcode,body);
+        if(outcome?.State.Version.Length>0)
+            await Send(0,2035,State(outcome.State,checked((uint)DateTimeOffset.UtcNow.ToUnixTimeSeconds())));
+        return new(rejected?"NativeLoginQueryRejected":"NativeLoginQueryAccepted",$"op=1873; action={request.Action}; {outcome?.Reason}");
+        ValueTask Send(byte cls,ushort opcode,byte[] body)
+            =>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,cls,opcode,packet.Sequence,body),token);
+    }
+    // 没有接活动存档的宿主（旧测试）不认识该命令。
+    private static async Task<LocalWiseDnfLifeOutcome?> Submit(GameSession session,LocalWiseDnfLifeRequest request,CancellationToken token)
+    {
+        try{return (await session.SubmitAsync(new LocalWiseDnfLifeCommand(request),token)).Outcome as LocalWiseDnfLifeOutcome;}
+        catch(NotSupportedException){return null;}
+    }
+}
+
+public static class LocalActivityNotices
+{
+    /// <summary>活动奖励的物品通知：账号通用栏发 N13 整表，普通背包发 N14 变动行。</summary>
+    public static IEnumerable<(ushort Opcode,byte[] Body)> Rewards(LocalAssetsSnapshot before,LocalAssetsSnapshot after)
+    {
+        var previous=LocalItemRules.All(before).ToDictionary(row=>(row.Location,row.Slot));
+        var changed=LocalItemRules.All(after).Where(row=>!previous.TryGetValue((row.Location,row.Slot),out var old)||!LocalItemRules.Same(old,row)).ToArray();
+        if(changed.Any(row=>row.Location==LocalItemRules.CommonInventoryLocation))yield return (13,LocalAssetsModule.CommonInventoryPacket(after));
+        var bag=changed.Where(row=>row.Location==0).OrderBy(row=>row.Slot).Select(LocalAssetsModule.ItemView).ToArray();
+        if(bag.Length!=0)yield return (14,LocalAssetsPackets.OrdinaryBagUpdate(null,bag));
     }
 }

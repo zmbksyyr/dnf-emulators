@@ -37,15 +37,19 @@ public sealed record LocalAdventureArad
 public static class LocalAdventureAradRules
 {
     public const ushort Opcode=1795;
-    // C1/1795 carries a u32 trait index followed by a u8 level. Only stamina (index 0)
-    // level 1 apply and the initialize request (index 4) are accepted.
-    public const int ApplyStamina=1,Initialize=4;
+    // C1/1795 是 u32 能力序号 + u16 目标等级（绝对值）。序号 0..3 为四项能力，4 为初始化。
+    // 每级花 1 点，总点数等于冒险团等级（成品服 7 级冒险团加到 1、5 后剩 1 点）。
+    public const int TraitCount=4,Initialize=4;
+    public static int Argument(int index,int level)=>index|level<<3;
+    public static int Index(int argument)=>argument&7;
 
-    public static LocalAdventureArad? Apply(LocalAdventureArad before,int argument)
+    public static LocalAdventureArad? Apply(LocalAdventureArad before,int argument,int adventureLevel)
     {
-        _=before.Points;
+        long spent=before.Points;
         if(argument==Initialize)return before with {Traits=[0,0,0,0]};
-        if(argument!=ApplyStamina||before.Traits[0]!=0)return null;
-        return before with {Traits=before.Traits.SetItem(0,1)};
+        int index=Index(argument),level=argument>>3;
+        // 降低单项等级没有成功样本，只能整体初始化。
+        if(argument<0||index>=TraitCount||level<=before.Traits[index]||spent-before.Traits[index]+level>adventureLevel)return null;
+        return before with {Traits=before.Traits.SetItem(index,level)};
     }
 }

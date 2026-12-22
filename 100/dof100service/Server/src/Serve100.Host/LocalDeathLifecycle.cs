@@ -74,6 +74,12 @@ public sealed class LocalDeathLifecycle(IConnectionLifecycle inner,ILocalOculusC
                     &&LocalOculusStartRules.Due(party,_time.GetTimestamp(),_time.TimestampFrequency);
                 var card=snapshot.Get<LocalDungeonSettlementState>();
                 bool cardDue=LocalDungeonSettlementRules.CardTimeoutDue(card,run,_time);
+                if(LocalLostLandSession.Current(snapshot) is {Due:true} island)
+                {
+                    await LocalRevivalModule.ProjectionGate.WaitAsync(token);
+                    try{await LocalLostLandModule.PulseAsync(context,island,token);}
+                    finally{LocalRevivalModule.ProjectionGate.Release();}
+                }
                 bool abaddonDue=LocalAbaddonMechanicsRules.Due(run,_time.GetTimestamp(),_time.TimestampFrequency);
                 bool spiritDue=run is {Definition.SpiritHeaven:not null,SpiritTimedOut:false,Phase:LocalDungeonPhase.Ready,SpiritLoadedAtTimestamp:>0}
                     &&LocalSpiritHeavenRules.Advance(run,System.Diagnostics.Stopwatch.GetTimestamp(),System.Diagnostics.Stopwatch.Frequency) is not null;

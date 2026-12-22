@@ -313,7 +313,7 @@ internal static class NativePaddedRequestTests
     private sealed class SceneExecutor:ICommandExecutor
     {
         public ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
-            =>ValueTask.FromResult(new CommandEffect("Scene",(Scene)command));
+            =>command is Scene scene?ValueTask.FromResult(new CommandEffect("Scene",scene)):throw new NotSupportedException();
     }
     private sealed class EntryReply:IFrameHandler
     {
@@ -512,8 +512,8 @@ internal static class NativePaddedRequestTests
                 await Send(1499,guild);
                 Check.Bytes([1,1,0,0,0,0,0,0],frames.Single().Body);
                 await Send(1873,loading);
-                Check.True(frames.Select(p=>p.Opcode).SequenceEqual(new ushort[]{1873,2035}));
-                Check.True(Math.Abs((long)BitConverter.ToUInt32(frames[1].Body,105)-DateTimeOffset.UtcNow.ToUnixTimeSeconds())<60);
+                // 本夹具没有活动存档，只应答，不推与存档不符的 N2035；真实状态页由 WiseDnfLifeTests 核对。
+                Check.Equal((ushort)1873,frames.Single().Opcode);
             }
         }
         finally{NativeGameCodec.Enabled=previous;}
@@ -918,6 +918,17 @@ internal static class NativePaddedRequestTests
             _=NativeFinishedModule.Routes([]).ToList();
             _=LocalCommerceModule.Routes().ToList();
             _=LocalFateExchangeModule.TradingRoutes().ToArray();
+            _=LocalNativeGapModule.Routes([],null).ToArray();
+            // 233256 #484：任务 6532、次数 2，不注册探针会先裁成 5 字节。
+            var title=Hex("84190000020000000000000000000000");
+            Check.Equal(5,FirstCandidateBodyLength(409,title));
+            Selected(409,title,title[..8]);
+            // 012611 #667：精锐编成 531 字节补到 532，最后一格技能全 0。
+            var squad=new byte[532];squad[13]=2;squad[15]=1;squad[19]=1;
+            Selected(1718,squad,squad[..531]);
+            var burning=Hex("0100000000000000");
+            Check.Equal(1,FirstCandidateBodyLength(LocalBurningFatigueModule.RequestOpcode,burning));
+            Selected(LocalBurningFatigueModule.RequestOpcode,burning,burning);
             var menu=Hex("61020000000000000000000000000000");
             Check.Equal(609u,LocalCommercePackets.ReadTradingNpc(Selected(885,menu,menu[..4]).Body));
             Rejects(885,menu[..2]);Rejects(885,[..menu[..4],1]);

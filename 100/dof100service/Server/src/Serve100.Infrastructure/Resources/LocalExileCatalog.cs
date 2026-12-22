@@ -20,7 +20,7 @@ public static class LocalExileCatalog
         (6,1,100000381,[100002664,100002665,100002666,100002667,100002668]),
     ];
 
-    public static LocalExileRules? Load(PvfResourceProvider resources)
+    public static LocalExileRules? Load(PvfResourceProvider resources,LocalPvfItemTemplates? items=null)
     {
         const int budget=1048576;
         try
@@ -52,7 +52,8 @@ public static class LocalExileCatalog
                 }
                 catch(Exception e) when(e is InvalidDataException or KeyNotFoundException or OverflowException){continue;}
                 if(nodes.Count!=5)continue;
-                modes[group.Mode]=new(group.Mode,group.Capacity,100,group.Count,nodes.MoveToImmutable(),entry);
+                modes[group.Mode]=new(group.Mode,group.Capacity,100,group.Count,nodes.MoveToImmutable(),entry)
+                    {Rewards=LoadRewards(resources,rules,group.Mode,group.Nodes[4],items)};
             }
             return modes.Count==0?null:new(modes.ToImmutable());
         }
@@ -60,17 +61,93 @@ public static class LocalExileCatalog
         {return null;}
     }
 
+    // 奖励读不出来只影响发奖（结算照走空牌），不关掉整个玩法。
+    private static LocalExileRewards? LoadRewards(PvfResourceProvider resources,string rules,ushort mode,uint final,LocalPvfItemTemplates? items)
+    {
+        const int budget=1048576;
+        try
+        {
+            var stackables=resources.ReadCommerceIndex("stackable").Entries;
+            var rewards=ParseRewards(resources.ReadText("etc/dungeonspecialreward.etc",budget),final,
+                Value(Block(rules,mode),"limit weekly boss reward count"),id=>resources.ReadText(stackables[id],budget));
+            if(items is not null)
+            {
+                items.Prepare(rewards.Items);
+                foreach(uint id in rewards.Items.Where(id=>items.Get(id) is null))
+                {
+                    try{items.PrepareGm(id);}
+                    catch(Exception e) when(e is InvalidDataException or KeyNotFoundException){}
+                }
+            }
+            return rewards;
+        }
+        catch(Exception e) when(e is InvalidDataException or FileNotFoundException or KeyNotFoundException or OverflowException)
+        {return null;}
+    }
+
+    // “流放者山脉掉落奖励礼盒”：70% 符文×16，30% 再加黑夜符文原石×5。
+    public const uint BossBox=10318062;
+    public static LocalExileRewards ParseRewards(string special,uint final,int bossLimit,Func<uint,string> item)
+    {
+        int[] Numbers(string text)=>LocalGameplayResourceText.Integers(text).ToArray();
+        var row=LocalGameplayResourceText.Blocks(LocalGameplayResourceText.Section(special,"dungeon special reward add"),"dungeon")
+            .Single(b=>Regex.IsMatch(b,@"^\s*"+final+@"\s"));
+        int[] values=Numbers(row);
+        // 图号、别名数、上限、周期（1=每周），然后每行 物品 牌类 难度 权重 提示 数量，牌类 1 多一列队伍选择。
+        if(values.Length<4||values[1]!=0||values[2] is <1 or >32||values[3]!=1||bossLimit is <1 or >32)
+            throw new InvalidDataException("Exile reward limits changed");
+        var cards=ImmutableArray.CreateBuilder<LocalExileCard>();
+        var talismans=ImmutableArray.CreateBuilder<LocalExileChoice>();
+        for(int at=4;at<values.Length;)
+        {
+            if(values.Length-at<6||values[at]<=0||values[at+3]<0||values[at+5]<=0)throw new InvalidDataException("Exile reward row is truncated");
+            int id=values[at],kind=values[at+1],weight=values[at+3],count=values[at+5];
+            at+=kind==1?7:6;
+            // 牌类 0 基础牌、5 护石；1 网吧/队伍牌和 4 活动牌本服不发。
+            if(kind==0)cards.Add(new((uint)weight,Open((uint)id)));
+            else if(kind==5)talismans.Add(new((uint)id,(uint)weight,(uint)count));
+        }
+        if(cards.Sum(c=>(long)c.Weight)<=0||talismans.Count>0&&talismans.Sum(c=>(long)c.Weight)<=0)
+            throw new InvalidDataException("Exile reward pool is empty");
+        bool doubled=LocalGameplayResourceText.Blocks(special,"double reward dungeon list").SelectMany(Numbers).Contains(checked((int)final));
+        var outer=Open(BossBox);
+        if(outer is not [{Draws:1} outcomes])throw new InvalidDataException("Exile boss reward box changed");
+        // 礼盒里的 10318061 是会在周四删除的“符文 (1个)”，地面掉落用同名同效果（同为 0/8）的永久版 10317433。
+        var boss=outcomes.Choices.Select(c=>new LocalExileCard(c.Weight,Open(c.Item).Select(g=>g with
+            {Choices=g.Choices.Select(i=>i.Item==10318061?i with {Item=10317433}:i).ToImmutableArray()}).ToImmutableArray())).ToImmutableArray();
+        string hash=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(
+            string.Join('\n',new[]{"exile-reward/v1",row,item(BossBox)}.Concat(outcomes.Choices.Select(c=>item(c.Item)))))));
+        return new(doubled?(byte)2:(byte)1,(byte)values[2],(byte)bossLimit,cards.ToImmutable(),talismans.ToImmutable(),boss,hash);
+
+        ImmutableArray<LocalExileGroup> Open(uint box)
+        {
+            var groups=LocalGameplayResourceText.Blocks(LocalGameplayResourceText.Section(item(box),"booster info"),"etc").Select(g=>
+            {
+                int[] n=Numbers(g);
+                if(n.Length<4||(n.Length-1)%3!=0||n[0] is <1 or >32)throw new InvalidDataException("Exile reward box is unsupported: "+box);
+                var choices=n.Skip(1).Chunk(3).Select(c=>c[0]>0&&c[1]>=0&&c[2]>0?new LocalExileChoice((uint)c[0],(uint)c[1],(uint)c[2])
+                    :throw new InvalidDataException("Exile reward box is unsupported: "+box)).ToImmutableArray();
+                if(choices.Sum(c=>(long)c.Weight)<=0)throw new InvalidDataException("Exile reward box is empty: "+box);
+                return new LocalExileGroup((byte)n[0],choices);
+            }).ToImmutableArray();
+            return groups.IsEmpty?throw new InvalidDataException("Exile reward box is empty: "+box):groups;
+        }
+    }
+
+    // [dungeon table] 里每个 [dungeon] 块以 [type] 模式号开头。
+    private static string Block(string text,ushort mode)
+        =>text.Split("[dungeon]",StringSplitOptions.None).Skip(1).SingleOrDefault(b=>Value(b,"type")==mode)
+            ??throw new InvalidDataException("Exile mode rules are missing");
+    private static int Value(string block,string tag)=>Regex.Match(block,@"\["+Regex.Escape(tag)+@"\]\s*(\d+)") is {Success:true} m
+        ?int.Parse(m.Groups[1].Value,CultureInfo.InvariantCulture):throw new InvalidDataException("Exile rule is missing: "+tag);
+
     public static LocalExileEntryRule ParseEntry(string text,ushort mode)
     {
-        // [dungeon table] 里每个 [dungeon] 块以 [type] 模式号开头。
-        string block=text.Split("[dungeon]",StringSplitOptions.None).Skip(1).SingleOrDefault(b=>Value(b,"type")==mode)
-            ??throw new InvalidDataException("Exile mode rules are missing");
+        string block=Block(text,mode);
         int seconds=Value(block,"play time"),fatigue=Value(block,"need fatigue"),
             daily=Value(block,"limit daily enter count"),weekly=Value(block,"limit weekly enter count");
         if(seconds<=0||fatigue is <0 or >ushort.MaxValue||daily is <1 or >127||weekly is <1 or >127)
             throw new InvalidDataException("Exile mode rules are out of range");
         return new(seconds,(ushort)fatigue,(byte)daily,(byte)weekly);
-        static int Value(string block,string tag)=>Regex.Match(block,@"\["+Regex.Escape(tag)+@"\]\s*(\d+)") is {Success:true} m
-            ?int.Parse(m.Groups[1].Value,CultureInfo.InvariantCulture):throw new InvalidDataException("Exile rule is missing: "+tag);
     }
 }

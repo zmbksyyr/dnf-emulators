@@ -16,6 +16,8 @@ public sealed record LocalAdventureProfile(string Name,uint Created,long Experie
 
     public uint Honor {get;init;}
     public uint Valor {get;init;}
+    /// <summary>不足 1 个骁勇结晶的冒险团经验余数；Valor 已经折算到当前 Experience。</summary>
+    public long ValorRemainder {get;init;}
     public uint Days {get;init;}
     public LocalAdventureArad Arad {get;init;}=new();
     public int RemainingTraitPoints=>(int)Math.Max(0L,LevelStarts.Count(start=>start<=Experience)-Arad.Points);
@@ -35,6 +37,8 @@ public sealed record LocalAdventureProfile(string Name,uint Created,long Experie
 
 public interface ILocalAdventureStore
 {
+    /// <summary>登录时把连续登录、骁勇结晶累计和当日远征属性写回远征文档；没有变化时不写。</summary>
+    Task<bool> ObserveAdventureAsync(LocalAccountSnapshot account,DateTimeOffset now,CancellationToken token)=>Task.FromResult(false);
     Task<LocalAdventureProgress?> ReadAdventureProgressAsync(LocalAccountSnapshot account,CancellationToken token);
     Task<(LocalAdventureProfile Profile,LocalAssetsSnapshot? Assets)> ReadAdventureAsync(LocalAccountSnapshot account,
         bool inventory,CancellationToken token);
@@ -80,8 +84,7 @@ public sealed class LocalAdventurePlan
     {
         if(command.Opcode==LocalAdventureAradRules.Opcode)
         {
-            if(command.Argument==LocalAdventureAradRules.ApplyStamina&&profile.RemainingTraitPoints==0)return null;
-            var arad=LocalAdventureAradRules.Apply(profile.Arad,command.Argument);
+            var arad=LocalAdventureAradRules.Apply(profile.Arad,command.Argument,profile.Level);
             if(arad is null)return null;
             var unchanged=new LocalMercenaryResult(profile.Mercenary,checked((uint)before.Gold),0,[]);
             return new(profile,command,unchanged,before,arad);
@@ -94,7 +97,10 @@ public sealed class LocalAdventurePlan
             return new(profile,command,new(planned.Mercenary,checked((uint)before.Gold),0,[]),planned.Assets,null){Shop=planned.Change};
         }
         var state=profile.Mercenary;
-        var result=LocalMercenary.Apply(state,command.Opcode,command.Argument,checked((uint)before.Gold),now,rules,payload:command.Payload);
+        var owned=profile.Characters;
+        var squad=new LocalSquadContext(account.OwnerGuid.ToString("N"),owned.GetValueOrDefault(account.Selected!.Id,account.Selected.Id),
+            account.Characters.Select(c=>owned.GetValueOrDefault(c.Id,(uint)c.Id)).ToImmutableHashSet());
+        var result=LocalMercenary.Apply(state,command.Opcode,command.Argument,checked((uint)before.Gold),now,rules,payload:command.Payload,squad:squad);
         if(result is null)return null;
         return new(profile,command,result,before with {Gold=result.Gold},null);
     }
@@ -133,9 +139,10 @@ public sealed class LocalAdventureExecutor(ILocalAdventureStore store,LocalMerce
                 ||channel?.Kind is LocalChannelKind.FreeDuel or LocalChannelKind.RankedDuel
                 ||context.Snapshot.Get<LocalDungeonState>() is {Phase:not LocalDungeonPhase.Idle}
                 ||context.Snapshot.Get<LocalTownRecovery>()?.Current(account)==true))return Reject("Scene");
+            var now=clock?.Invoke()??DateTimeOffset.UtcNow;
+            if(request.Opcode==1331)await store.ObserveAdventureAsync(account,now,token);
             var (profile,assets)=await store.ReadAdventureAsync(account,!overview,token);
             token.ThrowIfCancellationRequested();
-            var now=clock?.Invoke()??DateTimeOffset.UtcNow;
             if(overview)return new("LocalAdventure",new LocalAdventureOutcome(true,account,
                 profile with {Mercenary=LocalMercenary.Current(profile.Mercenary,now)}));
             if(assets is null||profile.Version is null)return Reject("Unavailable");

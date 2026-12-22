@@ -103,6 +103,9 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                 }
                 if(!queryTown&&LocalDungeonCommerceRules.CurrentRoom(current,queryRun,context.Snapshot.Get<LocalTownRecovery>()) is null)
                     throw new InvalidDataException("NPC count query requires a qualified merchant scene");
+                // 希洛克（20261221-222433 #7058）和魔界大战（20261222-002751 #2470）的指挥官没有兑换店，成品服回空列表。
+                if(queryTown&&query.Npc is (100000557 or 100000610))
+                    return new("LocalCommerce",new LocalFateExchangeQueryOutcome(LocalFateExchangeQueryStatus.Projected,current,[]));
                 var assets=await store.ReadAssetsAsync(current,token);LocalAssetsRules.Validate(assets,current);
                 if(context.Snapshot.Get<LocalChannelState>() is {} lobby&&LocalRaid.IsLobby(lobby.Kind))
                 {
@@ -224,6 +227,7 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
             ImmutableArray<LocalWeiyangCompass> compasses=[];
             ImmutableArray<LocalAssetDebit> giftDebits=[];
             LocalContractGrantProof? contractGrant=null;
+            LocalEquipmentDisassemblyPlan? disassembly=null;
             LocalItemTemplate Template(uint id)=>templates.Get(id)??throw new InvalidDataException("Ordinary item template is unavailable or needs a special detail owner");
             LocalAssetGrant Grant(uint id,uint count)
             {
@@ -451,21 +455,8 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                     }
                     next=LocalAssetMutations.PlanChange(account,before,debits.ToImmutable(),[],new(Gold:credit));status=LocalCommerceStatus.Sold;break;
                 case LocalDisassembleCommand dis:
-                    catalog.RequireDisassembly(character,dis.Npc);
-                    if(dis.List!=0 || dis.Tool!=ushort.MaxValue || dis.Slots.IsDefault || dis.Slots.Length is <1 or >56 || dis.Slots.Distinct().Count()!=dis.Slots.Length)
-                        throw new InvalidDataException("Unsupported NPC disassembly list/tool/source");
-                    var consumes=ImmutableArray.CreateBuilder<LocalAssetDebit>();var rewards=new Dictionary<uint,uint>();
-                    foreach(ushort slot in dis.Slots)
-                    {
-                        var row=LocalItemRules.All(before).SingleOrDefault(a=>a.Location==0 && a.Slot==slot)??throw new InvalidDataException("Disassembly source is absent");
-                        if(row.Attributes.DisjointRestricted)throw new InvalidDataException("Acquired equipment forbids disassembly");
-                        if(slot is <9 or >64 || row.Count!=1 || row.Template.Kind==LocalItemKind.Stackable || row.Attributes.Reinforcement>31 || row.Attributes.Forge!=0
-                            || row.Attributes.AmplificationType!=0 || row.Attributes.AmplificationValue!=0 || row.Raw119[10]!=row.Attributes.Reinforcement || row.Raw119[19]!=0 || row.Raw119[20]!=0 || row.Raw119[21]!=0 || row.Raw119[0x57]!=0)
-                            throw new InvalidDataException("Disassembly requires ordinary unmodified equipment");
-                        consumes.Add(new(row.InstanceId,1,row));foreach(var reward in catalog.DisassemblyRewards(row.Template.TemplateId))rewards[reward.Key]=checked(rewards.GetValueOrDefault(reward.Key)+reward.Value);
-                    }
-                    if(rewards.Count==0 || rewards.Keys.Any(id=>Template(id).Kind!=LocalItemKind.Stackable))throw new InvalidDataException("Disassembly reward pool is invalid");
-                    next=LocalAssetMutations.PlanChange(account,before,consumes.ToImmutable(),rewards.Select(r=>Grant(r.Key,r.Value)).ToImmutableArray(),new());status=LocalCommerceStatus.Disassembled;break;
+                    disassembly=LocalEquipmentDisassemblyRules.Plan(account,before,dis,catalog,templates,RandomNumberGenerator.GetInt32(int.MaxValue));
+                    next=disassembly.Assets;status=LocalCommerceStatus.Disassembled;break;
                 case LocalMailClaimCommand claim:
                     var transferPlan=LocalMailboxRules.ClaimIntoInventory(account,before,claim.Ids);var claimPlan=transferPlan.Claim;
                     next=transferPlan.Assets;
@@ -497,6 +488,8 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                 ?await store.PrepareFreeCashPurchaseAsync(account,before,nextCharacter,next,freePurchase,catalog,templates,token)
                 :commerce is LocalEquipmentRepairCommand
                 ?await store.PrepareEquipmentRepairAsync(account,before,next,repairCatalog,token)
+                :disassembly is not null
+                ?await store.PrepareEquipmentDisassemblyAsync(account,before,disassembly,token)
                 :contractGrant is not null
                 ?await store.PrepareContractGrantAsync(account,before,nextCharacter,next,contractGrant,token)
                 :await store.PrepareGameplayChangeAsync(account,before,nextCharacter,next,token);

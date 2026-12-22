@@ -12,7 +12,7 @@ public static class LocalSupportGuidePackets
         body[16]=tutorial?(byte)1:(byte)0;
         return body;
     }
-    public const int FlagCount=64;
+    public const int FlagCount=64,TutorialAction=13;
 
     // 37.9.13 00C2D065..00C2D09E. The first 13 bytes vary independently of the operation.
     public static (int Action,int Index) Read(ReadOnlySpan<byte> body)

@@ -38,6 +38,7 @@ internal static partial class SharedMaterialSourcesTests
         yield return("Shared material system mail claims merge encoded legacy cores retain attachment identity and reject duplicate claims",SystemMail);
         yield return("Shared material player mail escrow and receiver claim merge one account stack with exact source receipt and replay",PlayerMail);
         yield return("Shared material actual shop and disassembly outputs use one atomic ordinary asset grant path",ShopAndDisassembly);
+        yield return("Battle Pass workshop NPC disassembly validates inputs and credits batch size once across replay",BatchPass);
         yield return("Shared material quest3181 merges legacy permission metadata preserves UID and replays once after restart",QuestLegacyTemplate);
         yield return("Shared material receipt slots accept old ordinary bags and exact native slots while rejecting wrong and unknown slots",ReceiptSlots);
     }
@@ -131,6 +132,33 @@ internal static partial class SharedMaterialSourcesTests
         before=f.Assets;Check.Equal(LocalCommerceStatus.Replayed,((LocalCommerceOutcome)await Execute(f,Commerce(f),claim,claimed.Replay)).Result);await f.ColdUnchanged(before);
         Check.Equal(LocalCommerceStatus.Rejected,((LocalCommerceOutcome)await Execute(f,Commerce(f),new LocalMailClaimCommand(63,claim.Ids))).Result);await f.ColdUnchanged(before);
         await Switch(f,0);Check.Equal(target.InstanceId,f.Assets.Items.Single().InstanceId);Check.Equal(7u,f.Assets.Items.Single().Count);Check.Equal(9000L,f.Assets.Gold);
+    }
+    private static async Task BatchPass()
+    {
+        var f=await New("pass-disassembly");
+        await f.Save(f.Account.Selected!,LocalAssetMutations.PlanChange(f.Account,f.Assets,[],
+            [new(Weapon,1,new(77,45)),new(Weapon,1,new(78,45)),new(Weapon,1,new(79,45))],new()));
+        (f.Account,f.Assets)=await BattlePassWorkshopTests.Enable(f.Store,f.Account,f.Assets);
+        var commerce=Commerce(f);var request=new LocalDisassembleCommand(72,0,ushort.MaxValue,1,[9,10]);
+        foreach(var invalid in new[]{request with {Slots=[9,9]},request with {Slots=[9,13]},request with {Tool=0}})
+            Check.Equal(LocalCommerceStatus.Rejected,((LocalCommerceOutcome)await Execute(f,commerce,invalid)).Result);
+        var plan=LocalEquipmentDisassemblyRules.Plan(f.Account,f.Assets,request,new Catalog(),new Items(),31);
+        await Check.ThrowsAsync<InvalidDataException>(async()=>
+        {
+            using var forged=await f.Store.PrepareEquipmentDisassemblyAsync(f.Account,f.Assets,plan with {Request=request with {Slots=[9]}},default);
+        });
+        using(var abandoned=await f.Store.PrepareEquipmentDisassemblyAsync(f.Account,f.Assets,plan,default))
+            BattlePassWorkshopTests.Verify(abandoned.ProposedAccount,abandoned.ProposedAssets,gear:2);
+        await f.ColdUnchanged(f.Assets);
+        // Removing the exact same items and adding the same materials is not an operation proof.
+        using(var generic=await f.Store.PrepareGameplayChangeAsync(f.Account,f.Assets,f.Account.Selected!,plan.Assets,default))
+            BattlePassWorkshopTests.Verify(generic.ProposedAccount,generic.ProposedAssets);
+        var result=(LocalCommerceOutcome)await Execute(f,commerce,request);
+        Check.Equal(LocalCommerceStatus.Disassembled,result.Result);
+        Check.Equal(1,f.Assets.Weapons.Length);Check.Equal(10L,f.Assets.Items.Sum(x=>(long)x.Count));
+        BattlePassWorkshopTests.Verify(f.Account,f.Assets,gear:2);
+        Check.Equal(LocalCommerceStatus.Replayed,((LocalCommerceOutcome)await Execute(f,commerce,request,result.Replay)).Result);
+        BattlePassWorkshopTests.Verify(f.Account,f.Assets,gear:2);await f.ColdUnchanged(f.Assets);
     }
     private static async Task ShopAndDisassembly()
     {

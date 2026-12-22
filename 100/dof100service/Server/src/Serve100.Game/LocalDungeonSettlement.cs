@@ -110,6 +110,7 @@ public sealed record LocalDungeonSettlementOutcome(LocalDungeonSettlementStatus 
     LocalDungeonSettlementReceiptResult? Receipt=null,bool Apply=false,string? Reason=null) : IModuleOutcome
 {
     public byte NoResultRankPoint {get;init;}
+    public LocalLostLandEffects? Joann {get;init;}
     public LocalRevivalOutcome? Return { get; init; }
     public ushort ConfirmationActor { get; init; }
     public LocalDungeonPendingConfirmationState? PendingConfirmation { get; init; }
@@ -125,6 +126,7 @@ public sealed record LocalDungeonSettlementOutcome(LocalDungeonSettlementStatus 
                     ? returned.StateChanges.Add(LocalTownRecovery.Empty) : returned.StateChanges).Add(Settlement)
                 : Assets is null?[Settlement]:[Account,Assets,Settlement];
             if(PendingConfirmation is {} pending)changes=changes.Add(pending);
+            if(Joann is {} potion)changes=changes.Add(potion);
             return Oculus is {} oculus?changes.Add(oculus):changes;
         }
     }
@@ -923,6 +925,7 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
                 confirmation=new(first.Actor,pending.CharacterId,first.CompleteBody);
             }
             LocalDungeonSettlementReceiptInput input;LocalDungeonSettlementReceiptResult result;string key;bool replay;
+            LocalLostLandEffects? joann=null;
             var nextCharacter=account.Selected!;
             LocalDungeonSettlementState state;
             LocalDungeonSettlementStatus status;
@@ -1084,6 +1087,11 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
                         uint basis=LocalDungeonClearExperienceRules.Award(entry.MonsterExperienceTotals,rate,before);
                         var rankRate=clearExperience.RankExperience;
                         uint rank=rankRate is null?0:LocalDungeonClearExperienceRules.RankAward(basis,play.RankPoint,rankRate,before);
+                        if(context.Snapshot.Get<LocalLostLandEffects>() is {} active&&active.Applies(account,run.Definition))
+                        {
+                            uint boosted=LocalDungeonClearExperienceRules.WithJoann(basis,rank,before);
+                            if(boosted>basis){basis=boosted;joann=active.Spend();}
+                        }
                         uint award=checked(basis+rank);
                         if(award>0)
                         {
@@ -1097,7 +1105,7 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
                                     nextCharacter.Gameplay,change.Progression.GrowType,skills)};
                         }
                         result=result with {ClearExperienceAward=basis,RankExperienceAward=rank,ClearExperience=new(LocalDungeonClearExperienceRules.Policy,rate,
-                            before,nextCharacter.Gameplay.Progression.Experience){Rank=rankRate}};
+                            before,nextCharacter.Gameplay.Progression.Experience){Rank=rankRate,JoannItem=joann?.Potion??0}};
                     }
                     LocalDungeonClearExperienceRules.Validate(result,run);
                     if(result.RankPoint!=play.RankPoint
@@ -1187,7 +1195,7 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
                 else LocalCommerceExecutor.ValidatePrepared(account,assets,resultCharacter,
                     LocalBattlePassGameplayProgress.Normalize(write,account,assets,resultCharacter,planned),write.ProposedAccount,write.ProposedAssets);
                 var success=new CommandEffect("LocalDungeonSettlement",new LocalDungeonSettlementOutcome(status,write.ProposedAccount,run,state,write.ProposedAssets,result,true)
-                    {ConfirmationActor=confirmation?.Actor??0,Oculus=input.Oculus is not null&&party?.Phase==LocalOculusPhase.Cleared?party:null,
+                    {Joann=joann,ConfirmationActor=confirmation?.Actor??0,Oculus=input.Oculus is not null&&party?.Phase==LocalOculusPhase.Cleared?party:null,
                         PendingConfirmation=confirmation is not null && pending is {Confirmations.IsDefaultOrEmpty:false}?LocalDungeonPendingConfirmationState.Empty:null});
                 return new("LocalDungeonSettlement",Prepared:new LocalDungeonPreparedEffect(write,success,Fail(LocalDungeonSettlementStatus.PersistenceFailure,"Commit rolled back")));
             }

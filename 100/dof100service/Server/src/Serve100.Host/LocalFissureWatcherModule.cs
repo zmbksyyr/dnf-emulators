@@ -3,69 +3,49 @@ using Serve100.Protocol;
 
 namespace Serve100.Host;
 
-// EV143 "裂缝注视者快车道". The 72-byte N538 snapshot has seven ten-byte rows
-// after its two-byte header. The login capture starts with the daily-login row
-// claimable; the successful claim clears that flag and marks the row claimed.
 public static class LocalFissureWatcherModule
 {
-    private const string ClaimableHex=
-        "070101000000010000000002000000000000000000030000000000000000000400000000000000000005000000000000000000060000000000000000000700000000000000000000";
-    private const string ClaimedHex=
-        "070101000000000100000002000000000000000000030000000000000000000400000000000000000005000000000000000000060000000000000000000700000000000000000000";
-    public static byte[] DailyLoginState(bool claimed)=>Convert.FromHexString(claimed?ClaimedHex:ClaimableHex);
+    public static byte[] State(LocalFissureWatcherState state)
+        =>LocalFissureWatcherPackets.State(LocalFissureWatcherRules.Missions.Select(row=>((byte)row.Id,
+            state.Progress.GetValueOrDefault(row.Id),LocalFissureWatcherRules.Claimable(state,row),state.Claimed.Contains(row.Id))).ToArray());
 
     public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> routes)
     {
-        // The captured claim body ends in seven zero bytes, so the transport
-        // needs the parser to keep all sixteen bytes instead of trimming them.
-        BodyProbes.Register(LocalFissureWatcherPackets.ClaimOpcode,
-            new ParseBodyProbe(body=>LocalFissureWatcherPackets.ReadDailyLoginClaim(body)));
+        // 请求末尾全是零，不注册探针会被当作补齐裁掉。
+        BodyProbes.Register(LocalFissureWatcherPackets.ClaimOpcode,new ParseBodyProbe(body=>LocalFissureWatcherPackets.ReadClaim(body)));
         foreach(var route in routes)yield return route;
         yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,LocalFissureWatcherPackets.ClaimOpcode),new ClaimHandler());
     }
 
-    // Native N14 delta for the ordinary-bag rows that the claim changed. The
-    // captured notification contains only the granted ticket row (absolute
-    // count) and no wallet rows.
-    public static byte[] RewardNotice(LocalAssetsSnapshot before,LocalAssetsSnapshot after)
+    public static async Task<byte[]> Bootstrap(GameSession session,byte[] template,CancellationToken token)
     {
-        var previous=LocalItemRules.All(before).Where(row=>row.Location==0).ToDictionary(row=>row.Slot);
-        var changed=LocalItemRules.All(after).Where(row=>row.Location==0)
-            .Where(row=>!previous.TryGetValue(row.Slot,out var prior)||!LocalItemRules.Same(prior,row))
-            .OrderBy(row=>row.Slot).Select(LocalAssetsModule.ItemView).ToArray();
-        if(changed.Length==0)throw new ProtocolException("Event 143 claim omitted its granted ordinary item");
-        return LocalAssetsPackets.OrdinaryBagUpdate(null,changed);
+        try
+        {
+            return (await session.SubmitAsync(new LocalFissureWatcherQuery(),token)).Outcome
+                is LocalFissureWatcherOutcome {Result:LocalFissureWatcherStatus.Unchanged} outcome?State(outcome.State):template;
+        }
+        catch(NotSupportedException){return template;}
     }
 
     private sealed class ClaimHandler:IFrameHandler
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
-            LocalFissureWatcherPackets.ReadDailyLoginClaim(packet.Body);
-            var result=await context.Session.SubmitAsync(new LocalFissureWatcherCommand(packet.Body.ToArray()),token);
+            byte mission=LocalFissureWatcherPackets.ReadClaim(packet.Body);
+            var result=await context.Session.SubmitAsync(new LocalFissureWatcherCommand(mission),token);
             var outcome=result.Outcome as LocalFissureWatcherOutcome
                 ??throw new ProtocolException("Event 143 claim owner omitted its outcome");
             await context.RecordResultAsync("LocalFissureWatcher"+outcome.Result,System.Text.Json.JsonSerializer.Serialize(new
-                {outcome.Reason,Character=outcome.Account.Selected?.Id,Revision=outcome.Account.Selected?.Revision,
-                    Template=LocalFissureWatcherRules.DailyLoginTemplate,Count=LocalFissureWatcherRules.DailyLoginCount,ClientUI="NOT_OBSERVED"}));
-            if(outcome.Result==LocalFissureWatcherStatus.Changed)
+                {outcome.Reason,Mission=mission,Character=outcome.Account.Selected?.Id,ClientUI="NOT_OBSERVED"}));
+            if(outcome is {Result:LocalFissureWatcherStatus.Changed,BeforeAssets:{} before,Assets:{} after})
             {
-                if(outcome.BeforeAssets is not {} before||outcome.Assets is not {} after)
-                    throw new ProtocolException("Event 143 claim omitted its committed assets");
-                // Captured success order: S1/614, N14 bag row, N538 state.
-                await Send(1,LocalFissureWatcherPackets.ClaimOpcode,
-                    LocalFissureWatcherPackets.DailyLoginClaimed(LocalFissureWatcherRules.DailyLoginTemplate,LocalFissureWatcherRules.DailyLoginCount));
-                await Send(0,14,RewardNotice(before,after));
-                await Send(0,LocalFissureWatcherPackets.DailyLoginStateOpcode,DailyLoginState(true));
+                var reward=LocalFissureWatcherRules.Missions[mission-1];
+                // 抓包顺序：应答、背包行、状态。
+                await Send(1,LocalFissureWatcherPackets.ClaimOpcode,LocalFissureWatcherPackets.Claimed(reward.Item,reward.Count));
+                foreach(var (opcode,body) in LocalActivityNotices.Rewards(before,after))await Send(0,opcode,body);
             }
-            else if(outcome.Account.Selected is not null&&outcome.Assets is {} current&&current.Current(outcome.Account))
-            {
-                // Replays and unsupported business states must not resend the
-                // reward-bearing ACK or the bag gain row. Return only the
-                // persisted state snapshot; no failed claim reply was captured.
-                await Send(0,LocalFissureWatcherPackets.DailyLoginStateOpcode,
-                    DailyLoginState(LocalFissureWatcherRules.DailyLoginClaimed(current)));
-            }
+            // 没有抓到领取失败的应答，失败时只回当前状态。
+            if(outcome.State.Version.Length!=0)await Send(0,LocalFissureWatcherPackets.StateOpcode,State(outcome.State));
             return new("LocalFissureWatcher"+outcome.Result,outcome.Reason);
             ValueTask Send(byte cls,ushort opcode,byte[] body)
                 =>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,cls,opcode,packet.Sequence,body),token);

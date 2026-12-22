@@ -91,7 +91,8 @@ public sealed record LocalEntryOutcome(LocalEntryStatus Status, LocalAccountSnap
         {
             var changes=Channel is {} channel?AccountChanges.Add(channel):AccountChanges;
             return ApplyState&&Status is LocalEntryStatus.LoggedIn or LocalEntryStatus.List or LocalEntryStatus.Selected
-                or LocalEntryStatus.Returned or LocalEntryStatus.Exited?changes.Add(LocalDungeonLuckClock.Empty).Add(LocalRaidState.Empty):changes;
+                or LocalEntryStatus.Returned or LocalEntryStatus.Exited?changes.Add(LocalDungeonLuckClock.Empty).Add(LocalRaidState.Empty)
+                    .Add(LocalLostLandEffects.Empty):changes;
         }
     }
 }

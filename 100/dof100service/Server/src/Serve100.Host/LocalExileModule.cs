@@ -8,7 +8,7 @@ namespace Serve100.Host;
 /// 流放者山脉（频道71，类型72）。对照成品服两段抓包帧序：
 /// C1816→S1816+N36+N1948(倒计时3秒，5行)+N1947+N537×2；
 /// 节点 C15/C16 进普通副本，每次关键点后补发 N1948；非最终节点正常 N31→C46→N34/N35 翻牌，客户端自己 C72 回等候区；
-/// 最终图 C117 后不发 N31 而发 N1948 state3 播动画，C1645→N31，之后同样翻牌、C72 回城。
+/// 最终图 C117 后不发 N31 而发 N1948 state3 播动画，C1645→N31，C46 时发本周翻牌奖励，C71 翻开后补发背包和次数，C72 回城。
 /// 普通副本命令全部转交原处理器，这里只在外层补发/替换通知。
 /// </summary>
 public static class LocalExileModule
@@ -16,7 +16,7 @@ public static class LocalExileModule
     public const ushort ChannelId=LocalChannelCatalog.ExileId;
     // N537 两个次数组（普通/单人共用 100000381，引导 100000386），成品服每次都成对下发。
     private static readonly uint[] CountDungeons=[100000381,100000386];
-    private static readonly ushort[] Wrapped=[12,15,16,46,72,117,1645];
+    private static readonly ushort[] Wrapped=[12,15,16,46,71,72,117,1645];
 
     public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> inner,
         LocalPartyWorld? world=null)
@@ -106,8 +106,27 @@ public static class LocalExileModule
                     return await MovieAsync(packet,context,token);
                 case 46 when NodeRun(context,state):
                 {
+                    LocalExileOutcome? rewarded=null;
+                    if(state!.Phase==LocalExilePhase.MovieClosed&&!state.Rewarded)
+                        rewarded=(await context.Session.SubmitAsync(new LocalExileRewardCommand(),token)).Outcome as LocalExileOutcome;
                     var result=await Inner(packet,context,token);
+                    if(rewarded is {Accepted:true,Reason:not null})
+                    {
+                        await Notice(context,packet,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement("流放者山脉通关奖励未能放入背包，本周奖励次数未扣除，请清理背包后再挑战。"),token);
+                        result=result with {Detail=$"{result.Detail}; exileReward={rewarded.Reason}"};
+                    }
                     if(Current(context) is {} after)await Notify(context,packet,after,token);
+                    return result;
+                }
+                case 71 when state is {Rewarded:true}&&NodeRun(context,state):
+                {
+                    var result=await Inner(packet,context,token);
+                    if(Current(context) is {} after)
+                    {
+                        await Bag(context,packet,after,token);
+                        await Notify(context,packet,after,token);
+                        await Counts(context,packet,after,token);
+                    }
                     return result;
                 }
                 case 72 when NodeRun(context,state):
@@ -300,6 +319,8 @@ public static class LocalExileModule
         {
             var result=await Inner(packet,context,token);
             var after=Current(context);
+            // 不翻牌直接离开时 C71 没有补过背包。
+            if(after is not null)await Bag(context,packet,after,token);
             bool left=context.Session.Snapshot.Get<LocalDungeonState>() is not {Phase:not LocalDungeonPhase.Idle};
             if(after is {Phase:LocalExilePhase.MovieClosed or LocalExilePhase.Failed}&&left)
             {
@@ -321,7 +342,15 @@ public static class LocalExileModule
         }
     }
 
-    // N1947 是已用次数，N537 是剩余次数。第三字节（周 Boss 奖励已用）本服没有对应奖励，保持 0。
+    /// <summary>终图结算要展示的奖励（已在 C46 时入包）。只认终图，其它节点照常走普通翻牌。</summary>
+    public static IEnumerable<LocalDungeonCardRewardView> CardRows(RouteContext context,LocalDungeonState run)
+        =>run.Gate==LocalExileRules.Gate&&Current(context) is {Rewarded:true} state&&state.Nodes.Any(n=>n.Kind==2&&n.Dungeon==run.Definition?.Id)
+            ?state.Rewards.Select(r=>new LocalDungeonCardRewardView(r.Item,r.Count)):[];
+    private static ValueTask Bag(RouteContext context,WirePacket packet,LocalExileState state,CancellationToken token)
+        =>!state.Rewards.IsEmpty&&context.Session.Snapshot.Get<LocalAssetsSnapshot>() is {} assets
+            ?Notice(context,packet,13,LocalAssetsModule.BagPacket(assets),token):ValueTask.CompletedTask;
+
+    // N1947 是已用次数（日、周、周 Boss 奖励），N537 是剩余次数；成品服每次都紧跟一条 N1734（剩余翻牌次数）。
     private static async ValueTask Counts(RouteContext context,WirePacket packet,LocalExileState state,CancellationToken token)
     {
         // 界面停留跨过日界或周界时重新统计。
@@ -329,9 +358,10 @@ public static class LocalExileModule
             &&context.Session.Snapshot.Get<LocalAssetsSnapshot>() is {} assets&&assets.Current(account)
             ?LocalExileCounts.Read(assets,DateTimeOffset.UtcNow):state.Counts;
         byte daily=(byte)Math.Max(0,state.Rule.Daily-used.DailyUsed),weekly=(byte)Math.Max(0,state.Rule.Weekly-used.WeeklyUsed);
-        await Notice(context,packet,LocalExilePackets.CountsOpcode,LocalExilePackets.Counts(used.DailyUsed,used.WeeklyUsed),token);
+        await Notice(context,packet,LocalExilePackets.CountsOpcode,LocalExilePackets.Counts(used.DailyUsed,used.WeeklyUsed,used.BossUsed),token);
         foreach(uint dungeon in CountDungeons)
             await Notice(context,packet,LocalEvildomWarPackets.RemainingOpcode,LocalEvildomWarPackets.Remaining(dungeon,daily,weekly),token);
+        await LocalDungeonSpecialRewardsModule.ProjectAsync(context,packet.Sequence,token);
     }
     private static bool Is(byte[] frame,byte cls,ushort opcode)
         =>frame.Length>=3&&frame[0]==cls&&BinaryPrimitives.ReadUInt16LittleEndian(frame.AsSpan(1))==opcode;

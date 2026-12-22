@@ -10,7 +10,7 @@ internal sealed class LocalWeiyangCraftHandler(IFrameHandler? ordinary):IFrameHa
     {
         var body=packet.Body;
         ushort op=packet.Opcode;
-        if(ordinary is not null&&(body.Length==0||body[0]!=47&&!(op==19&&body.Length>11&&body[11]==47)))
+        if(ordinary is not null&&(body.Length==0||body[0]!=47&&!(op==19&&(body[0]==48||body.Length>11&&body[11] is 47 or 48))))
             return await ordinary.HandleAsync(packet,context,token);
         LocalWeiyangCraftCommand command;
         try
@@ -18,7 +18,7 @@ internal sealed class LocalWeiyangCraftHandler(IFrameHandler? ordinary):IFrameHa
             if(op==19)
             {
                 var move=LocalWeiyangCraftPackets.ReadMove(body);
-                command=new(19,[(move.SourceSlot,move.SourceInstance),(move.DestinationSlot,move.DestinationInstance)]);
+                command=new(19,[(move.SourceSlot,move.SourceInstance),(move.DestinationSlot,move.DestinationInstance)],List:move.SourceList);
             }
             else if(op==26)
             {
@@ -40,7 +40,7 @@ internal sealed class LocalWeiyangCraftHandler(IFrameHandler? ordinary):IFrameHa
             return await Reject(response.Outcome?.Status??"Unavailable");
         if(op==19)
         {
-            await Ack(LocalAssetsPackets.MoveAccepted(47,command.Items[0].Slot,0,47,command.Items[1].Slot));
+            await Ack(LocalAssetsPackets.MoveAccepted(command.List,command.Items[0].Slot,0,command.List,command.Items[1].Slot));
             return new("LocalWeiyangMoved");
         }
 
@@ -68,7 +68,7 @@ internal sealed class LocalWeiyangCraftHandler(IFrameHandler? ordinary):IFrameHa
         {
             await Ack(op switch
             {
-                19=>LocalAssetsPackets.MoveRejected(47,47),
+                19=>LocalAssetsPackets.MoveRejected(body[0],body.Length>11?body[11]:body[0]),
                 26=>[0,4,0],
                 _=>LocalWeiyangCraftPackets.Rejected()
             });

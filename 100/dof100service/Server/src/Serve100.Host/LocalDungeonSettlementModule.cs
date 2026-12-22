@@ -193,6 +193,9 @@ public static class LocalDungeonSettlementModule
                         var receipt=outcome.Receipt??throw new ProtocolException("Settlement has no committed result");
                         await Notice(34,LocalDungeonSettlementPackets.PlayResult(character.Id,receipt.ElapsedMilliseconds,receipt.RankPoint));
                         await Notice(37,LocalActorProjection.Experience(context,character));
+                        if(outcome.Result==LocalDungeonSettlementStatus.Completed&&outcome.Joann is {} potion)
+                            await Notice(LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(
+                                $"乔安药剂：本次通关经验已翻倍，剩余 {potion.Remaining} 次。"));
                         if(outcome.Result==LocalDungeonSettlementStatus.Completed
                             &&(receipt.ClearExperienceAward!=0||receipt.RankExperienceAward!=0)
                             &&await LocalAdventureModule.AfterRewardAsync(context,character,token) is {} adventure)
@@ -215,6 +218,7 @@ public static class LocalDungeonSettlementModule
                                     ??Enumerable.Empty<LocalDungeonCardRewardView>())
                             .Concat(receipt.CompletionReward?.Items.Select(item=>new LocalDungeonCardRewardView(item.Template.TemplateId,item.Count))
                                 ??Enumerable.Empty<LocalDungeonCardRewardView>())
+                            .Concat(LocalExileModule.CardRows(context,outcome.Run))
                             .ToArray();
                         var freeItems=receipt.FreeCardReward?.Items.IsDefaultOrEmpty==false
                             ?receipt.FreeCardReward.Items.Select(item=>new LocalDungeonCardRewardView(item.Template.TemplateId,item.Count))

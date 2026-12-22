@@ -67,6 +67,9 @@ public interface IPreparedLocalAssetsWrite : IDisposable
 }
 public interface ILocalAssetsStore
 {
+    ValueTask<IPreparedLocalAssetsWrite> PrepareEquipmentDisassemblyAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,
+        LocalEquipmentDisassemblyPlan plan,CancellationToken token)
+        =>throw new NotSupportedException("Equipment disassembly requires catalog-revalidated storage");
     ValueTask<IPreparedLocalAssetsWrite> PrepareItemProtectionAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,
         LocalItemProtectionTarget target,CancellationToken token)
         =>throw new NotSupportedException("Native item protection storage is unavailable");

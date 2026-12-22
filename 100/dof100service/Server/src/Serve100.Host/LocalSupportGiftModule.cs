@@ -70,6 +70,20 @@ internal static class LocalSupportGiftModule
             PacketDirection.ServerToClient,cls,op,packet.Sequence,payload),token);
     }
 
+    /// <summary>C1758 动作 13（成品服 20261222-012611 #170..#172）：引导已看过，S1758 01 + N1807 第 16 字节置 1。</summary>
+    internal static async ValueTask<RouteResult> CompleteTutorial(WirePacket packet,RouteContext context,CancellationToken token)
+    {
+        var result=await context.Session.SubmitAsync(new LocalSupportCommand(false,Tutorial:true),token);
+        var outcome=result.Outcome as LocalSupportOutcome;
+        bool saved=outcome is {Status:"TutorialCompleted",State:not null};
+        await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,packet.Opcode,packet.Sequence,
+            LocalSupportGuidePackets.Reply(saved)),token);
+        if(!saved)return new("LocalSupportTutorialRejected",outcome?.Status);
+        await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,LocalSupportGuidePackets.WelcomeNotice,packet.Sequence,
+            Notice(NativeFinishedTemplates.AfterBootstrap.Single(p=>p.Opcode==LocalSupportGuidePackets.WelcomeNotice).Body,outcome!.State)),token);
+        return new("LocalSupportTutorialCompleted");
+    }
+
     internal static async ValueTask<RouteResult> Claim(WirePacket packet,RouteContext context,CancellationToken token)
     {
         var result=await context.Session.SubmitAsync(new LocalSupportCommand(true),token);

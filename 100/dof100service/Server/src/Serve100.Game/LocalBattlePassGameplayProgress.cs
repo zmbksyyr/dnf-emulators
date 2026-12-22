@@ -3,7 +3,9 @@ namespace Serve100.Game;
 // Replayed against the original, validated gameplay plan before publishing COMMIT.
 // This proof cannot authorize a change to the operation itself or unrelated premium facts.
 public sealed record LocalBattlePassGameplayProgress(LocalBattlePassDefinition Definition,DateTimeOffset At,
-    LocalBattlePassCombatProof? Combat=null,LocalSkillMaterialConsumePlan? SkillMaterial=null,LocalAdventurePlan? Adventure=null)
+    LocalBattlePassCombatProof? Combat=null,LocalSkillMaterialConsumePlan? SkillMaterial=null,LocalAdventurePlan? Adventure=null,
+    LocalEquipmentDisassemblyPlan? Disassembly=null,LocalAvatarCompoundPlan? Compound=null,
+    LocalAbsoluteAvatarPlan? AbsoluteCompound=null,LocalAvatarDisassemblyPlan? AvatarDisassembly=null,LocalEmblemCompoundPlan? EmblemCompound=null)
 {
     public LocalAssetsSnapshot Apply(LocalAccountSnapshot account,LocalAssetsSnapshot before,
         LocalCharacter character,LocalAssetsSnapshot planned)
@@ -20,6 +22,14 @@ public sealed record LocalBattlePassGameplayProgress(LocalBattlePassDefinition D
             state=LocalBattlePassMissionRules.Apply(state,Definition,fact,At);
         if(SkillMaterial is not null)foreach(var fact in SkillMaterial.Events(account,before,planned))
             state=LocalBattlePassMissionRules.Apply(state,Definition,fact,At);
+        // Only the store's validated typed operation can contribute. A multi-piece
+        // compound counts once, regardless of the number of products or emblems.
+        // Single-piece upgrades, conversions, equipment sales and extraction have no such plan.
+        LocalBattlePassMissionEvent? workshop=Disassembly is not null?new(17,Disassembly.Request.Slots.Length)
+            :Compound is not null||AbsoluteCompound is not null?new(41)
+            :AvatarDisassembly is not null?new(42)
+            :EmblemCompound is not null?new(19):null;
+        if(workshop is not null)state=LocalBattlePassMissionRules.Apply(state,Definition,workshop,At);
         return state==planned.Premium.BattlePass?planned:planned with {Premium=planned.Premium with {BattlePass=state}};
     }
     public static LocalAssetsSnapshot Normalize(IPreparedLocalAssetsWrite write,LocalAccountSnapshot account,
