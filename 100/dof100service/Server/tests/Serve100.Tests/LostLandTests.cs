@@ -11,6 +11,7 @@ internal static class LostLandTests
         foreach(var test in LostLandShopTests.Cases())yield return test;
         foreach(var test in LostLandQuestTests.Cases())yield return test;
         yield return("Lost Land TCP Joann through island drops chest capsule timeout and town return",LostLandRouteTests.Tcp);
+        yield return("Lost Land Joann five clears consume only on a committed eligible award",LocalDungeonSettlementTests.JoannClear);
         yield return("Lost Land ticket and free entry share a character ledger across rollback reconnect and 06 reset",Admission);
         yield return("Lost Land three layouts preserve actors and open only the qualifying guard route",Routes);
         yield return("Lost Land first load clock grouped placements night hunter and visit replay",Spawns);

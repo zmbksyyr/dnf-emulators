@@ -103,6 +103,29 @@ internal static class LostLandChestTests
         }
     }
 
+    private sealed class ChestClock:TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow()=>Now;
+    }
+    private static async Task ApplyMail(Fixture f,LocalLostLandRun? run)
+    {
+        var executor=new LocalLostLandExecutor(f.Store,f.Catalog,Template,new FoundationExecutor(),new ChestClock());
+        var modules=ImmutableDictionary<Type,IModuleState>.Empty.Add(typeof(LocalAccountSnapshot),f.Account)
+            .Add(typeof(LocalAssetsSnapshot),f.Assets).Add(typeof(LocalChannelState),new LocalChannelState(LocalChannelKind.Town));
+        if(run is not null)
+        {
+            var dungeon=new LocalDungeonState(f.Account.OwnerGuid,f.Account.Epoch,f.Assets.CharacterId,
+                LocalDungeonPhase.Ready,-1,[4000],new(4000,25,0,9,0,run.Room)){RunId=run.Visit.RunId,Room=run.Room};
+            modules=modules.Add(typeof(LocalDungeonState),dungeon).Add(typeof(LocalLostLandSession),new LocalLostLandSession(run));
+        }
+        var request=new LocalLostLandRequest(run is null?new LocalLostLandCountCommand():Chest(37224),run?.Visit);
+        var effect=await executor.ExecuteAsync(request,new(f.Account.OwnerGuid,new(true,0,null,modules)),default);
+        using var prepared=effect.Prepared;
+        Check.True(prepared is not null,(effect.Outcome as LocalLostLandOutcome)?.Reason??"Missing chest transaction");
+        var outcome=(LocalLostLandOutcome)prepared!.Success.Outcome!;
+        Check.True(prepared.Commit() is null);
+        f.Account=outcome.Account;f.Assets=outcome.Assets!;
+    }
     private static async Task Mail(bool full)
     {
         var (f,run)=await Enter();
@@ -121,7 +144,7 @@ internal static class LostLandChestTests
         Check.True(plan.Assets.Items.All(i=>i.Template.TemplateId==90771));
         await Write(f,plan.Character,plan.Assets,discard:true);
         Check.Equal(full?100:0,(await f.Store.ReadLocalEntryAsync(f.Account.OwnerGuid,f.Account.Epoch,default)).Selected!.Gameplay.Mailbox.Mails.Length);
-        await Write(f,plan.Character,plan.Assets);
+        await ApplyMail(f,run);
         Check.True(LocalLostLandChest.Plan(f.Account,f.Assets,run,Chest(37224),Template,Now).Replay);
         Check.True(f.Assets.Receipts.Values.Single(r=>r.Revision==f.Assets.Revision).Grants.IsEmpty);
         await f.Reconnect(Guid.NewGuid());
@@ -133,7 +156,7 @@ internal static class LostLandChestTests
             await Write(f,c with {Gameplay=c.Gameplay with {Mailbox=freed}},f.Assets);
             plan=LocalLostLandChest.RetryMail(f.Account,f.Assets,Now)!;
             Check.True(plan.MailId>0&&!plan.Queued);
-            await Write(f,plan.Character,plan.Assets);
+            await ApplyMail(f,null);
         }
         var mail=f.Account.Selected!.Gameplay.Mailbox.Mails.Single(m=>m.MailId==plan.MailId);
         Check.True(mail.Attachments.Length is >=1 and <=3);

@@ -12,6 +12,8 @@ public sealed record LocalDungeonClearExperienceProof(string Policy,LocalDungeon
 {
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public LocalDungeonRankExperienceRate? Rank {get;init;}
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public uint JoannItem {get;init;}
 }
 public sealed record LocalDungeonRankExperienceRate(string ResourceHash,ImmutableArray<byte> Grades,ImmutableArray<decimal> Rates);
 
@@ -85,6 +87,14 @@ public static class LocalDungeonClearExperienceRules
         uint award=(uint)Math.Min(uint.MaxValue-basis,decimal.Truncate(basis*rate.Rates[index]));
         return (uint)Math.Min(award,ulong.MaxValue-before-basis);
     }
+    // The potion doubles the clear component, never the independent rank
+    // component or monster EXP. Do not spend a charge at an experience cap.
+    public static uint WithJoann(uint basis,uint rank,ulong before)
+    {
+        ulong room=Math.Min((ulong)uint.MaxValue,ulong.MaxValue-before);
+        if(room<(ulong)basis+rank)throw new InvalidDataException("Clear and rank award exceed available experience");
+        return (uint)Math.Min(room-rank,2UL*basis);
+    }
     public static void Validate(LocalDungeonSettlementReceiptResult result,LocalDungeonState run)
     {
         if(result.ClearExperience is not {} proof)
@@ -94,10 +104,17 @@ public static class LocalDungeonClearExperienceRules
         }
         if(run.Definition is not {} definition||!Eligible(definition)||result.OculusReward is not null
             ||proof.Policy!=Policy||proof.After<proof.Before
-            ||proof.After-proof.Before!=(ulong)result.ClearExperienceAward+result.RankExperienceAward
-            ||Award(result.MonsterExperienceTotals,proof.Rate,proof.Before)!=result.ClearExperienceAward)
+            ||proof.After-proof.Before!=(ulong)result.ClearExperienceAward+result.RankExperienceAward)
             throw new InvalidDataException("Frozen clear experience conflicts with its source or restrictions");
-        uint rank=proof.Rank is {} rate?RankAward(result.ClearExperienceAward,result.RankPoint,rate,proof.Before):0;
+        uint basis=Award(result.MonsterExperienceTotals,proof.Rate,proof.Before);
+        uint rank=proof.Rank is {} rate?RankAward(basis,result.RankPoint,rate,proof.Before):0;
+        if(proof.JoannItem!=0)
+        {
+            if(!LocalLostLandEffects.Experience(proof.JoannItem)||!LocalLostLandShop.WithinLevel(proof.JoannItem,definition.BasisLevel)
+                ||result.ClearExperienceAward<=basis)throw new InvalidDataException("Clear lacks a matching Joann potion bonus");
+            basis=WithJoann(basis,rank,proof.Before);
+        }
+        if(result.ClearExperienceAward!=basis)throw new InvalidDataException("Clear experience differs from the committed source");
         if(rank!=result.RankExperienceAward)throw new InvalidDataException("Rank experience differs from its frozen resources and score");
     }
 }

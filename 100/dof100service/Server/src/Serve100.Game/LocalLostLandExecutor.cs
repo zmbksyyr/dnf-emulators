@@ -14,6 +14,7 @@ public sealed record LocalLostLandOutcome(string Status,LocalAccountSnapshot Acc
 {
     public ImmutableArray<IModuleState> StateChanges {get;init;}=[];
     public LocalLostLandWave? Wave {get;init;}
+    public LocalLostLandEffects? Effects {get;init;}
     public ImmutableArray<LocalLostLandGround> Drops {get;init;}=[];
     public LocalLostLandGround? Pickup {get;init;}
     public LocalAssetsSnapshot? Before {get;init;}
@@ -68,6 +69,7 @@ public sealed class LocalLostLandExecutor(ILocalAssetsStore store,ILocalQuestCat
         {
             ImmutableArray<IModuleState> changes=result.Assets is {} items?[result.Account,items]:[];
             if(result.Island is {} land)changes=changes.Add(land);
+            if(result.Effects is {} effects)changes=changes.Add(effects);
             if(result.Dungeon is {} scene)changes=changes.Add(scene);
             if(result.Status=="Entered")changes=changes.Add(LocalDungeonSettlementState.Empty).Add(LocalDungeonPendingConfirmationState.Empty);
             if(replay is not null)changes=changes.Add(replay);
@@ -124,7 +126,12 @@ public sealed class LocalLostLandExecutor(ILocalAssetsStore store,ILocalQuestCat
                 var write=await store.PrepareGameplayChangeAsync(a,before,character,plan,token);
                 try
                 {
-                    LocalPreparedGameplayProof.Validate(write,a,before,character,plan);
+                    // Mail attachment UIDs are materialized by the store, not
+                    // by the bag planner. Verify the same proof as mail delivery.
+                    if(result.MailId>0)
+                        LocalCommerceExecutor.ValidatePrepared(a,before,character,
+                            LocalBattlePassGameplayProgress.Normalize(write,a,before,character,plan),write.ProposedAccount,write.ProposedAssets);
+                    else LocalPreparedGameplayProof.Validate(write,a,before,character,plan);
                     var account=write.ProposedAccount;var assets=write.ProposedAssets;
                     if(admission is {} id)
                     {
@@ -144,7 +151,8 @@ public sealed class LocalLostLandExecutor(ILocalAssetsStore store,ILocalQuestCat
                 case LocalLostLandCountCommand:
                 {
                     if(c.Level<25)return Reject("Under level");
-                    if(inTown&&LocalLostLandChest.RetryMail(a,before,now) is {} mail)
+                    if(channel is {Kind:LocalChannelKind.Town,Ready:true}&&!dungeon.Current(a)
+                        &&LocalLostLandChest.RetryMail(a,before,now) is {} mail)
                         return await Save(new("Count",a){MailId=mail.MailId},mail.Character,mail.Assets);
                     return Publish(new("Count",a,before){Remaining=LocalLostLandAdmission.Read(before,now).Remaining});
                 }
@@ -168,10 +176,16 @@ public sealed class LocalLostLandExecutor(ILocalAssetsStore store,ILocalQuestCat
                 case LocalPotionUseCommand {List:0,NativeReference:>0,Reserved:0} use:
                 {
                     var row=LocalLostLandItems.Source(before,use.TemplateId,use.Slot);
-                    if(LocalLostLandItems.Ticket(use.TemplateId)&&inTown)
+                    if(inTown&&(LocalLostLandItems.Ticket(use.TemplateId)||LocalLostLandEffects.Experience(use.TemplateId)))
                     {
+                        var effects=(snapshot.Get<LocalLostLandEffects>()??LocalLostLandEffects.Empty).Use(a,use.TemplateId,now);
+                        if(LocalLostLandEffects.Experience(use.TemplateId))
+                        {
+                            var debit=LocalAssetMutations.Consume(a,before,new LocalAssetDebit(row.InstanceId,1,row));
+                            return await Save(new("Joann",a){Effects=effects,Notice="乔安药剂已生效：对应等级地下城的通关经验翻倍，共 5 次。"},c,debit);
+                        }
                         var plan=LocalLostLandAdmission.PlanTicket(a,before,Guid.NewGuid(),now,use.Slot,row.InstanceId);
-                        return await Save(new("Ticket",a),c,plan);
+                        return await Save(new("Ticket",a){Effects=effects},c,plan);
                     }
                     if(island is null)return Reject("Island-only item");
                     var (next,assets)=LocalLostLandItems.Use(a,before,island,row);

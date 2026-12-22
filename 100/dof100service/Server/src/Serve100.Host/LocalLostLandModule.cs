@@ -78,7 +78,7 @@ public static class LocalLostLandModule
                 return new LocalDungeonPickupCommand(take.ObjectKey,take.CompleteBody);
             case 44 when body.Length>=11:
                 uint id=BinaryPrimitives.ReadUInt32LittleEndian(body.AsSpan(7));
-                if(!LocalLostLandItems.Supply(id)&&!LocalLostLandItems.Ticket(id))break;
+                if(!LocalLostLandItems.Supply(id)&&!LocalLostLandItems.Ticket(id)&&!LocalLostLandEffects.Experience(id))break;
                 var use=LocalPotionPackets.Read(body);
                 return new LocalPotionUseCommand(packet.Sequence,use.Slot,use.List,use.NativeReference,use.TemplateId,use.Reserved);
             case 45 when island is not null:

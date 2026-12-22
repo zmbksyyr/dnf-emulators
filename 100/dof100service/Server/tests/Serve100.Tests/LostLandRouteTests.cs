@@ -47,7 +47,7 @@ internal static class LostLandRouteTests
         var f=await QuestCinematicTests.Fixture.Create("land-tcp");
         await f.Save(f.Account.Selected! with {Level=35});await f.Position(40,0,845,155);
         LocalAssetGrant Item(uint id,uint count)=>new(Template(id),count,new(0,0));
-        var plan=LocalAssetMutations.PlanGrant(f.Account,f.Assets,Item(10001802,3),Item(10093343,2),Item(10093452,1));
+        var plan=LocalAssetMutations.PlanGrant(f.Account,f.Assets,Item(10001802,3),Item(10093343,2),Item(10093452,1),Item(10092886,2));
         using(var write=await f.Store.PrepareGameplayChangeAsync(f.Account,f.Assets,f.Account.Selected!,plan,default))
         {write.Commit();f.Account=write.ProposedAccount;}
         await f.Store.ReleaseOwnerAsync(f.Account.OwnerGuid,default);
@@ -116,6 +116,8 @@ internal static class LostLandRouteTests
         await Send(120,[]);await Until(1,120);
         await Send(120,[]);await Until(1,120);await Until(0,537);
         await Use(10093452);Check.Bytes([160,15,0,0,2,255],await Until(0,537));
+        await Use(10092886);Check.Equal(5,session.Snapshot.Get<LocalLostLandEffects>()!.Remaining);
+        Check.Equal(1u,Assets().Items.Single(i=>i.Template.TemplateId==10092886).Count);
         await Send(15,new byte[4]);await Until(0,27);
         var entryBody=new byte[21];BinaryPrimitives.WriteUInt32LittleEndian(entryBody,4000);entryBody[9]=entryBody[10]=255;
         await Send(16,entryBody);Check.Bytes([160,15,0,0,1,255],await Until(0,537));
