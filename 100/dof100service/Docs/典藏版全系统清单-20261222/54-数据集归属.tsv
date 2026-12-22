@@ -1,0 +1,73 @@
+﻿主域	兼查	资源	同名份数	多份内容相同	形态	顶层计数	典藏文件名字面引用
+C02		account-cargo-policy	2	1	键值	302566	CharStore.AccountCargoItems.cs
+A05		all-job-skills	1		键值	16	CharStore.Branch.cs
+D02		armor-craft-cn	1		键值	45398	WeaponCraftCN.Pvf.cs
+F06		attendance-names	1		键值	11040	GameServer.AttendanceReceipts.cs
+D11		aura-travel	1		键值	2	GameServer.AuraTravel.cs
+D13		avatar-option-rules	1		键值	16159	AvatarOptionRules.cs
+A04		awakening-profiles	1		数组	195	AwakeningProfiles.cs
+A04		awakening-skill-caps	1		键值	16	AwakeningProfiles.cs
+F02		battlepass-catalog	1		键值	11	BattlePassCatalog.cs,GameServer.FestivalPass.cs
+E30		blade-dungeon-layouts	1		数组	163	BladeSongDungeons.cs
+E30		blade-dungeon-rooms	1		数组	199	BladeSongDungeons.cs
+E30		blade-quest-catalog	1		键值	5	BladeSongRestrictions.cs,QuestCatalog.cs
+E30		blade-shop	1		键值	9	BladeSongRestrictions.cs,GameServer.BladeSongShop.cs,GameServer.cs
+A03		branch-grants	1		键值	6	—
+B12		card-reward-items	1		数组	3975	DungeonRewards.cs
+B12		dungeon-rewards	1		数组	4012	DungeonRewards.cs
+B06		epic-quest-layouts	1		数组	510	SirocoQuestChain.cs
+B06		epic-quest-rooms	1		数组	3428	Packets.ExtendedRooms.cs
+B06		epic-quests-meta	1		键值	7	EpicQuests.cs
+D03		equipment-adjustments	1		键值	4	CharStore.Adjustments.cs
+D02		equipment-craft	1		键值	10	CharStore.EquipmentCraft.cs
+D01		equipment-kinds	1		键值	167388	—
+D01		equipment-meta	1		键值	217751	EquipmentMetadata.cs
+D01		equipment-price	1		键值	34429	EquipmentMetadata.cs
+D01		equipment-repair	1		键值	59415	RepairCatalog.cs
+E11		evildom-boss-runes	1		键值	2	GameServer.EvildomBossDrops.cs
+E10	E12	exile-blackcrow-layouts	1		数组	23	SpecialDungeons.cs
+E10	E12	exile-blackcrow-rooms	1		数组	500	SpecialDungeons.cs
+B06		extended-quest-rooms	1		数组	2069	Packets.ExtendedRooms.cs
+C07		gift-resources	1		键值	23508	AuctionHouse.cs
+F04		growth-rune-pools	1		数组	63	GrowthRunes.cs
+A01		initial-job-skills	1		键值	16	CharStore.Branch.cs,CharStore.Level100Gear.cs
+E13		jade-options	1		数组	433	—
+C08		legacy-jars	1		键值	222	LegacyJars.cs
+F04		level-acceleration	1		数组	57	LevelAcceleration.cs
+D15		medal-daphne	1		键值	5	CharStore.MedalDaphne.cs
+E13		miang-catalog	1		键值	25	MiangCatalog.cs
+E13		miang-dungeons	1		键值	2	MiangCatalog.cs
+B02		npc-quests	1		数组	634	NpcQuests.cs
+E09		oculus-rules	1		数组	4	OculusRun.cs
+E07		ozma-raid-layouts	1		数组	31	SpecialDungeons.cs
+E07		ozma-raid-rooms	1		数组	119	SpecialDungeons.cs
+B05		past-quest-texts	1		键值	2926	—
+B05		past-quests	1		数组	1022	PastQuests.cs
+D17		pet-beads	1		键值	312	PetBeads.cs
+E03	E04	prey-fiendwar-layouts	1		数组	82	SpecialDungeons.cs
+E03	E04	prey-fiendwar-rooms	1		数组	515	SpecialDungeons.cs
+B02		quest-catalog	1		数组	2926	BattlePassCatalog.cs,BladeSongRestrictions.cs,QuestCatalog.cs
+B03		quest-collection-drops	1		数组	396	QuestCollectionDrops.cs
+B04		quest-rewards	1		键值	4	QuestRewards.cs
+D18		rune-book	1		键值	4	RuneBook.cs
+D18		rune-gifts	1		键值	2	RuneGifts.cs
+D18		saint-talisman-box-pool	1		数组	441	—
+F10		sewing-cn	1		键值	2	SewingCatalogCN.cs
+F10		sewing-pool	1		数组	4	CharStore.Sewing.cs
+A09		shortcut-rules	1		键值	3	GameServer.Shortcuts.cs
+E05		sirocco-challenge-layouts	1		数组	9	SiroccoChallengeDungeons.cs
+E05		sirocco-challenge-rooms	1		数组	30	SiroccoChallengeDungeons.cs
+E06		sirocco-raid-layouts	1		数组	123	SiroccoDungeons.cs
+E06		sirocco-raid-rooms	1		数组	327	SiroccoDungeons.cs
+E05		siroco-quest-layouts	1		数组	285	SirocoQuestChain.cs
+B10		special-dungeon-layouts	1		数组	28	SpecialDungeons.cs
+B10		special-dungeon-rooms	1		数组	254	SpecialDungeons.cs
+B12		story-drops	1		键值	9	GameServer.StoryDrops.cs
+A05		swordman-skills	1		键值	277	—
+D18		talisman-box-pool	1		数组	315	—
+B01		tutorial-data	1		键值	3	TutorialCatalog.cs
+A08		vagabond-lightsabers	1		数组	809	CharStore.Vagabond.cs
+D02		weapon-craft-cn	1		键值	26635	WeaponCraftCN.Pvf.cs
+D01		wear-sale	1		键值	82014	EquipmentMetadata.cs
+E26		wisdom-drops	1		键值	7	DungeonRewards.Wisdom.cs
+E26		wisdom-pools	1		键值	4	DungeonRewards.Wisdom.cs

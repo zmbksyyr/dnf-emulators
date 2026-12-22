@@ -1,0 +1,134 @@
+﻿领域	子系统	处置	优先	典藏文件	方法	本地候选	本地层	末层命令线索	测试文件线索	主树触及	联机触及	本地检索前缀	验收动作
+A01	建角、排序和职业初始	并行暂缓	暂缓	1	1	9	Game,Host,Protocol,资源	295	11	0	0	CharacterTemplates,CharacterSlot,CharacterOrder,GameplayCharacterTemplates,CharacterService	同职业建角→初始六件与技能→删除等待→重排与重登
+A02	成长、属性与分级技能	并行暂缓	暂缓	5	15	18	Game,Host,Protocol,资源	28,29,30,260,331,439,483	165	1	0	Progression,GameplayProfile,SkillBuilds,Skills,ExperienceBook,ExperienceItem,UpgradePotion,Level100Capsule	逐级结算HP、SP与免费等级技能；多级连升不漏发
+A03	转职、职业变更与预览	并行暂缓	暂缓	5	23	8	Game,Host,Protocol,资源	494,777,1880	15	0	0	ClassChange,ClassReplacement,ClassTicket,QuestAdvancement	比转职前后技能树、徽章、武器与旧分支清除
+A04	一至三觉与试炼	并行暂缓	暂缓	10	40	9	Game,资源		19	0	0	Awakening,QuestAdvancement,ClassReplacement,DungeonCatalog.FirstAwakening,DungeonCatalog.Advancement	台词→试炼目标→保留/退役技能→SP与觉醒标记
+A05	技能学习、封印与重置	并行暂缓	暂缓	5	16	12	Game,Host,Protocol,资源	28,29,260,331,439,483	48	2	1	Skill,SkillReset,SkillStyles	技能前置、TP、封印、洗点、双方案、事件限定技能
+A06	决斗训练与单人对战	有候选待验	P1	2	23	12	Game,Host,Protocol,资源	50,52,1279	14	0	0	Duel,QuestDuel,Arcade	大厅→训练专用技能→胜负、任务和退出；区别真实对战
+A07	BUFF强化登记	有候选待验	P1	3	14	3	Game,Host,Protocol	1421	3	0	0	BuffRegistration	登记实例、换装、分解/合成后失效、过期与重登
+A08	职业武器资格与副手	有候选待验	P1	3	6	2	Game		38	0	0	OffhandWeapon,WeaponQualification	两把武器类别、线缆枚举映射、耐久和换职业
+A09	快捷栏、按键与表情	有候选待验	P1	3	15	3	Game,Protocol		6	0	0	Hotkey,ItemQuickSlot,GameOption,GameOption	角色与账号归属、换位、清空、快捷施放和重登
+A10	疲劳、消耗与复活	并行暂缓	暂缓	4	9	12	Game,Host,Protocol,资源	38,40,41,42,47,132	71	2	2	Fatigue,DeathLifecycle,Revival,HpMp,PvfPotion	日切重置、剩余不足、复活币来源、房间重试
+A11	城镇状态与返回	并行暂缓	暂缓	4	17	9	Game,Host,Protocol,资源	1,3,4,5,7,8,13,15,16,35,36,37,45,63,120,143,191,195,197,198,623,679,684,692,1418,1554,1715,1851,1853	425	2	2	TownRoutes,Entry,SeriaWarp,FocusedTownRoutes,TownNpcPlacements	持久落点与临时频道分离、断线返回、到期特权
+A12	NPC好感与馈赠	未定位专名	P1	4	14	0			0	0	0	NpcFavor,Favor	馈赠偏好、每日次数、阶段可见NPC和回礼
+A13	称号簿及成就	未定位专名	P1	5	21	0			0	0	0	TitleBook,TitleCollection	按任务历史、城镇驻留、邮件与分解条件解锁；不以已穿称号代替
+A14	阵营与选择	有候选待验	P1	1	4	4	Game,Host,Protocol,资源		1	0	0	Faction,QuestQuestion	阵营互斥、重复选择、前置和已完成优先
+A15	试婚与独立挑战	未定位专名	P1	1	9	0			0	0	0	Wedding,Marriage	区分单机五次普通图试炼与双人婚姻关系
+B01	教学与首局引导	并行暂缓	暂缓	2	12	4	Game,Host,Protocol,资源		5	1	1	Tutorial	教学判定、首次退出、重入、首次奖励去重
+B02	任务接取与组织	并行暂缓	暂缓	6	78	16	Game,Host,Protocol,资源	31,32,33,34,1261,1422,1449	103	3	0	QuestCatalog,Quests,QuestAccept,QuestNpc,QuestChild,QuestMixed,QuestTownRange,MainlineNpc,MainlineHidden	任务组、职业、NPC、问答、自动接取、主动放弃与互斥
+B03	任务击杀与收集	并行暂缓	暂缓	6	22	3	Game,资源		3	0	0	QuestDrops,MainlineQuestDrops,DungeonPassiveQuest	怪种类与难度、持有量、金币、任务物回收
+B04	任务提交与奖励	并行暂缓	暂缓	4	17	7	Game,Host,Protocol,资源	31,32,33,34,1261,1422,1449	102	2	0	Quests,QuestReward,QuestTownHandIn,PvfQuestReward	固定/自选、预览与领取一致、背包满、奖励经验
+B05	往事、完成券与回看	并行暂缓	暂缓	5	17	8	Game,Host,Protocol,资源		15	0	0	PastQuests,QuestTicket	过滤职业、父子链、级联完成、无奖励完成及回看
+B06	主线剧情、演出与延伸房	并行暂缓	暂缓	10	54	7	Game,资源		20	0	0	QuestCinematic,DungeonScript,MainlineDungeon,SkyQuest,DungeonCinematic,NoireCinematic,DungeonCinematic	首尾房演出、假怪、门、NPC触发、跳过与断线续接
+B07	剧情评分、奖励与信件	有候选待验	P1	9	47	11	Game,Host,Protocol,资源	46,69,70,71,72,117,1645	78	0	0	DungeonSettlement,DungeonClearReward,DungeonCompletion,DungeonCard	剧情通关、全图奖、Boss掉落、首通邮件、最低抗魔
+B08	主线商人和材料	有候选待验	P1	10	33	17	Game,资源		41	0	0	PvfNpcShop,NpcPurchase,CommerceCatalog,TownCommerce,PvfNpcSource,SeriaExchange	任务缺额、阶段货架、固定材料、箱子和可用性
+B09	赛季与周常地下城	有候选待验	P1	4	26	6	Game,Host,Protocol,资源		15	0	0	DungeonSpecialReward,WeeklyDungeon	周历、入场与领奖次数、重试、商店兑换
+B10	副本计数、特殊门票	并行暂缓	暂缓	5	68	16	Game,Host,Protocol,资源	46,69,70,71,72,117,1645	221	1	1	DungeonSpecialReward,DungeonSettlement,RaidPotions,Dungeon$,DungeonCatalog$,DungeonCatalog.Entrances,DungeonCatalog.Discovered,DungeonCatalog.FrostGate,DungeonPackets	模式共享次数、特殊入场、通关与卡牌分账
+B11	日常推荐与通关联动	并行暂缓	暂缓	6	19	1	Game		1	1	0	DailyQuest,Recommended,MayEvent	推荐资格、通关及实扣疲劳、日界、领取和补发
+B12	通用地下城掉落与磨损	有候选待验	P1	12	37	29	Game,Host,Protocol,资源	39,43,48,654	126	0	0	DungeonDrop,DungeonIndependent,EquipmentDurability,IndependentDrop,DungeonCombat,DungeonFirstHunt,DungeonExperience,DungeonClearExperience,DungeonNamed,DungeonLuck,DungeonEquipmentGeneration,DungeonSummon,DungeonPassive,DungeonApc,MonsterTemplate,MonsterObject,MonsterDrop,IndependentCard,AreaMonster,PvfMonster	普通独立掉落、剧情/材料池、首杀、装备耐久、卡牌
+B13	组队通关与自动翻牌	并行暂缓	暂缓	1	17	11	Game,Host,Protocol,资源	46,69,70,71,72,117,1645	97	0	2	DungeonSettlement,DungeonFlow,PartyDungeon,DungeonPaid,DungeonSpecific,DungeonPvFReward,DungeonSecondary	共享牌池、手动与超时补翻、离开结算和成员可见性
+C01	个人仓库和出售	并行暂缓	暂缓	3	7	27	Game,Host,Protocol,存储,资源	18,19,20,21,22,23,26,64,95,96,134,160,217,305,306,307,308,393,429,510	338	3	1	CommerceExecutor,CashCargo,Assets,SqliteSchemaMigrations.PersonalCargo,CommonInventory,Commerce	物品进出、叠加、等级限制、出售价格和回购
+C02	账号金库与扩容	有候选待验	P1	2	20	9	Game,Protocol,资源		4	0	0	AccountCargo,Assets.Cargo,CargoStage,CashAccountCargo,PvfCargoStage	共享范围、寄存上限、金币、扩容返礼、跨角色并发
+C03	背包、排序和物品回执	并行暂缓	暂缓	4	37	34	Game,Host,Protocol,资源	267,268,400,422,705	375	1	1	InventorySort,InventoryDiscard,InventoryExpansion,ItemProtection,ItemQuickSlot,PvfInventory,ItemAssets,ItemCore,AssetCarrying,InventoryAcquisition,InventoryExpiry,PvfItemTemplate,PvfDeletion,SpecialAssets,SharedMaterials,ContainerCoupon,PvfContainer,NativeItemScene,SpecialReceipt	容量、锁定、快捷栏、叠加、丢弃、到期和排序
+C04	邮件与领取	有候选待验	P1	3	14	9	Game,Host,Protocol,资源	94,315,324	26	0	0	PlayerMail,Mailbox,MailClaim,Mail	发件费用、附件和金币、过期退信、重复领取
+C05	拍卖行	未定位专名	P1	2	90	0			0	0	0	AuctionHouse,Market	拍卖登记、押金、查价、购买、撤销、到期结算；团本竞拍另算
+C06	点券、商城与月限购	有候选待验	P1	4	28	40	Game,Host,Protocol,资源	135,501	38	0	0	Cash,PvfCash,CharacterRename,PvfCharacterRename,DungeonCommerce	购物车、包裹、月周限购、免费领、改名与点券回执
+C07	礼盒、开包与初始赠品	有候选待验	P1	5	32	18	Game,Host,Protocol,资源	1829,1830,1831	95	0	0	GiftBoxes,GiftSpecial,PvfGift,CashPackage,PvfSpecial,PvfAction,AncientHero,PvfAncientHero	选择池、广播、自动职业、嵌套、限期、失败回滚
+C08	袖珍罐与抽取	并行暂缓	暂缓	8	21	12	Game,Host,Protocol,资源	27,1122	9	0	0	Lottery,GoldPot,RandomBox,FastJar,PvfLottery,PvfRandom	罐型、消耗、随机池、次数、批量抽取与展示
+C09	契约与账号权益	有候选待验	P1	4	20	13	Game,Host,Protocol,资源	527	279	0	0	Contract,Premium,AccountPremium,CrystalContract,PvfContract	叠加、到期、账号/角色共享、改期后重登
+C10	角色特权与助手	有候选待验	P1	7	44	6	Game,Host,Protocol,资源		7	0	0	DevilSlot,Premium,SupportGuide	特权角色选择、助手、恢复、租赁装与权益到期
+C11	网吧权益和武器	有候选待验	P1	3	17	4	Game,Host,Protocol,资源		5	0	0	PcRoom,Premium	计时领取、租借期限、离线重算、装备清理
+C12	消耗品、香水与变身	有候选待验	P1	4	14	11	Game,Host,Protocol,资源	44,211,212	20	0	0	Potion,Disguise,HpMp,ItemUse	城镇/副本限制、共享冷却、层数、时效与消耗
+C13	公会与单机公会	并行暂缓	暂缓	5	51	5	Game,Host,Protocol,存储	67,68,126,139,140,141,151,152,153,154,155,156,303,347,348,349,350,351,352,365,731,733,734,735,736,737,1445,1446	2	0	0	Guild,PartyWorld.Guild	工会建立、成员权限、大厅、贡献、商店及退出
+C14	好友、黑名单与社交	并行暂缓	暂缓	3	15	12	Game,Host,Protocol,资源	290,291,507,1396,1676	8	0	3	Friend,Social,PartyWorld.Social,Megaphone,Communicator	好友双向、黑名单、屏蔽、聊天、离线记录
+C15	组队与队伍增益	并行暂缓	暂缓	5	28	20	ClientTools,Game,Host,Protocol	2,10,11,14,17,24,121,166,416,897	11	1	7	Party,OrdinaryParty,SevenBuff	申请、拒绝、队长、同步、退队恢复与组队增益
+C16	NPC通行、飞艇与传送	有候选待验	P1	3	9	13	Game,Host,Protocol,资源	237,462	92	0	0	TownRoute,Teleport,SeriaWarp	普通飞艇道具、天空之城、武陵城镇117区域门与回城
+C17	收藏箱与商城	未定位专名	P1	4	18	0			0	0	0	CollectBox,CollectionMall	填槽、组合属性、期满回收、收藏兑换
+C18	佣兵团与冒险团等级	并行暂缓	暂缓	10	79	7	Game,Host,Protocol	1395,1406,1468,1793,1794,1795,1798,1800,1801,1805	12	3	3	Adventure,AdventureShop,AdventureTraits	账号等级、商店阶级、每周限购、货币与被动
+C19	冒险团挑战和精锐	并行暂缓	暂缓	13	65	10	Game,Host,Protocol,资源	1395,1406,1468,1793,1794,1795,1798,1800,1801,1805	12	3	3	Adventure,Mercenary	挑战条件、精锐阵容、推荐任务、复活、智能掉落和周奖
+C20	阿拉德冒险与讨伐	并行暂缓	暂缓	15	91	10	Game,Host,Protocol,资源	1395,1406,1468,1793,1794,1795,1798,1800,1801,1805	12	3	3	AdventureExpedition,Adventure,Mercenary	私有名单、编队、出战、离线结算、讨伐、加百利与邮件
+C21	时空石交易	未定位专名	P1	1	13	0			0	0	0	Terranium,Tradingsystem	单价取整、精炼、购买与出售上限、跨日次数
+D01	装备基础与出售修理	并行暂缓	暂缓	4	22	12	Game,Host,Protocol	48	26	1	1	EquipmentRepair,EquipmentDurability,RepairTool,AutomaticRepair,BindingOnWear,EquipmentSlot,EquippedWeapon,EquipmentPackets	价格、耐久、单件/全部修理、券与特殊工具
+D02	强化、增幅、锻造	有候选待验	P1	7	42	15	Game,Host,Protocol,资源	80,205,272,430,1538,1722,1734	11	0	0	EquipmentCraft,ItemAmplification	强化失败降级/破坏、保护、费用、红字、锻造与券
+D03	调品、材质与神话	有候选待验	P1	4	12	7	Game,Host,Protocol,资源	81,1733,1826	10	0	0	Adjustment,QualityBox,Mythology	调整品级、材质改造、神话词条锁定和消耗
+D04	铭刻、继承与升级	有候选待验	P1	7	24	14	Game,Host,Protocol,资源	80,205,272,430,1538,1722,1734	11	0	0	EquipmentCraft,Inheritance,Carving	保留属性矩阵、目标覆盖、源装备处理、锁定与费用
+D05	改造和黑鸦遴选	并行暂缓	暂缓	6	45	16	Game,Host,Protocol,资源	80,205,272,430,1538,1722,1734	12	4	4	Remodel,EquipmentCraft,BlackCrow	改造进度、遴选候选、保留/替换与材料
+D06	融合、分离与转换	有候选待验	P1	9	35	14	Game,Host,Protocol,资源	80,205,272,430,1538,1722,1734	11	0	0	Amalgamation,EquipmentFusion,EquipmentCraft	同部位合法配对、融合效果、分离、转换与自选
+D07	魔法封印与解除	有候选待验	P1	3	9	3	Game,Protocol,资源		5	0	0	MagicSeal,PvfMagicSeal	解除、再封、词条锁定、替换、费用
+D08	分解、提取与副职业	并行暂缓	暂缓	8	42	2	Game,资源		79	4	0	DisassemblyRecipe,CommerceExecutor,ExpertJob	NPC与个人机器、提取排除、碎片、战令与配方
+D09	附魔、卡片与宝珠	有候选待验	P1	3	8	23	Game,Host,Protocol,资源	80,201,205,256,272,430,907,908,1538,1722,1734	15	0	0	Enchant,EquipmentCraft,Emblem	卡片职业与部位、附魔宝珠、升级、覆盖和消耗
+D10	史诗图鉴与制作	未定位专名	P1	6	28	0			0	0	0	EpicPiece,EpicProduction,EpicBook	账号碎片、定向选择、合成、消耗与周次
+D11	光环皮肤与外观收藏	有候选待验	P1	4	40	10	Game,Host,Protocol,资源	857,1565,1591	5	0	0	AuraSkin,WeaponSkin,AvatarClone	外观解锁、存储、替换与有效期；不混装备属性
+D12	装扮合成、转换与稀有	已有局部差异	P0	8	25	19	Game,Host,Protocol,资源	99,1113,1786,1787	9	0	0	AvatarCompound,AbsoluteAvatar,AvatarConversion,UniqueAvatar	双件和多件、追忆池、单件升级不计合成、战令
+D13	装扮移动、染色和选项	有候选待验	P1	5	25	17	Game,Host,Protocol,资源	451,490	19	0	0	AvatarDye,AvatarAbility,AvatarCloneMove,CashAvatar,AvatarBox,PvfAvatar	装扮栏、染色、选项、克隆、释放和过期
+D14	徽章与装扮分解	已有局部差异	P0	7	15	17	Game,Host,Protocol,资源	201,202,206,256,907,908	9	0	0	Emblem,AvatarDisassembly,AvatarDrill	合成与分解分开、镶孔、颜色、产物、战令
+D15	勋章、守护珠与强化	有候选待验	P1	3	21	11	Game,Host,Protocol,资源	201,256,907,908	6	0	0	Medal,Emblem	勋章佩戴与升级、守护珠槽、材料与兑换
+D16	宠物成长与孵化	有候选待验	P1	5	39	18	Game,Host,Protocol,资源	100,102,122	12	0	0	PetCare,PetGrowth,PetHatch,PetRename,PetSpeech,PetName	饱食、经验、进化、孵化、改名、喊话与复登
+D17	宠物装备、宝珠与幻化	未定位专名	P1	4	10	0			0	0	0	PetArtifact,PetBead,PetSkin,PetEquipment	装备三槽、宝珠部位、属性、幻化与宠物替换
+D18	护石、符文与工坊	并行暂缓	暂缓	6	44	0			0	4	4	Talisman,Rune	护石槽、符文颜色、随机盒、合成、切换与掉落
+E01	安徒恩	并行暂缓	暂缓	5	69	1	资源		0	0	0	DungeonCatalog.LegacyRaids,Anton	普通、觉醒、攻坚入场、阶段、每日周次
+E02	卢克	并行暂缓	暂缓	1	13	1	资源		0	0	0	DungeonCatalog.LegacyRaids,Luke	普通图、难度、路线与材料；不由普通图推断攻坚
+E03	普雷	并行暂缓	暂缓	7	47	0			0	0	0	Prey,Isys	普通/攻坚/引导、飞行与体力、圣地、巢穴、贡献
+E04	超时空	并行暂缓	暂缓	4	38	0			0	0	0	CosmoFiend,FiendWar	前哨、指挥部、双领主、单人和引导
+E05	希洛克挑战与剧情	有候选待验	P2	11	60	3	Game,资源		2	0	0	SirocoChallenge,DungeonCatalog.LegacyRaids,DungeonCatalog.SirocoChallenge	剧情、挑战层、次数与奖励，分离攻坚
+E06	希洛克攻坚	并行暂缓	暂缓	4	22	11	Game,Host,资源		4	0	4	SirocoRun,SirocoDamage,RaidModule,DungeonCatalog.Siroco	普通、困难、引导、小队、棺材、阶段与分奖
+E07	奥兹玛攻坚	并行暂缓	暂缓	10	61	12	Game,Host,资源		11	0	3	OzmaRun,OzmaGuide,RaidModule,OzmaRewards,DungeonCatalog.Ozma	理智、卡赞、复活、休整、王座、混沌等级
+E08	攻坚通用与竞拍	并行暂缓	暂缓	17	112	21	Game,Host,Protocol,资源	651,1901	14	0	2	Raid,RaidModule,DungeonCatalog.RaidAuction	入团、票、名单、归队、共享周次、翻牌、竞拍及分红
+E09	洞察之眼	已有局部差异	P1	4	40	29	ClientTools,Game,Host,Protocol,资源	12,1735,1736	30	0	0	Oculus	普通、引导、单人、困难、仪式、商店、绑定、翻牌
+E10	流放者山脉	并行暂缓	暂缓	3	23	4	Game,Host,Protocol,资源	1816	1	4	4	Exile	三模式五节点、限时、疲劳、周奖
+E11	魔界大战	并行暂缓	暂缓	4	20	4	Game,Host,Protocol,资源	1644	1	4	4	EvildomWar	钥匙和封印、增益、隐藏实验室与符文
+E12	黑鸦之境	并行暂缓	暂缓	8	51	2	Host,Protocol		1	4	4	BlackCrow	路线、救援、入侵、商人、撤退和共享次数
+E13	未央幻境	并行暂缓	暂缓	12	118	11	Game,Host,Protocol,资源	1782,1783,1784,1822,1823	5	12	0	Weiyang	18阶、司南、玉石、组队、续票和返还
+E14	遗忘之地	已有局部差异	P0	13	75	1	Game		0	0	0	LostLand,ForgottenLand,RepairTool	地图、钥匙、箱子、昼夜、复活与任务链
+E15	红玉的诅咒	有候选待验	P2	11	55	8	Game,Host,Protocol,资源	1719,1875	6	0	0	Ruby,DungeonCatalog.Ruby	连层与续层、虚拟掉落、合成、奖箱
+E16	无相冥渊	有候选待验	P2	3	23	8	Game,Host,Protocol,资源	1701,1702,1703	8	0	0	Abaddon,DungeonCatalog.Abaddon	账号绑定、分狱共享日次、通关邮件
+E17	亡者峡谷、眩惑与祭坛	已有局部差异	P1	7	56	2	Game,资源		2	0	0	ValleyTower,DungeonCatalog.Valley	随机层、周箱、祭坛波次、重试与任务
+E18	塔系列与灵魂之冢	有候选待验	P1	6	62	7	Game,Protocol,资源		5	0	0	Grave,Grief,SpiritHeaven,DungeonCatalog.Grave,DungeonCatalog.Grief,DungeonCatalog.SpiritHeaven	百层进度、计时、评级、奖箱、武器外观
+E19	武斗大会与灵魂竞技	有候选待验	P2	4	24	5	Game,Host,Protocol,资源	449,450	3	0	0	DungeonTournament,Tournament,DungeonCatalog.Tournament	对阵、回合晋级、任务与奖励
+E20	魔界竞技场	有候选待验	P1	2	12	1	资源		0	0	0	Gathering,DungeonCatalog.Tournament	9608五房、剧情图分开、队伍、商店与挑战记录
+E21	启示之夜	未定位专名	P1	4	24	0			0	0	0	Revelation,TheNightOfRevelation	入口、战斗、周次、任务图和商店
+E22	代号希望	未定位专名	P1	8	42	0			0	0	0	Hope,OperationHope	地图出口、路线选择、增益装备与黑暗之眼兑换
+E23	破晓与艾肯	未定位专名	P1	6	38	0			0	0	0	Daybreak,Ekern,Kurun	门票、独立掉落、套装与兑换
+E24	永恒大陆	未定位专名	P2	29	133	0			0	0	0	Aeterna,Everlasting	港口、伪装、地图时段、首领、采集、配方、工坊、图鉴
+E25	风暴、裂缝与循环图	有候选待验	P2	4	26	3	Game,资源		3	0	0	StormLane,DungeonCatalog.Rifts,DungeonCatalog.StormLane	隐藏路线、周奖、循环体力、邀请函替代
+E26	智慧引导与注视者	已有局部差异	P1	10	53	10	Game,Host,Protocol,资源	614	4	0	0	Wisdom,FissureWatcher,Watcher,DungeonCatalog.Wisdom	凝视值、追击次数、进图、日领与史诗掉落
+E27	日常、宫殿与矿山	有候选待验	P2	3	11	5	Game,资源		9	0	0	Farming,FarmingBoss,DungeonCatalog.Farming,GhentPremium,GhentSpecial	普通与挑战分开、材料和特殊卡、名望与日限
+E28	魂异界	未定位专名	P2	10	63	0			0	0	0	NeoDimension,NeoGate	职业、关卡、掉落、结算、商店
+E29	冥域时空	未定位专名	P2	5	28	0			0	0	0	DarkDimension,DarkWorld	世界状态、开放时段、领主和兑换
+E30	刃影与成长专图	未定位专名	P2	6	83	0			0	0	0	BladeSong,BladeDungeon	特定角色、剧情、地图限制、奖励与商店
+F01	活动总控、日历与回执	有候选待验	P2	7	34	5	Game,Host,Protocol	433,637,1499,1873	22	0	0	NativeEvent,NativeFinishedModule,ServerActivities,GmNativeGlobal.Events	活动控制键、显示别名、开闭、时区与领奖记录
+F02	战令	已有局部差异	P0	6	51	13	Game,Host,Protocol,资源	1767,1768,1772	17	0	0	BattlePass,PvfBattlePass	赛季、日周任务事件、经验、普通/高级奖与重放
+F03	命运抉择	有候选待验	P2	9	62	19	Game,Host,Protocol,资源	681,707,885,1894,1895,1896,1918,1919,1929,1930	32	0	0	Fate	卡牌、遗物、进度、挑战、结算和兑换
+F04	成长加速	有候选待验	P1	19	62	4	Game,Host,Protocol,资源	410	2	0	0	LevelAcceleration,GrowthEvent,LevelTicket	绑定角色、等级段、名望、成长图、符文、疲劳与任务奖
+F05	合金战士初登	有候选待验	P2	1	8	3	Game,Host,资源		7	0	0	AssaultGift,SupportGift	角色资格、初始礼、清图药剂、邮件
+F06	累计在线、签到与果汁	有候选待验	P1	7	42	6	Game,Host,Protocol	680,1877	2	0	0	PeriodConnection,DailyAttendance,Juice	日周首领、累计奖励、机器配方、活动日与补领
+F07	土罐之旅与限定商店	未定位专名	P2	11	42	0			0	0	0	BrokenJar,Danjin,Journey	389/312日常与挑战、限购、笔记本、任务计次与赠品
+F08	碎罐活动	已有局部差异	P0	2	13	3	Game,Host,Protocol	614	1	0	0	BrokenJar,FissureWatcher	143同号不同玩法、碎片与任务领取
+F09	黄金之沙	未定位专名	P2	2	10	0			0	0	0	GoldenDust	祈愿、掉落、计数别名、兑换与日界
+F10	奇迹缝纫机	有候选待验	P2	3	9	4	Game,Host,Protocol,资源	99	5	0	0	Sewing,AvatarCompound	原料、保底/概率、缝纫次数、衣装归属
+F11	像素勇士	未定位专名	P2	9	42	0			0	0	0	PixelTown,PixelExpedition	生产、顾客、装备、装饰、离线和远征
+F12	飞空艇	未定位专名	P2	6	34	0			0	0	0	SkyTrade,AirshipGame	航线、礼袋、贸易、补给、结算；区别纯传送
+F13	骑士竞猜	未定位专名	P2	5	32	0			0	0	0	Joust,KnightEncounter	遭遇、竞猜开盘、封盘、结果和补发
+F14	花篮、节庆与侧任务	未定位专名	P2	15	74	0			0	0	0	ForestFestival,FlowerAttendance,SideMission	商品、活动货币、不同登录定义、限购、领取和重置
+F15	世界树、森林与周年庆	未定位专名	P2	16	79	0			0	0	0	WorldTree,ElfForest	城镇、养成、任务、森林关卡、外观与退场
+F16	精灵战歌	未定位专名	P2	3	22	0			0	0	0	ElfDefense	布阵、波次、胜负和积分
+F17	宝戒与精灵附魔	未定位专名	P2	8	49	0			0	0	0	JewelWorkshop,ElfJewel	锻造、分解、附魔、三项增益、失效与掉落
+F18	圣域降临	未定位专名	P2	4	34	0			0	0	0	Sanctuary	城镇、17000任务段、活动道具、商店及结束
+F19	萌萌熊猫对对胖	未定位专名	P2	1	11	0			0	0	0	PandaMatch	NPC、入场、配对、计分和奖励
+F20	每周任务	未定位专名	P1	1	5	0			0	0	0	WeeklyMission,WeeklyWindow	角色名额、选择绑定、周四重置和领取
+F21	优享礼遇	有候选待验	P2	1	14	4	Game,Host,Protocol,资源		5	0	0	Privilege,Premium	主窗口、购买、权益、租赁、到期
+G01	主机、角色会话与分派	并行暂缓	暂缓	13	234	50	ClientTools,Console,Game,Host,Login,Plugins,Protocol,Tool,资源	1,3,4,5,7,8,13,15,16,35,36,37,45,63,120,143,191,195,197,198,409,465,468,495,498,585,623,679,684,687,692,781,1256,1270,1314,1418,1426,1438,1469,1470,1532,1554,1563,1715,1718,1723,1758,1759,1851,1853,1927,1928	325	4	8	EntryModule,Program,GameSession,Routing,Channel,Login,TcpServer,TcpRelay,RemoteLogin,ActorProjection,WireTypes,RemoteAddress,LocalNativeGap,NativeGap,Client100Envelope,NativeClient,NativeGameCodec,Cn115,Dfo,Rijndael,Xor32,Xtea,PacketCodec,PacketFields,Requests,Compression,FrameAccumulator,VerificationTail,NativeFinishedTemplates	会话、选角投影、切线、回城与清理；只列业务边界
+G02	持久化、存档与回执	并行暂缓	暂缓	8	130	83	Game,Host,存储		272	10	5	SqliteStateStore,StoredReceipt,NativeSave,GameplayExecution,AccountContext,NativeStorage,SqliteSchema,ReleaseDatabase,SaveConversion,PreparedGameplay,EffectiveConfiguration,SqliteWindows,ServerOptions	角色/账号归属、升级迁移、重登及事务
+G03	GM与本机管理	并行暂缓	暂缓	14	111	58	ClientTools,Game,Host,Protocol,存储,资源	176	188	4	4	Gm,PvfGm,ItemIcon	管理入口、邮件、物品、进度、倍率与存储操作
+G04	单机适配和本地规则	并行暂缓	暂缓	6	47	1	Protocol		9	0	0	Solo,Mod,LauncherCompatibility	离线规则、额外福利、开关边界及互操作
+G05	诊断、公告与显示	工具或基础设施	P3	7	13	13	Game,Host,Infrastructure,Protocol,资源		44	0	0	ServerNotice,RuntimeLogging,Diagnostic,GameOption,BoundedLog,BoundedConsole,JsonLines,GoldenReplay,LocalizedStrings,Counter,Sample	公告、环境、展示、记录；不作为独立玩法
+G06	启动器、备份与本机控制	并行暂缓	暂缓	26	140	83	ClientTools,Console,Host		23	0	3	Console/,ClientTools/Launcher/,ClientLaunch,ClientSource	启动配置、窗口、活动日历、备份、日志及退出
+G07	MOD与资源管理	并行暂缓	暂缓	25	213	27	ClientTools,Game,Host,资源		30	1	1	ClientTools/ResourceCompatibility/,Mod,ResourcePins,PvfArchive,ResourceRead,PvfResource,PvfPreparation,PvfStartup,PvfText,GameplayResource,InputPreflight,PvfDecryptor	资源目录、版本和功能适配；不按补丁数统计玩法
+G08	独立启动	并行暂缓	暂缓	1	2	16	Console,Login		21	0	3	Console/,Login/	独立入口与运行边界
+H01	玩家间直接交易	并行暂缓	暂缓	0	0	3	Game,Host,Protocol		0	0	0	Trade,PartyWorld.Trade	拖入、锁定、确认、取消、双方数据库同步
+H02	采矿大亨	本地反查项	P2	0	0	5	Game,Host		3	0	0	Mining	矿区、熔炉、机器人、产量、材料动作与领取
+H03	积分与成就	本地反查项	P2	0	0	3	Game,Host		3	0	0	Mileage	钱包、返还、积分袋、商城消费与回执
+H04	机智的畅玩探索	本地反查项	P2	0	0	2	Game,Host		1	0	0	WiseDnfLife	登录、等级礼、账号共用物品、重登
+H05	燃烧疲劳	本地反查项	P2	0	0	3	Game,Host	554	3	0	0	BurningFatigue,ExperienceEventPolicy	开关、实扣、结算加成、活动结束
+H06	熟练度与溢出经验	本地反查项	P2	0	0	1	Game		3	0	0	Proficiency	满级溢出、账号累计和胶囊
+H07	本地特殊功能	本地反查项	P2	0	0	16	Game,Host,Plugins,Protocol,Tool	194,467,972	4	0	0	GoldExpansion,VideoCommunication,Plugins/,Tool/	金库上限、客户端工具、插件边界与适配
