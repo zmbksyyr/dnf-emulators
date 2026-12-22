@@ -38,7 +38,7 @@ public sealed partial class SqliteStateStore:ILocalMiningStore
                 SaveMining(db,tx,current,state);
             }
             token.ThrowIfCancellationRequested();
-            tx.Commit();
+            tx.CommitWrite();
             return state;
         }
         catch(SqliteException ex){throw new LocalEntryPersistenceException("MiningQuery",ex);}

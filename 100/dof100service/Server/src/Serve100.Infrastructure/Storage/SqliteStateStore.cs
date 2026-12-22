@@ -65,7 +65,7 @@ public sealed partial class SqliteStateStore : IStateStore, ICounterStore, ILoca
                 command.Parameters.AddWithValue("$key", value.Key); command.Parameters.AddWithValue("$value", value.Value);
                 await command.ExecuteNonQueryAsync(cancellationToken);
             }
-            cancellationToken.ThrowIfCancellationRequested(); await transaction.CommitAsync(cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested(); transaction.CommitWrite();
         }
         catch { await transaction.RollbackAsync(CancellationToken.None); throw; }
     }

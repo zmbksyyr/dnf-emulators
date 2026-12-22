@@ -14,7 +14,7 @@ public sealed partial class SqliteStateStore : ILocalCharacterOrderStore
         SqliteConnection? db=null;SqliteTransaction? transaction=null;
         try
         {
-            db=await OpenLocal(token);transaction=db.BeginTransaction();BeginPlayersWrite(db,transaction);
+            db=await OpenLocal(token);transaction=await db.BeginWriteAsync(token);BeginPlayersWrite(db,transaction);
             var current=await ReadLocalSnapshot(db,transaction,token);Fence(current,expected);
             if(!LocalEntryRules.CanManageRoster(current)||current.Selected is not null)throw new LocalEntryLeaseException();
             if(!LocalAssetsRules.SameAccountFacts(current with {EmptyRosterProbe=expected.EmptyRosterProbe,LastSceneTransition=expected.LastSceneTransition},expected))

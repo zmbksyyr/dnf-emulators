@@ -26,7 +26,7 @@ public sealed partial class SqliteStateStore : ILocalRaidAuctionStore
     {
         try
         {
-            using var db=await OpenAssetsDatabase(token);using var transaction=db.BeginTransaction();BeginPlayersWrite(db,transaction);
+            using var db=await OpenAssetsDatabase(token);using var transaction=await db.BeginWriteAsync(token);BeginPlayersWrite(db,transaction);
             var now=DateTimeOffset.UtcNow;
             var results=new LocalRaidAdmission[inputs.Count];
             for(int i=0;i<inputs.Count;i++)
@@ -85,7 +85,7 @@ public sealed partial class SqliteStateStore : ILocalRaidAuctionStore
                     throw new InvalidDataException("Stored raid balances differ from the transaction");
             }
             token.ThrowIfCancellationRequested();
-            FlushPlayers(db,transaction,token);try{transaction.Commit();}
+            FlushPlayers(db,transaction,token);try{transaction.CommitWrite();}
             catch(SqliteException ex) when(ex.SqliteErrorCode is 5 or 6 or 19){throw new LocalEntryPersistenceException("RaidCommit",ex);}
             return results;
         }

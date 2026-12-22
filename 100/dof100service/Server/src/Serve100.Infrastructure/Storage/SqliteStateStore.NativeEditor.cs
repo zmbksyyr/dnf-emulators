@@ -27,7 +27,7 @@ public sealed partial class SqliteStateStore
             await RefreshPlayersAsync(db,tx,false,token);
         if(sql.Value("PRAGMA foreign_key_check")!=null)throw new InvalidDataException("存在未关联的存档记录，已取消。");
         token.ThrowIfCancellationRequested();
-        tx.Commit();
+        tx.CommitWrite();
         return result;
     }
 }

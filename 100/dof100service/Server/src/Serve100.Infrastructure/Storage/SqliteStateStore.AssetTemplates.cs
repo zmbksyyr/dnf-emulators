@@ -26,7 +26,7 @@ public sealed partial class SqliteStateStore
                 foreach(var row in profile.SpecialAssets.Items)Add(row.Template.TemplateId);
             }
         }
-        token.ThrowIfCancellationRequested();tx.Commit();return ids.Order().ToImmutableArray();
+        token.ThrowIfCancellationRequested();tx.CommitWrite();return ids.Order().ToImmutableArray();
         void Add(uint id){if(id is 0 or uint.MaxValue)throw new InvalidDataException("Saved asset template identity is invalid");ids.Add(id);}
     }
 }

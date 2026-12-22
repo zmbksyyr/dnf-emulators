@@ -28,7 +28,7 @@ public sealed partial class SqliteStateStore : ILocalCharacterRenameStore
             using var db=await OpenLocal(token);using var transaction=db.BeginTransaction(deferred:true);
             var current=await ReadLocalSnapshot(db,transaction,token);Fence(current,expected);
             bool available=!await NameUnavailable(db,transaction,name,DateTimeOffset.UtcNow.ToUnixTimeSeconds(),token);
-            token.ThrowIfCancellationRequested();transaction.Commit();return available;
+            token.ThrowIfCancellationRequested();transaction.CommitWrite();return available;
         }
         catch(SqliteException ex){throw new LocalEntryPersistenceException("Query",ex);}
     }
@@ -39,7 +39,7 @@ public sealed partial class SqliteStateStore : ILocalCharacterRenameStore
         SqliteConnection? db=null;SqliteTransaction? transaction=null;
         try
         {
-            db=await OpenLocal(token);transaction=db.BeginTransaction();BeginPlayersWrite(db,transaction);
+            db=await OpenLocal(token);transaction=await db.BeginWriteAsync(token);BeginPlayersWrite(db,transaction);
             var current=await ReadLocalSnapshot(db,transaction,token);Fence(current,expected);
             if(!LocalAssetsRules.SameAccountFacts(current with {EmptyRosterProbe=expected.EmptyRosterProbe,LastSceneTransition=expected.LastSceneTransition},expected))
                 throw new LocalEntryLeaseException();

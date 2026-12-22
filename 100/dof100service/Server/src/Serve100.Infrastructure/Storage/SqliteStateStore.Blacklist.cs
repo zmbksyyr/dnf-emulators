@@ -68,7 +68,7 @@ public sealed partial class SqliteStateStore
     {
         try
         {
-            using var db=await OpenLocal(token);using var tx=db.BeginTransaction();
+            using var db=await OpenLocal(token);using var tx=await db.BeginWriteAsync(token);
             if(SocialAccount(db,tx,owner) is not {} account)return new("NotFound");
             // 名字能唯一确定角色；只填冒险团名时在全部角色里找，必须只对应一个账号。
             var found=SocialRows(db,tx,$"SELECT {SocialCharacterColumns},c.account FROM local_entry_characters c "
@@ -90,7 +90,7 @@ public sealed partial class SqliteStateStore
                 insert.Parameters.AddWithValue("$created",now);insert.ExecuteNonQuery();
             }
             var added=new LocalBlockedAccount(target.Character,target.Account,SocialGroup(db,tx,target),"",now);
-            token.ThrowIfCancellationRequested();tx.Commit();
+            token.ThrowIfCancellationRequested();tx.CommitWrite();
             return new("Added",added);
         }
         catch(SqliteException ex){throw new LocalEntryPersistenceException("BlacklistAdd",ex);}
@@ -105,7 +105,7 @@ public sealed partial class SqliteStateStore
     {
         try
         {
-            using var db=await OpenLocal(token);using var tx=db.BeginTransaction();
+            using var db=await OpenLocal(token);using var tx=await db.BeginWriteAsync(token);
             if(SocialAccount(db,tx,owner) is not {} account)return new("NotFound");
             // 对方改过冒险团名时，按角色名仍然能找到。
             var rows=Blocked(db,tx,account);
@@ -139,7 +139,7 @@ public sealed partial class SqliteStateStore
                         """,AdventureUid(sql,account),BlacklistNoteDomain,notes.ToJsonString(),DateTimeOffset.UtcNow.ToString("O"));
                 }
             }
-            token.ThrowIfCancellationRequested();tx.Commit();
+            token.ThrowIfCancellationRequested();tx.CommitWrite();
             return new(note is null?"Removed":"Noted",target with {Note=note??""});
         }
         catch(SqliteException ex){throw new LocalEntryPersistenceException("BlacklistChange",ex);}

@@ -59,7 +59,7 @@ public sealed partial class SqliteStateStore : ILocalAdventureStore
             var assets=inventory?await ReadAssets(db,tx,current,token):null;
             if(assets!=null)LocalAssetsRules.Validate(assets,current);
             token.ThrowIfCancellationRequested();
-            tx.Commit();
+            tx.CommitWrite();
             return (profile,assets);
         }
         catch(SqliteException ex){throw new LocalEntryPersistenceException("AdventureQuery",ex);}
@@ -151,7 +151,7 @@ public sealed partial class SqliteStateStore : ILocalAdventureStore
         {
             using var db=await OpenAssetsDatabase(token);
             if(db is not NativeStorageSql.PlayersConnection)return false;
-            using var tx=db.BeginTransaction();
+            using var tx=await db.BeginWriteAsync(token);
             var current=await ReadLocalSnapshot(db,tx,token);
             FenceAssets(current,account);
             var sql=new Db(db,tx);
@@ -192,7 +192,7 @@ public sealed partial class SqliteStateStore : ILocalAdventureStore
             doc["Observed"]=now.ToUnixTimeSeconds();
             WriteAdventureDoc(sql,uid,ExpeditionDomain,doc.ToJsonString());
             token.ThrowIfCancellationRequested();
-            tx.Commit();
+            tx.CommitWrite();
             return true;
         }
         catch(SqliteException ex){throw new LocalEntryPersistenceException("AdventureObserve",ex);}
@@ -207,7 +207,7 @@ public sealed partial class SqliteStateStore : ILocalAdventureStore
         {
             using var db=await OpenAssetsDatabase(token);
             if(db is not NativeStorageSql.PlayersConnection)return false;
-            using var tx=db.BeginTransaction();
+            using var tx=await db.BeginWriteAsync(token);
             var current=await ReadLocalSnapshot(db,tx,token);
             FenceAssets(current,account);
             var sql=new Db(db,tx);
@@ -225,7 +225,7 @@ public sealed partial class SqliteStateStore : ILocalAdventureStore
             doc["BookSelections"]=rows.Count==0?null:rows;
             WriteAdventureDoc(sql,uid,ExpeditionDomain,doc.ToJsonString());
             token.ThrowIfCancellationRequested();
-            tx.Commit();
+            tx.CommitWrite();
             return true;
         }
         catch(SqliteException ex){throw new LocalEntryPersistenceException("AdventureBookSelection",ex);}

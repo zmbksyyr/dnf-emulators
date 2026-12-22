@@ -39,7 +39,7 @@ public sealed partial class SqliteStateStore : ILocalWeiyangStore,ILocalWeiyangC
             var assets=inventory?await ReadAssets(db,tx,current,token):null;
             if(assets!=null)LocalAssetsRules.Validate(assets,current);
             token.ThrowIfCancellationRequested();
-            tx.Commit();
+            tx.CommitWrite();
             return (tickets,assets,free);
         }
         catch(SqliteException ex){throw new LocalEntryPersistenceException("WeiyangInventory",ex);}

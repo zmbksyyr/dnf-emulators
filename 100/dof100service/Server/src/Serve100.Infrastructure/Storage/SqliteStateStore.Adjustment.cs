@@ -61,12 +61,12 @@ public sealed partial class SqliteStateStore : IAdjustmentStore
         public void Commit()
         {
             token.ThrowIfCancellationRequested();
-            try {transaction.Commit();_committed=true;}
+            try {transaction.CommitWrite();_committed=true;}
             catch(SqliteException ex){throw new CounterPersistenceException("Shared durable commit failed",ex);}
         }
         public void Dispose()
         {
-            try {if(!_committed)transaction.Rollback();}
+            try {if(!_committed)transaction.RollbackWrite();}
             finally {transaction.Dispose();db.Dispose();}
         }
     }

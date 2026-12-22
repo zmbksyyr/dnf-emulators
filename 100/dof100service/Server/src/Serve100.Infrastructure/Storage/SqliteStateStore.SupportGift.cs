@@ -42,7 +42,7 @@ public sealed partial class SqliteStateStore:ILocalSupportStore
             var sql=new Db(db,tx);
             var profile=SupportDocument(sql,AdventureUid(sql,current.Account),now).State;
             token.ThrowIfCancellationRequested();
-            tx.Commit();
+            tx.CommitWrite();
             return profile;
         }
         catch(SqliteException ex){throw new LocalEntryPersistenceException("SupportQuery",ex);}
@@ -55,7 +55,7 @@ public sealed partial class SqliteStateStore:ILocalSupportStore
         try
         {
             using var db=await OpenAssetsDatabase(token);
-            using var tx=db.BeginTransaction();
+            using var tx=await db.BeginWriteAsync(token);
             var current=await ReadLocalSnapshot(db,tx,token);
             FenceAssets(current,account);
             var sql=new Db(db,tx);
@@ -75,7 +75,7 @@ public sealed partial class SqliteStateStore:ILocalSupportStore
                 """,uid,doc.ToJsonString(),now.UtcDateTime.ToString("O"));
             var next=SupportDocument(sql,uid,now).State;
             token.ThrowIfCancellationRequested();
-            tx.Commit();
+            tx.CommitWrite();
             return next;
         }
         catch(SqliteException ex){throw new LocalEntryPersistenceException("SupportAttendance",ex);}
@@ -87,7 +87,7 @@ public sealed partial class SqliteStateStore:ILocalSupportStore
         try
         {
             using var db=await OpenAssetsDatabase(token);
-            using var tx=db.BeginTransaction();
+            using var tx=await db.BeginWriteAsync(token);
             var current=await ReadLocalSnapshot(db,tx,token);
             FenceAssets(current,account);
             var sql=new Db(db,tx);
@@ -105,7 +105,7 @@ public sealed partial class SqliteStateStore:ILocalSupportStore
                 state=SupportDocument(sql,uid,now).State;
             }
             token.ThrowIfCancellationRequested();
-            tx.Commit();
+            tx.CommitWrite();
             return state;
         }
         catch(SqliteException ex){throw new LocalEntryPersistenceException("SupportTutorial",ex);}

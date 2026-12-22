@@ -50,7 +50,7 @@ public sealed partial class SqliteStateStore:ILocalPeriodConnectionStore
             string? raw=AdventureDoc(sql,uid,"period_connection");
             var state=IncludeOnlineTime(current,ParsePeriodConnection(uid,raw),raw);
             token.ThrowIfCancellationRequested();
-            tx.Commit();
+            tx.CommitWrite();
             return state;
         }
         catch(SqliteException ex){throw new LocalEntryPersistenceException("PeriodConnectionQuery",ex);}

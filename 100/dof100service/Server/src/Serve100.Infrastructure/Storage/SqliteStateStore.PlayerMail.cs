@@ -15,7 +15,7 @@ public sealed partial class SqliteStateStore : ILocalPlayerMailStore
             if(!LocalAssetsRules.SameAccountFacts(current with {EmptyRosterProbe=expected.EmptyRosterProbe,LastSceneTransition=expected.LastSceneTransition},expected))
                 throw new LocalEntryLeaseException();
             var assets=await ReadAssets(db,transaction,current,token);LocalAssetsRules.Validate(assets,current);
-            token.ThrowIfCancellationRequested();transaction.Commit();return new(current,assets);
+            token.ThrowIfCancellationRequested();transaction.CommitWrite();return new(current,assets);
         }
         catch(SqliteException ex){throw new LocalEntryPersistenceException("PlayerMailQuery",ex);}
     }

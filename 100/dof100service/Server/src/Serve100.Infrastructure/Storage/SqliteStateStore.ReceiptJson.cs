@@ -20,7 +20,13 @@ public sealed partial class SqliteStateStore
     private sealed record ReceiptJson(ImmutableArray<ReadOnlyMemory<byte>> Segments,int Length,int End,int RetainedBytes,
         ImmutableDictionary<string,LocalRewardReceipt> Values,long PayloadBytes=0);
     private sealed record ReceiptJsonWrite(byte[]? Utf8,int? PrefixLength=null,bool InPlace=false);
-    private ReceiptJson? _receiptJson;
+    // One entry per character: a single shared entry was evicted by every other online player, forcing a full
+    // parse of the whole history on each write. Entries are compared with the durable bytes before use.
+    private const long ReceiptJsonCacheLimit=64L*1024*1024;
+    private readonly object _receiptJsonGate=new();
+    private readonly Dictionary<long,LinkedListNode<(long Character,ReceiptJson Memo)>> _receiptJson=[];
+    private readonly LinkedList<(long Character,ReceiptJson Memo)> _receiptJsonOrder=new();
+    private long _receiptJsonBytes;
 
     private async Task<SqliteConnection> OpenAssetsDatabase(CancellationToken token)
     {
@@ -39,7 +45,7 @@ public sealed partial class SqliteStateStore
     private (ImmutableDictionary<string,LocalRewardReceipt> Values,ReceiptJson? Memo) ReadReceiptJson(SqliteConnection db,SqliteTransaction transaction,
         long characterId,CancellationToken token)
     {
-        var cached=Volatile.Read(ref _receiptJson);
+        var cached=FindReceiptJson(characterId);
         if(cached is not null)
         {
             // Incremental read also supports TEXT. Compare the durable UTF-8
@@ -73,18 +79,18 @@ public sealed partial class SqliteStateStore
         query.CommandText="SELECT receipts_json FROM local_character_receipts WHERE character_id=$id";
         query.Parameters.AddWithValue("$id",characterId);
         token.ThrowIfCancellationRequested();
-        return ReadReceiptJson((string)(query.ExecuteScalar()??throw new LocalEntryLeaseException()));
+        return ReadReceiptJson(characterId,(string)(query.ExecuteScalar()??throw new LocalEntryLeaseException()));
     }
 
-    private (ImmutableDictionary<string,LocalRewardReceipt> Values,ReceiptJson? Memo) ReadReceiptJson(string text)
+    private (ImmutableDictionary<string,LocalRewardReceipt> Values,ReceiptJson? Memo) ReadReceiptJson(long character,string text)
     {
         var values=JsonSerializer.Deserialize<ImmutableDictionary<string,LocalRewardReceipt>>(text,StoredReceiptConverter.Options)
             ??throw new InvalidDataException("Saved reward receipts are absent");
         byte[] utf8=Encoding.UTF8.GetBytes(text);
-        var memo=RememberReceiptJson(new([utf8],utf8.Length,Array.LastIndexOf(utf8,(byte)'}'),utf8.Length,values));return(values,memo);
+        var memo=RememberReceiptJson(character,new([utf8],utf8.Length,Array.LastIndexOf(utf8,(byte)'}'),utf8.Length,values));return(values,memo);
     }
 
-    private ReceiptJsonWrite WriteReceiptJson(ImmutableDictionary<string,LocalRewardReceipt> values,ReceiptJson? cached)
+    private ReceiptJsonWrite WriteReceiptJson(long character,ImmutableDictionary<string,LocalRewardReceipt> values,ReceiptJson? cached)
     {
         if(cached is not null && cached.Values.Count<=values.Count
             && cached.Values.All(pair=>values.TryGetValue(pair.Key,out var value)&&LocalItemRules.SameReceipt(pair.Value,value)))
@@ -107,7 +113,7 @@ public sealed partial class SqliteStateStore
                 }
                 segments.Add(tail.AsMemory(start));
                 if(length>end+1)segments.Add(ReceiptJsonWhitespace.AsMemory(0,length-end-1));
-                RememberReceiptJson(new(segments.ToImmutable(),length,end,checked(cached.RetainedBytes+tail.Length),values,
+                RememberReceiptJson(character,new(segments.ToImmutable(),length,end,checked(cached.RetainedBytes+tail.Length),values,
                     cached.PayloadBytes+ReceiptPayloadBytes(additions.Values)));
                 // SQLite appends to the already revalidated bytes in this same
                 // transaction. No full-history managed allocation or binding.
@@ -117,7 +123,7 @@ public sealed partial class SqliteStateStore
         byte[] encoded=JsonSerializer.SerializeToUtf8Bytes(values,StoredReceiptConverter.Options);
         byte[] utf8=new byte[PaddedReceiptLength(encoded.Length)];encoded.CopyTo(utf8,0);
         utf8.AsSpan(encoded.Length).Fill((byte)' ');
-        RememberReceiptJson(new([utf8],utf8.Length,encoded.Length-1,utf8.Length,values));return new(utf8);
+        RememberReceiptJson(character,new([utf8],utf8.Length,encoded.Length-1,utf8.Length,values));return new(utf8);
     }
 
     private static int PaddedReceiptLength(int length)=>length<=ReceiptJsonByteLimit
@@ -162,7 +168,7 @@ public sealed partial class SqliteStateStore
         ImmutableDictionary<string,LocalRewardReceipt> values,ReceiptJson? before,CancellationToken token)
     {
         // Compress the proofs without discarding weekly counters, claim keys or quest dependencies.
-        var write=WriteReceiptJson(values,before);
+        var write=WriteReceiptJson(character,values,before);
         if(write.Utf8 is null||TryWriteReceiptSuffix(db,tx,character,write,token))return;
         using var update=db.StoreCommand();update.Transaction=tx;
         string payload=write.PrefixLength.HasValue
@@ -192,7 +198,7 @@ public sealed partial class SqliteStateStore
             query.Parameters.AddWithValue("$json",packed);
             if(query.ExecuteNonQuery()!=1)throw new InvalidDataException("Receipt owner changed during compaction");
         }
-        token.ThrowIfCancellationRequested();tx.Commit();
+        token.ThrowIfCancellationRequested();tx.CommitWrite();
     }
 
     private static long ReceiptPayloadBytes(IEnumerable<LocalRewardReceipt> rows)
@@ -206,13 +212,36 @@ public sealed partial class SqliteStateStore
         return bytes;
     }
 
-    private ReceiptJson? RememberReceiptJson(ReceiptJson value)
+    private ReceiptJson? RememberReceiptJson(long character,ReceiptJson value)
     {
         // A small compressed image may expand to a large object graph. Appends
         // already checked the old values, so count only the new strings there.
         if(value.PayloadBytes==0)value=value with {PayloadBytes=ReceiptPayloadBytes(value.Values.Values)};
         var memo=value.RetainedBytes<=ReceiptJsonByteLimit&&value.Length<=ReceiptJsonByteLimit
             &&value.PayloadBytes<=ReceiptJsonByteLimit?value:null;
-        Volatile.Write(ref _receiptJson,memo);return memo;
+        lock(_receiptJsonGate)
+        {
+            RemoveReceiptJson(character);
+            if(memo is null)return null;
+            _receiptJson[character]=_receiptJsonOrder.AddFirst((character,memo));_receiptJsonBytes+=ReceiptJsonCost(memo);
+            while(_receiptJsonBytes>ReceiptJsonCacheLimit&&_receiptJsonOrder.Count>1)RemoveReceiptJson(_receiptJsonOrder.Last!.Value.Character);
+        }
+        return memo;
+    }
+    private static long ReceiptJsonCost(ReceiptJson value)=>value.RetainedBytes+value.PayloadBytes;
+    private ReceiptJson? FindReceiptJson(long character)
+    {
+        lock(_receiptJsonGate)
+        {
+            if(!_receiptJson.TryGetValue(character,out var node))return null;
+            _receiptJsonOrder.Remove(node);_receiptJsonOrder.AddFirst(node);return node.Value.Memo;
+        }
+    }
+    private void ForgetReceiptJson(long character){lock(_receiptJsonGate)RemoveReceiptJson(character);}
+    private void ClearReceiptJson(){lock(_receiptJsonGate){_receiptJson.Clear();_receiptJsonOrder.Clear();_receiptJsonBytes=0;}}
+    private void RemoveReceiptJson(long character)
+    {
+        if(!_receiptJson.Remove(character,out var node))return;
+        _receiptJsonOrder.Remove(node);_receiptJsonBytes-=ReceiptJsonCost(node.Value.Memo);
     }
 }
