@@ -10,6 +10,10 @@ namespace FreshRoot;
 // A scheduled event only controls visibility. A dated entitlement must already exist on this account.
 internal sealed record PrivilegePass(long Start,long Until,int Season)
 {
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
+    public bool Forever {get;init;}
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public string GmRevision {get;init;}
     public int LastDay {get;set;}
     public int Days {get;set;}
     public int Daily {get;set;}
@@ -18,14 +22,14 @@ internal sealed record PrivilegePass(long Start,long Until,int Season)
     public int Main {get;set;}=-1;
     public int Buff {get;set;}=-1;
     public long NextTravel {get;set;}
-    internal bool Active(long now)=>Season==8 && Start>0 && Start<=now && now<Until && Until<=int.MaxValue;
+    internal bool Active(long now)=>Season==8 && Start>0 && Start<=now && (Forever || (now<Until && Until<=int.MaxValue));
     internal byte[] Panel(int actor)
     {
         List<byte> b=[];
-        Wire.PutU32(b,0);Wire.PutU32(b,(uint)Until);
+        Wire.PutU32(b,0);Wire.PutU32(b,(Forever ? (uint)int.MaxValue : (uint)Until));
         b.Add((byte)(Daily==LastDay?1:0));
         Wire.PutU32(b,(uint)Days);Wire.PutU32(b,(uint)Claimed);Wire.PutU32(b,8);
-        Wire.PutU32(b,(uint)Math.Ceiling((Until-DateTimeOffset.UtcNow.ToUnixTimeSeconds())/86400d));
+        Wire.PutU32(b,(uint)Math.Max(1,Math.Ceiling((Until-DateTimeOffset.UtcNow.ToUnixTimeSeconds())/86400d)));
         b.Add((byte)(Renter==0 || Renter==actor?1:0));
         return b.ToArray();
     }
@@ -63,7 +67,7 @@ public sealed partial class CharStore
             var now=DateTimeOffset.UtcNow;
             int day=TrialDay();
             if(pass?.Active(now.ToUnixTimeSeconds())!=true || pass.LastDay!=day ||
-                view==null || view.LastDay!=day || pass.Start!=view.Start || pass.Until!=view.Until)return null;
+                view==null || view.LastDay!=day || pass.Start!=view.Start || pass.Until!=view.Until || pass.GmRevision!=view.GmRevision)return null;
             var state=row.StateJson;
             if(op==1632 && body.Length==21)
             {
@@ -94,7 +98,7 @@ public sealed partial class CharStore
             {
                 int index=body[14];bool buff=body[15]==1;
                 var cn=now.ToOffset(TimeSpan.FromHours(8));
-                long end=Math.Min(pass.Until,new DateTimeOffset(cn.AddHours(-6).Date.AddDays(1).AddHours(6),cn.Offset).ToUnixTimeSeconds());
+                long end=Math.Min(pass.Forever?long.MaxValue:pass.Until,new DateTimeOffset(cn.AddHours(-6).Date.AddDays(1).AddHours(6),cn.Offset).ToUnixTimeSeconds());
                 if((buff?pass.Buff:pass.Main)==index || PrivilegeRentals.Find(row.Job,index,buff) is not {} pieces ||
                     PlanPrivilegeLease(row,pieces,buff,end,slots,_=>{}) is not {} after)return null;
                 state=after.StateJson;
