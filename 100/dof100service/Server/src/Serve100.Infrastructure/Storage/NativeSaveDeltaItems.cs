@@ -152,6 +152,19 @@ public static partial class NativeSaveExport
                 """,holder,fromList,fromSlot,target,toList,toSlot,template);
     }
 
+    internal static void RelocateItem(Database db,long owner,int fromList,int fromSlot,int toList,int toSlot,uint template)
+        =>Relocate(db,owner,fromList,fromSlot,owner,toList,toSlot,template);
+    internal static void RemoveItem(Database db,long owner,int list,int slot)
+    {
+        foreach(string table in ItemRelated.Append("native_item"))
+            db.Execute($"DELETE FROM {table} WHERE character_id=@p0 AND list=@p1 AND slot=@p2",owner,list,slot);
+    }
+    internal static void ChangeItemTemplate(Database db,long owner,int list,int slot,uint template)
+    {
+        foreach(string table in ItemRelated.Append("native_item"))
+            db.Execute($"UPDATE {table} SET template=@p3 WHERE character_id=@p0 AND list=@p1 AND slot=@p2",owner,list,slot,template);
+    }
+
     private static void RemoveOrdinary(Database db,long holder,Item row,bool transferring)
     {
         foreach(string table in ItemRelated)

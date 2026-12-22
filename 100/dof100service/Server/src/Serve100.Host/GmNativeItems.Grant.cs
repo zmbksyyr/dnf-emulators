@@ -104,6 +104,26 @@ internal static partial class GmNativeItems
         return $"已发放 {ids.Length} 件称号。";
     }
 
+    private static string GiveTalismans(Store s,JsonElement body,ILocalTalismanCatalog catalog)
+    {
+        if(!body.TryGetProperty("itemIds",out var ids)||ids.ValueKind!=JsonValueKind.Array||ids.GetArrayLength()!=1
+            ||!ids[0].TryGetUInt32(out uint id))throw new InvalidDataException("每次只能发放一种护石或符文。");
+        var entry=catalog.Rules.Find(id)??throw new InvalidDataException("该物品不在本版符文护石表中。");
+        int count=body.TryGetProperty("value",out _)?(int)Number(body,"value",1,entry.Rune?240:80):1;
+        int first=entry.Rune?LocalTalismanRow.FirstRune:0,last=entry.Rune?LocalTalismanRow.FirstSocket:LocalTalismanRow.FirstRune;
+        var taken=s.Rows("SELECT slot FROM native_item WHERE character_id=$c AND list=46",r=>r.GetInt32(0)).ToHashSet();
+        var slots=Enumerable.Range(first,last-first).Where(i=>!taken.Contains(i)).Take(count).ToArray();
+        if(slots.Length!=count)throw new InvalidDataException(entry.Rune?"符文栏空间不足。":"护石栏空间不足。");
+        foreach(int slot in slots)
+        {
+            AddItem(s,46,slot,id,1);
+            s.Execute("INSERT INTO native_talisman_instance(character_id,list,slot,template,instance,sockets) VALUES($c,46,$p0,$p1,$p2,$p3)",
+                slot,id,Guid.NewGuid().ToString("D"),(entry.Rune?new byte[8]:[..LocalTalismanRules.RandomSockets(RandomNumberGenerator.GetInt32)]));
+        }
+        RecordCollection(s);
+        return $"已向{(entry.Rune?"符文栏":"护石栏")}发放 {count} 件。";
+    }
+
     // The current catalog describes each floor's option count but not the legal
     // option pool. Only use a verified combination for that exact template.
     private static string GiveCompass(Store s,JsonElement body)
