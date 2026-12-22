@@ -121,7 +121,16 @@ public sealed partial class GameServer {
   if (s.SpecialRunKind != 8 || s.Ozma == null || !OzmaRun.IsOzmaDungeon(s.DungeonId)) return;
   var now = DateTimeOffset.UtcNow;
   var run = s.Ozma;
+  bool fresh=!run.Cleared.Contains(s.DungeonId);
   bool changed = run.MarkCleared(s.DungeonId, now);
+  if(fresh && run.Cleared.Contains(s.DungeonId))
+  {
+      bool guide=OzmaRun.IsGuideDungeon(s.DungeonId)||OzmaRun.IsSquadDungeon(s.DungeonId);
+      bool Defeated(uint code)=>s.KilledByMap.Any(room=>room.Value.Any(actor=>actor<=ushort.MaxValue &&
+          Packets.TryGetRoomMonster(room.Key,(ushort)actor,out var type,out _,out _) && type==code));
+      if(guide?Defeated(109012551):s.DungeonId==100000593)await SyncOzmaMeterAsync(s,"expand",guide?1:0);
+      if(guide?Defeated(109012570):s.DungeonId==100000609)await SyncOzmaMeterAsync(s,"heal",guide?1:0);
+  }
   if (!changed) return;
   _log.Write($"DIAG ozma-clear id={s.Selected?.Id} raid={run.Id} dungeon={s.DungeonId} phase={run.Phase} break={run.InBreak} chaos={run.ChaosLevel} cleared=[{string.Join(",", run.Cleared)}] unlocked=[{string.Join(",", run.Unlocked)}]");
         await SettleOtherRaidSquadsAsync(s);

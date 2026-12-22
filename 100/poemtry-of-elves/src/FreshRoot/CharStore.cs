@@ -622,7 +622,7 @@ public sealed partial class CharStore
 			completed_quests = Array.Empty<int>(),
 			skills = SkillBranches.Initial(growType,level,job),
 			sp_spent = 0,
-			equipment = (from e in StarterEquipmentForJob(job)
+			equipment = (from e in BranchStarter(job,growType)
 				select new int[2]
 				{
 					e.EquipSlot,

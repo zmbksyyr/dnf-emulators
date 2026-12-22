@@ -76,6 +76,18 @@ public sealed partial class CharStore
         return saved;
     }
 
+    // Modify the pending entry state only. Tickets, ring charges, fatigue
+    // and potion charges must succeed or fail in the same transaction.
+    private static string ApplyWisdomPotion(CharRow row,string plan,long nowUnix,out bool consumed)
+    {
+        int remaining=WisdomBuffRemaining(row,nowUnix);
+        consumed=remaining>0;
+        if(!consumed)return plan;
+        var root=JsonNode.Parse(plan)!.AsObject();
+        root["wisdom_buff"]!["remaining"]=remaining-1;
+        return root.ToJsonString();
+    }
+
     // 入场智慧的引导时原子扣除 18 个时间引导石并消耗 8 疲劳（最低需 1 点）；仅单人且增益有效时扣 1 次增益。
     public (CharRow? Row, bool Boosted, int Remaining) SpendWisdomEntry(CharRow expected, bool solo, long nowUnix)
     {
@@ -92,26 +104,10 @@ public sealed partial class CharStore
             left -= take;
             if (left == 0) break;
         }
-        var state = ReadWisdomBuffState(expected);
-        int before = state != null && nowUnix < state.ResetAt ? Math.Clamp(state.Remaining, 0, WisdomBuffEntries) : 0;
-        bool boosted = solo && before > 0;
-        int remaining = boosted ? before - 1 : before;
-        string json;
-        if (boosted)
-        {
-            json = WithInventoryThen(expected.StateJson, inv, root =>
-            {
-                var obj = root["wisdom_buff"] as JsonObject ?? new JsonObject();
-                obj["remaining"] = remaining;
-                obj["reset_at"] = state!.ResetAt;
-                obj["used_at_ms"] = state.UsedAtMs;
-                root["wisdom_buff"] = obj;
-            });
-        }
-        else
-        {
-            json = WithInventory(expected.StateJson, inv);
-        }
+        bool boosted=false;
+        string json=WithInventory(expected.StateJson,inv);
+        if(solo)json=ApplyWisdomPotion(expected,json,nowUnix,out boosted);
+        int remaining=WisdomBuffRemaining(expected,nowUnix)-(boosted?1:0);
         json = WithFatigue(json, Math.Max(0, fatigue - 8));
         var saved = CommitCharacterState(expected, json);
         return (saved, boosted && saved != null, saved == null ? 0 : remaining);

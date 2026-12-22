@@ -8,7 +8,8 @@ public sealed partial class GameServer {
  private bool TryGetRoomMonsterFor(GameSession s,ushort actor,out uint code,out byte level,out byte special){
   foreach(var m in RoomMonstersFor(s))if(m.Item1==actor){code=m.Item2;level=m.Item3;special=m.Item5;return true;}code=0;level=special=0;return false;
  }
- private bool RoomClearedFor(GameSession s){s.KilledByMap.TryGetValue(s.MapId,out var dead);return RoomMonstersFor(s).Where(m=>m.Item5!=1&&!Packets.IsExtendedFriend(s.MapId,m.Item1)).All(m=>dead?.Contains(m.Item1)==true);}
+ private bool RoomClearedFor(GameSession s){s.KilledByMap.TryGetValue(s.MapId,out var dead);return RoomMonstersFor(s).Where(m=>m.Item5!=1&&!Packets.IsExtendedFriend(s.MapId,m.Item1)
+     && !(s.SpecialRunKind==11 && s.BlackCrow!=null && m.Item2==BlackCrowRun.Trigger)).All(m=>dead?.Contains(m.Item1)==true);}
  private byte[] StartMapFor(GameSession s,uint map,HashSet<uint>? dead,byte wisdomType=0){if(s.SpecialRunKind==6)s.Oculus?.PrepareRoom(map);if(dead==null)s.KilledByMap.TryGetValue(map,out dead);(ushort,uint,byte,byte,byte,byte)[]? custom=s.MiangRun!=null&&s.MiangRun.RoomMonsters.TryGetValue((uint)s.Room,out var mm)?mm:s.SpecialRunKind==6&&s.Oculus!=null?s.Oculus.Monsters(map):null;if(GuildDungeon.Find(s.DungeonId)!=null&&GuildDungeon.Catalog.Value.Rooms.ContainsKey(map))
     custom=GuildDungeon.Placements(map,s.Selected.Level);
   // Miang event monsters have no story map team entry. Team 100 is hostile.
@@ -18,6 +19,11 @@ public sealed partial class GameServer {
     room[0]=run.Current.X;room[1]=run.Current.Y;
     return room;
   }
+    // N29 must use the same cell as the C45 lookup. A Storm map can
+    // appear at different coordinates in each dedicated route.
+    if(Packets.StormRoute(s.DungeonId) is {} storm && (uint)s.Room < (uint)storm.Length &&
+        storm[s.Room] is [var x,var y,var id] && id==map)
+        return Packets.StartMap(map,523124044u,dead,wisdomType,custom,roomX:(byte)x,roomY:(byte)y);
     var pkt=Packets.StartMap(map,523124044u,dead,wisdomType,custom,spawnTeam:s.MiangRun!=null ? 100u : null);if(s.MiangRun!=null){var r=s.MiangRun.Template.Rooms[s.Room];if(r!=null&&pkt.Length>=2){pkt[0]=(byte)r.X;pkt[1]=(byte)r.Y;}}else if(s.SirocoChainQuest!=0&&SirocoQuestChain.ForQuest(s.SirocoChainQuest) is {} sgl){var sroom=s.Room>=0&&s.Room<sgl.Rooms.Length&&sgl.Rooms[s.Room].Id==map?sgl.Rooms[s.Room]:Array.Find(sgl.Rooms,r=>r.Id==map);if(sroom!=null){pkt[0]=sroom.X;pkt[1]=sroom.Y;}}else if(AutogenDungeons.TryGeneric(s.DungeonId,out _)&&AutogenDungeons.TryRoomCoords(s.DungeonId,s.Room,out byte agx,out byte agy)){pkt[0]=agx;pkt[1]=agy;}return pkt;}
  private async Task RecordOculusDeathAsync(GameSession s,uint actor){
   if(s.SpecialRunKind!=6||s.Oculus==null||!s.Oculus.RecordDeath(s.MapId,actor,DateTimeOffset.UtcNow))return;

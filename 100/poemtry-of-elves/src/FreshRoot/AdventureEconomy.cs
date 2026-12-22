@@ -12,7 +12,7 @@ namespace FreshRoot;
 
 internal sealed record AdventureHire(uint Id,byte Grade,byte Job,byte Grow);
 
-internal sealed class AdventureLedger
+internal sealed partial class AdventureLedger
 {
     public AdventureCampaign Campaign {get;set;}=new();
     public ConquestBook Conquest {get;set;}=new();
@@ -25,6 +25,7 @@ internal sealed class AdventureLedger
     public Dictionary<int,int> Bought {get;set;}=new();
     public List<AdventureHire> Hires {get;set;}=new();
     public int Capsules {get;set;}
+    public Dictionary<int,AdventureTraining> Training {get;set;}=new();
     public int GoldPicks {get;set;}
     public bool FreeUsed {get;set;}
     public int Week {get;set;}
@@ -93,6 +94,7 @@ internal sealed class AdventureLedger
             BitConverter.GetBytes(h.Id).CopyTo(bytes,pos+5);
             bytes[pos+39]=h.Grade; bytes[pos+43]=h.Job; bytes[pos+44]=h.Grow; bytes[pos+45]=1;
             BitConverter.GetBytes(new[]{5363,5750,6157,6550}[h.Grade]).CopyTo(bytes,pos+53);
+            Training?.GetValueOrDefault(-(int)h.Id)?.Write(bytes,pos,h.Grade);
             pos+=69;
         }
         return bytes;
@@ -154,9 +156,17 @@ public sealed partial class CharStore
         var next=actor;
         byte[] ack=[1];
         switch(op){
+        case 1795: case 1798: case 1799:
+            if(!data.SetAdventureOption(op,body,ListCharacters(actor.AccountId)))return Fail(19);
+            if(op==1795)ack=[1,..body[..4]];
+            break;
         case 1337:
             if(earned<=0||earned>uint.MaxValue)return Fail(3);
             data.Earn(earned,capped);break;
+        case 1802:
+        case 1836:
+            if (!TrainMember(actor,data,op,body)) return Fail(19);
+            break;
         case 1805:
             if(body.Length!=0)return Fail(3);
             int today=AdventureLedger.Day(DateTimeOffset.UtcNow);
@@ -287,7 +297,8 @@ public sealed partial class GameServer
         // Native account-common inventory (44). Mirror the shared token balance only.
         if(full){
             await AdventureTokenAsync(stream,s,data.Points[3]);
-            await SendAsync(stream,s,0,1880,ConquestBook.Characters(_store.ListCharacters(s.Account)),"adventure-characters1880");
+            await PublishOptionsAsync(stream,s,data,1800);
+            await SendAsync(stream,s,0,1880,ConquestBook.Characters(_store.ListCharacters(s.Account),data),"adventure-characters1880");
             await SendAdventureRegionsAsync(stream,s,data.Campaign);
         }
         await SendAsync(stream,s,0,1882,data.Roster(),"adventure-hires1882");
@@ -335,6 +346,14 @@ public sealed partial class GameServer
                 await SendAdventureAsync(stream,s,1331,Array.Empty<byte>());
             return;
         }
+        if(op is 1795 or 1798 or 1799)
+        {
+            RememberEpic(s,op,s.EpicSequence);
+            await PublishOptionsAsync(stream,s,data,op);
+            foreach(var peer in SixPeers(s))
+                await NotifyOptionsPeerAsync(peer,data,op);
+        }
+        if(op is 1802 or 1836)RememberEpic(s,op,s.EpicSequence);
         ApplyTicketRow(s,saved);
         await SendAsync(stream,s,1,op,ack,$"adventure-ok char={actor.Id}");
         if(op==1491){
@@ -342,6 +361,16 @@ public sealed partial class GameServer
             await AdventureProgressAsync(stream,s,data);
         }
         if(op is 1406 or 1801)await SendItemMain13Async(stream,s);
+        if(op is 1802 or 1836)
+        {
+            foreach (var peer in _online.Values.Where(p=>p!=s && p.Account==s.Account && p.Phase=="Town" && CurrentPlayer(p)).ToArray())
+            {
+                try { await PublishAdventureTeamAsync(peer.Stream,peer,data,true); }
+                catch(Exception e) when(e is IOException or ObjectDisposedException or System.Net.Sockets.SocketException)
+                { _log.Write($"adventure roster peer disconnected id={peer.Selected?.Id}"); }
+            }
+            await PublishAdventureTeamAsync(stream,s,data,true);
+        }
         if(op is 1801 or 1805)await PublishAdventureTeamAsync(stream,s,data,op==1805);
         if(op is 1406 or 1805){
             int category=op==1805||body[0]==2?3:body[0];

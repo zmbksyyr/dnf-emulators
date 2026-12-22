@@ -117,6 +117,11 @@ public static partial class GiftCatalog
         // 其 PVF 材料要求（诺斯匹斯的文书 10313056 ×400）属于官服的兑换途径，
         // 若照常校验，免费的礼盒会全部被拒，且客户端只会提示“物品栏空间不足”。
         long[] need=SeasonCatalog.Purchased(source.ItemId)||IssuedFreeBoxes.Contains(source.ItemId)||Section(text,"need material").Length==0?Array.Empty<long>():Numbers(Section(text,"need material"));
+        // Seria shop 15 already charges these boxes in BuyNpcShop. Do not
+        // waive unrelated recipe inputs or the actual cost of non-shop gifts.
+        if(source.ItemId is >=490711078 and <=490711080 && need.Length==2 &&
+           NpcShopCatalog.Current.Find(2,15,source.ItemId) is {Stackable:true} shop &&
+           shop.Materials.SequenceEqual(need)) need=[];
         // The spring package supplies two boxes and two cubes. Older builds spent both
         // cubes on the first box. Still require and consume one actual box per selection.
         if(source.ItemId==490710478 && need is [490710480,2])

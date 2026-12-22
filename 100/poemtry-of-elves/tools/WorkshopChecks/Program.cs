@@ -5,6 +5,14 @@ using System.Reflection;
 using System.Collections.Concurrent;
 using TestSupport;
 
+// The routing checks below need an actual V34 client PVF, including on a
+// machine whose default working directory has no adjacent client.
+if(args.Length>0)Environment.SetEnvironmentVariable("PVF_PATH",Path.GetFullPath(args[0]));
+else if(string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("PVF_PATH")) &&
+        File.Exists("../DNF_SEASON4_OB_V34.1.6.0/Script.pvf"))
+    Environment.SetEnvironmentVariable("PVF_PATH",Path.GetFullPath("../DNF_SEASON4_OB_V34.1.6.0/Script.pvf"));
+if(!PvfResources.Initialize(new AppConfig(),null,Directory.GetCurrentDirectory()))
+    throw new FileNotFoundException("WorkshopChecks needs Script.pvf as argument or PVF_PATH");
 using var db=new TestDatabase("workshop");
 var root=db.Root;
 CharRow Hero(int id,int job,int[][] inventory,int gold=500000)=>new(id,"local"+id,0,"hero"+id,100,0,
@@ -400,20 +408,18 @@ using (var shopDb=new TestDatabase("npc_shop"))
         &&CharStore.GetInventory(colored.Row).All(i=>i.ItemId!=3037),"Seria colored crystal costs 5 clear cubes per unit");
     Check(shop.BuyNpcShop(shortHero,2,15,3035,1,now)==null,"Seria colored crystal rejects insufficient clear cubes");
     var clear=shop.BuyNpcShop(goldHero,2,15,3037,1,now);
-    Check(clear!=null&&CharStore.GetGold(clear.Row)==0
-        &&CharStore.GetInventory(clear.Row).Single(i=>i.ItemId==3037).Slot==367,"Seria clear cube gold purchase");
-
-    // 非赛丽亚商店（NPC1 / 店铺2）同样走统一目录：3175 脚本 [price] 10。
+    // V34 Seria replaced two legacy shop entries. Test that the current
+    // shop cannot charge for removed goods. Mr3Checks verifies the fallback.
+    Check(NpcShopCatalog.Current.Find(2,15,3037)==null && clear==null &&
+        shop.FindCharacter(goldHero.Id)==goldHero,"V34 Seria rejects unlisted clear cubes without charging");
     var other=shop.BuyNpcShop(otherShopHero,1,2,3175,1,now);
     Check(other!=null&&CharStore.GetGold(other.Row)==0
         &&CharStore.GetInventory(other.Row).Single(i=>i.ItemId==3175).Count==1,"unified catalog buys from other NPC shop");
 
     // 10319281 是客户端克隆条目，服务端仍统一发放 10312874。
     var alias=shop.BuyNpcShop(aliasHero,2,15,10319281,1,now);
-    Check(alias!=null&&CharStore.GetGold(alias.Row)==0
-        &&CharStore.GetInventory(alias.Row).Any(i=>i.ItemId==10312874)
-        &&CharStore.GetInventory(alias.Row).All(i=>i.ItemId!=10319281),"Npc shop grant alias keeps 10312874");
-
+    Check(NpcShopCatalog.Current.Find(2,15,10319281)==null && alias==null &&
+        shop.FindCharacter(aliasHero.Id)==aliasHero,"V34 Seria rejects unlisted guide alias without charging");
     // 两组材料支付：[need material] 3027x10 + 3034x10。
     var multi=shop.BuyNpcShop(multiHero,5,5,10099377,1,now);
     Check(multi!=null&&CharStore.GetInventory(multi.Row).Any(i=>i.ItemId==10099377)
@@ -669,8 +675,21 @@ using (var wbDb=new TestDatabase("wisdom_buff"))
     var wbParty=wb.SpendWisdomEntry(wbSolo.Row!,false,nowUnix+3);
     Check(wbParty.Row!=null&&!wbParty.Boosted&&wbParty.Remaining==4&&CharStore.WisdomStoneCount(wbParty.Row)==14&&CharStore.GetFatigue(wbParty.Row)==140,
         "wisdom party entry consumes stones and 8 fatigue but no buff charge");
+    // The second draw is conditional on a normal pillar. Probe both sides
+    // of the exact integer boundary instead of comparing random runs.
+    foreach(var (ring,potion,weight) in new[]{(false,false,13000),(true,false,18000),(false,true,26000),(true,true,31000)})
+    {
+        const long scale=100000, mythic=70, gold=10000;
+        long threshold=weight*scale-gold*scale-mythic*13000;
+        byte Roll(long second){
+            int calls=0;
+            return DungeonRewards.PrepareWisdom(0,bound=>++calls switch {1=>50000L,2=>second,_=>0L},luckyRing:ring,potion:potion).NativeType;
+        }
+        Check(Roll(threshold-1)==3 && Roll(threshold)==0,"wisdom boundary "+weight);
+        Check(DungeonRewards.PrepareWisdom(0,_=>0,luckyRing:ring,potion:potion).NativeType==6,"mythic pillar "+weight);
+    }
     int wc0=0;var wp0=DungeonRewards.PrepareWisdom(0,bound=>{wc0++;return wc0==1?50000L:wc0==2?bound/10:0L;},false);
-    int wc1=0;var wp1=DungeonRewards.PrepareWisdom(0,bound=>{wc1++;return wc1==1?50000L:wc1==2?bound/10:0L;},true);
+    int wc1=0;var wp1=DungeonRewards.PrepareWisdom(0,bound=>{wc1++;return wc1==1?50000L:wc1==2?bound/10:0L;},potion:true);
     Check(wp0.NativeType==0&&wp1.NativeType==3,"wisdom buff doubles epic hit rate: "+wp0.NativeType+"/"+wp1.NativeType);
 }
 
@@ -1753,7 +1772,7 @@ using (var dgDb=new TestDatabase("dungeon_guard"))
         &&Packets.IsMapDataReady(35901u)&&Packets.IsMapDataReady(292101137u)&&!Packets.IsMapDataReady(5107u),
         "quest special dungeon rooms loaded from map scripts");
     var q12483=SirocoQuestChain.ForDungeon(100002576,new[]{12483u},0);
-    Check(!Packets.IsDungeonSupported(100002576)&&CharStore.WisdomQuest(12483)
+    Check(Packets.HasNativeDungeonRooms(100002576)&&Packets.IsDungeonSupported(100002576)&&CharStore.WisdomQuest(12483)
         &&q12483!=null&&q12483.Quest==12483&&q12483.First==100003453u&&q12483.Boss==100003512u&&q12483.Target==100003512u&&q12483.Maze==0&&q12483.Rooms.Length==2
         &&Packets.IsMapDataReady(100003453u)&&Packets.IsMapDataReady(100003512u)
         &&Packets.RoomMonsterCount(100003453u)==0&&Packets.RoomMonsterCount(100003512u)==18
@@ -1807,6 +1826,9 @@ using (var dgDb=new TestDatabase("dungeon_guard"))
         &&dgMoveFrames.Any(f=>f.Cls==0&&f.Op==29)
         &&dgs.MapId==35910u&&dgs.Phase=="DungeonSelect"&&dgs.SirocoChainQuest==6371,
         "quest dungeon 5107 moves rooms via quest layout");
+    // Character reloads on entry must see the same accepted quest as the session.
+    dgs.Selected=dgStore.SetAcceptedQuests(dgs.Account,902,[12483u])!;
+    Check(CharStore.GetAcceptedQuests(dgs.Selected).Contains(12483u),"watcher quest 12483 persisted before entry");
     dgs.AcceptedQuests.Clear();dgs.AcceptedQuests.Add(12483);
     dgs.Phase="Town";dgs.DungeonId=0;dgs.MapId=0;dgs.Room=0;dgs.SirocoChainQuest=0;dgs.LoadedStoryRooms.Clear();
     var dgW=new byte[25];BitConverter.GetBytes(100002576u).CopyTo(dgW,0);
@@ -1825,7 +1847,13 @@ using (var dgDb=new TestDatabase("dungeon_guard"))
         &&dgs.MapId==100003512u&&dgs.Phase=="DungeonSelect",
         "watcher of crack story dungeon moves to boss room 100003512");
     dgs.Phase="Dungeon";
-    for(int waj=6400;waj<6418;waj++){var kb=new byte[4];BitConverter.GetBytes((uint)waj).CopyTo(kb,0);await SendDg(39,kb);}
+    async Task DefeatRoom(){
+        var actors=dgs.Season?.Monsters ?? Packets.BaseRoomMonsters(dgs.MapId);
+        foreach(var actor in actors.Where(m=>m.Item5!=1))
+            await SendDg(39,BitConverter.GetBytes((uint)actor.Item1));
+    }
+    await SendDg(37,[]);
+    await DefeatRoom();
     var dgWKillFrames=DgFrames();
     var dgWRow=dgStore.FindCharacter(902)!;
     Check(dgWKillFrames.Any(f=>f.Cls==0&&f.Op==31)&&CharStore.WisdomReady(dgWRow,12483),
@@ -1835,37 +1863,47 @@ using (var dgDb=new TestDatabase("dungeon_guard"))
     Check(dgDone.Row!=null&&CharStore.GetCompletedQuests(dgDone.Row).Contains(12483),
         "watcher unlock quest 12483 marked completed");
     dgs.Selected=dgDone.Row!;
-    // 自动生成副本 100002511（裂缝注视者重复版）：直接进入首房、切首领房、清完19只怪触发结算。
+    // Live entry selects one of multiple V34 watcher routes. Walk the
+    // selected graph, using the actual actors and the server's ground drops.
     dgs.AcceptedQuests.Clear();dgs.Phase="Town";dgs.DungeonId=0;dgs.MapId=0;dgs.Room=0;dgs.SirocoChainQuest=0;dgs.LoadedStoryRooms.Clear();dgs.Op31Sent=false;dgs.SettlementStarted=false;
+    int watcherStartFatigue=CharStore.GetFatigue(dgStore.FindCharacter(902)!);
+    Check(CharStore.WisdomStoneCount(dgs.Selected)==54 && watcherStartFatigue>=16,"watcher entry budget");
     var agEnter=new byte[25];BitConverter.GetBytes(100002511u).CopyTo(agEnter,0);
     await SendDg(16,agEnter);
     var agFrames=DgFrames();
+    var route=dgs.Season!.Dungeon;
     Check(agFrames.Any(f=>f.Cls==1&&f.Op==16&&f.Body.Length==4&&f.Body[0]==1&&f.Body[1]==3)
         &&agFrames.Any(f=>f.Cls==0&&f.Op==28)&&agFrames.Any(f=>f.Cls==0&&f.Op==29)
-        &&dgs.DungeonId==100002511&&dgs.MapId==100003442u&&dgs.Phase=="DungeonSelect"&&dgs.SirocoChainQuest==0,
-        "autogen dungeon 100002511 enters first room 100003442");
-    dgs.Phase="Dungeon";
-    var agMove=new byte[100];agMove[0]=1;agMove[1]=0;
-    await SendDg(45,agMove);
-    var agMoveFrames=DgFrames();
-    Check(agMoveFrames.Any(f=>f.Cls==1&&f.Op==45&&f.Body.SequenceEqual(new byte[]{1}))
-        &&agMoveFrames.Any(f=>f.Cls==0&&f.Op==29)&&dgs.MapId==100003443u&&dgs.Room==1,
-        "autogen dungeon 100002511 moves to boss room 100003443");
-    var agDropMethod=typeof(GameServer).GetMethod("RollStoryDropsWithRandom",dgFlags)!;
-    var agDropSample=new List<DungeonGroundDrop>();
-    for(int agSeed=0;agSeed<200&&agDropSample.Count==0;agSeed++){
-        var rolled=(List<DungeonGroundDrop>)agDropMethod.Invoke(dgGame,new object[]{dgs,(ushort)402,new Random(agSeed)})!;
-        if(rolled.Count>0)agDropSample=rolled;
+        &&dgs.DungeonId==100002511&&route.Id==dgs.DungeonId&&dgs.MapId==route.First&&dgs.Phase=="DungeonSelect"&&dgs.SirocoChainQuest==0,
+        "watcher 100002511 enters selected layout "+route.Maze);
+    var paths=new Queue<List<SeasonCatalog.Room>>();
+    var visited=new HashSet<uint>{route.First};
+    paths.Enqueue([route.At(route.First)]);
+    List<SeasonCatalog.Room> pathToBoss=[];
+    while(paths.TryDequeue(out var trial)){
+        var end=trial[^1];
+        if(end.Id==route.Boss){pathToBoss=trial;break;}
+        foreach(var next in route.Rooms)
+            if(route.Move(end,next.X,next.Y)?.Id==next.Id && visited.Add(next.Id))paths.Enqueue([..trial,next]);
     }
-    Check(agDropSample.Count>0&&agDropSample.All(d=>d.Map==100003443u)&&agDropSample.Any(d=>d.Count>0),
-        "autogen dungeon 100002511 monsters roll PVF ground drops");
-    dgs.Phase="Dungeon";
-    for(int agActor=402;agActor<421;agActor++){var ab=new byte[4];BitConverter.GetBytes((uint)agActor).CopyTo(ab,0);await SendDg(39,ab);}
+    Check(pathToBoss.Count>=2,"watcher has a live path to boss");
+    foreach(var room in pathToBoss){
+        if(room.Id!=route.First){
+            await SendDg(45,[room.X,room.Y,..new byte[98]]);
+            var move=DgFrames();
+            Check(move.Any(f=>f.Cls==1&&f.Op==45&&f.Body.SequenceEqual(new byte[]{1}))
+                &&move.Any(f=>f.Cls==0&&f.Op==29)&&dgs.MapId==room.Id,"watcher move to "+room.Id);
+        }
+        await SendDg(37,[]);
+        await DefeatRoom();
+    }
     var agKillFrames=DgFrames();
+    Check(dgs.MapId==route.Boss && dgs.WisdomLootGranted &&
+        dgs.GroundDrops.Values.Any(d=>d.Map==route.Boss && d.Count>0),"watcher grants ground drops on final kill");
     Check(agKillFrames.Any(f=>f.Cls==0&&f.Op==31)&&dgs.SettlementStarted,
-        "autogen dungeon 100002511 boss room clear triggers settlement31");
+        "watcher boss clear triggers settlement31");
     var agRowAfter=dgStore.FindCharacter(902)!;
-    Check(CharStore.WisdomStoneCount(agRowAfter)==27&&CharStore.GetFatigue(agRowAfter)==146,
+    Check(CharStore.WisdomStoneCount(agRowAfter)==27&&CharStore.GetFatigue(agRowAfter)==watcherStartFatigue-8,
         "watcher entry consumes 27 guidance stones and 8 fatigue");
     // 门票不足拒绝进入：再进一次消耗剩余27石；第三次无票被拒绝且不扣疲劳。
     dgs.Phase="Town";dgs.DungeonId=0;dgs.MapId=0;dgs.Room=0;dgs.SirocoChainQuest=0;dgs.LoadedStoryRooms.Clear();dgs.SettlementStarted=false;dgs.Op31Sent=false;dgs.KilledByMap.Clear();dgs.GroundDrops.Clear();
@@ -1873,18 +1911,18 @@ using (var dgDb=new TestDatabase("dungeon_guard"))
     var agSecondFrames=DgFrames();
     var agRowSecond=dgStore.FindCharacter(902)!;
     Check(agSecondFrames.Any(f=>f.Cls==1&&f.Op==16&&f.Body.Length==4&&f.Body[0]==1&&f.Body[1]==3)
-        &&dgs.DungeonId==100002511&&dgs.MapId==100003442u
-        &&CharStore.WisdomStoneCount(agRowSecond)==0&&CharStore.GetFatigue(agRowSecond)==138,
+        &&dgs.DungeonId==100002511&&dgs.MapId==dgs.Season!.Dungeon.First
+        &&CharStore.WisdomStoneCount(agRowSecond)==0&&CharStore.GetFatigue(agRowSecond)==watcherStartFatigue-16,
         "second watcher entry consumes remaining stones and 8 fatigue");
     dgs.Phase="Town";dgs.DungeonId=0;dgs.MapId=0;dgs.Room=0;dgs.SirocoChainQuest=0;dgs.LoadedStoryRooms.Clear();dgs.SettlementStarted=false;dgs.Op31Sent=false;
     await SendDg(16,agEnter);
     var agNoTicketFrames=DgFrames();
     var agRowDenied=dgStore.FindCharacter(902)!;
     Check(agNoTicketFrames.Any(f=>f.Cls==1&&f.Op==16&&f.Body.SequenceEqual(new byte[]{0,20,0}))
-        &&agNoTicketFrames.Any(f=>f.Cls==0&&f.Op==488)
+        &&agNoTicketFrames.Count(f=>f.Cls==1&&f.Op==16)==1
         &&!agNoTicketFrames.Any(f=>f.Op==28||f.Op==29)
         &&dgs.Phase=="Town"&&dgs.DungeonId==0
-        &&CharStore.WisdomStoneCount(agRowDenied)==0&&CharStore.GetFatigue(agRowDenied)==138,
+        &&CharStore.WisdomStoneCount(agRowDenied)==0&&CharStore.GetFatigue(agRowDenied)==watcherStartFatigue-16,
         "watcher entry rejected when tickets insufficient without charging fatigue");
     // 同一地图占多个格子的副本（60：11101 在 (1,0) 和 (1,1)）：换格子清空旧击杀并重新可杀。
     dgs.Phase="Town";dgs.DungeonId=0;dgs.MapId=0;dgs.Room=0;dgs.KilledByMap.Clear();dgs.SettlementStarted=false;dgs.Op31Sent=false;
@@ -1929,17 +1967,45 @@ using (var dgDb=new TestDatabase("dungeon_guard"))
     var zbFrames=DgFrames();
     Check(zbFrames.Any(f=>f.Cls==0&&f.Op==31)&&dgs.SettlementStarted&&dgs.DungeonId==501&&dgs.MapId==15092u,
         "autogen empty-enemy boss room triggers clear31 after loading");
+    // Check all routes, including cells that differ from the map default.
+    var sendMap=typeof(GameServer).GetMethod("StartMapFor",dgFlags)!;
+    int checkedCells=0;
+    foreach(uint stormId in Enumerable.Range(100000008,143).Select(i=>(uint)i).Prepend(100000003u))
+    {
+        var layout=Packets.StormRoute(stormId)!;
+        var run=new GameSession{DungeonId=stormId,Selected=dgs.Selected};
+        for(int idx=0;idx<layout.Length;idx++)
+        {
+            var cell=layout[idx];
+            run.Room=idx; run.MapId=cell[2];
+            var wire=(byte[])sendMap.Invoke(dgGame,[run,cell[2],null,(byte)0])!;
+            if(wire.Length<18 || wire[0]!=cell[0] || wire[1]!=cell[1] ||
+                BitConverter.ToUInt32(wire,14)!=cell[2] || Packets.RoomAt(stormId,wire[0],wire[1]).Index!=idx)
+                throw new Exception($"Storm N29/C45 mismatch for {stormId} at {idx} map {cell[2]}");
+            checkedCells++;
+        }
+    }
+    Check(checkedCells==864,"Storm Route N29/C45 round-trip for 144 routes and 864 cells");
     // 共享已有地图但布局坐标不同（100000018 的 100000097 布局在 (1,0)，全局表是 (3,1)）：op29 坐标按布局覆盖。
     dgs.Phase="Town";dgs.DungeonId=0;dgs.MapId=0;dgs.Room=0;dgs.LoadedStoryRooms.Clear();dgs.SettlementStarted=false;dgs.Op31Sent=false;dgs.KilledByMap.Clear();
     var ovEnter=new byte[25];BitConverter.GetBytes(100000018u).CopyTo(ovEnter,0);
-    await SendDg(16,ovEnter);DgFrames();
-    dgs.Phase="Dungeon";
-    var ovMove=new byte[100];ovMove[0]=1;ovMove[1]=0;
+    await SendDg(16,ovEnter);
+    var ovFirst=DgFrames().Last(f=>f.Cls==0&&f.Op==29).Body;
+    await SendDg(37,[]);
+    await DefeatRoom();
+    // Server draws a route on entry. Check both the fixed shared cell
+    // and the coordinates sent on the actual route, including hidden ones.
+    Check(Packets.RoomAt(100000018,1,0).Index==1 && Packets.StormRoute(100000018)![1][2]==100000097,
+        "Storm Route shared cell in layout 100000018");
+    var ovRoute=Packets.StormRoute(dgs.DungeonId)!;
+    Check(dgs.MapId==ovRoute[0][2] && ovFirst[0]==ovRoute[0][0] && ovFirst[1]==ovRoute[0][1],
+        "Storm Route first room");
+    var ovMove=new byte[100];ovMove[0]=(byte)ovRoute[1][0];ovMove[1]=(byte)ovRoute[1][1];
     await SendDg(45,ovMove);
     var ovFrames=DgFrames();
     var ov29=ovFrames.LastOrDefault(f=>f.Cls==0&&f.Op==29);
-    Check(dgs.MapId==100000097u&&dgs.Room==1&&ov29.Body!=null&&ov29.Body.Length>=2&&ov29.Body[0]==1&&ov29.Body[1]==0,
-        "autogen shared map StartMap uses per-layout room coords");
+    Check(dgs.MapId==ovRoute[1][2]&&dgs.Room==1&&ov29.Body!=null&&ov29.Body.Length>=2&&ov29.Body[0]==ovMove[0]&&ov29.Body[1]==ovMove[1],
+        "Storm Route sends the shared map coordinates after clearing room one");
 }
 
 // 背包整理锁定：C705/C706 锁定栏位、整理跳过锁定槽、N13 行 [96]=1、打开数据持久化。
@@ -2407,7 +2473,8 @@ using (var lkDb=new TestDatabase("inventory_lock"))
     ExSend(exCashS, 64, ExBuy64(102644));
     var exF64a = ExFrames(exCashS);
     Check(exF64a.Any(f => f.Op == 64 && f.Body.Length >= 1 && f.Body[0] == 1)
-        && exF64a.Any(f => f.Op == 66 && f.Body.SequenceEqual(new byte[] { 14, 0, 8, 0 }))
+        && exF64a.Any(f=>f.Op==53 && f.Body.Length==13)
+        && exF64a.Any(f=>f.Op==13 && f.Body.Length>=5 && f.Body[0]==1 && BitConverter.ToUInt16(f.Body,1)==8)
         && CharStore.GetAvatarStage(exCashS.Selected!) == 1
         && !CharStore.GetInventory(exCashS.Selected!).Any(i => i.ItemId == 2683901 || i.ItemId == 490005371),
         "cash shop avatar expansion purchases directly without item");
@@ -2475,10 +2542,10 @@ using (var lkDb=new TestDatabase("inventory_lock"))
     Console.WriteLine("PASS expansion item unified purchase/use/normalize");
 }
 // 材料栏归类与旧存档迁移：非商城 [material] 材料（490023244 精炼的魂灭结晶等）进材料栏 121-176；
-// [etc] 与 stackable/cash 下的 [material]/[etc] 消耗品（调整箱 15、通行证 490710281、保护券 490710315、奇异矿石 2683441 等）留在消耗品栏 65-120；
+// [etc] 与 stackable/cash 下的 [material]/[etc] 消耗品（调整箱 15、通行证 490710281、保护券 490710315等）留在消耗品栏 65-120。奇异矿石 2683441 属于材料栏；
 // BOSS 掉落池按 PVF 独立掉落/智能掉落/特殊奖励 booster 包含 100 级神器/传说/史诗/神话装备，而不是固定保底旧装备。
 {
-    Check(CharStore.CategoryRange(490023244)==(121,176) && CharStore.CategoryRange(2683441)==(65,120)
+    Check(CharStore.CategoryRange(490023244)==(121,176) && CharStore.CategoryRange(2683441)==(121,176)
         && CharStore.CategoryRange(15)==(65,120) && CharStore.CategoryRange(490710281)==(65,120)
         && CharStore.CategoryRange(490710315)==(65,120) && CharStore.CategoryRange(1117)==(65,120),
         "material tab keeps only real materials; consumables stay in 65-120");

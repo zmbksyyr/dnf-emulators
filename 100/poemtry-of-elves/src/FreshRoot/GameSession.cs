@@ -8,6 +8,7 @@ namespace FreshRoot;
 
 public sealed class GameSession
 {
+    internal (int Character,uint Serial)? PetRenameTarget;
     internal (int Character,byte List,ushort Slot,uint Item,long Until) LastLightRoll;
     internal (int Character,byte List,ushort Slot,uint Item,ushort Material,long Until) LastRemodel;
     internal ushort? EpicSequence;
@@ -128,6 +129,7 @@ public sealed class GameSession
     public long DollExpires;
     public DateTimeOffset DungeonEnteredAt;
     public SeasonRun Season;
+    internal long NextRuneChange;
     public (int Character, DateTimeOffset Until, byte[] Presets)? DestinyEntry;
     public long JewelExpUntil;
     public int DefenseStage; public bool DefenseAction;
