@@ -11,9 +11,15 @@ internal sealed class RaidLink
 {
     internal readonly Dictionary<int,uint> Seats=new();
     internal readonly HashSet<uint> Contributors=new();
+    internal readonly Dictionary<int,(string Account, DateTimeOffset Until)> Returns=new();
+    internal readonly Dictionary<int,int> Order=new();
     internal bool Team=>Seats.Count>1;
     internal int Squads=>Seats.Values.Distinct().Count();
-    internal void Start(GameSession[] party){
+    internal void Start(GameSession[] party, PartyHub hub){
+        foreach(var squad in party.Select(p=>p.PartyId).Distinct()){
+            int index=0;
+            foreach(var seat in hub.Members(squad))Order[(int)seat.Item2]=index++;
+        }
         foreach(var p in party)Seats.Add(p.Selected.Id,p.PartyId);
     }
     internal bool Complete(GameSession[] live)=>live.Length==Seats.Count &&

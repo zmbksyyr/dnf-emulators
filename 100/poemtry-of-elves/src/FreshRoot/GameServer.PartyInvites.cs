@@ -111,6 +111,7 @@ public sealed partial class GameServer
                 _invitations.Remove(key);
             var oldParty=s.PartyId;
             var run=ModernRun(s);
+            ReserveRaidSeat(s, run, DateTimeOffset.UtcNow);
             var left=_parties.Leave(oldParty,s.Account??"");
             s.PartyId=0;
             foreach(var m in left)

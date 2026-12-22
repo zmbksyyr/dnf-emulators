@@ -110,17 +110,13 @@ public sealed partial class GameServer
                     return true;
                 }
             }
-            var rows = new CharRow[party.Length];
-            for (int i = 0; i < party.Length; i++)
-            {
-                var paid = _store.SpendItem(party[i].Selected, SiroccoDungeons.EntryCostItem, SiroccoDungeons.EntryCostCount);
-                if (paid == null) { await SendAsync(stream, s, 1, ackOp, Packets.Fail(22), "sirocco-start-spend667"); return true; }
-                var entered = _store.RecordSiroccoRaidEntry(paid, now, out bool granted);
-                if (entered == null || !granted) { await SendAsync(stream, s, 1, ackOp, Packets.Fail(22), "sirocco-start-entry667"); return true; }
-                rows[i] = entered;
+            var rows = _store.StartRaidParty(party.Select(p => p.Selected).ToArray(), 10, now);
+            if (rows == null) {
+                await SendAsync(stream, s, 1, ackOp, Packets.Fail(22), "siroccoraid-start-entry667");
+                return true;
             }
             var run = new SiroccoRun((uint)s.Selected.Id, now) { TrialMode=party.Length==1 && s.SpecialPartyMode is 2 or 5 or 6 };
-            run.Link.Start(party);
+            run.Link.Start(party, _parties);
             for (int i = 0; i < party.Length; i++)
             {
                 party[i].RaidDraw=null;

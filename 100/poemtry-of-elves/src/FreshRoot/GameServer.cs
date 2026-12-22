@@ -687,7 +687,9 @@ public sealed partial class GameServer
         // N261 value 1 triggers the exhausted-party notice. Entry permissions
         // remain in the individual dungeon handlers, including C72 retry.
         var members=s.PartyId==0 ? new[]{s} : SpecialMembers(s);
-        int minimum=DungeonFatigue.Minimum(s.DungeonId);
+        // Evildom charges once at party start. Its zero per-map cost must not
+        // suppress the exhausted-party notice or cause another debit.
+        int minimum=s.SpecialRunKind==5 && s.Evildom!=null ? 1 : DungeonFatigue.Minimum(s.DungeonId);
         bool exhausted=CharStore.GetFatigue(s.Selected)<minimum || members.Any(p=>
             p.DungeonId==s.DungeonId && p.Phase=="Dungeon" && CharStore.GetFatigue(p.Selected)<minimum);
         return exhausted?(byte)1:(byte)9;
@@ -3805,15 +3807,6 @@ public sealed partial class GameServer
                 await SendAsync(stream,s,1,16,Packets.Fail(20),"insufficient-fatigue16");break;
             }
             if(!await PrepareSeasonAsync(stream,s,fatigueId))break;
-            DungeonRewards.WisdomPlan wisdomPlan=null;
-            if(BitConverter.ToUInt32(body,0)==100000151u){
-                int effect=0;
-                var paid=s.Selected!=null&&s.Account==s.Selected.AccountId
-                    ? _store.ChargeGuide(s.Selected,100000151,Activities.Active(4181),_parties.Members(s.PartyId).Count<=1,out effect):null;
-                if(paid==null){await SendAsync(stream,s,1,16,new byte[]{0,4,0,0},"wisdom-ticket-rejected16");break;}
-                ApplyTicketRow(s,paid);
-                wisdomPlan=DungeonRewards.PrepareWisdom(body[4],luckyRing:effect==14);
-            }
             s.DungeonDifficulty = body[4];
 			_log.Write($"DIAG dungeon-difficulty id={s.Selected?.Id} difficulty={s.DungeonDifficulty}");
 			int off4 = 0;
@@ -3858,13 +3851,24 @@ public sealed partial class GameServer
                 break;
             }
             if(sirocoLayout!=null)_log.Write($"DIAG story-layout char={s.Selected?.Id} dungeon={s.DungeonId} hint={entry.Hint} quest={sirocoLayout.Quest} first={sirocoLayout.First} boss={sirocoLayout.Boss}");
-            // PrepareSeasonAsync already paid for the selected watcher map.
+            bool guideFatiguePaid = s.DungeonId is 100002511u or 100002512u && s.Season?.Dungeon.Id == s.DungeonId;
+            DungeonRewards.WisdomPlan wisdomPlan=null;
+            if(s.DungeonId==100000151u){
+                int effect=0;
+                var paid=s.Selected!=null&&s.Account==s.Selected.AccountId
+                    ? _store.ChargeGuide(s.Selected,100000151,Activities.Active(4181),_parties.Members(s.PartyId).Count<=1,out effect):null;
+                if(paid==null){s.DungeonId=0;s.DungeonDifficulty=0;await SendAsync(stream,s,1,16,new byte[]{0,4,0,0},"wisdom-ticket-rejected16");break;}
+                ApplyTicketRow(s,paid);
+                guideFatiguePaid = true;
+                wisdomPlan=DungeonRewards.PrepareWisdom(body[4],luckyRing:effect==14);
+            }
             if(s.Season?.Dungeon.Id != s.DungeonId && s.DungeonId is 100002511u or 100002512u){
                 var watcherBlocked=CharStore.WatcherEntryBlockReason(s.Selected);
                 if(watcherBlocked!=null){_log.Write($"DIAG watcher-entry-denied char={s.Selected?.Id} dungeon={s.DungeonId} reason={watcherBlocked}");await SendAsync(stream,s,1,16,Packets.Fail(20),"watcher-entry-denied16");await SendAsync(stream,s,0,488,CrystalNotice488($"无法进入：{watcherBlocked}。"),"watcher-entry-denied488");s.DungeonId=0;s.DungeonDifficulty=0;break;}
                 var watcherEntry=s.Selected!=null&&s.Account==s.Selected.AccountId?_store.SpendWatcherEntry(s.Selected):null;
                 if(watcherEntry==null){_log.Write($"DIAG watcher-ticket-rejected char={s.Selected?.Id} dungeon={s.DungeonId} stones={(s.Selected==null?0:CharStore.WisdomStoneCount(s.Selected))}");await SendAsync(stream,s,1,16,Packets.Fail(20),"watcher-ticket-rejected16");await SendAsync(stream,s,0,488,CrystalNotice488("入场材料不足：需要27个时间引导石，或1个裂缝注视者通行证。"),"watcher-ticket-rejected488");s.DungeonId=0;s.DungeonDifficulty=0;break;}
                 ApplyTicketRow(s,watcherEntry.Row);
+                guideFatiguePaid = true;
                 _log.Write($"DIAG watcher-entry char={watcherEntry.Row.Id} dungeon={s.DungeonId} source={watcherEntry.Source} item={watcherEntry.ItemId} consumed={watcherEntry.Count} reusable={watcherEntry.Reusable} remaining={CharStore.WisdomStoneCount(watcherEntry.Row)} fatigue={CharStore.GetFatigue(watcherEntry.Row)}");
             }
 
@@ -3898,8 +3902,8 @@ public sealed partial class GameServer
             if(bladeLayout!=null)_log.Write($"DIAG blade-song-enter char={s.Selected?.Id} dungeon={s.DungeonId} kind={bladeLayout.Kind} stage={bladeLayout.Stage} area={bladeLayout.Area} basis={bladeLayout.BasisLevel} rooms={bladeLayout.Rooms.Length} fatiguePerRoom={BladeSongDungeons.FatiguePerRoom(s.DungeonId)}");
 			int cargoNewCapacity64 = (((object)s.Selected == null) ? 156 : CharStore.GetFatigue(s.Selected));
 			int cargoNewStage64 = (((object)s.Selected == null) ? 156 : CharStore.GetFatigueLimit(s.Selected));
-			s.ProductionFatiguePaid=false;
-            if (s.Selected!=null && DungeonFatigue.Standard(s.DungeonId) && DungeonFatigue.Cost(s.DungeonId)!=0)
+			s.ProductionFatiguePaid=guideFatiguePaid;
+            if (!guideFatiguePaid && s.Selected!=null && DungeonFatigue.Standard(s.DungeonId) && DungeonFatigue.Cost(s.DungeonId)!=0)
 			{
                 var tuple3 = _store.ChargeFatigue(s.Account,s.Selected.Id,Math.Abs(DungeonFatigue.Cost(s.DungeonId)));
 				s.ProductionFatiguePaid=tuple3.Item1<cargoNewCapacity64;
@@ -3976,8 +3980,7 @@ public sealed partial class GameServer
 			await SendAsync(stream, s, 0, 13, Packets.ItemContainer13(7u), "dungeon-item13-c7");
 			await SendAsync(stream, s, 0, 13, Packets.ItemContainer13(31u), "dungeon-item13-c31");
 			await SendAsync(stream, s, 0, 13, MedalInventory(s.Selected), "dungeon-item13-c38");
-			await SendAsync(stream, s, 0, 13, TalismanInventory(s.Selected), "dungeon-item13-c46");
-            foreach(var wt in CharStore.GetWornTalismans(s.Selected))await SendAsync(stream,s,0,14,TalismanWorn14(wt),"dungeon-talisman-worn14");
+			await SendDungeonGearAsync(stream, s);
 			await SendCompassesAsync(stream, s);
 			await SendAsync(stream, s, 0, 205, ExpertJobs.Info(s.Selected), "dungeon-205");
 			await SendAsync(stream, s, 0, 537, S100LogBytes.Town537_0.ToArray(), "dungeon-537-0");
@@ -5177,7 +5180,13 @@ public sealed partial class GameServer
 		case 670:
 		case 696:
 
-			// Raid ops (shared S4 raid protocol): Ozma (kind 8) and Prey (kind 9).
+			if (op == 669 && ModernRun(s) == null &&
+                (body.Length != 4 || !await RestoreRaidSeatAsync(s, BitConverter.ToUInt32(body, 0))))
+            {
+                await SendAsync(stream, s, 1, op, Packets.Fail(20), "raid-rejoin-denied669");
+                break;
+            }
+            // Raid ops (shared S4 raid protocol): Ozma (kind 8) and Prey (kind 9).
 			// In-run ops route by active run; op 667 creation routes by channel
 			// (Ozma channel 109 -> Ozma, otherwise Prey if the player holds the
 			// Prey ticket — the client only sends 667 from a raid channel UI).

@@ -55,6 +55,20 @@ public sealed class PartyHub
 		}
 	}
 
+    internal bool RestoreSeat(uint partyId, string account, uint charId, Dictionary<int,int> order)
+    {
+        lock (_gate)
+        {
+            if (!_parties.TryGetValue(partyId, out var list) || list.Count is 0 or >= 4 ||
+                !order.TryGetValue((int)charId, out int position) ||
+                list.Any(m => m.Account == account || m.CharId == charId || !order.ContainsKey((int)m.CharId)))
+                return false;
+            int next = list.FindIndex(m => order[(int)m.CharId] > position);
+            list.Insert(next < 0 ? list.Count : next, (account, charId));
+            return true;
+        }
+    }
+
 	public List<(string, uint)> Leave(uint partyId, string account)
 	{
 		lock (_gate)

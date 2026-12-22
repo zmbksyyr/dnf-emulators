@@ -141,25 +141,13 @@ public sealed partial class GameServer
                     return true;
                 }
             }
-            var rows = new CharRow[party.Length];
-            for (int i = 0; i < party.Length; i++)
-            {
-                var paid = _store.SpendPreyTicket(party[i].Selected, CosmoFiendWarRun.EntryCostItem, CosmoFiendWarRun.EntryCostCount);
-                if (paid == null)
-                {
-                    await SendAsync(stream, s, 1, ackOp, Packets.Fail(22), "cosmofiend-start-spend667");
-                    return true;
-                }
-                var entered = _store.RecordCosmoFiendEntry(paid, now, out bool granted);
-                if (entered == null || !granted)
-                {
-                    await SendAsync(stream, s, 1, ackOp, Packets.Fail(22), "cosmofiend-start-entry667");
-                    return true;
-                }
-                rows[i] = entered;
+            var rows = _store.StartRaidParty(party.Select(p => p.Selected).ToArray(), 12, now);
+            if (rows == null) {
+                await SendAsync(stream, s, 1, ackOp, Packets.Fail(22), "cosmofiend-start-entry667");
+                return true;
             }
             var run = new CosmoFiendWarRun((uint)s.Selected.Id, now);
-            run.Link.Start(party);
+            run.Link.Start(party, _parties);
             for (int i = 0; i < party.Length; i++)
             {
                 party[i].CosmoFiend = run;
