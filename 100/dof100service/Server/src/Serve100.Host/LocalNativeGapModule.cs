@@ -52,6 +52,8 @@ public static class LocalNativeGapModule
         {
             if(body.Length<8)throw new ProtocolException("Title quest report requires quest and count");
         }));
+        // 531 字节，末尾是最后一格的技能，常为 0。
+        BodyProbes.Register(SquadSaveOpcode,new ParseBodyProbe(body=>LocalRaidSquadPackets.Read(body)));
         foreach(var (op,handler) in extra)
         {
             RouteKey key=new(TransportKind.Game,PacketDirection.ClientToServer,1,op);

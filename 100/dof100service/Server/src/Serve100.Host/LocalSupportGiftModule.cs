@@ -70,7 +70,7 @@ internal static class LocalSupportGiftModule
             PacketDirection.ServerToClient,cls,op,packet.Sequence,payload),token);
     }
 
-    /// <summary>C1758 动作 0（成品服 20261222-012611 #170..#172）：引导已看过，S1758 01 + N1807 第 16 字节置 1。</summary>
+    /// <summary>C1758 动作 13（成品服 20261222-012611 #170..#172）：引导已看过，S1758 01 + N1807 第 16 字节置 1。</summary>
     internal static async ValueTask<RouteResult> CompleteTutorial(WirePacket packet,RouteContext context,CancellationToken token)
     {
         var result=await context.Session.SubmitAsync(new LocalSupportCommand(false,Tutorial:true),token);

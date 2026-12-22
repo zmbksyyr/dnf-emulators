@@ -923,6 +923,9 @@ internal static class NativePaddedRequestTests
             var title=Hex("84190000020000000000000000000000");
             Check.Equal(5,FirstCandidateBodyLength(409,title));
             Selected(409,title,title[..8]);
+            // 012611 #667：精锐编成 531 字节补到 532，最后一格技能全 0。
+            var squad=new byte[532];squad[13]=2;squad[15]=1;squad[19]=1;
+            Selected(1718,squad,squad[..531]);
             var burning=Hex("0100000000000000");
             Check.Equal(1,FirstCandidateBodyLength(LocalBurningFatigueModule.RequestOpcode,burning));
             Selected(LocalBurningFatigueModule.RequestOpcode,burning,burning);
