@@ -185,6 +185,15 @@ public static class LocalCommerceModule
                     await Bag();break;
                 case LocalEquipmentRepairCommand repair:
                     await Ack(LocalEquipmentRepairPackets.Repaired(checked((uint)assets.Gold),repair.List,repair.Slot));
+                    if(repair.Npc!=ushort.MaxValue)
+                    {
+                        var target=LocalItemRules.All(assets).Single(row=>row.Location==repair.List && row.Slot==repair.Slot);
+                        var tool=assets.Items.SingleOrDefault(row=>row.Location==0 && row.Slot==repair.Npc);
+                        await Notice(14,repair.List==3?LocalAssetsPackets.OrdinaryWornUpdate(repair.Slot,View(target))
+                            :LocalAssetsPackets.OrdinaryBagUpdate(null,[View(target)]));
+                        await Notice(14,LocalAssetsPackets.OrdinaryBagDelta(null,tool is null?[]:[View(tool)],tool is null?[repair.Npc]:[]));
+                        break;
+                    }
                     await Bag();
                     await Notice(14,LocalAssetsPackets.OrdinaryWornSet(assets.Worn.Select(View).ToArray()));break;
                 case LocalAvatarBoxCommand box:

@@ -143,18 +143,24 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
             && LocalDungeonNavigation.OrderedRooms(run.Definition!).Contains(deathRoom);
         try
         {
-            var dungeonRoom=town||oculusScene||deathCoin?null:LocalDungeonCommerceRules.CurrentRoom(account,run,recovery);
-            if(!town && !deathCoin && ((!oculusScene&&dungeonRoom is null)
+            ILocalCommerceCatalog repairCatalog=catalog;
+            bool tool=commerce is LocalEquipmentRepairCommand {Npc:not ushort.MaxValue};
+            var dungeonRoom=town||oculusScene||deathCoin||tool?null:LocalDungeonCommerceRules.CurrentRoom(account,run,recovery);
+            if(!town && !deathCoin && !tool && ((!oculusScene&&dungeonRoom is null)
                 ||commerce is not (LocalNpcBuyCommand or LocalSellCommand)&&!(oculusScene&&commerce is LocalEquipmentRepairCommand)))
                 return Failure(LocalCommerceStatus.Rejected,"Commerce requires a ready town or qualified dungeon merchant",commerce is LocalCashBuyCommand?(ushort)20:(ushort)4);
-            if(!oculusScene&&commerce is LocalEquipmentRepairCommand && (run is not null && run.Current(account) && run.Phase!=LocalDungeonPhase.Idle
+            if(!tool&&!oculusScene&&commerce is LocalEquipmentRepairCommand && (run is not null && run.Current(account) && run.Phase!=LocalDungeonPhase.Idle
                 || recovery is not null && recovery.Current(account)))
                 return Failure(LocalCommerceStatus.Rejected,"Equipment repair is unavailable during dungeon selection or town recovery",0);
             if(commerce is LocalEquipmentRepairCommand repairInput)
-            {LocalEquipmentRepairRules.RequireRequest(repairInput);if(!oculusScene)catalog.RequireRepair(account.Selected!,repairInput.Npc);}
+            {
+                LocalEquipmentRepairRules.RequireRequest(repairInput);
+                if(tool)repairCatalog=new LocalRepairToolCatalog(catalog,repairInput,account,run,recovery,
+                    context.Snapshot.Get<LocalDungeonSettlementState>());
+                else if(!oculusScene)catalog.RequireRepair(account.Selected!,repairInput.Npc);
+            }
             var before=await store.ReadAssetsAsync(account,token);token.ThrowIfCancellationRequested();LocalAssetsRules.Validate(before,account);
-            ILocalCommerceCatalog repairCatalog=catalog;
-            if(oculusScene&&!deathCoin)
+            if(oculusScene&&!deathCoin&&!tool)
             {
                 dungeonRoom=LocalOculusCommerceRules.RequireRoom(account,before,context.Snapshot.Get<LocalChannelState>(),
                     context.Snapshot.Get<LocalOculusState>(),run,recovery,
@@ -173,7 +179,8 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                     throw new InvalidDataException("Oculus merchant differs from this admitted mode's NPC resource");
                 catalog.RequireDungeonShop(account.Selected!,run!.Definition!,dungeonRoom,npc,shop);
             }
-            string scene=deathCoin?$"death-coin:{account.OwnerGuid:N}:{account.Epoch}:{account.Selected!.Id}:{run!.RunId:N}:{run.DeathCycle}"
+            string scene=tool?"repair-tool:"+LocalPotionRules.Scene(account,run)
+                :deathCoin?$"death-coin:{account.OwnerGuid:N}:{account.Epoch}:{account.Selected!.Id}:{run!.RunId:N}:{run.DeathCycle}"
                 :dungeonRoom is null?$"town:{account.OwnerGuid:N}:{account.Epoch}:{account.Selected!.Id}:{account.Selected.Town}:{account.Selected.Area}"
                 :$"dungeon:{account.OwnerGuid:N}:{account.Epoch}:{account.Selected!.Id}:{run!.RunId:N}:{run.Definition!.Id}:{run.Definition.MazeIndex}:{dungeonRoom.X}:{dungeonRoom.Y}:{dungeonRoom.MapId}:{run.Definition.ResourceHash}";
             // Default ImmutableArray cannot be serialized. Reject malformed public commands before freezing their request.

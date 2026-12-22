@@ -107,7 +107,13 @@ internal static class AutomaticRepairTests
     private static Task Actual()
     {
         using var config=EffectiveConfiguration.Load(Program.Root);using var provider=new PvfResourceProvider(config.PvfPath,config.ClientProfilePath);
-        var c=new LocalCommerceCatalog(provider);c.Prepare();
+        var c=new LocalCommerceCatalog(provider);var strict=ResourcePins.Strict;
+        try
+        {
+            ResourcePins.Strict=!string.Equals(config.Settings["Resources:StrictContentPins"],"false",StringComparison.OrdinalIgnoreCase);
+            c.Prepare();
+        }
+        finally{ResourcePins.Strict=strict;}
         var character=new LocalCharacter(1,0,"auto",0,100,0,0,new(ImmutableDictionary<string,long>.Empty),38,0,0,0,0,0,"");
         var offer=c.ResolveCash(character,100817);LocalPremiumRules.RequireOffer(offer);
         Check.Equal(200u,offer.Cera);Check.Equal((byte)106,offer.Premium!.Type);Check.Equal(604800u,offer.Premium.Seconds);
@@ -115,6 +121,8 @@ internal static class AutomaticRepairTests
         Check.Bytes(LocalFatePackets.EventVisibility108(new ushort[]{4171,2520,2554}),LocalFatePackets.EventVisibility108(LocalServerActivities.Current));
         Check.Throws<InvalidDataException>(()=>LocalServerActivities.InactivePurchaseMileage(2,[4171,266]));
         Check.Throws<ProtocolException>(()=>LocalFatePackets.EventVisibility108(new ushort[]{4171,266}));
-        Check.Throws<InvalidDataException>(()=>c.ResolveCash(character,100538));return Task.CompletedTask;
+        // SKU 100538 is now registered, but it must remain slot 5, not automatic repair.
+        Check.True(LocalFreeStaminaService.Matches(c.ResolveCash(character,100538)));
+        return Task.CompletedTask;
     }
 }

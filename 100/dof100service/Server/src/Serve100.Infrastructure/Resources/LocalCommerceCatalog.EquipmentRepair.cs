@@ -7,6 +7,9 @@ public sealed partial class LocalCommerceCatalog
 {
     private readonly HashSet<uint> _repairNpcs=[];
     private readonly Dictionary<uint,LocalEquipmentRepairDefinition> _repairItems=[];
+    // Late GM/mail sources are checked during planning. Both entries (including
+    // unsupported definitions) stay resident for the writer's second check.
+    private readonly ResourceReadCache<uint,LocalItemTemplate?> _repairTools=new(2,2,1,static _=>1);
     private bool _repairRatePrepared;
     private float? _repairRate;
     private bool _craftedRepairPrepared,_craftedRepair;
@@ -15,7 +18,7 @@ public sealed partial class LocalCommerceCatalog
         Ready();
         // ItemShop clears the coupon/repair-item inventory source to -1.
         // Neither a positive inventory slot nor a truncated NPC ID authorizes it.
-        if(sourceContext!=ushort.MaxValue)throw new InvalidDataException("Repair-item sources are unsupported");
+        if(sourceContext!=ushort.MaxValue)throw new InvalidDataException("NPC repair requires the default item source");
         if(_townScenes is not null && _repairNpcs.Any(placed=>_townScenes.HasNpc(character,placed)
             && _merchantNpcs.Contains(placed) && _visibility!.Allows(character,placed)))return;
         throw new InvalidDataException("Default repair has no visible admitted merchant in the current area/story phase");
@@ -25,6 +28,37 @@ public sealed partial class LocalCommerceCatalog
         Ready();
         if(_repairItems.TryGetValue(template,out var repair))return repair;
         return !_preheatedItems.Contains(template)&&_resources.TryResolve("equipment",template)!=null?LateItem(template)?.Repair:null;
+    }
+    public bool IsRepairTool(LocalItemTemplate template)
+    {
+        Ready();
+        uint id=template.TemplateId;
+        if(id is not (LocalEquipmentRepairRules.RepairTool or LocalEquipmentRepairRules.LostLandTool)
+            || template.Kind!=LocalItemKind.Stackable)return false;
+        try
+        {
+            var source=_repairTools.Get(id,()=>ReadRepairTool(id));
+            // PvfGiftItem identifies the acquisition path, not a use permission.
+            return source is not null && template==(source with {PvfGiftItem=template.PvfGiftItem});
+        }
+        catch(IOException ex){throw new InvalidDataException("Repair tool resource is unavailable",ex);}
+    }
+    private LocalItemTemplate? ReadRepairTool(uint id)
+    {
+        try
+        {
+            if(_resources.TryResolve("stackable",id) is not {} path)return null;
+            string text=_resources.Text(path);
+            var script=new GiftResourceScript(text);
+            bool restricted=id==LocalEquipmentRepairRules.LostLandTool;
+            if(script.Section("stackable type")!="`[etc]` 1" || script.Section("action type")!="`[repair coupon]`"
+                || script.Section("action usable dungeon")!=(restricted?LocalEquipmentRepairRules.LostLandDungeon.ToString(CultureInfo.InvariantCulture):"")
+                || script.Section("action usable place")!=(restricted?"`[dungeon]`":""))return null;
+            // Match the frozen instance created by native-save import and GM
+            // grants. Its resource hash must belong to this catalog's PVF.
+            return LocalPvfItemTemplates.ParseGm(id,false,text,_resources.Hash(path));
+        }
+        catch(InvalidDataException){return null;}
     }
     private LocalEquipmentRepairDefinition? ParseEquipmentRepair(uint id,string path,string text)
     {
