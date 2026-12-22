@@ -174,6 +174,15 @@ internal static partial class Client110FriendTests
         requests = new MySqlStateStore(lease);
         Check.Equal("kept", (await requests.ReadAsync(sender, default)).Friends.Single().Memo);
         Check.Equal("mine", (await requests.ReadAsync(target, default)).Friends.Single().Memo);
+
+        // A delayed departure cannot modify the timestamp of a replacement friendship.
+        var friend = saved.First.Friends.Single();
+        Check.True(friend.FriendshipId != Guid.Empty);
+        await requests.TouchLastSeenAsync(target, sender, Guid.Empty, now + 100, default);
+        await requests.TouchLastSeenAsync(target, sender, friend.FriendshipId, now + 5, default);
+        await database.Factory.ClearPoolAsync();
+        requests = new MySqlStateStore(lease);
+        Check.Equal(friend with { LastSeenUnix = now + 5 }, (await requests.ReadAsync(target, default)).Friends.Single());
     }
 
     private static async Task MySqlPersistenceAsync()

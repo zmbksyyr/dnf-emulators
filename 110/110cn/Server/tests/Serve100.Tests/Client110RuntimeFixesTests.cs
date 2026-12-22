@@ -17,6 +17,7 @@ public static class Client110RuntimeFixesTests
             CodecTrimsLiveCapturedC283C469C684AndPreservesInvalidShapes);
         yield return ("110CN bridge routes observe C283/C469 silently and handle C684 name check while keeping 100-cap C692",
             BridgeRoutesObserveC283C469AndHandleC684NameCheckWhileKeeping100CapC692);
+        yield return ("110CN C197 growth effects update N343 and actor Mode0 for self, peers and relog", GrowthEffectAsync);
         yield return ("110CN C197 506B game options persist across restart, ignore all-zero, defer quick-chat restore and stay isolated from 100-cap 372B",
             Client110GameOptions506BPersistAcrossRestartAndStayIsolatedFrom100Cap372B);
         yield return ("110CN options schema defines isolated 506B table under format version 10 without changing 100-cap 372B column",
@@ -49,7 +50,7 @@ public static class Client110RuntimeFixesTests
             Client110PetHatchAndSkinCloneTransform2158);
         yield return ("110CN C26 disassembly admits valid PVF disassembler NPCs across special lobbies, preheats 105/110 drops on demand and falls back safely",
             Client110DisassemblyNpcAndOnDemandRecipe);
-        yield return ("110CN C1421 buff registration trims 8B AES padding, maps 110CN NoList=50 for skill select/unregister and restores N1360 after 110CN Mode1 rebuild",
+        yield return ("110CN C1421 buff registration trims 8B AES padding, maps 110CN NoList=50 for skill select/unregister and restores BUFF after Mode1 and same-slot inventory refresh",
             Client110BuffRegistration1421AndMode1Projection);
         yield return ("110CN story layer transitions accept empty/nonblocking-first base rooms, keep blocking-layer boss rooms open and honor ScriptedEntry",
             Client110StoryLayerTransitionsAndEmptyBossBase);
@@ -249,6 +250,85 @@ public static class Client110RuntimeFixesTests
             Check.Equal((ushort)692, freeReply692.Opcode);
             Check.Bytes([1], freeReply692.Body);
         }
+    }
+
+    private static async Task GrowthEffectAsync()
+    {
+        var store = new InMemoryRuntimeStore();
+        // Use the public town. Area 38/1 is a private room and must not broadcast.
+        var actor = new LocalCharacter(14, 0, "Effect", 0, 110, 1, 1, MinimalFullStats(), 38, 0, 561, 234, 5, 0, "")
+        {
+            Gameplay = LocalGameplayProfile.Empty with
+            {
+                Initialized = true,
+                Progression = LocalProgressionState.Empty with { GrowType = 0x33, Hp = 10000, Mp = 5000 }
+            }
+        };
+        store.SeedCharacter(actor);
+        var view = LocalEntryModule.View(actor);
+        byte[] options = new byte[506];
+        Check.Equal((byte)7, Client110PreferencePackets.GrowthEffectFlags(options, 0x33));
+        options[0] = 1;
+        options[2] = 3;
+        Check.Equal((byte)0x25, Client110PreferencePackets.GrowthEffectFlags(options, 0x23));
+        Check.Equal((byte)7, Client110PreferencePackets.GrowthEffectFlags(options, 0x13));
+        Check.Equal((byte)5, Client110PreferencePackets.GrowthEffectFlags(options, 0));
+        options[3] = 1;
+        Check.Equal((byte)7, Client110PreferencePackets.GrowthEffectFlags(options, 0x33));
+        options[3] = 0;
+        byte[] Save() => new PacketWriter(510).U32(506).Raw(options).Bytes();
+        var other = new InMemoryRuntimeStore();
+        other.SeedCharacter(actor with { Id = 15, Name = "Viewer" });
+        await using var viewer = new EntryHarness(other, client110Bridge: true);
+        async Task EnterTown(EntryHarness harness)
+        {
+            await harness.LoginAndOpenRosterAsync();
+            await harness.DispatchAsync(4, [0, 0]);
+            await harness.Session.SubmitAsync(new LocalTownSyncCommand(), CancellationToken.None);
+            await harness.Session.SubmitAsync(new LocalTownSyncCommand(), CancellationToken.None);
+            Check.True(LocalPartyIdentity.Capture(harness.Session, 19) != null);
+        }
+        await EnterTown(viewer);
+        var received = new List<WirePacket>();
+        var peer = viewer.Context with { TrySendBatch = (frames, current) =>
+        {
+            Check.True(current());
+            received.Add(PacketCodec.Decode(frames.Single(), TransportKind.Game, PacketDirection.ServerToClient));
+            return true;
+        }};
+        await using (var h = new EntryHarness(store, client110Bridge: true))
+        {
+            await EnterTown(h);
+            var context = h.Context with { OnlinePeers = () => [peer, peer with { ChannelId = 18 }] };
+            Check.True(h.Session.Snapshot.Get<LocalAccountSnapshot>()?.Selected?.Id == 14);
+            var initial = LocalActorProjection.Mode0(h.Context, view);
+            Check.Equal((byte)7, initial[^34]);
+            foreach ((byte stage, byte flags) in new (byte,byte)[] { (3,0x45), (0,5), (1,7), (2,0x25), (3,0x45), (0,5) })
+            {
+                options[2] = stage;
+                h.Sent.Clear();
+                received.Clear();
+                Check.Equal("LocalEntryOptionsSaved", (await h.DispatchAsync(197, Save(), context)).Outcome);
+                Check.Bytes([14, 0, flags], h.Sent.Single(p => p.Class == 0 && p.Opcode == 343).Body);
+                Check.Bytes([14, 0, flags], received.Single(p => p.Class == 0 && p.Opcode == 343).Body);
+                Check.Bytes(options, store.Account.Client110GameOptions.ToArray());
+                initial[^34] = flags;
+                Check.Bytes(initial, LocalActorProjection.Mode0(h.Context, view));
+                Check.Equal(flags, LocalActorProjection.Mode0(viewer.Context, h.Session.Snapshot, view)[^34]);
+                Check.Equal(flags, LocalActorProjection.Client110Mode0(viewer.Context, h.Session.Snapshot, view)[^34]);
+                Check.Equal((byte)7, LocalActorProjection.Mode0(h.Context, view with { Id = 15 })[^34]);
+            }
+            h.Sent.Clear();
+            options[10] = 1;
+            await h.DispatchAsync(197, Save());
+            Array.Clear(options);
+            await h.DispatchAsync(197, Save());
+            Check.True(!h.Sent.Any(p => p.Opcode == 343));
+        }
+        await using var again = new EntryHarness(store, client110Bridge: true);
+        await again.LoginAndOpenRosterAsync();
+        await again.DispatchAsync(4, [0, 0]);
+        Check.Equal((byte)5, LocalActorProjection.Mode0(again.Context, view)[^34]);
     }
 
     private static async Task Client110GameOptions506BPersistAcrossRestartAndStayIsolatedFrom100Cap372B()
@@ -1729,13 +1809,13 @@ public static class Client110RuntimeFixesTests
             await DispatchAsync(8, [255, 255, 2]);
         }
 
-        public async Task<RouteResult> DispatchAsync(ushort opcode, byte[] body)
+        public async Task<RouteResult> DispatchAsync(ushort opcode, byte[] body, RouteContext? context = null)
         {
             var key = new RouteKey(TransportKind.Game, PacketDirection.ClientToServer, 1, opcode);
             Check.True(_registry.TryGet(key, out var handler), $"Route op={opcode} must be registered");
             byte[] raw = PacketCodec.EncodeGame(PacketDirection.ClientToServer, 1, opcode, _seq++, body);
             var packet = PacketCodec.Decode(raw, TransportKind.Game, PacketDirection.ClientToServer);
-            return await handler.HandleAsync(packet, Context, CancellationToken.None);
+            return await handler.HandleAsync(packet, context ?? Context, CancellationToken.None);
         }
 
         public async ValueTask DisposeAsync()
@@ -2735,8 +2815,26 @@ public static class Client110RuntimeFixesTests
             await rc.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient, 0, 2, pkt.Sequence, Client110EntryPackets.Mode1(view)), ct);
             return new("Client110Mode1Emitted");
         });
+        // The bag-target C907 path sends the same full N13 on both sides of the ACK.
+        var item = LocalAssetsModule.ItemView(source);
+        var bag = Client110AssetsPackets.Bag(0, [item]);
+        var inventoryRoute = new DelegateFrameHandler(async (pkt, rc, ct) =>
+        {
+            if (pkt.Opcode == 907)
+            {
+                await rc.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient, 0, 13, pkt.Sequence, bag), ct);
+                await rc.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient, 1, 907, pkt.Sequence, [1]), ct);
+                await rc.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient, 0, 13, pkt.Sequence, bag), ct);
+            }
+            else
+                await rc.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient, 0, pkt.Opcode, pkt.Sequence, pkt.Body), ct);
+            return new("InventoryEmitted");
+        });
         var wrappedRoutes = LocalBuffRegistrationModule.Routes(
-            [new(new(TransportKind.Game, PacketDirection.ClientToServer, 1, 16), mode1Route)],
+            [new(new(TransportKind.Game, PacketDirection.ClientToServer, 1, 16), mode1Route),
+             new(new(TransportKind.Game, PacketDirection.ClientToServer, 1, 907), inventoryRoute),
+             new(new(TransportKind.Game, PacketDirection.ClientToServer, 1, 13), inventoryRoute),
+             new(new(TransportKind.Game, PacketDirection.ClientToServer, 1, 14), inventoryRoute)],
             () => DateTimeOffset.FromUnixTimeSeconds(1)).ToDictionary(kv => kv.Key, kv => kv.Value);
 
         // Register weapon first with Skill=0 (matches real 110CN client clicking equipment before selecting buff skill)
@@ -2746,6 +2844,14 @@ public static class Client110RuntimeFixesTests
         Check.Equal("LocalBuffRegistrationAccepted", equipRes.Outcome);
         Check.Equal((ushort)0, nativeView.Skill);
         Check.Equal(((byte)0, source.Slot), nativeView.Items[12]);
+
+        // Refreshing a registered item cannot select a skill on the player's behalf.
+        sentFrames.Clear();
+        var bagPkt = PacketCodec.Decode(PacketCodec.EncodeGame(PacketDirection.ClientToServer, 1, 13, 1, bag),
+            TransportKind.Game, PacketDirection.ClientToServer);
+        await wrappedRoutes[new(TransportKind.Game, PacketDirection.ClientToServer, 1, 13)].HandleAsync(bagPkt, ctx110, default);
+        Check.Equal(1, sentFrames.Count);
+        Check.Equal((ushort)0, nativeView.Skill);
 
         // Select buff skill using real 110CN sentinel List=50 (Part=38, Slot=65535); empty slots in N1361 must carry List=50
         sentFrames.Clear();
@@ -2759,7 +2865,7 @@ public static class Client110RuntimeFixesTests
         var n1361 = sentFrames.Last(p => p is { Class: 0, Opcode: 1361 });
         Check.Equal(LocalBuffRegistrationPackets.Client110NoList, n1361.Body[2 + 1 + 13 * 5 + 2]);
 
-        // Emit 110CN Mode1 (61B header, actor id at offset 66) -> ObserveActor MUST detect rebuild and emit N1360 with List=50 on empty slots
+        // Emit 110CN Mode1 (61B header, actor id at offset 66) -> ObserveProjection MUST detect rebuild and emit N1360 with List=50 on empty slots
         sentFrames.Clear();
         var rebuildPkt = PacketCodec.Decode(PacketCodec.EncodeGame(PacketDirection.ClientToServer, 1, 16, 3, []), TransportKind.Game, PacketDirection.ClientToServer);
         await wrappedRoutes[new(TransportKind.Game, PacketDirection.ClientToServer, 1, 16)].HandleAsync(rebuildPkt, ctx110, default);
@@ -2767,6 +2873,36 @@ public static class Client110RuntimeFixesTests
         var n1360 = sentFrames.Single(p => p is { Class: 0, Opcode: 1360 });
         Check.Equal(LocalBuffRegistrationPackets.Client110NoList, n1360.Body[1 + 13 * 5 + 2]);
         Check.Equal(((byte)0, source.Slot), nativeView.Items[12]);
+
+        // No change to owner, revision, UID, list or slot. Restore once *after* the last
+        // inventory packet. Sending the saved skill alone would toggle it off.
+        async Task Refresh(ushort opcode, byte[] body, bool expectRestore)
+        {
+            sentFrames.Clear();
+            var pkt = PacketCodec.Decode(PacketCodec.EncodeGame(PacketDirection.ClientToServer, 1, opcode, 5, body),
+                TransportKind.Game, PacketDirection.ClientToServer);
+            await wrappedRoutes[new(TransportKind.Game, PacketDirection.ClientToServer, 1, opcode)].HandleAsync(pkt, ctx110, default);
+            int replies = opcode == 907 ? 3 : 1;
+            Check.Equal(replies + (expectRestore ? 2 : 0), sentFrames.Count);
+            if (expectRestore)
+            {
+                Check.True(sentFrames[^2] is { Class: 0, Opcode: 1361, Sequence: 5 });
+                Check.True(sentFrames[^1] is { Class: 0, Opcode: 1361, Sequence: 5 });
+                Check.Equal((ushort)0, BinaryPrimitives.ReadUInt16LittleEndian(sentFrames[^2].Body));
+                Check.Bytes(n1361.Body, sentFrames[^1].Body);
+            }
+            Check.Equal((ushort)12, nativeView.Skill);
+            Check.Equal(((byte)0, source.Slot), nativeView.Items[12]);
+        }
+        var avatarRows = Client110FestivalItemsPackets.AvatarWorn188(
+            [new LocalSpecialItemView(1, 777, 1, 0, new byte[153], new LocalAvatarWireDetail([], [], 0))]);
+        Check.True(Client110AssetsPackets.RefreshesSlot(14, avatarRows, 3, 11));
+        Check.True(!Client110AssetsPackets.RefreshesSlot(14, avatarRows, 3, 12));
+        await Refresh(907, [], true);
+        await Refresh(13, Client110AssetsPackets.Cargo(2, 24, []), false);
+        await Refresh(14, Client110AssetsPackets.OrdinaryBagDelta(0, [item with { Slot = 33 }]), false);
+        await Refresh(14, Client110AssetsPackets.OrdinaryBagDelta(0, [item with { Slot = 33 }, item]), true);
+        await Refresh(13, bag, true);
 
         // Unregister weapon using 110CN sentinel List=50, Slot=65535 -> must remove part 12 cleanly
         sentFrames.Clear();
@@ -7082,8 +7218,10 @@ public static class Client110RuntimeFixesTests
         Check.True(selfSent.Any(f => f.Class == 1 && f.Opcode == 462 && f.Body.Length == 1 && f.Body[0] == 1));
         Check.True(selfSent.Any(f => f.Class == 0 && f.Opcode == 2), "Arriving player must receive target town peer N2 Mode0");
         Check.True(oldPeer.Queued.Any(f => f.Class == 0 && f.Opcode == 23), "Old town peer must receive N23 area departure");
-        Check.True(targetPeer.Queued.Any(f => f.Class == 0 && f.Opcode == 2) && targetPeer.Queued.Any(f => f.Class == 0 && f.Opcode == 24),
-            "Target town peer must receive arriving player N2 Mode0 + N24 Town");
+        Check.True(targetPeer.Queued.Any(f => f.Class == 0 && f.Opcode == 2)
+            && targetPeer.Queued.Any(f => f.Class == 0 && f.Opcode == 23)
+            && targetPeer.Queued.All(f => f.Class != 0 || f.Opcode != 24),
+            "Target town peer must receive arriving player N2 Mode0 + N23 Area without N24 Town");
 
         // 3) 真实 110CN PVF 验证：异性职业 /at_avatar/aura/ 与全职业个人移动光环全部加载，群体召唤光环不误授个人移动
         string pvf110 = @"C:\Games\110CN\110CN\Script.pvf";

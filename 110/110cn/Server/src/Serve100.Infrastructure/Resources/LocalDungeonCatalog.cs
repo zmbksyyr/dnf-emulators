@@ -89,7 +89,6 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
     private Snapshot? _snapshot;
     public LocalRubyResources? RubyResources=>Current().Ruby.FirstOrDefault()?.RubyResources;
     internal sealed record SelectorRow(uint Dungeon,int Quest,bool InProgress,bool ExplicitClear=false);
-    private static readonly ImmutableHashSet<ushort> UnsupportedAdventureQuests=[7939,7940];
     // These 110CN DGN files carry both the existing owner and additional
     // worldmap-selected quest mazes. Each quest maze keeps its own connection.
     private static bool Client110SharedQuestDungeon(uint id)=>id is 291100434 or 100000006 or 100000156 or 100003395;
@@ -314,9 +313,7 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
         if(gate!=2||!Current().Gran.TryGetValue(id,out var rows))return null;
         if(eligibleQuests.IsDefault||questHint!=0&&(questHint>ushort.MaxValue||!eligibleQuests.Contains((ushort)questHint)))
             throw new InvalidDataException("Quest maze selection has no current server-qualified quest");
-        if(questHint!=0&&UnsupportedAdventureQuests.Contains((ushort)questHint))
-            throw new InvalidDataException("The optional adventure quest maze is not supported");
-        var candidates=(questHint==0?eligibleQuests:eligibleQuests.Prepend((ushort)questHint)).Distinct().Where(q=>!UnsupportedAdventureQuests.Contains(q));
+        var candidates=(questHint==0?eligibleQuests:eligibleQuests.Prepend((ushort)questHint)).Distinct();
         foreach(ushort quest in candidates)
         {var branch=rows.FirstOrDefault(d=>d.QuestConnections.Contains(quest));if(branch is not null)return character.Level>=branch.MinimumLevel?branch:null;}
         return Get(gate,id,character.Level);
@@ -381,7 +378,7 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
                 for(int maze=0;maze<mazes.Length;maze++)
                 {
                     var connections=QuestConnections(mazes[maze]);
-                    if(connections.IsEmpty&&ordinaryAdded||!connections.IsEmpty&&connections.All(UnsupportedAdventureQuests.Contains))continue;
+                    if(connections.IsEmpty&&ordinaryAdded)continue;
                     var parsed=ParseDefinition(id,text,map=>maps.Entries.TryGetValue(map,out var mapPath)
                         ?resources.ReadText(mapPath,scriptBudget):throw new InvalidDataException("Dungeon room resource is missing"),
                         code=>monsters.Entries.ContainsKey(code),maze,objectTypes:objectTypes.Lookup,isClient110:isClient110)!;
@@ -1448,11 +1445,27 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
                     string layerText=readMap(value);
                     hash.AppendData(BitConverter.GetBytes(value));hash.AppendData(SHA256.HashData(Encoding.UTF8.GetBytes(layerText)));
                     var parsedLayerActors=TryParseCombatLayerActors(layerText,knownMonster,objectTypes,basis);
+                    var parsedLayerCompanions=ImmutableArray<LocalDungeonCompanion>.Empty;
+                    // 分层战斗图可能只有敌对 AIC、没有 [monster] 行。王的书库冒险任务
+                    // 7903 的秘密房间 655567 就是这种形状：Boss 是 [ai character]
+                    // 6111 `[monster]` `[boss]`。只读 [monster] 会把战斗层当成空演出层，
+                    // 加载后既不生成 6111，也不写入 655567 清房事实。
+                    // 已有 [monster] 真 Boss 的层保持原解析，避免改写其他副本的演员表。
+                    if(mainline&&knownAic is not null
+                        &&!parsedLayerActors.Any(actor=>actor is {Type:3,BlocksRoom:true,Dummy:false})
+                        &&Match(layerText,@"^\[ai character\]").Success)
+                    {
+                        var layerActorBuilder=parsedLayerActors.ToBuilder();
+                        parsedLayerCompanions=MainlineCompanions(layerText,basis,layerActorBuilder,knownAic,isClient110);
+                        parsedLayerActors=layerActorBuilder.ToImmutable();
+                    }
                     bool baseHasRealBoss=actors.Any(actor=>actor is {Type:3,BlocksRoom:true,Dummy:false});
                     bool layerHasRealBoss=parsedLayerActors.Any(actor=>actor is {Type:3,BlocksRoom:true,Dummy:false});
-                    var layerActors=(!baseHasRealBoss&&layerHasRealBoss)?parsedLayerActors:ImmutableArray<LocalDungeonMonster>.Empty;
+                    bool promoteCombatLayer=!baseHasRealBoss&&layerHasRealBoss;
+                    var layerActors=promoteCombatLayer?parsedLayerActors:ImmutableArray<LocalDungeonMonster>.Empty;
                     cinematic=new(Width(x),Width(y),value,layerActors,0)
-                        {PassiveObjectCodes=PassiveObjects(layerText,allowZero:mainline),NpcTemplates=UnconditionalNpcs(layerText)};
+                        {Companions=promoteCombatLayer?parsedLayerCompanions:[],
+                            PassiveObjectCodes=PassiveObjects(layerText,allowZero:mainline),NpcTemplates=UnconditionalNpcs(layerText)};
                     aliases=aliases.Remove(value);
                     startIdx=1;
                 }

@@ -65,6 +65,9 @@ public interface IClient110AccountFriendStore
 {
     Task<Client110AccountFriendState> ReadAsync(string account, CancellationToken token);
     Task<(string Account, string AdventureName)?> FindByAdventureNameAsync(string adventureName, CancellationToken token);
+    // Server-side departure only. It cannot change a peer's memo, groups or requests.
+    Task<Client110AccountFriendState> TouchLastSeenAsync(
+        string account, string departed, Guid friendshipId, long nowUnix, CancellationToken token);
     Task<Client110AccountFriendState> MutateSingleAsync(
         Client110AccountFriendWriter writer,
         Func<Client110AccountFriendState, Client110AccountFriendState> mutate,
@@ -102,6 +105,19 @@ public sealed class InMemoryClient110AccountFriendStore : IClient110AccountFrien
         return Task.FromResult(_adventureIndex.TryGetValue(adventureName.Trim(), out var found)
             ? ((string Account, string AdventureName)?)found
             : null);
+    }
+
+    public Task<Client110AccountFriendState> TouchLastSeenAsync(
+        string account, string departed, Guid friendshipId, long nowUnix, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        lock (_gate)
+        {
+            var current = _states.GetValueOrDefault(account, Client110AccountFriendState.Empty);
+            var next = Client110AccountFriendRules.TouchFriendLastSeen(current, departed, nowUnix, friendshipId);
+            if (!ReferenceEquals(current, next)) _states[account] = next;
+            return Task.FromResult(next);
+        }
     }
 
     public Task<Client110AccountFriendState> MutateSingleAsync(
@@ -382,5 +398,23 @@ public static class Client110AccountFriendRules
                 : new Client110AccountFriendGroup((byte)i, "");
         }
         return state with { Groups = [.. arr] };
+    }
+
+    public static Client110AccountFriendState TouchFriendLastSeen(
+        Client110AccountFriendState state,
+        string targetAccount,
+        long lastSeenUnix,
+        Guid friendshipId = default)
+    {
+        for (int i = 0; i < state.Friends.Length; i++)
+        {
+            var entry = state.Friends[i];
+            if (!string.Equals(entry.TargetAccount, targetAccount, StringComparison.Ordinal))
+                continue;
+            if (entry.FriendshipId != friendshipId || entry.LastSeenUnix >= lastSeenUnix)
+                return state;
+            return state with { Friends = state.Friends.SetItem(i, entry with { LastSeenUnix = lastSeenUnix }) };
+        }
+        return state;
     }
 }

@@ -74,8 +74,19 @@ internal sealed partial class MySqlStateStore : IClient110AccountFriendStore
             throw new Client110AccountFriendLeaseException();
     }
 
-    async Task<Client110AccountFriendState> IClient110AccountFriendStore.MutateSingleAsync(
+    Task<Client110AccountFriendState> IClient110AccountFriendStore.TouchLastSeenAsync(
+        string account, string departed, Guid friendshipId, long nowUnix, CancellationToken token)
+        => WriteAccountFriendAsync(account, null,
+            state => Client110AccountFriendRules.TouchFriendLastSeen(state, departed, nowUnix, friendshipId), token);
+
+    Task<Client110AccountFriendState> IClient110AccountFriendStore.MutateSingleAsync(
         Client110AccountFriendWriter writer,
+        Func<Client110AccountFriendState, Client110AccountFriendState> mutate,
+        CancellationToken token)
+        => WriteAccountFriendAsync(writer.Login.Account, writer, mutate, token);
+
+    private async Task<Client110AccountFriendState> WriteAccountFriendAsync(
+        string account, Client110AccountFriendWriter? writer,
         Func<Client110AccountFriendState, Client110AccountFriendState> mutate,
         CancellationToken token)
     {
@@ -83,16 +94,16 @@ internal sealed partial class MySqlStateStore : IClient110AccountFriendStore
         try
         {
             write = await _lease.BeginWriteAsync(token, IsolationLevel.RepeatableRead);
-            string account = writer.Login.Account;
-            await LockFriendWriterAsync(write, writer, token);
+            if (writer is { } actor) await LockFriendWriterAsync(write, actor, token);
+            else await LockLocalAccountAsync(write, account, token);
             var previous = await ReadReturnValueAsync<Client110AccountFriendState>(
                 write.Connection, write.Transaction, AccountFriendsKey(account), token)
                 ?? Client110AccountFriendState.Empty;
-            writer.RequireCurrent();
+            writer?.RequireCurrent();
             var next = mutate(previous);
             if (!ReferenceEquals(next, previous))
                 await SaveReturnValueAsync(write, AccountFriendsKey(account), next, token);
-            writer.RequireCurrent();
+            writer?.RequireCurrent();
             write.Commit();
             write.Dispose();
             write = null;

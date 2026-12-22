@@ -57,7 +57,8 @@ public static partial class Client110LegionPreBakalModule
         CancellationToken token,
         byte[]? legionTimerN1474 = null,
         Action<ManagedDungeonEntry>? prepareFrames = null,
-        ushort consumableLimit = Client110DungeonPackets.DefaultConsumableUseLimit)
+        ushort consumableLimit = Client110DungeonPackets.DefaultConsumableUseLimit,
+        short duskyOperation = 0)
     {
         if (!IsManagedEntryRosterCurrent(runtime, scope, leaderContext))
             return "Party roster changed or a member is offline";
@@ -114,7 +115,8 @@ public static partial class Client110LegionPreBakalModule
                 }
 
                 token.ThrowIfCancellationRequested();
-                var beforeSelect = entry.Context.Session.Snapshot.Get<LocalDungeonState>() ?? LocalDungeonState.Empty;
+                var beforeTownSnapshot = entry.Context.Session.Snapshot;
+                var beforeSelect = beforeTownSnapshot.Get<LocalDungeonState>() ?? LocalDungeonState.Empty;
                 if (beforeSelect.Phase is LocalDungeonPhase.Loading or LocalDungeonPhase.Ready)
                     return "A party member entered another dungeon during admission";
 
@@ -137,6 +139,7 @@ public static partial class Client110LegionPreBakalModule
                 var admit = await entry.Context.Session.SubmitAsync(
                     new LocalDungeonEnterCommand(targetDungeon, NormalOptions: true, QuestHint: 0)
                     {
+                        DuskyOperation = duskyOperation,
                         DirectMoveReplaceActive = true,
                         ExpectedPriorRun = selection.Run,
                         SharedIdentity = sharedIdentity,
@@ -149,6 +152,7 @@ public static partial class Client110LegionPreBakalModule
                     return $"Character {entry.Context.Session.Id} entry rejected: {(admit.Outcome as LocalDungeonOutcome)?.Reason ?? admit.Outcome?.Status}";
 
                 entry.Entered = entered;
+                Client110SocialModule.NotifyTownDepartureIfNeeded(beforeTownSnapshot, entry.Context, runtime.Parties);
                 token.ThrowIfCancellationRequested();
                 var run = entered.Run;
                 if (run.RunId == Guid.Empty || run.Definition?.Id != targetDungeon

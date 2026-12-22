@@ -35,6 +35,9 @@ public static class Client110EquipmentBookTests
             FusionExchange1561Routing);
         yield return ("110CN C1738/C1739 fusion & separation (Group 6 cross-texture, Group 7 Bakal 3-option roundtrip, Group 19 MistGear, 4B failure ACK)",
             FusionAndSeparation1738_1739Flow);
+        yield return ("110CN C1738 and C1739 keep a MistGear part and an accessory film independent in both orders",
+            MistGearAccessoryFilm);
+        yield return ("110CN C1739 ordinary separation ignores fusion and refusion materials", OrdinarySeparation);
         yield return ("110CN MistGear anti-dupe: Group 19 transfer clears source IsMistGear, blocks C1561/fused disassembly & yields exactly 1x 10344903 for pure MistGear",
             MistGearDisassemblyAndTransferAntiDupeGuards);
         yield return ("110CN B93 craft NPC disassembly refuses the entire batch across the open bag boundary", () => DisassemblySlots(0, false));
@@ -613,6 +616,60 @@ public static class Client110EquipmentBookTests
         return Task.CompletedTask;
     }
 
+    private static Task OrdinarySeparation()
+    {
+        const string rules = """
+            [amalgamation group]
+            [index] 18
+            [need item] 10327283 50 10309021 10 [/need item]
+            [refusion need item] 10327283 50 10309021 10 [/refusion need item]
+            [/amalgamation group]
+            [amalgamation group]
+            [index] 1
+            [need item] 10312876 50 10309021 10 [/need item]
+            [/amalgamation group]
+            [amalgamation group]
+            [index] 19
+            [need item] 0 250000 [/need item]
+            [division reward item] 10344903
+            [/amalgamation group]
+            [amalgamation item list] 100323347 18 100000001 1 10344903 19 [/amalgamation item list]
+            """;
+        var parsed = Client110GrowthCatalog.ParseEquipmentUpgradeSystem(rules);
+        var catalog = new FakeGrowthCatalog();
+        catalog.FusionRecipes[100323347] = parsed.Recipes[100323347];
+        catalog.Templates[100323347] = EquipTemplate(100323347, LocalItemKind.Equipment, 21, 110);
+        CheckRingSeparation(catalog);
+        Check.True(parsed.Recipes[100000001].SeparateMaterials.IsEmpty);
+        Check.Equal(250_000L, parsed.Recipes[10344903].SeparateGoldCost);
+        return Task.CompletedTask;
+    }
+
+    private static void CheckRingSeparation(ILocalClient110GrowthCatalog catalog)
+    {
+        var ring = MakeEquip(100323164, 0, 57, LocalItemKind.Equipment, 21, 105, reinforce: 12,
+            fusion: new LocalAmalgamationState(100323347) { Group = 18 },
+            epic110: new LocalEpic110OptionState(755039, 1, 2, 3, 4));
+        var account = ReadyAccount();
+        var request = new LocalClient110SeparationCommand(1, 57, 100323164, 0, 0);
+        var assets = MakeAssets(account, 0, ring) with { BagExpansion = 24 };
+        var plan = LocalClient110GrowthRules.Plan(account, assets, request, catalog, 1_700_000_000, 7);
+        LocalClient110GrowthRules.ValidatePlan(account, assets, plan);
+        Check.Equal(0L, plan.Assets.Gold);
+        Check.Equal(2, plan.Assets.Items.Length);
+        var updated = plan.Assets.Items.Single(r => r.InstanceId == ring.InstanceId);
+        Check.True(LocalItemRules.Same(ring with { Attributes = ring.Attributes with { Amalgamation = null } }, updated));
+        Check.Equal(100323347u, plan.Assets.Items.Single(r => r.Slot == plan.Result.ReturnSlot).Template.TemplateId);
+        var recipe = catalog.FindFusionRecipe(100323347)!;
+        Check.True(recipe.Materials.Any(m => m.MaterialId == 10327283 && m.Count == 50));
+        Check.True(recipe.Materials.Any(m => m.MaterialId == 10309021 && m.Count == 10));
+        Check.Throws<InvalidDataException>(() => LocalClient110GrowthRules.Plan(account, plan.Assets, request, catalog, 1_700_000_000, 7));
+        var stocked = assets with { Items = [ring, MakeStack(10327283, 121, 50), MakeStack(10309021, 122, 10)] };
+        var result = LocalClient110GrowthRules.Plan(account, stocked, request, catalog, 1_700_000_000, 7);
+        foreach (var item in stocked.Items.Where(r => r.Template.Kind == LocalItemKind.Stackable))
+            Check.True(LocalItemRules.Same(item, result.Assets.Items.Single(r => r.InstanceId == item.InstanceId)));
+    }
+
     // ======================== Case 5: C1738 / C1739 融合与分离全链路 ========================
 
     private static Task FusionAndSeparation1738_1739Flow()
@@ -642,7 +699,7 @@ public static class Client110EquipmentBookTests
             new Client110MaterialRequirement(10327283u, 50, [10334795u]),
             new Client110MaterialRequirement(10309021u, 10));
         catalog.FusionSources.Add(101001067u);
-        catalog.FusionRecipes[101001067u] = new Client110FusionRecipe(7, 101001067u, 105, 110, [4, 6], false, true, false, 0, fusionMats, 0, fusionMats);
+        catalog.FusionRecipes[101001067u] = new Client110FusionRecipe(7, 101001067u, 105, 110, [4, 6], false, true, false, 0, fusionMats, 0, []);
         catalog.FusionRecipes[10344903u] = new Client110FusionRecipe(19, 10344903u, 105, 110, [4, 6], false, false, true, 250_000, [], 250_000, [], SeparateReturnItemId: 10344903u);
 
         // 1) 巴卡尔融合武器贴到已穿戴主武器：优先扣完 30 个无法交易金绿柱石 + 补扣 20 个普通金绿柱石 + 10 灵魂之源；3 条属性完整迁移！
@@ -673,6 +730,8 @@ public static class Client110EquipmentBookTests
         Check.Equal((byte)15, returnedBakal.Raw119[0x72]);
         Check.Equal((byte)42, returnedBakal.Raw119[0x73]);
         Check.Equal((byte)120, returnedBakal.Raw119[0x74]);
+        Check.Equal(180u, sepPlan.Assets.Items.Single(r => r.Slot == 122).Count);
+        Check.Equal(40u, sepPlan.Assets.Items.Single(r => r.Slot == 123).Count);
 
         // 3) Group 19 星辰赋予 (flag=1) 与提炼返还 10344903
         var mistFuse = LocalClient110GrowthRules.Plan(
@@ -691,10 +750,76 @@ public static class Client110EquipmentBookTests
             catalog, 1_700_000_000, 1);
         Check.True(LocalItemRules.All(mistSep.Assets).Single(r => r.Location == 3 && r.Slot == 14).Attributes.Amalgamation is null);
         Check.Equal(10344903u, mistSep.Result.ReturnItemId);
+        Check.Equal(mistFuse.Assets.Gold - 250_000, mistSep.Assets.Gold);
         return Task.CompletedTask;
     }
 
     // ======================== Case 5b: 百变装备防 1 变 2 刷部件与分解统一校验 ========================
+
+    private static Task MistGearAccessoryFilm()
+    {
+        const uint part = LocalMistGearRules.MistGearPartTemplateId;
+        const uint neck = 100301702, film = 100301601;
+        var options = new LocalEpic110OptionState(500000, 101, 102, 103, 104, ExtraFlags: 1);
+        var account = ReadyAccount();
+        var catalog = new FakeGrowthCatalog();
+        var donor = MakeEquip(film, 0, 10, LocalItemKind.Equipment, 19, 105);
+        catalog.Templates[film] = donor.Template;
+        catalog.Templates[part] = StackTemplate(part);
+        catalog.FusionSources.Add(film);
+        catalog.FusionRecipes[film] = new(5, film, 105, 110, [4, 6], false, false, false, 0,
+            [new Client110MaterialRequirement(10327283u, 50), new Client110MaterialRequirement(10309021u, 10)], 0, []);
+        catalog.FusionRecipes[part] = new(19, part, 105, 110, [4, 6], false, false, true,
+            250000, [], 250000, [], SeparateReturnItemId: part);
+        var addFilm = new LocalClient110FusionCommand(1, 9, neck, 0, 10, film, 0, -1, 0);
+        var addPart = new LocalClient110FusionCommand(2, 9, neck, 0, 121, part, 0, -1, 1);
+        var removeFilm = new LocalClient110SeparationCommand(3, 9, neck, 0, 0);
+        var removePart = new LocalClient110SeparationCommand(4, 9, neck, 0, 1);
+        LocalItemAsset Target(LocalAssetsSnapshot a) => LocalItemRules.All(a).Single(x => x.Template.TemplateId == neck);
+        uint Count(LocalAssetsSnapshot a, uint id) => (uint)LocalItemRules.All(a).Where(x => x.Template.TemplateId == id).Sum(x => (long)x.Count);
+        LocalAssetsSnapshot Apply(LocalAssetsSnapshot a, SessionCommand command)
+        {
+            var planned = LocalClient110GrowthRules.Plan(account, a, command, catalog, 1700000000, 1).Assets;
+            // 返还的装备在存储提交时分配实例号，后续请求从已提交背包开始。
+            return LocalItemRules.WithItems(planned, LocalItemRules.All(planned)
+                .Select(r => r.InstanceId == Guid.Empty ? r with { InstanceId = Guid.NewGuid() } : r));
+        }
+        foreach (var partFirst in new[] { true, false })
+        foreach (var partOffFirst in new[] { true, false })
+        {
+            var item = MakeEquip(neck, 0, 9, LocalItemKind.Equipment, 19, 110, 12, 2, 130, epic110: options);
+            var before = MakeAssets(account, 1000000, item, donor, MakeStack(part, 121, 2),
+                MakeStack(10327283, 122, 100), MakeStack(10309021, 123, 20));
+            var single = Apply(before, partFirst ? addPart : addFilm);
+            Check.Throws<InvalidDataException>(() => Apply(single, partFirst ? removeFilm : removePart));
+            var both = Apply(single, partFirst ? addFilm : addPart);
+            var fused = Target(both);
+            Check.True(LocalMistGearRules.IsHazyMistGearFusion(fused) && !LocalMistGearRules.IsPureMistGear(fused));
+            Check.True(fused.Attributes.Amalgamation is { SourceTemplateId: film, Group: 5, HasMistGearPart: true });
+            Check.Equal(options with { IsMistGear = true }, fused.Attributes.Epic110Options!);
+            Check.Equal((byte)12, fused.Attributes.Reinforcement);
+            Check.Equal(750000L, both.Gold);
+            Check.Equal(50u, Count(both, 10327283));
+            Check.Equal(10u, Count(both, 10309021));
+            Check.Equal(0u, Count(both, film));
+            Check.Equal(1u, Count(both, part));
+            Check.Throws<InvalidDataException>(() => Apply(both, addPart));
+            var json = System.Text.Json.JsonSerializer.Serialize(fused.Attributes.Amalgamation);
+            Check.Equal(fused.Attributes.Amalgamation!, System.Text.Json.JsonSerializer.Deserialize<LocalAmalgamationState>(json)!);
+            var one = Apply(both, partOffFirst ? removePart : removeFilm);
+            Check.Equal(partOffFirst ? film : part, Target(one).Attributes.Amalgamation!.SourceTemplateId);
+            Check.Equal(!partOffFirst, LocalMistGearRules.IsHazyMistGearFusion(Target(one)));
+            Check.Equal(!partOffFirst, Target(one).Attributes.Epic110Options!.IsMistGear);
+            Check.Throws<InvalidDataException>(() => Apply(one, partOffFirst ? removePart : removeFilm));
+            var cleared = Apply(one, partOffFirst ? removeFilm : removePart);
+            Check.True(Target(cleared).Attributes.Amalgamation is null);
+            Check.Equal(options, Target(cleared).Attributes.Epic110Options!);
+            Check.Equal(1u, Count(cleared, film));
+            Check.Equal(2u, Count(cleared, part));
+            Check.Equal(500000L, cleared.Gold);
+        }
+        return Task.CompletedTask;
+    }
 
     private static async Task MistGearDisassemblyAndTransferAntiDupeGuards()
     {
@@ -763,6 +888,27 @@ public static class Client110EquipmentBookTests
         Check.True(LocalMistGearRules.IsHazyMistGearFusion(afterB));
         Check.True(afterB.Attributes.Epic110Options?.IsMistGear == true);
         Check.False(LocalMistGearRules.IsPureMistGear(afterB));
+
+        // 同时有贴膜时，转移必须整组移动，不能把源装备变成可重复分解的纯净百变。
+        var film = new LocalAmalgamationState(100230903u) { Group = 6, HasMistGearPart = true };
+        var combined = LocalItemRules.WithItems(fusePlan.Assets, LocalItemRules.All(fusePlan.Assets)
+            .Select(x => x.InstanceId == hazyA.InstanceId
+                ? x with { Attributes = x.Attributes with { Amalgamation = film } } : x));
+        Check.Throws<InvalidDataException>(() => LocalClient110GrowthRules.Plan(
+            account, combined,
+            new LocalClient110OptionGrowthCommand(4, 0, 11, 100051206u, 9, 100051204u, GrowType: 2, TicketSlot: 0, IsPerfectOrTransfer: 1),
+            catalog, 1_700_000_000, 1));
+        var moved = LocalClient110GrowthRules.Plan(
+            account, combined,
+            new LocalClient110OptionGrowthCommand(5, 0, 10, 100051205u, 9, 100051204u, GrowType: 2, TicketSlot: 0, IsPerfectOrTransfer: 1),
+            catalog, 1_700_000_000, 1);
+        var from = LocalItemRules.All(moved.Assets).Single(r => r.Location == 0 && r.Slot == 9);
+        var to = LocalItemRules.All(moved.Assets).Single(r => r.Location == 0 && r.Slot == 10);
+        Check.True(from.Attributes.Amalgamation is null);
+        Check.False(from.Attributes.Epic110Options?.IsMistGear == true);
+        Check.Equal(film, to.Attributes.Amalgamation!);
+        Check.True(LocalMistGearRules.IsHazyMistGearFusion(to));
+        Check.False(LocalMistGearRules.IsPureMistGear(to));
 
         // 6) 副职业分解机校验：拒绝带融合态的 B，放行无融合的 A 与纯净百变 C
         Check.Throws<InvalidDataException>(() => LocalExpertJobDisassemblyOperations.RequireSource(afterB, 1_700_000_000));
@@ -1039,12 +1185,12 @@ public static class Client110EquipmentBookTests
 
     private static Task RealPvfEquipmentBookVerification()
     {
-        const string pvfPath = @"C:\Games\110CN\110CN\Script.pvf";
+        string pvfPath = Environment.GetEnvironmentVariable("DNF110_PVF_PATH") ?? @"C:\Games\110CN\110CN\Script.pvf";
         const string recoveryRoot = @"C:\Games\110CN\analysis-20261123\startup-recovery";
-        if (!File.Exists(pvfPath) || !Directory.Exists(recoveryRoot))
-            return Task.CompletedTask;
-        string? profilePath = Directory.GetFiles(recoveryRoot, "*profile*.json", SearchOption.AllDirectories).FirstOrDefault();
-        if (profilePath is null)
+        string? profilePath = Environment.GetEnvironmentVariable("DNF110_PROFILE_PATH");
+        if (profilePath is null && Directory.Exists(recoveryRoot))
+            profilePath = Directory.GetFiles(recoveryRoot, "*profile*.json", SearchOption.AllDirectories).FirstOrDefault();
+        if (!File.Exists(pvfPath) || !File.Exists(profilePath))
             return Task.CompletedTask;
 
         string cacheDir = Path.Combine(recoveryRoot, "server-runtime-110", "runtime", "cache");
@@ -1055,7 +1201,8 @@ public static class Client110EquipmentBookTests
             sourceSha256: null,
             stableSource: true,
             budgetPolicy: ResourceBudgetPolicy.Client110);
-        var growthCatalog = new Client110GrowthCatalog(provider);
+        var growthCatalog = new Client110GrowthCatalog(provider, new LocalPvfItemTemplates(provider));
+        CheckRingSeparation(growthCatalog);
 
         // 1) 105→110 仙界升神：100051198 (海湾侠踪衬衫) -> 100051204 (神 : 海湾侠踪衬衫)
         var seon = growthCatalog.FindSeonUpgrade(100051198u);
