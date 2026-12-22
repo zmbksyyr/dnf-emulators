@@ -162,6 +162,25 @@ public static class Client110AssetsPackets
         return list == 2 ? writer.U8(0).Bytes() : writer.Bytes();
     }
 
+    // Inspect our outgoing N13/N14 without copying a complete bag. A full list
+    // replacement invalidates even references whose numeric slot did not change.
+    public static bool RefreshesSlot(ushort opcode, ReadOnlySpan<byte> body, byte list, ushort slot)
+    {
+        if (body.Length < 3 || body[0] != list) return false;
+        if (opcode == 13) return true;
+        if (opcode != 14) return false;
+
+        int count = BinaryPrimitives.ReadUInt16LittleEndian(body[1..]);
+        var rows = body[3..];
+        // AvatarWorn188 always replaces slots 0..11, with variable suffixes
+        // on occupied slots. Do not stride through those rows as ordinary equipment.
+        if (rows.Length != count * ItemRowBytes)
+            return list == 3 && count == 12 && slot < 12 && rows.Length > count * ItemRowBytes;
+        for (int i = 0; i < rows.Length; i += ItemRowBytes)
+            if (BinaryPrimitives.ReadUInt16LittleEndian(rows[i..]) == slot) return true;
+        return false;
+    }
+
     // Native N14 (0x143fed210): U8(list) + U16(totalCount) + totalCount * 188B (non-avatar containers).
     // List=0 is ordinary bag; list=3 is ordinary worn equipment (non-avatar slots only, no trailing U32).
     public static byte[] OrdinaryBagDelta(byte list, IReadOnlyList<LocalBagItemView> updates,

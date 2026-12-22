@@ -71,6 +71,7 @@ public static class Client110AssetsSkillsModule
         yield return Route(260, skillHandler);
         yield return Route(483, skillHandler);
         yield return Route(Client110SkillsMailPackets.CommandLockSaveOpcode, new CommandLocksHandler());
+        yield return Route(Client110PreferencePackets.UiLayoutSaveOpcode, new CooldownLayoutHandler());
         yield return Route(Client110SkillsMailPackets.SkillAdditionalDataOpcode, new SkillAdditionalDataHandler());
         yield return Route(Client110SkillsMailPackets.ManualCommandSaveOpcode, new CommandSaveHandler());
         yield return Route(Client110SkillsMailPackets.ManualCommandAllDefaultOpcode, new CommandAllDefaultHandler());
@@ -125,15 +126,24 @@ public static class Client110AssetsSkillsModule
         ArgumentNullException.ThrowIfNull(character);
 
         var displayed = LocalSkillBuilds.Display(character, LocalSkillBuilds.IsDuel(context.Session.Snapshot.Get<LocalChannelState>()));
-        byte[] storedLocks = displayed.Gameplay.CommandLocks?.ToArray() ?? EmptyCommandLocks();
         await NoticeAsync(context, seq, Client110SkillsMailPackets.CommandLockNoticeOpcode,
-            Client110SkillsMailPackets.CommandLockNoticeFromStored(storedLocks), token);
+            BuildCommandLockNotice(context, displayed), token);
         await LocalSkillsModule.ProjectAsync(context, seq, character, token, rebuildCombos: true);
         // N2079 replaces the client's cached skill additional-data vector (On/Off flags).
         // Always emit after N19 so skill objects exist and character switching clears prior entries.
         byte[] additionalData = displayed.Gameplay.SkillAdditionalData?.ToArray() ?? new byte[Client110SkillsMailPackets.SkillAdditionalDataBytes];
         await NoticeAsync(context, seq, Client110SkillsMailPackets.SkillAdditionalDataNoticeOpcode,
             Client110SkillsMailPackets.SkillAdditionalDataNotice(additionalData), token);
+    }
+
+    private static byte[] BuildCommandLockNotice(RouteContext context, LocalCharacter displayed)
+    {
+        var body = Client110SkillsMailPackets.CommandLockNoticeFromStored(
+            displayed.Gameplay.CommandLocks is { } locks ? locks.AsSpan() : EmptyCommandLocks());
+        var profiles = context.Session.Snapshot.Get<LocalAccountSnapshot>()?.KeyProfiles110;
+        if (profiles != null && profiles.CharacterCooldowns.TryGetValue(displayed.Id, out var layout))
+            Client110PreferencePackets.ApplyCharacterCooldownLayout(body, layout.AsSpan());
+        return body;
     }
 
     internal static async ValueTask ProjectEntryAsync(
@@ -187,6 +197,10 @@ public static class Client110AssetsSkillsModule
             if (!preProjectedSkills)
                 await ProjectSkillsAsync(context, packet.Sequence, character, token);
 
+            // A one-step entry already restored N173. Two-step entries restore it at Ready.
+            if (result.Outcome is "LocalEntryTownEntered" or "LocalEntryOculusEntered" or "LocalEntryRaidEntered")
+                await ProjectCooldownLayoutAsync(context, packet.Sequence, account, character, token);
+
             var projection = await context.Session.SubmitAsync(new LocalAssetsReadCommand(), token);
             if (projection.Outcome is not LocalAssetsOutcome { Result: LocalAssetsStatus.Projected, Assets: { } assets } assetsOutcome)
             {
@@ -212,6 +226,10 @@ public static class Client110AssetsSkillsModule
             return;
         }
 
+        // 特殊频道在 Loading 时只允许读库存，到 Ready 才能冻结大厅位置并提交清理。
+        if (result.Outcome == "LocalEntrySpecialLobbyReady")
+            await RefreshValorTracesAsync(context, packet.Sequence, DateTimeOffset.UtcNow, null, token);
+
         if (result.Outcome is "LocalEntryTownReady" or "LocalEntryDuelReady" or "LocalEntrySpecialLobbyReady" or "LocalEntryOculusReady" or "LocalEntryRaidReady")
         {
             // LocalEntryModule emitted a second N2 Mode 1 (full: true) for *Ready while skipping legacy RuneRefresh
@@ -230,9 +248,59 @@ public static class Client110AssetsSkillsModule
             if (displayed.Gameplay.CommandLocks is { } configuration && LocalSkillsPackets.HasAttackTypeOverride(configuration.AsSpan()))
             {
                 await NoticeAsync(context, packet.Sequence, Client110SkillsMailPackets.CommandLockNoticeOpcode,
-                    Client110SkillsMailPackets.CommandLockNoticeFromStored(configuration.AsSpan()), token);
+                    BuildCommandLockNotice(context, displayed), token);
             }
+            await ProjectCooldownLayoutAsync(context, packet.Sequence, account, selected, token);
         }
+    }
+
+    // N173 writes the same options as N2315. Apply the widget once after N173 and N19,
+    // including when the new character has no saved layout. Never reapply on C439.
+    private static async ValueTask ProjectCooldownLayoutAsync(RouteContext context, ushort sequence,
+        LocalAccountSnapshot account, LocalCharacter character, CancellationToken token)
+    {
+        var profile = LocalSkillBuilds.Display(character, LocalSkillBuilds.IsDuel(context.Session.Snapshot.Get<LocalChannelState>()));
+        var ui = Client110PreferencePackets.RestoreUiLayout(account.Client110GameOptions.AsSpan(),
+            profile.Gameplay.CommandLocks.GetValueOrDefault().AsSpan(), account.KeyProfiles110.AccountCooldown.AsSpan(),
+            account.KeyProfiles110.CharacterCooldowns.ContainsKey(character.Id));
+        await NoticeAsync(context, sequence, Client110PreferencePackets.AccountUiLayoutNoticeOpcode, ui.Account, token);
+        await NoticeAsync(context, sequence, Client110PreferencePackets.UiLayoutScopeNoticeOpcode, ui.Scope, token);
+    }
+
+    // Called under the session projection gate. Defer the weekly reset while the player is in combat.
+    internal static async ValueTask<bool> RefreshValorTracesAsync(RouteContext context, ushort sequence,
+        DateTimeOffset now, LocalValorTraceTrade? trade, CancellationToken token)
+    {
+        var snapshot = context.Session.Snapshot;
+        if (snapshot.Get<LocalAccountSnapshot>() is not { Selected: not null } account
+            || snapshot.Get<LocalAssetsSnapshot>() is not { } before || !before.BelongsTo(account))
+            return false;
+        var scene = account.Phase == LocalEntryPhase.Selected
+            ? LocalChannelTownScene.CaptureTown(snapshot, context.Session.Id, account) : null;
+        if (!LocalChannelTownScene.ReadyTownOrClient110Lobby(account, scene)
+            || !LocalAssetsRules.CanMove(account, snapshot.Get<LocalDungeonState>(), snapshot.Get<LocalTownRecovery>(), scene))
+            return false;
+
+        var assets = before;
+        if (LocalInventoryExpiryRules.HasRetirableExpired(before, now, valorTracesOnly: true))
+        {
+            var result = await context.Session.SubmitAsync(new LocalInventoryExpiryCommand { ValorTracesOnly = true }, token);
+            if (result.Outcome is not LocalAssetsOutcome { Result: LocalAssetsStatus.Projected, Assets: { } cleaned })
+            {
+                if (result.Outcome is LocalAssetsOutcome { Result: LocalAssetsStatus.LeaseLost })
+                    throw new ProtocolException("Valor trace expiry lost the account lease");
+                await context.RecordResultAsync("Client110ValorTraceExpiryFailed", (result.Outcome as LocalAssetsOutcome)?.Reason);
+                return false;
+            }
+            assets = cleaned;
+            await ProjectOrdinaryBagChange110Async(context, sequence, before, assets, token);
+            foreach (byte list in new byte[] { 2, LocalItemRules.ExtendedPersonalCargoLocation, 12 })
+                if (BuildCargoChangePacket110(before, assets, list) is { } body)
+                    await NoticeAsync(context, sequence, Client110EntryPackets.CargoNoticeOpcode, body, token);
+        }
+        if (trade is not null)
+            await Client110QuestsCommerceModule.ProjectValorTraceCountsAsync(context, sequence, trade.Counts(assets, now), token);
+        return true;
     }
 
     private sealed class EntryProjectionHandler(IFrameHandler entry) : IFrameHandler
@@ -1240,7 +1308,7 @@ public static class Client110AssetsSkillsModule
                     : Client110AssetsPackets.Cargo(2, 8, []),
                 0x31 => assets is not null
                     ? CargoPacket110(assets, 0x31)
-                    : Client110AssetsPackets.Cargo(0x31, 8, []),
+                    : Client110AssetsPackets.Cargo(0x31, LocalCashCargoRules.Client110ExtendedOpeningCapacity, []),
                 12 => assets is not null
                     ? CargoPacket110(assets, 12)
                     : Client110AssetsPackets.Cargo(12, 0, [], 0),
@@ -1275,6 +1343,22 @@ public static class Client110AssetsSkillsModule
                 ClientUI = "NOT_OBSERVED"
             }));
             return new("Client110InventorySortAccepted", $"list={req.List}");
+        }
+    }
+
+    private sealed class CooldownLayoutHandler : IFrameHandler
+    {
+        public async ValueTask<RouteResult> HandleAsync(WirePacket packet, RouteContext context, CancellationToken token)
+        {
+            // Other C2077 subtypes keep their previous observation-only behavior.
+            if (!Client110PreferencePackets.TryReadCooldownLayout(packet.Body, out bool accountWide, out var fields))
+                return new("Client110AuxiliaryObserved", $"opcode={packet.Opcode}");
+            var effect = await context.Session.SubmitAsync(new LocalSaveCooldownLayoutCommand(accountWide, [.. fields]), token);
+            if (effect.Outcome is not LocalEntryOutcome outcome || outcome.Status == LocalEntryStatus.LeaseLost)
+                throw new ProtocolException("110CN cooldown layout owner unavailable");
+            await ReplyAsync(context, packet.Opcode, packet.Sequence, outcome.Status == LocalEntryStatus.OptionsSaved
+                ? Client110PreferencePackets.CooldownLayoutAccepted(accountWide, fields) : [0], token);
+            return new("Client110CooldownLayout" + outcome.Status);
         }
     }
 

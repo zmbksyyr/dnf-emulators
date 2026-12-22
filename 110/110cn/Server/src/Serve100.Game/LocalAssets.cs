@@ -328,7 +328,8 @@ public static partial class LocalAssetsRules
             || account.Selected.Gameplay.Progression.Hp==0 || run.Definition is not {} definition
             || string.IsNullOrWhiteSpace(definition.ResourceHash) || run.Room is not {} room
             || !run.InitializedRooms.Contains((room.X,room.Y)))return false;
-        if(cargoMove && (run.DungeonCleared || settlement?.Current(account,run)==true))return false;
+        if(cargoMove && (run.DungeonCleared || settlement?.Current(account,run)==true)
+            && !LocalDungeonOwlSummons.IsResultCargoMove(account,run,settlement,move))return false;
         return LocalDungeonNavigation.OrderedRooms(definition).SingleOrDefault(r=>r.X==room.X && r.Y==room.Y)==room;
     }
     public static void Validate(LocalAssetsSnapshot assets,LocalAccountSnapshot account)
@@ -480,6 +481,9 @@ public sealed class LocalAssetsExecutor(ILocalAssetsStore store,ICommandExecutor
                     ||sortingCommand.List==2&&captured is {Kind:LocalChannelKind.SpecialLobby,ChannelId:69}))
                     townScene=captured;
             }
+            else if(command is LocalInventoryExpiryCommand {ValorTracesOnly:true}
+                && LocalChannelTownScene.CaptureTown(context,account) is {IsClient110Scene:true} lobby)
+                townScene=lobby;
             else if(command is LocalClient110PermutationSortCommand or LocalClient110BagSortLockCommand or LocalClient110ItemLockCommand or LocalClient110ItemLockExpireCommand)
             {
                 var captured=LocalChannelTownScene.CaptureTown(context,account);
@@ -488,9 +492,13 @@ public sealed class LocalAssetsExecutor(ILocalAssetsStore store,ICommandExecutor
             }
         }
         var dungeon=context.Snapshot.Get<LocalDungeonState>();
+        if(command is LocalInventoryExpiryCommand {ValorTracesOnly:true}
+            && !LocalAssetsRules.CanMove(account,dungeon,context.Snapshot.Get<LocalTownRecovery>(),townScene))
+            return Result(LocalAssetsStatus.Rejected,"Weekly trace cleanup requires a ready town or lobby");
         long nowUnixSeconds=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        var cargoRequest=(command as LocalAssetsMoveCommand)?.Move;
         bool preDungeonOwlCargo=townScene is null
-            &&LocalDungeonOwlSummons.PreAuthorizedRoom(context.Snapshot,account,dungeon,previous,nowUnixSeconds) is not null;
+            &&LocalDungeonOwlSummons.PreAuthorizedRoom(context.Snapshot,account,dungeon,previous,nowUnixSeconds,cargoRequest) is not null;
         bool dungeonMove=account.Phase==LocalEntryPhase.Selected&&townScene is null&&command is LocalAssetsMoveCommand dm
             &&dungeon is not null&&(dungeon.SharedPartyGeneration==Guid.Empty||dungeon.CurrentSharedRoom(account,context.Snapshot))
             &&LocalAssetsRules.CanMoveEquipment(account,dungeon,dm.Move,context.Snapshot.Get<LocalTownRecovery>(),
@@ -572,12 +580,12 @@ public sealed class LocalAssetsExecutor(ILocalAssetsStore store,ICommandExecutor
                 try{return new("LocalAssets",Prepared:new ImportPrepared(expireWrite,account,before,nextChar,nextAssets,LocalAssetsStatus.Projected,unlockedItemSlots:unlockedSlots));}
                 catch{expireWrite.Dispose();throw;}
             }
-            if(command is LocalInventoryExpiryCommand)
+            if(command is LocalInventoryExpiryCommand expiry)
             {
-                var next=templates is null?before:LocalInventoryExpiryRules.Plan(account,before,templates,DateTimeOffset.UtcNow,rentalCatalog);
+                var next=templates is null?before:LocalInventoryExpiryRules.Plan(account,before,templates,DateTimeOffset.UtcNow,rentalCatalog,expiry.ValorTracesOnly);
                 if(ReferenceEquals(next,before))return new("LocalAssets",new LocalAssetsOutcome(LocalAssetsStatus.Projected,account,before,Apply:true));
                 var expiryCharacter=account.Selected! with {Weapon=next.Equipped,Worn=next.Worn};
-                var expiryWrite=await store.PrepareInventoryChangeAsync(account,before,expiryCharacter,next,LocalInventoryAction.Expire,null,token);
+                var expiryWrite=await store.PrepareInventoryChangeAsync(account,before,expiryCharacter,next,LocalInventoryAction.Expire,townScene,token);
                 try{return new("LocalAssets",Prepared:new ImportPrepared(expiryWrite,account,before,expiryCharacter,next));}
                 catch{expiryWrite.Dispose();throw;}
             }
@@ -615,7 +623,7 @@ public sealed class LocalAssetsExecutor(ILocalAssetsStore store,ICommandExecutor
                 catch{migration.Dispose();throw;}
             }
             bool dungeonOwlCargo=townScene is null
-                &&LocalDungeonOwlSummons.AuthorizedRoom(context.Snapshot,account,dungeon,before,nowUnixSeconds) is not null;
+                &&LocalDungeonOwlSummons.AuthorizedRoom(context.Snapshot,account,dungeon,before,nowUnixSeconds,cargoRequest) is not null;
             if(command is LocalClient110PermutationSortCommand permSort)
             {
                 if(!(permSort.List is 2 or 12 or LocalItemRules.ExtendedPersonalCargoLocation && dungeonOwlCargo)
