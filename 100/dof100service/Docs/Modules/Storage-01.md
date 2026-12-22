@@ -6,9 +6,15 @@
 
 [冒险团存取](../../Server/src/Serve100.Infrastructure/Storage/SqliteStateStore.Adventure.cs)沿用原生账号及名册映射。名称和累计经验取 native_adventure_account，成长胶囊取 native_adventure_growth_capsule。账号文档 adventure_expedition 提供名册选择、荣誉、骁勇和购买记录。旧版非 players 存储仅支持基础资料查询。
 
-账号文档 adventure_mercenary 保存佣兵、重复转化胶囊、招募计数和 Normal 下的代币及登录日。FreeRecruit 为真表示已用。S9A1GoldWeek 记录本地周，S9A1RubyMonth 与 S9A1RubyPurchases 管理月限购，S9A1RubyBalance 只统计本服兑换后尚未消耗的宝石。首次接管时已有同店同模板次数计入限购，已知年月按月切换，未知年月保守计入首个本地周期。其他文档字段保留，不写入角色背包或列表 44。
+账号文档 adventure_arad 与成品服同名同结构，保存佣兵 `Roles`、重复转化胶囊、招募计数、编队 `Parties`、`Normal` 下的代币、登录日和进行中的战斗 `Run`，以及四个能力等级 `Traits`。FreeRecruit 为真表示已用。`Parties` 每行为 `{Slot,Members[4],Name}`，成员为佣兵号或 1000000+角色号，重存的队移到最后，初始化的队保留四个 0。`Normal.Run` 记区域、地下城、难度、阶级、开始时间、连接 `Lease`、发起角色 `Claimant`、成员和当日属性；同一连接已有战斗时拒绝再开，断线留下的旧记录由下一次开战直接替换。S9A1GoldWeek 记录本地周，S9A1RubyMonth 与 S9A1RubyPurchases 管理月限购，S9A1RubyBalance 只统计本服兑换后尚未消耗的宝石。首次接管时已有同店同模板次数计入限购，已知年月按月切换，未知年月保守计入首个本地周期。Day、Week、Gabriel 等本服不用的字段原样保留，不写入角色背包或列表 44。
 
-账号文档 adventure_arad 保存能力强化的四个 `Traits` 等级。服务端只改该数组，其他顶层字段（包括嵌套对象）经 JSON 扩展字段原样保留；文档缺失或缺少 Traits 时按 `[0,0,0,0]` 读取，首次成功适用时创建文档。只有已抓的体力索引 0 从 0 升到 1 与初始化清零，且存档写入、N1878 和 ACK 在同一 prepared 事务提交后发布。`adventure_mercenary`、`adventure_expedition` 与 `adventure_arad` 共用版本摘要：能力操作只更新 adventure_arad，不重写另两份文档；其他操作也复核 adventure_arad，提交前发现变化按旧 owner/版本拒绝。初始化已是全零时不写库。重登从该文档恢复已用点数。N1878 的剩余 SP 取当前冒险团等级减已用点数，下限为零。余额不单独存储。
+早期本服把佣兵状态写在 adventure_mercenary。读档时在内存里[并入 adventure_arad](../../Server/src/Serve100.Infrastructure/Storage/AdventureDocument.cs)：佣兵取并集，其他同名字段以旧文档为准，能力点只认 adventure_arad。第一次写入时落库并加 `S9A1MercenaryMerged`，之后不再读旧文档；旧文档不删。回退到旧程序时会重新读旧文档，看不到合并之后的变化。没有数据库迁移。
+
+能力操作只改 `Traits`，其他操作不改它；文档缺失或缺少 Traits 时按 `[0,0,0,0]` 读取。三份文档共用版本摘要，提交前发现变化按旧 owner/版本拒绝，存档写入成功后才发布 N1878 和 ACK。初始化已是全零时不写库。N1878 的剩余 SP 取当前冒险团等级减已用点数，下限为零，不单独存储。
+
+远征文档 adventure_expedition 的骁勇结晶按冒险团累计经验折算：PVF `[exp to get shop point]` 每 1500 万经验 1 个，`[max shop point]` 上限 250。`CountedExperience` 是已折算到的累计经验，`ValorRemainder` 是余数；缺少 CountedExperience 的旧存档从 0 起算一次。读档时先折算再使用，登录和商店消费时写回。选角登录时还会更新 `LastLoginDay`、`ConsecutiveLoginDays`（隔天断开重新从 1 计）、`RotationDay` 和 `Rotation`，没有变化就不写，写入失败不影响进城。
+
+账号文档 raid_squad 保存 C1718 的编成 `{"Kinds":{"种类":[四个位置]}}`，空位为 null，剧情角色只记 EventApcId；角色文档 raid_squad_write 记最近一次保存的连接和请求序号，两份文档在[同一事务](../../Server/src/Serve100.Infrastructure/Storage/SqliteStateStore.RaidSquad.cs)写入。
 
 提交前复核账号租约、资产版本以及两份文档的内容摘要。抽取结果只计算一次，文档更新与金币扣除共用原生写事务。提交后才发布会话状态和协议通知。回退程序不会还原存档，更新前需单独备份。见[冒险团协议](../Protocols/AdventureRaid.md#冒险团与佣兵)。
 
