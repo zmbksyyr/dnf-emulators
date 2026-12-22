@@ -100,6 +100,11 @@ public static class NativeFinishedModule
             yield return new(key,new LoginQuery(op,Convert.FromHexString(hex)));
         }
         RouteKey burningFatigue=new(TransportKind.Game,PacketDirection.ClientToServer,1,LocalBurningFatigueModule.RequestOpcode);
+        // 请求是 01 加七个零，不指定长度会被裁成 1 字节，永远得不到回应。
+        BodyProbes.Register(LocalBurningFatigueModule.RequestOpcode,new ParseBodyProbe(body=>
+        {
+            if(!LocalBurningFatigueRules.IsOpenRequest(body))throw new ProtocolException("Unsupported burning-fatigue payload");
+        }));
         if(!registered.Contains(burningFatigue))
             yield return new(burningFatigue,new LocalBurningFatigueModule.ToggleHandler());
         RouteKey story=new(TransportKind.Game,PacketDirection.ClientToServer,1,1438),guide=new(TransportKind.Game,PacketDirection.ClientToServer,1,495);

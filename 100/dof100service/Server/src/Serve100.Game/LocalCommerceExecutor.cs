@@ -103,6 +103,9 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                 }
                 if(!queryTown&&LocalDungeonCommerceRules.CurrentRoom(current,queryRun,context.Snapshot.Get<LocalTownRecovery>()) is null)
                     throw new InvalidDataException("NPC count query requires a qualified merchant scene");
+                // 希洛克（20261221-222433 #7058）和魔界大战（20261222-002751 #2470）的指挥官没有兑换店，成品服回空列表。
+                if(queryTown&&query.Npc is (100000557 or 100000610))
+                    return new("LocalCommerce",new LocalFateExchangeQueryOutcome(LocalFateExchangeQueryStatus.Projected,current,[]));
                 var assets=await store.ReadAssetsAsync(current,token);LocalAssetsRules.Validate(assets,current);
                 if(context.Snapshot.Get<LocalChannelState>() is {} lobby&&LocalRaid.IsLobby(lobby.Kind))
                 {

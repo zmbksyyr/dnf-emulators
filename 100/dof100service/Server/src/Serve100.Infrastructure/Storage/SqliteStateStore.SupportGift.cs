@@ -81,6 +81,45 @@ public sealed partial class SqliteStateStore:ILocalSupportStore
         catch(SqliteException ex){throw new LocalEntryPersistenceException("SupportAttendance",ex);}
     }
 
+    public async Task<LocalSupportState?> CompleteSupportTutorialAsync(LocalAccountSnapshot account,DateTimeOffset now,CancellationToken token)
+    {
+        if(_playersRoot==null)return null;
+        try
+        {
+            using var db=await OpenAssetsDatabase(token);
+            using var tx=db.BeginTransaction();
+            var current=await ReadLocalSnapshot(db,tx,token);
+            FenceAssets(current,account);
+            var sql=new Db(db,tx);
+            long uid=AdventureUid(sql,current.Account);
+            var (state,doc)=SupportDocument(sql,uid,now);
+            if(!state.Tutorial)
+            {
+                FillSupportPeriod(doc,state);
+                doc["Extra"]!["TutorialCompleted"]=true;
+                sql.Execute("""
+                    INSERT INTO native_account_doc(account_id,domain,payload,updated_utc)
+                    VALUES(@p0,'return_system',@p1,@p2)
+                    ON CONFLICT(account_id,domain) DO UPDATE SET payload=excluded.payload,updated_utc=excluded.updated_utc
+                    """,uid,doc.ToJsonString(),now.UtcDateTime.ToString("O"));
+                state=SupportDocument(sql,uid,now).State;
+            }
+            token.ThrowIfCancellationRequested();
+            tx.Commit();
+            return state;
+        }
+        catch(SqliteException ex){throw new LocalEntryPersistenceException("SupportTutorial",ex);}
+    }
+
+    private static void FillSupportPeriod(JsonObject doc,LocalSupportState state)
+    {
+        doc["PeriodIndex"]??=1;
+        doc["UserType"]??=state.UserType;
+        doc["StartedAtUtc"]??=state.Started;
+        doc["ExpiresAtUtc"]??=state.Expires;
+        doc["Extra"]??=new JsonObject();
+    }
+
     public ValueTask<IPreparedLocalAssetsWrite> PrepareSupportAsync(LocalAccountSnapshot account,LocalAssetsSnapshot before,
         LocalSupportPlan plan,CancellationToken token)
     {
@@ -98,11 +137,7 @@ public sealed partial class SqliteStateStore:ILocalSupportStore
             ?!state.Eligible(plan.At.ToUnixTimeSeconds())
             :!state.Active(plan.At.ToUnixTimeSeconds())||state.Attendance?.NextClaim!=plan.AttendanceDay))
             throw new InvalidDataException("Support gift eligibility changed");
-        doc["PeriodIndex"]??=1;
-        doc["UserType"]??=state.UserType;
-        doc["StartedAtUtc"]??=state.Started;
-        doc["ExpiresAtUtc"]??=state.Expires;
-        doc["Extra"]??=new JsonObject();
+        FillSupportPeriod(doc,state);
         if(plan.AttendanceDay==0)doc["Extra"]!["CoreWelcomeClaimed"]=true;
         else doc["Extra"]!["EventAttendanceClaimedMask"]=state.Attendance!.ClaimedMask|1<<(plan.AttendanceDay-1);
         var updated=doc.ToJsonString();

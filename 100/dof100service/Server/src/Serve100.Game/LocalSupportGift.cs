@@ -29,7 +29,7 @@ public sealed record LocalReturnAttendance(int Days,int ClaimedMask,int DayKey,i
     }
 }
 
-public sealed record LocalSupportCommand(bool Claim,bool Attendance=false):SessionCommand;
+public sealed record LocalSupportCommand(bool Claim,bool Attendance=false,bool Tutorial=false):SessionCommand;
 public sealed record LocalSupportOutcome(string Status,LocalSupportState? State=null,LocalAccountSnapshot? Account=null,
     LocalAssetsSnapshot? Assets=null,ImmutableArray<LocalItemAsset> Rewards=default):IModuleOutcome
 {
@@ -41,6 +41,9 @@ public interface ILocalSupportStore
     Task<LocalSupportState?> ReadSupportAsync(LocalAccountSnapshot account,DateTimeOffset now,CancellationToken token);
     /// <summary>新游戏日首次登录计入一天签到；返回写入后的状态，不支持时返回 null。</summary>
     Task<LocalSupportState?> TouchAttendanceAsync(LocalAccountSnapshot account,LocalSupportState original,DateTimeOffset now,CancellationToken token)
+        =>Task.FromResult<LocalSupportState?>(null);
+    /// <summary>记下回归支援引导已看过；返回写入后的状态，不支持时返回 null。</summary>
+    Task<LocalSupportState?> CompleteSupportTutorialAsync(LocalAccountSnapshot account,DateTimeOffset now,CancellationToken token)
         =>Task.FromResult<LocalSupportState?>(null);
     ValueTask<IPreparedLocalAssetsWrite> PrepareSupportAsync(LocalAccountSnapshot account,LocalAssetsSnapshot before,
         LocalSupportPlan plan,CancellationToken token);
@@ -98,6 +101,12 @@ public sealed class LocalSupportExecutor(ILocalSupportStore store,ILocalAssetsSt
         {
             var now=clock?.Invoke()??DateTimeOffset.UtcNow;
             var state=await store.ReadSupportAsync(account,now,token);
+            if(request.Tutorial)
+            {
+                if(account.Phase!=LocalEntryPhase.TownReady)return Result("Scene",state);
+                state=await store.CompleteSupportTutorialAsync(account,now,token);
+                return Result(state is {Tutorial:true}?"TutorialCompleted":"Unavailable",state);
+            }
             if(request.Attendance)return await AttendanceAsync(request.Claim,state,account,actor,now,context,token);
             if(state is null||items.Get(490017645) is null||items.Get(490017641) is null)return Result("Unavailable");
             if(!request.Claim)return Result("Projected",state);

@@ -47,6 +47,11 @@ public static class LocalNativeGapModule
         };
         extra.AddRange(Silent.Select(op=>(op,(IFrameHandler)new Quiet())));
         extra.AddRange(Unavailable.Select(row=>(row.Op,(IFrameHandler)new Refuse(row.Code))));
+        // 任务号和次数都是 u32，次数的高位零会被当成补齐裁掉。
+        BodyProbes.Register(TitleQuestOpcode,new ParseBodyProbe(body=>
+        {
+            if(body.Length<8)throw new ProtocolException("Title quest report requires quest and count");
+        }));
         foreach(var (op,handler) in extra)
         {
             RouteKey key=new(TransportKind.Game,PacketDirection.ClientToServer,1,op);

@@ -76,10 +76,18 @@ internal static partial class AdventureStoreTests
             Check.Equal((byte)0,frames[0].Body[0]);
             Check.Bytes(final,frames[1].Body);
             Check.Bytes(final,await LocalSupportGiftModule.Bootstrap(owner,source,default));
+            // 成品服 012611 #170..#172：动作 0 是引导看完，应答后重推 N1807，第 16 字节变 1，礼包状态不变。
+            frames.Clear();
+            var guide=PacketCodec.EncodeGame(PacketDirection.ClientToServer,1,1758,824,Convert.FromHexString("C02331950000000030759500").Concat(new byte[9]).ToArray());
+            var done=await handler.HandleAsync(PacketCodec.Decode(guide,TransportKind.Game,PacketDirection.ClientToServer),context,default);
+            Check.True(frames.Select(x=>x.Opcode).SequenceEqual(new ushort[]{1758,1807})&&frames[0].Body[0]==1,done.ToString()!);
+            final=[..final];final[16]=1;
+            Check.Bytes(final,frames[1].Body);
+            Check.Bytes(final,await LocalSupportGiftModule.Bootstrap(owner,source,default));
             await store.ReleaseOwnerAsync(owner.Id,default);
             var again=await Connect(s.Fixture.Path);
             var state=await again.Fixture.Store.ReadSupportAsync(again.Fixture.Account,clock,default);
-            Check.True(state?.Claimed==true);
+            Check.True(state is {Claimed:true,Tutorial:true});
             var gifts=again.Fixture.Assets.Items.Where(r=>r.Template.TemplateId is 490017645 or 490017641).ToArray();
             Check.Equal(2,gifts.Length);
             Check.True(gifts.All(r=>r.InstanceId!=Guid.Empty&&r.Count==1&&r.Attributes.ExpiresAt==clock.AddDays(7).ToUnixTimeSeconds()));

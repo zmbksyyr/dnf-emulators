@@ -56,7 +56,9 @@ public static class LocalWeiyangCraftPackets
         RequireLength(body,28,32);
         var move=RequestParser.Move(body[..28]);
         // C19 is an exchange: either endpoint may be the empty one.
-        if(move.SourceList!=47||move.DestinationList!=47||move.SourceSlot>208||move.DestinationSlot>208
+        // 成品服 20261221-233256 #2638：司南在容器 48 内换格，规则相同，只有 100 格。
+        int last=move.SourceList==48?99:208;
+        if(move.SourceList is not (47 or 48)||move.DestinationList!=move.SourceList||move.SourceSlot>last||move.DestinationSlot>last
             ||move.SourceSlot==move.DestinationSlot||move.SourceInstance==0&&move.DestinationInstance==0
             ||move.SourceInstance==uint.MaxValue||move.DestinationInstance==uint.MaxValue
             ||move.Count!=0||move.DestinationStack!=0||move.ActorIndex!=uint.MaxValue||move.State0!=0||move.State1!=0)

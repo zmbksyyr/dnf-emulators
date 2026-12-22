@@ -15,10 +15,10 @@ public sealed record LocalWeiyangRow(byte List,ushort Slot,uint Template,string 
     public bool Same(LocalWeiyangRow other)=>this with {Core=other.Core}==other&&Core.AsSpan().SequenceEqual(other.Core.AsSpan());
     public LocalWeiyangRow Move(ushort slot)
     {
-        if(!LocalWeiyangOdd.ValidSlot(Template,slot))throw new InvalidDataException("Wrong Weiyang equipment slot");
+        if(List==48?slot>=100:!LocalWeiyangOdd.ValidSlot(Template,slot))throw new InvalidDataException("Wrong Weiyang equipment slot");
         var bytes=Core.ToArray();
         BinaryPrimitives.WriteUInt16LittleEndian(bytes,slot);
-        if(slot>=200)bytes[13]=0; // equipping breaks the seal
+        if(List==47&&slot>=200)bytes[13]=0; // equipping breaks the seal
         return this with {Slot=slot,Core=bytes.ToImmutableArray()};
     }
 }
@@ -34,7 +34,7 @@ public interface ILocalWeiyangCraftStore
 }
 
 public sealed record LocalWeiyangCraftCommand(ushort Opcode,ImmutableArray<(ushort Slot,uint Template)> Items,
-    ushort? MaterialSlot=null,byte Mode=0):SessionCommand;
+    ushort? MaterialSlot=null,byte Mode=0,byte List=47):SessionCommand;
 public sealed record LocalWeiyangCraftOutcome(string Status,LocalAccountSnapshot? Account=null,LocalAssetsSnapshot? Assets=null,
     LocalWeiyangChange? Change=null,ImmutableArray<LocalAssetGrantResult> Grants=default):IModuleOutcome
 {
@@ -115,8 +115,9 @@ public sealed partial class LocalWeiyangCraftExecutor(ILocalWeiyangCraftStore st
                 for(int i=0;i<2;i++)
                 {
                     var key=keys[i];
-                    if(key.Slot>208||key.Template==0&&rows.Any(x=>x.List==47&&x.Slot==key.Slot))throw Invalid();
-                    if(key.Template!=0)put.Add(Take(47,key.Slot,key.Template).Move(keys[1-i].Slot));
+                    if(request.List is not (47 or 48)||key.Slot>(request.List==48?99:208)
+                        ||key.Template==0&&rows.Any(x=>x.List==request.List&&x.Slot==key.Slot))throw Invalid();
+                    if(key.Template!=0)put.Add(Take(request.List,key.Slot,key.Template).Move(keys[1-i].Slot));
                 }
                 if(put.Count==0)throw Invalid();
                 break;

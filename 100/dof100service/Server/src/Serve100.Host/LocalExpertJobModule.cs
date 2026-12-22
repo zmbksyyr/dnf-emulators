@@ -129,6 +129,8 @@ public static class LocalExpertJobModule
             switch(packet.Opcode)
             {
                 case 26:
+                    // 容器 47 是玉荣、碧血玉，走未央分解，格式与普通装备栏不同。
+                    if(packet.Body.Length>0&&packet.Body[0]==47)break;
                     var dis=LocalCommercePackets.ReadDisassembly(packet.Body);
                     if(dis.ToolSlot==ushort.MaxValue)break;
                     return await module.RunAsync(packet,context,new(LocalExpertAction.Extract){Slot=dis.ToolSlot,Npc=dis.Npc,Slots=dis.Slots.ToImmutableArray()},
