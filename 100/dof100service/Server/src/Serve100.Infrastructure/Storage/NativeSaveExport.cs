@@ -291,6 +291,7 @@ public static partial class NativeSaveExport
         }
         if(previous==null||!JsonEqual(previous.Quests,profile.Quests))
             WriteQuests(db,id,profile.Quests,warnings,previous?.Quests);
+        if(profile.ExpertJob is {} expert&&!JsonEqual(previous?.ExpertJob,expert))WriteExpertJob(db,id,expert,utc);
         bool skillChange=resetSkillPages||previous==null||!JsonEqual(previous.Skills,profile.Skills)
             ||!JsonEqual(previous.SkillStyles,profile.SkillStyles)||!JsonEqual(previous.CommandLocks,profile.CommandLocks)
             ||!JsonEqual(previous.SkillCommands,profile.SkillCommands);
@@ -321,6 +322,29 @@ public static partial class NativeSaveExport
     private static JsonObject State(object? json)
         =>json is null?new JsonObject():JsonNode.Parse((string)json)?.AsObject()
             ??throw new InvalidDataException("无法读取成品存档 JSON。");
+
+    // 成品服 subjob 文档；未知字段原样保留。
+    internal static LocalExpertJobState? ReadExpertJob(string json)
+    {
+        var doc=State(json);
+        int Number(string name,int maximum)=>doc[name] is JsonValue value&&value.TryGetValue(out int n)?Math.Clamp(n,0,maximum):0;
+        int job=Number("Job",255);
+        if(job>4)throw new InvalidDataException("存档的副职业编号无效。");
+        int abandoned=Number("AbandonState",255);
+        if(job==0&&abandoned==0)return null;
+        var recipes=(doc["Recipes"] as JsonArray)?.Select(x=>x is JsonValue v&&v.TryGetValue(out uint id)?id:0).Where(x=>x!=0).Distinct().Take(255).ToImmutableArray()??[];
+        return new((byte)job,Number("Experience",int.MaxValue),Number("Grade",11),Number("Endurance",ushort.MaxValue),recipes,(byte)abandoned);
+    }
+    private static void WriteExpertJob(Database db,long id,LocalExpertJobState expert,string utc)
+    {
+        var doc=State(db.Value("SELECT payload FROM native_character_doc WHERE character_id=@p0 AND domain='subjob'",id));
+        doc["Job"]=(int)expert.Job;doc["Experience"]=expert.Experience;doc["Grade"]=expert.Grade;doc["Endurance"]=expert.Endurance;
+        doc["Recipes"]=JsonSerializer.SerializeToNode(expert.Recipes);doc["AbandonState"]=(int)expert.Abandoned;
+        db.Execute("""
+            INSERT INTO native_character_doc(character_id,domain,payload,updated_utc) VALUES(@p0,'subjob',@p1,@p2)
+            ON CONFLICT(character_id,domain) DO UPDATE SET payload=excluded.payload,updated_utc=excluded.updated_utc
+            """,id,doc.ToJsonString(),utc);
+    }
 
     private static string WriteSkills(Database db,long id,LocalGameplayProfile profile,List<string> warnings,bool live,bool resetSkillPages)
     {

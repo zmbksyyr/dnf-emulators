@@ -96,6 +96,7 @@ public sealed partial class SqliteStateStore
             bool first=sql.Value("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='s9a1_store'")==null;
             if(first)await CreateExtensionsAsync(db,tx,null,token);
             ValidateExtensions(sql);
+            UpgradeChangeLog(sql);
             await RefreshPlayersAsync(db,tx,first,token);
             token.ThrowIfCancellationRequested();
             tx.Commit();

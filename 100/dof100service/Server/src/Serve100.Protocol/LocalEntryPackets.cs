@@ -63,6 +63,8 @@ public sealed record LocalCharacterView(ushort Id, string Name, byte Job, byte L
     public byte ServerGroup { get; init; }
     public byte Channel { get; init; }
     public LocalDisguiseView? Disguise { get; init; }
+    public byte ExpertJob {get;init;}
+    public uint ExpertJobExperience {get;init;}
     public LocalUniqueAvatarActionView? UniqueAvatarAction {get;init;}
     public LocalProficiencyView Proficiency {get;init;}
     public IReadOnlyList<LocalTalismanView> Talismans {get;init;}=[];
@@ -499,6 +501,7 @@ public static class LocalEntryPackets
         // +102 return-user flag (90CN subtype0: U16/U8/U16 channel fields).
         // The selected page follows the saved entitlement even with a pet name.
         tail[108]=character.SkillStyle;
+        tail[66]=character.ExpertJob;System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(tail.AsSpan(67,4),character.ExpertJobExperience);
         if(character.Disguise is {} disguise)
         {tail[71]=disguise.Kind;System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(tail.AsSpan(72,4),disguise.TemplateId);}
         // 3060 145343 第1522/1628行，外观行之后 +34 是宠物模板、昵称块和存活标志。

@@ -504,6 +504,7 @@ public static class Program
             routes=LocalWeiyangModule.Routes(routes);
             var talismans=services.GetRequiredService<LocalPvfItemTemplates>().Talismans;
             routes=LocalTalismanModule.Routes(routes,id=>talismans.Box(id) is not null);
+            routes=LocalExpertJobModule.Routes(routes,services.GetRequiredService<LocalPvfItemTemplates>().ExpertJobs,quests);
         }
         if(delegatedCombat)routes=LocalAbaddonModule.Routes(routes);
         routes=routes.Concat(LocalRaidModule.Routes()).Concat(LocalRaidCardsModule.Routes()).Concat(LocalRaidAuctionModule.Routes());
@@ -561,6 +562,9 @@ public static class Program
                 services.GetRequiredService<ILocalItemTemplates>(),executor,()=>services.GetRequiredService<Lazy<LocalWeiyangRules?>>().Value);
             executor=new LocalTalismanExecutor(services.GetRequiredService<SqliteStateStore>(),
                 services.GetRequiredService<LocalPvfItemTemplates>().Talismans,executor);
+            var expertTemplates=services.GetRequiredService<LocalPvfItemTemplates>();
+            executor=new LocalExpertJobExecutor(assets,expertTemplates.ExpertJobs,services.GetRequiredService<LocalEquipmentCraftCatalog>(),
+                id=>{expertTemplates.PrepareGm(id);return expertTemplates.GetGm(id);},services.GetRequiredService<LocalCommerceCatalog>().RequireDisassembly,executor);
             executor=new LocalEvildomWarExecutor(services.GetRequiredService<Lazy<LocalEvildomWarRules?>>().Value,executor);
             executor=new LocalExileExecutor(services.GetRequiredService<Lazy<LocalExileRules?>>().Value,executor);
             executor=new LocalDungeonCombatExecutor(assets,quests,progression,services.GetRequiredService<ILocalDungeonExperienceCatalog>(),

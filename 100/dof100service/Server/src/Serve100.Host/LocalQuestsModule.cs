@@ -221,6 +221,11 @@ public sealed class LocalQuestsModule(ILocalQuestCatalog quests,
                     LocalActorProjection.Mode0(context,LocalEntryModule.View(outcome.Account.Selected!))),token);
                 await LocalSkillsModule.ProjectAsync(context,packet.Sequence,outcome.Account.Selected!,token);
             }
+            if(packet.Opcode==34&&outcome.Result==LocalGameplayStatus.Completed&&LocalExpertJobRules.Route(outcome.QuestId) is {} expert&&expert.Start==outcome.QuestId)
+            {
+                var pages=LocalSkillsModule.ExpertPages(outcome.Account.Selected!);
+                body=LocalExpertJobPackets.Learned(outcome.QuestId,outcome.ExperienceAward,expert.Job,pages.First,pages.Second);
+            }
             bool cappedReward=await BeginCappedRewardAsync(context,packet.Sequence,outcome,token);
             await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,packet.Opcode,packet.Sequence,body),token);
             if(outcome.QuestReply==LocalQuestReply.FullProjection && outcome.Assets is {} assets&&outcome.Result is not (LocalGameplayStatus.Rejected or LocalGameplayStatus.PersistenceFailure))

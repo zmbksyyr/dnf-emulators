@@ -28,9 +28,10 @@ public sealed partial class LocalPvfItemTemplates : ILocalItemTemplates, ILocalM
     private ImmutableDictionary<uint,LocalInventoryDiscardDefinition> _discard=ImmutableDictionary<uint,LocalInventoryDiscardDefinition>.Empty;
     public LocalTeleportCatalog Teleports {get;}
     public LocalTalismanCatalog Talismans {get;}
+    public LocalExpertJobCatalog ExpertJobs {get;}
     public LocalPvfItemTemplates(PvfResourceProvider resources)
     {
-        _resources=new(resources);_magicSeal=new(_resources);Teleports=new(resources);Talismans=new(resources);
+        _resources=new(resources);_magicSeal=new(_resources);Teleports=new(resources);Talismans=new(resources);ExpertJobs=new(resources);
         _potions=new(_resources);
     }
     private sealed record PreparedOrdinaryTemplate(LocalItemTemplate? Template);
