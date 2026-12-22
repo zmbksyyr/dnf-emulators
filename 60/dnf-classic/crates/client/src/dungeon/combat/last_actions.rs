@@ -39,6 +39,125 @@ fn room_fixture(
     Ok((dungeon, active))
 }
 
+/// 清掉地图怪后，龙蛋孵化或复仇骑士复活。门的附件和过门请求必须同时关闭、同时恢复。
+#[test]
+fn last_actions_pathgates() -> Result<()> {
+    use dnf_game::dungeon::path_gates;
+    use dnf_pvf::town::dungeon::DungeonScript;
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../dnf-client");
+    let mut assets = Assets::open(&root)?;
+    let maps = MapCatalog::load(&assets.pvf)?;
+    for (dungeon, index, level, pos, trigger) in
+        [(45, 9309, 55, [1, 0], 5000), (63, 16205, 60, [5, 0], 10000)]
+    {
+        let (mut scene, mut active) = room_fixture(&mut assets, index, level)?;
+        let script = DungeonScript::load(&assets.pvf, dungeon)?;
+        let room = scene.entry.loading_room()?;
+        let map = &maps.maps[&room.map_index].map.dungeon;
+        room.gates = path_gates(
+            script.pathgate_object.unwrap(),
+            map.pathgate_pos.unwrap(),
+            map.greed[0][0],
+            pos,
+            script.mazes[0].boss_map[0],
+        );
+        scene.world = MapScene::load_dungeon(&mut assets, &maps, room)?;
+        let gates = room.gates.clone();
+        let gate = gates
+            .iter()
+            .find(|g| g.direction == Direction::Left)
+            .unwrap();
+        let [x, y, w, h] = gate.area();
+        let at = [x + w / 2, y + h / 2];
+        let held = BTreeSet::from([LogicalKey::Left as i32]);
+        let attachments = |scene: &DungeonScene| {
+            let objects = &scene.world.objects;
+            objects[objects.len() - gates.len()..]
+                .iter()
+                .map(|o| {
+                    o.animations
+                        .iter()
+                        .map(|a| a.path.clone())
+                        .collect::<Vec<_>>()
+                })
+                .collect::<Vec<_>>()
+        };
+        let closed = attachments(&scene);
+        let uids: Vec<_> = scene
+            .combat
+            .battle
+            .monsters
+            .iter()
+            .map(|m| m.info.monster_unique_id)
+            .collect();
+        for uid in uids {
+            assert!(!scene.combat.gates_open);
+            let death = MonsterDied {
+                uid,
+                drops: vec![],
+                marks: 0,
+                boss: None,
+            };
+            let frame = Frame {
+                kind: 0,
+                opcode: MONSTER_DIED,
+                body: death.body()?,
+            };
+            scene.battle_frame(&mut assets, &frame, 0, &mut active)?;
+        }
+        let open = attachments(&scene);
+        assert_ne!(open, closed);
+        for now in [0, 400, trigger - 1, trigger, trigger + 10, trigger + 100] {
+            active.player.runtime.resources.now_ms = now;
+            scene.world.advance_traps(
+                &assets.pvf,
+                now,
+                [].into(),
+                false,
+                Some((0, &mut active.player.objects)),
+            )?;
+            scene.apply_object_actions(&mut active, &assets.pvf, now)?;
+            scene.advance_battle(&mut active, now, &BTreeSet::new(), &mut assets)?;
+            let clear = scene.combat.battle.open();
+            assert_eq!(scene.combat.gates_open, clear, "MAP {index} 时刻 {now}");
+            assert_eq!(&attachments(&scene), if clear { &open } else { &closed });
+            if now < trigger {
+                assert!(clear);
+            }
+        }
+        assert!(!scene.combat.battle.open());
+        assert!(scene.combat.gate_request(&gates, at, &held).is_none());
+        // 保留最后一只敌人时门仍关闭。普通召唤物生命耗尽后没有频道 38。
+        for (delay, keep) in [(200, 1), (300, 0)] {
+            let mut alive = 0;
+            for m in &mut scene.combat.battle.monsters {
+                if !m.is_map_monster() && m.hostile && m.hp > 0 {
+                    alive += 1;
+                    if alive > keep {
+                        m.hp = 0;
+                    }
+                }
+            }
+            assert!(alive > keep);
+            let now = trigger + delay;
+            active.player.runtime.resources.now_ms = now;
+            scene.advance_battle(&mut active, now, &BTreeSet::new(), &mut assets)?;
+            assert_eq!(
+                &attachments(&scene),
+                if keep == 0 { &open } else { &closed }
+            );
+            assert_eq!(
+                scene
+                    .combat
+                    .gate_request(&gates, at, &held)
+                    .map(|req| req.position),
+                (keep == 0).then(|| gate.destination.unwrap().map(|v| v as u8))
+            );
+        }
+    }
+    Ok(())
+}
+
 /// 从两张实际 MAP 破坏全部投石车，核对普通地图行和末动作召唤各自的数量与位置。
 #[test]
 fn last_actions_catapults() -> Result<()> {
@@ -287,4 +406,62 @@ fn last_actions_priest_ai() -> Result<()> {
         }
     }
     anyhow::bail!("7104 祭司未复活任何伪装者")
+}
+
+/// 按 05 切入原攻击槽，检查 MAP 锚点、攻速、三次跳帧与冰柱的可见像素。
+#[test]
+fn scasa_pixels() -> Result<()> {
+    use dnf_protocol::peer::{ObjectMessage, SetStatePacket};
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../dnf-client");
+    let mut assets = Assets::open(&root)?;
+    let mut font = Font::new(assets.font()?)?;
+    for (slot, sample, x) in [(0, 4400, 360), (8, 3200, 790), (20, 3100, 320)] {
+        let (mut dungeon, mut active) = room_fixture(&mut assets, 9310, 60)?;
+        active.player.runtime.physics.axes[0].position = 550.;
+        active.player.runtime.physics.axes[1].position = 270.;
+        let map = dungeon.world.collision_map();
+        let battle = &mut dungeon.combat.battle;
+        let other = active.actor_id + 1;
+        battle.install_control(active.actor_id, Some(dnf_protocol::party::Party {
+            id: 1, title: 0, capacity: 4, members: [Some(other), Some(active.actor_id), None, None], leader: 0,
+        }), 0);
+        let [network_id, object_id] = battle.monsters[0].identity();
+        assert!(battle.receive_object(other, ObjectMessage::State(SetStatePacket {
+            network_id, object_id, state: 8, arguments: vec![slot],
+        }), map)?);
+        battle.install_control(active.actor_id, None, 0);
+        for now in (0..=sample).step_by(20) {
+            active.player.runtime.resources.now_ms = now;
+            battle.update(&mut active.player, map, now, &[])?;
+            active.player.advance_particles(&assets.pvf)?;
+            let m = &mut battle.monsters[0];
+            assert_eq!(m.position(), [11, 285, 0]);
+            active.player.particles.advance_monster_particles(&assets.pvf, &mut m.objects, &mut m.object_particles, now)?;
+        }
+        let m = &battle.monsters[0];
+        assert!(m.attached.len() >= 11);
+        assert!(m.attached.iter().all(|(sub, _)| sub.clock.speed_percent == m.animation.speed_percent));
+        // 8147 的 Stomping.ani 只有低空判定框，8700 才是地面冲击波。
+        if slot == 20 {
+            assert!(m.objects.instances.iter().any(|o| o.definition.index == 8147
+                && !o.attack_boxes().is_empty()));
+        }
+        let obj = m.objects.instances.iter().find(|o| o.definition.index == match slot {
+            0 => 8148, 8 => 8142, _ => 8700,
+        }).context("missing attack object")?;
+        let name = format!("mob-{network_id}-{object_id}-object-{}", obj.id);
+        dungeon.world.follow_world([x, 285]);
+        let mut scene = dungeon.scene(&mut assets, &mut font, &mut active)?;
+        let mut with = Canvas::new(640, 480)?;
+        scene.render(&mut assets, &mut font, &mut with)?;
+        if let Some(root) = std::env::var_os("DNF_SCASA_FRAMES") {
+            with.save(&std::path::PathBuf::from(root).join(format!("{slot}.png")))?;
+        }
+        let node = scene.find(&name)?;
+        scene.set_alpha(node, 0)?;
+        let mut without = Canvas::new(640, 480)?;
+        scene.render(&mut assets, &mut font, &mut without)?;
+        assert!(with.pixels != without.pixels, "{slot} {name}");
+    }
+    Ok(())
 }

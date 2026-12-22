@@ -365,9 +365,9 @@ impl ObjectDefinition {
         self.basic.program.iter().flat_map(|p| p.declarations())
     }
 
-    /// 只有行为、没有触发器的 ACT 需要收到外部行为请求。
-    pub(crate) fn external_only(&self) -> bool {
-        self.basic.program.as_ref().is_some_and(Program::external_only)
+    /// 独立末动作的召唤声明取基础 ACT。
+    pub(crate) fn basic_program(&self) -> Option<&Program> {
+        self.basic.program.as_ref()
     }
 
     /// 只识别由 4B0C20 创建的独立动作，避免把普通 MAP 机关当作死亡来源。
@@ -1806,6 +1806,8 @@ impl PassiveObject {
                 | Command::StopSound
                 | Command::MotionSound(..)
                 | Command::Speech(_)
+                | Command::Wind(_)
+                | Command::MonsterCreation(_)
                 | Command::Flash(_)
                 | Command::Sound(_)
                 | Command::Shake(_) => self.outputs.push(output(cmd)),
@@ -2336,7 +2338,7 @@ impl ObjectWorld {
     }
 
     /// 瞬时攻击与持久对象共用编号空间。瞬时攻击仅保留本次通知的标识。
-    pub(crate) fn allocate_id(&mut self) -> Result<u16> {
+    pub fn allocate_id(&mut self) -> Result<u16> {
         // 显式绑定的网络号可能与本机自增号不同。控制端后续绑定预警也使用这个号，需同时避开两者。
         let first = self.next.wrapping_add(1);
         self.next = if first as u16 != u16::MAX

@@ -194,7 +194,7 @@ Remove-Item Env:DNF_TEST_GPU, Env:DNF_RENDERER
 
 准备好城镇、地下城和基础音频资源后，执行 `python tools/opening_resources.py` 生成[六职业开场漫画和教学副本资源](docs/resources/opening.md)。
 
-已迁移旧版 `dnf-client/` 的环境在配置 Citris-60 后执行一次 `python tools/audio_resources.py`。该工具从当前 `Script.pvf` 的城镇地图和已接入的声音标签选择素材，按需重打包 SoundPacks。用 `python tools/audio_resources.py --check` 核对正文。使用 Linux 的 ALSA 后端编译时需安装 ALSA 开发库和 pkg-config。
+已迁移旧版 `dnf-client/` 的环境在配置 Citris-60 后执行一次 `python tools/premium_resources.py` 重封[契约横幅](docs/pvf-script/contracts.md)，再执行 `python tools/audio_resources.py`。该工具从当前 `Script.pvf` 的城镇地图和已接入的声音标签选择素材，按需重打包 SoundPacks。用 `python tools/audio_resources.py --check` 核对正文。使用 Linux 的 ALSA 后端编译时需安装 ALSA 开发库和 pkg-config。
 
 普通窗口使用默认音频设备。角色选择与创建共用一首音乐，进入城镇后按 MAP 的 `[sound]` 切换音乐和环境声。控件交互与已有动作声音走音效通道。离屏回放和隐藏窗口测试不播放声音。原版调用、资源范围、音量和测试见[音效与背景音乐](docs/resources/audio.md)。
 
@@ -257,6 +257,8 @@ Windows 上的“DNF：服务端”和“DNF：客户端 + 服务端”在构建
 [决斗场](docs/pvf-script/pvp.md)支持个人战、组队战、擂台和两种生存战。新环境先按下文准备普通地下城和地图资源，然后运行 `python tools/pvp_resources.py`。在城镇功能菜单中点“决斗场”，选择 51、52 或 53 频道。两名玩家可分别创建和加入房间，等其他参战者准备后由房主开始。当前记录胜负，段位经验、胜点及练习对手尚未接入。
 
 单人和组队已接入[普通难度的首房加载](docs/resources/dungeon-maps.md)。艾尔文防线可进洛兰，队伍最低等级达到 2 级时可进洛兰深处。其他地区仍受城镇通关条件限制。准备好以上地图与音频资源后，首次执行 `python tools/dungeon_resources.py`，已有旧版洛兰清单时增加 `--refresh-manifests`。已安装普通地图的环境需运行 `python tools/monster_resources.py` 补充地图怪物、召唤物、[怪物血条](docs/resources/monster-health.md)、命中音、死亡效果和结算图集。已有怪物图集时使用 `python tools/monster_resources.py --refresh-manifests` 补齐[受击和起身动作](docs/resources/dungeon-battle.md#怪物受击与动作速度)脚本摘要。通过 VS Code 的“DNF：客户端 + 服务端”启动。在艾尔文防线选中地下城，再次点击已选气泡、点击“前往地下城”或按空格，经过[格兰之森加载画面](docs/resources/dungeon-transition.md)进入首房。方向键移动，同向连按两次奔跑，X 普攻，C 跳跃，空中按 X 跳攻，Z 使用当前职业的初始指令技能，A、S、D 对应[初始快捷栏](docs/resources/initial-skills.md)的前三个技能槽。清房后站立的角色和队友进入休息动作，按对应方向键过门，靠近地面物品按 X 拾取。击杀最后一名领主后播放慢动作和最后一击，频道确认清场并发放通关经验。看完评分和经验明细后可点击一张免费牌，超时后自动选择空牌。按 Esc 打开系统菜单，再选择角色。单人已验证洛兰、洛兰深处，具体范围和限制见[普通地下城战斗](docs/resources/dungeon-battle.md)。
+
+已备齐其他战斗资源的旧环境如果缺少 `dungeon-monster-objects-resources.json`，执行 `python tools/monster_act_objects.py`，从本地 Citris-60 补齐[斯卡萨的攻击物件和粒子图集](docs/pvf-script/scasa.md)。完整运行 `tools/monster_resources.py` 时会自动执行这一步。
 
 准备好金库、游戏 UI 和物品召唤清单后，运行 `python tools/npc_resources.py` 重封场地、操作菜单、强化机和声音素材。城镇点击 NPC 打开菜单，结算翻牌淡出时可见修理商德利拉。导师支持普通技能学习。已有任务 4414 完成记录的角色可向马琳·基希卡申请区域移动。物品店支持买卖，武器商店中可修理单件或全部装备。凯丽可强化，克伦特可增幅和出售九张设计图。右键设计图制作后，右键卷轴再选背包装备。资料见[场地 NPC 和修理](docs/pvf-script/npc.md)、[强化、增幅和异界气息](docs/pvf-script/upgrade.md)。
 
