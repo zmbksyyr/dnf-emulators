@@ -91,6 +91,7 @@ jobs:
             "90|ServerS5A3|https://github.com/Cec1c/ServerS5A3.git"
             "90|PurpleMagic|https://github.com/Cec1c/PurpleMagic.git"
             "90|DNF90GM|https://github.com/Cec1c/DNF90GM.git"
+            "90|90UD|https://github.com/jzy76471795-eng/90UD.git"
             "95|95JP-Store|https://github.com/skyhen/95JP-Store.git"
             "95|ServerS5A9|https://github.com/Cec1c/ServerS5A9.git"
             "100|poemtry-of-elves|https://gitlab.com/ilzr1314/poemtry-of-elves.git"
@@ -243,6 +244,6 @@ jobs:
         run: |
           {
             echo "### Daily mirror $MIRROR_TS"
-            echo "- Upstreams configured: ${SYNC_TOTAL:-22}"
+            echo "- Upstreams configured: ${SYNC_TOTAL:-23}"
             echo "- Synced: ${SYNC_OK:-0}; newly merged: ${SYNC_MERGED:-0}; failed: ${SYNC_FAILED:-0}"
           } >> "$GITHUB_STEP_SUMMARY"
