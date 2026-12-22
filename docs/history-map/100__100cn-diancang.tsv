@@ -1,0 +1,6 @@
+# upstream: https://github.com/zmbksyyr/100cn-diancang.git
+# rewritten_to: 100/100cn-diancang/
+# command: git filter-repo --strip-blobs-bigger-than 20M --to-subdirectory-filter 100/100cn-diancang --force
+# note: new=0000000000000000000000000000000000000000 means the commit became empty after stripping blobs >20MB and was dropped
+old                                      new
+3f6277e321653820bedb325a743bd73ec8791622 9c6326e4bef9a5432d4233015eace4cb3e8dcf4a
