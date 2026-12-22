@@ -55,10 +55,10 @@ public sealed partial class LocalPvfItemTemplates : ILocalItemTemplates, ILocalM
                 ||definition.Contains("`[quest_growth_drug]`",StringComparison.Ordinal)
                 ||definition.Contains("`[item upgrad buff ",StringComparison.Ordinal)
                 ||definition.Contains("`[event action]`",StringComparison.Ordinal));
-            // Previous parsers cached a negative result for the two waste1
-            // finish-point potions. Invalidate only their ordinary template rows.
+            // Reparse only the previously unsupported potions and upgrade returns.
             var key=id.ToString(CultureInfo.InvariantCulture)+"|"+path
-                +(eventConsumable?"|event-use-v1":!equipment&&id is 6500 or 6501?"|finish-potion-v1":"");
+                +(eventConsumable?"|event-use-v1":!equipment&&id is 6500 or 6501?"|finish-potion-v1":
+                    !equipment&&id is 3243 or 3244?"|upgrade-return-v1":"");
             var parsed=_resources.Cached("ordinary-template",key,()=>
             {
                 try
@@ -202,12 +202,9 @@ public sealed partial class LocalPvfItemTemplates : ILocalItemTemplates, ILocalM
             10100115 or 10100116 or 10099773 or 10099774 or 10099775 or 10158124=>0,_=>-1};
         bool sharedMaterial=sharedSubtype>=0;
         bool elementCrystal=id is 3166 or 3167;
-        // The level-100 farming material rows use the same ordinary
-        // tradeable mineral-material shape as the already supported
-        // 10313057 entry.  Keep all three PVF dungeon materials in this
-        // ordinary template owner so the PVF completion catalog can prepare
-        // them from secretshop.etc instead of silently dropping the rows.
-        bool craftMaterial=id is 3242 or 10313056 or 10313057 or 10313058 or 10313060;
+        // The amplification cost and both upgrade destruction returns share the same PVF material shape.
+        bool upgradeMaterial=id is 3242 or 3243 or 3244;
+        bool craftMaterial=upgradeMaterial || id is 10313056 or 10313057 or 10313058 or 10313060;
         bool oculusCard=!equipment&&OculusMonsterCard(id,definition,minimum,jobs);
         string? awakeningMaterialGroup=id switch {3150=>"`mineral stuff`",3155=>"`stuff etc`",_=>null};
         if(awakeningMaterialGroup is not null && (equipment || minimum!=1 || jobs!=ushort.MaxValue
@@ -218,8 +215,8 @@ public sealed partial class LocalPvfItemTemplates : ILocalItemTemplates, ILocalM
             || CommerceResourceTexts.Section(definition,"stackable type").Trim()!="`[material]` 1"))
             throw new InvalidDataException("Awakening hand-in material requires its verified ordinary material shape");
         if(craftMaterial && (equipment || minimum!=1 || jobs!=ushort.MaxValue
-            || CommerceResourceTexts.Section(definition,"attach type").Trim()!=(id==3242?"`[free]`":"`[trade]`")
-            || CommerceResourceTexts.Section(definition,"item group name").Trim()!=(id==3242?"`stuff etc`":"`mineral stuff`")
+            || CommerceResourceTexts.Section(definition,"attach type").Trim()!=(upgradeMaterial?"`[free]`":"`[trade]`")
+            || CommerceResourceTexts.Section(definition,"item group name").Trim()!=(upgradeMaterial?"`stuff etc`":"`mineral stuff`")
             || CommerceResourceTexts.Section(definition,"stackable type").Trim()!="`[material]` 1"))
             throw new InvalidDataException("Craft material requires its verified ordinary material and attachment shape");
         // The pinned rare/unique disassembly products use ordinary material
