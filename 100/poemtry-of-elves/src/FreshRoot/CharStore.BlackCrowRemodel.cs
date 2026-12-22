@@ -1,3 +1,4 @@
+#nullable enable annotations
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -60,309 +61,218 @@ public sealed partial class CharStore
         return root.ToJsonString();
     }
 
-    public CharRow? SetChangeAbility(CharRow expected, int canonicalSlot, uint itemId, uint packed)
-        => CommitCharacterState(expected, WithChangeAbility(expected.StateJson, canonicalSlot, itemId, packed));
+    internal sealed record PurgatoryTarget(byte List,ushort Slot,int Key,uint Item,
+        PurgatoryOptions.Rule Rule,uint Current);
 
-    public CharRow? TransferChangeAbility(CharRow expected, int srcKey, int dstKey, uint dstItemId, uint packed, int goldCost)
+    internal static PurgatoryTarget? PurgatoryItem(CharRow row,byte list,ushort slot)
     {
-        int gold = GetGold(expected);
-        if (gold < goldCost) return null;
-        string state = WithGold(expected.StateJson, gold - goldCost);
-        state = WithoutChangeAbility(state, srcKey);
-        state = WithChangeAbility(state, dstKey, dstItemId, packed);
-        return CommitCharacterState(expected, state);
+        var root=JsonNode.Parse(row.StateJson)!.AsObject();
+        int key=slot;
+        uint item;
+        if (list==3)
+        {
+            int part=InternalSlotForActorSlot(slot);
+            if (part is <11 or 17 or >23 || ActorSlotForEquipSlot(part)!=slot) return null;
+            key=65536+part;
+            var worn=GetEquipment(row).Where(x=>x.EquipSlot==part).ToArray();
+            if (worn.Length!=1 || LockedForCraft(root,key)) return null;
+            item=worn[0].ItemId;
+            if (WornSlotForEquipment(item)!=part) return null;
+        }
+        else if (list==0)
+        {
+            var inv=GetInventory(row);
+            var bag=inv.FirstOrDefault(x=>x.Slot==slot);
+            if (bag.ItemId is <=0 or >uint.MaxValue || bag.Count!=1 ||
+                !CraftBagRow(row,root,inv,slot,bag.ItemId)) return null;
+            item=(uint)bag.ItemId;
+        }
+        else return null;
+
+        if (PurgatoryOptions.Find(item) is not {} rule ||
+            GetCraftState(row).TryGetValue(key,out var craft) &&
+                (craft.Item!=item || craft.GrowthUntil!=0)) return null;
+        var old=GetChangeAbility(row).GetValueOrDefault(key);
+        if (old!=null && (old.Item!=item || !rule.Valid(old.Packed))) return null;
+        return new(list,slot,key,item,rule,old?.Packed??0);
+    }
+
+    // Both the fee and the new attribute are planned on the same original
+    // row. For a normal roll only the fee is saved until C1855 accepts it.
+    internal CharRow? SavePurgatory(CharRow expected,PurgatoryTarget target,
+        uint option,int gold,long material=0,int count=0,int exactSlot=-1,
+        PurgatoryTarget? source=null)
+    {
+        int balance=GetGold(expected);
+        if (gold<0 || balance<gold || option!=0 && !target.Rule.Valid(option) ||
+            PurgatoryItem(expected,target.List,target.Slot)!=target) return null;
+        if (source!=null && (source.Key==target.Key || source.Rule!=target.Rule ||
+            source.Current==0 || source.Current!=option ||
+            PurgatoryItem(expected,source.List,source.Slot)!=source)) return null;
+        string state=expected.StateJson;
+        if (count>0)
+        {
+            if (material<=0) return null;
+            var root=JsonNode.Parse(state)!.AsObject();
+            var inv=GetInventory(expected);
+            int need=count;
+            foreach (var stack in inv.Where(x=>x.ItemId==material &&
+                         (exactSlot<0 || x.Slot==exactSlot)).OrderBy(x=>x.Slot).ToArray())
+            {
+                if (!CraftBagRow(expected,root,inv,stack.Slot,material)) continue;
+                int take=(int)Math.Min(need,stack.Count);
+                if (take<=0 || !ConsumeCraft(inv,stack.Slot,material,take) ||
+                    take==stack.Count && !ClearBagPosition(root,expected,stack.Slot,false)) return null;
+                need-=take;
+                if (need==0) break;
+            }
+            if (need!=0) return null;
+            state=WriteReceivedItems(expected,root.ToJsonString(),inv);
+            if (state==null) return null;
+        }
+        if (gold!=0) state=WithGold(state,balance-gold);
+        if (source!=null) state=WithoutChangeAbility(state,source.Key);
+        if (option!=0) state=WithChangeAbility(state,target.Key,target.Item,option);
+        return CommitCharacterState(expected,state);
     }
 }
 
 public sealed partial class GameServer
 {
-    // etc/changeability/changeability.etc [change epic] 权重表:
-    // 武器: 组 1..6 + 8..13 (共 12 组 × 4 档 = optionId 1..48; 每组第 4 档为最大值)
-    // 防具/首饰/特殊 (下装/戒指/辅助装备): 组 1..6 (共 6 组 × 4 档 = optionId 1..24)
-    private static byte RollBlackCrowOptionId(bool isWeapon, uint convertType, byte currentOptionId, uint optionParam)
+    private bool PurgatoryTown(GameSession s) =>
+        CurrentPlayer(s) && s.Phase=="Town" && s.Selected!=null && s.Account!=null &&
+        s.SpecialRunKind==0 && s.SpecialRunPartyId==0 && !IsAnyRaidChannel(s);
+
+    // The native select and transfer windows both read a 32-bit result.
+    private Task SendPurgatoryError(Stream stream,GameSession s,ushort op) =>
+        SendAsync(stream,s,1,op,op is 1923 or 1924 ? new byte[]{1,19,0,0,0} :
+            Packets.Fail(19),"purgatory-denied");
+
+    private async Task PublishPurgatoryAsync(Stream stream,GameSession s,CharRow before,
+        params CharStore.PurgatoryTarget[] changed)
     {
-        int groupCount = isWeapon ? 12 : 6;
-        int maxOptionId = groupCount * 4;
-        if (convertType == 2 && optionParam >= 1 && optionParam <= (uint)maxOptionId)
-            return (byte)optionParam;
-        if (convertType == 1) // 最大值变更 (恐怖之瞳 x13): 锁定当前词条组直接满值，或随机一组满值
+        var row=s.Selected;
+        await SendCraftChangesAsync(stream,s,before);
+        if (CharStore.GetGold(row)!=CharStore.GetGold(before))
+            await SendAsync(stream,s,0,14,Packets.GoldWallet14((uint)CharStore.GetGold(row)),
+                "purgatory-gold14");
+        var unsealed=CharStore.GetUnsealed(row);
+        var durability=CharStore.GetDurability(row);
+        foreach (var part in changed)
         {
-            int groupIdx = (currentOptionId >= 1 && currentOptionId <= maxOptionId)
-                ? (currentOptionId - 1) / 4
-                : Random.Shared.Next(groupCount);
-            return (byte)(groupIdx * 4 + 4);
+            var data=part.List==3
+                ? Packets.WornUpdate14(part.Slot,part.Key-65536,part.Item,unsealed,durability)
+                : Packets.UpdateItem14(part.Slot,part.Item,1,unsealed,durability);
+            await SendAsync(stream,s,0,14,data,"purgatory-slot14");
         }
-        // 普通变更 (绝望矿石 x165): 按 PVF 权重 53833 : 25000 : 2500 : 2000 抽取档位 (1..4)
-        int g = Random.Shared.Next(groupCount);
-        int r = Random.Shared.Next(83333);
-        int tier = r < 53833 ? 1 : r < 78833 ? 2 : r < 81333 ? 3 : 4;
-        return (byte)(g * 4 + tier);
+        if (changed.Any(x=>x.List==3))
+            await SendAsync(stream,s,0,2,TownUserInfo549For(s),"purgatory-worn2");
     }
 
-    private (bool Ok, int Key, uint ItemId, bool IsWeapon) ResolveChangeAbilityTarget(CharRow row, byte list, ushort slot)
+    // C1854 from the ordinary altar reports 0 for a preview or 1 for
+    // max value. Mode 2 belongs to the distinct remodel UI.
+    private async Task HandleRandomChangeAbilityAsync(Stream stream,GameSession s,byte[] body)
     {
-        if (list == 0)
+        if (body.Length==11 && BitConverter.ToUInt32(body,7)==2)
         {
-            var inv = CharStore.GetInventory(row).FirstOrDefault(i => i.Slot == slot);
-            if (inv.ItemId <= 0 || !CharStore.IsKnownEquipment(inv.ItemId)) return (false, 0, 0, false);
-            bool isWeapon = CharStore.WornSlotForEquipment(inv.ItemId) == 11;
-            return (true, slot, (uint)inv.ItemId, isWeapon);
+            await HandleLightRollAsync(stream,s,body);
+            return;
         }
-        if (list == 3)
+        if (!PurgatoryTown(s) || body.Length!=11 || body[0] is not (0 or 3) ||
+            BitConverter.ToUInt32(body,7)>1 ||
+            CharStore.PurgatoryItem(s.Selected,body[0],BitConverter.ToUInt16(body,1)) is not {} target ||
+            target.Item!=BitConverter.ToUInt32(body,3))
         {
-            int equipSlot = CharStore.InternalSlotForActorSlot(slot);
-            var eq = CharStore.GetEquipment(row).FirstOrDefault(e => e.EquipSlot == equipSlot);
-            if (eq.ItemId == 0) return (false, 0, 0, false);
-            return (true, 65536 + equipSlot, eq.ItemId, equipSlot == 11);
+            await SendPurgatoryError(stream,s,1854);
+            return;
         }
-        return (false, 0, 0, false);
+        var before=s.Selected;
+        bool master=body[7]==1;
+        byte option=master ? target.Rule.Master(target.Current) : target.Rule.Roll();
+        var voucher=CharStore.GetInventory(before).FirstOrDefault(x=>x.ItemId==490710935);
+        var saved=option==0 ? null : master && voucher.ItemId>0
+            ? _store.SavePurgatory(before,target,option,0,voucher.ItemId,1,voucher.Slot)
+            : master
+            ? _store.SavePurgatory(before,target,option,300000,10319635,13)
+            : _store.SavePurgatory(before,target,0,20000,10319615,165);
+        if (saved==null)
+        {
+            await SendPurgatoryError(stream,s,1854);
+            return;
+        }
+        ApplyTicketRow(s,saved);
+        s.PendingChangeAbility=master ? null : (saved,target,option);
+        var ack=new List<byte>{1};
+        Wire.PutU32(ack,option);
+        Wire.PutU32(ack,master?1u:0u);
+        await SendAsync(stream,s,1,1854,ack.ToArray(),"purgatory-roll1854");
+        await PublishPurgatoryAsync(stream,s,before,master ? new[]{target} :
+            Array.Empty<CharStore.PurgatoryTarget>());
     }
 
-    // C2S op 1854 RANDOM_CHANGE_ABILITY (11B, Serve100 EquipmentAbilityChangeRequests.Random):
-    // [0] U8 list (0/3), [1..2] U16 slot, [3..6] U32 itemId, [7..10] I32 mode (0=圣者遴选, 1=属性变换, 2=最大值遴选).
-    // S2C ACK 1854 (9B): [0] U8=1, [1..4] 4B rolled, [5..8] U32 mode.
-    private async Task HandleRandomChangeAbilityAsync(Stream stream, GameSession s, byte[] body)
+    // C1855 echoes the selected equipment slot and item, not the rolled
+    // option. Keep the latter on this connection and reject a stale preview.
+    private async Task HandleSetChangeAbilityAsync(Stream stream,GameSession s,byte[] body)
     {
-        if (!CurrentPlayer(s) || s.Phase != "Town" || s.Selected == null || s.Account == null || body.Length < 11)
+        var held=s.PendingChangeAbility;
+        s.PendingChangeAbility=null;
+        if (!PurgatoryTown(s) || body.Length!=6 || held is not {} pending ||
+            pending.Row!=s.Selected || pending.Target.Slot!=BitConverter.ToUInt16(body,0) ||
+            pending.Target.Item!=BitConverter.ToUInt32(body,2) ||
+            _store.SavePurgatory(pending.Row,pending.Target,pending.Rolled,0) is not {} saved)
         {
-            await SendAsync(stream, s, 1, 1854, Packets.Fail(19), "change-ability-invalid1854");
+            await SendPurgatoryError(stream,s,1855);
             return;
         }
-        byte list = body[0];
-        ushort slot = BitConverter.ToUInt16(body, 1);
-        uint reqItemId = BitConverter.ToUInt32(body, 3);
-        int modeInt = BitConverter.ToInt32(body, 7);
-        if ((list != 0 && list != 3) || reqItemId == 0 || modeInt < 0 || modeInt > 2)
-        {
-            await SendAsync(stream, s, 1, 1854, Packets.Fail(19), "change-ability-badreq1854");
-            return;
-        }
-        uint convertType = (uint)modeInt;
-
-        var row = _store.FindCharacter(s.Selected.Id) ?? s.Selected;
-        var target = ResolveChangeAbilityTarget(row, list, slot);
-        if (!target.Ok || target.ItemId != reqItemId)
-        {
-            await SendAsync(stream, s, 1, 1854, Packets.Fail(19), "change-ability-notarget1854");
-            return;
-        }
-
-        // Blessing is a separate free maximization. Never silently fall back to paid materials.
-        if(convertType==1 && CharStore.GetInventory(row).Any(i=>i.ItemId==490710935))
-        {
-            var applied=_store.MaximizeMileageAbility(row,target.Key,target.ItemId,target.IsWeapon?48:24);
-            if(applied==null){await SendAsync(stream,s,1,1854,Packets.Fail(19),"invalid-blessing1854");return;}
-            s.PendingChangeAbility=null;
-            ApplyTicketRow(s,applied);
-            var response=new List<byte>{1};
-            response.AddRange(CharStore.GetChangeAbility(applied)[target.Key].Bytes());
-            Wire.PutU32(response,convertType);
-            await SendAsync(stream,s,1,1854,response.ToArray(),"blessing1854");
-            await SendCraftChangesAsync(stream,s,row);
-            if(list==3)await SendSelfActorAsync(stream,s,TownUserInfo549For(s),"blessing2");
-            else await SendItemMain13Async(stream,s);
-            return;
-        }
-        // 材料与金币消耗 (etc/changeability/changeability.etc)
-        long matItem = convertType == 0 ? 10319615L : 10319635L;
-        int matCount = convertType == 0 ? 165 : convertType == 1 ? 13 : 2;
-        int goldCost = convertType == 0 ? 20000 : convertType == 1 ? 300000 : 100000;
-
-        int gold = CharStore.GetGold(row);
-        if (gold < goldCost)
-        {
-            await SendAsync(stream, s, 1, 1854, Packets.Fail(19), "change-ability-nogold1854");
-            return;
-        }
-        var spent = _store.SpendItem(row, matItem, matCount);
-        if (spent == null)
-        {
-            await SendAsync(stream, s, 1, 1854, Packets.Fail(19), "change-ability-nomat1854");
-            return;
-        }
-        var afterGold = _store.SetGold(s.Account, row.Id, gold - goldCost) ?? spent;
-        var before = row;
-        ApplyTicketRow(s, afterGold);
-
-        var currentMap = CharStore.GetChangeAbility(afterGold);
-        byte currentOpt = currentMap.TryGetValue(target.Key, out var cur) && cur.Item == target.ItemId
-            ? (byte)(cur.Packed & 0xFF)
-            : (byte)0;
-        byte rolledOpt = RollBlackCrowOptionId(target.IsWeapon, convertType, currentOpt, 0);
-        byte[] rolled = new byte[] { rolledOpt, 0, 0, 0 };
-
-        if (convertType == 0)
-        {
-            s.PendingChangeAbility = (list, slot, target.Key, target.ItemId, rolled, convertType);
-        }
-        else
-        {
-            s.PendingChangeAbility = null;
-            uint packed = BitConverter.ToUInt32(rolled, 0);
-            var applied = _store.SetChangeAbility(afterGold, target.Key, target.ItemId, packed);
-            if (applied != null) { afterGold = applied; ApplyTicketRow(s, afterGold); }
-        }
-
-        var ack = new List<byte> { 1 };
-        ack.AddRange(rolled);
-        Wire.PutU32(ack, convertType);
-        await SendAsync(stream, s, 1, 1854, ack.ToArray(), "change-ability-ack1854");
-        await SendCraftChangesAsync(stream, s, before);
-        await SendAsync(stream, s, 0, 14, Packets.GoldWallet14((uint)Math.Max(0, CharStore.GetGold(afterGold))), "change-ability-gold14");
-        if (convertType != 0)
-        {
-            if (list == 3)
-            {
-                int equipSlot = CharStore.InternalSlotForActorSlot(slot);
-                await SendAsync(stream, s, 0, 14, Packets.WornUpdate14(slot, equipSlot, target.ItemId, CharStore.GetUnsealed(afterGold), CharStore.GetDurability(afterGold)), "change-ability-worn14");
-                await SendSelfActorAsync(stream, s, TownUserInfo549For(s), "change-ability-worn2");
-            }
-            else
-            {
-                var inv = CharStore.GetInventory(afterGold).FirstOrDefault(i => i.Slot == slot);
-                await SendAsync(stream, s, 0, 14, Packets.UpdateItem14(slot, inv.ItemId > 0 ? inv.ItemId : target.ItemId, Math.Max(1, inv.Count), CharStore.GetUnsealed(afterGold), CharStore.GetDurability(afterGold)), "change-ability-bag14");
-            }
-        }
-        _log.Write($"DIAG blackcrow-remodel-roll id={row.Id} list={list} slot={slot} item={target.ItemId} mode={convertType} old={currentOpt} new={rolledOpt}");
+        ApplyTicketRow(s,saved);
+        await SendAsync(stream,s,1,1855,new byte[]{1},"purgatory-accept1855");
+        await PublishPurgatoryAsync(stream,s,pending.Row,pending.Target);
     }
 
-    // C2S op 1855 SET_CHANGE_ABILITY (6B, Serve100 ConfirmChangeAbilityCommand): [0..1] U16 slot, [2..5] U32 itemId.
-    // S2C ACK 1855 (1B): [1].
-    private async Task HandleSetChangeAbilityAsync(Stream stream, GameSession s, byte[] body)
+    private async Task HandleSelectChangeAbilityAsync(Stream stream,GameSession s,byte[] body)
     {
-        if (!CurrentPlayer(s) || s.Phase != "Town" || s.Selected == null || s.Account == null || s.PendingChangeAbility == null)
+        if (!PurgatoryTown(s) || body.Length!=6 ||
+            CharStore.PurgatoryItem(s.Selected,body[0],BitConverter.ToUInt16(body,1)) is not {} target ||
+            target.Current==0)
         {
-            await SendAsync(stream, s, 1, 1855, Packets.Fail(19), "set-ability-invalid1855");
+            await SendPurgatoryError(stream,s,1923);
             return;
         }
-        var pending = s.PendingChangeAbility.Value;
-        var row = _store.FindCharacter(s.Selected.Id) ?? s.Selected;
-        uint packed = BitConverter.ToUInt32(pending.Rolled, 0);
-        var saved = _store.SetChangeAbility(row, pending.Key, pending.ItemId, packed);
-        if (saved == null)
+        var before=s.Selected;
+        int slot=BitConverter.ToUInt16(body,3);
+        long item=CharStore.GetInventory(before).FirstOrDefault(m=>m.Slot==slot).ItemId;
+        var option=body[5];
+        CharRow? saved=null;
+        if (PurgatoryOptions.Blessing(item) && option==byte.MaxValue &&
+            target.Rule.Master(target.Current) is >0 and var max)
+            saved=_store.SavePurgatory(before,target,max,0,item,1,slot);
+        else if (item==10319635 && target.Rule.CanReplace(target.Current,option))
+            saved=_store.SavePurgatory(before,target,option,100000,item,2,slot);
+        if (saved==null)
         {
-            await SendAsync(stream, s, 1, 1855, Packets.Fail(19), "set-ability-savefail1855");
+            await SendPurgatoryError(stream,s,1923);
             return;
         }
-        s.PendingChangeAbility = null;
-        ApplyTicketRow(s, saved);
-        await SendAsync(stream, s, 1, 1855, new byte[] { 1 }, "set-ability-ack1855");
-        if (pending.List == 3)
-        {
-            int equipSlot = CharStore.InternalSlotForActorSlot(pending.Slot);
-            await SendAsync(stream, s, 0, 14, Packets.WornUpdate14(pending.Slot, equipSlot, pending.ItemId, CharStore.GetUnsealed(saved), CharStore.GetDurability(saved)), "set-ability-worn14");
-            await SendSelfActorAsync(stream, s, TownUserInfo549For(s), "set-ability-worn2");
-        }
-        else
-        {
-            var inv = CharStore.GetInventory(saved).FirstOrDefault(i => i.Slot == pending.Slot);
-            await SendAsync(stream, s, 0, 14, Packets.UpdateItem14(pending.Slot, inv.ItemId > 0 ? inv.ItemId : pending.ItemId, Math.Max(1, inv.Count), CharStore.GetUnsealed(saved), CharStore.GetDurability(saved)), "set-ability-bag14");
-        }
-        _log.Write($"DIAG blackcrow-remodel-set id={row.Id} list={pending.List} slot={pending.Slot} item={pending.ItemId} opt={pending.Rolled[0]}");
+        s.PendingChangeAbility=null;
+        ApplyTicketRow(s,saved);
+        await SendAsync(stream,s,1,1923,new byte[]{1,0,0,0,0},"purgatory-select1923");
+        await PublishPurgatoryAsync(stream,s,before,target);
     }
 
-    // C2S op 1923 SELECT_CHANGE_ABILITY (6B, Serve100 SelectChangeAbilityCommand):
-    // [0] U8 list (0/3), [1..2] U16 slot, [3..4] U16 materialSlot, [5] U8 option (0xFF=最大值券, else 指定词条ID).
-    // S2C ACK 1923 (5B): [0] U8=1, [1..4] U32 status (0=成功).
-    private async Task HandleSelectChangeAbilityAsync(Stream stream, GameSession s, byte[] body)
+    private async Task HandleTransferChangeAbilityAsync(Stream stream,GameSession s,byte[] body)
     {
-        byte[] SelectAck(uint status) { var b = new List<byte> { 1 }; Wire.PutU32(b, status); return b.ToArray(); }
-        if (!CurrentPlayer(s) || s.Phase != "Town" || s.Selected == null || s.Account == null || body.Length < 6)
+        var before=s.Selected;
+        if (!PurgatoryTown(s) || body.Length!=6 ||
+            CharStore.PurgatoryItem(before,body[0],BitConverter.ToUInt16(body,1)) is not {} src ||
+            CharStore.PurgatoryItem(before,body[3],BitConverter.ToUInt16(body,4)) is not {} dst ||
+            _store.SavePurgatory(before,dst,src.Current,100000,source:src) is not {} saved)
         {
-            await SendAsync(stream, s, 1, 1923, SelectAck(19), "select-ability-invalid1923");
+            await SendPurgatoryError(stream,s,1924);
             return;
         }
-        byte list = body[0];
-        ushort slot = BitConverter.ToUInt16(body, 1);
-        ushort matSlot = BitConverter.ToUInt16(body, 3);
-        byte option = body[5];
-        var row = _store.FindCharacter(s.Selected.Id) ?? s.Selected;
-        var target = ResolveChangeAbilityTarget(row, list, slot);
-        var mat = CharStore.GetInventory(row).FirstOrDefault(i => i.Slot == matSlot && i.Count > 0);
-        if (!target.Ok || mat.ItemId <= 0)
-        {
-            await SendAsync(stream, s, 1, 1923, SelectAck(17), "select-ability-badtarget1923");
-            return;
-        }
-        var currentMap = CharStore.GetChangeAbility(row);
-        byte currentOpt = currentMap.TryGetValue(target.Key, out var cur) && cur.Item == target.ItemId
-            ? (byte)(cur.Packed & 0xFF) : (byte)0;
-        byte nextOpt = option == 0xFF
-            ? RollBlackCrowOptionId(target.IsWeapon, 1, currentOpt, 0)
-            : option;
-        var before = row;
-        var spent = _store.SpendItem(row, mat.ItemId, 1);
-        if (spent == null)
-        {
-            await SendAsync(stream, s, 1, 1923, SelectAck(17), "select-ability-nomat1923");
-            return;
-        }
-        uint packed = BitConverter.ToUInt32(new byte[] { nextOpt, 0, 0, 0 }, 0);
-        var saved = _store.SetChangeAbility(spent, target.Key, target.ItemId, packed);
-        if (saved == null)
-        {
-            await SendAsync(stream, s, 1, 1923, SelectAck(17), "select-ability-savefail1923");
-            return;
-        }
-        ApplyTicketRow(s, saved);
-        await SendAsync(stream, s, 1, 1923, SelectAck(0), "select-ability-ack1923");
-        await SendCraftChangesAsync(stream, s, before);
-        if (list == 3)
-        {
-            int equipSlot = CharStore.InternalSlotForActorSlot(slot);
-            await SendAsync(stream, s, 0, 14, Packets.WornUpdate14(slot, equipSlot, target.ItemId, CharStore.GetUnsealed(saved), CharStore.GetDurability(saved)), "select-ability-worn14");
-            await SendSelfActorAsync(stream, s, TownUserInfo549For(s), "select-ability-worn2");
-        }
-        else
-        {
-            var inv = CharStore.GetInventory(saved).FirstOrDefault(i => i.Slot == slot);
-            await SendAsync(stream, s, 0, 14, Packets.UpdateItem14(slot, inv.ItemId > 0 ? inv.ItemId : target.ItemId, Math.Max(1, inv.Count), CharStore.GetUnsealed(saved), CharStore.GetDurability(saved)), "select-ability-bag14");
-        }
-        _log.Write($"DIAG blackcrow-remodel-select id={row.Id} list={list} slot={slot} item={target.ItemId} mat={mat.ItemId} opt={nextOpt}");
-    }
-
-    // C2S op 1924 TRANSFER_CHANGE_ABILITY (6B): [0] U8 srcList, [1..2] U16 srcSlot, [3] U8 dstList, [4..5] U16 dstSlot.
-    private async Task HandleTransferChangeAbilityAsync(Stream stream, GameSession s, byte[] body)
-    {
-        if (!CurrentPlayer(s) || s.Phase != "Town" || s.Selected == null || s.Account == null || body.Length < 6)
-        {
-            await SendAsync(stream, s, 1, 1924, Packets.Fail(19), "transfer-ability-invalid1924");
-            return;
-        }
-        byte srcList = body[0];
-        ushort srcSlot = BitConverter.ToUInt16(body, 1);
-        byte dstList = body[3];
-        ushort dstSlot = BitConverter.ToUInt16(body, 4);
-        var row = _store.FindCharacter(s.Selected.Id) ?? s.Selected;
-        var src = ResolveChangeAbilityTarget(row, srcList, srcSlot);
-        var dst = ResolveChangeAbilityTarget(row, dstList, dstSlot);
-        if (!src.Ok || !dst.Ok || src.Key == dst.Key || src.IsWeapon != dst.IsWeapon)
-        {
-            await SendAsync(stream, s, 1, 1924, Packets.Fail(19), "transfer-ability-badtarget1924");
-            return;
-        }
-        var map = CharStore.GetChangeAbility(row);
-        if (!map.TryGetValue(src.Key, out var cur) || cur.Item != src.ItemId || cur.Packed == 0)
-        {
-            await SendAsync(stream, s, 1, 1924, Packets.Fail(19), "transfer-ability-empty1924");
-            return;
-        }
-        var saved = _store.TransferChangeAbility(row, src.Key, dst.Key, dst.ItemId, cur.Packed, 100000);
-        if (saved == null)
-        {
-            await SendAsync(stream, s, 1, 1924, Packets.Fail(19), "transfer-ability-failed1924");
-            return;
-        }
-        ApplyTicketRow(s, saved);
-        await SendAsync(stream, s, 1, 1924, new byte[] { 1 }, "transfer-ability-ack1924");
-        await SendAsync(stream, s, 0, 14, Packets.GoldWallet14((uint)Math.Max(0, CharStore.GetGold(saved))), "transfer-ability-gold14");
-        foreach (var (l, sl, itemId) in new[] { (srcList, srcSlot, src.ItemId), (dstList, dstSlot, dst.ItemId) })
-        {
-            if (l == 3)
-                await SendAsync(stream, s, 0, 14, Packets.WornUpdate14(sl, CharStore.InternalSlotForActorSlot(sl), itemId, CharStore.GetUnsealed(saved), CharStore.GetDurability(saved)), "transfer-ability-worn14");
-            else
-                await SendAsync(stream, s, 0, 14, Packets.UpdateItem14(sl, itemId, 1, CharStore.GetUnsealed(saved), CharStore.GetDurability(saved)), "transfer-ability-bag14");
-        }
-        _log.Write($"DIAG blackcrow-remodel-transfer id={row.Id} src={srcList}:{srcSlot} dst={dstList}:{dstSlot} opt={cur.Packed & 0xFF}");
+        s.PendingChangeAbility=null;
+        ApplyTicketRow(s,saved);
+        await SendAsync(stream,s,1,1924,new byte[]{1,0,0,0,0},"purgatory-transfer1924");
+        await PublishPurgatoryAsync(stream,s,before,src,dst);
     }
 }

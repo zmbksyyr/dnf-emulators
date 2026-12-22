@@ -19,7 +19,7 @@ public sealed partial class CharStore
         if(item.Count!=1 || !AttendanceStoneCN.Includes(item.ItemId) ||
             !IsKnownEquipment(item.ItemId) || EquipmentMetadata.Level(item.ItemId)!=100 ||
             EquipmentMetadata.Rarity(item.ItemId)!=4 ||
-            GetCraftState(row).TryGetValue(gear,out var craft) && craft.Item!=item.ItemId ||
+            GetCraftState(row).TryGetValue(gear,out var craft) && (craft.Item!=item.ItemId || craft.Fusion!=null || craft.Inherited || craft.NoEpicExchange) ||
             !EpicSpend(root,inv,stone,AttendanceStoneCN.Item,1))return default;
         var snapshot=AccountCargoSnapshot(row.AccountId);
         int capacity=snapshot["Capacity"]?.GetValue<int>()??0;

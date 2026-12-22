@@ -8,6 +8,8 @@ namespace FreshRoot;
 
 public sealed class GameSession
 {
+    internal (int Character,byte List,ushort Slot,uint Item,long Until) LastLightRoll;
+    internal (int Character,byte List,ushort Slot,uint Item,ushort Material,long Until) LastRemodel;
     internal ushort? EpicSequence;
     internal long EpicFrame;
     internal readonly Queue<(int Character,ushort Op,ushort Sequence,long Frame)> EpicRequests=new();
@@ -157,7 +159,7 @@ public sealed class GameSession
 	public (uint Item,uint Count)[] SpecialRewards=Array.Empty<(uint,uint)>();
 	public (uint Item,uint Count)[] ExileRewards=Array.Empty<(uint,uint)>(); public (uint Item,uint Count)[] ExileTalismanRewards=Array.Empty<(uint,uint)>();
 	public (uint Item,uint Count)[] BlackCrowRewards=Array.Empty<(uint,uint)>();
-	public (byte List, ushort Slot, int Key, uint ItemId, byte[] Rolled, uint ConvertType)? PendingChangeAbility;
+	internal (CharRow Row, CharStore.PurgatoryTarget Target, byte Rolled)? PendingChangeAbility;
 	public (uint Item,uint Count)[] SiroccoRewards=Array.Empty<(uint,uint)>();
 	public (uint Item,uint Count)[] OzmaRewards=Array.Empty<(uint,uint)>();
 	public (uint Item,uint Count)[] PreyRewards=Array.Empty<(uint,uint)>();

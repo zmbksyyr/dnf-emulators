@@ -4,6 +4,8 @@ public sealed partial class CharStore {
  public (CharRow Row,List<(ushort Slot,uint ItemId,uint Granted)> Rewards) CommitDisassembly(CharRow expected,IReadOnlyList<ushort> slots,IReadOnlyList<(uint ItemId,uint Qty)> rewards,bool machine=false,CharRow vendor=null,uint fee=0){
   if(expected==null||slots.Count==0||slots.Distinct().Count()!=slots.Count)return(null,null);var inv=GetInventory(expected);
   if(slots.Any(slot=>!inv.Any(i=>i.Slot==slot&&i.Count==1)))return(null,null);
+  var gear=GetCraftState(expected);
+  if(slots.Any(slot=>gear.GetValueOrDefault(slot) is {Fusion:not null} or {NoDisassembly:true} || !GearSlotsOpen(expected,slot)))return(null,null);
   var pieces=new Dictionary<uint,int>();
   foreach(var slot in slots){
     if(slot is <9 or >64 || inv.Count(i=>i.Slot==slot)!=1)return(null,null);
