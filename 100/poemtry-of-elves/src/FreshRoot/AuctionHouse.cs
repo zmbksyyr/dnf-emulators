@@ -94,6 +94,8 @@ public sealed partial class GameServer
         public ulong Id { get; set; }
         [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
         public string MiangReceipt {get;set;}
+        [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public string DungeonReceipt {get;set;}
         public int ToCharId { get; set; }
         public string ToAccount { get; set; } = "";
         public string Sender { get; set; } = ""; // 拍卖行 / 金币寄售行

@@ -160,7 +160,7 @@ public sealed partial class GameServer
 						ushort op = tuple.Item2;
 						byte[] body = tuple.Item4;
                         session.EpicFrame++;
-                        session.EpicSequence = op is 21 or 22 or 1803 or 1804 or 874 or 1902 or 1903 or 1908 or 1561 or 1857 or 490 or 806 or 1718 or 1810 or 100 or 430 or 451 or 783 or 1015 or 1016 or 1017 or 1795 or 1798 or 1799 or 80 or 1721 or 1722 or 1734 or 1738 or 1739 or 1740 or 1854 or 1855 or 1856 or 1923 or 1924 or 160 or 510 or 549 or 780 or 1409 or 1411 or 1412 or 1802 or 1836 or 1652 or 1766 or 1818 or 1819 or 1820 ? tuple.Item3 : null;
+                        session.EpicSequence = op is 16 or 25 or 39 or 44 or 45 or 72 or 507 or 777 or 1719 or 1875 or 21 or 22 or 1803 or 1804 or 874 or 1902 or 1903 or 1908 or 1561 or 1857 or 490 or 806 or 1718 or 1810 or 100 or 430 or 451 or 783 or 1015 or 1016 or 1017 or 1795 or 1798 or 1799 or 80 or 1721 or 1722 or 1734 or 1738 or 1739 or 1740 or 1854 or 1855 or 1856 or 1923 or 1924 or 160 or 510 or 549 or 780 or 1409 or 1411 or 1412 or 1802 or 1836 or 1652 or 1766 or 1818 or 1819 or 1820 ? tuple.Item3 : null;
 						_log.LogOp("C2S", "game", op, body.Length, "from=" + remote + " account=" + (session.Account ?? "-"));
 						await RefreshDailyFatigueAsync(stream,session);
                         TracePlayerInteraction(session, op, body);
@@ -2536,6 +2536,7 @@ public sealed partial class GameServer
         await SendEpicStateAsync(stream,s);
         await RestoreSixAsync(stream,s);
         await RestoreTransferPanelsAsync(stream,s);
+        await RestoreThirdAsync(stream,s);
 		var common45 = Packets.CommonInventory45(s.Selected);
 		s.LastCommonInventory45 = common45;
 		await SendAsync(stream, s, 0, 13, common45, "town-item13-c45");
@@ -2667,6 +2668,7 @@ public sealed partial class GameServer
         if (IsDuelChannel(s) && await RouteDuelAsync(s, op, body)) return;
         if(await HandleOculusMovieAsync(stream,s,remote,op,body))return;
         if(await HandlePendingMiangAsync(s,remote,op,body))return;
+        if(await RouteThirdAsync(stream,s,op,body))return;
         if(op==37 && s.MiangLoadCancelled && s.Phase=="Town" && s.DungeonId==0)return;
         if(await RouteMiangPartyAsync(s,remote,op,body))return;
         if((op is 16 or 39 or 654) && await RouteRaidLinkAsync(s,op,body))return;
@@ -3226,6 +3228,7 @@ public sealed partial class GameServer
 			s.AdventureBattle = null;
             s.PetRenameTarget=null;
             s.LoadedEliteParty=null;
+                ClearThird(s);s.PotionReadyAt.Clear();
             s.EliteOwner=0;
             _terraniumWindows.Remove(s);
             s.Selected = s.Roster[num32];
