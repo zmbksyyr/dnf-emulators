@@ -19,6 +19,8 @@ public static class Client110HostM2Tests
             EntryProjectionEmits188BagAnd1028CommandLock);
         yield return ("110CN Host M2 initialized town entry emits N2082 and N376/N19 strictly before N124 without duplicating N19",
             InitializedEntryEmitsN2082AndSkillsBeforeN124);
+        yield return ("110CN cooldown HUD restores N2314/N2315 after skills and isolates C2077 layouts across characters",
+            CooldownLayoutOnEntry);
         yield return ("110CN Host M2 C19 equip/unequip reasserts only affected 188B bag slots before worn restore and rejects invalid moves",
             MoveEquipmentC19Refreshes188BagWornAndRejectsInvalid);
         yield return ("110CN Host M2 equipped lock follows weapon after C19", LockedWeaponSwap);
@@ -416,8 +418,9 @@ public static class Client110HostM2Tests
         var ackSwap = h.Sent.Single(p => p.Class == 1 && p.Opcode == 19);
         Check.Bytes(LocalAssetsPackets.MoveAccepted(0, 9, 1, 3, 12), ackSwap.Body);
 
-        // The old weapon replaces the bag item. Clear the stale slot before its absolute update.
-        var wornAfterSwap = CheckWeaponMove(h, 9, uint.MaxValue, WornWeaponTemplate.TemplateId);
+        // On 0 <-> 3 equipment swaps, ACK19 already swapped the slot on the client;
+        // send the replacement N14 directly without a preceding delete N14 so the client does not pop an acquire toast.
+        var wornAfterSwap = CheckWeaponMove(h, 9, WornWeaponTemplate.TemplateId);
         Check.Equal(3 + 15 * Client110AssetsPackets.ItemRowBytes, wornAfterSwap.Body.Length);
         Check.Equal((ushort)12, BinaryPrimitives.ReadUInt16LittleEndian(wornAfterSwap.Body.AsSpan(3)));
         Check.Equal(WeaponTemplate.TemplateId, BinaryPrimitives.ReadUInt32LittleEndian(wornAfterSwap.Body.AsSpan(3 + 2)));
@@ -425,7 +428,7 @@ public static class Client110HostM2Tests
         long revision = h.Session.Snapshot.Get<LocalAssetsSnapshot>()!.Revision;
         h.Sent.Clear();
         await h.DispatchWithSeqAsync(19, swap, sequence);
-        Check.Bytes(wornAfterSwap.Body, CheckWeaponMove(h, 9, uint.MaxValue, WornWeaponTemplate.TemplateId).Body);
+        Check.Bytes(wornAfterSwap.Body, CheckWeaponMove(h, 9, WornWeaponTemplate.TemplateId).Body);
         Check.Equal(revision, h.Session.Snapshot.Get<LocalAssetsSnapshot>()!.Revision);
 
         // Strict source template validation must remain enforced (wrong SourceTemplate is still rejected).
@@ -649,6 +652,93 @@ public static class Client110HostM2Tests
         Check.Equal(5 + 2 * Client110AssetsPackets.ItemRowBytes, frames[0].Body.Length);
         Check.Equal((ushort)20, frames[1].Opcode);
         Check.Bytes(LocalInventorySortPackets.Accepted(0), frames[1].Body);
+    }
+
+    private static async Task CooldownLayoutOnEntry()
+    {
+        await using var h = new HostHarness();
+        h.SeedCharacter(1, "CooldownA", 0, 10, 0, false);
+        h.SeedCharacter(2, "CooldownB", 0, 10, 0, true);
+        await h.EnterTownReadyAsync();
+
+        WirePacket Notice(ushort opcode) => h.Sent.Single(p => p.Class == 0 && p.Opcode == opcode);
+        int settings = h.Sent.FindLastIndex(p => p.Class == 0 && p.Opcode == 173);
+        Check.True(settings >= 0 && settings < h.Sent.IndexOf(Notice(2314)), "N173 must not replace the cooldown widget options");
+        Check.True(h.Sent.IndexOf(Notice(19)) < h.Sent.IndexOf(Notice(2314)));
+        Check.True(h.Sent.IndexOf(Notice(2314)) < h.Sent.IndexOf(Notice(2315)));
+        Check.Bytes(new byte[30], Notice(2314).Body);
+        Check.Bytes([0, 0, 0, 0], Notice(2315).Body);
+
+        byte[] shared = new PacketWriter(14).U16(0).U16(1).U16(1).U16(0).U16(3500).U16(8500).U16(1).Bytes();
+        byte[] personal = new PacketWriter(14).U16(1).U16(2).U16(0).U16(1).U16(3000).U16(8000).U16(0).Bytes();
+        static byte[] Save(byte scope, byte[] layout) => new PacketWriter(48)
+            .Raw(Enumerable.Repeat((byte)0xa5, 29).ToArray()).Raw(layout).U8(scope).U32(2).Bytes();
+        h.Sent.Clear();
+        var seq = await h.DispatchAsync(2077, Save(1, shared));
+        var ack = h.Sent.Single(p => p.Class == 1 && p.Opcode == 2077 && p.Sequence == seq);
+        Check.Bytes(new PacketWriter(49).U8(1).Raw(new byte[29]).Raw(shared).U8(1).U32(2).Bytes(), ack.Body);
+        await h.DispatchAsync(2077, Save(0, personal));
+        var saved = h.Store.Account;
+        await h.DispatchAsync(2077, Save(0, personal));
+        Check.True(ReferenceEquals(saved, h.Store.Account), "replaying a layout must not write again");
+        Check.Bytes(shared, saved.KeyProfiles110.AccountCooldown.ToArray());
+        Check.Bytes(personal, saved.KeyProfiles110.CharacterCooldowns[1].ToArray());
+        var json = System.Text.Json.JsonSerializer.Serialize(saved.KeyProfiles110);
+        Check.True(saved.KeyProfiles110.Same(System.Text.Json.JsonSerializer.Deserialize<Client110KeyProfiles>(json)!));
+        Check.True(Client110KeyProfiles.Empty.Same(System.Text.Json.JsonSerializer.Deserialize<Client110KeyProfiles>(
+            """{"Layout":0,"Characters":{}}""")!));
+        var rebound = Client110KeyProfiles.Apply(saved, new LocalSaveHotkeysCommand([9]) { Layout110 = 1 });
+        Check.Bytes(personal, rebound.KeyProfiles110.CharacterCooldowns[1].ToArray());
+        h.Sent.Clear();
+        await h.DispatchAsync(2077, new byte[48]);
+        await h.DispatchAsync(2077, Save(2, personal));
+        await h.DispatchAsync(2077, Save(0, personal)[..47]);
+        await h.DispatchAsync(2077, Save(0, Enumerable.Repeat((byte)255, 14).ToArray()));
+        Check.True(h.Sent.Count == 0 && ReferenceEquals(saved, h.Store.Account));
+
+        var locks = new byte[1024];
+        locks[4] = 10;
+        locks[700] = 0x5a;
+        await h.DispatchAsync(439, Client110SkillsMailPackets.CommandLockNotice(locks));
+        Check.True(h.Sent.All(p => p.Opcode is not (2314 or 2315)));
+        async Task SelectAgain(ushort slot)
+        {
+            await h.DispatchAsync(7, []);
+            await h.DispatchAsync(8, [255, 255, 2]);
+            await h.DispatchAsync(4, new PacketWriter(2).U16(slot).Bytes());
+            h.Sent.Clear();
+            await h.DispatchAsync(120, []);
+            await h.DispatchAsync(120, []);
+        }
+        await SelectAgain(0);
+        Check.Bytes([0, 0, 1, 0], Notice(2315).Body);
+        Check.Bytes(shared, Notice(2314).Body[16..]);
+        var expected = Client110SkillsMailPackets.CommandLockNotice(locks);
+        personal.CopyTo(expected, 4 + 512);
+        Check.Bytes(expected, Notice(376).Body);
+        Check.Bytes(locks, h.Store.Account.Selected!.Gameplay.CommandLocks!.Value.ToArray());
+        await SelectAgain(1);
+        Check.Bytes([0, 0, 0, 0], Notice(2315).Body);
+        Check.Bytes(shared, Notice(2314).Body[16..]);
+        Check.Bytes(new byte[14], Notice(376).Body[516..530]);
+        h.Sent.Clear();
+        await h.DispatchAsync(120, []);
+        Check.True(h.Sent.All(p => p.Opcode is not (2314 or 2315)));
+        await SelectAgain(0);
+        await h.DispatchAsync(2077, Save(1, shared));
+        Check.True(h.Store.Account.KeyProfiles110.CharacterCooldowns.IsEmpty);
+
+        var options = new byte[506];
+        options[0xdb * 2] = 8;
+        shared.CopyTo(options, 0xe8 * 2);
+        personal.CopyTo(locks, 512);
+        var legacy = Client110PreferencePackets.RestoreUiLayout(options, locks, [], false);
+        Check.Bytes(shared, legacy.Account[16..]);
+        Check.Equal((byte)8, legacy.Account[0]);
+        Check.Equal((byte)0, legacy.Scope[2]);
+        options[0xe7 * 2] = 1;
+        Check.Equal((byte)1, Client110PreferencePackets.RestoreUiLayout(options, locks, [], false).Scope[2]);
+        Check.Equal((byte)0, Client110PreferencePackets.RestoreUiLayout([], locks[..512], [], false).Scope[2]);
     }
 
     private static async Task CommandLocksC439AndManualCommandsC331AndSkillOps()
@@ -1196,13 +1286,14 @@ public static class Client110HostM2Tests
         await h.DispatchAsync(19, MoveBody(0, 121, MaterialTemplate.TemplateId, 5, 2, 1, 0, 0));
         Check.Equal(1, h.Sent.Count(p => p.Class == 1 && p.Opcode == 19));
         Check.Equal(0, h.Sent.Count(p => p.Class == 0 && p.Opcode == 13));
-        Check.Equal(0, h.Sent.Count(p => p.Class == 0 && p.Opcode == 1360));
+        Check.Equal(0, h.Sent.Count(p => p.Class == 0 && p.Opcode is 1360 or 1361));
 
         // 3. 移动已登记的 BUFF 换装武器 (0:9 -> 2:0)：依然不发 N13，但精准下发 1 帧 191B N1360 且 part=12 更新为 list=2, slot=0
         h.Sent.Clear();
         await h.DispatchAsync(19, MoveBody(0, 9, WeaponTemplate.TemplateId, 1, 2, 0, 0, 0));
         Check.Equal(1, h.Sent.Count(p => p.Class == 1 && p.Opcode == 19));
         Check.Equal(0, h.Sent.Count(p => p.Class == 0 && p.Opcode == 13));
+        Check.Equal(0, h.Sent.Count(p => p.Class == 0 && p.Opcode == 1361));
         var n1360 = h.Sent.Single(p => p.Class == 0 && p.Opcode == 1360);
         Check.Equal(191, n1360.Body.Length);
         int part12Offset = 1 + 12 * 5;
@@ -1215,7 +1306,7 @@ public static class Client110HostM2Tests
         h.Sent.Clear();
         await h.DispatchAsync(19, MoveBody(2, 1, MaterialTemplate.TemplateId, 5, 0, 121, 0, 0));
         Check.Equal(0, h.Sent.Count(p => p.Class == 0 && p.Opcode == 13));
-        Check.Equal(0, h.Sent.Count(p => p.Class == 0 && p.Opcode == 1360));
+        Check.Equal(0, h.Sent.Count(p => p.Class == 0 && p.Opcode is 1360 or 1361));
     }
 
     private static byte[] MoveBody(byte srcList, ushort srcSlot, uint srcTemplate, uint count,
