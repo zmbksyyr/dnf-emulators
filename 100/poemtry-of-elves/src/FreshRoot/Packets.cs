@@ -11078,7 +11078,7 @@ public static partial class Packets
 	{
 		List<byte> list = new List<byte> { 1 };
 		Wire.PutU16(list, (ushort)questId);
-		Wire.PutU32(list, row != null && CharStore.WisdomReady(row,questId) ? 0u : row != null && QuestCollectionDrops.Handles(questId)
+		Wire.PutU32(list, row != null && TitleAchievements.Handles(questId) ? TitleAchievements.Remaining(row,questId) : row != null && CharStore.WisdomReady(row,questId) ? 0u : row != null && QuestCollectionDrops.Handles(questId)
             ? QuestCollectionDrops.Remaining(row,questId)
             : EpicQuests.IsHunt(questId) ? EpicQuests.HuntProgressBits(row, questId) : 1u);
         list.Add(0);
@@ -11101,7 +11101,7 @@ public static partial class Packets
 		foreach (uint num2 in array2)
 		{
 			Wire.PutU16(list, (ushort)num2);
-			Wire.PutU32(list, row != null && CharStore.WisdomReady(row,num2) ? 0u : row != null && AwakeningDialogue.Handles(num2) ? AwakeningDialogue.Remaining(row,num2) : row != null && NpcQuests.Handles(num2) ? NpcQuests.Remaining(row,num2) : row != null && QuestCollectionDrops.Handles(num2) ? QuestCollectionDrops.Remaining(row,num2) : row != null && EpicQuests.IsHunt(num2) ? EpicQuests.HuntProgressBits(row,num2) : row != null && EpicQuests.IsQuestClear(num2) ? (EpicQuests.QuestClearReady(row,num2) ? 0u : 1u) : row != null && ((num2 == 5154 && CharStore.GhostHuntReady(row)) || (num2==SirocoStory.Quest&&CharStore.SirocoStoryReady(row)) || (num2==CharStore.EnlightenmentQuest&&CharStore.EnlightenmentReady(row))) ? 0u : 1u);
+			Wire.PutU32(list, row != null && TitleAchievements.Handles(num2) ? TitleAchievements.Remaining(row,num2) : row != null && CharStore.WisdomReady(row,num2) ? 0u : row != null && AwakeningDialogue.Handles(num2) ? AwakeningDialogue.Remaining(row,num2) : row != null && NpcQuests.Handles(num2) ? NpcQuests.Remaining(row,num2) : row != null && QuestCollectionDrops.Handles(num2) ? QuestCollectionDrops.Remaining(row,num2) : row != null && EpicQuests.IsHunt(num2) ? EpicQuests.HuntProgressBits(row,num2) : row != null && EpicQuests.IsQuestClear(num2) ? (EpicQuests.QuestClearReady(row,num2) ? 0u : 1u) : row != null && ((num2 == 5154 && CharStore.GhostHuntReady(row)) || (num2==SirocoStory.Quest&&CharStore.SirocoStoryReady(row)) || (num2==CharStore.EnlightenmentQuest&&CharStore.EnlightenmentReady(row))) ? 0u : 1u);
 		}
 		return list.ToArray();
 	}

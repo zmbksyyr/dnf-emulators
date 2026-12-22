@@ -16,7 +16,7 @@ public static class PremiumContracts {
  };
  // 角色服务期限与契约保存在同一账号 settings(10003) 字典中，使用独立 key 空间，避免被当成 N66/N1755 契约类型下发。
  // 自动修理每日每角色 6 次、7种Buff 10 次（110 LocalCharacterServiceRules）。
- public const byte AutoRepairSlot=6, SevenBuffSlot=3, HpMpSlot=4;
+ public const byte QuestHelperSlot=2, AutoRepairSlot=6, SevenBuffSlot=3, HpMpSlot=4;
  public const int AutoRepairDailyLimit=6, SevenBuffDailyLimit=10;
  public const byte ServiceKeyBase=200;
  public static byte ServiceKey(byte slot)=>(byte)(ServiceKeyBase+slot);
