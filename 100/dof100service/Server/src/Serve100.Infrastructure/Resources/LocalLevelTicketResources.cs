@@ -22,7 +22,18 @@ public sealed class LocalLevelTicketResources:ILocalLevelTicketCatalog
         var acquired=LocalPvfGiftItemTemplates.Parse(template.TemplateId,false,text,template.ResourceHash);
         if(!LocalItemRules.ValidTemplate(template)||!LocalItemRules.SameBoxSourceTemplate(template,acquired))
             throw new InvalidDataException("Level ticket differs from its complete acquisition identity");
-        return new(template,(byte)Number(script,"maximum level",99,99),Number(script,"cool time",0,int.MaxValue));
+        return new(template,(byte)Number(script,"maximum level",99,99),Number(script,"cool time",0,int.MaxValue))
+            {QuestGrades=QuestGrades(script.Section("explain"))};
+    }
+    // The use description is the only per-ticket statement of which quests the
+    // level-up completes (Lv10~19: 外传, Lv10~29: 主线, event 1~40: 主线及普通).
+    internal static ImmutableArray<string> QuestGrades(string explain)
+    {
+        var grades=new List<string>();
+        if(explain.Contains("主线",StringComparison.Ordinal))grades.Add("epic");
+        if(explain.Contains("普通任务",StringComparison.Ordinal))grades.Add("normal");
+        if(explain.Contains("外传",StringComparison.Ordinal)||grades.Count==0)grades.Add("side");
+        return [..grades];
     }
     internal static bool IsTicket(string text)=>text.Contains("[level up ticket]",StringComparison.Ordinal)
         &&new GiftResourceScript(text).Section("action type")=="`[level up ticket]`";
@@ -35,13 +46,15 @@ public sealed class LocalLevelTicketResources:ILocalLevelTicketCatalog
     {
         string[] fields=["name","explain","flavor text","grade","rarity","usable job","attach type","cool time","icon","icon mark",
             "stackable type","move wav","minimum level","maximum level","action type","usable game server type","levelup range","stack limit","impossible contents",
-            "expiration date","usable period","daily delete item","weekly delete item","resent day","item category"];
+            "expiration date","usable period","daily delete item","weekly delete item","resent day","item category",
+            // Shop/gift metadata only: never charged or enforced on use.
+            "price","need material","npc gift disallowance","action usable place"];
         if(script.Fields.Any(f=>!fields.Contains(f.Name.TrimStart('/'),StringComparer.Ordinal))
             ||script.Fields.GroupBy(f=>f.Name).Any(g=>g.Count()!=1&&g.Key is not ("impossible contents" or "/impossible contents")))
             throw new InvalidDataException("Level ticket has unsupported or repeated fields");
         // Some one-day tickets split their restrictions across two blocks. Validate each
         // block separately so a later restriction cannot be hidden by the first one.
-        foreach(string field in new[]{"usable job","action type","impossible contents","item category"})
+        foreach(string field in new[]{"usable job","action type","impossible contents","item category","need material","action usable place"})
         {
             var blocks=script.Fields.Where(f=>f.Name==field).ToArray();
             if(blocks.Length!=script.Fields.Count(f=>f.Name=="/"+field)
@@ -51,7 +64,9 @@ public sealed class LocalLevelTicketResources:ILocalLevelTicketCatalog
         if(script.Section("stackable type")!="`[etc]` 1"
             ||script.Section("action type")!="`[level up ticket]`"||script.Section("levelup range")!="1"
             ||script.Section("usable game server type") is not ("" or "-1")
-            ||script.Section("item category").Length!=0
+            // `event` is a shop/inventory display category; PC-bang tickets stay closed.
+            ||script.Section("item category") is not ("" or "`event`")
+            ||script.Fields.Any(f=>f.Name=="action usable place"&&!Regex.IsMatch(f.Value,@"^(?:`\[(?:village|seria room|dont use assult)\]`\s*)+$"))
             ||script.Fields.Any(f=>f.Name=="resent day"&&f.Value!="1")
             ||script.Fields.Any(f=>f.Name=="impossible contents"&&!Regex.IsMatch(f.Value,@"^(?:`(?:hardcore mode|gift|ban redeemitem)`\s*)*$")))
             throw new InvalidDataException("Level ticket requires an unsupported action, range or server qualification");

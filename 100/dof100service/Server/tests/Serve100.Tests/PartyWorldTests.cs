@@ -26,6 +26,7 @@ internal static partial class PartyWorldTests
         yield return("Party world native C17 megaphone without a valid item is refused privately",Megaphone);
         yield return("Megaphone 123607 server C17 spends once and sends N118 N14 A17 to the online owner",ServerMegaphone);
         yield return("Megaphone C17 ordinary server and channel horns validate mode, spend once and respect scope",OrdinaryMegaphones);
+        yield return("Megaphone C416 validates linked items, preserves padded links and sends N358 N14 A416 once",LinkedMegaphones);
         yield return("Party C10 C11 and C166 preserve request identity and exclude reselected peers",SelectionGuards);
         yield return("Party dungeon forwards only newly committed C46 and C117 events after both loads",SettlementForwarding);
         yield return("Party world UDP relay endpoint table probe and forwarding",RelayAndProbe);

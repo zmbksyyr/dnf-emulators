@@ -114,7 +114,8 @@ public static class LocalQuestTicketRules
             LocalQuestTicketKind.AnyQuest=>explicitIds.Contains(q.Id),
             LocalQuestTicketKind.FirstAwakening or LocalQuestTicketKind.SecondAwakening or LocalQuestTicketKind.ThirdAwakening
                 =>q.AdvancementChain==stage+1||q.AwakeningAward?.Stage==stage,
-            LocalQuestTicketKind.Quest or LocalQuestTicketKind.LevelUp=>q.Grade=="side",
+            LocalQuestTicketKind.Quest=>q.Grade=="side",
+            LocalQuestTicketKind.LevelUp=>ticket.LevelUpGrades.Contains(q.Grade),
             LocalQuestTicketKind.Achievement or LocalQuestTicketKind.Side=>q.Grade is "side" or "achievement",
             LocalQuestTicketKind.All=>q.Grade is "" or "normal" or "epic" or "side" or "achievement" or "common unique",
             LocalQuestTicketKind.Epic=>q.Grade=="epic"&&q.MinimumLevel<=epicCap,
@@ -160,10 +161,10 @@ public static class LocalQuestTicketRules
                 ||!q.Targets.IsEmpty&&!q.Targets.Any(t=>t.Matches(c))||q.NonTargets.Any(t=>t.Matches(c)))
                 return "Quest ticket target character qualification does not match";
             if(q.UnsupportedReason is {} issue)return issue;
-            if(ticket.Kind==LocalQuestTicketKind.LevelUp&&(q.Grade!="side"||q.AdvancementChain!=0||q.AwakeningAward is not null
+            if(ticket.Kind==LocalQuestTicketKind.LevelUp&&(!ticket.LevelUpGrades.Contains(q.Grade)||q.AdvancementChain!=0||q.AwakeningAward is not null
                 ||!q.SkillEffects.IsEmpty||q.EquipmentSlotQuest||q.RewardType is not ("" or "item")
                 ||!q.CascadeClear.IsEmpty))
-                return "Level tickets only clear ordinary side quests without functional advancement rewards";
+                return "Level tickets only clear their declared quest grades without functional advancement rewards";
             if((ticket.Kind is LocalQuestTicketKind.Achievement or LocalQuestTicketKind.Side)
                 &&(q.AdvancementChain!=0||q.AwakeningAward is not null||!q.SkillEffects.IsEmpty||q.RewardType=="slot expansion"))
                 return "Title-only quest tickets cannot award awakening, skills or equipment slots";

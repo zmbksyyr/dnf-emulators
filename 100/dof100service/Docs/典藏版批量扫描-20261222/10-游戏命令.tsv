@@ -1,0 +1,418 @@
+﻿命令	交集	本地形态	典藏派发行	典藏近邻调用提示	本地末层处理器	链长	主树同名变更	联机树同名变更
+0	本地无同号		GameServer:2522					—
+1	双方同号	已注册	GameServer:2746		LocalEntryModule.Handler	11	LocalEntryModule.cs	LocalEntryModule.cs
+2	双方同号	已注册	GameServer:2608	FinishLoginListAsync	LocalPartyWorldModule	6		—
+3	双方同号	已注册	GameServer:2784		LocalEntryModule.Handler	11	LocalEntryModule.cs	LocalEntryModule.cs
+4	双方同号	已注册	GameServer:2892	LoginRetryAsync	LocalEntryModule.Handler	13	LocalEntryModule.cs	LocalEntryModule.cs
+5	双方同号	已注册	GameServer:2804	LoginRetryAsync	LocalEntryModule.Handler	11	LocalEntryModule.cs	LocalEntryModule.cs
+6	本地无同号		GameServer:2865					—
+7	双方同号	已注册	GameServer:3052		LocalEntryModule.Handler	11	LocalEntryModule.cs	LocalEntryModule.cs
+8	双方同号	已注册	GameServer:2781	LoginListAsync	LocalEntryModule.Handler	12	LocalEntryModule.cs	LocalEntryModule.cs
+9	本地无同号		GameServer:6245	NativeStaminaAsync				—
+10	双方同号	已注册	GameServer:2778	HandlePlayerMenuAsync	LocalPartyWorldModule	7		—
+11	双方同号	已注册	GameServer:2775	HandlePartyReplyAsync	LocalPartyWorldModule	7		—
+12	双方同号	已注册	GameServer:6117	HandlePartyCreateAsync	LocalOculusModule.Handler	14		—
+13	双方同号	已注册	GameServer:6120	HandlePartyLeaveAsync	LocalEntryModule.Handler	12	LocalEntryModule.cs	LocalEntryModule.cs
+14	典藏所扫入口未见	已注册			LocalPartyWorldModule	5		—
+15	双方同号	已注册	GameServer:3858;GameServer.SpecialDungeons:73	HandleAntonSelectEnterAsync;RouteSpecialPartyAsync	LocalEntryModule.Handler	15	LocalEntryModule.cs	LocalEntryModule.cs
+16	双方同号	已注册	GameServer:3883;GameServer.SpecialDungeons:102;GameServer.SpecialDungeons:110;GameServer.SpecialDungeons:124;GameServer.SpecialDungeons:142;GameServer.SpecialDungeons:150	RouteSpecialPartyAsync	LocalEntryModule.Handler	16	LocalEntryModule.cs	LocalEntryModule.cs
+17	双方同号	已注册	GameServer:2376;GameServer:2382;GameServer:2385;GameServer:2400;GameServer:2402;GameServer:2365;GameServer.Guild:237	RequestStoryStepAsync;ChestTownFavorInput,ChestTownFavorAsync;PriestRequest,SpeakToPriestAsync;HandleBidAsync;TrialTurnInInput,ManualTrialHandInAsync;频道子类型;Guild条件路由	LocalPartyWorldModule	6		—
+18	双方同号	已注册	GameServer:6235	HandleDeleteItemAsync	LocalCommerceModule.Handler	11		—
+19	双方同号	已注册	GameServer:2638		LocalAssetsModule.MoveHandler	14	LocalAssetsModule.cs	LocalAssetsModule.cs
+20	双方同号	已注册	GameServer:2636	HandleSortInventoryAsync	LocalAssetsModule.SortHandler	11	LocalAssetsModule.cs	LocalAssetsModule.cs
+21	双方同号	已注册	GameServer:2379;GameServer:2361;GameServer.Guild:237	RouteFestivalShopAsync;TryTerraniumAsync;Guild条件路由	LocalCommerceModule.Handler	11		—
+22	双方同号	已注册	GameServer:6238	HandleSellAsync	LocalCommerceModule.Handler	11		—
+23	双方同号	已注册	GameServer:2648	HandleRepairAsync	LocalCommerceModule.Handler	12		—
+24	典藏所扫入口未见	已注册			LocalPartyWorldModule	5		—
+25	本地无同号		GameServer:2380	HandleAssemblyAsync				—
+26	双方同号	已注册	GameServer:6241		LocalCommerceModule.Handler	12		—
+27	双方同号	已注册	GameServer:2576	HandleGuideTalismanBoxAsync	LocalLotteryModule.Handler	11		—
+28	双方同号	已注册	GameServer:3395	HandleChangeSkillSlotAsync	LocalSkillsModule.SkillHandler	11	LocalSkillsModule.cs	—
+29	双方同号	已注册	GameServer:3398	HandleSkillTrainingAsync	LocalSkillsModule.SkillHandler	11	LocalSkillsModule.cs	—
+30	典藏所扫入口未见	已注册			LocalExperienceItemModule.Handler	11		—
+31	双方同号	已注册	GameServer:3401		LocalQuestsModule.Handler	11	LocalQuestsModule.cs	—
+32	双方同号	已注册	GameServer:3499		LocalQuestsModule.Handler	11	LocalQuestsModule.cs	—
+33	双方同号	已注册	GameServer:3545	HandleCombatTitleAsync	LocalQuestsModule.Handler	12	LocalQuestsModule.cs	—
+34	双方同号	已注册	GameServer:3653	ResumeStoryEventAsync	LocalQuestsModule.Handler	11	LocalQuestsModule.cs	—
+35	双方同号	已注册	GameServer:3670		LocalEntryModule.Handler	13	LocalEntryModule.cs	LocalEntryModule.cs
+36	双方同号	已注册	GameServer:3707		LocalEntryModule.Handler	13	LocalEntryModule.cs	LocalEntryModule.cs
+37	双方同号	已注册	GameServer:4714	LoadAltarAsync,LoadSoulRushAsync,LoadGraveAsync	LocalEntryModule.Handler	14	LocalEntryModule.cs	LocalEntryModule.cs
+38	典藏所扫入口未见	已注册			LocalRevivalModule.CombatReportHandler	11		—
+39	双方同号	已注册	GameServer:4827;GameServer.SpecialDungeons:102;GameServer.SpecialDungeons:117	DefeatGatheringAsync;RouteSpecialPartyAsync	LocalDungeonCombatModule.Handler	14		—
+40	双方同号	已注册	GameServer:4806	PublishPlayerLifeAsync	LocalRevivalModule.Handler	11		—
+41	双方同号	已注册	GameServer:4814	UseAdventureRevivalCoinAsync	LocalRevivalModule.Handler	12		—
+42	双方同号	已注册	GameServer:5891;GameServer.SpecialDungeons:70;GameServer.SpecialDungeons:91	SoulRushClockAsync,PayLandChestsAsync;RouteSpecialPartyAsync	LocalRevivalModule.Handler	11		—
+43	双方同号	已注册	GameServer:5420		LocalDungeonDropsModule.Handler	11		—
+44	双方同号	已注册	GameServer:2590	HandleUseStackableAsync	LocalPotionModule.Handler	14		—
+45	双方同号	已注册	GameServer:5285;GameServer.SpecialDungeons:102;GameServer.SpecialDungeons:117;GameServer.SpecialDungeons:133;GameServer.SpecialDungeons:136;GameServer.SpecialDungeons:137;GameServer.SpecialDungeons:138;GameServer.SpecialDungeons:139;GameServer.SpecialDungeons:140;GameServer.SpecialDungeons:142;GameServer.SpecialDungeons:148;GameServer.SpecialDungeons:149	MoveAltarAsync,MoveSoulRushAsync,MoveGraveAsync;RouteSpecialPartyAsync	LocalEntryModule.Handler	14	LocalEntryModule.cs	LocalEntryModule.cs
+46	双方同号	已注册	GameServer:5478;GameServer.OculusFlow:88	PublishGatheringAsync,FinishAltarAsync,SoulRushClockAsync;HandleOculusMovieAsync	LocalDungeonSettlementModule.Handler	16		—
+47	典藏所扫入口未见	已注册			LocalRevivalModule.CombatReportHandler	11		—
+48	典藏所扫入口未见	已注册			LocalEquipmentDurabilityModule.Handler	11		—
+50	典藏所扫入口未见	已注册			LocalArcadeModule.Handler	11		—
+52	典藏所扫入口未见	已注册			LocalArcadeModule.Handler	11		—
+63	双方同号	已注册	GameServer:3096	CompleteEntryQuestSyncAsync	LocalEntryModule.Handler	12	LocalEntryModule.cs	LocalEntryModule.cs
+64	双方同号	已注册	GameServer:3105	HandleSewingBasketAsync,EnsureBackpackInitAsync,BuyCollectionBasketAsync	LocalCommerceModule.Handler	11		—
+67	双方同号	已注册	GameServer.Guild:252	TryGuildAsync	LocalGuildModule.Handler	5		—
+68	双方同号	已注册	GameServer.Guild:252	TryGuildAsync	LocalGuildModule.Handler	5		—
+69	双方同号	已注册	GameServer:5765		LocalDungeonSettlementModule.Handler	11		—
+70	双方同号	已注册	GameServer:5772		LocalDungeonSettlementModule.Handler	11		—
+71	双方同号	已注册	GameServer:5791	SelectSettlementCardAsync	LocalDungeonSettlementModule.Handler	12		—
+72	双方同号	已注册	GameServer:5797;GameServer.SpecialDungeons:70;GameServer.SpecialDungeons:74;GameServer.SpecialDungeons:81;GameServer.SpecialDungeons:90	RouteSpecialPartyAsync	LocalDungeonSettlementModule.Handler	15		—
+74	本地无同号		GameServer.Guild:252	TryGuildAsync				—
+80	双方同号	已注册	GameServer:2481	HandleEquipmentUpgradeAsync	LocalEquipmentCraftModule.Handler	11		—
+81	双方同号	已注册	GameServer:2411	HandleAdjustmentAsync	LocalQualityBoxModule.Handler	11		—
+94	典藏所扫入口未见	已注册			LocalPlayerMailModule.Handler	11		—
+95	双方同号	已注册	GameServer:6272	HandleMailboxExtractAsync	LocalCommerceModule.Handler	11		—
+96	双方同号	已注册	GameServer:6275	HandleMailboxOpenAsync	LocalCommerceModule.Handler	11		—
+99	双方同号	已注册	GameServer:6254	HandleAvatarCraftAsync	LocalAvatarCompoundModule.Handler	11		—
+100	双方同号	已注册	GameServer:6226	RenamePetAsync	LocalPetRenameModule.Handler	11		—
+102	典藏所扫入口未见	已注册			LocalPetHatchModule.Handler	11		—
+105	本地无同号		GameServer:6229					—
+117	双方同号	已注册	GameServer:5864		LocalDungeonSettlementModule.Handler	15		—
+118	本地无同号		GameServer:3369	EditSocialBlocksAsync				—
+119	本地无同号		GameServer:3369	EditSocialBlocksAsync				—
+120	双方同号	已注册	GameServer:3371	SendSocialBlocksAsync,BeginTutorialIfPendingAsync	LocalEntryModule.Handler	23	LocalEntryModule.cs	LocalEntryModule.cs
+121	典藏所扫入口未见	已注册			LocalPartyWorldModule	5		—
+122	典藏所扫入口未见	已注册			LocalPetSpeechModule.Handler	11		—
+126	典藏所扫入口未见	已注册			LocalGuildModule.Handler	5		—
+132	双方同号	已注册	GameServer:3819	SendTownAreaAsync	LocalRevivalModule.Handler	11		—
+134	双方同号	已注册	GameServer:6278	HandleMailboxChangeStateAsync	LocalCommerceModule.Handler	11		—
+135	典藏所扫入口未见	已注册			LocalCharacterRenameModule.Handler	11		—
+139	双方同号	已注册	GameServer.Guild:252	TryGuildAsync	LocalGuildModule.Handler	5		—
+140	双方同号	已注册	GameServer.Guild:252	TryGuildAsync	LocalGuildModule.Handler	6		—
+141	双方同号	已注册	GameServer.Guild:252	TryGuildAsync	LocalGuildModule.Handler	5		—
+143	双方同号	已注册	GameServer:3825	HandleTutorialPotionAsync	LocalEntryModule.Handler	23	LocalEntryModule.cs	LocalEntryModule.cs
+151	典藏所扫入口未见	已注册			LocalGuildModule.Handler	5		—
+152	典藏所扫入口未见	已注册			LocalGuildModule.Handler	5		—
+153	双方同号	已注册	GameServer.Guild:252	TryGuildAsync	LocalGuildModule.Handler	5		—
+154	双方同号	已注册	GameServer.Guild:252	TryGuildAsync	LocalGuildModule.Handler	5		—
+155	双方同号	已注册	GameServer.Guild:252	TryGuildAsync	LocalGuildModule.Handler	5		—
+156	双方同号	已注册	GameServer.Guild:252	TryGuildAsync	LocalGuildModule.Handler	5		—
+158	本地无同号		GameServer.Guild:252	TryGuildAsync				—
+160	双方同号	已注册	GameServer:3365;GameServer.Guild:237	Guild条件路由	LocalCommerceModule.Handler	12		—
+166	双方同号	已注册	GameServer:6123		LocalPartyWorldModule	5		—
+176	典藏所扫入口未见	已注册			LocalGmModule.Handler	11		—
+182	本地无同号		GameServer:6284;GameServer:6287	RejectClosedAuctionAsync;HandleAuctionAskPriceAsync				—
+183	本地无同号		GameServer:6284;GameServer:6290	RejectClosedAuctionAsync;HandleAuctionRegisterAsync				—
+184	本地无同号		GameServer:6284;GameServer:6293	RejectClosedAuctionAsync;HandleAuctionCancelAsync				—
+185	本地无同号		GameServer:6284;GameServer:6296	RejectClosedAuctionAsync;HandleAuctionBidAsync				—
+186	本地无同号		GameServer:6284;GameServer:6299	RejectClosedAuctionAsync;HandleAuctionSearchByItemAsync				—
+187	本地无同号		GameServer:6284;GameServer:6302	RejectClosedAuctionAsync;HandleAuctionSearchAllAsync				—
+188	本地无同号		GameServer:6284;GameServer:6305	RejectClosedAuctionAsync;HandleAuctionMyListingsAsync				—
+189	本地无同号		GameServer:6284;GameServer:6308	RejectClosedAuctionAsync;HandleAuctionMyBidsAsync				—
+190	本地无同号		GameServer:6284;GameServer:6311	RejectClosedAuctionAsync;HandleAuctionMyHistoryAsync				—
+191	双方同号	已注册	GameServer:2704		LocalEntryModule.Handler	11	LocalEntryModule.cs	LocalEntryModule.cs
+194	典藏所扫入口未见	已注册			LocalVideoCommunicationModule.Handler	11		—
+195	典藏所扫入口未见	已注册			LocalEntryModule.Handler	11	LocalEntryModule.cs	LocalEntryModule.cs
+197	双方同号	已注册	GameServer:6232	SaveNativeOptionsAsync	LocalEntryModule.Handler	11	LocalEntryModule.cs	LocalEntryModule.cs
+198	双方同号	已注册	GameServer:6232	SaveNativeOptionsAsync	LocalEntryModule.Handler	11	LocalEntryModule.cs	LocalEntryModule.cs
+201	典藏所扫入口未见	已注册			LocalEmblemModule.AvatarHandler	12		—
+202	双方同号	已注册	GameServer:2406	DisjointAvatarAsync	LocalAvatarDisassemblyModule.Handler	11		—
+204	本地无同号		GameServer:2477	HandlePurifyAsync				—
+205	双方同号	已注册	GameServer:2479	HandleAmplifyBookAsync	LocalEquipmentCraftModule.Handler	11		—
+206	典藏所扫入口未见	已注册			LocalAvatarDrillModule.Handler	12		—
+208	本地无同号		GameServer:2485	HandleSewingUseAsync				—
+211	双方同号	已注册	GameServer:2592	SelectExpeditionDisguiseAsync	LocalDisguiseModule.Handler	11		—
+212	双方同号	已注册	GameServer:2594	ClearExpeditionDisguiseAsync	LocalDisguiseModule.Handler	11		—
+217	典藏所扫入口未见	已注册			LocalCommerceModule.Handler	11		—
+224	本地无同号		GameServer.Guild:252	TryGuildAsync				—
+235	本地无同号		GameServer:6242	HandleDisassembleAsync				—
+236	本地无同号		GameServer:6269	HandleExpertJobAsync				—
+237	典藏所扫入口未见	已注册			LocalTeleportModule.Handler	11		—
+238	本地无同号		GameServer:6269	HandleExpertJobAsync				—
+239	本地无同号		GameServer:6269	HandleExpertJobAsync				—
+240	本地无同号		GameServer:6269	HandleExpertJobAsync				—
+254	本地无同号		GameServer:6266	HandleMoodSelectionAsync				—
+255	本地无同号		GameServer:4822					—
+256	双方同号	已注册	GameServer:2407	CompoundEmblemsAsync	LocalEmblemCompoundModule.Handler	12		—
+258	本地无同号		GameServer:4823					—
+260	典藏所扫入口未见	已注册			LocalSkillsModule.SkillHandler	11	LocalSkillsModule.cs	—
+267	典藏所扫入口未见	已注册			LocalItemProtectionModule.Handler	11		—
+268	典藏所扫入口未见	已注册			LocalItemProtectionModule.Handler	11		—
+272	双方同号	已注册	GameServer:2388	HandlePetBeadAsync	LocalEquipmentCraftModule.Handler	11		—
+290	典藏所扫入口未见	已注册			LocalSocialModule.Handler	11		—
+291	典藏所扫入口未见	已注册			LocalSocialModule.Handler	11		—
+295	典藏所扫入口未见	已注册			LocalCharacterOrderModule.Handler	11		—
+303	双方同号	已注册	GameServer.Guild:252	TryGuildAsync	LocalGuildModule.Handler	5		—
+305	双方同号	已注册	GameServer:2655	CreateAccountCargoAsync	LocalCommerceModule.Handler	11		—
+306	双方同号	已注册	GameServer:2657	UpgradeAccountCargoAsync	LocalCommerceModule.Handler	11		—
+307	典藏所扫入口未见	已注册			LocalCommerceModule.Handler	11		—
+308	典藏所扫入口未见	已注册			LocalCommerceModule.Handler	11		—
+315	典藏所扫入口未见	已注册			LocalPlayerMailModule.Handler	11		—
+317	本地无同号		GameServer:4824	HandleAltarAsync				—
+324	典藏所扫入口未见	已注册			LocalPlayerMailModule.Handler	11		—
+331	典藏所扫入口未见	已注册			LocalSkillsModule.CommandSaveHandler	11	LocalSkillsModule.cs	—
+334	本地无同号		GameServer:6284;GameServer:6314	RejectClosedAuctionAsync;HandleAuctionBuyAsync				—
+338	本地无同号		GameServer:6260	HandleNativeOrbFormAsync				—
+339	本地无同号		GameServer.Guild:252	TryGuildAsync				—
+347	典藏所扫入口未见	已注册			LocalGuildModule.Handler	5		—
+348	典藏所扫入口未见	已注册			LocalGuildModule.Handler	5		—
+349	典藏所扫入口未见	已注册			LocalGuildModule.Handler	5		—
+350	典藏所扫入口未见	已注册			LocalGuildModule.Handler	5		—
+351	典藏所扫入口未见	已注册			LocalGuildModule.Handler	5		—
+352	典藏所扫入口未见	已注册			LocalGuildModule.Handler	6		—
+365	典藏所扫入口未见	已注册			LocalGuildModule.Handler	5		—
+368	本地无同号		GameServer:6232	SaveNativeOptionsAsync				—
+393	双方同号	已注册	GameServer:6281	HandleUnsealAsync	LocalCommerceModule.Handler	11		—
+400	典藏所扫入口未见	已注册			LocalContainerCouponModule.Handler	11		—
+409	典藏所扫入口未见	兼容核对			LocalNativeGapModule.TitleQuest	1		—
+410	典藏所扫入口未见	已注册			LocalLevelTicketModule.Handler	11		—
+416	双方同号	已注册	GameServer:2365	频道子类型	LocalPartyWorldModule	5		—
+422	典藏所扫入口未见	已注册			LocalContainerCouponModule.Handler	11		—
+429	典藏所扫入口未见	已注册			LocalCommerceModule.Handler	11		—
+430	双方同号	已注册	GameServer:2483	HandleForgeWeaponAsync	LocalEquipmentCraftModule.Handler	11		—
+433	典藏所扫入口未见	兼容核对			NativeFinishedModule.LoginQuery	1		—
+439	双方同号	已注册	GameServer:6232	SaveNativeOptionsAsync	LocalSkillsModule.CommandLocksHandler	11	LocalSkillsModule.cs	—
+449	双方同号	已注册	GameServer:5761		LocalTournamentModule.Handler	11		—
+450	双方同号	已注册	GameServer:5762	HandleTournamentCardAsync	LocalTournamentModule.Handler	11		—
+451	双方同号	已注册	GameServer:6251	ChangeAvatarOptionAsync	LocalAvatarAbilityChangeModule.Handler	11		—
+462	双方同号	已注册	GameServer:2661	AuraTravelAsync	LocalTeleportModule.Handler	5		—
+465	典藏所扫入口未见	静默			LocalNativeGapModule.Quiet	1		—
+467	典藏所扫入口未见	已注册			LocalVideoCommunicationModule.Handler	11		—
+468	典藏所扫入口未见	静默			LocalNativeGapModule.Quiet	1		—
+469	本地无同号		GameServer:2667					—
+475	本地无同号		GameServer:2673					—
+483	双方同号	已注册	GameServer:3381	HandleSkillResetAsync	LocalSkillsModule.SkillHandler	11	LocalSkillsModule.cs	—
+485	本地无同号		GameServer:3384	RentPcWeaponAsync				—
+490	双方同号	已注册	GameServer:6263	HandleAvatarDyeAsync	LocalAvatarDyeModule.Handler	11		—
+494	双方同号	已注册	GameServer:3379	UseCareerBookAsync	LocalClassChangeModule.Handler	11		—
+495	双方同号	已注册	GameServer:2670	HandleSecondNoticeAsync	NativeClientViewFlags.UiGuideCompleted	1		—
+498	典藏所扫入口未见	静默			LocalNativeGapModule.Quiet	1		—
+501	典藏所扫入口未见	已注册			LocalCharacterRenameModule.Handler	11		—
+507	双方同号	已注册	GameServer:5858	UseExpeditionEssenceAsync,UseEmoteAsync,HandlePetSkinUnlockAsync	LocalCommunicatorModule.Handler	19		—
+510	双方同号	已注册	GameServer:3366	OpenGiftAsync	LocalCommerceModule.Handler	11		—
+520	本地无同号		GameServer:2456	LandSummonAsync				—
+527	典藏所扫入口未见	已注册			LocalCrystalContractModule.SelectionHandler	6		—
+549	本地无同号		GameServer:2659	UseAttendanceStoneAsync				—
+554	典藏所扫入口未见	已注册			LocalBurningFatigueModule.ToggleHandler	1		—
+585	双方同号	静默	GameServer:6223	LoginReportAsync	LocalNativeGapModule.Quiet	1		—
+593	本地无同号		GameServer:6269	HandleExpertJobAsync				—
+603	本地无同号		GameServer:6269	HandleExpertJobAsync				—
+613	本地无同号		GameServer:2448					—
+614	双方同号	已注册	GameServer:2449		LocalFissureWatcherModule.ClaimHandler	10		—
+623	双方同号	已注册	GameServer:3671		LocalEntryModule.Handler	12	LocalEntryModule.cs	LocalEntryModule.cs
+637	典藏所扫入口未见	兼容核对			NativeFinishedModule.LoginQuery	1		—
+650	双方同号	已注册	GameServer:2370	HandleAntonOpAsync	LocalRaidModule.Handler	12		—
+651	双方同号	已注册	GameServer:2370	HandleAntonOpAsync	LocalRaidCardsModule.Handler	11		—
+652	本地无同号		GameServer:2370	HandleAntonOpAsync				—
+653	本地无同号		GameServer:2370	HandleAntonOpAsync				—
+654	双方同号	已注册	GameServer:2370	HandleAntonOpAsync	LocalDungeonCombatModule.DamageHandler	11		—
+655	本地无同号		GameServer:2370	HandleAntonOpAsync				—
+656	双方同号	已注册	GameServer:2370	HandleAntonOpAsync	LocalRaidModule.Handler	12		—
+657	双方同号	已注册	GameServer:2370	HandleAntonOpAsync	LocalRaidModule.Handler	12		—
+658	双方同号	已注册	GameServer:2370	HandleAntonOpAsync	LocalRaidModule.Handler	12		—
+659	双方同号	已注册	GameServer:2370	HandleAntonOpAsync	LocalRaidModule.RecruitmentHandler	5		—
+660	双方同号	已注册	GameServer:2370	HandleAntonOpAsync	LocalRaidModule.RecruitmentHandler	5		—
+661	双方同号	已注册	GameServer:2370	HandleAntonOpAsync	LocalRaidModule.RecruitmentHandler	5		—
+662	双方同号	已注册	GameServer:6327;GameServer:2370	HandleAntonOpAsync	LocalRaidModule.RecruitmentHandler	5		—
+663	本地无同号		GameServer:6328					—
+667	本地无同号		GameServer:6329					—
+668	本地无同号		GameServer:6330					—
+669	本地无同号		GameServer:6331					—
+670	本地无同号		GameServer:6332					—
+679	典藏所扫入口未见	已注册			LocalEntryModule.Handler	11	LocalEntryModule.cs	LocalEntryModule.cs
+680	双方同号	已注册	GameServer:2415		LocalPeriodConnectionModule.Handler	5		—
+681	双方同号	已注册	GameServer:2463	RouteFestivalRequestAsync	LocalFateModule.Handler	4		—
+682	本地无同号		GameServer:2664					—
+684	双方同号	已注册	GameServer:6134	CharacterNameRequestAsync	LocalEntryModule.Handler	11	LocalEntryModule.cs	LocalEntryModule.cs
+687	典藏所扫入口未见	静默			LocalNativeGapModule.Quiet	1		—
+692	典藏所扫入口未见	已注册			LocalEntryModule.Handler	11	LocalEntryModule.cs	LocalEntryModule.cs
+696	本地无同号		GameServer:6333					—
+705	典藏所扫入口未见	已注册			LocalItemProtectionModule.Handler	11		—
+707	双方同号	已注册	GameServer:2361	TryTerraniumAsync	LocalFateExchangeModule.Handler	11		—
+731	典藏所扫入口未见	已注册			LocalGuildModule.Handler	5		—
+733	双方同号	已注册	GameServer.Guild:252	TryGuildAsync	LocalGuildModule.Handler	5		—
+734	典藏所扫入口未见	已注册			LocalGuildModule.Handler	5		—
+735	双方同号	已注册	GameServer.Guild:252	TryGuildAsync	LocalGuildModule.Handler	5		—
+736	典藏所扫入口未见	已注册			LocalGuildModule.Handler	5		—
+737	典藏所扫入口未见	已注册			LocalGuildModule.Handler	6		—
+745	本地无同号		GameServer:3704	PrecheckTownAreaAsync				—
+777	双方同号	已注册	GameServer:3375	ChangeLowLevelCareerAsync	LocalClassChangeModule.Handler	11		—
+780	本地无同号		GameServer:2393	MakeCatalogEpicAsync				—
+781	双方同号	静默	GameServer:6137		LocalNativeGapModule.Quiet	1		—
+782	本地无同号		GameServer:6138					—
+783	本地无同号		GameServer:6139	HandleWeeklyDungeonsAsync				—
+806	本地无同号		GameServer:2381	HandleNpcFavorAsync				—
+814	典藏所扫入口未见	已注册			LocalRaidModule.RecruitmentHandler	5		—
+823	本地无同号		GameServer:2408	HandleMedalGemAsync				—
+825	典藏所扫入口未见	已注册			LocalRaidModule.Handler	12		—
+857	双方同号	已注册	GameServer:2653	HandlePetSkinUnlockAsync	LocalAuraSkinModule.Handler	11		—
+863	本地无同号		GameServer:6317	HandleSequentialDungeonInfoAsync				—
+867	本地无同号		GameServer:6334					—
+874	本地无同号		GameServer:2396	HandleOzmaChangeAsync				—
+885	双方同号	已注册	GameServer:2361	TryTerraniumAsync	LocalFateExchangeModule.TradingHandler	11		—
+897	双方同号	已注册	GameServer:6248	NativeDevilUseAsync	LocalSevenBuffModule.Handler	10		—
+907	双方同号	已注册	GameServer:2409	HandleEquipmentEmblemAsync	LocalEmblemModule.EquipmentHandler	12		—
+908	双方同号	已注册	GameServer:2409	HandleEquipmentEmblemAsync	LocalEmblemModule.SocketHandler	12		—
+972	典藏所扫入口未见	已注册			LocalGoldExpansionModule.Handler	11		—
+1015	本地无同号		GameServer:2373	HandleCollectBoxAsync				—
+1016	本地无同号		GameServer:2373	HandleCollectBoxAsync				—
+1017	本地无同号		GameServer:2373	HandleCollectBoxAsync				—
+1018	本地无同号		GameServer:2373	HandleCollectBoxAsync				—
+1107	本地无同号		GameServer:2416					—
+1113	双方同号	已注册	GameServer:6257	HandleAbsoluteAvatarFormAsync	LocalAbsoluteAvatarModule.Handler	11		—
+1122	典藏所扫入口未见	已注册			LocalRandomBoxModule.Handler	11		—
+1256	典藏所扫入口未见	静默			LocalNativeGapModule.Quiet	1		—
+1261	典藏所扫入口未见	已注册			LocalQuestsModule.ManualHandler	11	LocalQuestsModule.cs	—
+1270	典藏所扫入口未见	静默			LocalNativeGapModule.Quiet	1		—
+1279	典藏所扫入口未见	已注册			LocalArcadeModule.Handler	11		—
+1285	本地无同号		GameServer:2417					—
+1286	本地无同号		GameServer:2418					—
+1287	本地无同号		GameServer:2419					—
+1288	本地无同号		GameServer:2420					—
+1314	典藏所扫入口未见	静默			LocalNativeGapModule.Quiet	1		—
+1353	双方同号	已注册	GameServer:6335	HandlePreyRaidAsync,HandleCosmoFiendWarAsync	LocalRaidModule.Handler	12		—
+1361	本地无同号		GameServer:6320	SendRaidEntranceInfoAsync				—
+1395	双方同号	已注册	GameServer:6159		LocalAdventureModule.Handler	10	LocalAdventureModule.cs	LocalAdventureModule.cs
+1396	典藏所扫入口未见	已注册			LocalSocialModule.Handler	11		—
+1405	本地无同号		GameServer:2405	ClaimAssaultGiftAsync				—
+1406	双方同号	已注册	GameServer:6160		LocalAdventureModule.Handler	10	LocalAdventureModule.cs	LocalAdventureModule.cs
+1409	本地无同号		GameServer:2394	EpicMachineAsync				—
+1411	本地无同号		GameServer:2394	EpicMachineAsync				—
+1412	本地无同号		GameServer:2394	EpicMachineAsync				—
+1418	典藏所扫入口未见	已注册			LocalEntryModule.Handler	12	LocalEntryModule.cs	LocalEntryModule.cs
+1421	双方同号	已注册	GameServer:2395	SetSwitchAsync	LocalBuffRegistrationModule.RegistrationHandler	5		—
+1422	双方同号	已注册	GameServer:2771		LocalQuestsModule.PastHandler	12	LocalQuestsModule.cs	—
+1426	典藏所扫入口未见	静默			LocalNativeGapModule.Quiet	1		—
+1430	本地无同号		GameServer:6130					—
+1436	本地无同号		GameServer:6131	AdventureNameRequestAsync				—
+1438	典藏所扫入口未见	已注册			NativeClientViewFlags.StoryDigestAccepted	1		—
+1443	本地无同号		GameServer:2598	PrayDustAsync				—
+1445	典藏所扫入口未见	已注册			LocalGuildModule.Handler	6		—
+1446	典藏所扫入口未见	已注册			LocalGuildModule.Handler	5		—
+1447	本地无同号		GameServer.Guild:252	TryGuildAsync				—
+1448	本地无同号		GameServer.Guild:252	TryGuildAsync				—
+1449	双方同号	已注册	GameServer:2772	HandlePastQuestsAsync	LocalQuestsModule.PastHandler	11	LocalQuestsModule.cs	—
+1468	双方同号	已注册	GameServer:6161		LocalAdventureModule.Handler	10	LocalAdventureModule.cs	LocalAdventureModule.cs
+1469	双方同号	兼容核对	GameServer:6162		LocalNativeGapModule.Book	1		—
+1470	双方同号	兼容核对	GameServer:6163		LocalNativeGapModule.Book	1		—
+1491	本地无同号		GameServer:6164	HandleAdventureAsync				—
+1499	典藏所扫入口未见	兼容核对			NativeFinishedModule.LoginQuery	1		—
+1519	本地无同号		GameServer:5474	SoulRushClockAsync				—
+1530	本地无同号		GameServer:3369	EditSocialBlocksAsync				—
+1532	典藏所扫入口未见	静默			LocalNativeGapModule.Quiet	1		—
+1538	双方同号	已注册	GameServer:2411	HandleAdjustmentAsync	LocalEquipmentCraftModule.Handler	11		—
+1542	本地无同号		GameServer:2604					—
+1551	本地无同号		GameServer:2596	DisplayEmoteAsync				—
+1554	典藏所扫入口未见	已注册			LocalEntryModule.Handler	11	LocalEntryModule.cs	LocalEntryModule.cs
+1561	本地无同号		GameServer:2475	HandleQuestExchangeAsync				—
+1563	典藏所扫入口未见	静默			LocalNativeGapModule.Quiet	1		—
+1565	双方同号	已注册	GameServer:2600	SelectSkinAsync	LocalWeaponSkinModule.Handler	5		—
+1584	本地无同号		GameServer:2602	TakeDazzlementAsync				—
+1591	典藏所扫入口未见	已注册			LocalWeaponSkinModule.Handler	5		—
+1629	本地无同号		GameServer:2605	HandlePcRoomRewardAsync				—
+1632	本地无同号		GameServer:2412	ReceivePrivilegeAsync				—
+1633	本地无同号		GameServer:2413	TravelPrivilegeAsync				—
+1634	典藏所扫入口未见	已注册			LocalRaidModule.RecruitmentHandler	5		—
+1644	双方同号	已注册	GameServer:2487	StartSpecialDungeonAsync	LocalEvildomWarModule.Handler	5	LocalEvildomWarModule.cs	LocalEvildomWarModule.cs
+1645	双方同号	已注册	GameServer.OculusFlow:88	HandleOculusMovieAsync	LocalDungeonSettlementModule.Handler	13		—
+1650	本地无同号		GameServer:2578	HandleCompoundRuneAsync				—
+1651	本地无同号		GameServer:2580					—
+1652	本地无同号		GameServer:2581	HandleEquipRuneAsync				—
+1676	典藏所扫入口未见	已注册			LocalSocialModule.Handler	11		—
+1701	典藏所扫入口未见	已注册			LocalAbaddonModule.Handler	11		—
+1702	典藏所扫入口未见	已注册			LocalAbaddonModule.Handler	11		—
+1703	典藏所扫入口未见	已注册			LocalAbaddonModule.Handler	11		—
+1715	双方同号	已注册	GameServer:6182	SendDungeonCountsAsync	LocalEntryModule.Handler	14	LocalEntryModule.cs	LocalEntryModule.cs
+1718	双方同号	兼容核对	GameServer:6170	SaveElitePartyAsync	LocalNativeGapModule.SquadSave	1		—
+1719	双方同号	已注册	GameServer:6173	SelectRubyBoxesAsync	LocalRubyTreasureModule.Handler	11		—
+1721	本地无同号		GameServer:2473	HandleEquipmentCarvingAsync				—
+1722	双方同号	已注册	GameServer:2474	HandleEquipmentInheritanceAsync	LocalEquipmentCraftModule.Handler	11		—
+1723	双方同号	兼容核对	GameServer:6179	HandleFeaturedChallengeAsync	LocalNativeGapModule.FameRefresh	1		—
+1724	本地无同号		GameServer:2390	SelectRosterImageAsync				—
+1733	双方同号	已注册	GameServer:2411	HandleAdjustmentAsync	LocalQualityBoxModule.Handler	11		—
+1734	双方同号	已注册	GameServer:2496	HandleRemodelAsync	LocalEquipmentCraftModule.Handler	11		—
+1735	双方同号	已注册	GameServer.SpecialDungeons:70;GameServer.SpecialDungeons:77	RouteSpecialPartyAsync	LocalOculusModule.Handler	11		—
+1736	双方同号	已注册	GameServer:2487	StartSpecialDungeonAsync	LocalOculusModule.Handler	11		—
+1738	本地无同号		GameServer:2476	HandleAmalgamationAsync				—
+1739	本地无同号		GameServer:2476	HandleAmalgamationAsync				—
+1740	本地无同号		GameServer:2476	HandleAmalgamationAsync				—
+1758	典藏所扫入口未见	已注册			NativeClientViewFlags.SupportGuideCompleted	1		—
+1759	典藏所扫入口未见	兼容核对			LocalNativeGapModule.AttendanceClaim	1		—
+1766	本地无同号		GameServer:2583					—
+1767	双方同号	已注册	GameServer:2470	HandleBattlePassMissionAsync	LocalBattlePassModule.Handler	8		—
+1768	双方同号	已注册	GameServer:2471	HandleBattlePassRewardAsync	LocalBattlePassModule.Handler	8		—
+1769	本地无同号		GameServer:2414	RentPrivilegeAsync				—
+1772	双方同号	已注册	GameServer:2472	HandleBattlePassCommunityAsync	LocalBattlePassModule.Handler	9		—
+1782	双方同号	已注册	GameServer:2392	HandleMiangPacketAsync	LocalWeiyangModule.Compass	11		—
+1783	双方同号	已注册	GameServer:2392	HandleMiangPacketAsync	LocalWeiyangCraftHandler	11		—
+1784	双方同号	已注册	GameServer:2392	HandleMiangPacketAsync	LocalWeiyangCraftHandler	11		—
+1786	双方同号	已注册	GameServer:2391	HandleBeastAsync	LocalUniqueAvatarActionModule.Handler	5		—
+1787	典藏所扫入口未见	已注册			LocalUniqueAvatarModule.Handler	11		—
+1788	本地无同号		GameServer:2410	HandleBrightEmblemAsync				—
+1793	双方同号	已注册	GameServer:6142		LocalAdventureModule.Handler	10	LocalAdventureModule.cs	LocalAdventureModule.cs
+1794	双方同号	已注册	GameServer:6143		LocalAdventureModule.Handler	10	LocalAdventureModule.cs	LocalAdventureModule.cs
+1795	双方同号	已注册	GameServer:6144		LocalAdventureModule.Handler	10	LocalAdventureModule.cs	LocalAdventureModule.cs
+1798	双方同号	已注册	GameServer:6145		LocalAdventureModule.Handler	10	LocalAdventureModule.cs	LocalAdventureModule.cs
+1799	本地无同号		GameServer:6146					—
+1800	双方同号	已注册	GameServer:6147		LocalAdventureModule.Handler	10	LocalAdventureModule.cs	LocalAdventureModule.cs
+1801	双方同号	已注册	GameServer:6148		LocalAdventureModule.Handler	10	LocalAdventureModule.cs	LocalAdventureModule.cs
+1802	本地无同号		GameServer:6149					—
+1803	本地无同号		GameServer:6150					—
+1804	本地无同号		GameServer:6151					—
+1805	双方同号	已注册	GameServer:6152		LocalAdventureModule.Handler	10	LocalAdventureModule.cs	LocalAdventureModule.cs
+1810	本地无同号		GameServer:6167	LoadElitePartyAsync				—
+1816	双方同号	已注册	GameServer:2489	StartExileAsync	LocalExileModule.Handler	5	LocalExileModule.cs	LocalExileModule.cs
+1817	本地无同号		GameServer:2588	HandleAutomaticCompoundRuneAsync				—
+1818	本地无同号		GameServer:2584					—
+1819	本地无同号		GameServer:2585					—
+1820	本地无同号		GameServer:2586	HandleRuneWorkshopAsync				—
+1822	双方同号	已注册	GameServer:2392	HandleMiangPacketAsync	LocalWeiyangCraftHandler	11		—
+1823	双方同号	已注册	GameServer:2392	HandleMiangPacketAsync	LocalWeiyangCraftHandler	11		—
+1826	双方同号	已注册	GameServer:2411	HandleAdjustmentAsync	LocalQualityBoxModule.Handler	11		—
+1829	典藏所扫入口未见	已注册			LocalAncientHeroLuckyBoxModule.OpenHandler	10		—
+1830	典藏所扫入口未见	已注册			LocalAncientHeroLuckyBoxModule.FinishHandler	11		—
+1831	典藏所扫入口未见	已注册			LocalAncientHeroLuckyBoxModule.GaugeQueryHandler	10		—
+1833	本地无同号		GameServer:6153					—
+1834	本地无同号		GameServer:6154					—
+1835	本地无同号		GameServer:6155					—
+1836	本地无同号		GameServer:6156	HandleAradAsync				—
+1851	双方同号	已注册	GameServer:2491	StartBlackCrowAsync	LocalEntryModule.Handler	15	LocalEntryModule.cs	LocalEntryModule.cs
+1852	本地无同号		GameServer:2493					—
+1853	双方同号	已注册	GameServer:2494	CrowActionAsync	LocalEntryModule.Handler	15	LocalEntryModule.cs	LocalEntryModule.cs
+1854	本地无同号		GameServer:2502	HandleRandomChangeAbilityAsync				—
+1855	本地无同号		GameServer:2504	HandleSetChangeAbilityAsync				—
+1856	本地无同号		GameServer:2506	HandleLightUpgradeAsync				—
+1857	本地无同号		GameServer:2508	HandleProductConversionAsync				—
+1858	本地无同号		GameServer:3882					—
+1859	本地无同号		GameServer:2510	ClaimExpeditionLevelAsync				—
+1860	本地无同号		GameServer:2512	ClaimExpeditionDailyAsync				—
+1861	本地无同号		GameServer:2514	ExpeditionWorkshopAsync				—
+1862	本地无同号		GameServer:2516	ClaimExpeditionBookAsync				—
+1873	典藏所扫入口未见	兼容核对			NativeFinishedModule.LoginQuery	1		—
+1875	双方同号	已注册	GameServer:6176	CombineRubyBoxesAsync	LocalRubyTreasureModule.CompoundHandler	11		—
+1877	典藏所扫入口未见	已注册			LocalDailyAttendanceModule.Handler	5		—
+1880	双方同号	已注册	GameServer:3377	ChangeBranchAsync	LocalClassChangeModule.Handler	11		—
+1891	本地无同号		GameServer:2392	HandleMiangPacketAsync				—
+1892	本地无同号		GameServer:2457	EndGraveAsync				—
+1893	本地无同号		GameServer:2457	EndGraveAsync				—
+1894	双方同号	已注册	GameServer:2458	FinishDestinyAsync	LocalFateModule.Handler	4		—
+1895	双方同号	已注册	GameServer:2459	WearDestinyAsync	LocalFateModule.Handler	4		—
+1896	双方同号	已注册	GameServer:2460		LocalFateModule.Handler	4		—
+1898	双方同号	已注册	GameServer:6324	UpdateOzmaSanityAsync	LocalRaidModule.Handler	11		—
+1901	双方同号	已注册	GameServer:2399	HandleBidAsync	LocalRaidAuctionModule.Handler	11		—
+1902	本地无同号		GameServer:2397	HandleOzmaPatternsAsync				—
+1903	本地无同号		GameServer:2398	HandleOzmaCompoundAsync				—
+1908	本地无同号		GameServer:2498	ConvertMythAsync				—
+1918	典藏所扫入口未见	已注册			LocalFateModule.Handler	4		—
+1919	双方同号	已注册	GameServer:2464	ClaimWeeklyButtonAsync	LocalFateModule.Handler	4		—
+1920	本地无同号		GameServer:2461	PrepareDestinyAsync				—
+1921	本地无同号		GameServer:2462	ReportDestinyAsync				—
+1923	本地无同号		GameServer:2518	HandleSelectChangeAbilityAsync				—
+1924	本地无同号		GameServer:2520	HandleTransferChangeAbilityAsync				—
+1927	典藏所扫入口未见	静默			LocalNativeGapModule.Quiet	1		—
+1928	典藏所扫入口未见	静默			LocalNativeGapModule.Quiet	1		—
+1929	典藏所扫入口未见	已注册			LocalFateModule.Handler	4		—
+1930	典藏所扫入口未见	已注册			LocalFateModule.Handler	4		—
+1932	本地无同号		GameServer:6232	SaveNativeOptionsAsync				—
+1937	本地无同号		GameServer:2500	ChooseDanjinEpicAsync				—
+1938	本地无同号		GameServer:2465	HandleNeoAsync				—
+1939	本地无同号		GameServer:2466	HandleNeoAsync				—
+1940	本地无同号		GameServer:2467	HandleNeoAsync				—
+1941	本地无同号		GameServer:2468	HandleNeoAsync				—
+1942	本地无同号		GameServer:2469	HandleNeoAsync				—
+1953	本地无同号		GameServer:2421					—
+1954	本地无同号		GameServer:2422					—
+1955	本地无同号		GameServer:2423	HandleJourneyAsync				—
+1956	本地无同号		GameServer:2389	HandleDanjinJarAsync				—
+65534	本地无同号		GameServer:2525					—

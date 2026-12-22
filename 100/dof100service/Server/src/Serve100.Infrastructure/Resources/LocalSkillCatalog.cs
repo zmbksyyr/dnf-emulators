@@ -228,11 +228,13 @@ public sealed class LocalSkillCatalog(PvfResourceProvider resources) : ILocalSki
     }
     public static LocalSkillDefinition Parse(ushort id,string text,byte freeLevel=0,string? sourceHash=null,bool characterGrant=false)
     {
-        string first=LocalGameplayResourceText.Tag(LocalGameplayResourceText.Section(text,"type"));
-        string second=LocalGameplayResourceText.Tag(LocalGameplayResourceText.Section(text,"skill type"));
+        string first=LocalGameplayResourceText.Tag(Repeated(text,"type"));
+        string second=LocalGameplayResourceText.Tag(Repeated(text,"skill type"));
         if(first is not ("" or "active" or "passive") || second is not ("" or "active" or "passive")
-            || first.Length>0 && second.Length>0 && first!=second || first.Length==0 && second.Length==0)
+            || first.Length>0 && second.Length>0 && first!=second)
             throw new InvalidDataException("Unknown or conflicting native skill type");
+        // Five native skills (job 4: 253/298/299, job 8: 138/139) declare no type at all; they are cast skills.
+        string type=first.Length>0?first:second.Length>0?second:"active";
         bool fixedLevel=Regex.IsMatch(text,@"(?im)^[ \t]*\[fixed level skill\]");
         var specialCosts=LocalGameplayResourceText.Integers(LocalGameplayResourceText.Section(text,"special purchase cost"));
         var features=LocalGameplayResourceText.Blocks(text,"feature skill type").Select(LocalGameplayResourceText.Integers).ToArray();
@@ -244,10 +246,10 @@ public sealed class LocalSkillCatalog(PvfResourceProvider resources) : ILocalSki
         bool ordinary=!fixedLevel && specialCosts.All(n=>n==0)
             && feature.IsEmpty;
         bool tp=!fixedLevel && feature.SequenceEqual(new[]{1}) && !specialCosts.IsEmpty;
-        var costs=LocalGameplayResourceText.Integers(LocalGameplayResourceText.Section(text,"purchase cost"));
+        var costs=LocalGameplayResourceText.Integers(Last(text,"purchase cost"));
         var max=LocalGameplayResourceText.Integers(LocalGameplayResourceText.Section(text,"maximum level"));
         var interval=LocalGameplayResourceText.Integers(LocalGameplayResourceText.Section(text,"required level range"));
-        var required=LocalGameplayResourceText.Integers(LocalGameplayResourceText.Section(text,"pre required skill"));
+        var required=LocalGameplayResourceText.Integers(Last(text,"pre required skill"));
         if(interval.Length>1 || required.Length%2!=0)throw new InvalidDataException("Unsupported skill interval or prerequisite shape");
         var prerequisites=ImmutableArray.CreateBuilder<LocalSkillRequirement>();
         for(int i=0;i<required.Length;i+=2)
@@ -260,7 +262,7 @@ public sealed class LocalSkillCatalog(PvfResourceProvider resources) : ILocalSki
         // Only that character-script grant authorizes the missing level; ordinary
         // purchasable entries without a grant still fail strict validation.
         bool grantedDefaultLevel=(freeLevel>0 || characterGrant) && !Regex.IsMatch(text,@"(?im)^[ \t]*\[required level\]");
-        var result=new LocalSkillDefinition(id,(first.Length>0?first:second)=="active",
+        var result=new LocalSkillDefinition(id,type=="active",
             LocalGameplayResourceText.Scalar(text,"required level",(ordinary || tp) && !grantedDefaultLevel?0:1),interval.IsEmpty?0:interval[0],
             ordinary || tp?max:max.IsEmpty?[0]:max,LocalGameplayResourceText.Integers(LocalGameplayResourceText.Section(text,"growtype maximum level")),
             LocalGameplayResourceText.Blocks(text,"skill fitness growtype").SelectMany(block=>LocalGameplayResourceText.Integers(block)).ToImmutableArray(),
@@ -269,10 +271,22 @@ public sealed class LocalSkillCatalog(PvfResourceProvider resources) : ILocalSki
             ordinary?costs:costs.IsEmpty?[0]:costs,prerequisites.ToImmutable(),freeLevel,
             sourceHash??Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text))),ordinary)
             {TpCosts=tp?specialCosts:[],GuildSkill=Regex.IsMatch(text,@"(?im)^[ \t]*\[guild skill\]"),
-                SecondAwakening=LocalGameplayResourceText.Section(text,"awakening").Trim()=="2",
+                SecondAwakening=Repeated(text,"awakening").Trim()=="2",
                 QuestDiscount=ParseQuestDiscount(text),ThirdAwakeningRequirements=ParseThirdAwakeningRequirements(text)};
         LocalSkillsRules.ValidateDefinition(result);return result;
     }
+    // Several native skill files paste the same declaration twice; only identical copies are redundant.
+    private static string Repeated(string text,string tag)
+    {
+        var blocks=LocalGameplayResourceText.Blocks(text,tag);
+        if(blocks.Any(block=>!Words(block).SequenceEqual(Words(blocks[0]))))
+            throw new InvalidDataException("Conflicting repeated PVF declaration: "+tag);
+        return blocks.FirstOrDefault("");
+        static string[] Words(string block)=>block.Split((char[]?)null,StringSplitOptions.RemoveEmptyEntries);
+    }
+    // Policy, not observed client behavior: job 4 skill 49 (cost 10, then 40), job 6 skill 122 and job 14 skill 68
+    // (prerequisites) carry two different values, and the later declaration wins.
+    private static string Last(string text,string tag)=>LocalGameplayResourceText.Blocks(text,tag).LastOrDefault("");
     private static LocalSkillQuestDiscount? ParseQuestDiscount(string text)
     {
         var blocks=LocalGameplayResourceText.Blocks(text,"sp discount quest").Select(LocalGameplayResourceText.Integers).ToArray();
@@ -284,7 +298,7 @@ public sealed class LocalSkillCatalog(PvfResourceProvider resources) : ILocalSki
     }
     private static ImmutableDictionary<int,bool> ParseThirdAwakeningRequirements(string text)
     {
-        var values=LocalGameplayResourceText.Integers(LocalGameplayResourceText.Section(text,"enable by third awakening quest"));
+        var values=LocalGameplayResourceText.Integers(Repeated(text,"enable by third awakening quest"));
         if(values.Length%2!=0)throw new InvalidDataException("Incomplete third awakening skill requirement");
         var result=ImmutableDictionary.CreateBuilder<int,bool>();
         for(int i=0;i<values.Length;i+=2)

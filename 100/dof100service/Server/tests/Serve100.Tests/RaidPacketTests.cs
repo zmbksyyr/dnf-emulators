@@ -12,6 +12,7 @@ internal static class RaidPacketTests
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
         yield return("Raid creation and control requests preserve the 100CN tail and reject truncated fields",Requests);
+        yield return("Guide room creation matches the 100CN Siroco and Ozma capture records",GuideCreation);
         yield return("Raid leader roster and inspection share the complete 100CN member shape",Roster);
         yield return("Raid query counters, rejection, departure and state reset have independent byte vectors",Responses);
         yield return("Ozma guide starts once and coalesces late clock ticks through expiration",Countdown);
@@ -20,6 +21,33 @@ internal static class RaidPacketTests
         foreach(var item in RaidProgressPacketTests.Cases())yield return item;
         yield return("Native raid entrance flags respect level and active quests without changing completion records",EntranceFlags);
         yield return("Native character list keeps raid flags per row before selection and after reconnect",RaidReselection);
+    }
+
+    private static Task GuideCreation()
+    {
+        // 12/18 conn11 and conn08: lengths are decoded, padded native bodies.
+        // The high byte is the server group in those sessions, not the guide mode.
+        var cases=new[]{
+            ("06050000007369723031010000070000",new LocalRaidCreateRequest(6,"sir01",1,0,0,7),0x01440003u,"0103004401"),
+            ("0707000000736F6C6F30316F01000007",new LocalRaidCreateRequest(7,"solo01o",1,0,0,7),0x014E0006u,"0106004E01")
+        };
+        foreach(var (body,request,key,reply) in cases)
+        {
+            var bytes=Convert.FromHexString(body);
+            int length=9+BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(1));
+            Check.Equal(request,LocalRaidPackets.ReadCreate(bytes.AsSpan(0,length)));
+            Check.Bytes(Convert.FromHexString(reply),LocalRaidPackets.Created(key));
+            Check.Equal(key,LocalRaidPackets.ReadInspect(Convert.FromHexString(reply)));
+            var state=new LocalRaidState(key,new(request.Raid,request.Title,request.Option0,
+                request.Option1,request.Option2,request.Filter)){Siroco=request.Raid==6?new(true):null};
+            Check.True(request.Raid==6?state.ValidSiroco:state.ValidOzma);
+            Check.Equal(request.Raid==6?(byte)68:(byte)78,state.Channel);
+            Check.True(state.Available(0).Contains(request.Raid==6?100000387u:LocalOzmaGuide.Entrance));
+        }
+        LocalRaidPackets.ReadStart([]);
+        Check.Equal((byte)1,LocalRaidPackets.StartAccepted()[0]);
+        Check.Bytes([0,2,0],LocalRaidPackets.StartRejected());
+        return Task.CompletedTask;
     }
 
     private sealed class GuideClock:TimeProvider
@@ -387,9 +415,17 @@ internal static class RaidPacketTests
         Check.Bytes(Convert.FromHexString("02128AD717580200602C010000"),unlock[0].Body);
         CheckBoard(unlock[1].Body,entrance,true);
         Check.Bytes(Convert.FromHexString("00E40C0000"),unlock[2].Body);
+        var fourth=LocalRaidPackets.OzmaNotices(inDungeon with{ElapsedSeconds=1199},leader).ToArray();
+        Check.Bytes(Convert.FromHexString("02128AD717B004006001000000"),fourth[0].Body);
+        var fifth=LocalRaidPackets.OzmaNotices(inDungeon with{ElapsedSeconds=1200},leader).ToArray();
+        Check.Bytes(Convert.FromHexString("01128AD717DC0500602C010000"),fifth[0].Body);
+        CheckBoard(fifth[1].Body,entrance,true);
+        var stop=LocalRaidPackets.OzmaNotices(inDungeon with{ElapsedSeconds=1500},leader).ToArray();
+        Check.True(stop.Select(n=>n.Opcode).SequenceEqual(new ushort[]{572,584,2066}));
+        CheckBoard(stop[0].Body,entrance,true);
         var last=LocalRaidPackets.OzmaNotices(inDungeon with{ElapsedSeconds=3600},leader).ToArray();
-        Check.Bytes(Convert.FromHexString("02128AD717100E006000000000"),last[0].Body);
-        Check.Bytes(new byte[5],last[2].Body);
+        Check.True(last.Select(n=>n.Opcode).SequenceEqual(new ushort[]{572,584,2066}));
+        Check.Bytes(new byte[5],last[1].Body);
 
         foreach(var bad in new LocalRaidClock[]{new(0,0),new(uint.MaxValue,0),new(start,-1),new(start,3601),new(start,0,1)})
             Check.Throws<ProtocolException>(()=>LocalRaidPackets.OzmaNotices(bad,leader).ToArray());

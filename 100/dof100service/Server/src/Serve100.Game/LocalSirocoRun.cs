@@ -17,12 +17,10 @@ public sealed record LocalSirocoRun(bool Single)
     public static bool IsMap(uint id)=>id is >=100000231 and <=100000246 or >=100000261 and <=100000274 or >=100000387 and <=100000416;
     public static bool RewardMap(uint id)=>id is 100000245 or 100000246 or 100000401 or 100000411 or >=100000269 and <=100000271;
     public static string Key(Guid run)=>$"siroco:clear:v1:{run:N}";
+    public static string DailyKey(DateTimeOffset now)
+        =>FormattableString.Invariant($"siroco:day:{LocalOculusEntryRules.Periods(now).Day}");
     public static string WeeklyKey(DateTimeOffset now,int ordinal)
-    {
-        var day=now.ToOffset(TimeSpan.FromHours(8)).AddHours(-6);
-        var saturday=day.AddDays(-((7+(int)day.DayOfWeek-(int)DayOfWeek.Saturday)%7));
-        return FormattableString.Invariant($"siroco:week:{saturday:yyyyMMdd}:{ordinal}");
-    }
+        =>FormattableString.Invariant($"siroco:week:{LocalOculusEntryRules.Periods(now).Week}:{ordinal}");
 
     private uint[] Floor()
     {
@@ -49,12 +47,24 @@ public sealed record LocalSirocoRun(bool Single)
         if(!Done(100000261)||!Done(100000262)||!Done(100000263)||!Done(100000264))
             return [100000261,100000262,100000263,100000264];
         if(!Done(100000267)||!Done(100000268))return [100000265,100000266,100000267,100000268];
-        if(!Done(100000272))return [100000272,100000273];
-        if(!Done(100000274))return [100000273,100000274];
-        return [100000269,100000270,100000271,100000273];
+        // 成品服抓包：第二阶段第三层 269–274 一次全开（状态 0），直接进 271 打倒希洛克即通关。
+        return [100000269,100000270,100000271,100000272,100000273,100000274];
     }
 
     public IEnumerable<uint> Available(int elapsed)=>elapsed is >=0 and <PhaseSeconds?Floor().Where(id=>!Cleared.Contains(id)):[];
+    // 测试开关：dist\Server\runtime\siroco-fast.flag 存在（或环境变量 SERVE100_SIROCO_FAST=1）时，
+    // 普通攻坚同一层并列的门打通一扇即整层通关。只缩短单人测试，奖励仍按阶段各发一次。
+    public static Func<bool> FastTest {get;set;}=()=>Environment.GetEnvironmentVariable("SERVE100_SIROCO_FAST")=="1"
+        ||File.Exists(Path.Combine(Environment.CurrentDirectory,"runtime","siroco-fast.flag"));
+    public static uint[] Siblings(bool single,uint id)
+    {
+        if(single)return [id];
+        foreach(var group in (uint[][])[[100000231,100000232,100000233,100000234],[100000239,100000240],[100000245,100000246],
+            [100000261,100000262,100000263,100000264],[100000267,100000268]])
+            if(group.Contains(id))return group;
+        return [id];
+    }
+
     public static bool DeadBoss(LocalDungeonState run,LocalDungeonRoom room)
     {
         if(run.Definition is not {} map||!IsMap(map.Id)||map.BossX!=room.X||map.BossY!=room.Y)return false;
@@ -67,18 +77,20 @@ public sealed record LocalSirocoRun(bool Single)
         LocalRaidState? raid,LocalDungeonState run,LocalCharacter character,LocalAssetsSnapshot assets,string death,TimeProvider time)
     {
         if(raid is not {ValidSiroco:true,Siroco:{} current,Timer:{Running:true} timer}
-            ||run is not {Gate:Gate,Phase:LocalDungeonPhase.Ready,PartyMemberCount:1,Death:null,DungeonCleared:true,Definition:{} map,Room:{} room}
+            ||run is not {Gate:Gate,Phase:LocalDungeonPhase.Ready,Death:null,DungeonCleared:true,Definition:{} map,Room:{} room}
             ||run.CharacterId!=character.Id||run.RunId==Guid.Empty||!run.InitializedRooms.Contains((room.X,room.Y))
             ||!DeadBoss(run,room)||!LocalDungeonCombatRules.RoomCleared(run,room)||!assets.Receipts.ContainsKey(death))
             throw new InvalidDataException("Missing Siroco boss clear");
         var now=time.GetUtcNow();
         int elapsed=timer.Elapsed(time);
         string key=Key(run.RunId);
+        // 小队共用一个副本编号：队友先结算时，本人已经随攻坚队记过这次通关和奖励。
+        if(current.LastRun==run.RunId&&assets.Receipts.ContainsKey(key))return (raid,character,assets,0);
         string weekly=WeeklyKey(now,assets.Receipts.ContainsKey(WeeklyKey(now,1))?2:1);
-        if(!current.Available(elapsed).Contains(map.Id)||assets.Receipts.ContainsKey(key)||assets.Receipts.ContainsKey(weekly)
+        if(!current.Available(elapsed).Contains(map.Id)||assets.Receipts.ContainsKey(key)||!LocalRaid.CanClear(raid,assets,now)
             ||current.LastRun!=Guid.Empty&&!assets.Receipts.ContainsKey(Key(current.LastRun)))
             throw new InvalidDataException("Unavailable Siroco clear");
-        var next=current with {Cleared=current.Cleared.Add(map.Id),LastRun=run.RunId};
+        var next=current with {Cleared=current.Cleared.Union(FastTest()?Siblings(current.Single,map.Id):[map.Id]),LastRun=run.RunId};
         bool first=current.Phase!=next.Phase;
         string slot=first?weekly+":first":weekly;
         long mail=0;
@@ -96,6 +108,11 @@ public sealed record LocalSirocoRun(bool Single)
         string result=JsonSerializer.Serialize(new{next.Phase,next.Finished,Elapsed=elapsed,MailId=mail});
         var receipts=assets.Receipts.Add(key,new(key,input,result));
         if(mail!=0)receipts=receipts.Add(slot,new(slot,input,result));
+        if(next.Finished)
+        {
+            string day=DailyKey(now);
+            receipts=receipts.Add(day,new(day,input,result));
+        }
         if(first)timer=new(time.GetTimestamp(),checked((uint)now.ToUnixTimeSeconds()),0);
         return (raid with {Siroco=next,Timer=timer},character,assets with {Receipts=receipts},mail);
     }

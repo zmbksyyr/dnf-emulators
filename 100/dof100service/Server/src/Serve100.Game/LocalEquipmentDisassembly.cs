@@ -1,0 +1,53 @@
+using System.Collections.Immutable;
+
+namespace Serve100.Game;
+
+// A batch is one transaction. Replay the same catalog rolls on both sides of the
+// SQLite lock; neither returned material counts nor a missing item prove a disassembly.
+public sealed record LocalEquipmentDisassemblyPlan(LocalDisassembleCommand Request,int Seed,
+    LocalAssetsSnapshot Assets,ILocalCommerceCatalog Catalog,ILocalItemTemplates Templates);
+
+public static class LocalEquipmentDisassemblyRules
+{
+    public static LocalEquipmentDisassemblyPlan Plan(LocalAccountSnapshot account,LocalAssetsSnapshot before,
+        LocalDisassembleCommand request,ILocalCommerceCatalog catalog,ILocalItemTemplates templates,int seed)
+    {
+        if(!before.Current(account)||account.Selected is not {} character)throw new LocalEntryLeaseException();
+        catalog.RequireDisassembly(character,request.Npc);
+        if(request.List!=0||request.Tool!=ushort.MaxValue||request.Slots.IsDefault||request.Slots.Length is <1 or >56
+            ||request.Slots.Distinct().Count()!=request.Slots.Length)
+            throw new InvalidDataException("Unsupported NPC disassembly list/tool/source");
+        var consumes=ImmutableArray.CreateBuilder<LocalAssetDebit>();
+        var rewards=new Dictionary<uint,uint>();var random=new Random(seed);
+        var items=LocalItemRules.All(before);
+        foreach(ushort slot in request.Slots)
+        {
+            var row=items.SingleOrDefault(a=>a.Location==0&&a.Slot==slot)??throw new InvalidDataException("Disassembly source is absent");
+            if(row.Attributes.DisjointRestricted)throw new InvalidDataException("Acquired equipment forbids disassembly");
+            if(slot is <9 or >64||row.Count!=1||row.Template.Kind==LocalItemKind.Stackable||row.Attributes.Reinforcement>31||row.Attributes.Forge!=0
+                ||row.Attributes.AmplificationType!=0||row.Attributes.AmplificationValue!=0||row.Raw119[10]!=row.Attributes.Reinforcement
+                ||row.Raw119[19]!=0||row.Raw119[20]!=0||row.Raw119[21]!=0||row.Raw119[0x57]!=0)
+                throw new InvalidDataException("Disassembly requires ordinary unmodified equipment");
+            consumes.Add(new(row.InstanceId,1,row));
+            foreach(var reward in catalog.DisassemblyRewards(row.Template.TemplateId,random))
+                rewards[reward.Key]=checked(rewards.GetValueOrDefault(reward.Key)+reward.Value);
+        }
+        if(rewards.Count==0)throw new InvalidDataException("Disassembly reward pool is empty");
+        var grants=ImmutableArray.CreateBuilder<LocalAssetGrant>();
+        foreach(var (id,count) in rewards)
+        {
+            if(templates.Get(id) is not {Kind:LocalItemKind.Stackable} t||t.TemplateId!=id)
+                throw new InvalidDataException("Disassembly reward pool is invalid");
+            grants.Add(new(t,count,new(0,t.MaximumDurability)));
+        }
+        var assets=LocalAssetMutations.PlanChange(account,before,consumes.ToImmutable(),grants.ToImmutable(),new());
+        return new(request,seed,assets,catalog,templates);
+    }
+
+    public static void ValidatePlan(LocalAccountSnapshot account,LocalAssetsSnapshot before,LocalEquipmentDisassemblyPlan plan)
+    {
+        var expected=Plan(account,before,plan.Request,plan.Catalog,plan.Templates,plan.Seed);
+        if(!LocalItemRules.SameAssets(expected.Assets,plan.Assets))
+            throw new InvalidDataException("Equipment disassembly changed the batch or its frozen rewards");
+    }
+}

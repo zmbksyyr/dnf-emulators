@@ -1,98 +1,135 @@
-using System.Buffers.Binary;
 using System.Collections.Immutable;
 
 namespace Serve100.Game;
 
-// EV143 "裂缝注视者快车道". Only the captured daily-login claim is modelled:
-// C1/614 action 1 grants the ordinary-bag ticket 490023471 x 5 once and
-// persists the claim as a reward receipt. No other event task is inferred.
-public enum LocalFissureWatcherStatus { Changed,Replay,Invalid }
-public sealed record LocalFissureWatcherCommand(byte[] Payload) : SessionCommand;
-public sealed record LocalFissureWatcherOutcome(LocalFissureWatcherStatus Result,LocalAccountSnapshot Account,
-    LocalAssetsSnapshot? Assets,LocalAssetsSnapshot? BeforeAssets=null,bool Apply=false,string? Reason=null) : IModuleOutcome
+// 活动 143“裂缝注视者快车道”，规则来自 PVF event/specevent.evt。
+public enum LocalFissureWatcherStatus { Unchanged,Changed,Invalid }
+public sealed record LocalFissureWatcherCommand(byte Mission) : SessionCommand;
+public sealed record LocalFissureWatcherQuery : SessionCommand;
+public sealed record LocalFissureWatcherOutcome(LocalFissureWatcherStatus Result,LocalAccountSnapshot Account,LocalFissureWatcherState State,
+    LocalAssetsSnapshot? Assets=null,LocalAssetsSnapshot? BeforeAssets=null,string? Reason=null) : IModuleOutcome
 {
     public string Status=>Result.ToString();
-    public ImmutableArray<IModuleState> StateChanges=>Apply&&Assets is {} assets?[Account,assets]:[];
+    public ImmutableArray<IModuleState> StateChanges=>BeforeAssets is not null&&Assets is {} assets?[Account,assets]:[];
+}
+public sealed record LocalFissureWatcherState
+{
+    public long Day {get;init;}
+    public long Week {get;init;}
+    // 最近一次把“完成全部每日任务”计入累计天数的日期。
+    public long CountedDay {get;init;}
+    public ImmutableSortedDictionary<int,int> Progress {get;init;}=ImmutableSortedDictionary<int,int>.Empty;
+    public ImmutableSortedSet<int> Claimed {get;init;}=[];
+    public string Version {get;init;}="";
+}
+public sealed record LocalFissureWatcherMission(int Id,byte Reset,int Goal,uint Item,uint Count);
+public interface ILocalFissureWatcherStore
+{
+    Task<LocalFissureWatcherState> ReadFissureWatcherAsync(LocalAccountSnapshot account,CancellationToken token);
+    ValueTask<IPreparedLocalAssetsWrite> PrepareFissureWatcherAsync(LocalAccountSnapshot account,LocalAssetsSnapshot before,
+        LocalAssetsSnapshot after,LocalFissureWatcherPlan plan,CancellationToken token);
+}
+public sealed record LocalFissureWatcherPlan
+{
+    public LocalFissureWatcherState Before {get;}
+    public LocalFissureWatcherState After {get;}
+    public LocalFissureWatcherMission Mission {get;}
+    private LocalFissureWatcherPlan(LocalFissureWatcherState before,int mission)
+    {
+        Mission=LocalFissureWatcherRules.Missions.FirstOrDefault(row=>row.Id==mission)??throw new InvalidDataException("Unknown event 143 mission");
+        if(!LocalFissureWatcherRules.Claimable(before,Mission))throw new InvalidDataException("Event 143 mission is not claimable");
+        Before=before;After=before with {Claimed=before.Claimed.Add(mission)};
+    }
+    public static LocalFissureWatcherPlan Create(LocalFissureWatcherState before,int mission)=>new(before,mission);
 }
 
 public static class LocalFissureWatcherRules
 {
-    public const uint DailyLoginTemplate=490023471,DailyLoginCount=5;
-    public const string DailyLoginKey="fissure-watcher:daily-login";
-    public const string DailyLoginInput="event:143:daily-login";
-    public const string DailyLoginResult="claimed:490023471x5";
-    public static bool IsDailyLoginClaim(ReadOnlySpan<byte> payload)
-        =>payload.Length==16&&payload[0]==1&&payload[1..].IndexOfAnyExcept((byte)0)<0;
-    public static bool DailyLoginClaimed(LocalAssetsSnapshot? assets)
-        =>assets?.Receipts.ContainsKey(DailyLoginKey)==true;
+    public const uint Dungeon=100002511;
+    // reset 0=每日、1=每周、2=活动期内累计。
+    public static readonly ImmutableArray<LocalFissureWatcherMission> Missions=
+    [
+        new(1,0,1,490023471,5),new(2,0,5,490023471,5),new(3,0,10,490023472,1),new(4,1,50,490023473,1),
+        new(5,2,5,490023474,2),new(6,2,20,490023474,3),new(7,2,500,490023666,1)
+    ];
+    public static IEnumerable<uint> RewardTemplates=>Missions.Select(row=>row.Item).Distinct();
+    public static bool Claimable(LocalFissureWatcherState state,LocalFissureWatcherMission mission)
+        =>!state.Claimed.Contains(mission.Id)&&state.Progress.GetValueOrDefault(mission.Id)>=mission.Goal;
+    public static bool Counts(LocalActivityFact fact)=>fact is {Type:18,Dungeon:Dungeon};
+
+    public static LocalFissureWatcherState Visit(LocalFissureWatcherState state,DateTimeOffset now)
+    {
+        var period=LocalOculusEntryRules.Periods(now);
+        if(period.Day>state.Day)state=Clear(state,0) with {Day=period.Day};
+        if(period.Week>state.Week)state=Clear(state,1) with {Week=period.Week};
+        return Settle(Add(state,1,1));
+
+        static LocalFissureWatcherState Clear(LocalFissureWatcherState state,byte reset)
+        {
+            var ids=Missions.Where(row=>row.Reset==reset).Select(row=>row.Id).ToArray();
+            return state with {Progress=state.Progress.RemoveRange(ids),Claimed=state.Claimed.Except(ids)};
+        }
+    }
+    public static LocalFissureWatcherState Apply(LocalFissureWatcherState state,ImmutableArray<LocalActivityFact> facts)
+    {
+        int clears=facts.Where(Counts).Sum(fact=>fact.Amount);
+        foreach(int id in new[]{2,3,4,7})state=Add(state,id,clears);
+        return Settle(state);
+    }
+    private static LocalFissureWatcherState Add(LocalFissureWatcherState state,int id,int amount)
+        =>state with {Progress=state.Progress.SetItem(id,(int)Math.Min(Missions[id-1].Goal,(long)state.Progress.GetValueOrDefault(id)+amount))};
+    private static LocalFissureWatcherState Settle(LocalFissureWatcherState state)
+        =>state.CountedDay>=state.Day||Missions.Any(row=>row.Reset==0&&state.Progress.GetValueOrDefault(row.Id)<row.Goal)?state
+            :Add(Add(state,5,1),6,1) with {CountedDay=state.Day};
+    public static void Validate(LocalFissureWatcherState state)
+    {
+        if(state.Progress.Any(row=>row.Key<1||row.Key>Missions.Length||row.Value<0)||state.Claimed.Any(id=>id<1||id>Missions.Length))
+            throw new InvalidDataException("spec_event fields are out of range");
+    }
 }
 
-public sealed class LocalFissureWatcherExecutor(ILocalAssetsStore store,ILocalItemTemplates templates,ICommandExecutor inner):ICommandExecutor
+public sealed class LocalFissureWatcherExecutor(ILocalFissureWatcherStore store,ILocalAssetsStore inventory,ILocalItemTemplates templates,
+    ICommandExecutor inner,Func<DateTimeOffset>? clock=null):ICommandExecutor
 {
     public async ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
     {
-        if(command is not LocalFissureWatcherCommand request)return await inner.ExecuteAsync(command,context,token);
+        if(command is not (LocalFissureWatcherCommand or LocalFissureWatcherQuery))return await inner.ExecuteAsync(command,context,token);
         var account=context.Snapshot.Get<LocalAccountSnapshot>()??LocalAccountSnapshot.Empty(context.SessionId);
-        LocalAssetsSnapshot? assets=context.Snapshot.Get<LocalAssetsSnapshot>();
-        if(account.Selected is not {} character||!LocalEntryRules.Owns(account,context.SessionId))
-            return new("LocalFissureWatcher",new LocalFissureWatcherOutcome(LocalFissureWatcherStatus.Invalid,account,assets,
-                Reason:"No current selected character"));
-        if(assets is null||!assets.Current(account))assets=await store.ReadAssetsAsync(account,token);
-        LocalAssetsRules.Validate(assets,account);
-        if(!LocalFissureWatcherRules.IsDailyLoginClaim(request.Payload))
-            return new("LocalFissureWatcher",new LocalFissureWatcherOutcome(LocalFissureWatcherStatus.Invalid,account,assets,
-                Reason:"Unsupported event 143 claim request"));
-        if(LocalFissureWatcherRules.DailyLoginClaimed(assets))
-            return new("LocalFissureWatcher",new LocalFissureWatcherOutcome(LocalFissureWatcherStatus.Replay,account,assets));
+        var state=new LocalFissureWatcherState();
+        if(account.Selected is not {} character||!LocalEntryRules.Owns(account,context.SessionId))return Invalid("No current selected character");
         try
         {
-            if(templates.Get(LocalFissureWatcherRules.DailyLoginTemplate) is not {} template
-                ||template.TemplateId!=LocalFissureWatcherRules.DailyLoginTemplate
-                ||!LocalItemRules.ValidTemplate(template)||template.Kind!=LocalItemKind.Stackable
-                ||template.AccountCommonInventory||template.FateCollection||template.PetConsumable)
-                return new("LocalFissureWatcher",new LocalFissureWatcherOutcome(LocalFissureWatcherStatus.Invalid,account,assets,
-                    Reason:"Daily login reward template is unavailable"));
-            // The ticket is a PVF gift item with a resource deadline. The local
-            // template clamps that deadline to int.MaxValue, so the new core must
-            // carry the same deadline in its Raw119 bytes.
-            var attributes=new LocalItemAttributes(0,0,ExpiresAt:template.ResourceExpiration);
-            ImmutableArray<byte> raw=default;
-            if(template.ResourceExpiration is {} expiry)
-            {
-                var core=new byte[119];
-                BinaryPrimitives.WriteInt32LittleEndian(core.AsSpan(56),checked((int)expiry));
-                raw=ImmutableArray.Create(core);
-            }
-            var grant=new LocalAssetGrant(template,LocalFissureWatcherRules.DailyLoginCount,attributes,raw);
-            var receipt=new LocalRewardReceipt(LocalFissureWatcherRules.DailyLoginKey,LocalFissureWatcherRules.DailyLoginInput,
-                LocalFissureWatcherRules.DailyLoginResult);
-            var nextAssets=LocalAssetMutations.PlanChange(account,assets,[],[grant],new(),receipt);
-            var nextCharacter=character with {Revision=checked(character.Revision+1)};
-            var write=await store.PrepareGameplayChangeAsync(account,assets,nextCharacter,nextAssets,token);
+            state=await store.ReadFissureWatcherAsync(account,token);
+            if(command is not LocalFissureWatcherCommand request)
+                return new("LocalFissureWatcher",new LocalFissureWatcherOutcome(LocalFissureWatcherStatus.Unchanged,account,state));
+            var plan=LocalFissureWatcherPlan.Create(state,request.Mission);
+            var assets=context.Snapshot.Get<LocalAssetsSnapshot>();
+            if(assets is null||!assets.Current(account))assets=await inventory.ReadAssetsAsync(account,token);
+            LocalAssetsRules.Validate(assets,account);
+            if(templates.Get(plan.Mission.Item) is not {} template)return Invalid("Event 143 reward template is unavailable: "+plan.Mission.Item);
+            var grant=LocalGiftBoxRules.Grant(template,plan.Mission.Count,clock?.Invoke()??DateTimeOffset.UtcNow);
+            var after=LocalAssetMutations.PlanChange(account,assets,[],[grant],new());
+            var write=await store.PrepareFissureWatcherAsync(account,assets,after,plan,token);
             try
             {
-                LocalPreparedGameplayProof.Validate(write,account,assets,nextCharacter,nextAssets);
-                var outcome=new LocalFissureWatcherOutcome(LocalFissureWatcherStatus.Changed,write.ProposedAccount,
-                    write.ProposedAssets,BeforeAssets:assets,Apply:true);
-                return new("LocalFissureWatcher",Prepared:new Prepared(write,outcome));
+                LocalPreparedGameplayProof.Validate(write,account,assets,character,after);
+                return new("LocalFissureWatcher",Prepared:new Prepared(write,new(LocalFissureWatcherStatus.Changed,write.ProposedAccount,
+                    plan.After,write.ProposedAssets,assets),new(LocalFissureWatcherStatus.Invalid,account,state,Reason:"Commit rolled back")));
             }
             catch{write.Dispose();throw;}
         }
-        catch(InvalidDataException ex)
-        {
-            return new("LocalFissureWatcher",new LocalFissureWatcherOutcome(LocalFissureWatcherStatus.Invalid,account,assets,
-                Reason:ex.Message));
-        }
+        catch(LocalEntryPersistenceException error){return Invalid("Persistence:"+error.Phase);}
+        catch(InvalidDataException error){return Invalid(error.Message);}
+
+        CommandEffect Invalid(string reason)=>new("LocalFissureWatcher",new LocalFissureWatcherOutcome(LocalFissureWatcherStatus.Invalid,account,state,Reason:reason));
     }
-    private sealed class Prepared(IPreparedLocalAssetsWrite write,LocalFissureWatcherOutcome success):IPreparedCommandEffect
+    private sealed class Prepared(IPreparedLocalAssetsWrite write,LocalFissureWatcherOutcome success,LocalFissureWatcherOutcome rollback):IPreparedCommandEffect
     {
         public CommandEffect Success {get;}=new("LocalFissureWatcher",success);
         public CommandEffect? Commit()
         {
             try{write.Commit();return null;}
-            catch(LocalEntryPersistenceException){write.Dispose();return new("LocalFissureWatcher",
-                new LocalFissureWatcherOutcome(LocalFissureWatcherStatus.Invalid,success.Account,success.BeforeAssets,
-                    Reason:"Commit rolled back"));}
+            catch(LocalEntryPersistenceException){write.Dispose();return new("LocalFissureWatcher",rollback);}
         }
         public void Dispose()=>write.Dispose();
     }

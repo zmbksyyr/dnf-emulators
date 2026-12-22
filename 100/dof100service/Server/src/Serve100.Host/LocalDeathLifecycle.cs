@@ -6,7 +6,7 @@ namespace Serve100.Host;
 // One cancellable clock per admitted local game connection. It submits through
 // the existing session queue and never owns or mutates a gameplay snapshot.
 public sealed class LocalDeathLifecycle(IConnectionLifecycle inner,ILocalOculusCatalog? oculus=null,TimeProvider? timeProvider=null,
-    ILocalDungeonDropCatalog? dropSource=null) : IConnectionLifecycle
+    ILocalDungeonDropCatalog? dropSource=null,Func<LocalBlackCrowRules?>? blackCrow=null) : IConnectionLifecycle
 {
     private readonly TimeProvider _time=timeProvider??TimeProvider.System;
     private sealed record Clock(CancellationTokenSource Cancellation,Task Task);
@@ -45,6 +45,8 @@ public sealed class LocalDeathLifecycle(IConnectionLifecycle inner,ILocalOculusC
             while(await timer.WaitForNextTickAsync(token))
             {
                 var snapshot=context.Session.Snapshot;
+                if(snapshot.Get<LocalRaidState>() is {Finished:true,ValidOzma:true})
+                    await LocalRaidAuctionModule.PulseAsync(context,token);
                 if(snapshot.Get<LocalRaidState>() is {Timer:{} raidTimer} raid&&raidTimer.Due(_time)
                     &&(!raid.Finished||snapshot.Get<LocalDungeonState>() is {Gate:LocalOzmaGuide.Gate or LocalSirocoRun.Gate,DungeonCleared:true}))
                 {
@@ -72,10 +74,26 @@ public sealed class LocalDeathLifecycle(IConnectionLifecycle inner,ILocalOculusC
                     &&LocalOculusStartRules.Due(party,_time.GetTimestamp(),_time.TimestampFrequency);
                 var card=snapshot.Get<LocalDungeonSettlementState>();
                 bool cardDue=LocalDungeonSettlementRules.CardTimeoutDue(card,run,_time);
+                if(LocalLostLandSession.Current(snapshot) is {Due:true} island)
+                {
+                    await LocalRevivalModule.ProjectionGate.WaitAsync(token);
+                    try{await LocalLostLandModule.PulseAsync(context,island,token);}
+                    finally{LocalRevivalModule.ProjectionGate.Release();}
+                }
                 bool abaddonDue=LocalAbaddonMechanicsRules.Due(run,_time.GetTimestamp(),_time.TimestampFrequency);
                 bool spiritDue=run is {Definition.SpiritHeaven:not null,SpiritTimedOut:false,Phase:LocalDungeonPhase.Ready,SpiritLoadedAtTimestamp:>0}
                     &&LocalSpiritHeavenRules.Advance(run,System.Diagnostics.Stopwatch.GetTimestamp(),System.Diagnostics.Stopwatch.Frequency) is not null;
-                if(run?.Death is null&&!ritualDue&&!countdownDue&&!cardDue&&!abaddonDue&&!spiritDue)continue;
+                bool deathTimed=run?.Death is not null&&LocalRevivalRules.UsesDeathTimer(run);
+                // 魔界大战 5 秒倒计时到点后推进到运行阶段，只刷新 N1659。
+                if(snapshot.Get<LocalEvildomWarState>() is {Phase:LocalEvildomWarPhase.Countdown} evildom
+                    &&account is not null&&evildom.Current(account,snapshot.Get<LocalChannelState>())
+                    &&evildom.RemainingSeconds(_time.GetUtcNow())==0)
+                    await LocalEvildomWarModule.PulseAsync(context,evildom.Challenge,token);
+                if(snapshot.Get<LocalExileState>() is {Phase:LocalExilePhase.Countdown} exile
+                    &&account is not null&&exile.Current(account,snapshot.Get<LocalChannelState>())
+                    &&exile.RemainingSeconds(_time.GetUtcNow())==0)
+                    await LocalExileModule.PulseAsync(context,exile.Challenge,token);
+                if(!deathTimed&&!ritualDue&&!countdownDue&&!cardDue&&!abaddonDue&&!spiritDue)continue;
                 await LocalRevivalModule.ProjectionGate.WaitAsync(token);
                 try
                 {
@@ -134,11 +152,14 @@ public sealed class LocalDeathLifecycle(IConnectionLifecycle inner,ILocalOculusC
                     // A timed-out ritual may already have torn the dungeon
                     // down. Read the now-published death owner again.
                     run=context.Session.Snapshot.Get<LocalDungeonState>();
-                    if(run?.Death is not null&&run.Definition?.SpiritHeaven is null&&!LocalAbaddonMechanicsRules.Failed(run))
+                    if(run?.Death is not null&&LocalRevivalRules.UsesDeathTimer(run)&&!LocalAbaddonMechanicsRules.Failed(run))
                     {
                         var result=await context.Session.SubmitAsync(new LocalDeathExpiryCommand(run.RunId,run.DeathCycle),token);
                         if(result.Outcome is LocalRevivalOutcome {Result:LocalRevivalStatus.Returned or LocalRevivalStatus.Revived} outcome)
+                        {
                             await LocalRevivalModule.SendAsync(outcome,context,0,42,token);
+                            if(outcome.BlackCrow is not null)await LocalBlackCrowModule.ReturnedAsync(context,blackCrow?.Invoke(),token);
+                        }
                         else if(result.Outcome is LocalOculusOutcome returned)
                         {
                             await LocalOculusModule.SendAsync(returned,oculus??throw new ProtocolException("Oculus death clock lacks its prepared catalog"),context,0,null,token);

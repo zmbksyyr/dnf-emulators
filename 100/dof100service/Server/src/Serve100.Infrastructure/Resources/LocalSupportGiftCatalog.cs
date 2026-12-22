@@ -11,12 +11,18 @@ public sealed partial class LocalPvfItemTemplates
         public LocalItemTemplate? Get(uint id)=>rewards.FirstOrDefault(r=>r.TemplateId==id);
     }
     public ILocalItemTemplates SupportRewards {get;private set;}=new SupportItems([]);
+    /// <summary>回归签到第 1..14 天的奖励模板；PVF 不符合预期时为空，签到功能关闭但欢迎礼包不受影响。</summary>
+    public ImmutableArray<uint> AttendanceRewards {get;private set;}=[];
     public void PrepareSupportGifts(PvfResourceProvider provider,LocalCommerceCatalog commerce)
     {
         LocalSupportGiftCatalog.ValidateEvent(provider);
         var templates=LocalSupportGiftCatalog.FromPrepared(commerce);
         RegisterGiftTemplates(templates);
-        SupportRewards=new SupportItems(templates);
+        var attendance=ImmutableArray<LocalItemTemplate>.Empty;
+        try{attendance=LocalSupportGiftCatalog.LoadAttendance(provider,this);}
+        catch(Exception ex) when(ex is InvalidDataException or FileNotFoundException or KeyNotFoundException){}
+        AttendanceRewards=[..attendance.Select(item=>item.TemplateId)];
+        SupportRewards=new SupportItems([..templates,..attendance]);
     }
 }
 
@@ -36,6 +42,25 @@ public static class LocalSupportGiftCatalog
             ||script.Section("benefit period")!="2419200"
             ||script.Section("return user welcome reward reset")!="0")
             throw new InvalidDataException("Unsupported adventure support welcome reward, period or reset policy");
+    }
+
+    private const string AttendancePath="event/chn_event/200114_newreturnsystem/chn_event_returnsystem.evt";
+
+    /// <summary>[attendance reward] 每组 3 项：天数 道具 数量；本版是第 1..14 天各 1 个普通消耗品。</summary>
+    public static ImmutableArray<LocalItemTemplate> LoadAttendance(PvfResourceProvider resources,LocalPvfItemTemplates items)
+    {
+        var values=GiftResourceScript.Integers(new GiftResourceScript(resources.ReadText(AttendancePath,1024*1024)).Section("attendance reward"));
+        if(values.Length!=LocalReturnAttendance.MaxDays*3)throw new InvalidDataException("Unsupported return attendance reward table");
+        var result=ImmutableArray.CreateBuilder<LocalItemTemplate>(LocalReturnAttendance.MaxDays);
+        for(int i=0;i<values.Length;i+=3)
+        {
+            if(values[i]!=i/3+1||values[i+2]!=1)throw new InvalidDataException("Unsupported return attendance reward row");
+            items.PrepareGm(values[i+1]);
+            if(items.GetGm(values[i+1]) is not {Kind:LocalItemKind.Stackable} item||!LocalItemRules.ValidTemplate(item))
+                throw new InvalidDataException($"Return attendance reward {values[i+1]} is unavailable");
+            result.Add(item);
+        }
+        return result.MoveToImmutable();
     }
 
     public static ImmutableArray<LocalItemTemplate> Load(PvfResourceProvider resources)

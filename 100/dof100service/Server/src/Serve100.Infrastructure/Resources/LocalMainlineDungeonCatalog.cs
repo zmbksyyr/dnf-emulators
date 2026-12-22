@@ -397,7 +397,7 @@ internal sealed class LocalMainlineDungeonCatalog
                     if(id==LocalWeiyangStory.Dungeon)
                     {
                         if(bindWeiyang is null||!mainlineQuests.Contains(LocalWeiyangStory.Quest)
-                            ||quests.Get(LocalWeiyangStory.Quest)?.Hash!=LocalWeiyangStory.QuestHash||!knownMonster(407000676))
+                            ||!ResourcePins.Matches(quests.Get(LocalWeiyangStory.Quest)?.Hash,LocalWeiyangStory.QuestHash,"quest#8720")||!knownMonster(407000676))
                             throw new InvalidDataException("Weiyang story requires quest8720 and the indexed cinematic boss");
                         definition=bindWeiyang(definition);
                     }

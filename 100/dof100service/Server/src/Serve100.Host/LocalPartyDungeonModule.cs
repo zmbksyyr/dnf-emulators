@@ -4,12 +4,12 @@ using Serve100.Protocol;
 namespace Serve100.Host;
 
 /// <summary>
-/// 普通组队副本的路由外层：C37 全员加载屏障；C39/C45/C46/C117 处理后重放给其他队员。
+/// 普通组队副本的路由外层：C37 全员加载屏障；C39/C45/C46/C117、希洛克守门伤害与半团本动画关闭处理后重放给其他队员。
 /// 内层业务模块不变，重放经 <see cref="LocalPartyWorld.Forwarding"/> 标记避免再次转发。
 /// </summary>
 public static class LocalPartyDungeonModule
 {
-    private static readonly HashSet<ushort> Wrapped=[37,39,45,46,117];
+    private static readonly HashSet<ushort> Wrapped=[37,39,45,46,117,LocalRaidPackets.SirocoDamageOpcode,LocalEvildomWarPackets.MovieClosedOpcode];
 
     public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> inner,LocalPartyWorld? world)
     {
@@ -34,10 +34,14 @@ public static class LocalPartyDungeonModule
                 return new("LocalPartyDungeonLoadHeld","Held until the whole party has loaded");
             }
             var before=packet.Opcode==117?context.Session.Snapshot.Get<LocalDungeonPendingConfirmationState>():null;
+            var run=LocalPartyWorld.Forwarding||packet.Opcode==37?null:await world.LoadedRunAsync(context.Session,token);
             var result=await inner.HandleAsync(packet,context,token);
-            if(!LocalPartyWorld.Forwarding&&Forwardable(packet.Opcode,result.Outcome,before,
-                packet.Opcode==117?context.Session.Snapshot.Get<LocalDungeonPendingConfirmationState>():null))
-                await world.ForwardAsync(context.Session,packet,inner,token);
+            if(run is not null&&(Forwardable(packet.Opcode,result.Outcome,before,
+                packet.Opcode==117?context.Session.Snapshot.Get<LocalDungeonPendingConfirmationState>():null)
+                // 希洛克守门 Boss 的死亡先挂起，等最后一次伤害到了才提交；队友也要先记下这次死亡。
+                ||packet.Opcode==39&&result.Outcome=="LocalDungeonCombatDeferred"
+                    &&context.Session.Snapshot.Get<LocalDungeonState>() is {PendingSirocoDeath:not null}))
+                await world.ForwardAsync(context.Session,run,packet,inner,token);
             return result;
         }
     }
@@ -50,6 +54,8 @@ public static class LocalPartyDungeonModule
         45=>outcome=="LocalDungeonRoomStarted",
         39=>outcome=="LocalDungeonCombatAccepted",
         46=>outcome=="LocalDungeonSettlementCompleted",
+        LocalRaidPackets.SirocoDamageOpcode=>outcome=="SirocoDamageAccepted",
+        LocalEvildomWarPackets.MovieClosedOpcode=>outcome is "LocalEvildomWarMovieClosed" or "LocalExileMovieClosed" or "LocalBlackCrowMovieClosed",
         117=>outcome=="LocalDungeonSettlementEntered"||
             outcome=="LocalDungeonSettlementPendingConfirmation"&&after is {Confirmations.IsDefaultOrEmpty:false}
             &&!ReferenceEquals(before,after),

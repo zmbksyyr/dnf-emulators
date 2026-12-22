@@ -69,7 +69,7 @@ public sealed partial class LocalDungeonCatalog
                 var parsed=ParseDefinition(id,readDungeon(id),readMap,knownMonster,0);
                 // The throne contains an earlier dummy with the same code as its final boss.
                 if(parsed is not {MinimumLevel:100,Difficulty:0,QuestConnections.IsEmpty:true,DisableClearReward:true}
-                    ||parsed.ResourceHash!=hash||!parsed.Rooms.Any(room=>room.X==parsed.BossX&&room.Y==parsed.BossY
+                    ||!Serve100.Game.ResourcePins.Matches(parsed.ResourceHash,hash,"ozma-guide#"+id)||!parsed.Rooms.Any(room=>room.X==parsed.BossX&&room.Y==parsed.BossY
                         &&room.Monsters.Any(m=>m.Code==boss&&m is {Type:3,Dummy:false,BlocksRoom:true})))continue;
                 // Elinos lacks [disable drop item]. Guide maps still have no ordinary reward owner.
                 result.Add(id,parsed with {EntryFatigueCost=0,RoomFatigueCost=0,DisableExperience=true,

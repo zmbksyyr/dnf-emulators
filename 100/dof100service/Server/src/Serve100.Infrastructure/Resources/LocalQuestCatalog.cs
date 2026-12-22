@@ -49,7 +49,7 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
         // The full directory depends only on this provider's immutable resources.
         // Explicit subsets still read just their own rows and title rewards.
         var prepared=selected is null
-            ?resources.Cached("quest-catalog","all-weiyang-v1",()=>new CachedRows(PrepareRows(index,null))).Value
+            ?resources.Cached("quest-catalog","all-hunt-any-v2",()=>new CachedRows(PrepareRows(index,null))).Value
             :PrepareRows(index,selected);
         _quests=prepared.Quests;_experience=prepared.Experience;PastQuests=prepared.Past;TicketQuests=prepared.Tickets;
         return _quests.Count;
@@ -116,7 +116,10 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
                         quest=quest with {DungeonCinematicTarget=new((uint)quest.Data[0],(uint)movieMap,movieHash),Hash=Hash(quest.Hash+"\n"+movieHash)};
                     }
                 }
-                rows.Add(id,quest);policies.Add(id,ExperiencePolicy(text));
+                rows.Add(id,quest);
+                // 副职业任务没有 [difficulty]，原表不给经验。
+                var policy=ExperiencePolicy(text);
+                policies.Add(id,policy.Difficulty.Length==0&&LocalExpertJobRules.Route(id) is not null?policy with {NoExperience=true}:policy);
             }
             catch(InvalidDataException ex){rows.Add(id,Unsupported(id,text,ex.Message));}
             catch(FileNotFoundException ex) when(id is 3162 or 3868 or 3869 or 12122||MainlineNpcRangeResources.IsKnown(id)||LocalQuestChildRangeResources.IsKnown(id)){rows.Add(id,Unsupported(id,text,ex.Message));}
@@ -175,7 +178,7 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
         string type=Tag("type");var kind=type switch {"meet npc"=>LocalQuestKind.MeetNpc,"clear map"=>LocalQuestKind.ClearMap,
             "hunt enemy"=>LocalQuestKind.HuntEnemy,"hunt monster"=>LocalQuestKind.HuntMonster,"seeking"=>LocalQuestKind.Seeking,
             "seek n meet npc"=>LocalQuestKind.SeekAndMeetNpc,"quest clear"=>LocalQuestKind.QuestClear,"reach the range"=>LocalQuestKind.ReachRange,
-            "condition under clear"=>LocalQuestKind.ClearCondition,"look cinematic"=>LocalQuestKind.Cinematic,"question"=>LocalQuestKind.Question,"use item n meet npc"=>LocalQuestKind.UseItemAndMeetNpc,"custom multi condition" when LocalQuestDuelTraining.IsKnown(id)=>LocalQuestKind.DuelTraining,"clear a dungeon" when fateDungeon=>LocalQuestKind.FateDungeon,
+            "condition under clear"=>LocalQuestKind.ClearCondition,"look cinematic"=>LocalQuestKind.Cinematic,"question"=>LocalQuestKind.Question,"custom quest" or "self disjoint item" when LocalExpertJobRules.Route(id)?.Final==id=>LocalQuestKind.ExpertPractice,"use item n meet npc"=>LocalQuestKind.UseItemAndMeetNpc,"custom multi condition" when LocalQuestDuelTraining.IsKnown(id)=>LocalQuestKind.DuelTraining,"clear a dungeon" when fateDungeon=>LocalQuestKind.FateDungeon,
             _=>throw new InvalidDataException("Quest objective has no migrated owner: "+type)};
         var materials=ImmutableArray<LocalQuestItemRequirement>.Empty;var children=ImmutableArray<ushort>.Empty;uint goldRequirement=0;
         LocalQuestTownCinematicTarget? cinematicTarget=null;byte questionChoices=0;
@@ -208,7 +211,7 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
             case LocalQuestKind.ClearMap: if(subtype!=-1||data[0]<=0||!(data.Length==1||data.Length==2&&data[1]==-1))throw new InvalidDataException("Invalid clear-map objective");break;
             case LocalQuestKind.HuntEnemy: case LocalQuestKind.HuntMonster:
                 int stride=kind==LocalQuestKind.HuntEnemy?5:4;
-                if(subtype!=-1||data.Length%stride!=0||data.Length/stride is <1 or >3 || data.Chunk(stride).Any(r=>(r[0]!=-1&&r[0]<=0)||r[1] is < -1 or > 4||(r[2]<=0&&!(kind==LocalQuestKind.HuntMonster&&r[2]==-5))||r[^1] is <1 or >511||stride==5&&r[3] is not (1 or 2 or 3)))
+                if(subtype!=-1||data.Length%stride!=0||data.Length/stride is <1 or >3 || data.Chunk(stride).Any(r=>(r[0]!=-1&&r[0]<=0)||r[1] is < -1 or > 4||(r[2]<=0&&!(kind==LocalQuestKind.HuntMonster&&r[2] is (-1 or -5)))||r[^1] is <1 or >511||stride==5&&r[3] is not (1 or 2 or 3)))
                     // Hunt rows may pin a native difficulty (674/675 require 勇士 level 2) or use -1 for any.
                     throw new InvalidDataException("Hunt objective requires a native difficulty, positive monster codes and one to three bounded rows");break;
             case LocalQuestKind.Seeking: case LocalQuestKind.SeekAndMeetNpc:
@@ -234,6 +237,10 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
                     if(collection.Count==0&&goldRequirement==0)throw new InvalidDataException("Invalid collection objective");
                     materials=collection.ToImmutable();
                 }
+                break;
+            case LocalQuestKind.ExpertPractice:
+                if(!(type=="custom quest"&&subtype==1&&data.SequenceEqual(new[]{1,0,1})
+                    ||type=="self disjoint item"&&subtype==0&&data.SequenceEqual(new[]{-2,-1,-1})))throw new InvalidDataException("Invalid expert practice objective");
                 break;
             case LocalQuestKind.QuestClear: if(subtype!=2||data.Length>511||data.Any(n=>n is <=0 or >=30000)||data.Distinct().Count()!=data.Length)throw new InvalidDataException("Invalid quest-clear children");children=data.Select(n=>(ushort)n).ToImmutableArray();break;
             case LocalQuestKind.ReachRange:
@@ -322,6 +329,8 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
         string reward=Tag("reward type"),rewardText=LocalGameplayResourceText.Section(text,"reward int data");var rewards=ImmutableArray<LocalQuestItemRequirement>.Empty;
         var rewardRows=ImmutableArray<LocalQuestRewardRow>.Empty;LocalQuestAwakening? award=null;
         int chain=Scalar("job change quest",0);uint goldAward=0;ushort tpAward=0;
+        // 20 是副职业任务分类，与转职觉醒链无关；资格由副职业路线决定。
+        if(chain==20&&LocalExpertJobRules.Route(id) is not null)chain=0;
         if(chain is not (0 or 2 or 3 or 4))throw new InvalidDataException("Legacy or unknown class-change quest chain is unsupported");
         if(reward=="awakening type")
         {
@@ -345,7 +354,9 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
         }
         else
         {
-            if(reward=="item")
+            if(reward=="expert job"&&LocalExpertJobRules.Route(id) is {} expert&&expert.Start==id
+                &&LocalGameplayResourceText.Integers(rewardText).SequenceEqual(new[]{(int)expert.Job})){ }
+            else if(reward=="item")
             {
                 if((fateIntroduction||WeiyangIntroduction(id,text)) && LocalGameplayResourceText.Integers(rewardText).SequenceEqual(new[]{0,100}))goldAward=100;
                 else (rewards,rewardRows)=ItemRewards(rewardText);
@@ -403,7 +414,7 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
             8720=>"320B674A3A3215E82F5824DDF72BB564A36CFD0C1E1CCD0E11AA0A48976B5D40",
             _=>null
         };
-        return expected!=null&&Hash(text)==expected;
+        return expected!=null&&Serve100.Game.ResourcePins.Matches(Hash(text),expected,"quest#"+id);
     }
     private static ImmutableArray<LocalQuestItemRequirement> ParseAcceptanceItems(string text,LocalQuestKind kind,
         ImmutableArray<LocalQuestItemRequirement> materials)

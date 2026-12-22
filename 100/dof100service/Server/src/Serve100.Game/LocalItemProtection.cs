@@ -18,8 +18,8 @@ public static class LocalItemProtectionRules
             throw new InvalidDataException("Equipment lock supports ordinary bag list0 and worn list3; position lock supports list0");
         var row=LocalItemRules.All(before).SingleOrDefault(item=>item.Location==request.List&&item.Slot==request.Slot);
         if(row is null)throw new InvalidDataException("Item protection target slot is empty");
-        if(row.Template.Kind==LocalItemKind.Stackable)
-            throw new InvalidDataException("Item protection requires an equipment or weapon item");
+        if(request.Kind==LocalItemProtectionKind.EquipmentLock && row.Template.Kind==LocalItemKind.Stackable)
+            throw new InvalidDataException("Equipment lock requires an equipment or weapon item");
         if(LocalSharedMaterialRules.IsShared(row)||request.List==0&&(request.Slot<row.Template.FirstBagSlot
             ||request.Slot>LocalItemRules.BagLastSlot(row,before))||!LocalItemRules.Position(row,before))
             throw new InvalidDataException("Item protection target is not an open ordinary bag slot");
@@ -36,10 +36,11 @@ public static class LocalItemProtectionRules
         var row=LocalItemRules.All(actual).SingleOrDefault(item=>item.InstanceId==target.InstanceId);
         if(row is null||row.Location!=target.List||row.Slot!=target.Slot||row.Template.TemplateId!=target.TemplateId)
             throw new InvalidDataException("Item protection target changed during preparation");
-        if(row.Template.Kind==LocalItemKind.Stackable||LocalSharedMaterialRules.IsShared(row)
+        if(target.Kind==LocalItemProtectionKind.EquipmentLock && row.Template.Kind==LocalItemKind.Stackable
+            ||LocalSharedMaterialRules.IsShared(row)
             ||row.Location==0&&(row.Slot<row.Template.FirstBagSlot||row.Slot>LocalItemRules.BagLastSlot(row,actual))
             ||!LocalItemRules.Position(row,actual))
-            throw new InvalidDataException("Item protection target is not an open ordinary bag equipment slot");
+            throw new InvalidDataException("Item protection target is not an open ordinary bag slot");
         ValidateFlags(row,target.Kind,target.Unlock);
     }
 

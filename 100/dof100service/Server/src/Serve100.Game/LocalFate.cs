@@ -44,6 +44,10 @@ public sealed record LocalFateDefinition(uint EventId,uint DungeonId,byte Minimu
     public bool ArchivedEventReactivated { get; init; }
     public ImmutableDictionary<uint,string> SourceExpirationDates { get; init; }=ImmutableDictionary<uint,string>.Empty;
     public ImmutableHashSet<int> ShopProducts { get; init; }=ImmutableHashSet<int>.Empty;
+    // Table 3 of decisionsuntodestinyability.co. These are run-local effects,
+    // not the collection materials retained in ShopProducts.
+    public ImmutableDictionary<(byte Job,int Kind,int Product),int> ShopAbilityPrices { get; init; }
+        =ImmutableDictionary<(byte,int,int),int>.Empty;
     public ImmutableArray<LocalFateRankRule> Blessings { get; init; }=[];
     public ImmutableArray<LocalFateRankRule> Sins { get; init; }=[];
     public ImmutableArray<LocalFateCollectionItem> Collection { get; init; }=[];

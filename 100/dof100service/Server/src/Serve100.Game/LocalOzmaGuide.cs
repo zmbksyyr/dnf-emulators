@@ -1,12 +1,13 @@
 namespace Serve100.Game;
 
-// The 100CN guide flow was observed only for a single local GM with free admission.
-// It is never a substitute for a normal raid ticket or a persisted weekly completion.
+// The 100CN GM shortcut is free. CH78 checks [SINGLE ENTRY COST] at start and pays when the countdown ends.
 public sealed class LocalOzmaGuide(ILocalDungeonCatalog catalog,LocalGmPolicy policy,TimeProvider? clock=null)
 {
     public const int Gate=196;
     public const uint Entrance=400001551;
     public const uint Ticket=490021188;
+    public const uint GuideTicket=490021190;
+    internal ILocalRaidAuctionCatalog? AuctionCatalog=>catalog as ILocalRaidAuctionCatalog;
     public bool FreeSiroco(LocalAccountSnapshot account,LocalRaidState raid)
         =>raid is {ValidSiroco:true,Siroco.Single:true}&&account.Account==LocalAccountSnapshot.LocalAccount&&policy.CanUse(account.Account);
     public bool SirocoReady(LocalAccountSnapshot account,LocalChannelState channel,LocalRaidState raid)
@@ -27,12 +28,12 @@ public sealed class LocalOzmaGuide(ILocalDungeonCatalog catalog,LocalGmPolicy po
         &&catalog.OzmaNormalDungeon(100000610)?.OzmaRewards is not null;
     public TimeProvider Time {get;}=clock??TimeProvider.System;
     public bool Ready(LocalAccountSnapshot account,LocalChannelState channel,LocalRaidState raid)
-        =>account.Account==LocalAccountSnapshot.LocalAccount&&policy.CanUse(account.Account)
-        &&account is {Phase:LocalEntryPhase.TownReady,Selected:{Level:>=100,Gameplay.Initialized:true} character}
+        =>account.Account==LocalAccountSnapshot.LocalAccount&&policy.CanUse(account.Account)&&SingleReady(account,channel,raid);
+    public bool SingleReady(LocalAccountSnapshot account,LocalChannelState channel,LocalRaidState raid)
+        =>account is {Phase:LocalEntryPhase.TownReady,Selected:{Level:>=100,Gameplay.Initialized:true} character}
         &&LocalRaid.EntryFlags(character).GetValueOrDefault((ushort)12422)!=0
         &&channel is {Ready:true,Kind:LocalChannelKind.Ozma,Position:{Town:98,Area:2}}
-        &&raid.Key>>16==78&&(raid.Key&0xffff) is >0 and <65535
-        &&raid.Options is {Raid:7,Option0:1,Option1:0,Option2:0,Filter:7}
+        &&raid is {ValidOzma:true,Guide.Normal:false}&&(raid.Key&0xffff) is >0 and <65535
         &&catalog.OzmaGuideEntrance is {Id:Entrance,EntryFatigueCost:0,RoomFatigueCost:0,
             DisableExperience:true,DisableDrops:true,DisableClearReward:true,UsesOrdinaryRewards:false};
 }

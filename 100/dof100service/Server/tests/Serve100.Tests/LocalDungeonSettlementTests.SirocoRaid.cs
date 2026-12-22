@@ -38,7 +38,7 @@ internal static partial class LocalDungeonSettlementTests
             }
         }
         Check.Equal(60,count);
-        var reset=new DateTimeOffset(2026,12,19,6,0,0,TimeSpan.FromHours(8));
+        var reset=new DateTimeOffset(2026,12,17,6,0,0,TimeSpan.FromHours(8));
         Check.True(LocalSirocoRun.WeeklyKey(reset,1)!=LocalSirocoRun.WeeklyKey(reset.AddSeconds(-1),1));
         await Run(false,[100000234,100000233,100000231,100000232,100000238,100000239,100000240,100000246,100000245,
             100000261,100000262,100000264,100000263,100000267,100000268,100000272,100000274,100000269]);
@@ -147,6 +147,7 @@ internal static partial class LocalDungeonSettlementTests
                 Check.True(progress.Add(id)&&f.Run.DungeonCleared&&raid.Siroco!.Cleared.SetEquals(progress),$"No clear for {id}");
                 Check.Equal(raid.LastRun,f.Run.RunId);
                 Check.True(f.Assets.Receipts.ContainsKey(LocalSirocoRun.Key(f.Run.RunId)));
+                Check.Equal(raid.Finished,f.Assets.Receipts.ContainsKey(LocalSirocoRun.DailyKey(DateTimeOffset.UtcNow)));
                 Check.Equal(raid.Finished?2:(int)raid.Siroco!.Phase,mails.Count);
                 Check.Equal((ushort)156,f.Account.Selected!.Gameplay.Progression.Fatigue);
                 var back=new LocalDungeonReturnCommand {OzmaRun=f.Run.RunId};
@@ -161,7 +162,9 @@ internal static partial class LocalDungeonSettlementTests
             Check.Equal(2,mails.Count);
             Check.Equal(route.Length,bag.Receipts.Keys.Count(k=>k.StartsWith("siroco:clear:v1:",StringComparison.Ordinal)));
             Check.True(bag.Receipts.ContainsKey(LocalSirocoRun.WeeklyKey(DateTimeOffset.UtcNow,1)));
+            Check.True(bag.Receipts.ContainsKey(LocalSirocoRun.DailyKey(DateTimeOffset.UtcNow)));
             Check.Equal("Left",(await Team(new(LocalRaidAction.Leave,0,ch,f.Account.Selected!.Id))).Status);
+            Check.Equal("Rejected",(await Team(create)).Status);
         }
 
         static List<LocalDungeonRoom> PathToBoss(LocalDungeonDefinition d)

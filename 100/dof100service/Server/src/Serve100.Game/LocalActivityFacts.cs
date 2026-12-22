@@ -1,0 +1,98 @@
+using System.Collections.Immutable;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace Serve100.Game;
+
+/// <summary>一条活动进度。Type 沿用 PVF 畅玩探索任务的 [type] 编号。</summary>
+public readonly record struct LocalActivityFact(byte Type,int Amount=1,uint Dungeon=0);
+
+/// <summary>判断进度需要的 PVF 事实。实现可以读资源，所以只在打开写事务之前调用。</summary>
+public interface ILocalActivityCatalog
+{
+    bool Recommended(uint dungeon,byte level);
+    int? Rarity(uint template);
+}
+
+/// <summary>
+/// 活动进度只从已经通过校验的玩法改动里取：新写入的收据、疲劳差额和分解计划。
+/// 不接受客户端自报的数量，也不因为解析不了某条收据而拒绝玩法本身。
+/// </summary>
+public static class LocalActivityFacts
+{
+    /// <summary>通关一次副本，带副本号。不是 PVF 的 [type] 编号，每次通关只产生一条。</summary>
+    public const byte DungeonClear=200;
+    // 智慧的引导、裂缝注视者、终末的引导、暗黑神殿、痛苦地下室、黑鸦之境普通地下城。
+    private static readonly ImmutableHashSet<uint> EpicDungeons=[100000151,100002511,100002512,100000178,100000179,100000180,100000181,
+        100000522,100000523,100000524,100000525];
+    // 黑鸦之境（单人、组队）和流放者山脉三种模式的终图。
+    private static readonly ImmutableHashSet<uint> WeeklyFinals=[LocalBlackCrowRules.DungeonId,LocalBlackCrowRules.PartyDungeonId,
+        100000381,100000386,100002668];
+    private sealed record RaidInput(uint Dungeon);
+    private sealed record RaidResult(bool Finished);
+
+    public static ImmutableArray<LocalActivityFact> Collect(LocalAccountSnapshot account,LocalAssetsSnapshot before,
+        LocalCharacter character,LocalAssetsSnapshot after,LocalEquipmentDisassemblyPlan? disassembly,ILocalActivityCatalog? catalog)
+    {
+        if(account.Selected is not {} previous)return [];
+        var facts=ImmutableArray.CreateBuilder<LocalActivityFact>();
+        int fatigue=LocalBattlePassGameplayEvents.FatigueSpent(previous,character);
+        if(fatigue>0)facts.Add(new(22,fatigue));
+        if(disassembly is not null)facts.Add(new(4,disassembly.Request.Slots.Length));
+        if(ReferenceEquals(before.Receipts,after.Receipts))return facts.ToImmutable();
+        bool Recommended(uint dungeon)=>catalog?.Recommended(dungeon,previous.Level)==true;
+        foreach(var (key,receipt) in after.Receipts)
+        {
+            if(before.Receipts.ContainsKey(key))continue;
+            if(key.StartsWith("dungeon-death:",StringComparison.Ordinal))
+            {
+                if(Read<LocalDungeonDeathReceiptInput>(receipt.Input) is not {Dummy:false} death)continue;
+                if(Recommended(death.Dungeon))facts.Add(new(8));
+                if(Read<LocalDungeonDeathReceiptResult>(receipt.Result) is not {DungeonCleared:true})continue;
+                if(WeeklyFinals.Contains(death.Dungeon))facts.Add(new(24));
+                // 洞察之眼分场景推进，以结算为准。
+                if(!LocalOculusRewardRules.Supported(death.Dungeon))facts.Add(new(DungeonClear,1,death.Dungeon));
+            }
+            else if(key.StartsWith("dungeon-settlement:v1:",StringComparison.Ordinal)&&key.EndsWith(":result",StringComparison.Ordinal))
+            {
+                if(Read<LocalDungeonSettlementReceiptInput>(receipt.Input) is not {} settled)continue;
+                uint dungeon=LocalStormLaneRules.Supported(settled.Dungeon)?100000003:settled.Dungeon;
+                facts.Add(new(18,1,dungeon));
+                if(Recommended(settled.Dungeon))facts.Add(new(5));
+                if(!LocalOculusRewardRules.Supported(settled.Dungeon))continue;
+                facts.Add(new(24));
+                facts.Add(new(DungeonClear,1,settled.Dungeon));
+            }
+            else if(key.StartsWith("evildom-war:",StringComparison.Ordinal)
+                ||key.StartsWith("siroco-clear:",StringComparison.Ordinal)&&key.EndsWith(":"+LocalSirocoChallenge.Last,StringComparison.Ordinal))
+                facts.Add(new(24));
+            else if(key.StartsWith("siroco:clear:v1:",StringComparison.Ordinal))Raid(receipt,15,100000411);
+            else if(key.StartsWith("ozma-guide:clear:v1:",StringComparison.Ordinal))Raid(receipt,20,LocalOzmaRun.Throne);
+            else if(key.StartsWith("dungeon-special:",StringComparison.Ordinal))
+                facts.Add(new(7,1,uint.TryParse(key.Split(':')[1],out uint special)?special:0));
+            else if(key.StartsWith("dungeon-pickup:",StringComparison.Ordinal))
+            {
+                if(Read<LocalDungeonPickupReceiptInput>(receipt.Input) is not {Drop.Reward:{Template:{} item} reward} pickup
+                    ||item.Kind is not (LocalItemKind.Weapon or LocalItemKind.Equipment))continue;
+                facts.Add(new(6));
+                if(!EpicDungeons.Contains(pickup.Dungeon))continue;
+                if(reward.Mythology is not null)facts.Add(new(27,50));
+                else if(catalog?.Rarity(item.TemplateId)==4)facts.Add(new(27));
+            }
+        }
+        return facts.ToImmutable();
+
+        // 攻坚战每张图都写收据，只有终图算一次通关。引导/单人 +2，普通 +5。
+        void Raid(LocalRewardReceipt receipt,int points,uint guideFinal)
+        {
+            if(Read<RaidResult>(receipt.Result) is not {Finished:true}||Read<RaidInput>(receipt.Input) is not {} input)return;
+            facts.Add(new(20));
+            facts.Add(new(21,points+(input.Dungeon==guideFinal?2:5)));
+        }
+    }
+    private static T? Read<T>(string value) where T:class
+    {
+        try{return JsonSerializer.Deserialize<T>(value);}
+        catch(JsonException){return null;}
+    }
+}

@@ -16,7 +16,7 @@ public static class LocalDungeonCinematicDestroy
     public static void ValidateQuest(LocalQuestDefinition quest,ushort id,string hash,uint dungeon)
     {
         if(quest.Id!=id||quest.Hash!=hash||hash.Length!=64||!hash.All(Uri.IsHexDigit)
-            ||dungeon==LocalWeiyangStory.Dungeon&&(id!=LocalWeiyangStory.Quest||hash!=LocalWeiyangStory.QuestHash)
+            ||dungeon==LocalWeiyangStory.Dungeon&&(id!=LocalWeiyangStory.Quest||!ResourcePins.Matches(hash,LocalWeiyangStory.QuestHash,"quest#8720"))
             ||!quest.DestinationDungeons.Contains(checked((int)dungeon))||id==3275&&!LocalNoireCinematic.Quest(quest))
             throw new InvalidDataException("Cinematic destruction has no matching frozen accepted quest");
     }

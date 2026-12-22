@@ -7,7 +7,7 @@ using System.Text.Json.Serialization;
 
 namespace Serve100.Game;
 
-public enum LocalQuestKind { MeetNpc,ClearMap,HuntEnemy,HuntMonster,Seeking,SeekAndMeetNpc,QuestClear,ReachRange,ClearCondition,Unsupported,Cinematic,Question,UseItemAndMeetNpc,DuelTraining,FateDungeon }
+public enum LocalQuestKind { MeetNpc,ClearMap,HuntEnemy,HuntMonster,Seeking,SeekAndMeetNpc,QuestClear,ReachRange,ClearCondition,Unsupported,Cinematic,Question,UseItemAndMeetNpc,DuelTraining,FateDungeon,ExpertPractice }
 public enum LocalQuestDungeonEventKind { MonsterKilled,RoomCleared,DungeonCleared }
 public sealed record LocalQuestDungeonEvent(string Key,int Dungeon,LocalQuestDungeonEventKind Kind,int MonsterCode=0,int MonsterKind=1,uint MapId=0,int Difficulty=0);
 public sealed record LocalQuestTarget(int Job,int Grow,int Awakening)
@@ -119,6 +119,7 @@ public static class LocalQuestsRules
         if(c.Level<q.MinimumLevel || c.Level>q.MaximumLevel&&!finishingSide || q.Job>=0&&q.Job!=c.Job
             || q.Grow>=0&&q.Grow!=(c.Gameplay.Progression.GrowType&15))return "Quest level or character branch does not match";
         if(LocalQuestAdvancement.AcceptanceIssue(c,q) is {} advancement)return advancement;
+        if(LocalExpertJobRules.AcceptanceIssue(c,q.Id) is {} expert)return expert;
         if(!q.Targets.IsEmpty&&!q.Targets.Any(t=>t.Matches(c)) || q.NonTargets.Any(t=>t.Matches(c)))return "Quest target character does not match";
         // The exact archived upper-stage resource survives after6410..6412
         // were removed. Reopen only that ordinary objective; never fabricate
@@ -303,6 +304,9 @@ public static class LocalQuestsRules
         }
         else if(q.Kind==LocalQuestKind.ReachRange&&trigger==0)
             return LocalQuestTownRange.Advance(c,c,[q],towns);
+        else if(q.Kind==LocalQuestKind.ExpertPractice)
+            // 客户端在制作、附魔或自助分解成功后上报；进度已随该次操作提交。
+            return c;
         else if(q.Kind==LocalQuestKind.Seeking&&trigger is 0 or 1 || q.Kind==LocalQuestKind.QuestClear&&trigger==0)
             // These callbacks confirm authoritative inventory, child flags or
             // saved position; rebuilding an equal profile is not a progress write.
@@ -535,7 +539,7 @@ public static class LocalQuestsRules
             for(int row=0;row<quest.Data.Length/4&&row<active.Remaining.Length;row++)
                 if(active.Remaining[row]>0&&quest.Data[row*4]==definition.Id
                     &&(quest.Data[row*4+1]==-1||quest.Data[row*4+1]==definition.Difficulty)
-                    &&room.Monsters.Any(m=>m.Code==checked((uint)quest.Data[row*4+2])))return true;
+                    &&quest.Data[row*4+2] is var target and >0&&room.Monsters.Any(m=>m.Code==(uint)target))return true;
         }
         return false;
     }
@@ -566,6 +570,8 @@ public static class LocalQuestsRules
             {
                 if(active.Remaining[row]<=0||quest.Data[row*4]!=definition.Id)continue;
                 if(quest.Data[row*4+1]!=-1&&quest.Data[row*4+1]!=definition.Difficulty)continue;
+                // Wildcard rows (-1/-5) never hold a room open, so they cannot release one.
+                if(quest.Data[row*4+2]<=0)continue;
                 uint target=checked((uint)quest.Data[row*4+2]);
                 if(target!=code||!room.Monsters.Any(m=>m.Code==target))continue;
                 if(active.Remaining[row]>1)continue;
@@ -1009,7 +1015,7 @@ public static class LocalQuestsRules
                     var row=q.Data.AsSpan(i*stride,stride);int code=row[2],kind=q.Kind==LocalQuestKind.HuntEnemy?row[3]:1;
                     // The row names the minimum difficulty ("勇士级以上"); a harder clear
                     // also satisfies it. Exact equality dropped 王者/地狱 kills.
-                    if((row[0]==-1||row[0]==evidence.Dungeon)&&(row[1]==-1||row[1]<=evidence.Difficulty)&&(code>0&&code==evidence.MonsterCode||q.Kind==LocalQuestKind.HuntMonster&&code==-5&&evidence.MonsterKind==1&&evidence.MonsterCode>0)&&kind==evidence.MonsterKind&&next[i]>0){next[i]--;changed=true;}
+                    if((row[0]==-1||row[0]==evidence.Dungeon)&&(row[1]==-1||row[1]<=evidence.Difficulty)&&(code>0&&code==evidence.MonsterCode||q.Kind==LocalQuestKind.HuntMonster&&code is (-1 or -5)&&evidence.MonsterKind==1&&evidence.MonsterCode>0)&&kind==evidence.MonsterKind&&next[i]>0){next[i]--;changed=true;}
                 }
             }
             // [clear map] names a room map, whereas hunt/clear-condition rows
@@ -1254,7 +1260,7 @@ public sealed class LocalQuestsExecutor(ILocalAssetsStore store,ILocalQuestCatal
                 var rewardTime=clock?.Invoke()??DateTimeOffset.UtcNow;
                 foreach(var claimed in objectives)
                 {
-                    if((claimed.AdvancementChain!=0||claimed.AwakeningAward is not null)
+                    if((claimed.AdvancementChain!=0||claimed.AwakeningAward is not null||LocalExpertJobRules.Route(claimed.Id) is not null)
                         &&LocalQuestsRules.AcceptanceIssue(character,claimed,quests) is {} advancementIssue)
                         throw new InvalidDataException(advancementIssue);
                     var grants=ImmutableArray.CreateBuilder<LocalAssetGrant>();
@@ -1268,6 +1274,7 @@ public sealed class LocalQuestsExecutor(ILocalAssetsStore store,ILocalQuestCatal
                     var beforeQuest=character.Gameplay;
                     ulong previous=character.Gameplay.Progression.Experience;byte level=character.Level;
                     character=LocalQuestsRules.MarkCompleted(character,claimed);
+                    character=LocalExpertJobRules.Learn(character,claimed.Id);
                     if(claimed.TpAward!=0)character=character with {Gameplay=LocalSkillBuilds.ApplyProgression(character.Gameplay,
                         character.Gameplay.Progression with {Tp=checked((ushort)(character.Gameplay.Progression.Tp+claimed.TpAward))})};
                     var growth=LocalProgressionRules.AddExperience(character.Job,level,character.Stats,character.Gameplay.Progression,

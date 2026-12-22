@@ -67,6 +67,9 @@ public interface IPreparedLocalAssetsWrite : IDisposable
 }
 public interface ILocalAssetsStore
 {
+    ValueTask<IPreparedLocalAssetsWrite> PrepareEquipmentDisassemblyAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,
+        LocalEquipmentDisassemblyPlan plan,CancellationToken token)
+        =>throw new NotSupportedException("Equipment disassembly requires catalog-revalidated storage");
     ValueTask<IPreparedLocalAssetsWrite> PrepareItemProtectionAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,
         LocalItemProtectionTarget target,CancellationToken token)
         =>throw new NotSupportedException("Native item protection storage is unavailable");
@@ -215,6 +218,10 @@ public interface ILocalAssetsStore
     ValueTask<IPreparedLocalAssetsWrite> PrepareEquipmentRepairAsync(LocalAccountSnapshot expected,
         LocalAssetsSnapshot before,LocalAssetsSnapshot next,ILocalCommerceCatalog catalog,CancellationToken token)
         =>throw new NotSupportedException("This store does not support catalog-revalidated equipment repair");
+    /// <summary>副职业附魔：除指定装备的附魔字段外，仍按普通玩法变更校验。</summary>
+    ValueTask<IPreparedLocalAssetsWrite> PrepareExpertEnchantAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,
+        LocalCharacter character,LocalAssetsSnapshot next,Guid target,CancellationToken token)
+        =>throw new NotSupportedException("Expert enchant storage is unavailable");
     ValueTask<IPreparedLocalAssetsWrite> PrepareEquipmentCraftAsync(LocalAccountSnapshot expected,
         LocalAssetsSnapshot before,LocalAssetsSnapshot next,ILocalEquipmentCraftCatalog catalog,ILocalItemTemplates templates,CancellationToken token)
         =>throw new NotSupportedException("This store does not support catalog-revalidated equipment crafting");

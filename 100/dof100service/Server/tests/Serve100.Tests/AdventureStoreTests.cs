@@ -21,11 +21,20 @@ internal static partial class AdventureStoreTests
         yield return("Adventure gold eleven recruit advances Battle Pass mission 3 atomically and after ACK",BattlePassRecruit);
         yield return("Adventure trait apply, initialize, rollback and relogin persist only adventure_arad Traits",Traits);
         yield return("Adventure native 1795 frames, relogin 1878 restore and initialization order",NativeTraits);
+        yield return("Adventure native squad save, party, battle stop and collection rows",NativeSquads);
+        yield return("Adventure shop C1406 spends valor and coins, grants items and keeps the expedition document",ShopPurchase);
+        yield return("Adventure legacy mercenary document folds into adventure_arad once and squads survive relogin",FoldLegacy);
+        yield return("Adventure login observation counts days, valor and the daily rotation without touching other fields",Observe);
+        yield return("Raid squad kinds persist per account with the saving character frame",RaidSquads);
     }
 
     // One possible unit and grade make the number of duplicates independent of RNG.
     private static readonly LocalMercenaryRules Rules=new([new(6,7,4)],[10000,0,0,0],[1,3,5,7],[400,800,1200,1600],
-        [[11],[22],[33],[44]],1,1000,1,2000,1,10,100,10000,100,150);
+        [[11],[22],[33],[44]],1,1000,1,2000,1,10,100,10000,100,150)
+    {
+        Shop=[new(0,10303908,1,1,7,new(10303908,LocalItemKind.Stackable,65,120,ushort.MaxValue,10,0,1,ushort.MaxValue,new('A',64))),
+            new(3,10316425,1,60,10,new(10316425,LocalItemKind.Stackable,65,120,ushort.MaxValue,10,0,1,ushort.MaxValue,new('B',64)))]
+    };
     private static readonly DateTimeOffset Start=new(2030,4,3,5,59,59,TimeSpan.FromHours(8));
 
     private sealed class Session(LocalGmGameTests.Fixture f)
@@ -36,12 +45,12 @@ internal static partial class AdventureStoreTests
         private ushort _sequence;
         public ushort Sequence=>_sequence;
         private LocalAdventureReceipt? _receipt;
-        public async Task<LocalAdventureOutcome> Send(ushort op,int arg=0,bool accepted=true,ushort? sequence=null)
+        public async Task<LocalAdventureOutcome> Send(ushort op,int arg=0,bool accepted=true,ushort? sequence=null,byte[]? payload=null)
         {
             var context=f.Context;
             if(_receipt!=null)context=context with {Snapshot=context.Snapshot with
                 {Modules=context.Snapshot.Modules!.SetItem(typeof(LocalAdventureReceipt),_receipt)}};
-            var command=new LocalAdventureCommand(op,arg,sequence??++_sequence);
+            var command=new LocalAdventureCommand(op,arg,sequence??++_sequence){Payload=payload??[]};
             var effect=await Executor.ExecuteAsync(command,context,default);
             var outcome=(LocalAdventureOutcome)f.Apply(effect).Outcome!;
             Check.True(accepted==outcome.Accepted,$"Adventure {op}/{arg}: {outcome.Reason??outcome.Status}");
@@ -95,7 +104,7 @@ internal static partial class AdventureStoreTests
         FROM s9a1_local_entry_characters c JOIN s9a1_local_entry_accounts a USING(account)
         JOIN s9a1_accounts m ON m.local_key=c.account JOIN s9a1_roster r ON r.local_id=c.id
         JOIN native_inventory i ON i.character_id=r.native_id
-        LEFT JOIN native_account_doc d ON d.account_id=m.native_id AND d.domain='adventure_mercenary'
+        LEFT JOIN native_account_doc d ON d.account_id=m.native_id AND d.domain='adventure_arad'
         """)!;
 
     private static async Task Legacy()
@@ -163,7 +172,7 @@ internal static partial class AdventureStoreTests
         Check.Equal(0L,(long)Sql(s,"SELECT count(*) FROM s9a1_pending")!);
         Check.Equal(0L,(long)Sql(s,"""
             SELECT count(*) FROM native_account_doc d JOIN s9a1_accounts a ON a.native_id=d.account_id
-            WHERE d.domain='adventure_mercenary' AND a.local_key<>'adventure01'
+            WHERE d.domain IN ('adventure_mercenary','adventure_arad') AND a.local_key<>'adventure01'
             """)!);
     }
 
@@ -186,7 +195,7 @@ internal static partial class AdventureStoreTests
         await s.Send(1406,1);
         var next=await s.Read();
         Check.Equal((1,1,0),(next.Bought,next.Rubies,next.Tokens));
-        Check.Equal(5L,(long)Sql(s,"SELECT json_extract(payload,'$.Other') FROM native_account_doc WHERE domain='adventure_mercenary'")!);
+        Check.Equal(5L,(long)Sql(s,"SELECT json_extract(payload,'$.Other') FROM native_account_doc WHERE domain='adventure_arad'")!);
     }
 
     private static async Task Gold()
@@ -233,15 +242,15 @@ internal static partial class AdventureStoreTests
         long Trait(int index)=>(long)Sql(s,$"SELECT json_extract(payload,'$.Traits[{index}]') FROM native_account_doc WHERE domain='adventure_arad'")!;
         var initial=await s.Send(1395,s.Fixture.Account.Selected!.Id);
         Check.Equal(0L,initial.Profile!.Arad.Points);
-        await s.Send(1795,1);
+        await s.Send(1795,8);
         Check.Equal(1L,Trait(0));
         Check.Equal(7L,(long)Sql(s,"SELECT json_extract(payload,'$.Season') FROM native_account_doc WHERE domain='adventure_arad'")!);
         Check.Equal(2L,(long)Sql(s,"SELECT json_extract(payload,'$.Other.Nested[1]') FROM native_account_doc WHERE domain='adventure_arad'")!);
         Check.Equal(4L,(long)Sql(s,"SELECT json_array_length(payload,'$.Traits') FROM native_account_doc WHERE domain='adventure_arad'")!);
         Check.True((await s.Send(1395,s.Fixture.Account.Selected!.Id)).Profile!.Arad.Traits.SequenceEqual([1,0,0,0]));
         string applied=Payload();
-        await s.Send(1795,1,false);
-        foreach(int unsupported in new[]{-1,0,2,3,5})await s.Send(1795,unsupported,false);
+        await s.Send(1795,8,false);
+        foreach(int unsupported in new[]{-1,0,1,5,9,16})await s.Send(1795,unsupported,false);
         Check.Equal(applied,Payload());
         Sql(s,"""
             CREATE TRIGGER fail_trait_write BEFORE UPDATE ON native_account_doc
@@ -271,8 +280,157 @@ internal static partial class AdventureStoreTests
         Sql(s,"DROP TRIGGER forbid_trait_write");
         // A missing native document defaults to four zero traits and is created on the first apply.
         var absent=await Create("traits-absent");
-        await absent.Send(1795,1);
+        await absent.Send(1795,8);
         Check.Equal(1L,(long)Sql(absent,"SELECT json_extract(payload,'$.Traits[0]') FROM native_account_doc WHERE domain='adventure_arad'")!);
         Check.Equal(4L,(long)Sql(absent,"SELECT json_array_length(payload,'$.Traits') FROM native_account_doc WHERE domain='adventure_arad'")!);
+    }
+
+    private static async Task ShopPurchase()
+    {
+        using var scope=LocalAccountContext.Use("adventure02");
+        var s=await Create("shop");
+        Check.Equal(100,(await s.Send(1805)).Result!.AddedTokens);
+        Sql(s,"""
+            INSERT INTO native_account_doc(account_id,domain,payload,updated_utc)
+            SELECT native_id,'adventure_expedition','{"Valor":5,"Honor":0,"Month":203004,"ValorRemainder":7,"Purchases":[{"Shop":3,"Template":10316361,"Count":2}]}','x'
+            FROM s9a1_accounts
+            """);
+        static byte[] Body(byte shop,uint template,int count)
+        {
+            var b=new byte[16];b[0]=shop;
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(b.AsSpan(1),template);
+            System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(b.AsSpan(5),count);
+            return b;
+        }
+        var bought=await s.Send(1406,-1,payload:Body(0,10303908,2));
+        Check.Equal(3u,bought.Profile!.Valor);
+        Check.Equal(2u,bought.Profile.Purchases[10303908]);
+        Check.True(LocalItemRules.All(bought.Assets!).Any(i=>i.Template.TemplateId==10303908&&i.Count==2));
+        await s.Send(1406,-1,false,payload:Body(0,10303908,4));
+        var coin=await s.Send(1406,-1,payload:Body(3,10316425,1));
+        Check.Equal(40,coin.Profile!.Mercenary.Tokens);
+        string doc=(string)Sql(s,"SELECT group_concat(payload,' | ') FROM native_account_doc WHERE domain='adventure_expedition'")!;
+        Check.True(doc.Contains("\"ValorRemainder\":7"),doc);
+        Check.True(doc.Contains("\"Template\":10316361"),doc);
+        Check.True(doc.Contains("{\"Shop\":0,\"Template\":10303908,\"Count\":2}"),doc);
+        Check.True(doc.Contains("{\"Shop\":3,\"Template\":10316425,\"Count\":1}"),doc);
+        var again=await s.Reopen();
+        var profile=(await again.Send(1395,again.Fixture.Account.Selected!.Id)).Profile!;
+        Check.Equal((3u,40),(profile.Valor,profile.Mercenary.Tokens));
+    }
+
+    private static async Task FoldLegacy()
+    {
+        var s=await Create("fold");
+        string row="74"+new string('0',40)+"EF030000"+new string('0',88);
+        Sql(s,$$$"""
+            INSERT INTO native_account_doc(account_id,domain,payload,updated_utc)
+            SELECT native_id,'adventure_arad','{"Season":7,"Capsules":1,"Traits":[1,0,0,0],"Normal":{"Tokens":3,"LimitedDay":20300402,"Run":null},"Roles":[{"Id":7,"Character":0,"Template":6,"Job":7,"Branch":4,"Grade":0,"Experience":5},{"Id":2007,"Character":0,"Template":6,"Job":7,"Branch":4,"Grade":2}],"Parties":[{"Slot":2,"Members":[2007,0,0,0],"Name":""}]}','x'
+            FROM s9a1_accounts;
+            INSERT INTO native_account_doc(account_id,domain,payload,updated_utc)
+            SELECT native_id,'adventure_mercenary','{"Capsules":17,"FreeRecruit":true,"Normal":{"Tokens":60,"LoginDay":0},"Roles":[{"Id":7,"Character":0,"Template":6,"Job":7,"Branch":4,"Grade":0,"Experience":9},{"Id":1007,"Character":0,"Template":6,"Job":7,"Branch":4,"Grade":1}],"S9A1RubyBalance":4,"S9A1Parties":{"1":"{{{row}}}"},"S9A1SquadRun":{"Region":1}}','x'
+            FROM s9a1_accounts
+            """);
+        string Doc(string domain)=>(string)Sql(s,$"SELECT payload FROM native_account_doc WHERE domain='{domain}'")!;
+        string legacy=Doc("adventure_mercenary");
+        void Verify(LocalMercenaryState state)
+        {
+            Check.Equal((17,true,4),(state.Capsules,state.FreeRecruit,state.Rubies));
+            Check.True(state.Roles.Select(r=>(r.Id,r.Experience)).SequenceEqual([(7,9L),(1007,0L),(2007,0L)]));
+            Check.True(state.Parties.Select(p=>(p.Slot,p.Name,p.Members[0])).SequenceEqual([(2,"",2007L),(1,"t",1007L)]));
+            Check.True(state.Normal.Run is null);
+        }
+        Verify(await s.Read());
+        Check.Equal(160,(await s.Send(1805)).Profile!.Mercenary.Tokens);
+        var body=new byte[80];
+        body[0]=5;body[25]=7;
+        await s.Send(1798,5,payload:body);
+        var native=System.Text.Json.Nodes.JsonNode.Parse(Doc("adventure_arad"))!.AsObject();
+        Check.True(!native.ContainsKey("S9A1Parties")&&!native.ContainsKey("S9A1SquadRun")&&(bool)native["S9A1MercenaryMerged"]!);
+        Check.Equal((7,20300402,1),((int)native["Season"]!,(int)native["Normal"]!["LimitedDay"]!,(int)native["Traits"]![0]!));
+        Check.Equal("""{"Slot":5,"Members":[7,0,0,0],"Name":""}""",native["Parties"]![2]!.ToJsonString());
+        // 旧文档留着但不再生效，之后的内容只看 adventure_arad。
+        Check.Equal(legacy,Doc("adventure_mercenary"));
+        Sql(s,"UPDATE native_account_doc SET payload='{\"Capsules\":99}' WHERE domain='adventure_mercenary'");
+        s=await s.Reopen();
+        var restored=await s.Read();
+        Verify(restored with {Parties=restored.Parties.RemoveAt(2)});
+        Check.Equal(160,restored.Tokens);
+        // 开战记录写进 Normal.Run；断线重登后旧记录不挡新的开战。
+        var battle=new byte[72];
+        battle[0]=1;battle[4]=1;battle[28]=7;
+        await s.Send(1793,1,payload:battle);
+        string? Lease()=>Sql(s,"SELECT json_extract(payload,'$.Normal.Run.Lease') FROM native_account_doc WHERE domain='adventure_arad'") as string;
+        Check.Equal(s.Fixture.Account.OwnerGuid.ToString("N"),Lease()!);
+        await s.Send(1793,1,false,payload:battle);
+        s=await s.Reopen();
+        await s.Send(1793,1,payload:battle);
+        Check.Equal(s.Fixture.Account.OwnerGuid.ToString("N"),Lease()!);
+        s.Now=s.Now.AddSeconds(9);
+        Check.Equal(9,(await s.Send(1794,2)).Result!.AddedTokens);
+        Check.True(Lease() is null);
+        await s.Send(1794,2,false);
+    }
+
+    private static async Task Observe()
+    {
+        var s=await Create("observe");
+        string Doc()=>(string)Sql(s,"SELECT payload FROM native_account_doc WHERE domain='adventure_expedition'")!;
+        System.Text.Json.Nodes.JsonNode Field(string name)=>System.Text.Json.Nodes.JsonNode.Parse(Doc())![name]!;
+        // Start 是 05:59:59，仍算前一个游戏日。
+        Sql(s,"UPDATE native_adventure_account SET experience=45000009");
+        var first=(await s.Send(1331)).Profile!;
+        Check.Equal((3u,9L,1u),(first.Valor,first.ValorRemainder,first.Days));
+        Check.Equal((20300402,new DateOnly(2030,4,2).DayNumber,45000009L,9L,203004),((int)Field("RotationDay"),(int)Field("LastLoginDay"),
+            (long)Field("CountedExperience"),(long)Field("ValorRemainder"),(int)Field("Month")));
+        Check.Equal("""{"Area":1,"Attributes":"/w=="}""",Field("Rotation")[0]!.ToJsonString());
+        Check.Equal(6,Field("Rotation").AsArray().Count);
+        string unchanged=Doc();
+        await s.Send(1331);
+        Check.Equal(unchanged,Doc());
+        // 新增经验在读档时就折算，商店消费把折算位置一起写回，不会重复累计。
+        Sql(s,"UPDATE native_adventure_account SET experience=60000010");
+        Check.Equal(4u,(await s.Send(1395,s.Fixture.Account.Selected!.Id)).Profile!.Valor);
+        Check.Equal(unchanged,Doc());
+        var body=new byte[16];
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(1),10303908);body[5]=1;
+        Check.Equal(3u,(await s.Send(1406,-1,payload:body)).Profile!.Valor);
+        Check.Equal((60000010L,10L),((long)Field("CountedExperience"),(long)Field("ValorRemainder")));
+        Check.Equal(3u,(await s.Send(1331)).Profile!.Valor);
+        s.Now=Start.AddSeconds(1);
+        Check.Equal(2u,(await s.Send(1331)).Profile!.Days);
+        Check.Equal(20300403,(int)Field("RotationDay"));
+        Check.Equal(1,Field("Purchases").AsArray().Count);
+        s.Now=Start.AddDays(3);
+        Check.Equal(1u,(await s.Send(1331)).Profile!.Days);
+        // 存档日期比本机时钟新时登录天数不动。
+        s.Now=Start.AddDays(1);
+        Check.Equal(1u,(await s.Send(1331)).Profile!.Days);
+        Check.Equal(new DateOnly(2030,4,5).DayNumber,(int)Field("LastLoginDay"));
+    }
+
+    private static async Task RaidSquads()
+    {
+        var s=await Create("squads");
+        var store=s.Fixture.Store;
+        long native=(long)Sql(s,"SELECT id FROM character LIMIT 1")!;
+        System.Collections.Immutable.ImmutableArray<int> zero=[..new int[30]];
+        LocalRaidSquad apc=new(2,[null,new(0,zero,true,1),new(0,zero,true,4),new(0,zero,true,3)]);
+        LocalRaidSquad own=new(1,[new(native,zero.SetItem(29,5),false,0),null,null,null]);
+        Check.True((await store.ReadRaidSquadsAsync(s.Fixture.Account,default)).IsEmpty);
+        Check.Equal(1,(await store.WriteRaidSquadAsync(s.Fixture.Account,apc,350,default))!.Value.Length);
+        Check.Equal(2,(await store.WriteRaidSquadAsync(s.Fixture.Account,own,351,default))!.Value.Length);
+        Check.True(await store.WriteRaidSquadAsync(s.Fixture.Account,own with {Members=[new(native+999,zero,false,0),null,null,null]},352,default) is null);
+        var doc=System.Text.Json.Nodes.JsonNode.Parse((string)Sql(s,"SELECT payload FROM native_account_doc WHERE domain='raid_squad'")!)!["Kinds"]!;
+        Check.True(doc["2"]![0] is null);
+        Check.Equal("{\"CharacterId\":0,\"Skills\":["+string.Join(',',new int[30])+"],\"IsEventApc\":true,\"EventApcId\":1}",doc["2"]![1]!.ToJsonString());
+        Check.Equal("{\"Lease\":\""+s.Fixture.Account.OwnerGuid.ToString("N")+"\",\"Frame\":351}",
+            (string)Sql(s,$"SELECT payload FROM native_character_doc WHERE domain='raid_squad_write' AND character_id={native}")!);
+        var old=s;
+        s=await s.Reopen();
+        var restored=await store.ReadRaidSquadsAsync(s.Fixture.Account,default);
+        Check.True(restored.Select(x=>x.Kind).Order().SequenceEqual([1,2]));
+        Check.Equal((native,5),(restored.Single(x=>x.Kind==1).Members[0]!.CharacterId,restored.Single(x=>x.Kind==1).Members[0]!.Skills[29]));
+        await Check.ThrowsAsync<LocalEntryLeaseException>(()=>store.WriteRaidSquadAsync(old.Fixture.Account,apc,353,default));
     }
 }

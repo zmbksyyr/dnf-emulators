@@ -117,9 +117,13 @@ public static class LocalFateModule
     {
         var fateProbe=new FateBodyProbe();
         foreach(ushort opcode in ProbedOpcodes)BodyProbes.Register(opcode,fateProbe);
-        // 副本内通用请求同样会被裁掉尾零：成品服 C40 EF01C101+零（死亡 X/Y/Related），
-        // 我方曾裁成 4 字节 → 解析失败断线。普通副本和命运共用这些解析器。
-        BodyProbes.Register(40,new ParseBodyProbe(body=>LocalRevivalPackets.ReadDeath(body)));
+        // Native PacketReader can read a missing Related as zero without restoring the
+        // bytes used for replay. Pick the complete X/Y/Related candidate, not just X/Y.
+        BodyProbes.Register(40,new ParseBodyProbe(body=>
+        {
+            if(body.Length!=6)throw new ProtocolException("Death report requires three U16 fields");
+            LocalRevivalPackets.ReadDeath(body);
+        }));
         BodyProbes.Register(41,new ParseBodyProbe(body=>LocalRevivalPackets.ReadRevive(body)));
         BodyProbes.Register(39,new ParseBodyProbe(body=>LocalDungeonPackets.ReadDeathReport(body)));
         BodyProbes.Register(43,new ParseBodyProbe(body=>

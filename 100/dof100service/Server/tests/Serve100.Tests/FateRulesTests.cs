@@ -25,7 +25,7 @@ internal static class FateRulesTests
         yield return("Fate actual camp rank retry and three equipment choices retain the shared collection instances",CampMutations);
         yield return("Fate blessing reset rolls back exact ranks and recovers only committed state under a replacement owner",BlessingResetPersistence);
         yield return("Fate generic gameplay collection guard rejects forged sources and accepts only frozen pickup",CollectionSourceGuard);
-        yield return("Fate actual native shop acknowledges only frozen material products and never mints assets or currency",ShopNoAssetMint);
+        yield return("Fate actual native shop checks material, job skill and equipment offers without minting assets or currency",ShopNoAssetMint);
         yield return("Fate actual empty consumption requires a living loaded run and preserves all durable assets",EmptyConsumptionIsolation);
         yield return("Fate native faction selection requires current living loaded run and grants no persistent assets",FactionIsolation);
         yield return("Fate native ability reports retain readonly prepared ownership and grant no durable facts",AbilityReportIsolation);
@@ -68,6 +68,8 @@ internal static class FateRulesTests
             BossPositions=Enumerable.Range(0,5).Select(i=>new LocalFateBossPosition((ushort)(100+i),200)).ToImmutableArray(),
             ShopNodeTypes=ImmutableHashSet.Create(5),ShopMapId=400005357,ShopNpc=400001293,
             ShopProducts=Enumerable.Range(0,24).Select(i=>checked((int)CollectionTemplate(i).TemplateId)).ToImmutableHashSet(),
+            ShopAbilityPrices=ImmutableDictionary<(byte,int,int),int>.Empty
+                .Add((0,1,107),100).Add((0,2,400311028),300).Add((1,1,49),100),
             InstanceBuff=1149,BuffMinimumLevel=1,BuffMaximumLevel=100,ArchivedEventReactivated=true,
             SelectCollectionEffect=drop
         };
@@ -625,13 +627,24 @@ internal static class FateRulesTests
         var definition=Definition();await using var fixture=await Fixture.Create(definition);await fixture.Enter();
         int product=checked((int)definition.Collection[0].Template.TemplateId);
         var command=Shop(product);
+        var skill=Offer(1,107,100,344);
+        var equipment=Offer(2,400311028,300,1172);
         await fixture.Expect(command,LocalFateStatus.Rejected);
-        await fixture.Node(0,0);await fixture.Node(0,1);await fixture.Node(0,3);
+        await fixture.Expect(skill,LocalFateStatus.Rejected);
+        await fixture.Node(0,0);await fixture.Node(0,1);
+        await fixture.Expect(equipment,LocalFateStatus.Rejected);
+        await fixture.Node(0,3);
         string before=JsonSerializer.Serialize(fixture.Character.Gameplay),assets=JsonSerializer.Serialize(fixture.Assets);
         long revision=fixture.Character.Revision,shared=fixture.Account.AssetRevision;
         await fixture.Expect(command,LocalFateStatus.Shop);await fixture.Expect(command,LocalFateStatus.Shop);
         var native=command with {CompleteBody=command.CompleteBody[..24]};
         await fixture.Expect(native,LocalFateStatus.Shop);await fixture.Expect(native,LocalFateStatus.Shop);
+        await fixture.Expect(skill,LocalFateStatus.Shop);await fixture.Expect(equipment,LocalFateStatus.Shop);
+        await fixture.Expect(equipment,LocalFateStatus.Shop);
+        foreach(var invalid in new[]{Offer(1,49,100,344),Offer(1,107,99,344),Offer(2,400311028,0,1172),
+            Offer(2,107,300,344),Offer(1,400311028,100,344),Offer(2,400050198,300,1172),
+            Offer(3,107,100,344),Offer(1,107,100,-1),Offer(1,107,100,int.MaxValue)})
+            await fixture.Expect(invalid,LocalFateStatus.Rejected);
         var wrongTail=command.CompleteBody.ToArray();wrongTail[31]=1;
         foreach(var bad in new[]{native with {ProductId=product+1},native with {Price=11},native with {Remaining=89},
             native with {CompleteBody=[..native.CompleteBody,0]},native with {CompleteBody=default},
@@ -643,6 +656,14 @@ internal static class FateRulesTests
         Check.Equal(0L,fixture.Assets.Gold);Check.Equal(0L,fixture.Assets.Cera);
         await fixture.Expect(Shop(101),LocalFateStatus.Rejected);
         await fixture.Expect(Shop(product,1),LocalFateStatus.Rejected);
+
+        static LocalFateShopCommand Offer(int kind,int id,int price,int remaining)
+        {
+            var body=new byte[24];
+            int[] fields=[4171,8,kind,id,price,remaining];
+            for(int i=0;i<fields.Length;i++)BinaryPrimitives.WriteInt32LittleEndian(body.AsSpan(4*i),fields[i]);
+            return new(kind,id,price,remaining,body.ToImmutableArray());
+        }
     }
     internal static LocalFateShopCommand Shop(int product,int kind=0)
     {

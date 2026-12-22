@@ -118,6 +118,7 @@ public static class NativeClientViewFlags
             (int action,int index) request;
             try{request=LocalSupportGuidePackets.Read(packet.Body);}
             catch(ProtocolException){return await Reject("Malformed support request");}
+            if(request is (LocalSupportGuidePackets.TutorialAction,0))return await LocalSupportGiftModule.CompleteTutorial(packet,context,token);
             if(request is (1,0))return await LocalSupportGiftModule.Claim(packet,context,token);
             // Other claim operations must never report success without a committed reward.
             if(request.action!=8 || (uint)request.index>=LocalSupportGuidePackets.FlagCount)

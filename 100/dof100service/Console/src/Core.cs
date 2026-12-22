@@ -162,21 +162,34 @@ internal sealed class Core(AppPaths paths, Settings settings)
         if (!File.Exists(P.HostExe)) return Fail($"找不到服务端程序 {P.HostExe}。请在仓库里运行 BUILD.bat 重新生成。");
         if (!EnsurePvf()) return false;
         var owners = ListenerOwners();
-        bool accountMode = S.AccountMode;
+        bool open = S.OpenServer, accountMode = S.AccountMode || open;
+        if (open && !S.AccountMode)
+            return Fail("开服模式要用账号登录：先在“账号”页注册一个账号并设为默认，再启动。");
+        if (open && !IsServerAddress(S.PublicAddress))
+            return Fail("开服模式还没填服务器 IP：到“公网”页填写局域网或公网 IPv4。");
         foreach (var port in accountMode ? new[] { ChannelPort, GamePort, LoginPort } : new[] { ChannelPort, GamePort })
             if (owners.TryGetValue(port, out var pid))
                 return Fail($"端口 {port} 被 {ProcessName(pid) ?? "PID " + pid} 占用（多半是另一个服务端），先关掉它。");
 
-        // 本机模式：只绑回环。默认账号不是 local 时开账号登录（登录端口 7000 也只在本机），进游戏时控制台自动登录换令牌。
+        // 本机模式：只绑回环；开服模式监听全部网卡，账号要先注册，不会在登录时自动建号。默认账号不是 local 时开账号登录（登录端口 7000 也只在本机），进游戏时控制台自动登录换令牌。
         // 客户端目录有就顺带告诉服务端（用来核对 Script.pvf），没有也能开。
         var env = new Dictionary<string, string>
         {
-            ["SERVE100_NEXT_Server__RemoteAccess"] = "false",
-            ["SERVE100_NEXT_Server__Address"] = "127.0.0.1",
-            ["SERVE100_NEXT_Server__AdvertisedAddress"] = "127.0.0.1",
+            ["SERVE100_NEXT_Server__RemoteAccess"] = open ? "true" : "false",
+            ["SERVE100_NEXT_Server__Address"] = open ? "0.0.0.0" : "127.0.0.1",
+            ["SERVE100_NEXT_Server__AdvertisedAddress"] = open ? S.PublicAddress : "127.0.0.1",
             ["SERVE100_NEXT_Server__HttpPort"] = accountMode ? LoginPort.ToString() : "0",
             ["SERVE100_NEXT_Server__AutoRegister"] = "false",
         };
+        if (open)
+        {
+            // 每个玩家要占频道、游戏、队伍中继三条连接，默认的 16 条只够五个人。
+            env["SERVE100_NEXT_Server__MaximumConnections"] = "64";
+            // 服主自己的游戏也从服务器 IP 连进来，有白名单时要带上它。
+            var allowed = AllowedList(S.AllowedAddresses);
+            if (allowed.Length > 0) allowed = [.. allowed, S.PublicAddress];
+            for (int i = 0; i < allowed.Length; i++) env[$"SERVE100_NEXT_Server__AllowedRemoteAddresses__{i}"] = allowed[i];
+        }
         if (ClientDir() is { } client) env["SERVE100_NEXT_Gameplay__ClientDirectory"] = client;
 
         Directory.CreateDirectory(P.LogDir);
@@ -189,7 +202,8 @@ internal sealed class Core(AppPaths paths, Settings settings)
         { WorkingDirectory = P.ServerRoot, UseShellExecute = false, CreateNoWindow = true };
         foreach (var (k, v) in env) psi.Environment[k] = v;
         using (Process.Start(psi)) { }
-        Emit(accountMode ? $"启动服务端（账号登录方式，默认账号 {S.DefaultAccount}）……" : "启动服务端……", LogKind.Info);
+        Emit(open ? $"启动服务端（开服模式，服务器 IP {S.PublicAddress}{(S.AllowedAddresses.Length == 0 ? "，不限制来源" : "，只允许 " + S.AllowedAddresses)}）……"
+            : accountMode ? $"启动服务端（账号登录方式，默认账号 {S.DefaultAccount}）……" : "启动服务端……", LogKind.Info);
 
         var sw = Stopwatch.StartNew();
         bool modeWritten = false;
@@ -209,6 +223,16 @@ internal sealed class Core(AppPaths paths, Settings settings)
                 return Ok($"服务端就绪（{sw.Elapsed.TotalSeconds:0} 秒）。");
         }
         return Fail("等服务端就绪超时（5 分钟），看日志里卡在哪一步。");
+    }
+
+    public static bool IsServerAddress(string? text) => System.Net.IPAddress.TryParse(text, out var ip)
+        && ip.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork && text!.Split('.').Length == 4 && !ip.Equals(System.Net.IPAddress.Any);
+    public static string[] AllowedList(string text) => text.Split([',', '，', ';', ' ', '\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+    /// <summary>单个 IPv4，或 192.168.1.0/24 这样的网段。</summary>
+    public static bool IsAllowedRule(string rule)
+    {
+        var parts = rule.Split('/');
+        return parts.Length <= 2 && IsServerAddress(parts[0]) && (parts.Length == 1 || int.TryParse(parts[1], out int bits) && bits is >= 0 and <= 32);
     }
 
     /// <summary>服务端要用和客户端一模一样的 Script.pvf；成品里没有时从客户端复制一份。</summary>
@@ -271,31 +295,61 @@ internal sealed class Core(AppPaths paths, Settings settings)
             if (!await EnsureServer("进游戏")) return false;
             if (!await EnsureServerMode()) return false;
             string? ticket = null;
-            if (S.AccountMode && (ticket = await Login()) == null) return false;
-            long size = new FileInfo(Path.Combine(client, "DNF.exe")).Length;
-            if (size != PinnedDnfSize) Emit($"DNF.exe 大小 {size:N0}，不是 37.9.13.0（{PinnedDnfSize:N0}），可能进不去。", LogKind.Warn);
-            int running = Process.GetProcessesByName("DNF").Length;
-            if (running > 0) return Fail($"已有 {running} 个游戏在运行，先点“停止游戏进程”。");
-
-            Emit("启动游戏……", LogKind.Info);
-            var psi = new ProcessStartInfo(Environment.ProcessPath!)
-            {
-                WorkingDirectory = P.Root, UseShellExecute = false, CreateNoWindow = true,
-                RedirectStandardOutput = true, RedirectStandardError = true,
-                StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8,
-            };
-            psi.ArgumentList.Add("--launcher"); psi.ArgumentList.Add(client);
-            if (ticket != null) { psi.ArgumentList.Add("--ticket"); psi.ArgumentList.Add(ticket); }
-            using var launcher = new Process { StartInfo = psi };
-            launcher.OutputDataReceived += (_, e) => { if (!string.IsNullOrWhiteSpace(e.Data)) EmitLauncherLine(e.Data); };
-            launcher.ErrorDataReceived += (_, e) => { if (!string.IsNullOrWhiteSpace(e.Data)) Emit("启动器错误：" + e.Data.Trim(), LogKind.Error); };
-            try { launcher.Start(); launcher.BeginOutputReadLine(); launcher.BeginErrorReadLine(); }
-            catch (Exception error) { return Fail("启动器没能运行：" + error.Message); }
-            await launcher.WaitForExitAsync();
-            if (launcher.ExitCode == 0) return Ok("游戏已启动。");
-            return Fail($"启动器失败 (exit {launcher.ExitCode})，详见 {Path.Combine(P.ConsoleDir, "minilauncher.log")}");
+            if (S.AccountMode && (ticket = await Login("127.0.0.1", S.DefaultAccount, S.DefaultPassword)) == null) return false;
+            return await RunLauncher(client, ticket, null);
         }
         finally { Volatile.Write(ref _launchingGame, 0); }
+    }
+
+    // 启动器只能把频道入口指向本机 127.0.0.2，远程服务器靠这里转发；玩的时候控制台不能关。
+    DnfLogin.ChannelGateway? _gateway;
+    public bool Forwarding => _gateway != null && Process.GetProcessesByName("DNF").Length > 0;
+
+    /// <summary>连接别人开的服务器：只要客户端，不用启动本机服务端。</summary>
+    public async Task<bool> JoinServer()
+    {
+        if (!IsServerAddress(S.JoinAddress)) return Fail("先填对方服务器的 IPv4 地址。");
+        if (Interlocked.Exchange(ref _launchingGame, 1) == 1) { Emit("游戏正在启动中，进度见日志。", LogKind.Info); return false; }
+        try
+        {
+            var client = EnsureClient("进游戏");
+            if (client == null) return false;
+            var ticket = await Login(S.JoinAddress, S.JoinAccount, S.JoinPassword);
+            if (ticket == null) return false;
+            _gateway?.Dispose(); _gateway = null;
+            _gateway = new DnfLogin.ChannelGateway(S.JoinAddress, ChannelPort, s => Emit(s, LogKind.Muted));
+            if (!await RunLauncher(client, ticket, _gateway.LocalPort)) return false;
+            Emit("玩的时候不要关控制台：回选角、切频道要靠它转发。", LogKind.Warn);
+            return true;
+        }
+        finally { Volatile.Write(ref _launchingGame, 0); }
+    }
+
+    async Task<bool> RunLauncher(string client, string? ticket, int? channelPort)
+    {
+        long size = new FileInfo(Path.Combine(client, "DNF.exe")).Length;
+        if (size != PinnedDnfSize) Emit($"DNF.exe 大小 {size:N0}，不是 37.9.13.0（{PinnedDnfSize:N0}），可能进不去。", LogKind.Warn);
+        int running = Process.GetProcessesByName("DNF").Length;
+        if (running > 0) return Fail($"已有 {running} 个游戏在运行，先点“停止游戏进程”。");
+
+        Emit("启动游戏……", LogKind.Info);
+        var psi = new ProcessStartInfo(Environment.ProcessPath!)
+        {
+            WorkingDirectory = P.Root, UseShellExecute = false, CreateNoWindow = true,
+            RedirectStandardOutput = true, RedirectStandardError = true,
+            StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8,
+        };
+        psi.ArgumentList.Add("--launcher"); psi.ArgumentList.Add(client);
+        if (ticket != null) { psi.ArgumentList.Add("--ticket"); psi.ArgumentList.Add(ticket); }
+        if (channelPort is { } port) { psi.ArgumentList.Add("--channel-port"); psi.ArgumentList.Add(port.ToString()); }
+        using var launcher = new Process { StartInfo = psi };
+        launcher.OutputDataReceived += (_, e) => { if (!string.IsNullOrWhiteSpace(e.Data)) EmitLauncherLine(e.Data); };
+        launcher.ErrorDataReceived += (_, e) => { if (!string.IsNullOrWhiteSpace(e.Data)) Emit("启动器错误：" + e.Data.Trim(), LogKind.Error); };
+        try { launcher.Start(); launcher.BeginOutputReadLine(); launcher.BeginErrorReadLine(); }
+        catch (Exception error) { return Fail("启动器没能运行：" + error.Message); }
+        await launcher.WaitForExitAsync();
+        if (launcher.ExitCode == 0) return Ok("游戏已启动。");
+        return Fail($"启动器失败 (exit {launcher.ExitCode})，详见 {Path.Combine(P.ConsoleDir, "minilauncher.log")}");
     }
 
     /// <summary>默认账号要求的服务端方式（local / 账号登录）和正在跑的不一样时，问一下再重启。</summary>
@@ -309,24 +363,24 @@ internal sealed class Core(AppPaths paths, Settings settings)
         return await RestartServer();
     }
 
-    /// <summary>用默认账号登录本机服务端，换进游戏用的令牌。</summary>
-    async Task<string?> Login()
+    /// <summary>登录服务端，换进游戏用的令牌。</summary>
+    async Task<string?> Login(string host, string account, string password)
     {
         try
         {
             using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(10) };
-            var body = new StringContent(JsonSerializer.Serialize(new { account = S.DefaultAccount, password = S.DefaultPassword }), Encoding.UTF8, "application/json");
-            using var response = await http.PostAsync($"http://127.0.0.1:{LoginPort}/api/login", body);
+            var body = new StringContent(JsonSerializer.Serialize(new { account, password }), Encoding.UTF8, "application/json");
+            using var response = await http.PostAsync($"http://{host}:{LoginPort}/api/login", body);
             using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
             var root = doc.RootElement;
             if (root.TryGetProperty("ok", out var ok) && ok.GetBoolean() && root.TryGetProperty("ticket", out var t))
             {
-                Emit($"已用账号 {S.DefaultAccount} 登录。", LogKind.Ok);
+                Emit($"已用账号 {account} 登录。", LogKind.Ok);
                 return t.GetString();
             }
-            Fail($"账号 {S.DefaultAccount} 登录失败：" + (root.TryGetProperty("message", out var m) ? m.GetString() : $"HTTP {(int)response.StatusCode}") + "。到“账号”页重新设为默认（会重新输密码）。");
+            Fail($"账号 {account} 登录失败：" + (root.TryGetProperty("message", out var m) ? m.GetString() : $"HTTP {(int)response.StatusCode}") + "。到“账号”页重新设为默认（会重新输密码）。");
         }
-        catch (Exception e) { Fail("连不上本机登录服务：" + e.Message); }
+        catch (Exception e) { Fail($"连不上 {host} 的登录服务（端口 {LoginPort}）：" + e.Message); }
         return null;
     }
 

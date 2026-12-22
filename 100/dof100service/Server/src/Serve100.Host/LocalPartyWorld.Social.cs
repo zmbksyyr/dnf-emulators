@@ -19,6 +19,11 @@ public sealed partial class LocalPartyWorld
     /// <summary>角色进入在线世界(true)或离开(false)；参数为角色编号与名字。</summary>
     public Func<ushort,string,bool,CancellationToken,ValueTask>? PresenceChanged {get;set;}
 
+    /// <summary>查谁屏蔽了说话的人。在门外查库，结果只用于这一次投递。</summary>
+    public Func<ushort,CancellationToken,Task<IReadOnlyList<ushort>>>? BlockedBy {get;set;}
+    private async ValueTask<HashSet<ushort>> BlockersAsync(GameSession session,CancellationToken token)
+        =>BlockedBy is {} query&&session.Snapshot.Get<LocalAccountSnapshot>()?.Selected?.Id is {} speaker?[..await query(speaker,token)]:[];
+
     /// <summary>悄悄话回显给发送者时使用的 0/65 模式；0 表示不回显。环境变量 SERVE100_WHISPER_ECHO_MODE 可覆盖，默认 7（发出的悄悄话）。</summary>
     private static readonly byte WhisperEchoMode=byte.TryParse(Environment.GetEnvironmentVariable("SERVE100_WHISPER_ECHO_MODE"),out var echo)
         &&echo is not (6 or 0x26)?echo:LocalFriendPackets.WhisperSentMode;
@@ -74,6 +79,7 @@ public sealed partial class LocalPartyWorld
     /// </summary>
     public async ValueTask WhisperAsync(GameSession session,LocalFriendPackets.WhisperRequest request,CancellationToken token)
     {
+        var blockers=await BlockersAsync(session,token);
         await _gate.WaitAsync(token);
         try
         {
@@ -86,6 +92,12 @@ public sealed partial class LocalPartyWorld
                 await SendFramesAsync(me,0,[(0,LocalFriendPackets.WhisperNoticeOpcode,LocalFriendPackets.Whisper(LocalFriendPackets.WhisperMode,
                     LocalFriendPackets.WhisperOffline,request.TargetName,0,request.Text))],token);
                 _log.LogInformation("WhisperTargetOffline Actor={Actor} Target={Target}",me.Actor,targetName);
+                return;
+            }
+            if(blockers.Contains(target.Actor))
+            {
+                await SendFramesAsync(me,0,[(0,LocalFriendPackets.WhisperNoticeOpcode,LocalFriendPackets.Whisper(LocalFriendPackets.WhisperMode,
+                    LocalFriendPackets.WhisperBlocked,request.TargetName,0,request.Text))],token);
                 return;
             }
             byte[] myName=EncodeName(me.Name),peerName=EncodeName(target.Name);

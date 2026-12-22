@@ -26,7 +26,7 @@ public sealed partial class SqliteStateStore
                     // The ordinary asset projection has no avatar, creature, artifact
                     // or talisman instance owner. Their native rows stay in this file,
                     // outside ordinary bag allocation. Pet consumables still project.
-                    if(list is 1 or 46||list==LocalItemRules.PetConsumableLocation
+                    if(list is 1 or 46||list==3&&slot is >=34 and <=36||list==LocalItemRules.PetConsumableLocation
                         &&slot<LocalItemRules.FirstPetConsumableSlot)return null;
                 }
                 return RestoreItem(templates,r);

@@ -18,8 +18,13 @@ public sealed partial class SqliteStateStore:ILocalSupportStore
             long start=doc["StartedAtUtc"]?.GetValue<long>()??now.ToUnixTimeSeconds();
             long end=doc["ExpiresAtUtc"]?.GetValue<long>()??checked(start+2419200);
             if(start<0||end<start||end>uint.MaxValue)throw new InvalidDataException("Invalid support period");
+            int Int(string name,int max)=>Math.Clamp(extra?[name]?.GetValue<int>()??0,0,max);
+            var attendance=new LocalReturnAttendance(Int("EventAttendanceDays",LocalReturnAttendance.MaxDays),Int("EventAttendanceClaimedMask",(1<<LocalReturnAttendance.MaxDays)-1),
+                Int("EventAttendanceDayKey",99991231),Int("EventDungeonPlayClears",int.MaxValue),Int("EventDungeonPlayClaimedCount",LocalReturnAttendance.MaxDays),
+                Int("EventDailyCoinsDayKey",99991231)==LocalReturnAttendance.DayKeyOf(now)?Int("EventDailyCoinsEarned",int.MaxValue):0,
+                extra?["EventWelcomeClaimed"]?.GetValue<bool>()??false);
             return (new(Version(uid,raw),extra?["CoreWelcomeClaimed"]?.GetValue<bool>()??false,start,end,
-                extra?["TutorialCompleted"]?.GetValue<bool>()??false,doc["UserType"]?.GetValue<int>()??1),doc);
+                extra?["TutorialCompleted"]?.GetValue<bool>()??false,doc["UserType"]?.GetValue<int>()??1,attendance),doc);
         }
         catch(Exception ex) when(ex is JsonException or InvalidOperationException or FormatException or OverflowException)
         {throw new InvalidDataException("Invalid return_system payload",ex);}
@@ -43,6 +48,78 @@ public sealed partial class SqliteStateStore:ILocalSupportStore
         catch(SqliteException ex){throw new LocalEntryPersistenceException("SupportQuery",ex);}
     }
 
+    // 新游戏日首次投影计入一天签到（成品服同名字段），与领取用同一份文档版本比对，并发时以库里为准重读。
+    public async Task<LocalSupportState?> TouchAttendanceAsync(LocalAccountSnapshot account,LocalSupportState original,DateTimeOffset now,CancellationToken token)
+    {
+        if(_playersRoot==null)return null;
+        try
+        {
+            using var db=await OpenAssetsDatabase(token);
+            using var tx=db.BeginTransaction();
+            var current=await ReadLocalSnapshot(db,tx,token);
+            FenceAssets(current,account);
+            var sql=new Db(db,tx);
+            long uid=AdventureUid(sql,current.Account);
+            var (state,doc)=SupportDocument(sql,uid,now);
+            int today=LocalReturnAttendance.DayKeyOf(now);
+            if(state!=original||state.Attendance is not {} progress||progress.DayKey==today
+                ||progress.Days>=LocalReturnAttendance.MaxDays||!state.Active(now.ToUnixTimeSeconds()))
+                return state;
+            doc["Extra"]??=new JsonObject();
+            doc["Extra"]!["EventAttendanceDays"]=progress.Days+1;
+            doc["Extra"]!["EventAttendanceDayKey"]=today;
+            sql.Execute("""
+                INSERT INTO native_account_doc(account_id,domain,payload,updated_utc)
+                VALUES(@p0,'return_system',@p1,@p2)
+                ON CONFLICT(account_id,domain) DO UPDATE SET payload=excluded.payload,updated_utc=excluded.updated_utc
+                """,uid,doc.ToJsonString(),now.UtcDateTime.ToString("O"));
+            var next=SupportDocument(sql,uid,now).State;
+            token.ThrowIfCancellationRequested();
+            tx.Commit();
+            return next;
+        }
+        catch(SqliteException ex){throw new LocalEntryPersistenceException("SupportAttendance",ex);}
+    }
+
+    public async Task<LocalSupportState?> CompleteSupportTutorialAsync(LocalAccountSnapshot account,DateTimeOffset now,CancellationToken token)
+    {
+        if(_playersRoot==null)return null;
+        try
+        {
+            using var db=await OpenAssetsDatabase(token);
+            using var tx=db.BeginTransaction();
+            var current=await ReadLocalSnapshot(db,tx,token);
+            FenceAssets(current,account);
+            var sql=new Db(db,tx);
+            long uid=AdventureUid(sql,current.Account);
+            var (state,doc)=SupportDocument(sql,uid,now);
+            if(!state.Tutorial)
+            {
+                FillSupportPeriod(doc,state);
+                doc["Extra"]!["TutorialCompleted"]=true;
+                sql.Execute("""
+                    INSERT INTO native_account_doc(account_id,domain,payload,updated_utc)
+                    VALUES(@p0,'return_system',@p1,@p2)
+                    ON CONFLICT(account_id,domain) DO UPDATE SET payload=excluded.payload,updated_utc=excluded.updated_utc
+                    """,uid,doc.ToJsonString(),now.UtcDateTime.ToString("O"));
+                state=SupportDocument(sql,uid,now).State;
+            }
+            token.ThrowIfCancellationRequested();
+            tx.Commit();
+            return state;
+        }
+        catch(SqliteException ex){throw new LocalEntryPersistenceException("SupportTutorial",ex);}
+    }
+
+    private static void FillSupportPeriod(JsonObject doc,LocalSupportState state)
+    {
+        doc["PeriodIndex"]??=1;
+        doc["UserType"]??=state.UserType;
+        doc["StartedAtUtc"]??=state.Started;
+        doc["ExpiresAtUtc"]??=state.Expires;
+        doc["Extra"]??=new JsonObject();
+    }
+
     public ValueTask<IPreparedLocalAssetsWrite> PrepareSupportAsync(LocalAccountSnapshot account,LocalAssetsSnapshot before,
         LocalSupportPlan plan,CancellationToken token)
     {
@@ -56,14 +133,13 @@ public sealed partial class SqliteStateStore:ILocalSupportStore
         var sql=new Db(db,tx);
         long uid=AdventureUid(sql,current.Account);
         var (state,doc)=SupportDocument(sql,uid,plan.At);
-        if(state!=plan.Original||!state.Eligible(plan.At.ToUnixTimeSeconds()))
+        if(state!=plan.Original||(plan.AttendanceDay==0
+            ?!state.Eligible(plan.At.ToUnixTimeSeconds())
+            :!state.Active(plan.At.ToUnixTimeSeconds())||state.Attendance?.NextClaim!=plan.AttendanceDay))
             throw new InvalidDataException("Support gift eligibility changed");
-        doc["PeriodIndex"]??=1;
-        doc["UserType"]??=state.UserType;
-        doc["StartedAtUtc"]??=state.Started;
-        doc["ExpiresAtUtc"]??=state.Expires;
-        doc["Extra"]??=new JsonObject();
-        doc["Extra"]!["CoreWelcomeClaimed"]=true;
+        FillSupportPeriod(doc,state);
+        if(plan.AttendanceDay==0)doc["Extra"]!["CoreWelcomeClaimed"]=true;
+        else doc["Extra"]!["EventAttendanceClaimedMask"]=state.Attendance!.ClaimedMask|1<<(plan.AttendanceDay-1);
         var updated=doc.ToJsonString();
         sql.Execute("""
             INSERT INTO native_account_doc(account_id,domain,payload,updated_utc)

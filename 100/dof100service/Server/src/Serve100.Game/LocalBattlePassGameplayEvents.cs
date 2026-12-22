@@ -17,16 +17,7 @@ public static class LocalBattlePassGameplayEvents
             ||before.Epoch!=account.Epoch||nextAssets.Epoch!=before.Epoch)
             throw new InvalidDataException("Battle Pass gameplay facts require the same selected character and owner");
         var events=ImmutableArray.CreateBuilder<LocalBattlePassMissionEvent>();
-        var oldProgress=previous.Gameplay.Progression;var newProgress=nextCharacter.Gameplay.Progression;
-        if(previous.Gameplay.Initialized&&nextCharacter.Gameplay.Initialized
-            &&newProgress.FatigueDay>=oldProgress.FatigueDay&&oldProgress.FatigueLimit==newProgress.FatigueLimit)
-        {
-            // Match RefreshFatigue's saved day transition, without consulting a
-            // second wall clock during commit verification.
-            int refreshed=oldProgress.FatigueDay!=0&&newProgress.FatigueDay>oldProgress.FatigueDay
-                ?oldProgress.FatigueLimit:oldProgress.Fatigue;
-            if(newProgress.Fatigue<refreshed)events.Add(new(3,refreshed-newProgress.Fatigue));
-        }
+        if(FatigueSpent(previous,nextCharacter) is >0 and var spent)events.Add(new(3,spent));
         foreach(var pair in nextAssets.Receipts)
         {
             if(before.Receipts.ContainsKey(pair.Key))continue;
@@ -62,9 +53,48 @@ public static class LocalBattlePassGameplayEvents
                     &&nextCharacter.Gameplay.Quests.Cleared.GetValueOrDefault(result.QuestId)!=0)
                     events.Add(new(13));
             }
+            else if(pair.Key.StartsWith("dungeon-empty-paid-card:v1:",StringComparison.Ordinal)
+                &&PaidCard(before,nextAssets,receipt))
+                events.Add(new(22,1,1));
+            else if(pair.Key.StartsWith(LocalOculusRewardEntitlements.CounterPrefix,StringComparison.Ordinal)
+                &&Read<LocalOculusRewardClaimReceiptInput>(receipt.Input) is {} claim
+                &&LocalOculusRewardEntitlements.IsPendingGrant(account,before,nextAssets,claim.RunId,pair.Key))
+                events.Add(new(57,Parameter:96));
         }
         if(adventure is not null)foreach(var fact in Adventure(adventure.Command,adventure.Result))events.Add(fact);
         return events.ToImmutable();
+    }
+
+    internal static int FatigueSpent(LocalCharacter previous,LocalCharacter next)
+    {
+        var oldProgress=previous.Gameplay.Progression;var newProgress=next.Gameplay.Progression;
+        if(!previous.Gameplay.Initialized||!next.Gameplay.Initialized
+            ||newProgress.FatigueDay<oldProgress.FatigueDay||oldProgress.FatigueLimit!=newProgress.FatigueLimit)return 0;
+        // Match RefreshFatigue's saved day transition, without consulting a
+        // second wall clock during commit verification.
+        int refreshed=oldProgress.FatigueDay!=0&&newProgress.FatigueDay>oldProgress.FatigueDay
+            ?oldProgress.FatigueLimit:oldProgress.Fatigue;
+        return Math.Max(0,refreshed-newProgress.Fatigue);
+    }
+
+    // The legacy empty card and actual gold card share a key. Recreate the
+    // claim from the previously committed settlement, not the client selector.
+    private static bool PaidCard(LocalAssetsSnapshot before,LocalAssetsSnapshot next,LocalRewardReceipt receipt)
+    {
+        var input=Read<LocalDungeonPaidRewardReceiptInput>(receipt.Input);
+        var claim=Read<LocalDungeonPaidCardReceiptResult>(receipt.Result);
+        if(input is null||input.RunId==Guid.Empty||claim is not {Cost:>0})return false;
+        var run=LocalDungeonState.Empty with
+            {Owner=before.Owner,Epoch=before.Epoch,CharacterId=before.CharacterId,RunId=input.RunId};
+        string resultKey=LocalDungeonSettlementRules.ResultKey(run);
+        if(receipt.Key!=LocalDungeonSettlementRules.PaidCardKey(run)
+            ||!before.Receipts.TryGetValue(resultKey,out var settlement)||settlement.Key!=resultKey
+            ||settlement.Revision<=0||settlement.Revision>before.Revision)return false;
+        var result=Read<LocalDungeonSettlementReceiptResult>(settlement.Result);
+        if(result?.PaidCardReward is not {Cost:>0} reward||before.Gold<reward.Cost
+            ||next.Gold!=before.Gold-reward.Cost+reward.Gold)return false;
+        var expected=LocalDungeonSettlementRules.PaidCardReceipt(run,result,claim.Luck);
+        return receipt.Input==expected.Input&&receipt.Result==expected.Result;
     }
 
     // PVF mission 3 ("参加阿拉德冒险", event 60) is the only mission using event 60.

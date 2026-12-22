@@ -62,9 +62,9 @@ C2S/Game/class1/op44 有 15 个有效字节，兼容第 16 字节为零的形式
 
 ## NPC装备修理23
 
-Game/class1/C2S23是完整8字节：`list:U8, slot:U16, repairItemSource:U16, mode:U16, quick:U8`。第三字段是维修券／维修道具的库存槽，历史DTO和receipt保留属性名`Npc`以兼容旧JSON，不代表NPC身份。普通ItemShop菜单先清除道具上下文并发送FFFF；正值不能按NPC编号或截断后的NPC编号授权。普通NPC模式为mode0/quick0；list0为普通背包、list3为普通穿戴，list0/slotFFFF修理两者全部损坏装备。已观察穿戴单件`030C00FFFF000000`和背包单件`000B00FFFF000000`。FFFF仍须核对当前区域可见修理商人，或洞察当前正式救援现场，不能授权任意场景。7字节自动服务、正道具来源、非零mode/quick及特殊容器继续拒绝。
+Game/class1/C2S23是完整8字节：`list:U8, slot:U16, repairItemSource:U16, mode:U16, quick:U8`。第三字段是维修券／维修道具的库存槽，历史DTO和receipt保留属性名`Npc`以兼容旧JSON，不代表NPC身份。普通ItemShop菜单先清除道具上下文并发送FFFF；正值不能按NPC编号或截断后的NPC编号授权。普通NPC模式为mode0/quick0；list0为普通背包、list3为普通穿戴，list0/slotFFFF修理两者全部损坏装备。已观察穿戴单件`030C00FFFF000000`和背包单件`000B00FFFF000000`。FFFF仍须核对当前区域可见修理商人，或洞察当前正式救援现场，不能授权任意场景。7字节自动修理另走服务入口。道具来源仅接受单件、mode0/quick0 的指定修理券，非零mode/quick及特殊容器继续拒绝。
 
-S2C/class1/23成功体为10字节：`flag1:U8, gold:U32, list:U8, slot:U16, parameter0:U16`。参数0令原生消费者将目标耐久恢复到资源上限；失败为`flag0:U8,error:U16`，本轮使用通用error0，保留具体内部原因。完整成功ACK之后发布普通背包13与穿戴14绝对快照；重复成功投影不叠加耐久或重复扣款。
+S2C/class1/23成功体为10字节：`flag1:U8, gold:U32, list:U8, slot:U16, parameter0:U16`。参数0令原生消费者将目标耐久恢复到资源上限；失败为`flag0:U8,error:U16`，本轮使用通用error0，保留具体内部原因。NPC修理成功ACK之后发布普通背包13与穿戴14绝对快照。道具修理则依次发送ACK23、N14目标装备单行、N14修理工具余量单行（用尽为模板FFFFFFFF），不发金币增量。序列参照典藏版逻辑并已做本服TCP测试，并非新增客户端抓包。
 
 匹配研究映像SHA256 `AF04467894364A0224C6CB9ADC4C1A89663E6DCC9191C813A067B46A6CB4507E`、基址0x140000000。原生菜单发送器RVA04AA37B5..04AA382E分别写opcode23与上述字段；全局0A08A40C由维修券039FFBA0／维修道具039FFC20写入03B20610查询所得库存槽，ItemShop菜单02FCF5E7／02FD2117清为FFFFFFFF，发送时截成U16 FFFF。033CD08F..033CD09D注册ACK23到033B7200，033B7252/033B725F/033B7268/033B7272读U32/U8/U16/U16，033B7296按slotFFFF分流全修，033B752E按list0/3分流单件。基础费用最终计算位于0532AE90..0532AF14，末尾常量为0.5、逐件使用单精度，不能替换成逐耐久进位。原字节、PE映射、Capstone结果与实际PVF保存在私有研究目录；没有新的Ghidra结果。费用和当前范围见[装备合同](Modules/Equipment-01.md#npc装备修理)，游戏内验收另行记录。
 

@@ -170,14 +170,17 @@ public sealed partial class SqliteStateStore
                 if(selected.Revision!=persisted.Revision)
                 {
                     bool motion=expected.Selected!=null && expected.Phase==LocalEntryPhase.TownReady && next.Phase==LocalEntryPhase.TownReady;
-                    bool roomSelection=expected.Selected is null && expected.Phase is LocalEntryPhase.Authenticated or LocalEntryPhase.CharacterList
-                        && next.Phase==LocalEntryPhase.Selected
-                        && selected.Town==38 && selected.Area==1
+                    bool home=selected.Town==38 && selected.Area==1
                         && (persisted.Town==38 && persisted.Area==1
                             ? selected.X==persisted.X && selected.Y==persisted.Y && selected.Direction==persisted.Direction && selected.State==persisted.State
                             : selected.State==0)
                         && (selected.RoomReturnPoint==persisted.RoomReturnPoint || selected.RoomReturnPoint is null || selected.RoomReturnPoint is {Town:<=byte.MaxValue,Area:<=byte.MaxValue,X:<=32767,Y:<=32767,Direction:<=7} loginExit
-                            && !(loginExit.Town==38 && loginExit.Area==1))
+                            && !(loginExit.Town==38 && loginExit.Area==1));
+                    // CH55 only moves to the PVF gate. Never change the saved room exit on that hop.
+                    bool wuling=LocalTownRules.Point(selected)==LocalEntryRules.WulingSpawn && selected.State==0
+                        && selected.RoomReturnPoint==persisted.RoomReturnPoint && !LocalTutorialRules.Pending(persisted);
+                    bool roomSelection=expected.Selected is null && expected.Phase is LocalEntryPhase.Authenticated or LocalEntryPhase.CharacterList
+                        && next.Phase==LocalEntryPhase.Selected && (home || wuling)
                         && JsonSerializer.Serialize(selected with {Town=persisted.Town,Area=persisted.Area,X=persisted.X,Y=persisted.Y,
                             Direction=persisted.Direction,State=persisted.State,RoomReturnPoint=persisted.RoomReturnPoint,Revision=persisted.Revision})
                             ==JsonSerializer.Serialize(persisted);

@@ -374,6 +374,7 @@ internal static partial class MiniLauncherHost
 
             SetAcePbcFileState(dnfPath, AcePbcCompatible, "patch");
             StartAceWatcher(connectedPid);
+            DebugPlugin.TryLoad(connectedPid, clientDirectory, Log);
             Log("SUCCESS: TCLS, loopback and native-notify patches are installed. The game keeps running; this launcher can be closed.");
             return 0;
         }

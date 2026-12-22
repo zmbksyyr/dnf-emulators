@@ -6,6 +6,7 @@ using System.Text;
 using Microsoft.Extensions.Logging.Abstractions;
 using Serve100.Game;
 using Serve100.Host;
+using Serve100.Infrastructure.Resources;
 using Serve100.Infrastructure.Storage;
 using Serve100.Protocol;
 
@@ -25,6 +26,8 @@ internal static class LocalChannelTests
         yield return("Local channel catalog preserves confirmed ids and types and refuses invalid source rows",Catalog);
         yield return("Published full channel catalog lists all confirmed rows with distinct actual endpoints",FullCatalog);
         yield return("Evildom War channel 62 real TCP admits type 54 and serves the roster",EvildomWar);
+        if(File.Exists(Path.Combine(Program.Root,"Data/Pvf/Script.pvf")))
+            yield return("Wuling channel 55 TCP admits type 56 and selects PVF 117/0 without leaking into CH69",Wuling);
         yield return("Native channel script uses GBK labels, separate categories and real town and raid identities",NativeNames);
         yield return("Local channel directory has independent fixed byte fields and distinct actual ports",DirectoryBytes);
         yield return("Local channel endpoints reject duplicate configured ports",EndpointConfiguration);
@@ -119,6 +122,8 @@ internal static class LocalChannelTests
         Check.True(catalog.Entries.Select(row=>row.Id).SequenceEqual(expected));
         Check.Equal((byte)22,catalog.Entries.Single(row=>row.Id==11).Type);
         Check.Equal((byte)34,catalog.Entries.Single(row=>row.Id==39).Type);
+        Check.Equal((byte)56,catalog.Entries.Single(row=>row.Id==55).Type);
+        Check.Throws<ProtocolException>(()=>LocalEntryPackets.Login(10055,55));
         Check.Equal((byte)69,catalog.Entries.Single(row=>row.Id==69).Type);
         Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
         string text=Encoding.GetEncoding(936).GetString(catalog.ChannelScript);
@@ -172,6 +177,58 @@ internal static class LocalChannelTests
         Check.Bytes([1,1,1,54,1],login.Body[..5]);
         Check.Equal((uint)port,BinaryPrimitives.ReadUInt32LittleEndian(login.Body.AsSpan(22)));
         await LocalEntryTests.List(client);
+        Check.Equal(0,sink.Count("ConnectionFailure"));
+    }
+
+    private static async Task Wuling()
+    {
+        using var resources=new PvfResourceProvider(Path.Combine(Program.Root,"Data/Pvf/Script.pvf"),
+            Path.Combine(Program.Root,"Data/Pvf/Client100Profile.json"));
+        var towns=new LocalTownRoutes(resources);
+        var seed=await LocalGmGameTests.New("ch55");
+        await seed.Save(seed.Account.Selected! with {Level=100},seed.Assets);
+        Check.True(towns.AllowsPosition(seed.Account.Selected!,new(117,0,474,234,0)),"CH55 PVF spawn 117/0");
+        var catalog=LocalChannelCatalog.Read(Path.Combine(Program.Root,"Data","channel_info.etc"),publishAll:true);
+        TcpServer? listener=null;
+        using var module=new LocalEntryModule(seed.Store,catalog.ChannelScript,()=>listener!.GamePort,catalog,
+            channel=>listener!.GameChannelPort(channel));
+        var sink=new MemorySink();
+        await using var server=new TcpServer(new(){ChannelPort=0,GamePort=0,AdditionalGameChannels=new(){[55]=0,[69]=0}},
+            RouteRegistry.Foundation(module.Routes(),preserveEntryEvidence:false),sink,NullLogger.Instance,
+            ()=>new GameSession(8,new ChannelEntryExecutor(new LocalEntryExecutor(seed.Store,new LocalEntryTests.SyntheticTemplates(),towns))),module);
+        listener=server;
+        await server.StartAsync();
+        foreach(var (channel,type,town,area) in new (int,byte,byte,byte)[]{(55,56,117,0),(69,69,38,1)})
+        {
+            using var client=new Socket(AddressFamily.InterNetwork,SocketType.Stream,ProtocolType.Tcp);
+            await client.ConnectAsync(IPAddress.Loopback,server.GameChannelPort(channel));
+            Check.Equal(type,(await LocalEntryTests.ReadExpected(client,1,1,0)).Body[3]);
+            await LocalEntryTests.List(client);
+            await LocalEntryTests.Send(client,4,[0,0],3);
+            var selected=await LocalEntryTests.ReadExpected(client,1,4,3);
+            Check.Equal(town,selected.Body[222]);
+            await LocalEntryTests.ReadExpected(client,0,1378,3);
+            await LocalEntryTests.Send(client,120,[],4);
+            await LocalEntryTests.ReadExpected(client,1,120,4);
+            foreach(ushort op in new ushort[]{376,2,2,124,9,120,22})await LocalEntryTests.ReadExpected(client,0,op,4);
+            var position=await LocalEntryTests.ReadExpected(client,0,23,4);
+            Check.Equal((uint)town,BinaryPrimitives.ReadUInt32LittleEndian(position.Body.AsSpan(2)));
+            Check.Equal(area,position.Body[6]);
+            await LocalEntryTests.ReadExpected(client,0,53,4);
+            var scene=await LocalEntryTests.ReadExpected(client,0,24,4);
+            Check.Bytes([town,area],scene.Body[..2]);
+            if(channel==55)
+            {
+                Check.Bytes([0xDA,1,0xEA,0,0],position.Body[7..12]);
+                Check.Bytes([0xDA,1,0xEA,0,0],scene.Body[6..11]);
+            }
+            await LocalEntryTests.Send(client,120,[],5);
+            await LocalEntryTests.ReadExpected(client,1,120,5);
+            await LocalEntryTests.ReadExpected(client,0,2,5);
+            await LocalEntryTests.Send(client,3,[1],6);
+            await LocalEntryTests.ReadExpected(client,1,3,6);
+            client.Dispose();await Check.Eventually(()=>server.ActiveConnections==0);
+        }
         Check.Equal(0,sink.Count("ConnectionFailure"));
     }
 

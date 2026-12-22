@@ -185,6 +185,15 @@ public static class LocalCommerceModule
                     await Bag();break;
                 case LocalEquipmentRepairCommand repair:
                     await Ack(LocalEquipmentRepairPackets.Repaired(checked((uint)assets.Gold),repair.List,repair.Slot));
+                    if(repair.Npc!=ushort.MaxValue)
+                    {
+                        var target=LocalItemRules.All(assets).Single(row=>row.Location==repair.List && row.Slot==repair.Slot);
+                        var tool=assets.Items.SingleOrDefault(row=>row.Location==0 && row.Slot==repair.Npc);
+                        await Notice(14,repair.List==3?LocalAssetsPackets.OrdinaryWornUpdate(repair.Slot,View(target))
+                            :LocalAssetsPackets.OrdinaryBagUpdate(null,[View(target)]));
+                        await Notice(14,LocalAssetsPackets.OrdinaryBagDelta(null,tool is null?[]:[View(tool)],tool is null?[repair.Npc]:[]));
+                        break;
+                    }
                     await Bag();
                     await Notice(14,LocalAssetsPackets.OrdinaryWornSet(assets.Worn.Select(View).ToArray()));break;
                 case LocalAvatarBoxCommand box:
@@ -196,6 +205,19 @@ public static class LocalCommerceModule
                     // The result window reads the updated inventory; clear common command pending after the absolute update.
                     await Notice(14,update);await Ack([1]);break;
                 case LocalCashPackageOpenCommand open:
+                    if(opcode==160&&!outcome.CompassGrants.IsDefaultOrEmpty)
+                    {
+                        // 233256 #1143..1191: N14 only adds the new compasses. The two result
+                        // flags are zero even though the granted ticket is account-bound.
+                        var added=LocalWeiyangPackets.Inventory(outcome.CompassGrants.Select(t=>t.Core.ToArray()).ToArray());
+                        var rows=outcome.GiftRewards.Select(r=>new LocalSelectionBoxReward(r.TemplateId,r.Count,0)).ToArray();
+                        var ack=LocalCommercePackets.SelectionBoxOpened(outcome.OpenedBoxTemplate,open.Slot,rows,open.OpenCount);
+                        var bag=LocalAssetsModule.BagPacket(assets);
+                        await Notice(14,added);
+                        await Ack(ack);
+                        await Notice(13,bag);
+                        break;
+                    }
                     if(opcode==160 && Serve100.Protocol.Native.NativeGameCodec.Enabled && MaterialGiftResult(open,outcome) is {} material)
                     {
                         await Ack(material.Ack);
@@ -250,7 +272,11 @@ public static class LocalCommerceModule
                         await Ack(LocalCommercePackets.CashBought(cash.Commodities[i],(uint)i,(uint)(cash.Commodities.Length-1),cash.Lines[i].Ordinary?-1:0));
                     await Notice(53,LocalEntryPackets.AccountWallet(assets.Cera));
                     // 成品服：0/53 之后紧跟 0/524 积分变动（点券实际扣除额的 1%）。
-                    if(mileageBefore>=0&&assets.Mileage>mileageBefore)await Notice(524,LocalMileagePackets.Change(mileageBefore,assets.Mileage));
+                    if(mileageBefore>=0&&assets.Mileage>mileageBefore)
+                    {
+                        var (earned,daily)=await LocalMileageLedger.EarnAsync(context,assets.Mileage-mileageBefore,assets.Mileage,token);
+                        await Notice(524,LocalMileagePackets.Change(mileageBefore,assets.Mileage,earned,daily));
+                    }
                     // 145343:1296-1302,1366-1372. Send the committed stack count, then the list-1 snapshot.
                     bool stackUpdate=Serve100.Protocol.Native.NativeGameCodec.Enabled &&
                         cash.Lines is [{Ordinary:true,Commodity:105313,CouponTemplate:0}] && outcome.Grants is [{Location:0}];
@@ -320,9 +346,7 @@ public static class LocalCommerceModule
                     if(change.State!=0)await Mail();break;
                 default:throw new ProtocolException("Commerce wire command unsupported");
             }
-            if(!outcome.CompassInventory.IsDefaultOrEmpty)
-                await Notice(13,LocalWeiyangPackets.Inventory(outcome.CompassInventory.Select(t=>t.Core.ToArray()).ToArray()));
-            else if(!outcome.Grants.IsDefaultOrEmpty&&outcome.Grants.Any(grant=>grant.TemplateId==LocalWeiyangCompass.FirstFloor))
+            if(!outcome.Grants.IsDefaultOrEmpty&&outcome.Grants.Any(grant=>grant.TemplateId==LocalWeiyangCompass.FirstFloor))
                 await LocalWeiyangModule.InventoryAsync(context,packet.Sequence,false,token);
             return new("LocalCommerce"+outcome.Result);
             ValueTask Ack(byte[] body)=>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,opcode,packet.Sequence,body),token);

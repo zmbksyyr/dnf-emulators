@@ -13,6 +13,8 @@ public sealed record LocalDungeonSpecialRewardCountOutcome(long Day,byte Used,by
     // A separate view of the permanent weekly Oculus claim ledger. These are
     // display rows, not additions to the ordinary daily entitlement catalog.
     public ImmutableArray<LocalDungeonSpecialRewardCountRow> OculusRows {get;init;}=[];
+    /// <summary>流放者山脉三张终图，每周翻牌次数共用。</summary>
+    public ImmutableArray<LocalDungeonSpecialRewardCountRow> ExileRows {get;init;}=[];
     public LocalOculusEntryCounts? OculusEntryCounts {get;init;}
     public byte Remaining=>checked((byte)Math.Max(0,Limit-Used));
     public string Status=>"Current";
@@ -22,7 +24,7 @@ public sealed record LocalDungeonSpecialRewardCountOutcome(long Day,byte Used,by
 /// <summary>Read-only projection of the same committed free-card receipts, never another counter owner.</summary>
 public sealed class LocalDungeonSpecialRewardCountExecutor(ILocalAssetsStore store,
     ILocalDungeonSpecialRewardCatalog catalog,ICommandExecutor inner,TimeProvider? timeProvider=null,
-    ILocalOculusRewardCatalog? oculusRewards=null) : ICommandExecutor
+    ILocalOculusRewardCatalog? oculusRewards=null,LocalExileRules? exile=null) : ICommandExecutor
 {
     private readonly TimeProvider _time=timeProvider??TimeProvider.System;
     public async ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
@@ -34,7 +36,8 @@ public sealed class LocalDungeonSpecialRewardCountExecutor(ILocalAssetsStore sto
         var limits=catalog.DailyLimits;
         bool oculus=context.Snapshot.Get<LocalChannelState>()?.Kind==LocalChannelKind.Oculus;
         var weekly=oculus?oculusRewards?.Prepared??[]:[];
-        if(limits.IsEmpty&&weekly.IsEmpty&&!oculus)return new("LocalDungeonSpecialRewardCount",new LocalDungeonSpecialRewardCountOutcome(0,0,0));
+        var finals=exile?.Modes.Values.Where(mode=>mode.Rewards is not null).OrderBy(mode=>mode.Nodes[4].Id).ToArray()??[];
+        if(limits.IsEmpty&&weekly.IsEmpty&&!oculus&&finals.Length==0)return new("LocalDungeonSpecialRewardCount",new LocalDungeonSpecialRewardCountOutcome(0,0,0));
         if(limits.Length>LocalDungeonSpecialRewardRules.MaximumCounterDungeons||limits.Select(row=>row.Dungeon).Distinct().Count()!=limits.Length
             ||limits.Any(row=>!LocalDungeonSpecialRewardRules.Supported(row.Dungeon)
                 ||LocalDungeonSpecialRewardRules.CounterDungeon(row.Dungeon)!=row.Dungeon||row.Limit is 0 or >32))
@@ -53,6 +56,8 @@ public sealed class LocalDungeonSpecialRewardCountExecutor(ILocalAssetsStore sto
         var oculusRows=weekly.OrderBy(row=>row.DungeonId).Select(row=>new LocalDungeonSpecialRewardCountRow(row.DungeonId,used,row.Limit)).ToImmutableArray();
         var first=rows.IsEmpty?new LocalDungeonSpecialRewardCountRow(0,0,0):rows[0];
         return new("LocalDungeonSpecialRewardCount",new LocalDungeonSpecialRewardCountOutcome(day,first.Used,first.Limit)
-            {Rows=rows,OculusRows=oculusRows,OculusEntryCounts=oculus?LocalOculusEntryRules.Read(assets,now):null});
+            {ExileRows=finals.Select(mode=>new LocalDungeonSpecialRewardCountRow(mode.Nodes[4].Id,
+                LocalExileRewardRules.CardUsed(assets,now),mode.Rewards!.CardLimit)).ToImmutableArray(),
+             Rows=rows,OculusRows=oculusRows,OculusEntryCounts=oculus?LocalOculusEntryRules.Read(assets,now):null});
     }
 }

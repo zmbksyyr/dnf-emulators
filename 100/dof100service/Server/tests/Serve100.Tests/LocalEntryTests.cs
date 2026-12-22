@@ -1176,13 +1176,13 @@ internal static partial class LocalEntryTests
         await Send(socket,143,Bootstrap,++sequence);Check.Bytes([1,0],(await ReadExpected(socket,1,143,sequence)).Body);
         await Send(socket,120,[],++sequence);Check.Bytes([0,0],(await ReadExpected(socket,1,120,sequence)).Body);
     }
-    private static async Task ReadInitialization(Socket socket,ushort sequence,ushort id,ushort x=450,ushort y=234,ushort ackOpcode=120)
+    private static async Task ReadInitialization(Socket socket,ushort sequence,ushort id,ushort x=450,ushort y=234,ushort ackOpcode=120,byte equipmentSlotMask=0)
     {
         Check.Bytes(ackOpcode==143?[1,0]:[0,0],(await ReadExpected(socket,1,ackOpcode,sequence)).Body);
         var flags=await ReadExpected(socket,0,LocalEntryPackets.SceneIndexInitializeOpcode,sequence);
         Check.Equal(19,flags.Raw.Length);Check.Bytes([0,0,0],flags.Body);
         var mode0=await ReadExpected(socket,0,2,sequence);Check.Equal((byte)100,mode0.Body[^15]);AssertEmptyActorBody(mode0.Body,0,id);
-        var mode1=await ReadExpected(socket,0,2,sequence);AssertEmptyActorBody(mode1.Body,1,id,hp:100,mp:80);
+        var mode1=await ReadExpected(socket,0,2,sequence);AssertEmptyActorBody(mode1.Body,1,id,hp:100,mp:80,equipmentSlotMask:equipmentSlotMask);
         Check.Equal(92U,BinaryPrimitives.ReadUInt32LittleEndian(mode1.Body.AsSpan(31)));Check.Equal(100U,BinaryPrimitives.ReadUInt32LittleEndian(mode1.Body.AsSpan(35)));
         var complete=await ReadExpected(socket,0,LocalEntryPackets.SceneCompleteOpcode,sequence);Check.Equal(16,complete.Raw.Length);Check.Bytes([],complete.Body);
         var display=await ReadExpected(socket,0,LocalEntryPackets.ActorDisplayOpcode,sequence);Check.Equal(26,display.Raw.Length);Check.Equal(id,ReadActorRemove(display.Body));

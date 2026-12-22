@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Serve100.Infrastructure.Storage;
 
 namespace Serve100.Host;
 
@@ -140,7 +141,7 @@ internal static partial class GmNativeCharacter
 
     private static object Mercenary(Store s)
     {
-        var doc=s.Document("adventure_mercenary",true);
+        var doc=AdventureDocument.Effective(s.Document("adventure_arad",true),s.Document("adventure_mercenary",true));
         return new
         {
             s.AccountId,s.CharacterId,capsules=(int?)doc["Capsules"]??0,goldRecruits=(int?)doc["GoldRecruits"]??0,

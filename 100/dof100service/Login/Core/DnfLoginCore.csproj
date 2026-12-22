@@ -32,6 +32,7 @@
     <Compile Include="..\..\Console\src\MiniLauncher\NpkIndexCache.cs" Link="MiniLauncher\NpkIndexCache.cs" />
     <Compile Include="..\..\Console\src\MiniLauncher\NativeNotify.cs" Link="MiniLauncher\NativeNotify.cs" />
     <Compile Include="..\..\Console\src\MiniLauncher\NativeNotifyPayload.cs" Link="MiniLauncher\NativeNotifyPayload.cs" />
+    <Compile Include="..\..\Console\src\MiniLauncher\DebugPlugin.cs" Link="MiniLauncher\DebugPlugin.cs" />
     <EmbeddedResource Include="..\..\Console\src\MiniLauncher\native-notify-blocks.bin" Link="MiniLauncher\native-notify-blocks.bin" LogicalName="MiniLauncher.NativeNotify.Blocks.bin" />
   </ItemGroup>
 </Project>

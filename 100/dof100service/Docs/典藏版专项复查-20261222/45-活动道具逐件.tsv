@@ -1,0 +1,219 @@
+﻿事件ID	典藏控制名	本地管理名	道具	类型	事件种类	动作	城镇可用结构	普通定义	探针专项	货架可见	典藏任务奖励
+129			10318048	waste	1	event action	1	1		0	—
+129			10318049	waste	2	event action	1	1		0	—
+138			10315529	waste	1	event action	1	1		0	—
+143	袖珍罐碎片不要扔	裂缝注视者快车道	10318050	waste	1	event action	1	1		0	—
+143	袖珍罐碎片不要扔	裂缝注视者快车道	10318051	waste	1	event action	1	1		0	—
+143	袖珍罐碎片不要扔	裂缝注视者快车道	10318052	waste	1	event action	1	1		0	—
+143	袖珍罐碎片不要扔	裂缝注视者快车道	10318053	waste	1	event action	1	1		0	—
+143	袖珍罐碎片不要扔	裂缝注视者快车道	10318054	waste	2	event action	1	1		0	—
+143	袖珍罐碎片不要扔	裂缝注视者快车道	10318055	waste	2	event action	1	1		0	—
+143	袖珍罐碎片不要扔	裂缝注视者快车道	10318056	waste	2	event action	1	1		0	—
+143	袖珍罐碎片不要扔	裂缝注视者快车道	10318057	waste	2	event action	1	1		0	—
+143	袖珍罐碎片不要扔	裂缝注视者快车道	10320672	waste	1	event action	1	1		0	—
+143	袖珍罐碎片不要扔	裂缝注视者快车道	10320673	waste	1	event action	1	1		0	—
+143	袖珍罐碎片不要扔	裂缝注视者快车道	10320674	waste	1	event action	1	1		0	—
+143	袖珍罐碎片不要扔	裂缝注视者快车道	10320675	waste	1	event action	1	1		0	—
+143	袖珍罐碎片不要扔	裂缝注视者快车道	10321539	waste	1	event action	1	1		0	—
+143	袖珍罐碎片不要扔	裂缝注视者快车道	10321540	waste	1	event action	1	1		0	—
+143	袖珍罐碎片不要扔	裂缝注视者快车道	10321541	waste	1	event action	1	1		0	—
+143	袖珍罐碎片不要扔	裂缝注视者快车道	10321542	waste	1	event action	1	1		0	—
+216			10315263	waste	1	event action	1	1		0	—
+295			10315534	waste	0	event action	1	1		0	—
+312			10319317	waste	0	event action	1	1		0	—
+312			10319318	waste	1	event action	1	1		0	—
+312			10319321	waste	2	event action	1	1		0	—
+312			10319322	waste	3	event action	1	1		0	—
+312			10319323	waste	4	event action	1	1		0	—
+331			10303011	waste	0	event action	0	1		0	—
+331			10303012	waste	1	event action	0	1		0	—
+336			10313944	waste	1	event action	1	1		0	—
+368	升级加速作战		10316669	waste	1	event action	1	1		0	—
+368	升级加速作战		10316670	waste	1	event action	1	1		0	—
+368	升级加速作战		10316671	waste	1	event action	1	1		0	—
+368	升级加速作战		10316672	waste	1	event action	1	1		0	—
+368	升级加速作战		10316673	waste	1	event action	1	1		0	—
+368	升级加速作战		10319948	waste	1	event action	1	1		0	—
+368	升级加速作战		10319949	waste	1	event action	1	1		0	—
+368	升级加速作战		10319950	waste	1	event action	1	1		0	—
+368	升级加速作战		10319951	waste	1	event action	1	1		0	—
+368	升级加速作战		10319952	waste	1	event action	1	1		0	—
+368	升级加速作战		10319953	waste	1	event action	1	1		0	—
+385			10312865	waste	2	event action	1	1		0	—
+385			10312866	waste	1	event action	1	1		0	—
+385			10312867	waste	2	event action	1	1		0	—
+385			10312868	waste	1	event action	1	1		0	—
+387		周末/每周累计在线站街	10314076	waste	1	event action	1	1		0	—
+387		周末/每周累计在线站街	10314134	waste	2	event action	1	1		0	—
+387		周末/每周累计在线站街	10314135	waste	3	event action	1	1		0	—
+387		周末/每周累计在线站街	10314136	waste	4	event action	1	1		0	—
+387		周末/每周累计在线站街	10314137	waste	5	event action	1	1		0	—
+387		周末/每周累计在线站街	10314138	waste	6	event action	1	1		0	—
+387		周末/每周累计在线站街	10314139	waste	7	event action	1	1		0	—
+387		周末/每周累计在线站街	10314140	waste	8	event action	1	1		0	—
+387		周末/每周累计在线站街	10314894	waste	1	event action	1	1		0	—
+387		周末/每周累计在线站街	10314895	waste	2	event action	1	1		0	—
+387		周末/每周累计在线站街	10314896	waste	3	event action	1	1		0	—
+387		周末/每周累计在线站街	10314897	waste	4	event action	1	1		0	—
+387		周末/每周累计在线站街	10314898	waste	5	event action	1	1		0	—
+387		周末/每周累计在线站街	10314899	waste	6	event action	1	1		0	—
+387		周末/每周累计在线站街	10314900	waste	7	event action	1	1		0	—
+387		周末/每周累计在线站街	10321531	waste	1	event action	1	1		0	—
+387		周末/每周累计在线站街	10321532	waste	2	event action	1	1		0	—
+387		周末/每周累计在线站街	10321533	waste	3	event action	1	1		0	—
+387		周末/每周累计在线站街	10321534	waste	4	event action	1	1		0	—
+387		周末/每周累计在线站街	10321535	waste	5	event action	1	1		0	—
+387		周末/每周累计在线站街	10321536	waste	6	event action	1	1		0	—
+387		周末/每周累计在线站街	10321537	waste	7	event action	1	1		0	—
+388			10314837	waste	15	event action	1	1		0	—
+388			10314838	waste	11	event action	1	1		0	—
+388			10315003	waste	15	event action	1	1		0	—
+388			10315004	waste	11	event action	1	1		0	—
+388			10315307	waste	15	event action	1	1		0	—
+388			10315308	waste	11	event action	1	1		0	—
+388			10315920	waste	15	event action	1	1		0	—
+388			10315921	waste	11	event action	1	1		0	—
+388			10316407	waste	15	event action	1	1		0	—
+388			10316408	waste	11	event action	1	1		0	—
+388			10317064	waste	15	event action	1	1		0	—
+388			10317065	waste	11	event action	1	1		0	—
+388			10318027	waste	15	event action	1	1		0	—
+388			10318028	waste	11	event action	1	1		0	—
+388			10318682	waste	15	event action	1	1		0	—
+388			10318683	waste	11	event action	1	1		0	—
+388			10319557	waste	15	event action	1	1		0	—
+388			10319558	waste	11	event action	1	1		0	—
+388			10319768	waste	15	event action	1	1		0	—
+388			10319769	waste	11	event action	1	1		0	—
+388			10320025	waste	15	event action	1	1		0	—
+388			10320026	waste	11	event action	1	1		0	—
+388			10321180	waste	15	event action	1	1		0	—
+388			10321181	waste	11	event action	1	1		0	—
+389	与土罐携手·阿拉德流浪之旅		10314835	waste	1	event action	1	1		0	—
+392			10315099	waste	1	event action	1	1		0	—
+392			10315100	waste	1	event action	1	1		0	—
+392			10315101	waste	1	event action	1	1		0	—
+392			10315102	waste	1	event action	1	1		0	—
+392			10315103	waste	2	event action	1	1		0	—
+396			10315533	waste	0	event action	1	1		0	—
+399			10316026	waste	1	event action	1	1		0	—
+436			10315561	waste	1	event action	1	1		0	—
+437			10315581	waste	1	event action	1	1		0	—
+437			10315582	waste	2	event action	1	1		0	—
+438			10318915	waste	1	event action	1	1		0	—
+440			10316250	waste	1	event action	1	1		0	—
+440			10316251	waste	1	event action	1	1		0	—
+475			10321034	waste	4	event action	0	1		0	—
+500			10317331	waste	1	event action	1	1		0	—
+501			10317321	waste	1	event action	1	1		0	—
+502			10317330	waste	1	event action	1	1		0	—
+503			10317367	waste	1	event action	1	1		0	—
+504			10317942	waste	1	event action	1	1		0	—
+506			10319659	waste	100	event action	1	1		0	—
+506			10319660	waste	200	event action	1	1		0	—
+506			10319661	waste	300	event action	1	1		0	—
+506			10319662	waste	400	event action	1	1		0	—
+506			10320913	waste	500	event action	1	1		0	—
+506			10321014	waste	50	event action	1	1		1	—
+508			10321114	waste	20	event action	1	1		0	—
+508			10321115	waste	30	event action	1	1		0	—
+508			10321116	waste	50	event action	1	1		0	—
+601	像素勇士大创造		10317943	waste	1	event action	1	1		0	—
+601	像素勇士大创造		10317944	waste	1	event action	1	1		0	—
+601	像素勇士大创造		10317945	waste	1	event action	1	1		0	—
+601	像素勇士大创造		10317946	waste	2	event action	1	1		0	—
+601	像素勇士大创造		10317947	waste	2	event action	1	1		0	—
+601	像素勇士大创造		10317948	waste	2	event action	1	1		0	—
+601	像素勇士大创造		10317949	waste	2	event action	1	1		0	—
+601	像素勇士大创造		10317950	waste	2	event action	1	1		0	—
+601	像素勇士大创造		10317951	waste	2	event action	1	1		0	—
+601	像素勇士大创造		10317952	waste	3	event action	1	1		0	—
+601	像素勇士大创造		10317953	waste	3	event action	1	1		0	—
+601	像素勇士大创造		10317954	waste	3	event action	1	1		0	—
+601	像素勇士大创造		10317955	waste	3	event action	1	1		0	—
+601	像素勇士大创造		10317956	waste	3	event action	1	1		0	—
+601	像素勇士大创造		10317957	waste	3	event action	1	1		0	—
+601	像素勇士大创造		10317958	waste	3	event action	1	1		0	—
+601	像素勇士大创造		10317959	waste	3	event action	1	1		0	—
+601	像素勇士大创造		10317960	waste	3	event action	1	1		0	—
+601	像素勇士大创造		10317961	waste	3	event action	1	1		0	—
+601	像素勇士大创造		10317962	waste	3	event action	1	1		0	—
+601	像素勇士大创造		10317963	waste	3	event action	1	1		0	—
+601	像素勇士大创造		10317964	waste	3	event action	1	1		0	—
+601	像素勇士大创造		10317965	waste	3	event action	1	1		0	—
+601	像素勇士大创造		10317966	waste	3	event action	1	1		0	—
+601	像素勇士大创造		10317967	waste	3	event action	1	1		0	—
+601	像素勇士大创造		10317968	waste	2	event action	1	1		0	—
+601	像素勇士大创造		10317969	waste	2	event action	1	1		0	—
+601	像素勇士大创造		490708271	waste	2	event action	1	1		0	—
+601	像素勇士大创造		490708272	waste	2	event action	1	1		0	—
+601	像素勇士大创造		490708273	waste	2	event action	1	1		0	—
+601	像素勇士大创造		490708275	waste	3	event action	1	1		0	—
+601	像素勇士大创造		490708276	waste	3	event action	1	1		0	—
+601	像素勇士大创造		490708277	waste	3	event action	1	1		0	—
+601	像素勇士大创造		490708278	waste	3	event action	1	1		0	—
+601	像素勇士大创造		490708279	waste	3	event action	1	1		0	—
+601	像素勇士大创造		490708280	waste	3	event action	1	1		0	—
+601	像素勇士大创造		490708281	waste	3	event action	1	1		0	—
+601	像素勇士大创造		490708282	waste	3	event action	1	1		0	—
+601	像素勇士大创造		490708283	waste	3	event action	1	1		0	—
+601	像素勇士大创造		490708284	waste	3	event action	1	1		0	—
+601	像素勇士大创造		490708285	waste	3	event action	1	1		0	—
+601	像素勇士大创造		490708286	waste	3	event action	1	1		0	—
+601	像素勇士大创造		490708287	waste	3	event action	1	1		0	—
+601	像素勇士大创造		490708288	waste	3	event action	1	1		0	—
+601	像素勇士大创造		490708289	waste	3	event action	1	1		0	—
+601	像素勇士大创造		490708290	waste	3	event action	1	1		0	—
+602			10318380	waste	1	event action	1	1		0	—
+602			10318381	waste	2	event action	1	1		0	—
+603			10319654	waste	1	event action	1	1		0	—
+603			10319655	waste	1	event action	1	1		0	—
+604			10320463	waste	1	event action	1	1		0	—
+604			10320464	waste	2	event action	1	1		0	—
+605			10319638	waste	1	event action	1	1		0	—
+605			10319639	waste	1	event action	1	1		0	—
+605			10319640	waste	1	event action	1	1		0	—
+605			10319641	waste	2	event action	1	1		0	—
+802			490709336	waste	3	event action	0	1		0	—
+802			490709337	waste	2	event action	0	1		0	—
+802			490709338	waste	2	event action	0	1		0	—
+802			490709339	waste	2	event action	0	1		0	—
+2427			10304302	waste	1	event action	1	1		0	—
+2427			10304303	waste	1	event action	1	1		0	—
+2427			10304304	waste	1	event action	1	1		0	—
+2427			10304305	waste	1	event action	1	1		0	—
+2427			10304306	waste	2	event action	1	1		0	—
+2504			10310825	waste	1	event action	1	1		0	—
+2532			10321521	waste	2	event action	1	1		0	—
+2532			10321523	waste	1	event action	1	1		0	—
+2532			10321524	waste	1	event action	1	1		0	—
+2532			10321525	waste	1	event action	1	1		0	—
+2557	飞空艇传说		490022039	waste	2	event action	1	1		0	—
+2557	飞空艇传说		490022061	waste	1	event action	1	1		0	—
+2557	飞空艇传说		490022553	waste	1	event action	1	1		0	—
+2557	飞空艇传说		490022554	waste	1	event action	1	1		0	—
+2557	飞空艇传说		490022555	waste	1	event action	1	1		0	—
+2557	飞空艇传说		490022556	waste	2	event action	1	1		0	—
+2557	飞空艇传说		490023034	waste	3	event action	1	1		0	—
+2585		机智的畅玩探索	490023625	waste	1	event action	1	1		0	—
+2585		机智的畅玩探索	490023626	waste	1	event action	1	1		0	—
+2585		机智的畅玩探索	490023627	waste	1	event action	1	1		0	—
+2585		机智的畅玩探索	490023628	waste	1	event action	1	1		0	—
+2585		机智的畅玩探索	490023691	waste	2	event action	1	1		0	—
+2585		机智的畅玩探索	490023692	waste	2	event action	1	1		0	—
+2585		机智的畅玩探索	490023693	waste	2	event action	1	1		0	—
+2585		机智的畅玩探索	490023694	waste	2	event action	1	1		0	—
+2585		机智的畅玩探索	490023696	waste	2	event action	1	1		0	—
+2599			490709460	waste	1	event action	1	1		0	—
+2599			490709461	waste	2	event action	1	1		0	—
+4161			10319083	waste	0	event action	1	1		0	—
+4161			10319084	waste	1	event action	1	1		0	—
+4161			10319085	waste	2	event action	1	1		0	—
+4162			10319256	waste	0	event action	1	1		0	—
+4162			10319257	waste	1	event action	1	1		0	—
+4162			10319258	waste	2	event action	1	1		0	—
+4164			10319086	waste	1	event action	1	1		0	—
+4170		地下城采矿大亨	490023726	waste	1	event action	1	1	Mining	0	—
+4170		地下城采矿大亨	490023727	waste	1	event action	1	1	Mining	0	—
+4170		地下城采矿大亨	490023728	waste	1	event action	1	1	Mining	0	—
+4170		地下城采矿大亨	490023729	waste	1	event action	1	1	Mining	0	—

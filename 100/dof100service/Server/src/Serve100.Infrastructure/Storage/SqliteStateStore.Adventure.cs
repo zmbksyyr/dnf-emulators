@@ -68,7 +68,8 @@ public sealed partial class SqliteStateStore : ILocalAdventureStore
 
     private sealed record Purchase(int Shop,uint Template,uint Count);
     private sealed record Selection(byte Job,byte Branch,long CharacterId);
-    private sealed record Expedition(uint Honor,uint Valor,uint ConsecutiveLoginDays,Purchase[]? Purchases,Selection[]? BookSelections,JsonElement Month);
+    private sealed record Expedition(uint Honor,uint Valor,uint ConsecutiveLoginDays,Purchase[]? Purchases,Selection[]? BookSelections,JsonElement Month,
+        long CountedExperience=0,long ValorRemainder=0);
     private static long AdventureUid(Db sql,string account)=>
         sql.Value("SELECT native_id FROM s9a1_accounts WHERE local_key=@p0",account) as long? ??throw new LocalEntryLeaseException();
     private static string? AdventureDoc(Db sql,long uid,string domain)=>
@@ -83,12 +84,10 @@ public sealed partial class SqliteStateStore : ILocalAdventureStore
             r=>new {Name=r.GetString(0),Created=r.GetInt64(1),Experience=r.GetInt64(2)},uid).SingleOrDefault();
         long capsule=(long?)sql.Value("SELECT experience FROM native_adventure_growth_capsule WHERE account_id=@p0",uid)??0;
         string? json=AdventureDoc(sql,uid,MercenaryDomain);
-        var state=json==null?new LocalMercenaryState():JsonSerializer.Deserialize<LocalMercenaryState>(json)
-            ??throw new InvalidDataException("Invalid mercenary save");
-        if(state.Normal is null)state=state with {Normal=new()};
         string? aradJson=AdventureDoc(sql,uid,AradDomain);
-        var arad=aradJson==null?new LocalAdventureArad():JsonSerializer.Deserialize<LocalAdventureArad>(aradJson)
-            ??throw new InvalidDataException("Invalid adventure trait save");
+        var document=AradDocument(aradJson,json);
+        var state=document.Deserialize<LocalMercenaryState>()??throw new InvalidDataException("Invalid mercenary save");
+        var arad=document.Deserialize<LocalAdventureArad>()??throw new InvalidDataException("Invalid adventure trait save");
         arad=LocalAdventureArad.Normalize(arad);
         string? expeditionJson=AdventureDoc(sql,uid,ExpeditionDomain);
         var expedition=JsonSerializer.Deserialize<Expedition>(expeditionJson??"{}")
@@ -115,25 +114,130 @@ public sealed partial class SqliteStateStore : ILocalAdventureStore
             }
             if(purchases.Count<255)purchases[entry.Template]=entry.Count;
         }
+        int purchaseMonth=expedition.Month.ValueKind==JsonValueKind.Number&&expedition.Month.TryGetInt32(out int stored)?stored:0;
         if(state is {Month:0,Bought:>0}&&expedition.Month.ValueKind==JsonValueKind.Number
             &&expedition.Month.TryGetInt32(out int month)&&month is >=200001 and <=999912&&month%100 is >=1 and <=12)
             state=state with {Month=month};
+        long experience=Math.Max(0,row?.Experience??0);
+        var (valor,remainder)=LocalAdventureShop.Accrue(expedition.Valor,expedition.ValorRemainder,expedition.CountedExperience,experience);
         return fallback with
         {
             Name=string.IsNullOrWhiteSpace(row?.Name)?fallback.Name:row.Name,
             Created=row?.Created is >0 and <=uint.MaxValue?(uint)row.Created:fallback.Created,
-            Experience=Math.Max(0,row?.Experience??0),CapsuleExperience=(ulong)Math.Max(0,capsule),Mercenary=state,
+            Experience=experience,CapsuleExperience=(ulong)Math.Max(0,capsule),Mercenary=state,
             Version=Version(uid,json)+Version(uid,expeditionJson)+Version(uid,aradJson),Arad=arad,
-            Characters=characters,Selections=choices.ToImmutable(),Purchases=purchases.ToImmutable(),
-            Honor=Math.Min(9999,expedition.Honor),Valor=Math.Min(250,expedition.Valor),Days=expedition.ConsecutiveLoginDays
+            Characters=characters,Selections=choices.ToImmutable(),Purchases=purchases.ToImmutable(),PurchaseMonth=purchaseMonth,
+            Honor=Math.Min(9999,expedition.Honor),Valor=valor,ValorRemainder=remainder,Days=expedition.ConsecutiveLoginDays
         };
+    }
+
+    private static System.Text.Json.Nodes.JsonObject AradDocument(string? arad,string? mercenary)=>
+        AdventureDocument.Effective(AdventureDocument.Parse(arad),mercenary==null?null:AdventureDocument.Parse(mercenary));
+
+    private static void WriteAdventureDoc(Db sql,long uid,string domain,string json)
+    {
+        sql.Execute("""
+            INSERT INTO native_account_doc(account_id,domain,payload,updated_utc)
+            VALUES(@p0,@p1,@p2,@p3)
+            ON CONFLICT(account_id,domain) DO UPDATE SET payload=excluded.payload,updated_utc=excluded.updated_utc
+            """,uid,domain,json,DateTimeOffset.UtcNow.ToString("O"));
+        if(AdventureDoc(sql,uid,domain)!=json)throw new InvalidDataException("Adventure write was not retained: "+domain);
+    }
+
+    // 登录时补齐远征文档：连续登录天数（LastLoginDay 是日序号）、骁勇结晶累计、当日远征属性。其他字段原样保留。
+    public async Task<bool> ObserveAdventureAsync(LocalAccountSnapshot account,DateTimeOffset now,CancellationToken token)
+    {
+        try
+        {
+            using var db=await OpenAssetsDatabase(token);
+            if(db is not NativeStorageSql.PlayersConnection)return false;
+            using var tx=db.BeginTransaction();
+            var current=await ReadLocalSnapshot(db,tx,token);
+            FenceAssets(current,account);
+            var sql=new Db(db,tx);
+            long uid=AdventureUid(sql,current.Account);
+            string? before=AdventureDoc(sql,uid,ExpeditionDomain);
+            var doc=AdventureDocument.Parse(before);
+            var day=LocalAdventureRotation.Day(now);
+            long Number(string name)=>doc[name] is System.Text.Json.Nodes.JsonValue value&&value.TryGetValue(out long n)?n:0;
+            bool changed=false;
+            void Set(string name,long value)
+            {
+                if(doc[name] is not null&&Number(name)==value)return;
+                doc[name]=value;changed=true;
+            }
+            if(before==null)
+            {
+                doc["Honor"]=0;doc["Dispatches"]=new System.Text.Json.Nodes.JsonArray();
+                doc["Month"]=day.Year*100+day.Month;doc["Purchases"]=new System.Text.Json.Nodes.JsonArray();doc["BookSelections"]=null;
+            }
+            long last=Number("LastLoginDay");
+            // 存档时间比本机时钟新时不动登录天数。
+            if(last<day.DayNumber)
+            {
+                Set("ConsecutiveLoginDays",last==day.DayNumber-1?Math.Clamp(Number("ConsecutiveLoginDays"),0,int.MaxValue-1)+1:1);
+                Set("LastLoginDay",day.DayNumber);
+            }
+            long experience=Math.Max(0,sql.Value("SELECT experience FROM native_adventure_account WHERE account_id=@p0",uid) as long? ??0);
+            var (valor,remainder)=LocalAdventureShop.Accrue((uint)Math.Clamp(Number("Valor"),0,uint.MaxValue),Number("ValorRemainder"),
+                Number("CountedExperience"),experience);
+            Set("Valor",valor);Set("ValorRemainder",remainder);Set("CountedExperience",Math.Max(experience,Number("CountedExperience")));
+            if(Number("RotationDay")!=LocalAdventureRotation.DayKey(day))
+            {
+                Set("RotationDay",LocalAdventureRotation.DayKey(day));
+                doc["Rotation"]=new System.Text.Json.Nodes.JsonArray([..LocalAdventureRotation.Expedition(day).Select((attributes,i)=>
+                    new System.Text.Json.Nodes.JsonObject{["Area"]=i+1,["Attributes"]=Convert.ToBase64String(attributes)})]);
+            }
+            if(!changed)return false;
+            doc["Observed"]=now.ToUnixTimeSeconds();
+            WriteAdventureDoc(sql,uid,ExpeditionDomain,doc.ToJsonString());
+            token.ThrowIfCancellationRequested();
+            tx.Commit();
+            return true;
+        }
+        catch(SqliteException ex){throw new LocalEntryPersistenceException("AdventureObserve",ex);}
+        catch(Exception ex) when(ex is JsonException or InvalidOperationException){throw new InvalidDataException("Malformed adventure save",ex);}
+    }
+
+    // 角色收藏簿：每个 (职业,转职) 最多登记一名本账号角色，写在远征文档的 BookSelections，其他字段原样保留。
+    public async Task<bool> WriteAdventureBookSelectionAsync(LocalAccountSnapshot account,byte job,byte branch,uint? character,
+        CancellationToken token)
+    {
+        try
+        {
+            using var db=await OpenAssetsDatabase(token);
+            if(db is not NativeStorageSql.PlayersConnection)return false;
+            using var tx=db.BeginTransaction();
+            var current=await ReadLocalSnapshot(db,tx,token);
+            FenceAssets(current,account);
+            var sql=new Db(db,tx);
+            long uid=AdventureUid(sql,current.Account);
+            if(character is {} id&&sql.Value("SELECT count(*) FROM character WHERE id=@p0 AND account_id=@p1",(long)id,uid) is not >0L)
+                return false;
+            var doc=System.Text.Json.Nodes.JsonNode.Parse(AdventureDoc(sql,uid,ExpeditionDomain)??"{}") as System.Text.Json.Nodes.JsonObject
+                ??throw new InvalidDataException("Invalid expedition save");
+            var rows=new System.Text.Json.Nodes.JsonArray();
+            if(doc["BookSelections"] is System.Text.Json.Nodes.JsonArray old)
+                foreach(var row in old)
+                    if(row is System.Text.Json.Nodes.JsonObject o&&!(o["Job"]?.GetValue<int>()==job&&o["Branch"]?.GetValue<int>()==branch))
+                        rows.Add(o.DeepClone());
+            if(character is {} add)rows.Add(new System.Text.Json.Nodes.JsonObject{["Job"]=job,["Branch"]=branch,["CharacterId"]=(long)add});
+            doc["BookSelections"]=rows.Count==0?null:rows;
+            WriteAdventureDoc(sql,uid,ExpeditionDomain,doc.ToJsonString());
+            token.ThrowIfCancellationRequested();
+            tx.Commit();
+            return true;
+        }
+        catch(SqliteException ex){throw new LocalEntryPersistenceException("AdventureBookSelection",ex);}
+        catch(JsonException ex){throw new InvalidDataException("Malformed adventure save",ex);}
     }
 
     public ValueTask<IPreparedLocalAssetsWrite> PrepareAdventureAsync(LocalAccountSnapshot account,
         LocalAssetsSnapshot before,LocalAdventurePlan plan,CancellationToken token)
     {
         if(_playersRoot==null||plan.Before.Version==null||plan.Assets.Gold>before.Gold
-            ||plan.Assets.Gold!=plan.Result.Gold||!LocalItemRules.SameAssets(plan.Assets with {Gold=before.Gold},before))
+            ||plan.Assets.Gold!=plan.Result.Gold
+            ||plan.Shop is null&&!LocalItemRules.SameAssets(plan.Assets with {Gold=before.Gold},before))
             throw new InvalidDataException("Invalid adventure wallet plan");
         return PrepareGameplayChangeCore(account,before,account.Selected!,plan.Assets,null,token,adventure:plan);
     }
@@ -145,23 +249,37 @@ public sealed partial class SqliteStateStore : ILocalAdventureStore
         if(Version(uid,AdventureDoc(sql,uid,MercenaryDomain))+Version(uid,AdventureDoc(sql,uid,ExpeditionDomain))
             +Version(uid,AdventureDoc(sql,uid,AradDomain))!=plan.Before.Version)
             throw new LocalEntryLeaseException();
-        if(plan.Arad is not null)
+        if(plan.Shop is {} shop)
         {
-            var aradJson=JsonSerializer.Serialize(plan.Arad);
-            sql.Execute("""
-                INSERT INTO native_account_doc(account_id,domain,payload,updated_utc)
-                VALUES(@p0,'adventure_arad',@p1,@p2)
-                ON CONFLICT(account_id,domain) DO UPDATE SET payload=excluded.payload,updated_utc=excluded.updated_utc
-                """,uid,aradJson,DateTimeOffset.UtcNow.ToString("O"));
-            if(AdventureDoc(sql,uid,AradDomain)!=aradJson)throw new InvalidDataException("Adventure trait write was not retained");
-            return;
+            // 商店购买：远征文档改 Valor/Honor/Purchases/Month 和骁勇累计两项，其他字段原样保留。
+            var doc=System.Text.Json.Nodes.JsonNode.Parse(AdventureDoc(sql,uid,ExpeditionDomain)??"{}") as System.Text.Json.Nodes.JsonObject
+                ??throw new InvalidDataException("Invalid expedition save");
+            var rows=new System.Text.Json.Nodes.JsonArray();
+            var shops=new Dictionary<uint,int>{[shop.Template]=shop.Shop};
+            // 同月的旧行：佣兵红宝石限购行由佣兵存档接管，原样保留；其余行只取商店号。
+            if(doc["Month"]?.GetValue<int>()==shop.Month&&doc["Purchases"] is System.Text.Json.Nodes.JsonArray old)
+                foreach(var row in old)
+                {
+                    if(row is not System.Text.Json.Nodes.JsonObject o||o["Template"]?.GetValue<long>() is not long t||t is <=0 or >uint.MaxValue)continue;
+                    if(t==LocalAdventureShop.Ruby){rows.Add(o.DeepClone());continue;}
+                    shops.TryAdd((uint)t,o["Shop"]?.GetValue<int>()??0);
+                }
+            foreach(var (template,count) in shop.Purchases.OrderBy(p=>p.Key))
+                rows.Add(new System.Text.Json.Nodes.JsonObject{["Shop"]=shops.GetValueOrDefault(template),
+                    ["Template"]=template,["Count"]=count});
+            doc["Valor"]=shop.Valor;doc["Honor"]=shop.Honor;doc["Month"]=shop.Month;doc["Purchases"]=rows;
+            // Valor 已按读档时的冒险团经验折算，折算位置要一起写回，否则下次会重复累计。
+            doc["ValorRemainder"]=plan.Before.ValorRemainder;
+            doc["CountedExperience"]=Math.Max(plan.Before.Experience,
+                doc["CountedExperience"] is System.Text.Json.Nodes.JsonValue counted&&counted.TryGetValue(out long done)?done:0);
+            WriteAdventureDoc(sql,uid,ExpeditionDomain,doc.ToJsonString());
+            if(shop.Shop!=3)return;
         }
-        var json=JsonSerializer.Serialize(plan.Result.State);
-        sql.Execute("""
-            INSERT INTO native_account_doc(account_id,domain,payload,updated_utc)
-            VALUES(@p0,'adventure_mercenary',@p1,@p2)
-            ON CONFLICT(account_id,domain) DO UPDATE SET payload=excluded.payload,updated_utc=excluded.updated_utc
-            """,uid,json,DateTimeOffset.UtcNow.ToString("O"));
-        if(AdventureDoc(sql,uid,MercenaryDomain)!=json)throw new InvalidDataException("Mercenary write was not retained");
+        var document=AradDocument(AdventureDoc(sql,uid,AradDomain),AdventureDoc(sql,uid,MercenaryDomain));
+        if(plan.Arad is not null)document["Traits"]=JsonSerializer.SerializeToNode(plan.Arad.Traits);
+        else
+            foreach(var (key,value) in JsonSerializer.SerializeToNode(plan.Result.State)!.AsObject())
+                if(key!="Traits")document[key]=value?.DeepClone();
+        WriteAdventureDoc(sql,uid,AradDomain,document.ToJsonString());
     }
 }

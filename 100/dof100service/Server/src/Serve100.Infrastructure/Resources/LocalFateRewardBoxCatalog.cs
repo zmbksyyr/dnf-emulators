@@ -11,7 +11,6 @@ namespace Serve100.Infrastructure.Resources;
 public sealed class LocalFateRewardBoxCatalog : ILocalFateRewardBoxCatalog
 {
     private const int Budget=1024*1024;
-    private const string Expiration="2030-11-11 06:00:00";
     // Matching native attach parser stores [trade] as1 and [account] as5; neither is a Raw119 binding byte.
     private const byte TradeAttachType=1;
     private readonly object _gate=new();
@@ -57,7 +56,8 @@ public sealed class LocalFateRewardBoxCatalog : ILocalFateRewardBoxCatalog
             (Source:490023507u,Reward:490023508u,Weight:10000u,Count:1u)})
         {
             string path=ItemPath(row.Source),text=source.ResolveText(row.Source,path);
-            var parsed=Item(source,row.Source,text,path,parent:true);
+            string expiration=exchange.PvfExpiration;
+            var parsed=Item(source,row.Source,text,path,expiration,parent:true);
             // Do not mint a second acquisition identity for an already-purchased or mailed source instance.
             Require(parsed==exchange.Offers[row.Source].Product,"Reward box source differs from its prepared exchange acquisition template");
             string booster=Block(text,"booster info");
@@ -68,7 +68,7 @@ public sealed class LocalFateRewardBoxCatalog : ILocalFateRewardBoxCatalog
             uint rawHide=Scalar(text,"hide booster info");
             Require(rawHide==1,"Reward box hide booster info differs from the source integer");int hide=(int)rawHide;
             string rewardPath=ItemPath(row.Reward),rewardText=source.ResolveText(row.Reward,rewardPath);
-            var reward=Item(source,row.Reward,rewardText,rewardPath,parent:false);
+            var reward=Item(source,row.Reward,rewardText,rewardPath,expiration,parent:false);
             byte attach=row.Reward==490023505? (byte)5:TradeAttachType;
             boxes.Add(row.Source,new(exchange.Offers[row.Source].Product,reward,row.Count,hide){RewardAttachType=attach});
             source.Semantic(row.Source,FormattableString.Invariant($"draw=1;reward={row.Reward};weight={row.Weight};count={row.Count};hide={hide};attach={attach};source-stack={parsed.StackLimit};reward-stack={reward.StackLimit};reward-bag={reward.FirstBagSlot}..{reward.LastBagSlot};kind=stackable;durability=0;min=1;jobs=65535;qualification=none"));
@@ -76,7 +76,7 @@ public sealed class LocalFateRewardBoxCatalog : ILocalFateRewardBoxCatalog
         return new(boxes.ToImmutable(),source.RuleHash(),ArchivedEventReactivated:true);
     }
 
-    private static LocalItemTemplate Item(Source source,uint id,string text,string path,bool parent)
+    private static LocalItemTemplate Item(Source source,uint id,string text,string path,string expiration,bool parent)
     {
         string[] common=["name","explain","flavor text","grade","rarity","usable job","attach type","minimum level",
             "icon","icon mark","stackable type","move wav","expiration date","item category","stack limit","weight","field image"];
@@ -97,7 +97,7 @@ public sealed class LocalFateRewardBoxCatalog : ILocalFateRewardBoxCatalog
             && Tokens(Block(text,"usable job")).SequenceEqual(new[]{"`[all]`"}) && Scalar(text,"minimum level")==1,
             "Reward acquisition type, ownership or qualification differs");
         string expiry=Section(text,"expiration date",optional:true);
-        Require(id==10319615?expiry.Length==0 && HeaderCount(text,"expiration date")==0:Quoted(expiry)==Expiration,
+        Require(id==10319615?expiry.Length==0 && HeaderCount(text,"expiration date")==0:Quoted(expiry)==expiration,
             "Reward acquisition static source expiration differs");
         string stack=Section(text,"stack limit",optional:true);
         Require(stack.Length>0 || HeaderCount(text,"stack limit")==0,"Present reward stack limit must contain a value");

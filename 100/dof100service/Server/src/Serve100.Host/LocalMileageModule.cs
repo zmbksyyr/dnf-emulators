@@ -64,11 +64,14 @@ public sealed class LocalMileageCatalog : ILocalMileageCatalog
 
 public static class LocalMileagePackets
 {
-    // 成品服抓包 20261217-145343：0/413 登录 = U8 0 | U32 余额 | U32 累计 | U32 本期（16B）；
-    // 0/524 变动 = U8 0 | U32 变动前 | U32 变动后 | U32 累计 | U32 本期（24B）。累计/本期暂无独立账目，按余额投影。
-    public static byte[] Login(long balance)=>new PacketWriter(16).U8(0).U32((uint)balance).U32((uint)balance).U32(0).Raw(new byte[3]).Bytes();
-    public static byte[] Change(long before,long after)
-        =>new PacketWriter(24).U8(0).U32((uint)before).U32((uint)after).U32((uint)after).U32(0).Raw(new byte[7]).Bytes();
+    // 成品服抓包 20261217-145343 / 20261222-012611：0/413 登录 = U8 0 | U32 余额 | U32 累计获得 | U32 当日获得（16B）；
+    // 0/524 变动 = U8 0 | U32 变动前 | U32 变动后 | U32 累计获得 | U32 当日获得（24B）。累计/当日见 LocalMileageLedger。
+    public static byte[] Login(long balance)=>Login(balance,balance,0);
+    public static byte[] Login(long balance,long earned,long daily)
+        =>new PacketWriter(16).U8(0).U32((uint)balance).U32((uint)earned).U32((uint)daily).Raw(new byte[3]).Bytes();
+    public static byte[] Change(long before,long after)=>Change(before,after,after,0);
+    public static byte[] Change(long before,long after,long earned,long daily)
+        =>new PacketWriter(24).U8(0).U32((uint)before).U32((uint)after).U32((uint)earned).U32((uint)daily).Raw(new byte[7]).Bytes();
 }
 
 public static class LocalMileageModule
@@ -111,8 +114,9 @@ public static class LocalMileageModule
         // A free mileage product refreshes the current balance (413). Only a debit emits 524.
         var delta=rows.Length==1?PurchaseDelta(outcome):null;
         for(int i=0;i<rows.Length;i++)await Send(1,64,LocalCommercePackets.CashBought(rows[i].Commodity,(uint)i,(uint)(rows.Length-1),-1));
-        if(outcome.Before==outcome.After)await Send(0,413,LocalMileagePackets.Login(outcome.After));
-        else await Send(0,524,LocalMileagePackets.Change(outcome.Before,outcome.After));
+        var (earned,daily)=await LocalMileageLedger.ReadAsync(context,outcome.After,token);
+        if(outcome.Before==outcome.After)await Send(0,413,LocalMileagePackets.Login(outcome.After,earned,daily));
+        else await Send(0,524,LocalMileagePackets.Change(outcome.Before,outcome.After,earned,daily));
         if(delta is not null && outcome.Assets is {} saved)
         {
             await Send(0,14,delta);
@@ -187,7 +191,8 @@ public static class LocalMileageModule
                 ?LocalAssetsPackets.OrdinaryBagDelta(null,[],[use.Slot])
                 :LocalAssetsPackets.OrdinaryBagDelta(null,[LocalAssetsModule.ItemView(remaining)],[]);
             await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,14,packet.Sequence,delta),token);
-            await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,524,packet.Sequence,LocalMileagePackets.Change(outcome.Before,outcome.After)),token);
+            var (earned,daily)=await LocalMileageLedger.ReadAsync(context,outcome.After,token);
+            await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,524,packet.Sequence,LocalMileagePackets.Change(outcome.Before,outcome.After,earned,daily)),token);
             return new("LocalMileageBagUsed",null);
         }
     }

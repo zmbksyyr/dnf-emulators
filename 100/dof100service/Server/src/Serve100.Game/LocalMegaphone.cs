@@ -2,7 +2,14 @@ using System.Collections.Immutable;
 
 namespace Serve100.Game;
 
-public sealed record LocalMegaphoneCommand(ushort Actor,ushort Slot,Guid InstanceId,ushort Sequence,byte Mode):SessionCommand;
+public readonly record struct LocalMegaphoneLink(uint Template,uint Quality,byte Reinforcement,ushort Durability)
+{
+    public bool Matches(LocalItemAsset item)=>item.Template.TemplateId==Template
+        &&(item.Template.Kind==LocalItemKind.Stackable||item.Attributes.QualitySeed==Quality
+            &&item.Attributes.Reinforcement==Reinforcement&&item.Attributes.Durability==Durability);
+}
+public sealed record LocalMegaphoneCommand(ushort Actor,ushort Slot,Guid InstanceId,ushort Sequence,byte Mode,
+    ImmutableArray<LocalMegaphoneLink> Links=default):SessionCommand;
 public sealed record LocalMegaphoneReceipt(ushort Actor,long Selection,ImmutableArray<ushort> Recent):IModuleState;
 public sealed record LocalMegaphoneDelivery(LocalMegaphoneReceipt Receipt,string Team,ImmutableHashSet<ushort> BlockedBy);
 
@@ -38,9 +45,15 @@ public static class LocalMegaphone
         if(row is null||row.InstanceId!=request.InstanceId||request.InstanceId==Guid.Empty
             ||row.Template.Kind!=LocalItemKind.Stackable||!Matches(request.Mode,row.Template.TemplateId)||actor.Level<row.Template.MinimumLevel)
             throw new InvalidDataException("Megaphone source changed");
+        if(!request.Links.IsDefaultOrEmpty)
+        {
+            var owned=LocalItemRules.All(before);
+            foreach(var link in request.Links)
+                if(!owned.Any(link.Matches))throw new InvalidDataException("Linked item changed");
+        }
         var after=LocalAssetMutations.PlanChange(account,before,[new(row.InstanceId,1,row)],[],new());
         var profile=await adventure.ReadAdventureAsync(account,false,token);
-        var blocked=await social.OwnersOfAsync(actor.Id,LocalSocialKind.Blacklist,token);
+        var blocked=await social.BlockedByAsync(actor.Id,token);
         if(recent.Length>=32)recent=recent.RemoveAt(0);
         return (after,new(new(actor.Id,selection,recent.Add(request.Sequence)),profile.Profile.Name,blocked.ToImmutableHashSet()));
     }

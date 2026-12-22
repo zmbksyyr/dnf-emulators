@@ -128,8 +128,10 @@ internal static class GiftOrdinaryAcquisitionTests
                 text+"[stack in account common item inventory]\n",text+"[packagable]\n1\n",text+"[create date]\n1\n",text+"[avatar type select]\n1\n",text+"[weekly delete item]\n9\n"})
                 Check.Throws<InvalidDataException>(()=>LocalPvfGiftItemTemplates.Parse(900101,false,altered,Hash));
         }
-        foreach(string type in new[]{"`[compass]` 0","`[random disguise]` 0","`[disguise]` 1","`[material]` 8"})
+        foreach(string type in new[]{"`[compass]` 0","`[random disguise]` 0","`[disguise]` 1","`[material]` 9","`[rune]` 0"})
             Check.Throws<InvalidDataException>(()=>LocalPvfGiftItemTemplates.Parse(900101,false,Definition(type),Hash));
+        // Material8 reaches the ordinary stack constructor (seal/cube family): material bag.
+        Check.Equal((ushort)121,LocalPvfGiftItemTemplates.Parse(900101,false,Definition("`[material]` 8"),Hash).FirstBagSlot);
         foreach(uint id in new uint[]{3033,3034,3035,3036})
             Check.Throws<InvalidDataException>(()=>LocalPvfGiftItemTemplates.Parse(id,false,Definition("`[material]` 4"),Hash));
         return Task.CompletedTask;

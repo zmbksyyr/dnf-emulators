@@ -32,6 +32,7 @@ internal static class MainlineHuntSelectorTests
     {
         yield return ("Mainline hunt selector minus5 retains exact ordinary difficulty and rejects other special selectors", ResourceContract);
         yield return ("Mainline hunt selector minus5 advances only matching ordinary monster deaths with frozen objective identity", DeathMatching);
+        yield return ("Hunt selector minus1 counts any ordinary monster without holding or releasing a room", AnyMonster);
         yield return ("Mainline events and quest drops distinguish actual difficulty from wildcard and normal-only rules", DifficultyMatching);
     }
 
@@ -58,7 +59,7 @@ internal static class MainlineHuntSelectorTests
         var q=LocalQuestCatalog.Parse(3462,Text);
         Check.Equal(LocalQuestKind.HuntMonster,q.Kind);Check.True(q.Data.SequenceEqual(new[]{159,-1,-5,53}));
         Check.Equal((byte)57,q.MinimumLevel);Check.True(q.Required.Single().SequenceEqual(new ushort[]{3461}));
-        foreach(int selector in new[]{-1,-2,-3,-4,-6,-11,0})
+        foreach(int selector in new[]{-2,-3,-4,-6,-11,0})
             Check.Throws<InvalidDataException>(()=>LocalQuestCatalog.Parse(3462,Text.Replace("159 -1 -5 53",$"159 -1 {selector} 53",StringComparison.Ordinal)));
         foreach(int difficulty in new[]{-2,5,6})
             Check.Throws<InvalidDataException>(()=>LocalQuestCatalog.Parse(3462,Text.Replace("159 -1 -5 53",$"159 {difficulty} -5 53",StringComparison.Ordinal)));
@@ -93,6 +94,29 @@ internal static class MainlineHuntSelectorTests
         Check.True(ReferenceEquals(exactCharacter,Advance(exactCharacter,exact,Death(code:69022))));
         var absent=c with {Gameplay=c.Gameplay with {Quests=LocalQuestState.Empty}};
         Check.True(ReferenceEquals(absent,Advance(absent,q,Death())));
+        return Task.CompletedTask;
+    }
+
+    private static Task AnyMonster()
+    {
+        var q=LocalQuestCatalog.Parse(3462,Text.Replace("159 -1 -5 53","159 -1 -1 53",StringComparison.Ordinal));
+        var c=Active(q);
+        foreach(int code in new[]{65314,69022,107000197})Check.Equal(52U,Remaining(Advance(c,q,Death(code:code))));
+        foreach(var evidence in new[]{Death(dungeon:158),Death(kind:2),Death(kind:3),Death(code:0),Death(code:-1)})
+            Check.True(ReferenceEquals(c,Advance(c,q,evidence)));
+        // A bounded kill count must never keep an emptied room or the settlement waiting.
+        var room=new LocalDungeonRoom(0,0,1,[new(65314,57,0)],0);
+        var run=LocalDungeonState.Empty with {Definition=new(159,57,0,0,0,room),Room=room};var catalog=new Catalog(q);
+        foreach(int selector in new[]{-1,-5})
+        {
+            var row=q with {Data=[159,-1,selector,53]};catalog=new(row);var actor=Active(row);
+            Check.True(!LocalQuestsRules.HasPendingMonsterKillInRoom(actor,catalog,run,room));
+            Check.True(!LocalQuestsRules.HasPendingRoomObjective(actor,catalog,run,room));
+            Check.True(!LocalQuestsRules.CompletesPendingMonsterKillInRoom(actor,catalog,run,room,65314));
+        }
+        var exact=q with {Data=[159,-1,65314,1]};
+        Check.True(LocalQuestsRules.HasPendingMonsterKillInRoom(Active(exact,1),new Catalog(exact),run,room));
+        Check.True(LocalQuestsRules.CompletesPendingMonsterKillInRoom(Active(exact,1),new Catalog(exact),run,room,65314));
         return Task.CompletedTask;
     }
 

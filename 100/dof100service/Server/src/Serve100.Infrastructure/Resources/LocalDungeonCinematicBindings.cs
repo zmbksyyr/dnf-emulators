@@ -41,9 +41,9 @@ internal sealed class LocalDungeonCinematicBindings(PvfResourceProvider resource
         string ending=resources.ReadText(_movies.Entries[400000065],Budget);
         // 03 issues CHANGE MAP. The last scene in 04 destroys monster 0
         // without SHOW DIE or REWARD. Do not accept generic combat instead.
-        if(Hash(action)!="523A09531D81965D29F44107DD7BFDE7D77FBFEB39EEE3E0B6236677E231E56A"
-            ||Hash(transition)!="DE5C7B4DB753796C007DFD91061E1E80E9FFC5EB0B833AD5B9D9421B60D18704"
-            ||Hash(ending)!="840E70CC0EF2A3E9D6F20CC86FA5374EED37CFEEF9920C5D5D8BDB7F0EB9C245")
+        if(!Serve100.Game.ResourcePins.Matches(Hash(action),"523A09531D81965D29F44107DD7BFDE7D77FBFEB39EEE3E0B6236677E231E56A","weiyang-movie-action")
+            ||!Serve100.Game.ResourcePins.Matches(Hash(transition),"DE5C7B4DB753796C007DFD91061E1E80E9FFC5EB0B833AD5B9D9421B60D18704","weiyang-movie-400000064")
+            ||!Serve100.Game.ResourcePins.Matches(Hash(ending),"840E70CC0EF2A3E9D6F20CC86FA5374EED37CFEEF9920C5D5D8BDB7F0EB9C245","weiyang-movie-400000065"))
             throw new InvalidDataException("Weiyang story movie transition or destruction changed");
         scene=scene with {Monsters=[new(407000676,definition.BasisLevel,3)]};
         scene=scene with {CinematicDestroys=Prepare(scene,false)};

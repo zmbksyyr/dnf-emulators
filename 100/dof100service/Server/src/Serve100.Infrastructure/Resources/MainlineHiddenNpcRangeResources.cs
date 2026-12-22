@@ -63,7 +63,7 @@ internal static class MainlineHiddenNpcRangeResources
         var expected=npc==100000091?RonSources:npc==100000374?GrandisSources
             :throw new InvalidDataException("Unconfirmed hidden NPC visibility target");
         if(found.Count!=expected.Count||expected.Any(row=>!found.TryGetValue(row.Key,out string? hash)
-            ||!row.Value.Equals(hash,StringComparison.OrdinalIgnoreCase)))
+            ||!ResourcePins.Matches(hash,row.Value,$"quest{row.Key}")))
             throw new InvalidDataException("Hidden NPC visibility sources are incomplete or changed");
         return Hash(string.Join("\n",found.OrderBy(row=>row.Key).Select(row=>$"{row.Key}:{row.Value}")));
     }
@@ -82,7 +82,7 @@ internal static class MainlineHiddenNpcRangeResources
         if(!ids.Contains((int)npc)||ids.Any(id=>id<=0)||sequence.Length%3!=0
             ||sequence.Chunk(3).Any(row=>row[0] is <=0 or >=30000||row[1] is <=0 or >=30000||row[2] is <=0 or >255
                 ||sources.ContainsKey((ushort)row[0])||sources.ContainsKey((ushort)row[1]))
-            ||!expected.Equals(npcHash,StringComparison.OrdinalIgnoreCase)||string.IsNullOrWhiteSpace(npcText)
+            ||!ResourcePins.Matches(npcHash,expected,$"npc{npc}")||string.IsNullOrWhiteSpace(npcText)
             ||Regex.IsMatch(npcText,@"^[ \t]*\[/?upgrade\]",RegexOptions.Multiline|RegexOptions.IgnoreCase|RegexOptions.CultureInvariant,Timeout))
             throw new InvalidDataException("Hidden NPC defaults, sequence or NPC script differs from confirmed visibility");
     }

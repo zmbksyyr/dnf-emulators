@@ -87,6 +87,12 @@ public sealed class LocalOzmaRewards(uint dungeon,string resourceHash,ImmutableA
 
 public static partial class LocalMailboxRules
 {
+    // CH78 failure returns the paid unit with the original deletion time, once per raid.
+    internal static LocalMailboxState ReturnGuideTicket(LocalCharacter actor,Guid instance,LocalAssetGrant ticket,DateTimeOffset now)
+        =>DeliverCore(actor.Id,actor.Gameplay.Mailbox,$"ozma-guide:refund:v1:{instance:N}",
+            new("奥兹玛攻坚战","攻坚门票返还","本次攻坚未完成，随信返还重入门票。",0,[ticket]),
+            checked((uint)now.ToUnixTimeSeconds()),false,true).Next;
+
     // Siroco equipment retains its initial seal. Challenge boxes use the PVF
     // weekly deletion day from the same timestamp as the committed delivery.
     internal static (LocalMailboxState Next,long MailId,bool Created) DeliverSiroco(ushort recipient,LocalMailboxState before,

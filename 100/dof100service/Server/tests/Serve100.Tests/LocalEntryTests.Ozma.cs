@@ -89,6 +89,11 @@ internal static partial class LocalEntryTests
         await Send(client,15,target,11);Check.Equal((byte)0,(await ReadExpected(client,1,15,11)).Body[0]);
         await Notices(0,23,24,2,578,583,570,572,584,574,2066,1615,1330);
         Check.True(owner.Snapshot.Get<LocalRaidState>()!.Timer!.Running);
+        await Send(client,825,search,27);
+        var listing=(await ReadExpected(client,0,743,27)).Body;
+        Check.Equal(1u,BitConverter.ToUInt32(listing,0));
+        Check.Equal(raid.Key,BitConverter.ToUInt32(listing,12));
+        Check.Bytes([7,2,0],listing[27..30]);
         await Send(client,15,BitConverter.GetBytes(400001554u),12);Check.Equal((byte)0,(await ReadExpected(client,1,15,12)).Body[0]);
         await Send(client,15,new byte[4],13);Check.Equal((byte)1,(await ReadExpected(client,1,15,13)).Body[0]);
         Check.Bytes(LocalDungeonPackets.Permissions([LocalOzmaGuide.Entrance]),(await ReadExpected(client,0,5,13)).Body);
@@ -109,29 +114,61 @@ internal static partial class LocalEntryTests
         Check.Equal(completed,after.Gameplay.Quests.Cleared.ContainsKey(12422));
         await Send(client,37,new byte[16],17);
         await Notices(17,37,30,120,36,3,583,572,584,2066,1330);
+        ushort reportSequence=31;
+        foreach(byte value in new byte[]{99,97,96})
+        {
+            await Send(client,1898,[value,..new byte[7]],reportSequence);
+            Check.Bytes(LocalRaidPackets.GuideSanity(after.Id,value),(await ReadExpected(client,0,2066,reportSequence++)).Body);
+            Check.Equal((uint)value,owner.Snapshot.Get<LocalRaidState>()!.Sanity);
+        }
+        foreach(byte value in new byte[]{96,99})
+            Check.True((await owner.SubmitAsync(new LocalRaidCommand(LocalRaidAction.Sanity,0,78,value))).Outcome
+                is LocalRaidOutcome {Status:"Rejected"});
         if(!finishGuide)
         {
             await Send(client,40,new byte[6],18);await Notices(18,32);
+            var dead=owner.Snapshot.Get<LocalDungeonState>()!;
+            Check.True(dead.Death is not null);
+            Check.Equal(96u,owner.Snapshot.Get<LocalRaidState>()!.Sanity);
+            Interlocked.Exchange(ref elapsed,48*System.Diagnostics.Stopwatch.Frequency);
+            var expiry=await owner.SubmitAsync(new LocalDeathExpiryCommand(dead.RunId,dead.DeathCycle));
+            Check.True(expiry.Outcome is LocalRevivalOutcome {Result:LocalRevivalStatus.Ignored});
             Check.True(owner.Snapshot.Get<LocalDungeonState>()!.Death is not null);
-            Interlocked.Exchange(ref elapsed,10*System.Diagnostics.Stopwatch.Frequency);
-            // No C41 or C42. Only the real LocalDeathLifecycle tick can return us.
-            await Notices(0,23,24,32,33,583,572,584,2066);
-            Check.True(owner.Snapshot.Get<LocalDungeonState>() is {Phase:LocalDungeonPhase.Idle,Death:null});
-            Check.True(owner.Snapshot.Get<LocalChannelState>() is {Position:{Town:98,Area:2}});
-            Check.Equal(raid.Key,owner.Snapshot.Get<LocalRaidState>()!.Key);
         }
-        else {await Send(client,42,[],18);await Notices(18,23,24);}
+        var retreatAt=DateTimeOffset.UtcNow;
+        await Send(client,42,[],27);
+        Check.Bytes([1,..new byte[15]],(await ReadExpected(client,1,42,27)).Body);
+        await Notices(27,2,23,24,2,19,376,14,120,36);
+        Check.Bytes([1,..target,0,1,..BitConverter.GetBytes(after.Id)],(await ReadExpected(client,0,571,27)).Body);
+        var campRoster=(await ReadExpected(client,0,578,27)).Body;
+        await Notices(27,583);
+        var campBoard=(await ReadExpected(client,0,572,27)).Body;
+        Check.Equal(0u,BinaryPrimitives.ReadUInt32LittleEndian(campBoard.AsSpan(^4)));
+        await Notices(27,584);
+        Check.Bytes(LocalRaidPackets.GuideSanity(after.Id),(await ReadExpected(client,0,2066,27)).Body);
+        await Notices(27,1330);
+        Check.True(owner.Snapshot.Get<LocalDungeonState>() is {Phase:LocalDungeonPhase.Idle,Death:null});
+        Check.True(owner.Snapshot.Get<LocalChannelState>() is {Position:{Town:98,Area:2}});
+        var returned=owner.Snapshot.Get<LocalRaidState>()!;
+        Check.Equal(raid.Key,returned.Key);
+        Check.Equal(100u,returned.Sanity);
+        var retryAfter=returned.Guide.RetryAfter;
+        // Both the leader and the sole roster row carry the same UTC retry deadline.
+        const int memberSize=70+5; // GUIDE
+        Check.Equal((uint)retryAfter.ToUnixTimeSeconds(),BinaryPrimitives.ReadUInt32LittleEndian(campRoster.AsSpan(^34)));
+        Check.Equal((uint)retryAfter.ToUnixTimeSeconds(),BinaryPrimitives.ReadUInt32LittleEndian(campRoster.AsSpan(^(34+memberSize+1))));
+        Check.True(retryAfter>=retreatAt.AddSeconds(20)&&retryAfter<=DateTimeOffset.UtcNow.AddSeconds(20));
+        Check.True(returned.Guide.RetryPending(retryAfter.AddTicks(-1))&&!returned.Guide.RetryPending(retryAfter));
         Check.True(owner.Snapshot.Get<LocalTownRecovery>()?.Current(owner.Snapshot.Get<LocalAccountSnapshot>()!)==true);
         await Send(client,35,Position(557,376),19);
-        await Notices(19,2,2);
-        for(int count=0;;count++)
-        {
-            Check.True(count<100);
-            var packet=await Read(client);
-            if(packet.Opcode==120)break;
-        }
+        // A response to C15 must be the next frame. C35 does not repeat the camp or inventory.
+        await Send(client,15,new byte[4],28);Check.Equal((byte)0,(await ReadExpected(client,1,15,28)).Body[0]);
         Check.True(owner.Snapshot.Get<LocalTownRecovery>()?.Current(owner.Snapshot.Get<LocalAccountSnapshot>()!)!=true);
         Check.Equal(account.Selected.Town,owner.Snapshot.Get<LocalAccountSnapshot>()!.Selected!.Town);
+        await Send(client,15,target,29);Check.Equal((byte)0,(await ReadExpected(client,1,15,29)).Body[0]);
+        await Send(client,16,enter,30);Check.Equal((byte)0,(await ReadExpected(client,1,16,30)).Body[0]);
+        Check.True(owner.Snapshot.Get<LocalDungeonState>() is {Phase:LocalDungeonPhase.Idle});
+        Check.Equal(retryAfter,owner.Snapshot.Get<LocalRaidState>()!.Guide.RetryAfter);
         await Send(client,657,BitConverter.GetBytes((ushort)after.Id),20);
         Check.Bytes([1,0],(await ReadExpected(client,1,657,20)).Body);
         await Notices(20,578,574,23,24,1434);
@@ -174,6 +211,7 @@ internal static partial class LocalEntryTests
         // Returning from the first run has populated the inventory snapshot.
         await Notices(0,23,24,2,13,578,583,570,572,584,574,2066,1615,1330);
         Check.True(owner.Snapshot.Get<LocalRaidState>()!.Timer!.Running);
+        Check.True(!owner.Snapshot.Get<LocalRaidState>()!.Guide.RetryPending(DateTimeOffset.UtcNow));
         if(completed&&finishGuide)await OzmaGuideProgressTests.Finish(owner,client,f.Database);
     }
 }

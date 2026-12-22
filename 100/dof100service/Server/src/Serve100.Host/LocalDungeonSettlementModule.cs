@@ -173,6 +173,17 @@ public static class LocalDungeonSettlementModule
                             await Notice(35,LocalDungeonSettlementPackets.ClearResultWithoutCards());
                             await Notice(36,LocalEntryPackets.Fatigue(LocalEntryModule.View(character)));
                         }
+                        if(outcome.Apply&&outcome.Run.Gate==LocalSirocoRun.Gate)
+                        {
+                            await Notice(34,LocalDungeonSettlementPackets.PlayResult(character.Id,outcome.Run.ClearElapsedMilliseconds,outcome.NoResultRankPoint));
+                            await Notice(37,LocalActorProjection.Experience(context,character));
+                            // 成品服每扇门结算后 N573(地图, 阶段, 类别)：类别照抄抓包，侧门 1，238/239/261/268 为 2，其余 3。
+                            uint door=outcome.Run.Definition!.Id;
+                            byte kind=door switch{100000241 or 100000242 or 100000265 or 100000266=>1,100000238 or 100000239 or 100000261 or 100000268=>2,_=>3};
+                            byte phase=door is >=100000261 and <=100000274 or >=100000403 and <=100000416?(byte)1:(byte)0;
+                            await Notice(573,new PacketWriter(6).U32(door).U8(phase).U8(kind).Bytes());
+                            await LocalRaidModule.ReturnClearedSirocoAsync(context,token);
+                        }
                         break;
                     case LocalDungeonSettlementStatus.Completed:
                     case LocalDungeonSettlementStatus.ResultReplay:
@@ -182,6 +193,9 @@ public static class LocalDungeonSettlementModule
                         var receipt=outcome.Receipt??throw new ProtocolException("Settlement has no committed result");
                         await Notice(34,LocalDungeonSettlementPackets.PlayResult(character.Id,receipt.ElapsedMilliseconds,receipt.RankPoint));
                         await Notice(37,LocalActorProjection.Experience(context,character));
+                        if(outcome.Result==LocalDungeonSettlementStatus.Completed&&outcome.Joann is {} potion)
+                            await Notice(LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(
+                                $"乔安药剂：本次通关经验已翻倍，剩余 {potion.Remaining} 次。"));
                         if(outcome.Result==LocalDungeonSettlementStatus.Completed
                             &&(receipt.ClearExperienceAward!=0||receipt.RankExperienceAward!=0)
                             &&await LocalAdventureModule.AfterRewardAsync(context,character,token) is {} adventure)
@@ -204,6 +218,7 @@ public static class LocalDungeonSettlementModule
                                     ??Enumerable.Empty<LocalDungeonCardRewardView>())
                             .Concat(receipt.CompletionReward?.Items.Select(item=>new LocalDungeonCardRewardView(item.Template.TemplateId,item.Count))
                                 ??Enumerable.Empty<LocalDungeonCardRewardView>())
+                            .Concat(LocalExileModule.CardRows(context,outcome.Run))
                             .ToArray();
                         var freeItems=receipt.FreeCardReward?.Items.IsDefaultOrEmpty==false
                             ?receipt.FreeCardReward.Items.Select(item=>new LocalDungeonCardRewardView(item.Template.TemplateId,item.Count))
@@ -243,6 +258,13 @@ public static class LocalDungeonSettlementModule
                         break;
                     case LocalDungeonSettlementStatus.ChoicePreview:
                         await Reply(72,LocalDungeonSettlementPackets.Exit(2,((LocalDungeonSettlementExitCommand)command).Option));break;
+                    case LocalDungeonSettlementStatus.SirocoExitAcknowledged:
+                    {
+                        var choice=(LocalDungeonSettlementExitCommand)command;
+                        await Reply(72,LocalDungeonSettlementPackets.Exit(choice.Action,choice.Option));
+                        if(choice.Action==1)await LocalRaidModule.ReturnClearedSirocoAsync(context,token);
+                        break;
+                    }
                     case LocalDungeonSettlementStatus.ExitConfirmed:
                         // The inner choice already acknowledged and tore down the
                         // scene. Do not overwrite it with the outer option3.
@@ -252,6 +274,23 @@ public static class LocalDungeonSettlementModule
                         var option=((LocalDungeonSettlementExitCommand)command).Option;
                         if(option==0)await Notice(36,LocalEntryPackets.Fatigue(LocalEntryModule.View(character)));
                         await Reply(72,LocalDungeonSettlementPackets.Exit(1,option));
+                        if(outcome.Settlement?.WeiyangTownReturn()==true)
+                        {
+                            // 233256 #2003..2013 and #2578..2588. The full town refresh is part
+                            // of this reply, even when the next compass is already selected.
+                            var actor=LocalEntryModule.View(character);
+                            await Notice(2,LocalActorProjection.Mode0(context,actor));
+                            await Notice(23,LocalEntryPackets.Area(actor));
+                            await Notice(24,LocalEntryPackets.Town(actor));
+                            await Notice(2,LocalActorProjection.Mode1(context,actor,full:true));
+                            await Notice(19,LocalSkillsModule.SkillsBody(character));
+                            await Notice(376,LocalSkillsModule.CommandLocksBody(character));
+                            await Notice(14,LocalAssetsModule.WornPacket(outcome.Assets!));
+                            await Notice(120,LocalEntryPackets.TownScene());
+                            await Notice(36,LocalEntryPackets.Fatigue(actor));
+                            await Notice(1330,LocalRaidPackets.GuideStatus(actor.Id));
+                            break;
+                        }
                         // Retry/select-next also need native scene teardown. ACK72 only
                         // commits the window choice; NOTI23/24 wakes the scene
                         // consumer that sends the following real C15/C16.

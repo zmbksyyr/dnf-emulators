@@ -73,14 +73,45 @@ public sealed partial class LocalPartyWorld
         finally{_gate.Release();}
     }
 
+    /// <summary>队员跟随的方式：在队员自己的会话里提交进图，成功后渲染。半团本用自己的状态命令替换默认的普通副本跟随。</summary>
+    public sealed record PartyFollower(Func<LocalPartyEntry,RouteContext,CancellationToken,ValueTask<LocalDungeonOutcome?>> Enter,
+        Func<LocalDungeonOutcome,RouteContext,CancellationToken,ValueTask> Show);
+
+    private static readonly PartyFollower Ordinary=new(
+        async(entry,context,token)=>(await context.Session.SubmitAsync(
+            new LocalDungeonFollowCommand(entry.Leader,entry.Count,entry.Actors),token)).Outcome as LocalDungeonOutcome,
+        (outcome,context,token)=>LocalDungeonFlow.SendFollowEntryAsync(outcome,context,token));
+
+    /// <summary>队长的其他在线队员（按槽位），以及是否都已回到等候区、可以一起进图。</summary>
+    public async ValueTask<(IReadOnlyList<(string Name,RouteContext Context)> Mates,string? Busy)> MatesAsync(GameSession session,CancellationToken token)
+    {
+        await _gate.WaitAsync(token);
+        try
+        {
+            if(!_peers.TryGetValue(session.Id,out var peer)||PartyOfCore(peer) is not {} party)return ([],null);
+            var mates=party.Members.Where(m=>m!=peer&&m.Context is not null).ToArray();
+            return (mates.Select(m=>(m.Name,m.Context!)).ToArray(),mates.FirstOrDefault(m=>!Usable(m)||m.Dungeon is not null)?.Name);
+        }
+        finally{_gate.Release();}
+    }
+
+    /// <summary>在队员自己的连接上按顺序执行，先于之后排入的跟随进图。</summary>
+    public async ValueTask PostAsync(GameSession session,Func<RouteContext,CancellationToken,ValueTask> action,CancellationToken token)
+    {
+        await _gate.WaitAsync(token);
+        try{if(_peers.TryGetValue(session.Id,out var peer))Enqueue(peer,action);}
+        finally{_gate.Release();}
+    }
+
     /// <summary>队长已提交并渲染 C16 进图后调用：让城内队员跟随进入同源副本。</summary>
-    public async ValueTask StartPartyDungeonAsync(GameSession session,LocalDungeonState run,CancellationToken token)
+    public async ValueTask StartPartyDungeonAsync(GameSession session,LocalDungeonState run,CancellationToken token,PartyFollower? way=null)
     {
         await _gate.WaitAsync(token);
         try
         {
             if(!_peers.TryGetValue(session.Id,out var leader)||PartyOfCore(leader) is not {} party||party.Leader!=leader.Id
                 ||party.Members.Count()<2||run.Definition is not {} definition)return;
+            var previous=leader.Dungeon;
             LeaveDungeonCore(leader);
             if(definition.Tournament is not null||definition.Abaddon||definition.Id==LocalWisdomRules.Dungeon
                 ||LocalRubyCurse.Supported(definition.Id)||LocalStormLaneRules.Supported(definition.Id))
@@ -88,11 +119,15 @@ public sealed partial class LocalPartyWorld
                 _log.LogInformation("PartyDungeonSoloSpecial Leader={Actor} Dungeon={Dungeon}",leader.Actor,definition.Id);
                 return;
             }
-            var followers=party.Members.Where(m=>m!=leader&&Usable(m)&&m.Dungeon is null&&m.Mailbox is not null).ToArray();
+            // 奥兹玛在副本里直接切图时，同一局的队友还没回城，也要一起带走。
+            bool Switching(Peer m)=>party.Raid.Team!=0&&previous is not null&&m.Dungeon==previous&&m.Current&&SessionCurrent(m);
+            var followers=party.Members.Where(m=>m!=leader&&m.Mailbox is not null&&(Usable(m)&&m.Dungeon is null||Switching(m))).ToArray();
+            foreach(var moving in followers.Where(m=>m.Dungeon is not null))LeaveDungeonCore(moving);
             if(followers.Length==0||definition.PartyLimit>0&&followers.Length+1>definition.PartyLimit)return;
             var dungeonRun=new PartyDungeonRun(run.RunId);
             dungeonRun.Members.Add(leader.Id);leader.Dungeon=dungeonRun;
             byte count=checked((byte)(followers.Length+1));
+            way??=Ordinary;
             var actors=followers.Select(f=>f.Actor).Append(leader.Actor).ToImmutableHashSet();
             // 队长本局回写队员集合与人数：击杀归属可为任一队员、掉落表按全队人数选列。
             Enqueue(leader,async(context,ct)=>
@@ -105,7 +140,7 @@ public sealed partial class LocalPartyWorld
             {
                 dungeonRun.Members.Add(follower.Id);follower.Dungeon=dungeonRun;
                 var target=follower;
-                Enqueue(follower,(context,ct)=>FollowAsync(target,run,count,actors,context,ct));
+                Enqueue(follower,(context,ct)=>FollowAsync(target,new(run,count,actors),way,context,ct));
             }
             _log.LogInformation("PartyDungeonStarted Party={Party} Leader={Actor} Dungeon={Dungeon} Members={Count}",
                 party.Id,leader.Actor,definition.Id,count);
@@ -113,17 +148,17 @@ public sealed partial class LocalPartyWorld
         finally{_gate.Release();}
     }
 
-    private async ValueTask FollowAsync(Peer follower,LocalDungeonState run,byte count,ImmutableHashSet<ushort> actors,RouteContext context,CancellationToken token)
+    private async ValueTask FollowAsync(Peer follower,LocalPartyEntry entry,PartyFollower way,RouteContext context,CancellationToken token)
     {
-        var result=await context.Session.SubmitAsync(new LocalDungeonFollowCommand(run,count,actors),token);
-        if(result.Outcome is LocalDungeonOutcome {Result:LocalDungeonStatus.EntryStarted} started)
+        var outcome=await way.Enter(entry,context,token);
+        if(outcome is {Result:LocalDungeonStatus.EntryStarted or LocalDungeonStatus.EntryResumed} started)
         {
             await SetInDungeonAsync(context.Session,true,token);
-            await LocalDungeonFlow.SendFollowEntryAsync(started,context,token);
-            _log.LogInformation("PartyDungeonFollowed Actor={Actor} Dungeon={Dungeon}",follower.Actor,run.Definition?.Id);
+            await way.Show(started,context,token);
+            _log.LogInformation("PartyDungeonFollowed Actor={Actor} Dungeon={Dungeon}",follower.Actor,entry.Leader.Definition?.Id);
             return;
         }
-        var rejected=result.Outcome as LocalDungeonOutcome;
+        var rejected=outcome;
         _log.LogInformation("PartyDungeonFollowRejected Actor={Actor} Reason={Reason}",follower.Actor,rejected?.Reason);
         await _gate.WaitAsync(token);
         try{LeaveDungeonCore(follower);}
@@ -162,17 +197,27 @@ public sealed partial class LocalPartyWorld
         _log.LogInformation("PartyDungeonLoadReleased Run={Run} Members={Count}",run.LeaderRun,run.Members.Count);
     }
 
+    /// <summary>处理前记下发送者所在的组队副本：魔界结算会在处理过程中自动回城，之后就查不到了。</summary>
+    public async ValueTask<PartyDungeonRun?> LoadedRunAsync(GameSession session,CancellationToken token)
+    {
+        await _gate.WaitAsync(token);
+        try
+        {
+            return _peers.TryGetValue(session.Id,out var peer)&&peer.Dungeon is {} run&&run.Loaded.Contains(peer.Id)
+                &&peer.Current&&SessionCurrent(peer)?run:null;
+        }
+        finally{_gate.Release();}
+    }
+
     /// <summary>发送者处理完成后，把同一请求重放到同一组队副本内其他已加载队员的上下文。</summary>
-    public async ValueTask ForwardAsync(GameSession session,WirePacket packet,IFrameHandler handler,CancellationToken token)
+    public async ValueTask ForwardAsync(GameSession session,PartyDungeonRun run,WirePacket packet,IFrameHandler handler,CancellationToken token)
     {
         if(Forwarding)return;
         await _gate.WaitAsync(token);
         try
         {
-            if(!_peers.TryGetValue(session.Id,out var peer)||peer.Dungeon is not {} run||!run.Loaded.Contains(peer.Id)
-                ||!peer.Current||!SessionCurrent(peer))return;
             foreach(var id in run.Members)
-                if(id!=peer.Id&&run.Loaded.Contains(id)&&_peers.TryGetValue(id,out var member)&&!member.Closed)
+                if(id!=session.Id&&run.Loaded.Contains(id)&&_peers.TryGetValue(id,out var member)&&!member.Closed)
                     Enqueue(member,Replay(run,packet,handler));
         }
         finally{_gate.Release();}
