@@ -10,6 +10,11 @@ public sealed class GameSession
 {
     internal EliteParty LoadedEliteParty;
     internal SirocoQuestChain.Layout ActiveDungeonRoute;
+    internal (int Character,uint Dungeon,uint Map,long Enter,long Tick,int Count)? PaidSkillCubes;
+    internal (int Character,long Tick,byte[] Body)? LastSkillCast;
+    internal (int Character,int Week,long Revision,int Day)? WeeklyView;
+    internal AeternaCN.Run Expedition;
+    internal AeternaCN.View ExpeditionView;
     internal OperationHope.Run Hope;
     internal LostLandCN.Run Land;
     internal GraveTowerCN.Run Grave;

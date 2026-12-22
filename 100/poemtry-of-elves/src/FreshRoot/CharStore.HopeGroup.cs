@@ -11,8 +11,11 @@ public sealed partial class CharStore
 
     // Validate all members before writing any. A rejected peer cancels the whole transition.
     internal bool SaveHopeGroup(CharRow[] before,CharRow?[] after)
+        => before.Length<=4 && CommitPartyStates(before,after);
+
+    internal bool CommitPartyStates(CharRow[] before,CharRow?[] after)
     {
-        if(before.Length is <1 or >4 || after.Length!=before.Length ||
+        if(before.Length is <1 or >16 || after.Length!=before.Length ||
            before.Select(p=>p.AccountId).Distinct().Count()!=before.Length ||
            before.Where((p,i)=>after[i]?.Id!=p.Id || after[i]?.AccountId!=p.AccountId).Any()) return false;
         if(before.Select((p,i)=>p==after[i]).All(x=>x)) return true;

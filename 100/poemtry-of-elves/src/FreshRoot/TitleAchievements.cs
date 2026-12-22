@@ -40,7 +40,7 @@ internal static class TitleAchievements
     };
 
     internal static bool Handles(uint id) => Prior.ContainsKey(id) || Materials.ContainsKey(id) ||
-        id is >=6565 and <=6568 or 6581 or 6761 or 6762;
+        id is >=6565 and <=6568 or 6532 or 6597 or 6581 or 6761 or 6762;
 
     internal static bool MayOffer(uint id, HashSet<uint> completed) =>
         id is not (6511 or 6514 or 6538) &&
@@ -48,6 +48,12 @@ internal static class TitleAchievements
 
     internal static uint Remaining(CharRow row, uint id)
     {
+        if(id is 6532 or 6597)
+        {
+            int goal=id==6532?10000:500;
+            var node=System.Text.Json.Nodes.JsonNode.Parse(row.StateJson)?["skill_title_"+id];
+            return (uint)(goal-(node is System.Text.Json.Nodes.JsonValue v && v.TryGetValue<int>(out int n)?Math.Clamp(n,0,goal):0));
+        }
         if (Prior.TryGetValue(id,out uint prior))
             return CharStore.GetCompletedQuests(row).Contains(prior) ? 0u : 1u;
         if (Materials.TryGetValue(id,out var requirements))

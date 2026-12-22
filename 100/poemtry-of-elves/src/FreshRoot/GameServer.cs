@@ -82,7 +82,8 @@ public sealed partial class GameServer
 		{
 			if (item.Value == s)
 			{
-				s.DisassemblyShop=null;
+				LeaveExpedition(s);
+                s.DisassemblyShop=null;
                 s.VisitingMachine=null;
                 _online.TryRemove(item.Key, out GameSession _);
 			}
@@ -160,7 +161,7 @@ public sealed partial class GameServer
 						ushort op = tuple.Item2;
 						byte[] body = tuple.Item4;
                         session.EpicFrame++;
-                        session.EpicSequence = op is 16 or 25 or 39 or 44 or 45 or 72 or 507 or 777 or 1719 or 1875 or 21 or 22 or 1803 or 1804 or 874 or 1902 or 1903 or 1908 or 1561 or 1857 or 490 or 806 or 1718 or 1810 or 100 or 430 or 451 or 783 or 1015 or 1016 or 1017 or 1795 or 1798 or 1799 or 80 or 1721 or 1722 or 1734 or 1738 or 1739 or 1740 or 1854 or 1855 or 1856 or 1923 or 1924 or 160 or 510 or 549 or 780 or 1409 or 1411 or 1412 or 1802 or 1836 or 1652 or 1766 or 1818 or 1819 or 1820 ? tuple.Item3 : null;
+                        session.EpicSequence = op is 18 or 38 or 1858 or 1859 or 1860 or 1861 or 1862 or 1901 or 1919 or 16 or 25 or 39 or 44 or 45 or 72 or 507 or 777 or 1719 or 1875 or 21 or 22 or 1803 or 1804 or 874 or 1902 or 1903 or 1908 or 1561 or 1857 or 490 or 806 or 1718 or 1810 or 100 or 430 or 451 or 783 or 1015 or 1016 or 1017 or 1795 or 1798 or 1799 or 80 or 1721 or 1722 or 1734 or 1738 or 1739 or 1740 or 1854 or 1855 or 1856 or 1923 or 1924 or 160 or 510 or 549 or 780 or 1409 or 1411 or 1412 or 1802 or 1836 or 1652 or 1766 or 1818 or 1819 or 1820 ? tuple.Item3 : null;
 						_log.LogOp("C2S", "game", op, body.Length, "from=" + remote + " account=" + (session.Account ?? "-"));
 						await RefreshDailyFatigueAsync(stream,session);
                         TracePlayerInteraction(session, op, body);
@@ -2537,6 +2538,7 @@ public sealed partial class GameServer
         await RestoreSixAsync(stream,s);
         await RestoreTransferPanelsAsync(stream,s);
         await RestoreThirdAsync(stream,s);
+        await RestoreFourthAsync(stream,s);
 		var common45 = Packets.CommonInventory45(s.Selected);
 		s.LastCommonInventory45 = common45;
 		await SendAsync(stream, s, 0, 13, common45, "town-item13-c45");
@@ -2618,11 +2620,15 @@ public sealed partial class GameServer
     }
     private async Task DispatchTestSerializedAsync(Stream stream,GameSession s,string remote,ushort op,byte[] body){
         var before=s.Selected;
+        bool clearBefore=s.SettlementPublished;
         int walletBefore=op==64 ? _store.GetCera(before) : 0;
         var run=op==39 && body.Length>=4 && s.Phase=="Dungeon" ? s.StoryParty : null;
         uint actor=run==null ? uint.MaxValue : BitConverter.ToUInt32(body,0);
         bool first=run!=null && actor<=ushort.MaxValue && (!s.KilledByMap.TryGetValue(s.MapId,out var killed)||!killed.Contains(actor));
         await DispatchCoreAsync(stream,s,remote,op,body);
+        if(op==46 && !clearBefore && s.SettlementPublished && s.SpecialRunKind is not (8 or 9 or 10 or 12))
+            await WeeklyProgressAsync(stream,s,WeeklyEvent.Clear);
+        if(op is 36 or 42 && s.Town==AeternaStory.Town)await PublishExpeditionAsync(stream,s);
         await SyncCommonInventoryAsync(stream,s);
         if(first && run==s.StoryParty) await MirrorStoryDeathAsync(s,run!,(ushort)actor,remote,body);
         await MaybeAutomaticCardAsync(stream,s,DateTimeOffset.UtcNow);await MaybePublishOculusAsync(s,DateTimeOffset.UtcNow);await MaybePublishExileAsync(s,DateTimeOffset.UtcNow);
@@ -2657,7 +2663,8 @@ public sealed partial class GameServer
                 ? Convert.ToHexString(body) : "-";
             _log.Write($"DIAG ghent-at5t char={s.Selected.Id} phase={s.Phase} dungeon={s.DungeonId} map={s.MapId} op={op} length={body.Length} data={detail}");
         }
-        await MaybeAutomaticCardAsync(stream,s,DateTimeOffset.UtcNow);
+        // A claim must match the view that preceded the request, even across reset.
+        if(op!=1919)await MaybeAutomaticCardAsync(stream,s,DateTimeOffset.UtcNow);
         if (op == 195)
         {
             bool available = body.Length == 0 && CurrentPlayer(s) && _table?.FreeDuelListening == true;
@@ -2668,6 +2675,7 @@ public sealed partial class GameServer
         if (IsDuelChannel(s) && await RouteDuelAsync(s, op, body)) return;
         if(await HandleOculusMovieAsync(stream,s,remote,op,body))return;
         if(await HandlePendingMiangAsync(s,remote,op,body))return;
+        if(await RouteFourthAsync(stream,s,op,body))return;
         if(await RouteThirdAsync(stream,s,op,body))return;
         if(op==37 && s.MiangLoadCancelled && s.Phase=="Town" && s.DungeonId==0)return;
         if(await RouteMiangPartyAsync(s,remote,op,body))return;
@@ -3217,7 +3225,7 @@ public sealed partial class GameServer
 			}
 			int off8 = 0;
 			ushort num32 = Wire.ReadU16(body, ref off8);
-			if (num32 >= s.Roster.Count)
+			if (num32 >= s.Roster.Count || ExpeditionChannel(s) && !AeternaStory.Open(s.Roster[num32],0))
 			{
 				await SendAsync(stream, s, 1, 4, Packets.Fail(20), "fail-select");
 				break;
@@ -3228,7 +3236,7 @@ public sealed partial class GameServer
 			s.AdventureBattle = null;
             s.PetRenameTarget=null;
             s.LoadedEliteParty=null;
-                ClearThird(s);s.PotionReadyAt.Clear();
+                LeaveExpedition(s);ClearThird(s);s.ExpeditionView=null;s.WeeklyView=null;s.PaidSkillCubes=null;s.LastSkillCast=null;s.PotionReadyAt.Clear();
             s.EliteOwner=0;
             _terraniumWindows.Remove(s);
             s.Selected = s.Roster[num32];
@@ -3344,7 +3352,8 @@ public sealed partial class GameServer
             else if(IsOculusChannel(s))BitConverter.GetBytes(81u).CopyTo(array5,215);
             else if(IsSpecialChannel(s,111))BitConverter.GetBytes(67u).CopyTo(array5,215);
             else if(IsSpecialChannel(s,105))BitConverter.GetBytes(93u).CopyTo(array5,215);
-            else if(IsSpecialChannel(s,107))BitConverter.GetBytes(85u).CopyTo(array5,215);
+            else if(ExpeditionChannel(s))BitConverter.GetBytes(47u).CopyTo(array5,215);
+                else if(IsSpecialChannel(s,107))BitConverter.GetBytes(85u).CopyTo(array5,215);
             else if(IsSpecialChannel(s,110))BitConverter.GetBytes(40u).CopyTo(array5,215);
             else if(IsSpecialChannel(s,115))BitConverter.GetBytes(57u).CopyTo(array5,215);
             else if(IsSpecialChannel(s,114))BitConverter.GetBytes(59u).CopyTo(array5,215);

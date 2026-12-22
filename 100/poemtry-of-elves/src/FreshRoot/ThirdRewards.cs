@@ -64,14 +64,14 @@ public sealed partial class CharStore
 public sealed partial class GameServer
 {
     // Caller holds the mailbox lock. Persist the receipt with its attachments before closing the pending claim.
-    private bool QueueThirdMail(AuctionState st,CharRow row,string key,string sender,string title,List<(long Id,long Count)> items)
+    private bool QueueThirdMail(AuctionState st,CharRow row,string key,string sender,string title,List<(long Id,long Count)> items,long gold=0)
     {
         if(st.Mails.Any(m=>m.DungeonReceipt==key && m.ToCharId==row.Id && m.ToAccount==row.AccountId)) return true;
-        if(items.Count==0 || items.Count>MailMaxAttachments || items.Any(i=>i.Id<=0 || i.Count<=0))return false;
+        if(gold<0 || gold==0 && items.Count==0 || items.Count>MailMaxAttachments || items.Any(i=>i.Id<=0 || i.Count<=0))return false;
         var mail=new AuctionMail { Id=st.NextId++,ToCharId=row.Id,ToAccount=row.AccountId,
             Sender=sender,Title=title,Body=title+"奖励已送达，请查收。",
             CreatedAt=AuctionNow(),ExpiresAt=AuctionNow()+AuctionMailExpireDays*86400L,
-            DungeonReceipt=key,Items=items.Select(i=>new AuctionMailItem{ItemId=i.Id,Count=i.Count}).ToList() };
+            Gold=gold,DungeonReceipt=key,Items=items.Select(i=>new AuctionMailItem{ItemId=i.Id,Count=i.Count}).ToList() };
         st.Mails.Add(mail);
         try{SaveMailboxState(st,strict:true);return true;}
         catch{st.Mails.Remove(mail);return false;}

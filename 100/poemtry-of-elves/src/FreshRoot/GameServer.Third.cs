@@ -10,6 +10,7 @@ public sealed partial class GameServer
     private void ClearThird(GameSession s)
     {
         s.ActiveDungeonRoute=null;
+        s.Expedition=null;
         s.Land=null;
         s.Hope=null;
         s.Grave=null;
@@ -134,6 +135,7 @@ public sealed partial class GameServer
                     if(s.Phase=="Dungeon")break;
                     s.Phase="Dungeon";
                     s.Land?.Load();
+                    s.Expedition?.Begin();
                     await SendAsync(stream,s,0,30,new byte[5],"third-ready30");
                     await SendAsync(stream,s,0,19,SkillInfoFor(s,false,AvailableSp(s,s.Selected.Level),AvailableTp(s)),"third-skills19");
                     await SendSkillSwitchAsync(stream,s,"finish-1361");
@@ -329,6 +331,7 @@ public sealed partial class GameServer
                 packet=Packets.StartMap(room.Id,523124044u,dead,0,actors);
                 packet[0]=room.X;packet[1]=room.Y;
             }
+            else if(p.Expedition!=null)packet=p.Expedition.Map(p);
             else if(p.Land!=null)packet=p.Land.Map(p);
             else if(p.Grave!=null)packet=p.Grave.Map();
             else packet=RubyFloor03.Find(p).Map(room.Id,dead);
