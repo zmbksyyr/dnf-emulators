@@ -239,6 +239,8 @@ var name = Encoding.GetEncoding(54936).GetBytes("刃影模拟");
 db.EnsureAccount("blade");
 await Op(5, [11, .. GetBytes(name.Length), .. name, 0, 0, 255, 0, 5, 0, 0, 0]);
 Check(s.Roster.Count == 1 && s.NewBladeCandidateId == s.Roster[0].Id && s.Roster[0].Level == 1, "create");
+await Op(681, Words(368, 1, s.NewBladeCandidateId, 0));
+Check(db.GetBladeSong("blade").CharId == s.NewBladeCandidateId, "create acknowledgement id");
 await Op(681, Words(368, 1, 0, 0));
 var chosen = db.GetBladeSong("blade");
 Check(chosen.CharId > 0 && chosen.InitialLevel == 1, "register");
