@@ -539,6 +539,7 @@ public static class Program
         if(delegatedCombat)routes=LocalEvildomWarModule.Routes(routes,services.GetService<LocalPartyWorld>());
         if(delegatedCombat)routes=LocalExileModule.Routes(routes,services.GetService<LocalPartyWorld>());
         if(delegatedCombat)routes=LocalSemiRaidLobbyModule.Routes(LocalBlackCrowModule.Routes(routes,()=>services.GetRequiredService<Lazy<LocalBlackCrowRules?>>().Value,services.GetService<LocalPartyWorld>()),services.GetService<LocalPartyWorld>());
+        routes=LocalWeeklyMissionModule.Routes(routes);
         LocalMileageLedger.Store=services.GetService<SqliteStateStore>();
         return LocalNativeGapModule.Routes(LocalPartyDungeonModule.Routes(NativeFinishedModule.Routes(LocalTutorialModule.Routes(LocalInventoryAcquisitionModule.Routes(LocalPetCareModule.Routes(LocalCommerceModule.WithCatalog(LocalFateBoxModule.Routes(LocalFateModule.Routes(routes,services.GetRequiredService<ILocalFateCatalog>(),services.GetRequiredService<LocalCommerceCatalog>().BattlePassSchedule,mining:true),
             services.GetRequiredService<ILocalFateCatalog>(),services.GetRequiredService<ILocalFateRewardBoxCatalog>()),services.GetRequiredService<ILocalCommerceCatalog>()),services.GetRequiredService<LocalCommerceCatalog>().PetCare))),
@@ -664,6 +665,8 @@ public static class Program
         executor=new LocalMiningExecutor(services.GetRequiredService<SqliteStateStore>(),assets,
             services.GetRequiredService<ILocalItemTemplates>(),executor);
         executor=new LocalFissureWatcherExecutor(services.GetRequiredService<SqliteStateStore>(),assets,
+            services.GetRequiredService<ILocalItemTemplates>(),executor);
+        executor=new LocalWeeklyMissionExecutor(services.GetRequiredService<SqliteStateStore>(),assets,
             services.GetRequiredService<ILocalItemTemplates>(),executor);
         executor=new LocalDailyAttendanceExecutor(assets,executor);
         if(delegatedCombat)executor=new LocalDungeonSettlementExecutor(services.GetRequiredService<ILocalEntryStore>(),assets,executor,
@@ -963,6 +966,8 @@ internal sealed class FoundationService(TcpServer server,IStateStore store,IReso
             // Event 143 rewards are PVF gift items with a clamped resource
             // deadline; PrepareGm keeps that creation policy.
             foreach(uint id in LocalFissureWatcherRules.RewardTemplates)items.PrepareGm(id);
+            // 活动 2615 奖励箱同样按 PVF 礼包物品创建。
+            foreach(uint id in LocalWeeklyMissionRules.RewardTemplates)items.PrepareGm(id);
             int lotteries=commerce.PrepareLottery(commerce.TemplateIds.Concat(commerce.GiftTemplateIds).Concat(existingIds),items);
             log.LogInformation("LocalLotteryReady Sources={Sources} Unavailable={Unavailable} ClientUI=NOT_OBSERVED",lotteries,commerce.LotteryUnavailable.Count);
             Phase("ItemPricesAndLottery");

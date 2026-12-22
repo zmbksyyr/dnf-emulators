@@ -385,6 +385,8 @@ public static class NativeFinishedModule
                         LocalBurningFatigueModule.StateOpcode,packet.Sequence,state),token);
                     sent++;
                 }
+                // 推送模板里没有 N2110，跟在另一个活动状态之后补发。
+                if(push.Opcode==538&&await LocalWeeklyMissionModule.PushAsync(context,packet.Sequence,true,token))sent++;
             }
             await context.RecordResultAsync("NativeFinishedPushes",$"{when}=1/{packet.Opcode}; count={sent}");
         }

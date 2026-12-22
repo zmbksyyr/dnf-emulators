@@ -1,0 +1,279 @@
+using System.Buffers.Binary;
+using System.Collections.Immutable;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+using Serve100.Game;
+using Serve100.Host;
+using Serve100.Infrastructure.Resources;
+using Serve100.Protocol;
+using Serve100.Protocol.Native;
+
+namespace Serve100.Tests;
+
+internal static class WeeklyMissionTests
+{
+    public static IEnumerable<(string,Func<Task>)> Cases()
+    {
+        yield return("WeeklyMission EV2615 goals, points cap, Thursday reset and three-character limit",Rules);
+        yield return("WeeklyMission EV2615 clear facts carry one dungeon per run",Facts);
+        yield return("WeeklyMission EV2615 C1917 length selection leaves fate C1919 untouched",Lengths);
+        yield return("WeeklyMission EV2615 N2110 fixed layout",Layout);
+        yield return("WeeklyMission EV2615 progress, mailed reward, duplicate claim and next week",Flow);
+        yield return("WeeklyMission EV2615 damaged document and full mailbox keep the save unchanged",Failures);
+        yield return("WeeklyMission EV2615 refresh follows dungeon exit only when the state changed",Refresh);
+    }
+    public static IEnumerable<(string,Func<Task>)> FullCases()
+    {
+        yield return("WeeklyMission EV2615 tables and reward mails match the PVF event",Resources);
+    }
+    private const byte Clear=LocalActivityFacts.DungeonClear;
+    private static DateTimeOffset At(int day,int hour=12,int minute=0)=>new(2026,12,day,hour,minute,0,TimeSpan.FromHours(8));
+    private static int P(LocalWeeklyMissionState state,int id)=>state.Progress.GetValueOrDefault(id);
+
+    private static async Task Rules()
+    {
+        await using var f=await ActivityFixture.New("weekly-rules",(_,inner,_)=>inner);
+        var actor=f.Account.Selected!;
+        LocalCharacter Actor(int id)=>actor with {Id=(ushort)id,Name="角色"+id};
+        var state=LocalWeeklyMissionRules.Visit(new(),At(18));
+        Check.Equal((20261217L,20261218L,1),(state.Week,state.LoginDay,P(state,8)));
+        // 06:00 换日，一天只计一次，三次封顶。
+        Check.Equal(1,P(LocalWeeklyMissionRules.Visit(state,At(19,5,59)),8));
+        foreach(int day in new[]{19,19,20,21})state=LocalWeeklyMissionRules.Visit(state,At(day,6));
+        Check.Equal((3,20),(P(state,8),LocalWeeklyMissionRules.Points(state)));
+        Check.Throws<InvalidDataException>(()=>LocalWeeklyMissionPlan.Create(state,Actor(1),1));
+        foreach(int bad in new[]{-1,5})Check.Throws<InvalidDataException>(()=>LocalWeeklyMissionPlan.Create(state,Actor(1),bad));
+
+        (LocalActivityFact Fact,int Mission)[] counted=
+        [
+            (new(7,1,100000179),1),(new(Clear,1,100002663),2),(new(Clear,1,5416),2),(new(20),3),(new(5),4),(new(Clear,1,100000214),5),
+            (new(Clear,1,400000187),6),(new(Clear,1,400000839),6),(new(Clear,1,9739),7),(new(Clear,1,100000639),7)
+        ];
+        foreach(var (fact,mission) in counted)
+        {
+            Check.True(LocalWeeklyMissionRules.Counts(fact));
+            var changed=LocalWeeklyMissionRules.Apply(new(),[fact]).Progress;
+            Check.True(changed.Count==1&&changed[mission]==1,fact.ToString());
+        }
+        foreach(var fact in new LocalActivityFact[]{new(7,1,1),new(Clear,1,100000151),new(Clear,1,9738),new(Clear,1,100000640),new(18,1,100000214),
+            new(24),new(0),new(1)})Check.True(!LocalWeeklyMissionRules.Counts(fact),fact.ToString());
+
+        state=LocalWeeklyMissionRules.Apply(state,[new(20,2),new(Clear,99,100000214)]);
+        Check.Equal((10,80),(P(state,5),LocalWeeklyMissionRules.Points(state)));
+        state=LocalWeeklyMissionRules.Apply(state,[new(Clear,1,9749)]);
+        Check.Equal(100,LocalWeeklyMissionRules.Points(state));
+
+        for(int id=1;id<=3;id++)state=LocalWeeklyMissionPlan.Create(state,Actor(id),id).After;
+        Check.Throws<InvalidDataException>(()=>LocalWeeklyMissionPlan.Create(state,Actor(4),0));
+        Check.Throws<InvalidDataException>(()=>LocalWeeklyMissionPlan.Create(state,Actor(2),2));
+        state=LocalWeeklyMissionPlan.Create(state,Actor(2),4).After;
+        Check.True(state.Claimers.Select(row=>(int)row.Grades).SequenceEqual([2,20,8]));
+        // 周四 06:00 前不清空；清空后第四个角色可以领取。时钟倒退不重置。
+        Check.Equal(3,LocalWeeklyMissionRules.Visit(state,At(24,5,59)).Claimers.Length);
+        var next=LocalWeeklyMissionRules.Visit(state,At(24,6));
+        Check.Equal((20261224L,0,1),(next.Week,next.Claimers.Length,next.Progress.Count));Check.Equal(1,P(next,8));
+        Check.Equal(next,LocalWeeklyMissionRules.Visit(next,At(22)));
+    }
+
+    private static async Task Facts()
+    {
+        await using var f=await ActivityFixture.New("weekly-facts",(_,inner,_)=>inner);
+        LocalActivityFact[] Collect(params (string Key,object Input,object Result)[] rows)
+            =>[..LocalActivityFacts.Collect(f.Account,f.Assets,f.Account.Selected!,With(f.Assets,rows),null,null)
+                .Where(fact=>fact.Type is Clear or 7)];
+        Check.True(Collect(("dungeon-death:a",new{Dungeon=100000214u},new{DungeonCleared=false}),
+            ("dungeon-death:b",new{Dungeon=100000214u},new{DungeonCleared=true}),
+            ("dungeon-settlement:v1:a:result",new{Dungeon=100000214u},new{})).SequenceEqual([new(Clear,1,100000214)]));
+        // 洞察之眼只认结算，不和终图击杀重复。
+        Check.True(Collect(("dungeon-death:a",new{Dungeon=100002669u},new{DungeonCleared=true})).Length==0);
+        Check.True(Collect(("dungeon-settlement:v1:a:result",new{Dungeon=100002669u},new{})).SequenceEqual([new(Clear,1,100002669)]));
+        Check.True(Collect((LocalDungeonSpecialRewardRules.Key(20261222,2,100000180),new{},new{})).SequenceEqual([new(7,1,100000179)]));
+    }
+    private static LocalAssetsSnapshot With(LocalAssetsSnapshot assets,params (string Key,object Input,object Result)[] rows)
+        =>assets with {Receipts=assets.Receipts.AddRange(rows.Select(row=>KeyValuePair.Create(row.Key,
+            new LocalRewardReceipt(row.Key,JsonSerializer.Serialize(row.Input),JsonSerializer.Serialize(row.Result)))))};
+
+    private static byte[] Request(int grade,byte noise=0xCD)
+    {
+        var body=new byte[21];body.AsSpan(0,13).Fill(noise);
+        BinaryPrimitives.WriteInt32LittleEndian(body.AsSpan(17),grade);return body;
+    }
+    private static Task Lengths()
+    {
+        bool previous=NativeGameCodec.Enabled;
+        try
+        {
+            NativeGameCodec.Enabled=true;
+            var fateProbe=new ParseBodyProbe(_=>{});BodyProbes.Register(1919,fateProbe);
+            var routes=LocalWeeklyMissionModule.Routes([]).ToArray();
+            Check.Equal((ushort)1917,routes.Single().Key.Opcode);
+            Check.True(ReferenceEquals(fateProbe,BodyProbes.For(1919)));
+            var probe=BodyProbes.For(1917)!;
+            for(int grade=0;grade<5;grade++)
+                foreach(byte noise in new byte[]{0,0xCD,0xFF})
+                {
+                    var raw=PacketCodec.EncodeGame(PacketDirection.ClientToServer,1,1917,42,Request(grade,noise));
+                    var packet=NativeGameCodec.LengthCandidates(raw).Select(frame=>PacketCodec.Decode(frame,TransportKind.Game,
+                        PacketDirection.ClientToServer)).First(probe.Accepts);
+                    Check.Equal((21,grade),(packet.Body.Length,LocalWeeklyMissionPackets.ReadClaim(packet.Body)));
+                }
+            byte[] reserved=Request(0);reserved[13]=1;
+            foreach(var bad in new[]{Request(5),Request(-1),reserved,Request(0)[..20],[..Request(0),0],[]})
+                Check.Throws<ProtocolException>(()=>LocalWeeklyMissionPackets.ReadClaim(bad));
+        }
+        finally{NativeGameCodec.Enabled=previous;}
+        return Task.CompletedTask;
+    }
+    private static Task Layout()
+    {
+        var body=LocalWeeklyMissionPackets.State(100,0b10010,[1,2,3,4,5,6,7,8],[new(7,"测试"),new(9,"B")]);
+        Check.Equal(225,body.Length);
+        int I32(int at)=>BinaryPrimitives.ReadInt32LittleEndian(body.AsSpan(at));
+        Check.Equal(100,I32(0));Check.Bytes([0,1,0,0,1],body[4..9]);
+        for(int i=0;i<8;i++)Check.Equal((i+1,i+1,0),(I32(9+12*i),I32(13+12*i),I32(17+12*i)));
+        Check.Equal((0,7,0,9,0,0),(I32(105),I32(109),I32(145),I32(149),I32(185),I32(189)));
+        Check.Bytes([0xB2,0xE2,0xCA,0xD4,0],body[113..118]);Check.Bytes([0x42,0],body[153..155]);
+        Check.True(body.AsSpan(185).IndexOfAnyExcept((byte)0)<0);
+        LocalWeeklyMissionRow row=new(1,"A");
+        Check.Throws<ProtocolException>(()=>LocalWeeklyMissionPackets.State(0,0,new int[8],[row,row,row,row]));
+        Check.Throws<ProtocolException>(()=>LocalWeeklyMissionPackets.State(0,0,new int[8],[new(1,new string('A',32))]));
+        Check.Bytes([1,..new byte[12]],LocalWeeklyMissionPackets.Claimed(true));Check.Bytes(new byte[13],LocalWeeklyMissionPackets.Claimed(false));
+        return Task.CompletedTask;
+    }
+
+    private static Task<ActivityFixture> New(string name)=>ActivityFixture.New(name,(store,inner,clock)=>
+        new LocalWeeklyMissionExecutor(store,store,new ActivityFixture.Templates(_=>false),inner,clock.GetUtcNow));
+    private static WirePacket Packet(int grade)=>new(TransportKind.Game,PacketDirection.ClientToServer,1,1917,42,false,Request(grade),[]);
+    private static IFrameHandler Route()=>LocalWeeklyMissionModule.Routes([]).Single().Value;
+    private static async Task Play(ActivityFixture f,params (string Key,object Input,object Result)[] rows)
+    {
+        using(var write=await f.Store.PrepareGameplayChangeAsync(f.Account,f.Assets,f.Account.Selected!,With(f.Assets,rows),default))
+        {
+            write.Commit();await f.Reseed(write.ProposedAccount);
+        }
+    }
+    private static (string,object,object) Challenge(int id)=>("dungeon-death:"+id,new{Dungeon=100000214u},new{DungeonCleared=true});
+
+    private static async Task Flow()
+    {
+        await using var f=await New("weekly-flow");
+        bool previous=NativeGameCodec.Enabled;
+        try
+        {
+            NativeGameCodec.Enabled=true;
+            var route=Route();
+            int I32(int at)=>BinaryPrimitives.ReadInt32LittleEndian(f.Frames[^1].Body.AsSpan(at));
+            async Task Claim(int grade,params ushort[] expected)
+            {
+                f.Frames.Clear();await route.HandleAsync(Packet(grade),f.Context,default);
+                Check.True(f.Frames.Select(p=>p.Opcode).SequenceEqual(expected),string.Join(',',f.Frames.Select(p=>p.Opcode)));
+                Check.Equal(expected.Length>2?1:0,f.Frames[0].Body[0]);
+            }
+            await Claim(0,1917,2110);
+            Check.Equal((0,1),(I32(0),I32(13+12*7)));Check.True(f.Account.Selected!.Gameplay.Mailbox.Mails.IsEmpty);
+
+            await Play(f,Enumerable.Range(0,10).Select(Challenge).ToArray());
+            await Claim(1,1917,2110);
+            await Claim(0,1917,97,99,2110);
+            Check.Equal((30,10),(I32(0),I32(13+12*4)));Check.Bytes([1,0,0,0,0],f.Frames[^1].Body[4..9]);
+            Check.Equal((int)f.Account.Selected!.Id,I32(109));
+            var mail=f.Account.Selected.Gameplay.Mailbox.Mails.Single();
+            Check.Equal(("赛丽亚","每周任务",490023457u,1u),(mail.Sender,mail.Title,mail.Attachments.Single().Asset.Template.TemplateId,mail.Attachments[0].Asset.Count));
+            Check.True(mail.Attachments[0].Asset.InstanceId!=Guid.Empty);
+            // 重复领取被拒，奖励只有一份。重新读库后仍然如此。
+            await f.Reseed(f.Account);await Claim(0,1917,2110);
+            Check.Equal(1,f.Account.Selected!.Gameplay.Mailbox.Mails.Length);
+
+            var doc=JsonNode.Parse(f.Document("weekly_mission")!)!;
+            Check.Equal((20261217L,20261222L,1),(doc["Week"]!.GetValue<long>(),doc["LoginDay"]!.GetValue<long>(),doc["Claimers"]!.AsArray().Count));
+
+            f.Time.Now=At(24);await Claim(0,1917,2110);
+            Check.Equal((0,0,0),(I32(0),I32(13+12*4),I32(109)));
+            await Play(f,Enumerable.Range(10,10).Select(Challenge).ToArray());
+            await Claim(0,1917,97,99,2110);
+            Check.Equal(2,f.Account.Selected!.Gameplay.Mailbox.Mails.Length);
+        }
+        finally{NativeGameCodec.Enabled=previous;}
+    }
+    private static async Task Failures()
+    {
+        await using var f=await New("weekly-failures");
+        await Play(f,Enumerable.Range(0,10).Select(Challenge).ToArray());
+        string saved=f.Document("weekly_mission")!;
+        // 文档损坏时玩法照常存档，领取失败且不推送状态。
+        f.Write("weekly_mission","{\"Progress\":{\"99\":1}}");
+        await Play(f,Challenge(99));
+        Check.True(f.Assets.Receipts.ContainsKey("dungeon-death:99"));Check.Equal("{\"Progress\":{\"99\":1}}",f.Document("weekly_mission"));
+        await Route().HandleAsync(Packet(0),f.Context,default);
+        Check.Equal((1,(byte)0),(f.Frames.Count,f.Frames[0].Body[0]));
+        Check.True(!await LocalWeeklyMissionModule.PushAsync(f.Context,1,true,default));
+
+        f.Write("weekly_mission",saved);
+        var mailbox=f.Account.Selected!.Gameplay.Mailbox;
+        for(int i=0;i<100;i++)mailbox=LocalMailboxRules.Deliver(f.Account.Selected.Id,mailbox,"fill:"+i,new("A","A","A",1,[]),1).Next;
+        var full=f.Account.Selected with {Gameplay=f.Account.Selected.Gameplay with {Mailbox=mailbox}};
+        using(var write=await f.Store.PrepareGameplayChangeAsync(f.Account,f.Assets,full,With(f.Assets,("fill",new{},new{})),default))
+        {write.Commit();await f.Reseed(write.ProposedAccount);}
+        f.Frames.Clear();await Route().HandleAsync(Packet(0),f.Context,default);
+        Check.True(f.Frames.Select(p=>p.Opcode).SequenceEqual([(ushort)1917,(ushort)2110])&&f.Frames[0].Body[0]==0);
+        Check.Equal(saved,f.Document("weekly_mission"));Check.Equal(100,f.Account.Selected!.Gameplay.Mailbox.Mails.Length);
+    }
+    private sealed class Echo:IFrameHandler
+    {
+        public ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)=>ValueTask.FromResult(new RouteResult("Echo"));
+    }
+    private static async Task Refresh()
+    {
+        await using var f=await New("weekly-refresh");
+        KeyValuePair<RouteKey,IFrameHandler> Inner(ushort opcode)=>new(new(TransportKind.Game,PacketDirection.ClientToServer,1,opcode),new Echo());
+        var routes=LocalWeeklyMissionModule.Routes([Inner(46),Inner(72),Inner(45)]).ToDictionary(row=>row.Key.Opcode,row=>row.Value);
+        async Task Exit(ushort opcode,int expected)
+        {
+            f.Frames.Clear();
+            Check.Equal("Echo",(await routes[opcode].HandleAsync(new(TransportKind.Game,PacketDirection.ClientToServer,1,opcode,1,false,[],[]),f.Context,default)).Outcome);
+            Check.Equal(expected,f.Frames.Count(p=>p.Opcode==2110));
+        }
+        Check.True(await LocalWeeklyMissionModule.PushAsync(f.Context,1,true,default));
+        await Exit(72,0);await Play(f,Challenge(1));await Exit(45,0);await Exit(46,1);await Exit(72,0);
+        // 没有接活动存档的宿主只是不推送。
+        await using var bare=await ActivityFixture.New("weekly-bare",(_,inner,_)=>inner);
+        Check.True(!await LocalWeeklyMissionModule.PushAsync(bare.Context,1,true,default));Check.Equal(0,bare.Frames.Count);
+    }
+
+    private static async Task Resources()
+    {
+        using var pvf=new PvfResourceProvider(Path.Combine(Program.ExternalFixtures,"Script.pvf"),
+            Path.Combine(Program.ExternalFixtures,"Client100Profile.json"),stableSource:true);
+        string text=pvf.ReadText("live/event/chn/2021/0914_weeklymissionsystemrenewal/chn_weeklymissionrenewal.etc",1024*1024);
+        static uint[] Numbers(string value)=>Regex.Matches(value,@"\d+").Select(m=>uint.Parse(m.Value)).ToArray();
+        static string Block(string source,string tag)=>Regex.Match(source,@"(?s)\["+tag+@"\](.*?)(?=\[|$)").Groups[1].Value;
+        Check.True(Numbers(Block(text,"point reward info")).Chunk(6).Select(row=>((int)row[0],row[1],row[2]))
+            .SequenceEqual(LocalWeeklyMissionRules.Rewards.Select(row=>(row.Points,row.Item,1u))));
+        var missions=Regex.Matches(text,@"(?s)\[weekly mission info\](.*?)\[/weekly mission info\]").Select(m=>m.Groups[1].Value).ToArray();
+        Check.Equal(LocalWeeklyMissionRules.Missions.Length,missions.Length);
+        foreach(var (mission,source) in LocalWeeklyMissionRules.Missions.Zip(missions))
+        {
+            Check.Equal((mission.Id,mission.Goal,mission.Points),((int)Numbers(Block(source,"mission index"))[0],
+                (int)Numbers(Block(source,"condition target"))[0],(int)Numbers(Block(source,"reward point"))[0]));
+            if(mission.Id==3)continue; // 团本类型，不是副本号。
+            var dungeons=Numbers(Block(source,"include condition list"));
+            if(mission.Accepts is {} accepts&&dungeons.Length!=0)
+                Check.True(dungeons.All(accepts)&&Enumerable.Range(9700,60).Concat(Enumerable.Range(100000620,40)).Count(id=>accepts((uint)id))==dungeons.Length);
+            else Check.True(mission.Dungeons.SetEquals(dungeons),mission.Id.ToString());
+        }
+        var templates=new LocalPvfItemTemplates(pvf);
+        foreach(uint id in LocalWeeklyMissionRules.RewardTemplates)templates.PrepareGm(id);
+        await using var f=await ActivityFixture.New("weekly-resources",(store,inner,clock)=>new LocalWeeklyMissionExecutor(store,store,templates,inner,clock.GetUtcNow));
+        await Play(f,[..Enumerable.Range(0,10).Select(Challenge),("dungeon-death:r",new{Dungeon=9749u},new{DungeonCleared=true}),
+            ("siroco:clear:v1:a",new{Dungeon=100000411u},new{Finished=true}),("siroco:clear:v1:b",new{Dungeon=100000411u},new{Finished=true}),
+            ("dungeon-death:x",new{Dungeon=100002663u},new{DungeonCleared=true}),("dungeon-death:y",new{Dungeon=5416u},new{DungeonCleared=true})]);
+        for(int grade=0;grade<5;grade++)
+        {
+            f.Frames.Clear();await Route().HandleAsync(Packet(grade),f.Context,default);
+            Check.True(f.Frames[0].Body[0]==1,"grade "+grade);
+        }
+        Check.True(f.Account.Selected!.Gameplay.Mailbox.Mails.Select(mail=>mail.Attachments.Single().Asset.Template.TemplateId)
+            .SequenceEqual(LocalWeeklyMissionRules.RewardTemplates));
+    }
+}

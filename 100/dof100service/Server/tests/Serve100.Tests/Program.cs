@@ -430,6 +430,8 @@ internal static class Program
                 .Concat(Group(nameof(MiningTests),MiningTests.Cases()))
                 .Concat(suite=="full"?Group(nameof(MiningTests),MiningTests.FullCases()):[])
                 .Concat(Group(nameof(FissureWatcherTests),FissureWatcherTests.Cases()))
+                .Concat(Group(nameof(WeeklyMissionTests),WeeklyMissionTests.Cases()))
+                .Concat(suite=="full"?Group(nameof(WeeklyMissionTests),WeeklyMissionTests.FullCases()):[])
                 .Concat(Group(nameof(DailyAttendanceTests),DailyAttendanceTests.Cases()))
                 .Concat(Group(nameof(OculusCoinTests),OculusCoinTests.Cases()))
                 .Concat(Group(nameof(OculusCommerceTests),OculusCommerceTests.Cases()))

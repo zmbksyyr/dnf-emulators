@@ -143,7 +143,7 @@ internal static class WiseDnfLifeTests
         Check.True(Collect(With(("dungeon-settlement:v1:a:result",new{Dungeon=100000151u},new{}))).SequenceEqual([new(18,1,100000151),new(5)]));
         Check.True(Collect(With(("dungeon-settlement:v1:a:entry",new{Dungeon=100000151u},new{}))).Length==0);
         Check.True(Collect(With(("dungeon-death:a",new{Dungeon=100000151u},new{DungeonCleared=false}))).SequenceEqual([new(8)]));
-        Check.True(Collect(With(("dungeon-death:a",new{Dungeon=100002663u},new{DungeonCleared=true}))).SequenceEqual([new(24)]));
+        Check.True(Collect(With(("dungeon-death:a",new{Dungeon=100002663u},new{DungeonCleared=true}))).SequenceEqual([new(24),new(LocalActivityFacts.DungeonClear,1,100002663)]));
         Check.True(Collect(With(("dungeon-death:a",new{Dungeon=100002663u},new{DungeonCleared=false}))).Length==0);
         Check.True(Collect(With(("siroco:clear:v1:a",new{Dungeon=100000411u},new{Finished=true}))).SequenceEqual([new(20),new(21,17)]));
         Check.True(Collect(With(("siroco:clear:v1:a",new{Dungeon=100000410u},new{Finished=false}))).Length==0);

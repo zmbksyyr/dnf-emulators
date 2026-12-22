@@ -20,6 +20,8 @@ public interface ILocalActivityCatalog
 /// </summary>
 public static class LocalActivityFacts
 {
+    /// <summary>通关一次副本，带副本号。不是 PVF 的 [type] 编号，每次通关只产生一条。</summary>
+    public const byte DungeonClear=200;
     // 智慧的引导、裂缝注视者、终末的引导、暗黑神殿、痛苦地下室、黑鸦之境普通地下城。
     private static readonly ImmutableHashSet<uint> EpicDungeons=[100000151,100002511,100002512,100000178,100000179,100000180,100000181,
         100000522,100000523,100000524,100000525];
@@ -46,8 +48,10 @@ public static class LocalActivityFacts
             {
                 if(Read<LocalDungeonDeathReceiptInput>(receipt.Input) is not {Dummy:false} death)continue;
                 if(Recommended(death.Dungeon))facts.Add(new(8));
-                if(WeeklyFinals.Contains(death.Dungeon)
-                    &&Read<LocalDungeonDeathReceiptResult>(receipt.Result) is {DungeonCleared:true})facts.Add(new(24));
+                if(Read<LocalDungeonDeathReceiptResult>(receipt.Result) is not {DungeonCleared:true})continue;
+                if(WeeklyFinals.Contains(death.Dungeon))facts.Add(new(24));
+                // 洞察之眼分场景推进，以结算为准。
+                if(!LocalOculusRewardRules.Supported(death.Dungeon))facts.Add(new(DungeonClear,1,death.Dungeon));
             }
             else if(key.StartsWith("dungeon-settlement:v1:",StringComparison.Ordinal)&&key.EndsWith(":result",StringComparison.Ordinal))
             {
@@ -55,14 +59,17 @@ public static class LocalActivityFacts
                 uint dungeon=LocalStormLaneRules.Supported(settled.Dungeon)?100000003:settled.Dungeon;
                 facts.Add(new(18,1,dungeon));
                 if(Recommended(settled.Dungeon))facts.Add(new(5));
-                if(LocalOculusRewardRules.Supported(settled.Dungeon))facts.Add(new(24));
+                if(!LocalOculusRewardRules.Supported(settled.Dungeon))continue;
+                facts.Add(new(24));
+                facts.Add(new(DungeonClear,1,settled.Dungeon));
             }
             else if(key.StartsWith("evildom-war:",StringComparison.Ordinal)
                 ||key.StartsWith("siroco-clear:",StringComparison.Ordinal)&&key.EndsWith(":"+LocalSirocoChallenge.Last,StringComparison.Ordinal))
                 facts.Add(new(24));
             else if(key.StartsWith("siroco:clear:v1:",StringComparison.Ordinal))Raid(receipt,15,100000411);
             else if(key.StartsWith("ozma-guide:clear:v1:",StringComparison.Ordinal))Raid(receipt,20,LocalOzmaRun.Throne);
-            else if(key.StartsWith("dungeon-special:",StringComparison.Ordinal))facts.Add(new(7));
+            else if(key.StartsWith("dungeon-special:",StringComparison.Ordinal))
+                facts.Add(new(7,1,uint.TryParse(key.Split(':')[1],out uint special)?special:0));
             else if(key.StartsWith("dungeon-pickup:",StringComparison.Ordinal))
             {
                 if(Read<LocalDungeonPickupReceiptInput>(receipt.Input) is not {Drop.Reward:{Template:{} item} reward} pickup
