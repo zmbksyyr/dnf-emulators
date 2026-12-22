@@ -19,9 +19,20 @@ public static partial class Packets
 
 	private static readonly Dictionary<uint, (byte X, byte Y, (ushort Actor, uint Code, byte Level, byte WireType, byte SpecialPassive, byte SpecialPassiveIndex)[] Monsters)> StartMapRooms;
 
+	// 冥域时空「黑色魔物的痕迹」剧情副本(100000286)房间 976-987 的地图来自世界领主旧图:
+	// 109011571/72/76 是同行剧情NPC(第三皇女/乌恩/塞勒斯, Q12216 怪物资源), 63821 是展示假人,
+	// 109009924 是地图事件反复刷新的饥饿的嘴(毒鼠); 它们都不是可正常清房的敌人,
+	// 混进 StartMap 会被客户端计数导致清完怪也无法进入下一房间。统一在房间读取处剔除。
+	private static readonly HashSet<uint> YuhunEvilAlliedMobs = new() { 109011571u, 109011572u, 109011576u, 63821u, 109009924u };
+	private static (byte X, byte Y, (ushort Actor, uint Code, byte Level, byte WireType, byte SpecialPassive, byte SpecialPassiveIndex)[] Monsters) FilterStoryRoomMonsters(uint mapId, (byte X, byte Y, (ushort Actor, uint Code, byte Level, byte WireType, byte SpecialPassive, byte SpecialPassiveIndex)[] Monsters) room)
+	{
+		if (mapId is < 100000976u or > 100000987u || room.Monsters == null) return room;
+		var kept = room.Monsters.Where(m => !YuhunEvilAlliedMobs.Contains(m.Code)).ToArray();
+		return (room.X, room.Y, kept);
+	}
 	private static bool TryGetRoom(uint mapId, out (byte X, byte Y, (ushort Actor, uint Code, byte Level, byte WireType, byte SpecialPassive, byte SpecialPassiveIndex)[] Monsters) room)
 	{
-		if (StartMapRooms.TryGetValue(mapId, out room)) return true;
+		if (StartMapRooms.TryGetValue(mapId, out room)) { room = FilterStoryRoomMonsters(mapId, room); return true; }
 		if (AutogenDungeons.TryGetRoom(mapId, out var auto))
 		{
 			var monsters = new (ushort, uint, byte, byte, byte, byte)[auto.Monsters.Length];
@@ -30,7 +41,7 @@ public static partial class Packets
 				long[] m = auto.Monsters[i];
 				monsters[i] = ((ushort)m[0], (uint)m[1], (byte)m[2], (byte)m[3], (byte)m[4], (byte)m[5]);
 			}
-			room = (auto.X, auto.Y, monsters);
+			room = FilterStoryRoomMonsters(mapId, (auto.X, auto.Y, monsters));
 			return true;
 		}
 		room = default;
@@ -12675,6 +12686,10 @@ public static byte[] StartMap(uint mapId, uint seed, HashSet<uint>? excludeActor
 	{
         if(TutorialCatalog.Map(mapId) is {} tutorial && !(mapId>=53127&&mapId<=53130))return tutorial.Enemies.Length;
         if(ExtendedQuestRooms.Value.TryGetValue(mapId,out var extended))return extended.Enemies.Length;
+        // 剧情房间 976-987 会过滤同行剧情NPC/展示假人/事件毒鼠，清房计数必须与 StartMap 实际下发的敌人一致，
+        // 不能走未过滤的自动房间数量（否则 Boss 房/剧情房永远无法结算）。
+        if (mapId is >= 100000976u and <= 100000987u)
+            return TryGetRoom(mapId, out (byte, byte, (ushort, uint, byte, byte, byte, byte)[]) filteredRoom) ? filteredRoom.Item3.Length : 0;
         if(!StartMapRooms.ContainsKey(mapId)&&AutogenDungeons.TryGetRoom(mapId,out var autoRoom))return autoRoom.Enemies.Length;
 		if (!TryGetRoom(mapId, out (byte, byte, (ushort, uint, byte, byte, byte, byte)[]) room))
 		{
