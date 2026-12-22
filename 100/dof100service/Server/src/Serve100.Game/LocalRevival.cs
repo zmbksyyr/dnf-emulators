@@ -232,6 +232,8 @@ public sealed class LocalRevivalExecutor(ILocalAssetsStore store,ICommandExecuto
                     return Result(LocalRevivalStatus.Rejected,"Siroco raid revival limit reached");
                 if(run.Gate==LocalSirocoChallenge.Gate&&run.DeathCycle>LocalSirocoChallenge.Coins)
                     return Result(LocalRevivalStatus.Rejected,"Siroco challenge revival limit reached");
+                if(run.Gate==LocalWeiyangRules.Gate&&run.DeathCycle>LocalWeiyangRules.CoinLimit(run.Definition.WeiyangOptions))
+                    return Result(LocalRevivalStatus.Rejected,"Weiyang compass revival limit reached");
                 if(LocalRevivalRules.Due(run,now,Stopwatch.Frequency))goto default;
                 if(assets.Coin<=0)return Result(LocalRevivalStatus.Rejected,"No revival coin");
                 nextAssets=LocalAssetMutations.PlanChange(account,assets,[],[],new(Coin:-1),new($"revive:{run.RunId:N}:{run.DeathCycle}",run.Death.Input,"coin:-1;hp/mp:maximum"));

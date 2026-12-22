@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Collections.Immutable;
 using System.Security.Cryptography;
 
 namespace Serve100.Game;
@@ -35,14 +36,43 @@ public static class LocalWeiyangOdd
 
     public static bool Real(uint template)=>Describe(template).IsReal;
 
-    public static bool Powered(LocalWeiyangRow row)
+    public static bool Sealable(uint template)=>Describe(template).Sealable;
+    public static int Rank(uint template)=>Describe(template).Rank;
+    /// <summary>每条词条取自哪个词条池：A 辟邪玉，R/G/B 红绿蓝玉荣。</summary>
+    public static ImmutableArray<char> Pools(uint template)
     {
-        if(row is not {List:47,Slot:>=201 and <=208,Valid:true}||!ValidSlot(row.Template,row.Slot)
-            ||row.Expires!=0&&row.Expires<=DateTimeOffset.UtcNow.ToUnixTimeSeconds())return false;
-        var core=row.Core.ToArray();
-        BinaryPrimitives.WriteUInt16LittleEndian(core,100);
-        try{return !Read(core).IsReal;}
+        var kind=Describe(template);
+        if(kind.IsReal)return Enumerable.Repeat('A',kind.Rank).ToImmutableArray();
+        var colors=new[]{(Mount.Red,'R'),(Mount.Green,'G'),(Mount.Blue,'B')}.Where(x=>(kind.Mounts&x.Item1)!=0).Select(x=>x.Item2).ToList();
+        while(colors.Count>0&&colors.Count<kind.Rank)colors.Add(colors[0]);
+        return colors.ToImmutableArray();
+    }
+    public static bool Complete(byte[] core)
+    {
+        try{Read(core);return true;}
         catch(InvalidDataException){return false;}
+    }
+
+    // odddata.etc：每条玉荣词条的魔化值都是 1..100，按数值占上限的比例折算。
+    public static int Power(byte[] core)
+    {
+        var copy=core.ToArray();
+        BinaryPrimitives.WriteUInt16LittleEndian(copy,100);
+        var kind=Read(copy);
+        if(kind.IsReal)return 0;
+        return Enumerable.Range(0,kind.Rank).Sum(i=>Math.Clamp(100*core[132+i]/Option(false,core[128+i]).Maximum,1,100));
+    }
+    public static int WornPower(IEnumerable<LocalWeiyangRow> rows)
+    {
+        int total=0;
+        foreach(var row in rows)
+        {
+            if(row is not {List:47,Slot:>=201 and <=208,Valid:true}||!ValidSlot(row.Template,row.Slot)
+                ||row.Expires!=0&&row.Expires<=DateTimeOffset.UtcNow.ToUnixTimeSeconds())continue;
+            try{total+=Power(row.Core.ToArray());}
+            catch(InvalidDataException){}
+        }
+        return total;
     }
 
     public static bool ValidSlot(uint template,ushort slot)
@@ -146,50 +176,92 @@ public static class LocalWeiyangOdd
         return (kind.Material,total,result);
     }
 
+    // miangdevilpalacecompounddata.etc [real odd list] / [virtual odd list]
+    private static uint Template(Mount mounts,int rank,bool sealable)
+    {
+        if(mounts==Mount.Real)return (sealable?400410170u:400410177u)+(uint)rank;
+        if(rank==1)return mounts switch
+        {
+            Mount.Red=>sealable?400410000u:400410175u,Mount.Green=>sealable?400410001u:400410182u,_=>sealable?400410002u:400410183u
+        };
+        return mounts switch
+        {
+            Mount.Red=>sealable?400410003u:400410176u,Mount.Red|Mount.Green=>sealable?400410004u:400410177u,
+            Mount.Red|Mount.Blue=>sealable?400410005u:400410184u,Mount.Green=>sealable?400410006u:400410185u,
+            Mount.Green|Mount.Blue=>sealable?400410007u:400410186u,_=>sealable?400410008u:400410187u
+        };
+    }
+
+    // [rarity] result rate，百分比；行为较低品级，列为较高品级，值依次是稀有、神器、传说、史诗。
+    private static int[] RealRates(int low,int high)=>(low,high) switch
+    {
+        (1,2)=>[60,40,0,0],(1,3)=>[30,50,20,0],(1,4)=>[20,40,30,10],
+        (2,3)=>[0,60,40,0],(2,4)=>[0,30,50,20],(3,4)=>[0,0,60,40],
+        _=>Enumerable.Range(1,4).Select(rank=>rank==high?100:0).ToArray()
+    };
+
     public static (uint Material,uint Count,long Gold,byte[] Core) Compound(byte[] first,byte[] second,byte mode)
     {
-        var kind=Read(first);
-        if(mode>1||Read(second)!=kind||!first.AsSpan(2,4).SequenceEqual(second.AsSpan(2,4))
-            ||first.AsSpan(0,2).SequenceEqual(second.AsSpan(0,2)))
+        Kind a=Read(first),b=Read(second);
+        if(mode>1||a.IsReal!=b.IsReal||first.AsSpan(0,2).SequenceEqual(second.AsSpan(0,2)))
             throw new InvalidDataException("Unsupported Weiyang compound pair");
 
-        // Quotes are per input; this path accepts two of the same template.
-        int rank=kind.Rank;
-        uint each=kind.IsReal
-            ?(uint)(mode==0?Math.Min(7,2*rank):rank)
-            :(uint)(mode==0?3*rank:2*rank);
-        long gold=mode==0?0L:(kind.IsReal?10000L:5000L)*rank;
+        // Quotes are per input.
+        bool real=a.IsReal;
+        uint Material(int rank)=>real?(uint)(mode==0?Math.Min(7,2*rank):rank):(uint)(mode==0?3*rank:2*rank);
+        long gold=mode==0?0L:(real?5000L:2500L)*(a.Rank+b.Rank);
+
+        // [trade] result rate: equal attachments stay, trade+sealable is an even trade/unseal split, seal+unseal an even split.
+        static int Attach(Kind kind,byte[] core)=>!kind.Sealable?0:core[13]==1?1:2;
+        int left=Attach(a,first),right=Attach(b,second),attach=left;
+        if(left!=right)attach=RandomNumberGenerator.GetInt32(2)==0?2:Math.Min(left,right);
+
+        static List<(byte Id,byte Value)> Lines(Kind kind,byte[] core)
+            =>Enumerable.Range(0,kind.Rank).Select(i=>(core[128+i],core[132+i])).ToList();
+        static List<(byte Id,byte Value)> Shuffle(IEnumerable<(byte Id,byte Value)> source)
+            =>source.OrderBy(_=>RandomNumberGenerator.GetInt32(int.MaxValue)).DistinctBy(x=>x.Id).ToList();
+        List<(byte Id,byte Value)> picked;
+        var mounts=Mount.Real;
+        if(real)
+        {
+            int roll=RandomNumberGenerator.GetInt32(100),rank=1;
+            foreach(int rate in RealRates(Math.Min(a.Rank,b.Rank),Math.Max(a.Rank,b.Rank)))
+            {
+                if((roll-=rate)<0)break;
+                rank++;
+            }
+            picked=Shuffle(Lines(a,first).Concat(Lines(b,second))).Take(rank).ToList();
+        }
+        else
+        {
+            // [virtual compound rate] 5/5/8/32/10/30/10. 234256 抓包里两块同词条 4 级蓝玉合成得到同词条 46，
+            // 说明 random_grade 改的是数值档位；两块各出一条的两种方式是双词条玉荣唯一的来源。
+            int strategy=RandomNumberGenerator.GetInt32(100);
+            picked=strategy switch
+            {
+                <10=>Shuffle(Lines(a,first).Concat(Lines(b,second))).Take(2).ToList(),
+                <60=>Shuffle([Shuffle(Lines(a,first))[0],Shuffle(Lines(b,second))[0]]),
+                _=>RandomNumberGenerator.GetInt32(2)==0?Lines(a,first):Lines(b,second)
+            };
+            picked=picked.Select(x=>(x.Id,RollVirtual(strategy,x.Value,Option(false,x.Id).Maximum)))
+                .OrderBy(x=>Option(false,x.Id).Color).ToList();
+            mounts=picked.Aggregate(Mount.None,(sum,x)=>sum|Option(false,x.Id).Color);
+        }
         var result=new byte[153];
         first.AsSpan(0,10).CopyTo(result);
-        // For a matched pair the only variable attachment outcome is
-        // seal + unseal, split equally in the CN100 trade table.
-        result[13]=first[13]==second[13]?first[13]:(byte)RandomNumberGenerator.GetInt32(2);
-
-        // Local approximation, not an original-server RNG reconstruction:
-        // inherit each effect within its mount and use the PVF grade strategy
-        // weights on virtual values. Mixed-template outcomes are not guessed.
-        int strategy=kind.IsReal?0:RandomNumberGenerator.GetInt32(100);
-        for(int i=0;i<rank;i++)
-        {
-            byte id=first[128+i];
-            var source=RandomNumberGenerator.GetInt32(2)==0?first:second;
-            if(!kind.IsReal&&Option(false,id).Color!=Option(false,source[128+i]).Color)source=first;
-            result[128+i]=source[128+i];
-            byte value=source[132+i];
-            result[132+i]=kind.IsReal?value:RollVirtual(strategy,value,Option(false,result[128+i]).Maximum);
-        }
-        return (kind.Material,each*2,gold,result);
+        BinaryPrimitives.WriteUInt32LittleEndian(result.AsSpan(2),Template(mounts,picked.Count,attach!=0));
+        result[13]=(byte)(attach==1?1:0);
+        for(int i=0;i<picked.Count;i++)(result[128+i],result[132+i])=picked[i];
+        return (a.Material,Material(a.Rank)+Material(b.Rank),gold,result);
     }
 
     private static byte RollVirtual(int strategy,byte value,int maximum)
     {
         int step=maximum/10;
         int grade=(value-1)/step+1;
-        // pick_grade 37%, pick_grade_m 15%, pick_grade_p 8%, random_grade
-        // 30%, random_grade_m 10% across the seven virtual compound rows.
         int next=strategy switch
         {
-            <37=>grade,<52=>Math.Max(1,grade-1),<60=>Math.Min(10,grade+1),
+            <5=>grade,<10=>Math.Max(1,grade-1),<18=>Math.Min(10,grade+1),<50=>grade,<60=>Math.Max(1,grade-1),
             <90=>RandomNumberGenerator.GetInt32(1,11),_=>RandomNumberGenerator.GetInt32(1,10)
         };
         return (byte)RandomNumberGenerator.GetInt32((next-1)*step+1,next*step+1);

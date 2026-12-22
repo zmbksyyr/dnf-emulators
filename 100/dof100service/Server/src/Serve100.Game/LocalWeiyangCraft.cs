@@ -29,6 +29,8 @@ public interface ILocalWeiyangCraftStore
         LocalAccountSnapshot account,bool assets,CancellationToken token);
     ValueTask<IPreparedLocalAssetsWrite> PrepareWeiyangChangeAsync(LocalAccountSnapshot account,LocalAssetsSnapshot before,
         LocalAssetsSnapshot next,LocalWeiyangChange change,CancellationToken token);
+    ValueTask<IPreparedLocalAssetsWrite> PrepareWeiyangSettlementAsync(LocalAccountSnapshot account,LocalAssetsSnapshot before,
+        LocalAssetsSnapshot next,CancellationToken token);
 }
 
 public sealed record LocalWeiyangCraftCommand(ushort Opcode,ImmutableArray<(ushort Slot,uint Template)> Items,
@@ -36,13 +38,17 @@ public sealed record LocalWeiyangCraftCommand(ushort Opcode,ImmutableArray<(usho
 public sealed record LocalWeiyangCraftOutcome(string Status,LocalAccountSnapshot? Account=null,LocalAssetsSnapshot? Assets=null,
     LocalWeiyangChange? Change=null,ImmutableArray<LocalAssetGrantResult> Grants=default):IModuleOutcome
 {
-    public ImmutableArray<IModuleState> StateChanges=>Account is not null&&Assets is not null?[Account,Assets]:[];
+    /// <summary>这次入场已经结算完，不用再查。</summary>
+    public LocalWeiyangSettled? Settled {get;init;}
+    public ImmutableArray<IModuleState> StateChanges=>Account is not null&&Assets is not null?[Account,Assets]:Settled is not null?[Settled]:[];
 }
 
-public sealed class LocalWeiyangCraftExecutor(ILocalWeiyangCraftStore store,ILocalItemTemplates items,ICommandExecutor inner):ICommandExecutor
+public sealed partial class LocalWeiyangCraftExecutor(ILocalWeiyangCraftStore store,ILocalItemTemplates items,ICommandExecutor inner,
+    Func<LocalWeiyangRules?>? rules=null):ICommandExecutor
 {
     public async ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
     {
+        if(command is LocalWeiyangReturnCommand)return await ReturnAsync(context,token);
         if(command is not LocalWeiyangCraftCommand request)return await inner.ExecuteAsync(command,context,token);
         static CommandEffect Fail(string reason)=>new("LocalWeiyangCraft",new LocalWeiyangCraftOutcome(reason));
         var account=context.Snapshot.Get<LocalAccountSnapshot>();
@@ -54,7 +60,7 @@ public sealed class LocalWeiyangCraftExecutor(ILocalWeiyangCraftStore store,ILoc
         {
             var (rows,before)=await store.ReadWeiyangRowsAsync(account,true,token);
             if(before is null)return Fail("Inventory");
-            var (change,next)=Plan(account,before,rows,request,items);
+            var (change,next)=Plan(account,before,rows,request,items,rules?.Invoke()?.Data);
             var write=await store.PrepareWeiyangChangeAsync(account,before,next,change,token);
             try
             {
@@ -78,7 +84,7 @@ public sealed class LocalWeiyangCraftExecutor(ILocalWeiyangCraftStore store,ILoc
     }
 
     public static (LocalWeiyangChange Change,LocalAssetsSnapshot Next) Plan(LocalAccountSnapshot account,LocalAssetsSnapshot before,
-        ImmutableArray<LocalWeiyangRow> rows,LocalWeiyangCraftCommand request,ILocalItemTemplates items)
+        ImmutableArray<LocalWeiyangRow> rows,LocalWeiyangCraftCommand request,ILocalItemTemplates items,LocalWeiyangData? data=null)
     {
         var keys=request.Items;
         static InvalidDataException Invalid()=>new("Invalid Weiyang craft operands");
@@ -146,14 +152,23 @@ public sealed class LocalWeiyangCraftExecutor(ILocalWeiyangCraftStore store,ILoc
             }
             case 1822 when keys.Length==4:
             {
+                LocalWeiyangTicket? kind=null;
                 foreach(var key in keys.OrderBy(k=>k.Slot))
                 {
                     var row=Take(48,key.Slot,key.Template);
-                    if(!LocalWeiyangCompass.IsBoundFirstFloor(row.Template)||!new LocalWeiyangCompass(row.Slot,row.Template,row.Identity,row.Core).Usable)throw Invalid();
+                    if(LocalWeiyangTicket.Find(row.Template) is not {Bound:true} info||!new LocalWeiyangCompass(row.Slot,row.Template,row.Identity,row.Core).Usable
+                        ||kind is {} prior&&(prior.Floor,prior.Kind)!=(info.Floor,info.Kind))throw Invalid();
+                    kind=info;
                 }
+                if(data is null)throw Invalid();
+                // [compass trade type fusion]：90% 同阶，9% 高一阶，1% 高两阶；结果是可交易票。
+                int up=RandomNumberGenerator.GetInt32(100) switch {<90=>0,<99=>1,_=>2};
+                int floor=Math.Min(LocalWeiyangTicket.Floors,kind!.Value.Floor+up);
+                var choices=LocalWeiyangTicket.Same(floor,kind.Value.Party?LocalWeiyangTicketKind.Party:LocalWeiyangTicketKind.Solo);
+                uint made=choices[RandomNumberGenerator.GetInt32(choices.Length)];
                 // The native update removes four tickets and puts one in the first free slot.
                 var slot=(ushort)Enumerable.Range(0,100).First(n=>rows.All(x=>x.List!=48||x.Slot!=n)||keys.Any(k=>k.Slot==n));
-                var ticket=LocalWeiyangCompass.Create(LocalWeiyangCompass.FirstFloor,slot,Guid.NewGuid());
+                var ticket=LocalWeiyangCompass.Create(made,slot,Guid.NewGuid(),data.CreateCompass(made,Random.Shared));
                 put.Add(new(48,slot,ticket.Template,ticket.Identity,ticket.Core.SetItem(10,32),"exchange"));
                 break;
             }
@@ -161,25 +176,46 @@ public sealed class LocalWeiyangCraftExecutor(ILocalWeiyangCraftStore store,ILoc
             {
                 var source=Take(48,first.Slot,first.Template);
                 var jade=rows.SingleOrDefault(x=>x.List==47&&x.Slot==sacrifice)??throw Invalid();
-                if(!LocalWeiyangOdd.Real(jade.Template)
-                    ||!new LocalWeiyangCompass(source.Slot,source.Template,source.Identity,source.Core).Usable)throw Invalid();
+                var ticket=new LocalWeiyangCompass(source.Slot,source.Template,source.Identity,source.Core);
+                if(data is null||!ticket.Usable||ticket.Info is {Broken:true} or {Special:true}||!LocalWeiyangOdd.Complete(jade.Core.ToArray()))throw Invalid();
                 Take(47,sacrifice,jade.Template);
-                // First/second floor solo tickets have two options. PvF: single additional options 173..176.
-                var core=source.Core;
-                if(core[128]==0||core[129]==0||core.AsSpan(130,14).IndexOfAnyExcept((byte)0)>=0)throw Invalid();
-                int at=128+RandomNumberGenerator.GetInt32(2);
-                int rate=jade.Template switch {400410171=>15,400410172=>35,400410173=>60,400410174=>80,_=>throw Invalid()};
-                bool bonus=RandomNumberGenerator.GetInt32(100)<rate;
-                byte option;
-                do option=(byte)(bonus?RandomNumberGenerator.GetInt32(173,177):RandomNumberGenerator.GetInt32(1,173));
-                while(option==core[128]||option==core[129]);
-                put.Add(source with {Core=core.SetItem(at,option)});
+                var info=ticket.Info;
+                var core=source.Core.ToArray();
+                if(LocalWeiyangOdd.Real(jade.Template))
+                {
+                    // [compass real odd fusion info]：品级越高越容易换出额外掉落词条，否则换成同阶的普通词条。
+                    int at=128+RandomNumberGenerator.GetInt32(info.OptionCount);
+                    bool bonus=RandomNumberGenerator.GetInt32(100)<LocalWeiyangOdd.Rank(jade.Template) switch {1=>15,2=>35,3=>60,_=>80};
+                    if(bonus)
+                    {
+                        byte[] extra=info.Party?[173,174,177,178]:[173,174,175,176];
+                        var free=extra.Where(id=>id!=core[at]).ToArray();
+                        core[at]=free[RandomNumberGenerator.GetInt32(free.Length)];
+                    }
+                    else
+                    {
+                        // 普通词条按组互斥，换掉的那条自己也不会原样抽回来。
+                        var used=core.AsSpan(128,info.OptionCount).ToArray();
+                        var groups=data.Floor(info.Floor).Compass.Where(g=>!g.Options.Any(o=>used.Contains(o.Id))).ToArray();
+                        if(groups.Length==0)throw Invalid();
+                        core[at]=LocalWeiyangData.Pick(Random.Shared,groups[LocalWeiyangData.Draw(Random.Shared,groups.Select(g=>g.Weight).ToArray())]);
+                    }
+                }
+                else
+                {
+                    // 玉荣把魔化值灌进司南，每满一档多一只普通怪，封顶后不再接受。
+                    var (_,follower,power)=ticket.Population;
+                    if(power>=info.PowerLimit)throw Invalid();
+                    int next=Math.Min(info.PowerLimit,power+LocalWeiyangOdd.Power(jade.Core.ToArray()));
+                    LocalWeiyangCompassCore.WritePopulation(core,(byte)(info.BaseCount.Common+next/info.PowerStep),follower,next);
+                }
+                put.Add(source with {Core=core.ToImmutableArray()});
                 break;
             }
             default:throw Invalid();
         }
         if(put.Any(x=>!x.Valid))throw Invalid();
-        var next=LocalAssetMutations.PlanChange(account,before,debits.ToImmutable(),grants.ToImmutable(),new(-gold),preferQuickSlots:false);
-        return(new(removed.ToImmutableArray(),put.ToImmutableArray()),next);
+        var planned=LocalAssetMutations.PlanChange(account,before,debits.ToImmutable(),grants.ToImmutable(),new(-gold),preferQuickSlots:false);
+        return(new(removed.ToImmutableArray(),put.ToImmutableArray()),planned);
     }
 }

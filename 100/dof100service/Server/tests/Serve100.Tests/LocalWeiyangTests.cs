@@ -82,7 +82,7 @@ internal static partial class LocalWeiyangTests
         await SqliteStateStore.CreatePlayersAsync(path,old.Path,null,default);
         var store=SqliteStateStore.OpenPlayers(path,Path.GetDirectoryName(path)!);
         await store.InitializeLocalEntryAsync(default);
-        await using var session=new GameSession(4,new Bootstrap(new LocalWeiyangExecutor(store,null,new FoundationExecutor())));
+        await using var session=new GameSession(4,new Bootstrap(new LocalWeiyangCraftExecutor(store,null!,new LocalWeiyangExecutor(store,null,new FoundationExecutor()))));
         LocalAccountSnapshot account;
         using(var login=await store.PrepareLoginAsync(session.Id,default)){login.Commit();account=login.Proposed;}
         using(var select=await store.PrepareSaveAsync(account,account with
@@ -237,7 +237,7 @@ internal static partial class LocalWeiyangTests
         using var resources=new PvfResourceProvider(Path.Combine(Program.Root,"Data/Pvf/Script.pvf"),
             Path.Combine(Program.Root,"Data/Pvf/Client100Profile.json"));
         var rules=LocalWeiyangCatalog.Load(resources)??throw new InvalidDataException("Weiyang resources missing");
-        Check.Equal(5,rules.Mazes.Length);
+        Check.Equal(5,rules.Route(490015175).Mazes.Length);
         var towns=new LocalTownRoutes(resources);
         await Enter(resources,rules,towns,490015175,400000187,400000865,400000731);
         await Enter(resources,rules,towns,490015177,400000189,400000865,400000731);
@@ -262,7 +262,7 @@ internal static partial class LocalWeiyangTests
         var navigation=new LocalDungeonExecutor(store,towns,new LocalDungeonCatalog(resources),new FoundationExecutor(),store,quests,true);
         var combat=new LocalDungeonCombatExecutor(store,quests,new LocalGameplayRulesTests.ProgressionCatalog(),new NoExperience(),navigation,true);
         var executor=new LocalDungeonSettlementExecutor(store,store,new LocalRevivalExecutor(store,
-            new LocalWeiyangExecutor(store,rules,new LocalDungeonPickupExecutor(store,combat),towns)));
+            new LocalWeiyangCraftExecutor(store,null!,new LocalWeiyangExecutor(store,rules,new LocalDungeonPickupExecutor(store,combat),towns),()=>rules)));
         await using var session=new GameSession(4,new Bootstrap(executor));
         LocalAccountSnapshot account;
         using(var login=await store.PrepareLoginAsync(session.Id,default)){login.Commit();account=login.Proposed;}
@@ -338,7 +338,7 @@ internal static partial class LocalWeiyangTests
         Sql("UPDATE native_weiyang_instance SET identity='replacement'");
         await Send(1782,Confirm(),"LocalWeiyangRejected",1782);
         await Send(1782,new byte[32],"LocalWeiyangSelected",1927,1926,1782);
-        bool second=LocalWeiyangCompass.IsSecondFloor(template);
+        bool second=LocalWeiyangTicket.Find(template)!.Value.Floor==2;
         if(second)
         {
             Check.True(frames[1].Body[8]==25&&frames[1].Body[10]==2);
@@ -375,6 +375,31 @@ internal static partial class LocalWeiyangTests
         Check.True(moved.Outcome is LocalDungeonOutcome {Result:LocalDungeonStatus.RoomStarted,
             Run.Room:{Monsters.Length:>=3 and <=7} room}&&room.MapId==firstMap);
         if(template==490015175)await Ground(session,store,context,frames,Sql);
+        if(template is 490015200 or 490015207)
+        {
+            // 中途回城：退回同阶损坏司南，只退一次，重登也不会再退。
+            await session.SubmitAsync(new Seed(session.Snapshot.Get<LocalAccountSnapshot>()!,session.Snapshot.Get<LocalAssetsSnapshot>()!));
+            var leave=LocalWeiyangModule.Routes([new(new(TransportKind.Game,PacketDirection.ClientToServer,1,42),new Ready())])
+                .Single(p=>p.Key.Opcode==42).Value;
+            routes[42]=leave;
+            await Send(42,[],"LocalEntryTownReady",14,488);
+            var back=(await store.ReadWeiyangAsync(session.Snapshot.Get<LocalAccountSnapshot>()!,true,default)).Tickets.Single();
+            Check.True(back is {Usable:true,Info:{Broken:true,Floor:2}}&&back.Template==LocalWeiyangTicket.Find(template)!.Value.Returned);
+            Check.True(back.Core.AsSpan()[128..136].SequenceEqual(ticket.AsSpan(128,8))&&back.Population.Common==25);
+            Check.Bytes([..new byte[]{48,1,0},..back.Core],frames[0].Body.Take(156).ToArray());
+            await Send(42,[],"LocalEntryTownReady");
+            await loginAgain();
+            Check.True((await store.ReadWeiyangAsync(session.Snapshot.Get<LocalAccountSnapshot>()!,true,default)).Tickets.Single().Identity==back.Identity);
+            // 损坏司南是最后一次机会。
+            await Send(1782,new byte[32],"LocalWeiyangSelected",1927,1926,1782);
+            await Send(1782,Confirm(),"LocalWeiyangEntered",27,14,1926,5,2,2,28,29,36,120,14,13,1782,1330);
+            await session.SubmitAsync(new Seed(session.Snapshot.Get<LocalAccountSnapshot>()!,session.Snapshot.Get<LocalAssetsSnapshot>()!));
+            await Send(42,[],"LocalEntryTownReady");
+            Check.True((await store.ReadWeiyangAsync(session.Snapshot.Get<LocalAccountSnapshot>()!,true,default)).Tickets.IsEmpty);
+            return;
+            async Task loginAgain(){frames.Clear();await routes[120].HandleAsync(PacketCodec.Decode(PacketCodec.EncodeGame(
+                PacketDirection.ClientToServer,1,120,++sequence,[]),TransportKind.Game,PacketDirection.ClientToServer),context,default);}
+        }
         if(template!=490015177)return;
 
         // 233256 #1993..2019. Seed only the loaded boss room and a second ticket;

@@ -45,6 +45,15 @@ public sealed partial class SqliteStateStore
         return PrepareGameplayChangeCore(account,before,account.Selected!,next,null,token,weiyangChange:change);
     }
 
+    public ValueTask<IPreparedLocalAssetsWrite> PrepareWeiyangSettlementAsync(LocalAccountSnapshot account,LocalAssetsSnapshot before,
+        LocalAssetsSnapshot next,CancellationToken token)
+    {
+        if(_playersRoot is null||next.Receipts.Count!=before.Receipts.Count+1
+            ||!next.Receipts.Keys.Except(before.Receipts.Keys).Single().StartsWith("weiyang-return:",StringComparison.Ordinal))
+            throw new InvalidDataException("Weiyang settlement requires its own receipt");
+        return PrepareGameplayChangeCore(account,before,account.Selected!,next,null,token);
+    }
+
     private static void WriteWeiyangRows(SqliteConnection db,SqliteTransaction tx,LocalAccountSnapshot current,LocalWeiyangChange change)
     {
         var sql=new Db(db,tx);

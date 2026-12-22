@@ -500,7 +500,7 @@ public static class Program
         if(delegatedCombat)routes=LocalDungeonSpecialRewardsModule.Routes(routes);
         if(delegatedCombat)
         {
-            services.GetRequiredService<LocalPvfItemTemplates>().Prepare([490015886,490015887]);
+            services.GetRequiredService<LocalPvfItemTemplates>().Prepare([490015886,490015887,490017334,490017335,490017336,490017337]);
             routes=LocalWeiyangModule.Routes(routes);
         }
         if(delegatedCombat)routes=LocalAbaddonModule.Routes(routes);
@@ -556,7 +556,7 @@ public static class Program
             executor=new LocalWeiyangExecutor(services.GetRequiredService<SqliteStateStore>(),
                 services.GetRequiredService<Lazy<LocalWeiyangRules?>>().Value,executor,services.GetRequiredService<ILocalTownRoutes>());
             executor=new LocalWeiyangCraftExecutor(services.GetRequiredService<SqliteStateStore>(),
-                services.GetRequiredService<ILocalItemTemplates>(),executor);
+                services.GetRequiredService<ILocalItemTemplates>(),executor,()=>services.GetRequiredService<Lazy<LocalWeiyangRules?>>().Value);
             executor=new LocalEvildomWarExecutor(services.GetRequiredService<Lazy<LocalEvildomWarRules?>>().Value,executor);
             executor=new LocalExileExecutor(services.GetRequiredService<Lazy<LocalExileRules?>>().Value,executor);
             executor=new LocalDungeonCombatExecutor(assets,quests,progression,services.GetRequiredService<ILocalDungeonExperienceCatalog>(),

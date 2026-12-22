@@ -13,6 +13,8 @@ public static class LocalWeiyangModule
                 yield return new(route.Key,new Login(route.Value));
             else if(route.Key is {Transport:TransportKind.Game,Direction:PacketDirection.ClientToServer,Class:1,Opcode:19 or 26})
                 yield return new(route.Key,new LocalWeiyangCraftHandler(route.Value));
+            else if(route.Key is {Transport:TransportKind.Game,Direction:PacketDirection.ClientToServer,Class:1,Opcode:35 or 42 or 72 or 132})
+                yield return new(route.Key,new Leave(route.Value));
             else yield return route;
         }
         BodyProbes.Register(26,new ParseBodyProbe(body=>
@@ -27,6 +29,66 @@ public static class LocalWeiyangModule
         }
         BodyProbes.Register(LocalWeiyangPackets.Opcode,new ParseBodyProbe(body=>LocalWeiyangPackets.Read(body)));
         yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,LocalWeiyangPackets.Opcode),new Compass());
+        BodyProbes.Register(LocalWeiyangPackets.FundingOpcode,new ParseBodyProbe(body=>LocalWeiyangPackets.ReadFunding(body)));
+        yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,LocalWeiyangPackets.FundingOpcode),new Funding());
+    }
+
+    /// <summary>离开未央后结算那张票。通关的组队票发碎片，没打完的票退回损坏司南。</summary>
+    internal static async ValueTask SettleAsync(RouteContext context,ushort sequence,bool login,CancellationToken token)
+    {
+        for(int i=0;i<100;i++)
+        {
+            var reply=await context.Session.SubmitAsync(new LocalWeiyangReturnCommand(),token);
+            if(reply.Outcome is not LocalWeiyangCraftOutcome {Assets:{} assets,Change:{} change} outcome)return;
+            await context.RecordResultAsync("WeiyangSettled",outcome.Status);
+            if(outcome.Status=="Closed")continue;
+            if(!login)
+            {
+                if(!change.Put.IsEmpty)await Notice(14,LocalWeiyangCraftPackets.Delta(48,change.Put.Select(x=>x.Core.ToArray()).ToArray()));
+                else await Notice(13,LocalAssetsModule.BagPacket(assets));
+            }
+            await Notice(488,LocalServerNoticePackets.Announcement(change.Put.IsEmpty
+                ?$"未央幻境通关，获得司南碎片 {outcome.Grants.Sum(g=>(long)g.Granted)} 个。"
+                :LocalWeiyangTicket.Find(change.Put[0].Template) is {Special:true}?"未央试炼中断，已退回单人试炼司南。":"未央幻境挑战中断，已退回损坏的司南。"));
+        }
+        ValueTask Notice(ushort opcode,byte[] body)=>context.SendAsync(
+            PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,opcode,sequence,body),token);
+    }
+
+    private sealed class Leave(IFrameHandler inner):IFrameHandler,IBodyProbe
+    {
+        public bool Accepts(WirePacket packet)=>inner is not IBodyProbe probe||probe.Accepts(packet);
+        public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
+        {
+            var result=await inner.HandleAsync(packet,context,token);
+            var snapshot=context.Session.Snapshot;
+            if(snapshot.Get<LocalWeiyangAdmission>() is not null&&snapshot.Get<LocalDungeonState>() is null or {Phase:LocalDungeonPhase.Idle}
+                &&snapshot.Get<LocalWeiyangAdmission>()!.RunId!=snapshot.Get<LocalWeiyangSettled>()?.RunId)
+                await SettleAsync(context,packet.Sequence,false,token);
+            return result;
+        }
+    }
+
+    private sealed class Funding:IFrameHandler
+    {
+        public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
+        {
+            byte[] ack=[0,19,0];
+            uint price=0;
+            var account=context.Session.Snapshot.Get<LocalAccountSnapshot>();
+            bool accepted=false;
+            try{price=LocalWeiyangPackets.ReadFunding(packet.Body);accepted=context.ChannelId==LocalChannelCatalog.WeiyangId&&account?.Selected is not null;}
+            catch(ProtocolException){}
+            if(accepted)
+            {
+                // 目前只有单人入场，众筹价只回显给自己，不发生扣款。
+                await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,2051,packet.Sequence,
+                    LocalWeiyangPackets.Funding(account!.Selected!.Id,price)),token);
+                ack=[1];
+            }
+            await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,LocalWeiyangPackets.FundingOpcode,packet.Sequence,ack),token);
+            return new(accepted?"LocalWeiyangFunding":"LocalWeiyangFundingRejected",$"price={price}");
+        }
     }
 
     internal static async ValueTask<LocalWeiyangOutcome?> InventoryAsync(RouteContext context,ushort sequence,bool login,CancellationToken token)
@@ -55,6 +117,7 @@ public static class LocalWeiyangModule
         {
             var result=await inner.HandleAsync(packet,context,token);
             if(result.Outcome!="LocalEntryTownReady")return result;
+            await SettleAsync(context,packet.Sequence,true,token);
             var inventory=await InventoryAsync(context,packet.Sequence,true,token);
             if(context.ChannelId==LocalChannelCatalog.WeiyangId&&inventory is LocalWeiyangOutcome
                 {Status:"Inventory",Account:{Selected:{} character} account})
@@ -81,7 +144,7 @@ public static class LocalWeiyangModule
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
-            (byte mode,ushort slot) action;
+            (byte mode,ushort slot) action=default;
             try{action=LocalWeiyangPackets.Read(packet.Body);}
             catch(ProtocolException){return await Reject("Malformed");}
             if(context.ChannelId!=LocalChannelCatalog.WeiyangId)return await Reject("Channel");
@@ -91,7 +154,7 @@ public static class LocalWeiyangModule
             if(outcome is {Status:"Selected",Ticket:{} selected})
             {
                 await Notice(1927,LocalWeiyangPackets.Selection(selected.Core.AsSpan()));
-                await Notice(1926,LocalWeiyangPackets.RunState(selected.Core.AsSpan(),selected.Population,selected.Floor));
+                await Notice(1926,RunState(selected));
                 await Ack(reply);
             }
             else if(outcome.Status=="Removed")await Ack(reply);
@@ -105,7 +168,7 @@ public static class LocalWeiyangModule
                     start.X,start.Y,start.MapId,run.Seed,[],run.ActorFirst){Difficulty=definition.Difficulty};
                 await Notice(27,LocalDungeonPackets.SelectorPreparation47());
                 await Notice(14,LocalWeiyangPackets.Deleted(ticket.Slot));
-                await Notice(1926,LocalWeiyangPackets.RunState(ticket.Core.AsSpan(),ticket.Population,ticket.Floor));
+                await Notice(1926,RunState(ticket));
                 await Notice(5,LocalDungeonPackets.Permissions([definition.Id]));
                 await Notice(2,LocalActorProjection.Mode0(context,actor));
                 await Notice(2,LocalActorProjection.Mode1(context,actor));
@@ -119,16 +182,21 @@ public static class LocalWeiyangModule
                 await Notice(1330,Convert.FromHexString("01010000000000000000000000000000"));
                 return new("LocalWeiyangEntered",$"slot={ticket.Slot} dungeon={definition.Id} maze={definition.MazeIndex} map={start.MapId}");
             }
-            else return await Reject(outcome.Status);
+            else return await Reject(outcome.Status,outcome.Error);
             return new("LocalWeiyang"+outcome.Status,$"slot={action.slot}");
 
             ValueTask Notice(ushort opcode,byte[] body)=>context.SendAsync(
                 PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,opcode,packet.Sequence,body),token);
             ValueTask Ack(byte[] body)=>context.SendAsync(
                 PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,LocalWeiyangPackets.Opcode,packet.Sequence,body),token);
-            async ValueTask<RouteResult> Reject(string reason)
+            static byte[] RunState(LocalWeiyangCompass compass)
             {
-                await Ack([0,4,0]);return new("LocalWeiyangRejected",reason);
+                var (common,follower,power)=compass.Population;
+                return LocalWeiyangPackets.RunState(compass.Core.AsSpan(),common,compass.Floor,follower,power);
+            }
+            async ValueTask<RouteResult> Reject(string reason,byte error=0)
+            {
+                await Ack(error==0?[0,4,0]:LocalWeiyangPackets.Reply(action.mode,action.slot,error));return new("LocalWeiyangRejected",reason);
             }
         }
     }

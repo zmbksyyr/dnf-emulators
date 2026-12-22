@@ -355,6 +355,7 @@ internal static class Program
                 .Concat(Group(nameof(LocalWeiyangTests),LocalWeiyangTests.Cases()))
                 .Concat(Group(nameof(LocalWeiyangCraftPacketTests),LocalWeiyangCraftPacketTests.Cases()))
                 .Concat(suite=="full"?Group(nameof(WeiyangCraftFlowTests),WeiyangCraftFlowTests.Cases()):[])
+                .Concat(suite=="full"?Group(nameof(WeiyangRuleTests),WeiyangRuleTests.Cases()):[])
                 .Concat(suite=="full"?Group(nameof(LocalWeiyangTests),LocalWeiyangTests.FullCases()):[])
                 .Concat(Group(nameof(LocalGmHostTests),LocalGmHostTests.Cases()))
                 .Concat(suite=="full"?Group(nameof(LocalGmHostTests),LocalGmHostTests.FullCases()):[]).ToArray();
