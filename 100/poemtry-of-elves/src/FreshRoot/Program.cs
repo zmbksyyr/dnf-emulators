@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -131,7 +131,11 @@ public static class Program
 		CharStore charStore = new CharStore(cfg, log, root);
 		// 点券是账号级的：启动时把同一账号下各角色的余额对齐成该账号最大值（幂等）。
 		charStore.AlignAccountCera();
-		PvfModuleCache.Initialize(cfg, log);
+		// File mode must not retry an unavailable database for each warmup module.
+		if (charStore.PostgresUp)
+			PvfModuleCache.Initialize(cfg, log);
+		else
+			log.Write("DIAG pvf-cache database skipped backend=file-fallback");
 		try
 		{
 			Stopwatch cacheWatch = Stopwatch.StartNew();
