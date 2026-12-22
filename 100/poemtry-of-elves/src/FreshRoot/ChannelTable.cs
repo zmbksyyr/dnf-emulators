@@ -40,7 +40,7 @@ public sealed class ChannelTable
 
 	public IReadOnlyList<ChanEndpoint> DirectoryEndpoints { get; private set; }
 
-	public IReadOnlyList<uint> GroupOrder => DirectoryGroupOrder.Where(g => DirectoryEndpoints.Any(e => e.Def.Group == g)).ToArray();
+	public IReadOnlyList<uint> GroupOrder => DirectoryGroupOrder.Concat(DirectoryEndpoints.Where(e=>e.Def.Dungeon=="[ilrustrea]").Select(e=>e.Def.Group)).Distinct().Where(g => DirectoryEndpoints.Any(e => e.Def.Group == g)).ToArray();
 
 	internal void SetBoundGamePorts(IEnumerable<int> ports)
 	{
@@ -55,6 +55,17 @@ public sealed class ChannelTable
 		if (!Regex.IsMatch(text, "\\[server\\]\\s*111\\s*\\r?\\n", RegexOptions.IgnoreCase))
 		{
 			text = text.TrimEnd() + "\n\n[server]\n111\n1 `魔界大战` 54 `[evildom_war]` 0 0 0 0 0 0 0 0 0 0 0 `Lv.95~100`\n[/server]\n";
+		}
+		// Type 75 is shared with Black Purgatory. Append a dedicated group after existing ports.
+		if (!Regex.IsMatch(text,@"\[server\]\s*117\s*\r?\n",RegexOptions.IgnoreCase) &&
+			!Regex.IsMatch(text,@"(?m)^\s*\d+\s+`[^`]+`\s+\d+\s+`\[ilrustrea\]`"))
+		{
+			if (!text.Contains("`[ilrustrea]`",StringComparison.OrdinalIgnoreCase))
+			{
+				var maps=AeternaCN.Arenas.Keys.OrderBy(id=>id);
+				text=text.TrimEnd()+"\n\n[dungeon]\n`[ilrustrea]` `永恒大陆` "+string.Join(" ",maps)+"\n[/dungeon]\n";
+			}
+			text=text.TrimEnd()+"\n\n[server]\n117\n1 `永恒大陆` 75 `[ilrustrea]` 0 0 0 0 0 0 0 0 0 0 0 `Lv.100~100`\n[/server]\n";
 		}
 		ScriptText = BuildScriptText(text);
 		List<ChanDef> list = new List<ChanDef>();
@@ -108,7 +119,7 @@ public sealed class ChannelTable
 		{
 			list2.Add(new ChanEndpoint(item3, Assign(item3)));
 		}
-		foreach (ChanDef item4 in source.Where((ChanDef d) => SpecialTypes.Contains(d.Type) || d.Group == 111))
+		foreach (ChanDef item4 in source.Where((ChanDef d) => SpecialTypes.Contains(d.Type) || d.Group == 111).OrderBy(d=>d.Dungeon=="[ilrustrea]"))
 		{
 			list2.Add(new ChanEndpoint(item4, Assign(item4)));
 		}

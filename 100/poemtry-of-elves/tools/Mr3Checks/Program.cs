@@ -4,6 +4,12 @@ using System.Collections.Concurrent;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
+if(args.Length>0)
+{
+    Environment.SetEnvironmentVariable("PVF_PATH",Path.GetFullPath(args[0]));
+    if(!PvfResources.Initialize(new AppConfig(),null,Directory.GetCurrentDirectory()))
+        throw new FileNotFoundException("Cannot load the requested Script.pvf");
+}
 Mode1CraftChecks.Run();
 var root = Directory.CreateTempSubdirectory("freshroot-check-").FullName;
 Directory.CreateDirectory(root+"/state");
@@ -14,6 +20,8 @@ CharRow Row(int id,int cash)
 {
     var j=JsonNode.Parse(CharStore.NewState(0,55))!.AsObject();
     j["cera"]=cash;
+    // Buff registration now requires a learned skill.
+    if(id==1)j["skills"]!.AsArray().Add(new JsonArray(42,1,20));
     return new CharRow(id,"mock",id-1,"test"+id,55,0,j.ToJsonString());
 }
 void Check(bool ok,string key){if(!ok)throw new Exception(key);}
@@ -69,10 +77,10 @@ GiftCatalog.Plan Open(long item, bool package=false, int materials=0)
     var row=Row(3,0) with{StateJson=JsonSerializer.Serialize(new{inventory=inv})};
     return GiftCatalog.Build(row,package?new byte[]{200,0,0}:new byte[]{200,0,1,0,0,0},(ushort)(package?510:511),0);
 }
-foreach(var (code,id,price) in new[]{(1999003u,490710469,39000),(1999004u,490708666,26800),(1999005u,490706700,22800),(1999006u,490709651,33800)})
+foreach(var (code,id,price) in new[]{(1999003u,490710469,39000),(1999004u,490708666,26800),(1999005u,490706700,22800),(1999006u,490709585,33800)})
 {
     Check(CashShopCatalog.TryGet(code,out var offer)&&offer.Item==id&&offer.Cera==price&&offer.Count==1,"offer "+code);
-    Check(Open(id,code!=1999006).Rewards.Count>0,"open "+code);
+    Check(Open(id,true).Rewards.Count>0,"open "+code);
 }
 foreach(var box in new[]{490016720,490021603})
 {
@@ -82,6 +90,32 @@ foreach(var box in new[]{490016720,490021603})
 // 490711078 是赛丽亚商店商品（[need material] 490708133x1 是购买价），开盒不再二次扣材料。
 Check(Open(490711078).Rewards.Count>0,"shop gift opens without charging need material again");
 Check(Open(490711078,false,2).Inventory.Single(i=>i.ItemId==490708133).Count==2,"shop gift keeps owned material on open");
+foreach(var (box,cost,output) in new[]{(490711078,490708133,490711013),(490711079,490708134,490711014),(490711080,490708135,490711015)})
+{
+    var buyer=store.FindCharacter(2)!;
+    Check(store.BuyNpcShop(buyer,2,15,box,1,DateTimeOffset.UtcNow)==null && buyer==store.FindCharacter(2),"reject unpaid box "+box);
+    var funded=store.AddInventoryItem("mock",2,cost,1).Row!;
+    var purchase=store.BuyNpcShop(funded,2,15,box,1,DateTimeOffset.UtcNow);
+    Check(purchase!=null && !CharStore.GetInventory(purchase.Row).Any(x=>x.ItemId==cost),"pay once "+box);
+    byte[] request=[..BitConverter.GetBytes((ushort)purchase!.Slot),1,0,0,0];
+    var plan=GiftCatalog.Build(purchase.Row,request,511,0);
+    Check(plan.Rewards.Where(x=>x.Item==output).Sum(x=>x.Count)==2,"two contents "+box);
+    var opened=store.CommitGift(purchase.Row,plan);
+    Check(opened!=null && !CharStore.GetInventory(opened).Any(x=>x.ItemId==box) && store.CommitGift(purchase.Row,plan)==null,"single open "+box);
+}
+if(!PvfResources.Available){
+    Check(AccountCargoPolicy.Allows(490710470,false) && AccountCargoPolicy.Allows(490710473,false)
+        && AccountCargoPolicy.Allows(490710858,false) && !AccountCargoPolicy.Allows(100110012,false),
+        "embedded V34 account-only packages and untradeable equipment");
+    var coins=store.SetGold("mock",2,10100);
+    var clear=store.BuyNpcShop(coins,2,15,3037,1,DateTimeOffset.UtcNow);
+    Check(clear!=null && CharStore.GetGold(clear.Row)==10000 &&
+        CharStore.GetInventory(clear.Row).Single(i=>i.ItemId==3037).Slot==367,"embedded Seria clear cubes");
+    var alias=store.BuyNpcShop(clear!.Row,2,15,10319281,1,DateTimeOffset.UtcNow);
+    Check(alias!=null && CharStore.GetGold(alias.Row)==0 &&
+        CharStore.GetInventory(alias.Row).Any(i=>i.ItemId==10312874) &&
+        CharStore.GetInventory(alias.Row).All(i=>i.ItemId!=10319281),"embedded guide alias keeps 10312874");
+}
 Console.WriteLine("PASS four seasonal packages, costs, retired items and event boxes");
 
 var title=store.AddInventoryItem("mock",1,100331161,1);
@@ -92,8 +126,10 @@ var cards=CharStore.GetItemEnchant(enchanted);
 Check(BitConverter.ToUInt32(Packets.UpdateItem14(title.Slot,100331161,1,null,null,cards),17)==490705381,"title card");
 Check(BitConverter.ToUInt32(Packets.UpdateItem14(title.Slot+1,100331161,1,null,null,cards),17)==0,"different instance");
 Check(!CharStore.GetInventory(enchanted).Any(x=>x.ItemId==490710441),"bead consumed");
+Check(store.ApplySkillSwitch(enchanted,65534,38,49,65535,out why)==null,"reject unlearned buff");
 var skill=store.ApplySkillSwitch(enchanted,42,38,49,65535,out why);
-var equipped=store.ApplySkillSwitch(skill,42,13,0,title.Slot,out why);
+Check(skill!=null,"select learned buff "+why);
+var equipped=store.ApplySkillSwitch(skill!,42,13,0,title.Slot,out why);
 Check(equipped!=null,"buff "+why);
 var again=new CharStore(cfg,log,root).FindCharacter(1);
 var buff=CharStore.ProjectSkillSwitch(again);

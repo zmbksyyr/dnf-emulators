@@ -94,6 +94,12 @@ public sealed partial class CharStore
         if ((offer.SinglePurchase && quantity != 1) || row.Level < offer.MinimumPurchaseLevel) return null;
 
         // Check daily/weekly/monthly limits
+        if(item is >=490017338 and <=490017341)
+        {
+            if(offer.Gold!=0 || offer.Limits.Any() || offer.Materials is not [var price] ||
+                price.Item!=item-4 || !price.AccountCommon)return null;
+            return ExchangeFragments(row,item,quantity,checked(price.Amount*quantity));
+        }
         var limitUpdates = new List<(string Key, int NextCount)>();
         foreach (var lim in offer.Limits)
         {
@@ -471,6 +477,10 @@ public sealed partial class CharStore
 
     public (CharRow[]? Rows, uint ErrorCode) CommitMiangParty(CharRow[] rows, JadeItem placed,
         MiangCatalog.CompassDef compass, DateTimeOffset now, bool preview = false)
+        => CommitMiangAdmission(rows,placed,compass,now,preview,Guid.Empty);
+
+    internal (CharRow[] Rows, uint ErrorCode) CommitMiangAdmission(CharRow[] rows,JadeItem placed,
+        MiangCatalog.CompassDef compass, DateTimeOffset now,bool preview,Guid key)
     {
         if (rows.Length is <1 or >4 || rows.Select(x=>x.Id).Distinct().Count()!=rows.Length ||
             rows.Length>1 && !compass.Party || placed.ItemId != compass.ItemId) return (null,4);
@@ -491,6 +501,16 @@ public sealed partial class CharStore
            bag.RemoveAll(x=>x.Slot==placed.Slot && x.ItemId==placed.ItemId && x.Raw.SequenceEqual(placed.Raw))!=1) return (null,4);
         plans[0]=JadeInventory.WriteCompassState(plans[0],bag);
         if (preview) return (rows,0);
+        if(key!=Guid.Empty && ReturnType(compass)!=null)
+        {
+            if(plans[0].Contains(CompassClaimKey,StringComparison.Ordinal) || placed.Raw.Length<140)return (null,4);
+            var raw=(byte[])placed.Raw.Clone();
+            MiangCatalog.Current.NormalizeCounts(compass,raw);
+            var state=System.Text.Json.Nodes.JsonNode.Parse(plans[0]).AsObject();
+            state[CompassClaimKey]=System.Text.Json.JsonSerializer.SerializeToNode(
+                new CompassClaim(key,rows[0].Id,rows[0].AccountId,compass.ItemId,raw[128..140]));
+            plans[0]=state.ToJsonString();
+        }
         var saved=CommitSpecialParty(rows,plans);
         return (saved,saved==null?4u:0u);
     }

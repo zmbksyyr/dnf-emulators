@@ -214,6 +214,7 @@ public static partial class QuestCatalog
     {
         int grow = CharStore.GetGrowType(row);
         var blade = BladeSongRestrictions.Parse(row);
+        var books=CharStore.ReadBooks(row);
         var history = CharStore.GetCompletedQuests(row).ToHashSet();
         var complete=EffectiveCompleted(row).ToHashSet();var accepted=CharStore.GetAcceptedQuests(row).ToHashSet();
         // DIAG blade-song-quests: 限制中的活动角色可接列表只剩 etc [acceptable quest list]；
@@ -221,6 +222,7 @@ public static partial class QuestCatalog
         return Array.AsReadOnly(Quests.Value.Where(q=>
             (EpicQuests.ParentOf(q.Id)==0 || accepted.Contains(EpicQuests.ParentOf(q.Id)))
             && !IsRetired(q.Id)
+            && (!CharStore.BookIds.Contains(q.Id) || accepted.Contains(q.Id) || books.Contains(q.Id))
             && TitleAchievements.MayOffer(q.Id,history)
             && (!TitleAchievements.Handles(q.Id) || row.Level>=q.Min && row.Level<=q.Max)
             && !IsUnopenedEventQuest(q.Id,q.EventPath,q.EventTag,accepted)
@@ -236,6 +238,7 @@ public static partial class QuestCatalog
         if (IsRetired(id) || !FactionQuests.Visible(row,id)) return false;
         if (TitleAchievements.Handles(id)) return Available(row).Contains(id);
         if (active.Contains(id)) return true;
+        if(CharStore.BookIds.Contains(id))return Available(row).Contains(id);
         if (id is >=8737 and <=8743) return active.Contains(8736u) && Available(row).Contains(id);
         if (id==8736) return Available(row).Contains(id);
         if (QuestSeries.Catalog.TryGetValue(id,out var series) && series.Mode!="existing" && EpicQuests.ParentOf(id)==0)

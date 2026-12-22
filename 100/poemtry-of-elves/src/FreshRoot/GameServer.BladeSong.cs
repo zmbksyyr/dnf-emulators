@@ -205,7 +205,7 @@ public sealed partial class GameServer
     }
 
     // ---- cmd681 EVENT_REQUEST ----
-    // [2107,1,角色下标,0] 16B 指定参加角色；[2107,2,0/1] 12B 引导偏好；
+    // [368,1,新建角色 ID 或已有角色下标,0] 16B 指定参加角色；[2107,2,0/1] 12B 引导偏好；
     // [2107,0,16] 12B 查询任务（回 1589+2085）。形状按 protocol-evidence
     // §3，活动号字段待实测（见文件头）。
     private async Task HandleBladeSongRequestAsync(Stream stream, GameSession s, byte[] body)
@@ -227,6 +227,9 @@ public sealed partial class GameServer
             // 已指定同一角色重复请求按成功回（幂等）；指定别的角色拒绝。
             if (s.Roster.Count == 0) s.Roster = _store.ListCharacters(s.Account);
             int index = f[2] <= int.MaxValue ? (int)f[2] : -1;
+            // V34 echoes the create acknowledgement ID before switching to roster indices.
+            if (s.NewBladeCandidateId > 0 && index == s.NewBladeCandidateId)
+                index = s.Roster.FindIndex(row => row.Id == s.NewBladeCandidateId);
             var target = index >= 0 && index < s.Roster.Count ? _store.FindCharacter(s.Roster[index].Id) : null;
             var state = _store.GetBladeSong(s.Account);
             bool ok = target != null && target.AccountId==s.Account && CanRegisterBlade(target, s.NewBladeCandidateId, state.CharId);

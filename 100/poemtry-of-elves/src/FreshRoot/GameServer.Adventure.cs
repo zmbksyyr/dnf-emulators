@@ -214,6 +214,18 @@ public sealed partial class GameServer
 
     private async Task SendAdventureAsync(Stream stream,GameSession session,ushort op,byte[] body)
     {
+        if(op==1395 && CurrentPlayer(session) && body.Length==2 && BitConverter.ToUInt16(body)!=session.Selected.Id &&
+            _online.TryGetValue(BitConverter.ToUInt16(body),out var peer) && CurrentPlayer(peer) && SharesTown(session,peer))
+        {
+            var visit=AdventureResponse(peer,op,body);
+            await SendAsync(stream,session,1,1395,visit.Reply,"adventure-visit");
+            if(visit.Profile!=null)
+            {
+                session.ChallengeVisitor=true;
+                await PublishChallengesAsync(stream,session,true,peer.Account);
+            }
+            return;
+        }
         (byte[] Reply,byte[] Profile) result;
         try { result=AdventureResponse(session,op,body); }
         catch(Exception ex) when(ex is IOException or UnauthorizedAccessException or JsonException or InvalidDataException or NpgsqlException or ArgumentException or OverflowException)
@@ -223,6 +235,12 @@ public sealed partial class GameServer
         }
         if(op!=1331)
             await SendAsync(stream,session,1,op,result.Reply,$"adventure-response char={session.Selected?.Id} ok={result.Reply[0]} target={(op==1395&&body.Length==2?BitConverter.ToUInt16(body):-1)}");
+        if(result.Profile!=null && op is 1395 or 1331 && CurrentPlayer(session))
+        {
+            session.ChallengeVisitor=false;
+            _store.ChallengeProgress(session.Selected,login:op==1331);
+            await PublishChallengesAsync(stream,session);
+        }
         if(result.Profile!=null && op!=1395)
             await SendAsync(stream,session,0,1331,result.Profile,"adventure-profile1331");
     }

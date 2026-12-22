@@ -176,6 +176,7 @@ table button:hover{background:#f3f4f6;border-color:#9ca3af}
       <div class="nav-item"><button data-tab="config" class="active">数据源<svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><ellipse cx="8" cy="3.2" rx="5.8" ry="2.2"/><path d="M2.2 3.2v9.6c0 1.2 2.6 2.2 5.8 2.2s5.8-1 5.8-2.2V3.2"/><path d="M2.2 8c0 1.2 2.6 2.2 5.8 2.2s5.8-1 5.8-2.2"/></svg></button></div>
       <div class="nav-item"><button data-tab="events">活动管理</button></div>
       <div class="nav-item"><button data-tab="status">状态<svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M1.5 8h3l1.8-4.5 3 9 1.7-4.5h3.5"/></svg></button></div>
+      <div class="nav-item"><button data-tab="privilege">优享礼遇</button></div>
       <div class="nav-group">角色相关</div>
       <div class="nav-item"><button data-tab="chars">角色<svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="8" cy="5" r="2.8"/><path d="M2.5 14c.6-3 2.8-4.6 5.5-4.6s4.9 1.6 5.5 4.6"/></svg></button></div>
       <div class="nav-item"><button data-tab="inbox">邮箱<svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><rect x="1.5" y="3.5" width="13" height="9" rx="1.2"/><path d="M2.2 4.5 8 9l5.8-4.5"/></svg></button></div>
@@ -270,6 +271,11 @@ table button:hover{background:#f3f4f6;border-color:#9ca3af}
   <div class="card">
     <label style="display:flex;align-items:center;gap:10px"><input type="checkbox" id="eventsMaster" style="width:auto">活动总开关</label>
     <p id="eventsSummary" role="status">尚未读取设置</p>
+    <section style="margin:12px 0;padding:12px 16px;background:#f3f7ff;border-radius:8px">
+      <label style="display:flex;gap:10px;align-items:center;margin:0 0 6px"><input id="jarToggle" type="checkbox" style="width:auto" disabled>土罐的笔记本 · 2636</label>
+      <p id="jarStatus" role="status">读取后可设置。勾选后点击下方“保存设置”。</p>
+      <button type="button" class="go secondary" onclick="document.getElementById('eventsSearch').value='2636';renderEvents()">查看开放时间</button>
+    </section>
     <p>关闭总开关会暂停全部活动，不清除各活动勾选。保存后需完全退出游戏并重新登录生效。</p>
     <p class="cat-hint">每行可设开始 / 结束时间（留空表示不限）；到时间后活动自动从客户端列表隐藏或显示，无需重启服务端。</p>
     <p class="cat-hint">这些开关控制客户端活动启用；活动奖励和玩法仍取决于本服支持情况。未列出的活动可按编号添加。</p>
@@ -401,6 +407,35 @@ table button:hover{background:#f3f4f6;border-color:#9ca3af}
   </div>
 </div>
 
+<div class="panel" id="panel-privilege">
+  <div class="page-head"><div>
+    <div class="crumb">账号权益</div><h2>优享礼遇</h2>
+    <p class="page-desc">第 8 季 · 同账号角色共享。请先在账号列表选择账号，所有角色退到选角界面后再修改。</p>
+  </div></div>
+  <div class="card">
+    <div class="card-title"><h3 id="passAccount">请选择账号</h3><span class="badge" id="passBadge">未查询</span></div>
+    <p id="passSummary" role="status"></p>
+    <p id="passActivities" class="cat-hint"></p>
+    <button class="go secondary" id="passRead" type="button">刷新合约</button>
+  </div>
+  <div class="card">
+    <label for="passMode">有效期限</label>
+    <select id="passMode">
+      <option value="days">从现在起按天计算</option>
+      <option value="date">指定到期时间</option>
+      <option value="forever">长期有效，直到手动取消</option>
+    </select>
+    <div id="passDaysBox"><label for="passDays">天数（重新计算，不累加）</label><input type="number" min="1" id="passDays" value="30"></div>
+    <div id="passDateBox" hidden><label for="passDate">到期时间（北京时间）</label><input id="passDate" type="datetime-local" max="2038-01-19T11:14"></div>
+    <div class="btn-row">
+      <button class="go" id="passApply" disabled>开通礼遇</button>
+      <button class="go secondary" id="passCancel" disabled>取消礼遇</button>
+    </div>
+    <pre id="passOut" aria-live="polite"></pre>
+    <p class="cat-hint">改期或重开保留本季领取进度。取消后不能再领取、传送或租装备，已租装备仍按原期限回收。长期合约在客户端最多显示到 2038 年。</p>
+  </div>
+</div>
+
 <div class="panel" id="panel-cera">
   <div class="page-head">
     <div>
@@ -527,6 +562,80 @@ document.querySelectorAll('#tabs button').forEach(function(b){
     document.getElementById('panel-' + b.dataset.tab).classList.add('active');
   });
 });
+const passEl = id => document.getElementById(id);
+let passInfo=null, passBusy=false, passRequest=0;
+const passAccountId=()=>passEl('gmAccountSel').value;
+function renderPass(){
+  const p=passInfo, account=passAccountId();
+  const ready=p && p.accountId===account && !passBusy && !p.online;
+  passEl('passAccount').textContent=account?'账号 '+account:'请选择账号';
+  passEl('passBadge').textContent=!p?'未查询':p.forever?'长期有效':p.active?'已开通':p.until===0?'已取消':p.until?'已到期':'未开通';
+  const expiry=p && p.until && !p.forever?new Date(p.until*1000).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false}):'';
+  passEl('passSummary').textContent=p?[(expiry?'到期时间（北京） '+expiry:''),'本季累计 '+p.days+' 天',p.online?'有角色在线，请退出后刷新':'角色已离线'].filter(Boolean).join(' · '):'';
+  passEl('passActivities').textContent=!p?'':!p.enabled?'活动 2484 未生效，合约仍会计时。请检查活动管理。':!p.rentals?'活动 2483 未生效，租装暂停。':'礼遇和租装活动已启用';
+  passEl('passApply').textContent=p && p.active?'修改期限':'开通礼遇';
+  passEl('passRead').disabled=passBusy || !account;
+  passEl('passApply').disabled=!ready;
+  passEl('passCancel').disabled=!ready || !p.active;
+  for(const id of ['passMode','passDays','passDate'])passEl(id).disabled=!ready;
+  passEl('passDaysBox').hidden=passEl('passMode').value!=='days';
+  passEl('passDateBox').hidden=passEl('passMode').value!=='date';
+}
+async function queryPass(){
+  const n=++passRequest, accountId=passAccountId();
+  passInfo=null;passBusy=!!accountId;
+  passEl('passMode').value='days';passEl('passDays').value='30';passEl('passDate').value='';
+  const out=passEl('passOut');out.textContent=accountId?'正在查询…':'';
+  renderPass();
+  if(!accountId)return;
+  try{
+    const p=await eventsCall('privilege-status',{accountId});
+    if(n!==passRequest || accountId!==passAccountId())return;
+    if(p.accountId!==accountId)throw new Error('账号不匹配，请刷新');
+    passInfo=p;out.textContent='';
+    if(p.forever)passEl('passMode').value='forever';
+  }catch(e){if(n===passRequest)out.textContent=e.message;}
+  finally{if(n===passRequest){passBusy=false;renderPass();}}
+}
+async function changePass(cancel){
+  const p=passInfo, accountId=passAccountId(), out=passEl('passOut');
+  if(passBusy || !p || accountId!==p.accountId || p.online)return;
+  const action=cancel?'cancel':p.active?'change':'grant';
+  const payload={accountId,action,revision:p.revision,expectedActive:p.active};
+  let label='取消礼遇';
+  if(!cancel){
+    payload.mode=passEl('passMode').value;
+    let term='长期有效';
+    if(payload.mode==='days'){
+      payload.days=Number(passEl('passDays').value);
+      if(!Number.isInteger(payload.days)||payload.days<1){out.textContent='请输入正整数天数。';return;}
+      term='从现在起 '+payload.days+' 天';
+    }else if(payload.mode==='date'){
+      const value=passEl('passDate').value;
+      payload.until=Date.parse(value+'+08:00')/1000;
+      if(!Number.isInteger(payload.until)||payload.until<=Date.now()/1000||payload.until>2147483647){out.textContent='请填写有效的未来到期时间。';return;}
+      term='至北京时间 '+value.replace('T',' ');
+    }
+    label=(p.active?'修改礼遇期限为':'开通礼遇，')+term;
+  }
+  if(!confirm('确认给账号「'+accountId+'」'+label+'？'))return;
+  const n=++passRequest;
+  passBusy=true;out.textContent='正在保存…';renderPass();
+  try{
+    const result=await eventsCall('privilege-update',payload);
+    if(n!==passRequest || accountId!==passAccountId())return;
+    passInfo=result;out.textContent='已保存，请重新登录游戏。';
+  }catch(e){if(n===passRequest){passInfo=null;out.textContent=e.message+' 请刷新合约。';}}
+  finally{if(n===passRequest){passBusy=false;renderPass();}}
+}
+passEl('passMode').onchange=renderPass;
+passEl('passRead').onclick=queryPass;
+passEl('passApply').onclick=()=>changePass(false);
+passEl('passCancel').onclick=()=>changePass(true);
+document.querySelector('[data-tab="privilege"]').addEventListener('click',queryPass);
+passEl('gmAccountSel').addEventListener('change',()=>{
+  if(passEl('panel-privilege').classList.contains('active'))queryPass();
+});
 let eventsModel=null, eventsChanges=new Map(), eventsBusy=false;
 async function eventsCall(operation,payload){
   const response=await fetch('/api/call',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({operation,payload})});
@@ -546,6 +655,19 @@ function eventDateStatus(entry){const now=Date.now();if(entry.startUtc&&now<new 
 function renderEvents(){
  const list=document.getElementById('eventsList');list.replaceChildren();if(!eventsModel)return;
  const master=document.getElementById('eventsMaster').checked;
+ const jar=eventsModel.events.find(e=>e.id===2636);
+ const toggleJar=document.getElementById('jarToggle');
+ toggleJar.disabled=eventsBusy || (!jar && eventsModel.events.length>=256);
+ toggleJar.checked=!!jar?.enabled;
+ document.getElementById('jarStatus').textContent=(eventsChanges.has(2636)?'待保存 · ':'')+
+   (!jar?'未配置，勾选可添加':!jar.enabled?'已关闭':!master?'已勾选，总开关暂停':'已勾选 · '+eventDateStatus(jar))+
+   '。修改后请点击“保存设置”。';
+ toggleJar.onchange=()=>{
+   if(eventsBusy)return;
+   const entry=jar || {id:2636,name:'土罐的笔记本',startUtc:null,endUtc:null};
+   if(!jar){eventsModel.events.push(entry);eventsModel.events.sort((a,b)=>a.id-b.id);}
+   entry.enabled=toggleJar.checked;eventsChanges.set(entry.id,entry);renderEvents();
+ };
  const blade=eventsModel.events.find(e=>e.id===2107);
  document.getElementById('bladeStatus').textContent=(eventsChanges.has(2107)||master!==eventsModel.masterEnabled?'待保存 · ':'')+
   (!blade?'未配置活动 2107':!master?'活动总开关已关闭':!blade.enabled?'刃影之歌已关闭':'已启用 · '+eventDateStatus(blade))+
@@ -1052,6 +1174,8 @@ document.querySelector('#tabs button[data-tab="quest"]').addEventListener('click
 var selectedCid = null;
 var charPickerRows = [];
 async function loadCharPicker(){
+  ++passRequest;passInfo=null;passBusy=false;
+  passEl('gmAccountSel').value='';passEl('passOut').textContent='';renderPass();
   var st = document.getElementById('gmCharStatus');
   var accSel = document.getElementById('gmAccountSel');
   var chSel = document.getElementById('gmCharSel');

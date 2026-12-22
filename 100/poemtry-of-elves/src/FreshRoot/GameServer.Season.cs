@@ -147,6 +147,7 @@ public sealed partial class GameServer
                 if(d.Id==SeasonCatalog.Destiny){
                     if(s.DestinyEntry is {} entry && entry.Character==s.Selected.Id && entry.Until>=DateTimeOffset.UtcNow)
                         s.Season.Presets=entry.Presets;
+                    s.Season.Owner=s.Selected.Id;
                     s.Season.SinScore=DestinyRules.Sins(_store.GetSeason(s.Account));
                 }
                 s.DestinyEntry=null;
@@ -287,7 +288,7 @@ public sealed partial class GameServer
             await SendAsync(stream,s,1,op,ack,"destiny-entry1920");return;
         }
         var run = s.Season;
-        bool ok = run?.Dungeon.Id == SeasonCatalog.Destiny && s.DungeonId==SeasonCatalog.Destiny && CurrentPlayer(s) && !s.PlayerDead &&
+        bool ok = run?.Dungeon.Id == SeasonCatalog.Destiny && !run.ResultsShown && s.DungeonId==SeasonCatalog.Destiny && CurrentPlayer(s) && !s.PlayerDead &&
             s.Phase == "Dungeon" && !s.SettlementStarted && Activities.Active(4171);
         int index = body.Length switch { 1 => body[0], 4 => BitConverter.ToInt32(body), _ => -1 };
         int previous = run?.Phase ?? 0;
@@ -306,9 +307,16 @@ public sealed partial class GameServer
             var state = _store.GetSeason(s.Account);
             state.Reset(DateTimeOffset.UtcNow);
             int available=130000-DestinyRules.Earned(state);
-            state.AngelPoints += Math.Max(0,Math.Min(available,run.Points));
-            if (state.Take("d/destiny/" + run.Phase)) state.Grant(490023498 + run.Phase);
-            if (await CommitSeasonAsync(stream, s, state)) run.Points = 0;
+            int credit=Math.Max(0,Math.Min(available,run.Points));
+            state.AngelPoints += credit;
+            bool chest=state.Take("d/destiny/" + run.Phase);
+            if (chest) state.Grant(490023498 + run.Phase);
+            if (await CommitSeasonAsync(stream, s, state))
+            {
+                run.PaidPoints+=credit;
+                if (chest) run.PaidChests|=1<<(run.Phase-1);
+                run.Points=0;
+            }
             else
             {
                 run.Phase = previous;

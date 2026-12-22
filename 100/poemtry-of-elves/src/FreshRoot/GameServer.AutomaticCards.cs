@@ -6,7 +6,8 @@ namespace FreshRoot;
 // 发给全队其他人（op71 SendCardOwnersAsync），让他们的界面当时就更新，不是等到最后汇总。
 public sealed class SettlementCardRound {
  public readonly GameSession[] Members;
- public readonly Dictionary<int,uint> Rewards;
+ internal readonly Dictionary<int,uint> HopeCounts=new();
+    public readonly Dictionary<int,uint> Rewards;
  public readonly Dictionary<int,uint> Gold;
  public const int PaidCost=4000;
  public readonly Dictionary<int,uint> PaidRewards;
@@ -102,6 +103,7 @@ public sealed partial class GameServer {
   return available.Length==0?-1:available[Random.Shared.Next(available.Length)];
  }
  private async Task<bool> ClaimFreeCardAsync(Stream stream,GameSession s,string reason,int requested=-1){
+if(s.Hope!=null)return await ClaimHopeFlipAsync(stream,s,requested);
   if(s.FreeCardClaimed){
    // Dedicated rewards can be granted before card selection (Oculus/Wisdom).
    // Reveal them once without granting again or moving an already chosen card.
@@ -136,6 +138,11 @@ public sealed partial class GameServer {
   finally{if(owns){_testCommandContext.Value=false;_testCommandGate.Release();}}
  }
  private async Task AutomaticCardsCoreAsync(Stream stream,GameSession s,DateTimeOffset now){
+if(s.Phase=="Town" && CurrentPlayer(s) && Activities.Active(2615) &&
+        (s.WeeklyView is not {} shown || shown.Day!=AdventureLedger.Day(now) || shown.Revision!=Activities.Read().Revision))
+        await WeeklyProgressAsync(stream,s,WeeklyEvent.Login);
+    if(s.ExpeditionView!=null)await ExpeditionClockAsync(stream,s);
+    if(s.Land!=null)await LandClockAsync(stream,s);
   if(s.RaidDraw is {} draw && draw.Has(s) && now>=draw.Due)await AdvanceDrawAsync(draw,now,true);
   var due=s.CardRound?.Deadline??s.AutoCardDue;
   if(due==default||now<due||s.Phase!="Dungeon"||!s.SettlementPublished||!s.CardLayoutReady)return;

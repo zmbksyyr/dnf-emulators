@@ -1,0 +1,117 @@
+using System;
+using System.IO;
+using System.IO.Compression;
+using System.Collections.Generic;
+using System.Linq;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Threading.Tasks;
+namespace FreshRoot;
+
+public sealed partial class CharStore
+{
+    // V34 runebook, joined by job, branch, skill and camp (not item order).
+    // Each row: family, rarity, job, branch, min level, unique upgrade or 0.
+    private static readonly Lazy<Dictionary<uint,int[]>> RunePaths=new(()=>{
+        using var file=typeof(CharStore).Assembly.GetManifestResourceStream("FreshRoot.rune-upgrades.json.gz");
+        using var zip=new GZipStream(file,CompressionMode.Decompress);
+        return JsonSerializer.Deserialize<Dictionary<uint,int[]>>(zip);
+    });
+
+    internal CharRow WorkshopRune(CharRow row,ushort op,byte[] body,out TalismanItem result)
+    {
+        result=null;
+        int size=op switch {1652=>2,1766 or 1818=>21,1819=>19,1820=>24,_=>-1};
+        if(body.Length!=size)return null;
+        int slot=op==1766 ? BitConverter.ToInt32(body,17):BitConverter.ToUInt16(body,op==1652?0:op==1820?14:13);
+        var bag=GetTalismanItems(row);
+        if(bag.GroupBy(x=>x.Slot).Any(x=>x.Count()!=1) ||
+           bag.FirstOrDefault(x=>x.Slot==slot) is not {} src)return null;
+        var locks=GetSortLocks(row);
+        if(locks.Contains(TalismanSortLockBase+slot))return null;
+        if(op==1652)
+        {
+            if(slot is <320 or >328 || !IsRune(src.Item))return null;
+            int dest=Enumerable.Range(80,240).FirstOrDefault(i=>!bag.Any(x=>x.Slot==i) && !locks.Contains(TalismanSortLockBase+i),-1);
+            if(dest<0)return null;
+            result=src with{Slot=dest};
+            bag[bag.IndexOf(src)]=result;
+            return CommitTalismanMove(row,bag,GetWornTalismans(row));
+        }
+        if(!RunePaths.Value.TryGetValue(src.Item,out var rule) || row.Job!=rule[2] ||
+            (row.Job is not (9 or 10) && (GetGrowType(row)&15)!=rule[3]) || row.Level<rule[4] ||
+            (rule[0]==0 ? slot is <80 or >=320 : slot is <0 or >=80) ||
+            (op!=1766 && BitConverter.ToUInt32(body,op==1820?16:15)!=src.Item))return null;
+        if(rule[0]!=0 && (src.Sockets is not {Length:3} || src.Sockets.Any(t=>t is <1 or >5) ||
+            src.Sockets.Distinct().Count()!=3))return null;
+        var inv=GetInventory(row);
+        if(inv.GroupBy(x=>x.Slot).Any(x=>x.Count()!=1))return null;
+        bool Pay(long material,int amount,int only=-1)
+        {
+            var range=CategoryRange(material);
+            foreach(var entry in inv.Where(x=>x.ItemId==material && x.Count>0 && (only==-1 || x.Slot==only))
+                .OrderBy(x=>x.Slot).ToArray())
+            {
+                if(locks.Contains(entry.Slot) || entry.Slot<range.Start || entry.Slot>range.End || !GearSlotsOpen(row,entry.Slot))continue;
+                int spent=(int)Math.Min(amount,entry.Count);
+                inv.Remove(entry);
+                if(entry.Count>spent)inv.Add((entry.Slot,material,entry.Count-spent));
+                amount-=spent;
+                if(amount==0)return true;
+            }
+            return false;
+        }
+        if(op is 1819 or 1820)
+        {
+            if(row.Level<100 || rule[5]==0 || rule[0]!=(op==1819?1:0) ||
+                (op==1820 && (body[13]!=0 || BitConverter.ToUInt32(body,20)!=rule[5])) ||
+                !Pay(10317419,op==1819?200:100) || !Pay(10312876,50))return null;
+            result=src with{Item=(uint)rule[5]};
+        }
+        else
+        {
+            int at=op==1766?BitConverter.ToInt32(body,13):BitConverter.ToUInt16(body,19);
+            if(at<0 || rule[0]==0 || rule[1] is not (2 or 3) ||
+              !(op==1766 ? rule[0]==1 && Pay(490014022,rule[1]-1,at):Pay(10317421,1,at)))return null;
+            byte[] colors=[1,2,3,4,5];Random.Shared.Shuffle(colors);
+            result=src with{Sockets=colors[..3]};
+        }
+        bag[bag.IndexOf(src)]=result;
+        var root=JsonNode.Parse(WithInventory(row.StateJson,inv)).AsObject();
+        root["talisman_inventory"]=JsonSerializer.SerializeToNode(bag);
+        return CommitCharacterState(row,root.ToJsonString());
+    }
+}
+public sealed partial class GameServer
+{
+    private async Task RuneWorkshopAsync(Stream stream,GameSession s,ushort op,byte[] body)
+    {
+        bool ready=CurrentPlayer(s) && s.Selected?.AccountId==s.Account && s.Selected!=null && s.Phase=="Town" &&
+            s.SpecialRunKind==0 && !IsDuelChannel(s) && (op is not (1819 or 1820) || (s.Town,s.Area) is (92,0) or (93,1));
+        long now=Environment.TickCount64;
+        if(!ready || EpicReplay(s,op,s.EpicSequence) || (op is 1766 or 1818 && now<s.NextRuneChange) ||
+            _store.WorkshopRune(s.Selected,op,body,out var result) is not {} saved)
+        {
+            await SendAsync(stream,s,1,op,Packets.Fail(20),"rune-edit-invalid"); return;
+        }
+        RememberEpic(s,op,s.EpicSequence);
+        if(op is 1766 or 1818)s.NextRuneChange=now+1000;
+        ApplyTicketRow(s,saved);
+        await SendAsync(stream,s,0,13,TalismanInventory(saved),"rune-edit46");
+        var ack=new List<byte>{1};
+        if(op==1652)
+        {
+            ushort socket=BitConverter.ToUInt16(body,0);
+            Wire.PutU16(ack,socket);
+            var equipped=CharStore.GetWornTalismans(saved).FirstOrDefault(x=>x.Slot==34+(socket-320)/3);
+            if(equipped!=null)await SendAsync(stream,s,0,14,TalismanWorn14(equipped),"rune-remove14");
+        }
+        else
+        {
+            await SendItemMain13Async(stream,s);
+            if(op==1766){Wire.PutU32(ack,result.Item);Wire.PutU32(ack,(uint)result.Slot);Wire.PutU32(ack,0);}
+            if(op is 1819 or 1820){Wire.PutU16(ack,(ushort)result.Slot);Wire.PutU32(ack,result.Item);}
+        }
+        await SendAsync(stream,s,1,op,ack.ToArray(),"rune-edit-ok");
+    }
+}

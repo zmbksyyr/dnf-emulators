@@ -239,6 +239,8 @@ var name = Encoding.GetEncoding(54936).GetBytes("刃影模拟");
 db.EnsureAccount("blade");
 await Op(5, [11, .. GetBytes(name.Length), .. name, 0, 0, 255, 0, 5, 0, 0, 0]);
 Check(s.Roster.Count == 1 && s.NewBladeCandidateId == s.Roster[0].Id && s.Roster[0].Level == 1, "create");
+await Op(681, Words(368, 1, s.NewBladeCandidateId, 0));
+Check(db.GetBladeSong("blade").CharId == s.NewBladeCandidateId, "create acknowledgement id");
 await Op(681, Words(368, 1, 0, 0));
 var chosen = db.GetBladeSong("blade");
 Check(chosen.CharId > 0 && chosen.InitialLevel == 1, "register");
@@ -562,10 +564,40 @@ s = Player(5); s.Town = 156;
 foreach (char letter in "ABF") Give(SeasonCatalog.Data.Gems[letter - 'A'], 1);
 await Op(681, Words(4181, 1, 490025758, 490025741, 490025745));
 Check(db.GetSeason(s.Account).ActiveRing(5) == 14 && db.GetSeason(s.Account).HasOpal, "opal");
+Give(CharStore.WisdomBuffPotionItem,1);
+int potionSlot=CharStore.GetInventory(s.Selected).Single(i=>i.ItemId==CharStore.WisdomBuffPotionItem).Slot;
+var potionTime=DateTimeOffset.UtcNow;
+s.Selected=db.ActivateWisdomBuff(s.Selected,potionSlot,potionTime.ToUnixTimeSeconds(),potionTime.ToUnixTimeMilliseconds(),out var whyPotion);
+Check(s.Selected!=null,"activate potion "+whyPotion);
 Give(10312874, 18); await Enter(100000151);
+Check(CharStore.WisdomBuffRemaining(db.FindCharacter(5),DateTimeOffset.UtcNow.ToUnixTimeSeconds())==4,"live C16 potion and ring use together");
 Check(Count(10312874) == 0 && db.GetSeason(s.Account).RingUses == 9, "lucky debit");
 await Leave();
-Pass("jewel bonuses, drop rates and visitor rates");
+{
+    // Exercise the entry transaction used by C16, including rejected and party entries.
+    var charge=typeof(CharStore).GetMethods(BindingFlags.Instance|BindingFlags.NonPublic)
+        .Single(m=>m.Name=="ChargeGuide" && m.GetParameters().Length==6);
+    (CharRow Row,int Ring,bool Boosted) TryCharge(CharRow row,bool solo){
+        object[] values=[row,100000151u,true,solo,0,false];
+        var saved=(CharRow)charge.Invoke(db,values);
+        return (saved,(int)values[4],(bool)values[5]);
+    }
+    var empty=db.FindCharacter(5);
+    var denied=TryCharge(empty,true);
+    Check(denied.Row==null && !denied.Boosted && db.FindCharacter(5)==empty
+        && db.GetSeason(s.Account).RingUses==9,"no ticket preserves potion, ring and fatigue");
+    Give(10312874,18);
+    var paid=db.FindCharacter(5);
+    var party=TryCharge(paid,false);
+    Check(party.Row!=null && !party.Boosted && party.Ring==0 &&
+        CharStore.WisdomBuffRemaining(party.Row,DateTimeOffset.UtcNow.ToUnixTimeSeconds())==4 &&
+        CharStore.WisdomStoneCount(party.Row)==0 && db.GetSeason(s.Account).RingUses==9,
+        "party entry pays tickets without consuming solo buffs");
+    var replay=TryCharge(paid,true);
+    Check(replay.Row==null && !replay.Boosted && db.FindCharacter(5)==party.Row &&
+        db.GetSeason(s.Account).RingUses==9,"stale solo replay cannot consume a potion or ring");
+}
+Pass("jewel bonuses, drop rates and visitor rates, rejected and party entries");
 s = Player(4); s.Town = 156; s.Area = 0;
 long initial = Count(490025698);
 foreach (uint quest in new uint[] { 9758, 9759 })

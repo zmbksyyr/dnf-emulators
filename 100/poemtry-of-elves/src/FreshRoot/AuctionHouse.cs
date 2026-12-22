@@ -92,6 +92,10 @@ public sealed partial class GameServer
     private sealed class AuctionMail
     {
         public ulong Id { get; set; }
+        [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public string MiangReceipt {get;set;}
+        [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public string DungeonReceipt {get;set;}
         public int ToCharId { get; set; }
         public string ToAccount { get; set; } = "";
         public string Sender { get; set; } = ""; // 拍卖行 / 金币寄售行
@@ -137,7 +141,7 @@ public sealed partial class GameServer
     // 所以单封邮件附件数硬上限 10；超出的邮件加载时自动拆成多封。
     private const int MailMaxAttachments = 10;
 
-    private void SaveMailboxState(AuctionState st)
+    private void SaveMailboxState(AuctionState st,bool strict=false)
     {
         try
         {
@@ -146,7 +150,7 @@ public sealed partial class GameServer
             File.WriteAllText(tmp, JsonSerializer.Serialize(st.Mails));
             File.Move(tmp, path, true);
         }
-        catch (Exception ex) { _log.Write($"DIAG mailbox-save-failed err={ex.Message}"); }
+        catch (Exception ex) { _log.Write($"DIAG mailbox-save-failed err={ex.Message}"); if(strict)throw; }
     }
 
     // 把附件超过 MailMaxAttachments 的邮件按每封最多 10 个拆开；第一封沿用原 MailId，
@@ -7248,6 +7252,7 @@ public sealed partial class GameServer
         string account = s.Account!;
         var row0 = _store.FindCharacter(charId);
         if (row0 == null) { await SendAsync(stream, s, 1, 22, Packets.Fail(20), "sell-nochar"); return; }
+        if (row0.AccountId == account && await TrySellTerraniumAsync(stream,s,body,row0,items)) return;
         if (row0.AccountId != account || !CharStore.TryPrepareSale(row0, items, out var state, out var total, out var detail))
         { await SendAsync(stream, s, 1, 22, Packets.Fail(20), "sell-invalid"); return; }
         var after = _store.CommitSale(row0, state);

@@ -55,8 +55,13 @@ public static partial class AccountCargoPolicy
         using var raw = typeof(AccountCargoPolicy).Assembly.GetManifestResourceStream("FreshRoot.account-cargo-policy.json.gz")
             ?? throw new InvalidDataException("account-cargo-policy.json.gz resource missing");
         using var gzip = new GZipStream(raw, CompressionMode.Decompress);
-        return JsonSerializer.Deserialize<Dictionary<long, string>>(gzip)
+        var rows=JsonSerializer.Deserialize<Dictionary<long, string>>(gzip)
             ?? throw new InvalidDataException("account-cargo-policy.json.gz is empty");
+        // These V34 packages have [trade limit] 1 with [account] and no
+        // [attach type]. The embedded snapshot predates that parser rule.
+        foreach(long id in new long[]{490710470,490710473,490710858})
+            if(rows.TryGetValue(id,out var old) && string.IsNullOrEmpty(old))rows[id]="[account]";
+        return rows;
     }
 
     private static Dictionary<long, string>? BuildFromPvf()

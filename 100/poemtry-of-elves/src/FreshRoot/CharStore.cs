@@ -622,7 +622,7 @@ public sealed partial class CharStore
 			completed_quests = Array.Empty<int>(),
 			skills = SkillBranches.Initial(growType,level,job),
 			sp_spent = 0,
-			equipment = (from e in StarterEquipmentForJob(job)
+			equipment = (from e in BranchStarter(job,growType)
 				select new int[2]
 				{
 					e.EquipSlot,
@@ -1769,7 +1769,9 @@ public sealed partial class CharStore
 
 	public static bool IsTalisman(long itemId)
 	{
-		return (itemId == 100400000) || (itemId >= 100400002 && itemId <= 100400611) || (itemId >= 100400617 && itemId <= 100401470);
+		return (itemId == 100400000) || (itemId >= 100400002 && itemId <= 100400611) || (itemId >= 100400617 && itemId <= 100401470)
+            // 第五转职的护石使用独立编号，只接受实际护石表中存在的条目。
+            || (itemId is >= 400400000 and < 400401000 && FindTalisman((uint)itemId) != null);
 	}
     private static readonly HashSet<long> AdditionalGiftEmblems = new(){2500020,2500023,2500026,2500029,2500030,2510022,2510025,2510028,2510031,2510034,2520022,2520025,2520028,2520031,2520034,2530022,2530025,2530028,2530031,2530034,490706381,490706382,490706383};
 	private const long OldMapId = 10164759;
@@ -2106,6 +2108,15 @@ public sealed partial class CharStore
 				jsonArray.Add(jsonArray2);
 			}
 			jsonObject["avatar_inventory"] = jsonArray;
+            if(jsonObject["avatar_dyes"] is JsonObject colors)
+            {
+                foreach(var pair in colors.ToArray())
+                    if(int.TryParse(pair.Key,out int slot) && slot<WornTint && pair.Value is JsonObject v &&
+                        !items.Any(a=>a.Slot==slot && a.ItemId==v["Item"]?.GetValue<long>() &&
+                            v["Period"]?.GetValue<int>()==a.Period && v["Started"]?.GetValue<long>()==a.PurchasedAt && a.Count==1))
+                        colors.Remove(pair.Key);
+                if(colors.Count==0)jsonObject.Remove("avatar_dyes");
+            }
 			return jsonObject.ToJsonString();
 		}
 		catch
