@@ -30,6 +30,9 @@ public static class Client110HostPartyTests
 
     public static IEnumerable<(string, Func<Task>)> Cases()
     {
+        yield return ("110CN B21 party C2148 refused invitation can be retried immediately", () => CrossMapInvitation(false, true));
+        yield return ("110CN B21 party C2148 failed forwarding releases the leader for a fresh application", () => CrossMapInvitation(true, true));
+        yield return ("110CN B21 party C2148 duplicate preserves the original delivered invitation", () => CrossMapInvitation(false, false));
         yield return ("110CN B8 party C14 does not kick a replacement in the original slot",()=>DelayedRemoval(RemovalRace.KickReplacement));
         yield return ("110CN B8 party C14 does not kick a readmitted player in the same slot",()=>DelayedRemoval(RemovalRace.KickReadmitted));
         yield return ("110CN B8 party C14 cannot gain authority from a later promotion",()=>DelayedRemoval(RemovalRace.KickPromoted));
@@ -71,6 +74,8 @@ public static class Client110HostPartyTests
             PartyN9FatigueArrayAndMembersUpdateAsync);
         yield return ("110CN Adventure friend cross-area C10(15), cross-map C2147 inspect, and cross-map C2148 invite/apply/channel-guard",
             AdventureFriendCrossMapPartyInviteAndCrossAreaMenuAsync);
+        yield return ("110CN Public town departure removes ghost actor on dungeon entry (N6/N23), C7/C3 exit (N6), and TCP disconnect (N6)",
+            TownGhostDepartureOnDungeonEntryExitAndDisconnectAsync);
     }
 
     public static async Task RunAsync()
@@ -988,6 +993,51 @@ public static class Client110HostPartyTests
         Check.True(!f.Sent[0].Any(p=>p.Class==0&&p.Opcode is 8 or 9));
         Check.Equal("LocalPartyJoined",(await f.SendAsync(1,11,yes,2)).Outcome);
         Check.Equal(2,f.World.For(receiver)!.Members.Length);
+    }
+
+    private static async Task CrossMapInvitation(bool application, bool rejectFirst)
+    {
+        await using var f = await PartyHostFixture.CreateAsync(true, 3);
+        for (int i = 0; i < 3; i++)
+            await f.SendAsync(i, 2, BuildUdpRegister(port: (ushort)(7701 + i)), (ushort)(100 + i));
+        await f.Players[1].Change(c => c with { Name = "跨图队友", Town = 40, Area = 2 }, f.Store);
+        if (application)
+        {
+            var leader = f.Players[0].Identity;
+            var member = f.Players[1].Identity;
+            Check.True((await f.World.InviteAsync(leader, member, 1)).Accepted);
+            Check.True((await f.World.AnswerAsync(member, leader.Character, true)).Accepted);
+        }
+        const ushort opcode = Client110PartyPackets.ExpandingPartyJoinOrInviteOpcode;
+        var body = BuildExpandingJoinOrInvite2148(0, "跨图队友");
+        int receiver = application ? 0 : 1;
+        var original = f.Contexts[receiver];
+        f.ClearFrames();
+        if (rejectFirst)
+        {
+            bool refused = false;
+            f.Contexts[receiver] = original with { TrySendBatch = (_, _) => { refused = true; return false; } };
+            var failed = await f.SendAsync(2, opcode, body, 1);
+            Check.True(refused);
+            Check.Equal("Client110ExpandingPartyJoinOrInviteRejected", failed.Outcome);
+            var ack = f.Sent[2].Single(p => p.Class == 1 && p.Opcode == opcode);
+            Check.Equal(Client110PartyPackets.ExpandingPartyJoinOrInviteAckBytes, ack.Body.Length);
+            Check.Equal((byte)0, ack.Body[0]);
+            Check.True(f.Sent[2].Any(p => p.Class == 0 && p.Opcode == 488));
+            Check.True(f.World.InvitationFor(original.Session) is null);
+            f.Contexts[receiver] = original;
+            f.ClearFrames();
+        }
+        Check.Equal("Client110ExpandingPartyJoinOrInviteInvited", (await f.SendAsync(2, opcode, body, 2)).Outcome);
+        var pending = f.World.InvitationFor(original.Session);
+        Check.True(pending is not null);
+        Check.Equal("Client110ExpandingPartyJoinOrInviteReplay", (await f.SendAsync(2, opcode, body, 3)).Outcome);
+        Check.True(ReferenceEquals(pending, f.World.InvitationFor(original.Session)));
+        Check.Equal(1, f.Sent.SelectMany(frames => frames).Count(p => p.Class == 0 && p.Opcode == 7));
+        Check.True(f.Sent[receiver].Any(p => p.Class == 0 && p.Opcode == 7));
+        var yes = new PacketWriter(7).U16(f.Players[2].Identity.Character).U8(0).U32(0).Bytes();
+        Check.Equal("LocalPartyJoined", (await f.SendAsync(receiver, 11, yes, 4)).Outcome);
+        Check.Equal(application ? 3 : 2, f.World.For(f.Players[2].Identity)!.Members.Length);
     }
 
     private static async Task RefusedInvitation(bool anotherSender)
@@ -2070,20 +2120,21 @@ public static class Client110HostPartyTests
         }
     }
 
-    private static async Task FormPartyAsync(PartyHostFixture f)
+    private static async Task FormPartyAsync(PartyHostFixture f, int memberCount = 0)
     {
         for (int i = 0; i < f.Players.Count; i++)
             Check.Equal("LocalPartyPeerRegistered", (await f.SendAsync(i, 2, BuildUdpRegister((ushort)(11100 + i)), (ushort)(i + 1))).Outcome);
 
         Check.Equal("LocalPartyCreated", (await f.SendAsync(0, 12, BuildCreate110Standard("ArbParty"u8.ToArray(), options: 0), 10)).Outcome);
         ushort leaderUid = f.Players[0].Identity.Character;
-        for (int i = 1; i < f.Players.Count; i++)
+        int targetMembers = memberCount > 0 ? memberCount : f.Players.Count;
+        for (int i = 1; i < targetMembers; i++)
         {
             ushort memberUid = f.Players[i].Identity.Character;
             Check.Equal("LocalPartyInvited", (await f.SendAsync(0, 10, new PacketWriter(13).U16(memberUid).U8(0).U32(0).U32(0).U16(0).Bytes(), (ushort)(20 + i))).Outcome);
             Check.Equal("LocalPartyJoined", (await f.SendAsync(i, 11, new PacketWriter(7).U16(leaderUid).U8(0).U32(0).Bytes(), (ushort)(30 + i))).Outcome);
         }
-        Check.Equal(f.Players.Count, f.World.For(f.Players[0].Identity)!.Members.Length);
+        Check.Equal(targetMembers, f.World.For(f.Players[0].Identity)!.Members.Length);
     }
 
     private static async Task WaitForAsync(Func<bool> predicate, int timeoutMs = 2000)
@@ -2278,6 +2329,108 @@ public static class Client110HostPartyTests
         Check.True(f.Sent[0].Any(p => p.Class == 0 && p.Opcode == 488));
     }
 
+    private static async Task TownGhostDepartureOnDungeonEntryExitAndDisconnectAsync()
+    {
+        // 1. Dungeon entry from a public town:
+        //    - Stranger in the same public town/area receives N6 RemoveActor(actorId)
+        //    - Active party teammate receives 16B N23(Town=38, Area=1) instead of N6 so the town model disappears without clearing party slot
+        await using (var f = await PartyHostFixture.CreateAsync(client110Bridge: true, playerCount: 3))
+        {
+            for (int i = 0; i < 3; i++)
+                await f.Players[i].Change(c => c with { Town = 11, Area = 1 }, f.Store);
+            await FormPartyAsync(f, memberCount: 2); // P0 + P1 in party, P2 stranger in same public town/area
+            ushort uid0 = f.Players[0].Identity.Character;
+            var beforeDungeon = f.Contexts[0].Session.Snapshot;
+            f.ClearFrames();
+            await f.Players[0].Publish(new LocalDungeonState(
+                f.Players[0].Account.OwnerGuid, f.Players[0].Account.Epoch, uid0,
+                LocalDungeonPhase.Loading, 0, [], null, 0));
+            Client110SocialModule.NotifyTownDepartureIfNeeded(beforeDungeon, f.Contexts[0], f.World);
+
+            // Stranger P2 must receive N6 RemoveActor(uid0)
+            var p2N6 = f.Sent[2].Single(p => p.Class == 0 && p.Opcode == 6);
+            Check.Equal(2, p2N6.Body.Length);
+            Check.Equal(uid0, BinaryPrimitives.ReadUInt16LittleEndian(p2N6.Body));
+
+            // Teammate P1 must NOT receive N6 (protects party slot), and MUST receive 16B N23 moving actor to (38, 1)
+            Check.True(!f.Sent[1].Any(p => p.Class == 0 && p.Opcode == 6),
+                "Active party teammate must not receive N6 RemoveActor on dungeon entry");
+            var p1N23 = f.Sent[1].Single(p => p.Class == 0 && p.Opcode == LocalEntryPackets.AreaOpcode);
+            Check.Equal(16, p1N23.Body.Length);
+            Check.Equal(uid0, BinaryPrimitives.ReadUInt16LittleEndian(p1N23.Body.AsSpan(0, 2)));
+            Check.Equal(38u, BinaryPrimitives.ReadUInt32LittleEndian(p1N23.Body.AsSpan(2, 4)));
+            Check.Equal(1u, BinaryPrimitives.ReadUInt32LittleEndian(p1N23.Body.AsSpan(6, 4)));
+            Check.True(ReferenceEquals(f.World.For(f.Players[0].Identity), f.World.For(f.Players[1].Identity)));
+        }
+
+        // 2. Party member returns to character select (C7) or exits game (C3) via VisibilityHandler:
+        //    Both teammate P1 and stranger P2 must receive N6 RemoveActor(uid0).
+        await using (var f = await PartyHostFixture.CreateAsync(client110Bridge: true, playerCount: 3))
+        {
+            for (int i = 0; i < 3; i++)
+                await f.Players[i].Change(c => c with { Town = 11, Area = 1 }, f.Store);
+            await FormPartyAsync(f, memberCount: 2);
+            ushort uid0 = f.Players[0].Identity.Character;
+            f.ClearFrames();
+
+            var visibility = Client110SocialModule.WrapVisibility(
+                new ActionStubHandler(async (ctx, _) =>
+                {
+                    var returned = f.Players[0].Account with { Phase = LocalEntryPhase.CharacterList, Selected = null };
+                    await f.Players[0].Publish(returned);
+                    return new RouteResult("LocalEntryReturned");
+                }),
+                f.World);
+
+            await visibility.HandleAsync(ClientPacket(LocalEntryPackets.ReturnOpcode, [], 1), f.Contexts[0], CancellationToken.None);
+
+            foreach (int viewer in new[] { 1, 2 })
+            {
+                var n6 = f.Sent[viewer].Single(p => p.Class == 0 && p.Opcode == 6);
+                Check.Equal(2, n6.Body.Length);
+                Check.Equal(uid0, BinaryPrimitives.ReadUInt16LittleEndian(n6.Body));
+                Check.True(!f.Sent[viewer].Any(p => p.Class == 0 && p.Opcode == LocalEntryPackets.AreaOpcode));
+            }
+        }
+
+        // 3. Abrupt TCP disconnect (Session.Active == false -> LocalPartyModule.ClosedAsync):
+        //    Both former teammate P1 and stranger P2 must receive N6 RemoveActor(uid0).
+        await using (var f = await PartyHostFixture.CreateAsync(client110Bridge: true, playerCount: 3))
+        {
+            for (int i = 0; i < 3; i++)
+                await f.Players[i].Change(c => c with { Town = 11, Area = 1 }, f.Store);
+            await FormPartyAsync(f, memberCount: 2);
+            ushort uid0 = f.Players[0].Identity.Character;
+            f.ClearFrames();
+
+            await f.Players[0].Session.DisposeAsync();
+            Check.True(!f.Contexts[0].Session.Snapshot.Active);
+
+            await f.Module.ClosedAsync(f.Contexts[0], CancellationToken.None);
+
+            foreach (int viewer in new[] { 1, 2 })
+            {
+                var n6 = f.Sent[viewer].Single(p => p.Class == 0 && p.Opcode == 6);
+                Check.Equal(uid0, BinaryPrimitives.ReadUInt16LittleEndian(n6.Body));
+            }
+        }
+    }
+
+    private sealed class ActionStubHandler(Func<RouteContext, CancellationToken, ValueTask<RouteResult>> run) : IFrameHandler
+    {
+        public ValueTask<RouteResult> HandleAsync(WirePacket packet, RouteContext context, CancellationToken token)
+            => run(context, token);
+    }
+
+    private sealed class SaveOptions197Stub : IFrameHandler
+    {
+        public async ValueTask<RouteResult> HandleAsync(WirePacket packet, RouteContext context, CancellationToken token)
+        {
+            byte[] options = Client110PreferencePackets.ReadGameOptionsSave(packet.Body);
+            await context.Session.SubmitAsync(new LocalSaveClient110GameOptionsCommand([.. options]), token);
+            return new RouteResult("LocalEntryOptionsSaved");
+        }
+    }
     private sealed class StubOkHandler : IFrameHandler
     {
         public ValueTask<RouteResult> HandleAsync(WirePacket packet, RouteContext context, CancellationToken token)

@@ -55,7 +55,8 @@ public static class Client110QuestsCommerceModule
         ILocalQuestCatalog quests,
         bool unlockSpecialChannelQuests = false,
         ILocalExpertJobCatalog? expertJobs = null,
-        Client110DaphneShelf? daphne = null)
+        Client110DaphneShelf? daphne = null,
+        Client110SeriaShelf? seria = null)
     {
         var questHandler = new QuestHandler(quests, unlockSpecialChannelQuests, expertJobs);
         var pastQuestsHandler = new PastQuestsHandler(quests, unlockSpecialChannelQuests);
@@ -70,7 +71,7 @@ public static class Client110QuestsCommerceModule
             [1422] = pastQuestsHandler,
             [1449] = pastQuestsHandler,
             [Client110QuestPackets.QuestSkipByButtonOpcode] = new QuestSkipByButtonHandler(quests, unlockSpecialChannelQuests),
-            [Client110CommercePackets.BuyOpcode] = new NpcBuyHandler(daphne),
+            [Client110CommercePackets.BuyOpcode] = new NpcBuyHandler(daphne, seria),
             [Client110CommercePackets.MaterialBuyOpcode] = new NpcMaterialBuy742Handler(),
             [22] = new NpcSellHandler(),
             [Client110CommercePackets.RepurchaseOpcode] = new RepurchaseHandler(),
@@ -95,13 +96,22 @@ public static class Client110QuestsCommerceModule
     internal static uint[] BuildClearedQuestIds(
         LocalCharacter character,
         bool unlockSpecialChannelQuests = false,
-        ILocalQuestCatalog? quests = null)
+        ILocalQuestCatalog? quests = null,
+        LocalAccountSnapshot? account = null)
     {
         var ids = new HashSet<uint>();
         foreach (var row in character.Gameplay.Quests.Cleared)
         {
             if (row.Value != 0 && row.Key > 0 && row.Key < Client110QuestPackets.MaxClearedQuestId)
                 ids.Add(row.Key);
+        }
+        if (account is not null)
+        {
+            foreach (ushort sharedId in LocalAccountQuestRules.CollectClearedIds(account, quests))
+            {
+                if (sharedId > 0 && sharedId < Client110QuestPackets.MaxClearedQuestId)
+                    ids.Add(sharedId);
+            }
         }
 
         if (unlockSpecialChannelQuests)
@@ -188,7 +198,8 @@ public static class Client110QuestsCommerceModule
         LocalCharacter character,
         ILocalQuestCatalog quests,
         LocalAssetsSnapshot? assets = null,
-        Func<uint,LocalQuestTicketDefinition?>? findPreparedTicket = null)
+        Func<uint,LocalQuestTicketDefinition?>? findPreparedTicket = null,
+        LocalAccountSnapshot? account = null)
     {
         ArgumentNullException.ThrowIfNull(character);
         ArgumentNullException.ThrowIfNull(quests);
@@ -197,12 +208,18 @@ public static class Client110QuestsCommerceModule
             return [];
 
         var state = character.Gameplay.Quests;
+        var accountCleared = account is null
+            ? ImmutableSortedSet<ushort>.Empty
+            : LocalAccountQuestRules.CollectClearedIds(account, quests);
         var tickets = quests as ILocalQuestTicketCatalog;
         bool upper = character.Level >= 100 && tickets is not null && assets is not null
             && LocalQuestTicketRules.HasUsableUpperCoupon(assets);
 
         var ordinary = quests.ManualCandidates
-            .Where(q => !q.HiddenFromNpc && !LocalQuestsRules.IsGrowthGuide(q) && !state.Active.ContainsKey(q.Id) && LocalQuestsRules.AcceptanceIssue(character, q, quests) is null)
+            .Where(q => !q.HiddenFromNpc && !LocalQuestsRules.IsGrowthGuide(q)
+                && !state.Active.ContainsKey(q.Id)
+                && !accountCleared.Contains(q.Id)
+                && LocalQuestsRules.AcceptanceIssue(character, q, quests, accountCleared) is null)
             .Select(q => q.Id);
         var slots = tickets is null ? [] : LocalQuestTicketRules.EquipmentSlotCandidates(character, tickets);
         var dpl = tickets is null || assets is null ? [] : LocalQuestTicketRules.DplCandidates(character, tickets, upper);
@@ -214,6 +231,7 @@ public static class Client110QuestsCommerceModule
             .Concat(slots)
             .Concat(dpl)
             .Concat(owned)
+            .Where(id => !accountCleared.Contains(id))
             .Where(id => !LocalQuestsRules.IsGrowthGuide(quests.Get(id)))
             .Where(id=>!LocalQuestNpcProjection.SuppressedQuests(character).Contains(id))
             .Where(id => id > 0 && id < Client110QuestPackets.MaxClearedQuestId)
@@ -236,8 +254,12 @@ public static class Client110QuestsCommerceModule
         ArgumentNullException.ThrowIfNull(character);
 
         assets ??= context.Session.Snapshot.Get<LocalAssetsSnapshot>();
+        var account = context.Session.Snapshot.Get<LocalAccountSnapshot>();
+        var accountCleared = account is null
+            ? ImmutableSortedSet<ushort>.Empty
+            : LocalAccountQuestRules.CollectClearedIds(account, quests);
         foreach (var (id, opened) in character.Gameplay.Quests.Active)
-            if (LocalSeonHiddenQuestRules.MatchesSource(id, opened.ObjectiveHash))
+            if (!accountCleared.Contains(id) && LocalSeonHiddenQuestRules.MatchesSource(id, opened.ObjectiveHash))
                 await SendNoticeAsync(context, Client110QuestPackets.OpenHiddenQuestNoticeOpcode, sequence,
                     Client110QuestPackets.HiddenQuestOpened(id), token);
         if(!LocalQuestNpcProjection.SuppressedQuests(character).IsEmpty)
@@ -265,7 +287,8 @@ public static class Client110QuestsCommerceModule
             return ValueTask.CompletedTask;
 
         assets ??= context.Session.Snapshot.Get<LocalAssetsSnapshot>();
-        var available = BuildAvailableQuestIds(character, quests, assets, context.PreparedQuestTicket);
+        var account = context.Session.Snapshot.Get<LocalAccountSnapshot>();
+        var available = BuildAvailableQuestIds(character, quests, assets, context.PreparedQuestTicket, account);
         byte[] body = Client110QuestPackets.AvailableQuests(character.Level, available);
         return SendNoticeAsync(context, Client110QuestPackets.AvailableQuestsOpcode, sequence, body, token);
     }
@@ -292,7 +315,8 @@ public static class Client110QuestsCommerceModule
         CancellationToken token,
         bool unlockSpecialChannelQuests = false)
     {
-        var cleared = BuildClearedQuestIds(character, unlockSpecialChannelQuests, quests);
+        var account = context.Session.Snapshot.Get<LocalAccountSnapshot>();
+        var cleared = BuildClearedQuestIds(character, unlockSpecialChannelQuests, quests, account);
         byte[] body = Client110QuestPackets.ClearedQuests(cleared);
         return SendNoticeAsync(context, Client110QuestPackets.ClearedQuestsOpcode, sequence, body, token);
     }
@@ -308,6 +332,10 @@ public static class Client110QuestsCommerceModule
             return ([], []);
 
         assets ??= context.Session.Snapshot.Get<LocalAssetsSnapshot>();
+        var account = context.Session.Snapshot.Get<LocalAccountSnapshot>();
+        var accountCleared = account is null
+            ? ImmutableSortedSet<ushort>.Empty
+            : LocalAccountQuestRules.CollectClearedIds(account, quests);
         bool inDungeon = context.Session.Snapshot.Get<LocalDungeonState>() is
         {
             Phase: LocalDungeonPhase.Loading or LocalDungeonPhase.Ready
@@ -317,6 +345,7 @@ public static class Client110QuestsCommerceModule
         var growthGuide = new List<(ushort QuestId, uint Remaining)>();
         foreach (var entry in active.OrderBy(kvp => kvp.Key))
         {
+            if(accountCleared.Contains(entry.Key))continue;
             if(LocalQuestNpcProjection.SuppressedQuests(character).Contains(entry.Key))continue;
             if (entry.Key == 0 || entry.Key >= Client110QuestPackets.MaxClearedQuestId)
                 continue;
@@ -349,7 +378,11 @@ public static class Client110QuestsCommerceModule
         ILocalQuestCatalog? quests,
         CancellationToken token)
     {
-        if (quests is null || !LocalQuestsRules.NeedsGrowthGuideSync(character, quests))
+        if (quests is null)
+            return (character, assets, false);
+        var account = context.Session.Snapshot.Get<LocalAccountSnapshot>();
+        bool needsAccountSync = account is not null && LocalAccountQuestRules.NeedsSync(account, quests);
+        if (!needsAccountSync && !LocalQuestsRules.NeedsGrowthGuideSync(character, quests))
             return (character, assets, false);
         var refreshed = await context.Session.SubmitAsync(new LocalDailyQuestRefreshCommand(), token);
         if (refreshed.Outcome is LocalGameplayOutcome { Result: LocalGameplayStatus.Initialized, Account.Selected: { } updated } outcome)
@@ -441,7 +474,8 @@ public static class Client110QuestsCommerceModule
         }
 
         if (account.Phase == LocalEntryPhase.TownReady
-            && (LocalQuestsRules.NeedsCrossVersionRebind(character, quests)
+            && (LocalAccountQuestRules.NeedsSync(account, quests)
+                || LocalQuestsRules.NeedsCrossVersionRebind(character, quests)
                 || LocalQuestsRules.NeedsGrowthGuideSync(character, quests)))
         {
             var rebound = await context.Session.SubmitAsync(new LocalDailyQuestRefreshCommand(), token);
@@ -907,7 +941,7 @@ public static class Client110QuestsCommerceModule
         }
     }
 
-    private sealed class NpcBuyHandler(Client110DaphneShelf? daphne) : IFrameHandler
+    private sealed class NpcBuyHandler(Client110DaphneShelf? daphne, Client110SeriaShelf? seria) : IFrameHandler
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet, RouteContext context, CancellationToken token)
         {
@@ -925,7 +959,12 @@ public static class Client110QuestsCommerceModule
             }
 
             if (buy.Shop != 0)
-                return await ExecuteNpcBuyAsync(context, packet, buy, Client110CommercePackets.BuyOpcode, token);
+            {
+                var outcome = await ExecuteNpcBuyAsync(context, packet, buy, Client110CommercePackets.BuyOpcode, token);
+                if (seria is not null && Client110SeriaShelf.Matches(buy))
+                    await seria.RefreshAsync(context, packet.Sequence, token);
+                return outcome;
+            }
 
             // Only the native Daphne request is allowed to use shop zero in ReadBuy110.
             long? week = daphne?.CurrentWeek(context);

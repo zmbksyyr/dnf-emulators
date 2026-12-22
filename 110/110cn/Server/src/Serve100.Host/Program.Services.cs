@@ -270,6 +270,7 @@ public static partial class Program
             builder.Services.AddSingleton(sp=>new LocalCommerceCatalog(sp.GetRequiredService<PvfResourceProvider>())
             {
                 BattlePassSchedule = gameplay.BattlePassSchedule(),
+                SeriaProducts = bridge110 ? sp.GetRequiredService<Client110FestivalCatalog>().SeriaProducts : [],
                 DaphneEnabled = bridge110 && sp.GetRequiredService<Client110FestivalCatalog>().DaphneEnabled
             });
             builder.Services.AddSingleton(sp=>new LocalRuneReconfigurationCatalog(sp.GetRequiredService<PvfResourceProvider>()));
@@ -578,7 +579,8 @@ public static partial class Program
                 ?sp.GetRequiredService<LocalRaidRecruitDelivery>():sp.GetRequiredService<LocalDeathLifecycle>(),
                 sp.GetRequiredService<LocalPlayerTradeModule>(),()=>sp.GetRequiredService<TcpServer>().OnlineGameContexts(),
                 sp.GetRequiredService<LocalGuildCreationModule>(),id=>sp.GetRequiredService<TcpServer>().FindOnlineGameContext(id),
-                bakalRaid:sp.GetService<Client110BakalRaidModule.Client110BakalRaidCoordinator>()));
+                bakalRaid:sp.GetService<Client110BakalRaidModule.Client110BakalRaidCoordinator>(),
+                accountFriendStore:sp.GetService<IClient110AccountFriendStore>()));
         }
         string frameCapture=builder.Configuration["Diagnostics:FrameCapture"] ?? "Full";
         bool errorsOnly=frameCapture switch
