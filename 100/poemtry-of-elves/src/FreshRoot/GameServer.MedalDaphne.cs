@@ -18,6 +18,7 @@ public sealed partial class GameServer {
   return data.ToArray();
  }
  private MoveOutcome MoveMedalItemspace(GameSession s,byte from,ushort source,byte to,ushort target,uint count){
+  if(!CurrentPlayer(s))return MoveFail("inactive medal session");
   if(count>1)return MoveFail("medal stack move not permitted");
   var old=CharStore.GetMedals(s.Selected);
   var item=from==38?old.FirstOrDefault(i=>i.Slot==source)?.Item??0:CharStore.GetEquipment(s.Selected).FirstOrDefault(i=>i.EquipSlot==32).ItemId;
