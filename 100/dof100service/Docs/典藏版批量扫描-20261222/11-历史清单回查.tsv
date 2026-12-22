@@ -1,0 +1,222 @@
+﻿原序号	专题	旧状态	旧链接数	主树变更	联机树变更	本分支旧链接失效
+1	精锐小队和助战	未见入口	2	LocalAdventureModule.cs	LocalAdventureModule.cs	—
+2	精锐小队和助战	未见入口	2			—
+3	精锐小队和助战	未见入口	2		LocalDungeonFlow.cs	—
+4	精锐小队和助战	未见入口	2	LocalAdventure.cs,LocalAdventureModule.cs	LocalAdventure.cs,LocalAdventureModule.cs	—
+5	精锐小队和助战	未见入口	2	LocalAdventureModule.cs,LocalSkillsModule.cs	LocalAdventureModule.cs	—
+6	精锐小队和助战	未见入口	2			—
+7	精锐小队和助战	未见入口	2			—
+8	精锐小队和助战	未见入口	2	LocalAdventure.cs	LocalAdventure.cs,LocalDungeonFlow.cs	—
+9	攻坚战、周常和结算	未见入口	2	LocalChannelCatalog.cs	LocalChannelCatalog.cs	—
+10	攻坚战、周常和结算	未见入口	2			—
+11	攻坚战、周常和结算	部分实现	2		LocalOzmaRun.cs	—
+12	攻坚战、周常和结算	未见入口	2	LocalChannelCatalog.cs	LocalChannelCatalog.cs	—
+13	攻坚战、周常和结算	未见入口	2	LocalChannelCatalog.cs	LocalChannelCatalog.cs	—
+14	攻坚战、周常和结算	部分实现	2			—
+15	攻坚战、周常和结算	部分实现	2			—
+16	攻坚战、周常和结算	部分实现	2			—
+17	攻坚战、周常和结算	未见入口	2			—
+18	攻坚战、周常和结算	部分实现	2		LocalOzmaRun.cs	—
+19	攻坚战、周常和结算	部分实现	2			—
+20	攻坚战、周常和结算	部分实现	2	LocalChannelCatalog.cs	LocalChannelCatalog.cs	—
+21	攻坚战、周常和结算	部分实现	2			—
+22	攻坚战、周常和结算	部分实现	2			—
+23	攻坚战、周常和结算	部分实现	2			—
+24	攻坚战、周常和结算	本轮修改	2	LocalDungeon.cs	LocalDungeon.cs,LocalOzmaRun.cs	—
+25	攻坚战、周常和结算	未见入口	2		LocalOzmaRun.cs	—
+26	攻坚战、周常和结算	部分实现	2	LocalDeathLifecycle.cs	LocalDeathLifecycle.cs	—
+27	攻坚战、周常和结算	部分实现	2			—
+28	攻坚战、周常和结算	未见入口	2			—
+29	攻坚战、周常和结算	部分实现	2			—
+30	攻坚战、周常和结算	未见入口	2	LocalChannelCatalog.cs	LocalChannelCatalog.cs	—
+31	攻坚战、周常和结算	部分实现	2			—
+32	攻坚战、周常和结算	部分实现	2			—
+33	攻坚战、周常和结算	部分实现	2			—
+34	攻坚战、周常和结算	部分实现	2	LocalDeathLifecycle.cs	LocalDeathLifecycle.cs	—
+35	攻坚战、周常和结算	部分实现	2			—
+36	攻坚战、周常和结算	未见入口	2			—
+37	攻坚战、周常和结算	部分实现	2			—
+38	攻坚战、周常和结算	未见入口	2			—
+39	攻坚战、周常和结算	部分实现	2			—
+40	攻坚战、周常和结算	部分实现	2			—
+41	攻坚战、周常和结算	部分实现	2			—
+42	攻坚战、周常和结算	部分实现	2	LocalRevival.cs	LocalRevival.cs	—
+43	攻坚战、周常和结算	部分实现	2			—
+44	永恒大陆、特殊副本和裂缝	未见入口	2	LocalQuestCatalog.cs		—
+45	永恒大陆、特殊副本和裂缝	未见入口	2			—
+46	永恒大陆、特殊副本和裂缝	未见入口	2			—
+47	永恒大陆、特殊副本和裂缝	未见入口	2			—
+48	永恒大陆、特殊副本和裂缝	未见入口	2			—
+49	永恒大陆、特殊副本和裂缝	未见入口	2			—
+50	永恒大陆、特殊副本和裂缝	未见入口	2			—
+51	永恒大陆、特殊副本和裂缝	未见入口	2			—
+52	永恒大陆、特殊副本和裂缝	未见入口	2			—
+53	永恒大陆、特殊副本和裂缝	未见入口	2			—
+54	永恒大陆、特殊副本和裂缝	未见入口	2			—
+55	永恒大陆、特殊副本和裂缝	未见入口	2			—
+56	永恒大陆、特殊副本和裂缝	部分实现	2			—
+57	永恒大陆、特殊副本和裂缝	部分实现	2			—
+58	永恒大陆、特殊副本和裂缝	部分实现	2			—
+59	永恒大陆、特殊副本和裂缝	部分实现	2			—
+60	永恒大陆、特殊副本和裂缝	部分实现	2			—
+61	永恒大陆、特殊副本和裂缝	部分实现	2	LocalDungeon.cs	LocalDungeon.cs	—
+62	永恒大陆、特殊副本和裂缝	部分实现	2			—
+63	永恒大陆、特殊副本和裂缝	部分实现	2	LocalRevival.cs	LocalRevival.cs	—
+64	永恒大陆、特殊副本和裂缝	部分实现	2	LocalRevival.cs	LocalRevival.cs	—
+65	永恒大陆、特殊副本和裂缝	部分实现	2			—
+66	永恒大陆、特殊副本和裂缝	部分实现	2			—
+67	永恒大陆、特殊副本和裂缝	部分实现	2	LocalRevival.cs	LocalRevival.cs	—
+68	永恒大陆、特殊副本和裂缝	部分实现	2	LocalRevival.cs	LocalRevival.cs	—
+69	永恒大陆、特殊副本和裂缝	部分实现	2			—
+70	永恒大陆、特殊副本和裂缝	部分实现	2			—
+71	永恒大陆、特殊副本和裂缝	部分实现	2			—
+72	永恒大陆、特殊副本和裂缝	部分实现	2			—
+73	永恒大陆、特殊副本和裂缝	部分实现	2			—
+74	永恒大陆、特殊副本和裂缝	部分实现	2			—
+75	永恒大陆、特殊副本和裂缝	本轮修改	2	LocalDungeon.cs	LocalDungeon.cs	—
+76	永恒大陆、特殊副本和裂缝	本轮修改	2	LocalDungeon.cs	LocalDungeon.cs	—
+77	永恒大陆、特殊副本和裂缝	本轮修改	2			—
+78	永恒大陆、特殊副本和裂缝	本轮修改	2			—
+79	永恒大陆、特殊副本和裂缝	本轮修改	2			—
+80	公会	部分实现	2			—
+81	公会	未见入口	2			—
+82	公会	部分实现	2			—
+83	公会	未见入口	2			—
+84	公会	未见入口	2			—
+85	公会	未见入口	2			—
+86	公会	部分实现	2			—
+87	决斗场和伙伴	本轮修改	2			—
+88	决斗场和伙伴	本轮修改	2			—
+89	决斗场和伙伴	部分实现	2			—
+90	决斗场和伙伴	部分实现	2			—
+91	决斗场和伙伴	未见入口	2			—
+92	决斗场和伙伴	未见入口	2			—
+93	决斗场和伙伴	部分实现	2			—
+94	决斗场和伙伴	未见入口	2			—
+95	决斗场和伙伴	未见入口	2			—
+96	决斗场和伙伴	未见入口	2			—
+97	决斗场和伙伴	未见入口	2			—
+98	决斗场和伙伴	未见入口	2			—
+99	决斗场和伙伴	未见入口	2			—
+100	决斗场和伙伴	部分实现	2			—
+101	决斗场和伙伴	部分实现	2			—
+102	决斗场和伙伴	未见入口	2			—
+103	任务、活动和冒险团	部分实现	2	LocalQuests.cs		—
+104	任务、活动和冒险团	部分实现	2	LocalQuests.cs		—
+105	任务、活动和冒险团	部分实现	2	LocalDailyQuestRules.cs		—
+106	任务、活动和冒险团	本轮修改	2			—
+107	任务、活动和冒险团	部分实现	2			—
+108	任务、活动和冒险团	部分实现	2			—
+109	任务、活动和冒险团	未见入口	2	LocalQuests.cs	LocalSocial.cs	—
+110	任务、活动和冒险团	部分实现	2			—
+111	任务、活动和冒险团	本轮修改	2	LocalQuestCatalog.cs,LocalQuests.cs		—
+112	任务、活动和冒险团	本轮修改	2			—
+113	任务、活动和冒险团	未见入口	2			—
+114	任务、活动和冒险团	部分实现	2	LocalAdventure.cs,LocalAdventureModule.cs	LocalAdventure.cs,LocalAdventureModule.cs	—
+115	任务、活动和冒险团	部分实现	2	LocalAdventureModule.cs	LocalAdventureModule.cs	—
+116	任务、活动和冒险团	未见入口	2	LocalAdventure.cs	LocalAdventure.cs	—
+117	任务、活动和冒险团	部分实现	2			—
+118	任务、活动和冒险团	部分实现	2	LocalDailyQuestRules.cs		—
+119	任务、活动和冒险团	部分实现	2			—
+120	任务、活动和冒险团	部分实现	2			—
+121	任务、活动和冒险团	部分实现	2	LocalAdventureModule.cs	LocalAdventureModule.cs	—
+122	任务、活动和冒险团	未见入口	2	LocalAdventureModule.cs	LocalAdventureModule.cs	—
+123	任务、活动和冒险团	部分实现	2	LocalAdventure.cs,LocalAdventureModule.cs	LocalAdventure.cs,LocalAdventureModule.cs	—
+124	任务、活动和冒险团	未见入口	2	LocalAdventure.cs	LocalAdventure.cs	—
+125	任务、活动和冒险团	本轮修改	2	LocalAdventureModule.cs	LocalAdventureModule.cs	—
+126	任务、活动和冒险团	未见入口	2	LocalAdventureModule.cs	LocalAdventureModule.cs	—
+127	任务、活动和冒险团	部分实现	2			—
+128	装备、物品和仓库	未见入口	2			—
+129	装备、物品和仓库	未见入口	2			—
+130	装备、物品和仓库	未见入口	2	LocalQuests.cs		—
+131	装备、物品和仓库	未见入口	2			—
+132	装备、物品和仓库	未见入口	2			—
+133	装备、物品和仓库	未见入口	2			—
+134	装备、物品和仓库	未见入口	2			—
+135	装备、物品和仓库	部分实现	2			—
+136	装备、物品和仓库	部分实现	2			—
+137	装备、物品和仓库	部分实现	2	LocalQuests.cs		—
+138	装备、物品和仓库	部分实现	2			—
+139	装备、物品和仓库	部分实现	2			—
+140	装备、物品和仓库	部分实现	2			—
+141	装备、物品和仓库	未见入口	2			—
+142	装备、物品和仓库	部分实现	2			—
+143	装备、物品和仓库	未见入口	2			—
+144	装备、物品和仓库	本轮修改	2			—
+145	装备、物品和仓库	本轮修改	2			—
+146	装备、物品和仓库	未见入口	2			—
+147	装备、物品和仓库	部分实现	2			—
+148	装备、物品和仓库	部分实现	2			—
+149	装备、物品和仓库	部分实现	2		LocalMegaphone.cs	—
+150	装备、物品和仓库	部分实现	2			—
+151	装备、物品和仓库	未见入口	2			—
+152	装备、物品和仓库	部分实现	2			—
+153	装备、物品和仓库	部分实现	2			—
+154	装备、物品和仓库	部分实现	2			—
+155	装备、物品和仓库	未见入口	2		LocalSocial.cs	—
+156	装备、物品和仓库	部分实现	2			—
+157	装备、物品和仓库	部分实现	2			—
+158	装备、物品和仓库	部分实现	2			—
+159	装备、物品和仓库	未见入口	2			—
+160	装备、物品和仓库	部分实现	2			—
+161	装备、物品和仓库	未见入口	2			—
+162	装备、物品和仓库	部分实现	2			—
+163	装备、物品和仓库	待实机	2	LocalEntryPackets.cs	LocalEntryPackets.cs	—
+164	装备、物品和仓库	部分实现	2			—
+165	城镇、传送和聊天	部分实现	2			—
+166	城镇、传送和聊天	待实机	2			—
+167	城镇、传送和聊天	部分实现	2			—
+168	城镇、传送和聊天	部分实现	2			—
+169	城镇、传送和聊天	本轮修改	2			—
+170	城镇、传送和聊天	部分实现	2			—
+171	城镇、传送和聊天	本轮修改	2			—
+172	显示、扩展和职业	未见入口	2			—
+173	显示、扩展和职业	未见入口	2			—
+174	显示、扩展和职业	未见入口	2			—
+175	显示、扩展和职业	未见入口	2			—
+176	显示、扩展和职业	未见入口	2			—
+177	显示、扩展和职业	部分实现	2			—
+178	显示、扩展和职业	未见入口	2			—
+179	显示、扩展和职业	未见入口	2			—
+180	显示、扩展和职业	待实机	2			—
+181	显示、扩展和职业	部分实现	2			—
+182	显示、扩展和职业	未见入口	2			—
+183	显示、扩展和职业	未见入口	2		LocalDungeonFlow.cs	—
+184	显示、扩展和职业	未见入口	2			—
+185	显示、扩展和职业	未见入口	2			—
+186	显示、扩展和职业	未见入口	2			—
+187	显示、扩展和职业	未见入口	2			—
+188	显示、扩展和职业	未见入口	2			—
+189	显示、扩展和职业	未见入口	2			—
+190	显示、扩展和职业	未见入口	2			—
+191	显示、扩展和职业	部分实现	2			—
+192	显示、扩展和职业	部分实现	2			—
+193	显示、扩展和职业	未见入口	2			—
+194	显示、扩展和职业	未见入口	2	LocalSkillsModule.cs		—
+195	显示、扩展和职业	未见入口	2			—
+196	显示、扩展和职业	部分实现	2			—
+197	显示、扩展和职业	部分实现	2			—
+198	显示、扩展和职业	未见入口	2			—
+199	显示、扩展和职业	未见入口	2			—
+200	显示、扩展和职业	未见入口	2			—
+201	显示、扩展和职业	未见入口	2			—
+202	显示、扩展和职业	未见入口	2			—
+203	显示、扩展和职业	未见入口	2			—
+204	显示、扩展和职业	未见入口	2	LocalSkillsModule.cs		—
+205	显示、扩展和职业	未见入口	2			—
+206	显示、扩展和职业	未见入口	2			—
+207	显示、扩展和职业	未见入口	2	LocalSkillsModule.cs		—
+208	显示、扩展和职业	未见入口	2	LocalSkillsModule.cs		—
+209	显示、扩展和职业	未见入口	2	LocalSkillsModule.cs		—
+210	显示、扩展和职业	未见入口	2	LocalSkillsModule.cs		—
+211	显示、扩展和职业	未见入口	2	LocalSkillsModule.cs		—
+212	显示、扩展和职业	未见入口	2	LocalSkillsModule.cs		—
+213	显示、扩展和职业	未见入口	2	LocalSkillsModule.cs		—
+214	显示、扩展和职业	未见入口	2	LocalSkillsModule.cs		—
+215	显示、扩展和职业	未见入口	2	LocalSkillsModule.cs		—
+216	显示、扩展和职业	未见入口	2	LocalSkillsModule.cs		—
+217	显示、扩展和职业	未见入口	2	LocalSkillsModule.cs		—
+218	显示、扩展和职业	未见入口	2	LocalSkillsModule.cs		—
+219	显示、扩展和职业	未见入口	2	LocalSkillsModule.cs		—
+220	显示、扩展和职业	未见入口	2	LocalSkillsModule.cs		—
+221	显示、扩展和职业	未见入口	2			—
