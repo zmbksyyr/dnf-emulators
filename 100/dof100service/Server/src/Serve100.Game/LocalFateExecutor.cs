@@ -201,10 +201,17 @@ public sealed class LocalFateExecutor(ILocalAssetsStore store,ILocalFateCatalog 
                     nextProfile=LocalFateRules.Equip(profile,definition,assets,equip.EffectId,equip.Slot);
                     status=profile.EquippedEffects.SequenceEqual(nextProfile.EquippedEffects)?LocalFateStatus.EquipReplay:LocalFateStatus.Equipped;break;
                 case LocalFateShopCommand shop:
-                    if(!loaded || profile.Run!.Dead || profile.Run.Settled || !BodyShop(shop,definition) || shop.Kind!=0
+                    if(!loaded || profile.Run!.Dead || profile.Run.Settled || !BodyShop(shop,definition)
                         || profile.Run.LastNode is not {} currentNode || !definition.ShopNodeTypes.Contains(definition.Layouts[(profile.Run.Presets[profile.Run.Phase*2],profile.Run.Presets[profile.Run.Phase*2+1])].Nodes[currentNode].Type))
                         return Failure(LocalFateStatus.Rejected,"Activity shop has no proved current native shop node");
-                    if(!definition.ShopProducts.Contains(shop.ProductId))return Failure(LocalFateStatus.Rejected,"Activity shop product is outside its frozen native material list");
+                    bool offered=shop.Kind switch
+                    {
+                        0=>definition.ShopProducts.Contains(shop.ProductId),
+                        1 or 2=>definition.ShopAbilityPrices.TryGetValue((character.Job,shop.Kind,shop.ProductId),out int price)
+                            && price>0 && price==shop.Price,
+                        _=>false
+                    };
+                    if(!offered)return Failure(LocalFateStatus.Rejected,"Activity shop product or price differs from its job and category");
                     // The native shop action applies to this run in the client. It neither
                     // mints permanent collection44 nor changes the ordinary server wallet.
                     status=LocalFateStatus.Shop;break;

@@ -157,6 +157,11 @@ public static class LocalDungeonCombatModule
         System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(2),target);
         try
         {
+            // 8720 的实战首领会紧跟真实 C117；只有旧的电影销毁才需要合成确认。
+            if(run.Definition?.Id==LocalWeiyangStory.Dungeon
+                &&(snapshot.Get<LocalAssetsSnapshot>() is not {} assets
+                    ||!LocalDungeonCombatRules.ReadCommittedDeath(account,assets,run,LocalWisdomStory.Room(run),target).ScriptedRemoval))
+                return false;
             var entry=await context.Session.SubmitAsync(new LocalDungeonBossConfirmationCommand(target,character.Id,
                 System.Collections.Immutable.ImmutableArray.Create(body)),token);
             var scripted=entry.Outcome as LocalDungeonSettlementOutcome
@@ -181,6 +186,16 @@ public static class LocalDungeonCombatModule
             (uint symbol,uint damage) report;
             try{report=LocalRaidPackets.ReadSirocoDamage(packet.Body);}
             catch(ProtocolException){return new("SirocoDamageMalformed");}
+            if(LocalRaidPackets.SirocoGuardian(report.symbol))
+            {
+                var snapshot=context.Session.Snapshot;
+                uint first=snapshot.Get<LocalRaidState>() is {ValidSiroco:true,Siroco:{} siroco}?(siroco.Single?100000387u:100000231u):0;
+                if(first==0||snapshot.Get<LocalDungeonState>() is not {Gate:LocalSirocoRun.Gate,Phase:LocalDungeonPhase.Ready,Definition:{} map}
+                    ||map.Id!=first+report.symbol-203)return new("SirocoGuardianRejected");
+                await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,570,packet.Sequence,
+                    LocalRaidPackets.SirocoGuardianDefeated(report.symbol)),token);
+                return new("SirocoGuardianDefeated");
+            }
             var result=await context.Session.SubmitAsync(new LocalSirocoDamageCommand(report.symbol,report.damage),token);
             if(result.Outcome is not LocalSirocoDamageOutcome {Next:{} run})return new("SirocoDamageRejected");
             await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,570,packet.Sequence,
@@ -290,6 +305,7 @@ public static class LocalDungeonCombatModule
                 }
                 if(outcome.Result==LocalDungeonCombatStatus.Accepted&&outcome.Ozma is {} raid)
                 {
+                    await LocalRaidModule.SyncDirectoryAsync(context,raid,outcome.Run);
                     if(outcome.OzmaMailId!=0)
                     {
                         await LocalCommerceModule.ProjectMailAlarmAsync(context,sequence,outcome.Account,token);
@@ -298,6 +314,17 @@ public static class LocalDungeonCombatModule
                             :raid.Finished?"奥兹玛攻坚成功，二阶段奖励已发至邮箱。":"一阶段攻坚成功，奖励已发至邮箱。混沌王座已开放。";
                         await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,LocalServerNoticePackets.Opcode,
                             sequence,LocalServerNoticePackets.Announcement(message)),token);
+                        await LocalRaidCardsModule.StageAsync(context,sequence,outcome.OzmaMailId,token);
+                    }
+                    if(outcome.Run is {Gate:LocalSirocoRun.Gate,DungeonCleared:true})
+                    {
+                        // 成品服希洛克：S39 后立即 N115(01 01 0001) 与 N31，客户端随后发 C117/C46 结算，
+                        // C46 之后服务端才推结算与回图。此处不能提前刷新地图或回营。
+                        await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,115,sequence,
+                            LocalDungeonSettlementPackets.BossConfirmed(1)),token);
+                        await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,31,sequence,
+                            LocalDungeonSettlementPackets.Entry()),token);
+                        return;
                     }
                     await LocalRaidModule.BoardAsync(context,sequence,token,changed:true);
                     return;

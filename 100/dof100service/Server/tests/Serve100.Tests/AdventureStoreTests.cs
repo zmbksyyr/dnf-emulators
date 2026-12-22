@@ -21,11 +21,16 @@ internal static partial class AdventureStoreTests
         yield return("Adventure gold eleven recruit advances Battle Pass mission 3 atomically and after ACK",BattlePassRecruit);
         yield return("Adventure trait apply, initialize, rollback and relogin persist only adventure_arad Traits",Traits);
         yield return("Adventure native 1795 frames, relogin 1878 restore and initialization order",NativeTraits);
+        yield return("Adventure shop C1406 spends valor and coins, grants items and keeps the expedition document",ShopPurchase);
     }
 
     // One possible unit and grade make the number of duplicates independent of RNG.
     private static readonly LocalMercenaryRules Rules=new([new(6,7,4)],[10000,0,0,0],[1,3,5,7],[400,800,1200,1600],
-        [[11],[22],[33],[44]],1,1000,1,2000,1,10,100,10000,100,150);
+        [[11],[22],[33],[44]],1,1000,1,2000,1,10,100,10000,100,150)
+    {
+        Shop=[new(0,10303908,1,1,7,new(10303908,LocalItemKind.Stackable,65,120,ushort.MaxValue,10,0,1,ushort.MaxValue,new('A',64))),
+            new(3,10316425,1,60,10,new(10316425,LocalItemKind.Stackable,65,120,ushort.MaxValue,10,0,1,ushort.MaxValue,new('B',64)))]
+    };
     private static readonly DateTimeOffset Start=new(2030,4,3,5,59,59,TimeSpan.FromHours(8));
 
     private sealed class Session(LocalGmGameTests.Fixture f)
@@ -36,12 +41,12 @@ internal static partial class AdventureStoreTests
         private ushort _sequence;
         public ushort Sequence=>_sequence;
         private LocalAdventureReceipt? _receipt;
-        public async Task<LocalAdventureOutcome> Send(ushort op,int arg=0,bool accepted=true,ushort? sequence=null)
+        public async Task<LocalAdventureOutcome> Send(ushort op,int arg=0,bool accepted=true,ushort? sequence=null,byte[]? payload=null)
         {
             var context=f.Context;
             if(_receipt!=null)context=context with {Snapshot=context.Snapshot with
                 {Modules=context.Snapshot.Modules!.SetItem(typeof(LocalAdventureReceipt),_receipt)}};
-            var command=new LocalAdventureCommand(op,arg,sequence??++_sequence);
+            var command=new LocalAdventureCommand(op,arg,sequence??++_sequence){Payload=payload??[]};
             var effect=await Executor.ExecuteAsync(command,context,default);
             var outcome=(LocalAdventureOutcome)f.Apply(effect).Outcome!;
             Check.True(accepted==outcome.Accepted,$"Adventure {op}/{arg}: {outcome.Reason??outcome.Status}");
@@ -274,5 +279,39 @@ internal static partial class AdventureStoreTests
         await absent.Send(1795,1);
         Check.Equal(1L,(long)Sql(absent,"SELECT json_extract(payload,'$.Traits[0]') FROM native_account_doc WHERE domain='adventure_arad'")!);
         Check.Equal(4L,(long)Sql(absent,"SELECT json_array_length(payload,'$.Traits') FROM native_account_doc WHERE domain='adventure_arad'")!);
+    }
+
+    private static async Task ShopPurchase()
+    {
+        using var scope=LocalAccountContext.Use("adventure02");
+        var s=await Create("shop");
+        Check.Equal(100,(await s.Send(1805)).Result!.AddedTokens);
+        Sql(s,"""
+            INSERT INTO native_account_doc(account_id,domain,payload,updated_utc)
+            SELECT native_id,'adventure_expedition','{"Valor":5,"Honor":0,"Month":203004,"ValorRemainder":7,"Purchases":[{"Shop":3,"Template":10316361,"Count":2}]}','x'
+            FROM s9a1_accounts
+            """);
+        static byte[] Body(byte shop,uint template,int count)
+        {
+            var b=new byte[16];b[0]=shop;
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(b.AsSpan(1),template);
+            System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(b.AsSpan(5),count);
+            return b;
+        }
+        var bought=await s.Send(1406,-1,payload:Body(0,10303908,2));
+        Check.Equal(3u,bought.Profile!.Valor);
+        Check.Equal(2u,bought.Profile.Purchases[10303908]);
+        Check.True(LocalItemRules.All(bought.Assets!).Any(i=>i.Template.TemplateId==10303908&&i.Count==2));
+        await s.Send(1406,-1,false,payload:Body(0,10303908,4));
+        var coin=await s.Send(1406,-1,payload:Body(3,10316425,1));
+        Check.Equal(40,coin.Profile!.Mercenary.Tokens);
+        string doc=(string)Sql(s,"SELECT group_concat(payload,' | ') FROM native_account_doc WHERE domain='adventure_expedition'")!;
+        Check.True(doc.Contains("\"ValorRemainder\":7"),doc);
+        Check.True(doc.Contains("\"Template\":10316361"),doc);
+        Check.True(doc.Contains("{\"Shop\":0,\"Template\":10303908,\"Count\":2}"),doc);
+        Check.True(doc.Contains("{\"Shop\":3,\"Template\":10316425,\"Count\":1}"),doc);
+        var again=await s.Reopen();
+        var profile=(await again.Send(1395,again.Fixture.Account.Selected!.Id)).Profile!;
+        Check.Equal((3u,40),(profile.Valor,profile.Mercenary.Tokens));
     }
 }

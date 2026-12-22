@@ -10,6 +10,8 @@ internal static class BattlePassGameplayEventTests
     {
         yield return("Battle Pass gameplay facts distinguish fatigue reset restore and initialization",Fatigue);
         yield return("Battle Pass gameplay facts count real repair craft attempts and completed quests once",Receipts);
+        yield return("Battle Pass gameplay facts count a frozen paid gold card once and exclude empty or free claims",PaidCard);
+        yield return("Battle Pass gold card progress commits and rolls back with the dungeon wallet and item",LocalDungeonSettlementTests.PaidBattlePass);
         yield return("Battle Pass gameplay facts advance the adventure mission only for a gold eleven recruit",Recruit);
     }
     private static (LocalAccountSnapshot Account,LocalCharacter Character,LocalAssetsSnapshot Assets) Fixture()
@@ -69,6 +71,32 @@ internal static class BattlePassGameplayEventTests
         Check.Equal(0,LocalBattlePassGameplayEvents.Events(account with {Selected=completed},assets,completed,Add(quest)).Length);
         Check.Equal(0,LocalBattlePassGameplayEvents.Events(account,assets,c,Add(new("equipment-repair:1:8","not-json","not-json"))).Length);
         Check.Equal(0,LocalBattlePassGameplayEvents.Events(account,assets,c,Add(new("dungeon-result:fake","{}","{\"RankPoint\":99}"))).Length);
+        return Task.CompletedTask;
+    }
+    private static Task PaidCard()
+    {
+        var (account,c,assets)=Fixture();
+        var run=LocalDungeonState.Empty with {Owner=assets.Owner,Epoch=assets.Epoch,CharacterId=c.Id,RunId=Guid.NewGuid()};
+        var reward=new LocalDungeonPaidCardRewardPlan("SyntheticPaidGold/v1",new('B',64),20,7,[]);
+        var result=new LocalDungeonSettlementReceiptResult(1000,0,[],PaidCardReward:reward);
+        var key=LocalDungeonSettlementRules.ResultKey(run);
+        var before=assets with {Gold=100,Receipts=assets.Receipts.Add(key,new(key,"{}",JsonSerializer.Serialize(result),assets.Revision))};
+        var receipt=LocalDungeonSettlementRules.PaidCardReceipt(run,result);
+        LocalAssetsSnapshot Add(LocalRewardReceipt row,long delta)=>LocalAssetMutations.PlanChange(account,before,[],[],new(Gold:delta),row);
+        var paid=Add(receipt,-13);
+        Check.True(LocalBattlePassGameplayEvents.Events(account,before,c,paid).SequenceEqual(new[]{new LocalBattlePassMissionEvent(22,1,1)}));
+        Check.Equal(0,LocalBattlePassGameplayEvents.Events(account,paid,c,paid).Length);
+        Check.Equal(0,LocalBattlePassGameplayEvents.Events(account,assets,c,before).Length);
+        Check.Equal(0,LocalBattlePassGameplayEvents.Events(account,before,c,paid with {Gold=100}).Length);
+        Check.Equal(0,LocalBattlePassGameplayEvents.Events(account,before with {Receipts=assets.Receipts},c,paid).Length);
+        var other=LocalDungeonSettlementRules.PaidCardReceipt(run with {RunId=Guid.NewGuid()},result);
+        var forged=LocalDungeonSettlementRules.PaidCardReceipt(run,result with {PaidCardReward=reward with {Cost=21,Gold=8}});
+        var noCharge=LocalDungeonSettlementRules.PaidCardReceipt(run,result with
+            {PaidCardReward=reward with {Cost=0,Gold=0,UnavailableReason="Unsupported reward"}});
+        foreach(var row in new[]{other,forged,receipt with {Revision=1},LocalDungeonSettlementRules.PaidCardReceipt(run),noCharge,
+            LocalDungeonSettlementRules.FreeCardReceipt(run,new("Free",new('C',64),7))})
+            Check.Equal(0,LocalBattlePassGameplayEvents.Events(account,before,c,Add(row,-13)).Length);
+
         return Task.CompletedTask;
     }
     private static Task Recruit()

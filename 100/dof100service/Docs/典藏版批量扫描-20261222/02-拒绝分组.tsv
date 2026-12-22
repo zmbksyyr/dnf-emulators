@@ -1,0 +1,25 @@
+﻿原因	数量	可解析任务券数	往事目录数	典藏分类分布	前10个ID	本地首条拒绝原因
+R01	502	0	0	title:318;automission:151;auto daily mission:12;op hope mission:9;daily mission:7;invisible:3;wedding:2	2942,4111,4112,5612,5613,5614,5615,5616,5617,6115	Repeated/daily or unknown quest grade is unsupported
+R02	319	200	0	common unique:147;daily:66;side:54;normaly repeat:37;special daily schedule:4;urgent:4;其他:3;epic:2;system:1;daily mission:1	2102,2104,2105,2108,2109,2110,2111,2112,2905,2906	Event/account/creature/profession/hidden quest eligibility is unsupported
+R03	33	18	0	side:20;mission:10;realization:2;episode:1	2002,2680,2888,2900,4391,4539,5759,5760,5783,5835	Invalid meet-NPC objective
+R04	17	16	0	side:15;episode:1;mission:1	2948,2958,2967,2973,3793,3919,3921,4876,4894,4915	Selectable quest reward owner is unsupported
+R05	12	11	0	side:8;episode:3;mission:1	6052,6054,6055,6057,6058,6060,6085,7917,12443,12444	Hunt objective requires a native difficulty, positive monster codes and one to three bounded rows
+R06	11	0	0	common unique:11	2702,2708,2710,2712,10020,11007,11013,11014,11016,11017	Legacy or unknown class-change quest chain is unsupported
+R07	10	9	0	side:9;mission:1	8702,8703,8704,8705,8706,8709,8710,8734,8925,8935	Gold or invalid item reward is unsupported
+R08	9	6	6	sub:6;common unique:3	8737,8738,8739,8740,8741,8742,11009,11015,11018	Quest objective has no migrated owner: custom quest
+R09	7	7	0	side:7	2676,2677,2678,2679,6401,6402,6403	Quest objective has no migrated owner: custom multi condition
+R10	7	7	0	achievement:5;side:2	943,958,975,982,5154,6081,10112	Unknown quest reward type is unsupported
+R11	5	5	0	side:4;episode:1	2929,6236,6250,6400,12483	Quest objective has no migrated owner: clear a dungeon
+R12	4	4	1	side:3;sub:1	8743,8744,12435,16001	Quest objective has no migrated owner: raid phase clear
+R13	2	2	0	side:2	12735,12786	Clear condition difficulty/runtime is unsupported
+R14	2	1	0	mission:1;episode:1	7978,8662	NPC range target or visibility is not confirmed for this quest
+R15	2	2	0	side:2	10024,10026	Quest objective data is empty
+R16	2	2	2	epic:2	4742,4744	Quest objective has no migrated owner: pvp quest
+R17	1	1	0	episode:1	6376	Invalid clear-map objective
+R18	1	0	0	mission:1	8736	Invalid quest-clear children
+R19	1	0	0	common unique:1	999	Quest level restriction exceeds native level range
+R20	1	0	0	mission:1	355	Quest objective has no migrated owner: clear multi quest
+R21	1	0	0	common unique:1	10021	Quest objective has no migrated owner: self disjoint item
+R22	1	1	0	episode:1	12196	Quest objective has no migrated owner: ui click
+R23	1	0	0	special:1	8886	Repeated PVF declaration: sub type
+R24	1	1	0	episode:1	8775	Town cinematic requires one positive movie ID

@@ -663,6 +663,11 @@ public static partial class LocalDungeonCombatRules
             bool gm=input.Source==GmSource&&input.Version==GmVersion;
             var report=new LocalDungeonDeathCommand(actor,BinaryPrimitives.ReadUInt16LittleEndian(body.AsSpan()[4..]),body){GmAuthorized=gm};
             if(gm&&(input.CleanupBossActor!=0||body.Length!=74||body[30]!=0))throw new InvalidDataException("Committed GM death source is invalid");
+            if(run.Definition.Id==LocalWeiyangStory.Dungeon&&room.MapId==400000708&&input.ScriptTerminal is null
+                &&(input.Version!=Version||run.Room is not {} stage||!LocalWeiyangStory.Layer(run.Definition,stage)
+                    ||stage.CinematicLayer!=room||!run.InitializedLayers.Contains((room.X,room.Y))
+                    ||!LocalWeiyangStory.PlayerKill(report,account.Selected!.Id)||!result.RoomCleared||!result.DungeonCleared))
+                throw new InvalidDataException("Weiyang boss death differs from its loaded story layer or player damage");
             if(input.StormCleanup is not null)
             {
                 if(!allowScriptTerminal)throw new InvalidDataException("Storm Lane cleanup cannot satisfy another script dependency");
@@ -743,6 +748,15 @@ public static partial class LocalDungeonCombatRules
             // check; a native receipt never enters that custom validator.
             var ordinary=result.OculusBossPolicy is null?result:
                 LocalOculusBossDropRules.ValidateCommitted(assets,run,room,input,result,receipt);
+            if(result.Drops.Any(d=>d.Reward.Weiyang is not null))
+            {
+                if(run.Definition.WeiyangDrops is not {} table||result.DropRuleHash!=table.Hash
+                    ||input.Version!=Version||report.ReportedOwnerKey!=account.Selected!.Id
+                    ||!result.Drops.Select(d=>d.Reward).SequenceEqual(table.Roll(run,room,actor,room.Monsters[index],assets)))
+                    throw new InvalidDataException("Weiyang drops differ from their admitted floor and frozen roll");
+                // Only this verified pool is exempt from the ordinary item prohibition.
+                ordinary=ordinary with {Drops=[],DropRuleHash=""};
+            }
             LocalDungeonApcDropRules.ValidateCommitted(run,room.Monsters[index],input,ordinary);
             if((run.Definition!.DisableExperience||room.Monsters[index].AiScriptIndex is not null)&&(input.ExperienceAward!=0||result.ExperienceAward!=0)
                 ||(run.Definition.DisableDrops||room.Monsters[index].AiScriptIndex is not null&&ordinary.ApcIndependentPolicy is null)&&(!ordinary.Drops.IsEmpty||ordinary.DropRuleHash.Length!=0))
@@ -880,9 +894,14 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
         if(stormCleanup&&!(room.StormCleanup?.Index==index?LocalStormLaneRules.MatchesCleanup(report,character.Id):LocalStormLaneRules.Matches(report)))
             return Result(LocalDungeonCombatStatus.Rejected,actor,"Storm Lane dummy requires its bound zero-reward cleanup report");
         bool cinematic=LocalDungeonCinematicDestroy.Rule(room,index) is not null&&LocalDungeonCinematicDestroy.Matches(report);
-        if(run.Definition.Id==LocalWeiyangStory.Dungeon&&room.MapId==400000708
-            &&(!LocalWisdomStory.Loaded(run)||!cinematic))
-            return Result(LocalDungeonCombatStatus.Rejected,actor,"Weiyang requires its loaded movie destruction");
+        if(run.Definition.Id==LocalWeiyangStory.Dungeon&&room.MapId==400000708)
+        {
+            if(!LocalWisdomStory.Loaded(run)||!cinematic&&!LocalWeiyangStory.PlayerKill(report,character.Id))
+                return Result(LocalDungeonCombatStatus.Rejected,actor,"Weiyang requires a loaded movie destruction or player boss kill");
+            // A replay already has a completed objective; the exact death receipt below owns it.
+            if(!cinematic&&!run.DeadActors.Contains(actor)&&!LocalWeiyangStory.Active(character,quests))
+                return Result(LocalDungeonCombatStatus.Rejected,actor,"Weiyang boss requires the active story objective");
+        }
         // A cinematic control dummy may only be removed by its frozen DESTROY,
         // never by an ordinary attributed kill (including a testing plugin).
         if(monster.Dummy&&LocalDungeonCinematicDestroy.Rule(room,index) is not null&&!cinematic)
@@ -1159,7 +1178,16 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
             if(bossDrop is not null){rewards=rewards.AddRange(bossDrop.Rewards);dropHash=bossDrop.Hash;}
         }
         ImmutableArray<LocalDungeonGroundDrop> ground;
-        try{ground=removal?ImmutableArray<LocalDungeonGroundDrop>.Empty:LocalDungeonDropRules.Freeze(run,room,actor,character.Id,rewards,_time.GetUtcNow());}
+        try
+        {
+            if(run.Definition.WeiyangDrops is {} table&&!removal&&!report.GmAuthorized
+                &&report.ReportedOwnerKey==character.Id&&monster.AiScriptIndex is null&&!monster.Dummy)
+            {
+                rewards=table.Roll(run,room,actor,monster,assets);
+                dropHash=rewards.IsEmpty?"":table.Hash;
+            }
+            ground=removal?ImmutableArray<LocalDungeonGroundDrop>.Empty:LocalDungeonDropRules.Freeze(run,room,actor,character.Id,rewards,_time.GetUtcNow());
+        }
         catch(InvalidDataException error){return Result(LocalDungeonCombatStatus.Rejected,actor,error.Message);}
         var nextRun=run with {DeadActors=run.DeadActors.Add(actor),PendingSirocoDeath=null,PendingBossCleanup=run.PendingBossCleanup.Remove(actor),
             NativeSummon=summoned is null?run.NativeSummon:new(summoned.AuthorizationKey,summoned.Actor),

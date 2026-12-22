@@ -16,6 +16,17 @@ internal sealed class Settings
     /// <summary>默认账号的密码（单机用，存在本机 console.json，进游戏时自动登录）。</summary>
     public string DefaultPassword { get; set; } = "";
 
+    /// <summary>开服：监听全部网卡，朋友能用账号密码连进来。关闭时服务端只在本机可用。</summary>
+    public bool OpenServer { get; set; }
+    /// <summary>开服时告诉客户端的 IPv4：同一局域网填局域网 IP，外网填公网 IP。</summary>
+    public string PublicAddress { get; set; } = "";
+    /// <summary>允许连接的来源 IP 或网段，逗号分隔；空 = 不限制。</summary>
+    public string AllowedAddresses { get; set; } = "";
+    /// <summary>“连接服务器”用的对方地址、账号和密码。</summary>
+    public string JoinAddress { get; set; } = "";
+    public string JoinAccount { get; set; } = "";
+    public string JoinPassword { get; set; } = "";
+
     /// <summary>背景：color = 纯色（默认），image = 图片（自选图，没有就用内置壁纸）。</summary>
     public string BackgroundMode { get; set; } = "color";
     /// <summary>纯色背景的颜色，#RRGGBB。</summary>

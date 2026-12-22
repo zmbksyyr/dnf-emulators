@@ -8,7 +8,7 @@ public static class LocalAdventureModule
 {
     public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(LocalMercenaryRules? rules)
     {
-        foreach(ushort op in new ushort[]{QueryOpcode,CandidatesOpcode,1800,1801,1805,1406,TraitsOpcode})
+        foreach(ushort op in new ushort[]{QueryOpcode,CandidatesOpcode,1800,1801,1805,1406,TraitsOpcode,1798,1793,1794})
         {
             BodyProbes.Register(op,new ParseBodyProbe(body=>Parse(op,body)));
             yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,op),new Handler(rules));
@@ -99,9 +99,11 @@ public static class LocalAdventureModule
             int arg;
             try{arg=Parse(op,packet.Body);}
             catch(ProtocolException){return await Reject("Malformed");}
-            var effect=await context.Session.SubmitAsync(new LocalAdventureCommand(op,arg,packet.Sequence),token);
+            var command=new LocalAdventureCommand(op,arg,packet.Sequence);
+            if(op is 1798 or 1793 or 1794 or 1406)command=command with {Payload=packet.Body.ToArray()};
+            var effect=await context.Session.SubmitAsync(command,token);
             if(effect.Outcome is not LocalAdventureOutcome outcome)throw new ProtocolException("Missing adventure outcome");
-            if(!outcome.Accepted||outcome.Profile is not {} profile)return await Reject(outcome.Reason);
+            if(!outcome.Accepted||outcome.Profile is not {} profile)return await Reject(outcome.Reason,outcome.ErrorCode);
             switch(op)
             {
                 case QueryOpcode:
@@ -121,6 +123,35 @@ public static class LocalAdventureModule
                     await Notice(TraitsStateOpcode,LocalMercenaryPackets.TraitState(profile.RemainingTraitPoints,profile.Arad.Points));
                     await Ack(TraitsReply(arg));
                     break;
+                case 1793:
+                    await Ack([1]);
+                    break;
+                case 1798:
+                case 1794:
+                {
+                    var squad=profile.Mercenary;
+                    if(op==1794)await Notice(13,LocalAssetsModule.BagPacket(outcome.Assets!));
+                    var squadRoles=squad.Summoned.Select(role=>
+                    {
+                        var stats=rules!.Project(role);
+                        return (role.Id,role.Grade,role.Job,role.Branch,stats.Level,stats.Power);
+                    });
+                    var squadCharacters=Members(outcome.Account,profile).Where(c=>c.Level>=100&&c.Id<=int.MaxValue)
+                        .Select(c=>((int)c.Id,c.Name,c.Job,c.Grow,4,1,0));
+                    foreach(var row in LocalMercenaryPackets.State(squadRoles,squad.Capsules,squad.GoldRecruits,
+                        squad.FreeRecruit,squadCharacters,DateTimeOffset.UtcNow.ToUnixTimeSeconds(),extended:op==1794,
+                        remainingTraitPoints:profile.RemainingTraitPoints,traitPoints:profile.Arad.Points,parties:squad.Parties))
+                        await Notice(row.Op,row.Body);
+                    if(op==1798){await Ack([1]);break;}
+                    await Notice(ProfileOpcode,Profile(View(outcome.Account,profile)));
+                    // S1794：01、u16 0、u32 用时秒数、u32 0、u32 冒险硬币余额。
+                    var end=new byte[15];
+                    end[0]=1;
+                    System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(end.AsSpan(3),outcome.Result!.AddedTokens);
+                    System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(end.AsSpan(11),squad.Tokens);
+                    await Ack(end);
+                    break;
+                }
                 default:
                     var assets=outcome.Assets!;
                     var state=profile.Mercenary;
@@ -138,7 +169,7 @@ public static class LocalAdventureModule
                             .Select(c=>((int)c.Id,c.Name,c.Job,c.Grow,4,1,0));
                         foreach(var row in LocalMercenaryPackets.State(roles,state.Capsules,state.GoldRecruits,
                             state.FreeRecruit,characters,DateTimeOffset.UtcNow.ToUnixTimeSeconds(),extended:op!=1801,
-                            remainingTraitPoints:profile.RemainingTraitPoints,traitPoints:profile.Arad.Points))
+                            remainingTraitPoints:profile.RemainingTraitPoints,traitPoints:profile.Arad.Points,parties:state.Parties))
                             await Notice(row.Op,row.Body);
                     }
                     if(op is 1805 or 1406)await Notice(ProfileOpcode,Profile(View(outcome.Account,profile)));
@@ -148,10 +179,10 @@ public static class LocalAdventureModule
             }
             return new("LocalAdventureAccepted");
 
-            async ValueTask<RouteResult> Reject(string? reason)
+            async ValueTask<RouteResult> Reject(string? reason,ushort code=1)
             {
                 await Ack(op is QueryOpcode or CandidatesOpcode?LocalEntryPackets.Failure(7)
-                    :op==TraitsOpcode?TraitsReply(0,false):LocalMercenaryPackets.Reply(op,false));
+                    :op==TraitsOpcode?TraitsReply(0,false):op==1406?LocalNativeGapModule.Failure(code):LocalMercenaryPackets.Reply(op,false));
                 return new("LocalAdventureRejected",reason);
             }
             ValueTask Ack(byte[] body)=>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,

@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using Serve100.Game;
 using Serve100.Protocol;
 
@@ -7,7 +8,7 @@ public sealed partial class LocalPartyWorld
 {
     private readonly Dictionary<Guid,Peer> _megaphonePeers=new();
     private static bool MegaphoneTown(GameSession session,int channelId)
-        =>channelId is >0 and <=byte.MaxValue and not (LocalChannelCatalog.WeiyangId or LocalChannelCatalog.EvildomWarId)
+        =>channelId is >0 and <=byte.MaxValue and not (LocalChannelCatalog.WeiyangId or LocalChannelCatalog.EvildomWarId or LocalChannelCatalog.ExileId or LocalChannelCatalog.BlackCrowId)
             &&session.Snapshot.Get<LocalChannelState>()?.Kind==LocalChannelKind.Town;
 
     private bool MegaphoneOnline(Peer peer,out ushort actor)
@@ -22,7 +23,8 @@ public sealed partial class LocalPartyWorld
         return MegaphoneTown(peer.Session,peer.ChannelId);
     }
 
-    internal async ValueTask<bool> MegaphoneAsync(GameSession session,byte mode,ushort slot,byte[] text,ushort sequence,CancellationToken token)
+    internal async ValueTask<bool> MegaphoneAsync(GameSession session,byte mode,ushort slot,byte[] text,byte[] links,
+        ushort sequence,CancellationToken token)
     {
         await _gate.WaitAsync(token);
         try
@@ -38,25 +40,34 @@ public sealed partial class LocalPartyWorld
                 ||inventory.Items.SingleOrDefault(r=>r.Location==0&&r.Slot==slot) is not {} item
                 ||!LocalMegaphone.Matches(mode,item.Template.TemplateId))return false;
             // Validate the wire identity before any material can be spent.
-            try{_=LocalMegaphonePackets.Notice(mode,actor.Id,peer.Channel,peer.Group,actor.Name,text,"本地冒险团");}
+            try{_=LocalMegaphonePackets.Notice(mode,actor.Id,peer.Channel,peer.Group,actor.Name,text,"本地冒险团",links);}
             catch(Exception ex) when(ex is ProtocolException or System.Text.EncoderFallbackException){return false;}
-            var result=await session.SubmitAsync(new LocalMegaphoneCommand(actor.Id,slot,item.InstanceId,sequence,mode),token);
+            int linkCount=links.Length==0?0:links[0];
+            var items=ImmutableArray.CreateBuilder<LocalMegaphoneLink>(linkCount);
+            for(int i=0;i<linkCount;i++)
+            {
+                var link=LocalMegaphonePackets.ReadLink(links,i);
+                items.Add(new(link.Template,link.Quality,link.Reinforcement,link.Durability));
+            }
+            var result=await session.SubmitAsync(new LocalMegaphoneCommand(actor.Id,slot,item.InstanceId,sequence,mode,items.MoveToImmutable()),token);
             if(result.Outcome is not LocalAssetsOutcome {Apply:true,Assets:{} after,Megaphone:{} delivery} committed)
                 return false;
             // A committed spend is never attempted again because a socket write failed.
             if(!MegaphoneOnline(peer,out var current)||current!=sender||!LocalEntryRules.Owns(committed.Account,session.Id,session.Account)||committed.Account.Selected?.Id!=actor.Id
                 ||session.Snapshot.Get<LocalAccountSnapshot>() is not {} live||!after.Current(live))return true;
-            var broadcast=LocalMegaphonePackets.Notice(mode,actor.Id,peer.Channel,peer.Group,actor.Name,text,delivery.Team);
+            var broadcast=LocalMegaphonePackets.Notice(mode,actor.Id,peer.Channel,peer.Group,actor.Name,text,delivery.Team,links);
+            ushort notice=links.Length==0?(ushort)118:LocalMegaphonePackets.LinkedNotice;
+            ushort ack=links.Length==0?LocalPartyWorldPackets.ChatOpcode:LocalMegaphonePackets.LinkedRequest;
             var remaining=after.Items.SingleOrDefault(r=>r.InstanceId==item.InstanceId);
             var delta=remaining is null?LocalAssetsPackets.OrdinaryBagDelta(null,[],[slot])
                 :LocalAssetsPackets.OrdinaryBagUpdate(null,[LocalAssetsModule.ItemView(remaining)]);
-            // N118 can decrement the sender's local stack. Follow it with the committed count.
-            await SendFramesAsync(peer,sequence,[(0,118,broadcast),(0,14,delta),(1,17,LocalMegaphonePackets.Accepted())],token);
+            // Both N118 and N358 can decrement the sender's local stack. Follow with the committed count.
+            await SendFramesAsync(peer,sequence,[(0,notice,broadcast),(0,14,delta),(1,ack,LocalMegaphonePackets.Accepted())],token);
             foreach(var target in _peers.Values.Concat(_megaphonePeers.Values))
             {
                 if(target==peer||mode==LocalMegaphone.ChannelMode&&target.ChannelId!=peer.ChannelId
                     ||!MegaphoneOnline(target,out var recipient)||delivery.BlockedBy.Contains(recipient))continue;
-                await SendFramesAsync(target,0,[(0,118,broadcast)],token);
+                await SendFramesAsync(target,0,[(0,notice,broadcast)],token);
             }
             return true;
         }

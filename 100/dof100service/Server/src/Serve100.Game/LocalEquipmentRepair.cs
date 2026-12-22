@@ -13,18 +13,22 @@ public sealed record LocalEquipmentRepairDefinition(uint TemplateId,string Resou
     public bool SupportsCrafted {get;init;}
 }
 public sealed record LocalEquipmentRepairLine(Guid InstanceId,ushort PreviousDurability,LocalEquipmentRepairDefinition Definition);
+public sealed record LocalRepairToolSource(Guid InstanceId,uint TemplateId,Guid RunId,uint Dungeon);
 public sealed record LocalDungeonRepairSource(Guid RunId,uint Dungeon,ushort Mode,string AdmissionHash,string SceneHash,
     uint Generation,byte X,byte Y,uint Merchant,string RescueDeathKey);
 public sealed record LocalEquipmentRepairInput(LocalEquipmentRepairCommand Request,ImmutableArray<LocalEquipmentRepairLine> Items)
 {
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public LocalDungeonRepairSource? DungeonSource {get;init;}
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public LocalRepairToolSource? Tool {get;init;}
 }
 public sealed record LocalEquipmentRepairResult(long GoldCost);
 
 public static class LocalEquipmentRepairRules
 {
     private const string Prefix="equipment-repair:";
+    public const uint RepairTool=10162253,LostLandTool=10093456,LostLandDungeon=4000;
     public static uint Cost(LocalEquipmentRepairDefinition definition,ushort current)
     {
         if(definition.TemplateId is 0 or uint.MaxValue || definition.ResourceHash is not {Length:64} || !definition.ResourceHash.All(Uri.IsHexDigit)
@@ -44,9 +48,21 @@ public static class LocalEquipmentRepairRules
     }
     public static void RequireRequest(LocalEquipmentRepairCommand request)
     {
-        if(request.List is not (0 or 3) || request.Npc!=ushort.MaxValue || request.Mode!=0 || request.Quick!=0
-            || request.Slot==ushort.MaxValue && request.List!=0)
-            throw new InvalidDataException("Only ordinary NPC full-durability equipment repair is supported");
+        if(request.List is not (0 or 3) || request.Mode!=0 || request.Quick!=0
+            || request.Slot==ushort.MaxValue && (request.List!=0 || request.Npc!=ushort.MaxValue)
+            || request.Npc!=ushort.MaxValue && (request.Npc<3 || request.List==0 && request.Slot==request.Npc))
+            throw new InvalidDataException("Invalid equipment repair target or source slot");
+    }
+    private static LocalAssetsSnapshot Payment(LocalAccountSnapshot account,LocalAssetsSnapshot before,
+        LocalEquipmentRepairCommand request,ILocalCommerceCatalog catalog,out LocalRepairToolSource? tool)
+    {
+        RequireRequest(request);
+        if(catalog is LocalRepairToolCatalog scope)
+            return scope.Consume(account,before,request,out tool);
+        if(request.Npc!=ushort.MaxValue)throw new InvalidDataException("Repair tool requires its own scene and inventory proof");
+        catalog.RequireRepair(account.Selected!,request.Npc);
+        tool=null;
+        return before;
     }
     private static bool Ordinary(LocalItemAsset row)
     {
@@ -66,7 +82,7 @@ public static class LocalEquipmentRepairRules
     {
         if(!before.Current(account))throw new LocalEntryLeaseException();
         RequireCharacter(account);
-        RequireRequest(request);catalog.RequireRepair(account.Selected!,request.Npc);
+        var paid=Payment(account,before,request,catalog,out var tool);
         var candidates=LocalItemRules.All(before).Where(row=>row.Template.Kind!=LocalItemKind.Stackable
             && row.Location is 0 or 3 && (request.Slot==ushort.MaxValue || row.Location==request.List && row.Slot==request.Slot)).ToArray();
         if(request.Slot!=ushort.MaxValue && candidates.Length!=1)throw new InvalidDataException("Equipment repair slot is empty");
@@ -80,17 +96,21 @@ public static class LocalEquipmentRepairRules
             if(definition.TemplateId!=row.Template.TemplateId || definition.ResourceHash!=row.Template.ResourceHash
                 || definition.MaximumDurability!=row.Template.MaximumDurability)
                 throw new InvalidDataException("Equipment repair resource differs from the saved instance");
-            total=checked(total+Cost(definition,row.Attributes.Durability));
+            if(tool is null)total=checked(total+Cost(definition,row.Attributes.Durability));
             lines.Add(new(row.InstanceId,row.Attributes.Durability,definition));
         }
         if(total>before.Gold)throw new InvalidDataException("Insufficient gold for equipment repair");
-        if(lines.Count==0)return before;
+        if(lines.Count==0)
+        {
+            if(tool is not null)throw new InvalidDataException("A repair tool requires damaged equipment");
+            return before;
+        }
         var ids=lines.Select(line=>line.InstanceId).ToHashSet();
-        var next=LocalItemRules.WithItems(before,LocalItemRules.All(before).Select(row=>ids.Contains(row.InstanceId)
+        var next=LocalItemRules.WithItems(paid,LocalItemRules.All(paid).Select(row=>ids.Contains(row.InstanceId)
             ?row with {Attributes=row.Attributes with {Durability=row.Template.MaximumDurability}}:row)) with {Gold=before.Gold-total};
         string key=Key(before);
         next=next with {Receipts=next.Receipts.Add(key,new(key,JsonSerializer.Serialize(new LocalEquipmentRepairInput(request,lines.ToImmutable())
-            {DungeonSource=catalog.DungeonRepairSource}),
+            {DungeonSource=catalog.DungeonRepairSource,Tool=tool}),
             JsonSerializer.Serialize(new LocalEquipmentRepairResult(total))))};
         _=ValidateTransition(account,before,account.Selected!,next,catalog);return next;
     }
@@ -123,9 +143,9 @@ public static class LocalEquipmentRepairRules
         }
         catch(JsonException error){throw new InvalidDataException("Equipment repair receipt payload is invalid",error);}
         if(input.Request is null)throw new InvalidDataException("Equipment repair receipt request is missing");
-        RequireRequest(input.Request);catalog.RequireRepair(account.Selected!,input.Request.Npc);
-        if(input.DungeonSource!=catalog.DungeonRepairSource)
-            throw new InvalidDataException("Equipment repair receipt differs from its qualified dungeon scene");
+        var paid=Payment(account,before,input.Request,catalog,out var tool);
+        if(input.DungeonSource!=catalog.DungeonRepairSource || input.Tool!=tool)
+            throw new InvalidDataException("Equipment repair receipt differs from its qualified source");
         if(input.Items.IsDefaultOrEmpty || input.Items.Length>128 || input.Items.Any(line=>line is null || line.Definition is null)
             || input.Items.Select(line=>line.InstanceId).Distinct().Count()!=input.Items.Length)
             throw new InvalidDataException("Equipment repair receipt targets are invalid");
@@ -151,13 +171,13 @@ public static class LocalEquipmentRepairRules
                 || !LocalItemRules.Same(old,row with {Attributes=row.Attributes with {Durability=old.Attributes.Durability}})
                 || row.Attributes.Durability!=old.Template.MaximumDurability)
                 throw new InvalidDataException("Equipment repair changed an unrelated instance field");
-            total=checked(total+Cost(line.Definition,line.PreviousDurability));
+            if(tool is null)total=checked(total+Cost(line.Definition,line.PreviousDurability));
         }
         var restored=LocalItemRules.WithItems(next,actual.Values.Select(row=>previous.TryGetValue(row.InstanceId,out var old)
             ?row with {Attributes=row.Attributes with {Durability=old.Attributes.Durability}}:row)) with
             {Gold=before.Gold,Receipts=next.Receipts.Remove(additions[0].Key)};
         if(total!=result.GoldCost || total>before.Gold || next.Gold!=before.Gold-total || character!=account.Selected
-            || !LocalItemRules.SameAssets(before,restored))
+            || !LocalItemRules.SameAssets(paid,restored))
             throw new InvalidDataException("Equipment repair must preserve all other assets and charge the exact frozen cost");
         return input.Items.Select(line=>line.InstanceId).ToImmutableHashSet();
     }

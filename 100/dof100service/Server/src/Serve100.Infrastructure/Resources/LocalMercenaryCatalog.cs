@@ -69,6 +69,27 @@ public static class LocalMercenaryCatalog
             throw new InvalidDataException("Invalid adventure ruby shop entry");
         var inventory=new LocalPvfItemTemplates(resources);
         inventory.Prepare([10316361]);
+        // 冒险团商店货架：0 骁勇结晶、1 荣耀结晶、3 冒险硬币（2 号店为空）。每行“模板 冒险团等级 价格 每月限购 类型”。
+        // 佣兵红宝石另走佣兵逻辑；模板缺失或不能作为普通道具发放的行跳过。
+        var rows=new List<(byte Shop,int[] Row)>();
+        foreach(var block in Blocks(Section(shops,"adventurer shop list"),"shop"))
+        {
+            int index=Scalar(block,"index",-1);
+            if(index is not (0 or 1 or 3))continue;
+            var info=Integers(Section(block,"adventurer shop purchase info"));
+            if(info.Length%5!=0)throw new InvalidDataException("Invalid adventure shop row width");
+            foreach(var row in info.Chunk(5))
+                if(row[0]>0&&row[0]!=10316361&&row[1]>=1&&row[2]>0&&row[3]>0)rows.Add(((byte)index,row));
+        }
+        // 升级券、冒险礼盒等不在普通背包目录里，用 GM 发放目录（覆盖全部可发放道具）。
+        var granted=new LocalPvfItemTemplates(resources);
+        // 个别道具定义本服解析不了时只跳过该行，不能连累佣兵目录整体加载失败。
+        foreach(uint id in rows.Select(r=>(uint)r.Row[0]).Distinct())
+            try{granted.PrepareGm(id);}catch(InvalidDataException){}
+        var shelf=ImmutableArray.CreateBuilder<LocalAdventureShopItem>();
+        foreach(var (index,row) in rows)
+            if(granted.GetGm((uint)row[0]) is {} item&&LocalItemRules.ValidTemplate(item))
+                shelf.Add(new(index,(uint)row[0],row[1],row[2],row[3],item));
         if(inventory.Get(10316361) is not {Kind:LocalItemKind.Stackable,AccountCommonInventory:false,FateCollection:false} template
             || Scalar(Read(resources.ReadCommerceIndex("stackable").Entries[10316361]),"stack in account inventory",0)!=1)
             throw new InvalidDataException("Invalid account adventure ruby template");
@@ -76,6 +97,6 @@ public static class LocalMercenaryCatalog
             levelPower,Positive(Section(data,"grow capsule"),"max stackable"),Positive(mercenary,"weekly gold pick count"),
             Price("gold_10",11),Price("ruby_1",1),Price("ruby_10",11),
             Positive(Section(data,"adventure token reward"),"connect"),Positive(matches[0],"max shop point"),ruby[0][2],ruby[0][3])
-            {Ruby=template};
+            {Ruby=template,Shop=shelf.ToImmutable()};
     }
 }

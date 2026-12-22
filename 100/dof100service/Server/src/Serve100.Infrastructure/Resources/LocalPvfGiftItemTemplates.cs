@@ -33,8 +33,8 @@ public static class LocalPvfGiftItemTemplates
         {
             var tickets=script.Fields.Where(f=>f.Name is "equipment reinforcement ticket" or "equipment amplify reinforcement ticket").ToArray();
             // The roll belongs to equipment crafting. Opening the box grants the intact ticket.
-            if(tickets.Length!=1||!(Regex.IsMatch(tickets[0].Value,@"^(7|10|11|12|13)\s+(50|90|100)\s+`fixed`\s+-1$",RegexOptions.CultureInvariant)
-                    ||Regex.IsMatch(tickets[0].Value,@"^(?:1[4-9]|2[0-9]|3[01])\s+(?:[1-9][0-9]?|100)\s+`fixed`\s+-1$",RegexOptions.CultureInvariant)
+            // Same level/chance range the crafting use path accepts (LocalEquipmentCraftCatalog.Ticket: 1..31, 1..100).
+            if(tickets.Length!=1||!(Regex.IsMatch(tickets[0].Value,@"^(?:[1-9]|[12][0-9]|3[01])\s+(?:[1-9][0-9]?|100)\s+`fixed`\s+-1$",RegexOptions.CultureInvariant)
                     ||shopProductSource&&tickets[0].Name=="equipment amplify reinforcement ticket"
                         &&tickets[0].Value=="8 100 `fixed` -1"
                     ||IsGoldenAmplifyTicket(id,script,tickets[0]))
@@ -176,7 +176,13 @@ public static class LocalPvfGiftItemTemplates
             bool shopOrdinary=shopCapsule
                 ||shopProductSource&&stackableType is "`[etc]` 1" or "`[waste]` 4"
                 ||shopPaymentSource&&stackableType is "`[etc]` 1" or "`[material expert job]` 1" or "`[material]` 3" or "`[waste]` 1";
-            var match=Regex.Match(type,monsterTemplateSource||shopCapsule?@"^`\[([^\]]+)\]`\s+(0|1|2|3|4|5|6|8|10)$"
+            // Subtypes noted in this method as reaching the ordinary stack constructor
+            // 03B038E0 (material 2/3/4/8/10, expert 1, waste 1/3/4/5, recipe 0/1, etc 1,
+            // booster 1) plus same-bag quest items. The subtype only selects a later use
+            // owner, authorized at use time. Monster cards keep their own contract.
+            bool ordinaryBag=Regex.IsMatch(type,@"^`\[(?:waste\]`\s+[0-5]|etc\]`\s+[01]|material\]`\s+(?:[0-48]|10)|material expert job\]`\s+[01]|quest\]`\s+[0-2]|recipe\]`\s+[0-2]|booster\]`\s+[01])$")
+                &&!script.Section("item category").Contains("monster card",StringComparison.Ordinal);
+            var match=Regex.Match(type,monsterTemplateSource||shopCapsule||ordinaryBag?@"^`\[([^\]]+)\]`\s+(0|1|2|3|4|5|6|8|10)$"
                 :experienceBook?@"^`\[([^\]]+)\]`\s+(0|1|2|3|4|6|8)$":@"^`\[([^\]]+)\]`\s+(0|1|2|3|4|6)$");
             if(!match.Success)throw new InvalidDataException("Gift acquisition stackable subtype is unsupported");
             bool throwable=match.Groups[1].Value=="throw"&&match.Groups[2].Value is "1" or "2" or "3";
@@ -203,7 +209,7 @@ public static class LocalPvfGiftItemTemplates
                 && !((questTicket||levelTicket)&&match.Groups[2].Value=="1"&&match.Groups[1].Value=="etc")
                 && !(actionSource&&match.Groups[2].Value=="1"&&match.Groups[1].Value=="etc")
                 && !(passReward&&match.Groups[2].Value=="1"&&match.Groups[1].Value=="etc")
-                && !(match.Groups[2].Value=="6" && match.Groups[1].Value=="booster selection")&&!recovery&&!throwable&&!monsterOrdinary&&!shopOrdinary)
+                && !(match.Groups[2].Value=="6" && match.Groups[1].Value=="booster selection")&&!recovery&&!throwable&&!monsterOrdinary&&!shopOrdinary&&!ordinaryBag)
                 throw new InvalidDataException("Gift acquisition stackable subtype requires an unsupported item owner");
             string storageType=match.Groups[1].Value switch
             {
@@ -212,7 +218,7 @@ public static class LocalPvfGiftItemTemplates
                 // the parser stores the recipe class independently of its0/1 parameter,
                 // which only calls ordinary03B038E0 and replaces the vtable.
                 // Acquire the intact source in65..120; do not run its use effect.
-                "recipe" when match.Groups[2].Value=="1"||monsterTemplateSource&&match.Groups[2].Value=="0"=>"waste",
+                "recipe" when match.Groups[2].Value=="1"||monsterTemplateSource&&match.Groups[2].Value=="0"||ordinaryBag=>"waste",
                 "throw" when throwable||shopProductSource&&match.Groups[2].Value=="0"=>"waste",
                 "flag gem" when shopProductSource&&match.Groups[2].Value=="0"=>"waste",
                 "legacy" when shopProductSource&&match.Groups[2].Value=="0"
@@ -220,6 +226,8 @@ public static class LocalPvfGiftItemTemplates
                 "unlimited waste" when shopProductSource&&match.Groups[2].Value=="0"=>"waste",
                 "creature" when creatureConsumable=>"waste",
                 "upgradable legacy" when lotterySource=>"waste",
+                // Ozma auctions mail these two sealed pots intact. Opening a pot is a separate operation.
+                "remodel lottery" when lotteryCatalogSource&&id is 490021204 or 490021645&&stackableType=="`[remodel lottery]` 0"=>"waste",
                 "random upgradable legacy" when keyedRandomBox=>"waste",
                 "lucky box" when ancientLuckyBox=>"waste",
                 "coupon" when couponSource=>"waste",

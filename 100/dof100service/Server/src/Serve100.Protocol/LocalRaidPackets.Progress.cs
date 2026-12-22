@@ -3,7 +3,7 @@ using System.Collections.Immutable;
 namespace Serve100.Protocol;
 
 /// <summary>一次单人攻坚的两阶段进度。AuxiliaryReset 为上一次通关启示之塔时的累计开战秒数。</summary>
-public sealed record LocalOzmaProgress(byte Phase,IReadOnlySet<uint> Cleared,int AuxiliaryReset=0)
+public sealed record LocalOzmaProgress(byte Phase,IReadOnlySet<uint> Cleared,int AuxiliaryReset=0,uint Sanity=100)
 {
     public static LocalOzmaProgress Initial {get;}=new(0,ImmutableHashSet<uint>.Empty);
 }
@@ -45,7 +45,7 @@ public static partial class LocalRaidPackets
             state[1]=progress.Phase;
             notices.Add((StateOpcode,state));
         }
-        notices.Add((2066,GuideSanity(actor)));
+        notices.Add((SanityOpcode,GuideSanity(actor,progress.Sanity)));
         if(opening)
             notices.Add((1615,new PacketWriter().U16(1).U32(11).U16(1).Block(EncodeText(leader.Name,MaximumNameBytes)).U32(0).Bytes()));
         if(opening||status)notices.Add((1330,GuideStatus(actor)));
@@ -57,7 +57,8 @@ public static partial class LocalRaidPackets
     // 3060 040047 conn8 的开场和 300 秒解锁确定 N570/572/583/584 的布局。
     // 后续进度依据 ozma.etc 的两段 SINGLE RAID PHASE，只支持已实抓的 SINGLE RAID TYPE 1。
     public static IEnumerable<(ushort Opcode,byte[] Body)> OzmaNotices(LocalRaidClock clock,LocalRaidMember leader,
-        LocalOzmaProgress progress,bool opening=false,bool includeParticipants=false,bool includeStatus=false,bool changed=false)
+        LocalOzmaProgress progress,bool opening=false,bool includeParticipants=false,bool includeStatus=false,bool changed=false,
+        ushort? failureDeaths=null)
     {
         int elapsed=clock.ElapsedSeconds,reset=progress.AuxiliaryReset;
         bool fork=progress.Cleared.Contains(GuideEntrance),terror=progress.Cleared.Contains(GuideTerror);
@@ -67,7 +68,8 @@ public static partial class LocalRaidPackets
             ||terror&&!fork||progress.Phase==1&&!terror||finished&&progress.Phase!=1
             ||reset<0||reset>elapsed||reset is >0 and <TimerSeconds
             ||opening&&(clock.CurrentDungeon!=0||progress.Phase!=0||progress.Cleared.Count!=0||reset!=0)
-            ||includeParticipants&&clock.CurrentDungeon==0)
+            ||includeParticipants&&clock.CurrentDungeon==0
+            ||failureDeaths!=null&&(elapsed!=GuideSeconds||finished||clock.CurrentDungeon!=0||opening||changed||includeStatus))
             throw new ProtocolException("Invalid Ozma guide clock or progress");
         ushort actor=Actor(leader.Actor);
         int cycle=elapsed-reset;
@@ -76,10 +78,13 @@ public static partial class LocalRaidPackets
         var notices=new List<(ushort Opcode,byte[] Body)>(8);
         if(includeParticipants)
             notices.Add((571,new PacketWriter(9).U8(1).U32(clock.CurrentDungeon).U8(1).U8(1).U16(actor).Bytes()));
-        if(!terror)
+        if(failureDeaths is {} deaths)
+            notices.Add((MovieOpcode,GuideFailureMovie(progress.Phase,deaths)));
+        // CH78 未通关时第五轮倒计时为类型 1。之后停发 N583，N572 仍显示塔已开放。
+        else if(!terror&&cycle<5*TimerSeconds)
         {
             int next=Math.Min(GuideSeconds,reset+(cycle/TimerSeconds+1)*TimerSeconds);
-            notices.Add((583,new PacketWriter(13).U8(tower==BoardOpen?(byte)2:(byte)1).U32(TimedDungeon)
+            notices.Add((583,new PacketWriter(13).U8(tower==BoardOpen&&cycle<4*TimerSeconds?(byte)2:(byte)1).U32(TimedDungeon)
                 .U32(clock.StartedAt+(uint)next).I32(next-elapsed).Bytes()));
         }
         // 王座已通关时只更新地图，不能重置首领血量或重新宣告运行中。
@@ -88,13 +93,14 @@ public static partial class LocalRaidPackets
         if(finished)return notices;
         // N584 的 0 是战斗计时，单人模式两阶段共用 SINGLE RAID TIME OVER。
         notices.Add((584,new PacketWriter(5).U8(0).I32(GuideSeconds-elapsed).Bytes()));
-        if(opening||changed&&progress.Phase==1)
+        if(failureDeaths!=null)notices.Add((StateOpcode,GuideFailureState(progress.Phase)));
+        else if(opening||changed&&progress.Phase==1)
         {
             var state=RunningState();
             state[1]=progress.Phase;
             notices.Add((StateOpcode,state));
         }
-        notices.Add((2066,GuideSanity(actor)));
+        notices.Add((SanityOpcode,GuideSanity(actor,progress.Sanity)));
         if(opening)
         {
             var name=EncodeText(leader.Name,MaximumNameBytes);

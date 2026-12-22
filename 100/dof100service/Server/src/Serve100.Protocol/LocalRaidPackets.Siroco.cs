@@ -11,8 +11,21 @@ public static partial class LocalRaidPackets
             throw new ProtocolException("Invalid Siroco damage assignment");
         var reader=new PacketReader(body);
         uint symbol=reader.U32(),damage=reader.U32();
+        if(SirocoGuardian(symbol)&&damage==1)return (symbol,damage);
         ValidateSirocoDamage(symbol,damage);
         return (symbol,damage);
+    }
+
+    // 第一层四扇门（231～234）的守门 Boss 倒下时客户端发 C654(203～206, 1)。
+    // 成品服立即回 N570：另外三个守门符号升序在前、本门符号在后，全部置 1，客户端据此让守门 Boss 死亡并出 N115。
+    // 门的通关仍由 C117/C46 记账，结算后整表 N570 按真实通关状态覆盖。
+    public static bool SirocoGuardian(uint symbol)=>symbol is >=203 and <=206;
+    public static byte[] SirocoGuardianDefeated(uint symbol)
+    {
+        if(!SirocoGuardian(symbol))throw new ProtocolException("Invalid Siroco guardian symbol");
+        var w=new PacketWriter(1+4*8).U8(4);
+        for(uint id=203;id<=206;id++)if(id!=symbol)w.U32(id).U32(1);
+        return w.U32(symbol).U32(1).Bytes();
     }
 
     public static byte[] SirocoDamage(uint symbol,uint damage)

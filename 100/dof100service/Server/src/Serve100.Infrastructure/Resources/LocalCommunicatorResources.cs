@@ -16,7 +16,7 @@ internal static class LocalCommunicatorResources
     private const string AlternateMapHash="EC2A13C328C2700BAE661B1F082B6AA088E66D49D07B5935733D6DD5353C0A6B";
     private const string AlternateNpcHash="30DB5A5EB7681B5B84E8D61D1305C997E8D21F0EC22B4DD71E81FDCB797C7FE1";
     internal static bool SupportsItem(uint id,string text,string hash)=>id==LocalCommunicatorRules.ItemId
-        &&(hash.Equals(ItemHash,StringComparison.OrdinalIgnoreCase)||hash.Equals(LocalCommunicatorTarget.AlternateItemHash,StringComparison.OrdinalIgnoreCase))
+        &&(hash.Equals(LocalCommunicatorTarget.AlternateItemHash,StringComparison.OrdinalIgnoreCase)||Serve100.Game.ResourcePins.Matches(hash,ItemHash,"communicator-item"))
         &&CommerceResourceTexts.Section(text,"stackable type").Trim()=="`[unlimited waste]` 0"
         &&CommerceResourceTexts.Section(text,"minimum level").Trim()=="96"
         &&CommerceResourceTexts.Section(text,"stack limit").Trim()=="1"

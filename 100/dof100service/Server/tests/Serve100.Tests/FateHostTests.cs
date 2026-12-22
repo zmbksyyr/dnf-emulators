@@ -13,6 +13,7 @@ using Serve100.Infrastructure.Diagnostics;
 using Serve100.Infrastructure.Resources;
 using Serve100.Infrastructure.Storage;
 using Serve100.Protocol;
+using Serve100.Protocol.Native;
 
 namespace Serve100.Tests;
 
@@ -606,6 +607,26 @@ internal static class FateHostTests
         Check.Equal(5,fixture.Sink.Memory.Traces.Count(trace=>trace.Outcome=="Sent" && trace.Opcode==18));
     }
 
+    private static byte[] NativeDeathCandidate()
+    {
+        // The live C40 body at 01:36:27 was EC009A01 followed by twelve zeroes.
+        // Test the real probe order with the native reader enabled, not just a parsed DTO.
+        bool previous=NativeGameCodec.Enabled;
+        try
+        {
+            NativeGameCodec.Enabled=true;
+            var probe=BodyProbes.For(40)!;
+            var padded=PacketCodec.EncodeGame(PacketDirection.ClientToServer,1,40,965,
+                Convert.FromHexString("EC009A01000000000000000000000000"));
+            var candidates=NativeGameCodec.LengthCandidates(padded)
+                .Select(raw=>PacketCodec.Decode(raw,TransportKind.Game,PacketDirection.ClientToServer)).ToArray();
+            Check.Equal(4,candidates[0].Body.Length);
+            var body=candidates.Single(probe.Accepts).Body;
+            Check.Bytes([0xEC,0,0x9A,1,0,0],body);
+            return body;
+        }
+        finally {NativeGameCodec.Enabled=previous;}
+    }
     private static async Task NativeDeathFlow()
     {
         var definition=FateRulesTests.Definition((_,_)=>101);
@@ -638,8 +659,14 @@ internal static class FateHostTests
         int product=checked((int)definition.Collection[0].Template.TemplateId);
         byte[] shop=new PacketWriter(24).I32(4171).I32(8).I32(0).I32(product).I32(100).I32(300).Bytes();
         string shopState=JsonSerializer.Serialize(fixture.Character.Gameplay),shopAssets=JsonSerializer.Serialize(fixture.Assets);
-        await LocalEntryTests.Send(socket,681,shop,sequence);
-        Check.Bytes([..Convert.FromHexString("014B100000"),..new byte[40]],(await LocalEntryTests.ReadExpected(socket,1,681,sequence++)).Body);
+        foreach(byte[] request in new[]{
+            shop,
+            new PacketWriter(24).I32(4171).I32(8).I32(1).I32(107).I32(100).I32(344).Bytes(),
+            new PacketWriter(24).I32(4171).I32(8).I32(2).I32(400311028).I32(300).I32(1172).Bytes()})
+        {
+            await LocalEntryTests.Send(socket,681,request,sequence);
+            Check.Bytes([..Convert.FromHexString("014B100000"),..new byte[40]],(await LocalEntryTests.ReadExpected(socket,1,681,sequence++)).Body);
+        }
         Check.Equal(shopState,JsonSerializer.Serialize(fixture.Character.Gameplay));Check.Equal(shopAssets,JsonSerializer.Serialize(fixture.Assets));
         await fixture.Node(socket,0,2,sequence++,expectGround:true);
         var ground=fixture.Character.Gameplay.Fate.Run!.Drops.Single();var pickup=FateRulesTests.Pickup(ground).CompleteBody[..20].ToArray();
@@ -647,8 +674,9 @@ internal static class FateHostTests
         var collected=fixture.Assets.Items.Single(row=>row.Location==44);long pickupRevision=fixture.Character.Revision;
         await LocalEntryTests.Send(socket,43,pickup,sequence);await fixture.ReadPickup(socket,sequence++,replay:true);
         Check.Equal(collected.InstanceId,fixture.Assets.Items.Single(row=>row.Location==44).InstanceId);Check.Equal(pickupRevision,fixture.Character.Revision);
-        await LocalEntryTests.Send(socket,40,new byte[6],sequence);
+        await LocalEntryTests.Send(socket,40,NativeDeathCandidate(),sequence);
         Check.Bytes([(byte)fixture.Character.Id,(byte)(fixture.Character.Id>>8),0,0],(await LocalEntryTests.ReadExpected(socket,0,32,sequence++)).Body);
+        Check.True(fixture.Run.Death is {X:236,Y:410,RelatedActor:0});
         byte[] result=await fixture.Result(socket,sequence++,new byte[8]);Check.Equal(57,result.Length);
         Check.Equal(1,BinaryPrimitives.ReadInt32LittleEndian(result.AsSpan(1)));Check.Equal(30,BinaryPrimitives.ReadInt32LittleEndian(result.AsSpan(5)));
         var mail=fixture.Character.Gameplay.Mailbox.Mails.Single();var uid=mail.Attachments.Single().Asset.InstanceId;

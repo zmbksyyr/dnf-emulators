@@ -28,6 +28,9 @@ public static class LocalDailyQuestRules
 
     public static string CompletionKey(LocalGameplayProfile profile,LocalQuestDefinition q)
     {
+        // 放弃后可以重学同一副职业；凭据不可删除，所以用放弃次数区分每一轮。
+        if(LocalExpertJobRules.Route(q.Id) is not null&&profile.ExpertJob is {Abandoned:>0} expert)
+            return FormattableString.Invariant($"quest-expert:{q.Id}:{expert.Abandoned}");
         if(!Supported(q))return "quest:"+q.Id;
         if(profile.Quests.DailyDay==0)throw new InvalidDataException("Daily quest cycle was not prepared");
         return FormattableString.Invariant($"quest-daily:{q.Id}:{profile.Quests.DailyDay}");

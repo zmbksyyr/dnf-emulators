@@ -267,7 +267,19 @@ public static class LocalSkillsModule
     {
         var a=LocalSkillStyles.Page(character.Gameplay,0);var b=LocalSkillStyles.Page(character.Gameplay,1);
         var commands=character.Gameplay.SkillCommands;
-        return LocalSkillsPackets.Skills(a.Sp,a.Tp,Rows(a.Skills,commands),b.Sp,b.Tp,Rows(b.Skills,commands));
+        return LocalSkillsPackets.Skills(a.Sp,a.Tp,Expert(character,Rows(a.Skills,commands)),b.Sp,b.Tp,Expert(character,Rows(b.Skills,commands)));
+    }
+    /// <summary>两套技能页，附带副职业技能，供 ACK34 学习副职业使用。</summary>
+    internal static (LocalSkillWireRow[] First,LocalSkillWireRow[] Second) ExpertPages(LocalCharacter character)
+        =>(Expert(character,Rows(LocalSkillStyles.Page(character.Gameplay,0).Skills)),Expert(character,Rows(LocalSkillStyles.Page(character.Gameplay,1).Skills)));
+    // 副职业技能由副职业决定，不存进技能页；洗点、转职都不会丢，也不占技能点。
+    private static LocalSkillWireRow[] Expert(LocalCharacter character,LocalSkillWireRow[] rows)
+    {
+        byte job=LocalExpertJobRules.State(character.Gameplay).Job;
+        var kept=rows.Where(x=>!LocalExpertJobRules.IsSkill(x.Id)).ToArray();
+        if(job==0||LocalExpertJobRules.Routes.SingleOrDefault(x=>x.Job==job) is not {} route)return kept;
+        int slot=Enumerable.Range(102,153).Reverse().FirstOrDefault(x=>kept.All(row=>row.Slot!=x));
+        return slot==0?kept:[..kept,new((ushort)slot,route.Skill,1)];
     }
     private static LocalSkillWireRow[] Rows(ImmutableArray<LocalLearnedSkill> rows,
         IReadOnlyDictionary<ushort,ImmutableArray<byte>>? commands=null)=>

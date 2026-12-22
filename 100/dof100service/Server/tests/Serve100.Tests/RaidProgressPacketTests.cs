@@ -12,9 +12,28 @@ internal static class RaidProgressPacketTests
     {
         yield return("Ozma guide progress opens Terror then Throne with a shared clock and ends without fabricated cards",Phases);
         yield return("Ozma guide progress restarts the tower timer and rejects unavailable routes",Auxiliary);
+        yield return("Ozma guide C1898 and N2066 match CH78 reports and keep current sanity across board updates",Sanity);
     }
 
     private static LocalOzmaProgress Progress(byte phase,params uint[] ids)=>new(phase,ids.ToImmutableHashSet());
+    private static Task Sanity()
+    {
+        foreach(var (request,notice) in new[]{
+            ("6300000000000000","010000000100000063000000640000000000000000000000"),
+            ("6100000000000000","010000000100000061000000640000000000000000000000"),
+            ("6000000000000000","010000000100000060000000640000000000000000000000")})
+        {
+            byte reported=LocalRaidPackets.ReadGuideSanity(Convert.FromHexString(request));
+            Check.Bytes(Convert.FromHexString(notice),[..LocalRaidPackets.GuideSanity(1,reported),..new byte[7]]);
+        }
+        Check.Throws<ProtocolException>(()=>LocalRaidPackets.ReadGuideSanity([]));
+        Check.Throws<ProtocolException>(()=>LocalRaidPackets.ReadGuideSanity([101]));
+        Check.Throws<ProtocolException>(()=>LocalRaidPackets.ReadGuideSanity([99,0,0,0,0,0,0,1]));
+        var gauge=Notices(LocalOzmaProgress.Initial with {Sanity=97},5,Fork).Single(row=>row.Opcode==2066);
+        Check.Bytes(Convert.FromHexString("01000000DF020000610000006400000000"),gauge.Body);
+        Check.Throws<ProtocolException>(()=>LocalRaidPackets.GuideSanity(1,101));
+        return Task.CompletedTask;
+    }
     private static (ushort Opcode,byte[] Body)[] Notices(LocalOzmaProgress progress,int elapsed,uint current=0,bool changed=false)
         =>LocalRaidPackets.OzmaNotices(new(Start,elapsed,current),Leader,progress,
             includeParticipants:current!=0,changed:changed).ToArray();

@@ -98,7 +98,7 @@ public sealed partial class LocalQuestCatalog
             // block. This exact decoded source is a local ticket compatibility
             // policy; ordinary/Past acceptance keeps rejecting empty groups.
             const string magicStoneHash="B8728F958EF110C37B3D0E3E27DB32FD959CEE539A0FF78699A4DEF85E8799E6";
-            if(id!=675||required.Length!=1||!required[0].IsEmpty||Hash(text)!=magicStoneHash)
+            if(id!=675||required.Length!=1||!required[0].IsEmpty||!Serve100.Game.ResourcePins.Matches(Hash(text),magicStoneHash,"quest#675"))
                 throw new InvalidDataException("Empty ticket quest prerequisite group");
             required=[];
         }
@@ -138,7 +138,7 @@ public sealed partial class LocalQuestCatalog
                 4875=>"81EF0DBCCDD14CA4626F3C21F78E6ADC775F919D6AB342DCF26FEB461C57E1E7",
                 _=>null
             };
-            if(knownHideHash is null||conditionQuestHide.Length!=1||conditionQuestHide[0]!=3156||Hash(text)!=knownHideHash)
+            if(knownHideHash is null||conditionQuestHide.Length!=1||conditionQuestHide[0]!=3156||!Serve100.Game.ResourcePins.Matches(Hash(text),knownHideHash,"quest#"+id))
                 prohibited.Add("condition quest hide");
         }
         foreach(string tag in new[]{"event","is event","is account"})if(Scalar(tag,0)!=0)prohibited.Add(tag);

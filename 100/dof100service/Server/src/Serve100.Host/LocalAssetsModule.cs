@@ -51,10 +51,7 @@ public static class LocalAssetsModule
                 if(dto.List==7)await Notice(context,packet.Sequence,105,LocalSpecialAssetsPackets.Creatures(
                     character.Gameplay.SpecialAssets.Items.Where(r=>r.Pet is not null)
                         .Select(r=>LocalSpecialAssetsModule.CreatureView(r,character.Gameplay.SpecialAssets.TownDisplay,context.PetNames)).ToArray()),token);
-                // A full N13 rebuilds the ordinary item objects; replay native
-                // equipment-lock states so sorting never hides the lock icon.
-                if(dto.List==0&&LocalItemProtectionModule.LockStates(assets) is {} sortLocks)
-                    await Notice(context,packet.Sequence,LocalItemProtectionPackets.StateChangedOpcode,sortLocks,token);
+                if(dto.List==0)await LocalItemProtectionModule.ReplayLocksAsync(context,packet.Sequence,assets,token);
                 await Reply(ack);
             }
             else if(outcome.Result is LocalAssetsStatus.Rejected or LocalAssetsStatus.PersistenceFailure)
@@ -62,8 +59,6 @@ public static class LocalAssetsModule
                 await Reply(LocalInventorySortPackets.Rejected(dto.List));
                 if(outcome.Reason?.StartsWith("Sort metadata is unavailable",StringComparison.Ordinal)==true)
                     await Notice(context,packet.Sequence,488,LocalServerNoticePackets.Announcement("该栏位中有暂不支持排序的物品，位置未改变。"),token);
-                if(dto.List==46)await Notice(context,packet.Sequence,488,
-                    LocalServerNoticePackets.Announcement("当前服务端尚未接入护石、符文道具整理，物品未变更。"),token);
             }
             else throw new ProtocolException("Unexpected inventory sort outcome");
             return new("LocalInventorySort"+outcome.Result,outcome.Reason);
@@ -129,14 +124,13 @@ public static class LocalAssetsModule
             foreach(byte list in new[]{move.SourceList,move.DestinationList}.Distinct().Where(list=>list is 2 or 12))
                 await Notice(context,packet.Sequence,13,CargoPacket(assets,list),token);
             await Notice(context,packet.Sequence,14,WornPacket(assets,move.SourceList==LocalMedalInventory.Location||move.DestinationList==LocalMedalInventory.Location),token);
-            var lockStates=LocalItemProtectionModule.LockStates(assets);
             // ACK19 and N14 update the existing dungeon equipment. Full N2
             // creates another actor; Mode0 belongs to the town appearance path.
             var run=context.Session.Snapshot.Get<LocalDungeonState>();
             if(run is not null && run.Current(outcome.Account)
                 && run.Phase is LocalDungeonPhase.Loading or LocalDungeonPhase.Ready)
             {
-                if(lockStates is not null)await Notice(context,packet.Sequence,LocalItemProtectionPackets.StateChangedOpcode,lockStates,token);
+                await LocalItemProtectionModule.ReplayLocksAsync(context,packet.Sequence,assets,token);
                 return new("LocalAssets"+outcome.Result);
             }
             var view=LocalEntryModule.View(outcome.Account.Selected!);
@@ -146,7 +140,7 @@ public static class LocalAssetsModule
             // empty weapon sentinel on unequip and the committed view on replay.
             if(move.SourceList==3 && move.SourceSlot==12 || move.DestinationList==3 && move.DestinationSlot==12)
                 await Notice(context,packet.Sequence,2,LocalActorProjection.Mode0(context,view),token);
-            if(lockStates is not null)await Notice(context,packet.Sequence,LocalItemProtectionPackets.StateChangedOpcode,lockStates,token);
+            await LocalItemProtectionModule.ReplayLocksAsync(context,packet.Sequence,assets,token);
             return new("LocalAssets"+outcome.Result);
             ValueTask Reply(byte[] body)=>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,19,packet.Sequence,body),token);
         }

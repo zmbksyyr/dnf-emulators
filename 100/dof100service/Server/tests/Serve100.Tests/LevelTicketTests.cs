@@ -28,11 +28,30 @@ internal static class LevelTicketTests
         yield return("Level ticket uncertain commit preserves exception retires owner and reconnects actual facts",UnknownCommit);
         yield return("Level ticket Host send failure cannot undo committed growth or repeat native consumption",SendFailure);
         yield return("Level ticket real TCP native410 delta then committed views replay and reconnect",CommerceIntegrationTests.LevelTicketTcp);
+        yield return("Level ticket event category shop metadata and description-declared quest grades",EventCategoryAndGrades);
     }
     public static IEnumerable<(string,Func<Task>)> FullCases()
     {
         yield return("Level ticket actual PVF490006067 complete acquisition registration and frozen use attributes",ActualResource);
         yield return("One-day event level tickets from GM templates and saved inventory upgrade Lv1 to Lv2 once",EventTickets);
+    }
+    private static Task EventCategoryAndGrades()
+    {
+        // Ordinary event coupons (Lv10~19/10~29) carry an `event` display category
+        // and shop metadata; neither is a use restriction.
+        string Coupon(string explain,string extra="")=>Text.Replace("[name]","[explain]\n`"+explain+"`\n[name]")
+            +"[item category]\n`event`\n[/item category]\n[need material]\n10004568 120\n[/need material]\n[price]\n100\n"+extra;
+        ImmutableArray<string> Grades(string explain)=>LocalLevelTicketResources.Parse(Template,Coupon(explain)).QuestGrades;
+        Check.True(Grades("角色可升Lv1， 并且自动完成上一Lv的外传任务。").SequenceEqual(["side"]));
+        Check.True(Grades("角色可升Lv1， 并且自动完成上一Lv的主线任务。").SequenceEqual(["epic"]));
+        Check.True(Grades("自动完成上一Lv的所有主线(包含前置)及普通任务。").SequenceEqual(["epic","normal"]));
+        Check.True(Grades("使用后角色可升Lv1。").SequenceEqual(["side"]));
+        Check.True(LocalLevelTicketResources.Parse(Template,Text).QuestGrades.SequenceEqual(["side"]));
+        Check.True(LocalLevelTicketResources.Parse(Template,Coupon("x","[action usable place]\n`[village]` `[seria room]`\n[/action usable place]\n")).QuestGrades.SequenceEqual(["side"]));
+        foreach(string invalid in new[]{Coupon("x").Replace("`event`","`must use at pcbang`"),
+            Coupon("x","[action usable place]\n`[dungeon]`\n[/action usable place]\n"),Coupon("x").Replace("[levelup range]\n1","[levelup range]\n10")})
+            Check.Throws<InvalidDataException>(()=>LocalLevelTicketResources.Parse(Template,invalid));
+        return Task.CompletedTask;
     }
     private static Task ResourcesAndWire()
     {

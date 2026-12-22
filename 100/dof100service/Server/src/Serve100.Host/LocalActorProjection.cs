@@ -43,7 +43,7 @@ public static class LocalActorProjection
     {
         if(context.Session.Snapshot.Get<LocalAccountSnapshot>()?.Selected is {} current&&current.Id==character.Id)
             character=character with {Proficiency=Proficiency(context,current)};
-        return LocalEntryPackets.Mode1(Bind(context,character),full);
+        return LocalEntryPackets.Mode1(Bind(context,LocalTalismanModule.Decorate(context,character)),full);
     }
     public static byte[] Mode3(RouteContext context,LocalCharacterView character)
         =>LocalEntryPackets.Mode3(Bind(context,character));

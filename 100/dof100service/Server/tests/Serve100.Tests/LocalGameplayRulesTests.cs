@@ -217,6 +217,12 @@ internal static partial class LocalGameplayRulesTests
     {
         var skill=LocalSkillCatalog.Parse(11,OrdinarySkill);Check.Equal(10,skill.Cost(1));Check.Equal(20,skill.Cost(3));Check.Equal((ushort)10,skill.Prerequisites.Single().Id);
         Check.Throws<InvalidDataException>(()=>LocalSkillCatalog.Parse(11,OrdinarySkill.Replace("10 1","10 1 2")));
+        // PVF 里真实出现的重复声明：相同的放行，类型冲突仍拒绝；点数和前置取最后一段；没写类型的按主动技能。
+        var repeated=LocalSkillCatalog.Parse(11,OrdinarySkill+"[type]\n`[active]`\n[purchase cost]\n40\n[pre required skill]\n\n[awakening]\n2\n[awakening]\n2\n");
+        Check.True(repeated.Active&&repeated.SecondAwakening);Check.Equal(40,repeated.Cost(1));Check.True(repeated.Prerequisites.IsEmpty);
+        Check.Throws<InvalidDataException>(()=>LocalSkillCatalog.Parse(11,OrdinarySkill+"[type]\n`[passive]`\n"));
+        Check.Throws<InvalidDataException>(()=>LocalSkillCatalog.Parse(11,OrdinarySkill+"[awakening]\n2\n[awakening]\n3\n"));
+        Check.True(LocalSkillCatalog.Parse(11,OrdinarySkill.Replace("[type]\n`[active]`\n","")).Active);
         const string initialPassive="[type]\n`[passive]`\n[maximum level]\n1\n[growtype maximum level]\n1 1 0 0 0 1\n[skill fitness growtype]\n0 1\n[purchase cost]\n0\n";
         Check.Throws<InvalidDataException>(()=>LocalSkillCatalog.Parse(33,initialPassive));
         var granted=LocalSkillCatalog.Parse(33,initialPassive,1);Check.Equal(1,granted.RequiredLevel);Check.Equal(1,granted.Cap(1,0));Check.Equal(0,granted.Cost(1));Check.Equal((byte)1,granted.FreeLevel);Check.True(!granted.Active);

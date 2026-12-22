@@ -76,6 +76,13 @@ public static class LocalEquipmentPackets
         BinaryPrimitives.WriteUInt32LittleEndian(row.AsSpan(31),tag.ExpiresAt);
         return row;
     }
+    // 护石行没有强化、耐久和开孔，只带气息孔位，位置与库存 +114 相同。
+    internal static byte[] NativeActorTalisman(LocalTalismanView stone)
+    {
+        var row=NativeActorFields(new(checked((byte)stone.Slot),stone.Template,1,0,[]),false);
+        stone.Sockets.AsSpan(LocalTalismanPackets.SocketBytes-6,5).CopyTo(row.AsSpan(62));
+        return row;
+    }
     public static byte[] NameTagStatus(LocalNameTagView tag)
         =>new PacketWriter(8).U32(tag.TemplateId).U32(tag.ExpiresAt).Bytes();
     public static byte[] NativeActorRow(LocalEquipmentView row)
@@ -91,8 +98,9 @@ public static class LocalEquipmentPackets
             r[26]=raw[18];r[27]=row.AmplificationType;BinaryPrimitives.WriteUInt16LittleEndian(r.AsSpan(28),row.AmplificationValue);r[39]=row.Forge;
             // 与背包、N14 及 115 的穿戴行共用绝对到期时间，避免后发的 Mode1 把期限清零。
             raw.AsSpan(56,4).CopyTo(r.AsSpan(31,4));
-            // Mode1 最后一个长度为 5 的自定义属性块与背包的神话词条共用原始值。
-            raw.AsSpan(114,5).CopyTo(r.AsSpan(98,5));
+            // 库存 +114 的五字节是 Mode1 的第一个五字节块（+62）；最后一块（+98）对应库存 +148。
+            // 成品服 20261221-222433 神话 100390336：库存 01 01 01 01 00，Mode1 +62 同值，+98 全零。
+            raw.AsSpan(114,5).CopyTo(r.AsSpan(62,5));
             // 0340A4AE 读完期限后，0340A4BF 读普通装备的孔位块。与库存核心一样，
             // 每个已开孔都有一个 U32（空孔为 FFFFFFFF），锻造及后续字段整体顺延。
             if(raw[60]==0&&raw[0x47]==0)return r;

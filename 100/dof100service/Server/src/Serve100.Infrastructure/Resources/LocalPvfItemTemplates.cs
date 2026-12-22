@@ -27,9 +27,11 @@ public sealed partial class LocalPvfItemTemplates : ILocalItemTemplates, ILocalM
     private Dictionary<uint,LocalItemTemplate> _templates=[];
     private ImmutableDictionary<uint,LocalInventoryDiscardDefinition> _discard=ImmutableDictionary<uint,LocalInventoryDiscardDefinition>.Empty;
     public LocalTeleportCatalog Teleports {get;}
+    public LocalTalismanCatalog Talismans {get;}
+    public LocalExpertJobCatalog ExpertJobs {get;}
     public LocalPvfItemTemplates(PvfResourceProvider resources)
     {
-        _resources=new(resources);_magicSeal=new(_resources);Teleports=new(resources);
+        _resources=new(resources);_magicSeal=new(_resources);Teleports=new(resources);Talismans=new(resources);ExpertJobs=new(resources);
         _potions=new(_resources);
     }
     private sealed record PreparedOrdinaryTemplate(LocalItemTemplate? Template);
@@ -104,7 +106,8 @@ public sealed partial class LocalPvfItemTemplates : ILocalItemTemplates, ILocalM
             if(!LocalItemRules.ValidTemplate(template))throw new InvalidDataException("Prepared gift template is invalid");
             if(next.TryGetValue(template.TemplateId,out var existing) && existing!=template)
             {
-                if(!AddsGiftLifetime(existing,template))throw new InvalidDataException("Gift acquisition differs from the prepared ordinary template");
+                if(!AddsGiftLifetime(existing,template))throw new InvalidDataException(
+                    $"Gift acquisition differs from the prepared ordinary template {template.TemplateId}: {Differences(existing,template)}");
                 // Gift definitions own their complete creation policy. Keep existing shop/quest acquisition
                 // contracts and saved templates intact instead of changing every unrelated grant path.
                 PrepareDiscard(existing);
@@ -137,6 +140,10 @@ public sealed partial class LocalPvfItemTemplates : ILocalItemTemplates, ILocalM
         if(LocalPvfInventoryDiscard.Parse(template,_resources.Text(path)) is {} discard)
             _discard=_discard.SetItem(template.TemplateId,discard);
     }
+    private static string Differences(LocalItemTemplate existing,LocalItemTemplate gift)
+        =>string.Join(", ",typeof(LocalItemTemplate).GetProperties().Where(p=>p.CanRead&&p.GetIndexParameters().Length==0)
+            .Select(p=>(p.Name,Old:p.GetValue(existing),New:p.GetValue(gift))).Where(x=>!Equals(x.Old,x.New))
+            .Select(x=>$"{x.Name} {x.Old??"null"} -> {x.New??"null"}"));
     private static bool AddsGiftLifetime(LocalItemTemplate existing,LocalItemTemplate gift)
         =>!existing.PvfGiftItem && gift.PvfGiftItem && gift with
         {

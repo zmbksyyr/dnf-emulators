@@ -243,7 +243,7 @@ internal static class NativePaddedRequestTests
             {
                 Check.Equal(1797796583u,BinaryPrimitives.ReadUInt32LittleEndian(timed.AsSpan(start+31)));
                 Check.Equal(5u,BinaryPrimitives.ReadUInt32LittleEndian(timed.AsSpan(start+94)));
-                Check.Bytes(timedRaw[114..],timed[(start+98)..(start+103)]);
+                Check.Bytes(timedRaw[114..],timed[(start+62)..(start+67)]);
             }
             // The ring in the captured C907/C19 sequence has two emblems. Empty
             // sockets also occupy four bytes each, including before another item.
@@ -258,7 +258,7 @@ internal static class NativePaddedRequestTests
                 Check.Equal(1797796583u,BinaryPrimitives.ReadUInt32LittleEndian(worn.AsSpan(row+31)));
                 Check.Bytes(socketBlock,worn[(row+35)..(row+36+extra)]);
                 Check.Equal((byte)8,worn[row+39+extra]);
-                Check.Bytes(timedRaw[114..],worn[(second-5)..second]);
+                Check.Bytes(timedRaw[114..],worn[(second-41)..(second-36)]);
                 Check.Bytes(LocalEquipmentPackets.NativeActorRow(following),worn[second..(second+103)]);
                 Check.Equal(second+103+50,worn.Length);
             }

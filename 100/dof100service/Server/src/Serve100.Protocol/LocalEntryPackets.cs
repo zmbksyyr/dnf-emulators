@@ -63,8 +63,13 @@ public sealed record LocalCharacterView(ushort Id, string Name, byte Job, byte L
     public byte ServerGroup { get; init; }
     public byte Channel { get; init; }
     public LocalDisguiseView? Disguise { get; init; }
+    public byte ExpertJob {get;init;}
+    public uint ExpertJobExperience {get;init;}
     public LocalUniqueAvatarActionView? UniqueAvatarAction {get;init;}
     public LocalProficiencyView Proficiency {get;init;}
+    public IReadOnlyList<LocalTalismanView> Talismans {get;init;}=[];
+    // 九个符文孔依次对应护石槽 34..36，每枚护石三个；0 表示空孔。
+    public IReadOnlyList<uint> SocketedRunes {get;init;}=[];
     // 100CN 20261218-022507 / conn9 N2 247,727 and N37 277..405.
     // Account EXP and the growth capsule continue accruing beyond level 100.
     internal static ulong VisibleExperience(byte level,ulong accumulated)=>
@@ -359,7 +364,7 @@ public static class LocalEntryPackets
         if(routingKey==0)throw new ProtocolException("Native login routing key must be nonzero");
         // fae ScenePackets.Login: native local login state and loopback endpoint;
         // no user-supplied account/password request exists in this profile.
-        if(channelType is not (1 or 8 or 13 or 22 or 54 or 63 or 67 or 68 or 69 or 76 or 78))throw new ProtocolException("Unsupported local channel type");
+        if(channelType is not (1 or 8 or 13 or 22 or 54 or 56 or 63 or 67 or 68 or 69 or 76 or 78))throw new ProtocolException("Unsupported local channel type");
         // Native ACK1 third payload byte after result is game+1148's channel type.
         return new PacketWriter(64).Raw([1,1,1,channelType,1]).U32(routingKey)
             .Block(Encoding.ASCII.GetBytes(ChannelDirectoryPackets.AdvertisedAddress)).U32(gamePort).U32(0).Raw(new byte[2]).Raw([1,1]).Raw(new byte[20]).Bytes();
@@ -414,7 +419,7 @@ public static class LocalEntryPackets
     private static bool NativeFirstLoginLayout=>Native.NativeGameCodec.Enabled
         &&Environment.GetEnvironmentVariable("SERVE100_NATIVE_FIRST_LOGIN_MODE")!="0";
     public static byte[] Select(LocalCharacterView character,uint initialTown=0,ulong conquerorRemaining=0,ulong skillMasterRemaining=0,ulong crystalRemaining=0,bool nativeOpening=false,
-        IReadOnlyList<(ushort Id,uint Value)>? activeQuests=null)
+        IReadOnlyList<(ushort Id,uint Value)>? activeQuests=null,bool wulingChannel=false)
     {
         Validate(character);
         if(conquerorRemaining>253402300799UL||skillMasterRemaining>253402300799UL||crystalRemaining>253402300799UL)throw new ProtocolException("Premium duration exceeds supported native range");
@@ -434,6 +439,8 @@ public static class LocalEntryPackets
         for(int index=0;index<30;index++)
             if(index<questSlots.Length)writer.U16(questSlots[index].Id).U32(questSlots[index].Value);
             else writer.U16(ushort.MaxValue).U32(0);
+        // CH55 conn143 S1/4 carries 117 in the town byte, not in initialTown.
+        byte town=wulingChannel&&character is {Town:117,Area:0}?(byte)117:(byte)38;
         if(nativeOpening)
         {
             // 0338CAED's installed TownByte reader consumes one byte. The next
@@ -444,11 +451,11 @@ public static class LocalEntryPackets
         {
             // 首登 1/4：town 38 之后是 U32 0 + 数量 + 已完成键。
             // 再登布局才是 38 00 01 1F。两种混用时客户端在首登位置读到数量 0，以为教程没完成，进城后自动开教程副本 7115。
-            writer.U32(0).U32(initialTown).Raw(new byte[12]).U8(38).U32(0);
+            writer.U32(0).U32(initialTown).Raw(new byte[12]).U8(town).U32(0);
             if(character.TutorialDone)writer.U8(3).U8(1).U8(30).U8(31);else writer.U8(0);
             return writer.U16(0).U16(0).U8(0).U16(0).U8(0).Bytes();
         }
-        else writer.U32(0).U32(initialTown).Raw(new byte[12]).U8(38).U8(0);
+        else writer.U32(0).U32(initialTown).Raw(new byte[12]).U8(town).U8(0);
         if(character.TutorialDone)writer.U8(1).U8(31);else writer.U8(0);
         // Legacy profiles retain their direct-town policy. Native opening
         // profiles project the persisted pending/completed state instead.
@@ -494,6 +501,7 @@ public static class LocalEntryPackets
         // +102 return-user flag (90CN subtype0: U16/U8/U16 channel fields).
         // The selected page follows the saved entitlement even with a pet name.
         tail[108]=character.SkillStyle;
+        tail[66]=character.ExpertJob;System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(tail.AsSpan(67,4),character.ExpertJobExperience);
         if(character.Disguise is {} disguise)
         {tail[71]=disguise.Kind;System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(tail.AsSpan(72,4),disguise.TemplateId);}
         // 3060 145343 第1522/1628行，外观行之后 +34 是宠物模板、昵称块和存活标志。
@@ -514,16 +522,22 @@ public static class LocalEntryPackets
             .Raw(new byte[5]).U8(character.TutorialDone?(byte)1:(byte)0).U8(0)
             .U16(character.Id).U64(character.ActorExperience).U32(89).Raw(character.Stats.AsSpan(0,89).ToArray()).U8(character.EquipmentSlotMask);
         var worn=Equipment(character);
-        writer.U8(checked((byte)(worn.Count+(character.Pet is null?0:1)+(character.PetSkin is null?0:1)+(character.NameTag is null?0:1))));
+        writer.U8(checked((byte)(worn.Count+(character.Pet is null?0:1)+(character.PetSkin is null?0:1)+(character.NameTag is null?0:1)+character.Talismans.Count)));
         foreach(var row in worn)writer.Raw(LocalEquipmentPackets.NativeActorRow(row));
         if(character.Pet is {} pet)writer.Raw(LocalEquipmentPackets.NativeActorCreature(pet,26));
         if(character.NameTag is {} tag)writer.Raw(LocalEquipmentPackets.NativeActorNameTag(tag));
         if(character.PetSkin is {} skin)writer.Raw(LocalEquipmentPackets.NativeActorCreature(skin,33));
+        foreach(var stone in character.Talismans.OrderBy(t=>t.Slot))writer.Raw(LocalEquipmentPackets.NativeActorTalisman(stone));
         // Both skill groups are preceded by their selected page (90CN subtype1,
         // 115 TownSlayerStats). The unexpanded 100 client receives zero here.
+        // 装备行之后依次是 U32 克隆称号、U8 符文数量及各 U32 符文模板。
+        int runes=character.SocketedRunes.Count;
+        while(runes>0&&character.SocketedRunes[runes-1]==0)runes--;
+        writer.U32(0).U8(checked((byte)runes));
+        for(int i=0;i<runes;i++)writer.U32(character.SocketedRunes[i]);
         if(character.NameTag is {} status)
-            writer.Raw(new byte[9]).Raw(LocalEquipmentPackets.NameTagStatus(status)).Raw(new byte[8]);
-        else writer.Raw(new byte[25]);
+            writer.Raw(new byte[4]).Raw(LocalEquipmentPackets.NameTagStatus(status)).Raw(new byte[8]);
+        else writer.Raw(new byte[20]);
         writer.U8(character.SkillStyle==255?(byte)0:character.SkillStyle);
         for(int tree=0;tree<2;tree++)
         {var skills=tree==0?character.Skills:character.SecondSkills??character.Skills;

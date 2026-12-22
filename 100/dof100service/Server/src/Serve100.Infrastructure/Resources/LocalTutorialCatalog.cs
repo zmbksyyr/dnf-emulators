@@ -47,9 +47,11 @@ public sealed class LocalTutorialCatalog(PvfResourceProvider resources):ILocalTu
             if(!Regex.IsMatch(raw,@"\[tutorial dungeon\]\s*1\b",RegexOptions.IgnoreCase))throw new InvalidDataException("Not a tutorial dungeon");
             string parsed=raw;
             if(job is 9 or 10)parsed=NormalizeTimegate(id,raw);
+            var mapTexts=new Dictionary<uint,string>();
             var dungeon=LocalDungeonCatalog.ParseDefinition(id,parsed,map=>maps.TryGetValue(map,out var mapPath)
-                ?resources.ReadDungeonMapText(mapPath,budget):throw new InvalidDataException("Tutorial map is absent"),code=>monsters.ContainsKey(code))
+                ?mapTexts[map]=resources.ReadDungeonMapText(mapPath,budget):throw new InvalidDataException("Tutorial map is absent"),code=>monsters.ContainsKey(code))
                 ??throw new InvalidDataException("Tutorial maze is absent");
+            dungeon=ReleaseScriptHelpers(dungeon,mapTexts,code=>resources.ReadText(monsters[code],budget));
             // Opening scenes use their client scripts; ordinary economy pools
             // must not be invented for an opening that has no clear reward.
             // Independent world materials also require DisableDrops; tutorial
@@ -58,6 +60,43 @@ public sealed class LocalTutorialCatalog(PvfResourceProvider resources):ILocalTu
             string hash=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(source+"\n"+raw+"\n"+dungeon.ResourceHash)));
             result.Add(job,new(job,dungeon,point,hash));
         }
+    }
+    // 开场地图把剧本辅助物摆在可走区域之外（Y<0），如女圣职者 57802/57803 的 63821
+    // （[fixture]、90 万倍血）、枪剑士 70577 的任务假人 70216、魔枪士起始房 61030 的 66013。
+    // 玩家打不到，客户端不报死亡，按阻塞行算房间就永远不能换房。非终点房的屏幕外行与
+    // 任意房的 [fixture] 行不计阻塞；终点房里会走进场的剧情 Boss/假 Boss 保持阻塞。
+    public static LocalDungeonDefinition ReleaseScriptHelpers(LocalDungeonDefinition dungeon,
+        IReadOnlyDictionary<uint,string> mapTexts,Func<uint,string> monsterText)
+    {
+        const string row=@"(\d+)\s+(\d+)\s+(-?\d+)\s+(-?\d+)\s+(-?\d+)\s+(-?\d+)\s+(\d+)\s+(\d+)\s+`([^`]+)`\s+`([^`]+)`(?:\s+`([^`]+)`)?";
+        var fixtures=new Dictionary<uint,bool>();
+        bool Fixture(uint code)
+        {
+            if(!fixtures.TryGetValue(code,out bool value))
+                fixtures[code]=value=Regex.Match(monsterText(code),@"(?is)\[category\](.*?)\[/category\]").Groups[1].Value.Contains("`[fixture]`",StringComparison.OrdinalIgnoreCase);
+            return value;
+        }
+        LocalDungeonRoom Release(LocalDungeonRoom room)
+        {
+            if(room.Monsters.IsEmpty)return room;
+            var body=Regex.Match(mapTexts[room.MapId],@"(?is)\[monster\](.*?)\[/monster\]");
+            var rows=Regex.Matches(body.Groups[1].Value,row).ToArray();
+            if(rows.Length!=room.Monsters.Length)throw new InvalidDataException("Tutorial monster rows differ from the parsed room");
+            bool terminal=room.X==dungeon.BossX&&room.Y==dungeon.BossY;
+            var monsters=room.Monsters.ToBuilder();
+            for(int i=0;i<rows.Length;i++)
+            {
+                if(uint.Parse(rows[i].Groups[1].Value,CultureInfo.InvariantCulture)!=monsters[i].Code)
+                    throw new InvalidDataException("Tutorial monster row order differs from the parsed room");
+                bool offscreen=int.Parse(rows[i].Groups[5].Value,CultureInfo.InvariantCulture)<0;
+                if(monsters[i].BlocksRoom&&(offscreen&&!terminal||Fixture(monsters[i].Code)))
+                    monsters[i]=monsters[i] with {BlocksRoom=false};
+            }
+            return room with {Monsters=monsters.MoveToImmutable()};
+        }
+        var rooms=dungeon.Rooms.Select(Release).ToImmutableArray();
+        var start=rooms.Single(r=>r.X==dungeon.Start.X&&r.Y==dungeon.Start.Y);
+        return dungeon with {Rooms=rooms,Start=start};
     }
     public static string NormalizeTimegate(uint id,string raw)
     {

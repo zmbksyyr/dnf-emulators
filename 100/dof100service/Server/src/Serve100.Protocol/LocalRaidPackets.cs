@@ -14,6 +14,7 @@ public static partial class LocalRaidPackets
     public const ushort QueryOpcode=650,CreateOpcode=656,LeaveOpcode=657,StartOpcode=658,InspectOpcode=1353;
     public const ushort RosterOpcode=578,StateOpcode=574,CountersOpcode=1434;
     public const ushort SearchOpcode=825,SearchResultOpcode=743;
+    public const ushort SanityReportOpcode=1898,SanityOpcode=2066;
     private const int MaximumTitleBytes=255,MaximumNameBytes=30;
     private static readonly Encoding Text=CreateEncoding();
 
@@ -74,7 +75,18 @@ public static partial class LocalRaidPackets
     public static byte[] RunningState()=>[2,0,..new byte[14]];
     public static byte[] Removed(uint key)=>new PacketWriter(8).U32(Key(key)).U32(1).Bytes();
     public static byte[] ClearedState()=>[0,0xFF];
-    public static byte[] GuideSanity(ushort actor)=>new PacketWriter(17).U32(1).U32(Actor(actor)).U32(100).U32(100).U8(0).Bytes();
+    // CH78 C1898 reports the remaining gauge (99, 97, 96), not the amount lost.
+    public static byte ReadGuideSanity(ReadOnlySpan<byte> body)
+    {
+        if(body.Length is not (1 or 8)||body[0]>100||body[1..].IndexOfAnyExcept((byte)0)>=0)
+            throw new ProtocolException("Invalid Ozma guide sanity report");
+        return body[0];
+    }
+    public static byte[] GuideSanity(ushort actor,uint current=100)
+    {
+        if(current>100)throw new ProtocolException("Invalid Ozma guide sanity");
+        return new PacketWriter(17).U32(1).U32(Actor(actor)).U32(current).U32(100).U8(0).Bytes();
+    }
     // Native N1330 reads a count and rows of actor U16 + flag U8. Keep the
     // captured padding, but address the selected actor during the opening.
     public static byte[] GuideStatus(ushort actor=1)=>
@@ -104,12 +116,12 @@ public static partial class LocalRaidPackets
 
     // Single-player channel. The search row ends after the leader and one role count.
     public static byte[] EmptySearch()=>new byte[12];
-    public static byte[] SingleSearch(uint key,LocalRaidCreateRequest request,LocalRaidMember leader)
-        =>Header(new PacketWriter().U32(1).U32(1).U32(1),key,request,Member(leader),false)
+    public static byte[] SingleSearch(uint key,LocalRaidCreateRequest request,LocalRaidMember leader,bool started=false)
+        =>Header(new PacketWriter().U32(1).U32(1).U32(1),key,request,Member(leader),started)
             .U8(1).U8(0).U32(0).Bytes();
-    public static byte[] Roster(uint key,LocalRaidCreateRequest request,LocalRaidMember leader,bool started=false)
+    public static byte[] Roster(uint key,LocalRaidCreateRequest request,LocalRaidMember leader,bool started=false,uint retryAfter=0)
     {
-        var member=Member(leader);
+        var member=Member(leader,retryAfter);
         return Header(new PacketWriter().U32(Key(key)).U32(0),key,request,member,started)
             .U8(1).Raw(member).Bytes();
     }
@@ -127,12 +139,12 @@ public static partial class LocalRaidPackets
         new PacketWriter().U8(1).U8(1).U32(Key(key)).U8(1).Raw(Member(leader)).U8(0).Bytes();
 
     // 100CN 每行 70 + 名字字节数，转职含觉醒高位。仅投影创建后的首队、无附属信息分支。
-    private static byte[] Member(LocalRaidMember member)
+    private static byte[] Member(LocalRaidMember member,uint retryAfter=0)
     {
         var name=EncodeText(member.Name,MaximumNameBytes);
         return new PacketWriter(70+name.Length).U16(Actor(member.Actor)).U8(0).Block(name)
             .U8(member.Job).U8(member.Growth).U8(1).U8(0).U32(0).U8(0xFF).U8(0).U8(member.Level)
-            .Raw(new byte[16]).U16(ushort.MaxValue).Raw(new byte[34]).Bytes();
+            .Raw(new byte[16]).U16(ushort.MaxValue).U32(retryAfter).Raw(new byte[30]).Bytes();
     }
 
     // 当前只有未开团的零次数分支，三项通知与选角同源，保留尚未拆明的尾字段。

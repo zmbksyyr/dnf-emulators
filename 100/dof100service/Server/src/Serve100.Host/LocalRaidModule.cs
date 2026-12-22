@@ -9,7 +9,7 @@ public static partial class LocalRaidModule
     public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes()
     {
         var handler=new Handler();
-        foreach(ushort op in new ushort[]{CreateOpcode,QueryOpcode,LeaveOpcode,InspectOpcode,StartOpcode,SearchOpcode})
+        foreach(ushort op in new ushort[]{CreateOpcode,QueryOpcode,LeaveOpcode,InspectOpcode,StartOpcode,SearchOpcode,SanityReportOpcode})
         {
             BodyProbes.Register(op,new ParseBodyProbe(body=>Parse(op,body,0)));
             yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,op),handler);
@@ -30,6 +30,7 @@ public static partial class LocalRaidModule
             case InspectOpcode:return new(LocalRaidAction.Inspect,group,channel,ReadInspect(body));
             case StartOpcode:ReadStart(body);return new(LocalRaidAction.Start,group,channel);
             case SearchOpcode:ReadSearch(body);return new(LocalRaidAction.Search,group,channel);
+            case SanityReportOpcode:return new(LocalRaidAction.Sanity,group,channel,ReadGuideSanity(body));
             default:throw new ProtocolException("Unknown raid request");
         }
     }
@@ -47,7 +48,7 @@ public static partial class LocalRaidModule
             try{command=Parse(packet.Opcode,packet.Body,LocalActorProjection.Channel(context));}
             catch(ProtocolException)
             {
-                if(packet.Opcode==SearchOpcode)return new("LocalRaidMalformed");
+                if(packet.Opcode is SearchOpcode or SanityReportOpcode)return new("LocalRaidMalformed");
                 await Ack(Rejected());
                 return new("LocalRaidMalformed");
             }
@@ -58,13 +59,15 @@ public static partial class LocalRaidModule
             LocalRaidMember Leader()=>new(c!.Id,c.Name,c.Job,c.Gameplay.Progression.GrowType,c.Level);
             switch(outcome.Status)
             {
+                case "Sanity":
+                    await Notice(SanityOpcode,GuideSanity(c!.Id,outcome.Next!.Sanity));break;
                 case "Searched":
                     var filter=ReadSearch(packet.Body);
                     byte[] rows=EmptySearch();
                     if(filter.Offset==0&&outcome.Listing is {} listed&&listed.Raid==filter.Raid
                         &&listed.Title.Contains(filter.Title,StringComparison.OrdinalIgnoreCase))
                         rows=SingleSearch(outcome.Key,new(listed.Raid,listed.Title,listed.Option0,
-                            listed.Option1,listed.Option2,listed.Filter),Leader());
+                            listed.Option1,listed.Option2,listed.Filter),Leader(),outcome.ListingStarted);
                     await Notice(SearchResultOpcode,rows);break;
                 case "Created" or "Replayed":
                     var options=command.Options!;
@@ -86,7 +89,7 @@ public static partial class LocalRaidModule
                     await Notice(581,StartNotice());
                     await Notice(StateOpcode,StartingState());break;
                 case "AdmissionUnavailable":await Ack(StartRejected());break;
-                default:if(packet.Opcode!=SearchOpcode)await Ack(Rejected());break;
+                default:if(packet.Opcode is not (SearchOpcode or SanityReportOpcode))await Ack(Rejected());break;
             }
             return new("LocalRaid"+outcome.Status);
 

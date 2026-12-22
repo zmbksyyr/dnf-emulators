@@ -39,8 +39,11 @@ public static class LocalRevivalModule
         {
             var result=await inner.HandleAsync(packet,context,token);
             if(result.Outcome is not ("LocalEntryPositionSaved" or "LocalEntryOculusMovementObserved" or "LocalEntryRaidMovementObserved"))return result;
+            bool ozmaRetreat=context.Session.Snapshot.Get<LocalTownRecovery>() is {OzmaRetreatDungeon:>0};
             var confirmation=await context.Session.SubmitAsync(new LocalTownRecoveryConfirmedCommand(),token);
             if(confirmation.Outcome is not LocalTownRecoveryOutcome {Restored:true,Assets:{} assets} outcome)return result;
+            // CH78 already rebuilt the camp with S42. C35 only releases the entry barrier.
+            if(ozmaRetreat)return result;
             if(Serve100.Protocol.Native.NativeGameCodec.Enabled&&outcome.TutorialReturn)
             {
                 await context.RecordResultAsync("TownStateRestored","Tutorial C35 confirmed the previously projected return; UI=NOT_OBSERVED");
@@ -64,6 +67,8 @@ public static class LocalRevivalModule
             var frames=bodies.Select(p=>PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,p.Opcode,packet.Sequence,p.Body,compressed:p.Opcode==356)).ToArray();
             foreach(var frame in frames)await context.SendAsync(frame,token);
             await context.RecordResultAsync("TownStateRestored","Real C2S35; actor/assets/skills/quests restored; UI=NOT_OBSERVED");
+            await LocalRaidModule.PositionsAsync(context,restore:true);
+            await LocalRaidCardsModule.ShowAsync(context,packet.Sequence,token);
             return result;
         }
     }
@@ -120,6 +125,7 @@ public static class LocalRevivalModule
             if(opcode==41)await Reply(41,LocalRevivalPackets.Accepted(character.Id));
             await Notice(32,LocalRevivalPackets.State(character.Id,true));
             await Notice(14,LocalRevivalPackets.Coin(checked((uint)outcome.Assets!.Coin)));
+            await LocalRaidModule.PositionsAsync(context);
             if(outcome.Oculus is {} party)await Notice(1771,LocalOculusModule.RunningState(party));
         }
         else if(outcome.Result==LocalRevivalStatus.Returned)
@@ -131,6 +137,32 @@ public static class LocalRevivalModule
             if(context.Session.Snapshot.Get<LocalChannelState>() is {Kind:LocalChannelKind.Oculus or LocalChannelKind.Ozma or LocalChannelKind.Siroco,Position:{} point})
                 actor=actor with {Town=checked((byte)point.Town),Area=checked((byte)point.Area),X=point.X,Y=point.Y,
                     Direction=point.Direction,AreaState=0};
+            if(opcode==42&&context.Session.Snapshot.Get<LocalTownRecovery>() is {OzmaRetreatDungeon:>0} retreat)
+            {
+                await Reply(42,LocalEntryPackets.TutorialReturnAccepted());
+                if(!outcome.Apply)return;
+                var raid=outcome.Raid!;
+                var options=raid.Options!;
+                var timer=raid.Timer!;
+                var member=new LocalRaidMember(character.Id,character.Name,character.Job,character.Gameplay.Progression.GrowType,character.Level);
+                var request=new LocalRaidCreateRequest(options.Raid,options.Title,options.Option0,options.Option1,options.Option2,options.Filter);
+                var clock=new LocalRaidClock(timer.StartedAt,timer.Elapsed(TimeProvider.System));
+                var progress=new LocalOzmaProgress(raid.Guide.Phase,raid.Guide.Cleared,raid.Guide.AuxiliaryReset,raid.Sanity);
+                await Notice(2,LocalActorProjection.Mode0(context,actor));
+                await Notice(23,LocalEntryPackets.Area(actor));
+                await Notice(24,LocalEntryPackets.Town(actor));
+                await Notice(2,LocalActorProjection.Mode1(context,actor,full:true));
+                await Notice(19,LocalSkillsModule.SkillsBody(character));
+                await Notice(376,LocalSkillsModule.CommandLocksBody(character));
+                await Notice(14,LocalAssetsPackets.EquippedItems(outcome.Assets!.Worn.Select(LocalAssetsModule.ItemView).ToArray()));
+                await Notice(120,LocalEntryPackets.TownScene());
+                await Notice(36,LocalEntryPackets.Fatigue(actor));
+                await Notice(571,LocalRaidPackets.Participation([(new LocalRaidRoom(1,retreat.OzmaRetreatDungeon,[actor.Id],0),0)]));
+                await Notice(578,LocalRaidPackets.Roster(raid.Key,request,member,true,checked((uint)raid.Guide.RetryAfter.ToUnixTimeSeconds())));
+                foreach(var row in LocalRaidPackets.OzmaNotices(clock,member,progress))await Notice(row.Opcode,row.Body);
+                await Notice(1330,LocalRaidPackets.GuideStatus(actor.Id));
+                return;
+            }
             await Notice(23,LocalEntryPackets.Area(actor));await Notice(24,LocalEntryPackets.Town(actor));
             if(outcome.DeathReviveNotice)await Notice(32,LocalRevivalPackets.State(character.Id,true));
             // 0/33 must follow the town rebuild. It carries the stamina

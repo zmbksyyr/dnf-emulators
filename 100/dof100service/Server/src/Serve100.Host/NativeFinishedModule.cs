@@ -359,6 +359,16 @@ public static class NativeFinishedModule
                 pushes=LocalDailyAttendanceModule.WithBootstrapStatus(pushes,context.Session.Snapshot.Get<LocalAssetsSnapshot>(),true);
             foreach(var push in pushes)
             {
+                // N1811 回归签到只发给活动期内的账号（没有回归资格的账号成品服也不发）。
+                if(push.Opcode==1811)
+                {
+                    if(await LocalSupportGiftModule.AttendanceBootstrap(context.Session,token) is {} attendanceBody)
+                    {
+                        await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,1811,packet.Sequence,attendanceBody),token);
+                        sent++;
+                    }
+                    continue;
+                }
                 if(!Sent(push))continue;
                 if(push.Opcode is LocalAdventurePackets.ProfileOpcode or 1883)
                     adventure??=await LocalAdventureModule.Bootstrap(context.Session,token);
@@ -384,6 +394,12 @@ public static class NativeFinishedModule
                     1761=>periodState!,
                     _=>PushBody(context,push)
                 };
+                if(push.Opcode==413&&context.Session.Snapshot.Get<LocalAssetsSnapshot>() is {} mileageWallet
+                    &&body.Length>=5&&BitConverter.ToUInt32(body,1)==mileageWallet.Mileage)
+                {
+                    var (earned,daily)=await LocalMileageLedger.ReadAsync(context,mileageWallet.Mileage,token);
+                    body=LocalMileagePackets.Login(mileageWallet.Mileage,earned,daily);
+                }
                 if(push.Opcode==1981&&mining!=null&&context.Session.Snapshot.Get<LocalAccountSnapshot>() is {Selected:not null} mineOwner)
                 {
                     var flags=Sessions.GetOrCreateValue(context.Session);

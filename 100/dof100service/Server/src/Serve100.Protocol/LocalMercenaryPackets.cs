@@ -19,6 +19,12 @@ public static class LocalMercenaryPackets
             case 1800 when body.Length==1:return reader.U8();
             case 1801 when body.Length==4:return reader.I32();
             case 1805 when body.IsEmpty:return 0;
+            // C1798 编队：u32 队号 + 69 字节队伍行；C1793 开战：72 字节，首字段区域；C1794 结束：u32。
+            case 1798 when body.Length>=73:
+                int slot=reader.I32();
+                return slot is >=0 and <6?slot:throw new ProtocolException("Invalid squad party slot");
+            case 1793 when body.Length>=68:return reader.I32();
+            case 1794 when body.Length>=4:return reader.I32();
             case 1406 when body.Length==9:
                 byte shop=reader.U8();
                 uint item=reader.U32();
@@ -63,7 +69,7 @@ public static class LocalMercenaryPackets
         IEnumerable<(int Id,int Grade,byte Job,byte Branch,int Level,int Power)> roles,
         int capsules,int goldRecruits,bool freeRecruit,
         IEnumerable<(int Id,string Name,byte Job,byte Branch,int Grade,int Level,int Power)> characters,
-        long now,bool extended,int remainingTraitPoints,long traitPoints)
+        long now,bool extended,int remainingTraitPoints,long traitPoints,IReadOnlyDictionary<int,string>? parties=null)
     {
         var players=characters.ToArray();
         var mercenaries=roles.OrderBy(x=>x.Id).ToArray();
@@ -71,11 +77,15 @@ public static class LocalMercenaryPackets
         foreach(var p in players)WriteMember(members,p.Id,0,p.Name,p.Grade,p.Job,p.Branch,p.Level,p.Power);
         var roster=new PacketWriter().I32(0).I32(mercenaries.Length);
         foreach(var r in mercenaries)WriteMember(roster,0,r.Id,"",r.Grade,r.Job,r.Branch,r.Level,r.Power);
-        var parties=new PacketWriter().I32(6);
-        for(int i=0;i<6;i++)parties.I32(i).Raw(new byte[69]);
+        var partyRows=new PacketWriter().I32(6);
+        for(int i=0;i<6;i++)
+        {
+            byte[] row=parties is not null&&parties.TryGetValue(i,out var hex)&&hex.Length==138?Convert.FromHexString(hex):new byte[69];
+            partyRows.I32(i).Raw(row);
+        }
         List<(ushort Op,byte[] Body)> result=
         [
-            (1880,members.Bytes()),(1882,roster.Bytes()),(1879,parties.Bytes()),
+            (1880,members.Bytes()),(1882,roster.Bytes()),(1879,partyRows.Bytes()),
             (1883,Counters(capsules,goldRecruits,freeRecruit)),(1969,IdleConquest(now)),
             (1970,new PacketWriter().I64(30001).I64(30007).I64(30008).I64(30014).Raw(new byte[2016]).Bytes())
         ];

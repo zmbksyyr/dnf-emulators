@@ -32,7 +32,7 @@ internal static partial class GmNativeItems
             "grant"=>GiveTitles(s,data,items),
             "weiyang"=>GiveCompass(s,data),
             "creature"=>throw new InvalidDataException("当前游戏服尚不支持完整加载宠物栏和宠物装备，未发放。"),
-            "talisman"=>throw new InvalidDataException("当前游戏服尚不支持完整加载护石栏、符文及插槽，未发放。"),
+            "talisman"=>GiveTalismans(s,data,items.Talismans),
             _=>null
         };
         if(result is null)return null;
@@ -172,6 +172,6 @@ internal static partial class GmNativeItems
                     locked=r.GetInt32(5)!=0||r.GetInt32(6)!=0};
             });
         return new {s.AccountId,s.CharacterId,s.Revision,rows,talismans=rows.Count(r=>r.list==46&&!r.rune),
-            runes=rows.Count(r=>r.list==46&&r.rune),talismanCapacity=80,runeCapacity=240,editable=false};
+            runes=rows.Count(r=>r.list==46&&r.rune),talismanCapacity=80,runeCapacity=240,editable=true};
     }
 }

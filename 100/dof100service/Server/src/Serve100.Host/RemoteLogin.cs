@@ -117,6 +117,7 @@ public sealed class RemoteAccounts
 public sealed class RemoteLoginHttpService(ServerOptions options,RemoteAccounts accounts,ILogger<RemoteLoginHttpService> log) : IHostedService
 {
     private WebApplication? _app;
+    private readonly RemoteLoginLimiter _limiter=new(TimeProvider.System);
     public sealed record Credentials(string? Account,string? Password);
 
     public async Task StartAsync(CancellationToken cancellationToken)
@@ -142,6 +143,8 @@ public sealed class RemoteLoginHttpService(ServerOptions options,RemoteAccounts 
         app.MapPost("/api/register",async (HttpContext context)=>
         {
             var c=await Read(context);if(c is null)return Results.BadRequest(new {ok=false,message="请求格式错误"});
+            var from=context.Connection.RemoteIpAddress;
+            if(!_limiter.TryRegister(from))return Busy();
             var r=accounts.Register(c.Account!.Trim(),c.Password!);
             log.LogInformation("RemoteRegister {Account} {Result} {Remote}",c.Account,r,context.Connection.RemoteIpAddress);
             return r switch
@@ -154,7 +157,10 @@ public sealed class RemoteLoginHttpService(ServerOptions options,RemoteAccounts 
         app.MapPost("/api/login",async (HttpContext context)=>
         {
             var c=await Read(context);if(c is null)return Results.BadRequest(new {ok=false,message="请求格式错误"});
+            var from=context.Connection.RemoteIpAddress;string account=c.Account!.Trim();
+            if(!_limiter.Allows(from,account)){log.LogWarning("RemoteLoginLimited {Account} {Remote}",account,from);return Busy();}
             var (r,ticket,expires)=accounts.Login(c.Account!.Trim(),c.Password!,context.Connection.RemoteIpAddress?.ToString(),options.AutoRegister);
+            _limiter.Record(from,account,r is RemoteAccounts.Result.Ok);
             log.LogInformation("RemoteLogin {Account} {Result} {Remote}",c.Account,r,context.Connection.RemoteIpAddress);
             return r switch
             {
@@ -168,6 +174,8 @@ public sealed class RemoteLoginHttpService(ServerOptions options,RemoteAccounts 
         _app=app;
         log.LogInformation("ListenerReady Http {Address} {Port}",options.Address,options.HttpPort);
     }
+
+    private static IResult Busy()=>Results.Json(new {ok=false,message="尝试次数过多，请 10 分钟后再试"},statusCode:429);
 
     private static async Task<Credentials?> Read(HttpContext context)
     {

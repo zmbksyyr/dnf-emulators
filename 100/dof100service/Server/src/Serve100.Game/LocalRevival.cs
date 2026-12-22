@@ -20,6 +20,7 @@ public sealed record LocalTownRecovery(Guid Owner,long Epoch,ushort CharacterId,
     // Cancelling an authorized selector never left the ready town's asset owner.
     // Its pending projection still blocks another dungeon entry until native C35.
     public bool SelectorOnly { get; init; }
+    public uint OzmaRetreatDungeon { get; init; }
     public bool TutorialReturn { get; init; }
     public bool TutorialStageConfirmed { get; init; }
     public bool AtTutorialReturn(LocalAccountSnapshot account)=>TutorialReturn&&!SelectorOnly&&Current(account)
@@ -47,6 +48,8 @@ public sealed record LocalRevivalOutcome(LocalRevivalStatus Result,LocalAccountS
     public LocalTownRecovery? Recovery { get; init; }
     public bool CancelledSelector { get; init; }
     public LocalOculusState? Oculus { get; init; }
+    public LocalRaidState? Raid { get; init; }
+    public LocalBlackCrowState? BlackCrow { get; init; }
     // A failed-run death return publishes the client's weakened condition after
     // the town actor has been rebuilt; 100 would clear it instead of applying
     // weakness. A cleared run returns at full health and never carries it.
@@ -60,6 +63,8 @@ public sealed record LocalRevivalOutcome(LocalRevivalStatus Result,LocalAccountS
             if(!Apply || Assets is null)return [];
             ImmutableArray<IModuleState> changes=Recovery is null?[Account,Assets,Run]:[Account,Assets,Run,Recovery];
             if(CancelledSelector)changes=changes.Add(LocalDungeonSettlementState.Empty);
+            if(Raid is {} raid)changes=changes.Add(raid);
+            if(BlackCrow is {} crow)changes=changes.Add(crow);
             return Oculus is {} party?changes.Add(party):changes;
         }
     }
@@ -68,8 +73,10 @@ public static class LocalRevivalRules
 {
     public static bool Active(LocalAccountSnapshot account,LocalDungeonState run)=>run.Current(account)
         && run.Phase==LocalDungeonPhase.Ready && run.RunId!=Guid.Empty && run.Definition is not null;
-    public static bool Due(LocalDungeonState run,long now,long frequency)=>run.Death is {} death
-        && run.Definition?.SpiritHeaven is null
+    // CH78 keeps a fallen actor in the battle until revival, C42 or the raid deadline.
+    public static bool UsesDeathTimer(LocalDungeonState run)=>run.Definition?.SpiritHeaven is null
+        &&run is not {Gate:LocalOzmaGuide.Gate,Definition.Id:>=LocalOzmaRun.Fork and <=LocalOzmaRun.Throne};
+    public static bool Due(LocalDungeonState run,long now,long frequency)=>run.Death is {} death&&UsesDeathTimer(run)
         && frequency>0 && now>=death.Started && (now-death.Started)/(double)frequency>=(run.Definition?.Abaddon==true?3.5:run.Gate==LocalSirocoRun.Gate?20:10);
     public const byte DeathWeaknessCondition=10;
     public static string Input(LocalDungeonState run,LocalPlayerDeathCommand command)=>JsonSerializer.Serialize(new
@@ -227,6 +234,8 @@ public sealed class LocalRevivalExecutor(ILocalAssetsStore store,ICommandExecuto
                     return Result(LocalRevivalStatus.Rejected,"Siroco raid revival limit reached");
                 if(run.Gate==LocalSirocoChallenge.Gate&&run.DeathCycle>LocalSirocoChallenge.Coins)
                     return Result(LocalRevivalStatus.Rejected,"Siroco challenge revival limit reached");
+                if(run.Gate==LocalWeiyangRules.Gate&&run.DeathCycle>LocalWeiyangRules.CoinLimit(run.Definition.WeiyangOptions))
+                    return Result(LocalRevivalStatus.Rejected,"Weiyang compass revival limit reached");
                 if(LocalRevivalRules.Due(run,now,Stopwatch.Frequency))goto default;
                 if(assets.Coin<=0)return Result(LocalRevivalStatus.Rejected,"No revival coin");
                 nextAssets=LocalAssetMutations.PlanChange(account,assets,[],[],new(Coin:-1),new($"revive:{run.RunId:N}:{run.DeathCycle}",run.Death.Input,"coin:-1;hp/mp:maximum"));
@@ -287,16 +296,27 @@ public sealed class LocalRevivalExecutor(ILocalAssetsStore store,ICommandExecuto
                 LocalBattlePassGameplayProgress.Normalize(write,account,assets,nextCharacter,nextAssets),write.ProposedAccount,write.ProposedAssets);
             bool deathReturn=status==LocalRevivalStatus.Returned&&run.Death is not null;
             bool failedRun=status==LocalRevivalStatus.Returned&&!run.DungeonCleared;
+            // CH78 starts its retry delay at camp return, including voluntary retreats.
+            LocalRaidState? camp=null;
+            if(status==LocalRevivalStatus.Dead&&run.Gate==LocalOzmaGuide.Gate
+                &&context.Snapshot.Get<LocalRaidState>() is {ValidOzma:true,Guide.Normal:false} active)
+                camp=active with {GuideDeaths=checked((ushort)(active.GuideDeaths+1))};
+            if(failedRun&&command is LocalDungeonReturnCommand {Expired:false}&&run.Gate==LocalOzmaGuide.Gate
+                &&context.Snapshot.Get<LocalRaidState>() is {ValidOzma:true,Guide.Normal:false} raid)
+            {
+                pending=pending! with {OzmaRetreatDungeon=run.Definition!.Id};
+                camp=raid with {Guide=raid.Guide with {RetryAfter=DateTimeOffset.UtcNow.AddSeconds(20)},Sanity=Math.Min(100u,raid.Sanity+10u)};
+            }
             return new("LocalRevival",Prepared:new Prepared(write,nextRun,status,pending,account,assets,run,false,
-                failedRun&&deathReturn?LocalRevivalRules.DeathWeaknessCondition:null,deathReturn));}
+                failedRun&&deathReturn?LocalRevivalRules.DeathWeaknessCondition:null,deathReturn,camp));}
         catch{write.Dispose();throw;}
     }
     private sealed class Prepared(IPreparedLocalAssetsWrite write,LocalDungeonState run,LocalRevivalStatus status,LocalTownRecovery? recovery,
         LocalAccountSnapshot before,LocalAssetsSnapshot assets,LocalDungeonState oldRun,bool cancelledSelector=false,
-        byte? weaknessCondition=null,bool deathReviveNotice=false) : IPreparedCommandEffect
+        byte? weaknessCondition=null,bool deathReviveNotice=false,LocalRaidState? raid=null) : IPreparedCommandEffect
     {
         public CommandEffect Success { get; }=new("LocalRevival",new LocalRevivalOutcome(status,write.ProposedAccount,write.ProposedAssets,run,true)
-            {Recovery=recovery,CancelledSelector=cancelledSelector,WeaknessCondition=weaknessCondition,DeathReviveNotice=deathReviveNotice});
+            {Recovery=recovery,CancelledSelector=cancelledSelector,WeaknessCondition=weaknessCondition,DeathReviveNotice=deathReviveNotice,Raid=raid});
         public CommandEffect? Commit(){try{write.Commit();return null;}catch(LocalEntryPersistenceException){write.Dispose();return new("LocalRevival",
             new LocalRevivalOutcome(LocalRevivalStatus.Rejected,before,assets,oldRun,Reason:"Commit rolled back"));}}
         public void Dispose()=>write.Dispose();

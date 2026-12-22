@@ -1,0 +1,61 @@
+using Serve100.Game;
+using Serve100.Protocol;
+
+namespace Serve100.Host;
+
+/// <summary>
+/// 魔界、流放、黑鸦共用的多人规则：队长建队、开始、选图、进图，队员在自己的会话里跟着提交同一场次。
+/// 每人的次数、疲劳、奖励各算各的；只有一个人时这里什么都不做，走原来的单人流程。
+/// </summary>
+internal static class LocalSemiRaidParty
+{
+    private const string LeaderOnly="组队中只有队长可以操作，请等待队长。";
+
+    /// <summary>发送者是队员：提示一次并返回 true，由调用方回拒绝应答。</summary>
+    public static async ValueTask<bool> MemberAsync(LocalPartyWorld? world,RouteContext context,WirePacket packet,CancellationToken token)
+    {
+        if(world is null||(await world.DungeonRoleAsync(context.Session,token)).Role!=PartyDungeonRole.Member)return false;
+        await SayAsync(context,packet.Sequence,LeaderOnly,token);
+        return true;
+    }
+
+    /// <summary>队长开始或进图前：队员都要在等候区，并通过各自的条件。返回 null 表示不能继续，已提示原因。</summary>
+    public static async ValueTask<IReadOnlyList<(string Name,RouteContext Context)>?> ReadyAsync(LocalPartyWorld? world,RouteContext context,
+        WirePacket packet,Func<GameSession,ValueTask<string?>>? check,CancellationToken token)
+    {
+        if(world is null)return [];
+        var (mates,busy)=await world.MatesAsync(context.Session,token);
+        if(busy is not null)
+        {
+            await SayAsync(context,packet.Sequence,$"队员 {busy} 还没有回到等候区，请稍后再试。",token);
+            return null;
+        }
+        if(check is not null)
+            foreach(var (name,mate) in mates)
+            {
+                if(await check(mate.Session) is not {} reason)continue;
+                await SayAsync(context,packet.Sequence,$"队员 {name} "+reason switch
+                {
+                    "Level"=>"等级不够，无法开始。",
+                    "Fatigue"=>"疲劳值不足，无法开始。",
+                    "DailyLimit"=>"今天的挑战次数已用完。",
+                    "WeeklyLimit"=>"本周的挑战次数已用完。",
+                    _=>"当前状态无法开始，请回到等候区后再试。"
+                },token);
+                return null;
+            }
+        return mates;
+    }
+
+    /// <summary>C12 能否建队：队员不能把别人的队伍改成半团本。</summary>
+    public static async ValueTask<bool> CanCreateAsync(LocalPartyWorld? world,RouteContext context,LocalPartyCreateRequest create,CancellationToken token)
+        =>world is null||await world.CheckOrdinaryCreateAsync(context.Session,LocalPartySettings.SemiRaid(create),token)!=OrdinaryPartyCreateCheck.Reject;
+
+    /// <summary>建队成功后登记到在线世界，别人才能受邀加入。返回 true 表示已由世界发过全队名册，不再发单人 N9。</summary>
+    public static async ValueTask<bool> CreatedAsync(LocalPartyWorld? world,RouteContext context,LocalPartyCreateRequest create,ushort character,CancellationToken token)
+        =>world is not null&&await world.ApplyOrdinaryCreateAsync(context.Session,LocalPartySettings.SemiRaid(create),character,token);
+
+    public static ValueTask SayAsync(RouteContext context,ushort sequence,string text,CancellationToken token)
+        =>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,LocalServerNoticePackets.Opcode,sequence,
+            LocalServerNoticePackets.Announcement(text)),token);
+}

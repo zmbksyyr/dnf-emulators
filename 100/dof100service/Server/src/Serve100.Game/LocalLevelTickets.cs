@@ -2,7 +2,12 @@ using System.Collections.Immutable;
 
 namespace Serve100.Game;
 
-public sealed record LocalLevelTicketDefinition(LocalItemTemplate Template,byte MaximumLevel,uint CooldownMilliseconds);
+public sealed record LocalLevelTicketDefinition(LocalItemTemplate Template,byte MaximumLevel,uint CooldownMilliseconds)
+{
+    // Quest grades the ticket's own description promises to auto-complete:
+    // 外传 -> side, 主线 -> epic, 普通任务 -> normal. Default keeps side only.
+    public ImmutableArray<string> QuestGrades {get;init;}=["side"];
+}
 public interface ILocalLevelTicketCatalog {LocalLevelTicketDefinition? GetLevelTicket(uint template);}
 public sealed record LocalLevelTicketCommand(ushort Sequence,ushort Slot,byte List):SessionCommand;
 public sealed record LocalLevelTicketReplay(string Scene,LocalLevelTicketCommand Request,long Revision,long AccountRevision):IModuleState;
@@ -58,7 +63,7 @@ public sealed class LocalLevelTicketExecutor(ILocalAssetsStore store,ILocalLevel
             // ordinary quest EXP, gold and items are never awarded by this action.
             var questPlan=LocalQuestTicketRules.Complete(character,new(definition.Template.TemplateId,LocalQuestTicketKind.LevelUp,
                 definition.Template.ResourceHash,definition.Template.MinimumLevel,definition.MaximumLevel,definition.Template.UsableJobs,
-                [],0,[],false,39),quests.TicketQuests,skills,token);
+                [],0,[],false,39){LevelUpGrades=definition.QuestGrades},quests.TicketQuests,skills,token);
             var profile=plan.Character.Gameplay with {Quests=questPlan.Character.Gameplay.Quests};
             var next=plan.Character with {Gameplay=profile};
             ushort sp=checked((ushort)(next.Gameplay.Progression.Sp-character.Gameplay.Progression.Sp));

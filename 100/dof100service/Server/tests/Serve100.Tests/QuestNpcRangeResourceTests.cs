@@ -132,6 +132,17 @@ internal static partial class QuestNpcRangeResourceTests
             hidden.Replace("2 5", "`conditional` 5", StringComparison.Ordinal) })
             Check.Throws<InvalidDataException>(() => ValidateVisibility(invalid, npc));
         Check.Throws<InvalidDataException>(() => TownNpcPlacements.ValidateQuest3162Visibility(hidden, npc, new string('B', 64)));
+        // Resources:StrictContentPins=false (the local deployment) accepts a different
+        // PVF build's NPC file; the structural visibility checks still reject.
+        bool strict = ResourcePins.Strict;
+        try
+        {
+            ResourcePins.Strict = false;
+            TownNpcPlacements.ValidateQuest3162Visibility(hidden, npc, new string('B', 64));
+            Check.Throws<InvalidDataException>(() => TownNpcPlacements.ValidateQuest3162Visibility(hidden, npc + "[upgrade]\n14\n[/upgrade]\n", new string('B', 64)));
+            Check.Throws<InvalidDataException>(() => TownNpcPlacements.ValidateQuest3162Visibility(hidden.Replace("2 5", "2 5 13", StringComparison.Ordinal), npc, new string('B', 64)));
+        }
+        finally { ResourcePins.Strict = strict; }
         Check.Throws<InvalidDataException>(() => ValidateVisibility(hidden, npc + "[upgrade]\n14\n[/upgrade]\n"));
         Check.Throws<InvalidDataException>(() => ValidateVisibility(hidden, ""));
         return Task.CompletedTask;

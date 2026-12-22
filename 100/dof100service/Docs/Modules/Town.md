@@ -1,5 +1,7 @@
 # 城镇切换与移动合同
 
+五陵切线与五陵传送菜单不是同一条路。成品服 025615 批次 conn143 的频道 55、类型 56 对应 N23/N24 的 117/0、474/234、朝向 0，与本版 PVF 的 gate 一致。仅该频道选角使用此点，不改原房间返回点；普通传送菜单仍去 117/1。未央剧情 125/1 及云上长安 CH69 的司南大厅 126/2 保持独立。
+
 云上长安 125/0 的怀隐可通过 C36 传送至司天鉴 122/0。服务端校验 100 级和任务 8717、双方 NPC 位置与角色脚本、目标 400001093 及落点 510/263、朝向 5。李博士的移动目标另指星罗馆，不据此推定反向传送。云珂的[未央剧情](Dungeon-01.md#未央剧情任务-8720)另走地下城入口。
 
 入口：[LocalEntryModule](../../Server/src/Serve100.Host/LocalEntryModule.cs)、[LocalTownRoutes规则](../../Server/src/Serve100.Game/LocalTownRoutes.cs)、[资源解析](../../Server/src/Serve100.Infrastructure/Resources/LocalTownRoutes.cs)。

@@ -10,27 +10,37 @@ internal static class BattlePassCombatProofTests
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
         yield return("Battle Pass combat proof binds first generated player death and excludes untrusted sources",Proof);
-        yield return("Battle Pass combat SQLite death progress rollback replay and reconnect share one transaction",Transaction);
+        yield return("Battle Pass combat SQLite death progress rollback replay and reconnect share one transaction",()=>Transaction(false));
+        yield return("Battle Pass Chester clear shares rollback replay and reconnect across mission periods",()=>Transaction(true));
+        yield return("Battle Pass destination clears distinguish Storm Lane, Wisdom and Chester by committed dungeon",Destinations);
     }
     private sealed class Experience:ILocalDungeonExperienceCatalog
     {
         public string Hash=>new('E',64);
         public uint Reward(uint monsterLevel,uint playerLevel,uint type,decimal multiplier)=>25;
     }
-    private static async Task Transaction()
+    private static async Task Transaction(bool chester)
     {
-        var f=await QuestCinematicTests.Fixture.Create("battlepass-combat-progress");
+        var f=await QuestCinematicTests.Fixture.Create(chester?"battlepass-chester":"battlepass-combat-progress");
         var now=new DateTimeOffset(2026,10,19,6,0,0,TimeSpan.FromHours(8));
         var definition=BattlePassMissionTests.Definition();
         definition=definition with {Missions=definition.Missions.SetItem(1,new(1,3,200,1,"monster",-1))
             .SetItem(2,new(2,3,200,2,"boss",-1)).SetItem(3,new(3,3,200,5,"without revival",-1))};
+        if(chester)definition=definition with
+        {
+            DailyMissionRows=[ImmutableArray.Create(1,2,3,4,5,15)],
+            WeeklyMissionRows=[ImmutableArray.Create(23,24,25,26,27,35)],
+            Missions=definition.Missions.SetItem(15,new(15,1,200,52,"Chester daily",-1))
+                .SetItem(35,new(35,15,4500,52,"Chester weekly",-1))
+                .SetItem(67,new(67,80,2000,52,"Chester season",-1))
+        };
         f.Store.BindBattlePassDefinition(definition,()=>now);
         var refresh=LocalBattlePassMissionRules.PlanRefresh(f.Account,f.Assets,definition,now);
         using(var write=await f.Store.PrepareBattlePassMissionAsync(f.Account,f.Assets,refresh,default))
         {write.Commit();f.Account=write.ProposedAccount;f.Assets=write.ProposedAssets;}
         var room=new LocalDungeonRoom(0,0,100,[new(200,20,3)]);
-        var dungeon=new LocalDungeonDefinition(10,1,0,0,0,room){ResourceHash=new('A',64)};
-        var run=new LocalDungeonState(f.Account.OwnerGuid,f.Account.Epoch,f.Account.Selected!.Id,LocalDungeonPhase.Ready,0,[],dungeon)
+        var dungeon=new LocalDungeonDefinition(chester?100000176u:10u,1,0,0,0,room){ResourceHash=new('A',64)};
+        var run=new LocalDungeonState(f.Account.OwnerGuid,f.Account.Epoch,f.Account.Selected!.Id,LocalDungeonPhase.Ready,chester?184:0,[],dungeon)
             {RunId=Guid.NewGuid(),RewardLevel=22,InitializedRooms=ImmutableHashSet.Create(((byte)0,(byte)0))};
         ushort actor=LocalDungeonNavigation.ActorBase(run);
         var raw=new byte[74];BinaryPrimitives.WriteUInt32LittleEndian(raw,actor);BinaryPrimitives.WriteUInt16LittleEndian(raw.AsSpan(4),f.Account.Selected.Id);
@@ -57,6 +67,13 @@ internal static class BattlePassCombatProofTests
         }
         Check.True(run.DungeonCleared);Check.True(run.DeadActors.Contains(actor));
         foreach(int id in new[]{1,2,3})Check.Equal(1,f.Account.Premium.BattlePass.MissionState.Daily.Single(row=>row.Id==id).Progress);
+        if(chester)
+        {
+            var missions=f.Account.Premium.BattlePass.MissionState;
+            Check.Equal(1,missions.Daily.Single(r=>r.Id==15).Progress);
+            Check.Equal(1,missions.Weekly.Single(r=>r.Id==35).Progress);
+            Check.Equal(1,missions.Season.Single(r=>r.Id==67).Progress);
+        }
         string key=LocalDungeonCombatRules.DeathKey(run,room,actor);Check.Equal(f.Assets.Revision,f.Assets.Receipts[key].Revision);
         Check.True(LocalDungeonCombatRules.ReadCommittedDeath(f.Account,f.Assets,run,room,actor).DungeonCleared);
         var saved=f.Account.Premium.BattlePass;long revision=f.Assets.Revision;ulong experience=f.Account.Selected!.Gameplay.Progression.Experience;
@@ -65,6 +82,51 @@ internal static class BattlePassCombatProofTests
         await f.Reconnect(Guid.NewGuid());Check.Equal(saved,f.Account.Premium.BattlePass);
         Check.Equal(experience,f.Account.Selected!.Gameplay.Progression.Experience);Check.Equal(revision,f.Assets.Revision);
         Check.Equal(1,f.Assets.Receipts.Count(row=>row.Key==key));
+    }
+    private static Task Destinations()
+    {
+        var owner=Guid.NewGuid();
+        var c=new LocalCharacter(1,0,"destinations",0,100,0,0,new(ImmutableDictionary<string,long>.Empty),38,0,0,0,0,0,"")
+            {Gameplay=LocalGameplayProfile.Empty with {Initialized=true,Progression=LocalProgressionState.Empty with {Hp=100}}};
+        var account=new LocalAccountSnapshot("local",owner,1,LocalEntryPhase.TownReady,[c],c);
+        ImmutableArray<LocalBattlePassMissionEvent> Clear(uint id,int gate,bool revived=false,bool last=true)
+        {
+            var before=new LocalAssetsSnapshot(owner,1,1,1,[]);
+            var room=new LocalDungeonRoom(0,0,100000176,[new(200,100,3)]);
+            var def=new LocalDungeonDefinition(id,1,0,(byte)(last?0:1),0,room){ResourceHash=new('A',64)};
+            var run=new LocalDungeonState(owner,1,1,LocalDungeonPhase.Ready,gate,[],def)
+            {
+                RunId=Guid.NewGuid(),RewardLevel=100,RequestedDungeon=100000003,
+                InitializedRooms=ImmutableHashSet.Create(((byte)0,(byte)0))
+            };
+            if(revived)
+            {
+                string key=$"revive:{run.RunId:N}:1";
+                before=before with {Receipts=before.Receipts.Add(key,new(key,"existing","coin:-1;hp/mp:maximum",1))};
+            }
+            ushort actor=LocalDungeonNavigation.ActorBase(run);
+            var raw=new byte[74];BinaryPrimitives.WriteUInt32LittleEndian(raw,actor);
+            BinaryPrimitives.WriteUInt16LittleEndian(raw.AsSpan(4),c.Id);
+            var command=new LocalDungeonDeathCommand(actor,c.Id,raw.ToImmutableArray());
+            var nextRun=run with {DeadActors=run.DeadActors.Add(actor),ClearedRooms=run.ClearedRooms.Add((0,0)),DungeonCleared=last};
+            var death=LocalDungeonCombatRules.DeathKey(run,room,actor);
+            var input=LocalDungeonCombatRules.Input(account,run,room,actor,room.Monsters[0],command,new string('B',64),0);
+            var result=JsonSerializer.Serialize(new LocalDungeonDeathReceiptResult(actor,0,true,last,[room.MapId],
+                nextRun.ClearElapsedMilliseconds,[0,0,0,0]));
+            var next=before with {Receipts=before.Receipts.Add(death,new(death,input,result))};
+            return new LocalBattlePassCombatProof(run,nextRun,room,actor).Events(account,before,next);
+        }
+        foreach(uint id in LocalStormLaneRules.AllIds)
+            Check.True(Clear(id,182).SequenceEqual([new(1),new(2),new(5),new(8,Parameter:93)]));
+        foreach(uint id in new uint[]{100000151,100002511,100002512})
+            Check.True(Clear(id,182,true).SequenceEqual([new(1),new(2),new(8,Parameter:95)]));
+        for(uint id=100000176;id<=100000181;id++)
+            Check.True(Clear(id,184).SequenceEqual([new(1),new(2),new(5),new(52)]));
+        foreach(uint id in new uint[]{100000004,100000175,100000182,100000197,100000212})
+            Check.True(Clear(id,182).All(e=>e.EventType is not (8 or 52)));
+        Check.True(Clear(100000003,183).All(e=>e.EventType!=8));
+        Check.True(Clear(100000176,184,last:false).SequenceEqual([new(1),new(2)]));
+        return Task.CompletedTask;
     }
     private static Task Proof()
     {

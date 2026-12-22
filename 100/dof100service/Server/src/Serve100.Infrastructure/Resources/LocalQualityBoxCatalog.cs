@@ -99,7 +99,7 @@ public sealed class LocalQualityBoxCatalog:ILocalQualityBoxCatalog
         foreach(var name in script.Fields.Select(x=>x.Name).Distinct())_=script.Section(name);
         // Only one stackable in this exact PVF snapshot declares `[mythology kaleido]`.
         const string expectedHash="2E4B893E5C8CDB85E82894858B6B6A6CA5CA2745BF0212B99608790A00D03BC1";
-        if((hash!=expectedHash&&!MatchesAlternateSource(MythologySourceId,hash))
+        if((!MatchesAlternateSource(MythologySourceId,hash)&&!Serve100.Game.ResourcePins.Matches(hash,expectedHash,"quality-box#"+MythologySourceId))
             ||script.Section("stackable type")!="`[etc]` 0"||script.Section("action type")!="`[mythology kaleido]`"
             ||script.Section("check usable itemlevel")!="100 100"||script.Section("usable job")!="`[all]`"
             ||script.Section("attach type")!="`[account]`"||script.Section("minimum level")!="1"||script.Section("grade")!="1"
@@ -132,7 +132,7 @@ public sealed class LocalQualityBoxCatalog:ILocalQualityBoxCatalog
             490000155=>"C596EBAD08B4A69D39B805997BE12145223F2E463E4FA0CED7E49844F54968A8",_=>""};
         int materialCount=id switch {10150860=>5,10150861 or 10150903=>10,10150862=>15,10150863=>20,_=>0};
         string expectedMaterials=materialCount==0?"":$"15 {materialCount} 897 {materialCount}";
-        if(expectedHash.Length==0||(hash!=expectedHash&&!MatchesAlternateSource(id,hash))
+        if(expectedHash.Length==0||(!MatchesAlternateSource(id,hash)&&!Serve100.Game.ResourcePins.Matches(hash,expectedHash,"quality-box#"+id))
             ||script.Section("stackable type")!=(gold?"`[gold kaleido]` 0":"`[etc]` 0")||script.Section("usable job")!="`[all]`"||script.Section("minimum level")!="1"
             ||script.Section("attach type")!=(id==15||gold?"`[account]`":"`[trade]`")||script.Section("grade")!="1"
             ||script.Section("rarity")!=(LocalQualityBoxRules.RequiredRarity(id)??3).ToString(System.Globalization.CultureInfo.InvariantCulture)

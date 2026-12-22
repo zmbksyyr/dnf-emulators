@@ -23,7 +23,7 @@ public sealed partial class GmWebService
         "character.pvp-exp","character.pvp-rank","character.expertjob.view","character.expertjob",
         "character.wedding.view","character.wedding.edit","inventory.view","inventory.clear","market.view","inventory.delete","inventory.gold",
         "give.item","give.mail","give.equipment","give.stackable","give.categories","give.weiyang-catalog",
-        "give.weiyang-direct","give.title","give.creature-effect","character.creature-effect","mail.list","quest.list",
+        "give.weiyang-direct","give.talisman","give.title","give.creature-effect","character.creature-effect","mail.list","quest.list",
         "quest.edit","raid.progress","raid.quotas","drop.rates","drop.rates-save","drop.preview",
         "dungeon.difficulty-details","dungeon.unlock-view","event-center.view","event-center.pc-room",
         "event-center.pc-room-reset","event-center.activities","event-center.activities-reset",
@@ -38,7 +38,7 @@ public sealed partial class GmWebService
             foreach(var key in NativeCaps)map[key]=true;
             map["character.growtype"]=advancement;
             foreach(var key in new[]{"give.icon","give.avatar","give.creature",
-                "give.talisman","market.edit"})map[key]=false;
+                "market.edit"})map[key]=false;
         }
         return map.Select(pair=>(object)new{key=pair.Key,implemented=pair.Value,note=pair.Value?"":FullOnly}).ToArray();
     }

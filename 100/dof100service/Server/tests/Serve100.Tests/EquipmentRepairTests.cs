@@ -20,6 +20,7 @@ internal static class EquipmentRepairTests
         {if(character.Town!=town || character.Area!=0 || npc!=1)throw new InvalidDataException("Synthetic NPC absent");}
         public void RequireRepair(LocalCharacter character,uint sourceContext)
         {if(sourceContext!=ushort.MaxValue)throw new InvalidDataException("Synthetic repair-item source unsupported");RequireNpc(character,1);}
+        public bool IsRepairTool(LocalItemTemplate template)=>template.TemplateId is (10162253 or 10093456)&&template.ResourceHash==Hash;
         public LocalEquipmentRepairDefinition? FindRepair(uint id)
         {
             if(id is not (20 or 30))return null;
@@ -36,9 +37,14 @@ internal static class EquipmentRepairTests
         yield return("Equipment repair independent native23 fields and scalar-float cost rounding",WireAndCost);
         yield return("Equipment repair exact batch payment UID guards rollback poison plan and reconnect",Storage);
         yield return("Equipment repair real TCP23 and 217 single all replay rejection and SQL rollback",CommerceIntegrationTests.EquipmentRepairTcp);
+        yield return("Equipment repair tool TCP23 pays one coupon per damaged item and replays absolute rows",CommerceIntegrationTests.EquipmentRepairToolTcp);
+        yield return("Equipment repair Lost Land tool checks the loaded scene and commits worn durability with the voucher",LostLandTool);
     }
     public static IEnumerable<(string,Func<Task>)> FullCases()
-    {yield return("Equipment repair actual PVF rusty katana price grade durability rate and Linus menu",Actual);}
+    {
+        yield return("Equipment repair actual PVF rusty katana price grade durability rate and Linus menu",Actual);
+        yield return("Equipment repair tools actual PVF action place and hash",RepairToolResourceTests.Actual);
+    }
     private static Task WireAndCost()
     {
         var one=LocalEquipmentRepairPackets.Read(Convert.FromHexString("030C000100000000"));
@@ -148,6 +154,53 @@ internal static class EquipmentRepairTests
         Check.True(LocalItemRules.All(saved).All(old=>LocalItemRules.All(f.Assets).Any(row=>LocalItemRules.Same(old,row))));
         Check.Equal(1,f.Assets.Receipts.Count(pair=>pair.Key.StartsWith("equipment-repair:",StringComparison.Ordinal)));
         await Check.ThrowsAsync<LocalEntryLeaseException>(async()=>{using var write=await f.Store.PrepareEquipmentRepairAsync(retired,saved,saved,catalog,default);});
+    }
+    private static async Task LostLandTool()
+    {
+        var f=await QuestCinematicTests.Fixture.Create("repair-tool");
+        var ticket=new LocalItemTemplate(10093456,LocalItemKind.Stackable,65,120,ushort.MaxValue,100,0,1,ushort.MaxValue,Hash)
+            {PvfGiftItem=true};
+        var seed=LocalAssetMutations.PlanGrant(f.Account,f.Assets,new(Template(30),1,new(123,10)),new(ticket,1,new(0,0)));
+        using(var write=await f.Store.PrepareGameplayChangeAsync(f.Account,f.Assets,f.Account.Selected!,seed,default))
+        {write.Commit();f.Account=write.ProposedAccount;f.Assets=write.ProposedAssets;}
+        var worn=LocalItemRules.WithItems(f.Assets,f.Assets.Items.Select(row=>row.Template.TemplateId==30?row with {Location=3,Slot=14}:row));
+        using(var write=await f.Store.PrepareAssetsAsync(f.Account,f.Assets,worn,default))
+        {write.Commit();f.Account=write.ProposedAccount;f.Assets=write.ProposedAssets;}
+        var before=f.Assets;
+        var coupon=before.Items.Single(row=>row.Template.TemplateId==10093456);
+        var request=new LocalEquipmentRepairCommand(1,3,14,coupon.Slot,0,0);
+        var room=new LocalDungeonRoom(0,0,1,[]);
+        var run=new LocalDungeonState(f.Account.OwnerGuid,f.Account.Epoch,f.Account.Selected!.Id,LocalDungeonPhase.Ready,1,[],
+            new(4000,1,0,0,0,room){ResourceHash=Hash})
+            {RunId=Guid.NewGuid(),Room=room,InitializedRooms=ImmutableHashSet.Create(((byte)0,(byte)0))};
+        var executor=new LocalCommerceExecutor(f.Store,new Catalog(),new CommerceIntegrationTests.Items(),new FoundationExecutor());
+        async Task<LocalCommerceOutcome> Use(LocalDungeonState state,LocalEquipmentRepairCommand command)
+        {
+            var ctx=f.Context();
+            var snapshot=ctx.Snapshot with {Modules=ctx.Snapshot.Modules!.SetItem(typeof(LocalDungeonState),state)};
+            var effect=await executor.ExecuteAsync(command,ctx with {Snapshot=snapshot},default);
+            using var prepared=effect.Prepared;
+            return (LocalCommerceOutcome)(prepared?.Commit()??prepared?.Success??effect).Outcome!;
+        }
+        foreach(var state in new[]{LocalDungeonState.Empty,run with {Phase=LocalDungeonPhase.Loading},run with {InitializedRooms=[]},
+            run with {Definition=run.Definition! with {Id=4001}},run with {RunId=Guid.Empty}})
+            Check.Equal(LocalCommerceStatus.Rejected,(await Use(state,request)).Result);
+        foreach(var bad in new[]{request with {List=0,Slot=ushort.MaxValue},request with {Quick=1},request with {Npc=96}})
+            Check.Equal(LocalCommerceStatus.Rejected,(await Use(run,bad)).Result);
+        f.Sql("CREATE TRIGGER stop_repair BEFORE DELETE ON local_item_assets BEGIN SELECT RAISE(ABORT,'repair voucher rollback'); END");
+        Check.Equal(LocalCommerceStatus.PersistenceFailure,(await Use(run,request)).Result);
+        f.Sql("DROP TRIGGER stop_repair");
+        Check.True(LocalItemRules.SameAssets(before,await f.Store.ReadAssetsAsync(f.Account,default)));
+        var repaired=await Use(run,request);
+        Check.Equal(LocalCommerceStatus.EquipmentRepaired,repaired.Result);
+        await f.Reconnect(Guid.NewGuid());
+        Check.Equal(before.Gold,f.Assets.Gold);
+        var gear=f.Assets.Items.Single();
+        Check.Equal(before.Items.Single(row=>row.Location==3).InstanceId,gear.InstanceId);
+        Check.Equal((ushort)50,gear.Attributes.Durability);
+        var receipt=f.Assets.Receipts.Values.Single(row=>row.Key.StartsWith("equipment-repair:",StringComparison.Ordinal));
+        Check.Equal(new LocalRepairToolSource(coupon.InstanceId,10093456,run.RunId,4000),
+            JsonSerializer.Deserialize<LocalEquipmentRepairInput>(receipt.Input)!.Tool);
     }
     private static Task Actual()
     {

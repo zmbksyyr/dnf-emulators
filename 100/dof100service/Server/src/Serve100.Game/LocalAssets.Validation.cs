@@ -7,7 +7,8 @@ public static partial class LocalAssetsRules
     public static void ValidateGameplayPlan(LocalAccountSnapshot account,LocalAssetsSnapshot before,LocalCharacter character,LocalAssetsSnapshot next,
         ILocalCommerceCatalog? repairCatalog=null,ILocalEquipmentCraftCatalog? craftCatalog=null,ILocalItemTemplates? craftTemplates=null,
         LocalCashFreePurchaseProof? freePurchase=null,ILocalCommerceCatalog? freeCatalog=null,ILocalItemTemplates? freeTemplates=null,LocalSeriaExchangeProof? seriaPurchase=null,ILocalCommerceCatalog? seriaCatalog=null,LocalNpcPurchaseProof? npcPurchase=null,ILocalCommerceCatalog? npcCatalog=null,
-        ImmutableHashSet<Guid>? socketedAvatars=null,ImmutableHashSet<Guid>? socketedItems=null,LocalContractGrantProof? contractGrant=null)
+        ImmutableHashSet<Guid>? socketedAvatars=null,ImmutableHashSet<Guid>? socketedItems=null,LocalContractGrantProof? contractGrant=null,
+        Guid expertEnchanted=default)
     {
         LocalNpcPurchaseRules.RequireUnchanged(account,before,character,next,npcPurchase,seriaPurchase);
         if(npcPurchase is not null)LocalNpcPurchaseRules.Validate(account,before,character,next,npcPurchase,
@@ -114,6 +115,9 @@ public static partial class LocalAssetsRules
             else if(!original.TryGetValue(row.InstanceId,out var old)
                 || (!Frozen(old,row) && !(socketedItems is {} socketed && socketed.Contains(row.InstanceId)
                         && LocalEmblemRules.SameExceptEquipmentSockets(old,row))
+                    && !(row.InstanceId==expertEnchanted && row.Attributes.Enchantment!=0
+                        && Frozen(old,LocalEquipmentCraftRules.WithAttributes(row,row.Attributes with
+                            {Enchantment=old.Attributes.Enchantment,EnchantUpgradeCount=old.Attributes.EnchantUpgradeCount})))
                     && row.InstanceId!=unsealed && !repaired.Contains(row.InstanceId) && !crafted.Contains(row.InstanceId))
                 || oldReserved.Any(x=>x.InstanceId==row.InstanceId) && row.Count!=old.Count && !transferred.Contains(row.InstanceId))
                 throw new InvalidDataException("Gameplay mutation forges an identity or changes a frozen asset");

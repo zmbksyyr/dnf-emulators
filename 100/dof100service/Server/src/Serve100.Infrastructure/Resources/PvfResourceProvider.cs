@@ -17,7 +17,7 @@ public sealed partial class PvfResourceProvider : IResourceProvider
     // Bump only when a cached resource shape or parser semantic changes. Ordinary
     // server code edits must keep the prepared-resource cache reusable; binding it
     // to the rebuilt assembly MVID made every small fix re-read the whole PVF.
-    public const string PreparationFormat="pvf-prepared-20261220-1";
+    public const string PreparationFormat="pvf-prepared-20261222-2";
     private readonly object _gate = new();
     private readonly string _path;
     private readonly string? _clientProfilePath;
