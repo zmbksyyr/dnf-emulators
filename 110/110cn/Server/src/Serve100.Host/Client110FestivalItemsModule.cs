@@ -264,6 +264,9 @@ public static partial class Client110FestivalItemsModule
                 token);
         }
 
+        if (combinedEventIds.Contains(Client110DuskyEvent.Id) && character.Level >= 110)
+            await SendNoticeAsync(context, 2339, packet.Sequence, Client110DuskyEventModule.Notice(character.Gameplay.Dusky2666), token);
+
         var collectBoxBodies = BuildCollectBoxProjectionPackets(account, character, catalog, collectBoxes, now);
         for (int i = 0; i < collectBoxBodies.Count; i++)
         {
