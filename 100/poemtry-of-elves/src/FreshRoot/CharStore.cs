@@ -1910,6 +1910,7 @@ public sealed partial class CharStore
 		{
 			return questRange.Value;
 		}
+		if (QuestCollectionDrops.IsQuestStack(itemId)) return (177, 232);
 		// 其余可堆叠（设计图、消耗品、时装盒子等）默认 65-120。注意：符文/护石也会落到
 		// 这里，但 AddInventoryItem 在新放入前已先拦截（IsRune/IsTalisman -> 返回失败），
 		// 不会真的进消耗品栏；CategoryRange 保持全函数，是为了 GameServer 的背包内移动

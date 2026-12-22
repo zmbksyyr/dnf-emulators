@@ -56,7 +56,7 @@ public sealed partial class CharStore
             return tokens==0 ? CommitPremiumGift(expected,state,plan.Rewards) : null;
         return CommitCharacterState(expected,state,happyCredit:(int)tokens);
     }
-    private CharRow CommitCharacterState(CharRow expected,string state,int ceraCost=0,int? level=null,int happyCredit=0)
+    private CharRow CommitCharacterState(CharRow expected,string state,int ceraCost=0,int? level=null,int happyCredit=0,int ceraCredit=0)
     {
         var updated=expected with {StateJson=state,Level=level??expected.Level};
         if(PostgresUp)
@@ -65,7 +65,7 @@ public sealed partial class CharStore
             {
                 using var connection=new NpgsqlConnection(_cfg.ConnectionString);
                 ((DbConnection)(object)connection).Open();
-                using var tx=ceraCost>0 || happyCredit>0 ? connection.BeginTransaction() : null;
+                using var tx=ceraCost>0 || ceraCredit>0 || happyCredit>0 ? connection.BeginTransaction() : null;
                 using var command=new NpgsqlCommand("UPDATE characters SET state_json=@next, revision=revision+1 WHERE id=@id AND account_id=@account AND state_json=@previous",connection);
                 command.Parameters.AddWithValue("next",state);command.Parameters.AddWithValue("previous",expected.StateJson);
                 command.Parameters.AddWithValue("id",expected.Id);command.Parameters.AddWithValue("account",expected.AccountId);
@@ -74,6 +74,16 @@ public sealed partial class CharStore
                 if(tx!=null)
                 {
                     if(ceraCost>0)DebitInTransaction(connection,tx,expected.AccountId,ceraCost);
+                    if(ceraCredit>0)
+                    {
+                        using var credit = new NpgsqlCommand(
+                            "UPDATE accounts SET cera=cera+@amount WHERE id=@id AND cera BETWEEN 0 AND @limit",
+                            connection, tx);
+                        credit.Parameters.AddWithValue("amount", ceraCredit);
+                        credit.Parameters.AddWithValue("id", expected.AccountId);
+                        credit.Parameters.AddWithValue("limit", int.MaxValue-ceraCredit);
+                        if(credit.ExecuteNonQuery()!=1) return null;
+                    }
                     if(happyCredit>0)CreditHappyTokens(connection,tx,expected.AccountId,happyCredit);
                     tx.Commit();
                 }
@@ -89,12 +99,12 @@ public sealed partial class CharStore
         {
             int index=_file.Characters.FindIndex(c=>c.Id==expected.Id && c.AccountId==expected.AccountId && c.StateJson==expected.StateJson);
             if(index<0)return null;
-            int wallet = _file.AccountCera.GetValueOrDefault(expected.AccountId);
-            if(ceraCost<0 || wallet<ceraCost)return null;
+            bool hadWallet = _file.AccountCera.TryGetValue(expected.AccountId,out int wallet);
+            if(ceraCredit<0 || wallet>int.MaxValue-ceraCredit || ceraCost<0 || wallet<ceraCost)return null;
             bool hadTokens=_file.HappyTokens.TryGetValue(expected.AccountId,out int previousTokens);
             if(happyCredit<0 || previousTokens<0 || previousTokens>int.MaxValue-happyCredit)return null;
             if(happyCredit>0)_file.HappyTokens[expected.AccountId]=previousTokens+happyCredit;
-            if(ceraCost>0)_file.AccountCera[expected.AccountId]=wallet-ceraCost;
+            if(ceraCost>0 || ceraCredit>0)_file.AccountCera[expected.AccountId]=wallet-ceraCost+ceraCredit;
             _file.Characters[index]=updated;
             string temporary=_filePath+".gift-"+Guid.NewGuid().ToString("N")+".tmp";
             try
@@ -109,7 +119,11 @@ public sealed partial class CharStore
             catch(Exception ex)
             {
                 _file.Characters[index]=expected;
-                if(ceraCost>0)_file.AccountCera[expected.AccountId]=wallet;
+                if(ceraCost>0 || ceraCredit>0)
+                {
+                    if(hadWallet)_file.AccountCera[expected.AccountId]=wallet;
+                    else _file.AccountCera.Remove(expected.AccountId);
+                }
                 if(happyCredit>0)
                 {
                     if(hadTokens)_file.HappyTokens[expected.AccountId]=previousTokens;

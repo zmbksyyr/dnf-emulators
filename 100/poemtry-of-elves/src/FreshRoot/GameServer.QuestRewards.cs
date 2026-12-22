@@ -23,6 +23,9 @@ public sealed partial class GameServer
     {
         if (s.Selected == null || s.Account == null) return 0u;
         var (exp, gold, items) = QuestRewards.Resolve(s.Selected, questId, selection);
+        // Apply only to the table reward, before any level catch-up replaces it.
+        if (exp > 0 && s.Selected.Level < 100 && PremiumActive(s, PremiumContracts.GrowthType, DateTimeOffset.UtcNow.ToUnixTimeSeconds()))
+            exp = QuestGrowth.BoostExperience(exp);
         // These class-specific acts are missing from the general reward table.
         if(questId is >=12450 and <=12461 && IsBladeSongChar(s.Selected))
         {
