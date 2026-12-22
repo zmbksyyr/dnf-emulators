@@ -1,0 +1,154 @@
+using System.Buffers.Binary;
+using System.Collections.Immutable;
+using Serve100.Game;
+using Serve100.Protocol;
+using Fixture=Serve100.Tests.QuestCinematicTests.Fixture;
+
+namespace Serve100.Tests;
+
+internal static class LostLandChestTests
+{
+    public static IEnumerable<(string,Func<Task>)> Cases()
+    {
+        yield return("Lost Land chest C39 checks stamp capacity guardian and permanent bag grants across retries",Chests);
+        yield return("Lost Land chest full bag sends the entire roll to mail and claims it once",()=>Mail(false));
+        yield return("Lost Land chest full mailbox preserves rewards until space is available after reconnect",()=>Mail(true));
+    }
+    private static readonly DateTimeOffset Now=new(2026,12,22,12,0,0,TimeSpan.FromHours(8));
+    private static LocalItemTemplate Template(uint id)=>id is 100321908 or 100321909 or 100300143
+        ?new(id,LocalItemKind.Equipment,9,64,21,1,35,1,ushort.MaxValue,new('B',64)){WornSlotIsNative=true}
+        :new(id,LocalItemKind.Stackable,104,135,ushort.MaxValue,999,0,1,ushort.MaxValue,new('B',64));
+
+    private static LocalDungeonDeathCommand Chest(uint code,ushort stamp=77)
+    {
+        var bytes=new byte[74];BinaryPrimitives.WriteUInt32LittleEndian(bytes,code);
+        BinaryPrimitives.WriteUInt16LittleEndian(bytes.AsSpan(4),ushort.MaxValue);
+        bytes[37]=1;BinaryPrimitives.WriteUInt16LittleEndian(bytes.AsSpan(39),stamp);
+        var report=LocalDungeonPackets.ReadDeathReport(bytes);
+        return new(report.ActorKey,report.ReportedOwnerKey,report.CompleteBody);
+    }
+    private static async Task Write(Fixture f,LocalCharacter character,LocalAssetsSnapshot next,bool discard=false)
+    {
+        using var write=await f.Store.PrepareGameplayChangeAsync(f.Account,f.Assets,character,next,default);
+        LocalCommerceExecutor.ValidatePrepared(f.Account,f.Assets,character,next,write.ProposedAccount,write.ProposedAssets);
+        if(discard)return;
+        write.Commit();f.Account=write.ProposedAccount;f.Assets=write.ProposedAssets;
+    }
+    private static async Task<(Fixture,LocalLostLandRun)> Enter()
+    {
+        var f=await Fixture.Create("chest");
+        await f.Save(f.Account.Selected! with {Level=25});await f.Position(40,0,845,155);
+        var id=Guid.NewGuid();
+        var entry=LocalLostLandAdmission.PlanEntry(f.Account,f.Assets,id,Now,new(LocalChannelKind.Town,true),true);
+        await Write(f,f.Account.Selected!,entry);
+        var run=LocalLostLandAdmission.Open(f.Account,f.Assets,id);
+        return(f,run.Load(f.Account,run.Visit));
+    }
+    private static LocalLostLandRun Go(Fixture f,LocalLostLandRun run,uint target)
+    {
+        var reached=new HashSet<uint>{run.Room.MapId};
+        var queue=new Queue<LocalLostLandRun>();queue.Enqueue(run);
+        while(queue.TryDequeue(out var here))
+        {
+            if(here.Room.MapId==target)return here;
+            foreach(var exit in here.Exits)
+            {
+                if(!reached.Add(exit.MapId))continue;
+                var next=here.Move(f.Account,here.Visit,new(exit.X,exit.Y));
+                queue.Enqueue(next.Load(f.Account,next.Visit));
+            }
+        }
+        throw new InvalidDataException("Test chest unreachable");
+    }
+
+    private static async Task Chests()
+    {
+        var (f,run)=await Enter();
+        LocalLostLandChestPlan Open(LocalDungeonDeathCommand command)
+            =>LocalLostLandChest.Plan(f.Account,f.Assets,run,command,Template,Now);
+        var small=Chest(37224);
+        Check.Equal(37,LocalLostLandChest.TemplateIds.Count());
+        Check.Throws<InvalidDataException>(()=>Open(small));
+        run=Go(f,run,11214);
+        Check.Throws<InvalidDataException>(()=>Open(small with {ReportedOwnerKey=1}));
+        Check.Throws<InvalidDataException>(()=>Open(small with {CompleteBody=small.CompleteBody.SetItem(37,0)}));
+        Check.Throws<InvalidDataException>(()=>Open(small with {CompleteBody=small.CompleteBody.SetItem(18,1)}));
+        Check.Throws<InvalidDataException>(()=>Open(small with {ActorKey=37279}));
+        Check.Throws<InvalidDataException>(()=>LocalLostLandChest.Plan(f.Account,f.Assets,run,small,_=>null,Now));
+        var plan=Open(small);Check.True(!plan.Replay&&plan.MailId==0);
+        await Write(f,plan.Character,plan.Assets,discard:true);
+        Check.True(LocalItemRules.SameAssets(f.Assets,await f.Store.ReadAssetsAsync(f.Account,default)));
+        var retry=Open(small);Check.True(LocalItemRules.SameAssets(plan.Assets,retry.Assets));
+        // The random stamp is not a loot seed.
+        Check.Equal(plan.Assets.Receipts.Values.Single(r=>r.Revision==0).Result,
+            Open(Chest(37224,78)).Assets.Receipts.Values.Single(r=>r.Revision==0).Result);
+        await Write(f,retry.Character,retry.Assets);
+        var receipt=f.Assets.Receipts.Values.Single(row=>row.Revision==f.Assets.Revision);
+        Check.True(receipt.Grants.Sum(row=>(long)row.Granted) is >=1 and <=3);
+        run=Go(f,Go(f,run,11200),11214);
+        Check.True(Open(small).Replay);
+        var second=Open(Chest(37224,78));await Write(f,second.Character,second.Assets);
+        Check.True(Open(Chest(37224,78)).Replay);
+        Check.Throws<InvalidDataException>(()=>Open(Chest(37224,79)));
+        foreach(var (map,guardian,code) in new[]{(11251u,59812u,37271u),(11219u,69646u,37279u)})
+        {
+            run=Go(f,run,map);
+            Check.Throws<InvalidDataException>(()=>Open(Chest(code)));
+            run=run.Defeat(f.Account,run.Visit,run.Living.Single(pair=>pair.Value.Code==guardian).Key);
+            var guarded=Open(Chest(code));await Write(f,guarded.Character,guarded.Assets);
+            Check.True(Open(Chest(code)).Replay);
+            Check.Throws<InvalidDataException>(()=>Open(Chest(code,123)));
+            long count=f.Assets.Receipts.Values.Single(row=>row.Revision==f.Assets.Revision).Grants.Sum(row=>(long)row.Granted);
+            Check.True(code==37279?count is >=4 and <=6:count is >=1 and <=3);
+        }
+    }
+
+    private static async Task Mail(bool full)
+    {
+        var (f,run)=await Enter();
+        run=Go(f,run,11214);
+        var packed=LocalAssetMutations.PlanGrant(f.Account,f.Assets,new LocalAssetGrant(Template(90771),32*999,new(0,0)));
+        await Write(f,f.Account.Selected!,packed);
+        if(full)
+        {
+            var c=f.Account.Selected!;var box=c.Gameplay.Mailbox;
+            for(int i=0;i<100;i++)
+                box=LocalMailboxRules.Deliver(c.Id,box,"fixture-"+i,new("test","title","text",0,[]),1).Next;
+            await Write(f,c with {Gameplay=c.Gameplay with {Mailbox=box}},f.Assets);
+        }
+        var plan=LocalLostLandChest.Plan(f.Account,f.Assets,run,Chest(37224),Template,Now);
+        Check.Equal(full,plan.Queued);Check.Equal(!full,plan.MailId>0);
+        Check.True(plan.Assets.Items.All(i=>i.Template.TemplateId==90771));
+        await Write(f,plan.Character,plan.Assets,discard:true);
+        Check.Equal(full?100:0,(await f.Store.ReadLocalEntryAsync(f.Account.OwnerGuid,f.Account.Epoch,default)).Selected!.Gameplay.Mailbox.Mails.Length);
+        await Write(f,plan.Character,plan.Assets);
+        Check.True(LocalLostLandChest.Plan(f.Account,f.Assets,run,Chest(37224),Template,Now).Replay);
+        Check.True(f.Assets.Receipts.Values.Single(r=>r.Revision==f.Assets.Revision).Grants.IsEmpty);
+        await f.Reconnect(Guid.NewGuid());
+        if(full)
+        {
+            Check.True(LocalLostLandChest.RetryMail(f.Account,f.Assets,Now) is null);
+            var c=f.Account.Selected!;var box=c.Gameplay.Mailbox;
+            var freed=LocalMailboxRules.Change(box,[box.Mails[0].MailId],0);
+            await Write(f,c with {Gameplay=c.Gameplay with {Mailbox=freed}},f.Assets);
+            plan=LocalLostLandChest.RetryMail(f.Account,f.Assets,Now)!;
+            Check.True(plan.MailId>0&&!plan.Queued);
+            await Write(f,plan.Character,plan.Assets);
+        }
+        var mail=f.Account.Selected!.Gameplay.Mailbox.Mails.Single(m=>m.MailId==plan.MailId);
+        Check.True(mail.Attachments.Length is >=1 and <=3);
+        Check.True(mail.Attachments.All(a=>a.Asset.InstanceId!=Guid.Empty));
+        Check.True(LocalLostLandChest.RetryMail(f.Account,f.Assets,Now) is null);
+        var free=LocalAssetMutations.PlanChange(f.Account,f.Assets,
+            f.Assets.Items.Select(row=>new LocalAssetDebit(row.InstanceId,row.Count,row)).ToImmutableArray(),[],new());
+        await Write(f,f.Account.Selected!,free);
+        var ids=mail.Attachments.Select(a=>a.ClaimId).ToImmutableArray();
+        var (claim,assets)=LocalMailboxRules.ClaimIntoInventory(f.Account,f.Assets,ids);
+        var recipient=f.Account.Selected!;
+        await Write(f,recipient with {Gameplay=recipient.Gameplay with {Mailbox=claim.Mailbox}},assets);
+        Check.Equal(mail.Attachments.Sum(a=>(long)a.Asset.Count),f.Assets.Items.Sum(i=>(long)i.Count));
+        Check.Throws<InvalidDataException>(()=>LocalMailboxRules.ClaimIntoInventory(f.Account,f.Assets,ids));
+        await f.Reconnect(Guid.NewGuid());
+        Check.True(LocalLostLandChest.RetryMail(f.Account,f.Assets,Now) is null);
+    }
+}

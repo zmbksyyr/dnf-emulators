@@ -125,6 +125,11 @@ public sealed partial record LocalLostLandRun : IModuleState
             throw new LocalEntryLeaseException();
         if(!places.TryGetValue((command.X,command.Y),out var next)||!Connects(next.Room))
             throw new InvalidDataException("Lost Land destination has no available door or transfer");
+        return Enter(next);
+    }
+
+    private LocalLostLandRun Enter(LocalLostLandMap.Cell next)
+    {
         return this with
         {
             here=next,Visit=new(Visit.RunId,checked(Visit.Generation+1),next.Room.MapId),LoadedAt=null,
