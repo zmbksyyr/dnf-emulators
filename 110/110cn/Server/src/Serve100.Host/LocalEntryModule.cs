@@ -270,6 +270,7 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
             {MasteryLevel=growth.MasteryLevel,MasteryExperience=growth.MasteryExperience,
                 ExpertJob=c.Gameplay.ExpertJob?.Job??0,ExpertExperience=c.Gameplay.ExpertJob?.Experience??0,
                 BuffSkill=c.Gameplay.BuffRegistration is {Skill:>0} buff&&c.Gameplay.Skills.Any(s=>s.Id==buff.Skill&&s.Level>0)?buff.Skill:(ushort)0,
+                CloneTitleId=LocalTitleBookRules.Display(c,DateTimeOffset.UtcNow.ToUnixTimeSeconds()),
                 Worn=c.Worn.Select(LocalAssetsModule.EquipmentView).ToArray(),EquipmentSlotMask=(byte)(LocalEquipmentSlotRules.UnlockMask(c.Gameplay.Quests)|(c.Gameplay.AuraSkinUnlocked?8:0)|(c.Gameplay.PetSkinUnlocked?32:0)),
                 RenamePending=LocalCharacterRenameRules.State(c).Pending,PurchasedRename=LocalCharacterRenameRules.State(c).PendingSource==LocalCharacterRenameRules.PurchaseSource,
                 Guild=c.Gameplay.Guild is {} guild?new(guild.Id,guild.Name,guild.Mark):null,
@@ -490,6 +491,8 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                     command=new LocalRejectQuestCommand(LocalEntryPackets.ReadQuestAcceptRequest(packet.Body).QuestId);break;
                 default:throw new ProtocolException("Unregistered local entry opcode");
             }
+            var previousOptions=context.Client110Bridge && command is LocalSaveClient110GameOptionsCommand
+                ? context.Session.Snapshot.Get<LocalAccountSnapshot>() : null;
             bool deferredQuickChat=(command is LocalSaveGameOptionsCommand
                 &&context.Session.Snapshot.Get<LocalAccountSnapshot>() is {GameOptions.IsDefaultOrEmpty:true,QuickChat.HasSavedBlock:true})
                 ||(command is LocalSaveClient110GameOptionsCommand
@@ -655,6 +658,17 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                         &&state.Client110GameOptions.AsSpan().IndexOfAnyExcept((byte)0)>=0)
                         await Notice(Client110PreferencePackets.GameOptionsNoticeOpcode,Client110PreferencePackets.RestoreGameOptions(
                             state.Client110GameOptions.AsSpan(),state.QuickChat.First.AsSpan(),state.QuickChat.Second.AsSpan()));
+                    if(previousOptions?.Selected is {} prior && state.Selected is {} actor && prior.Id==actor.Id)
+                    {
+                        byte grow=actor.Gameplay.Progression.GrowType;
+                        byte flags=Client110PreferencePackets.GrowthEffectFlags(state.Client110GameOptions.AsSpan(),grow);
+                        if(flags!=Client110PreferencePackets.GrowthEffectFlags(previousOptions.Client110GameOptions.AsSpan(),grow))
+                        {
+                            byte[] body=Client110PreferencePackets.GrowthEffectNotice(actor.Id,flags);
+                            await Notice(Client110PreferencePackets.GrowthEffectNoticeOpcode,body);
+                            LocalTownAppearance.PublishGrowthEffect(context,actor.Id,body);
+                        }
+                    }
                     break;
                 case LocalEntryStatus.List:
                     await Roster();
@@ -763,7 +777,7 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                     if(context.Client110Bridge)
                     {
                         await Notice(Client110EntryPackets.CargoNoticeOpcode,Client110EntryPackets.EmptyCargo(2,8));
-                        await Notice(Client110EntryPackets.CargoNoticeOpcode,Client110EntryPackets.EmptyCargo(0x31,8));
+                        await Notice(Client110EntryPackets.CargoNoticeOpcode,Client110EntryPackets.EmptyCargo(0x31,LocalCashCargoRules.Client110ExtendedOpeningCapacity));
                         // 必须在 N124 (SceneCompleteOpcode, 客户端 0x144001550 -> 0x144002251) 之前送达，
                         // 否则客户端收到 N124 时 StoryDigestMgr[+0x8c] 仍为 0，必弹出「前情回顾」窗口并重发 C1438。
                         var selectedGameplay=state.Selected!.Gameplay;
@@ -875,6 +889,13 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                 await module.RestoreSavedSettingsAsync(context,state,packet.Sequence,token);
                 if(context.Client110Bridge)
                 {
+                    var now110=DateTimeOffset.UtcNow;
+                    if(state.Adventure.LastLoginDay!=LocalAradDailyRules.Day(now110))
+                    {
+                        var loginEffect=await context.Session.SubmitAsync(new LocalAdventureLoginCommand(now110),token);
+                        if(loginEffect.Outcome is LocalAdventureOutcome {Error:0} loginOutcome)
+                            state=loginOutcome.Account;
+                    }
                     if(module._adventureDirectory!=null)
                         await Notice(LocalAdventurePackets.NameNotice,LocalAdventurePackets.AccountName110(state.Adventure.Name));
                     await Client110AccountFlagModule.SynchronizeTown110Async(context,state,packet.Sequence,token,directory:module._adventureDirectory);

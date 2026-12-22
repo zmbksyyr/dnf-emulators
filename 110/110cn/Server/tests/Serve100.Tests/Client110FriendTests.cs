@@ -33,6 +33,7 @@ internal static partial class Client110FriendTests
         yield return ("110CN B10 social offline notice expires when the friend returns on the same connection", () => QueuedDepartureAsync(0));
         yield return ("110CN B10 social offline notice stays with the viewer's original selection", () => QueuedDepartureAsync(1));
         yield return ("110CN B10 social offline notice does not follow another character with the same friend", () => QueuedDepartureAsync(2));
+        yield return ("110CN account friend departure records last seen timestamp monotonically and notifies online friends", AccountFriendDepartureUpdatesLastSeenAsync);
     }
 
     private enum DeleteChange { Replaced, OtherPair, LegacyReplaced, Edited, Legacy }
@@ -616,5 +617,38 @@ internal static partial class Client110FriendTests
         public LocalAssetsSnapshot ProposedAssets => inner.ProposedAssets;
         public void Commit() => throw new LocalEntryPersistenceException("test commit", new IOException("Injected storage failure"));
         public void Dispose() => inner.Dispose();
+    }
+
+    private static async Task AccountFriendDepartureUpdatesLastSeenAsync()
+    {
+        var initial = Client110AccountFriendState.Empty with { Friends = [new Client110AccountFriendEntry("cloud:301", "AdvA", 0, "", 1000)] };
+        var updated = Client110AccountFriendRules.TouchFriendLastSeen(initial, "cloud:301", 2000);
+        Check.Equal(2000L, updated.Friends[0].LastSeenUnix);
+        // Never regresses timestamp
+        var older = Client110AccountFriendRules.TouchFriendLastSeen(updated, "cloud:301", 1500);
+        Check.Equal(2000L, older.Friends[0].LastSeenUnix);
+        // Non-matching account unchanged
+        var other = Client110AccountFriendRules.TouchFriendLastSeen(updated, "cloud:399", 3000);
+        Check.Equal(2000L, other.Friends[0].LastSeenUnix);
+
+        var store = new InMemoryClient110AccountFriendStore();
+        await using var sessionA = new GameSession(1, new SeedExecutor());
+        await using var sessionB = new GameSession(2, new SeedExecutor());
+        var charA = Character(1, "Alpha");
+        var charB = Character(2, "Beta");
+        var accA = new LocalAccountSnapshot("cloud:301", sessionA.Id, 1, LocalEntryPhase.TownReady, [charA], charA);
+        var accB = new LocalAccountSnapshot("cloud:302", sessionB.Id, 1, LocalEntryPhase.TownReady, [charB], charB);
+        await sessionA.SubmitAsync(new Seed(accA, new LocalAssetsSnapshot(sessionA.Id, 1, charA.Id, charA.Revision, [])));
+        await sessionB.SubmitAsync(new Seed(accB, new LocalAssetsSnapshot(sessionB.Id, 1, charB.Id, charB.Revision, [])));
+        var ctxB = Context(sessionB, out var framesB);
+        await store.MutatePairAsync(new(accA, static () => true), accB.Account,
+            (a, b) => (a with { Friends = [new(accB.Account, "AdvB", 0, "", 1000)] }, initial), default);
+
+        await Client110AccountFriendModule.RecordDepartureAsync(
+            store, accA, sessionA.Id, () => [ctxB], CancellationToken.None, nowUnixOverride: 5000);
+
+        var savedB = await store.ReadAsync("cloud:302", CancellationToken.None);
+        Check.Equal(5000L, savedB.Friends[0].LastSeenUnix);
+        Check.True(framesB.Any(f => f.Class == 0 && f.Opcode == Client110AccountFriendPackets.FriendInfoNoticeOpcode));
     }
 }

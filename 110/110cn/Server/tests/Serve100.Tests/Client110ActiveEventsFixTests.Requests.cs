@@ -82,6 +82,10 @@ internal static partial class Client110ActiveEventsFixTests
         public Task<(string Account, string AdventureName)?> FindByAdventureNameAsync(string name, CancellationToken token)
             => inner.FindByAdventureNameAsync(name, token);
 
+        public Task<Client110AccountFriendState> TouchLastSeenAsync(
+            string account, string departed, Guid friendshipId, long nowUnix, CancellationToken token)
+            => inner.TouchLastSeenAsync(account, departed, friendshipId, nowUnix, token);
+
         public async Task<Client110AccountFriendState> MutateSingleAsync(Client110AccountFriendWriter account,
             Func<Client110AccountFriendState, Client110AccountFriendState> mutate, CancellationToken token)
         {
