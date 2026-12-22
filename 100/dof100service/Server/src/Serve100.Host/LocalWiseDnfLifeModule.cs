@@ -40,6 +40,9 @@ public static class LocalWiseDnfLifeModule
         var outcome=await Submit(context.Session,request,token);
         bool rejected=outcome is {Result:LocalWiseDnfLifeStatus.Rejected};
         await Send(1,1873,rejected?[0,1,0,0,0,0,0,0]:accepted);
+        if(rejected&&request.Action==LocalWiseDnfLifeAction.SelectBuff&&request.First is >0 and <=LocalWiseDnfLifeRules.Buffs)
+            await Send(0,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(request.First==LocalWiseDnfLifeRules.SetBuff
+                ?"“获得指定套装”增益次数不足。套装选择已保存，在畅玩探索领取第 6 级奖励后即可使用。":"该增益次数不足，请先在畅玩探索领取等级奖励。"));
         if(outcome is {BeforeAssets:{} before,Assets:{} after})
             foreach(var (opcode,body) in LocalActivityNotices.Rewards(before,after))await Send(0,opcode,body);
         if(outcome?.State.Version.Length>0)
@@ -47,6 +50,13 @@ public static class LocalWiseDnfLifeModule
         return new(rejected?"NativeLoginQueryRejected":"NativeLoginQueryAccepted",$"op=1873; action={request.Action}; {outcome?.Reason}");
         ValueTask Send(byte cls,ushort opcode,byte[] body)
             =>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,cls,opcode,packet.Sequence,body),token);
+    }
+    /// <summary>进图扣了增益次数后，把剩余次数刷给客户端。</summary>
+    public static async ValueTask ProjectAsync(RouteContext context,ushort sequence,CancellationToken token)
+    {
+        if(await Submit(context.Session,new(LocalWiseDnfLifeAction.Refresh,0,0),token) is {Reason:null} outcome)
+            await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,2035,sequence,
+                State(outcome.State,checked((uint)DateTimeOffset.UtcNow.ToUnixTimeSeconds()))),token);
     }
     // 没有接活动存档的宿主（旧测试）不认识该命令。
     private static async Task<LocalWiseDnfLifeOutcome?> Submit(GameSession session,LocalWiseDnfLifeRequest request,CancellationToken token)

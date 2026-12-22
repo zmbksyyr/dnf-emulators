@@ -10,8 +10,8 @@ t.progressIssue=action=>{
     if(status.busy)return "正在处理其他操作。";
     if(gmLegacyMode()&&townActions.has(action))return character.online?"":"请用该角色进入城镇，刷新角色状态后再操作。";
     if(action==="grow"&&window.GmLastStatus?.nativeEditing===true)
-        return context.getCharacters().some(row=>row.online)?"转职或觉醒前，请让所有账号退出游戏，包括选角界面。":"";
-    return character.accountOnline?"此账号有角色在游戏中，请先返回选角或退出游戏。":"";
+        return "";
+    return "";
 };
 function u(){
     document.querySelectorAll("[data-progress-action]").forEach(button=>{

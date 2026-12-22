@@ -126,3 +126,17 @@ $id = '31570003-' + ([guid]::NewGuid().ToString().Substring(9))
 仓库可读取个人仓库、账号金库和两侧金币。写入经 `POST /api/characters/{id}/cargo/{action}` 进入 `LocalGmCargoCommand`，整个账号须离线或处于选角界面。`capacity` 按本服档位免费扩容，`sort` 整理指定仓库，`move` 在账号金库内移动或与背包、个人仓库之间转移物品，`gold` 在角色钱包与金库之间存取已有金币。请求携带 `requestId` 和对应容器版本，跨容器转移及存取金币还需角色版本。角色和账号状态在同一事务复验，发生变更时记录 `gm-cargo:{operationId}` 收据。重复请求须使用相同编号和输入。
 
 礼盒内容经 `GET /api/items/{id}/package` 读取本服目录，页面展示固定、随机和自选组成。其他模式的操作范围见上文。网页操作在游戏客户端中的实际显示需另行确认。
+
+### 赠送、通关记录与掉落预览
+
+`GmOperationsStore` 在玩家库中用 `CREATE TABLE IF NOT EXISTS` 维护赠送活动、领取记录、通关记录和名单，不改动存档版本。`LocalGmOperatorService.Events` 每 2 秒检查城镇中的在线角色，先占用领取名额，再把 `LocalGiftMailCommand` 提交到该角色的会话队列。邮件编号由活动和领取范围固定生成，中断后重试不会重发。
+
+`GameSession.Published` 在通关状态首次提交，或打死过怪但未通关就离开该局时通知队列，由后台写记录并用 N118 模式 11（世界喇叭）播报，不占用游戏会话。通关用时取 `ClearElapsedMilliseconds`，放弃用时从 `StartedAtTimestamp` 算到离开。可续局的黑鸦之境和次元回廊保留进度时不算放弃；教学、命运和遗忘之地没有普通通关标记，也不算。直接断线不会触发。同队同一局由 `LocalPartyRunLog` 合成一条，名单取第一次有人离开或通关时的完整队伍。喇叭发送人用角色不会占用的编号，避免客户端扣除接收者自己的喇叭。
+
+接口：`/api/gifts`、`/api/gifts/{id}/delete`、`/api/gifts/{id}/claims`、`/api/clears`、`/api/clears/settings`、`/api/clears/delete`、`/api/drops/dungeons`、`/api/drops/dungeons/{id}/monsters`、`/api/drops/dungeons/{id}/items`、`/api/resources?ids=`。写请求沿用同源和 `X-GM-Request` 检查。
+
+### 倍率与次数
+
+「倍率设置」由 `LocalPlayPolicyStore` 读出，存入 `LocalPlayPolicy.Current`，保存后立即替换。普通装备、世界掉落、史诗和神话倍率在开局时固定到该局；疲劳、入场材料和入场次数在扣除时读取。史诗和神话倍率只作用于智慧的引导。不限次数适用于魔界裂缝、黑鸦之境、流放者山脉和洞察之眼。
+
+「攻坚与周常」由 `LocalEntryQuotas` 直接读取角色凭证，与副本判断次数用同一份数据。重置时，魔界大战、黑鸦、流放和洞察之眼补恢复凭证；攻坚、魔界裂缝和每日特奖删除本周期计数。在线角色须在城镇，且没有正在进行的攻坚或周常。洞察之眼只恢复入场，不恢复本周特奖。

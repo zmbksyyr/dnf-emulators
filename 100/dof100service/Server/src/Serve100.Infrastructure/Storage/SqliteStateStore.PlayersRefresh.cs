@@ -169,7 +169,8 @@ public sealed partial class SqliteStateStore
         }
     }
 
-    private async Task RefreshPlayersAsync(SqliteConnection db,SqliteTransaction tx,bool first,CancellationToken token)
+    private async Task RefreshPlayersAsync(SqliteConnection db,SqliteTransaction tx,bool first,CancellationToken token,
+        bool edited=false,string? live=null)
     {
         var sql=new Db(db,tx);
         var accounts=sql.Read("SELECT id,name FROM account ORDER BY id",r=>(Uid:r.GetInt64(0),Name:r.GetString(1)));
@@ -196,6 +197,8 @@ public sealed partial class SqliteStateStore
         {
             token.ThrowIfCancellationRequested();
             using var scope=LocalAccountContext.Use(key);
+            // GM 编辑只重读被改到的账号：其他账号的在线会话不受影响。
+            if(edited&&!missing&&!EditedAccount(sql,uid))continue;
             if(missing)local.Execute("INSERT INTO local_entry_accounts(account,phase) VALUES(@p0,5)",key);
             // Imported roles predate this store's first login. Give their offline GM
             // fence a real initial epoch without granting ownership of a game session.
@@ -208,7 +211,11 @@ public sealed partial class SqliteStateStore
                 var refresh=new PlayerRefresh(uid,key,first||missing,sql);
                 var warnings=new List<string>();
                 await ReadNativeRowsAsync(db,tx,db,tx,_playersRoot!,warnings,token,refresh);
-                if(pending&&!first)
+                if(edited&&key==live)
+                    local.Execute("UPDATE local_entry_accounts SET asset_revision=asset_revision+1 WHERE account=@p0",key);
+                else if(edited&&local.Value("SELECT owner FROM local_entry_accounts WHERE account=@p0",key) is string)
+                    throw new InvalidDataException("改动还涉及另一个在线账号，请先选择那个账号的角色再改。");
+                else if(pending&&!first)
                     local.Execute("""
                         UPDATE local_entry_accounts SET epoch=epoch+1,owner=NULL,phase=5,selected_id=NULL,
                           asset_revision=asset_revision+1 WHERE account=@p0
@@ -225,6 +232,14 @@ public sealed partial class SqliteStateStore
         if(sql.Value("PRAGMA foreign_key_check")!=null)throw new InvalidDataException("扩展存档外键校验失败。");
         if(pending)sql.Execute("DELETE FROM s9a1_pending");
     }
+
+    private static bool EditedAccount(Db sql,long uid)=>sql.Value("""
+        SELECT 1 FROM s9a1_pending WHERE CASE
+          WHEN domain IN ('native_cash_wallet','native_cash_points','native_account_vault','native_account_common_item',
+            'native_account_vault_item','native_crystal_warehouse','native_soul_warehouse') THEN id=@p0
+          WHEN domain='native_item_daily' AND id=@p0 THEN 1
+          ELSE id IN (SELECT id FROM character WHERE account_id=@p0) END LIMIT 1
+        """,uid)!=null;
 
     private static void RemoveDeletedPlayers(Db sql,Db local)
     {

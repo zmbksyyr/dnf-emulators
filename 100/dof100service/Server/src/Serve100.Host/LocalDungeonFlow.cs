@@ -76,7 +76,10 @@ internal static class LocalDungeonFlow
                 await Notice(27,LocalDungeonPackets.SelectorPreparation47());
                 if(outcome.RequiredEntryTickets>0)await MissingWisdomTickets();break;
             case LocalDungeonStatus.EntryStarted:
-                await SendEntryAsync(outcome,context,packet.Sequence,true,token);break;
+                await SendEntryAsync(outcome,context,packet.Sequence,true,token);
+                if(outcome.Run.Definition?.WisdomReward is {EpicSet:not 0})
+                    await LocalWiseDnfLifeModule.ProjectAsync(context,packet.Sequence,token);
+                break;
             case LocalDungeonStatus.EntryResumed:
                 // NPC continuation sends C15/C16 directly from the town scene;
                 // unlike the normal selector, it has not activated scene2.

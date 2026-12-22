@@ -254,7 +254,7 @@ internal static class EvildomWarTests
             LocalDungeonDefinition Node(uint id)
             {
                 var room=new LocalDungeonRoom(0,0,900+id,[new(11,95,3)]);
-                return new LocalDungeonDefinition(id,95,0,0,0,room){Rooms=[room],ResourceHash=new('A',64),EntryFatigueCost=0,RoomFatigueCost=0};
+                return new LocalDungeonDefinition(id,95,0,0,0,room){Rooms=[room],ResourceHash=new('A',64),EntryFatigueCost=0,RoomFatigueCost=0,DedicatedDropsOnly=true};
             }
             var mode=new LocalEvildomWarMode(6,1,95,[Node(100002670),Node(100002671),Node(100002672),Node(100002673),Node(100002674)],Node(100002675)){HiddenRate=hiddenRate};
             Mode=mode;
@@ -298,7 +298,8 @@ internal static class EvildomWarTests
         Check.Equal("Entered",(await f.Submit(new LocalEvildomWarEnterCommand(f.Mode.Hidden.Id))).Status);
         Check.Equal(f.Mode.Hidden,f.Run!.Definition);
         f.Clear();await f.Submit(new LocalEvildomWarClearedCommand());f.Exit();
-        await f.Submit(new LocalEvildomWarCloseCommand());await f.Submit(new LocalEvildomWarStartCommand());
+        await f.Submit(new LocalEvildomWarCloseCommand());
+        await f.Submit(new LocalEvildomWarCreateCommand(6,1));await f.Submit(new LocalEvildomWarStartCommand());
         Check.True(f.State!.Nodes.All(n=>n.Dungeon!=f.Mode.Hidden.Id));
     }
 
@@ -389,6 +390,10 @@ internal static class EvildomWarTests
         var closed=await f.Submit(new LocalEvildomWarCloseCommand());
         Check.Equal("Closed",closed.Status);Check.Equal(LocalEvildomWarPhase.Recruiting,f.State!.Phase);
         Check.True(f.State!.Nodes.All(n=>!n.Cleared));
+        // 通关回城后队伍已解散：不能直接再开始，重新建队后可以。
+        Check.Equal("NoParty",(await f.Submit(new LocalEvildomWarStartCommand())).Reason);
+        Check.Equal("Created",(await f.Submit(new LocalEvildomWarCreateCommand(6,1))).Status);
+        Check.Equal("Started",(await f.Submit(new LocalEvildomWarStartCommand())).Status);
     }
 
     private static async Task FinalSealed()

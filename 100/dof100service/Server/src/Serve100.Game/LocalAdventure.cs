@@ -31,7 +31,7 @@ public sealed record LocalAdventureProfile(string Name,uint Created,long Experie
     {
         uint since=account.Characters.Select(c=>c.Created).DefaultIfEmpty().Min();
         var date=DateTimeOffset.FromUnixTimeSeconds(since).ToOffset(TimeSpan.FromHours(8));
-        return new("本地冒险团",since==0?0u:(uint)(date.Year*10000+date.Month*100+date.Day),0,0,new());
+        return new(LocalAdventureName.Placeholder,since==0?0u:(uint)(date.Year*10000+date.Month*100+date.Day),0,0,new());
     }
 }
 
@@ -39,6 +39,10 @@ public interface ILocalAdventureStore
 {
     /// <summary>登录时把连续登录、骁勇结晶累计和当日远征属性写回远征文档；没有变化时不写。</summary>
     Task<bool> ObserveAdventureAsync(LocalAccountSnapshot account,DateTimeOffset now,CancellationToken token)=>Task.FromResult(false);
+    /// <summary>名单阶段读取，不要求已选角色；没有原生存档时返回 null。</summary>
+    Task<LocalAdventureProfile?> ReadAdventureRosterAsync(LocalAccountSnapshot account,CancellationToken token)=>Task.FromResult<LocalAdventureProfile?>(null);
+    /// <summary>登记冒险团名称；preview 只检查。已命名的账号只接受原名。</summary>
+    Task<bool> NameAdventureAsync(LocalAccountSnapshot account,string name,bool preview,DateTimeOffset now,CancellationToken token)=>Task.FromResult(false);
     Task<LocalAdventureProgress?> ReadAdventureProgressAsync(LocalAccountSnapshot account,CancellationToken token);
     Task<(LocalAdventureProfile Profile,LocalAssetsSnapshot? Assets)> ReadAdventureAsync(LocalAccountSnapshot account,
         bool inventory,CancellationToken token);
@@ -111,6 +115,23 @@ public sealed class LocalAdventureExecutor(ILocalAdventureStore store,LocalMerce
 {
     public async ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
     {
+        if(command is LocalAdventureNameCommand naming)
+        {
+            var owner=context.Snapshot.Get<LocalAccountSnapshot>();
+            if(owner is null||!LocalEntryRules.Owns(owner,context.SessionId))
+                return new("LocalAdventureName",new LocalAdventureNameOutcome(false,owner??LocalAccountSnapshot.Empty(context.SessionId),null));
+            bool accepted=true;
+            LocalAdventureNamePending? pending=null;
+            if(naming.Name is {} name)
+            {
+                accepted=LocalAdventureName.Valid(name)
+                    &&(!naming.Confirm||context.Snapshot.Get<LocalAdventureNamePending>()?.Name==name)
+                    &&await store.NameAdventureAsync(owner,name,!naming.Confirm,clock?.Invoke()??DateTimeOffset.UtcNow,token);
+                pending=new(accepted&&!naming.Confirm?name:null);
+            }
+            return new("LocalAdventureName",new LocalAdventureNameOutcome(accepted,owner,
+                await store.ReadAdventureRosterAsync(owner,token),pending));
+        }
         if(command is not (LocalAdventureCommand or LocalAdventureProgressCommand))return await inner.ExecuteAsync(command,context,token);
         var account=context.Snapshot.Get<LocalAccountSnapshot>()??LocalAccountSnapshot.Empty(context.SessionId);
         CommandEffect Reject(string reason)=>new("LocalAdventure",new LocalAdventureOutcome(false,account,Reason:reason));

@@ -22,6 +22,8 @@ public static class LocalActivityFacts
 {
     /// <summary>通关一次副本，带副本号。不是 PVF 的 [type] 编号，每次通关只产生一条。</summary>
     public const byte DungeonClear=200;
+    /// <summary>带着“获得指定套装”增益进了一次智慧的引导，扣一次增益。</summary>
+    public const byte EpicSetUsed=201;
     // 智慧的引导、裂缝注视者、终末的引导、暗黑神殿、痛苦地下室、黑鸦之境普通地下城。
     private static readonly ImmutableHashSet<uint> EpicDungeons=[100000151,100002511,100002512,100000178,100000179,100000180,100000181,
         100000522,100000523,100000524,100000525];
@@ -44,7 +46,11 @@ public static class LocalActivityFacts
         foreach(var (key,receipt) in after.Receipts)
         {
             if(before.Receipts.ContainsKey(key))continue;
-            if(key.StartsWith("dungeon-death:",StringComparison.Ordinal))
+            if(key.StartsWith("wisdom-entry:",StringComparison.Ordinal))
+            {
+                if(Read<LocalWisdomEntryInput>(receipt.Input) is {Reward.EpicSet:not 0})facts.Add(new(EpicSetUsed));
+            }
+            else if(key.StartsWith("dungeon-death:",StringComparison.Ordinal))
             {
                 if(Read<LocalDungeonDeathReceiptInput>(receipt.Input) is not {Dummy:false} death)continue;
                 if(Recommended(death.Dungeon))facts.Add(new(8));

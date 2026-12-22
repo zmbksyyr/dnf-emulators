@@ -39,7 +39,7 @@ public sealed partial class SqliteStateStore : ILocalBlackCrowEliteStore
         {
             using var db=await OpenAssetsDatabase(token);
             if(db is not NativeStorageSql.PlayersConnection)return false;
-            using var tx=db.BeginTransaction();
+            using var tx=await db.BeginWriteAsync(token);
             var current=await ReadLocalSnapshot(db,tx,token);
             FenceAssets(current,account);
             if(challenge==Guid.Empty||team.Members.Length is <1 or >3||team.Owner!=current.Selected?.Id)return false;
@@ -65,7 +65,7 @@ public sealed partial class SqliteStateStore : ILocalBlackCrowEliteStore
             }
             if(changed)WriteAdventureDoc(sql,uid,EliteDeploymentDomain,JsonSerializer.Serialize(deployment));
             token.ThrowIfCancellationRequested();
-            tx.Commit();
+            tx.CommitWrite();
             return true;
         }
         catch(SqliteException ex){throw new LocalEntryPersistenceException("BlackCrowDeployment",ex);}

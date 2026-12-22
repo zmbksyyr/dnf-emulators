@@ -180,14 +180,14 @@ public sealed partial class LocalOculusExecutor(ILocalEntryStore store,ILocalOcu
                     LocalAssetsRules.Validate(assets,account);
                     var counts=LocalOculusEntryRules.Read(assets,now);
                     LocalOculusGuideBindingRules.EnsureCanEnter(assets,party.Mode,counts.Week);
-                    if(counts.DailyUsed>=mode.Rules.DailyEntryLimit||counts.WeeklyUsed>=mode.Rules.WeeklyEntryLimit)
+                    if(LocalOculusEntryRules.Exhausted(counts,mode))
                         return Reject("Oculus shared daily or weekly entry limit is exhausted");
                 }
                 catch(InvalidDataException error){return Reject(error.Message);}
                 // This read only gates the animation. Admission still rechecks
                 // the durable ledger and charges in its existing transaction.
                 var progression=LocalProgressionRules.RefreshFatigue(character.Gameplay.Progression,now);
-                if(progression.Fatigue<mode.Rules.NeedFatigue)return Reject("Insufficient fatigue for Oculus entry");
+                if(progression.Fatigue<LocalPlayPolicy.Current.FatigueCost(mode.Rules.NeedFatigue))return Reject("Insufficient fatigue for Oculus entry");
                 return Result(LocalOculusStatus.StartArmed,party with {Phase=LocalOculusPhase.Starting,
                     ArmedAtTimestamp=_time.GetTimestamp()},true);
             case LocalOculusFailCommand:

@@ -41,8 +41,8 @@ public static class LocalFatePackets
         uint action=BinaryPrimitives.ReadUInt32LittleEndian(body[4..]);
         int width=action switch
         {
-            0 or 1 or 8 or 10=>12,
-            3 or 5 or 7 or 9 or 11=>16,
+            0 or 1 or 8 or 10 or 11=>12,
+            3 or 5 or 7 or 9=>16,
             2 or 4 or 6=>20,
             _=>throw new ProtocolException("Unknown event 4170 action")
         };
@@ -53,12 +53,15 @@ public static class LocalFatePackets
     /// <summary>Success echo used by channel switching (action 0/1/8) and the two
     /// native activity actions. The first byte is the result; event and action
     /// follow little-endian, then alignment zeros.</summary>
-    public static byte[] Event4170Success(uint kind)
+    /// <remarks>动作 11（熔炉合成）在偏移 9、13 带制作出的物品和数量，客户端据此显示结果。</remarks>
+    public static byte[] Event4170Success(uint kind,uint item=0,uint count=0)
     {
         var ack=new byte[48];
         ack[0]=1;
         BinaryPrimitives.WriteUInt32LittleEndian(ack.AsSpan(1),4170);
         BinaryPrimitives.WriteUInt32LittleEndian(ack.AsSpan(5),kind);
+        BinaryPrimitives.WriteUInt32LittleEndian(ack.AsSpan(9),item);
+        BinaryPrimitives.WriteUInt32LittleEndian(ack.AsSpan(13),count);
         return ack;
     }
     public static byte[] Event4170Reply(uint kind)

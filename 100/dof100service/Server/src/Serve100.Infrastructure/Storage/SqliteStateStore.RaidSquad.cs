@@ -25,7 +25,7 @@ public sealed partial class SqliteStateStore : ILocalRaidSquadStore
             FenceAssets(current,account);
             var sql=new Db(db,tx);
             var squads=ParseSquads(AdventureDocument.Parse(AdventureDoc(sql,AdventureUid(sql,current.Account),RaidSquadDomain)));
-            tx.Commit();
+            tx.CommitWrite();
             return squads;
         }
         catch(SqliteException ex){throw new LocalEntryPersistenceException("RaidSquadQuery",ex);}
@@ -39,7 +39,7 @@ public sealed partial class SqliteStateStore : ILocalRaidSquadStore
         {
             using var db=await OpenAssetsDatabase(token);
             if(db is not NativeStorageSql.PlayersConnection)return null;
-            using var tx=db.BeginTransaction();
+            using var tx=await db.BeginWriteAsync(token);
             var current=await ReadLocalSnapshot(db,tx,token);
             FenceAssets(current,account);
             var sql=new Db(db,tx);
@@ -64,7 +64,7 @@ public sealed partial class SqliteStateStore : ILocalRaidSquadStore
                 new JsonObject{["Lease"]=current.OwnerGuid.ToString("N"),["Frame"]=frame}.ToJsonString(),DateTimeOffset.UtcNow.ToString("O"));
             var squads=ParseSquads(doc);
             token.ThrowIfCancellationRequested();
-            tx.Commit();
+            tx.CommitWrite();
             return squads;
         }
         catch(SqliteException ex){throw new LocalEntryPersistenceException("RaidSquadSave",ex);}

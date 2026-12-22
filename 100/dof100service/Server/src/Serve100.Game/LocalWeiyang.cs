@@ -258,7 +258,7 @@ public sealed class LocalWeiyangExecutor(ILocalWeiyangStore store,LocalWeiyangRu
             }
             var now=DateTimeOffset.UtcNow;
             var progress=LocalProgressionRules.RefreshFatigue(character.Gameplay.Progression,now);
-            if(progress.Fatigue==0)return Reject("Fatigue",8);
+            if(progress.Fatigue==0&&LocalPlayPolicy.Current.Fatigue!=0)return Reject("Fatigue",8);
             uint seed=BitConverter.ToUInt32(RandomNumberGenerator.GetBytes(4));
             var definition=rules.Freeze(seed,ticket);
             var actors=(context.Snapshot.Get<LocalDungeonActorSpace>()??new(context.SessionId)).Reserve(context.SessionId,definition);

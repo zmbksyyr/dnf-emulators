@@ -138,7 +138,7 @@ internal static class FateHostTests
             Check.Equal(1u,BinaryPrimitives.ReadUInt32LittleEndian(frames[0].Body.AsSpan(8)));
             Check.Equal(5u,BinaryPrimitives.ReadUInt32LittleEndian(frames[0].Body.AsSpan(16)));
             Check.Bytes([1,0x4A,0x10,0,0,2,..new byte[42]],frames[3].Body);
-            foreach(var (action,width) in new (uint,int)[]{(0,12),(1,12),(2,20),(3,16),(4,20),(5,16),(6,20),(7,16),(8,12),(9,16),(10,12),(11,16)})
+            foreach(var (action,width) in new (uint,int)[]{(0,12),(1,12),(2,20),(3,16),(4,20),(5,16),(6,20),(7,16),(8,12),(9,16),(10,12),(11,12)})
             {
                 byte[] input=new byte[width];BinaryPrimitives.WriteUInt32LittleEndian(input,4170);
                 BinaryPrimitives.WriteUInt32LittleEndian(input.AsSpan(4),action);

@@ -72,38 +72,38 @@ internal static partial class WisdomTests
             Check.True(!before.Receipts.ContainsKey(LocalDungeonSettlementRules.ResultKey(run)));
             await LocalEntryTests.Send(socket,69,[],14);Check.Bytes([1],(await LocalEntryTests.ReadExpected(socket,1,69,14)).Body);
             await LocalEntryTests.Send(socket,70,[],15);Check.Equal(17,(await LocalEntryTests.ReadExpected(socket,1,70,15)).Body.Length);
+            // 剩 17 个引导石不够再打一局：菜单只留离开，硬按也只拒绝，不断线。
+            Check.Bytes([1],(await LocalEntryTests.ReadExpected(socket,0,261,15)).Body);
+            if(exitOption==0)
+            {
+                foreach(byte action in new byte[]{2,1})
+                {
+                    await LocalEntryTests.Send(socket,72,new byte[]{action,0,1},22);
+                    Check.Bytes([0,22,0,0],(await LocalEntryTests.ReadExpected(socket,1,72,22)).Body);
+                }
+                Check.Equal(run.RunId,owner.Snapshot.Get<LocalDungeonState>()!.RunId);
+                await owner.SubmitAsync(new FundEntry(19),deadline.Token);
+                await LocalEntryTests.Send(socket,70,[],23);await LocalEntryTests.ReadExpected(socket,1,70,23);
+                Check.Bytes([9],(await LocalEntryTests.ReadExpected(socket,0,261,23)).Body);
+            }
             await LocalEntryTests.Send(socket,72,new byte[]{2,exitOption,1},16);
             Check.Bytes(new byte[]{1,2,exitOption},(await LocalEntryTests.ReadExpected(socket,1,72,16)).Body);
             await LocalEntryTests.Send(socket,72,new byte[]{1,exitOption,1},17);
             if(exitOption==0)await LocalEntryTests.ReadExpected(socket,0,36,17);
             Check.Bytes(new byte[]{1,1,exitOption},(await LocalEntryTests.ReadExpected(socket,1,72,17)).Body);
+            if(exitOption==0){await DirectRetry(socket,owner,store,definition,run,17,deadline.Token);continue;}
             await LocalEntryTests.ReadExpected(socket,0,23,17);await LocalEntryTests.ReadExpected(socket,0,24,17);
             Check.Equal(LocalDungeonPhase.Idle,owner.Snapshot.Get<LocalDungeonState>()!.Phase);
-            if(exitOption==0)await DirectRetry(socket,owner,store,definition,run,deadline.Token);
         }
         static byte[] DeathBody(ushort actor,ushort owner)
         {var body=new byte[74];BinaryPrimitives.WriteUInt32LittleEndian(body,actor);BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(4),owner);return body;}
     }
 
     private static async Task DirectRetry(Socket socket,GameSession owner,SqliteStateStore store,
-        LocalDungeonDefinition definition,LocalDungeonState original,CancellationToken token)
+        LocalDungeonDefinition definition,LocalDungeonState original,ushort sequence,CancellationToken token)
     {
         var body=Convert.FromHexString("97E1F5050000000100FFFF00000000000000000000");
-        var other=body.ToArray();other[4]=1;
-        var account=owner.Snapshot.Get<LocalAccountSnapshot>()!;
-        long revision=account.Selected!.Revision;
-        await LocalEntryTests.Send(socket,16,other,18);
-        Check.Bytes([0,4,0,0],(await LocalEntryTests.ReadExpected(socket,1,16,18)).Body);
-        await LocalEntryTests.Send(socket,16,body,19);
-        Check.Bytes([0,4,0,0],(await LocalEntryTests.ReadExpected(socket,1,16,19)).Body);
-        await LocalEntryTests.ReadExpected(socket,0,488,19);
-        Check.Equal(revision,owner.Snapshot.Get<LocalAccountSnapshot>()!.Selected!.Revision);
-        Check.Equal(LocalDungeonPhase.Idle,owner.Snapshot.Get<LocalDungeonState>()!.Phase);
-        await owner.SubmitAsync(new FundEntry(19),token);
-        await LocalEntryTests.Send(socket,16,body,20);
-        await LocalEntryTests.ReadExpected(socket,0,9,20);
-        Check.Equal((byte)1,(await LocalEntryTests.ReadExpected(socket,1,16,20)).Body[0]);
-        foreach(ushort op in new ushort[]{13,5,2,2,28,1774,29,36,2,9,120})await LocalEntryTests.ReadExpected(socket,0,op,20);
+        await RetryFrames(socket,sequence,0);
         var retry=owner.Snapshot.Get<LocalDungeonState>()!;
         Check.True(retry.Phase==LocalDungeonPhase.Loading&&retry.RunId!=original.RunId&&retry.RunId!=Guid.Empty);
         Check.Equal(LocalDungeonSettlementState.Empty,owner.Snapshot.Get<LocalDungeonSettlementState>()!);
@@ -122,6 +122,17 @@ internal static partial class WisdomTests
         Check.Equal((ushort)140,restored.Selected!.Gameplay.Progression.Fatigue);
         Check.Equal(18U,LocalItemRules.All(assets).Single(row=>row.Template.TemplateId==LocalWisdomRules.Ticket).Count);
         Check.Equal(2,assets.Receipts.Keys.Count(key=>key.StartsWith("wisdom-entry:",StringComparison.Ordinal)));
+    }
+    // 再次挑战不回城：服务端进读图场景后直接给出新一局。
+    private static async Task RetryFrames(Socket socket,ushort sequence,byte difficulty)
+    {
+        await LocalEntryTests.ReadExpected(socket,0,27,sequence);await LocalEntryTests.ReadExpected(socket,0,9,sequence);
+        Check.Equal((byte)1,(await LocalEntryTests.ReadExpected(socket,1,16,sequence)).Body[0]);
+        foreach(ushort op in new ushort[]{13,5,2,2,28,1774,29,36,2,9,120})
+        {
+            var packet=await LocalEntryTests.ReadExpected(socket,0,op,sequence);
+            if(op==28)Check.Equal(difficulty,packet.Body[4]);
+        }
     }
     private static async Task AdmissionFeedbackTcp()
     {
@@ -460,17 +471,20 @@ internal static partial class WisdomTests
                 }
                 await LocalEntryTests.Send(socket,70,[],(ushort)(resultSequence+1));
                 Check.Equal(17,(await LocalEntryTests.ReadExpected(socket,1,70,(ushort)(resultSequence+1))).Body.Length);
+                Check.Bytes([9],(await LocalEntryTests.ReadExpected(socket,0,261,(ushort)(resultSequence+1))).Body);
                 Check.Equal(cleared,await Facts());
             }
             await LocalEntryTests.Send(socket,69,[],31);Check.Bytes([1],(await LocalEntryTests.ReadExpected(socket,1,69,31)).Body);
             await LocalEntryTests.Send(socket,70,[],32);Check.Equal(17,(await LocalEntryTests.ReadExpected(socket,1,70,32)).Body.Length);
+            Check.Bytes([9],(await LocalEntryTests.ReadExpected(socket,0,261,32)).Body);
             await LocalEntryTests.Send(socket,72,new byte[]{2,exitOption,1},33);
             Check.Bytes(new byte[]{1,2,exitOption},(await LocalEntryTests.ReadExpected(socket,1,72,33)).Body);
             await LocalEntryTests.Send(socket,72,new byte[]{1,exitOption,1},34);
             if(exitOption==0)await LocalEntryTests.ReadExpected(socket,0,36,34);
             Check.Bytes(new byte[]{1,1,exitOption},(await LocalEntryTests.ReadExpected(socket,1,72,34)).Body);
-            await LocalEntryTests.ReadExpected(socket,0,23,34);await LocalEntryTests.ReadExpected(socket,0,24,34);
-            Check.Equal(LocalDungeonPhase.Idle,owner.Snapshot.Get<LocalDungeonState>()!.Phase);
+            if(exitOption==0)await RetryFrames(socket,34,difficulty);
+            else{await LocalEntryTests.ReadExpected(socket,0,23,34);await LocalEntryTests.ReadExpected(socket,0,24,34);}
+            Check.Equal(exitOption==0?LocalDungeonPhase.Loading:LocalDungeonPhase.Idle,owner.Snapshot.Get<LocalDungeonState>()!.Phase);
             async Task RejectEarly(int target,ushort source)
             {
                 string State()=>JsonSerializer.Serialize(new {Account=owner.Snapshot.Get<LocalAccountSnapshot>(),

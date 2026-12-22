@@ -115,12 +115,18 @@ public static class LocalWiseDnfLifeRules
         new(220,0,4),new(220,490023602,0),new(250,0,2),new(250,0,4),new(250,0,5),new(280,0,6),new(280,0,1),new(280,490023602,0),new(310,490023480,0),new(310,490023478,0),
         new(310,0,2),new(340,490023482,0),new(340,0,4),new(340,490023665,0),new(370,0,5),new(370,0,6),new(370,0,4),new(380,490023482,0),new(380,490023665,0),new(380,490023477,0)
     ];
-    // [epic part set]：增益 5 可指定的套装码。
+    // [epic part set]：增益 5 可指定的套装。客户端收发的都是编号 31–62，这里按编号顺序存套装码。
+    public const int FirstSet=31;
+    public const byte SetBuff=5;
     public static readonly ImmutableArray<int> Sets=
     [
         14009,14013,14301,14309,14311,14602,14606,14615,14903,14909,14912,15205,15208,15212,14017,14617,
         14917,15217,14018,14618,14918,15218,14019,14619,14919,15219,14316,14916,15216,14318,14319,14616
     ];
+    /// <summary>套装编号（31–62）对应的 PVF 套装码，0 表示没有这个编号。</summary>
+    public static int SetCode(int index)=>index>=FirstSet&&index<FirstSet+Sets.Length?Sets[index-FirstSet]:0;
+    /// <summary>本次进智慧的引导时，史诗只出哪一套（编号同掉落表的单套池）；没选、没次数或没指定套装时为 0。</summary>
+    public static int EpicSet(LocalWiseDnfLifeState state)=>state.ActiveBuff==SetBuff&&state.BuffCounts[SetBuff]>0&&SetCode(state.SelectedSet)!=0?state.SelectedSet:0;
     public static IEnumerable<uint> RewardTemplates=>Levels.Where(row=>row.Item!=0).Select(row=>row.Item).Append(Coin).Distinct();
     private static ImmutableArray<(int,int)> Stage(params int[] goals)
     {
@@ -154,9 +160,16 @@ public static class LocalWiseDnfLifeRules
     public static LocalWiseDnfLifeState Apply(LocalWiseDnfLifeState state,ImmutableArray<LocalActivityFact> facts)
     {
         foreach(var fact in facts)
+        {
+            if(fact.Type==LocalActivityFacts.EpicSetUsed&&state.BuffCounts[SetBuff]>0)
+            {
+                byte left=(byte)(state.BuffCounts[SetBuff]-1);
+                state=state with {BuffCounts=state.BuffCounts.SetItem(SetBuff,left),ActiveBuff=left==0?(byte)0:state.ActiveBuff};
+            }
             foreach(var mission in Missions)
                 if(mission.Type==fact.Type&&(mission.Dungeons.IsEmpty||mission.Dungeons.Contains(fact.Dungeon)))
                     state=Add(state,mission,fact.Amount);
+        }
         return Daily(state);
     }
     private static LocalWiseDnfLifeState Add(LocalWiseDnfLifeState state,LocalWiseDnfLifeDefinition mission,long amount)
@@ -207,7 +220,7 @@ public static class LocalWiseDnfLifeRules
                 if(request.First is <0 or >Buffs||request.First!=0&&state.BuffCounts[request.First]==0)throw Refuse("Exploration buff is not owned");
                 return (state with {ActiveBuff=(byte)request.First},0,0);
             case LocalWiseDnfLifeAction.SelectSet:
-                if(request.First!=0&&!Sets.Contains(request.First))throw Refuse("Unknown exploration set");
+                if(request.First!=0&&SetCode(request.First)==0)throw Refuse("Unknown exploration set");
                 return (state with {SelectedSet=request.First},0,0);
             default:
                 throw Refuse("Unsupported exploration request");

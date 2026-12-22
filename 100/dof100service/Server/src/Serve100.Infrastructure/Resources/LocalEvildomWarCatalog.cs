@@ -86,7 +86,7 @@ public static class LocalEvildomWarCatalog
                         map=>resources.ReadDungeonMapText(maps.Entries[map],budget),code=>monsters.Entries.ContainsKey(code),mainline:true);
                     if(definition is null||definition.Rooms.IsDefaultOrEmpty)break;
                     // PVF 声明 [no fatigue]/[enter without fatigue]：节点入场和过图都不扣疲劳。
-                    nodes.Add(definition with {EntryFatigueCost=0,RoomFatigueCost=0});
+                    nodes.Add(definition with {EntryFatigueCost=0,RoomFatigueCost=0,DedicatedDropsOnly=true,SelectableDifficulties=[definition.Difficulty]});
                 }
                 }
                 catch(Exception e) when(e is InvalidDataException or KeyNotFoundException or OverflowException){continue;}

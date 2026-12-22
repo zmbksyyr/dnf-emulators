@@ -18,6 +18,13 @@ public static class LocalEvildomWarAdmission
         string prefix=Week(period);
         return assets.Receipts.Keys.Where(k=>k.StartsWith(prefix,StringComparison.Ordinal)&&!assets.Receipts.ContainsKey(Restore(k)));
     }
+    // GM 页面按已用次数显示，恢复时逐场补抵扣凭证。
+    internal static (int Daily,int Weekly) Used(LocalAssetsSnapshot assets,LocalOculusPeriods period)
+    {
+        var spent=Spent(assets,period).ToArray();
+        return (spent.Count(k=>k.StartsWith(Day(period),StringComparison.Ordinal)),spent.Length);
+    }
+    internal static string[] Restores(LocalAssetsSnapshot assets,LocalOculusPeriods period)=>Spent(assets,period).Select(Restore).ToArray();
     public static LocalEvildomWarCounts Read(LocalAssetsSnapshot assets,DateTimeOffset now)
     {
         var period=LocalOculusEntryRules.Periods(now);
@@ -36,7 +43,7 @@ public static class LocalEvildomWarAdmission
     {
         var counts=Read(assets,now);
         return counts.Daily==0?"DailyLimit":counts.Weekly==0?"WeeklyLimit":
-            LocalProgressionRules.RefreshFatigue(character.Gameplay.Progression,now).Fatigue<Cost?"Fatigue":null;
+            LocalProgressionRules.RefreshFatigue(character.Gameplay.Progression,now).Fatigue<LocalPlayPolicy.Current.FatigueCost(Cost)?"Fatigue":null;
     }
     internal static (LocalCharacter Character,LocalAssetsSnapshot Assets) Plan(LocalAccountSnapshot account,LocalAssetsSnapshot before,
         LocalEvildomWarState state,DateTimeOffset now)

@@ -50,7 +50,7 @@ public static class LocalExileCatalog
                         map=>resources.ReadDungeonMapText(maps.Entries[map],budget),code=>monsters.Entries.ContainsKey(code),mainline:true);
                     if(definition is null||definition.Rooms.IsDefaultOrEmpty)break;
                     // 节点图声明 [no fatigue]/[enter without fatigue]；整场的疲劳在开始时一次扣除。
-                    nodes.Add(definition with {EntryFatigueCost=0,RoomFatigueCost=0});
+                    nodes.Add(definition with {EntryFatigueCost=0,RoomFatigueCost=0,DedicatedDropsOnly=true,SelectableDifficulties=[definition.Difficulty]});
                 }
                 }
                 catch(Exception e) when(e is InvalidDataException or KeyNotFoundException or OverflowException){continue;}

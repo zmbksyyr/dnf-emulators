@@ -1,10 +1,159 @@
-"use strict";(()=>{const y=document.querySelector('[data-panel="drop-rates"]');if(!y)return;const a=document.createElement("section");a.id="gm-drop-preview",a.className="drop-catalog",a.hidden=!0,a.innerHTML=`<form class="drop-preview-form row">
-      <label>副本<input name="dungeon" list="gm-drop-dungeons" placeholder="名称或编号" required></label>
-      <datalist id="gm-drop-dungeons"></datalist>
-      <label>难度<select name="difficulty"><option value="0">普通</option><option value="1">冒险</option><option value="2">勇士</option><option value="3">王者</option><option value="4">地狱</option></select></label>
-      <button type="submit">预览</button>
-    </form>
-    <p class="hint" role="status">显示候选地图的怪物。随机地图、原局和角色契约会影响实际结果。</p>
-    <div class="inventory-table-wrap" hidden><table class="catalog-table"><thead><tr>
-      <th>怪物</th><th>地图编号</th><th>普通装备</th><th>世界掉落</th><th>怪物自带</th><th>独立掉落</th>
-    </tr></thead><tbody></tbody></table></div>`,y.querySelector(".drop-form").after(a);const s=a.querySelector("form"),p=a.querySelector("datalist");let m=!1;a.addEventListener("gm-drop-view-open",async()=>{if(!(m||p.options.length)){m=!0;try{const r=await api("dungeon-difficulty/catalog");p.replaceChildren(...r.dungeons.filter(t=>t.enterable&&!t.special).map(t=>{const l=document.createElement("option");return l.value=t.id,l.label=t.name||"#"+t.id,l}))}catch{}finally{m=!1}}});const c=a.querySelector('[role="status"]'),b=a.querySelector(".inventory-table-wrap"),S=b.querySelector("tbody"),i=(r,t)=>(r*100/t).toLocaleString("zh-CN",{maximumFractionDigits:4})+"%",g=(r,t,l)=>r===t?i(t,l):`${i(r,l)} → ${i(t,l)}`;s.onsubmit=async r=>{r.preventDefault();const t=s.elements.dungeon.value.trim(),l=[...p.options].filter(d=>d.label===t),h=/^\d+$/.test(t)?Number(t):l.length===1?Number(l[0].value):0;if(h<1||h>2147483647){c.textContent="请选择目录中的副本，或输入副本编号。";return}const v=s.querySelector("button");v.disabled=!0,b.hidden=!0,c.textContent="正在读取本版地图及掉落…";try{const d=new URLSearchParams({dungeonId:h,difficulty:s.elements.difficulty.value}),n=await api("drop-preview?"+d),f=n.rows.map(o=>{const $=document.createElement("tr"),q=o.independent.map(e=>{const u=e.name||(e.item?"#"+e.item:`列表 ${e.pool} 项`),E=e.type===1&&e.probability>=n.independentScale?`每次 ${Math.floor(e.probability/n.independentScale)} 件，余量 ${i(e.probability%n.independentScale,n.independentScale)}`:i(e.probability,n.independentScale);return`${u} · ${E} ×${e.attempts}${e.refusal?"（规则待核）":""}`}),C=[`${o.name||"#"+o.monster} · 等级 ${o.level} · ${o.kind}`,o.maps.join("、"),g(o.equipmentOriginal,o.equipmentEffective,n.equipmentScale),g(o.worldOriginal,o.worldEffective,n.worldScale),o.mob.map(e=>`${e.name||(e.item?"#"+e.item:"空掉落")} · 权重 ${e.weight}`).join("；")||"—",q.join("；")||"—"];for(const e of C){const u=document.createElement("td");u.textContent=e,$.append(u)}return $});S.replaceChildren(...f),b.hidden=f.length===0,c.textContent=`${n.name||"#"+n.dungeonId} · ${n.difficulty} · ${f.length} 种候选怪物`}catch(d){c.textContent=d.message}finally{v.disabled=!1}}})();
+"use strict";
+// 副本 → 怪物 → 掉落，三栏联动，数据取自服务端实际使用的掉落表。
+(() => {
+    const panel = document.querySelector('[data-panel="drop-rates"]');
+    if (!panel) return;
+    const {el, list, select, search, button, difficulties} = window.GmPages;
+    const root = el("section", "gm-drop-browser");
+    root.id = "gm-drop-preview";
+    root.hidden = true;
+    panel.querySelector(".drop-form").after(root);
+
+    let dungeon = null, monster = null, difficulty = 0;
+    const kinds = ["普通", "精英", "冠军", "首领"];
+    const percent = value => {
+        const text = value * 100;
+        if (value >= 1) return "100%";
+        if (value <= 0) return "0%";
+        return (text < 0.0001 ? "<0.0001" : text.toLocaleString("zh-CN", {maximumFractionDigits:text < 0.01 ? 4 : text < 1 ? 3 : 2})) + "%";
+    };
+    function column(title, ...tools) {
+        const box = el("section", "gm-column"), head = el("div", "gm-column-head"), heading = el("strong", "", title);
+        head.append(heading, ...tools);
+        box.append(head);
+        root.append(box);
+        return {box, heading, head};
+    }
+    function row(active, title, side, meta, click) {
+        const node = button("", click, "gm-row" + (active ? " active" : ""));
+        node.setAttribute("aria-pressed", String(active));
+        node.append(el("span", "gm-row-name", title), el("small", "gm-row-side", side), el("small", "gm-row-meta", meta));
+        node.title = [title, side, meta].filter(Boolean).join(" · ");
+        return node;
+    }
+    function mark(host, node) {
+        host.querySelector(".gm-row.active")?.classList.remove("active");
+        node.classList.add("active");
+    }
+
+    const level = select("等级范围", [["", "全部等级"], ["1-49", "1–49 级"], ["50-84", "50–84 级"], ["85-94", "85–94 级"], ["95-99", "95–99 级"], ["100-", "100 级"]]);
+    const dungeonQuery = search("搜索副本名或编号", () => dungeons.reset());
+    level.onchange = () => dungeons.reset();
+    const left = column("副本", level);
+    left.box.append(dungeonQuery);
+    const dungeons = list(left.box, {
+        label:"副本",
+        load(offset, limit) {
+            const [low, high] = level.value.split("-");
+            return api("drops/dungeons?" + new URLSearchParams({q:dungeonQuery.value, minLevel:low || 0, maxLevel:high || 0, offset, limit}));
+        },
+        render(item) {
+            const node = row(item.id === dungeon?.id, item.name, "Lv." + item.minimumLevel, `#${item.id} · ${item.monsters} 种怪物`, () => {
+                dungeon = item;
+                mark(left.box, node);
+                difficulty = item.difficulties.includes(difficulty) ? difficulty : item.difficulties[0];
+                monster = null;
+                showDifficulties();
+                openMonsters();
+            });
+            return node;
+        }
+    });
+
+    const tabs = el("div", "gm-difficulties");
+    const middle = column("怪物");
+    middle.box.append(tabs);
+    let monsterRows = null;
+    const monsters = list(middle.box, {
+        label:"怪物",
+        async load(offset, limit) {
+            if (!dungeon) return {total:0, items:[], empty:"先在左边选一个副本"};
+            monsterRows ||= api(`drops/dungeons/${dungeon.id}/monsters?difficulty=${difficulty}`);
+            const reply = await monsterRows;
+            if (!monster && reply.items.length) {
+                monster = reply.items[0];
+                openDrops();
+            }
+            return {total:reply.total, items:reply.items.slice(offset, offset + limit)};
+        },
+        render(item) {
+            const active = same(item, monster);
+            const node = row(active, item.name, item.apc ? "人偶" : kinds[item.type], `Lv.${item.level} · #${item.code} · 出现在 ${item.rooms} 个房间`, () => {
+                monster = item;
+                mark(middle.box, node);
+                openDrops();
+            });
+            node.dataset.kind = item.type;
+            return node;
+        }
+    });
+    const same = (a, b) => !!b && a.code === b.code && a.level === b.level && a.type === b.type;
+    function showDifficulties() {
+        tabs.replaceChildren(...dungeon.difficulties.map(value => {
+            const node = button(difficulties[value], () => {
+                if (difficulty === value) return;
+                difficulty = value;
+                const before = monster;
+                monster = null;
+                showDifficulties();
+                openMonsters(before);
+            });
+            node.setAttribute("aria-pressed", String(value === difficulty));
+            return node;
+        }));
+    }
+    async function openMonsters(keep) {
+        const current = monsterRows = api(`drops/dungeons/${dungeon.id}/monsters?difficulty=${difficulty}`);
+        drops.clear("正在读取…");
+        if (keep) {
+            // 换难度后停在同一只怪物上。
+            const reply = await current.catch(() => null);
+            if (current !== monsterRows) return;
+            monster = reply?.items.find(item => item.code === keep.code && item.type === keep.type) ?? null;
+            if (monster) openDrops();
+        }
+        monsters.reset();
+    }
+
+    const dropQuery = search("搜索物品名或 ID", () => drops.reset());
+    const source = select("掉落来源", [["", "全部来源"]]);
+    const rarity = select("品质", [["-1", "全部品质"], ...["普通", "高级", "稀有", "神器", "史诗", "勇者", "传说", "神话"].map((name, index) => [index, name])]);
+    source.onchange = rarity.onchange = () => drops.reset();
+    const right = column("掉落物品", dropQuery, source, rarity);
+    const summary = el("p", "gm-drop-summary");
+    right.box.append(summary);
+    const drops = list(right.box, {
+        label:"掉落物品", rowHeight:52, empty:"这只怪物没有普通掉落。团本、深渊等的专属奖励另外结算，不在这里。",
+        async load(offset, limit) {
+            if (!monster) return {total:0, items:[], empty:"选择怪物后显示掉落物品和概率"};
+            const reply = await api(`drops/dungeons/${dungeon.id}/items?` + new URLSearchParams({difficulty, code:monster.code,
+                level:monster.level, type:monster.type, q:dropQuery.value, source:source.value, rarity:rarity.value, offset, limit}));
+            const chosen = source.value;
+            source.replaceChildren(new Option("全部来源", ""), ...reply.sources.map(name => new Option(name, name)));
+            if (chosen && !reply.sources.includes(chosen)) source.append(new Option(chosen, chosen));
+            source.value = chosen;
+            const gold = reply.goldChance > 0 ? `金币 ${percent(reply.goldChance)}（${reply.goldMinimum.toLocaleString()}–${reply.goldMaximum.toLocaleString()}）` : "不掉金币";
+            summary.textContent = [gold, ...reply.channels.map(channel => `${channel.name} ${percent(channel.chance)}`)].join("　");
+            summary.title = "每只怪物至少掉一件的概率。单人、没有额外掉率加成时的数值。";
+            return reply;
+        },
+        render(item) {
+            const node = el("div", "gm-drop-item"), name = el("span", "gm-row-name rarity-" + item.rarity, item.name);
+            name.title = item.name;
+            const chance = el("b", "", percent(item.chance));
+            if (item.maximum > 1) chance.append(el("small", "", " 最多 " + item.maximum + " 件"));
+            node.append(createItemIcon(item.id, 0), name, chance, el("small", "gm-row-meta", [item.source, item.level > 1 ? "Lv." + item.level : "", "#" + item.id].filter(Boolean).join(" · ")));
+            return node;
+        }
+    });
+    function openDrops() {
+        source.value = "";
+        right.heading.textContent = monster.name + " 的掉落";
+        drops.reset();
+    }
+    // 只有预览占满整页，另外两个视图照常滚动。
+    new MutationObserver(() => panel.classList.toggle("gm-page", !root.hidden)).observe(root, {attributes:true, attributeFilter:["hidden"]});
+    const open = () => { if (!root.hidden) { dungeons.refresh(); if (!dungeon) { monsters.reset(); drops.reset(); } } };
+    root.addEventListener("gm-drop-view-open", open);
+    window.GmPages.onOpen("drop-rates", open);
+})();

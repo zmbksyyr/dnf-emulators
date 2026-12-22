@@ -74,27 +74,33 @@ public static class LocalGmItemRules
     public static void Validate(LocalGmWebTarget? target,LocalAccountSnapshot account,LocalAssetsSnapshot before,
         LocalAssetsSnapshot next,LocalGmItemCommand op)
     {
-        if(target!=null&&(target.Live?.Selected!=null||target.Owner!=account.OwnerGuid||target.Character!=op.Character)
+        if(target!=null&&(target.Owner!=account.OwnerGuid||target.Character!=op.Character)
             ||before.Receipts.ContainsKey(op.Key))throw new LocalEntryLeaseException();
         var expected=Plan(account,before,op);
         if(ReferenceEquals(expected,before)||expected.Revision!=next.Revision||expected.LastMove!=next.LastMove
             ||!LocalItemRules.SameAssets(expected,next))throw new InvalidDataException("物品变动与请求不一致。");
     }
 
-    internal static async ValueTask<CommandEffect> OnlineAsync(ILocalAssetsStore store,LocalGmPolicy policy,
+    internal static ValueTask<CommandEffect> OnlineAsync(ILocalAssetsStore store,LocalGmPolicy policy,
         LocalGmItemCommand op,CommandContext context,CancellationToken token)
+        =>OnlineAsync(store,policy,op.Account,op.Character,context,
+            (storage,account,assets)=>ExecuteAsync(storage,null,account,assets,op,token),token);
+
+    // 目标角色就在线上：在它自己的会话里核对城镇状态，再按最新资产执行。
+    internal static async ValueTask<CommandEffect> OnlineAsync(ILocalAssetsStore store,LocalGmPolicy policy,string name,ushort character,
+        CommandContext context,Func<ILocalGmWebValueStore,LocalAccountSnapshot,LocalAssetsSnapshot,ValueTask<CommandEffect>> run,CancellationToken token)
     {
         var account=context.Snapshot.Get<LocalAccountSnapshot>()??LocalAccountSnapshot.Empty(context.SessionId);
         CommandEffect Reject(LocalGmStatus status,string reason)=>new("LocalGmItems",new LocalGmOutcome(status,account,null,Reason:reason));
         if(!policy.CanUse(LocalAccountSnapshot.LocalAccount))return Reject(LocalGmStatus.Forbidden,"当前账号未获 GM 权限。");
-        if(!LocalEntryRules.Owns(account,context.SessionId,op.Account)||account.Selected?.Id!=op.Character)
+        if(!LocalEntryRules.Owns(account,context.SessionId,name)||account.Selected?.Id!=character)
             return Reject(LocalGmStatus.LeaseLost,"角色已切换，请刷新后重试。");
         if(!Ready(context.Snapshot,account)||store is not ILocalGmWebValueStore storage)
-            return Reject(LocalGmStatus.Rejected,"请用目标角色回到普通城镇后再修改背包。");
+            return Reject(LocalGmStatus.Rejected,"请回到普通城镇后再修改（不需要下线）。");
         try
         {
             var assets=await store.ReadAssetsAsync(account,token);
-            return await ExecuteAsync(storage,null,account,assets,op,token);
+            return await run(storage,account,assets);
         }
         catch(LocalEntryLeaseException){return Reject(LocalGmStatus.LeaseLost,"角色状态已变化，请刷新后重试。");}
         catch(LocalEntryPersistenceException ex){return Reject(LocalGmStatus.PersistenceFailure,ex.Phase);}

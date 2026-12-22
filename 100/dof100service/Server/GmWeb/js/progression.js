@@ -57,7 +57,7 @@ const awakeningNames=["未觉醒","一次觉醒","二次觉醒","三次觉醒"];
 const awakeningLevels=[0,50,75,100];
 function growIssue(){
     if(s.growIssue)return s.growIssue;
-    if(s.editable===false)return gmSaveText("请先让该账号退出游戏。","转职或觉醒前，请让所有账号退出游戏，包括选角界面。");
+    if(s.editable===false)return "暂时不能修改，请刷新后重试。";
     if(!s.branches?.length)return "当前职业没有可用的转职分支。";
     const branch=s.branches.find(item=>String(item.id)===e("branch").value);
     if(!branch)return "请选择转职分支。";
@@ -85,7 +85,7 @@ function renderGrow(){
     branch.disabled=blocked||!branches.length;
     function update(){
         const issue=x();
-        e("status").textContent=issue||gmSaveText("重新进入角色后生效。","保存前请让所有账号退出游戏，包括选角界面。");
+        e("status").textContent=issue||gmSaveText("重新进入角色后生效。","保存后立即生效，在线角色请先回到城镇。");
         e("submit").disabled=!!issue;
     }
     function stages(){

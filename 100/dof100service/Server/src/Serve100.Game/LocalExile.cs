@@ -270,7 +270,8 @@ public sealed class LocalExileExecutor(LocalExileRules? rules,ICommandExecutor i
                 if(!current)return Reject("NoParty");
                 if(state!.ActiveRun!=Guid.Empty&&state.Phase is LocalExilePhase.Running)return Reject("NodeActive");
                 if(dungeon.Phase!=LocalDungeonPhase.Idle)return Reject("Scene");
-                return Done("Closed",state with {Phase=LocalExilePhase.Recruiting,Nodes=state.Nodes.Select(n=>n with {Role=0,Cleared=false}).ToImmutableArray(),
+                // 成品服通关回城即解散队伍；失败后仍留在队伍里，可以重新开始。
+                return Done("Closed",state with {Owner=state.Phase==LocalExilePhase.MovieClosed?Guid.Empty:state.Owner,Phase=LocalExilePhase.Recruiting,Nodes=state.Nodes.Select(n=>n with {Role=0,Cleared=false}).ToImmutableArray(),
                     Challenge=Guid.Empty,StartedAtUnixMilliseconds=0,ClearMilliseconds=0,ActiveRun=Guid.Empty,ActiveDungeon=0,Rewarded=false,Rewards=[]});
         }
         return Reject("Command");
@@ -297,8 +298,9 @@ public sealed class LocalExileExecutor(LocalExileRules? rules,ICommandExecutor i
         {
             var rule=candidate.Rule;
             var counts=LocalExileCounts.Read(assets,now);
-            return counts.DailyUsed>=rule.Daily?"DailyLimit":counts.WeeklyUsed>=rule.Weekly?"WeeklyLimit"
-                :!Prepaid(assets,candidate)&&LocalProgressionRules.RefreshFatigue(character.Gameplay.Progression,now).Fatigue<rule.Fatigue?"Fatigue":null;
+            bool unlimited=LocalPlayPolicy.Current.UnlimitedEntries;
+            return !unlimited&&counts.DailyUsed>=rule.Daily?"DailyLimit":!unlimited&&counts.WeeklyUsed>=rule.Weekly?"WeeklyLimit"
+                :!Prepaid(assets,candidate)&&LocalProgressionRules.RefreshFatigue(character.Gameplay.Progression,now).Fatigue<LocalPlayPolicy.Current.FatigueCost(rule.Fatigue)?"Fatigue":null;
         }
         async ValueTask<LocalAssetsSnapshot> Assets()
             =>snapshot.Get<LocalAssetsSnapshot>() is {} held&&held.Current(account)?held:await store!.ReadAssetsAsync(account,token);

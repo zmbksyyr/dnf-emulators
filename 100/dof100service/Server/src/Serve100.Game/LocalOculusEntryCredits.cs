@@ -2,8 +2,7 @@ using System.Text.Json;
 
 namespace Serve100.Game;
 
-// Only an audited offline database maintenance operation can append this fact.
-// No network request or GM command grants an entry allowance.
+// Appended by offline database maintenance or by the GM quota page; never by a client request.
 public sealed record LocalOculusEntryCreditReceipt(string Policy,Guid OperationId,ushort CharacterId,
     Guid RunId,long EntryRevision,string EntryInput,DateTimeOffset CreditedAt,long Day,long Week,
     bool ReleaseDaily,bool ReleaseWeekly,string Reason);
@@ -14,6 +13,17 @@ public static partial class LocalOculusEntryRules
     public const string CreditResult="entry-allowance-restored";
     private const string CreditPrefix="oculus-entry:credit:";
     public static string CreditKey(Guid operation)=>CreditPrefix+operation.ToString("N");
+
+    /// <summary>为本周期内还占着次数的每一场各生成一张恢复凭证。</summary>
+    internal static LocalOculusEntryCreditReceipt[] Credits(LocalAssetsSnapshot assets,DateTimeOffset now,string reason)
+    {
+        var ledger=ReadLedger(assets);var counts=ledger.Counts(now);var at=now.ToUniversalTime();
+        return ledger.Sources.Values.Where(row=>!(ledger.Ends.TryGetValue(row.Entry.RunId,out var end)&&end.Reason==LocalOculusEntryEndReason.Timeout))
+            .Select(row=>new LocalOculusEntryCreditReceipt(CreditPolicy,Guid.NewGuid(),assets.CharacterId,row.Entry.RunId,row.Receipt.Revision,
+                row.Receipt.Input,at,counts.Day,counts.Week,row.Entry.Day==counts.Day&&!ledger.DailyCredits.Contains(row.Entry.RunId),
+                row.Entry.Week==counts.Week&&!ledger.WeeklyCredits.Contains(row.Entry.RunId),reason))
+            .Where(row=>row.ReleaseDaily||row.ReleaseWeekly).ToArray();
+    }
 
     private static void ApplyCredit(Ledger ledger,LocalAssetsSnapshot assets,LocalRewardReceipt receipt)
     {

@@ -242,6 +242,28 @@ public sealed partial class LocalIndependentDropCatalog
         return new(hash,records,rows.ToImmutableArray());
     }
 
+    internal IEnumerable<LocalDropPreviewItem> Preview(LocalDungeonDefinition definition,LocalDungeonMonster monster)
+    {
+        bool apc=monster.AiScriptIndex is not null;
+        if(apc&&!_allowedApcSources.Contains(monster.Code)||!_entries.TryGetValue((apc?(byte)1:(byte)0,monster.Code),out var entries))yield break;
+        foreach(var entry in entries)
+        {
+            if(entry.LevelMin!=0&&monster.Level<entry.LevelMin||entry.LevelMax!=0&&monster.Level>entry.LevelMax
+                ||entry.Difficulty>=0&&entry.Difficulty!=definition.Difficulty)continue;
+            if(entry.Flag==0&&(!definition.AllowsOrdinaryMonsterDrops||definition.TowerOfGrief||!monster.BlocksRoom||monster.Dummy
+                ||monster.HellPhase!=0||!_allowedDirectItems.Contains(entry.DirectItem)))continue;
+            var pool=entry.Flag==5&&definition.Difficulty==4&&entry.DungeonConditions.Contains(definition.Id)?entry.Replacement:entry.Main;
+            if(entry.Flag==0||pool.IsEmpty&&entry.DirectItem!=0)pool=[new(entry.DirectItem,1)];
+            double probability=entry.Probabilities[Math.Clamp((int)definition.Difficulty,0,4)]
+                /(double)(entry.Flag==2?ExternalProbabilityDenominator:InlineProbabilityDenominator);
+            uint attempts=entry.AttemptsByPartySize[0],cap=entry.ResultLimit;
+            double total=pool.Sum(row=>(double)row.Weight);
+            if(total>0)foreach(var row in pool)
+                if(_templates.ContainsKey(row.Item)&&(!apc||_allowedApcItems.Contains(row.Item)))
+                    yield return new(row.Item,"指定掉落",LocalDungeonDropCatalog.AtLeastOne(probability,attempts,cap,row.Weight/total),Math.Min(attempts,cap));
+        }
+    }
+
     public ImmutableArray<LocalDungeonDropReward> Roll(LocalDungeonState run,ushort actor,LocalDungeonMonster monster)
         =>Roll(run,actor,monster,null);
 

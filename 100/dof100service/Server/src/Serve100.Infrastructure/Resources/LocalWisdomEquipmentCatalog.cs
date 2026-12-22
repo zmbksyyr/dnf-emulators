@@ -74,7 +74,10 @@ public sealed class LocalWisdomEquipmentCatalog(PvfResourceProvider resources,Lo
     }
     public LocalWisdomReward Plan(uint seed)=>Plan(seed,null);
     public LocalWisdomReward Plan(uint seed,bool doubleEpic)=>Plan(seed,null,doubleEpic);
-    internal LocalWisdomReward Plan(uint seed,Func<uint,uint>? random,bool doubleEpic=false)
+    public LocalWisdomReward Plan(uint seed,bool doubleEpic,int epicSet)=>Plan(seed,null,doubleEpic,epicSet);
+    public LocalWisdomReward Plan(uint seed,bool doubleEpic,int epicSet,int epicPercent,int mythicPercent)
+        =>Plan(seed,null,doubleEpic,epicSet,epicPercent,mythicPercent);
+    internal LocalWisdomReward Plan(uint seed,Func<uint,uint>? random,bool doubleEpic=false,int epicSet=0,int epicPercent=100,int mythicPercent=100)
     {
         uint sequence=0;
         uint Next(uint bound)
@@ -90,7 +93,7 @@ public sealed class LocalWisdomEquipmentCatalog(PvfResourceProvider resources,Lo
             }
             throw new InvalidDataException("Wisdom rejection draw exceeded its budget");
         }
-        uint outcome=Next(LocalWisdomRules.Denominator);byte selected=LocalWisdomRules.Pool(outcome,doubleEpic);
+        uint outcome=Next(LocalWisdomRules.Denominator);byte selected=LocalWisdomRules.Pool(outcome,doubleEpic,epicPercent,mythicPercent);
         LocalDungeonDropReward? reward=null;
         if(selected is 2 or 3)
         {
@@ -99,7 +102,8 @@ public sealed class LocalWisdomEquipmentCatalog(PvfResourceProvider resources,Lo
             // not make a second independent equipment probability roll.
             bool first=true;
             reward=equipment.Plan(new Guid((int)seed,0,0,new byte[8]),402,bound=>
-            {if(first){first=false;return selected==3?0U:LocalOculusBossEquipmentRules.ReferenceMythic;}return Next(bound);}).Reward;
+            {if(first){first=false;return selected==3?0U:LocalOculusBossEquipmentRules.ReferenceMythic;}return Next(bound);},
+                selected==2?epicSet:0).Reward;
         }
         if(selected==1)
         {
@@ -124,7 +128,8 @@ public sealed class LocalWisdomEquipmentCatalog(PvfResourceProvider resources,Lo
             return rows.ToImmutable();
         }
         var plan=new LocalWisdomReward(LocalWisdomRules.Policy,Hash,outcome,selected,reward)
-            {NormalMaterials=Materials(false),AdventureMaterials=Materials(true),DoubleEpic=doubleEpic};
+            {NormalMaterials=Materials(false),AdventureMaterials=Materials(true),DoubleEpic=doubleEpic,EpicSet=epicSet,
+                EpicPercent=epicPercent==100?null:epicPercent,MythicPercent=mythicPercent==100?null:mythicPercent};
         LocalWisdomRules.Validate(plan);return plan;
     }
     private static string Sha(string value)=>Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value)));

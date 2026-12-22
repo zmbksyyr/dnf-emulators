@@ -168,7 +168,8 @@ public static class Program
                     sp.GetRequiredService<ILogger<LocalGmOperatorService>>(),sp.GetRequiredService<LocalPvfItemTemplates>(),
                     webExecutor:gmWeb?()=>GmExecutor(sp,new FoundationExecutor(),gameplay.ClientDelegatedCombatEnabled):null,
                     route:session=>sp.GetRequiredService<TcpServer>().GameRoute(session),
-                    craft:sp.GetRequiredService<LocalEquipmentCraftCatalog>()){TownWorld=sp.GetService<LocalPartyWorld>()});
+                    craft:sp.GetRequiredService<LocalEquipmentCraftCatalog>()){TownWorld=sp.GetService<LocalPartyWorld>(),
+                        Operations=new GmOperationsStore(database),DungeonName=id=>((LocalDungeonCatalog)sp.GetRequiredService<ILocalDungeonCatalog>()).DungeonName(id)});
                 builder.Services.AddSingleton<ILocalEntryStore>(sp=>sp.GetRequiredService<SqliteStateStore>());
                 builder.Services.AddSingleton<ILocalAssetsStore>(sp=>sp.GetRequiredService<SqliteStateStore>());
                 builder.Services.AddSingleton<ILocalPlayerMailStore>(sp=>sp.GetRequiredService<SqliteStateStore>());
@@ -390,7 +391,11 @@ public static class Program
                     sp.GetRequiredService<ILocalQuestCatalog>(),sp.GetRequiredService<ILocalCommerceCatalog>(),
                     sp.GetRequiredService<ILogger<GmWebService>>(),sp.GetRequiredService<SqliteStateStore>(),
                     sp.GetRequiredService<LocalSkillCatalog>(),sp.GetRequiredService<ILocalProgressionCatalog>(),
-                    string.IsNullOrWhiteSpace(gameplay.ClientDirectory)?null:Path.GetFullPath(gameplay.ClientDirectory,root)));
+                    string.IsNullOrWhiteSpace(gameplay.ClientDirectory)?null:Path.GetFullPath(gameplay.ClientDirectory,root),
+                    sp.GetService<ILocalFateCatalog>()){AdventureRules=sp.GetRequiredService<AdventureResources>().Rules,
+                        Dungeons=(LocalDungeonCatalog)sp.GetRequiredService<ILocalDungeonCatalog>(),Drops=sp.GetService<LocalDungeonDropCatalog>(),
+                        SpecialLimit=dungeon=>sp.GetService<ILocalDungeonSpecialRewardCatalog>()?.DailyLimit(dungeon)??0,
+                        WorldDrops=sp.GetService<LocalAwakeningMaterialDropCatalog>()});
             var host=builder.Build();Exception? primaryFailure=null;
             try
             {
@@ -405,6 +410,7 @@ public static class Program
                 var loading=host.Services.GetRequiredService<PvfResourceProvider>().StartupMilliseconds;
                 log.LogInformation("StartupResourceOpen ArchiveMilliseconds={ArchiveMilliseconds} ParsedCacheMilliseconds={ParsedCacheMilliseconds} TextCacheMilliseconds={TextCacheMilliseconds} Parallel=true",
                     Math.Round(loading.Archive,2),Math.Round(loading.ParsedCache,2),Math.Round(loading.TextCache,2));
+                if(File.Exists(database))LocalPlayPolicy.Current=LocalPlayPolicyStore.Load(database);
                 await host.StartAsync();
                 if(gameplay.LocalAccountEnabled)
                     log.LogInformation("LocalExperienceEventConfigured Multiplier={Multiplier} QuestCompletion=true MonsterDeath={MonsterDeath} Policy=LocalExperienceEvent/v1",gameplay.ExperienceMultiplier,gameplay.ClientDelegatedCombatEnabled);

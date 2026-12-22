@@ -25,7 +25,7 @@ public sealed partial class SqliteStateStore
         {
             using var db=await OpenLocal(token);using var transaction=db.BeginTransaction(deferred:true);
             var snapshot=await ReadLocalSnapshot(db,transaction,token);Fence(snapshot,owner,epoch);
-            token.ThrowIfCancellationRequested();transaction.Commit();return snapshot;
+            token.ThrowIfCancellationRequested();transaction.CommitWrite();return snapshot;
         }
         catch(SqliteException ex){throw new LocalEntryPersistenceException("Query",ex);}
     }
@@ -35,7 +35,7 @@ public sealed partial class SqliteStateStore
         SqliteConnection? db=null;SqliteTransaction? transaction=null;
         try
         {
-            db=await OpenLocal(token);transaction=db.BeginTransaction();BeginPlayersWrite(db,transaction);
+            db=await OpenLocal(token);transaction=await db.BeginWriteAsync(token);BeginPlayersWrite(db,transaction);
             await EnsureAccountRow(db,transaction,token);
             var before=await ReadLocalSnapshot(db,transaction,token);long epoch=checked(before.Epoch+1);
             using var command=db.StoreCommand();command.Transaction=transaction;
@@ -68,7 +68,7 @@ public sealed partial class SqliteStateStore
         SqliteConnection? db=null;SqliteTransaction? transaction=null;
         try
         {
-            db=await OpenLocal(token);transaction=db.BeginTransaction();BeginPlayersWrite(db,transaction);var current=await ReadLocalSnapshot(db,transaction,token);Fence(current,expected);
+            db=await OpenLocal(token);transaction=await db.BeginWriteAsync(token);BeginPlayersWrite(db,transaction);var current=await ReadLocalSnapshot(db,transaction,token);Fence(current,expected);
             if(current.Phase!=LocalEntryPhase.CharacterList)throw new LocalEntryLeaseException();
             if(current.Characters.Length>=LocalCharacterSlots.Capacity(current.Premium))throw new LocalEntryCapacityException();
             string key=LocalEntryRules.NameKey(name);
@@ -141,7 +141,7 @@ public sealed partial class SqliteStateStore
         SqliteConnection? db=null;SqliteTransaction? transaction=null;
         try
         {
-            db=await OpenLocal(token);transaction=db.BeginTransaction();BeginPlayersWrite(db,transaction);var current=await ReadLocalSnapshot(db,transaction,token);Fence(current,expected);
+            db=await OpenLocal(token);transaction=await db.BeginWriteAsync(token);BeginPlayersWrite(db,transaction);var current=await ReadLocalSnapshot(db,transaction,token);Fence(current,expected);
             if(expected.Selected is { } previous)
             {
                 var persisted=current.Characters.SingleOrDefault(c=>c.Id==previous.Id);
@@ -240,7 +240,7 @@ public sealed partial class SqliteStateStore
     public async Task ReleaseOwnerAsync(Guid owner,CancellationToken token)
     {
         if(owner==Guid.Empty)return;
-        using var db=await OpenLocal(token);using var transaction=db.BeginTransaction();BeginPlayersWrite(db,transaction);
+        using var db=await OpenLocal(token);using var transaction=await db.BeginWriteAsync(token);BeginPlayersWrite(db,transaction);
         var current=await ReadLocalSnapshot(db,transaction,token);
         if(current.OwnerGuid!=owner)return;
         if(current.Selected is {} selected)
@@ -260,9 +260,9 @@ public sealed partial class SqliteStateStore
         command.CommandText="UPDATE local_entry_accounts SET owner=NULL,phase=$phase,selected_id=NULL WHERE account=$account AND owner=$owner";
         BindAccount(command);
         command.Parameters.AddWithValue("$phase",(int)LocalEntryPhase.Exited);command.Parameters.AddWithValue("$owner",owner.ToString("N"));
-        await command.ExecuteNonQueryAsync(token);token.ThrowIfCancellationRequested();FlushPlayers(db,transaction,token);transaction.Commit();
-        Volatile.Write(ref _receiptJson,null);
-        if(current.Selected is {} left)Volatile.Write(ref _gameplayJson[left.Id%_gameplayJson.Length],null);
+        await command.ExecuteNonQueryAsync(token);token.ThrowIfCancellationRequested();FlushPlayers(db,transaction,token);transaction.CommitWrite();
+        if(current.Selected is {} left)
+        {ForgetReceiptJson(left.Id);Volatile.Write(ref _gameplayJson[left.Id%_gameplayJson.Length],null);}
     }
     private async Task<SqliteConnection> OpenLocal(CancellationToken token)
     {
@@ -315,9 +315,13 @@ public sealed partial class SqliteStateStore
                     FROM s9a1_roster r JOIN native_character_doc d ON d.character_id=r.native_id
                     WHERE r.local_id=c.id AND d.domain='equipment_slot_mask'),0)
                 """:"0";
+            string favorite=db is NativeStorageSql.PlayersConnection?"""
+                COALESCE((SELECT o.fixed_slot FROM s9a1_roster r JOIN native_character_order o ON o.character_id=r.native_id
+                    WHERE r.local_id=c.id),0)
+                """:"0";
             command.Transaction=transaction;command.CommandText=$"""
                 SELECT id,storage_slot,name,job,level,created,revision,stats_json,resource_hash,town,area,x,y,direction,state,wire_tail,
-                    return_town,return_area,return_x,return_y,return_direction,gameplay_json,{nativeSlots}
+                    return_town,return_area,return_x,return_y,return_direction,gameplay_json,{nativeSlots},{favorite}
                 FROM local_entry_characters c WHERE account=$account ORDER BY storage_slot,id;
                 """;
             BindAccount(command);
@@ -334,7 +338,8 @@ public sealed partial class SqliteStateStore
                     checked((byte)reader.GetInt32(4)),checked((uint)reader.GetInt64(5)),reader.GetInt64(6),stats,
                     checked((ushort)reader.GetInt32(9)),checked((ushort)reader.GetInt32(10)),checked((ushort)reader.GetInt32(11)),checked((ushort)reader.GetInt32(12)),
                     checked((byte)reader.GetInt32(13)),checked((byte)reader.GetInt32(14)),reader.GetString(8),checked((ushort)reader.GetInt32(15)),returnPoint)
-                    {Gameplay=ReadGameplayJson(characterId,reader.GetString(21)),NativeEquipmentSlotMask=checked((byte)reader.GetInt32(22))});
+                    {Gameplay=ReadGameplayJson(characterId,reader.GetString(21)),NativeEquipmentSlotMask=checked((byte)reader.GetInt32(22)),
+                    FavoriteSlot=checked((byte)reader.GetInt32(23))});
             }
         }
         // The weapon and character are read under the same transaction and become
@@ -417,7 +422,7 @@ public sealed partial class SqliteStateStore
         var exchange=await ReadFateExchange(db,transaction,assetRevision,token);
         var premium=await ReadPremium(db,transaction,token);
         var snapshot=new LocalAccountSnapshot(LocalAccountContext.Current,owner,epoch,phase,entries,selected,cera,AssetRevision:assetRevision) {Exchange=exchange,GameOptions=gameOptions,Hotkeys=hotkeys,Premium=premium,AccountCargoGold=cargoGold};
-        _=await ReadGlobalAssetIdentityIndex(db,transaction,snapshot,token);return snapshot;
+        _=await ReadAccountAssetIdentities(db,transaction,snapshot,token);return snapshot;
     }
     private sealed class LocalWrite(SqliteConnection db,SqliteTransaction transaction,LocalAccountSnapshot proposed) : IPreparedLocalEntryWrite
     {
@@ -426,12 +431,12 @@ public sealed partial class SqliteStateStore
         public LocalAccountSnapshot Proposed=>proposed;
         public void Commit()
         {
-            try{transaction.Commit();_finished=true;}
+            try{transaction.CommitWrite();_finished=true;}
             catch(SqliteException ex) when(ex.SqliteErrorCode is 5 or 6 or 19)
             {
                 // These errors leave COMMIT unapplied. Only claim failure after an
                 // actual rollback; otherwise preserve the original commit exception.
-                bool rolledBack=false;try{transaction.Rollback();rolledBack=true;}catch(Exception){ }
+                bool rolledBack=false;try{transaction.RollbackWrite();rolledBack=true;}catch(Exception){ }
                 if(!rolledBack)throw;
                 _finished=true;throw new LocalEntryPersistenceException("Commit",ex);
             }
@@ -439,7 +444,7 @@ public sealed partial class SqliteStateStore
         public void Dispose()
         {
             if(Interlocked.Exchange(ref _disposed,1)!=0)return;
-            try{if(!_finished)transaction.Rollback();}
+            try{if(!_finished)transaction.RollbackWrite();}
             finally{try{transaction.Dispose();}finally{db.Dispose();}}
         }
     }

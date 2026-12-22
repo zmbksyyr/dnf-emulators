@@ -62,6 +62,8 @@ public sealed record LocalCharacter(ushort Id, byte StorageSlot, string Name, by
     public LocalExperienceBalance ExperienceBalance=>LocalExperienceBalance.From(Level,Gameplay.Progression.Experience);
     public ImmutableArray<LocalItemAsset> Worn { get; init; } = [];
     [System.Text.Json.Serialization.JsonIgnore] public byte NativeEquipmentSlotMask {get;init;}
+    /// <summary>选角界面偏好角色栏 1–5，0 表示在普通列表。</summary>
+    [System.Text.Json.Serialization.JsonIgnore] public byte FavoriteSlot {get;init;}
 }
 public sealed record LocalAccountSnapshot(string Account, Guid OwnerGuid, long Epoch, LocalEntryPhase Phase,
     ImmutableArray<LocalCharacter> Characters, LocalCharacter? Selected, long Cera=0, bool EmptyRosterProbe=false,

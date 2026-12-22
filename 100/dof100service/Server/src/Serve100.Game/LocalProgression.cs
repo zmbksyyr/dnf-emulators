@@ -27,6 +27,7 @@ public static class LocalProgressionRules
         ILocalDungeonLuckPolicy? luck=null)
     {
         if(exempt)return before;
+        cost=LocalPlayPolicy.Current.FatigueCost(cost);
         var next=RefreshFatigue(before,now);
         if(entry && cost!=0 && next.Fatigue==0)throw new InvalidDataException("No fatigue available for a new dungeon");
         ushort charged=checked((ushort)Math.Min(next.Fatigue,cost));

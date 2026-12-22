@@ -6,28 +6,57 @@ namespace Serve100.Infrastructure.Storage;
 
 public sealed partial class SqliteStateStore
 {
-    // Special assets and mail share the character aggregate; this index fences identities across every owner and table.
-    private static async Task<(HashSet<Guid> Identities,HashSet<uint> Serials)> ReadGlobalAssetIdentityIndex(
+    // Special assets and mail share the character aggregate. Fence this account's identities against each other and,
+    // through the unique instance_id indexes, against every table row. Never load the whole server's items here:
+    // this runs several times per write while holding the only writer lock.
+    private static async Task<(HashSet<Guid> Identities,HashSet<uint> Serials)> ReadAccountAssetIdentities(
         SqliteConnection db,SqliteTransaction tx,LocalAccountSnapshot account,CancellationToken token)
     {
-        var identities=new HashSet<Guid>();var owned=new HashSet<Guid>();var serials=new HashSet<uint>();
+        var identities=new HashSet<Guid>();var stored=new HashSet<Guid>();var serials=new HashSet<uint>();
         using(var command=db.StoreCommand())
         {
-            command.Transaction=tx;command.CommandText="SELECT instance_id FROM local_weapon_assets UNION ALL SELECT instance_id FROM local_item_assets UNION ALL SELECT instance_id FROM local_shared_material_assets";
+            command.Transaction=tx;command.CommandText="""
+                SELECT instance_id FROM local_weapon_assets WHERE account=$account
+                UNION ALL SELECT instance_id FROM local_item_assets WHERE account=$account
+                UNION ALL SELECT instance_id FROM local_shared_material_assets WHERE account=$account
+                """;
+            BindAccount(command);
             using var reader=await command.ExecuteReaderAsync(token);
-            while(await reader.ReadAsync(token)){var id=Guid.ParseExact(reader.GetString(0),"N");Identity(id);owned.Add(id);}
+            while(await reader.ReadAsync(token)){var id=Guid.ParseExact(reader.GetString(0),"N");Identity(id);stored.Add(id);}
         }
+        // Each table is unique by itself; the same UID in two tables may belong to two accounts.
         using(var command=db.StoreCommand())
         {
-            command.Transaction=tx;command.CommandText="SELECT receipt_grants_json FROM local_fate_exchange_purchases";
+            command.Transaction=tx;command.CommandText="""
+                SELECT EXISTS(SELECT 1 FROM local_weapon_assets w WHERE w.account=$account
+                        AND (EXISTS(SELECT 1 FROM local_item_assets i WHERE i.instance_id=w.instance_id)
+                            OR EXISTS(SELECT 1 FROM local_shared_material_assets s WHERE s.instance_id=w.instance_id)))
+                    OR EXISTS(SELECT 1 FROM local_item_assets i WHERE i.account=$account
+                        AND (EXISTS(SELECT 1 FROM local_weapon_assets w WHERE w.instance_id=i.instance_id)
+                            OR EXISTS(SELECT 1 FROM local_shared_material_assets s WHERE s.instance_id=i.instance_id)))
+                    OR EXISTS(SELECT 1 FROM local_shared_material_assets s WHERE s.account=$account
+                        AND (EXISTS(SELECT 1 FROM local_weapon_assets w WHERE w.instance_id=s.instance_id)
+                            OR EXISTS(SELECT 1 FROM local_item_assets i WHERE i.instance_id=s.instance_id)))
+                """;
+            BindAccount(command);
+            if(Convert.ToInt64(await command.ExecuteScalarAsync(token))!=0)throw Duplicate();
+        }
+        var granted=new List<Guid>();
+        using(var command=db.StoreCommand())
+        {
+            command.Transaction=tx;command.CommandText="SELECT receipt_grants_json FROM local_fate_exchange_purchases WHERE account=$account";
+            BindAccount(command);
             using var reader=await command.ExecuteReaderAsync(token);
             while(await reader.ReadAsync(token))
             {
                 var grants=JsonSerializer.Deserialize<LocalAssetGrantResult[]>(reader.GetString(0))
                     ??throw new InvalidDataException("Fate exchange grant history is absent");
-                foreach(var grant in grants)if(!owned.Contains(grant.InstanceId))Identity(grant.InstanceId);
+                granted.AddRange(grants.Select(grant=>grant.InstanceId));
             }
         }
+        // A granted item that still exists (here or traded away) is already fenced by its table row.
+        var existing=await StoredIdentities(db,tx,granted,token);
+        foreach(var id in granted)if(!existing.Contains(id))Identity(id);
         foreach(var character in account.Characters)
         {
             foreach(var reserved in character.Gameplay.ReservedAssets())Identity(reserved.InstanceId);
@@ -46,8 +75,25 @@ public sealed partial class SqliteStateStore
         foreach(var import in account.Characters.SelectMany(c=>c.Gameplay.SharedMaterialImports.Values)
             .Where(r=>r.Source.InstanceId!=r.Target))
             Identity(import.Source.InstanceId);
+        // Reserved, mailed and special identities have no row of their own; none may match a row of any account.
+        if((await StoredIdentities(db,tx,identities.Where(id=>!stored.Contains(id)).ToArray(),token)).Count!=0)throw Duplicate();
         return(identities,serials);
         void Identity(Guid id)
-        {if(id==Guid.Empty || !identities.Add(id))throw new InvalidDataException("Asset or detail identity is empty or duplicated across owners");}
+        {if(id==Guid.Empty || !identities.Add(id))throw Duplicate();}
+        static InvalidDataException Duplicate()=>new("Asset or detail identity is empty or duplicated across owners");
+    }
+    private static async Task<HashSet<Guid>> StoredIdentities(SqliteConnection db,SqliteTransaction tx,
+        IReadOnlyCollection<Guid> ids,CancellationToken token)
+    {
+        var found=new HashSet<Guid>();if(ids.Count==0)return found;
+        using var command=db.StoreCommand();command.Transaction=tx;command.CommandText="""
+            SELECT value FROM json_each($ids) WHERE EXISTS(SELECT 1 FROM local_weapon_assets WHERE instance_id=value)
+                OR EXISTS(SELECT 1 FROM local_item_assets WHERE instance_id=value)
+                OR EXISTS(SELECT 1 FROM local_shared_material_assets WHERE instance_id=value)
+            """;
+        command.Parameters.AddWithValue("$ids",JsonSerializer.Serialize(ids.Select(id=>id.ToString("N"))));
+        using var reader=await command.ExecuteReaderAsync(token);
+        while(await reader.ReadAsync(token))found.Add(Guid.ParseExact(reader.GetString(0),"N"));
+        return found;
     }
 }

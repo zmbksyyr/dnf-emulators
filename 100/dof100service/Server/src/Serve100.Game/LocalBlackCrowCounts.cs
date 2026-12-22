@@ -39,7 +39,17 @@ public readonly record struct LocalBlackCrowCounts(byte DailyRemaining,byte Week
 
     public static LocalBlackCrowCounts Read(LocalAssetsSnapshot assets,DateTimeOffset now)
     {
-        var p=LocalOculusEntryRules.Periods(now);
+        var used=Used(assets,LocalOculusEntryRules.Periods(now));
+        // 不限次数时按满额显示，客户端才不会拦住入场。
+        bool unlimited=LocalPlayPolicy.Current.UnlimitedEntries;
+        static byte Left(byte cap,int spent)=>(byte)Math.Clamp(cap-spent,0,cap);
+        return new(unlimited?DailyLimit:Left(DailyLimit,used.Daily),unlimited?WeeklyLimit:Left(WeeklyLimit,used.Weekly),Left(RewardLimit,used.Card));
+    }
+
+    internal static string RestoreKey(uint item,LocalOculusPeriods p)=>$"{Ticket}{item}:{p.Week}:{p.Day}:";
+    /// <summary>扣掉恢复券后的已用次数。</summary>
+    internal static (int Daily,int Weekly,int Card) Used(LocalAssetsSnapshot assets,LocalOculusPeriods p)
+    {
         int Count(string type,bool today=false)
         {
             var week=$"{type}{p.Week}:";
@@ -53,10 +63,9 @@ public readonly record struct LocalBlackCrowCounts(byte DailyRemaining,byte Week
             return assets.Receipts.Values.Count(r=>r.Key.StartsWith(prefix,StringComparison.Ordinal)
                 &&(!today||r.Result=="restore-daily"));
         }
-        byte Left(byte cap,string type,int credit,bool today=false)=>(byte)Math.Clamp(cap-Count(type,today)+credit,0,cap);
-        return new(Left(DailyLimit,Entry,Restored(EntryTicket,true)+Restored(BothTicket,true),true),
-            Left(WeeklyLimit,Entry,Restored(EntryTicket)+Restored(BothTicket)),
-            Left(RewardLimit,Card,Restored(CardTicket)+Restored(BothTicket)));
+        return (Math.Max(0,Count(Entry,true)-Restored(EntryTicket,true)-Restored(BothTicket,true)),
+            Math.Max(0,Count(Entry)-Restored(EntryTicket)-Restored(BothTicket)),
+            Math.Max(0,Count(Card)-Restored(CardTicket)-Restored(BothTicket)));
     }
 
     public static (LocalAssetsSnapshot Next,ImmutableArray<LocalExileGrant> Grants,LocalCharacter Character,long MailId)? PlanClear(

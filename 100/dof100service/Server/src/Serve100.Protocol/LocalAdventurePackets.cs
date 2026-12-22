@@ -12,13 +12,36 @@ public sealed record LocalAdventureView(string Name,uint Level,ulong Experience,
 public static class LocalAdventurePackets
 {
     public const ushort ProfileOpcode=1331,ProgressOpcode=1337,QueryOpcode=1395,CandidatesOpcode=1468,
-        TraitsOpcode=1795,TraitsStateOpcode=1878;
+        TraitsOpcode=1795,TraitsStateOpcode=1878,
+        NameOpcode=1363,NameCheckOpcode=1436,NameConfirmOpcode=1430;
     private const int MemberBytes=52,MaximumMembers=100;
     private static readonly Encoding Text=CreateEncoding();
     private static Encoding CreateEncoding()
     {
         Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
         return Encoding.GetEncoding(936,EncoderFallback.ExceptionFallback,DecoderFallback.ExceptionFallback);
+    }
+
+    // C1436/C1430：u32 长度 + 名字，其后补零。应答原样回显长度和名字。
+    public static string ReadName(ReadOnlySpan<byte> body)
+    {
+        int size=body.Length<4?-1:BinaryPrimitives.ReadInt32LittleEndian(body);
+        if(size is <1 or >16||size>body.Length-4||body[(4+size)..].IndexOfAnyExcept((byte)0)>=0)
+            throw new ProtocolException("Invalid adventure group name");
+        var gb=Encoding.GetEncoding("GB18030");
+        string name=gb.GetString(body.Slice(4,size));
+        return gb.GetBytes(name).AsSpan().SequenceEqual(body.Slice(4,size))?name:throw new ProtocolException("Invalid adventure group name");
+    }
+    public static byte[] NameReply(ReadOnlySpan<byte> body)=>[1,..body[..(4+BinaryPrimitives.ReadInt32LittleEndian(body))]];
+    // N1363：u32 长度 + 名字 + u8 1；空名会让客户端弹出命名窗口。
+    public static byte[] Name(string name)
+    {
+        var bytes=Encoding.GetEncoding("GB18030").GetBytes(name);
+        var body=new byte[bytes.Length+5];
+        BinaryPrimitives.WriteInt32LittleEndian(body,bytes.Length);
+        bytes.CopyTo(body.AsSpan(4));
+        body[^1]=1;
+        return body;
     }
 
     // C1395 的本角色概览模式为零，其他页签的响应结构不同。
@@ -90,7 +113,8 @@ public static class LocalAdventurePackets
 
     private static byte[] Overview(LocalAdventureView view,bool reply)
     {
-        if(view.Actor==0||view.Level is 0 or >40||!Fits(view.Name,16)||view.Members.Count>MaximumMembers
+        // 选角界面还没有选中角色，主动推送的 N1331 用编号 0；查询应答必须有角色。
+        if(reply&&view.Actor==0||view.Level is 0 or >40||!Fits(view.Name,16)||view.Members.Count>MaximumMembers
             ||view.Valor>250||view.Honor>9999||view.Coins>10000||view.Purchases?.Count>256
             ||view.CapsuleExperience==0&&view.CapsuleProgress!=0)
             throw new ProtocolException("Invalid adventure profile");

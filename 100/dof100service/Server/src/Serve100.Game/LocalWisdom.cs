@@ -11,6 +11,14 @@ public sealed record LocalWisdomReward(string Policy,string Hash,uint Outcome,by
     public bool PillarRewards {get;init;}
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public bool DoubleEpic {get;init;}
+    /// <summary>畅玩探索“获得指定套装”增益：史诗只从这一套里出，0 为不限。</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public int EpicSet {get;init;}
+    /// <summary>开局时的史诗、神话掉率百分比，空为原规则。</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public int? EpicPercent {get;init;}
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public int? MythicPercent {get;init;}
     public ImmutableArray<LocalDungeonDropReward> NormalMaterials {get;init;}=[];
     public ImmutableArray<LocalDungeonDropReward> AdventureMaterials {get;init;}=[];
 }
@@ -20,9 +28,17 @@ public interface ILocalWisdomEquipmentCatalog
     LocalWisdomReward Plan(uint seed);
     LocalWisdomReward Plan(uint seed,bool doubleEpic)=>doubleEpic
         ?throw new InvalidDataException("This reward catalog does not support Wisdom potions"):Plan(seed);
+    LocalWisdomReward Plan(uint seed,bool doubleEpic,int epicSet)=>epicSet!=0
+        ?throw new InvalidDataException("This reward catalog does not support epic set buffs"):Plan(seed,doubleEpic);
+    LocalWisdomReward Plan(uint seed,bool doubleEpic,int epicSet,int epicPercent,int mythicPercent)=>Plan(seed,doubleEpic,epicSet);
 }
 public sealed record LocalWisdomEntryInput(string Policy,Guid Owner,long Epoch,ushort Character,Guid Run,uint Dungeon,
-    string ResourceHash,uint Variant,byte Difficulty,uint TicketCount,uint Seed,LocalWisdomReward Reward,ImmutableArray<LocalAssetDebit> Debits);
+    string ResourceHash,uint Variant,byte Difficulty,uint TicketCount,uint Seed,LocalWisdomReward Reward,ImmutableArray<LocalAssetDebit> Debits)
+{
+    /// <summary>入场时开着“免入场材料”，没有扣门票。</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool Free {get;init;}
+}
 public sealed record LocalWisdomPass(uint Item,uint Count);
 // A confirmed retry may go straight to C16. This session-only marker replaces
 // C15 for exactly the same choice and never supplies a run, fee or reward.
@@ -40,8 +56,10 @@ public static partial class LocalWisdomRules
     public const string Policy="Wisdom/explicit-replica-equipment-and-material-reference;not-native-probability/v1";
     public const string RewardsUnavailable="智慧引导掉落资源不可用，当前禁止入场，不会扣除门票和疲劳。";
     public const uint Denominator=1_000_000,Mythic=600,Epic=100_000,Product=1_000;
-    public static byte Pool(uint outcome,bool doubleEpic=false)
+    public static byte Pool(uint outcome,bool doubleEpic=false,int epicPercent=100,int mythicPercent=100)
     {
+        ulong Mythic=LocalPlayPolicy.Scale(LocalWisdomRules.Mythic,mythicPercent,Denominator),
+            Epic=LocalPlayPolicy.Scale(LocalWisdomRules.Epic,epicPercent,Denominator);
         if(outcome>=Denominator)throw new InvalidDataException("Wisdom draw exceeds its bound");
         if(outcome<Mythic)return 3;
         if(outcome<Mythic+Epic)return 2;
@@ -50,7 +68,7 @@ public static partial class LocalWisdomRules
         return doubleEpic&&outcome<Mythic+2*Epic+Product?(byte)2:(byte)0;
     }
     public static bool Same(LocalWisdomReward a,LocalWisdomReward b)=>a.Policy==b.Policy&&a.Hash==b.Hash&&a.Outcome==b.Outcome
-        &&a.DoubleEpic==b.DoubleEpic&&a.Pool==b.Pool&&a.Reward==b.Reward&&a.NormalMaterials.SequenceEqual(b.NormalMaterials)&&a.AdventureMaterials.SequenceEqual(b.AdventureMaterials);
+        &&a.DoubleEpic==b.DoubleEpic&&a.EpicSet==b.EpicSet&&a.EpicPercent==b.EpicPercent&&a.MythicPercent==b.MythicPercent&&a.Pool==b.Pool&&a.Reward==b.Reward&&a.NormalMaterials.SequenceEqual(b.NormalMaterials)&&a.AdventureMaterials.SequenceEqual(b.AdventureMaterials);
     public static ushort RequireClear(LocalAccountSnapshot account,LocalAssetsSnapshot assets,LocalDungeonState run)
     {
         if(!run.Current(account)||run.Definition?.Id!=Dungeon||run.Phase!=LocalDungeonPhase.Ready||!run.DungeonCleared||run.Death is not null
@@ -76,10 +94,11 @@ public static partial class LocalWisdomRules
         if(input.Policy!=Policy||input.Owner!=run.Owner||input.Epoch!=run.Epoch||input.Character!=run.CharacterId||input.Run!=run.RunId
             ||input.Dungeon!=Dungeon||input.ResourceHash!=definition.ResourceHash||input.Variant!=definition.ResourceVariant
             ||input.Difficulty!=definition.Difficulty||input.TicketCount!=definition.EntryTicketCount||input.Seed!=run.Seed
-            ||JsonSerializer.Serialize(input.Reward)!=JsonSerializer.Serialize(reward)||input.Debits.IsDefaultOrEmpty
+            ||JsonSerializer.Serialize(input.Reward)!=JsonSerializer.Serialize(reward)||input.Debits.IsDefault||input.Debits.IsEmpty!=input.Free
             ||input.Debits.Any(row=>row.Count==0||row.Expected is not {} item||row.InstanceId==Guid.Empty||row.InstanceId!=item.InstanceId
                 ||item.Location!=0||row.Count>item.Count))
             throw new InvalidDataException("Wisdom admission differs from its retained run and ticket cost");
+        if(input.Free)return;
         uint itemId=input.Debits[0].Expected!.Template.TemplateId;
         uint count=itemId==Ticket?input.TicketCount:definition.WisdomPasses.SingleOrDefault(pass=>pass.Item==itemId)?.Count??0;
         if(count==0||input.Debits.Any(row=>row.Expected!.Template.TemplateId!=itemId)||input.Debits.Sum(row=>(long)row.Count)!=count)
@@ -87,7 +106,7 @@ public static partial class LocalWisdomRules
     }
     public static void Validate(LocalWisdomReward reward)
     {
-        if(reward.Policy!=Policy||reward.Hash.Length!=64||!reward.Hash.All(Uri.IsHexDigit)||reward.Pool!=Pool(reward.Outcome,reward.DoubleEpic)
+        if(reward.Policy!=Policy||reward.Hash.Length!=64||!reward.Hash.All(Uri.IsHexDigit)||reward.Pool!=Pool(reward.Outcome,reward.DoubleEpic,reward.EpicPercent??100,reward.MythicPercent??100)
             ||(reward.Pool==0)!=(reward.Reward is null))throw new InvalidDataException("Wisdom reward lacks its frozen probability source");
         if(reward.Reward is {} item)
         {
@@ -101,9 +120,14 @@ public static partial class LocalWisdomRules
     }
     public static ImmutableArray<LocalAssetDebit> EntryDebits(LocalAssetsSnapshot assets,uint count,ImmutableArray<LocalWisdomPass> passes=default)
         =>TryEntryDebits(assets,count,passes,out var debits)?debits:throw new InvalidDataException("Not enough time guide stones for Wisdom entry");
+    /// <summary>结算后能否直接再打一局：有疲劳，且门票或通行证够付同一难度。</summary>
+    public static bool CanRetry(LocalAccountSnapshot account,LocalAssetsSnapshot assets,LocalDungeonDefinition definition,DateTimeOffset now)
+        =>definition.EntryTicketCount>0&&(LocalPlayPolicy.Current.Fatigue==0||LocalProgressionRules.RefreshFatigue(account.Selected!.Gameplay.Progression,now).Fatigue!=0)
+            &&TryEntryDebits(assets,definition.EntryTicketCount,definition.WisdomPasses,out _);
     public static bool TryEntryDebits(LocalAssetsSnapshot assets,uint count,ImmutableArray<LocalWisdomPass> passes,out ImmutableArray<LocalAssetDebit> debits)
     {
         if(count==0)throw new InvalidDataException("Wisdom ticket cost is absent");
+        if(LocalPlayPolicy.Current.FreeMaterials){debits=[];return true;}
         long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         var usable=LocalItemRules.All(assets).Where(item=>item.Location==0&&!item.Attributes.Locked
             &&(item.Attributes.ExpiresAt is null||item.Attributes.ExpiresAt>now)).OrderBy(item=>item.Slot).ToArray();

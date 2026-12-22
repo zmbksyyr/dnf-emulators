@@ -135,6 +135,14 @@ public sealed class LocalMonsterTemplateDropCatalog
         return mask;
     }
 
+    internal IEnumerable<LocalDropPreviewItem> Preview(LocalDungeonMonster monster)
+    {
+        if(!_monsters.TryGetValue(monster.Code,out var pools))return [];
+        var rank=monster.Type switch {1=>pools.Champion,2=>pools.SuperChampion,3=>pools.Boss,_=>ImmutableArray<Row>.Empty};
+        return pools.Ordinary.Concat(rank).Where(row=>row.Probability>0&&_templates.ContainsKey(row.Item))
+            .Select(row=>new LocalDropPreviewItem(row.Item,"怪物专属",row.Probability/(double)Denominator,1));
+    }
+
     public ImmutableArray<LocalDungeonDropReward> Roll(LocalDungeonState run,ushort actor,LocalDungeonMonster monster)
     {
         if(run.RunId==Guid.Empty||run.Definition is not {} definition)throw new InvalidDataException("Monster-local drop requires a generated run");

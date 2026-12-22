@@ -262,8 +262,8 @@ public sealed class LocalEvildomWarExecutor(LocalEvildomWarRules? rules,ICommand
                 if(!current)return Reject("NoParty");
                 if(state!.ActiveRun!=Guid.Empty)
                     return Reject("NodeActive");
-                // 回到招募状态，保留模式；可再次开始。
-                return Done("Closed",state with {Phase=LocalEvildomWarPhase.Recruiting,Nodes=state.Nodes.Select(n=>n with {Cleared=false}).ToImmutableArray(),
+                // 成品服通关回城即解散队伍：清掉归属，必须重新建队才能再开始。
+                return Done("Closed",state with {Owner=Guid.Empty,Phase=LocalEvildomWarPhase.Recruiting,Nodes=state.Nodes.Select(n=>n with {Cleared=false}).ToImmutableArray(),
                     Challenge=Guid.Empty,StartedAtUnixMilliseconds=0,ActiveRun=Guid.Empty,ActiveDungeon=0,ClearMilliseconds=0});
         }
         return Reject("Command");

@@ -18,6 +18,8 @@ public sealed class GameSession : IAsyncDisposable
     public Guid Id { get; } = Guid.NewGuid();
     /// <summary>本会话所属账号，见 <see cref="LocalAccountContext"/>。游戏登录前为 local。</summary>
     public string Account { get; set; } = LocalAccountSnapshot.LocalAccount;
+    /// <summary>每次提交后在会话锁内调用，只能做入队这类立即返回的事。</summary>
+    public Action<SessionSnapshot,SessionSnapshot>? Published { get; set; }
     public GameSession(int queueCapacity, ICommandExecutor executor)
     {
         if (queueCapacity is < 1 or > 1024) throw new ArgumentOutOfRangeException(nameof(queueCapacity));
@@ -86,7 +88,9 @@ public sealed class GameSession : IAsyncDisposable
                             }
                         }
                         // One reference publication; no module getters or snapshot construction after success.
+                        var previous = _state;
                         _state = publication.State;
+                        Published?.Invoke(previous, _state);
                         pending.Completion.TrySetResult(publication.Result);
                     }
                 }

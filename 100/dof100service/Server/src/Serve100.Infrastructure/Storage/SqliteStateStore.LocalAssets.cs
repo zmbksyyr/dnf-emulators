@@ -20,11 +20,11 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
                 throw new LocalEntryLeaseException();
             var assets=await ReadAssets(db,transaction,account,token);
             LocalAssetsRules.Validate(assets,account);
-            token.ThrowIfCancellationRequested();transaction.Commit();return (account,assets);
+            token.ThrowIfCancellationRequested();transaction.CommitWrite();return (account,assets);
         }
         catch(SqliteException ex){throw new LocalEntryPersistenceException("WebTargetQuery",ex);}
     }
-    public ValueTask<IPreparedLocalAssetsWrite> PrepareWebTargetAsync(LocalGmWebTarget target,LocalAccountSnapshot account,
+    public ValueTask<IPreparedLocalAssetsWrite> PrepareWebTargetAsync(LocalGmWebTarget? target,LocalAccountSnapshot account,
         LocalAssetsSnapshot assets,LocalCharacter character,LocalAssetsSnapshot next,CancellationToken token)
         =>PrepareGameplayChangeCore(account,assets,character,next,null,token,webTarget:target);
 
@@ -32,7 +32,7 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
         LocalAssetsSnapshot assets,LocalAssetsSnapshot next,LocalGmItemCommand operation,CancellationToken token)
         =>PrepareGameplayChangeCore(account,assets,account.Selected!,next,null,token,webTarget:target,webItems:operation);
 
-    public ValueTask<IPreparedLocalAssetsWrite> PrepareWebCargoAsync(LocalGmWebTarget target,LocalAccountSnapshot account,
+    public ValueTask<IPreparedLocalAssetsWrite> PrepareWebCargoAsync(LocalGmWebTarget? target,LocalAccountSnapshot account,
         LocalAssetsSnapshot assets,LocalAssetsSnapshot next,LocalGmCargoCommand operation,CancellationToken token)
         =>PrepareGameplayChangeCore(account,assets,account.Selected!,next,null,token,webTarget:target,webCargo:operation);
 
@@ -43,7 +43,7 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
             using var db=await OpenAssetsDatabase(token);using var transaction=db.BeginTransaction(deferred:true);
             var current=await ReadLocalSnapshot(db,transaction,token);FenceAssets(current,expected);
             var assets=await ReadAssets(db,transaction,current,token);LocalAssetsRules.Validate(assets,current);
-            token.ThrowIfCancellationRequested();transaction.Commit();return assets;
+            token.ThrowIfCancellationRequested();transaction.CommitWrite();return assets;
         }
         catch(SqliteException ex){throw new LocalEntryPersistenceException("AssetsQuery",ex);}
     }
@@ -293,7 +293,7 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
         if(disassembly is not null)LocalEquipmentDisassemblyRules.ValidatePlan(expected,before,disassembly);
         if(itemProtection is not null)LocalItemProtectionRules.ValidatePlan(before,itemProtection);
         if(webItems is not null)LocalGmItemRules.Validate(webTarget,expected,before,next,webItems);
-        if(webCargo is not null)LocalGmCargoRules.Validate(webTarget!,expected,before,next,webCargo);
+        if(webCargo is not null)LocalGmCargoRules.Validate(webTarget,expected,before,next,webCargo);
         if(tutorial is not null)LocalTutorialRules.Validate(expected,before,tutorial);
         else if(nextCharacter.Gameplay.Tutorial!=expected.Selected!.Gameplay.Tutorial)
             throw new InvalidDataException("Tutorial progress requires its dedicated durable proof");
@@ -428,7 +428,7 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
         {
             db=await OpenAssetsDatabase(token);
             bool readOnly=unchanged&&adventure is null&&mining is null&&weiyangChange is null&&talismanChange is null;
-            transaction=db.BeginTransaction(deferred:readOnly);
+            transaction=readOnly?db.BeginTransaction(deferred:true):await db.BeginWriteAsync(token);
             if(!readOnly)BeginPlayersWrite(db,transaction);
             var source=await ReadLocalSnapshot(db,transaction,token);
             var current=webTarget?.Project(source)??source;
@@ -450,7 +450,7 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
                 LocalGmItemRules.Validate(webTarget,current,actual,next,webItems);
                 GuardNativeGmItems(db,transaction,webItems);
             }
-            if(webCargo is not null)LocalGmCargoRules.Validate(webTarget!,current,actual,next,webCargo);
+            if(webCargo is not null)LocalGmCargoRules.Validate(webTarget,current,actual,next,webCargo);
             if(luckyBox is not null)LocalAncientHeroLuckyBoxRules.ValidatePlan(current,actual,luckyBox,luckyBoxTowns!);
             if(repairCatalog is not null)_=LocalEquipmentRepairRules.ValidateTransition(current,actual,current.Selected!,next,repairCatalog);
             if(craftCatalog is not null)_=LocalEquipmentCraftRules.ValidateTransition(current,actual,current.Selected!,next,craftCatalog,craftTemplates);
@@ -524,7 +524,7 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
                 if(adventure is not null||mining is not null||weiyangChange is not null||talismanChange is not null)FlushPlayers(db,transaction,token);
                 return new AssetsWrite(db,transaction,expected,before);
             }
-            var identityIndex=await ReadGlobalAssetIdentityIndex(db,transaction,current,token);var used=identityIndex.Identities;
+            var identityIndex=await ReadAccountAssetIdentities(db,transaction,current,token);var used=identityIndex.Identities;
             Guid Allocate(){Guid id;do{id=Guid.NewGuid();}while(!used.Add(id));return id;}
             uint AllocatePetSerial()
             {
@@ -651,7 +651,7 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
             var saved=await ReadLocalSnapshot(db,transaction,token);
             if(webTarget!=null)saved=webTarget.Project(saved);
             var savedAssets=await ReadAssets(db,transaction,saved,token);
-            _=await ReadGlobalAssetIdentityIndex(db,transaction,saved,token);
+            _=await ReadAccountAssetIdentities(db,transaction,saved,token);
             LocalAssetsRules.Validate(savedAssets,saved);
             var facts=saved with {EmptyRosterProbe=proposed.EmptyRosterProbe,LastSceneTransition=proposed.LastSceneTransition};
             var expectedAssets=itemProtection is null?materialized:LocalItemProtectionRules.Project(before,itemProtection);
@@ -683,17 +683,17 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
         public LocalAssetsSnapshot ProposedAssets=>assets;
         public void Commit()
         {
-            try{transaction.Commit();_finished=true;}
+            try{transaction.CommitWrite();_finished=true;}
             catch(SqliteException ex) when(ex.SqliteErrorCode is 5 or 6 or 19)
             {
-                bool rolledBack=false;try{transaction.Rollback();rolledBack=true;}catch(Exception){ }
+                bool rolledBack=false;try{transaction.RollbackWrite();rolledBack=true;}catch(Exception){ }
                 if(!rolledBack)throw;_finished=true;throw new LocalEntryPersistenceException("AssetsCommit",ex);
             }
         }
         public void Dispose()
         {
             if(Interlocked.Exchange(ref _disposed,1)!=0)return;
-            try{if(!_finished)transaction.Rollback();}
+            try{if(!_finished)transaction.RollbackWrite();}
             finally{try{transaction.Dispose();}finally{db.Dispose();}}
         }
     }

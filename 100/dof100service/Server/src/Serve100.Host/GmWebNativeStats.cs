@@ -75,8 +75,6 @@ public sealed partial class GmWebService
 
     private string? AdvancementIssue(SqliteConnection db,SqliteTransaction tx,long cid)
     {
-        using var owners=Command(db,tx,"SELECT 1 FROM s9a1_local_entry_accounts WHERE owner IS NOT NULL OR selected_id IS NOT NULL LIMIT 1");
-        if(owners.ExecuteScalar()!=null)return "转职或觉醒前，请让所有账号退出游戏，包括选角界面。";
         // Native saves can contain active quests not imported into the local projection.
         using var active=Command(db,tx,"SELECT state_json FROM native_quests WHERE character_id=@p0",cid);
         if(active.ExecuteScalar() is not string json)return "无法读取角色任务，请刷新后重试。";
@@ -94,7 +92,7 @@ public sealed partial class GmWebService
         NativeSaveExport.ChangeAdvancement(db,tx,local,i.Cid,branch,stage,skillCatalog!,growthCatalog!,
             (int?)bonus["Sp"]??0,(int?)bonus["Tp"]??0);
         string[] stages=["未觉醒","一次觉醒","二次觉醒","三次觉醒"];
-        return new {branch,awakening=stage,message=$"已保存转职分支 {branch}（{stages[stage]}），技能已重置。重新登录后生效。"};
+        return new {branch,awakening=stage,message=$"已保存转职分支 {branch}（{stages[stage]}），技能已重置。"};
     }
 
     private object NativeProgress(CharacterRow row,object initial)
@@ -118,7 +116,7 @@ public sealed partial class GmWebService
         view["characterId"]=row.Id;view["accountId"]=i.Uid.ToString(CultureInfo.InvariantCulture);
         view["accountName"]=row.Account;view["name"]=row.Name;view["classId"]=row.Job;
         view["online"]=operators.IsCharacterOnline(row.Account,(ushort)row.Id);
-        view["editable"]=!i.Active;view["maximumLevel"]=100;
+        view["editable"]=true;view["maximumLevel"]=100;
         view["branch"]=grow&15;view["awakening"]=grow>>4;
         view["growType"]=grow&15;view["subGrowType"]=grow>>4;
         if(CanChangeAdvancement)

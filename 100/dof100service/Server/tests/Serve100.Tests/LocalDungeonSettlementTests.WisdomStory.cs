@@ -108,6 +108,16 @@ internal static partial class LocalDungeonSettlementTests
         LocalQuestsRules.RequireCompletedDungeonObjective(f.Account.Selected,f.Assets,quest,f.Quests,f.Run,f.Account);
         var cold=await new SqliteStateStore(f.Path).ReadAssetsAsync(f.Account,default);
         Check.True(LocalDungeonCombatRules.ReadCommittedDeath(f.Account,cold,f.Run,f.Run.Scene!,terminal).ScriptedRemoval);
+        Check.True(LocalWisdomStory.FinishedBy(f.Run,terminal)&&!LocalWisdomStory.FinishedBy(f.Run,battleActor));
+        if(deferred)
+        {
+            // 客户端停在剧情层不发 C117，服务端直接在层内结算并放行离场。
+            Check.Equal(LocalDungeonSettlementStatus.Entered,(await Execute(f,Confirmation(terminal,f.Account.Selected.Id))).Result);
+            Check.Equal(LocalDungeonSettlementStatus.Completed,(await Execute(f,Play())).Result);
+            Check.Equal(LocalDungeonSettlementStatus.Exited,(await Execute(f,ExitCommand(2,1))).Result);
+            Check.Equal(LocalDungeonPhase.Idle,f.Run.Phase);
+            return;
+        }
         // The native movie may return to the cached battle scene. Its terminal
         // receipt remains the settlement owner, and the layer cannot reopen.
         Check.Equal(LocalDungeonStatus.RoomStarted,(await Navigate(new LocalDungeonMoveCommand(2,0){Layer=true,Sequence=22})).Result);

@@ -33,7 +33,7 @@ public sealed partial class LocalMiningState
         SettleAreas(seconds,newDay);
         LastSettled=seconds;
     }
-    public (uint Template,uint Count) Apply(LocalMiningCommand command)
+    public (uint Template,uint Count)[] Apply(LocalMiningCommand command)
     {
         int index=command.Area;
         switch(command.Kind)
@@ -64,21 +64,23 @@ public sealed partial class LocalMiningState
             case 9:
                 var reward=ClaimSpecial(index);
                 Progress[3]=Math.Min(Targets[3],Progress[3]+1);
-                return reward;
+                return [reward];
             case 10:
+                return CollectAll();
+            case 11:
                 uint item=LocalMiningFurnace.Draw(this);
                 if(item==0)throw new InvalidDataException("熔炉矿石不足或已达到今日次数上限");
-                return (item,1);
+                return [(item,1)];
             // The task panel sends action 7 with the PVF mission index, even
-            // when it sorts completed missions first. Share claims with 11.
-            case 7 or 11 when (uint)index<Targets.Length:
+            // when it sorts completed missions first.
+            case 7 when (uint)index<Targets.Length:
                 if(Claimed[index]||Progress[index]<Targets[index])
                     throw new InvalidDataException("矿区任务尚未完成或奖励已经领取");
                 Claimed[index]=true;
-                return (Coin,index switch {0 or 1 or 2=>10u,3=>20u,_=>50u});
+                return [(Coin,index switch {0 or 1 or 2=>10u,3=>20u,_=>50u})];
             default:throw new InvalidDataException("不支持的矿区操作");
         }
-        return (0,0);
+        return [];
     }
 }
 
@@ -126,7 +128,8 @@ public sealed class LocalMiningExecutor(ILocalMiningStore store,ILocalAssetsStor
             state.Settle(now);
             if(request?.Kind==0)return new("LocalMining",new LocalMiningOutcome(true,state,account));
             if(account.Phase!=LocalEntryPhase.TownReady)return Reject("请在城镇操作");
-            (uint reward,uint quantity)=request is null?(0u,0u):state.Apply(request);
+            (uint Template,uint Count)[] rewards=request is null?[]:state.Apply(request);
+            var (reward,quantity)=rewards.FirstOrDefault();
             var before=await inventory.ReadAssetsAsync(account,token);
             var after=before;
             if(carbon is not null)
@@ -153,11 +156,9 @@ public sealed class LocalMiningExecutor(ILocalMiningStore store,ILocalAssetsStor
                 after=LocalAssetsRules.Consume(account,before,new LocalAssetDebit(source.InstanceId,1,source));
                 state.TotalOre+=amount;
             }
-            else if(reward!=0)
-            {
-                var template=items.Get(reward)??throw new InvalidDataException($"未加载矿区奖励 {reward}");
-                after=LocalAssetsRules.PlanGrant(account,before,LocalGiftBoxRules.Grant(template,quantity,now));
-            }
+            else if(rewards.Length!=0)
+                after=LocalAssetsRules.PlanGrant(account,before,rewards.Select(row=>LocalGiftBoxRules.Grant(
+                    items.Get(row.Template)??throw new InvalidDataException($"未加载矿区奖励 {row.Template}"),row.Count,now)).ToArray());
             var write=await store.PrepareMiningAsync(account,before,after,state,token);
             try
             {

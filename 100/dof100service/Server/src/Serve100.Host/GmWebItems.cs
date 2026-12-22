@@ -89,8 +89,9 @@ public sealed partial class GmWebService
             else
             {
                 var issue=GmNativeItems.DeleteIssue(db,tx,who.Cid,location,slot,template);
-                obj["deletable"]=!who.Active&&issue==null;
-                obj["refusal"]=issue??(who.Active?"该专栏需要退出账号后操作。":null);
+                issue??=state;
+                obj["deletable"]=issue==null;
+                obj["refusal"]=issue;
             }
             return (object)obj;
         }).ToArray();
@@ -135,7 +136,6 @@ public sealed partial class GmWebService
             var error=first.Reason switch
             {
                 "gm_revision_changed"=>"背包已变化，请刷新后重新选择。",
-                "gm_account_online"=>"同账号正在使用其他角色，请切换到目标角色。",
                 _ when first.Result==LocalGmStatus.PersistenceFailure=>"存档写入未确认，请刷新核对。",
                 _=>first.Reason??"修改未完成，请刷新核对。"
             };
@@ -151,7 +151,7 @@ public sealed partial class GmWebService
         if(read?.Assets==null)message+="未能回读，请刷新核对，勿重复提交。";
         if(!replay&&first.Apply&&first.Assets is {} assets)
         {
-            if(options)message+="词条为原生存档字段，当前游戏服暂不推送词条效果。";
+            if(options)message+="重新选择角色后在装备上显示。";
             else if(!await operators.NotifyCommittedAsync(first.Account,
                 (ctx,ct)=>LocalAssetsModule.ProjectGameplayAsync(ctx,0,first.Account,assets,ct),token))
                 message+="游戏画面未确认刷新，请重新选择角色核对。";

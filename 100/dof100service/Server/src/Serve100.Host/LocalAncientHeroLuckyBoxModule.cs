@@ -14,8 +14,7 @@ public static class LocalAncientHeroLuckyBoxModule
         BodyProbes.Register(1830,new ParseBodyProbe(body=>LocalAncientHeroLuckyBoxPackets.ReadFinish(body)));
         BodyProbes.Register(1831,new ParseBodyProbe(LocalAncientHeroLuckyBoxPackets.ReadGaugeQuery));
         foreach(var route in inner)
-            yield return route.Key is {Transport:TransportKind.Game,Direction:PacketDirection.ClientToServer,Class:1,Opcode:1715}
-                ?new(route.Key,new GaugeProjectionHandler(route.Value)):route;
+            yield return route;
         yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,1829),new OpenHandler());
         yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,1830),new FinishHandler());
         yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,1831),new GaugeQueryHandler());
@@ -100,6 +99,7 @@ public static class LocalAncientHeroLuckyBoxModule
             && !(run?.Current(account)==true && run.Phase is LocalDungeonPhase.Loading or LocalDungeonPhase.Ready);
     }
 
+    // N1987 只在遗物箱界面打开后（C1831）和开箱后发。界面没开时发，客户端会访问坏指针直接崩溃。
     private static ValueTask SendGauge(RouteContext context,ushort sequence,LocalAssetsSnapshot assets,CancellationToken token)
         =>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,1987,sequence,
             LocalAncientHeroLuckyBoxPackets.TreasureGauge(checked((int)assets.TreasureGauge))),token);
@@ -126,19 +126,6 @@ public static class LocalAncientHeroLuckyBoxModule
         }
     }
 
-    private sealed class GaugeProjectionHandler(IFrameHandler inner):IFrameHandler
-    {
-        public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
-        {
-            var result=await inner.HandleAsync(packet,context,token);
-            var snapshot=context.Session.Snapshot;
-            if(result.Outcome=="LocalPing" && CanShowGauge(snapshot,context.Session.Id)
-                && snapshot.Get<LocalAccountSnapshot>() is {} account && snapshot.Get<LocalAssetsSnapshot>() is {} assets
-                && assets.Current(account) && assets.AccountRevision==account.AssetRevision)
-                await SendGauge(context,packet.Sequence,assets,token);
-            return result;
-        }
-    }
 
     internal static string Failure(string? reason)=>"圣者遗物箱开启失败："+(reason switch
     {

@@ -22,6 +22,9 @@ public static partial class LocalMailboxRules
         return rows.ToImmutable();
     }
 
+    internal static (LocalMailboxState Next,long MailId,bool Created) DeliverGift(ushort recipient,LocalMailboxState before,
+        string key,LocalSystemMailDraft draft,uint created)=>DeliverCore(recipient,before,key,draft,created,false,true);
+
     // Only the GM owner can create this mail. The PVF grant factory derives the expiry
     // and raw core together from the same timestamp as the mail, never from web input.
     internal static (LocalMailboxState Next,long MailId,bool Created) DeliverGmGift(ushort recipient,

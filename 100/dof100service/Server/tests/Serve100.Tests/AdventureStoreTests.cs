@@ -29,7 +29,7 @@ internal static partial class AdventureStoreTests
     }
 
     // One possible unit and grade make the number of duplicates independent of RNG.
-    private static readonly LocalMercenaryRules Rules=new([new(6,7,4)],[10000,0,0,0],[1,3,5,7],[400,800,1200,1600],
+    internal static readonly LocalMercenaryRules Rules=new([new(6,7,4)],[10000,0,0,0],[1,3,5,7],[400,800,1200,1600],
         [[11],[22],[33],[44]],1,1000,1,2000,1,10,100,10000,100,150)
     {
         Shop=[new(0,10303908,1,1,7,new(10303908,LocalItemKind.Stackable,65,120,ushort.MaxValue,10,0,1,ushort.MaxValue,new('A',64))),

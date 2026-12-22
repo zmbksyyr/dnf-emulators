@@ -96,7 +96,8 @@ public static class LocalCommerceModule
             case 160:LocalCommercePackets.ReadGiftBoxUse(body);break;
             case 217:LocalEquipmentRepairPackets.ReadAll(body);break;
             case 305:case 306:LocalAccountCargoPackets.Read(body);break;
-            case 307:case 308:LocalAccountCargoPackets.ReadGold(body);break;
+            case 307:LocalAccountCargoPackets.ReadGold(body);break;
+            case 308:LocalAccountCargoPackets.ReadWithdrawGold(body);break;
             case 393:LocalMagicSealPackets.ReadUnseal(body);break;
             case 429:LocalMagicSealPackets.ReadModify(body);break;
             case 510:LocalCommercePackets.ReadGiftBoxOpen(body);break;
@@ -456,7 +457,7 @@ public static class LocalCommerceModule
             switch(opcode)
             {
                 case 307:case 308:
-                    return new LocalAccountCargoGoldCommand(packet.Sequence,opcode==307,LocalAccountCargoPackets.ReadGold(packet.Body));
+                    return new LocalAccountCargoGoldCommand(packet.Sequence,opcode==307,opcode==307?LocalAccountCargoPackets.ReadGold(packet.Body):LocalAccountCargoPackets.ReadWithdrawGold(packet.Body));
                 case 305:case 306:
                     LocalAccountCargoPackets.Read(packet.Body);return new LocalAccountCargoUpgradeCommand(packet.Sequence,opcode==305);
                 case 18:

@@ -111,8 +111,17 @@ internal static class WiseDnfLifeTests
         foreach(var bad in new LocalWiseDnfLifeRequest[]{new(LocalWiseDnfLifeAction.Mission,0,0),new(LocalWiseDnfLifeAction.Mission,1,0),
             new(LocalWiseDnfLifeAction.Mission,11,1),new(LocalWiseDnfLifeAction.Mission,23,0),new(LocalWiseDnfLifeAction.Mission,0,-1),
             new(LocalWiseDnfLifeAction.LevelGift,2,0),new(LocalWiseDnfLifeAction.LevelGift,0,0),new(LocalWiseDnfLifeAction.SelectBuff,1,0),
-            new(LocalWiseDnfLifeAction.SelectSet,1,0)})
+            new(LocalWiseDnfLifeAction.SelectSet,1,0),new(LocalWiseDnfLifeAction.SelectSet,30,0),new(LocalWiseDnfLifeAction.SelectSet,63,0),
+            new(LocalWiseDnfLifeAction.SelectSet,14009,0)})
             Check.Throws<InvalidDataException>(()=>LocalWiseDnfLifePlan.Create(state,bad));
+        // 客户端按编号 31–62 选套装；增益有次数时才生效，用一次扣一次，扣完自动取消。
+        Check.Equal((14009,14606,14616),(LocalWiseDnfLifeRules.SetCode(31),LocalWiseDnfLifeRules.SetCode(37),LocalWiseDnfLifeRules.SetCode(62)));
+        var chosen=LocalWiseDnfLifePlan.Create(state,new(LocalWiseDnfLifeAction.SelectSet,38,0)).After;
+        Check.Equal((38,0),(chosen.SelectedSet,LocalWiseDnfLifeRules.EpicSet(chosen)));
+        chosen=LocalWiseDnfLifePlan.Create(chosen with {BuffCounts=[0,0,0,0,0,1,0]},new(LocalWiseDnfLifeAction.SelectBuff,5,0)).After;
+        Check.Equal(38,LocalWiseDnfLifeRules.EpicSet(chosen));
+        chosen=LocalWiseDnfLifeRules.Apply(chosen,[new(LocalActivityFacts.EpicSetUsed)]);
+        Check.Equal((0,0,38,0),((int)chosen.BuffCounts[5],(int)chosen.ActiveBuff,chosen.SelectedSet,LocalWiseDnfLifeRules.EpicSet(chosen)));
         // 周四 06:00 同时换日换周；跨点在线只有之后的 60 秒计入新一期，赛季任务全部计入。
         var next=LocalWiseDnfLifeRules.Visit(state,At(24,6,1),3600);
         Check.Equal((20261224L,20261224L,0),(next.Day,next.Week,next.WeeklyExperience));
@@ -148,6 +157,8 @@ internal static class WiseDnfLifeTests
         Check.True(Collect(With(("siroco:clear:v1:a",new{Dungeon=100000411u},new{Finished=true}))).SequenceEqual([new(20),new(21,17)]));
         Check.True(Collect(With(("siroco:clear:v1:a",new{Dungeon=100000410u},new{Finished=false}))).Length==0);
         Check.True(Collect(With(("ozma-guide:clear:v1:a",new{Dungeon=1u},new{Finished=true}))).SequenceEqual([new(20),new(21,25)]));
+        Check.True(Collect(With(("wisdom-entry:a",new{Reward=new{EpicSet=38}},new{}))).SequenceEqual([new(LocalActivityFacts.EpicSetUsed)]));
+        Check.Equal(0,Collect(With(("wisdom-entry:a",new{Reward=new{Pool=0}},new{}))).Length);
         Check.True(Collect(With(("dungeon-special:a",new{},new{}))).SequenceEqual([new(7)]));
         // 解析不了的收据只是不计进度。
         Check.Equal(0,Collect(before with {Receipts=before.Receipts.Add("dungeon-death:x",new("dungeon-death:x","not json","{"))}).Length);
@@ -181,6 +192,8 @@ internal static class WiseDnfLifeTests
             await Send(2,0,0,1873,2035);Check.Equal((byte)0,f.Frames[0].Body[0]);Check.Equal(10,Last(1));
             await Send(1,1,0,1873,2035);Check.Equal((byte)1,f.Frames[^1].Body[362]);
             await Send(5,1,0,1873,2035);Check.Equal((byte)1,f.Frames[^1].Body[368]);
+            await Send(6,38,0,1873,2035);Check.Equal((1,38),((int)f.Frames[0].Body[0],Last(369)));
+            await Send(5,5,0,1873,LocalServerNoticePackets.Opcode,2035);Check.Equal((byte)1,f.Frames[^1].Body[368]);
             f.Time.Now=f.Time.Now.AddSeconds(1200);
             await Send(4,0,0,1873,2035);Check.Equal(1200,Last(129));
             await Send(2,2,0,1873,13,2035);Check.Equal((2,0),((int)f.Frames[^1].Body[0],Last(1)));

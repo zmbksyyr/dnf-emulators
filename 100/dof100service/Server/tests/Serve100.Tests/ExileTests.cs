@@ -67,7 +67,7 @@ internal static class ExileTests
             LocalDungeonDefinition Node(uint id)
             {
                 var room=new LocalDungeonRoom(0,0,900,[new(11,100,3)]);
-                return new LocalDungeonDefinition(id,100,0,0,0,room){Rooms=[room],ResourceHash=new('A',64),EntryFatigueCost=0,RoomFatigueCost=0};
+                return new LocalDungeonDefinition(id,100,0,0,0,room){Rooms=[room],ResourceHash=new('A',64),EntryFatigueCost=0,RoomFatigueCost=0,DedicatedDropsOnly=true};
             }
             var mode=new LocalExileMode(6,1,100,100000381,[Node(100002664),Node(100002665),Node(100002666),Node(100002667),Node(100002668)],new(3600,30,1,2));
             uint draw=0x9E3779B9;
@@ -283,6 +283,13 @@ internal static class ExileTests
     {
         public LocalItemTemplate? Get(uint template)=>new(template,LocalItemKind.Stackable,65,120,ushort.MaxValue,uint.MaxValue,0,1,ushort.MaxValue,new string('B',64));
     }
+    // 和真实目录一样：节点不在普通掉落目录里，一旦去抽就抛错，击杀会被退回、尸体留在场上。
+    private sealed class UnpreparedDrops:ILocalDungeonDropCatalog,ILocalAwakeningMaterialDropCatalog
+    {
+        public string Hash=>new('D',64);
+        public ImmutableArray<LocalDungeonDropReward> Roll(LocalDungeonState run,ushort actor,LocalDungeonMonster monster)
+            =>throw new InvalidDataException("Dungeon drop source is not a prepared run definition");
+    }
     private sealed class NoExperience:ILocalDungeonExperienceCatalog
     {
         public string Hash=>new('C',64);
@@ -300,7 +307,7 @@ internal static class ExileTests
         await using var session=new GameSession(8,new EvildomWarTests.Seed(new LocalDungeonPickupExecutor(store,new LocalDungeonCombatExecutor(store,quests,
             new LocalGameplayRulesTests.ProgressionCatalog(),new NoExperience(),new LocalExileExecutor(rules,new LocalDungeonSpecialRewardCountExecutor(store,
                 new NoSpecial(),new LocalEntryExecutor(store,new ReadyCharacters()),clock,exile:rules),()=>clock.Now,()=>7000,store,templates),
-            true,questItems:templates.Get,timeProvider:clock,exile:rules,exileRandom:()=>7000),clock)));
+            true,drops:new UnpreparedDrops(),materialDrops:new UnpreparedDrops(),questItems:templates.Get,timeProvider:clock,exile:rules,exileRandom:()=>7000),clock)));
         await session.SubmitAsync(new LocalLoginCommand());await session.SubmitAsync(new LocalListCommand());
         await session.SubmitAsync(new LocalCreateCommand(0,"流放奖励"));
         foreach(SessionCommand command in new SessionCommand[]{new LocalSelectCommand(0),new LocalTownSyncCommand(),new LocalTownSyncCommand()})await session.SubmitAsync(command);
@@ -568,6 +575,7 @@ internal static class ExileTests
         Check.Equal("MovieReplay",(await f.Submit(new LocalExileMovieClosedCommand())).Status);
         Check.Equal("Closed",(await f.Submit(new LocalExileCloseCommand())).Status);
         Check.Equal(LocalExilePhase.Recruiting,f.State.Phase);Check.True(f.State.Nodes.All(n=>!n.Cleared&&n.Role==0));
+        Check.Equal("NoParty",(await f.Submit(new LocalExileStartCommand())).Reason);
     }
 
     private static async Task Members()

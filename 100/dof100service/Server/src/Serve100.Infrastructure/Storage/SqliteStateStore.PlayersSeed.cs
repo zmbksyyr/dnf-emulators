@@ -32,7 +32,7 @@ public sealed partial class SqliteStateStore
         {
             using(var db=new NativeStorageSql.PlayersConnection(new SqliteConnectionStringBuilder{
                 DataSource=SqliteWindowsLoader.DatabasePath(staged),Mode=SqliteOpenMode.ReadWrite,
-                Pooling=false,ForeignKeys=true}.ToString()))
+                Pooling=false,ForeignKeys=true}.ToString(),new SemaphoreSlim(1,1)))
             {
                 await db.OpenAsync(token);
                 using var tx=db.BeginTransaction();

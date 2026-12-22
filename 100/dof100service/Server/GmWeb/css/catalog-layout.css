@@ -1,0 +1,184 @@
+/* Only the two delivery catalogues fill the workspace. The optional GM
+   notice and log keep their own heights; the results take the remainder. */
+#detail:has(> #content:not([hidden]) > :is([data-panel=give],[data-panel=stackables]):not([hidden])) {
+    display: flex;
+    flex-direction: column;
+}
+#content:not([hidden]):has(> :is([data-panel=give],[data-panel=stackables]):not([hidden])) {
+    flex: 1 1 0;
+    min-height: 0;
+    container: gm-catalog / inline-size;
+}
+#content > :is([data-panel=give],[data-panel=stackables]):not([hidden]) {
+    display: grid;
+    height: 100%;
+    grid-template-columns: 200px minmax(0, 1fr);
+    grid-template-rows: auto minmax(120px, 1fr) auto;
+    grid-template-areas: "tools tools" "types results" "types paging";
+    align-items: stretch;
+    gap: 0 8px;
+}
+#content :is(#item-search,#stack-search) {
+    grid-area: tools;
+    padding: 6px 8px;
+    margin: 0 0 6px;
+    gap: 6px;
+    color-scheme: inherit;
+}
+#content :is(#item-search,#stack-search) :is(input,select,button) {
+    height: 30px;
+    min-height: 36px;
+    padding: 3px 9px;
+    font-size: 14px;
+}
+#content #item-search select { min-width: 88px; }
+#content #item-search .level-filter { width: 56px; }
+#content #item-total { white-space: normal; }
+#content :is([data-panel=give],[data-panel=stackables]) > .inventory-layout {
+    display: contents;
+}
+/* 分类两列排开，放不下的收进“更多”。 */
+#content :is(#item-category-nav,#stack-type-nav) {
+    grid-area: types;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-content: start;
+    gap: 1px 3px;
+    height: 0;
+    min-height: 100%;
+    max-height: none;
+    width: 100%;
+    min-width: 0;
+    overflow: hidden;
+    padding: 5px;
+}
+#content :is(#item-category-nav,#stack-type-nav)[data-open] { overflow: auto; scrollbar-width: thin; }
+#content :is(#item-category-nav,#stack-type-nav) > .group-title {
+    grid-column: 1 / -1;
+    margin: 0;
+    padding: 3px 5px 1px;
+    font-size: 13px;
+}
+#content :is(#item-category-nav,#stack-type-nav) :is(.cat,.cat-more) {
+    font-size: 14px;
+    line-height: 1.3;
+    min-height: 30px;
+    padding: 2px 6px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    transform: none;
+}
+#content :is(#item-category-nav,#stack-type-nav) .cat-more {
+    grid-column: 1 / -1;
+    color: var(--accent);
+}
+/* 一行一件，行数由 catalog-layout.js 按高度算，列表本身不滚动。 */
+#content :is([data-panel=give],[data-panel=stackables]) .inventory-table-wrap {
+    grid-area: results;
+    min-height: 0;
+    max-height: none;
+    padding: 0;
+    overflow: hidden;
+}
+#content .gm-list-table { display: table; table-layout: fixed; width: 100%; min-width: 0; border-collapse: collapse; }
+#content .gm-list-table thead { display: table-header-group; }
+#content .gm-list-table th {
+    position: static;
+    height: 38px;
+    padding: 0 10px;
+    text-align: left;
+    white-space: nowrap;
+    color: var(--text-muted);
+    background: var(--surface-raised);
+    border-bottom: 1px solid var(--border);
+}
+#content .gm-list-table tbody tr { height: var(--row-height, 48px); }
+#content .gm-list-table tbody tr:hover { background: var(--surface-hover); }
+#content .gm-list-table td {
+    height: inherit;
+    padding: 0 10px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    vertical-align: middle;
+    border: 0;
+    border-bottom: 1px solid var(--border);
+    background: none;
+}
+#content .gm-list-table :is(.gm-inventory-item,.item-name-with-icon) { display: flex; align-items: center; gap: 10px; min-width: 0; }
+#content .gm-list-table :is(.gm-item-icon,.item-result-icon) { flex: none; width: 34px; height: 34px; margin: 0; }
+#content .gm-list-table .item-card-name { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; }
+#content .gm-list-table td button { min-height: 32px; padding: 3px 12px; }
+#content .gm-list-table td button + button { margin-left: 6px; }
+#content .gm-stack-table .stack-quantity { width: 100%; min-height: 32px; padding: 3px 8px; }
+.gm-stack-table th:nth-child(2) { width: 15%; }
+.gm-stack-table th:nth-child(3) { width: 120px; }
+.gm-stack-table th:nth-child(4) { width: 110px; }
+.gm-stack-table th:nth-child(5) { width: 150px; }
+.gm-equipment-table th:nth-child(2) { width: 70px; }
+.gm-equipment-table th:nth-child(3) { width: 80px; }
+.gm-equipment-table th:nth-child(4) { width: 15%; }
+.gm-equipment-table th:nth-child(5) { width: 14%; }
+.gm-equipment-table th:nth-child(6) { width: 120px; }
+.gm-equipment-table th:nth-child(7) { width: 150px; }
+
+/* The pager is a sibling of the scrolling list, including on the item tab. */
+#content .gm-catalog-footer {
+    grid-area: paging;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    flex-wrap: wrap;
+    padding: 6px 0 0;
+    margin: 0;
+    gap: 4px 14px;
+    font-size: 14px;
+}
+.gm-catalog-pager {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+}
+#content .gm-catalog-pager button { min-height: 32px; padding: 2px 9px; }
+#content .gm-catalog-pager input {
+    width: 58px;
+    min-height: 32px;
+    padding: 2px 4px;
+    text-align: center;
+    background: var(--surface);
+}
+#content .gm-catalog-pager span, .gm-page-count { color: var(--text-muted); }
+
+/* 地方不够时先让物品名放得下。 */
+@container gm-catalog (max-width: 960px) {
+    .gm-stack-table :is(th,td):nth-child(2):not([colspan]) { display: none; }
+    .gm-equipment-table :is(th,td):nth-child(5):not([colspan]) { display: none; }
+    .gm-stack-table th:nth-child(4) { width: 90px; }
+    .gm-stack-table th:nth-child(3), .gm-equipment-table th:nth-child(6) { width: 110px; }
+    .gm-equipment-table th:nth-child(4) { width: 90px; }
+    .gm-equipment-table th:nth-child(7) { width: 90px; }
+}
+/* 账号栏和导航会改变实际宽度，所以按工作区而不是窗口判断。 */
+@container gm-catalog (max-width: 620px) {
+    #content > :is([data-panel=give],[data-panel=stackables]):not([hidden]) {
+        grid-template-columns: minmax(0, 1fr);
+        grid-template-rows: auto auto minmax(170px, 1fr) auto;
+        grid-template-areas: "tools" "types" "results" "paging";
+    }
+    #content :is(#item-category-nav,#stack-type-nav) {
+        grid-template-columns: repeat(auto-fill, minmax(76px, 1fr));
+        height: 82px;
+        min-height: 0;
+        margin-bottom: 6px;
+    }
+    #content :is(#item-category-nav,#stack-type-nav)[data-open] { height: 180px; }
+    #content :is(#item-category-nav,#stack-type-nav) > .group-title { display: none; }
+    #content :is(#stack-query,#item-query) { flex-basis: 100%; }
+    #content .gm-catalog-pager .gm-page-edge { display: none; }
+    #content .gm-catalog-pager { gap: 4px; }
+    #content .gm-catalog-pager input { width: 46px; }
+    .gm-equipment-table :is(th,td):is(:nth-child(4),:nth-child(5)):not([colspan]), .gm-stack-table :is(th,td):nth-child(2):not([colspan]) { display: none; }
+}

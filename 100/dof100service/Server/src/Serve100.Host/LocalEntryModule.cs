@@ -259,6 +259,7 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
             var quests=LocalRaid.EntryFlags(character);
             return view with
             {
+                FavoriteSlot=character.FavoriteSlot,
                 SirocoEntry=LocalRaid.Eligible(LocalChannelKind.Siroco,character)&&quests.GetValueOrDefault((ushort)12312)!=0,
                 OzmaEntry=LocalRaid.Eligible(LocalChannelKind.Ozma,character)&&quests.GetValueOrDefault((ushort)12422)!=0
             };
@@ -567,7 +568,7 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                     if(!Serve100.Protocol.Native.NativeGameCodec.Enabled||!NativeFinishedModule.FirstLoginMode)await Notice(1378,LocalEntryPackets.Level(selected));
                     await ClearWorld();break;
                 case LocalEntryStatus.DuelLoading:
-                    await Sync();var duel=DuelView();
+                    await Sync();await LocalAdventureModule.PrepareLevelAsync(context.Session,token);var duel=DuelView();
                     await Notice(LocalEntryPackets.SceneIndexInitializeOp,LocalEntryPackets.SceneIndexInitialize());
                     await Notice(2,LocalActorProjection.Mode0(context,duel));await Notice(2,LocalActorProjection.Mode1(context,duel));
                     await Notice(LocalEntryPackets.SceneCompleteOpcode,LocalDuelEntryPackets.SceneComplete());
@@ -584,7 +585,7 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                     break;
                 case LocalEntryStatus.OculusLoading:
                 case LocalEntryStatus.TownLoading:
-                    await Sync();var loading=TownView();
+                    await Sync();await LocalAdventureModule.PrepareLevelAsync(context.Session,token);var loading=TownView();
                     await Notice(LocalEntryPackets.SceneIndexInitializeOp,LocalEntryPackets.SceneIndexInitialize());
                     var selfProfile=LocalActorProjection.Mode0(context,loading);
                     var selfBinding=LocalActorProjection.Mode1(context,loading);
@@ -746,7 +747,12 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                 NativeFinishedModule.Defer(context.Session,PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,op,packet.Sequence,body));
                 return ValueTask.CompletedTask;
             }
-            ValueTask Roster()=>Notice(2,RosterBody(state));
+            async ValueTask Roster()
+            {
+                await LocalAdventureModule.RosterAsync(context,packet.Sequence,true,token);
+                await Notice(2,RosterBody(state));
+                await LocalAdventureModule.RosterAsync(context,packet.Sequence,false,token);
+            }
             ValueTask Wallet()=>Notice(53,LocalEntryPackets.AccountWallet(state.Cera));
             ValueTask ClearWorld()
             {

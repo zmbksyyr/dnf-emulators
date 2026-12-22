@@ -115,7 +115,7 @@ public sealed partial class LocalAwakeningMaterialDropCatalog
         =>Sample(world,independent,null,monster,level,difficulty,seed);
 
     internal static ImmutableArray<uint> Sample(LocalAwakeningMaterialResource world,LocalAwakeningIndependentResource independent,
-        IReadOnlyDictionary<uint,LocalItemTemplate>? templates,uint monster,byte level,byte difficulty,uint seed)
+        IReadOnlyDictionary<uint,LocalItemTemplate>? templates,uint monster,byte level,byte difficulty,uint seed,int worldPercent=100)
     {
         var random=new LocalAwakeningLcg(seed);var result=ImmutableArray.CreateBuilder<uint>(3);
         foreach(var entry in independent.Seals)
@@ -131,7 +131,7 @@ public sealed partial class LocalAwakeningMaterialDropCatalog
         if(level is <1 or >199)return result.ToImmutable();
         var row=world.AllRows[level-1];int total=0;
         for(int i=2;i<row.Columns.Length;i+=2)total=checked(total+(int)row.Columns[i+1]);
-        if(total<=0||total<=random.Next(100000))return result.ToImmutable();
+        if(total<=0||LocalPlayPolicy.Scale((ulong)total,worldPercent,100000)<=(ulong)random.Next(100000))return result.ToImmutable();
         int draw=random.Next(total),cumulative=0;
         for(int i=2;i<row.Columns.Length;i+=2)
         {

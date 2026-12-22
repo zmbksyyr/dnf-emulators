@@ -146,7 +146,13 @@ public static class LocalEvildomWarModule
                 {
                     var result=await Inner(packet,context,token);
                     var closed=await context.Session.SubmitAsync(new LocalEvildomWarCloseCommand(),token);
-                    if(closed.Outcome is LocalEvildomWarOutcome {Accepted:true,State:{} next})await Notify(context,packet,next,token);
+                    if(closed.Outcome is LocalEvildomWarOutcome {Accepted:true,State:{} next})
+                    {
+                        // 成品服：S72 与城镇刷新之后依次是 N9 移除队伍、N1659（0 行）、N537。
+                        await LocalSemiRaidParty.DisbandAsync(world,context,packet.Sequence,token);
+                        await Notify(context,packet,next,token);
+                        await Counts(context,packet,next.Counts,token);
+                    }
                     return result;
                 }
             }

@@ -11,7 +11,7 @@ internal static class LocalCharacterOrderTests
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
         yield return("Character order295 padded native body swap move and reply bytes",Wire);
-        yield return("Character order rules swap move before after and reject favorite slots",Rules);
+        yield return("Character order rules swap move before after and favorite slots",Rules);
         yield return("Character order durable storage slot reorder survives relogin and rolls back",Storage);
         yield return("Character order295 native players moves and swaps preserve identity and roll back both rosters",Players);
     }
@@ -33,8 +33,9 @@ internal static class LocalCharacterOrderTests
     private static LocalAccountSnapshot Roster(LocalCharacter template,params ushort[] ids)
         =>LocalAccountSnapshot.Empty(Guid.NewGuid()) with
             {Characters=ids.Select((id,i)=>template with {Id=id,StorageSlot=(byte)i,Name="c"+id}).ToImmutableArray()};
+    private static LocalCharacterOrderPlan Only(ImmutableArray<ushort> order)=>new(order,ImmutableDictionary<ushort,byte>.Empty);
     private static ImmutableArray<ushort>? Plan(LocalAccountSnapshot account,bool swap,bool before,uint source,uint target,bool fixedSlot=false)
-        =>LocalCharacterOrderRules.Plan(account,new(1,swap,before,fixedSlot,source,false,target));
+        =>LocalCharacterOrderRules.Plan(account,new(1,swap,before,fixedSlot,source,false,target))?.Order;
     private static async Task Rules()
     {
         var f=await QuestCinematicTests.Fixture.Create("character-order-rules");
@@ -47,6 +48,22 @@ internal static class LocalCharacterOrderTests
         Check.Equal("10,11,12,13,14",string.Join(",",Plan(account,false,true,2,2)!.Value));
         Check.True(Plan(account,false,true,5,0) is null);Check.True(Plan(account,true,false,0,5) is null);
         Check.True(Plan(account,false,true,0,1,true) is null);
+        // 本机截图里的动作：普通 3 拖到偏好 2，再依次拖入、互换、移出。
+        string Apply(string hex)
+        {
+            var wire=LocalCharacterOrderPackets.Read(Convert.FromHexString(hex));
+            if(LocalCharacterOrderRules.Plan(account,new(1,wire.Swap,wire.Before,wire.SourceFixed,wire.Source,wire.TargetFixed,wire.Target)) is not {} plan)return "x";
+            account=account with {Characters=plan.Order.Select(id=>account.Characters.First(c=>c.Id==id)
+                with {FavoriteSlot=plan.Favorites.GetValueOrDefault(id)}).ToImmutableArray()};
+            return string.Join(",",account.Characters.Select(c=>c.FavoriteSlot==0?$"{c.Id}":$"{c.Id}@{c.FavoriteSlot}"));
+        }
+        Check.Equal("10,11,12,13@2,14",Apply("000000030000000102"));
+        Check.Equal("10,11,12,13@2,14@5",Apply("000000040000000105"));
+        Check.Equal("13,11,12,10@2,14@5",Apply("0100000000000102000000"));
+        Check.Equal("13,11,12,14@2,10@5",Apply("0101020000000105000000"));
+        Check.Equal("13,11,12,14@3,10@5",Apply("0000010200000001030000"));
+        Check.Equal("14,13,11,12,10@5",Apply("000101030000000000000000"));
+        Check.Equal("x",Apply("000000000000000100"));Check.Equal("x",Apply("000000000000000106"));Check.Equal("x",Apply("000001010000000000000000"));
     }
     private static async Task Players()
     {
@@ -105,6 +122,18 @@ internal static class LocalCharacterOrderTests
         Check.Equal(LocalCharacterOrderStatus.Changed,(await Order(swap with {Sequence=19})).Result);
         CheckOrder("Third,Second,First");
         Check.Equal(identity,Identity());
+        // 偏好栏落库、可清除，写失败整笔回滚；重新登录后仍在。
+        Sql("CREATE TRIGGER deny_favorite BEFORE INSERT ON native_character_order BEGIN SELECT RAISE(ABORT,'deny'); END;");
+        var favorite=new LocalCharacterOrderCommand(20,false,false,false,1,true,2);
+        Check.Equal(LocalCharacterOrderStatus.PersistenceFailure,(await Order(favorite)).Result);
+        Check.Equal("0",Sql("SELECT count(*) FROM native_character_order"));
+        Sql("DROP TRIGGER deny_favorite");
+        Check.Equal(LocalCharacterOrderStatus.Changed,(await Order(favorite with {Sequence=21})).Result);
+        Check.Equal(LocalCharacterOrderStatus.Changed,(await Order(new(22,false,false,false,2,true,4))).Result);
+        Check.Equal("Second2,First4",Sql("SELECT group_concat(name||fixed_slot) FROM (SELECT c.name,o.fixed_slot FROM native_character_order o JOIN character c ON c.id=o.character_id ORDER BY o.fixed_slot)"));
+        Check.Equal(LocalCharacterOrderStatus.Changed,(await Order(new(23,false,false,true,4,false,1))).Result);
+        CheckOrder("Third,Second,First");
+        Check.Equal("Second2",Sql("SELECT group_concat(c.name||o.fixed_slot) FROM native_character_order o JOIN character c ON c.id=o.character_id"));
         var selected=await Entry(new LocalSelectCommand(0));
         Check.Equal("Third",selected.State.Selected!.Name);
         Check.Equal(LocalCharacterOrderStatus.Rejected,(await Order(move)).Result);
@@ -113,6 +142,7 @@ internal static class LocalCharacterOrderTests
         await reopened.InitializeLocalEntryAsync(default);
         using var login=await reopened.PrepareLoginAsync(Guid.NewGuid(),default);login.Commit();
         Check.Equal("Third,Second,First",string.Join(",",login.Proposed.Characters.Select(c=>c.Name)));
+        Check.Equal("0,2,0",string.Join(",",login.Proposed.Characters.Select(c=>c.FavoriteSlot)));
         Check.Equal(identity,Identity());
     }
     private static async Task Storage()
@@ -125,10 +155,10 @@ internal static class LocalCharacterOrderTests
             {create.Commit();f.Account=create.Proposed;}
         var ids=f.Account.Characters.Select(c=>c.Id).ToArray();Check.Equal(3,ids.Length);
         var rotated=ImmutableArray.Create(ids[2],ids[0],ids[1]);
-        using(var rollback=await f.Store.PrepareCharacterOrderAsync(f.Account,rotated,default)){}
+        using(var rollback=await f.Store.PrepareCharacterOrderAsync(f.Account,Only(rotated),default)){}
         Check.True((await f.Store.ReadLocalEntryAsync(f.Account.OwnerGuid,f.Account.Epoch,default)).Characters.Select(c=>c.Id).SequenceEqual(ids));
-        await Check.ThrowsAsync<InvalidDataException>(async()=>{using var bad=await f.Store.PrepareCharacterOrderAsync(f.Account,[ids[0],ids[0],ids[1]],default);});
-        using(var writer=await f.Store.PrepareCharacterOrderAsync(f.Account,rotated,default)){writer.Commit();f.Account=writer.Proposed;}
+        await Check.ThrowsAsync<InvalidDataException>(async()=>{using var bad=await f.Store.PrepareCharacterOrderAsync(f.Account,Only([ids[0],ids[0],ids[1]]),default);});
+        using(var writer=await f.Store.PrepareCharacterOrderAsync(f.Account,Only(rotated),default)){writer.Commit();f.Account=writer.Proposed;}
         Check.True(f.Account.Characters.Select(c=>c.Id).SequenceEqual(rotated));
         await f.Store.ReleaseOwnerAsync(f.Account.OwnerGuid,default);
         using(var login=await f.Store.PrepareLoginAsync(Guid.NewGuid(),default)){login.Commit();f.Account=login.Proposed;}

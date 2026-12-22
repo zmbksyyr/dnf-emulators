@@ -10,8 +10,9 @@ using Serve100.Protocol;
 namespace Serve100.Host;
 
 /// <summary>
-/// 积分商店目录：PVF etc/mileageshop.etc。
+/// 积分商店目录：PVF etc/mileageshop.etc，国服限定商店在 etc/mileageshop_chn.etc。
 /// [item] 每行14项：SKU 道具 数量 0 积分价 0 0 0 `名称` 分类 0 -1 `` -1；[avatar] 等每行13项：SKU 道具 数量 0 积分价 0 0 0 0 0 -1 -1 ``。
+/// 国服文件 [item]/[item second] 每行9项：SKU 道具 数量 0 积分价 0 `名称` 分类 0。
 /// 魔改：不执行 [purchasing limit] 限购。积分魔袋数值取物品 [action type] `[add mileage]` N。
 /// </summary>
 public sealed class LocalMileageCatalog : ILocalMileageCatalog
@@ -25,10 +26,15 @@ public sealed class LocalMileageCatalog : ILocalMileageCatalog
     public LocalMileageCatalog(PvfResourceProvider resources,Action<uint> prepare)
     {
         _resources=resources;
+        Load("etc/mileageshop.etc",14,prepare);
+        Load("etc/mileageshop_chn.etc",9,prepare);
+    }
+    private void Load(string path,int itemWidth,Action<uint> prepare)
+    {
         string text;
-        try{text=resources.ReadText("etc/mileageshop.etc",1024*1024);}
+        try{text=_resources.ReadText(path,1024*1024);}
         catch(Exception ex) when(ex is FileNotFoundException or InvalidDataException){return;}
-        foreach(var (section,width) in new[]{("item",14),("item second",14),("item event",14),("avatar",13),("premium",13),("creature",13),("package",13)})
+        foreach(var (section,width) in new[]{("item",itemWidth),("item second",itemWidth),("item event",itemWidth),("avatar",13),("premium",13),("creature",13),("package",13)})
         {
             var block=Regex.Match(text,@"\["+Regex.Escape(section)+@"\](.*?)\[/"+Regex.Escape(section)+@"\]",RegexOptions.Singleline);
             if(!block.Success)continue;

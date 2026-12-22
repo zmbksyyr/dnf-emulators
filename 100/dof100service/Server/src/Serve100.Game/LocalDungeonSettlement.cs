@@ -110,6 +110,8 @@ public sealed record LocalDungeonSettlementOutcome(LocalDungeonSettlementStatus 
     LocalDungeonSettlementReceiptResult? Receipt=null,bool Apply=false,string? Reason=null) : IModuleOutcome
 {
     public byte NoResultRankPoint {get;init;}
+    /// <summary>牌面布局应答后要告诉客户端“再次挑战”能不能点；空表示不发。</summary>
+    public bool? RetryAvailable {get;init;}
     public LocalLostLandEffects? Joann {get;init;}
     public LocalRevivalOutcome? Return { get; init; }
     public ushort ConfirmationActor { get; init; }
@@ -181,7 +183,8 @@ public static class LocalDungeonSettlementRules
         {
             // 剧情电影层与基础房共享 actor 空间，但死亡收据冻结在基础房的 map 上
             // （诺伊佩拉 70168 与电影层 70171）。校验收据必须回到基础房。
-            var receiptRoom=run.InCinematicLayer&&definition.Id!=LocalWeiyangStory.Dungeon
+            // 战斗剧情层（智慧剧情、未央）的死亡收据记在层自己的地图上，不回退。
+            var receiptRoom=run.InCinematicLayer&&!(run.Room is {} layered&&LocalWisdomStory.CombatLayer(definition,layered))
                 ?LocalDungeonNavigation.OrderedRooms(definition).FirstOrDefault(r=>r.X==room.X&&r.Y==room.Y)??room
                 :room;
             LocalDungeonCombatRules.ReadCommittedDeath(account,assets,run,receiptRoom,command.Actor);
@@ -875,7 +878,8 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
                     var currentAssets=await assetsStore.ReadAssetsAsync(account,token);LocalWisdomRules.RequireClear(account,currentAssets,run);
                     return new("LocalDungeonSettlement",new LocalDungeonSettlementOutcome(
                         command is LocalDungeonCardScrollCommand?LocalDungeonSettlementStatus.Scroll:LocalDungeonSettlementStatus.Layout,
-                        account,run,old,currentAssets));
+                        account,run,old,currentAssets)
+                        {RetryAvailable=command is LocalDungeonCardLayoutCommand?LocalWisdomRules.CanRetry(account,currentAssets,run.Definition,_time.GetUtcNow()):null});
                 }
                 return Fail(LocalDungeonSettlementStatus.Rejected,"Special PVF disables the result board and reward cards");
             }
@@ -1057,7 +1061,7 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
                         else
                         {
                             freeCard=cardRewards?.Plan(run,rewardWeight,play.RankPoint,account.Selected!,luck);
-                            paidCard=paidCardRewards?.Plan(run,rewardWeight,account.Selected!,luck);
+                            paidCard=run.Definition.DedicatedDropsOnly?null:paidCardRewards?.Plan(run,rewardWeight,account.Selected!,luck);
                             if(freeCard?.Luck is not null||paidCard?.Luck is not null)
                                 _pendingCards=new(account.OwnerGuid,account.Epoch,account.Selected!.Id,run.RunId,input.Body,rewardWeight,play.RankPoint,freeCard,paidCard);
                         }
@@ -1420,6 +1424,8 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
             ?LocalRubyCurse.RequireClear(account,before,run):LocalWisdomRules.RequireClear(account,before,run);
         if(command.Option==0&&LocalProgressionRules.RefreshFatigue(account.Selected!.Gameplay.Progression,_time.GetUtcNow()).Fatigue==0)
             return Reject("No fatigue available for a special dungeon retry");
+        if(command.Option==0&&run.Definition!.Id==LocalWisdomRules.Dungeon&&!LocalWisdomRules.CanRetry(account,before,run.Definition,_time.GetUtcNow()))
+            return Reject("Not enough time guide stones for a Wisdom retry");
         if(command.Action==2)return new("LocalDungeonSettlement",new LocalDungeonSettlementOutcome(
             LocalDungeonSettlementStatus.ChoicePreview,account,run,old,before));
         // This is an exit projection, never a fabricated result/card receipt.

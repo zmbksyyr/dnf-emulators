@@ -402,7 +402,12 @@ public static class LocalExileModule
             if(after is {Phase:LocalExilePhase.MovieClosed or LocalExilePhase.Failed}&&left)
             {
                 var closed=await context.Session.SubmitAsync(new LocalExileCloseCommand(),token);
-                if(closed.Outcome is LocalExileOutcome {Accepted:true,State:{} reset})after=reset;
+                if(closed.Outcome is LocalExileOutcome {Accepted:true,State:{} reset})
+                {
+                    // 成品服终图回城：N9 移除队伍，再发 N1948（0 行）和 N1947。失败回城不解散。
+                    if(after.Phase==LocalExilePhase.MovieClosed)await LocalSemiRaidParty.DisbandAsync(world,context,packet.Sequence,token);
+                    after=reset;
+                }
             }
             if(after is not null)
             {
@@ -430,12 +435,25 @@ public static class LocalExileModule
     // N1947 是已用次数（日、周、周 Boss 奖励），N537 是剩余次数；成品服每次都紧跟一条 N1734（剩余翻牌次数）。
     private static ValueTask Counts(RouteContext context,WirePacket packet,LocalExileState state,CancellationToken token)
         =>Counts(context,packet,state.Rule,state.Counts,token);
+    /// <summary>GM 改完次数后更新已打开的流放界面；没开过流放界面时不用发，进频道会重新下发。</summary>
+    internal static async ValueTask ProjectCountsAsync(RouteContext context,LocalAssetsSnapshot assets,CancellationToken token)
+    {
+        if(context.Session.Snapshot.Get<LocalExileState>() is not {} state)return;
+        var used=LocalExileCounts.Read(assets,DateTimeOffset.UtcNow);
+        ValueTask Send(ushort opcode,byte[] body)=>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,opcode,0,body),token);
+        await Send(LocalExilePackets.CountsOpcode,LocalExilePackets.Counts(used.DailyUsed,used.WeeklyUsed,used.BossUsed));
+        foreach(uint dungeon in CountDungeons)
+            await Send(LocalEvildomWarPackets.RemainingOpcode,LocalEvildomWarPackets.Remaining(dungeon,
+                (byte)Math.Max(0,state.Rule.Daily-used.DailyUsed),(byte)Math.Max(0,state.Rule.Weekly-used.WeeklyUsed)));
+    }
     private static async ValueTask Counts(RouteContext context,WirePacket packet,LocalExileEntryRule rule,LocalExileCounts held,CancellationToken token)
     {
         // 界面停留跨过日界或周界时重新统计。
         var used=context.Session.Snapshot.Get<LocalAccountSnapshot>() is {} account
             &&context.Session.Snapshot.Get<LocalAssetsSnapshot>() is {} assets&&assets.Current(account)
             ?LocalExileCounts.Read(assets,DateTimeOffset.UtcNow):held;
+        // 不限次数时按没用过显示，客户端才不会拦住入场。
+        if(LocalPlayPolicy.Current.UnlimitedEntries)used=used with {DailyUsed=0,WeeklyUsed=0};
         byte daily=(byte)Math.Max(0,rule.Daily-used.DailyUsed),weekly=(byte)Math.Max(0,rule.Weekly-used.WeeklyUsed);
         await Notice(context,packet,LocalExilePackets.CountsOpcode,LocalExilePackets.Counts(used.DailyUsed,used.WeeklyUsed,used.BossUsed),token);
         foreach(uint dungeon in CountDungeons)

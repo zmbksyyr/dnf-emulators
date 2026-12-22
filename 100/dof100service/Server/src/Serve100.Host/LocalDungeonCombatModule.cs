@@ -371,13 +371,15 @@ public static class LocalDungeonCombatModule
                 // 结尾电影把 Boss 房的阻塞怪全换成 dummy 销毁时（3243 暗精灵墓地这类），
                 // 客户端不会发真实 Boss 的 C117，服务端按那条电影销毁收据自己合成确认。
                 // 只认这一个精确形状：电影销毁来源 + 阻塞怪全是 dummy + Boss 坐标 + 无待确认。
+                // 智慧剧情(12176)的剧情层终点同理：成品服在该终点死亡后直接发 N31。
                 if(outcome.Result==LocalDungeonCombatStatus.Accepted&&outcome.Run.DungeonCleared
-                    &&!outcome.Run.InCinematicLayer&&outcome.ProvenanceVersion==LocalDungeonCinematicDestroy.Version
-                    &&(outcome.Run.Room??outcome.Run.Definition?.Start) is {} movieRoom
-                    &&movieRoom.Monsters.Length>0&&movieRoom.Monsters.Any(m=>m.BlocksRoom)
-                    &&movieRoom.Monsters.Where(m=>m.BlocksRoom).All(m=>m.Dummy)
-                    &&outcome.Run.Definition is {} movieDefinition
-                    &&movieRoom.X==movieDefinition.BossX&&movieRoom.Y==movieDefinition.BossY
+                    &&(LocalWisdomStory.FinishedBy(outcome.Run,outcome.Actor)
+                        ||!outcome.Run.InCinematicLayer&&outcome.ProvenanceVersion==LocalDungeonCinematicDestroy.Version
+                        &&(outcome.Run.Room??outcome.Run.Definition?.Start) is {} movieRoom
+                        &&movieRoom.Monsters.Length>0&&movieRoom.Monsters.Any(m=>m.BlocksRoom)
+                        &&movieRoom.Monsters.Where(m=>m.BlocksRoom).All(m=>m.Dummy)
+                        &&outcome.Run.Definition is {} movieDefinition
+                        &&movieRoom.X==movieDefinition.BossX&&movieRoom.Y==movieDefinition.BossY)
                     &&outcome.Account.Selected is {} movieCharacter
                     &&context.Session.Snapshot.Get<LocalDungeonPendingConfirmationState>()?.Current(outcome.Account,outcome.Run)!=true)
                 {

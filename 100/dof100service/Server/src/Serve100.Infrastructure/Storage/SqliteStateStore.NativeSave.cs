@@ -16,7 +16,7 @@ public sealed partial class SqliteStateStore
         using var read=source.BeginTransaction(deferred:true);
         using var write=target.BeginTransaction();
         int count=await ReadNativeRowsAsync(source,read,target,write,root,warnings,token,null);
-        write.Commit();
+        write.CommitWrite();
         return count;
     }
 

@@ -11,7 +11,7 @@ public sealed partial class SqliteStateStore
     // every row. Bound retention per store and keep collisions as cache misses.
     private const int GameplayJsonCharacterLimit=512*1024;
     private sealed record GameplayJsonMemo(ushort Character,string Json,ILocalItemTemplates? Templates,LocalGameplayProfile Profile);
-    private readonly GameplayJsonMemo?[] _gameplayJson=new GameplayJsonMemo?[32];
+    private readonly GameplayJsonMemo?[] _gameplayJson=new GameplayJsonMemo?[128];
     private LocalGameplayProfile ReadGameplayJson(ushort character,string json)
     {
         var templates=Volatile.Read(ref _weaponTemplates);

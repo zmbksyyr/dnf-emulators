@@ -59,7 +59,7 @@ public static class LocalBlackCrowCatalog
                     if(linear&&(rooms.Length!=11||parsed.BossX!=10||parsed.BossY!=0||rooms.Any(r=>r.Y!=0||r.X>10)))
                         throw new InvalidDataException("Invalid Black Purgatory linear route");
                     // PVF 声明 [no fatigue]，抓包整局疲劳不变。
-                    var definition=parsed with {Start=start,Rooms=rooms,Warps=linear?[]:Warps(text,parsed),EntryFatigueCost=0,RoomFatigueCost=0};
+                    var definition=parsed with {Start=start,Rooms=rooms,Warps=linear?[]:Warps(text,parsed),EntryFatigueCost=0,RoomFatigueCost=0,DedicatedDropsOnly=true,SelectableDifficulties=[parsed.Difficulty]};
                     return Parse(definition,Values(text,"coin limit").Single(),rules,mode,index) with {Cards=cards};
                 }
                 return ReadMaze(0) with {Alternates=linear?[ReadMaze(1)]:[ReadMaze(1),ReadMaze(2)]};

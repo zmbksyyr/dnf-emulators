@@ -105,6 +105,7 @@ public static class LocalDungeonSettlementModule
                     case 72:var exit=LocalDungeonSettlementPackets.ReadExit(packet.Body,Serve100.Protocol.Native.NativeGameCodec.Enabled);command=new LocalDungeonSettlementExitCommand(exit.Action,exit.Option,exit.CompleteBody);break;
                     default:throw new ProtocolException("Unexpected settlement request");
                 }
+                byte difficulty=context.Session.Snapshot.Get<LocalDungeonState>()?.Definition?.Difficulty??0;
                 var response=await context.Session.SubmitAsync(command,token);
                 if(command is LocalOculusMovieCompletedCommand)
                 {
@@ -135,6 +136,12 @@ public static class LocalDungeonSettlementModule
                     // consumes eight groups. Never reveal an unpaid card.
                     await Reply(71,LocalDungeonSettlementPackets.PaidCardRejected(outcome.Settlement?.EmptyCardRevealed==true));
                     return new("LocalDungeonSettlement"+outcome.Result,outcome.Reason);
+                }
+                if(outcome.Result==LocalDungeonSettlementStatus.Rejected&&outcome.Run.Definition?.Id==LocalWisdomRules.Dungeon
+                    &&command is LocalDungeonSettlementExitCommand {Option:0})
+                {
+                    await Reply(72,LocalDungeonSettlementPackets.ExitRejected(0,22));
+                    return new("LocalDungeonSettlementRejected",outcome.Reason);
                 }
                 if(outcome.Result==LocalDungeonSettlementStatus.Rejected
                     &&(LocalWeiyangRules.IsEntrance(outcome.Run.Definition?.Id)
@@ -233,7 +240,11 @@ public static class LocalDungeonSettlementModule
                             await Notice(LocalDungeonSettlementPackets.SurpriseCardNotification,LocalDungeonSettlementPackets.SurpriseCard());
                         await Notice(36,LocalEntryPackets.Fatigue(LocalEntryModule.View(character)));break;
                     case LocalDungeonSettlementStatus.Scroll:await Reply(69,LocalDungeonSettlementPackets.Scroll());break;
-                    case LocalDungeonSettlementStatus.Layout:await Reply(70,LocalDungeonSettlementPackets.CardLayout(profile.Fatigue));break;
+                    case LocalDungeonSettlementStatus.Layout:await Reply(70,LocalDungeonSettlementPackets.CardLayout(profile.Fatigue));
+                        // 没有翻牌的副本不会自己放开“再次挑战”，要跟一条菜单可用项。
+                        if(outcome.RetryAvailable is {} retry)
+                            await Notice(LocalDungeonSettlementPackets.OptionsNotification,LocalDungeonSettlementPackets.Options(retry));
+                        break;
                     case LocalDungeonSettlementStatus.FreeCard:
                         await ProjectFreeCardAsync(outcome,context,packet.Sequence,token);break;
                     case LocalDungeonSettlementStatus.EmptyPaidCard:
@@ -275,6 +286,15 @@ public static class LocalDungeonSettlementModule
                         var option=((LocalDungeonSettlementExitCommand)command).Option;
                         if(option==0)await Notice(36,LocalEntryPackets.Fatigue(LocalEntryModule.View(character)));
                         await Reply(72,LocalDungeonSettlementPackets.Exit(1,option));
+                        // 智慧的引导“再次挑战”由服务端直接开同难度的新一局；开不了才按回城处理。
+                        if(option==0&&outcome.Result==LocalDungeonSettlementStatus.Exited&&outcome.Settlement?.ExitDungeon==LocalWisdomRules.Dungeon
+                            &&(await context.Session.SubmitAsync(new LocalDungeonEnterCommand(LocalWisdomRules.Dungeon,true,0){Difficulty=difficulty},token)).Outcome
+                                is LocalDungeonOutcome {Result:LocalDungeonStatus.EntryStarted} again)
+                        {
+                            await Notice(27,LocalDungeonPackets.SelectorPreparation47());
+                            await LocalDungeonFlow.SendAsync(new WirePacket(packet.Transport,packet.Direction,1,16,packet.Sequence,false,[],packet.Raw),again,context,token);
+                            break;
+                        }
                         if(outcome.Settlement?.WeiyangTownReturn()==true)
                         {
                             // 233256 #2003..2013 and #2578..2588. The full town refresh is part
