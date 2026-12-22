@@ -31,7 +31,7 @@ internal static class LostLandQuestTests
 
     // The native objective rows matter independently of their loot boxes.
     // Keep this fixture independent of the large commerce warm-up.
-    private static ILocalQuestCatalog Catalog()
+    internal static ILocalQuestCatalog Catalog()
     {
         LocalQuestDefinition Q(ushort id,ushort prior,byte level,LocalQuestKind kind,ImmutableArray<int> rows,
             ImmutableArray<LocalQuestItemRequirement> materials=default,params uint[] sources)

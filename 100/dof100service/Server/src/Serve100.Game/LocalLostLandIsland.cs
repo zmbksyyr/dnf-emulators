@@ -19,8 +19,10 @@ public sealed record LocalLostLandSession(LocalLostLandRun Run) : IModuleState
         get
         {
             var time=Run.Time;
-            return Run.Loaded&&!Ended&&(time.Expired||time.Period!=Period
-                ||time.MinutesLeft is 1 or 5&&time.MinutesLeft!=Warning||Warp?.Deadline<=time.ElapsedMs);
+            // The clock starts on the first C37 and does not stop at the next
+            // doorway. Even if the new room never finishes loading, N31 is due.
+            return !Ended&&(time.Expired||Run.Loaded&&(time.Period!=Period
+                ||time.MinutesLeft is 1 or 5&&time.MinutesLeft!=Warning||Warp?.Deadline<=time.ElapsedMs));
         }
     }
 

@@ -160,7 +160,17 @@ public sealed class LocalRevivalExecutor(ILocalAssetsStore store,ICommandExecuto
             }
             catch{cancelled.Dispose();throw;}
         }
-        if(!LocalEntryRules.Owns(account,context.SessionId)||!LocalRevivalRules.Active(account,run))return Result(LocalRevivalStatus.Rejected,"No current loaded run");
+        // A Lost Land timeout may arrive between C45 and C37. Permit only
+        // village return, without pretending that the unloaded room is ready.
+        if(!LocalEntryRules.Owns(account,context.SessionId))return Result(LocalRevivalStatus.Rejected,"No current loaded run");
+        bool landExpired=run.Definition?.Id==LocalLostLandRun.Dungeon
+            &&LocalLostLandSession.Current(context.Snapshot) is {} land&&(land.Ended||land.Run.Time.Expired);
+        // C40 is a one-way report. A stale report after N31 must not retire
+        // the connection before C46/C42 can complete the return.
+        if(landExpired&&command is LocalPlayerDeathCommand)return Result(LocalRevivalStatus.Ignored,"Late death after Lost Land expiry");
+        if(landExpired&&command is LocalCoinRevivalCommand)return Result(LocalRevivalStatus.Rejected,"Lost Land has expired");
+        bool loadingReturn=landExpired&&command is LocalDungeonReturnCommand&&run.Phase==LocalDungeonPhase.Loading;
+        if(!loadingReturn&&!LocalRevivalRules.Active(account,run))return Result(LocalRevivalStatus.Rejected,"No current loaded run");
         if(LocalAbaddonMechanicsRules.Failed(run)&&command is not (LocalDungeonReturnCommand or LocalDungeonSelectionReturnCommand))
             return Result(LocalRevivalStatus.Ignored,"Abaddon failure is awaiting village return");
         if(command is LocalPlayerDeathCommand or LocalCoinRevivalCommand
