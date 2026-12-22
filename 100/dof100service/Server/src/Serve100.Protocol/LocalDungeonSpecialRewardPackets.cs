@@ -32,7 +32,8 @@ public static class LocalDungeonSpecialRewardPackets
     {
         if(rows.Count is 0 or >16||rows.Select(row=>row.Dungeon).Distinct().Count()!=rows.Count
             ||rows.Any(row=>row.Dungeon is not (100000002 or 100000176 or 100000177 or 100000178 or 100000179
-                or 100000007 or 400000389 or 100002669 or 100000381 or 100000386 or 100002668)||row.Remaining>32))
+                or 100000007 or 400000389 or 100002669 or 100000381 or 100000386 or 100002668
+                or 100000521 or 100000526 or 100000527 or 100002663)||row.Remaining>32))
             throw new ProtocolException("Special reward remaining snapshot exceeds its supported limits");
         var writer=new PacketWriter(1+5*rows.Count).U8((byte)rows.Count);
         foreach(var row in rows)writer.U32(row.Dungeon).U8(row.Remaining);

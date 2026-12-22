@@ -819,6 +819,8 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
             return new("LocalDungeonCombat",new LocalDungeonCombatOutcome(LocalDungeonCombatStatus.Accepted,account,assets,run));
         if(!enabled&&!report.GmAuthorized)return Result(LocalDungeonCombatStatus.Rejected,reason:"Local client combat delegation is disabled");
         if(LocalAbaddonMechanicsRules.Failed(run))return Result(LocalDungeonCombatStatus.Rejected,reason:"Abaddon attempt has failed");
+        if(LocalSemiRaidDeadline.Expired(context.Snapshot,account,run,_time.GetUtcNow()))
+            return Result(LocalDungeonCombatStatus.Rejected,reason:"Semi-raid time limit reached");
         // 剧情过场里客户端会以 actor0 + ownerFFFF + 零行 body 上报"移除脚本演员"，
         // 此时玩家可能处于剧本死亡/HP0 状态，普通存活校验会拒掉，导致过场不结束、
         // 一直播放动画。这里把它当无副作用脚本移除接受，不写死亡/奖励/清房事实。
@@ -1146,10 +1148,12 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
         if(dropPlan.Luck is {} luckProof&&(luckProof.Before!=character.Gameplay.Progression.LuckPoints||luckProof.CharacterLevel!=character.Level))
             return Result(LocalDungeonCombatStatus.Rejected,actor,"Luck plan differs from the current character");
         ImmutableArray<LocalDungeonDropReward> rewards=dropPlan.Rewards;
-        // 流放终图的每周掉落并进普通前缀，后面的材料段证明按合并后的哈希冻结。
+        // 两个半团本互斥。终图的专项掉落并进普通前缀，后面的材料段证明按合并后的哈希冻结。
         var exileDrop=removal||companion!=0?null:LocalExileRewardRules.PlanDrop(exile,context.Snapshot.Get<LocalExileState>(),account,
             context.Snapshot.Get<LocalChannelState>(),assets,run,room,monster,rewards.Length,questItems??(_=>null),
             exileRandom??(()=>(uint)Random.Shared.NextInt64(1L<<32)),_time.GetUtcNow());
+        exileDrop??=removal||companion!=0?null:LocalEvildomWarRewards.PlanDrop(context.Snapshot.Get<LocalEvildomWarState>(),account,
+            context.Snapshot.Get<LocalChannelState>(),assets,run,room,monster,rewards.Length,questItems??(_=>null),_time.GetUtcNow());
         if(exileDrop is not null)
         {
             rewards=rewards.AddRange(exileDrop.Rewards);

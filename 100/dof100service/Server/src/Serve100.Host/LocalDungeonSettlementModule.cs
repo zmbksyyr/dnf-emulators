@@ -219,6 +219,7 @@ public static class LocalDungeonSettlementModule
                             .Concat(receipt.CompletionReward?.Items.Select(item=>new LocalDungeonCardRewardView(item.Template.TemplateId,item.Count))
                                 ??Enumerable.Empty<LocalDungeonCardRewardView>())
                             .Concat(LocalExileModule.CardRows(context,outcome.Run))
+                            .Concat(LocalBlackCrowModule.CardRows(context,outcome.Run))
                             .ToArray();
                         var freeItems=receipt.FreeCardReward?.Items.IsDefaultOrEmpty==false
                             ?receipt.FreeCardReward.Items.Select(item=>new LocalDungeonCardRewardView(item.Template.TemplateId,item.Count))

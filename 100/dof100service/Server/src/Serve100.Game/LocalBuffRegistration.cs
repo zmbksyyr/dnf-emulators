@@ -46,7 +46,7 @@ public static class LocalBuffRegistrationRules
             if(command.List==NoList&&command.Slot==ushort.MaxValue)items=items.Remove(command.Part);
             else
             {
-                var source=Sources(character,assets,now).SingleOrDefault(s=>s.List==command.List&&s.Slot==command.Slot
+                var source=Sources(account,assets,now).SingleOrDefault(s=>s.List==command.List&&s.Slot==command.Slot
                     &&s.Part==command.Part)??throw new InvalidDataException("Registered equipment source is unavailable or has another part");
                 items=items.SetItem(command.Part,source.Id);
             }
@@ -57,28 +57,44 @@ public static class LocalBuffRegistrationRules
     }
     // Resolve the current location of the original complete instance. Slots and
     // template IDs are never durable identities; missing/expired items stay absent.
-    public static ImmutableArray<LocalBuffRegistrationSlot> Slots(LocalCharacter character,LocalAssetsSnapshot assets,long now)
+    public static ImmutableArray<LocalBuffRegistrationSlot> Slots(LocalAccountSnapshot account,LocalAssetsSnapshot assets,long now,out long refresh)
     {
-        var state=character.Gameplay.BuffRegistration;Validate(state);
-        if(state is null)return [];
-        var sources=Sources(character,assets,now).ToDictionary(s=>s.Id);
-        return state.Items.OrderBy(p=>p.Key).Where(p=>sources.TryGetValue(p.Value,out var source)&&source.Part==p.Key)
-            .Select(p=>{var s=sources[p.Value];return new LocalBuffRegistrationSlot(p.Key,s.List,s.Slot);}).ToImmutableArray();
+        refresh=long.MaxValue;
+        var state=account.Selected?.Gameplay.BuffRegistration;Validate(state);
+        if(state is null||state.Items.Count==0)return [];
+        var sources=Sources(account,assets,now).ToDictionary(s=>s.Id);
+        var result=ImmutableArray.CreateBuilder<LocalBuffRegistrationSlot>();
+        foreach(var (part,id) in state.Items.OrderBy(p=>p.Key))
+            if(sources.TryGetValue(id,out var source)&&source.Part==part)
+            {
+                result.Add(new(part,source.List,source.Slot));
+                refresh=Math.Min(refresh,source.Until);
+            }
+        return result.ToImmutable();
     }
-    private sealed record Source(Guid Id,byte Part,byte List,ushort Slot);
-    private static IEnumerable<Source> Sources(LocalCharacter character,LocalAssetsSnapshot assets,long now)
+    private sealed record Source(Guid Id,byte Part,byte List,ushort Slot,long Until);
+    private static IEnumerable<Source> Sources(LocalAccountSnapshot account,LocalAssetsSnapshot assets,long now)
     {
+        var character=account.Selected!;
         foreach(var row in LocalItemRules.All(assets))
-            if(row.Location is 0 or 3&&row.Template.Kind is LocalItemKind.Weapon or LocalItemKind.Equipment
-                &&row.Template.WornSlot is >=12 and <PartCount
+            // SkillSwitchCN.SwitchPart: a worn source must be in the requested
+            // part. A saber equipped in slot 24 is not the main weapon (12).
+            if((row.Location==0||row.Location==3&&row.Slot==row.Template.WornSlot)
+                &&row.Template.Kind is LocalItemKind.Weapon or LocalItemKind.Equipment
+                &&row.Template.WornSlot is >=12 and <=23 or 25
                 &&(row.Template.Kind==LocalItemKind.Weapon||row.Template.WornSlotIsNative)
-                &&(row.Attributes.ExpiresAt is null||row.Attributes.ExpiresAt>now))
-                yield return new(row.InstanceId,(byte)row.Template.WornSlot,row.Location,row.Slot);
+                &&(row.Attributes.ExpiresAt is null||row.Attributes.ExpiresAt>now)
+                &&LocalAssetsRules.WearerAllows(account,row,row.Template.WornSlot,now,true))
+            {
+                long until=row.Attributes.ExpiresAt??long.MaxValue;
+                if(character.Level<row.Template.MinimumLevel)until=Math.Min(until,account.Premium.ConquerorExpiresAt);
+                yield return new(row.InstanceId,(byte)row.Template.WornSlot,row.Location,row.Slot,until);
+            }
         foreach(var row in character.Gameplay.SpecialAssets.Items)
             if(row.Template.Kind is LocalSpecialItemKind.Avatar or LocalSpecialItemKind.Pet
                 &&row.Location is 1 or 3 or 7&&row.Template.WornSlot<PartCount
                 &&(row.Attributes.ExpiresAt is null||row.Attributes.ExpiresAt>now))
-                yield return new(row.InstanceId,(byte)row.Template.WornSlot,row.Location,row.Slot);
+                yield return new(row.InstanceId,(byte)row.Template.WornSlot,row.Location,row.Slot,row.Attributes.ExpiresAt??long.MaxValue);
     }
 }
 

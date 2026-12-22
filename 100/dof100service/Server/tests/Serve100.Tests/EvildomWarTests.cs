@@ -1,6 +1,8 @@
 using System.Collections.Immutable;
 using Serve100.Game;
 using Serve100.Host;
+using Serve100.Infrastructure.Resources;
+using Serve100.Infrastructure.Storage;
 using Serve100.Protocol;
 
 namespace Serve100.Tests;
@@ -10,6 +12,10 @@ internal static class EvildomWarTests
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
         yield return("Evildom clear reward commits once to SQLite and never half grants",RewardStorage);
+        yield return("Evildom hard maze repair is narrow and hidden roll preserves five roles",Hidden);
+        yield return("Evildom live node expiry rejects late boss and retains return identity",Expiry);
+        yield return("Evildom native stones, rune, booster and unopened box commit with one receipt",()=>NativeRewards(false));
+        yield return("Evildom full bag sends the original boxes together by mail without duplicate stones",()=>NativeRewards(true));
         yield return("Evildom member joins the leader's war and follows into the same map",Members);
         yield return("Evildom reward table draws each card kind once by weight",RewardTable);
         yield return("Evildom N1659 keeps state, subtype, seconds and complete five-row snapshot",SnapshotVector);
@@ -64,13 +70,84 @@ internal static class EvildomWarTests
         Check.Equal("0:10x5 1:20x15",string.Join(' ',LocalEvildomWarRewards.Roll(table[6],draws.Dequeue).Select(r=>$"{r.Kind}:{r.Item}x{r.Count}")));
         draws=new([4999,0,9372,0]);
         Check.Equal("0:10x4 1:20x15 3:30x1 2:20x1",string.Join(' ',LocalEvildomWarRewards.Roll(table[4],draws.Dequeue).Select(r=>$"{r.Kind}:{r.Item}x{r.Count}")));
+        draws=new([0,0,9872,100]);
+        Check.Equal("10,20",string.Join(',',LocalEvildomWarRewards.Roll(table[4],draws.Dequeue).Select(r=>r.Item)));
         return Task.CompletedTask;
     }
 
-    private sealed class RewardTemplates:ILocalItemTemplates
+    private sealed class RewardTemplates(bool narrow=false):ILocalItemTemplates
     {
         public LocalItemTemplate? Get(uint template)=>template==30?null
-            :new(template,LocalItemKind.Stackable,121,176,ushort.MaxValue,uint.MaxValue,0,1,ushort.MaxValue,new string('B',64));
+            :new(template,LocalItemKind.Stackable,121,narrow?(ushort)121:(ushort)176,ushort.MaxValue,uint.MaxValue,0,1,ushort.MaxValue,new string('B',64));
+    }
+    private sealed class WarStones:ILocalTalismanCatalog
+    {
+        public LocalRuneBox? Box(uint id)=>id switch{10310783=>new(id,1,0),10310786=>new(id,0,0),_=>null};
+        public int EquipmentRarity(uint id)=>0;
+        public LocalTalismanRules Rules {get;}=new(
+            [new(100400002,1,3,0,1,15,95,0),new(100400003,0,2,0,1,16,95,1)],[],
+            [new(1,0,10000,[(3,10000)]),new(0,0,10000,[(2,10000)])],[]);
+    }
+
+    private static async Task NativeRewards(bool narrow)
+    {
+        var source=await LocalGmGameTests.New("evildom-native",weight:1000000);
+        string path=Path.Combine(Program.Work,"evildom-"+Guid.NewGuid().ToString("N"),"players.sqlite3");
+        await SqliteStateStore.CreatePlayersAsync(path,source.Path,null,default);
+        var store=SqliteStateStore.OpenPlayers(path,Path.GetDirectoryName(path)!);
+        await store.InitializeLocalEntryAsync(default);
+        var now=new DateTimeOffset(2026,12,24,12,0,0,TimeSpan.FromHours(8));
+        var templates=new RewardTemplates(narrow);
+        var mode=new Fixture().Mode;
+        var rules=new LocalEvildomWarRules(ImmutableDictionary<ushort,LocalEvildomWarMode>.Empty.Add(6,mode))
+        {
+            Talismans=new WarStones(),
+            Rewards=ImmutableDictionary<ushort,ImmutableArray<ImmutableArray<LocalEvildomWarRewardRow>>>.Empty.Add(6,
+                [[new(0,1,10310783,2,10000),new(1,0,10310786,15,10000),new(2,1,10310786,1,10000),new(3,1,10310788,1,10000)]]),
+            Boosters=ImmutableDictionary<uint,ImmutableArray<LocalEvildomWarBooster>>.Empty.Add(10310788,
+                LocalEvildomWarCatalog.Booster("[etc]\n1 10310789 1000 1 10310791 1000 1\n[/etc]")),
+            PrepareBooster=templates.Get
+        };
+        await using var session=new GameSession(8,new Seed(new LocalEvildomWarExecutor(rules,new Unused(),()=>now,()=>0,store,templates)));
+        LocalAccountSnapshot a;
+        using(var login=await store.PrepareLoginAsync(session.Id,default)){login.Commit();a=login.Proposed;}
+        using(var select=await store.PrepareSaveAsync(a,a with {Phase=LocalEntryPhase.TownReady,Selected=a.Characters.Single()},false,default))
+        {select.Commit();a=select.Proposed;}
+        var assets=await store.ReadAssetsAsync(a,default);
+        using(var save=await store.PrepareGameplayChangeAsync(a,assets,a.Selected! with {Level=100},assets,default))
+        {save.Commit();a=save.ProposedAccount;}
+        await session.SubmitAsync(new SeedCommand(a));
+        await session.SubmitAsync(new SeedCommand(new LocalChannelState(LocalChannelKind.Town){SelectionGeneration=1}));
+        await session.SubmitAsync(new LocalEvildomWarCreateCommand(6,1));
+        var start=(LocalEvildomWarOutcome)(await session.SubmitAsync(new LocalEvildomWarStartCommand())).Outcome!;
+        Check.Equal("Started",start.Status);
+        var closed=start.State! with {Phase=LocalEvildomWarPhase.MovieClosed};
+        await session.SubmitAsync(new SeedCommand(closed));
+        var result=(LocalEvildomWarOutcome)(await session.SubmitAsync(new LocalEvildomWarRewardedCommand())).Outcome!;
+        Check.True(result.Reason is null,"Grant failed: "+result.Reason);
+        var (rows,bag)=await store.ReadTalismanRowsAsync(result.Account,true,default);
+        Check.True(bag!.Receipts.ContainsKey($"evildom-war:{closed.Challenge:N}"));
+        if(narrow)
+        {
+            Check.True(result.MailId>0&&rows.IsEmpty);
+            var mail=result.Account.Selected!.Gameplay.Mailbox.Mails.Single(m=>m.MailId==result.MailId);
+            Check.Equal(4,mail.Attachments.Length);
+            Check.True(bag.Items.All(i=>i.Template.TemplateId is not (10310783 or 10310786 or 10310789)));
+        }
+        else
+        {
+            Check.Equal("0,1,80",string.Join(',',rows.Select(r=>r.Slot)));
+            Check.Equal(3,session.Snapshot.Get<LocalTalismanState>()!.Rows.Length);
+            Check.Equal(15U,bag.Items.Single(i=>i.Template.TemplateId==10310786).Count);
+            Check.True(bag.Items.Any(i=>i.Template.TemplateId==10310789));
+            Check.True(bag.Items.All(i=>i.Template.TemplateId!=10310783));
+            Check.Equal("100400002,100400002,10310786,100400003,10310789",string.Join(',',result.Rewards.Select(r=>r.Item)));
+        }
+        await session.SubmitAsync(new SeedCommand(closed));
+        var replay=(LocalEvildomWarOutcome)(await session.SubmitAsync(new LocalEvildomWarRewardedCommand())).Outcome!;
+        Check.True(replay.Rewards.IsEmpty&&replay.Reason is not null);
+        var (again,after)=await store.ReadTalismanRowsAsync(result.Account,true,default);
+        Check.Equal(rows.Length,again.Length);Check.Equal(bag.Revision,after!.Revision);
     }
     internal sealed class RewardCharacters:ILocalCharacterTemplates
     {
@@ -78,7 +155,8 @@ internal static class EvildomWarTests
         {
             var stats=ImmutableDictionary.CreateBuilder<string,long>();
             foreach(string key in new[]{"strength","vitality","intelligence","spirit","fire_resistance","water_resistance","dark_resistance","light_resistance","inventory_limit","hp_regen_speed","mp_regen_speed","move_speed","attack_speed","cast_speed","hit_recovery","jump_power","weight"})stats[key]=0;
-            stats["hp_max"]=200;stats["mp_max"]=90;return new(job,new(stats.ToImmutable()),new string('A',64));
+            stats["hp_max"]=200;stats["mp_max"]=90;return new(job,new(stats.ToImmutable()),new string('A',64))
+                {Gameplay=LocalGameplayProfile.Empty with {Initialized=true,Progression=LocalProgressionState.Empty with {Hp=100}}};
         }
     }
     internal sealed record SeedCommand(IModuleState State):SessionCommand;
@@ -96,25 +174,65 @@ internal static class EvildomWarTests
         await store.InitializeLocalEntryAsync(default);
         var mode=new Fixture().Mode;
         LocalEvildomWarRules Rules(uint third)=>new(ImmutableDictionary<ushort,LocalEvildomWarMode>.Empty.Add(6,mode))
-            {Rewards=ImmutableDictionary<ushort,ImmutableArray<ImmutableArray<LocalEvildomWarRewardRow>>>.Empty.Add(6,[[new(0,1,10,5,1),new(1,0,20,15,1),new(3,1,third,1,1)]])};
+            {Rewards=ImmutableDictionary<ushort,ImmutableArray<ImmutableArray<LocalEvildomWarRewardRow>>>.Empty.Add(6,[[new(0,1,10,5,1),new(1,0,20,15,1),new(3,1,third,1,1),new(4,1,LocalEvildomWarAdmission.Ticket,1,1)]])};
+        var now=new DateTimeOffset(2026,12,24,12,0,0,TimeSpan.FromHours(8));
         foreach(uint third in new uint[]{0,30})
         {
             await using var session=new GameSession(8,new Seed(new LocalEvildomWarExecutor(Rules(third),new LocalEntryExecutor(store,new RewardCharacters()),
-                random:()=>0,store:store,templates:new RewardTemplates())));
+                clock:()=>now,random:()=>0,store:store,templates:new RewardTemplates())));
             await session.SubmitAsync(new LocalLoginCommand());await session.SubmitAsync(new LocalListCommand());
             if(third==0)await session.SubmitAsync(new LocalCreateCommand(0,"魔界验收"));
             foreach(SessionCommand command in new SessionCommand[]{new LocalSelectCommand(0),new LocalTownSyncCommand(),new LocalTownSyncCommand()})await session.SubmitAsync(command);
             var account=session.Snapshot.Get<LocalAccountSnapshot>()!;
-            await session.SubmitAsync(new SeedCommand(new LocalEvildomWarState(account.OwnerGuid,account.Epoch,account.Selected!.Id,
-                session.Snapshot.Get<LocalChannelState>()?.SelectionGeneration??0,6,LocalEvildomWarPhase.MovieClosed,[]){Challenge=Guid.NewGuid()}));
+            var channel=new LocalChannelState(LocalChannelKind.Town){SelectionGeneration=3};
+            await session.SubmitAsync(new SeedCommand(channel));
+            var recruiting=new LocalEvildomWarState(account.OwnerGuid,account.Epoch,account.Selected!.Id,3,6,LocalEvildomWarPhase.Recruiting,[]);
+            await session.SubmitAsync(new SeedCommand(recruiting));
+            async Task<LocalEvildomWarOutcome> Submit(SessionCommand command)=>(LocalEvildomWarOutcome)(await session.SubmitAsync(command)).Outcome!;
+            var admitted=await Submit(new LocalEvildomWarStartCommand());
+            Check.Equal("Started",admitted.Status);
+            Check.Equal((ushort)(account.Selected.Gameplay.Progression.Fatigue-30),admitted.Account.Selected!.Gameplay.Progression.Fatigue);
+            Check.Equal(new LocalEvildomWarCounts(0,0),admitted.State!.Counts);
+            Check.Equal("StartReplay",(await Submit(new LocalEvildomWarStartCommand())).Status);
+            var paid=await store.ReadAssetsAsync(admitted.Account,default);
+            Check.True(LocalEvildomWarAdmission.Paid(paid,admitted.State));
+            Check.Equal(new LocalEvildomWarCounts(1,0),LocalEvildomWarAdmission.Read(paid,now.AddDays(1)));
+            Check.Equal(new LocalEvildomWarCounts(1,1),LocalEvildomWarAdmission.Read(paid,now.AddDays(7)));
+            await session.SubmitAsync(new SeedCommand(recruiting));
+            Check.Equal("DailyLimit",(await Submit(new LocalEvildomWarStartCommand())).Reason);
+            var final=mode.Nodes[0];
+            var run=new LocalDungeonState(account.OwnerGuid,account.Epoch,account.Selected.Id,LocalDungeonPhase.Ready,
+                LocalEvildomWarRules.Gate,[],final,77){RunId=Guid.NewGuid()};
+            var running=admitted.State with {Phase=LocalEvildomWarPhase.Running,ActiveRun=run.RunId,ActiveDungeon=final.Id,
+                Nodes=admitted.State.Nodes.Select(n=>n with {Cleared=n.Kind!=4}).ToImmutableArray()};
+            LocalExileBossDrop? Drop(LocalEvildomWarState state,LocalAssetsSnapshot assets)=>LocalEvildomWarRewards.PlanDrop(
+                state,admitted.Account,channel,assets,run,final.Start,final.Start.Monsters.Single(),0,new RewardTemplates().Get,now.AddSeconds(10));
+            var drop=Drop(running,paid)!;
+            Check.Equal(LocalEvildomWarRewards.BossMaterial,drop.Rewards.Single().Template!.TemplateId);
+            Check.True(Drop(running,paid with {Receipts=paid.Receipts.Add(drop.Receipt.Key,drop.Receipt)}) is null);
+            Check.True(Drop(running with {ActiveRun=Guid.NewGuid()},paid) is null);
+            Check.True(Drop(running with {Challenge=Guid.NewGuid()},paid) is null);
+            await session.SubmitAsync(new SeedCommand(admitted.State with {Phase=LocalEvildomWarPhase.MovieClosed}));
             var result=(LocalEvildomWarOutcome)(await session.SubmitAsync(new LocalEvildomWarRewardedCommand())).Outcome!;
             // 无论能否入包，挑战都进入已结算；缺模板时整批不发，不会只发一半。
             Check.Equal("Rewarded",result.Status);Check.Equal(LocalEvildomWarPhase.Rewarded,session.Snapshot.Get<LocalEvildomWarState>()!.Phase);
-            Check.Equal(third==0?2:0,result.Rewards.Length);Check.True(third==0==(result.Reason is null));
+            Check.Equal(third==0?3:0,result.Rewards.Length);Check.True(third==0==(result.Reason is null));
             var saved=await store.ReadAssetsAsync(session.Snapshot.Get<LocalAccountSnapshot>()!,default);
             Check.Equal("10x5 20x15",string.Join(' ',LocalItemRules.All(saved).Where(i=>i.Template.TemplateId is 10 or 20 or 30).OrderBy(i=>i.Template.TemplateId).Select(i=>$"{i.Template.TemplateId}x{i.Count}")));
             // 重复结算不再发奖。
             Check.Equal("Rejected",((LocalEvildomWarOutcome)(await session.SubmitAsync(new LocalEvildomWarRewardedCommand())).Outcome!).Status);
+            if(third==0)
+            {
+                var ticket=saved.Items.Single(i=>i.Template.TemplateId==LocalEvildomWarAdmission.Ticket);
+                var command=new LocalEvildomWarTicketCommand(new(1,ticket.Slot,0,77,LocalEvildomWarAdmission.Ticket));
+                Check.Equal("Rejected",(await Submit(command with {Use=command.Use with {List=7}})).Status);
+                var restored=await Submit(command);
+                Check.Equal("Restored",restored.Status);
+                var after=await store.ReadAssetsAsync(restored.Account,default);
+                Check.True(!after.Items.Any(i=>i.InstanceId==ticket.InstanceId)&&!LocalEvildomWarAdmission.Paid(after,admitted.State));
+                Check.Equal(new LocalEvildomWarCounts(1,1),LocalEvildomWarAdmission.Read(after,now));
+                Check.Equal("Rejected",(await Submit(command)).Status);
+            }
         }
     }
 
@@ -126,7 +244,7 @@ internal static class EvildomWarTests
         public readonly LocalEvildomWarExecutor Executor;
         public LocalAccountSnapshot Account;
         public readonly LocalEvildomWarMode Mode;
-        public Fixture()
+        public Fixture(int hiddenRate=0,Func<uint>? random=null)
         {
             var character=new LocalCharacter(1,0,"EVIL",0,100,0,0,new(ImmutableDictionary<string,long>.Empty),38,0,0,0,0,0,"")
                 {Gameplay=LocalGameplayProfile.Empty with {Initialized=true,Progression=LocalProgressionState.Empty with {Hp=100}}};
@@ -138,10 +256,10 @@ internal static class EvildomWarTests
                 var room=new LocalDungeonRoom(0,0,900+id,[new(11,95,3)]);
                 return new LocalDungeonDefinition(id,95,0,0,0,room){Rooms=[room],ResourceHash=new('A',64),EntryFatigueCost=0,RoomFatigueCost=0};
             }
-            var mode=new LocalEvildomWarMode(6,1,95,[Node(100002670),Node(100002671),Node(100002672),Node(100002673),Node(100002674)],Node(100002675));
+            var mode=new LocalEvildomWarMode(6,1,95,[Node(100002670),Node(100002671),Node(100002672),Node(100002673),Node(100002674)],Node(100002675)){HiddenRate=hiddenRate};
             Mode=mode;
             uint draw=0x12345678;
-            Executor=new LocalEvildomWarExecutor(new(ImmutableDictionary<ushort,LocalEvildomWarMode>.Empty.Add(6,mode)),new Unused(),()=>Now,()=>draw++);
+            Executor=new LocalEvildomWarExecutor(new(ImmutableDictionary<ushort,LocalEvildomWarMode>.Empty.Add(6,mode)),new Unused(),()=>Now,random??(()=>draw++));
         }
         public LocalEvildomWarState? State=>Modules.GetValueOrDefault(typeof(LocalEvildomWarState)) as LocalEvildomWarState;
         public LocalDungeonState? Run=>Modules.GetValueOrDefault(typeof(LocalDungeonState)) as LocalDungeonState;
@@ -159,6 +277,46 @@ internal static class EvildomWarTests
     {
         public ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
             =>throw new InvalidOperationException("Evildom tests must not reach the inner executor");
+    }
+
+    private static async Task Hidden()
+    {
+        const string text="[size]\n[greed]\n[map specification]\n[/map specification]\n[start map]\n[boss map]";
+        Check.Equal(text,LocalEvildomWarCatalog.NormalizeMaze(5423,text));
+        Check.Equal("[maze info]\n"+text,LocalEvildomWarCatalog.NormalizeMaze(5424,text));
+        Check.Equal("[maze info]\n"+text,LocalEvildomWarCatalog.NormalizeMaze(5424,"[maze info]\n"+text));
+        Check.Equal(text+"\n[size]",LocalEvildomWarCatalog.NormalizeMaze(5424,text+"\n[size]"));
+        int rate=LocalEvildomWarCatalog.HiddenRate("[hidden dungeon]\n1 5427 1000 6 100002675 1000\n[/hidden dungeon]",6,100002675);
+        Check.Equal(1000,rate);
+        var draws=new Queue<uint>([77,999,2,100,77,1000]);
+        var f=new Fixture(rate,draws.Dequeue);
+        await f.Submit(new LocalEvildomWarCreateCommand(6,1));await f.Submit(new LocalEvildomWarStartCommand());
+        Check.Equal("0,1,2,3,4",string.Join(',',f.State!.Nodes.Select(n=>n.Kind).Order()));
+        Check.Equal(f.Mode.Hidden.Id,f.State.Nodes[3].Dungeon);
+        f.Now=f.Now.AddSeconds(6);await f.Submit(new LocalEvildomWarTickCommand());
+        Check.Equal("Rejected",(await f.Submit(new LocalEvildomWarEnterCommand(f.Mode.Nodes[3].Id))).Status);
+        Check.Equal("Entered",(await f.Submit(new LocalEvildomWarEnterCommand(f.Mode.Hidden.Id))).Status);
+        Check.Equal(f.Mode.Hidden,f.Run!.Definition);
+        f.Clear();await f.Submit(new LocalEvildomWarClearedCommand());f.Exit();
+        await f.Submit(new LocalEvildomWarCloseCommand());await f.Submit(new LocalEvildomWarStartCommand());
+        Check.True(f.State!.Nodes.All(n=>n.Dungeon!=f.Mode.Hidden.Id));
+    }
+
+    private static async Task Expiry()
+    {
+        var f=new Fixture();
+        await f.Submit(new LocalEvildomWarCreateCommand(6,1));await f.Submit(new LocalEvildomWarStartCommand());
+        f.Now=f.Now.AddSeconds(5);await f.Submit(new LocalEvildomWarEnterCommand(f.State!.Nodes[1].Dungeon));
+        f.Now=f.Now.AddSeconds(LocalEvildomWarRules.LimitSeconds);
+        Check.Equal("StaleTimeout",(await f.Submit(new LocalEvildomWarTickCommand{Challenge=Guid.NewGuid()})).Reason);
+        Check.Equal(LocalEvildomWarPhase.Running,f.State!.Phase);
+        await f.Submit(new LocalEvildomWarTickCommand{Challenge=f.State.Challenge});
+        Check.Equal(LocalEvildomWarPhase.Failed,f.State!.Phase);
+        Check.Equal(f.Run!.RunId,f.State.ActiveRun);
+        Check.Equal((byte)5,LocalEvildomWarModule.Snapshot(f.State,f.Now)[0]);
+        f.Clear();
+        Check.Equal("Rejected",(await f.Submit(new LocalEvildomWarClearedCommand())).Status);
+        Check.Equal("Rejected",(await f.Submit(new LocalEvildomWarRewardedCommand())).Status);
     }
 
     private static async Task Members()
@@ -245,6 +403,8 @@ internal static class EvildomWarTests
             await f.Submit(new LocalEvildomWarEnterCommand(node.Dungeon));f.Clear();await f.Submit(new LocalEvildomWarClearedCommand());f.Exit();
         }
         Check.True(!f.State!.FinalOpen);
+        Check.Equal(30,f.State.DamageBuffPercent);
+        Check.Equal((byte)1,LocalEvildomWarModule.Snapshot(f.State,f.Now)[16]);
         Check.Equal("Rejected",(await f.Submit(new LocalEvildomWarSelectCommand(final))).Status);
         // 未知地图与已清除节点同样拒绝。
         Check.Equal("Rejected",(await f.Submit(new LocalEvildomWarEnterCommand(5416))).Status);

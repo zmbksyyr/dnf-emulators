@@ -25,9 +25,9 @@ public static class LocalActivityFacts
     // 智慧的引导、裂缝注视者、终末的引导、暗黑神殿、痛苦地下室、黑鸦之境普通地下城。
     private static readonly ImmutableHashSet<uint> EpicDungeons=[100000151,100002511,100002512,100000178,100000179,100000180,100000181,
         100000522,100000523,100000524,100000525];
-    // 黑鸦之境（单人、组队）和流放者山脉三种模式的终图。
+    // 黑鸦之境四种模式和流放者山脉三种模式的终图。
     private static readonly ImmutableHashSet<uint> WeeklyFinals=[LocalBlackCrowRules.DungeonId,LocalBlackCrowRules.PartyDungeonId,
-        100000381,100000386,100002668];
+        LocalBlackCrowRules.GuideDungeonId,LocalBlackCrowRules.SquadDungeonId,100000381,100000386,100002668];
     private sealed record RaidInput(uint Dungeon);
     private sealed record RaidResult(bool Finished);
 

@@ -29,6 +29,9 @@ public static class LocalExileCatalog
             var maps=resources.ReadIndex("map",budget);
             var monsters=resources.ReadIndex("monster",budget);
             string rules=resources.ReadText(RulesPath,budget);
+            // A missing optional retry ticket must not disable the dungeon.
+            try{items?.Prepare([LocalSemiRaidRetryCommand.ExileTicket]);}
+            catch(Exception e) when(e is InvalidDataException or KeyNotFoundException or FileNotFoundException){}
             var modes=ImmutableDictionary.CreateBuilder<ushort,LocalExileMode>();
             foreach(var group in Groups)
             {
@@ -110,8 +113,25 @@ public static class LocalExileCatalog
         {return null;}
     }
 
-    // “流放者山脉掉落奖励礼盒”：70% 符文×16，30% 再加黑夜符文原石×5。
-    public const uint BossBox=10318062;
+    // GameServer.EvildomBossDrops.Exile: 10318062 是补偿礼盒，不是实战掉落表。
+    // 普通 16，引导/单人 9 或 10，独立 50% 黑夜符文原石×5。
+    private static ImmutableArray<LocalExileCard> Ground(uint final)
+    {
+        uint[] counts=final switch
+        {
+            100000381=>[16],
+            100000386 or 100002668=>[9,10],
+            _=>throw new InvalidDataException("Unknown Exile final dungeon")
+        };
+        var result=ImmutableArray.CreateBuilder<LocalExileCard>();
+        foreach(bool extra in new[]{false,true})
+        foreach(uint count in counts)
+        {
+            var runes=new LocalExileGroup(1,[new(10317433,1,count)]);
+            result.Add(new(5000u/(uint)counts.Length,extra?[runes,new(1,[new(10317422,1,5)])]:[runes]));
+        }
+        return result.ToImmutable();
+    }
     public static LocalExileRewards ParseRewards(string special,uint final,int bossLimit,Func<uint,string> item)
     {
         int[] Numbers(string text)=>LocalGameplayResourceText.Integers(text).ToArray();
@@ -135,13 +155,9 @@ public static class LocalExileCatalog
         if(cards.Sum(c=>(long)c.Weight)<=0||talismans.Count>0&&talismans.Sum(c=>(long)c.Weight)<=0)
             throw new InvalidDataException("Exile reward pool is empty");
         bool doubled=LocalGameplayResourceText.Blocks(special,"double reward dungeon list").SelectMany(Numbers).Contains(checked((int)final));
-        var outer=Open(BossBox);
-        if(outer is not [{Draws:1} outcomes])throw new InvalidDataException("Exile boss reward box changed");
-        // 礼盒里的 10318061 是会在周四删除的“符文 (1个)”，地面掉落用同名同效果（同为 0/8）的永久版 10317433。
-        var boss=outcomes.Choices.Select(c=>new LocalExileCard(c.Weight,Open(c.Item).Select(g=>g with
-            {Choices=g.Choices.Select(i=>i.Item==10318061?i with {Item=10317433}:i).ToImmutableArray()}).ToImmutableArray())).ToImmutableArray();
+        var boss=Ground(final);
         string hash=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(
-            string.Join('\n',new[]{"exile-reward/v1",row,item(BossBox)}.Concat(outcomes.Choices.Select(c=>item(c.Item)))))));
+            "exile-reward/v2\n"+row+"\n"+System.Text.Json.JsonSerializer.Serialize(new{doubled,cards,talismans,boss}))));
         return new(doubled?(byte)2:(byte)1,(byte)values[2],(byte)bossLimit,cards.ToImmutable(),talismans.ToImmutable(),boss,hash);
 
         ImmutableArray<LocalExileGroup> Open(uint box)
@@ -173,6 +189,15 @@ public static class LocalExileCatalog
             daily=Value(block,"limit daily enter count"),weekly=Value(block,"limit weekly enter count");
         if(seconds<=0||fatigue is <0 or >ushort.MaxValue||daily is <1 or >127||weekly is <1 or >127)
             throw new InvalidDataException("Exile mode rules are out of range");
-        return new(seconds,(ushort)fatigue,(byte)daily,(byte)weekly);
+        LocalExileBuffRule? buff=null;
+        if(text.Contains("[active buff]",StringComparison.Ordinal))
+        {
+            var active=Regex.Match(text,@"(?s)\[active buff\](.*?)\[/active buff\]").Groups[1].Value;
+            buff=new(Value(text,"sub dungeon passive buff rate"),Value(text,"sub dungeon active buff rate"),
+                Value(active,"max count"),Value(active,"cooltime"));
+            if(buff is not {PassivePercent:>0,ActivePercent:>0,MaxUses:>0,CooldownMs:>0})
+                throw new InvalidDataException("Invalid Exile buff rates");
+        }
+        return new(seconds,(ushort)fatigue,(byte)daily,(byte)weekly){Buff=buff};
     }
 }

@@ -795,6 +795,8 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
         try
         {
             if(LocalAbaddonMechanicsRules.Failed(run))return Fail(LocalDungeonSettlementStatus.Rejected,"Abaddon failed attempt cannot settle");
+            if(LocalSemiRaidDeadline.Expired(context.Snapshot,account,run,_time.GetUtcNow()))
+                return Fail(LocalDungeonSettlementStatus.Rejected,"Semi-raid time limit reached");
             if(run.Definition?.Tournament is not null)
                 return Fail(LocalDungeonSettlementStatus.Rejected,"Tournament uses its dedicated four-round reward owner");
             if(command is LocalDungeonSettlementExitCommand exit)

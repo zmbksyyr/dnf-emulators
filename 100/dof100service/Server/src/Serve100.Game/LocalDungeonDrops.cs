@@ -80,7 +80,10 @@ public sealed record LocalDungeonPickupOutcome(LocalDungeonPickupStatus Result,L
     public ImmutableArray<LocalAssetGrantResult> GrantedRows {get;init;}=[];
     public LocalSpecialAsset? SpecialGranted {get;init;}
     public LocalWeiyangRow? WeiyangGranted {get;init;}
-    public ImmutableArray<IModuleState> StateChanges=>Apply&&Assets is not null?[Account,Assets,Run]:[];
+    public LocalTalismanState? Talismans {get;init;}
+    public ushort? RuneSlot {get;init;}
+    public ImmutableArray<IModuleState> StateChanges=>Apply&&Assets is not null
+        ?Talismans is {} inventory?[Account,Assets,Run,inventory]:[Account,Assets,Run]:[];
 }
 public sealed record LocalDungeonPickupReceiptInput(string Version,string Account,Guid OwnerGuid,long Epoch,
     ushort Character,Guid RunId,uint Dungeon,byte Maze,uint MapId,LocalDungeonGroundDrop Drop,
@@ -89,6 +92,8 @@ public sealed record LocalDungeonPickupReceiptResult(LocalDungeonGroundDrop Drop
 {
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? WeiyangIdentity {get;init;}
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public ImmutableArray<LocalExileRuneGrant> ExileRunes {get;init;}
 }
 
 public static class LocalDungeonDropRules
@@ -263,8 +268,9 @@ public static class LocalDungeonDropRules
             run.Definition.MazeIndex,room.MapId,drop,dropRuleHash,deathReceipt.Input,deathReceipt.Result,
             Convert.ToBase64String(command.CompleteBody.AsSpan())));
     internal static LocalAssetGrantResult? ReadPickupReceipt(LocalRewardReceipt receipt,string key,string input,
-        LocalDungeonGroundDrop drop,long revision)
+        LocalDungeonGroundDrop drop,long revision,out ImmutableArray<LocalExileRuneGrant> runes)
     {
+        runes=default;
         if(receipt.Key!=key || receipt.Input!=input || receipt.Revision<=0 || receipt.Revision>revision)
             throw new InvalidDataException("Pickup conflicts with its permanent complete-input receipt");
         LocalDungeonPickupReceiptResult result;
@@ -273,6 +279,14 @@ public static class LocalDungeonDropRules
         catch(JsonException error){throw new InvalidDataException("Pickup receipt result is malformed",error);}
         if(result.Drop!=drop || receipt.Result!=JsonSerializer.Serialize(result) || receipt.Grants.IsDefault)
             throw new InvalidDataException("Pickup receipt differs from the frozen ground reward");
+        if(!result.ExileRunes.IsDefault)
+        {
+            if(!receipt.Grants.IsEmpty||!receipt.SpecialGrants.IsDefault||result.WeiyangIdentity is not null)
+                throw new InvalidDataException("Rune pickup cannot include an additional ordinary grant");
+            LocalExileRunePickup.Validate(result.ExileRunes,result.DestinationSlot,drop);
+            runes=result.ExileRunes;
+            return null;
+        }
         if(drop.Reward.Artifact is {} artifact)
         {
             if(!receipt.Grants.IsEmpty||receipt.SpecialGrants.IsDefault||receipt.SpecialGrants.Length!=1)
@@ -329,7 +343,8 @@ public static class LocalDungeonDropRules
 }
 
 /// <summary>Consumes a committed ground qualification once through the same owner and actual asset transaction.</summary>
-public sealed class LocalDungeonPickupExecutor(ILocalAssetsStore store,ICommandExecutor inner,TimeProvider? time=null) : ICommandExecutor
+public sealed class LocalDungeonPickupExecutor(ILocalAssetsStore store,ICommandExecutor inner,TimeProvider? time=null,
+    ILocalTalismanCatalog? talismans=null) : ICommandExecutor
 {
     private readonly TimeProvider _time=time??TimeProvider.System;
     public async ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
@@ -381,12 +396,21 @@ public sealed class LocalDungeonPickupExecutor(ILocalAssetsStore store,ICommandE
             string input=LocalDungeonDropRules.PickupInput(account,run,room,drop,source.DropRuleHash,source.Receipt,pickup);
             if(assets.Receipts.TryGetValue(key,out var prior))
             {
-                var granted=LocalDungeonDropRules.ReadPickupReceipt(prior,key,input,drop,assets.Revision);
+                var granted=LocalDungeonDropRules.ReadPickupReceipt(prior,key,input,drop,assets.Revision,out var runes);
+                LocalTalismanState? currentRunes=null;
+                if(!runes.IsDefault)
+                {
+                    if(store is not ILocalTalismanStore native||!LocalExileRunePickup.Eligible(account,assets,context.Snapshot,run,room,source,drop))
+                        return Reject("Missing exile rune source");
+                    var (rows,live)=await native.ReadTalismanRowsAsync(account,true,token);
+                    if(live is null||!live.Current(account))return Reject("Missing native rune inventory");
+                    currentRunes=new(account.OwnerGuid,account.Epoch,character.Id,rows);
+                }
                 if(run.GroundDrops.TryGetValue(pickup.ObjectKey,out var remaining) && remaining!=drop)
                     return Reject("The published ground object conflicts with its committed source");
                 // Historical grants only describe the original result; publish no old snapshot or new asset increment.
                 return new("LocalDungeonPickup",new LocalDungeonPickupOutcome(LocalDungeonPickupStatus.Replay,
-                    account,assets,run,drop,granted){GrantedRows=prior.Grants,
+                    account,assets,run,drop,granted){GrantedRows=prior.Grants,Talismans=currentRunes,
                         SpecialGranted=prior.SpecialGrants.IsDefault?null:prior.SpecialGrants.Single()});
             }
             if(!run.GroundDrops.TryGetValue(pickup.ObjectKey,out var current) || current!=drop)
@@ -409,7 +433,10 @@ public sealed class LocalDungeonPickupExecutor(ILocalAssetsStore store,ICommandE
                 BinaryPrimitives.WriteUInt16LittleEndian(core.AsSpan(20),LocalItemAmplificationRules.VisibleValue(
                     drop.Reward.AmplificationType,drop.Reward.AmplificationValue));raw=core.ToImmutableArray();
             }
-            ImmutableArray<LocalAssetGrant> grants=drop.Reward.Template is {} template
+            var rune=talismans is not null&&store is ILocalTalismanStore stones
+                &&LocalExileRunePickup.Eligible(account,assets,context.Snapshot,run,room,source,drop)
+                ?await LocalExileRunePickup.PlanAsync(stones,talismans,account,drop,token):null;
+            ImmutableArray<LocalAssetGrant> grants=rune is null&&drop.Reward.Template is {} template
                 ?[new(template,drop.Reward.ItemCount,new(drop.Reward.QualitySeed,drop.Reward.Durability,Reinforcement:drop.Reward.Reinforcement,
                     AmplificationType:drop.Reward.AmplificationType,AmplificationValue:drop.Reward.AmplificationValue,
                     Binding:template.InitialSealed?(byte)1:(byte)0,ExpiresAt:drop.Reward.ExpiresAt){Mythology=drop.Reward.Mythology,InitialAmplification=drop.Reward.AmplificationType!=0},
@@ -428,18 +455,23 @@ public sealed class LocalDungeonPickupExecutor(ILocalAssetsStore store,ICommandE
             }
             var weiyang=drop.Reward.Weiyang?.Grant(inventory);
             if(weiyang is not null)slot=weiyang.Slot;
-            string result=JsonSerializer.Serialize(new LocalDungeonPickupReceiptResult(drop,slot){WeiyangIdentity=weiyang?.Identity});
+            if(rune is not null)slot=rune.Change.Put[0].Slot;
+            string result=JsonSerializer.Serialize(new LocalDungeonPickupReceiptResult(drop,slot)
+                {WeiyangIdentity=weiyang?.Identity,ExileRunes=rune?.Grants??default});
             next=LocalAssetMutations.PlanChange(account,next,[],[],new(),new LocalRewardReceipt(key,input,result){SpecialGrants=special});
             var nextRun=run with {GroundDrops=run.GroundDrops.Remove(pickup.ObjectKey)};
-            var write=weiyang is null?await store.PrepareGameplayChangeAsync(account,assets,nextCharacter,next,token)
+            var write=rune is not null?await ((ILocalTalismanStore)store).PrepareTalismanChangeAsync(account,assets,next,rune.Change,token)
+                :weiyang is null?await store.PrepareGameplayChangeAsync(account,assets,nextCharacter,next,token)
                 :await ((ILocalWeiyangCraftStore)store).PrepareWeiyangChangeAsync(account,assets,next,new([], [weiyang]),token);
             try
             {
                 LocalPreparedGameplayProof.Validate(write,account,assets,nextCharacter,next);
-                var granted=LocalDungeonDropRules.ReadPickupReceipt(write.ProposedAssets.Receipts[key],key,input,drop,write.ProposedAssets.Revision);
+                var granted=LocalDungeonDropRules.ReadPickupReceipt(write.ProposedAssets.Receipts[key],key,input,drop,write.ProposedAssets.Revision,out var actual);
+                if(rune is null?!actual.IsDefault:actual.IsDefault||!rune.Grants.SequenceEqual(actual))
+                    throw new InvalidDataException("Native pickup proof differs from planned runes");
                 var success=new CommandEffect("LocalDungeonPickup",new LocalDungeonPickupOutcome(LocalDungeonPickupStatus.Accepted,
                     write.ProposedAccount,write.ProposedAssets,nextRun,drop,granted,true)
-                    {GrantedRows=write.ProposedAssets.Receipts[key].Grants,WeiyangGranted=weiyang,
+                    {GrantedRows=write.ProposedAssets.Receipts[key].Grants,WeiyangGranted=weiyang,Talismans=rune?.State,RuneSlot=rune?.Change.Put[0].Slot,
                         SpecialGranted=write.ProposedAssets.Receipts[key].SpecialGrants.IsDefault?null:write.ProposedAssets.Receipts[key].SpecialGrants.Single()});
                 return new("LocalDungeonPickup",Prepared:new LocalDungeonPreparedEffect(write,success,Reject("Pickup commit rolled back")));
             }
