@@ -48,10 +48,10 @@ public sealed partial class CharStore
         return root.ToJsonString();
     }
 
-    internal byte[] MiangPurchaseCounts(CharRow row, DateTimeOffset now)
+    internal List<(byte Group, long Product, int Purchased)> GetMiangPurchaseCounts(CharRow row, DateTimeOffset now)
     {
         // C707 reads four counted lists: item and group limits for each owner.
-        var pairs = new List<byte>();
+        var rows = new List<(byte Group, long Product, int Purchased)>();
         var offers = MiangCatalog.Current.ShopOffersByKey.Values
             .SelectMany(o => o.Limits.Where(l => l.Owner == "account").Select(l => (o,l)))
             .GroupBy(x => x.o.ItemId);
@@ -66,22 +66,31 @@ public sealed partial class CharStore
                 foreach (var state in states)
                     if (int.TryParse(state?[key]?.ToString(), out int used)) count = Math.Max(count, used);
             }
-            if (count == 0) continue;
-            Wire.PutU32(pairs, (uint)group.Key);
-            Wire.PutU32(pairs, (uint)count);
+            if (count > 0) rows.Add((2, group.Key, count));
         }
         var season=GetSeason(row.AccountId);season.Reset(now);
         foreach(var offer in SeasonCatalog.Data.Shop.DistinctBy(o=>o.Item))
         {
             int used=season.Counts.GetValueOrDefault(offer.Key);
-            if(used<=0)continue;
-            Wire.PutU32(pairs,(uint)offer.Item);Wire.PutU32(pairs,(uint)used);
+            if(used>0)rows.Add((2,offer.Item,used));
         }
-        var body = new List<byte>{1};
-        Wire.PutU32(body,0); Wire.PutU32(body,0);
-        Wire.PutU32(body,(uint)(pairs.Count/8)); body.AddRange(pairs);
-        Wire.PutU32(body,0);
-        return body.ToArray();
+        return rows.OrderBy(r=>r.Group).ThenBy(r=>r.Product).ToList();
+    }
+
+    internal byte[] MiangPurchaseCounts(CharRow row, DateTimeOffset now) =>
+        Packets.ShopPurchaseCounts707(GetMiangPurchaseCounts(row, now));
+
+    // C707 统一限购查询：同一 ACK 内合并 NPC 商店、未央商店与赛季商店的限购计数，
+    // 避免 707 被未央专用逻辑独占后森中仙灵等 NPC 商店永远回 0/1。
+    public List<(byte Group, long Product, int Purchased)> GetShopPurchaseCounts(CharRow row, uint npc, DateTimeOffset now)
+    {
+        var rows = new Dictionary<(byte Group, long Product), int>();
+        if (row == null) return new();
+        foreach (var c in GetNpcShopPurchaseCounts(row, npc, now).Concat(GetMiangPurchaseCounts(row, now)))
+            if (!rows.TryGetValue((c.Group, c.Product), out int prev) || c.Purchased > prev)
+                rows[(c.Group, c.Product)] = c.Purchased;
+        return rows.OrderBy(kv => kv.Key.Group).ThenBy(kv => kv.Key.Product)
+            .Select(kv => (kv.Key.Group, kv.Key.Product, kv.Value)).ToList();
     }
 
     public NpcBuyResult? BuyMiangShop(CharRow row, uint npc, uint shop, long item, uint quantity, DateTimeOffset now)

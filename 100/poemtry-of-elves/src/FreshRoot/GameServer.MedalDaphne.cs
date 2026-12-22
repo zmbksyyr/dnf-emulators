@@ -56,12 +56,11 @@ public sealed partial class GameServer {
  // C707 商店限购次数查询：打开 NPC 商店/重选角色后客户端查询，回 4 张限购表（0/1角色 2/3账号）。
  private async Task HandleShopPurchaseCountAsync(Stream stream,GameSession s,byte[] body){
   if(s.Selected==null||body.Length is not (4 or 8)||(body.Length==8&&BitConverter.ToUInt32(body,4)!=0)){await SendAsync(stream,s,1,707,new byte[]{0,0,0},"shop-count-bad707");return;}
-  uint npc=BitConverter.ToUInt32(body,0);var counts=_store.GetNpcShopPurchaseCounts(s.Selected,npc,DateTimeOffset.UtcNow);
+  uint npc=BitConverter.ToUInt32(body,0);var now=DateTimeOffset.UtcNow;
+  var counts=_store.GetShopPurchaseCounts(s.Selected,npc,now);
   await SendAsync(stream,s,1,707,Packets.ShopPurchaseCounts707(counts),"shop-count-ok707");
   _log.Write($"DIAG shop-count707 char={s.Selected.Id} npc={npc} rows=[{string.Join(",",counts.Select(c=>$"{c.Group}:{c.Product}={c.Purchased}"))}]");
  }
- private Task SendShopUsageAsync(Stream stream,GameSession s,uint shop) =>
-    SendAsync(stream,s,1,707,_store.MiangPurchaseCounts(s.Selected,DateTimeOffset.UtcNow),$"shop-usage707 shop={shop}");
  private async Task HandleDaphneBuyAsync(Stream stream,GameSession s,byte[] body){
   var before=s.Selected;CharStore.NpcBuyResult? result=null;
   if(CurrentPlayer(s)&&s.Phase=="Town"&&body.Length==17&&body[16]==0){

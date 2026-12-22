@@ -2723,9 +2723,6 @@ public sealed partial class GameServer
             await HandleTransferFeatureAsync(stream,s,op,body);
             return;
         }
-        if(op==707 && CurrentPlayer(s) && body.Length==4){
-            await SendShopUsageAsync(stream,s,BitConverter.ToUInt32(body,0));return;
-        }
 		if(op==814 && IsModernRaidChannel(s)){await HandleRaidApplicationAsync(stream,s,body);return;}
         if(op==1634 && IsModernRaidChannel(s)){await HandleRaidMarkerAsync(s,body);return;}
         if(op==825 && IsAnyRaidChannel(s)){await RaidSearchAsync(stream,s,body);return;}

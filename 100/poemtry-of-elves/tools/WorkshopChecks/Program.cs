@@ -447,6 +447,27 @@ using (var shopDb=new TestDatabase("npc_shop"))
         &&gift707.Length==25&&gift707[0]==1&&BitConverter.ToInt32(gift707,9)==1
         &&BitConverter.ToInt32(gift707,13)==490710885&&BitConverter.ToInt32(gift707,17)==1,
         "C707 projects emblem gift box account-limit count 1");
+    // 回归：707 不能在 Dispatch 前被未央专用逻辑拦截（否则森中仙灵只回 17B 空表，界面显示 0/1）。
+    var npcShopGame=new GameServer(shopDb.Cfg,shop,shopDb.Log);
+    const BindingFlags npcFlags=BindingFlags.Instance|BindingFlags.NonPublic;
+    var npcOnline=(ConcurrentDictionary<int,GameSession>)typeof(GameServer).GetField("_online",npcFlags)!.GetValue(npcShopGame)!;
+    var npcSes=new GameSession{Authed=true,Selected=giftBuy.Row,Account=giftBuy.Row.AccountId,Phase="Town",Town=12,Area=0,Stream=new MemoryStream()};
+    npcOnline[npcSes.Selected.Id]=npcSes;
+    await (Task)typeof(GameServer).GetMethod("DispatchAsync",npcFlags)!.Invoke(npcShopGame,[npcSes.Stream,npcSes,"local",(ushort)707,BitConverter.GetBytes(400001121u)])!;
+    var npcRaw=((MemoryStream)npcSes.Stream).ToArray();
+    (byte Cls,ushort Op,byte[] Body) npc707=default;
+    for(int at=0;at+16<=npcRaw.Length;)
+    {
+        int len=BitConverter.ToInt32(npcRaw,at+3);
+        if(len<16||at+len>npcRaw.Length)break;
+        ushort op=BitConverter.ToUInt16(npcRaw,at+1);
+        if(npcRaw[at]==1&&op==707)npc707=(npcRaw[at],op,npcRaw.AsSpan(at+16,len-16).ToArray());
+        at+=len;
+    }
+    Check(npc707.Op==707&&npc707.Body.Length==25&&npc707.Body[0]==1
+        &&BitConverter.ToInt32(npc707.Body,9)==1
+        &&BitConverter.ToInt32(npc707.Body,13)==490710885&&BitConverter.ToInt32(npc707.Body,17)==1,
+        "dispatch C707 returns NPC shop account limit instead of Miang-only empty table");
 
     // 装备类商品（Stackable=false）用金币购买，数量只允许 1。
     var equip=shop.BuyNpcShop(equipHero,1,2,401000104,1,now);
