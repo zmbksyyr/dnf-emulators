@@ -805,7 +805,9 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
         }
         else if(command is LocalDungeonDrainCleanupCommand drain)
         {
-            if(drain.RunId!=run.RunId||run.Room is not {} current||!run.PendingBossCleanup.TryGetValue(drain.Actor,out var pending)
+            // The report was frozen against the effective combat room, which is the
+            // story layer (not the base room) once that layer is loaded.
+            if(drain.RunId!=run.RunId||run.Room is null||LocalWisdomStory.Room(run) is not {} current||!run.PendingBossCleanup.TryGetValue(drain.Actor,out var pending)
                 ||pending.X!=current.X||pending.Y!=current.Y||pending.MapId!=current.MapId||pending.CompleteBody.Length<6)
                 return Result(LocalDungeonCombatStatus.Rejected,drain.Actor,"Deferred cleanup no longer belongs to the current run and room");
             report=new(drain.Actor,BinaryPrimitives.ReadUInt16LittleEndian(pending.CompleteBody.AsSpan()[4..]),pending.CompleteBody);

@@ -539,7 +539,7 @@ public static class LocalQuestsRules
             for(int row=0;row<quest.Data.Length/4&&row<active.Remaining.Length;row++)
                 if(active.Remaining[row]>0&&quest.Data[row*4]==definition.Id
                     &&(quest.Data[row*4+1]==-1||quest.Data[row*4+1]==definition.Difficulty)
-                    &&room.Monsters.Any(m=>m.Code==checked((uint)quest.Data[row*4+2])))return true;
+                    &&quest.Data[row*4+2] is var target and >0&&room.Monsters.Any(m=>m.Code==(uint)target))return true;
         }
         return false;
     }
@@ -570,6 +570,8 @@ public static class LocalQuestsRules
             {
                 if(active.Remaining[row]<=0||quest.Data[row*4]!=definition.Id)continue;
                 if(quest.Data[row*4+1]!=-1&&quest.Data[row*4+1]!=definition.Difficulty)continue;
+                // Wildcard rows (-1/-5) never hold a room open, so they cannot release one.
+                if(quest.Data[row*4+2]<=0)continue;
                 uint target=checked((uint)quest.Data[row*4+2]);
                 if(target!=code||!room.Monsters.Any(m=>m.Code==target))continue;
                 if(active.Remaining[row]>1)continue;
@@ -1013,7 +1015,7 @@ public static class LocalQuestsRules
                     var row=q.Data.AsSpan(i*stride,stride);int code=row[2],kind=q.Kind==LocalQuestKind.HuntEnemy?row[3]:1;
                     // The row names the minimum difficulty ("勇士级以上"); a harder clear
                     // also satisfies it. Exact equality dropped 王者/地狱 kills.
-                    if((row[0]==-1||row[0]==evidence.Dungeon)&&(row[1]==-1||row[1]<=evidence.Difficulty)&&(code>0&&code==evidence.MonsterCode||q.Kind==LocalQuestKind.HuntMonster&&code==-5&&evidence.MonsterKind==1&&evidence.MonsterCode>0)&&kind==evidence.MonsterKind&&next[i]>0){next[i]--;changed=true;}
+                    if((row[0]==-1||row[0]==evidence.Dungeon)&&(row[1]==-1||row[1]<=evidence.Difficulty)&&(code>0&&code==evidence.MonsterCode||q.Kind==LocalQuestKind.HuntMonster&&code is (-1 or -5)&&evidence.MonsterKind==1&&evidence.MonsterCode>0)&&kind==evidence.MonsterKind&&next[i]>0){next[i]--;changed=true;}
                 }
             }
             // [clear map] names a room map, whereas hunt/clear-condition rows

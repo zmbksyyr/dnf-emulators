@@ -27,7 +27,9 @@ public sealed record LocalSkillDefinition(ushort Id,bool Active,int RequiredLeve
         // Native100 accepts either the ordinary branch cap or the current
         // awakening cap. The catalog normalizes awakening caps to grow*3+stage-1.
         int maximum=Indexed(Maximum,grow);
-        int primary=GrowMaximum.IsEmpty?maximum:Indexed(GrowMaximum,grow);
+        // An awakening table without a branch table marks a skill owned by that
+        // branch's awakening (job 0 / 303 is 剑影 only), not an all-branch skill.
+        int primary=!GrowMaximum.IsEmpty?Indexed(GrowMaximum,grow):SecondMaximum.IsEmpty?maximum:0;
         int secondary=stage==0 || SecondMaximum.IsEmpty?0:SecondMaximum[grow*3+stage-1];
         int max=Math.Min(maximum,Math.Max(primary,secondary));
         int learningLevel=level+(skillMaster&&!GuildSkill?5:0);

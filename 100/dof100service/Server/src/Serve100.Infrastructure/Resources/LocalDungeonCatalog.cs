@@ -89,7 +89,6 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
     private Snapshot? _snapshot;
     public LocalRubyResources? RubyResources=>Current().Ruby.FirstOrDefault()?.RubyResources;
     internal sealed record SelectorRow(uint Dungeon,int Quest,bool InProgress);
-    private static readonly ImmutableHashSet<ushort> UnsupportedAdventureQuests=[7939,7940];
     public ImmutableArray<LocalDungeonDefinition> PreparedDefinitions()=>Definitions(Current());
     private static ImmutableArray<LocalDungeonDefinition> Definitions(Snapshot snapshot)
     {
@@ -258,9 +257,7 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
         if(gate!=2||!Current().Gran.TryGetValue(id,out var rows))return null;
         if(eligibleQuests.IsDefault||questHint!=0&&(questHint>ushort.MaxValue||!eligibleQuests.Contains((ushort)questHint)))
             throw new InvalidDataException("Quest maze selection has no current server-qualified quest");
-        if(questHint!=0&&UnsupportedAdventureQuests.Contains((ushort)questHint))
-            throw new InvalidDataException("The optional adventure quest maze is not supported");
-        var candidates=(questHint==0?eligibleQuests:eligibleQuests.Prepend((ushort)questHint)).Distinct().Where(q=>!UnsupportedAdventureQuests.Contains(q));
+        var candidates=(questHint==0?eligibleQuests:eligibleQuests.Prepend((ushort)questHint)).Distinct();
         foreach(ushort quest in candidates)
         {var branch=rows.FirstOrDefault(d=>d.QuestConnections.Contains(quest));if(branch is not null)return character.Level>=branch.MinimumLevel?branch:null;}
         return Get(gate,id,character.Level);
@@ -302,7 +299,7 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
                 for(int maze=0;maze<mazes.Length;maze++)
                 {
                     var connections=QuestConnections(mazes[maze]);
-                    if(connections.IsEmpty&&ordinaryAdded||!connections.IsEmpty&&connections.All(UnsupportedAdventureQuests.Contains))continue;
+                    if(connections.IsEmpty&&ordinaryAdded)continue;
                     var parsed=ParseDefinition(id,text,map=>maps.Entries.TryGetValue(map,out var mapPath)
                         ?resources.ReadText(mapPath,Budget):throw new InvalidDataException("Dungeon room resource is missing"),
                         code=>monsters.Entries.ContainsKey(code),maze,objectTypes:objectTypes.Lookup)!;

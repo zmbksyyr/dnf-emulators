@@ -32,6 +32,13 @@ internal static partial class LocalGameplayRulesTests
         Check.Equal(0,definition.Cap(9,0x31));Check.Equal(1,definition.Cap(10,0x31));Check.Equal(2,definition.Cap(12,0x31));
         var primary=LocalSkillCatalog.Parse(11,resource+awakening.Replace("0 4 0 0 0 0","0 0 0 0 0 0"));
         Check.Equal(2,primary.Cap(100,0x11));
+        // Without a branch table the awakening table alone names the owner (job 0 / 303 is 剑影 only).
+        var exclusive=LocalSkillCatalog.Parse(11,resource.Replace("[growtype maximum level]\n0 2 0 0 0 0\n","")+awakening);
+        Check.True(exclusive.GrowMaximum.IsEmpty);
+        foreach(byte grow in new byte[]{0,1,2,5,0x10,0x12,0x22,0x35})Check.Equal(0,exclusive.Cap(100,grow));
+        Check.Equal(4,exclusive.Cap(100,0x11));Check.Equal(7,exclusive.Cap(100,0x21));Check.Equal(9,exclusive.Cap(100,0x31));
+        var shared=LocalSkillCatalog.Parse(11,resource.Replace("[growtype maximum level]\n0 2 0 0 0 0\n",""));
+        foreach(byte grow in new byte[]{0,1,0x12,0x35})Check.Equal(20,shared.Cap(100,grow));
         var legacy=LocalSkillCatalog.Parse(11,resource+"[second growtype maximum level]\n0 0 4 7 0 0 0 0 0 0 0 0\n");
         Check.Equal(4,legacy.Cap(100,0x11));Check.Equal(7,legacy.Cap(100,0x21));Check.Equal(2,legacy.Cap(100,0x31));
         foreach(string invalid in new[]{"[awakening maximum level]\n1\n","[awakening maximum level]\n-1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0\n",

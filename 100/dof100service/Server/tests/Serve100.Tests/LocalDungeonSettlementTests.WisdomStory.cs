@@ -119,6 +119,31 @@ internal static partial class LocalDungeonSettlementTests
         Check.Equal(LocalDungeonPhase.Idle,f.Run.Phase);
     }
 
+    private static async Task WisdomStoryLayerDrain()
+    {
+        var (definition,quests)=WisdomStoryDefinition();var f=await WisdomStorySeed(definition,quests);
+        var navigation=new LocalDungeonExecutor(f.Store,new ExitTowns(),new ExitCatalog(definition),new FoundationExecutor(),f.Store,f.Quests,true);
+        async Task Navigate(SessionCommand command)=>f.Apply(await navigation.ExecuteAsync(command,f.Context,default));
+        foreach(var room in definition.Rooms.OrderBy(r=>r.X))
+        {
+            if(room.X!=0){await Navigate(new LocalDungeonMoveCommand(room.X,room.Y));await Navigate(new LocalDungeonLoadedCommand());}
+            await Kill(f,LocalDungeonNavigation.ActorBase(f.Run));
+        }
+        var battle=f.Run.Room!;
+        await Navigate(new LocalDungeonMoveCommand(2,0){Layer=true,Sequence=21});await Navigate(new LocalDungeonLoadedCommand());
+        ushort terminal=LocalDungeonNavigation.SceneActorBase(f.Run);var body=Death(terminal,ushort.MaxValue).CompleteBody;
+        async Task<LocalDungeonCombatOutcome> Drain(uint map)
+        {
+            f.Run=f.Run with {PendingBossCleanup=ImmutableDictionary<ushort,LocalDungeonPendingCleanup>.Empty.Add(terminal,new(2,0,map,body))};
+            return await CombatAny(f,new LocalDungeonDrainCleanupCommand(f.Run.RunId,terminal));
+        }
+        Check.Equal(LocalDungeonCombatStatus.Rejected,(await Drain(battle.MapId)).Result);
+        Check.True(!f.Run.DungeonCleared);
+        var drained=await Drain(battle.CinematicLayer!.MapId);
+        Check.True(drained.Result==LocalDungeonCombatStatus.Accepted,drained.Reason??drained.Status);
+        Check.True(f.Run.DungeonCleared&&f.Run.PendingBossCleanup.IsEmpty);
+    }
+
     private static async Task WisdomStoryDeferredTcp()
     {
         using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(40));
