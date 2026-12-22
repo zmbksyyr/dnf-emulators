@@ -47,7 +47,7 @@ internal static partial class LocalEntryTests
             foreach(ushort sequence in new ushort[]{4,4})
             {
                 await Send(client,120,[],sequence);Check.Bytes([0,0],(await ReadExpected(client,1,120,sequence)).Body);
-                var update=WalkActor((await ReadExpected(client,0,2,sequence)).Body,1);
+                var update=WalkActor((await ReadExpected(client,0,2,sequence)).Body,1,equipmentSlotMask:0x13);
                 Check.Equal(id,update.Id);Check.Equal((ushort)0,update.BuffSkill);
             }
             // Sync is a dispatch/send barrier: movement must not invent ACKs.
@@ -70,8 +70,8 @@ internal static partial class LocalEntryTests
         using var town=await Open(f);
         await Send(town,4,[0,0],2);var townSelected=await ReadExpected(town,1,4,2);
         Check.Equal(0U,BinaryPrimitives.ReadUInt32LittleEndian(townSelected.Body.AsSpan(206)));
-        await ReadExpected(town,0,1378,2);await Send(town,120,[],3);await ReadInitialization(town,3,id);
-        await Send(town,120,[],4);await ReadConfirmation(town,4);
+        await ReadExpected(town,0,1378,2);await Send(town,120,[],3);await ReadInitialization(town,3,id,equipmentSlotMask:0x13);
+        await Send(town,120,[],4);await ReadConfirmation(town,4,equipmentSlotMask:0x13);
         Check.Equal(LocalChannelKind.Town,f.GameSessions.Last().Snapshot.Get<LocalChannelState>()!.Kind);
         Check.Equal(characters,DatabaseRows(f.Database,charactersOnly:true));
     }
