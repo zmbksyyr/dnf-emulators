@@ -19,8 +19,8 @@
 ## 目录结构
 
 ```text
-60/          60 级（2008 经典 60：Java 重写服务端 / Rust 客户端+服务端重制）
-  dnf-60-server/  dnf-classic/
+60/          60 级（2008 经典 60：Java 重写服务端 / Rust 客户端+服务端重制 / A4 服务端）
+  dnf-60-server/  dnf-classic/  dnf60-a4/
 70/          70S3A3（第三季第三章「异世界风云再起」）
   Server-70s3a3/  Launcher-70s3a3/
 85/        台服 1031（原版服务端源码重建）
@@ -31,8 +31,8 @@
   ServerS5A3/  PurpleMagic/  DNF90GM/  90UD/
 95/          95 级（95JP 魔界大战 / S5A9 多人）
   95JP-Store/  ServerS5A9/
-100/         100 级（100CN：精灵之诗 100 早期 / DNF100 本地服务端）
-  poemtry-of-elves/  dof100service/
+100/         100 级（100CN：精灵之诗 100 早期 / DNF100 本地服务端 / 典藏单机版）
+  poemtry-of-elves/  dof100service/  100cn-diancang/
 110/         110 级（幽暗岛 / S9A5 = DOF 110 末期外传）
   110cn/  S9A5Server/  S9A5ClientPatch/
 ```
@@ -53,6 +53,7 @@
 |---|---|---|---|---|
 | [`dnf-60-server`](60/dnf-60-server) 〔非模拟端〕 | 服务端 / 登录器 / 补丁 / Web 控制台 | onlyGuo | 张萌萌的 · 2026-12-20 13:41 · [p/11314177799](https://tieba.baidu.com/p/11314177799)《我把 2008 年的那个 DNF，又重写了》 | Java 27 + Spring Boot 4.2 + Netty + Vue 3.6 + MySQL 8.4，Docker Compose 一键部署；210 个协议脚本用 JavaScript 跑在 GraalJS 上，Web 控制台内 Monaco 编辑保存即生效热更新，频道增删/改端口/转 PVP 即时生效；网页直接编辑 PVF 并让自带登录器自动同步更新，支持 MCP（AI 运维）、DDNS/固定 IP；自带客户端补丁与登录器让老客户端在新 Windows 运行。在「进化之光」客户端上测试通过，理论上支持大部分 60 版本；仓库不含游戏资源，需自备客户端，仅供学习交流、禁止商用。楼主在帖中说明只重制了服务端（客户端重写尝试后因逻辑复杂、手感差异放弃），60 各小版本协议仍有差异、正逐一适配，后续计划支持 macOS 与 Web 控制台编辑 IMG。历史中的 `client-patch/DNF_test.exe`（约 24.6 MiB）超 20 MB 阈值，同步时从历史和快照中剔除。 |
 | [`dnf-classic`](60/dnf-classic) 〔非模拟端〕 | 客户端 + 服务端 | 1moreScene | 薄许烟一缕_ · 2026-12-20 23:01 · [p/11315560536](https://tieba.baidu.com/p/11315560536)《rust开源重制客户端&服务端发布》 | 以本地 Citris 60 客户端为参考（楼主称基于 Citris60 开源模拟端、耗时一周重制），用 Rust 源码级重制 DNF60 客户端+服务端，目标跨平台；已接入资源版本清单、PVF 原格式读写、ANI 与 UI 记录解析、NPK/IMG 读取、UI 窗口与离屏渲染、wav/MP3 音效与背景音乐；玩法覆盖频道选区、角色创建、装备强化/附魔/增幅/异界气息、徽章、金库、商城、邮件、材料、副职业、副本、怪物 AI/APC、组队联机、聊天、GM 指令、PVP 全链路、提前回城虚弱、异常状态结算、任务（转职/觉醒）、新手引导与 wgpu 跨平台绘制；客户端内存约 200 MB、服务端约 400 MB；原帖称发布包约 0.9 GB，但帖内与 GitHub 仓库（0 Release / 0 Tag）均未给出下载链接，需按仓库 README 自行构建并用 `tools/package_windows.py` 打包。AGPL-3.0-only；完整游戏运行与脚本语义仍在开发。 |
+| [`dnf60-a4`](60/dnf60-a4) | 服务端 / 客户端补丁 / 登录器 / GM | 唐泽雪穗狐 | 无贴吧原帖；作者 2026-11-18 源码包（附腾讯文档导航 DQnNIZU5QZkRSYXVG、QQ 群 952793303 / 904449703） | 按客户端二进制逆向实现的 DNF `CHINA_SEASON2_ACT5` 60 级服务端（非基于既有模拟端源码）：Java 25 + Maven + Netty 4.2 + SQLite（HikariCP），单进程单库、本地回环连接，7 字节下行包头且 packetId 为 u16；含入口与游戏服务，覆盖账号角色、背包装备、技能任务、强化/增幅/附魔/分解/合成、装扮合成、商城点券、摆摊/邮件、公会/好友/师徒、PVP、死亡之塔、远古地下城、副本掉落与通关奖励、疲劳、反外挂、A4 加解密与脚本审计等模块；`GM命令.txt` 提供 `#levelto`、`#add item`、`#upgrade` 等聊天栏 GM 指令；`tools/A5` 为 C++ 客户端补丁与插件接口（a5patch/a5tersafe/a5font/ext_host、DumpReport 代理及开发/插件规范文档），`登录器/` 含花枝 6 系协议 C++ 登录网关（注册/登录/改密/CDK/公告/版本）、WPF .NET Framework 4.7.2 x86 `A4Launcher` 与注入式 `a4popuppatch.dll`（接管 ACT4 QoL 公告窗文字/自动关闭/禁止弹出）；AGPL-3.0，`NOTICE.md` 声明作者不接受商业使用、不接 issue/PR、不维护（原仓库已 archived），第三方二进制已从公开包移除，需自备客户端与 `Script.pvf`；源码包 728 个文件（约 5 MB），无超 20 MB 文件。 |
 
 ### 70 · 70S3A3（第三季第三章「异世界风云再起」）
 
@@ -108,6 +109,7 @@
 |---|---|---|---|---|
 | [`poemtry-of-elves`](100/poemtry-of-elves) | 服务端 | ilzr1314 | 雠花无情 · 2025-12-12 · [p/11284699384](https://tieba.baidu.com/p/11284699384)《Poetry of elves 服务端源码 + 客户端》 | dof 单机游戏吧原帖，帖内 base64 解出的仓库地址与本仓库一一对应，已确认。V34.1.6.0 客户端；C#/.NET 10 + 文件存储，含 GM Web、服务端管理器、测试探针。进度：账号注册登录、角色存档；主线任务已接入未完整测完；拍卖行机器人自动上架/补货/扫货、金币寄售；洞察之眼、魔界大战、流放者山脉可进可打，黑鸦之境与团本处理中、团本未开；作者 2026-12-15 又修复点券共享、成长胶囊、地图背包分类等。 |
 | [`dof100service`](100/dof100service) 〔非模拟端〕 | 服务端 + GM 控制台（DNF100） | nnlt（城北徐公没我帅） | 唐泽雪穗狐 · 2026-12-14 21:48 · [p/11292994537](https://tieba.baidu.com/p/11292994537)《Y佬100cn版本开源客户端可以复用告别mod时代》 | DNF100 本地学习/测试服务端（S9A1 / Server100），面向 WeGame DNF100 37.9.13 客户端；.NET 10 + SQLite，`BUILD.bat` 一键生成 `dist/`（原生 WinForms「DNF控制台.exe」+ `Server/`，目标机无需装 .NET），控制台集成启停、本机单机 / 局域网·外网开服 / 连服、内置精简启动器（TCLS 5 个调用点、回环频道、native-notify 11 块 39 处改写）与网页 GM，不再加载或分发 `DNF100CN.Launcher.Kernel.dll`（HEAD 已移除，历史中最大 blob 10.28 MB 未超 20 MB 阈值）；已实现账号/角色创建选择、城镇频道传送、技能任务、装备背包仓库商店邮件、主线与多副本、原生 codec、外网组队 UDP 中继（多人共享副本尚未接入）、GM 聊天命令（`//item` `//quest` `//questclear2` `//apc` `//kill`）与 QuickTest100 测试插件源码（后两者需原登录器/客户端工具链，内置精简启动器不加载）；`Script.pvf` 与客户端不随仓库（首次启动可从客户端目录复制，禁止再提交进 Git）；顶层许可证待定（`LICENSE_STATUS.md`，非开源许可，第三方组件保留各自 LICENSE），仅声明个人本机单机学习测试、不提供公网联机或对外运营。仓库自 2026-10-11 起提交、持续更新；帖内另附配套客户端「100客户端-Y」网盘 https://pan.baidu.com/s/1mEIW1furSG8LO2GppW49AQ?pwd=BLG0 （提取码 BLG0）与导航资源站 https://docs.qq.com/doc/DQnNIZU5QZkRSYXVG 。 |
+| [`100cn-diancang`](100/100cn-diancang) | 服务端 / 启动器 / MOD 与 GM 管理 / 客户端组件 | 100CN典藏单机版作者（源码包未署名） | 无贴吧原帖；随 2026-12-22《100CN 典藏单机版 V1.0 正式版》源码包发布 | 100CN 典藏单机版 V1.0（国服 100 级、本地独立单机）修复源码，对应 1.0 增量修复 `20261222-065933`：C#/.NET 10 服务端 `02-开发源码/精灵的诗歌/src/FreshRoot`（在精灵之诗 FreshRoot 上修复转职/职业体验/技能学习/无色消耗/称号进度/初装发放等），WinForms + WebView2 启动器 `100CN启动器`（启动器/GM/MOD 管理界面，内置 12,795 份本版修复文件，改后构建自动重打包），`MOD管理核心`（PVF 合并与物品检索）、`独立运行/启动单机.cs`（调用 Windows 自带 .NET Framework 4.x csc 入口）及可选 C++ 客户端组件 `us100_client.dll` / `us100_shortcuts.dll`（需 VS2022 Build Tools + Windows SDK）；`一键编译.cmd` / `build.ps1` 以 .NET 10 SDK + PowerShell 7 离线编译，`构建支持/离线包` 附 Npgsql 9.0.3、Microsoft.Extensions.* 8.0.2、WebView2 1.0.3179.45，`构建支持/内嵌资源` 附 CN100.ModRuntime/Repairs/Items；更新公告 37 节覆盖独立单机、启动器与真宽屏、角色职业/觉醒、主线任务、副本/周常/团本/未央幻境/永恒大陆、装备打造、活动、典藏装扮与 MOD、GM/网吧特权等；不含客户端、第三方引擎源码、存档与私钥，未附 LICENSE 文件（第三方组件保留各自许可）；源码包 13,724 个文件（约 97 MB），最大 11.47 MB，无超 20 MB 文件。 |
 
 ### 110 · 110CN 幽暗岛 / S9A5（DOF 110 末期外传）
 
@@ -122,8 +124,8 @@
 <!-- LAST-UPDATE:START -->
 | 仓库 | 上游最后提交日期 |
 |---|---|
-| `60/dnf-60-server` | 2026-12-22 |
-| `60/dnf-classic` | 2026-12-22 |
+| `60/dnf-60-server` | 2026-12-20 |
+| `60/dnf-classic` | 2026-12-21 |
 | `70/Launcher-70s3a3` | 2026-10-30 |
 | `70/Server-70s3a3` | 2026-10-30 |
 | `85/rednf` | 2026-10-20 |
@@ -134,13 +136,12 @@
 | `86/S4A21ClientPatch` | 2026-09-21 |
 | `86/S4A21GmTool` | 2026-08-30 |
 | `86/ServerS4A21` | 2026-11-24 |
-| `90/90UD` | 2026-12-22 |
 | `90/DNF90GM` | 2026-10-16 |
-| `90/PurpleMagic` | 2026-12-22 |
+| `90/PurpleMagic` | 2026-12-16 |
 | `90/ServerS5A3` | 2026-12-17 |
 | `95/95JP-Store` | 2026-12-15 |
 | `95/ServerS5A9` | 2026-12-19 |
-| `100/dof100service` | 2026-12-22 |
+| `100/dof100service` | 2026-12-20 |
 | `100/poemtry-of-elves` | 2026-12-22 |
 | `110/110cn` | 2026-12-22 |
 | `110/S9A5ClientPatch` | 2026-12-15 |
@@ -155,12 +156,12 @@
 
 - **单一 `main` 主线**：每个上游仓库都会被完整克隆，先用 `git filter-repo --strip-blobs-bigger-than 20M` 剔除历史中超过 20 MB 的大文件，再用 `--to-subdirectory-filter <等级>/<目录>` 把该上游的全部历史重写进对应子目录，最后把重写后的默认分支历史合并进 `main`。因此所有文件都在等级子目录下：`git log -- 86/ServerS4A21` 可查看该上游的完整历史，`git log --follow -- 86/ServerS4A21/README.md` 可追踪单个文件；上游的变更只发生在各自上游仓库，本仓库不会向上游推送。
 - **版本追溯（`docs/history-map/`）**：历史重写会改变提交 SHA。每次运行都会把 `git filter-repo` 生成的新旧 SHA 对照表写入 [`docs/history-map/<等级>__<目录>.tsv`](docs/history-map/README.md)（`old` 为上游原始 SHA，`new` 为合并进本仓库后的 SHA；`new` 为全零表示该提交剔除大文件后变空被丢弃），并随 `main` 提交。可据此在上游仓库与本仓库之间互相定位任意提交。
-- **大文件瘦身**：`95JP-Store` 历史中包含「再战魔界」客户端资产的 90 MB 分卷（7z / pvf / exe），全量历史会让仓库膨胀 600 MB 以上；剔除单个超过 20 MB 的 blob 后保留全部提交的作者、时间、说明与其他文件历史，`main` 的 `95/95JP-Store/` 当前内容仍保存上游最新完整快照（HEAD 仅约 47 MB，最大文件 1.65 MB）。`dnf-60-server` 的 `client-patch/DNF_test.exe`（约 24.6 MiB）也超过阈值，重写后从历史与快照中一并剔除，其余文件完整。`90UD` 历史中的 `gm_manager/cmd/player-launcher/assets/original/RotatingBackground3.png`（约 24.8 MB）同样超过阈值，重写后从历史与快照中一并剔除（同一目录下其余登录器背景图均小于 7 MB，保留）。该 20 MB 阈值对所有上游统一生效，除此之外其余上游历史上没有超过 20 MB 的文件。
+- **大文件瘦身**：`95JP-Store` 历史中包含「再战魔界」客户端资产的 90 MB 分卷（7z / pvf / exe），全量历史会让仓库膨胀 600 MB 以上；剔除单个超过 20 MB 的 blob 后保留全部提交的作者、时间、说明与其他文件历史，`main` 的 `95/95JP-Store/` 当前内容仍保存上游最新完整快照（HEAD 仅约 47 MB，最大文件 1.65 MB）。`dnf-60-server` 的 `client-patch/DNF_test.exe`（约 24.6 MiB）也超过阈值，重写后从历史与快照中一并剔除，其余文件完整。`90UD` 历史中的 `gm_manager/cmd/player-launcher/assets/original/RotatingBackground3.png`（约 24.8 MB）同样超过阈值，重写后从历史与快照中一并剔除（同一目录下其余登录器背景图均小于 7 MB，保留）。`dnf60-a4` 与 `100cn-diancang` 为新收录的独立源码包（分别来自作者 2026-11-18 与 2026-12-22 的网盘发布），初次导入即完整保留全部文件，最大单文件 0.63 MB / 11.47 MB，均未触及 20 MB 阈值。该 20 MB 阈值对所有上游统一生效，除此之外其余上游历史上没有超过 20 MB 的文件。
 - **幂等与容错**：上游无新提交时，重写得到的提交 SHA 与上次完全一致，合并为 no-op，不会产生空提交；上游有新提交时只合并新增历史。某个上游克隆或合并失败时输出 warning 并保留 `main` 中现有内容，不会中断其他仓库同步。
 
 ## 来源、许可与免责声明
 
 - 各仓库代码著作权归各自上游作者与贡献者所有，本聚合只做镜像与索引，不改变上游许可。
-- `rednf` 为 CC BY-NC-SA 4.0 禁止商用；90CN 轻装上阵项目组声明 GPLv3、完全公益、反对商用；`dnf-classic` 与 `DNF-Server-86-Version` 为 AGPL-3.0-only；`dof100service` 顶层许可证待定（`LICENSE_STATUS.md` 明示非开源许可，第三方组件保留各自 LICENSE），仅声明个人本机单机学习测试、不提供公网联机或对外运营；`dnf-60-server` 声明仅供学习和技术交流、禁止商用；`90UD` 未附 LICENSE 文件（仓库内仅有第三方组件自带许可声明），许可状态需向上游确认；其余以各自上游 README 为准。
+- `rednf` 为 CC BY-NC-SA 4.0 禁止商用；90CN 轻装上阵项目组声明 GPLv3、完全公益、反对商用；`dnf-classic` 与 `DNF-Server-86-Version` 为 AGPL-3.0-only；`dof100service` 顶层许可证待定（`LICENSE_STATUS.md` 明示非开源许可，第三方组件保留各自 LICENSE），仅声明个人本机单机学习测试、不提供公网联机或对外运营；`dnf-60-server` 声明仅供学习和技术交流、禁止商用；`90UD` 未附 LICENSE 文件（仓库内仅有第三方组件自带许可声明），许可状态需向上游确认；`dnf60-a4` 为 AGPL-3.0，另附 `NOTICE.md` 声明作者不接受商业使用、不接 issue/PR 且不维护；`100cn-diancang` 未附 LICENSE 文件（仅第三方组件保留各自许可），许可状态需确认；其余以各自上游 README 为准。
 - 仅用于开源代码保存、研究、学习，不提供官方游戏服务，不隶属于任何游戏开发商或发行商。
 - "可运行"仅表示本地能起服，不代表所有功能经过真实客户端/网络/生产数据验证；使用前请自行确认所在地法律法规与数据安全要求。
