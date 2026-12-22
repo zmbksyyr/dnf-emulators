@@ -86,6 +86,8 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
             // 流放者山脉是 71 号频道、类型 72（72 号频道是启示之夜）。
             LocalChannelCatalog.ExileId when row is {Type:72}
                 =>(LocalChannelKind.Town,(byte)72),
+            LocalChannelCatalog.BlackCrowId when row is {Type:73}
+                =>(LocalChannelKind.Town,(byte)73),
             LocalChannelCatalog.FreeDuelId when row is {Type:13}=>(LocalChannelKind.FreeDuel,(byte)13),
             LocalChannelCatalog.RankedDuelId when row is {Type:8}=>(LocalChannelKind.RankedDuel,(byte)8),
             LocalChannelCatalog.SirocoGuideId when row is {Type:68}=>(LocalChannelKind.Siroco,(byte)68),

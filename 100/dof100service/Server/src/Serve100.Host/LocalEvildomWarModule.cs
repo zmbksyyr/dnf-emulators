@@ -243,11 +243,14 @@ public static class LocalEvildomWarModule
             if(state.Phase==LocalEvildomWarPhase.MovieClosed)
             {
                 var rewarded=await context.Session.SubmitAsync(new LocalEvildomWarRewardedCommand(),token);
-                if(rewarded.Outcome is LocalEvildomWarOutcome {Accepted:true,State:{} done})
+                if(rewarded.Outcome is LocalEvildomWarOutcome {Accepted:true,State:{} done} outcome)
                 {
-                    // 本版只展示通关用时；节点清除奖励已经由普通结算发放，不另造物品。
+                    // 奖励已在上面的命令里原子入包，这里只刷新背包并展示。
+                    if(outcome.Assets is {} bag)await Notice(context,packet,13,LocalAssetsModule.BagPacket(bag),token);
+                    else if(outcome.Reason is not null)
+                        await Notice(context,packet,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement("魔界大战通关奖励未能放入背包，请清理背包后再挑战。"),token);
                     await Notice(context,packet,LocalEvildomWarPackets.ResultOpcode,LocalEvildomWarPackets.Result(done.ClearMilliseconds,
-                        [new LocalEvildomWarMemberRewardView(0,[])]),token);
+                        [new LocalEvildomWarMemberRewardView(0,outcome.Rewards.Select(r=>new LocalEvildomWarRewardView(r.Kind,r.Item,r.Count,0)).ToArray())]),token);
                     await Notify(context,packet,done,token);
                     await Notice(context,packet,LocalEvildomWarPackets.RemainingOpcode,LocalEvildomWarPackets.Remaining(LocalEvildomWarRules.CountDungeon,0,0),token);
                 }

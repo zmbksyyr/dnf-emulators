@@ -19,15 +19,15 @@ public static class LocalExilePackets
     public static byte[] Accepted()=>[1];
     public static byte[] Rejected(ushort error=0)=>new PacketWriter(3).U8(0).U16(error).Bytes();
 
-    // sub_140AC2400：三个 U8，依次为日已用、周已用、保留。
+    // sub_140AC2400：三个 U8，依次为日已用、周已用、周 Boss 奖励已用（第三项据外部实现，未抓包验证）。
     public static byte[] Counts(byte dailyUsed,byte weeklyUsed,byte raw2=0)=>[dailyUsed,weeklyUsed,raw2];
 
-    // sub_140AC24A0：U8 状态、U8 子类型、I32 剩余秒、I32 结果、I32 行数，每行 I32 地图 + 三个 U8。
-    public static byte[] Snapshot(byte state,byte subtype,int seconds,int resultRaw,IReadOnlyList<LocalExileNodeView> nodes)
+    // sub_140AC24A0：U8 状态、U8 子类型、I32 剩余秒、I32 通关毫秒（非 0 时交给结算界面）、I32 行数，每行 I32 地图 + 三个 U8。
+    public static byte[] Snapshot(byte state,byte subtype,int seconds,int clearMilliseconds,IReadOnlyList<LocalExileNodeView> nodes)
     {
         if(nodes is null||nodes.Count>64)throw new ProtocolException("Exile1948 requires a bounded node list");
         if(seconds<0)throw new ProtocolException("Exile1948 remaining seconds cannot be negative");
-        var writer=new PacketWriter(14+7*nodes.Count).U8(state).U8(subtype).I32(seconds).I32(resultRaw).I32(nodes.Count);
+        var writer=new PacketWriter(14+7*nodes.Count).U8(state).U8(subtype).I32(seconds).I32(clearMilliseconds).I32(nodes.Count);
         foreach(var node in nodes)
         {
             if(node.Dungeon>int.MaxValue)throw new ProtocolException("Exile1948 dungeon exceeds the native signed width");

@@ -65,7 +65,7 @@ public static class LocalExileModule
         if(state.Phase==LocalExilePhase.Recruiting)return LocalExilePackets.Snapshot(code,subtype,0,0,[]);
         var rows=state.Nodes.Select(n=>new LocalExileNodeView(n.Dungeon,n.Kind,n.Role,
             n.Cleared?(byte)2:n.Dungeon==state.ActiveDungeon?(byte)1:(byte)0)).ToArray();
-        return LocalExilePackets.Snapshot(code,subtype,state.RemainingSeconds(now),0,rows);
+        return LocalExilePackets.Snapshot(code,subtype,state.RemainingSeconds(now),state.ClearMilliseconds,rows);
     }
 
     private sealed class Handler(IFrameHandler? inner):IFrameHandler
@@ -147,6 +147,8 @@ public static class LocalExileModule
                 new(0,0,0),new(0,0,create.Capacity,0,0,0,0,0,0,0,0,0,0,0,0),new(0,0,0,0,0,0,0),new(0,0,0,0,0,0,0,0,0));
             await Notice(context,packet,9,LocalPartyPackets.Self(view),token);
             await Notify(context,packet,state,token);
+            // 建队时先给出真实剩余次数；成品服在进城时下发，这里的时机是本服选择。
+            await Counts(context,packet,state,token);
             return new("LocalExileCreated",$"mode={state.Mode}");
         }
 
@@ -163,12 +165,21 @@ public static class LocalExileModule
             if(!outcome.Accepted||outcome.State is not {} state)
             {
                 await Reply(context,packet,LocalExilePackets.StartOpcode,LocalExilePackets.Rejected(),token);
+                string? message=outcome.Reason switch
+                {
+                    "DailyLimit"=>"今天的流放者山脉挑战次数已用完，每天 6 点重置。",
+                    "WeeklyLimit"=>"本周的流放者山脉挑战次数已用完，每周四 6 点重置。",
+                    "Fatigue"=>$"疲劳值不足，开始流放者山脉需要 {outcome.State?.Rule.Fatigue} 点疲劳。",
+                    _=>null
+                };
+                if(message is not null)
+                    await Notice(context,packet,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(message),token);
                 return new("LocalExileStartRejected",outcome.Reason);
             }
             await Reply(context,packet,LocalExilePackets.StartOpcode,LocalExilePackets.Accepted(),token);
             await Notice(context,packet,36,LocalEntryPackets.Fatigue(LocalEntryModule.View(outcome.Account.Selected!)),token);
             await Notify(context,packet,state,token);
-            await Counts(context,packet,token);
+            await Counts(context,packet,state,token);
             // 3 秒后由连接时钟（LocalDeathLifecycle）推进到运行阶段。
             return new("LocalExileStarted",$"mode={state.Mode}; nodes={string.Join(',',state.Nodes.Select(n=>$"{n.Dungeon}:{n.Kind}/{n.Role}"))}");
         }
@@ -243,8 +254,11 @@ public static class LocalExileModule
                 var closed=await context.Session.SubmitAsync(new LocalExileCloseCommand(),token);
                 if(closed.Outcome is LocalExileOutcome {Accepted:true,State:{} reset})after=reset;
             }
-            if(after is not null)await Notify(context,packet,after,token);
-            await Counts(context,packet,token);
+            if(after is not null)
+            {
+                await Notify(context,packet,after,token);
+                await Counts(context,packet,after,token);
+            }
             return result;
         }
 
@@ -255,12 +269,17 @@ public static class LocalExileModule
         }
     }
 
-    // 本版不限次数：日/周已用固定 0，N537 显示 1/1。
-    private static async ValueTask Counts(RouteContext context,WirePacket packet,CancellationToken token)
+    // N1947 是已用次数，N537 是剩余次数。第三字节（周 Boss 奖励已用）本服没有对应奖励，保持 0。
+    private static async ValueTask Counts(RouteContext context,WirePacket packet,LocalExileState state,CancellationToken token)
     {
-        await Notice(context,packet,LocalExilePackets.CountsOpcode,LocalExilePackets.Counts(0,0),token);
+        // 界面停留跨过日界或周界时重新统计。
+        var used=context.Session.Snapshot.Get<LocalAccountSnapshot>() is {} account
+            &&context.Session.Snapshot.Get<LocalAssetsSnapshot>() is {} assets&&assets.Current(account)
+            ?LocalExileCounts.Read(assets,DateTimeOffset.UtcNow):state.Counts;
+        byte daily=(byte)Math.Max(0,state.Rule.Daily-used.DailyUsed),weekly=(byte)Math.Max(0,state.Rule.Weekly-used.WeeklyUsed);
+        await Notice(context,packet,LocalExilePackets.CountsOpcode,LocalExilePackets.Counts(used.DailyUsed,used.WeeklyUsed),token);
         foreach(uint dungeon in CountDungeons)
-            await Notice(context,packet,LocalEvildomWarPackets.RemainingOpcode,LocalEvildomWarPackets.Remaining(dungeon,1,1),token);
+            await Notice(context,packet,LocalEvildomWarPackets.RemainingOpcode,LocalEvildomWarPackets.Remaining(dungeon,daily,weekly),token);
     }
     private static bool Is(byte[] frame,byte cls,ushort opcode)
         =>frame.Length>=3&&frame[0]==cls&&BinaryPrimitives.ReadUInt16LittleEndian(frame.AsSpan(1))==opcode;

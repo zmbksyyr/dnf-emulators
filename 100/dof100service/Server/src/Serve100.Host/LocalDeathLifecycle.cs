@@ -6,7 +6,7 @@ namespace Serve100.Host;
 // One cancellable clock per admitted local game connection. It submits through
 // the existing session queue and never owns or mutates a gameplay snapshot.
 public sealed class LocalDeathLifecycle(IConnectionLifecycle inner,ILocalOculusCatalog? oculus=null,TimeProvider? timeProvider=null,
-    ILocalDungeonDropCatalog? dropSource=null) : IConnectionLifecycle
+    ILocalDungeonDropCatalog? dropSource=null,Func<LocalBlackCrowRules?>? blackCrow=null) : IConnectionLifecycle
 {
     private readonly TimeProvider _time=timeProvider??TimeProvider.System;
     private sealed record Clock(CancellationTokenSource Cancellation,Task Task);
@@ -150,7 +150,10 @@ public sealed class LocalDeathLifecycle(IConnectionLifecycle inner,ILocalOculusC
                     {
                         var result=await context.Session.SubmitAsync(new LocalDeathExpiryCommand(run.RunId,run.DeathCycle),token);
                         if(result.Outcome is LocalRevivalOutcome {Result:LocalRevivalStatus.Returned or LocalRevivalStatus.Revived} outcome)
+                        {
                             await LocalRevivalModule.SendAsync(outcome,context,0,42,token);
+                            if(outcome.BlackCrow is not null)await LocalBlackCrowModule.ReturnedAsync(context,blackCrow?.Invoke(),token);
+                        }
                         else if(result.Outcome is LocalOculusOutcome returned)
                         {
                             await LocalOculusModule.SendAsync(returned,oculus??throw new ProtocolException("Oculus death clock lacks its prepared catalog"),context,0,null,token);

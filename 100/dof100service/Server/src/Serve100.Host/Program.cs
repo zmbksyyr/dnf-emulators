@@ -243,8 +243,10 @@ public static class Program
                 builder.Services.AddSingleton<ILocalCharacterTemplates>(sp=>new LocalGameplayCharacterTemplates(sp.GetRequiredService<LocalCharacterTemplates>(),sp.GetRequiredService<ILocalSkillCatalog>(),sp.GetRequiredService<ILocalProgressionCatalog>(),tutorials:sp.GetRequiredService<ILocalTutorialCatalog>(),items:sp.GetRequiredService<LocalPvfItemTemplates>()));
                 builder.Services.AddSingleton(sp=>new LocalTownRoutes(sp.GetRequiredService<PvfResourceProvider>()));
                 builder.Services.AddSingleton(sp=>new Lazy<LocalWeiyangRules?>(()=>LocalWeiyangCatalog.Load(sp.GetRequiredService<PvfResourceProvider>())));
-                builder.Services.AddSingleton(sp=>new Lazy<LocalEvildomWarRules?>(()=>LocalEvildomWarCatalog.Load(sp.GetRequiredService<PvfResourceProvider>())));
+                builder.Services.AddSingleton(sp=>new Lazy<LocalEvildomWarRules?>(()=>LocalEvildomWarCatalog.Load(sp.GetRequiredService<PvfResourceProvider>(),
+                    sp.GetRequiredService<LocalPvfItemTemplates>())));
                 builder.Services.AddSingleton(sp=>new Lazy<LocalExileRules?>(()=>LocalExileCatalog.Load(sp.GetRequiredService<PvfResourceProvider>())));
+                builder.Services.AddSingleton(sp=>new Lazy<LocalBlackCrowRules?>(()=>LocalBlackCrowCatalog.Load(sp.GetRequiredService<PvfResourceProvider>())));
                 builder.Services.AddSingleton<ILocalTeleportCatalog>(sp=>sp.GetRequiredService<LocalPvfItemTemplates>().Teleports);
                 builder.Services.AddSingleton(sp=>new LocalFateCatalog(sp.GetRequiredService<PvfResourceProvider>()));
                 builder.Services.AddSingleton<ILocalFateCatalog>(sp=>sp.GetRequiredService<LocalFateCatalog>());
@@ -307,7 +309,8 @@ public static class Program
                     ()=>sp.GetRequiredService<TcpServer>().GamePort,channels,id=>sp.GetRequiredService<TcpServer>().GameChannelPort(id),sp.GetService<RemoteAccounts>(),
                     sp.GetService<LocalPartyWorld>(),options,partyOptions,sp.GetService<LocalDuelLobby>()));
                 builder.Services.AddSingleton(sp=>new LocalDeathLifecycle(sp.GetRequiredService<LocalEntryModule>(),sp.GetRequiredService<ILocalOculusCatalog>(),
-                    dropSource:gameplay.ClientDelegatedCombatEnabled?sp.GetRequiredService<ILocalDungeonDropCatalog>():null));
+                    dropSource:gameplay.ClientDelegatedCombatEnabled?sp.GetRequiredService<ILocalDungeonDropCatalog>():null,
+                    blackCrow:gameplay.ClientDelegatedCombatEnabled?()=>sp.GetRequiredService<Lazy<LocalBlackCrowRules?>>().Value:null));
             }
             if(partyEnabled)
                 builder.Services.AddSingleton(sp=>new LocalPartyWorld(partyOptions,options,sp.GetRequiredService<ILoggerFactory>().CreateLogger<LocalPartyWorld>())
@@ -533,7 +536,7 @@ public static class Program
         routes=LocalDailyAttendanceModule.Routes(routes);
         if(delegatedCombat)routes=LocalEvildomWarModule.Routes(routes);
         if(delegatedCombat)routes=LocalExileModule.Routes(routes);
-        if(delegatedCombat)routes=LocalBlackCrowModule.Routes(routes);
+        if(delegatedCombat)routes=LocalSemiRaidLobbyModule.Routes(LocalBlackCrowModule.Routes(routes,()=>services.GetRequiredService<Lazy<LocalBlackCrowRules?>>().Value));
         LocalMileageLedger.Store=services.GetService<SqliteStateStore>();
         return LocalNativeGapModule.Routes(LocalPartyDungeonModule.Routes(NativeFinishedModule.Routes(LocalTutorialModule.Routes(LocalInventoryAcquisitionModule.Routes(LocalPetCareModule.Routes(LocalCommerceModule.WithCatalog(LocalFateBoxModule.Routes(LocalFateModule.Routes(routes,services.GetRequiredService<ILocalFateCatalog>(),services.GetRequiredService<LocalCommerceCatalog>().BattlePassSchedule,mining:true),
             services.GetRequiredService<ILocalFateCatalog>(),services.GetRequiredService<ILocalFateRewardBoxCatalog>()),services.GetRequiredService<ILocalCommerceCatalog>()),services.GetRequiredService<LocalCommerceCatalog>().PetCare))),
@@ -569,8 +572,9 @@ public static class Program
             var expertTemplates=services.GetRequiredService<LocalPvfItemTemplates>();
             executor=new LocalExpertJobExecutor(assets,expertTemplates.ExpertJobs,services.GetRequiredService<LocalEquipmentCraftCatalog>(),
                 id=>{expertTemplates.PrepareGm(id);return expertTemplates.GetGm(id);},services.GetRequiredService<LocalCommerceCatalog>().RequireDisassembly,executor);
-            executor=new LocalEvildomWarExecutor(services.GetRequiredService<Lazy<LocalEvildomWarRules?>>().Value,executor);
-            executor=new LocalExileExecutor(services.GetRequiredService<Lazy<LocalExileRules?>>().Value,executor);
+            executor=new LocalEvildomWarExecutor(services.GetRequiredService<Lazy<LocalEvildomWarRules?>>().Value,executor,
+                store:assets,templates:services.GetRequiredService<ILocalItemTemplates>());
+            executor=new LocalExileExecutor(services.GetRequiredService<Lazy<LocalExileRules?>>().Value,executor,store:assets);
             executor=new LocalDungeonCombatExecutor(assets,quests,progression,services.GetRequiredService<ILocalDungeonExperienceCatalog>(),
                 executor,true,services.GetRequiredService<ILocalDungeonDropCatalog>(),services.GetRequiredService<ILocalSkillCatalog>(),services.GetRequiredService<ILocalItemTemplates>().Get,
                 materialDrops:services.GetRequiredService<ILocalAwakeningMaterialDropCatalog>(),oculus:services.GetRequiredService<ILocalOculusCatalog>(),
@@ -666,6 +670,8 @@ public static class Program
             completionRewards:services.GetRequiredService<ILocalDungeonCompletionRewardCatalog>(),luck:luck,
             clearExperience:services.GetRequiredService<LocalDungeonExperienceCatalog>(),progression:progression,
             skills:services.GetRequiredService<ILocalSkillCatalog>());
+        if(delegatedCombat)executor=new LocalBlackCrowExecutor(services.GetRequiredService<Lazy<LocalBlackCrowRules?>>().Value,
+            new LocalSemiRaidLobbyExecutor(services.GetRequiredService<ILocalEntryStore>(),services.GetRequiredService<ILocalTownRoutes>(),executor));
         if(delegatedCombat)executor=new LocalTournamentExitExecutor(assets,new LocalTournamentExecutor(assets,services.GetRequiredService<ILocalItemTemplates>(),executor));
         if(delegatedCombat)executor=new LocalDungeonSpecialRewardCountExecutor(assets,services.GetRequiredService<ILocalDungeonSpecialRewardCatalog>(),executor,
             oculusRewards:services.GetRequiredService<ILocalOculusRewardCatalog>());
@@ -847,6 +853,8 @@ internal sealed class FoundationService(TcpServer server,IStateStore store,IReso
                 var timer=System.Diagnostics.Stopwatch.StartNew();
                 byte[] jobs=Enumerable.Range(0,16).Select(i=>(byte)i).Where(job=>templates!.Get(job) is not null).ToArray();
                 int prepared=skills!.Prepare(jobs);progression!.Prepare(jobs);
+                // 读不进来的技能在游戏里学不了，必须能从日志里看到。
+                foreach(var rejected in skills.Unsupported.Values)log.LogWarning("LocalSkillUnsupported {Reason}",rejected);
                 log.LogInformation("StartupTask Phase={Phase} Milliseconds={Milliseconds} ParallelGroup=WorldAndCommerce",
                     "SkillsAndProgression",Math.Round(timer.Elapsed.TotalMilliseconds,2));
                 timer.Restart();

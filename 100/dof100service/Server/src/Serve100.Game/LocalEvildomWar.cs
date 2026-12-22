@@ -9,6 +9,9 @@ public sealed record LocalEvildomWarMode(ushort Mode,byte Capacity,byte MinimumL
     LocalDungeonDefinition Hidden);
 public sealed record LocalEvildomWarRules(ImmutableDictionary<ushort,LocalEvildomWarMode> Modes)
 {
+    /// <summary>模式 → 该模式要抽的奖励组。空表示资源里没有奖励表。</summary>
+    public ImmutableDictionary<ushort,ImmutableArray<ImmutableArray<LocalEvildomWarRewardRow>>> Rewards {get;init;}=
+        ImmutableDictionary<ushort,ImmutableArray<ImmutableArray<LocalEvildomWarRewardRow>>>.Empty;
     // gate154 是频道62的入口，5428 是“魔界大战”次数统计的空壳地图。
     public const int Gate=154;
     public const uint CountDungeon=5428;
@@ -61,12 +64,16 @@ public sealed record LocalEvildomWarOutcome(LocalAccountSnapshot Account,string 
     public bool Accepted=>Status is not ("Rejected" or "Unavailable");
     public string? Reason {get;init;}
     public bool FinalCleared {get;init;}
+    /// <summary>本场实际入包的奖励；入包失败时为空并带 Reason。</summary>
+    public ImmutableArray<LocalEvildomWarGrant> Rewards {get;init;}=[];
+    public LocalAssetsSnapshot? Assets {get;init;}
     public ImmutableArray<IModuleState> StateChanges
     {
         get
         {
             if(!Accepted||State is null)return [];
             var changes=Entry is {Apply:true} entry?entry.StateChanges:[];
+            if(Assets is {} assets)changes=changes.Add(Account).Add(assets);
             return changes.Add(State);
         }
     }
@@ -74,10 +81,10 @@ public sealed record LocalEvildomWarOutcome(LocalAccountSnapshot Account,string 
 
 /// <summary>
 /// 魔界大战会话状态。每个节点都是一次普通副本（沿用普通 C37/C45/C39/C117/C46/C72），
-/// 这里只负责队伍、开始、节点选择/入场和节点清除记录。不跨断线保存，也不发放额外奖励。
+/// 这里只负责队伍、开始、节点选择/入场、节点清除记录，以及最终图结算时按 PVF 奖励表发一次奖励。不跨断线保存。
 /// </summary>
 public sealed class LocalEvildomWarExecutor(LocalEvildomWarRules? rules,ICommandExecutor inner,Func<DateTimeOffset>? clock=null,
-    Func<uint>? random=null) : ICommandExecutor
+    Func<uint>? random=null,ILocalAssetsStore? store=null,ILocalItemTemplates? templates=null) : ICommandExecutor
 {
     private readonly Func<DateTimeOffset> _clock=clock??(()=>DateTimeOffset.UtcNow);
     private readonly Func<uint> _random=random??(()=>BitConverter.ToUInt32(RandomNumberGenerator.GetBytes(4)));
@@ -188,7 +195,7 @@ public sealed class LocalEvildomWarExecutor(LocalEvildomWarRules? rules,ICommand
                 return state.Phase==LocalEvildomWarPhase.FinalCleared?Done("MovieClosed",state with {Phase=LocalEvildomWarPhase.MovieClosed}):Reject("Phase");
             case LocalEvildomWarRewardedCommand:
                 if(!current||state!.Phase!=LocalEvildomWarPhase.MovieClosed)return Reject("Phase");
-                return Done("Rewarded",state with {Phase=LocalEvildomWarPhase.Rewarded});
+                return await RewardAsync(account,character,state,snapshot.Get<LocalAssetsSnapshot>(),now,token);
             case LocalEvildomWarCloseCommand:
                 if(!current)return Reject("NoParty");
                 if(state!.Phase is LocalEvildomWarPhase.Running or LocalEvildomWarPhase.Countdown&&state.ActiveRun!=Guid.Empty)
@@ -198,5 +205,33 @@ public sealed class LocalEvildomWarExecutor(LocalEvildomWarRules? rules,ICommand
                     Challenge=Guid.Empty,StartedAtUnixMilliseconds=0,ActiveRun=Guid.Empty,ActiveDungeon=0,ClearMilliseconds=0});
         }
         return Reject("Command");
+    }
+
+    private async ValueTask<CommandEffect> RewardAsync(LocalAccountSnapshot account,LocalCharacter character,LocalEvildomWarState state,
+        LocalAssetsSnapshot? assets,DateTimeOffset now,CancellationToken token)
+    {
+        var next=state with {Phase=LocalEvildomWarPhase.Rewarded};
+        // 发不进背包也要让结算走完，否则玩家卡在终图；原因交给 Host 提示。
+        CommandEffect Empty(string? reason)=>new("LocalEvildomWar",new LocalEvildomWarOutcome(account,"Rewarded",next){Reason=reason});
+        if(store is null||templates is null||rules!.Rewards.GetValueOrDefault(state.Mode) is not {IsDefaultOrEmpty:false} groups)return Empty(null);
+        try
+        {
+            var rewards=LocalEvildomWarRewards.Roll(groups,_random);
+            if(rewards.IsEmpty)return Empty(null);
+            if(assets is null||!assets.Current(account))assets=await store.ReadAssetsAsync(account,token);
+            var planned=LocalEvildomWarRewards.Plan(account,assets,state.Challenge,rewards,templates,now);
+            var nextCharacter=character with {Revision=checked(character.Revision+1)};
+            var write=await store.PrepareGameplayChangeAsync(account,assets,nextCharacter,planned,token);
+            try
+            {
+                LocalPreparedGameplayProof.Validate(write,account,assets,nextCharacter,planned);
+                var success=new CommandEffect("LocalEvildomWar",new LocalEvildomWarOutcome(write.ProposedAccount,"Rewarded",next)
+                    {Rewards=rewards,Assets=write.ProposedAssets});
+                return new("LocalEvildomWar",Prepared:new LocalDungeonPreparedEffect(write,success,Empty("Persistence")));
+            }
+            catch{write.Dispose();throw;}
+        }
+        catch(InvalidDataException ex){return Empty(ex.Message);}
+        catch(LocalEntryPersistenceException ex){return Empty(ex.Phase);}
     }
 }

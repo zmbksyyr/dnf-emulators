@@ -1,5 +1,4 @@
 using System.Buffers.Binary;
-using System.Runtime.CompilerServices;
 using Serve100.Game;
 using Serve100.Protocol;
 
@@ -8,241 +7,304 @@ namespace Serve100.Host;
 /// <summary>
 /// 黑鸦之境（73 号频道，半团本 type8，地下城 100002663 难度 2）。对照成品服 20261222-002751 conn3 已解密帧序：
 /// <list type="bullet">
-/// <item>建队 C12(type8) → S12 01 + N9（类型 8、模式原样）。</item>
-/// <item>开始 C1851（空体）→ S1851 01 + N2002 state1，随后普通进图推送（N27/N5/N2/N28），
-///   N29 之前插 N2003/N2004/N2005，N29 之后 N2002 state2。</item>
-/// <item>战斗中每次 S39（怪物结算）和 C45（换房）后补发 N2003/N2004/N2005/N2002，N2002 带已用秒数。</item>
-/// <item>C1853 技能初始化 → 01 + 本局已用次数。</item>
-/// <item>死亡后客户端 C72 回等候区，N2002 重试标记变 1；再 C15/C16 进同一地下城继续挑战。</item>
-/// <item>Boss 倒下 C117 → 原样 N279/N280/N115/N31，之后 N2002 state3 带本局用时（毫秒）；
-///   C191/C1645 动画与 C46 翻牌照普通副本，翻牌后 N2002 state4；两次 C72 回城后复位。</item>
+/// <item>建队 C12(type8) → S12 01 + N9（类型 8、模式 6）。</item>
+/// <item>开始 C1851（空体，之前没有 C15/C16）→ S1851 01 + N2002 state1 + N27/N5/N2/N2/N28，N29 前插 N2003/4/5，之后 N2002 state2。</item>
+/// <item>战斗中每次 S37 加载完成和 S39 怪物结算后补发 N2003/N2004/N2005/N2002。</item>
+/// <item>没打完时 C72 直接回等候区，离场次数加一；再 C15/C16 从同一房间继续，计时和进度保留。</item>
+/// <item>Boss 倒下 C117 → N279/N280/N115/N31 + N2002 state3（播动画）；动画前的第一个 C46 不回，
+///   C1645 → 再发 N31，第二个 C46 → 普通翻牌 + N2002 state4；两次 C72 回城后复位。</item>
 /// </list>
-/// 首版不做：成品服 N2004/N2005 里的地图对象与商人货架（本服无资源，下发空表）、N2002 三个进度计数
-/// （随特定房间事件增长，含义未确认，固定 0）、死亡后从原房间继续（本服重进从入口房间开始）、次数限制、多人。
-/// 进度只在会话内存里，不跨断线。
+/// 不限次数、不接多人；进度只在会话内存里，不跨断线。
 /// </summary>
 public static class LocalBlackCrowModule
 {
-    public const ushort ChannelId=73;
-    public const uint Dungeon=100002663;
-    public const byte Difficulty=2,SemiRaidType=8;
-    private const int Limit=5;
-    private static readonly ushort[] Wrapped=[12,15,16,39,45,46,72,117];
+    public const ushort ChannelId=LocalChannelCatalog.BlackCrowId;
+    public const byte SemiRaidType=8;
+    // 客户端剩余次数面板的四个次数组：普通、引导、小队、单人。
+    private static readonly uint[] CountDungeons=[100000521,100000526,100000527,LocalBlackCrowRules.DungeonId];
+    private static readonly ushort[] Wrapped=[12,15,16,37,39,41,42,46,71,72,117,1645];
 
-    private enum Phase{Idle,Running,Cleared,Settled}
-    private sealed class Run
+    public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> inner,
+        Func<LocalBlackCrowRules?> rules)
     {
-        public Phase Phase;
-        public DateTimeOffset Started;
-        public int SkillResets,ClearMilliseconds;
-        public byte Retried;
-        public int RetriedAt;
-    }
-    private static readonly ConditionalWeakTable<GameSession,Run> Runs=new();
-
-    public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> inner)
-    {
-        RouteKey enterKey=new(TransportKind.Game,PacketDirection.ClientToServer,1,16);
-        IFrameHandler? enter=null;
         var taken=new HashSet<RouteKey>();
         foreach(var route in inner)
         {
             taken.Add(route.Key);
-            if(route.Key==enterKey)enter=route.Value;
             yield return route.Key is {Transport:TransportKind.Game,Direction:PacketDirection.ClientToServer,Class:1} key
                 &&Array.IndexOf(Wrapped,key.Opcode)>=0
-                ?new(route.Key,new Handler(route.Value)):route;
+                ?new(route.Key,new Handler(route.Value,rules)):route;
         }
-        foreach(ushort op in new[]{LocalBlackCrowPackets.StartOpcode,LocalBlackCrowPackets.ResetSkillsOpcode})
+        foreach(ushort op in new[]{LocalBlackCrowPackets.StartOpcode,LocalBlackCrowPackets.UseApcOpcode,LocalBlackCrowPackets.ResetSkillsOpcode})
         {
             RouteKey key=new(TransportKind.Game,PacketDirection.ClientToServer,1,op);
-            if(taken.Add(key))yield return new(key,new Control(enter));
+            if(taken.Add(key))yield return new(key,new Handler(null,rules));
         }
     }
 
-    private static Run? Active(RouteContext context)
-        =>Runs.TryGetValue(context.Session,out var run)&&run.Phase!=Phase.Idle?run:null;
-    private static bool InDungeon(RouteContext context)
-        =>context.Session.Snapshot.Get<LocalDungeonState>() is {Phase:not LocalDungeonPhase.Idle,Definition.Id:Dungeon};
-
-    private static LocalBlackCrowProgress View(Run run,byte state)
-        =>new(state,state>LocalBlackCrowPackets.StateRunning?(byte)1:(byte)0,0,
-            state==LocalBlackCrowPackets.StateReady?0:state>LocalBlackCrowPackets.StateRunning?run.ClearMilliseconds/1000
-                :(int)Math.Min(int.MaxValue,(DateTimeOffset.UtcNow-run.Started).TotalSeconds),
-            0,0,0,Limit,0,state>LocalBlackCrowPackets.StateRunning?run.ClearMilliseconds:0,run.Retried,run.RetriedAt);
-
-    private static ValueTask Send(RouteContext context,WirePacket packet,byte type,ushort opcode,byte[] body,CancellationToken token)
-        =>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,type,opcode,packet.Sequence,body),token);
-    private static ValueTask Progress(RouteContext context,WirePacket packet,Run run,byte state,CancellationToken token)
-        =>Send(context,packet,0,LocalBlackCrowPackets.ProgressOpcode,LocalBlackCrowPackets.Progress(View(run,state)),token);
-    private static async ValueTask Board(RouteContext context,WirePacket packet,CancellationToken token)
+    private static LocalBlackCrowState? Current(RouteContext context)
     {
-        await Send(context,packet,0,LocalBlackCrowPackets.FlagsOpcode,LocalBlackCrowPackets.Flags(),token);
-        await Send(context,packet,0,LocalBlackCrowPackets.PairsOpcode,LocalBlackCrowPackets.Pairs(),token);
-        await Send(context,packet,0,LocalBlackCrowPackets.ShopOpcode,LocalBlackCrowPackets.Shop(),token);
+        var snapshot=context.Session.Snapshot;
+        return snapshot.Get<LocalBlackCrowState>() is {} state&&snapshot.Get<LocalAccountSnapshot>() is {} account
+            &&state.Current(account,snapshot.Get<LocalChannelState>())?state:null;
     }
+    private static bool InDungeon(RouteContext context,LocalBlackCrowState? state)
+        =>state is {Active:true}&&context.Session.Snapshot.Get<LocalDungeonState>() is {Phase:not LocalDungeonPhase.Idle} run&&run.RunId==state.ActiveRun;
+
+    public static byte[] Progress(LocalBlackCrowState state,LocalBlackCrowRules rules,LocalDungeonState? run,DateTimeOffset now,bool starting=false)
+    {
+        var board=state.Board(rules,run);
+        byte code=starting?LocalBlackCrowPackets.StateReady:state.Phase switch
+        {
+            LocalBlackCrowPhase.Cleared or LocalBlackCrowPhase.MovieClosed=>LocalBlackCrowPackets.StateCleared,
+            LocalBlackCrowPhase.Settled=>LocalBlackCrowPackets.StateSettled,
+            _=>LocalBlackCrowPackets.StateRunning
+        };
+        return LocalBlackCrowPackets.Progress(new(code,code>LocalBlackCrowPackets.StateRunning?(byte)1:(byte)0,
+            starting?0:state.ElapsedSeconds(now),board.DarkKnights,board.Followers,rules.CoinLimit,state.CoinsUsed,
+            state.ClearMilliseconds,state.Leaves,state.LeftAtUnixSeconds));
+    }
+
+    private static async ValueTask Board(RouteContext context,ushort sequence,LocalBlackCrowState state,LocalBlackCrowRules rules,
+        bool progress,CancellationToken token)
+    {
+        var run=context.Session.Snapshot.Get<LocalDungeonState>();
+        var board=state.Board(rules,run);
+        static LocalBlackCrowApcView View(LocalBlackCrowApcRow row)=>new(row.Uid,row.Code,row.Used,row.Total);
+        await Notice(context,sequence,LocalBlackCrowPackets.FlagsOpcode,LocalBlackCrowPackets.Flags(),token);
+        await Notice(context,sequence,LocalBlackCrowPackets.RescuableOpcode,
+            LocalBlackCrowPackets.Rescuable(rules.SelectMap,rules.SelectApc,rules.FixMap,state.FixApc?.Code??0),token);
+        await Notice(context,sequence,LocalBlackCrowPackets.RescuedOpcode,
+            LocalBlackCrowPackets.Rescued(board.Current is {} current?View(current):null,board.Rescued.Select(View).ToArray()),token);
+        if(progress)await Notice(context,sequence,LocalBlackCrowPackets.ProgressOpcode,Progress(state,rules,run,DateTimeOffset.UtcNow),token);
+    }
+    // 不限次数：每次都显示日 1、周 2（成品服开局前的剩余值）。
+    private static async ValueTask Counts(RouteContext context,ushort sequence,CancellationToken token)
+    {
+        foreach(uint dungeon in CountDungeons)
+            await Notice(context,sequence,LocalEvildomWarPackets.RemainingOpcode,LocalEvildomWarPackets.Remaining(dungeon,1,2),token);
+    }
+    /// <summary>死亡计时到点由连接时钟送回等候区后，补推停放进度。</summary>
+    public static async ValueTask ReturnedAsync(RouteContext context,LocalBlackCrowRules? rules,CancellationToken token)
+    {
+        if(rules is null||Current(context) is not {Active:true} state)return;
+        await Board(context,0,state,rules,true,token);
+        await Counts(context,0,token);
+    }
+
     private static bool Is(byte[] frame,byte cls,ushort opcode)
         =>frame.Length>=3&&frame[0]==cls&&BinaryPrimitives.ReadUInt16LittleEndian(frame.AsSpan(1))==opcode;
+    private static ValueTask Notice(RouteContext context,ushort sequence,ushort opcode,byte[] body,CancellationToken token)
+        =>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,opcode,sequence,body),token);
+    private static ValueTask Reply(RouteContext context,WirePacket packet,ushort opcode,byte[] body,CancellationToken token)
+        =>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,opcode,packet.Sequence,body),token);
+    private static async ValueTask<LocalBlackCrowOutcome> Submit(RouteContext context,SessionCommand command,CancellationToken token)
+        =>(await context.Session.SubmitAsync(command,token)).Outcome as LocalBlackCrowOutcome
+            ??throw new ProtocolException("Black Purgatory owner returned an unexpected result");
 
-    // C1851 开始与 C1853 技能初始化。
-    private sealed class Control(IFrameHandler? enter):IFrameHandler
+    private sealed class Handler(IFrameHandler? inner,Func<LocalBlackCrowRules?> source):IFrameHandler
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
-            if(packet.Opcode==LocalBlackCrowPackets.ResetSkillsOpcode)
+            if(packet.Opcode==LocalBlackCrowPackets.StartOpcode)return await StartAsync(packet,context,token);
+            if(packet.Opcode==LocalBlackCrowPackets.UseApcOpcode)return await UseApcAsync(packet,context,token);
+            if(packet.Opcode==LocalBlackCrowPackets.ResetSkillsOpcode)return await ResetSkillsAsync(packet,context,token);
+            if(packet.Opcode==12)
             {
-                if(Active(context) is not {} current||!InDungeon(context))
-                {
-                    await Send(context,packet,1,packet.Opcode,LocalBlackCrowPackets.Rejected(7),token);
-                    return new("LocalBlackCrowSkillsRejected","NotRunning");
-                }
-                int used=Interlocked.Increment(ref current.SkillResets);
-                await Send(context,packet,1,packet.Opcode,LocalBlackCrowPackets.SkillsReset(used),token);
-                return new("LocalBlackCrowSkillsReset",$"used={used}");
+                try{if(LocalPartyCreatePackets.Read(packet.Body) is {SemiRaidType:SemiRaidType} create)return await CreateAsync(packet,context,create,token);}
+                catch(ProtocolException){}
+                return await Inner(packet,context,token);
             }
-            if(Active(context) is {Phase:Phase.Running or Phase.Cleared})
-            {
-                await Send(context,packet,1,packet.Opcode,LocalBlackCrowPackets.Rejected(20),token);
-                return new("LocalBlackCrowRejected","ChallengeActive");
-            }
-            if(enter is null)
-            {
-                await Send(context,packet,1,packet.Opcode,LocalBlackCrowPackets.Rejected(20),token);
-                return new("LocalBlackCrowRejected","NoDungeonRoute");
-            }
-            // 与普通 C16 相同的 21 字节布局：u32 地下城、u8 难度、u16、u8、u8 FF、u16 FF、u32、u8、u32、u8。
-            var body=new byte[21];
-            BinaryPrimitives.WriteUInt32LittleEndian(body,Dungeon);
-            body[4]=Difficulty;body[8]=0xFF;body[9]=0xFF;
-            var buffered=new List<byte[]>();
-            var inner=context with{SendAsync=(frame,_)=>{buffered.Add(frame);return ValueTask.CompletedTask;}};
-            var synthetic=new WirePacket(packet.Transport,packet.Direction,1,16,packet.Sequence,false,body,packet.Raw);
-            var result=await enter.HandleAsync(synthetic,inner,token);
-            bool started=buffered.Any(f=>Is(f,0,29));
-            if(!started)
-            {
-                await Send(context,packet,1,packet.Opcode,LocalBlackCrowPackets.Rejected(20),token);
-                foreach(var frame in buffered.Where(f=>!Is(f,1,16)))await context.SendAsync(frame,token);
-                return new("LocalBlackCrowRejected",$"enter={result.Outcome};{result.Detail}");
-            }
-            var run=new Run{Phase=Phase.Running,Started=DateTimeOffset.UtcNow};
-            Runs.AddOrUpdate(context.Session,run);
-            await Send(context,packet,1,packet.Opcode,LocalBlackCrowPackets.Accepted(),token);
-            await Progress(context,packet,run,LocalBlackCrowPackets.StateReady,token);
-            foreach(var frame in buffered)
-            {
-                if(Is(frame,1,16))continue; // 吞掉 C16 自己的 S16。
-                if(Is(frame,0,29))await Board(context,packet,token);
-                await context.SendAsync(frame,token);
-                if(Is(frame,0,29))await Progress(context,packet,run,LocalBlackCrowPackets.StateRunning,token);
-            }
-            return new("LocalBlackCrowStarted",$"enter={result.Outcome};{result.Detail}");
-        }
-    }
-
-    private sealed class Handler(IFrameHandler inner):IFrameHandler
-    {
-        public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
-        {
-            if(packet.Opcode==12)return await CreateAsync(packet,context,token);
-            var run=Active(context);
-            if(run is null)return await inner.HandleAsync(packet,context,token);
+            var state=Current(context);
+            if(state is not {Active:true}||source() is not {} rules)return await Inner(packet,context,token);
+            bool inside=InDungeon(context,state);
             switch(packet.Opcode)
             {
-                case 16:
-                {
-                    uint target;
-                    try{target=RequestParser.Enter(packet.Body).Dungeon;}catch(ProtocolException){break;}
-                    if(target!=Dungeon||run.Phase!=Phase.Running)break;
-                    // 死亡后重进：普通进图，进图后补发进度板。
-                    var frames=new List<byte[]>();
-                    var result=await inner.HandleAsync(packet,context with{SendAsync=(f,_)=>{frames.Add(f);return ValueTask.CompletedTask;}},token);
-                    foreach(var frame in frames)
-                    {
-                        if(Is(frame,0,29))await Board(context,packet,token);
-                        await context.SendAsync(frame,token);
-                        if(Is(frame,0,29))await Progress(context,packet,run,LocalBlackCrowPackets.StateRunning,token);
-                    }
-                    return result with{Detail=$"{result.Detail}; blackcrow=Reentered"};
-                }
-                case 39 when run.Phase==Phase.Running&&InDungeon(context):
-                {
-                    var result=await inner.HandleAsync(packet,context,token);
-                    await Board(context,packet,token);
-                    await Progress(context,packet,run,LocalBlackCrowPackets.StateRunning,token);
-                    return result;
-                }
-                case 45 when run.Phase==Phase.Running&&InDungeon(context):
-                {
-                    var result=await inner.HandleAsync(packet,context,token);
-                    await Progress(context,packet,run,LocalBlackCrowPackets.StateRunning,token);
-                    return result;
-                }
-                case 117 when run.Phase==Phase.Running&&InDungeon(context):
+                case 15 when state.Parked is not null&&Target(()=>LocalDungeonPackets.ReadSelector(packet.Body)):
+                    return await SelectAsync(packet,context,token);
+                case 16 when state.Parked is not null&&Target(()=>RequestParser.Enter(packet.Body).Dungeon):
+                    return await ResumeAsync(packet,context,rules,token);
+                case 37 or 39 or 41 when inside:
+                    return await Push(await Inner(packet,context,token),false);
+                case 71 when inside:
+                    return await Push(await Inner(packet,context,token),true);
+                case 42 when inside:
+                    return await Push(await Inner(packet,context,token),true);
+                case 117 when inside&&state.Phase==LocalBlackCrowPhase.Running:
                 {
                     var frames=new List<byte[]>();
-                    var result=await inner.HandleAsync(packet,context with{SendAsync=(f,_)=>{frames.Add(f);return ValueTask.CompletedTask;}},token);
+                    var result=await Inner(packet,context with{SendAsync=(f,_)=>{frames.Add(f);return ValueTask.CompletedTask;}},token);
                     foreach(var frame in frames)await context.SendAsync(frame,token);
                     if(!frames.Any(f=>Is(f,0,31)))return result;
-                    run.ClearMilliseconds=(int)Math.Min(int.MaxValue,(DateTimeOffset.UtcNow-run.Started).TotalMilliseconds);
-                    run.Phase=Phase.Cleared;
-                    await Progress(context,packet,run,LocalBlackCrowPackets.StateCleared,token);
-                    return result with{Detail=$"{result.Detail}; blackcrow=Cleared;ms={run.ClearMilliseconds}"};
+                    await Submit(context,new LocalBlackCrowClearedCommand(),token);
+                    return await Push(result,false);
                 }
-                case 46 when run.Phase==Phase.Cleared&&InDungeon(context):
+                // 成品服不回动画前的 C46；动画关闭后客户端会再发一次。
+                case 46 when inside&&state.Phase==LocalBlackCrowPhase.Cleared:
+                    return new("LocalBlackCrowResultDeferred","WaitingForMovie");
+                case 46 when inside&&state.Phase==LocalBlackCrowPhase.MovieClosed:
                 {
-                    var result=await inner.HandleAsync(packet,context,token);
-                    run.Phase=Phase.Settled;
-                    await Board(context,packet,token);
-                    await Progress(context,packet,run,LocalBlackCrowPackets.StateSettled,token);
+                    var result=await Inner(packet,context,token);
+                    await Submit(context,new LocalBlackCrowSettledCommand(),token);
+                    return await Push(result,false);
+                }
+                case 1645 when inside&&state.Phase is LocalBlackCrowPhase.Cleared or LocalBlackCrowPhase.MovieClosed:
+                {
+                    var closed=await Submit(context,new LocalBlackCrowMovieClosedCommand(),token);
+                    if(closed.Accepted)await Notice(context,packet.Sequence,31,LocalDungeonSettlementPackets.Entry(),token);
+                    return new("LocalBlackCrow"+closed.Status,closed.Reason);
+                }
+                case 72 when inside&&state.Phase==LocalBlackCrowPhase.Running:
+                    return await LeaveAsync(packet,context,token,Push);
+                case 72 when inside:
+                {
+                    var result=await Push(await Inner(packet,context,token),true);
+                    if(!InDungeon(context,Current(context)))await Submit(context,new LocalBlackCrowCloseCommand(),token);
                     return result;
                 }
-                case 72:
-                {
-                    var result=await inner.HandleAsync(packet,context,token);
-                    if(InDungeon(context))return result; // 预览（action2）还在副本里。
-                    if(run.Phase==Phase.Running)
-                    {
-                        // 没打完就离开 = 死亡或主动退出，记重试，保留击杀与计时。
-                        run.Retried=1;
-                        run.RetriedAt=(int)DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-                        await Progress(context,packet,run,LocalBlackCrowPackets.StateRunning,token);
-                        return result with{Detail=$"{result.Detail}; blackcrow=Retry"};
-                    }
-                    Runs.Remove(context.Session);
-                    return result with{Detail=$"{result.Detail}; blackcrow=Closed"};
-                }
             }
-            return await inner.HandleAsync(packet,context,token);
+            return await Inner(packet,context,token);
+
+            static bool Target(Func<uint> read){try{return read()==LocalBlackCrowRules.DungeonId;}catch(ProtocolException){return false;}}
+            async ValueTask<RouteResult> Push(RouteResult result,bool counts)
+            {
+                if(Current(context) is {Active:true} after)
+                {
+                    await Board(context,packet.Sequence,after,rules,true,token);
+                    if(counts)await Counts(context,packet.Sequence,token);
+                }
+                return result;
+            }
         }
 
-        private async ValueTask<RouteResult> CreateAsync(WirePacket packet,RouteContext context,CancellationToken token)
+        private ValueTask<RouteResult> Inner(WirePacket packet,RouteContext context,CancellationToken token)
+            =>inner?.HandleAsync(packet,context,token)??ValueTask.FromResult(new RouteResult("LocalBlackCrowNoInner"));
+
+        private static async ValueTask<RouteResult> CreateAsync(WirePacket packet,RouteContext context,LocalPartyCreateRequest create,CancellationToken token)
         {
-            LocalPartyCreateRequest create;
-            try{create=LocalPartyCreatePackets.Read(packet.Body);}
-            catch(ProtocolException){return await inner.HandleAsync(packet,context,token);}
-            if(create.SemiRaidType!=SemiRaidType)return await inner.HandleAsync(packet,context,token);
-            if(context.Session.Snapshot.Get<LocalAccountSnapshot>() is not {Selected:{} character,Phase:LocalEntryPhase.TownReady})
+            var outcome=context.ChannelId==ChannelId?await Submit(context,new LocalBlackCrowCreateCommand(create.SemiRaidMode),token):null;
+            if(outcome is not {Accepted:true})
             {
-                await Send(context,packet,1,12,LocalOculusPackets.CommandRejected(),token);
-                return new("LocalBlackCrowCreateRejected","Scene");
+                await Reply(context,packet,12,LocalOculusPackets.CommandRejected(),token);
+                await Notice(context,packet.Sequence,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(outcome?.Reason switch
+                {
+                    null=>"请先进入黑鸦之境频道再建队。",
+                    "Level"=>"黑鸦之境需要角色达到 100 级。",
+                    "Mode"=>"当前只开放黑鸦之境单人模式。",
+                    "ChallengeActive"=>"黑鸦之境挑战进行中，结束后才能重新建队。",
+                    "Resources"=>"黑鸦之境地图资源未加载。",
+                    _=>"当前无法创建黑鸦之境队伍，请回到城镇后重试。"
+                }),token);
+                return new("LocalBlackCrowCreateRejected",outcome?.Reason??"Channel");
             }
-            if(Active(context) is {Phase:Phase.Running or Phase.Cleared})
-            {
-                await Send(context,packet,1,12,LocalOculusPackets.CommandRejected(),token);
-                await Send(context,packet,0,LocalServerNoticePackets.Opcode,
-                    LocalServerNoticePackets.Announcement("黑鸦之境挑战进行中，结束后才能重新建队。"),token);
-                return new("LocalBlackCrowCreateRejected","ChallengeActive");
-            }
-            Runs.Remove(context.Session);
-            // 成品服 N9：难度 5、类型 8、模式原样（单人 6），人数取建队请求。
-            await Send(context,packet,1,12,LocalOculusPackets.CommandAccepted(),token);
+            await Reply(context,packet,12,LocalOculusPackets.CommandAccepted(),token);
+            var character=outcome.Account.Selected!;
+            // 成品服 N9：难度 5、类型 8、模式原样，人数取建队请求。
             var view=new LocalOculusPartySelfView(9999,character.Id,0,
                 context.NativeChannelInformation?LocalActorProjection.Channel(context):(byte)0,0,character.Id,0,5,0,SemiRaidType,
-                create.SemiRaidMode,new(0,0,0),new(0,0,create.Capacity,0,0,0,0,0,0,0,0,0,0,0,0),new(0,0,0,0,0,0,0),
-                new(0,0,0,0,0,0,0,0,0));
-            await Send(context,packet,0,9,LocalPartyPackets.Self(view),token);
+                create.SemiRaidMode,new(0,0,0),new(0,0,create.Capacity,0,0,0,0,0,0,0,0,0,0,0,0),new(0,0,0,0,0,0,0),new(0,0,0,0,0,0,0,0,0));
+            await Notice(context,packet.Sequence,9,LocalPartyPackets.Self(view),token);
             return new("LocalBlackCrowCreated",$"mode={create.SemiRaidMode};capacity={create.Capacity}");
+        }
+
+        private async ValueTask<RouteResult> StartAsync(WirePacket packet,RouteContext context,CancellationToken token)
+        {
+            var outcome=await Submit(context,new LocalBlackCrowStartCommand(),token);
+            if(outcome is not {Accepted:true,State:{} state,Entry:{} entry}||source() is not {} rules)
+            {
+                await Reply(context,packet,packet.Opcode,LocalBlackCrowPackets.Rejected(20),token);
+                return new("LocalBlackCrowRejected",outcome.Reason);
+            }
+            await Reply(context,packet,packet.Opcode,LocalBlackCrowPackets.Accepted(),token);
+            await Notice(context,packet.Sequence,LocalBlackCrowPackets.ProgressOpcode,Progress(state,rules,null,DateTimeOffset.UtcNow,starting:true),token);
+            await Notice(context,packet.Sequence,27,LocalDungeonPackets.SelectorPreparation47(),token);
+            await SendEntryAsync(packet,context,entry,state,rules,acknowledge:false,token);
+            return new("LocalBlackCrowStarted",$"run={entry.Run.RunId}; apc={state.FixApc?.Code}");
+        }
+
+        private static async ValueTask<RouteResult> SelectAsync(WirePacket packet,RouteContext context,CancellationToken token)
+        {
+            var outcome=await Submit(context,new LocalBlackCrowSelectCommand(),token);
+            if(!outcome.Accepted)
+            {
+                await Reply(context,packet,15,LocalEntryPackets.Failure(4),token);
+                return new("LocalBlackCrowSelectRejected",outcome.Reason);
+            }
+            // 成品服 #3236～#3239：S15、N36、N5、N27。
+            await Reply(context,packet,15,LocalEntryPackets.Ack(),token);
+            await Notice(context,packet.Sequence,36,LocalEntryPackets.Fatigue(LocalEntryModule.View(outcome.Account.Selected!)),token);
+            await Notice(context,packet.Sequence,5,LocalDungeonPackets.Permissions([LocalBlackCrowRules.DungeonId]),token);
+            await Notice(context,packet.Sequence,27,LocalDungeonPackets.SelectorPreparation47(),token);
+            return new("LocalBlackCrowSelected");
+        }
+
+        private static async ValueTask<RouteResult> ResumeAsync(WirePacket packet,RouteContext context,LocalBlackCrowRules rules,CancellationToken token)
+        {
+            var outcome=await Submit(context,new LocalBlackCrowResumeCommand(),token);
+            if(outcome is not {Accepted:true,State:{} state,Entry:{} entry})
+            {
+                await Reply(context,packet,16,LocalDungeonPackets.EntryRejected(),token);
+                return new("LocalBlackCrowResumeRejected",outcome.Reason);
+            }
+            await SendEntryAsync(packet,context,entry,state,rules,acknowledge:true,token);
+            return new("LocalBlackCrowResumed",$"run={entry.Run.RunId}; room={entry.Run.Room!.X},{entry.Run.Room.Y}; leaves={state.Leaves}");
+        }
+
+        // 普通进图帧原样使用，只在 N29 前后插进度板；C1851 开局没有 C16，去掉 S16。
+        private static async ValueTask SendEntryAsync(WirePacket packet,RouteContext context,LocalDungeonOutcome entry,LocalBlackCrowState state,
+            LocalBlackCrowRules rules,bool acknowledge,CancellationToken token)
+        {
+            var frames=new List<byte[]>();
+            await LocalDungeonFlow.SendAsync(packet,entry,context with{SendAsync=(f,_)=>{frames.Add(f);return ValueTask.CompletedTask;}},token);
+            foreach(var frame in frames)
+            {
+                if(!acknowledge&&Is(frame,1,16))continue;
+                bool room=Is(frame,0,29);
+                if(room)await Board(context,packet.Sequence,state,rules,false,token);
+                await context.SendAsync(frame,token);
+                if(room)await Notice(context,packet.Sequence,LocalBlackCrowPackets.ProgressOpcode,Progress(state,rules,entry.Run,DateTimeOffset.UtcNow),token);
+            }
+            await Counts(context,packet.Sequence,token);
+        }
+
+        // 没打完就离开。普通结算执行器只认通关后的 C72，所以这里走回城命令并停放副本。
+        private async ValueTask<RouteResult> LeaveAsync(WirePacket packet,RouteContext context,CancellationToken token,
+            Func<RouteResult,bool,ValueTask<RouteResult>> push)
+        {
+            // 解析异常必须抛出去：TcpServer 靠它换更长的补零长度重试。
+            var exit=LocalDungeonSettlementPackets.ReadExit(packet.Body,Serve100.Protocol.Native.NativeGameCodec.Enabled);
+            if(exit.Action==2)
+            {
+                await Reply(context,packet,72,LocalDungeonSettlementPackets.Exit(2,exit.Option),token);
+                return await push(new("LocalBlackCrowLeavePreview"),true);
+            }
+            var response=await context.Session.SubmitAsync(new LocalDungeonReturnCommand(),token);
+            if(response.Outcome is not LocalRevivalOutcome {Result:LocalRevivalStatus.Returned} returned)
+            {
+                await Reply(context,packet,72,LocalDungeonSettlementPackets.ExitRejected(exit.Option,4),token);
+                return new("LocalBlackCrowLeaveRejected",(response.Outcome as LocalRevivalOutcome)?.Reason);
+            }
+            await Reply(context,packet,72,LocalDungeonSettlementPackets.Exit(1,exit.Option),token);
+            await LocalRevivalModule.SendAsync(returned,context,packet.Sequence,72,token);
+            return await push(new("LocalBlackCrowLeft",$"leaves={returned.BlackCrow?.Leaves}"),true);
+        }
+
+        private async ValueTask<RouteResult> UseApcAsync(WirePacket packet,RouteContext context,CancellationToken token)
+        {
+            var outcome=await Submit(context,new LocalBlackCrowUseApcCommand(),token);
+            var used=outcome is {Accepted:true,State:{} state}&&source() is {} rules
+                ?state.Board(rules,context.Session.Snapshot.Get<LocalDungeonState>()).Rescued.SingleOrDefault():null;
+            await Reply(context,packet,packet.Opcode,used is null?LocalBlackCrowPackets.Rejected(8)
+                :LocalBlackCrowPackets.ApcUsed(used.Code,used.Used),token);
+            return new("LocalBlackCrowApc"+outcome.Status,outcome.Reason);
+        }
+
+        private static async ValueTask<RouteResult> ResetSkillsAsync(WirePacket packet,RouteContext context,CancellationToken token)
+        {
+            var outcome=await Submit(context,new LocalBlackCrowResetSkillsCommand(),token);
+            await Reply(context,packet,packet.Opcode,outcome is {Accepted:true,State:{} state}
+                ?LocalBlackCrowPackets.SkillsReset(state.SkillResets):LocalBlackCrowPackets.Rejected(7),token);
+            return new("LocalBlackCrowSkills"+outcome.Status,outcome.Reason);
         }
     }
 }

@@ -460,7 +460,8 @@ public static class LocalDungeonNavigation
         // death receipts. Native movement/report fields cannot mint that fact.
         if(room.Monsters.Any(m=>m.BlocksRoom)&&!run.ClearedRooms.Contains((room.X,room.Y)))
             throw new InvalidDataException("The current room has uncommitted blocking spawns");
-        if(run.Definition!.Abaddon&&run.Definition.Warps.Any(w=>w.SourceX==room.X&&w.SourceY==room.Y&&w.DestinationX==x&&w.DestinationY==y))
+        // 只有显式读取 [warp map condition] 的副本（深渊、黑鸦之境）才有传送边。
+        if(run.Definition!.Warps.Any(w=>w.SourceX==room.X&&w.SourceY==room.Y&&w.DestinationX==x&&w.DestinationY==y))
             return OrderedRooms(run.Definition).Single(r=>r.X==x&&r.Y==y);
         (int exit,int entry)=(x-room.X,y-room.Y) switch {(1,0)=>(1,4),(0,-1)=>(2,8),(-1,0)=>(4,1),(0,1)=>(8,2),_=>(0,0)};
         var target=OrderedRooms(run.Definition!).SingleOrDefault(r=>r.X==x&&r.Y==y);
