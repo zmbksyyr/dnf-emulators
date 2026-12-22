@@ -7,6 +7,7 @@
 /game-files/
 /webui/node_modules/
 /webui/dist/
+/web-client/node_modules/
 /launcher/obj/
 /launcher/dist/*.pdb
 *.log
@@ -18,3 +19,12 @@
 /deploy/build/
 /client-plugins/build/
 /client-plugins/build.log
+/macos-port/wine/
+/macos-port/cx24-prefix/
+/macos-port/dist/
+/macos-port/fresh-prefix/
+/macos-port/game-client/
+/macos-port/test-prefix/
+/macos-port/wine-cx24/
+/launcher/dist/DNF60-macOS.dmg
+/macos-port/downloads/
