@@ -72,7 +72,8 @@ internal static class AbsoluteAvatarTests
     {
         foreach(byte count in new byte[]{4,8})
         {
-            var(f,c)=await Create(count,count==8?(byte)1:(byte)2);var request=Request(count);string before=f.Facts();
+            var(f,c)=await Create(count,count==8?(byte)1:(byte)2);await BattlePassWorkshopTests.Enable(f);
+            var request=Request(count);string before=f.Facts();
             var account=f.Account;var assets=f.Assets;
             LocalAbsoluteAvatarPlan Plan(LocalAbsoluteAvatarCompoundCommand r)=>LocalAbsoluteAvatarRules.Plan(f.Account,f.Assets,r,c,DateTimeOffset.UtcNow.ToUnixTimeSeconds(),1234569);
             foreach(var bad in new[]{request with {Product=999},request with {Ability=3},request with {Inputs=request.Inputs.SetItem(1,request.Inputs[0])},request with {Inputs=request.Inputs.RemoveAt(0)}})
@@ -87,6 +88,7 @@ internal static class AbsoluteAvatarTests
             await Check.ThrowsAsync<InvalidDataException>(async()=>{using var forged=await f.Store.PrepareAbsoluteAvatarCompoundAsync(f.Account,f.Assets,plan with {Seed=1234570},default);});
             using(var write=await f.Store.PrepareAbsoluteAvatarCompoundAsync(f.Account,f.Assets,plan,default)){write.Commit();f.Account=write.ProposedAccount;f.Assets=write.ProposedAssets;}
             await f.Reconnect(Guid.NewGuid());Check.Equal(2u,f.Assets.Items.Single().Count);
+            BattlePassWorkshopTests.Verify(f.Account,f.Assets,compound:1);
             var product=f.Account.Selected!.Gameplay.SpecialAssets.Items.Single();Check.Equal(300u,product.Template.TemplateId);
             Check.True(product.Attributes.ExpiresAt is null&&product.InstanceId!=Guid.Empty&&product.Avatar!.DetailId!=Guid.Empty);
             await Check.ThrowsAsync<LocalEntryLeaseException>(async()=>{using var stale=await f.Store.PrepareAbsoluteAvatarCompoundAsync(account,assets,plan,default);});

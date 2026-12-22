@@ -99,7 +99,7 @@ internal static class AvatarDisassemblyTests
     }
     private static async Task Storage()
     {
-        var(f,c)=await Create();var plan=Plan(f,c);string facts=f.Facts();
+        var(f,c)=await Create();await BattlePassWorkshopTests.Enable(f);var plan=Plan(f,c);string facts=f.Facts();
         using(await f.Store.PrepareAvatarDisassemblyAsync(f.Account,f.Assets,plan,default)){}Check.Equal(facts,f.Facts());
         f.Sql("CREATE TRIGGER fail_disassembly BEFORE UPDATE ON local_entry_characters BEGIN SELECT RAISE(ABORT,'rollback disassembly'); END");
         try{await Check.ThrowsAsync<LocalEntryPersistenceException>(async()=>{using var ignored=await f.Store.PrepareAvatarDisassemblyAsync(f.Account,f.Assets,plan,default);});}
@@ -109,6 +109,7 @@ internal static class AvatarDisassemblyTests
         using(var write=await f.Store.PrepareAvatarDisassemblyAsync(f.Account,f.Assets,plan,default)){write.Commit();f.Account=write.ProposedAccount;f.Assets=write.ProposedAssets;}
         Check.Equal(0,f.Account.Selected!.Gameplay.SpecialAssets.Items.Length);Check.Equal(3u,f.Assets.Items.Single().Count);
         await f.Reconnect(Guid.NewGuid());Check.Equal(0,f.Account.Selected!.Gameplay.SpecialAssets.Items.Length);Check.Equal(3u,f.Assets.Items.Single().Count);
+        BattlePassWorkshopTests.Verify(f.Account,f.Assets,disjoint:1);
         Check.Throws<InvalidDataException>(()=>Plan(f,c));
     }
     private sealed record Boot(QuestCinematicTests.Fixture F):IModuleOutcome

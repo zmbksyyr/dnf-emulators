@@ -205,7 +205,8 @@ internal static class AvatarCompoundTests
     }
     private static async Task Storage()
     {
-        var(f,c)=await Create();string facts=f.Facts();var plan=Plan(f,c,0);var initialAccount=f.Account;var initialAssets=f.Assets;
+        var(f,c)=await Create();await BattlePassWorkshopTests.Enable(f);
+        string facts=f.Facts();var plan=Plan(f,c,0);var initialAccount=f.Account;var initialAssets=f.Assets;
         using(var abandoned=await f.Store.PrepareAvatarCompoundAsync(f.Account,f.Assets,plan,default)){}
         Check.Equal(facts,f.Facts());
         f.Sql("CREATE TRIGGER reject_compound BEFORE UPDATE OF gameplay_json ON local_entry_characters BEGIN SELECT RAISE(ABORT,'compound rollback'); END");
@@ -218,9 +219,11 @@ internal static class AvatarCompoundTests
         Check.Equal(LocalAvatarCompoundStatus.Used,result.Result);Check.Equal(2,result.Products.Length);Check.Equal(2u,result.Assets!.Items.Single().Count);
         Check.True(result.Products.All(x=>x.InstanceId!=Guid.Empty&&x.Avatar!.DetailId!=Guid.Empty));
         f.Account=result.Account;f.Assets=result.Assets;string committed=f.Facts();
+        BattlePassWorkshopTests.Verify(f.Account,f.Assets,compound:1);
         var context=f.Context();context=context with {Snapshot=context.Snapshot with {Modules=context.Snapshot.Modules!.SetItem(typeof(LocalAvatarCompoundReplay),result.Replay!)}};
         var replay=await executor.ExecuteAsync(Request(),context,default);Check.Equal(LocalAvatarCompoundStatus.Replay,((LocalAvatarCompoundOutcome)replay.Outcome!).Result);Check.Equal(committed,f.Facts());
         await f.Reconnect(Guid.NewGuid());Check.Equal(2u,f.Assets.Items.Single().Count);Check.True(LocalSpecialAssetsRules.SameState(result.Account.Selected!.Gameplay.SpecialAssets,f.Account.Selected!.Gameplay.SpecialAssets));
+        BattlePassWorkshopTests.Verify(f.Account,f.Assets,compound:1);
         await Check.ThrowsAsync<LocalEntryLeaseException>(async()=>{using var stale=await f.Store.PrepareAvatarCompoundAsync(initialAccount,initialAssets,plan,default);});
     }
     private sealed record Boot(LocalAccountSnapshot Account,LocalAssetsSnapshot Assets):IModuleOutcome

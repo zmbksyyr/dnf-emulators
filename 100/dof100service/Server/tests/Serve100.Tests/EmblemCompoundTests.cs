@@ -65,7 +65,7 @@ internal static class EmblemCompoundTests
     }
     private static async Task Storage()
     {
-        var(f,c)=await Create();string before=f.Facts();var plan=Plan(f,c);
+        var(f,c)=await Create();await BattlePassWorkshopTests.Enable(f);string before=f.Facts();var plan=Plan(f,c);
         using(var abandoned=await f.Store.PrepareEmblemCompoundAsync(f.Account,f.Assets,plan,default)){}
         Check.Equal(before,f.Facts());
         await Check.ThrowsAsync<InvalidDataException>(async()=>{using var forged=await f.Store.PrepareEmblemCompoundAsync(f.Account,f.Assets,plan with {Assets=plan.Assets with {Gold=plan.Assets.Gold+1}},default);});
@@ -74,6 +74,7 @@ internal static class EmblemCompoundTests
         {write.Commit();f.Account=write.ProposedAccount;f.Assets=write.ProposedAssets;}
         var reward=f.Assets.Items.Single(i=>i.Template.TemplateId==c.Output.TemplateId);Check.True(reward.InstanceId!=Guid.Empty);
         await f.Reconnect(Guid.NewGuid());Check.Equal(3u,f.Assets.Items.Single(i=>i.Template.TemplateId==c.Input.TemplateId).Count);
+        BattlePassWorkshopTests.Verify(f.Account,f.Assets,emblems:1);
         Check.Equal(reward.InstanceId,f.Assets.Items.Single(i=>i.Template.TemplateId==c.Output.TemplateId).InstanceId);
     }
     private sealed record Boot(QuestCinematicTests.Fixture F):IModuleOutcome
