@@ -11,42 +11,58 @@ public sealed partial class SqliteStateStore
     // These small, durable change markers travel inside players.sqlite3. A native
     // writer needs no S9A1 functions. Our own writes consume the markers in their
     // original transaction, leaving only foreign changes to reconcile at startup.
+    private static void WatchCharacterDocs(Db sql)=>
+        Watch(sql,"native_character_doc","{row}.character_id",filter:"{row}.domain IN ('skill_style','skill_point_bonus','prologue','subjob')");
+    private static void Watch(Db sql,string table,string id,string list="-1",string slot="-1",string? fields=null,string? filter=null)
+    {
+        foreach(string op in new[]{"INSERT","UPDATE","DELETE"})
+        {
+            string update=op=="UPDATE"&&fields!=null?"UPDATE OF "+fields:op;
+            string Mark(string row)
+            {
+                string Expr(string value)=>value.Replace("{row}",row,StringComparison.Ordinal);
+                string where=filter==null?"1":Expr(filter);
+                return $"INSERT INTO s9a1_pending SELECT '{table}',{Expr(id)},{Expr(list)},{Expr(slot)} WHERE {where} ON CONFLICT DO NOTHING;";
+            }
+            sql.Execute($"""
+                CREATE TRIGGER s9a1_track_{table}_{op} AFTER {update} ON {table}
+                BEGIN
+                    {(op=="INSERT"?"":Mark("OLD"))}
+                    {(op=="DELETE"?"":Mark("NEW"))}
+                END
+                """);
+        }
+    }
     private static void InstallChangeLog(Db sql)
     {
-        void Watch(string table,string id,string list="-1",string slot="-1",string? fields=null,string? filter=null)
-        {
-            foreach(string op in new[]{"INSERT","UPDATE","DELETE"})
-            {
-                string update=op=="UPDATE"&&fields!=null?"UPDATE OF "+fields:op;
-                string Mark(string row)
-                {
-                    string Expr(string value)=>value.Replace("{row}",row,StringComparison.Ordinal);
-                    string where=filter==null?"1":Expr(filter);
-                    return $"INSERT INTO s9a1_pending SELECT '{table}',{Expr(id)},{Expr(list)},{Expr(slot)} WHERE {where} ON CONFLICT DO NOTHING;";
-                }
-                sql.Execute($"""
-                    CREATE TRIGGER s9a1_track_{table}_{op} AFTER {update} ON {table}
-                    BEGIN
-                        {(op=="INSERT"?"":Mark("OLD"))}
-                        {(op=="DELETE"?"":Mark("NEW"))}
-                    END
-                    """);
-            }
-        }
-        Watch("character","{row}.id",fields:"name,slot,job,creation_id,account_id");
+        Watch(sql,"character","{row}.id",fields:"name,slot,job,creation_id,account_id");
         foreach(string table in new[]{"native_progress","native_position","native_previous_town","native_advancement",
             "native_inventory","native_storage","native_skills","native_quests","native_dungeon_fatigue"})
-            Watch(table,"{row}.character_id");
-        Watch("native_character_doc","{row}.character_id",filter:"{row}.domain IN ('skill_style','skill_point_bonus','prologue')");
+            Watch(sql,table,"{row}.character_id");
+        WatchCharacterDocs(sql);
         foreach(string table in new[]{"native_cash_wallet","native_cash_points","native_account_vault"})
-            Watch(table,"{row}.account_id");
+            Watch(sql,table,"{row}.account_id");
         foreach(string table in new[]{"native_item","native_item_growth"})
-            Watch(table,"{row}.character_id","{row}.list","{row}.slot");
-        Watch("native_account_common_item","{row}.account_id","45","{row}.slot");
-        Watch("native_account_vault_item","{row}.account_id","12","{row}.slot");
-        Watch("native_item_daily","{row}.holder","{row}.list","{row}.slot");
+            Watch(sql,table,"{row}.character_id","{row}.list","{row}.slot");
+        Watch(sql,"native_account_common_item","{row}.account_id","45","{row}.slot");
+        Watch(sql,"native_account_vault_item","{row}.account_id","12","{row}.slot");
+        Watch(sql,"native_item_daily","{row}.holder","{row}.list","{row}.slot");
         foreach(string table in new[]{"native_crystal_warehouse","native_soul_warehouse"})
-            Watch(table,"{row}.account_id","0","{row}.slot");
+            Watch(sql,table,"{row}.account_id","0","{row}.slot");
+    }
+
+    // 早期存档的触发器没有监视 subjob：重建监视，并把已有副职业排进本次对账。
+    private static void UpgradeChangeLog(Db sql)
+    {
+        if(sql.Value("SELECT sql FROM sqlite_schema WHERE type='trigger' AND name='s9a1_track_native_character_doc_INSERT'") is not string saved
+            ||saved.Contains("'subjob'",StringComparison.Ordinal))return;
+        foreach(string op in new[]{"INSERT","UPDATE","DELETE"})sql.Execute($"DROP TRIGGER IF EXISTS s9a1_track_native_character_doc_{op}");
+        WatchCharacterDocs(sql);
+        sql.Execute("""
+            INSERT INTO s9a1_pending SELECT 'native_character_doc',character_id,-1,-1 FROM native_character_doc
+            WHERE domain='subjob' AND json_valid(payload) AND coalesce(json_extract(payload,'$.Job'),0)+coalesce(json_extract(payload,'$.AbandonState'),0)>0
+            ON CONFLICT DO NOTHING
+            """);
     }
 
     private sealed class PlayerRefresh(long uid,string key,bool all,Db db)
@@ -106,6 +122,7 @@ public sealed partial class SqliteStateStore
             }
             if(Has("native_quests"))Pull("Quests");
             if(Has("native_skills")||Has("native_character_doc"))Pull("Skills","CommandLocks","SkillCommands","SkillStyles");
+            if(Has("native_character_doc"))Pull("ExpertJob");
             if(Has("native_progress")||Has("native_advancement")||Has("native_skills")||Has("native_character_doc"))
                 Progress("Sp","Tp");
             if(Has("native_progress")||Has("native_advancement"))

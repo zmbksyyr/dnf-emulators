@@ -15,7 +15,8 @@ public static class LocalEvildomWarModule
 {
     private static readonly ushort[] Wrapped=[12,15,16,46,72,117,1645];
 
-    public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> inner)
+    public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> inner,
+        LocalPartyWorld? world=null)
     {
         var start=new RouteKey(TransportKind.Game,PacketDirection.ClientToServer,1,LocalEvildomWarPackets.StartOpcode);
         bool hasStart=false;
@@ -24,9 +25,9 @@ public static class LocalEvildomWarModule
             if(route.Key==start)hasStart=true;
             yield return route.Key is {Transport:TransportKind.Game,Direction:PacketDirection.ClientToServer,Class:1} key
                 &&Array.IndexOf(Wrapped,key.Opcode)>=0
-                ?new(route.Key,new Handler(route.Value)):route;
+                ?new(route.Key,new Handler(route.Value,world)):route;
         }
-        if(!hasStart)yield return new(start,new Handler(null));
+        if(!hasStart)yield return new(start,new Handler(null,world));
     }
 
     private static bool InChannel(RouteContext context)=>context.ChannelId==LocalChannelCatalog.EvildomWarId;
@@ -65,7 +66,7 @@ public static class LocalEvildomWarModule
         return LocalEvildomWarPackets.Snapshot(code,subtype,state.RemainingSeconds(now),rows);
     }
 
-    private sealed class Handler(IFrameHandler? inner):IFrameHandler
+    private sealed class Handler(IFrameHandler? inner,LocalPartyWorld? world):IFrameHandler
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
@@ -121,8 +122,13 @@ public static class LocalEvildomWarModule
         private ValueTask<RouteResult> Inner(WirePacket packet,RouteContext context,CancellationToken token)
             =>inner?.HandleAsync(packet,context,token)??ValueTask.FromResult(new RouteResult("LocalEvildomWarNoInner"));
 
-        private static async ValueTask<RouteResult> CreateAsync(WirePacket packet,RouteContext context,LocalPartyCreateRequest create,CancellationToken token)
+        private async ValueTask<RouteResult> CreateAsync(WirePacket packet,RouteContext context,LocalPartyCreateRequest create,CancellationToken token)
         {
+            if(!await LocalSemiRaidParty.CanCreateAsync(world,context,create,token))
+            {
+                await Reply(context,packet,12,LocalOculusPackets.CommandRejected(),token);
+                return new("LocalEvildomWarCreateRejected","NotLeader");
+            }
             var result=await context.Session.SubmitAsync(new LocalEvildomWarCreateCommand(create.SemiRaidMode,create.Capacity),token);
             var outcome=result.Outcome as LocalEvildomWarOutcome??throw new ProtocolException("Evildom owner returned an unexpected result");
             if(!outcome.Accepted||outcome.State is not {} state)
@@ -143,18 +149,29 @@ public static class LocalEvildomWarModule
             var view=new LocalOculusPartySelfView(9999,character.Id,0,
                 context.NativeChannelInformation?LocalActorProjection.Channel(context):(byte)0,0,character.Id,0,5,0,5,state.Mode,
                 new(0,0,0),new(0,0,create.Capacity,0,0,0,0,0,0,0,0,0,0,0,0),new(0,0,0,0,0,0,0),new(0,0,0,0,0,0,0,0,0));
-            await Notice(context,packet,9,LocalPartyPackets.Self(view),token);
+            if(!await LocalSemiRaidParty.CreatedAsync(world,context,create,character.Id,token))
+                await Notice(context,packet,9,LocalPartyPackets.Self(view),token);
             await Notify(context,packet,state,token);
             return new("LocalEvildomWarCreated",$"mode={state.Mode}");
         }
 
-        private static async ValueTask<RouteResult> StartAsync(WirePacket packet,RouteContext context,CancellationToken token)
+        private async ValueTask<RouteResult> StartAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
             try{LocalEvildomWarPackets.ReadStart(packet.Body);}
             catch(ProtocolException)
             {
                 await Reply(context,packet,LocalEvildomWarPackets.StartOpcode,LocalEvildomWarPackets.Rejected(),token);
                 return new("LocalEvildomWarStartRejected","Malformed");
+            }
+            var recruiting=Current(context);
+            var mates=await LocalSemiRaidParty.MemberAsync(world,context,packet,token)?null
+                :await LocalSemiRaidParty.ReadyAsync(world,context,packet,recruiting is null?null:async mate=>
+                    (await mate.SubmitAsync(new LocalEvildomWarJoinCommand(recruiting,false),token)).Outcome is LocalEvildomWarOutcome {Accepted:false} refused
+                        ?refused.Reason??"Scene":null,token);
+            if(mates is null)
+            {
+                await Reply(context,packet,LocalEvildomWarPackets.StartOpcode,LocalEvildomWarPackets.Rejected(),token);
+                return new("LocalEvildomWarStartRejected","Party");
             }
             var result=await context.Session.SubmitAsync(new LocalEvildomWarStartCommand(),token);
             var outcome=result.Outcome as LocalEvildomWarOutcome??throw new ProtocolException("Evildom owner returned an unexpected result");
@@ -164,15 +181,32 @@ public static class LocalEvildomWarModule
                 return new("LocalEvildomWarStartRejected",outcome.Reason);
             }
             await Reply(context,packet,LocalEvildomWarPackets.StartOpcode,LocalEvildomWarPackets.Accepted(),token);
-            await Notice(context,packet,36,LocalEntryPackets.Fatigue(LocalEntryModule.View(outcome.Account.Selected!)),token);
-            await Notify(context,packet,state,token);
-            await Notice(context,packet,LocalEvildomWarPackets.RemainingOpcode,LocalEvildomWarPackets.Remaining(LocalEvildomWarRules.CountDungeon,1,1),token);
+            await ShowAsync(context,outcome.Account.Selected!,state,token);
+            foreach(var (_,mate) in mates)
+                await world!.PostAsync(mate.Session,async(own,ct)=>
+                {
+                    var joined=(await own.Session.SubmitAsync(new LocalEvildomWarJoinCommand(state,true),ct)).Outcome as LocalEvildomWarOutcome;
+                    if(joined is {Accepted:true,State:{} mine})await ShowAsync(own,joined.Account.Selected!,mine,ct);
+                    else await LocalSemiRaidParty.SayAsync(own,0,"队长已开始，但你当前的状态无法参加本次挑战。",ct);
+                },token);
+
+            async ValueTask ShowAsync(RouteContext to,LocalCharacter character,LocalEvildomWarState current,CancellationToken ct)
+            {
+                await Notice(to,packet,36,LocalEntryPackets.Fatigue(LocalEntryModule.View(character)),ct);
+                await Notify(to,packet,current,ct);
+                await Notice(to,packet,LocalEvildomWarPackets.RemainingOpcode,LocalEvildomWarPackets.Remaining(LocalEvildomWarRules.CountDungeon,1,1),ct);
+            }
             // 5 秒后由连接时钟（LocalDeathLifecycle）推进到运行阶段。
             return new("LocalEvildomWarStarted",$"mode={state.Mode}; nodes={string.Join(',',state.Nodes.Select(n=>$"{n.Dungeon}:{n.Kind}"))}");
         }
 
-        private static async ValueTask<RouteResult> SelectAsync(WirePacket packet,RouteContext context,uint target,CancellationToken token)
+        private async ValueTask<RouteResult> SelectAsync(WirePacket packet,RouteContext context,uint target,CancellationToken token)
         {
+            if(await LocalSemiRaidParty.MemberAsync(world,context,packet,token))
+            {
+                await Reply(context,packet,15,LocalEntryPackets.Failure(4),token);
+                return new("LocalEvildomWarSelectRejected","NotLeader");
+            }
             var result=await context.Session.SubmitAsync(new LocalEvildomWarSelectCommand(target),token);
             var outcome=result.Outcome as LocalEvildomWarOutcome??throw new ProtocolException("Evildom owner returned an unexpected result");
             if(!outcome.Accepted||outcome.State is not {} state)
@@ -188,8 +222,14 @@ public static class LocalEvildomWarModule
             return new("LocalEvildomWarSelected",$"dungeon={target}");
         }
 
-        private static async ValueTask<RouteResult> EnterAsync(WirePacket packet,RouteContext context,uint target,CancellationToken token)
+        private async ValueTask<RouteResult> EnterAsync(WirePacket packet,RouteContext context,uint target,CancellationToken token)
         {
+            if(await LocalSemiRaidParty.MemberAsync(world,context,packet,token)
+                ||await LocalSemiRaidParty.ReadyAsync(world,context,packet,null,token) is null)
+            {
+                await Reply(context,packet,16,LocalDungeonPackets.EntryRejected(),token);
+                return new("LocalEvildomWarEnterRejected","Party");
+            }
             var result=await context.Session.SubmitAsync(new LocalEvildomWarEnterCommand(target),token);
             var outcome=result.Outcome as LocalEvildomWarOutcome??throw new ProtocolException("Evildom owner returned an unexpected result");
             if(!outcome.Accepted||outcome.State is not {} state||outcome.Entry is not {} entry)
@@ -197,10 +237,22 @@ public static class LocalEvildomWarModule
                 await Reply(context,packet,16,LocalDungeonPackets.EntryRejected(),token);
                 return new("LocalEvildomWarEnterRejected",$"dungeon={target}; {outcome.Reason}");
             }
+            if(world is not null)await world.SetInDungeonAsync(context.Session,true,token);
             var flow=await LocalDungeonFlow.SendAsync(packet,entry,context,token);
             await Notify(context,packet,state,token);
+            if(world is not null)await world.StartPartyDungeonAsync(context.Session,entry.Run,token,Follower(state));
             return new("LocalEvildomWarEntered",$"dungeon={target}; run={entry.Run.RunId}; {flow.Outcome}");
         }
+
+        // 队员跟随：用队长的种子和怪物编号建立自己的副本，补发进图帧与进度板。
+        private static LocalPartyWorld.PartyFollower Follower(LocalEvildomWarState leader)=>new(
+            async(party,mate,token)=>(await mate.Session.SubmitAsync(new LocalEvildomWarFollowCommand(leader,party),token)).Outcome is LocalEvildomWarOutcome {Entry:{} entry}?entry:null,
+            async(entry,mate,token)=>
+            {
+                await LocalDungeonFlow.SendFollowEntryAsync(entry,mate,token);
+                if(Current(mate) is {} state)
+                    await mate.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,LocalEvildomWarPackets.SnapshotOpcode,0,Snapshot(state,DateTimeOffset.UtcNow)),token);
+            });
 
         // 原处理器确认 Boss 后会发 N115+N31。确认成功时记录节点清除；最终图把 N31 换成 N1659 state3（播通关动画）。
         private async ValueTask<RouteResult> BossAsync(WirePacket packet,RouteContext context,CancellationToken token)
@@ -243,11 +295,14 @@ public static class LocalEvildomWarModule
             if(state.Phase==LocalEvildomWarPhase.MovieClosed)
             {
                 var rewarded=await context.Session.SubmitAsync(new LocalEvildomWarRewardedCommand(),token);
-                if(rewarded.Outcome is LocalEvildomWarOutcome {Accepted:true,State:{} done})
+                if(rewarded.Outcome is LocalEvildomWarOutcome {Accepted:true,State:{} done} outcome)
                 {
-                    // 本版只展示通关用时；节点清除奖励已经由普通结算发放，不另造物品。
+                    // 奖励已在上面的命令里原子入包，这里只刷新背包并展示。
+                    if(outcome.Assets is {} bag)await Notice(context,packet,13,LocalAssetsModule.BagPacket(bag),token);
+                    else if(outcome.Reason is not null)
+                        await Notice(context,packet,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement("魔界大战通关奖励未能放入背包，请清理背包后再挑战。"),token);
                     await Notice(context,packet,LocalEvildomWarPackets.ResultOpcode,LocalEvildomWarPackets.Result(done.ClearMilliseconds,
-                        [new LocalEvildomWarMemberRewardView(0,[])]),token);
+                        [new LocalEvildomWarMemberRewardView(0,outcome.Rewards.Select(r=>new LocalEvildomWarRewardView(r.Kind,r.Item,r.Count,0)).ToArray())]),token);
                     await Notify(context,packet,done,token);
                     await Notice(context,packet,LocalEvildomWarPackets.RemainingOpcode,LocalEvildomWarPackets.Remaining(LocalEvildomWarRules.CountDungeon,0,0),token);
                 }

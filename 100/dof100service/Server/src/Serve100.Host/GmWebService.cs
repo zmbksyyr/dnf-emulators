@@ -1006,7 +1006,11 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
                 {Kind:LocalItemKind.Stackable}=>"stackable",_=>"unknown"
             });
             uint maximum=template is null?1:LocalMailboxRules.GmMailMaximumCount(template);
-            bool grantable=template is not null;
+            // 符文和护石只能进专用栏，走存档直发；奖池表较大，只在路径相符时读取。
+            var stone=item?.Path is {} path&&(path.Contains("rune/",StringComparison.OrdinalIgnoreCase)||path.Contains("talisman/",StringComparison.OrdinalIgnoreCase))
+                ?items.Talismans.Rules.Find(checked((uint)id)):null;
+            if(stone is not null)maximum=stone.Rune?240u:80u;
+            bool grantable=template is not null||stone is not null;
             bool equipment=template is not null&&template.Kind is (LocalItemKind.Weapon or LocalItemKind.Equipment);
             bool upgradesAllowed=equipment&&template is not null&&!template.PvfGiftItem&&!template.CashPackage&&!template.CashPackageReward;
             bool weapon=template?.Kind==LocalItemKind.Weapon;
@@ -1014,8 +1018,8 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
             {
                 id,name=item is null?$"物品 #{id}":DisplayName(item),kind,
                 type=item is null?"":item.Kind=="equipment"?EquipmentType(item.Path):item.Group,
-                level=template?.MinimumLevel??0,rarity=0,grantable,setId=item?.SetId??-1,
-                refusal=grantable?null:"该物品暂不支持网页 GM 邮件发放。",grant="mail",maximumCount=maximum,
+                level=stone?.Level??template?.MinimumLevel??0,rarity=0,grantable,setId=item?.SetId??-1,
+                refusal=grantable?null:"该物品暂不支持网页 GM 邮件发放。",grant=stone is null?"mail":"talisman",maximumCount=maximum,
                 reinforceMaximum=upgradesAllowed?31:0,forgeMaximum=upgradesAllowed&&weapon?8:0,remodel=false,
                 amplifyRefusal=operators.AmplificationRefusal(template,1,out _),
                 reinforceRefusal=upgradesAllowed?null:"当前物品不支持网页自定义强化。",

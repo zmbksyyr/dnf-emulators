@@ -49,6 +49,7 @@ public sealed record LocalRevivalOutcome(LocalRevivalStatus Result,LocalAccountS
     public bool CancelledSelector { get; init; }
     public LocalOculusState? Oculus { get; init; }
     public LocalRaidState? Raid { get; init; }
+    public LocalBlackCrowState? BlackCrow { get; init; }
     // A failed-run death return publishes the client's weakened condition after
     // the town actor has been rebuilt; 100 would clear it instead of applying
     // weakness. A cleared run returns at full health and never carries it.
@@ -63,6 +64,7 @@ public sealed record LocalRevivalOutcome(LocalRevivalStatus Result,LocalAccountS
             ImmutableArray<IModuleState> changes=Recovery is null?[Account,Assets,Run]:[Account,Assets,Run,Recovery];
             if(CancelledSelector)changes=changes.Add(LocalDungeonSettlementState.Empty);
             if(Raid is {} raid)changes=changes.Add(raid);
+            if(BlackCrow is {} crow)changes=changes.Add(crow);
             return Oculus is {} party?changes.Add(party):changes;
         }
     }
@@ -242,6 +244,8 @@ public sealed class LocalRevivalExecutor(ILocalAssetsStore store,ICommandExecuto
                     return Result(LocalRevivalStatus.Rejected,"Siroco raid revival limit reached");
                 if(run.Gate==LocalSirocoChallenge.Gate&&run.DeathCycle>LocalSirocoChallenge.Coins)
                     return Result(LocalRevivalStatus.Rejected,"Siroco challenge revival limit reached");
+                if(run.Gate==LocalWeiyangRules.Gate&&run.DeathCycle>LocalWeiyangRules.CoinLimit(run.Definition.WeiyangOptions))
+                    return Result(LocalRevivalStatus.Rejected,"Weiyang compass revival limit reached");
                 if(LocalRevivalRules.Due(run,now,Stopwatch.Frequency))goto default;
                 if(assets.Coin<=0)return Result(LocalRevivalStatus.Rejected,"No revival coin");
                 nextAssets=LocalAssetMutations.PlanChange(account,assets,[],[],new(Coin:-1),new($"revive:{run.RunId:N}:{run.DeathCycle}",run.Death.Input,"coin:-1;hp/mp:maximum"));

@@ -55,6 +55,8 @@ public sealed record LocalAdventureOutcome(bool Accepted,LocalAccountSnapshot Ac
     string? Reason=null):IModuleOutcome
 {
     public LocalAdventureProgress? Progress {get;init;}
+    /// <summary>C1406 失败时给客户端的提示码；其他请求不用。</summary>
+    public ushort ErrorCode {get;init;}=1;
     public string Status=>Accepted?"Accepted":"Rejected";
     public ImmutableArray<IModuleState> StateChanges=>Receipt is null?[]:[Account,Assets!,Receipt];
 }
@@ -150,7 +152,8 @@ public sealed class LocalAdventureExecutor(ILocalAdventureStore store,LocalMerce
             }
             var receipt=new LocalAdventureReceipt(character.Id,selection,recent);
             var plan=LocalAdventurePlan.Create(account,profile,assets,request,rules!,now);
-            if(plan is null)return Reject("Requirements");
+            if(plan is null)return new("LocalAdventure",new LocalAdventureOutcome(false,account,Reason:"Requirements")
+                {ErrorCode=request.Opcode==1406?LocalAdventureShop.FailureCode(profile,request.Payload,rules!,now):(ushort)1});
             var result=plan.Result;
             var next=profile with {Mercenary=result.State,Arad=plan.Arad??profile.Arad};
             if(plan.Shop is {} bought)next=next with {Valor=bought.Valor,Honor=bought.Honor,Purchases=bought.Purchases,PurchaseMonth=bought.Month};

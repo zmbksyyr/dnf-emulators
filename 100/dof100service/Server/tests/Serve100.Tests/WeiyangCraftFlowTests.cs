@@ -35,14 +35,18 @@ internal static class WeiyangCraftFlowTests
         using var resources=new PvfResourceProvider(Path.Combine(Program.Root,"Data/Pvf/Script.pvf"),
             Path.Combine(Program.Root,"Data/Pvf/Client100Profile.json"));
         var items=new LocalPvfItemTemplates(resources);
+        var weiyang=LocalWeiyangCatalog.Load(resources);
         items.Prepare([soul,essence]);
         Check.True(items.Get(soul)!=null&&items.Get(essence)!=null,"Missing Weiyang material templates");
+        foreach(uint id in LocalWeiyangReturn.Fragments)items.PrepareGm(id);
+        Check.True(LocalWeiyangReturn.Fragments.All(id=>items.Get(id) is {AccountCommonInventory:true,PvfGiftItem:true}),
+            "Compass fragments must use the account common inventory");
         var old=await LocalGmGameTests.New("weiyang-craft",weight:100000);
         var path=Path.Combine(Program.Work,"weiyang-craft-"+Guid.NewGuid().ToString("N"),"players.sqlite3");
         await SqliteStateStore.CreatePlayersAsync(path,old.Path,null,default);
         var store=SqliteStateStore.OpenPlayers(path,Path.GetDirectoryName(path)!);
         await store.InitializeLocalEntryAsync(default);
-        var bootstrap=new Bootstrap(new LocalWeiyangCraftExecutor(store,items,new FoundationExecutor()));
+        var bootstrap=new Bootstrap(new LocalWeiyangCraftExecutor(store,items,new FoundationExecutor(),()=>weiyang));
         await using var session=new GameSession(4,bootstrap);
         LocalAccountSnapshot account;
         using(var login=await store.PrepareLoginAsync(session.Id,default)){login.Commit();account=login.Proposed;}
@@ -142,12 +146,12 @@ internal static class WeiyangCraftFlowTests
         for(ushort i=0;i<4;i++)exchange.U32(i).U32(bound[i]);
         rows=await Run(1822,exchange.Bytes(),14,1822);
         var ticket=rows.Single(x=>x.List==48);
-        Check.True(ticket is {Slot:0,Template:490015175}&&ticket.Core[10]==32&&frames[0].Body[0]==48);
+        Check.True(ticket.Slot==0&&LocalWeiyangTicket.Find(ticket.Template) is {Floor:<=3,Kind:LocalWeiyangTicketKind.Solo}&&ticket.Core[10]==32&&frames[0].Body[0]==48);
         var fuse=new PacketWriter().Raw(new byte[13]).U32(ticket.Slot).U32(ticket.Template).U32(2).U32(0).Bytes();
         rows=await Run(1823,fuse,14,14,1823);
         var updated=rows.Single(x=>x.List==48);
         Check.True(frames[0].Body[0]==47&&frames[1].Body[0]==48&&!rows.Any(x=>x.List==47&&x.Slot==2));
-        Check.True(updated.Identity==ticket.Identity&&(updated.Core[128]!=ticket.Core[128])!=(updated.Core[129]!=ticket.Core[129]));
+        Check.True(updated.Identity==ticket.Identity&&Enumerable.Range(128,8).Count(i=>updated.Core[i]!=ticket.Core[i])==1);
         var cold=await store.ReadWeiyangAsync(Owner(),false,default);
         Check.Bytes(updated.Core.ToArray(),cold.Tickets.Single().Core.ToArray());
         Check.True(Assets().Gold==gold-10000&&Count(soul)==101&&Count(essence)==3);

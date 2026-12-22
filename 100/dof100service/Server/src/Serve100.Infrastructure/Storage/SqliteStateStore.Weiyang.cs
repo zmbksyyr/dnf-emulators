@@ -121,7 +121,7 @@ public sealed partial class SqliteStateStore : ILocalWeiyangStore,ILocalWeiyangC
         var sql=new Db(db,tx);
         long owner=CompassOwner(sql,current);
         if(!ReadCompasses(sql,owner).Any(ticket.Matches))throw new InvalidDataException("Selected compass changed before admission");
-        if(ticket.Floor==2&&!WeiyangRows(sql,owner).Any(LocalWeiyangOdd.Powered))
+        if(ticket.Info.RequiredPower>0&&LocalWeiyangOdd.WornPower(WeiyangRows(sql,owner))<ticket.Info.RequiredPower)
             throw new InvalidDataException("Equipped jade changed before admission");
         sql.Execute("DELETE FROM native_weiyang_instance WHERE character_id=@p0 AND list=48 AND slot=@p1 AND identity=@p2",
             owner,ticket.Slot,ticket.Identity);

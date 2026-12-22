@@ -29,6 +29,7 @@ internal static class EquipmentCraftResourceTests
         yield return("Equipment craft actual100 C44 upgrade potions enforce shared groups and adjust only matching attempts after reconnect",EquipmentCraftTests.UpgradePotions);
         yield return("Equipment craft actual100 beamsword101040585 and wisdom sword101040708 prices materials penalties and forging limits",ActualResources);
         yield return("Equipment craft actual100 portable devices and fixed tickets via quick slots and TCP",CommerceIntegrationTests.EquipmentConsumableTcp);
+        yield return("Equipment craft actual100 portable amplifier 490708084 preserves mythic coat on success and grants all destruction returns on failure",EquipmentCraftTests.Amplifier);
         yield return("Equipment craft actual100 amplification book 490709503 validates target level and book identity before TCP replay and reconnect",CommerceIntegrationTests.EquipmentBookTcp);
     }
     private static Task Run(Action action){action();return Task.CompletedTask;}

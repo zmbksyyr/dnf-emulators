@@ -53,7 +53,7 @@ public static class LocalMegaphone
         }
         var after=LocalAssetMutations.PlanChange(account,before,[new(row.InstanceId,1,row)],[],new());
         var profile=await adventure.ReadAdventureAsync(account,false,token);
-        var blocked=await social.OwnersOfAsync(actor.Id,LocalSocialKind.Blacklist,token);
+        var blocked=await social.BlockedByAsync(actor.Id,token);
         if(recent.Length>=32)recent=recent.RemoveAt(0);
         return (after,new(new(actor.Id,selection,recent.Add(request.Sequence)),profile.Profile.Name,blocked.ToImmutableHashSet()));
     }

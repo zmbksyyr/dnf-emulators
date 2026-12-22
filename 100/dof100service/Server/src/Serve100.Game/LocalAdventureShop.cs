@@ -33,6 +33,27 @@ public static class LocalAdventureShop
         return day.Year*100+day.Month;
     }
 
+    /// <summary>
+    /// 购买失败时的客户端提示码（IDA sub_141B2CA10 的跳转表，含义与 115 服务端仓库的说明一致）：
+    /// 235 冒险团等级、19 限购、22 余额、204 背包满；其余返回 1（保持原来的通用失败）。
+    /// </summary>
+    public static ushort FailureCode(LocalAdventureProfile profile,byte[] payload,LocalMercenaryRules rules,DateTimeOffset now)
+    {
+        if(Read(payload) is not var (shop,template,count)||count is <=0 or >999)return 1;
+        if(shop==3&&template==Ruby)
+        {
+            var state=LocalMercenary.Current(profile.Mercenary,now);
+            return count>rules.RubyLimit-state.Bought?(ushort)19:(long)count*rules.RubyPrice>state.Tokens?(ushort)22:(ushort)1;
+        }
+        var item=rules.Shop.FirstOrDefault(row=>row.Shop==shop&&row.Template==template);
+        if(item is null)return 1;
+        if(profile.Level<item.Level)return 235;
+        uint bought=profile.PurchaseMonth==Month(now)?profile.Purchases.GetValueOrDefault(template):0;
+        if(bought+(long)count>item.Limit)return 19;
+        long balance=shop switch{0=>profile.Valor,1=>profile.Honor,3=>profile.Mercenary.Tokens,_=>0};
+        return (long)item.Price*count>balance?(ushort)22:(ushort)204;
+    }
+
     public static (LocalAdventureShopChange Change,LocalMercenaryState Mercenary,LocalAssetsSnapshot Assets)? Plan(
         LocalAccountSnapshot account,LocalAdventureProfile profile,LocalAssetsSnapshot before,byte[] payload,
         LocalMercenaryRules rules,DateTimeOffset now)

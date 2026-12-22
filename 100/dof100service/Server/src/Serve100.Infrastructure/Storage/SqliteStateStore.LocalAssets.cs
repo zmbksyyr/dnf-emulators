@@ -208,6 +208,9 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
     public async ValueTask<IPreparedLocalAssetsWrite> PrepareEquipmentCraftAsync(LocalAccountSnapshot expected,
         LocalAssetsSnapshot before,LocalAssetsSnapshot next,ILocalEquipmentCraftCatalog catalog,ILocalItemTemplates templates,CancellationToken token)
         =>await PrepareGameplayChangeCore(expected,before,expected.Selected!,next,null,token,craftCatalog:catalog,craftTemplates:templates);
+    public async ValueTask<IPreparedLocalAssetsWrite> PrepareExpertEnchantAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,
+        LocalCharacter character,LocalAssetsSnapshot next,Guid target,CancellationToken token)
+        =>await PrepareGameplayChangeCore(expected,before,character,next,null,token,expertEnchanted:target);
     public async ValueTask<IPreparedLocalAssetsWrite> PrepareCrystalSelectionAsync(LocalAccountSnapshot expected,
         LocalAssetsSnapshot before,LocalCrystalSelectionPlan plan,CancellationToken token)
         =>await PrepareGameplayChangeCore(expected,before,plan.Character,plan.Assets,null,token,crystalSelection:plan);
@@ -282,6 +285,7 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
         LocalWeiyangCompass? weiyang=null,LocalWeaponSkinPlan? weaponSkin=null,LocalPeriodConnectionPlan? periodConnection=null,
         LocalItemProtectionTarget? itemProtection=null,ImmutableArray<LocalWeiyangCompass> compassImport=default,
         LocalMiningState? mining=null,LocalDungeonState? sirocoReturn=null,LocalWeiyangChange? weiyangChange=null,
+        LocalTalismanChange? talismanChange=null,Guid expertEnchanted=default,
         LocalEquipmentDisassemblyPlan? disassembly=null)
     {
         LocalAssetsRules.Validate(before,expected);
@@ -402,7 +406,7 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
         if(equipmentEmblem is not null)socketedItems=LocalEquipmentEmblemRules.SocketedItems(equipmentEmblem);
         if(equipmentSocket is not null)socketedItems=(socketedItems??ImmutableHashSet<Guid>.Empty).Union(LocalEquipmentSocketRules.SocketedItems(equipmentSocket));
         LocalAssetsRules.ValidateGameplayPlan(expected,before,verifiedCharacter,verifiedAssets,repairCatalog,craftCatalog,craftTemplates,freePurchase,freeCatalog,freeTemplates,seriaPurchase,seriaCatalog,npcPurchase,npcCatalog,
-            emblem is null?null:LocalEmblemRules.SocketedAvatars(emblem),socketedItems,contractGrant);
+            emblem is null?null:LocalEmblemRules.SocketedAvatars(emblem),socketedItems,contractGrant,expertEnchanted);
         LocalAssetCarryingRules.ValidateTransition(expected,before,next,nextCharacter);
         if(playerMail is not null)LocalPlayerMailValidation.ValidatePlan(expected,before,playerMail);
         if(battlePassCombat is not null)_=battlePassCombat.Events(expected,before,next);
@@ -419,7 +423,7 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
         try
         {
             db=await OpenAssetsDatabase(token);
-            bool readOnly=unchanged&&adventure is null&&mining is null&&weiyangChange is null;
+            bool readOnly=unchanged&&adventure is null&&mining is null&&weiyangChange is null&&talismanChange is null;
             transaction=db.BeginTransaction(deferred:readOnly);
             if(!readOnly)BeginPlayersWrite(db,transaction);
             var source=await ReadLocalSnapshot(db,transaction,token);
@@ -499,6 +503,7 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
             if(periodConnection is not null)SavePeriodConnection(db,transaction,current,periodConnection);
             if(mining is not null)SaveMining(db,transaction,current,mining);
             if(weiyangChange is not null)WriteWeiyangRows(db,transaction,current,weiyangChange);
+            if(talismanChange is not null)WriteTalismanRows(db,transaction,current,talismanChange);
             if(!compassImport.IsDefaultOrEmpty)InsertCompasses(db,transaction,current,compassImport);
             if(weiyang is not null)
             {
@@ -508,7 +513,7 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
             if(unchanged)
             {
                 token.ThrowIfCancellationRequested();
-                if(adventure is not null||mining is not null||weiyangChange is not null)FlushPlayers(db,transaction,token);
+                if(adventure is not null||mining is not null||weiyangChange is not null||talismanChange is not null)FlushPlayers(db,transaction,token);
                 return new AssetsWrite(db,transaction,expected,before);
             }
             var identityIndex=await ReadGlobalAssetIdentityIndex(db,transaction,current,token);var used=identityIndex.Identities;

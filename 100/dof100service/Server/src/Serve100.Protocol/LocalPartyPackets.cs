@@ -3,7 +3,12 @@ namespace Serve100.Protocol;
 /// <summary>Original N9 grammar for one known local member; no auxiliary or foreign members.</summary>
 public static class LocalPartyPackets
 {
-    public sealed record RosterSettings(byte KindRaw,byte TitleStyle,byte Capacity,byte Difficulty,byte DetailRaw8,byte OptionsRaw);
+    public sealed record RosterSettings(byte KindRaw,byte TitleStyle,byte Capacity,byte Difficulty,byte DetailRaw8,byte OptionsRaw)
+    {
+        // 半团本类型（5 魔界、7 流放、8 黑鸦）与模式；普通队为 0。
+        public byte SemiRaidType {get;init;}
+        public ushort SemiRaidMode {get;init;}
+    }
     public sealed record RosterMember(byte Slot,ushort Actor);
 
     // 100CN 0/9 snapshot. The single-member vectors already sent for ordinary
@@ -15,7 +20,8 @@ public static class LocalPartyPackets
         IReadOnlyList<RosterMember> members,byte leaderSlot)
     {
         if(members.Count is <1 or >4)throw new ProtocolException("Party roster requires one to four native members");
-        if(settings.TitleStyle>7||settings.Capacity is <1 or >4||settings.Difficulty>5||settings.DetailRaw8>1||(settings.OptionsRaw&~7)!=0)
+        if(settings.TitleStyle>7||settings.Capacity is <1 or >4||settings.Difficulty>5||settings.DetailRaw8>1||(settings.OptionsRaw&~7)!=0
+            ||settings.SemiRaidType is not (0 or 5 or 7 or 8)||settings.SemiRaidType==0&&settings.SemiRaidMode!=0)
             throw new ProtocolException("Party roster settings are outside the supported native range");
         if(members.Any(m=>m.Slot>=16||m.Actor is 0 or ushort.MaxValue)
             ||members.Select(m=>m.Slot).Distinct().Count()!=members.Count
@@ -26,12 +32,12 @@ public static class LocalPartyPackets
             .U8(0).U8(0).U8(0).U8(0).U8(settings.KindRaw).U8(settings.TitleStyle);
         if(settings.TitleStyle==0)writer.U32(0);
         writer.U8(0).U8(settings.Capacity).U32(0).U8(settings.Difficulty).U16(0).U8(settings.DetailRaw8)
-            .U8(0).U16(0).U8(0).U8(0).U8(0).U8(0).U32(0).U8(0).U8(0).U8(0).U8(0).U8(0)
+            .U8(settings.SemiRaidType).U16(settings.SemiRaidMode).U8(0).U8(0).U8(0).U8(0).U32(0).U8(0).U8(0).U8(0).U8(0).U8(0)
             .U8(checked((byte)members.Count));
         foreach(var member in members.OrderBy(m=>m.Slot))writer.U8(member.Slot).U16(member.Actor).Raw(new byte[10]);
         // Extra-member count, reserved byte (kept at the verified S9A1 value),
-        // leader slot, flags and effect trailer.
-        return writer.U8(0).U8(0).U8(leaderSlot).Raw(new byte[8]).U32(0).U8(0).Bytes();
+        // leader slot, flags (semi-raid type/mode repeat at +8/+9) and effect trailer.
+        return writer.U8(0).U8(0).U8(leaderSlot).Raw(new byte[5]).U8(settings.SemiRaidType).U16(settings.SemiRaidMode).U32(0).U8(0).Bytes();
     }
 
     // Party-search directory: one 0/9 snapshot listing every registered party,
@@ -81,8 +87,8 @@ public static class LocalPartyPackets
 
     public static byte[] Self(LocalOculusPartySelfView view)
     {
-        if(view is null || view.SelfSlot!=0 || view.SemiRaidType is not (0 or 5 or 6 or 7))
-            throw new ProtocolException("Native N9 requires one known slot0 member and ordinary, Evildom, Oculus or Exile type");
+        if(view is null || view.SelfSlot!=0 || view.SemiRaidType is not (0 or 5 or 6 or 7 or 8))
+            throw new ProtocolException("Native N9 requires one known slot0 member and ordinary, Evildom, Oculus, Exile or Black Purgatory type");
         var header=view.HeaderRaw;var detail=view.DetailRaw;var member=view.MemberRaw;var post=view.PostRaw;
         var writer=new PacketWriter(74).U16(1).U16(view.HeaderWordRaw).U16(view.PartyIndex)
             .U8(view.ChannelGroup).U8(view.ChannelIndex).U8(header.Raw2).U8(0).U8(header.Raw4).U8(header.Raw5)

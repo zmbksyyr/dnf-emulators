@@ -8,10 +8,11 @@ namespace Serve100.Host;
 public static partial class LocalRaidModule
 {
     public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Multiplayer(
-        IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> inner,SqliteStateStore store,TimeProvider? clock=null)
+        IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> inner,SqliteStateStore store,TimeProvider? clock=null,LocalPartyWorld? world=null)
     {
         var routes=inner.ToDictionary(x=>x.Key,x=>x.Value);
         var directory=Worlds.GetValue(store,_=>new Directory(store,clock??TimeProvider.System));
+        directory.World=world;
         var leave=new RouteKey(TransportKind.Game,PacketDirection.ClientToServer,1,13);
         if(routes.TryGetValue(leave,out var party))routes[leave]=new PartyLeaveRefresh(party);
         foreach(ushort op in new ushort[]{10,11,CreateOpcode,LeaveOpcode,QueryOpcode,StartOpcode,InspectOpcode,

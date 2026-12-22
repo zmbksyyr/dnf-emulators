@@ -12,6 +12,9 @@ internal static class ExileTests
         yield return("Exile N1948 keeps state, subtype, seconds, result and five kind/role/state rows",SnapshotVector);
         yield return("Exile N1947 and C1816 keep the native fixed bodies",FixedVectors);
         yield return("Exile gate role opens kind1, kind1 opens the final, final waits for the movie",Flow);
+        yield return("Exile entry rules come from the matching mode block",EntryRules);
+        yield return("Exile start charges fatigue and one entry in a single commit and stops at the daily, weekly and fatigue limits",Admission);
+        yield return("Exile member joins the leader's run and follows into the same map with an own run",Members);
         yield return("Exile node left without a clear is released and can be selected again",Released);
     }
 
@@ -42,6 +45,7 @@ internal static class ExileTests
         public DateTimeOffset Now=new(2026,12,22,12,0,0,TimeSpan.Zero);
         public ImmutableDictionary<Type,IModuleState> Modules;
         public readonly LocalExileExecutor Executor;
+        public readonly LocalExileRules Rules;
         public Fixture()
         {
             var character=new LocalCharacter(1,0,"EXILE",0,100,0,0,new(ImmutableDictionary<string,long>.Empty),38,0,0,0,0,0,"")
@@ -54,9 +58,10 @@ internal static class ExileTests
                 var room=new LocalDungeonRoom(0,0,900,[new(11,100,3)]);
                 return new LocalDungeonDefinition(id,100,0,0,0,room){Rooms=[room],ResourceHash=new('A',64),EntryFatigueCost=0,RoomFatigueCost=0};
             }
-            var mode=new LocalExileMode(6,1,100,100000381,[Node(100002664),Node(100002665),Node(100002666),Node(100002667),Node(100002668)]);
+            var mode=new LocalExileMode(6,1,100,100000381,[Node(100002664),Node(100002665),Node(100002666),Node(100002667),Node(100002668)],new(3600,30,1,2));
             uint draw=0x9E3779B9;
-            Executor=new LocalExileExecutor(new(ImmutableDictionary<ushort,LocalExileMode>.Empty.Add(6,mode)),new Unused(),()=>Now,()=>draw++);
+            Rules=new(ImmutableDictionary<ushort,LocalExileMode>.Empty.Add(6,mode));
+            Executor=new LocalExileExecutor(Rules,new Unused(),()=>Now,()=>draw++);
         }
         public LocalExileState State=>(LocalExileState)Modules[typeof(LocalExileState)];
         public LocalDungeonState? Run=>Modules.GetValueOrDefault(typeof(LocalDungeonState)) as LocalDungeonState;
@@ -83,6 +88,70 @@ internal static class ExileTests
             Modules=Modules.SetItem(typeof(LocalDungeonState),LocalDungeonState.Empty);
         }
     }
+    private const string Cos="[movie time] 67\n[dungeon table]\n\t[dungeon]\n\t\t[type] 0\n\t\t[play time] 1800\n\t\t[need fatigue] 20\n"
+        +"\t\t[limit daily enter count] 3\n\t\t[limit weekly enter count] 4\n\t[/dungeon]\n\t[dungeon]\n\t\t[type] 6\t\n\t\t[play time] 3600\t\n"
+        +"\t\t[need fatigue] 30\n\t\t[limit daily enter count] 1\n\t\t[limit weekly enter count] 2\n\t[/dungeon]\n[/dungeon table]\n";
+    private static Task EntryRules()
+    {
+        Check.Equal(new LocalExileEntryRule(1800,20,3,4),Serve100.Infrastructure.Resources.LocalExileCatalog.ParseEntry(Cos,0));
+        Check.Equal(new LocalExileEntryRule(3600,30,1,2),Serve100.Infrastructure.Resources.LocalExileCatalog.ParseEntry(Cos,6));
+        Check.Throws<InvalidDataException>(()=>Serve100.Infrastructure.Resources.LocalExileCatalog.ParseEntry(Cos,2));
+        return Task.CompletedTask;
+    }
+
+    private static async Task Admission()
+    {
+        var store=new Serve100.Infrastructure.Storage.SqliteStateStore(Path.Combine(Program.Work,"exile-"+Guid.NewGuid().ToString("N")+".sqlite"));
+        await store.InitializeLocalEntryAsync(default);
+        // 2026-12-24 是周四（新一周第一天）：连用两天后再跨到下周四。
+        var now=new DateTimeOffset(2026,12,24,12,0,0,TimeSpan.FromHours(8));
+        var rules=new Fixture().Rules;
+        await using var session=new GameSession(8,new EvildomWarTests.Seed(new LocalExileExecutor(rules,
+            new LocalEntryExecutor(store,new ReadyCharacters()),()=>now,()=>0x9E3779B9,store)));
+        await session.SubmitAsync(new LocalLoginCommand());await session.SubmitAsync(new LocalListCommand());
+        await session.SubmitAsync(new LocalCreateCommand(0,"流放验收"));
+        foreach(SessionCommand command in new SessionCommand[]{new LocalSelectCommand(0),new LocalTownSyncCommand(),new LocalTownSyncCommand()})await session.SubmitAsync(command);
+        LocalAccountSnapshot Account()=>session.Snapshot.Get<LocalAccountSnapshot>()!;
+        ushort Fatigue()=>Account().Selected!.Gameplay.Progression.Fatigue;
+        async Task<LocalExileOutcome> Start(ushort fatigue)
+        {
+            var before=Account();
+            await session.SubmitAsync(new EvildomWarTests.SeedCommand(new LocalExileState(before.OwnerGuid,before.Epoch,before.Selected!.Id,
+                session.Snapshot.Get<LocalChannelState>()?.SelectionGeneration??0,6,LocalExilePhase.Recruiting,
+                rules.Modes[6].Nodes.Select((n,i)=>new LocalExileNode(n.Id,LocalExileRules.Kinds[i],0)).ToImmutableArray())
+                {Rule=new(3600,fatigue,1,2)}));
+            return (LocalExileOutcome)(await session.SubmitAsync(new LocalExileStartCommand())).Outcome!;
+        }
+        ushort full=Fatigue();
+        // 疲劳不够：不开始、不扣疲劳、不记次数。
+        var poor=await Start((ushort)(full+1));
+        Check.Equal("Rejected/Fatigue",poor.Status+"/"+poor.Reason);Check.Equal(full,Fatigue());
+        var first=await Start(30);
+        Check.Equal("Started",first.Status);Check.Equal((ushort)(full-30),Fatigue());
+        Check.Equal(new LocalExileCounts(1,1),first.State!.Counts);
+        Check.Equal(3600,(first.State with {Phase=LocalExilePhase.Running}).RemainingSeconds(now.AddSeconds(LocalExileRules.CountdownSeconds)));
+        // 已在倒计时里重复开始不再扣。
+        Check.Equal("StartReplay",((LocalExileOutcome)(await session.SubmitAsync(new LocalExileStartCommand())).Outcome!).Status);
+        Check.Equal((ushort)(full-30),Fatigue());
+        var again=await Start(30);
+        Check.Equal("Rejected/DailyLimit",again.Status+"/"+again.Reason);Check.Equal((ushort)(full-30),Fatigue());
+        // 次数写进了存档，不是会话内计数。
+        Check.Equal(new LocalExileCounts(1,1),LocalExileCounts.Read(await store.ReadAssetsAsync(Account(),default),now));
+        now=now.AddDays(1);
+        Check.Equal(new LocalExileCounts(1,2),(await Start(30)).State!.Counts);
+        now=now.AddDays(1);
+        Check.Equal("WeeklyLimit",(await Start(30)).Reason);
+        now=now.AddDays(5);
+        Check.Equal(new LocalExileCounts(1,1),(await Start(30)).State!.Counts);
+    }
+
+    private sealed class ReadyCharacters:ILocalCharacterTemplates
+    {
+        private readonly EvildomWarTests.RewardCharacters _inner=new();
+        public LocalCharacterTemplate? Get(byte job)=>_inner.Get(job)! with {Gameplay=LocalGameplayProfile.Empty with
+            {Initialized=true,Progression=LocalProgressionState.Empty with {Hp=100}}};
+    }
+
     private sealed class Unused:ICommandExecutor
     {
         public ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
@@ -126,6 +195,32 @@ internal static class ExileTests
         Check.Equal(LocalExilePhase.Recruiting,f.State.Phase);Check.True(f.State.Nodes.All(n=>!n.Cleared&&n.Role==0));
     }
 
+    private static async Task Members()
+    {
+        var leader=new Fixture();var member=new Fixture();await leader.Running();
+        // 预检不改队员状态；还没加入时不能跟随。
+        Check.Equal("Ready",(await member.Submit(new LocalExileJoinCommand(leader.State with {Phase=LocalExilePhase.Recruiting},false))).Status);
+        member.Modules=member.Modules.Remove(typeof(LocalExileState));
+        var node=leader.State.Nodes[0].Dungeon;
+        Check.Equal("Entered",(await leader.Submit(new LocalExileEnterCommand(node))).Status);
+        var party=new LocalPartyEntry(leader.Run!,2,[1,2]);
+        Check.Equal("Rejected",(await member.Submit(new LocalExileFollowCommand(leader.State,party))).Status);
+        Check.Equal("Started",(await member.Submit(new LocalExileJoinCommand(leader.State,true))).Status);
+        Check.Equal(leader.State.Challenge,member.State.Challenge);Check.Equal(Guid.Empty,member.State.ActiveRun);
+        Check.Equal("StartReplay",(await member.Submit(new LocalExileJoinCommand(leader.State,true))).Status);
+        Check.Equal("Entered",(await member.Submit(new LocalExileFollowCommand(leader.State,party))).Status);
+        Check.Equal((node,leader.Run!.Seed,(byte)2),(member.Run!.Definition!.Id,member.Run.Seed,member.Run.PartyMemberCount));
+        Check.Equal(member.Session,member.Run.Owner);Check.Equal(member.Run.RunId,member.State.ActiveRun);
+        // 各自结算，再打下一张时以队长进度为准。
+        foreach(var f in new[]{leader,member})
+        {
+            f.Modules=f.Modules.SetItem(typeof(LocalDungeonState),f.Run! with {Phase=LocalDungeonPhase.Ready,DungeonCleared=true});
+            Check.Equal("NodeCleared",(await f.Submit(new LocalExileClearedCommand())).Status);
+            f.Modules=f.Modules.SetItem(typeof(LocalDungeonState),LocalDungeonState.Empty);
+        }
+        Check.True(member.State.Nodes.SequenceEqual(leader.State.Nodes));
+    }
+
     private static async Task Released()
     {
         var f=new Fixture();await f.Running();
@@ -139,7 +234,7 @@ internal static class ExileTests
         Check.Equal("Selected",(await f.Submit(new LocalExileSelectCommand(node.Dungeon))).Status);
         Check.Equal(0U,f.State.ActiveDungeon);Check.True(!f.State.Nodes[0].Cleared);
         // 超时：没有进行中的节点时判失败，失败后可关闭重新招募。
-        f.Now=f.Now.AddSeconds(LocalExileRules.LimitSeconds+1);
+        f.Now=f.Now.AddSeconds(3600+1);
         Check.Equal(LocalExilePhase.Failed,(await f.Submit(new LocalExileTickCommand())).State!.Phase);
         Check.Equal((byte)5,LocalExileModule.Snapshot(f.State,f.Now)[0]);
         Check.Equal("Rejected",(await f.Submit(new LocalExileEnterCommand(node.Dungeon))).Status);

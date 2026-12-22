@@ -508,7 +508,87 @@ internal sealed partial class MainForm : Form, IPrompt
         return page;
     }
 
-    static Control BuildPublic() => Placeholder("公网模式占位，暂未开放。现在只支持本机单机。");
+    // ───────────────────────── 公网 ─────────────────────────
+    Control BuildPublic()
+    {
+        var page = new Clear { AutoScroll = true };
+        static Card Fit() { var card = new Card { Dock = DockStyle.Top, Height = 240 }; card.Layout += (_, _) => { if (card.Controls.Count > 0) { int h = card.Controls[0].Bottom + card.Padding.Bottom; if (card.Height != h) card.Height = h; } }; return card; }
+        static Label Hint(string text) => Theme.Label(text, 9.5f, Theme.Sub).Also(x => x.Margin = new Padding(0, 8, 12, 0));
+
+        // 开服：朋友连进来
+        var host = Fit(); var h = Flow(FlowDirection.TopDown);
+        h.Controls.Add(Theme.Label("开服（让朋友连进来）", 11.5f, bold: true));
+        var open = new CheckBox
+        {
+            Text = "用开服模式启动服务器", AutoSize = true, ForeColor = Theme.Text, BackColor = Color.Transparent, Checked = _core.S.OpenServer,
+            Font = new Font(Theme.FontName, 10f), Margin = new Padding(0, 6, 0, 0), Cursor = Cursors.Hand,
+        };
+        h.Controls.Add(open);
+        var address = Theme.TextBox(160); address.Text = _core.S.PublicAddress;
+        var allowed = Theme.TextBox(360); allowed.Text = _core.S.AllowedAddresses;
+        var line = Flow(); line.Margin = new Padding(0, 8, 0, 0);
+        var local = Theme.Button("填局域网 IP");
+        local.Click += (_, _) => address.Text = LanAddress() ?? address.Text;
+        line.Controls.AddRange([Hint("服务器 IP"), address, local]);
+        h.Controls.Add(line);
+        var rule = Flow();
+        rule.Controls.AddRange([Hint("只允许这些来源"), allowed]);
+        h.Controls.Add(rule);
+        h.Controls.Add(Hint("同一局域网填局域网 IP，外网填公网 IP。来源可填 IP 或网段，用逗号分隔；留空表示谁都能连。"));
+        h.Controls.Add(Hint("要放行的端口：TCP 7000、7001、10001-10501；UDP 12311-12312、30000-30499。防火墙和路由器映射需要自己设置。"));
+        h.Controls.Add(Hint("账号可以由你在“账号”页注册，朋友也能用登录器自己注册。登录走明文 HTTP，不要用其他网站的密码。"));
+        var save = Theme.Button("保存", accent: true); save.Margin = new Padding(0, 10, 0, 0);
+        save.Click += (_, _) =>
+        {
+            string ip = address.Text.Trim(); var rules = Core.AllowedList(allowed.Text);
+            if (open.Checked && !Core.IsServerAddress(ip)) { Info("服务器 IP 要填 IPv4，例如 192.168.1.10。"); return; }
+            if (rules.FirstOrDefault(r => !Core.IsAllowedRule(r)) is { } bad) { Info($"来源“{bad}”不对，要填 IP 或 192.168.1.0/24 这样的网段。"); return; }
+            if (open.Checked && !_core.S.OpenServer && rules.Length == 0
+                && !Confirm("没有限制来源，能访问这台电脑的人都可以尝试登录。\n\n确定这样开服吗？")) return;
+            _core.S.OpenServer = open.Checked; _core.S.PublicAddress = ip; _core.S.AllowedAddresses = string.Join(",", rules); _core.S.Save();
+            allowed.Text = _core.S.AllowedAddresses;
+            Log(open.Checked ? $"已保存：下次启动服务器使用开服模式（{ip}）。" : "已保存：下次启动服务器只在本机可用。", LogKind.Ok);
+        };
+        h.Controls.Add(save);
+        host.Controls.Add(h);
+
+        // 连接别人的服务器
+        var join = Fit(); var j = Flow(FlowDirection.TopDown);
+        j.Controls.Add(Theme.Label("连接服务器（去朋友那里玩）", 11.5f, bold: true));
+        var target = Theme.TextBox(160); target.Text = _core.S.JoinAddress;
+        var account = Theme.TextBox(130); account.Text = _core.S.JoinAccount;
+        var password = Theme.TextBox(130, password: true); password.Text = _core.S.JoinPassword;
+        var fields = Flow(); fields.Margin = new Padding(0, 8, 0, 0);
+        fields.Controls.AddRange([Hint("服务器 IP"), target, Hint("账号"), account, Hint("密码"), password]);
+        j.Controls.Add(fields);
+        var go = Theme.Button("连接并进入游戏", accent: true);
+        go.Click += async (_, _) =>
+        {
+            _core.S.JoinAddress = target.Text.Trim(); _core.S.JoinAccount = account.Text.Trim().ToLowerInvariant(); _core.S.JoinPassword = password.Text; _core.S.Save();
+            await Do(_core.JoinServer);
+        };
+        j.Controls.Add(go);
+        j.Controls.Add(Hint("账号向服主要。客户端版本要和服务器一致，不需要启动本机服务器。玩的时候不要关控制台。"));
+        join.Controls.Add(j);
+
+        page.Controls.Add(join);
+        page.Controls.Add(new Clear { Dock = DockStyle.Top, Height = 14 });
+        page.Controls.Add(host);
+        return page;
+    }
+
+    protected override void OnFormClosing(FormClosingEventArgs e)
+    {
+        if (e.CloseReason == CloseReason.UserClosing && _core.Forwarding
+            && !Confirm("正在连接朋友的服务器，关掉控制台后回选角、切频道会断线。\n\n确定关闭吗？")) e.Cancel = true;
+        base.OnFormClosing(e);
+    }
+
+    // 有默认网关的网卡才是能连到别的电脑的那一块。
+    static string? LanAddress() => System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces()
+        .Where(n => n.OperationalStatus == System.Net.NetworkInformation.OperationalStatus.Up)
+        .Select(n => n.GetIPProperties()).Where(p => p.GatewayAddresses.Any(g => Core.IsServerAddress(g.Address.ToString())))
+        .SelectMany(p => p.UnicastAddresses).Select(a => a.Address.ToString()).FirstOrDefault(a => Core.IsServerAddress(a) && !a.StartsWith("169.254."));
 
     Control BuildSettings()
     {
@@ -685,6 +765,7 @@ internal sealed partial class MainForm : Form, IPrompt
             string mode = s.RunningAccountMode == true ? "账号登录方式" : s.RunningAccountMode == false ? "local 方式" : "";
             _serverDetail.Text = s.ServerPid is { } pid
                 ? $"PID {pid}　频道 {Core.ChannelPort}　游戏 {Core.GamePort}　{mode}　GM {(s.GmUrl ?? "未就绪")}"
+                : _core.S.OpenServer ? $"开服模式：朋友用 {_core.S.PublicAddress} 连接　默认账号 {_core.S.DefaultAccount}"
                 : $"本机模式：服务端只在本机（127.0.0.1）可用　默认账号 {_core.S.DefaultAccount}";
             bool busy = s.Starting;
             _start.Enabled = s.ServerPid == null && !busy;

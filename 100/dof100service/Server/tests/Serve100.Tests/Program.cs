@@ -35,6 +35,8 @@ internal static class Program
             var sqliteBoundary=OperatingSystem.IsWindows() && suite!="portable" ? SqlitePathBoundaryTests.Cases() : [];
             var tests=Group(nameof(NpcPurchaseTests),NpcPurchaseTests.Cases()).Concat(suite=="full"?Group(nameof(NpcPurchaseTests),NpcPurchaseTests.FullCases()):[]).Concat(Group(nameof(SeriaExchangeTests),SeriaExchangeTests.Cases())).Concat(suite=="full"?Group(nameof(SeriaExchangeTests),SeriaExchangeTests.FullCases()):[]).Concat(Group(nameof(BuildIdentity),BuildIdentity.Cases())).Concat(Group(nameof(GoldExpansionTests),GoldExpansionTests.Cases())).Concat(Group(nameof(ArchitectureTests),ArchitectureTests.Cases())).Concat(Group(nameof(ProtocolTests),ProtocolTests.Cases())).Concat(Group(nameof(NativePaddedRequestTests),NativePaddedRequestTests.Cases())).Concat(Group(nameof(LifecycleTests),lifecycle)).Concat(Group(nameof(TcpTests),TcpTests.Cases())).Concat(Group(nameof(CounterTests),CounterTests.Cases())).Concat(Group(nameof(LocalEntryTests),LocalEntryTests.Cases()))
                 .Concat(Group(nameof(PartyWorldTests),PartyWorldTests.Cases()))
+                .Concat(Group("MultiplayerTests",PartyWorldTests.MultiplayerCases()))
+                .Concat(Group("BlacklistTests",AdventureStoreTests.BlacklistCases()))
                 .Concat(Group(nameof(TutorialTests),TutorialTests.Cases()))
                 .Concat(suite=="full"?Group(nameof(TutorialTests),TutorialTests.FullCases()):[])
                 .Concat(suite=="full"?Group(nameof(DplQuestTicketTests),DplQuestTicketTests.FullCases()):[])
@@ -354,7 +356,11 @@ internal static class Program
                 .Concat(Group(nameof(LocalGmWebOfflineTests),LocalGmWebOfflineTests.Cases()))
                 .Concat(Group(nameof(LocalWeiyangTests),LocalWeiyangTests.Cases()))
                 .Concat(Group(nameof(LocalWeiyangCraftPacketTests),LocalWeiyangCraftPacketTests.Cases()))
+                .Concat(suite=="full"?Group(nameof(TalismanTests),TalismanTests.Cases()):[])
+                .Concat(suite=="full"?Group(nameof(ExpertJobTests),ExpertJobTests.Cases()):[])
                 .Concat(suite=="full"?Group(nameof(WeiyangCraftFlowTests),WeiyangCraftFlowTests.Cases()):[])
+                .Concat(suite=="full"?Group(nameof(WeiyangRuleTests),WeiyangRuleTests.Cases()):[])
+                .Concat(suite=="full"?Group(nameof(MythConversionTests),MythConversionTests.Cases()):[])
                 .Concat(suite=="full"?Group(nameof(LocalWeiyangTests),LocalWeiyangTests.FullCases()):[])
                 .Concat(Group(nameof(LocalGmHostTests),LocalGmHostTests.Cases()))
                 .Concat(suite=="full"?Group(nameof(LocalGmHostTests),LocalGmHostTests.FullCases()):[]).ToArray();

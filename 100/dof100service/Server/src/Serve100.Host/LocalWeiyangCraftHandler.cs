@@ -23,7 +23,8 @@ internal sealed class LocalWeiyangCraftHandler(IFrameHandler? ordinary):IFrameHa
             else if(op==26)
             {
                 var request=LocalWeiyangCraftPackets.ReadDisassembly(body);
-                if(request.Npc!=400001144)return await Reject("Npc");
+                // PVF 里带 [disjoint item] 的五个未央 NPC。
+                if(request.Npc is not (400001114 or 400001139 or 400001144 or 400001146 or 400001147))return await Reject("Npc");
                 command=new(26,request.Slots.Select(slot=>(slot,0u)).ToImmutableArray());
             }
             else

@@ -51,7 +51,7 @@
 - TCP：`7000`（HTTP 登录）、`7001`（频道）、`10019`（城镇）及启用的其它频道端口；
 - UDP：`12311-12312`（NoPack 探测）与 `30000-30499`（服务端组队中继，默认端口池）。
 
-云服务器需在安全组/NAT 放通同一 UDP 范围并保持端口映射不变；Windows 主机模式可由控制台“防火墙放行”同时创建 TCP 与 UDP 规则。可在 `Server/config/local.json` 追加（示例）：
+云服务器需在安全组/NAT 放通同一 UDP 范围并保持端口映射不变；防火墙规则需要自己建，控制台不会修改。日常开服直接用控制台“公网”页，见 [Console/README.md](Console/README.md)；从控制台启动时，监听地址、公网 IP 和白名单以“公网”页为准。可在 `Server/config/local.json` 追加（示例）：
 
 ```json
 {
@@ -72,7 +72,7 @@
 }
 ```
 
-`RelayBindAddress`/`RelayAdvertisedAddress` 留空时分别跟随 `Server:Address`/`Server:AdvertisedAddress`。`PublicAreas` 留空=所有城镇区域互见；填写如 `["38/0","39/0","54/1"]` 后仅这些公开区域互见（队友仍保留队伍身份）。若真机确认 ACK1 偏移 5 不能改为每连接路由键，可临时设 `"DynamicRoutingKey": false` 回退固定键。多人共享副本尚未接入，队伍内 `C15/C16` 会收到失败提示；组队范围与待验项见 [Entry 模块](Docs/Modules/Entry-02.md#城镇互见与普通组队)。
+`RelayBindAddress`/`RelayAdvertisedAddress` 留空时分别跟随 `Server:Address`/`Server:AdvertisedAddress`。`PublicAreas` 留空=所有城镇区域互见；填写如 `["38/0","39/0","54/1"]` 后仅这些公开区域互见（队友仍保留队伍身份）。若真机确认 ACK1 偏移 5 不能改为每连接路由键，可临时设 `"DynamicRoutingKey": false` 回退固定键。普通副本由队长带队进图，希洛克/奥兹玛同一小队、魔界/流放/黑鸦组队也会一起进图；智慧、风暴航路等特殊副本仍只能单人。组队范围与待验项见 [Entry 模块](Docs/Modules/Entry-02.md#城镇互见与普通组队)。
 
 ### 启动
 

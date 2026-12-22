@@ -7,7 +7,7 @@ using System.Text.Json.Serialization;
 
 namespace Serve100.Game;
 
-public enum LocalQuestKind { MeetNpc,ClearMap,HuntEnemy,HuntMonster,Seeking,SeekAndMeetNpc,QuestClear,ReachRange,ClearCondition,Unsupported,Cinematic,Question,UseItemAndMeetNpc,DuelTraining,FateDungeon }
+public enum LocalQuestKind { MeetNpc,ClearMap,HuntEnemy,HuntMonster,Seeking,SeekAndMeetNpc,QuestClear,ReachRange,ClearCondition,Unsupported,Cinematic,Question,UseItemAndMeetNpc,DuelTraining,FateDungeon,ExpertPractice }
 public enum LocalQuestDungeonEventKind { MonsterKilled,RoomCleared,DungeonCleared }
 public sealed record LocalQuestDungeonEvent(string Key,int Dungeon,LocalQuestDungeonEventKind Kind,int MonsterCode=0,int MonsterKind=1,uint MapId=0,int Difficulty=0);
 public sealed record LocalQuestTarget(int Job,int Grow,int Awakening)
@@ -119,6 +119,7 @@ public static class LocalQuestsRules
         if(c.Level<q.MinimumLevel || c.Level>q.MaximumLevel&&!finishingSide || q.Job>=0&&q.Job!=c.Job
             || q.Grow>=0&&q.Grow!=(c.Gameplay.Progression.GrowType&15))return "Quest level or character branch does not match";
         if(LocalQuestAdvancement.AcceptanceIssue(c,q) is {} advancement)return advancement;
+        if(LocalExpertJobRules.AcceptanceIssue(c,q.Id) is {} expert)return expert;
         if(!q.Targets.IsEmpty&&!q.Targets.Any(t=>t.Matches(c)) || q.NonTargets.Any(t=>t.Matches(c)))return "Quest target character does not match";
         // The exact archived upper-stage resource survives after6410..6412
         // were removed. Reopen only that ordinary objective; never fabricate
@@ -303,6 +304,9 @@ public static class LocalQuestsRules
         }
         else if(q.Kind==LocalQuestKind.ReachRange&&trigger==0)
             return LocalQuestTownRange.Advance(c,c,[q],towns);
+        else if(q.Kind==LocalQuestKind.ExpertPractice)
+            // 客户端在制作、附魔或自助分解成功后上报；进度已随该次操作提交。
+            return c;
         else if(q.Kind==LocalQuestKind.Seeking&&trigger is 0 or 1 || q.Kind==LocalQuestKind.QuestClear&&trigger==0)
             // These callbacks confirm authoritative inventory, child flags or
             // saved position; rebuilding an equal profile is not a progress write.
@@ -1254,7 +1258,7 @@ public sealed class LocalQuestsExecutor(ILocalAssetsStore store,ILocalQuestCatal
                 var rewardTime=clock?.Invoke()??DateTimeOffset.UtcNow;
                 foreach(var claimed in objectives)
                 {
-                    if((claimed.AdvancementChain!=0||claimed.AwakeningAward is not null)
+                    if((claimed.AdvancementChain!=0||claimed.AwakeningAward is not null||LocalExpertJobRules.Route(claimed.Id) is not null)
                         &&LocalQuestsRules.AcceptanceIssue(character,claimed,quests) is {} advancementIssue)
                         throw new InvalidDataException(advancementIssue);
                     var grants=ImmutableArray.CreateBuilder<LocalAssetGrant>();
@@ -1268,6 +1272,7 @@ public sealed class LocalQuestsExecutor(ILocalAssetsStore store,ILocalQuestCatal
                     var beforeQuest=character.Gameplay;
                     ulong previous=character.Gameplay.Progression.Experience;byte level=character.Level;
                     character=LocalQuestsRules.MarkCompleted(character,claimed);
+                    character=LocalExpertJobRules.Learn(character,claimed.Id);
                     if(claimed.TpAward!=0)character=character with {Gameplay=LocalSkillBuilds.ApplyProgression(character.Gameplay,
                         character.Gameplay.Progression with {Tp=checked((ushort)(character.Gameplay.Progression.Tp+claimed.TpAward))})};
                     var growth=LocalProgressionRules.AddExperience(character.Job,level,character.Stats,character.Gameplay.Progression,

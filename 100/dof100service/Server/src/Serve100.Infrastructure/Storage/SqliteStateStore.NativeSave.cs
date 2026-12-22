@@ -121,6 +121,7 @@ public sealed partial class SqliteStateStore
                 using var doc=JsonDocument.Parse(style);
                 unlocked=doc.RootElement.TryGetProperty("Unlocked",out var flag)&&flag.ValueKind==JsonValueKind.True;
             }
+            if(Doc("subjob") is {} subjob)profile=profile with {ExpertJob=NativeSaveExport.ReadExpertJob(subjob)};
             var state=states.GetValueOrDefault(sourceId)??throw new InvalidDataException("角色缺少任务记录。");
             var progress=profile.Progression with {Experience=(ulong)info.Exp,GrowType=grow,
                 Hp=checked((uint)stats.Get("hp_max")),Mp=checked((uint)stats.Get("mp_max")),
