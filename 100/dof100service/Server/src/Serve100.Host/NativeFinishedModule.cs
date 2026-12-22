@@ -191,33 +191,12 @@ public static class NativeFinishedModule
                 return new("NativeLoginQueryRejected",$"op={opcode}; error={error}");
             }
             byte[] reply=opcode==433
-                ?LocalAdventureExpeditionPackets.Info(body,ExpeditionCandidate(context.Session.Snapshot.Get<LocalAccountSnapshot>()))
+                ?LocalAdventureModule.ExpeditionInfo(context.Session.Snapshot.Get<LocalAccountSnapshot>(),DateTimeOffset.UtcNow)
                 :body;
             if(opcode==1873)return await LocalWiseDnfLifeModule.HandleAsync(packet,context,reply,token);
             await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,opcode,packet.Sequence,reply),token);
             return new("NativeLoginQueryAccepted",$"op={opcode}");
         }
-    }
-
-    // C433 区域 0 是账号自己的待命候选：3060 成功回包里只出现过满级角色，同账号的 1 级角色不在候选内。
-    // 当前服务端没有远征占用状态，满级角色都按待命处理；每次只投影一名以保持已证的 136 字节形状，
-    // 有当前选角且满级时优先它，否则按名册顺序取第一名满级角色。无满级角色时保留 112 字节模板。
-    // 多满级角色的多行候选表和属性轮换均无实抓，不在此扩展。
-    internal static LocalAdventureExpeditionCandidate? ExpeditionCandidate(LocalAccountSnapshot? account)
-    {
-        if(account is null)return null;
-        LocalAdventureExpeditionCandidate? Pick(LocalCharacter character,int index)=>
-            character.Level==LocalProgressionRules.MaximumLevel&&LocalAdventureExpeditionPackets.CanName(character.Name)
-            ?new((ushort)index,character.Name,character.Level,character.Job,(byte)(character.Gameplay.Progression.GrowType&0x0f))
-            :null;
-        int selected=-1;
-        if(account.Selected is {} current)
-            for(int index=0;index<account.Characters.Length;index++)
-                if(account.Characters[index].Id==current.Id){selected=index;break;}
-        if(selected>=0&&Pick(account.Selected!,selected) is {} chosen)return chosen;
-        for(int index=0;index<account.Characters.Length;index++)
-            if(Pick(account.Characters[index],index) is {} candidate)return candidate;
-        return null;
     }
 
     // Captured 0/36 templates carry the capture character's fatigue (used 0, limit
@@ -355,7 +334,7 @@ public static class NativeFinishedModule
                 }
                 if(!Sent(push))continue;
                 if(push.Opcode is LocalAdventurePackets.ProfileOpcode or 1883)
-                    adventure??=await LocalAdventureModule.Bootstrap(context.Session,token);
+                    adventure??=await LocalAdventureModule.Bootstrap(context,token);
                 // Older tests and hosts without the period-connection executor
                 // have no persisted online-session projection. Keep their
                 // bootstrap sequence unchanged instead of retiring the owner.

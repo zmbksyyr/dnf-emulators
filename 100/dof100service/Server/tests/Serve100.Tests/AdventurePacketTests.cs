@@ -1,6 +1,5 @@
 using System.Buffers.Binary;
 using Serve100.Protocol;
-using Serve100.Protocol.Native;
 
 namespace Serve100.Tests;
 
@@ -12,8 +11,9 @@ internal static class AdventurePacketTests
         yield return("Adventure 1331 overview and 1395 share both capsule layouts",Overview);
         yield return("Adventure 1337 absolute level experience and capsule progress",Progress);
         yield return("Adventure 1468 candidate row and empty result",Candidates);
-        yield return("Adventure 433 expedition state keeps 112 template and projects one idle candidate",Expedition);
+        yield return("Adventure 433 expedition state lists every idle candidate and the daily attributes",Expedition);
         yield return("Adventure 1795 trait apply, initialize and 1878 state boundaries",Traits);
+        yield return("Raid squad 1718 record round-trips through 1762 and rejects malformed members",RaidSquad);
     }
 
     private static Task Requests()
@@ -31,12 +31,13 @@ internal static class AdventurePacketTests
 
     private static Task Overview()
     {
-        LocalAdventureMember member=new(41,"晴空",2,3,2,100,41);
+        LocalAdventureMember member=new(41,"晴空",2,3,2,100,41,41);
         var view=new LocalAdventureView("测试团",8,0x102030405,[member],0x1234,20260203,9999,250,10000,
             new Dictionary<uint,uint>{{9,2},{3,4}},Days:5,Server:7);
         var expected=new byte[7397];
         Convert.FromHexString("34126B2535010000000000000000C01C000008000000000000000504030201000000").CopyTo(expected,0);
         expected[38]=5;
+        Convert.FromHexString("0203000029000000").CopyTo(expected,74);
         expected[86]=1;
         Convert.FromHexString("020300002900000000000000C7E7BFD5").CopyTo(expected,90);
         Convert.FromHexString("07000200000064000000").CopyTo(expected,132);
@@ -56,6 +57,10 @@ internal static class AdventurePacketTests
         var capsule=view with {CapsuleExperience=12345678,CapsuleProgress=1000000};
         Check.Bytes(extended,LocalAdventurePackets.Profile(capsule));
         Check.Bytes([1,..extended],LocalAdventurePackets.QueryReply(capsule));
+        // 没有熟练度时，名册行和“熟练度最高角色”都为 0；登记状态不进 N1331。
+        var plain=LocalAdventurePackets.Profile(view with {Members=[member with {Proficiency=0}]});
+        Check.Bytes(new byte[8],plain[74..82]);
+        Check.Bytes(new byte[4],plain[94..98]);
         foreach(var invalid in new[]{view with {Name=new string('月',9)},view with {Name="A\0B"},
             view with {Level=41},view with {Actor=0},view with {Honor=10000},view with {Valor=251},
             view with {Coins=10001},view with {Members=[member with {Grow=0}]},
@@ -83,10 +88,11 @@ internal static class AdventurePacketTests
     private static Task Candidates()
     {
         Check.Bytes([1,0],LocalAdventurePackets.CandidatesReply([]));
-        LocalAdventureMember first=new(0x1234,"晴空",0,1,0,1),second=new(9,"春月",0,1,0,1);
+        LocalAdventureMember first=new(0x1234,"晴空",0,1,3,100,0,7),second=new(9,"春月",0,1,0,1);
         var expected=new byte[108];
         Convert.FromHexString("01010702").CopyTo(expected,0);
-        Convert.FromHexString("010000003412000000000000C7E7BFD5").CopyTo(expected,12);
+        Convert.FromHexString("07000000640000003412000000000000C7E7BFD5").CopyTo(expected,8);
+        expected[54]=3;
         Convert.FromHexString("010000000900000000000000B4BAD4C2").CopyTo(expected,64);
         Check.Bytes(expected,LocalAdventurePackets.CandidatesReply([first,second],7));
         Check.True(LocalAdventurePackets.CanList(new string('a',29)));
@@ -98,110 +104,88 @@ internal static class AdventurePacketTests
 
     private static Task Traits()
     {
-        byte[] apply=Convert.FromHexString("00000000010000000000000000000000");
-        byte[] initialize=Convert.FromHexString("04000000000000000000000000000000");
-        Check.Equal(1,LocalAdventurePackets.ReadTraits(apply));
-        Check.Equal(4,LocalAdventurePackets.ReadTraits(initialize));
-        var mutated=(byte[])apply.Clone();mutated[0]=1;
-        var tail=(byte[])apply.Clone();tail[15]=1;
-        var wrongLevel=(byte[])apply.Clone();wrongLevel[4]=2;
-        var wrongInit=(byte[])initialize.Clone();wrongInit[4]=1;
-        foreach(var bad in new byte[][]{[],[0],apply[..15],apply[..8],apply.Concat(new byte[1]).ToArray(),
-            new byte[16],mutated,tail,wrongLevel,wrongInit})
+        static byte[] Request(uint index,uint level)
+        {
+            var body=new byte[16];
+            BinaryPrimitives.WriteUInt32LittleEndian(body,index);
+            BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(4),level);
+            return body;
+        }
+        Check.Equal((0,6),LocalAdventurePackets.ReadTraits(Request(0,6)));
+        Check.Equal((1,5),LocalAdventurePackets.ReadTraits(Request(1,5)));
+        Check.Equal((3,40),LocalAdventurePackets.ReadTraits(Request(3,40)));
+        Check.Equal((4,0),LocalAdventurePackets.ReadTraits(Request(4,0)));
+        var tail=Request(0,1);tail[15]=1;
+        foreach(var bad in new byte[][]{[],[0],Request(0,1)[..15],[..Request(0,1),0],
+            Request(0,0),Request(4,1),Request(5,1),Request(0,41),Request(0,0x80000001),tail})
             Check.Throws<ProtocolException>(()=>LocalAdventurePackets.ReadTraits(bad));
-        Check.Bytes(Convert.FromHexString("01000000000000000000000000000000"),LocalAdventurePackets.TraitsReply(1));
+        Check.Bytes(Convert.FromHexString("01000000000000000000000000000000"),LocalAdventurePackets.TraitsReply(0));
+        Check.Bytes(Convert.FromHexString("01010000000000000000000000000000"),LocalAdventurePackets.TraitsReply(1));
         Check.Bytes(Convert.FromHexString("01040000000000000000000000000000"),LocalAdventurePackets.TraitsReply(4));
         Check.Bytes(new byte[16],LocalAdventurePackets.TraitsReply(0,false));
-        Check.Throws<ProtocolException>(()=>LocalAdventurePackets.TraitsReply(0));
+        Check.Throws<ProtocolException>(()=>LocalAdventurePackets.TraitsReply(5));
         // The native codec zero-pads the 12-byte logical body to the captured 16-byte wire block.
-        Check.Bytes(Convert.FromHexString("040000000000000000000000"),LocalMercenaryPackets.TraitState(4,0));
-        Check.Bytes(Convert.FromHexString("030000000100000000000000"),LocalMercenaryPackets.TraitState(3,1));
-        Check.Bytes(Convert.FromHexString("060000000100000000000000"),LocalMercenaryPackets.TraitState(6,1));
-        Check.Bytes(Convert.FromHexString("070000000000000000000000"),LocalMercenaryPackets.TraitState(7,0));
-        Check.Throws<ProtocolException>(()=>LocalMercenaryPackets.TraitState(0,-1));
-        Check.Throws<ProtocolException>(()=>LocalMercenaryPackets.TraitState(-1,0));
-        var frames=LocalMercenaryPackets.State([],0,0,false,[],2000000000,true,3,1);
-        Check.Bytes(Convert.FromHexString("030000000100000000000000"),frames.Single(f=>f.Op==1878).Body);
+        Check.Bytes(Convert.FromHexString("060000000000000000000000"),LocalMercenaryPackets.TraitState(6,[0,0,0,0]));
+        Check.Bytes(Convert.FromHexString("000000000600000000000000"),LocalMercenaryPackets.TraitState(0,[6,0,0,0]));
+        Check.Bytes(Convert.FromHexString("000000000100050000000000"),LocalMercenaryPackets.TraitState(0,[1,5,0,0]));
+        Check.Throws<ProtocolException>(()=>LocalMercenaryPackets.TraitState(0,[-1,0,0,0]));
+        Check.Throws<ProtocolException>(()=>LocalMercenaryPackets.TraitState(-1,[0,0,0,0]));
+        Check.Throws<ProtocolException>(()=>LocalMercenaryPackets.TraitState(1,[0,0,0]));
+        return Task.CompletedTask;
+    }
+
+    private static Task RaidSquad()
+    {
+        // 自造编成：种类 2，空位、本账号角色 7（技能 1..30）、剧情角色 4 和 3。
+        var body=new byte[531];
+        body[0x0D]=2;
+        body[0x11]=body[0x12]=1;
+        body[0x13+8]=4;body[0x13+12]=3;
+        for(int i=0;i<4;i++)BinaryPrimitives.WriteInt32LittleEndian(body.AsSpan(0x23+4*i),i==1?7:-1);
+        for(int n=0;n<30;n++)BinaryPrimitives.WriteInt32LittleEndian(body.AsSpan(0x33+4*(30+n)),n+1);
+        var (kind,rows)=LocalRaidSquadPackets.Read([..body,0]);
+        Check.Equal(2,kind);
+        Check.True(rows[0] is null&&rows[1] is {IsEventApc:false,CharacterId:7}&&rows[2] is {IsEventApc:true,EventApcId:4}&&rows[3]!.EventApcId==3);
+        Check.Equal(30,rows[1]!.Skills[29]);
+        Check.Bytes([1,..body],LocalRaidSquadPackets.State([(kind,rows)]));
+        var both=LocalRaidSquadPackets.State([(1,new LocalRaidSquadRow?[4]),(kind,rows)]);
+        Check.Equal(1+2*531,both.Length);
+        Check.Equal((byte)2,both[0]);
+        Check.Bytes(body,both[532..]);
+        Check.Bytes(new byte[16],LocalRaidSquadPackets.State([]));
+        byte[] With(int at,byte value){var copy=(byte[])body.Clone();copy[at]=value;return copy;}
+        foreach(var bad in new[]{body[..530],[..body,1],With(0x0D,0),With(0x0D,4),With(0x10,2),With(0x10,1)})
+            Check.Throws<ProtocolException>(()=>LocalRaidSquadPackets.Read(bad));
         return Task.CompletedTask;
     }
 
     private static Task Expedition()
     {
-        // 3060 real captures: 145343's 112-byte reply and 022507's 136-byte reply differ only by the
-        // area-0 candidate row (autofin01), its member count and the tail. Feeding the 112-byte base
-        // captured before the candidate appeared must reproduce the 136-byte capture byte for byte.
-        byte[] base112B=Convert.FromHexString("0107000000000000000000000000000100000000000000000001FF000002000000000000000000021015000003000000000000000000030C0F140000040000000000000000000406131401000005000000000000000000040D0F16080000060000000000000000000405121711000000");
-        byte[] captured136B=Convert.FromHexString("0107000000000000000000000001000100090000006175746F66696E3031640000000003030100000000000000000001FF000002000000000000000000021015000003000000000000000000030C0F140000040000000000000000000406131401000005000000000000000000040D0F160800000600000000000000000004051217110000000000");
+        // 属性取自两次抓包的轮换表，角色名为自造。没有候选 112 字节，一名 9 字节名字的候选 136 字节。
+        byte[] base112=Convert.FromHexString("0107000000000000000000000000000100000000000000000001FF000002000000000000000000021015000003000000000000000000030C0F140000040000000000000000000406131401000005000000000000000000040D0F16080000060000000000000000000405121711000000");
+        byte[] one136=Convert.FromHexString("0107000000000000000000000001000100090000006175746F66696E3031640000000003030100000000000000000001FF000002000000000000000000021015000003000000000000000000030C0F140000040000000000000000000406131401000005000000000000000000040D0F160800000600000000000000000004051217110000000000");
+        byte[][] attributes=[[0xFF],[0x10,0x15],[0x0C,0x0F,0x14],[6,0x13,0x14,1],[0x0D,0x0F,0x16,8],[5,0x12,0x17,0x11]];
         LocalAdventureExpeditionCandidate candidate=new(1,"autofin01",100,0,3);
-        Check.Equal(112,base112B.Length);
-        Check.Equal(136,captured136B.Length);
-        Check.Bytes(captured136B,LocalAdventureExpeditionPackets.Info(base112B,candidate));
-
-        // The production template is the verified 112-byte shape; its own area 1-6 attributes are
-        // kept verbatim and no rotated attribute set is guessed from a newer capture.
-        var template=Convert.FromHexString(NativeFinishedTemplates.FixedReplies[433]);
-        var before=(byte[])template.Clone();
-        Check.Bytes(template,LocalAdventureExpeditionPackets.Info(template));
-        var empty=LocalAdventureExpeditionPackets.Info(template,null);
-        Check.Bytes(template,empty);
-        empty[0]=0;
-        Check.Bytes(before,template);
-
-        var built=LocalAdventureExpeditionPackets.Info(template,candidate);
-        Check.Equal(136,built.Length);
-        Check.Bytes(template[..13],built[..13]);
-        Check.Bytes([1,0],built[13..15]);
-        Check.Bytes([1,0,9,0,0,0],built[15..21]);
-        Check.Bytes("autofin01"u8.ToArray(),built[21..30]);
-        Check.Bytes([100,0,0,0,0,3,3],built[30..37]);
-        Check.Bytes(template[15..111],built[37..133]);
-        Check.Bytes([0,0,0],built[133..136]);
-        Check.Bytes(before,template);
-
-        // The row is length-prefixed: names shorter or longer than "autofin01" resize the reply.
-        var two=LocalAdventureExpeditionPackets.Info(template,candidate with {Name="ab"});
-        Check.Equal(129,two.Length);
-        Check.Equal(2u,BinaryPrimitives.ReadUInt32LittleEndian(two.AsSpan(17)));
-        Check.Bytes("ab"u8.ToArray(),two[21..23]);
-        Check.Bytes(template[15..111],two[30..126]);
-        Check.Bytes([0,0,0],two[126..129]);
-        var thirty=LocalAdventureExpeditionPackets.Info(template,candidate with {Name=new string('A',30)});
-        Check.Equal(157,thirty.Length);
-        Check.Equal(30u,BinaryPrimitives.ReadUInt32LittleEndian(thirty.AsSpan(17)));
-        Check.Bytes(thirty[58..155],template[15..112]);
-        Check.Bytes([0,0],thirty[155..157]);
-        // 15 GB18030 Chinese characters are exactly the 30-byte limit; 16 exceed it.
-        var chinese=LocalAdventureExpeditionPackets.Info(template,candidate with {Name=new string('月',15)});
-        Check.Equal(157,chinese.Length);
-        Check.Equal(30u,BinaryPrimitives.ReadUInt32LittleEndian(chinese.AsSpan(17)));
+        Check.Bytes(base112,LocalAdventureExpeditionPackets.Info(attributes,[]));
+        Check.Bytes(one136,LocalAdventureExpeditionPackets.Info(attributes,[candidate]));
+        // 每名满级角色一行，首字段相同；成员行紧接着排，区域表整体后移。
+        var two=LocalAdventureExpeditionPackets.Info(attributes,[candidate,candidate with {Name="ab",Job=13,Grow=1}]);
+        Check.Equal(152,two.Length);
+        Check.Bytes([2,0],two[13..15]);
+        Check.Bytes(one136[15..37],two[15..37]);
+        Check.Bytes([1,0,2,0,0,0,(byte)'a',(byte)'b',100,0,0,0,13,1,3],two[37..52]);
+        Check.Bytes(base112[15..111],two[52..148]);
+        // 15 个汉字正好是 30 字节上限。
         Check.True(LocalAdventureExpeditionPackets.CanName(new string('月',15)));
-        Check.True(!LocalAdventureExpeditionPackets.CanName(new string('月',16)));
-        Check.True(!LocalAdventureExpeditionPackets.CanName(new string('A',31)));
-        Check.True(!LocalAdventureExpeditionPackets.CanName("A"));
-        Check.True(!LocalAdventureExpeditionPackets.CanName(""));
-        Check.True(!LocalAdventureExpeditionPackets.CanName("A\0B"));
-        Check.True(!LocalAdventureExpeditionPackets.CanName("A\tB"));
-        Check.True(!LocalAdventureExpeditionPackets.CanName("\uD800"));
         foreach(var name in new[]{"A",new string('A',31),new string('月',16),"A\0B","A\tB","\uD800",""})
-            Check.Throws<ProtocolException>(()=>LocalAdventureExpeditionPackets.Info(template,candidate with {Name=name}));
-
-        // Level is the 100-level ceiling of this client; job and low-nibble grow type are 0-15.
-        Check.Bytes(built,LocalAdventureExpeditionPackets.Info(template,candidate with {Level=100}));
-        Check.Equal(136,LocalAdventureExpeditionPackets.Info(template,candidate with {Level=1}).Length);
+        {
+            Check.True(!LocalAdventureExpeditionPackets.CanName(name));
+            Check.Throws<ProtocolException>(()=>LocalAdventureExpeditionPackets.Info(attributes,[candidate with {Name=name}]));
+        }
         foreach(var invalid in new[]{candidate with {Level=0},candidate with {Level=101},candidate with {Job=16},
             candidate with {Grow=16}})
-            Check.Throws<ProtocolException>(()=>LocalAdventureExpeditionPackets.Info(template,invalid));
-        Check.Equal(136,LocalAdventureExpeditionPackets.Info(template,candidate with {Job=15,Grow=15,Status=7}).Length);
-        Check.Equal((byte)7,LocalAdventureExpeditionPackets.Info(template,candidate with {Status=7})[36]);
-
-        // A template that is not the verified 112-byte no-candidate shape is refused.
-        Check.Throws<ProtocolException>(()=>LocalAdventureExpeditionPackets.Info(template[..111],candidate));
-        var broken=(byte[])template.Clone();broken[0]=0;
-        Check.Throws<ProtocolException>(()=>LocalAdventureExpeditionPackets.Info(broken,candidate));
-        var oneArea=(byte[])template.Clone();oneArea[1]=6;
-        Check.Throws<ProtocolException>(()=>LocalAdventureExpeditionPackets.Info(oneArea,null));
-        var occupied=(byte[])template.Clone();occupied[13]=1;
-        Check.Throws<ProtocolException>(()=>LocalAdventureExpeditionPackets.Info(occupied,candidate));
+            Check.Throws<ProtocolException>(()=>LocalAdventureExpeditionPackets.Info(attributes,[invalid]));
+        Check.Throws<ProtocolException>(()=>LocalAdventureExpeditionPackets.Info(attributes[..5],[]));
         return Task.CompletedTask;
     }
 }

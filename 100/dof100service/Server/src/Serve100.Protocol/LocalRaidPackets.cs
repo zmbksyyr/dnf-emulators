@@ -92,11 +92,13 @@ public static partial class LocalRaidPackets
     public static byte[] GuideStatus(ushort actor=1)=>
         new PacketWriter(16).U8(1).U16(Actor(actor)).U8(0).Raw(new byte[12]).Bytes();
     // Second town sync on recruitment channels. The earlier N1330 alone leaves the search menu locked.
-    public static IEnumerable<(ushort Opcode,byte[] Body)> ReadyNotices(int channel)
+    public static IEnumerable<(ushort Opcode,byte[] Body)> ReadyNotices(int channel,byte[]? squads=null)
     {
+        // 有存档编成时每个频道都补一次 N1762，团本频道 78 没有存档也要发空编成。
+        if(squads is not null&&channel!=78)yield return (1762,squads);
         if(channel is not (67 or 68 or 76 or 78))yield break;
         yield return (1220,new byte[16]);
-        if(channel==78)yield return (1762,new byte[16]);
+        if(channel==78)yield return (1762,squads??new byte[16]);
         yield return (1330,GuideStatus());
     }
 

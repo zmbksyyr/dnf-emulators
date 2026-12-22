@@ -58,18 +58,24 @@ public static class LocalMercenaryPackets
     public static byte[] Counters(int capsules,int goldRecruits,bool freeRecruit)
         =>new PacketWriter(11).I32(capsules).I32(goldRecruits).U8(1).U8(freeRecruit?(byte)1:(byte)0).U8(1).Bytes();
 
-    // N1878 首字段是剩余 SP。4 级和 7 级冒险团应用体力一级时分别剩 3 和 6。
-    public static byte[] TraitState(int remaining,long points)
+    // N1878：i32 剩余 SP + 四项能力等级各 u16。
+    public static byte[] TraitState(int remaining,IReadOnlyList<int> levels)
     {
-        if(remaining<0||points<0)throw new ProtocolException("Invalid adventure trait point total");
-        return new PacketWriter(12).I32(remaining).I64(points).Bytes();
+        if(remaining<0||levels.Count!=4||levels.Any(level=>level is <0 or >short.MaxValue))
+            throw new ProtocolException("Invalid adventure trait state");
+        var writer=new PacketWriter(12).I32(remaining);
+        foreach(int level in levels)writer.U16((ushort)level);
+        return writer.Bytes();
     }
+
+    /// <summary>N1881 与 N1969 用到的当日属性：今日限定区域、八个普通区域、十四个讨伐地下城。</summary>
+    public sealed record DailyAttributes(int LimitedRegion,IReadOnlyList<byte[]> Normal,IReadOnlyList<byte[]> Conquest);
 
     public static (ushort Op,byte[] Body)[] State(
         IEnumerable<(int Id,int Grade,byte Job,byte Branch,int Level,int Power)> roles,
         int capsules,int goldRecruits,bool freeRecruit,
         IEnumerable<(int Id,string Name,byte Job,byte Branch,int Grade,int Level,int Power)> characters,
-        long now,bool extended,int remainingTraitPoints,long traitPoints,IReadOnlyDictionary<int,string>? parties=null)
+        long now,DailyAttributes daily,IReadOnlyDictionary<int,byte[]>? parties=null)
     {
         var players=characters.ToArray();
         var mercenaries=roles.OrderBy(x=>x.Id).ToArray();
@@ -80,23 +86,26 @@ public static class LocalMercenaryPackets
         var partyRows=new PacketWriter().I32(6);
         for(int i=0;i<6;i++)
         {
-            byte[] row=parties is not null&&parties.TryGetValue(i,out var hex)&&hex.Length==138?Convert.FromHexString(hex):new byte[69];
+            byte[] row=parties?.GetValueOrDefault(i)??new byte[69];
+            if(row.Length!=69)throw new ProtocolException("Invalid squad party row");
             partyRows.I32(i).Raw(row);
         }
-        List<(ushort Op,byte[] Body)> result=
+        return
         [
             (1880,members.Bytes()),(1882,roster.Bytes()),(1879,partyRows.Bytes()),
-            (1883,Counters(capsules,goldRecruits,freeRecruit)),(1969,IdleConquest(now)),
+            (1883,Counters(capsules,goldRecruits,freeRecruit)),(1969,IdleConquest(now,daily.Conquest)),
             (1970,new PacketWriter().I64(30001).I64(30007).I64(30008).I64(30014).Raw(new byte[2016]).Bytes())
         ];
-        if(extended)
-        {
-            result.Add((1878,TraitState(remainingTraitPoints,traitPoints)));
-            var regions=new PacketWriter().I32(7).I32(0).I32(1).I32(10001).I32(8);
-            for(int i=1;i<=8;i++)regions.I32(i).Raw(new byte[11]);
-            result.Add((1881,regions.Bytes()));
-        }
-        return result.ToArray();
+    }
+
+    // N1881：i32 今日限定区域、i32 限定已通关次数、i32 普通开放到、i32 困难开放到、i32 8，
+    // 然后每区 i32 区域、i32 普通最高层、i32 困难最高层、三个属性。本服没有通关记录，层数为 0。
+    public static byte[] Regions(DailyAttributes daily)
+    {
+        if(daily.Normal.Count!=8||daily.Normal.Any(row=>row.Length!=3))throw new ProtocolException("Invalid region attributes");
+        var regions=new PacketWriter(140).I32(daily.LimitedRegion).I32(0).I32(1).I32(10001).I32(8);
+        for(int i=1;i<=8;i++)regions.I32(i).Raw(new byte[8]).Raw(daily.Normal[i-1]);
+        return regions.Bytes();
     }
 
     private static void WriteMember(PacketWriter writer,int character,int mercenary,string name,
@@ -113,14 +122,21 @@ public static class LocalMercenaryPackets
 
     // Two regions, each with twenty fixed-width slots. Only the seven available dungeons
     // in each region have identities. No ongoing runs, rewards or completed stages.
-    private static byte[] IdleConquest(long now)
+    // 每行 +48 起是 i32 属性，普通地下城三个，每区最后一个五个。
+    private static byte[] IdleConquest(long now,IReadOnlyList<byte[]> attributes)
     {
+        if(attributes.Count!=14||attributes.Any(row=>row.Length is <3 or >5))throw new ProtocolException("Invalid conquest attributes");
         var writer=new PacketWriter().I32(0);
         for(int region=1;region<=2;region++)
         {
             writer.I32(region).I32(0);
             for(int i=1;i<=7;i++)
-                writer.I64(0).I32(30000+7*(region-1)+i).I32(0).I64(now).I64(now).Raw(new byte[168]);
+            {
+                var row=attributes[7*(region-1)+i-1];
+                writer.I64(0).I32(30000+7*(region-1)+i).I32(0).I64(now).I64(now).Raw(new byte[16]);
+                foreach(byte attribute in row)writer.I32(attribute);
+                writer.Raw(new byte[152-4*row.Length]);
+            }
             writer.Raw(new byte[13*200]);
         }
         return writer.Bytes();
