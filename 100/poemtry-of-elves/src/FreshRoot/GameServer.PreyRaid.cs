@@ -100,17 +100,13 @@ public sealed partial class GameServer {
     else if (inv.Where(x => x.ItemId == PreyRun.EntryCostItemGuide).Sum(x => x.Count) >= PreyRun.EntryCostCount) ticketPerMember[i] = PreyRun.EntryCostItemGuide;
     else { await SendAsync(stream, s, 1, ackOp, Packets.Fail(20), "prey-start-cost667"); _log.Write($"DIAG prey-start-cost party={s.PartyId} char={p.Selected.Id} item={PreyRun.EntryCostItem}/{PreyRun.EntryCostItemGuide}"); return true; }
    }
-   // One commit per member: consume the entry ticket + record the entry.
-   var rows = new CharRow[party.Length];
-   for (int i = 0; i < party.Length; i++) {
-    var paid = _store.SpendPreyTicket(party[i].Selected, ticketPerMember[i], PreyRun.EntryCostCount);
-    if (paid == null) { await SendAsync(stream, s, 1, ackOp, Packets.Fail(22), "prey-start-spend667"); return true; }
-    var entered = _store.RecordPreyEntry(paid, now, out bool granted);
-    if (entered == null || !granted) { await SendAsync(stream, s, 1, ackOp, Packets.Fail(22), "prey-start-entry667"); return true; }
-    rows[i] = entered;
+   var rows = _store.StartRaidParty(party.Select(p => p.Selected).ToArray(), 9, now, ticketPerMember);
+   if (rows == null) {
+       await SendAsync(stream, s, 1, ackOp, Packets.Fail(22), "prey-start-entry667");
+       return true;
    }
    var run = new PreyRun((uint)s.Selected.Id, now);
-            run.Link.Start(party);
+            run.Link.Start(party, _parties);
    for (int i = 0; i < party.Length; i++) {
     party[i].Prey = run;
     party[i].PreyRewards = Array.Empty<(uint, uint)>();

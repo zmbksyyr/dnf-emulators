@@ -188,8 +188,14 @@ public sealed partial class CharStore
             if(due>0)return null;
         }
         if (effect != 0) state.RingUses--;
-        if (effect != 0 || dungeon == 100002512) return SaveSeason(row, state, inv);
-        return pass ? row : CommitCharacterState(row, WithInventory(row.StateJson, inv));
+        // Tickets, gauge/ring uses and the fixed entry fatigue share one revision check.
+        int fatigue = GetFatigue(row);
+        if (fatigue < DungeonFatigue.Minimum(dungeon)) return null;
+        var json = WithFatigue(WithInventory(row.StateJson, inv),
+            Math.Max(0, fatigue - DungeonFatigue.Cost(dungeon)));
+        if (effect != 0 || dungeon == 100002512)
+            return CommitSeasonState(row, state, row with { StateJson = json }, 0);
+        return CommitCharacterState(row, json);
     }
     internal CharRow ChargeGrowthCard(CharRow row)
     {

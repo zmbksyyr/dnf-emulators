@@ -8,7 +8,17 @@ public sealed partial class GameServer {
  private sealed record RaidInvite(GameSession From,GameSession To,AntonRaid Raid,bool Application,DateTime Expires);
  private readonly Dictionary<int,RaidInvite> _raidInvites=new();
  private GameSession[] RaidSessions(GameSession s)=>_online.Values.Where(p=>p.GamePort==s.GamePort&&p.Anton==s.Anton&&p.Selected!=null&&p.Stream!=null).OrderBy(p=>p.Selected.Id==s.Anton.CharacterId?0:1).ThenBy(p=>p.Selected.Id).ToArray();
- private GameSession[] RaidStartMembers(GameSession s)=>s.Anton!=null?RaidSessions(s):SpecialMembers(s);
+ private GameSession[] RaidStartMembers(GameSession s){
+  var party=s.Anton!=null?RaidSessions(s):SpecialMembers(s);
+  // Validate the complete squad under _partyGate, including a disconnect
+  // whose stream closed before its party cleanup could acquire the gate.
+  if(party.Any(p=>p.PartyId==0 || p.SpecialRunPartyId!=0 || !CurrentPlayer(p) || p.Stream==null))return [];
+  foreach(var squad in party.GroupBy(p=>p.PartyId)){
+   var roster=_parties.Members(squad.Key);
+   if(roster.Count!=squad.Count() || squad.Any(p=>!roster.Contains((p.Account,(uint)p.Selected.Id))))return [];
+  }
+  return party;
+ }
  private async Task SendRaidSelectionAsync(GameSession member){
   if(member.Anton is not {RaidType:6} raid || raid.CharacterId==member.Selected.Id)return;
   await SendToSessionAsync(member,1,656,Packets.Ack(BitConverter.GetBytes(raid.Id)),

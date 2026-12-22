@@ -141,7 +141,7 @@ public static partial class QuestCatalog
         >= 3879 and <= 3880 or
         >= 20698 and <= 20701 or
         // 旧活动与称号
-        >= 5612 and <= 5617 or
+        >= 5612 and <= 5617 or 6511 or 6514 or 6538 or
         >= 6700 and <= 6711 or
         >= 6713 and <= 6718 or
         >= 6748 and <= 6753 or
@@ -214,12 +214,15 @@ public static partial class QuestCatalog
     {
         int grow = CharStore.GetGrowType(row);
         var blade = BladeSongRestrictions.Parse(row);
+        var history = CharStore.GetCompletedQuests(row).ToHashSet();
         var complete=EffectiveCompleted(row).ToHashSet();var accepted=CharStore.GetAcceptedQuests(row).ToHashSet();
         // DIAG blade-song-quests: 限制中的活动角色可接列表只剩 etc [acceptable quest list]；
         // 非活动角色看不到专属任务。活动结束的转换在角色列表阶段已落标记，这里不用再判结束。
         return Array.AsReadOnly(Quests.Value.Where(q=>
             (EpicQuests.ParentOf(q.Id)==0 || accepted.Contains(EpicQuests.ParentOf(q.Id)))
             && !IsRetired(q.Id)
+            && TitleAchievements.MayOffer(q.Id,history)
+            && (!TitleAchievements.Handles(q.Id) || row.Level>=q.Min && row.Level<=q.Max)
             && !IsUnopenedEventQuest(q.Id,q.EventPath,q.EventTag,accepted)
             && !complete.Contains(q.Id)&&!EpicQuests.IsSubOfCompletedParent(q.Id,complete)&&BladeSongRestrictions.CanAcceptQuest(blade,row.Level,q.Id)&&FactionQuests.Visible(row,q.Id)&&CharacterEligible(row,q,grow)&&(accepted.Contains(q.Id)||
             row.Level>=q.Min&&row.Level<=q.Max&&q.Grade!="`[invisible]`"&&q.Grade!="`[system]`"
@@ -231,6 +234,7 @@ public static partial class QuestCatalog
     {
         var active = CharStore.GetAcceptedQuests(row);
         if (IsRetired(id) || !FactionQuests.Visible(row,id)) return false;
+        if (TitleAchievements.Handles(id)) return Available(row).Contains(id);
         if (active.Contains(id)) return true;
         if (id is >=8737 and <=8743) return active.Contains(8736u) && Available(row).Contains(id);
         if (id==8736) return Available(row).Contains(id);

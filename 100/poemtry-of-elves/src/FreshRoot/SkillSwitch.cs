@@ -57,11 +57,13 @@ public sealed partial class CharStore
             }
             case 3:
             {
+                if(slot==26) return PetInventory.Read(row).FirstOrDefault(p=>p.Slot==1000)?.Item ?? 0;
+                if(slot is >=0 and <=10) return GetWornAvatars(row).FirstOrDefault(a=>a.Slot==slot).ItemId;
                 int equipSlot=InternalSlotForActorSlot(slot);
                 return GetEquipment(row).FirstOrDefault(e=>e.EquipSlot==equipSlot).ItemId;
             }
             case 7:
-                return PetInventory.Read(row).FirstOrDefault(p=>p.Slot==slot).Item;
+                return PetInventory.Read(row).FirstOrDefault(p=>p.Slot==slot)?.Item ?? 0;
             default:
                 return 0;
         }
@@ -83,16 +85,38 @@ public sealed partial class CharStore
     {
         reason="";
         var (currentSkill,currentRows)=ProjectSkillSwitch(expected);
-        ushort nextSkill=skill>0?skill:currentSkill;
+        bool remove=list==49 && slot==ushort.MaxValue;
+        if(skill!=0 && (!GetSkills(expected).TryGetValue(skill,out var learned) || learned.Level<=0))
+        {
+            reason="skill is not learned";
+            return null;
+        }
+        ushort nextSkill=equipSlot==38 || skill!=0 ? skill : currentSkill;
         var rows=currentRows.Where(r=>r.EquipSlot!=equipSlot).ToList();
-        if(equipSlot==38&&list==49&&slot==ushort.MaxValue)
+        if(equipSlot==38 && remove)
             return CommitCharacterState(expected,WithSkillSwitch(expected.StateJson,nextSkill,rows));
-        if(equipSlot>=38){reason=$"equipment slot {equipSlot}";return null;}
-        if(list==49&&slot==ushort.MaxValue)
+        if(equipSlot is <0 or >=38){reason=$"equipment slot {equipSlot}";return null;}
+        if(remove)
             return CommitCharacterState(expected,WithSkillSwitch(expected.StateJson,nextSkill,rows));
-        if(slot==ushort.MaxValue||list<0){reason=$"source {list}:{slot}";return null;}
+        if(nextSkill==0 || nextSkill!=currentSkill ||
+            !GetSkills(expected).TryGetValue(nextSkill,out var selected) || selected.Level<=0)
+        { reason="select a learned skill first"; return null; }
+        if(slot<0||slot>=ushort.MaxValue||list<0){reason=$"source {list}:{slot}";return null;}
         long item=ResolveSwitchItem(expected,list,slot);
         if(item<=0){reason=$"no item at {list}:{slot}";return null;}
+        bool compatible = equipSlot switch
+        {
+            >= 12 and <= 23 or 25 =>
+                (list==3 && slot==equipSlot || list==0 && slot is >=3 and <=64 &&
+                    GetInventory(expected).Any(x=>x.Slot==slot && x.Count==1)) &&
+                WornSlotForEquipment(item)==InternalSlotForActorSlot(equipSlot),
+            >=0 and <=10 => (list==1 || list==3 && slot==equipSlot) && AvatarWornSlot(item)==equipSlot,
+            26 => (list==7 && slot<160 || list==3 && slot==26) &&
+                PetInventory.Read(expected).Any(p=>p.Slot==(list==3 ? 1000 : slot) && p.Serial!=0),
+            _ => false
+        };
+        if(!compatible || rows.Any(r=>r.List==list && r.Slot==slot))
+        { reason="incompatible or duplicate source"; return null; }
         rows.Add(new SwitchRow(equipSlot,list,slot,item));
         return CommitCharacterState(expected,WithSkillSwitch(expected.StateJson,nextSkill,rows.OrderBy(r=>r.EquipSlot)));
     }

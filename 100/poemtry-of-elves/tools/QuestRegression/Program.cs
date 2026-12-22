@@ -7,6 +7,11 @@ static void Check(bool ok, string label)
     if (!ok) throw new InvalidOperationException(label);
 }
 
+// Representative collection drops from both quest tables and Shonan tickets.
+foreach (long item in new long[] { 4363, 10164801, 10164802, 10157840, 4730, 4731, 4726, 4727 })
+    Check(CharStore.CategoryRange(item) == (177, 232), $"quest tab {item}");
+Console.WriteLine("PASS collection and ticket tab routing");
+
 var row = new CharRow(1, "local", 0, "sample", 47, 11, CharStore.NewState(11, 47, 4));
 var inventory = CharStore.GetInventory(row);
 foreach (long ticket in new long[] { 490710141, 490710142 })

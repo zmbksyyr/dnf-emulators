@@ -133,7 +133,9 @@ public sealed partial class GameServer
         if (quest is 3735 or 3545)
         {
             if (BitConverter.ToUInt16(body,4)!=ushort.MaxValue) return true;
-            var grants=_store.GrantQuestCollections(s.Selected,s.DungeonId,s.DungeonDifficulty,code,kind:3);
+            var grants=_store.GrantQuestCollections(s.Selected,s.DungeonId,s.DungeonDifficulty,code,kind:3,
+                growthActive: PremiumActive(s, PremiumContracts.GrowthType, DateTimeOffset.UtcNow.ToUnixTimeSeconds()),
+                    helperActive: PremiumActive(s, PremiumContracts.ServiceKey(PremiumContracts.QuestHelperSlot), DateTimeOffset.UtcNow.ToUnixTimeSeconds()));
             if (grants.Row==null || grants.Updates.Count==0) return true;
             ApplyTicketRow(s,grants.Row);
             s.StoryObjectReports[key]=seen+1;

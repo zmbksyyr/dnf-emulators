@@ -11078,7 +11078,7 @@ public static partial class Packets
 	{
 		List<byte> list = new List<byte> { 1 };
 		Wire.PutU16(list, (ushort)questId);
-		Wire.PutU32(list, row != null && CharStore.WisdomReady(row,questId) ? 0u : row != null && QuestCollectionDrops.Handles(questId)
+		Wire.PutU32(list, row != null && TitleAchievements.Handles(questId) ? TitleAchievements.Remaining(row,questId) : row != null && CharStore.WisdomReady(row,questId) ? 0u : row != null && QuestCollectionDrops.Handles(questId)
             ? QuestCollectionDrops.Remaining(row,questId)
             : EpicQuests.IsHunt(questId) ? EpicQuests.HuntProgressBits(row, questId) : 1u);
         list.Add(0);
@@ -11101,7 +11101,7 @@ public static partial class Packets
 		foreach (uint num2 in array2)
 		{
 			Wire.PutU16(list, (ushort)num2);
-			Wire.PutU32(list, row != null && CharStore.WisdomReady(row,num2) ? 0u : row != null && AwakeningDialogue.Handles(num2) ? AwakeningDialogue.Remaining(row,num2) : row != null && NpcQuests.Handles(num2) ? NpcQuests.Remaining(row,num2) : row != null && QuestCollectionDrops.Handles(num2) ? QuestCollectionDrops.Remaining(row,num2) : row != null && EpicQuests.IsHunt(num2) ? EpicQuests.HuntProgressBits(row,num2) : row != null && EpicQuests.IsQuestClear(num2) ? (EpicQuests.QuestClearReady(row,num2) ? 0u : 1u) : row != null && ((num2 == 5154 && CharStore.GhostHuntReady(row)) || (num2==SirocoStory.Quest&&CharStore.SirocoStoryReady(row)) || (num2==CharStore.EnlightenmentQuest&&CharStore.EnlightenmentReady(row))) ? 0u : 1u);
+			Wire.PutU32(list, row != null && TitleAchievements.Handles(num2) ? TitleAchievements.Remaining(row,num2) : row != null && CharStore.WisdomReady(row,num2) ? 0u : row != null && AwakeningDialogue.Handles(num2) ? AwakeningDialogue.Remaining(row,num2) : row != null && NpcQuests.Handles(num2) ? NpcQuests.Remaining(row,num2) : row != null && QuestCollectionDrops.Handles(num2) ? QuestCollectionDrops.Remaining(row,num2) : row != null && EpicQuests.IsHunt(num2) ? EpicQuests.HuntProgressBits(row,num2) : row != null && EpicQuests.IsQuestClear(num2) ? (EpicQuests.QuestClearReady(row,num2) ? 0u : 1u) : row != null && ((num2 == 5154 && CharStore.GhostHuntReady(row)) || (num2==SirocoStory.Quest&&CharStore.SirocoStoryReady(row)) || (num2==CharStore.EnlightenmentQuest&&CharStore.EnlightenmentReady(row))) ? 0u : 1u);
 		}
 		return list.ToArray();
 	}
@@ -11379,7 +11379,7 @@ public static partial class Packets
 				ApplyDurability153(array4, 65536 + item, item2, durability, 10);
 				byte[]? gemsBytes=null;
 				var cc=craft?.GetValueOrDefault(65536+item);
-				if(craft!=null&&craft.TryGetValue(65536+item,out var c)&&c.Item==item2){if(c.Gems.Length==16)gemsBytes=Convert.FromHexString(c.Gems);if(c.Quality>0)BitConverter.GetBytes(c.Quality).CopyTo(array4,5);if(c.Myth.Length==10)Convert.FromHexString(c.Myth).CopyTo(array4,74);array4[9]=(byte)c.Upgrade;array4[27]=(byte)(c.Type>=128?128:c.Type);BitConverter.GetBytes((ushort)(c.Type>=128?0:c.Value)).CopyTo(array4,28);
+				if(craft!=null&&craft.TryGetValue(65536+item,out var c)&&c.Item==item2){if(c.Gems.Length==16)gemsBytes=Convert.FromHexString(c.Gems);if(c.Quality>0)BitConverter.GetBytes(c.Quality).CopyTo(array4,5);if(c.Myth.Length==10)Convert.FromHexString(c.Myth).CopyTo(array4,74);if(c.Fusion is {} link)AmalgamationCN.Write(array4,74,83,93,94,link);array4[9]=(byte)c.Upgrade;array4[27]=(byte)(c.Type>=128?128:c.Type);BitConverter.GetBytes((ushort)(c.Type>=128?0:c.Value)).CopyTo(array4,28);
 					// Mode1 装备行（NativeEquipmentFields.CreateRow，见 PetInventory.ActorRow 注释）：
 					// linked@14, randomAvatar@18, aux(附魔卡)@22, auxByte(附魔阶段)@26。
 					if(c.EnchantCard!=0){BitConverter.GetBytes(c.EnchantCard).CopyTo(array4,22);array4[26]=0;}}

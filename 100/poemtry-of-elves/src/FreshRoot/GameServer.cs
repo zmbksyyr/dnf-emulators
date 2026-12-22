@@ -157,6 +157,8 @@ public sealed partial class GameServer
                         }
 						ushort op = tuple.Item2;
 						byte[] body = tuple.Item4;
+                        session.EpicFrame++;
+                        session.EpicSequence = op is 80 or 1721 or 1722 or 1734 or 1738 or 1739 or 1740 or 1854 or 1855 or 1856 or 1923 or 1924 or 160 or 510 or 549 or 780 or 1409 or 1411 or 1412 ? tuple.Item3 : null;
 						_log.LogOp("C2S", "game", op, body.Length, "from=" + remote + " account=" + (session.Account ?? "-"));
 						await RefreshDailyFatigueAsync(stream,session);
                         TracePlayerInteraction(session, op, body);
@@ -432,7 +434,7 @@ public sealed partial class GameServer
 		}
 	}
 
-	private static byte[] FillTownAvatarSummary(byte[] packet, GameSession session, bool dungeon=false)
+	private byte[] FillTownAvatarSummary(byte[] packet, GameSession session, bool dungeon=false)
     {
         if (session.Selected == null) return packet;
         // The frozen Mode0 has a bounded name followed by job/grow/level/reserved,
@@ -461,6 +463,24 @@ public sealed partial class GameServer
                 .CopyTo(packet, rows + slot * 25 + 1);
         foreach(var (slot,visual) in AvatarLooks.Resolve(session.Selected))
             BitConverter.GetBytes(visual).CopyTo(packet, rows + slot * 25 + 12);
+        // 100CN 140B 角色头 raw+0x78（正文偏移 5+0x78=125）为武器幻化外观编号：
+        // 客户端 Mode0 解析到该 dword 变化后会以外观槽 12 刷新武器外观。
+        if (packet.Length >= 129)
+        {
+            uint weaponSkin = 0;
+            try
+            {
+                var skinChar = CharStore.GetSkinState(session.Selected);
+                if (skinChar.WeaponSkin != 0)
+                {
+                    var account = _store.GetAccountSkinState(session.Selected.AccountId);
+                    var clean = SkinStorageRules.SanitizeSelections(skinChar, account, (byte)session.Selected.Job, DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+                    weaponSkin = clean.WeaponSkin;
+                }
+            }
+            catch { weaponSkin = 0; }
+            BitConverter.GetBytes(weaponSkin).CopyTo(packet, 125);
+        }
         // Client 0x3365760 reads a separate visual item at row+12. For slot 9,
         // a positive visual item also requires a length-prefixed payload after
         // row+19 (0x33658db..0x33658f9 -> 0x35f9f50 -> 0x4954320).
@@ -687,7 +707,9 @@ public sealed partial class GameServer
         // N261 value 1 triggers the exhausted-party notice. Entry permissions
         // remain in the individual dungeon handlers, including C72 retry.
         var members=s.PartyId==0 ? new[]{s} : SpecialMembers(s);
-        int minimum=DungeonFatigue.Minimum(s.DungeonId);
+        // Evildom charges once at party start. Its zero per-map cost must not
+        // suppress the exhausted-party notice or cause another debit.
+        int minimum=s.SpecialRunKind==5 && s.Evildom!=null ? 1 : DungeonFatigue.Minimum(s.DungeonId);
         bool exhausted=CharStore.GetFatigue(s.Selected)<minimum || members.Any(p=>
             p.DungeonId==s.DungeonId && p.Phase=="Dungeon" && CharStore.GetFatigue(p.Selected)<minimum);
         return exhausted?(byte)1:(byte)9;
@@ -953,6 +975,12 @@ public sealed partial class GameServer
 		uint action = Wire.ReadU32(body, ref off);
 		uint zero2 = Wire.ReadU32(body, ref off);
 		uint zero3 = Wire.ReadU32(body, ref off);
+		// 110CN 皮肤仓库券：action 200/203（[add skin storage]）与 264（[use emotion expression]）。
+		if (SkinStorageCatalog.IsVoucherAction(action))
+		{
+			await HandleSkinVoucher507Async(stream, s, slot, zero0, zero1, action, zero2, zero3);
+			return;
+		}
 		if (zero0 == 0 && zero1 == 0 && zero2 == 0 && zero3 == 0 && s.Selected != null && CurrentPlayer(s))
 		{
 			var expansionRow = _store.FindCharacter(s.Selected.Id);
@@ -1320,11 +1348,11 @@ public sealed partial class GameServer
 
 	// DIAG fix5-repair: C2S REPAIR_EQUIPMENT (S100 EquipmentRepairRequest.Read
 	// + RepairEquipmentCommand.RequireSupported + EquipmentService.RepairEquipmentAt).
-	// Body 7/8B: [U8 List][U16 Slot][U16 ToolSlot=0xFFFF][U16 Automatic][U8 Quick?].
+	// Body 7/8B: [U8 List][U16 Slot][U16 ToolSlot][U16 Automatic][U8 Quick?].
 	// len==7 ⟺ Automatic==1 (auto-repair-all, premium daily free in S100);
 	// len==8 ⟺ Automatic==0 (manual). Manual single: List 0=bag slot, 3=worn
 	// actor slot. All: Slot==65535 (List must be 0). RequireSupported:
-	// ToolSlot==65535, Automatic<=1, Quick<=1, Automatic==1 ⟹ List==0 &&
+	// ToolSlot==65535 for gold, otherwise a manual single-item voucher. Automatic<=1, Quick<=1, Automatic==1 ⟹ List==0 &&
 	// All && Quick==0; List ∈ {0,3}; All ⟹ List==0; !All && List==0 ⟹ Slot>=3.
 	// Town or manual post-clear repair. Durability: current from StateJson "durability" (canonical
 	// key: bag=bare slot, worn=65536+EquipSlot), max from PVF [durability].
@@ -1347,15 +1375,16 @@ public sealed partial class GameServer
 		bool all = slot == 65535;
 		// len==7 ⟺ Automatic==1 (S100 EquipmentRepairRequest.Read).
 		if ((body.Length == 7) != (automatic == 1)) { _log.Write($"DIAG fix5-repair-badlen-auto len={body.Length} auto={automatic}"); return; }
-		if (toolSlot != 65535 || automatic > 1 || quick > 1 || (automatic == 1 && (list != 0 || !all || quick != 0)))
+		bool voucher = toolSlot != ushort.MaxValue;
+		if ((voucher && (all || automatic != 0 || quick != 0)) || automatic > 1 || quick > 1 || (automatic == 1 && (list != 0 || !all || quick != 0)))
 		{ _log.Write($"DIAG fix5-repair-unsupported list={list} slot={slot} tool={toolSlot} auto={automatic} quick={quick}"); return; }
 		if ((list != 0 && list != 3) || (all && list != 0) || (!all && list == 0 && slot < 3))
 		{ _log.Write($"DIAG fix5-repair-badtarget list={list} slot={slot}"); return; }
 		bool auto = automatic == 1;
 		// 110 LocalAutomaticRepairRules：自动修理(契约槽6)在城镇或副本内都可触发；
-		// 手动修理仍只在城镇或结算商店（Delilah）可用。
+		// 金币修理限城镇和结算商店，修理券另按道具限制检查。
 		bool resultShop = !auto && s.Phase == "Dungeon" && s.SettlementStarted && s.SettlementPublished;
-		bool phaseOk = s.Phase == "Town" || resultShop || (auto && s.Phase == "Dungeon");
+		bool phaseOk = s.Phase == "Town" || resultShop || ((auto || voucher) && s.Phase == "Dungeon");
 		if (!phaseOk)
 		{
 			_log.Write($"DIAG repair-unavailable id={s.Selected?.Id} phase={s.Phase} settled={s.SettlementPublished} auto={automatic}");
@@ -1365,7 +1394,7 @@ public sealed partial class GameServer
 		int charId = s.Selected!.Id;
 		string account = s.Account!;
 		var row = _store.FindCharacter(charId);
-		if (row == null) { if (auto) await SendAsync(stream, s, 1, 23, Packets.RepairRejected(), "reject-repair23-char"); return; }
+		if (row == null || row.AccountId != account) { if (auto) await SendAsync(stream, s, 1, 23, Packets.RepairRejected(), "reject-repair23-char"); return; }
 		if (auto) { await HandleAutomaticRepairAsync(stream, s, row); return; }
 		var inv = CharStore.GetInventory(row);
 		var equip = CharStore.GetEquipment(row);
@@ -1376,14 +1405,18 @@ public sealed partial class GameServer
 			if (list == 0)
 			{
 				var it = inv.FirstOrDefault(i => i.Slot == slot);
-				if (it.ItemId <= 0) { _log.Write($"DIAG fix5-repair-noslot id={charId} slot={slot}"); return; }
+				if (it.ItemId <= 0 || it.ItemId > int.MaxValue || it.Count != 1 ||
+					slot > 64 || inv.Count(x => x.Slot == slot) != 1) { _log.Write($"DIAG fix5-repair-noslot id={charId} slot={slot}"); return; }
 				targets.Add((0, slot, slot, (int)it.ItemId, -1));
 			}
 			else
 			{
 				int equipSlot = CharStore.InternalSlotForActorSlot(slot);
 				var eq = equip.FirstOrDefault(e => e.EquipSlot == equipSlot);
-				if (eq.ItemId == 0) { _log.Write($"DIAG fix5-repair-noworn id={charId} actorSlot={slot} equipSlot={equipSlot}"); return; }
+				if (eq.ItemId == 0 || eq.ItemId > int.MaxValue ||
+					equipSlot < 11 || equipSlot > CharStore.OffHandSlot ||
+					CharStore.ActorSlotForEquipSlot(equipSlot) != slot ||
+					equip.Count(x => x.EquipSlot == equipSlot) != 1) { _log.Write($"DIAG fix5-repair-noworn id={charId} actorSlot={slot} equipSlot={equipSlot}"); return; }
 				targets.Add((3, slot, 65536 + equipSlot, (int)eq.ItemId, equipSlot));
 			}
 		}
@@ -1411,12 +1444,13 @@ public sealed partial class GameServer
 			if (rule == null) { _log.Write($"DIAG fix5-repair-notrepairable id={charId} item={t.ItemId} list={t.List} slot={t.WireSlot}"); continue; }
 			int cur = CharStore.GetDurabilityFor(row, t.ItemId, t.Key);
 			if (cur >= rule.Value.Maximum) continue;
-			long cost = RepairCatalog.Cost(t.ItemId, cur, 0, quick == 1);
+			long cost = voucher ? 0 : RepairCatalog.Cost(t.ItemId, cur, 0, quick == 1);
 			plans.Add((t.List, t.WireSlot, t.Key, t.ItemId, t.EquipSlot, rule.Value.Maximum, cost));
 			total += cost;
 		}
 		if (plans.Count == 0)
 		{
+			if (voucher) return;
 			// Everything already at full durability: Success with 0 cost.
 			await SendAsync(stream, s, 1, 23, Packets.RepairSuccess((uint)Math.Max(0, CharStore.GetGold(row)), list, slot), "ack-repair23-full");
 			_log.Write($"DIAG fix5-repair-ok id={charId} list={list} slot={slot} already-full total=0 gold={CharStore.GetGold(row)}");
@@ -1425,29 +1459,30 @@ public sealed partial class GameServer
 		int gold = CharStore.GetGold(row);
 		if (gold < total)
 		{ _log.Write($"DIAG fix5-repair-nogold id={charId} total={total} gold={gold}"); return; }
-		// Commit: deduct gold, set each durability to max.
-		CharRow? after = row;
-		if (total > 0)
-			after = _store.SetGold(account, charId, gold - (int)total);
-		foreach (var p in plans)
-			after = _store.SetDurability(account, charId, p.Key, p.Max) ?? after;
-		if (after != null)
-		{
-			s.Selected = after;
-			int ri = s.Roster.FindIndex(c => c.Id == charId);
-			if (ri >= 0) s.Roster[ri] = after;
-		}
-		int goldAfter = CharStore.GetGold(after ?? row);
+		// Deduct payment only if every durability update can be persisted together.
+		var state = CharStore.PlanManualRepair(row, total, plans.Select(p => (p.Key, p.Max)).ToArray(),
+			toolSlot, s.Phase, s.DungeonId);
+		if (state == null) return;
+		var after = _store.CommitState(row, state);
+		if (after == null) return;
+		ApplyTicketRow(s, after);
+		int goldAfter = CharStore.GetGold(after);
 		// ACK first (op507 order), then per-item updates, then gold.
 		await SendAsync(stream, s, 1, 23, Packets.RepairSuccess((uint)Math.Max(0, goldAfter), list, slot), "ack-repair23");
-		var unsealedNow = CharStore.GetUnsealed(after ?? row);
-		var durNow = CharStore.GetDurability(after ?? row);
+		var unsealedNow = CharStore.GetUnsealed(after);
+		var durNow = CharStore.GetDurability(after);
 		foreach (var p in plans)
 		{
 			if (p.List == 3)
 				await SendAsync(stream, s, 0, 14, Packets.WornUpdate14(p.WireSlot, p.EquipSlot, p.ItemId, unsealedNow, durNow), "repair23-worn14");
 			else
 				await SendAsync(stream, s, 0, 14, Packets.UpdateItem14(p.WireSlot, p.ItemId, 1, unsealedNow, durNow), "repair23-item14");
+		}
+		if (voucher)
+		{
+			var left = CharStore.GetInventory(after).FirstOrDefault(x => x.Slot == toolSlot);
+			await SendAsync(stream, s, 0, 14, Packets.UpdateItem14(toolSlot,
+				left.Count > 0 ? left.ItemId : uint.MaxValue, left.Count, unsealedNow, durNow), "repair23-voucher14");
 		}
 		await SendAsync(stream, s, 0, 14, Packets.GoldWallet14((uint)Math.Max(0, goldAfter)), "repair23-gold14");
 		_log.Write($"DIAG fix5-repair-ok id={charId} list={list} slot={slot} plans={plans.Count} total={total} gold={goldAfter} quick={quick}");
@@ -1848,7 +1883,17 @@ public sealed partial class GameServer
 			return;
 		}
 		var item = inv[idx];
-		if(item.ItemId is >=FestivalFirst and <FestivalTradeStart){await FestivalUseAsync(stream,s,body,slot,item.ItemId,itemCode);return;}
+		if(item.ItemId==AttendanceStoneCN.Item)
+        {
+            if(!CanOpenStone(s) || (itemCode!=0 && itemCode!=item.ItemId))
+            {await SendAsync(stream,s,1,44,Packets.Fail(20),"epic-stone-denied");return;}
+            var response=new List<byte>{1};
+            Wire.PutU16(response,slot);response.Add(0);
+            Wire.PutU32(response,instance);Wire.PutU32(response,(uint)item.ItemId);
+            await SendAsync(stream,s,1,44,response.ToArray(),"epic-stone-open");
+            return;
+        }
+        if(item.ItemId is >=FestivalFirst and <FestivalTradeStart){await FestivalUseAsync(stream,s,body,slot,item.ItemId,itemCode);return;}
 		if (GiftCatalog.RetiredEventItem(item.ItemId))
         {
             await SendAsync(stream,s,1,44,Packets.Fail(20),"retired-event-item44");
@@ -1920,7 +1965,7 @@ public sealed partial class GameServer
            (itemCode!=0&&itemCode!=item.ItemId)||(summon?(s.Phase!="Dungeon"||s.SettlementStarted||s.DollExpires>now):s.Phase!="Town"))){
             await SendAsync(stream,s,1,44,Packets.Fail(20),"profession-invalid44");return;
         }
-        bool adjustment = item.ItemId is 490710935 or 490710936 or 490710937 or 490710940 or 2683241 || tool || bead || EnchantCatalog.Contains(item.ItemId) || TitleBeads.Supports(item.ItemId) || EquipmentAdjustments.Data.Value.Quality.ContainsKey(item.ItemId) || item.ItemId==490710296;
+        bool adjustment = EquipmentInheritance.Device(item.ItemId) || item.ItemId is 490710935 or 490710936 or 490710937 or 490710940 or 2683241 || tool || bead || EnchantCatalog.Contains(item.ItemId) || TitleBeads.Supports(item.ItemId) || EquipmentAdjustments.Data.Value.Quality.ContainsKey(item.ItemId) || item.ItemId==490710296;
 		long remaining = item.Count - (adjustment ? 0 : 1);
 		if(!adjustment){inv.RemoveAt(idx);if (remaining > 0) inv.Add((item.Slot, item.ItemId, remaining));}
 		var saved = summon ? _store.UseDoll(s.Selected,slot,template,now)
@@ -2481,6 +2526,7 @@ public sealed partial class GameServer
 		ushort num = (ushort)(((object)s.Selected == null) ? 8 : CharStore.GetCargoCapacity(s.Selected));
         await SendAsync(stream,s,0,13,Packets.PersonalCargo13(s.Selected),"town-item13-c2");
 		await SendAsync(stream, s, 0, 13, AccountCargo13(s), "town-item13-c12");
+        await SendEpicStateAsync(stream,s);
 		var common45 = Packets.CommonInventory45(s.Selected);
 		s.LastCommonInventory45 = common45;
 		await SendAsync(stream, s, 0, 13, common45, "town-item13-c45");
@@ -2506,10 +2552,7 @@ public sealed partial class GameServer
 		array2[1] = (byte)s.Selected.Id;
 		await SendAsync(stream, s, 0, 86, array2, "town-86");
 		await SendAsync(stream, s, 0, 251, S100LogBytes.Town251.ToArray(), "town-251");
-		await SendAsync(stream, s, 0, 1546, S100LogBytes.Town1546_0.ToArray(), "town-1546-0");
-		await SendAsync(stream, s, 0, 1546, S100LogBytes.Town1546_1.ToArray(), "town-1546-1");
-		await SendAsync(stream, s, 0, 1546, S100LogBytes.Town1546_2.ToArray(), "town-1546-2");
-		await SendAsync(stream, s, 0, 1546, S100LogBytes.Town1546_3.ToArray(), "town-1546-3");
+		await SendSkinStorageSyncAsync(stream, s, "town");
 		await SendAsync(stream, s, 0, 19, SkillInfoFor(s, true, AvailableSp(s, s.Selected?.Level ?? 1), AvailableTp(s)), "town-skill19");
 		await SendAsync(stream, s, 0, 120, S100LogBytes.TownOp120Noti.ToArray(), "town-noti120");
 		await SendSkillSwitchAsync(stream, s, "town-1361");
@@ -2637,6 +2680,18 @@ public sealed partial class GameServer
             await SendAsync(stream,s,1,op,Packets.Fail(7),"retired-quest");
             return;
         }
+        if (op is 80 or 1721 or 1722 or 1734 or 1738 or 1739 or 1740 or 1854 or 1855 or 1856 or 1923 or 1924)
+        {
+            var sequence=s.EpicSequence;
+            s.EpicSequence=null;
+            if (!CurrentPlayer(s) || s.Selected==null || IsDuelChannel(s) || EpicReplay(s,op,sequence))
+            {
+                if(op is 1923 or 1924)await SendPurgatoryError(stream,s,op);
+                else await SendAsync(stream,s,1,op,Packets.Fail(19),"gear-denied");
+                return;
+            }
+            RememberEpic(s,op,sequence);
+        }
 		switch (op)
 		{
         case 21: await HandleDaphneBuyAsync(stream,s,body);break;
@@ -2644,6 +2699,12 @@ public sealed partial class GameServer
         case 988: await SealCreatureAsync(stream,s,body);break;
         case 272: await HandleBeadEnchantAsync(stream,s,body);break;
         case 404: case 405: await HandleTitleBookOpAsync(stream,s,op,body);break;
+        case 1565: await HandleSelectSkinAsync(stream,s,body);break;
+        case 1591: await HandleMakeWeaponSkinAsync(stream,s,body);break;
+        case 1551: await HandleSendEmoticonAsync(stream,s,body);break;
+        case 2038: await HandleEmoticonShortcutAsync(stream,s,body);break;
+        case 2139: await HandleUseSprayAsync(stream,s,body);break;
+        case 254: await HandleChangeEmotionAsync(stream,s,body);break;
         case 1421: await HandleSkillSwitchAsync(stream,s,body);break;
         case 316 when s.Selected!=null && Packets.RetainGateRoom(s.DungeonId,s.SirocoChainQuest) && s.LoadedStoryRooms.Contains(s.MapId) && body.Length==7 && body[0] is 1 or 2 or 3 && BitConverter.ToUInt32(body,1)==61235 && (s.Phase=="Dungeon" || (s.Phase=="Town" && body[0]==3)):
             await SendAsync(stream,s,1,316,Packets.Ack(),"ghent-at5t-operation316");
@@ -2701,10 +2762,14 @@ public sealed partial class GameServer
             await StartExileAsync(stream,s,remote,body);break;
         case 1851:
             await StartBlackCrowAsync(stream,s,remote,body);break;
+        case 1721:await HandleEquipmentCarvingAsync(stream,s,body);break;
+        case 1722:await HandleEquipmentInheritanceAsync(stream,s,body);break;
+        case 1738: case 1739: case 1740: await HandleAmalgamationAsync(stream,s,op,body);break;
         case 1734:
             await HandleRemodelAsync(stream,s,body);break;
         case 1854:
             await HandleRandomChangeAbilityAsync(stream,s,body);break;
+        case 1856: await HandleLightUpgradeAsync(stream,s,body);break;
         case 1855:
             await HandleSetChangeAbilityAsync(stream,s,body);break;
         case 1923:
@@ -2773,7 +2838,9 @@ public sealed partial class GameServer
             await HandleEquipRuneAsync(stream,s,body);break;
 		case 1817:
             await HandleAutomaticCompoundRuneAsync(stream,s,body);break;
-		case 44:
+		case 549: case 780: case 1409: case 1411: case 1412:
+            await HandleEpicAsync(stream,s,op,body);break;
+        case 44:
             await HandleUseStackableAsync(stream,s,body);break;
 		case 1542:
 		case 1629:
@@ -3498,9 +3565,9 @@ public sealed partial class GameServer
             if(quest==CharStore.EnlightenmentQuest){await HandleEnlightenmentNpcAsync(stream,s,body);break;}
             if(AwakeningDialogue.Handles(quest)){await HandleRoyDialogueAsync(stream,s,quest,body);break;}
             if(NpcQuests.Handles(quest)){await HandleQuestNpcAsync(stream,s,quest,body);break;}
-			if (s.Selected == null || !s.AcceptedQuests.Contains(quest) || !(CharStore.WisdomReady(s.Selected,quest) || quest == 5154 && CharStore.GhostHuntReady(s.Selected) || quest==SirocoStory.Quest&&CharStore.SirocoStoryReady(s.Selected) || QuestCollectionDrops.Handles(quest) || EpicQuests.IsHunt(quest) || (EpicQuests.IsQuestClear(quest) && EpicQuests.QuestClearReady(s.Selected,quest))))
+			if (s.Selected == null || !s.AcceptedQuests.Contains(quest) || !(TitleAchievements.Handles(quest) || CharStore.WisdomReady(s.Selected,quest) || quest == 5154 && CharStore.GhostHuntReady(s.Selected) || quest==SirocoStory.Quest&&CharStore.SirocoStoryReady(s.Selected) || QuestCollectionDrops.Handles(quest) || EpicQuests.IsHunt(quest) || (EpicQuests.IsQuestClear(quest) && EpicQuests.QuestClearReady(s.Selected,quest))))
 			{ await SendAsync(stream,s,1,33,Packets.Fail(7),"quest-trigger33-unproven"); break; }
-			uint rem33 = QuestCollectionDrops.Handles(quest) ? QuestCollectionDrops.Remaining(s.Selected,quest) : EpicQuests.IsHunt(quest) ? EpicQuests.HuntProgressBits(s.Selected,quest) : 0u;
+			uint rem33 = TitleAchievements.Handles(quest) ? TitleAchievements.Remaining(s.Selected,quest) : QuestCollectionDrops.Handles(quest) ? QuestCollectionDrops.Remaining(s.Selected,quest) : EpicQuests.IsHunt(quest) ? EpicQuests.HuntProgressBits(s.Selected,quest) : 0u;
 			var response=new List<byte>{1};Wire.PutU16(response,quest);Wire.PutU32(response,rem33);
 			await SendAsync(stream,s,1,33,response.ToArray(),"hunt-quest-trigger33");
 			break;
@@ -3520,6 +3587,22 @@ public sealed partial class GameServer
             if(ExpertJobs.Branch(item4)!=0 && (s.Selected==null || s.Selected.AccountId!=s.Account ||
                !s.AcceptedQuests.Contains(item4) || !QuestCatalog.CharacterEligible(s.Selected,item4))){
                 await SendAsync(stream,s,1,34,Packets.Fail(7),"expert-ineligible34");break;
+            }
+            if (TitleAchievements.Handles(item4))
+            {
+                var titleRow = CurrentPlayer(s) && s.Selected!=null && s.AcceptedQuests.Contains(item4)
+                    ? _store.FinishTitleAchievement(s.Selected,item4) : null;
+                if (titleRow==null)
+                {
+                    await SendAsync(stream,s,1,34,Packets.Fail(7),"title-rejected34");
+                    break;
+                }
+                ApplyTicketRow(s,titleRow);
+                uint titleExp = await GrantQuestRewardsAsync(stream,s,item4,rewardChoice,skipItems:true);
+                await SendQuestSettlementAsync(stream,s,item4,titleExp,"title34","title561","title342");
+                await SendTitleBookAsync(stream,s,"title358");
+                await SendAsync(stream,s,0,21,Packets.QuestList(s.Selected.Level,QuestCatalog.Available(s.Selected)),"title21");
+                break;
             }
             if(item4==CharStore.EnlightenmentQuest){await FinishEnlightenmentScrollAsync(stream,s,body);break;}
             if(AwakeningDialogue.Handles(item4)){await FinishRoyDialogueAsync(stream,s,item4,body);break;}
@@ -3782,15 +3865,6 @@ public sealed partial class GameServer
                 await SendAsync(stream,s,1,16,Packets.Fail(20),"insufficient-fatigue16");break;
             }
             if(!await PrepareSeasonAsync(stream,s,fatigueId))break;
-            DungeonRewards.WisdomPlan wisdomPlan=null;
-            if(BitConverter.ToUInt32(body,0)==100000151u){
-                int effect=0;
-                var paid=s.Selected!=null&&s.Account==s.Selected.AccountId
-                    ? _store.ChargeGuide(s.Selected,100000151,Activities.Active(4181),_parties.Members(s.PartyId).Count<=1,out effect):null;
-                if(paid==null){await SendAsync(stream,s,1,16,new byte[]{0,4,0,0},"wisdom-ticket-rejected16");break;}
-                ApplyTicketRow(s,paid);
-                wisdomPlan=DungeonRewards.PrepareWisdom(body[4],luckyRing:effect==14);
-            }
             s.DungeonDifficulty = body[4];
 			_log.Write($"DIAG dungeon-difficulty id={s.Selected?.Id} difficulty={s.DungeonDifficulty}");
 			int off4 = 0;
@@ -3835,13 +3909,24 @@ public sealed partial class GameServer
                 break;
             }
             if(sirocoLayout!=null)_log.Write($"DIAG story-layout char={s.Selected?.Id} dungeon={s.DungeonId} hint={entry.Hint} quest={sirocoLayout.Quest} first={sirocoLayout.First} boss={sirocoLayout.Boss}");
-            // PrepareSeasonAsync already paid for the selected watcher map.
+            bool guideFatiguePaid = s.DungeonId is 100002511u or 100002512u && s.Season?.Dungeon.Id == s.DungeonId;
+            DungeonRewards.WisdomPlan wisdomPlan=null;
+            if(s.DungeonId==100000151u){
+                int effect=0;
+                var paid=s.Selected!=null&&s.Account==s.Selected.AccountId
+                    ? _store.ChargeGuide(s.Selected,100000151,Activities.Active(4181),_parties.Members(s.PartyId).Count<=1,out effect):null;
+                if(paid==null){s.DungeonId=0;s.DungeonDifficulty=0;await SendAsync(stream,s,1,16,new byte[]{0,4,0,0},"wisdom-ticket-rejected16");break;}
+                ApplyTicketRow(s,paid);
+                guideFatiguePaid = true;
+                wisdomPlan=DungeonRewards.PrepareWisdom(body[4],luckyRing:effect==14);
+            }
             if(s.Season?.Dungeon.Id != s.DungeonId && s.DungeonId is 100002511u or 100002512u){
                 var watcherBlocked=CharStore.WatcherEntryBlockReason(s.Selected);
                 if(watcherBlocked!=null){_log.Write($"DIAG watcher-entry-denied char={s.Selected?.Id} dungeon={s.DungeonId} reason={watcherBlocked}");await SendAsync(stream,s,1,16,Packets.Fail(20),"watcher-entry-denied16");await SendAsync(stream,s,0,488,CrystalNotice488($"无法进入：{watcherBlocked}。"),"watcher-entry-denied488");s.DungeonId=0;s.DungeonDifficulty=0;break;}
                 var watcherEntry=s.Selected!=null&&s.Account==s.Selected.AccountId?_store.SpendWatcherEntry(s.Selected):null;
                 if(watcherEntry==null){_log.Write($"DIAG watcher-ticket-rejected char={s.Selected?.Id} dungeon={s.DungeonId} stones={(s.Selected==null?0:CharStore.WisdomStoneCount(s.Selected))}");await SendAsync(stream,s,1,16,Packets.Fail(20),"watcher-ticket-rejected16");await SendAsync(stream,s,0,488,CrystalNotice488("入场材料不足：需要27个时间引导石，或1个裂缝注视者通行证。"),"watcher-ticket-rejected488");s.DungeonId=0;s.DungeonDifficulty=0;break;}
                 ApplyTicketRow(s,watcherEntry.Row);
+                guideFatiguePaid = true;
                 _log.Write($"DIAG watcher-entry char={watcherEntry.Row.Id} dungeon={s.DungeonId} source={watcherEntry.Source} item={watcherEntry.ItemId} consumed={watcherEntry.Count} reusable={watcherEntry.Reusable} remaining={CharStore.WisdomStoneCount(watcherEntry.Row)} fatigue={CharStore.GetFatigue(watcherEntry.Row)}");
             }
 
@@ -3875,8 +3960,8 @@ public sealed partial class GameServer
             if(bladeLayout!=null)_log.Write($"DIAG blade-song-enter char={s.Selected?.Id} dungeon={s.DungeonId} kind={bladeLayout.Kind} stage={bladeLayout.Stage} area={bladeLayout.Area} basis={bladeLayout.BasisLevel} rooms={bladeLayout.Rooms.Length} fatiguePerRoom={BladeSongDungeons.FatiguePerRoom(s.DungeonId)}");
 			int cargoNewCapacity64 = (((object)s.Selected == null) ? 156 : CharStore.GetFatigue(s.Selected));
 			int cargoNewStage64 = (((object)s.Selected == null) ? 156 : CharStore.GetFatigueLimit(s.Selected));
-			s.ProductionFatiguePaid=false;
-            if (s.Selected!=null && DungeonFatigue.Standard(s.DungeonId) && DungeonFatigue.Cost(s.DungeonId)!=0)
+			s.ProductionFatiguePaid=guideFatiguePaid;
+            if (!guideFatiguePaid && s.Selected!=null && DungeonFatigue.Standard(s.DungeonId) && DungeonFatigue.Cost(s.DungeonId)!=0)
 			{
                 var tuple3 = _store.ChargeFatigue(s.Account,s.Selected.Id,Math.Abs(DungeonFatigue.Cost(s.DungeonId)));
 				s.ProductionFatiguePaid=tuple3.Item1<cargoNewCapacity64;
@@ -3953,8 +4038,7 @@ public sealed partial class GameServer
 			await SendAsync(stream, s, 0, 13, Packets.ItemContainer13(7u), "dungeon-item13-c7");
 			await SendAsync(stream, s, 0, 13, Packets.ItemContainer13(31u), "dungeon-item13-c31");
 			await SendAsync(stream, s, 0, 13, MedalInventory(s.Selected), "dungeon-item13-c38");
-			await SendAsync(stream, s, 0, 13, TalismanInventory(s.Selected), "dungeon-item13-c46");
-            foreach(var wt in CharStore.GetWornTalismans(s.Selected))await SendAsync(stream,s,0,14,TalismanWorn14(wt),"dungeon-talisman-worn14");
+			await SendDungeonGearAsync(stream, s);
 			await SendCompassesAsync(stream, s);
 			await SendAsync(stream, s, 0, 205, ExpertJobs.Info(s.Selected), "dungeon-205");
 			await SendAsync(stream, s, 0, 537, S100LogBytes.Town537_0.ToArray(), "dungeon-537-0");
@@ -3969,10 +4053,7 @@ public sealed partial class GameServer
 			array[1] = (byte)s.Selected.Id;
 			await SendAsync(stream, s, 0, 86, array, "dungeon-86");
 			await SendAsync(stream, s, 0, 251, S100LogBytes.Town251.ToArray(), "dungeon-251");
-			await SendAsync(stream, s, 0, 1546, S100LogBytes.Town1546_0.ToArray(), "dungeon-1546-0");
-			await SendAsync(stream, s, 0, 1546, S100LogBytes.Town1546_1.ToArray(), "dungeon-1546-1");
-			await SendAsync(stream, s, 0, 1546, S100LogBytes.Town1546_2.ToArray(), "dungeon-1546-2");
-			await SendAsync(stream, s, 0, 1546, S100LogBytes.Town1546_3.ToArray(), "dungeon-1546-3");
+			await SendSkinStorageSyncAsync(stream, s, "dungeon");
 			byte[] dungeonInfo28 = Packets.DungeonInfo(s.DungeonId, s.DungeonDifficulty);
             SirocoQuestChain.ApplyDungeonInfo(dungeonInfo28,sirocoLayout);
             if(sirocoLayout==null&&AutogenDungeons.TryGeneric(s.DungeonId,out var autogenInfo))dungeonInfo28[7]=autogenInfo.Maze;
@@ -4154,7 +4235,9 @@ public sealed partial class GameServer
                 }
             }
             if(s.Selected!=null && !Packets.IsExtendedFriend(s.MapId,sid) && TryGetRoomMonsterFor(s,(ushort)sid,out var dropMonster,out _,out _)) {
-                var drops=_store.GrantQuestCollections(s.Selected,s.DungeonId,s.DungeonDifficulty,dropMonster);
+                var drops=_store.GrantQuestCollections(s.Selected,s.DungeonId,s.DungeonDifficulty,dropMonster,
+                    growthActive: PremiumActive(s, PremiumContracts.GrowthType, DateTimeOffset.UtcNow.ToUnixTimeSeconds()),
+                    helperActive: PremiumActive(s, PremiumContracts.ServiceKey(PremiumContracts.QuestHelperSlot), DateTimeOffset.UtcNow.ToUnixTimeSeconds()));
                 if(drops.Row!=null && drops.Updates.Count>0) {
                     s.Selected=drops.Row;
                     foreach(var change in drops.Updates)await SendAsync(stream,s,0,14,Packets.UpdateItem14(change.Slot,change.Item,change.Count),"quest-collection-drop14");
@@ -4355,8 +4438,11 @@ public sealed partial class GameServer
                         }
                     }
                     if(SpecialObjectives.Tower(s.DungeonId))await TowerClearAsync(stream,s);
-                    if(s.ProductionFatiguePaid && s.AcceptedQuests.Any(id=>id is 10024 or 10026 && !CharStore.WisdomReady(s.Selected,id)) &&
-                       RoomMonstersFor(s).Any(m=>m.Item3>=55 && m.Item4 is 3 or 8) && CurrentPlayer(s) &&
+                    if(s.ProductionFatiguePaid && CurrentPlayer(s) && s.Selected.Level>=55 &&
+                       (s.AcceptedQuests.Any(id=>id is 10024 or 10026 && !CharStore.WisdomReady(s.Selected,id)) ||
+                        (s.SpecialRunKind==0 && s.MiangRun==null && SpecialDungeons.Find(s.DungeonId)==null &&
+                         EpicProductionCN.Read(s.Selected,DateTimeOffset.UtcNow) is {Target:>0})) &&
+                       RoomMonstersFor(s).Any(m=>m.Item3>=55 && m.Item4 is 3 or 8) &&
                        QuestCollectionDrops.Held(s.Selected,10163135)==0)
                     {
                         var carbon=_store.AddInventoryItem(s.Account,s.Selected.Id,10163135,1).Row;
@@ -5078,7 +5164,11 @@ public sealed partial class GameServer
             break;
         case 235:
 		case 26:
-			await HandleDisassembleAsync(stream, s, body, op);
+			var previousDisassembly=s.Selected;
+            await HandleDisassembleAsync(stream, s, body, op);
+            if(previousDisassembly!=null && previousDisassembly!=s.Selected &&
+                CharStore.GetInventory(previousDisassembly).Any(i=>EpicPieceCN.Material(i.ItemId)!=0))
+                await SyncEpicPiecesAsync(previousDisassembly.AccountId);
 			break;
 		case 95:
 			await HandleMailboxExtractAsync(stream, s, body);
@@ -5152,7 +5242,13 @@ public sealed partial class GameServer
 		case 670:
 		case 696:
 
-			// Raid ops (shared S4 raid protocol): Ozma (kind 8) and Prey (kind 9).
+			if (op == 669 && ModernRun(s) == null &&
+                (body.Length != 4 || !await RestoreRaidSeatAsync(s, BitConverter.ToUInt32(body, 0))))
+            {
+                await SendAsync(stream, s, 1, op, Packets.Fail(20), "raid-rejoin-denied669");
+                break;
+            }
+            // Raid ops (shared S4 raid protocol): Ozma (kind 8) and Prey (kind 9).
 			// In-run ops route by active run; op 667 creation routes by channel
 			// (Ozma channel 109 -> Ozma, otherwise Prey if the player holds the
 			// Prey ticket — the client only sends 667 from a raid channel UI).

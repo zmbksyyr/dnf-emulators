@@ -27,6 +27,7 @@ public sealed partial class CharStore
         public Dictionary<string,SeasonState> Seasons {get;set;} = new();
         public Dictionary<string,BladeSongState> BladeSong {get;set;} = new(); // 刃影之歌账号状态，旧存档缺此节=默认值
         public Dictionary<string,Dictionary<byte,long>> PremiumExpirations {get;set;} = new();
+        public Dictionary<string,Dictionary<uint,int>> EpicPieces {get;set;}=new();
         public Dictionary<string,string> AccountCargoItems {get;set;} = new();
         public Dictionary<string,int> AccountCargoCapacity {get;set;} = new();
         // 点券（账号级），旧存档没有此节时为空，启动迁移会从角色 state_json 搬过来
@@ -37,6 +38,9 @@ public sealed partial class CharStore
         public Dictionary<string, string> AdventureGroups { get; set; } = new Dictionary<string, string>();
 
 		public Dictionary<string, List<byte>> AccountTutorialFlags { get; set; } = new Dictionary<string, List<byte>>();
+
+		// 110CN 皮肤仓库账号级数据（含账号级皮肤/表情快捷语），按账号存 JSON。
+		public Dictionary<string, string> AccountSkinStorage { get; set; } = new Dictionary<string, string>();
 
 
 	}
@@ -1910,6 +1914,7 @@ public sealed partial class CharStore
 		{
 			return questRange.Value;
 		}
+		if (QuestCollectionDrops.IsQuestStack(itemId)) return (177, 232);
 		// 其余可堆叠（设计图、消耗品、时装盒子等）默认 65-120。注意：符文/护石也会落到
 		// 这里，但 AddInventoryItem 在新放入前已先拦截（IsRune/IsTalisman -> 返回失败），
 		// 不会真的进消耗品栏；CategoryRange 保持全函数，是为了 GameServer 的背包内移动

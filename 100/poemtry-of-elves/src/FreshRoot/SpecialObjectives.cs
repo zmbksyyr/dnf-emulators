@@ -91,30 +91,7 @@ public sealed partial class CharStore
         return CommitCharacterState(row,WithInventory(root.ToJsonString(),inv));
     }
 
-    public CharRow ProcessQuestWeapon(CharRow row,int weapon,int catalyst)
-    {
-        if(row==null || row.Level<55 || (uint)row.Job>=SpecialObjectives.Config.Value.Weapons.Length ||
-            !SpecialObjectives.Config.Value.Weapons[row.Job].Contains(weapon))return null;
-        var active=GetAcceptedQuests(row);
-        uint quest=active.Contains(10024u)?10024u:active.Contains(10026u)?10026u:0;
-        if(quest==0 || WisdomReady(row,quest) || GetCompletedQuests(row).Contains(quest))return null;
-        var root=JsonNode.Parse(row.StateJson)!.AsObject();
-        int selected=root["production_weapon"]?.GetValue<int>()??0;
-        if(selected!=0 && selected!=weapon)return null;
-        root["production_weapon"]=weapon;
-        if(catalyst==0)return CommitCharacterState(row,root.ToJsonString());
-        int points=catalyst switch {10163130=>1000,10163131=>2000,10163132=>7000,10163133=>10000,10163134=>20000,_=>0};
-        string week=DungeonCountsWeek(DateTimeOffset.UtcNow);
-        int used=root["production_week"]?.GetValue<string>()==week ? root["production_count"]?.GetValue<int>()??0 : 0;
-        var inv=GetInventory(row);
-        if(used>=7 || points==0 || !BladeSongConsume(inv,10163135,1,new()) ||
-            !BladeSongConsume(inv,catalyst,1,new()))return null;
-        root["production_week"]=week;
-        root["production_count"]=used+1;
-        root["production_points"]=Math.Min(1380000,(root["production_points"]?.GetValue<int>()??0)+points);
-        ProveObjective(root,quest);
-        return CommitCharacterState(row,WithInventory(root.ToJsonString(),inv));
-    }
+
 }
 public sealed partial class GameServer
 {
@@ -193,19 +170,6 @@ public sealed partial class GameServer
             var saved=s.Phase=="Town" && slot>=0 ? _store.TowerAction(s.Selected,0,slot) : null;
             if(saved!=null)await SendObjectiveAsync(stream,s,saved);
             return await Result(saved!=null,"tower-reward1584");
-        }
-        if(op is 1409 or 1411 && s.AcceptedQuests.Any(i=>i is 10024 or 10026))
-        {
-            int selected=JsonNode.Parse(s.Selected.StateJson)?["production_weapon"]?.GetValue<int>()??0;
-            int weapon=op==1409 && body.Length==4 ? BitConverter.ToInt32(body) : selected;
-            int catalyst=op==1411 && body.Length==4 ? BitConverter.ToInt32(body) : 0;
-            if(op==1411 && body.Length==0)
-                catalyst=CharStore.GetInventory(s.Selected).Where(v=>v.ItemId is >=10163130 and <=10163134 && v.Count>0)
-                    .Select(v=>(int)v.ItemId).DefaultIfEmpty(0).Max();
-            var saved=s.Phase=="Town" && (op==1409?body.Length==4:catalyst>0)
-                ? _store.ProcessQuestWeapon(s.Selected,weapon,catalyst) : null;
-            if(saved!=null)await SendObjectiveAsync(stream,s,saved);
-            return await Result(saved!=null,"quest-production");
         }
         if(op==32 || op==7 || op==4)s.PracticeRound=null;
         if(op is not (1262 or 1263 or 1264 or 403) || !IsDuelChannel(s) || s.Phase!="DuelLobby")return false;

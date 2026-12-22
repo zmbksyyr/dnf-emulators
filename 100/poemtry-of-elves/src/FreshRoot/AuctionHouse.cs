@@ -7095,8 +7095,12 @@ public sealed partial class GameServer
         await SendAsync(stream, s, 0, 99, a.ToArray(), "mailbox-alarm99");
     }
 
-    private static int UnreadMailCount(AuctionState st, int charId, long now)
-        => st.Mails.Count(m => m.ToCharId == charId && !m.Read && m.ExpiresAt > now);
+    private static bool MailFor(AuctionMail mail, int character, string account, long now) =>
+        mail.ToCharId == character && mail.ExpiresAt > now &&
+        (string.IsNullOrEmpty(mail.ToAccount) || mail.ToAccount == account);
+
+    private static int UnreadMailCount(AuctionState st, int charId, string account, long now)
+        => Math.Min(ushort.MaxValue, st.Mails.Count(m => !m.Read && MailFor(m,charId,account,now)));
 
     // 拍卖事件触发的邮箱提醒（调用方须确认未持有 _auctionLock；内部会取锁读状态）。
     private async Task AlarmMailboxAsync(int toCharId)
@@ -7105,7 +7109,7 @@ public sealed partial class GameServer
         var st = await EnsureAuctionStateAsync();
         int unread;
         await _auctionLock.WaitAsync();
-        try { unread = UnreadMailCount(st, toCharId, AuctionNow()); }
+        try { unread = UnreadMailCount(st, toCharId, sess.Account, AuctionNow()); }
         finally { _auctionLock.Release(); }
         try
         {
@@ -7120,7 +7124,7 @@ public sealed partial class GameServer
     private async Task AlarmMailboxLockedAsync(AuctionState st, int toCharId, long now)
     {
         if (!_online.TryGetValue(toCharId, out var sess)) return;
-        int unread = UnreadMailCount(st, toCharId, now);
+        int unread = UnreadMailCount(st, toCharId, sess.Account, now);
         try
         {
             var a = new List<byte>();
@@ -7199,11 +7203,11 @@ public sealed partial class GameServer
     // 邮件 ClaimId（S9A1 规则，每附件独立）：附件 i = MailId*1000+(i+1)；无附件的
     // 纯金币信 = MailId。返回 (信，附件下标)：下标 -1 表示整封认领
     // （claimId == MailId，兼容旧客户端按 MailId 领整封的做法）。
-    private static (AuctionMail? Mail, int Index) FindMailAttachmentByClaim(AuctionState st, ulong claimId, int charId)
+    private static (AuctionMail? Mail, int Index) FindMailAttachmentByClaim(AuctionState st, ulong claimId, int charId, string account, long now)
     {
         foreach (var m in st.Mails)
         {
-            if (m.ToCharId != charId) continue;
+            if (!MailFor(m,charId,account,now) || m.Claimed) continue;
             if (m.Id == claimId) return (m, -1);
             if (m.Items.Count > 0 && claimId > m.Id * 1000 && claimId <= m.Id * 1000 + (ulong)m.Items.Count)
                 return (m, (int)(claimId - m.Id * 1000) - 1);
@@ -8003,7 +8007,8 @@ public sealed partial class GameServer
             var l = st.Listings.FirstOrDefault(x => x.Id == listingId);
             if (l == null || l.IsConsignment || l.ExpiresAt <= now)
             { await SendAsync(stream, s, 1, 185, AuctionBidResponse(mode, false), "auction-bid-notfound"); return; }
-            if (l.ItemId != (int)itemId || !ValidAuctionInstance(l))
+            if (l.ItemId != itemId || !ValidAuctionInstance(l) || l.UnitPrice == 0 ||
+                l.Count is <= 0 or > uint.MaxValue || (ulong)l.UnitPrice * (ulong)l.Count != l.TotalPrice)
             { await SendAsync(stream, s, 1, 185, AuctionBidResponse(mode, false), "auction-bid-notfound"); return; }
             if (l.SellerCharId == charId && !l.IsBot) { await SendAsync(stream, s, 1, 185, AuctionBidResponse(mode, false), "auction-bid-own"); return; }
             if (price >= l.TotalPrice)
@@ -8017,7 +8022,8 @@ public sealed partial class GameServer
                 long buyDebit=buyPrice-(l.TopBidderCharId==charId?l.TopBidPrice:0);
                 if (buyDebit<0 || buyerGold < buyDebit) { await SendAsync(stream, s, 1, 185, AuctionBidResponse(mode, false), "auction-bid-nogold"); return; }
                 // 买到的物品先发到买家邮箱（附件），玩家从邮箱提取；不再直接进背包
-                afterGold = SetGoldClamped(account, charId, buyerGold - buyDebit);
+                afterGold = _store.SettleAuctionWallet(buyerRow,account,-buyDebit);
+                if (afterGold == null) { await SendAsync(stream,s,1,185,AuctionBidResponse(mode,false),"auction-buyout-conflict"); return; }
                 long fee = buyPrice * AuctionDealFeePermille / 1000;
                 long sellerGets = buyPrice - fee;
                 if (!l.IsBot)
@@ -8070,6 +8076,8 @@ public sealed partial class GameServer
                 long debit=(long)bidPrice-priorOwnEscrow;
                 // Validate funding before changing the previous winner or creating any refund.
                 if(debit<0||gold<debit){await SendAsync(stream,s,1,185,AuctionBidResponse(mode,false),"auction-bid-nogold");return;}
+                afterGold = _store.SettleAuctionWallet(row,account,-debit);
+                if (afterGold == null) { await SendAsync(stream,s,1,185,AuctionBidResponse(mode,false),"auction-bid-conflict"); return; }
                 if(l.TopBidderCharId!=0) {
                     if(l.TopBidderCharId!=charId) {
                         AppendAuctionMail(st,l.TopBidderCharId,l.TopBidderAccount,"拍卖行","出价被超过",
@@ -8078,7 +8086,6 @@ public sealed partial class GameServer
                     }
                     foreach(var bid in st.Bids.Where(b=>b.ListingId==listingId&&!b.Refunded))bid.Refunded=true;
                 }
-                afterGold=SetGoldClamped(account,charId,gold-debit);
                 st.Bids.Add(new AuctionBid { Id = st.NextId++, ListingId = listingId, BidderCharId = charId, BidderAccount = account, Price = bidPrice, At = now });
                 l.TopBidPrice = bidPrice;
                 l.TopBidderCharId = charId;
@@ -8288,7 +8295,7 @@ public sealed partial class GameServer
             {await SendAsync(stream,s,1,334,Packets.Fail(20),"miang-invalid-buy");return;}
             long count=wantCount;
             long price=(long)l.UnitPrice*count;
-            if(quotedItem!=l.ItemId||count>l.Count||price!=quotedTotal||l.TopBidPrice!=0||l.TopBidderCharId!=0) {
+            if(price<=0||quotedItem!=l.ItemId||count>l.Count||price!=quotedTotal||l.TopBidPrice!=0||l.TopBidderCharId!=0) {
                 await SendAsync(stream,s,1,334,Packets.Fail(20),"auction-buy-stale-quote");return;
             }
             var buyerRow = _store.FindCharacter(charId);
@@ -8296,7 +8303,8 @@ public sealed partial class GameServer
             long buyerGold = CharStore.GetGold(buyerRow);
             if (buyerGold < price) { await SendAsync(stream, s, 1, 334, Packets.Fail(20), "auction-buy-nogold"); return; }
             // 买到的物品先发到买家邮箱（附件），玩家从邮箱提取；不再直接进背包
-            afterBuyer = SetGoldClamped(account, charId, buyerGold - price);
+            afterBuyer = _store.SettleAuctionWallet(buyerRow,account,-price);
+            if (afterBuyer == null) { await SendAsync(stream,s,1,334,Packets.Fail(20),"auction-buy-conflict"); return; }
             long fee = price * AuctionDealFeePermille / 1000;
             long sellerGets = price - fee;
             if (!l.IsBot)
@@ -8418,7 +8426,7 @@ public sealed partial class GameServer
         int notLoaded;
         try
         {
-            var all=st.Mails.Where(m=>m.ToCharId==charId&&m.ExpiresAt>now).OrderByDescending(m=>m.CreatedAt).ToList();
+            var all=st.Mails.Where(m=>MailFor(m,charId,s.Account,now)).OrderByDescending(m=>m.CreatedAt).ToList();
             list=all.Take(50).ToList();notLoaded=all.Count-list.Count;
             // 过期邮件清理
             int removed = st.Mails.RemoveAll(m => m.ExpiresAt <= now);
@@ -8459,20 +8467,31 @@ public sealed partial class GameServer
         CharRow? after = null;
         bool titleBookChanged = false;
         var claimed = new List<(ulong MailId, ulong ClaimId)>();
+        bool changed = false;
+        bool CreditMail(AuctionMail mail)
+        {
+            if (mail.GoldClaimed || (mail.Gold == 0 && mail.Cera == 0)) return true;
+            if (mail.Gold < 0 || mail.Cera < 0) return false;
+            var saved = _store.SettleAuctionWallet(_store.FindCharacter(charId),account,mail.Gold,mail.Cera);
+            if (saved == null) return false;
+            after = saved;
+            mail.GoldClaimed = true;
+            changed = true;
+            return true;
+        }
         try
         {
             var row = _store.FindCharacter(charId);
-            if (row == null) { await SendAsync(stream, s, 1, 95, Packets.Fail(20), "mailbox-extract-nochar"); return; }
+            if (row == null || row.AccountId != account) { await SendAsync(stream, s, 1, 95, Packets.Fail(20), "mailbox-extract-nochar"); return; }
             foreach (ulong cid in claimIds)
             {
-                var (m, idx) = FindMailAttachmentByClaim(st, cid, charId);
-                if (m == null || m.ExpiresAt <= now) continue;
+                var (m, idx) = FindMailAttachmentByClaim(st, cid, charId, account, now);
+                if (m == null) continue;
                 if (idx == -1)
                 {
                     // 整封认领（claimId == MailId）：领剩余全部附件 + 金币/点券。
                     if (m.Claimed) continue;
                     bool okAll = true;
-                    CharRow? tmpAll = null;
                     foreach (var it in m.Items)
                     {
                         if (it.Claimed) continue;
@@ -8483,24 +8502,18 @@ public sealed partial class GameServer
                             okAll = false;
                             break;
                         }
-                        tmpAll = add.Row;
+                        after = add.Row;
+                        changed = true;
                         titleBookChanged |= add.TitleBookChanged;
                         it.Claimed = true;
                     }
-                    if (!okAll) continue;
-                    if (tmpAll != null) after = tmpAll;
-                    if (!m.GoldClaimed && (m.Gold > 0 || m.Cera > 0))
-                    {
-                        if (m.Gold > 0) after = SetGoldClamped(account, charId, CharStore.GetGold(_store.FindCharacter(charId)!) + m.Gold);
-                        if (m.Cera > 0) after = SetCeraClamped(account, charId, _store.GetCera(_store.FindCharacter(charId)!) + m.Cera);
-                        m.GoldClaimed = true;
-                    }
+                    if (!okAll || !CreditMail(m)) continue;
                     m.Claimed = true;
                     m.Read = true;
                     claimed.Add((m.Id, cid));
                     continue;
                 }
-                // 按件认领：只领该附件；第 0 件同时领金币/点券（金币挂第一条摘要）。
+                // 按件认领：只领该附件；首个未领附件同时领金币/点券（金币挂第一条摘要）。
                 var item = m.Items[idx];
                 if (item.Claimed || m.Claimed) continue;
                 var addOne = ClaimAuctionItem(account, charId, item);
@@ -8511,20 +8524,21 @@ public sealed partial class GameServer
                 }
                 after = addOne.Row;
                 titleBookChanged |= addOne.TitleBookChanged;
+                bool firstPending = m.Items.FindIndex(x => !x.Claimed) == idx;
                 item.Claimed = true;
-                if (idx == 0 && !m.GoldClaimed && (m.Gold > 0 || m.Cera > 0))
-                {
-                    if (m.Gold > 0) after = SetGoldClamped(account, charId, CharStore.GetGold(_store.FindCharacter(charId)!) + m.Gold);
-                    if (m.Cera > 0) after = SetCeraClamped(account, charId, _store.GetCera(_store.FindCharacter(charId)!) + m.Cera);
-                    m.GoldClaimed = true;
-                }
+                changed = true;
+                // Failed wallet credits stay visible on the next summary or as a money-only entry.
+                if (firstPending) CreditMail(m);
                 m.Read = true;
                 if (m.Items.All(x => x.Claimed) && (m.GoldClaimed || (m.Gold <= 0 && m.Cera <= 0))) m.Claimed = true;
                 claimed.Add((m.Id, cid));
             }
-            if (claimed.Count > 0) SaveMailboxState(st);
         }
-        finally { _auctionLock.Release(); }
+        finally
+        {
+            try { if (changed) SaveMailboxState(st); }
+            finally { _auctionLock.Release(); }
+        }
         RefreshAuctionSelected(s, after);
         // op95 ACK：U8(1) + U32 已领数 + 每项 U64 MailId + U64 ClaimId + U32(0)
         var ack = new List<byte> { 1 };
@@ -8540,7 +8554,7 @@ public sealed partial class GameServer
         var st2 = await EnsureAuctionStateAsync();
         List<AuctionMail> list;
         await _auctionLock.WaitAsync();
-        try { list = st2.Mails.Where(m => m.ToCharId == charId && m.ExpiresAt > now).OrderByDescending(m => m.CreatedAt).Take(50).ToList(); }
+        try { list = st2.Mails.Where(m => MailFor(m,charId,s.Account,now)).OrderByDescending(m => m.CreatedAt).Take(50).ToList(); }
         finally { _auctionLock.Release(); }
         await SendAsync(stream, s, 0, 97, BuildMailboxList97(list, now), "mailbox-list97");
         await SendMailboxAlarmAsync(stream, s, list.Count(m => !m.Read));
@@ -8549,7 +8563,7 @@ public sealed partial class GameServer
         // backpack (op95 sent only ACK+op97+op99, no op13/op14), so the extracted item
         // took a long time to appear. Send the op13 inventory refresh immediately
         // when anything was claimed, same helper the sell handler uses.
-        if (claimed.Count > 0)
+        if (changed)
         {
             await SendItemMain13Async(stream, s);
             await SendJadesAsync(stream,s);
@@ -8585,7 +8599,7 @@ public sealed partial class GameServer
         {
             foreach (ulong id in ids)
             {
-                var m = st.Mails.FirstOrDefault(x => x.ToCharId == charId && x.Id == id && x.ExpiresAt > now);
+                var m = st.Mails.FirstOrDefault(x => x.Id == id && MailFor(x,charId,s.Account,now));
                 if (m == null) continue;
                 if (state == 0)
                 {
@@ -8609,7 +8623,7 @@ public sealed partial class GameServer
         var st2 = await EnsureAuctionStateAsync();
         List<AuctionMail> list;
         await _auctionLock.WaitAsync();
-        try { list = st2.Mails.Where(m => m.ToCharId == charId && m.ExpiresAt > now).OrderByDescending(m => m.CreatedAt).Take(50).ToList(); }
+        try { list = st2.Mails.Where(m => MailFor(m,charId,s.Account,now)).OrderByDescending(m => m.CreatedAt).Take(50).ToList(); }
         finally { _auctionLock.Release(); }
         await SendAsync(stream, s, 0, 97, BuildMailboxList97(list, now), "mailbox-list97");
         await SendMailboxAlarmAsync(stream, s, list.Count(m => !m.Read));

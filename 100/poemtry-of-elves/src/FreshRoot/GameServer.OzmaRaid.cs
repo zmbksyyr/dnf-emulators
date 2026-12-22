@@ -89,17 +89,13 @@ public sealed partial class GameServer {
     if (counts.OzmaDaily >= OzmaRun.DailyEntryCap || counts.OzmaWeekly >= OzmaRun.WeeklyClearCap) { await SendAsync(stream, s, 1, ackOp, Packets.Fail(20), "ozma-start-count667"); _log.Write($"DIAG ozma-start-count party={s.PartyId} char={p.Selected.Id} daily={counts.OzmaDaily} weekly={counts.OzmaWeekly}"); return true; }
     if (CharStore.GetInventory(p.Selected).Where(i => i.ItemId == OzmaRun.EntryCostItem).Sum(i => i.Count) < OzmaRun.EntryCostCount) { await SendAsync(stream, s, 1, ackOp, Packets.Fail(20), "ozma-start-cost667"); _log.Write($"DIAG ozma-start-cost party={s.PartyId} char={p.Selected.Id} item={OzmaRun.EntryCostItem}"); return true; }
    }
-   // One commit per member: consume the entry item + record the daily entry.
-   var rows = new CharRow[party.Length];
-   for (int i = 0; i < party.Length; i++) {
-    var paid = _store.SpendItem(party[i].Selected, OzmaRun.EntryCostItem, OzmaRun.EntryCostCount);
-    if (paid == null) { await SendAsync(stream, s, 1, ackOp, Packets.Fail(22), "ozma-start-spend667"); return true; }
-    var entered = _store.RecordOzmaEntry(paid, now, out bool granted);
-    if (entered == null || !granted) { await SendAsync(stream, s, 1, ackOp, Packets.Fail(22), "ozma-start-entry667"); return true; }
-    rows[i] = entered;
+   var rows = _store.StartRaidParty(party.Select(p => p.Selected).ToArray(), 8, now);
+   if (rows == null) {
+       await SendAsync(stream, s, 1, ackOp, Packets.Fail(22), "ozma-start-entry667");
+       return true;
    }
    var run = new OzmaRun((uint)s.Selected.Id, now);
-            run.Link.Start(party);
+            run.Link.Start(party, _parties);
    for (int i = 0; i < party.Length; i++) {
     party[i].Ozma = run;
     party[i].OzmaRewards = Array.Empty<(uint, uint)>();

@@ -51,6 +51,10 @@ public sealed partial class CharStore
         return root.ToJsonString();
     }
 
+    // Preserve ambiguous legacy records. Picking a survivor could discard sockets or stacks.
+    private static bool UniqueMedalSlots(List<MedalItem> bag)
+        => bag.Select(item => item.Slot).Distinct().Count() == bag.Count;
+
     private static int MedalFreeSlot(List<MedalItem> bag, int start, int end)
     {
         var used = bag.Where(b => b.Slot >= start && b.Slot <= end).Select(b => b.Slot).ToHashSet();
@@ -62,6 +66,7 @@ public sealed partial class CharStore
     // 失败时 bag 可能已部分修改，调用方须在副本上调用。
     public static bool TryAddMedals(List<MedalItem> bag, IEnumerable<(long Item, long Count)> grants)
     {
+        if (!UniqueMedalSlots(bag)) return false;
         foreach (var (item, count) in grants)
         {
             if (count <= 0) continue;
@@ -140,8 +145,10 @@ public sealed partial class CharStore
 
     public CharRow? MoveMedal(CharRow row, byte from, ushort source, byte to, ushort target)
     {
+        if (from == to && source == target) return null;
         var bag = GetMedals(row);
         var eq = GetEquipment(row).ToList();
+        if (!UniqueMedalSlots(bag) || eq.Count(e => e.EquipSlot == 32) > 1) return null;
         var states = GetCraftState(row);
         var worn = eq.FirstOrDefault(e => e.EquipSlot == 32);
         if (from == 38 && to == 3)
@@ -190,8 +197,10 @@ public sealed partial class CharStore
     {
         error = 0;
         if (socket >= 4 || material is < MedalDaphne.GemFirstSlot or > MedalDaphne.GemLastSlot || !MedalDaphne.IsGuardianGem(gem) || !MedalDaphne.IsMedal(medal)) return null;
-        if (!GetEquipment(row).Any(e => e.EquipSlot == 32 && e.ItemId == medal)) return null;
+        var equipped = GetEquipment(row).Where(e => e.EquipSlot == 32).ToArray();
+        if (equipped.Length != 1 || equipped[0].ItemId != medal) return null;
         var bag = GetMedals(row);
+        if (!UniqueMedalSlots(bag)) return null;
         var source = bag.FirstOrDefault(i => i.Slot == material && i.Item == gem && i.Count > 0);
         if (source == null) return null;
         var states = GetCraftState(row);

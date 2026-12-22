@@ -40,6 +40,7 @@
 <ItemGroup><EmbeddedResource Include="guild-workshop.json.gz" /></ItemGroup>
   <ItemGroup><EmbeddedResource Include="awakening-sp-discounts.json" /></ItemGroup>
   <ItemGroup><EmbeddedResource Include="season-events.json;destiny-grids.json" /></ItemGroup>
+  <ItemGroup><EmbeddedResource Include="skin-catalog.json.gz" /></ItemGroup>
 </Project>
 
 

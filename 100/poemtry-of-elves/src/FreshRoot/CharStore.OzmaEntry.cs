@@ -8,6 +8,10 @@ public sealed partial class CharStore {
  // Returns the saved row, or null when the character lacks the item or the
  // save lost the optimistic-concurrency race.
  public CharRow SpendItem(CharRow expected, long itemId, long count) {
+  var plan = PlanSpendItem(expected, itemId, count);
+  return plan == null ? null : CommitCharacterState(expected, plan);
+ }
+ private static string PlanSpendItem(CharRow expected, long itemId, long count) {
   var inv = GetInventory(expected);
   if (inv.Where(i => i.ItemId == itemId).Sum(i => i.Count) < count) return null;
   long left = count;
@@ -18,7 +22,7 @@ public sealed partial class CharStore {
    left -= take;
    if (left == 0) break;
   }
-  return CommitCharacterState(expected, WithInventory(expected.StateJson, inv));
+  return WithInventory(expected.StateJson, inv);
  }
  // Ozma raid entry: daily entry +1 (cap 1/day, wiki). Returns the saved row,
  // or null when the save lost the race; granted=false means the daily entry
@@ -26,12 +30,17 @@ public sealed partial class CharStore {
  public CharRow RecordOzmaEntry(CharRow expected, DateTimeOffset now, out bool granted) {
   granted = false;
   if (expected == null) return null;
+  var plan = PlanOzmaEntry(expected, now);
+  if (plan == null) return expected;
+  granted = true;
+  return CommitCharacterState(expected, plan);
+ }
+ private static string PlanOzmaEntry(CharRow expected, DateTimeOffset now) {
   string state = NormalizeDungeonCountsState(expected.StateJson, now, out var counts);
-  if (counts.OzmaDaily >= OzmaRun.DailyEntryCap) return expected;
+  if (counts.OzmaDaily >= OzmaRun.DailyEntryCap) return null;
   var root = JsonNode.Parse(state)!.AsObject();
   root["ozma_daily"] = counts.OzmaDaily + 1;
-  granted = true;
-  return CommitCharacterState(expected, root.ToJsonString());
+  return root.ToJsonString();
  }
  // Ozma full-raid clear: weekly clear +1 (cap 2/week, ozma.etc WEEKLY CLEAR
  // COUNT). Returns the saved row, or null when the save lost the race;

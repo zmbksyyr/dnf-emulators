@@ -50,6 +50,15 @@ public sealed partial class CharStore
         if(moveDurBagToKey)state=WithDurability(state,key,bagDur);
         if(moveDurKeyToBag)state=WithDurability(state,bag,wornDur);
         state=MoveCraftRecords(state,bag,key,true);
+        var incoming=equipment.FirstOrDefault(x=>x.EquipSlot==worn).ItemId;
+        var outgoing=GetEquipment(expected).FirstOrDefault(x=>x.EquipSlot==worn).ItemId;
+        if(AmalgamationCN.NeedsBinding(incoming) || AmalgamationCN.NeedsBinding(outgoing))
+        {
+            var root=System.Text.Json.Nodes.JsonNode.Parse(state).AsObject();
+            if(AmalgamationCN.NeedsBinding(incoming) && !MarkWornBinding(root,key,incoming) ||
+               AmalgamationCN.NeedsBinding(outgoing) && !MarkWornBinding(root,bag,outgoing))return null;
+            state=root.ToJsonString();
+        }
         return CommitCharacterState(expected,state);
     }
 }
