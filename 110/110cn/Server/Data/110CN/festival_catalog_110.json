@@ -4,15 +4,15 @@
   "description": "110CN 春节活动开关总表(N108)、春节大礼包与多买多送白名单(C510)、收集箱启用清单与本地测试指令开关热配表。",
   "enabledEvents": [
     {
-      "eventId": 2666,
-      "code": "festival_dusky_island_110",
-      "name": "抵御毁灭之幽暗",
-      "enabled": true
-    },
-    {
       "eventId": 2599,
       "code": "festival_midsummer_lottery_110",
       "name": "110CN 节日/仲夏派对抽奖活动",
+      "enabled": true
+    },
+    {
+      "eventId": 2666,
+      "code": "festival_dusky_island_110",
+      "name": "抵御毁灭之幽暗",
       "enabled": true
     },
     {
