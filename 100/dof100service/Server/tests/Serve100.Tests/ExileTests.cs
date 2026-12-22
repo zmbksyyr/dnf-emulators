@@ -10,6 +10,7 @@ internal static class ExileTests
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
         foreach(var test in ExileReconnectTests.Cases())yield return test;
+        foreach(var test in LocalSemiRaidRetryTests.Cases())yield return test;
         foreach(var test in ExileRuneTests.Cases())yield return test;
         yield return("Exile live deadline rejects stale timer and late clear and permits Loading return",Deadline);
         yield return("Exile full bag mails one frozen combined roll, without repeating the weekly reward",Mail);

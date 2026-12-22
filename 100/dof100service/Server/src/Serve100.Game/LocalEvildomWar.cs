@@ -35,6 +35,9 @@ public sealed record LocalEvildomWarState(Guid Owner,long Epoch,ushort Character
     LocalEvildomWarPhase Phase,ImmutableArray<LocalEvildomWarNode> Nodes) : IModuleState
 {
     public Guid Challenge {get;init;}
+    // Frozen when the entry is charged. A party that loses all other
+    // members must not turn into an eligible solo disconnect.
+    public bool SoloAdmission {get;init;}
     public long StartedAtUnixMilliseconds {get;init;}
     public Guid ActiveRun {get;init;}
     public uint ActiveDungeon {get;init;}
@@ -60,7 +63,7 @@ public sealed record LocalEvildomWarState(Guid Owner,long Epoch,ushort Character
 }
 
 public sealed record LocalEvildomWarCreateCommand(ushort Mode,byte Capacity) : SessionCommand;
-public sealed record LocalEvildomWarStartCommand : SessionCommand;
+public sealed record LocalEvildomWarStartCommand(bool Solo=true) : SessionCommand;
 /// <summary>队员随队长开始：场次、节点和开始时间取自队长。Commit=false 只检查能否开始。</summary>
 public sealed record LocalEvildomWarJoinCommand(LocalEvildomWarState Leader,bool Commit) : SessionCommand;
 /// <summary>队员跟随队长进入节点图。</summary>
@@ -104,7 +107,7 @@ public sealed record LocalEvildomWarOutcome(LocalAccountSnapshot Account,string 
 
 /// <summary>
 /// 魔界大战会话状态。每个节点都是一次普通副本（沿用普通 C37/C45/C39/C117/C46/C72），
-/// 这里只负责队伍、开始、节点选择/入场、节点清除记录，以及最终图结算时按 PVF 奖励表发一次奖励。不跨断线保存。
+/// 负责队伍、开始、节点选择/入场、节点清除记录和最终结算。断线交接由 LocalSemiRaidCheckpoint 保存。
 /// </summary>
 public sealed class LocalEvildomWarExecutor(LocalEvildomWarRules? rules,ICommandExecutor inner,Func<DateTimeOffset>? clock=null,
     Func<uint>? random=null,ILocalAssetsStore? store=null,ILocalItemTemplates? templates=null) : ICommandExecutor
@@ -172,7 +175,7 @@ public sealed class LocalEvildomWarExecutor(LocalEvildomWarRules? rules,ICommand
                 if(store is not null)party=party with {Counts=LocalEvildomWarAdmission.Read(await Assets(),now)};
                 return Done("Created",party);
             }
-            case LocalEvildomWarStartCommand:
+            case LocalEvildomWarStartCommand start:
             {
                 if(!current)return Reject("NoParty");
                 if(state!.Phase!=LocalEvildomWarPhase.Recruiting)
@@ -189,7 +192,7 @@ public sealed class LocalEvildomWarExecutor(LocalEvildomWarRules? rules,ICommand
                 // 隐藏图按万分率整局只抽一次，继承被替换节点的任务，保留五个位置。重新开局一定从原图集抽。
                 int hidden=mode.HiddenRate>0&&_random()%10000<mode.HiddenRate?1+(int)(_random()%4):-1;
                 var nodes=mode.Nodes.Select((map,i)=>new LocalEvildomWarNode(i==hidden?mode.Hidden.Id:map.Id,i==0?(byte)4:kinds[i-1])).ToImmutableArray();
-                var started=state with {Phase=LocalEvildomWarPhase.Countdown,Nodes=nodes,Challenge=Guid.NewGuid(),
+                var started=state with {SoloAdmission=start.Solo,Phase=LocalEvildomWarPhase.Countdown,Nodes=nodes,Challenge=Guid.NewGuid(),
                     StartedAtUnixMilliseconds=now.ToUnixTimeMilliseconds(),ActiveRun=Guid.Empty,ActiveDungeon=0,ClearMilliseconds=0};
                 return store is null?Done("Started",started):await Commit(started);
             }
@@ -208,7 +211,7 @@ public sealed class LocalEvildomWarExecutor(LocalEvildomWarRules? rules,ICommand
                 }
                 if(join.Leader.Challenge==Guid.Empty||join.Leader.Phase is not (LocalEvildomWarPhase.Countdown or LocalEvildomWarPhase.Running))
                     return Reject("Challenge");
-                var joined=join.Leader with {Owner=account.OwnerGuid,Epoch=account.Epoch,CharacterId=character.Id,
+                var joined=join.Leader with {SoloAdmission=false,Owner=account.OwnerGuid,Epoch=account.Epoch,CharacterId=character.Id,
                     Generation=channel.SelectionGeneration,ActiveRun=Guid.Empty,ActiveDungeon=0};
                 return store is null?Done("Started",joined):await Commit(joined);
             }

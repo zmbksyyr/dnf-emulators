@@ -6,7 +6,7 @@ namespace Serve100.Host;
 // One cancellable clock per admitted local game connection. It submits through
 // the existing session queue and never owns or mutates a gameplay snapshot.
 public sealed class LocalDeathLifecycle(IConnectionLifecycle inner,ILocalOculusCatalog? oculus=null,TimeProvider? timeProvider=null,
-    ILocalDungeonDropCatalog? dropSource=null,Func<LocalBlackCrowRules?>? blackCrow=null) : IConnectionLifecycle
+    ILocalDungeonDropCatalog? dropSource=null,Func<LocalBlackCrowRules?>? blackCrow=null,LocalSemiRaidReconnect? reconnect=null) : IConnectionLifecycle
 {
     private readonly TimeProvider _time=timeProvider??TimeProvider.System;
     private sealed record Clock(CancellationTokenSource Cancellation,Task Task);
@@ -44,6 +44,12 @@ public sealed class LocalDeathLifecycle(IConnectionLifecycle inner,ILocalOculusC
         {
             while(await timer.WaitForNextTickAsync(token))
             {
+                if(reconnect?.Due(context.Session.Id)==true)
+                {
+                    await LocalRevivalModule.ProjectionGate.WaitAsync(token);
+                    try{await reconnect.PulseAsync(context,token);}
+                    finally{LocalRevivalModule.ProjectionGate.Release();}
+                }
                 var snapshot=context.Session.Snapshot;
                 if(snapshot.Get<LocalRaidState>() is {Finished:true,ValidOzma:true})
                     await LocalRaidAuctionModule.PulseAsync(context,token);

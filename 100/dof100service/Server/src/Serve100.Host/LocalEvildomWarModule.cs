@@ -213,7 +213,7 @@ public static class LocalEvildomWarModule
                 await Reply(context,packet,LocalEvildomWarPackets.StartOpcode,LocalEvildomWarPackets.Rejected(),token);
                 return new("LocalEvildomWarStartRejected","Party");
             }
-            var result=await context.Session.SubmitAsync(new LocalEvildomWarStartCommand(),token);
+            var result=await context.Session.SubmitAsync(new LocalEvildomWarStartCommand(Solo:mates.Count==0),token);
             var outcome=result.Outcome as LocalEvildomWarOutcome??throw new ProtocolException("Evildom owner returned an unexpected result");
             if(!outcome.Accepted||outcome.State is not {} state)
             {
@@ -399,7 +399,7 @@ public static class LocalEvildomWarModule
         =>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,opcode,packet.Sequence,body),token);
     private static ValueTask Notify(RouteContext context,WirePacket packet,LocalEvildomWarState state,CancellationToken token)
         =>Notice(context,packet,LocalEvildomWarPackets.SnapshotOpcode,Snapshot(state,DateTimeOffset.UtcNow),token);
-    private static ValueTask Counts(RouteContext context,WirePacket packet,LocalEvildomWarCounts counts,CancellationToken token)
+    internal static ValueTask Counts(RouteContext context,WirePacket packet,LocalEvildomWarCounts counts,CancellationToken token)
         =>Notice(context,packet,LocalEvildomWarPackets.RemainingOpcode,
             LocalEvildomWarPackets.Remaining(LocalEvildomWarRules.CountDungeon,counts.Daily,counts.Weekly),token);
 }

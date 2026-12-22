@@ -29,6 +29,9 @@ public static class LocalExileCatalog
             var maps=resources.ReadIndex("map",budget);
             var monsters=resources.ReadIndex("monster",budget);
             string rules=resources.ReadText(RulesPath,budget);
+            // A missing optional retry ticket must not disable the dungeon.
+            try{items?.Prepare([LocalSemiRaidRetryCommand.ExileTicket]);}
+            catch(Exception e) when(e is InvalidDataException or KeyNotFoundException or FileNotFoundException){}
             var modes=ImmutableDictionary.CreateBuilder<ushort,LocalExileMode>();
             foreach(var group in Groups)
             {

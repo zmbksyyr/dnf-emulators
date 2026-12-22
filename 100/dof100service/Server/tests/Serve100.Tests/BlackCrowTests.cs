@@ -20,7 +20,7 @@ internal static class BlackCrowTests
         yield return("BlackCrow expiry owns the current run only, including parked and loading",Expiry);
         yield return("BlackCrow live APC target, cooldown and Fosha one-shot reset",Helpers);
         yield return("BlackCrow weekly cards and admission commit to independent SQLite receipts",Ledger);
-        yield return("BlackCrow C44 and C507 consume exact PVF tickets and refresh shared entry and card panels once",Tickets);
+        yield return("BlackCrow C507 actions 282 283 198 consume exact PVF tickets; C44 and foreign actions pass through",Tickets);
         yield return("BlackCrow full inventory mails the frozen grants instead of dropping or duplicating them",Mail);
     }
 
@@ -368,7 +368,7 @@ internal static class BlackCrowTests
             Path.Combine(Program.Root,"Data/Pvf/Script.pvf"),Path.Combine(Program.Root,"Data/Pvf/Client100Profile.json"));
         var templates=new Serve100.Infrastructure.Resources.LocalPvfItemTemplates(resources);
         var rules=Serve100.Infrastructure.Resources.LocalBlackCrowCatalog.Load(resources,templates)!;
-        foreach(var (ticket,opcode) in new (uint,ushort)[]{(10319668,44),(10319669,44),(490709260,44),(490709260,507)})
+        foreach(var (ticket,action) in new (uint,uint)[]{(10319668,282),(10319669,283),(490709260,198)})
         {
             var f=await QuestCinematicTests.Fixture.Create("crow-ticket");
             var now=DateTimeOffset.UtcNow;
@@ -383,7 +383,7 @@ internal static class BlackCrowTests
             using(var write=await f.Store.PrepareGameplayChangeAsync(f.Account,f.Assets,f.Account.Selected!,plan,default))
             {write.Commit();f.Account=write.ProposedAccount;f.Assets=write.ProposedAssets;}
             var slot=f.Assets.Items.Single(i=>i.Template.TemplateId==ticket).Slot;
-            var request=new LocalBlackCrowTicketCommand(88,slot,ticket,123);
+            var request=new LocalBlackCrowTicketCommand(88,slot,action);
             if(ticket!=10319668)
                 Check.Throws<InvalidDataException>(()=>LocalBlackCrowCounts.PlanTicket(f.Account,f.Assets,request,now));
             var card=LocalBlackCrowCounts.PlanClear(rules.Cards[0],f.Account,f.Assets,key,templates,()=>0,now)!.Value;
@@ -395,27 +395,30 @@ internal static class BlackCrowTests
             var context=new RouteContext(owner,(raw,_)=>{
                 frames.Add(PacketCodec.Decode(raw,TransportKind.Game,PacketDirection.ServerToClient));return ValueTask.CompletedTask;
             },(_,_)=>ValueTask.CompletedTask){ChannelId=LocalBlackCrowModule.ChannelId};
-            var route=new RouteKey(TransportKind.Game,PacketDirection.ClientToServer,1,opcode);
-            var registry=new RouteRegistry(LocalBlackCrowModule.Routes([new(route,new Other())],()=>rules));
+            var route=new RouteKey(TransportKind.Game,PacketDirection.ClientToServer,1,507);
+            var potion=new RouteKey(TransportKind.Game,PacketDirection.ClientToServer,1,44);
+            var registry=new RouteRegistry(LocalBlackCrowModule.Routes([new(route,new Other()),new(potion,new Other())],()=>rules));
+            Check.True(registry.TryGet(potion,out var ordinary)&&ordinary is Other);
             Check.True(registry.TryGet(route,out var handler));
-            async Task<RouteResult> Use(uint item,ushort position)
+            async Task<RouteResult> Use(uint tag,ushort position)
             {
                 frames.Clear();
-                var body=opcode==507?new PacketWriter(19).U16(position).U8(0).U32(0).U32(item==ticket?198u:101u).U32(0).U32(0).Bytes()
-                    :new PacketWriter(16).U16(position).U8(0).U32(123).U32(item).U32(0).U8(0).Bytes();
-                var raw=PacketCodec.EncodeGame(PacketDirection.ClientToServer,1,opcode,88,body);
+                var body=new PacketWriter(19).U16(position).U8(0).U32(0).U32(tag).U32(0).U32(0).Bytes();
+                var raw=PacketCodec.EncodeGame(PacketDirection.ClientToServer,1,507,88,body);
                 return await handler.HandleAsync(PacketCodec.Decode(raw,TransportKind.Game,PacketDirection.ClientToServer),context,default);
             }
-            Check.Equal("Other",(await Use(101,slot)).Outcome);
-            Check.Equal(opcode==507?"Other":"LocalBlackCrowTicketRejected",(await Use(ticket,(ushort)(slot+1))).Outcome);
-            Check.Equal("LocalBlackCrowTicketRestored",(await Use(ticket,slot)).Outcome);
-            Check.Equal($"{opcode},13,537,537,537,537,1734",string.Join(',',frames.Select(p=>p.Opcode)));
+            foreach(uint other in new uint[]{196,199,263,264})Check.Equal("Other",(await Use(other,slot)).Outcome);
+            Check.Equal("LocalBlackCrowTicketRejected",(await Use(action==282?283u:282u,slot)).Outcome);
+            Check.Equal(action==198?"Other":"LocalBlackCrowTicketRejected",(await Use(action,(ushort)(slot+1))).Outcome);
+            Check.Equal("LocalBlackCrowTicketRestored",(await Use(action,slot)).Outcome);
+            Check.Equal("507,13,537,537,537,537,1734",string.Join(',',frames.Select(p=>p.Opcode)));
+            Check.Bytes(LocalQuestTicketPackets.Accepted(new(slot,0,0,action,0,0)),frames[0].Body);
             var saved=await f.Store.ReadAssetsAsync(owner.Snapshot.Get<LocalAccountSnapshot>()!,default);
             Check.Equal(quantity-1,saved.Items.SingleOrDefault(i=>i.Template.TemplateId==ticket)?.Count??0);
             var actual=LocalBlackCrowCounts.Read(saved,now);
             Check.Equal(ticket switch {10319668=>new LocalBlackCrowCounts(1,2,0),10319669=>new(1,2,1),_=>new(0,1,1)},actual);
             Check.Bytes(LocalDungeonSpecialRewardPackets.Remaining(LocalBlackCrowCounts.Dungeons.Select(d=>(d,actual.RewardRemaining)).ToArray()),frames[^1].Body);
-            Check.Equal("Replay",(await Use(ticket,slot)).Detail);
+            Check.Equal("Replay",(await Use(action,slot)).Detail);
             Check.True(LocalBlackCrowCounts.PlanClear(rules.Cards[0],owner.Snapshot.Get<LocalAccountSnapshot>()!,saved,key,templates,()=>0,now) is null);
         }
     }

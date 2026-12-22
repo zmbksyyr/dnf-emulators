@@ -57,7 +57,7 @@ public sealed partial class LocalPvfItemTemplates : ILocalItemTemplates, ILocalM
                 ||definition.Contains("`[event action]`",StringComparison.Ordinal));
             // Retry tickets expire at the weekly reset. Do not reuse the ordinary
             // template cache entry that omitted their deletion calendar.
-            bool retry=!equipment&&(LocalBlackCrowCounts.Handles(id)||id==LocalEvildomWarAdmission.Ticket);
+            bool retry=!equipment&&(LocalBlackCrowCounts.Handles(id)||id is LocalEvildomWarAdmission.Ticket or LocalSemiRaidRetryCommand.ExileTicket);
             var key=id.ToString(CultureInfo.InvariantCulture)+"|"+path
                 +(retry?"|semi-raid-retry-v1":eventConsumable?"|event-use-v1":!equipment&&id is 6500 or 6501?"|finish-potion-v1":
                     !equipment&&id is 3243 or 3244?"|upgrade-return-v1":"");

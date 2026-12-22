@@ -3,6 +3,7 @@ using System.Collections.Immutable;
 using Microsoft.Extensions.Logging.Abstractions;
 using Serve100.Game;
 using Serve100.Host;
+using Serve100.Infrastructure.Resources;
 using Serve100.Infrastructure.Storage;
 using Serve100.Protocol;
 
@@ -14,6 +15,7 @@ internal static class ExileReconnectTests
     {
         yield return("Exile reconnect keeps paid progress without replaying the room, party or fee",()=>Reconnect(6));
         yield return("Exile reconnect rejects an admission restored by a ticket",()=>Reconnect(2));
+        yield return("SemiRaid reconnect across service restart restores War nodes and Crow maze, then compensates once",WarAndCrow);
     }
     private sealed class Ready:ILocalCharacterTemplates
     {
@@ -42,7 +44,7 @@ internal static class ExileReconnectTests
         var store=new SqliteStateStore(Path.Combine(Program.Work,"exile-reconnect-"+Guid.NewGuid().ToString("N")+".sqlite"));
         await store.InitializeLocalEntryAsync(default);
         var now=new DateTimeOffset(2026,12,24,12,0,0,TimeSpan.FromHours(8));
-        var cache=new LocalExileReconnect(()=>now);
+        var cache=new LocalSemiRaidReconnect(store,()=>now);
         var lifecycle=cache.Wrap(new Release(store));
         var sync=new WirePacket(TransportKind.Game,PacketDirection.ClientToServer,1,120,3,false,[],[]);
         var frames=new List<ushort>();
@@ -61,7 +63,7 @@ internal static class ExileReconnectTests
         {
             ICommandExecutor exec=new LocalEntryExecutor(store,new Ready());
             exec=new LocalExileExecutor(rules,exec,()=>now,()=>0x9E3779B9,store);
-            exec=new LocalExileReconnectExecutor(rules,store,exec,()=>now);
+            exec=new LocalSemiRaidReconnectExecutor(store,rules,null,null,exec,()=>now);
             exec=new LocalSemiRaidLobbyExecutor(store,new Towns(),exec);
             exec=new LocalDungeonSpecialRewardCountExecutor(store,new NoSpecial(),exec,exile:rules);
             return new(8,new EvildomWarTests.Seed(exec));
@@ -94,7 +96,8 @@ internal static class ExileReconnectTests
         Check.True(LocalExileReconnectCommand.CanReturn(started,now,now.AddMilliseconds(299999)));
         Check.True(!LocalExileReconnectCommand.CanReturn(started,now,now.AddSeconds(300)));
         Check.True(!LocalExileReconnectCommand.CanReturn(started,now,now.AddMilliseconds(-1)));
-        Check.True(!LocalExileReconnectCommand.CanReturn(started with {Mode=0},now,now));
+        Check.True(LocalExileReconnectCommand.CanReturn(started with {Mode=0},now,now));
+        Check.True(!LocalExileReconnectCommand.CanReturn(started with {Mode=0,SoloAdmission=false},now,now));
         Check.True(!LocalExileReconnectCommand.CanReturn(started with {Rewarded=true},now,now));
         Check.True(!LocalExileReconnectCommand.CanReturn(started with {Phase=LocalExilePhase.FinalCleared},now,now));
         Check.True(!LocalExileReconnectCommand.CanReturn(started with {Rule=new(5,30,1,2)},now,now.AddSeconds(5+LocalExileRules.CountdownSeconds)));
@@ -151,7 +154,8 @@ internal static class ExileReconnectTests
         Check.Equal(fatigue,Account(second).Selected!.Gameplay.Progression.Fatigue);
         var persisted=await store.ReadAssetsAsync(Account(second),default);
         var key=LocalExileCounts.Key(started.Challenge,DateTimeOffset.FromUnixTimeMilliseconds(started.StartedAtUnixMilliseconds));
-        Check.Equal(paid.Assets!.Receipts.Count,persisted.Receipts.Count);
+        Check.Equal(paid.Assets!.Receipts.Count+2,persisted.Receipts.Count);
+        Check.True(!LocalSemiRaidCheckpoint.Pending(Account(second),persisted,now).Any());
         Check.Equal(paid.Assets.Receipts[key].Revision,persisted.Receipts[key].Revision);
         Check.Equal(new LocalExileCounts(1,1),restored.Counts);
         Check.Equal("Entered",(await Submit(second,new LocalExileEnterCommand(next))).Status);
@@ -160,5 +164,144 @@ internal static class ExileReconnectTests
         await using var late=Owner();await Login(late);
         Check.True(!await cache.ResumeAsync(Route(late),sync,null,default));
         Check.True(late.Snapshot.Get<LocalExileState>() is null);
+    }
+
+    private static async Task WarAndCrow()
+    {
+        using var pvf=new PvfResourceProvider(Path.Combine(Program.Root,"Data/Pvf/Script.pvf"),Path.Combine(Program.Root,"Data/Pvf/Client100Profile.json"));
+        var items=new LocalPvfItemTemplates(pvf);
+        var war=LocalEvildomWarCatalog.Load(pvf,items)!;
+        var crow=LocalBlackCrowCatalog.Load(pvf,items)!;
+        var exile=LocalExileCatalog.Load(pvf,items)!;
+        foreach(uint id in new uint[]{10318001,10310974,10319668})
+            Check.True(items.Get(id) is {PvfGiftItem:true,StackLimit:1,WeeklyDeletionDay:4},"retry template "+id);
+        foreach(var (black,mode) in new (bool,ushort)[]{(false,2),(true,5),(false,1),(true,0),(false,0),(true,2),(false,6),(true,6)})
+        {
+            var db=Path.Combine(Program.Work,"semi-rejoin-"+Guid.NewGuid().ToString("N")+".sqlite");
+            var store=new SqliteStateStore(db);
+            await store.InitializeLocalEntryAsync(default);
+            var now=new DateTimeOffset(2026,12,24,12,0,0,TimeSpan.FromHours(8));
+            var hook=new LocalSemiRaidReconnect(store,()=>now,()=>crow);
+            var lifecycle=hook.Wrap(new Release(store));
+            var sync=new WirePacket(TransportKind.Game,PacketDirection.ClientToServer,1,120,3,false,[],[]);
+            var frames=new List<ushort>();
+            RouteContext Route(GameSession s)=>new(s,(bytes,_)=>{frames.Add(BinaryPrimitives.ReadUInt16LittleEndian(bytes.AsSpan(1)));return ValueTask.CompletedTask;},
+                (_,_)=>ValueTask.CompletedTask){ChannelId=black?LocalChannelCatalog.BlackCrowId:LocalChannelCatalog.EvildomWarId};
+            async Task<GameSession> Login(bool create=false)
+            {
+                ICommandExecutor exec=new LocalEntryExecutor(store,new Ready());
+                exec=new LocalEvildomWarExecutor(war,exec,()=>now,()=>0,store,items);
+                exec=new LocalBlackCrowExecutor(crow,exec,()=>now,()=>0,store,items);
+                exec=new LocalSemiRaidReconnectExecutor(store,exile,war,crow,exec,()=>now);
+                exec=new LocalSemiRaidRetryExecutor(store,items,exec,()=>now);
+                exec=new LocalSemiRaidLobbyExecutor(store,new Towns(),exec);
+                exec=new LocalDungeonSpecialRewardCountExecutor(store,new NoSpecial(),exec,blackCrow:crow);
+                var s=new GameSession(8,new EvildomWarTests.Seed(exec));
+                await lifecycle.OpenedAsync(TransportKind.Game,Route(s),default);
+                await s.SubmitAsync(new LocalLoginCommand());await s.SubmitAsync(new LocalListCommand());
+                if(create)await s.SubmitAsync(new LocalCreateCommand(0,"重连测试"));
+                await s.SubmitAsync(new LocalSelectCommand(0));
+                await s.SubmitAsync(new LocalTownSyncCommand());await s.SubmitAsync(new LocalTownSyncCommand());
+                if(create)
+                {
+                    var a=s.Snapshot.Get<LocalAccountSnapshot>()!;
+                    var assets=await store.ReadAssetsAsync(a,default);
+                    using var write=await store.PrepareGameplayChangeAsync(a,assets,a.Selected! with {Level=100},assets,default);
+                    write.Commit();
+                    await s.SubmitAsync(new EvildomWarTests.SeedCommand(write.ProposedAccount));
+                }
+                return s;
+            }
+            async Task Disconnect(GameSession owner)
+            {
+                owner.Cancel();await owner.Completion;await lifecycle.ClosedAsync(TransportKind.Game,owner);
+                store=new SqliteStateStore(db);
+                await store.InitializeLocalEntryAsync(default);
+                hook=new LocalSemiRaidReconnect(store,()=>now,()=>crow);
+                lifecycle=hook.Wrap(new Release(store));
+            }
+            await using var first=await Login(true);
+            async Task Seed(IModuleState value)=>await first.SubmitAsync(new EvildomWarTests.SeedCommand(value));
+            if(black)
+            {
+                await first.SubmitAsync(new LocalBlackCrowCreateCommand(mode));
+                var paid=(LocalBlackCrowOutcome)(await first.SubmitAsync(new LocalBlackCrowStartCommand())).Outcome!;
+                Check.Equal("Started",paid.Status);
+                var run=first.Snapshot.Get<LocalDungeonState>()!;
+                var room=run.Definition!.Rooms.First(r=>r!=run.Room);
+                await Seed(run with {Phase=LocalDungeonPhase.Ready,Room=room,Visited=run.Visited.Add((room.X,room.Y)),
+                    ClearedRooms=run.Visited,NextGroundSlot=17});
+                await Seed(paid.State! with {CoinsUsed=1,SkillResets=2,ApcUses=ImmutableDictionary<uint,int>.Empty.Add(paid.State!.FixApc!.Code,1)});
+            }
+            else
+            {
+                await first.SubmitAsync(new LocalEvildomWarCreateCommand(mode,war.Modes[mode].Capacity));
+                var paid=(LocalEvildomWarOutcome)(await first.SubmitAsync(new LocalEvildomWarStartCommand())).Outcome!;
+                Check.Equal("Started",paid.Status);
+                now=now.AddSeconds(7);
+                var sword=paid.State!.Nodes.Single(n=>n.Kind==2);
+                await first.SubmitAsync(new LocalEvildomWarEnterCommand(sword.Dungeon));
+                var run=first.Snapshot.Get<LocalDungeonState>()!;
+                Check.Equal(sword.Dungeon,run.Definition!.Id);
+                await Seed(run with {Phase=LocalDungeonPhase.Ready,DungeonCleared=true});
+            }
+            var fatigue=first.Snapshot.Get<LocalAccountSnapshot>()!.Selected!.Gameplay.Progression.Fatigue;
+            int gate=black?LocalBlackCrowRules.Gate:LocalEvildomWarRules.Gate;
+            var tag=$"gate={gate} mode={mode}";
+            var hold=LocalSemiRaidCheckpoint.Capture(first.Snapshot,first.Snapshot.Get<LocalAccountSnapshot>()!,gate,now);
+            Check.True(hold?.Mode==mode,"capture "+tag);
+            // Losing the other party members before the socket closes is not
+            // equivalent to starting alone, even in a currently one-seat room.
+            IModuleState solo=black?first.Snapshot.Get<LocalBlackCrowState>()!:first.Snapshot.Get<LocalEvildomWarState>()!;
+            await Seed(black?((LocalBlackCrowState)solo) with {SoloAdmission=false}
+                :((LocalEvildomWarState)solo) with {SoloAdmission=false});
+            Check.True(LocalSemiRaidCheckpoint.Capture(first.Snapshot,first.Snapshot.Get<LocalAccountSnapshot>()!,gate,now) is null);
+            await Seed(solo);
+            await Disconnect(first);
+            now=now.AddMilliseconds(299999);
+            await using var second=await Login();
+            var fresh=second.Snapshot.Get<LocalAccountSnapshot>()!;
+            var history=await store.ReadAssetsAsync(fresh,default);
+            Check.True(LocalSemiRaidCheckpoint.Pending(fresh,history,now).Any(h=>h.Key==hold!.Key),"pending "+tag);
+            Check.True(await hook.ResumeAsync(Route(second),sync,null,default),"resume "+tag+" level="+fresh.Selected!.Level);
+            Check.True(frames.Take(3).SequenceEqual(new ushort[]{23,24,9}));
+            Check.Equal(fatigue,second.Snapshot.Get<LocalAccountSnapshot>()!.Selected!.Gameplay.Progression.Fatigue);
+            if(black)
+            {
+                var before=first.Snapshot.Get<LocalBlackCrowState>()!;
+                var b=second.Snapshot.Get<LocalBlackCrowState>()!;
+                Check.Equal(before.Challenge,b.Challenge);Check.Equal(before.FixApc!,b.FixApc!);
+                Check.Equal(1,b.ApcUses[b.FixApc!.Code]);Check.Equal(1,b.CoinsUsed);Check.Equal(2,b.SkillResets);
+                Check.True(new ushort[]{2002,2003,2004,2005,537}.All(frames.Contains),string.Join(",",frames));
+                var prior=first.Snapshot.Get<LocalDungeonState>()!;
+                Check.Equal("Resumed",((LocalBlackCrowOutcome)(await second.SubmitAsync(new LocalBlackCrowResumeCommand())).Outcome!).Status);
+                var current=second.Snapshot.Get<LocalDungeonState>()!;
+                Check.True(current.RunId!=prior.RunId&&current.Room==prior.Room&&current.Seed==prior.Seed);
+                Check.True(current.ClearedRooms.SetEquals(prior.ClearedRooms)&&current.NextGroundSlot==17);
+            }
+            else
+            {
+                var before=first.Snapshot.Get<LocalEvildomWarState>()!;
+                var w=second.Snapshot.Get<LocalEvildomWarState>()!;
+                Check.Equal(before.Challenge,w.Challenge);Check.Equal(before.StartedAtUnixMilliseconds,w.StartedAtUnixMilliseconds);
+                Check.True(w.Nodes.Select(n=>n with {Cleared=false}).SequenceEqual(before.Nodes)&&w.Nodes.Single(n=>n.Kind==2).Cleared);
+                Check.True(frames.Contains(1659)&&frames.Contains(537)&&!w.FinalOpen&&w.DamageBuffPercent==w.SwordRate);
+            }
+            await Disconnect(second);
+            now=now.AddSeconds(299);
+            await using var last=await Login();
+            var town=Route(last) with {ChannelId=19};
+            Check.True(!await hook.ResumeAsync(town,sync,null,default)&&!hook.Due(last.Id));
+            now=now.AddSeconds(1);
+            Check.True(hook.Due(last.Id));
+            frames.Clear();await hook.PulseAsync(town,default);
+            Check.True(!hook.Due(last.Id)&&frames.Contains(13),string.Join(",",frames));
+            await hook.PulseAsync(town,default);
+            var ledger=await store.ReadAssetsAsync(last.Snapshot.Get<LocalAccountSnapshot>()!,default);
+            Check.Equal(1,ledger.Receipts.Keys.Count(k=>k.StartsWith("semiraid-retry:",StringComparison.Ordinal)));
+            Check.Equal(1,frames.Count(op=>op==13));
+            Check.True(!await hook.ResumeAsync(Route(last),sync,null,default));
+            await Disconnect(last);
+        }
     }
 }

@@ -52,22 +52,22 @@ public static class LocalSemiRaidLobbyModule
         _=>null
     };
     public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> inner,
-        LocalPartyWorld? world=null,LocalExileReconnect? reconnect=null)
+        LocalPartyWorld? world=null,LocalSemiRaidReconnect? reconnect=null)
     {
         foreach(var route in inner)
             yield return route.Key is {Transport:TransportKind.Game,Direction:PacketDirection.ClientToServer,Class:1,Opcode:120 or 143}
                 ?new(route.Key,new Login(route.Value,world,reconnect)):route;
     }
-    private sealed class Login(IFrameHandler inner,LocalPartyWorld? world,LocalExileReconnect? reconnect):IFrameHandler,IBodyProbe
+    private sealed class Login(IFrameHandler inner,LocalPartyWorld? world,LocalSemiRaidReconnect? reconnect):IFrameHandler,IBodyProbe
     {
         public bool Accepts(WirePacket packet)=>inner is not IBodyProbe probe||probe.Accepts(packet);
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
             var result=await inner.HandleAsync(packet,context,token);
-            if(result.Outcome!="LocalEntryTownReady"||Recruiting(context.ChannelId) is not {} point
+            if(result.Outcome!="LocalEntryTownReady"
                 ||context.Session.Snapshot.Get<LocalAccountSnapshot>() is not {Selected:{} character} account)return result;
-            if(context.ChannelId==LocalChannelCatalog.ExileId&&reconnect is not null
-                &&await reconnect.ResumeAsync(context,packet,world,token))return result;
+            if(reconnect is not null&&await reconnect.ResumeAsync(context,packet,world,token))return result;
+            if(Recruiting(context.ChannelId) is not {} point)return result;
             var owner=context.Session;
             var target=new LocalGmSelection(owner.Id,account.Account,character.Id,account.Epoch,
                 owner.Snapshot.Get<LocalChannelState>()?.SelectionGeneration);

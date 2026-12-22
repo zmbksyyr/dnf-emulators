@@ -50,6 +50,9 @@ public sealed record LocalExileState(Guid Owner,long Epoch,ushort CharacterId,lo
     LocalExilePhase Phase,ImmutableArray<LocalExileNode> Nodes) : IModuleState
 {
     public Guid Challenge {get;init;}
+    // Frozen when the entry is charged. A party that loses all other
+    // members must not turn into an eligible solo disconnect.
+    public bool SoloAdmission {get;init;}
     public required LocalExileEntryRule Rule {get;init;}
     public LocalExileCounts Counts {get;init;}
     // N1948 carries the native per-node flags. Never turn these into permanent
@@ -86,7 +89,7 @@ public sealed record LocalExileState(Guid Owner,long Epoch,ushort CharacterId,lo
 }
 
 public sealed record LocalExileCreateCommand(ushort Mode,byte Capacity) : SessionCommand;
-public sealed record LocalExileStartCommand : SessionCommand;
+public sealed record LocalExileStartCommand(bool Solo=true) : SessionCommand;
 /// <summary>队员随队长开始：场次、节点和开始时间取自队长，疲劳和次数仍按自己的角色扣。Commit=false 只检查能否开始。</summary>
 public sealed record LocalExileJoinCommand(LocalExileState Leader,bool Commit) : SessionCommand;
 /// <summary>队员跟随队长进入节点图。</summary>
@@ -178,7 +181,7 @@ public sealed class LocalExileExecutor(LocalExileRules? rules,ICommandExecutor i
                 return Done("Created",new LocalExileState(account.OwnerGuid,account.Epoch,character.Id,
                     channel.SelectionGeneration,create.Mode,LocalExilePhase.Recruiting,nodes){Rule=mode.Entry,Counts=counts});
             }
-            case LocalExileStartCommand:
+            case LocalExileStartCommand start:
             {
                 if(!current)return Reject("NoParty");
                 if(state!.Phase!=LocalExilePhase.Recruiting)
@@ -193,7 +196,7 @@ public sealed class LocalExileExecutor(LocalExileRules? rules,ICommandExecutor i
                 }
                 int at=0;
                 var nodes=state.Nodes.Select(n=>n.Kind==0?n with {Role=roles[at++],Cleared=false}:n with {Role=0,Cleared=false}).ToImmutableArray();
-                var started=state with {Phase=LocalExilePhase.Countdown,Nodes=nodes,Challenge=Guid.NewGuid(),ClearMilliseconds=0,Rewarded=false,Rewards=[],
+                var started=state with {SoloAdmission=start.Solo,Phase=LocalExilePhase.Countdown,Nodes=nodes,Challenge=Guid.NewGuid(),ClearMilliseconds=0,Rewarded=false,Rewards=[],
                     StartedAtUnixMilliseconds=now.ToUnixTimeMilliseconds(),ActiveRun=Guid.Empty,ActiveDungeon=0};
                 return store is null?Done("Started",started):await Admit(started);
             }
@@ -208,10 +211,10 @@ public sealed class LocalExileExecutor(LocalExileRules? rules,ICommandExecutor i
                 if(current&&join.Commit&&state!.Challenge==join.Leader.Challenge)return Done("StartReplay",state);
                 if(current&&state!.Phase is not (LocalExilePhase.Recruiting or LocalExilePhase.Failed))return Reject("ChallengeActive");
                 if(dungeon.Phase!=LocalDungeonPhase.Idle||channel is not {Kind:LocalChannelKind.Town}||character.Gameplay.Progression.Hp==0)return Reject("Scene");
-                var joined=join.Leader with {Owner=account.OwnerGuid,Epoch=account.Epoch,CharacterId=character.Id,
+                var joined=join.Leader with {SoloAdmission=false,Owner=account.OwnerGuid,Epoch=account.Epoch,CharacterId=character.Id,
                     Generation=channel.SelectionGeneration,ActiveRun=Guid.Empty,ActiveDungeon=0,Rewarded=false,Rewards=[]};
                 if(!join.Commit)
-                    return (store is null?null:Refusal(await Assets(),joined.Rule))is {} refusal?Reject(refusal):Done("Ready",state??joined with {Phase=LocalExilePhase.Recruiting});
+                    return (store is null?null:Refusal(await Assets(),joined))is {} refusal?Reject(refusal):Done("Ready",state??joined with {Phase=LocalExilePhase.Recruiting});
                 return store is null?Done("Started",joined):await Admit(joined);
             }
             case LocalExileTickCommand tick:
@@ -283,11 +286,14 @@ public sealed class LocalExileExecutor(LocalExileRules? rules,ICommandExecutor i
             var entry=new LocalDungeonOutcome(LocalDungeonStatus.EntryStarted,account,run,true){ActorSpace=party is null?actors.Next:null};
             return Done("Entered",before with {ActiveRun=run.RunId,ActiveDungeon=definition.Id},entry);
         }
-        string? Refusal(LocalAssetsSnapshot assets,LocalExileEntryRule rule)
+        bool Prepaid(LocalAssetsSnapshot assets,LocalExileState candidate)=>candidate.SoloAdmission&&LocalExileCounts.Read(assets,now).DailyUsed==0
+            &&LocalSemiRaidRetryCommand.Prepaid(assets,LocalExileRules.Gate,candidate.Mode,now);
+        string? Refusal(LocalAssetsSnapshot assets,LocalExileState candidate)
         {
+            var rule=candidate.Rule;
             var counts=LocalExileCounts.Read(assets,now);
             return counts.DailyUsed>=rule.Daily?"DailyLimit":counts.WeeklyUsed>=rule.Weekly?"WeeklyLimit"
-                :LocalProgressionRules.RefreshFatigue(character.Gameplay.Progression,now).Fatigue<rule.Fatigue?"Fatigue":null;
+                :!Prepaid(assets,candidate)&&LocalProgressionRules.RefreshFatigue(character.Gameplay.Progression,now).Fatigue<rule.Fatigue?"Fatigue":null;
         }
         async ValueTask<LocalAssetsSnapshot> Assets()
             =>snapshot.Get<LocalAssetsSnapshot>() is {} held&&held.Current(account)?held:await store!.ReadAssetsAsync(account,token);
@@ -320,12 +326,12 @@ public sealed class LocalExileExecutor(LocalExileRules? rules,ICommandExecutor i
         async ValueTask<CommandEffect> Admit(LocalExileState started)
         {
             var assets=await Assets();
-            if(Refusal(assets,started.Rule) is {} refusal)return Reject(refusal);
+            if(Refusal(assets,started) is {} refusal)return Reject(refusal);
             var progress=LocalProgressionRules.RefreshFatigue(character.Gameplay.Progression,now);
             try
             {
                 var charged=character with {Revision=checked(character.Revision+1),Gameplay=character.Gameplay with
-                    {Progression=LocalProgressionRules.ChargeFatigue(progress,now,true,cost:started.Rule.Fatigue)}};
+                    {Progression=Prepaid(assets,started)?progress:LocalProgressionRules.ChargeFatigue(progress,now,true,cost:started.Rule.Fatigue)}};
                 var planned=LocalAssetMutations.PlanChange(account,assets,[],[],new(),
                     new(LocalExileCounts.Key(started.Challenge,now),$"mode={started.Mode}","admitted"),charged);
                 var write=await store!.PrepareGameplayChangeAsync(account,assets,charged,planned,token);

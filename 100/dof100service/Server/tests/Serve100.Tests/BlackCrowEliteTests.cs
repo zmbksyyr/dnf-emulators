@@ -1,6 +1,7 @@
 using System.Collections.Immutable;
 using Serve100.Game;
 using Serve100.Host;
+using Serve100.Infrastructure.Storage;
 using Serve100.Protocol;
 
 namespace Serve100.Tests;
@@ -11,6 +12,7 @@ internal static class BlackCrowEliteTests
     {
         yield return("BlackCrow elite C1810 resolves saved native identities, stats, equipment and real learned skills",Load);
         yield return("BlackCrow elite C1810 refuses wrong group, scene, missing member and changed login selection",Reject);
+        yield return("BlackCrow elite 527 squad entry, C37 deployment, C72/C16 re-entry and daily preset lock use native players",Deployment);
     }
 
     private sealed class Store:ILocalRaidSquadStore,ILocalAdventureStore
@@ -103,5 +105,139 @@ internal static class BlackCrowEliteTests
         await Denied();
         await f.Seed(f.Session.Snapshot.Get<LocalAccountSnapshot>()! with {Phase=LocalEntryPhase.Selected});
         await Denied();
+    }
+
+    private static async Task<(SqliteStateStore Store,string Path)> NativeTeam()
+    {
+        var seed=await LocalGmGameTests.New("elite-owner");
+        await seed.Save(seed.Account.Selected! with {Level=100},seed.Assets);
+        await seed.Store.ReleaseOwnerAsync(seed.Account.OwnerGuid,default);
+        LocalAccountSnapshot account;
+        using(var login=await seed.Store.PrepareLoginAsync(Guid.NewGuid(),default)){login.Commit();account=login.Proposed;}
+        using(var list=await seed.Store.PrepareSaveAsync(account,account with {Phase=LocalEntryPhase.CharacterList},false,default))
+        {list.Commit();account=list.Proposed;}
+        var template=new EvildomWarTests.RewardCharacters().Get(1)!;
+        using(var create=await seed.Store.PrepareCreateAsync(account,"EliteAlly",template,2,default))
+        {create.Commit();account=create.Proposed;}
+        using(var select=await seed.Store.PrepareSaveAsync(account,account with
+            {Phase=LocalEntryPhase.TownReady,Selected=account.Characters[1]},false,default))
+        {select.Commit();account=select.Proposed;}
+        seed.Account=account;
+        seed.Assets=await seed.Store.ReadAssetsAsync(account,default);
+        var ally=account.Selected!;
+        await seed.Save(ally with {Level=100,Gameplay=ally.Gameplay with
+            {Progression=ally.Gameplay.Progression with {GrowType=0x21},Skills=[new(17,3,4),new(102,4,5)]}},seed.Assets);
+        await seed.Store.ReleaseOwnerAsync(seed.Account.OwnerGuid,default);
+        string path=Path.Combine(Program.Work,"elite-"+Guid.NewGuid().ToString("N"),"players.sqlite3");
+        await SqliteStateStore.CreatePlayersAsync(path,seed.Path,null,default);
+        var store=SqliteStateStore.OpenPlayers(path,Path.GetDirectoryName(path)!);
+        await store.InitializeLocalEntryAsync(default);
+        return (store,path);
+    }
+
+    private static async Task Deployment()
+    {
+        using var resources=new Serve100.Infrastructure.Resources.PvfResourceProvider(
+            Path.Combine(Program.Root,"Data/Pvf/Script.pvf"),Path.Combine(Program.Root,"Data/Pvf/Client100Profile.json"));
+        var rules=Serve100.Infrastructure.Resources.LocalBlackCrowCatalog.Load(resources)!;
+        var (store,path)=await NativeTeam();
+        object? DeploymentSql(string text)
+        {
+            using var db=new Microsoft.Data.Sqlite.SqliteConnection(new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder
+                {DataSource=path,Pooling=false}.ToString());
+            db.Open();using var command=db.CreateCommand();command.CommandText=text;return command.ExecuteScalar();
+        }
+        const string deployment=" FROM native_account_doc WHERE domain='s9a1_black_crow_elite'";
+        var towns=new ExperienceItemProtocolTests.Towns();
+        var dungeon=new LocalDungeonExecutor(store,towns,new RubyExtensionTests.Catalog(),
+            new LocalEntryExecutor(store,new EvildomWarTests.RewardCharacters()),store,clientDelegatedCombat:true);
+        var crow=new LocalBlackCrowExecutor(rules,new LocalSemiRaidLobbyExecutor(store,towns,new LocalRevivalExecutor(store,dungeon)),
+            random:()=>0,store:store);
+        var counts=new LocalDungeonSpecialRewardCountExecutor(store,new NoSpecial(),crow,blackCrow:rules);
+        await using var session=new GameSession(8,new EvildomWarTests.Seed(counts));
+        foreach(var command in new SessionCommand[]{new LocalLoginCommand(),new LocalListCommand(),new LocalSelectCommand(0),
+            new LocalTownSyncCommand(),new LocalTownSyncCommand(),new EvildomWarTests.SeedCommand(new LocalChannelState(LocalChannelKind.Town){SelectionGeneration=7})})
+            await session.SubmitAsync(command);
+        LocalAccountSnapshot Account()=>session.Snapshot.Get<LocalAccountSnapshot>()!;
+        LocalBlackCrowState Challenge()=>session.Snapshot.Get<LocalBlackCrowState>()!;
+        LocalDungeonState Run()=>session.Snapshot.Get<LocalDungeonState>()!;
+        var ally=Account().Characters.Single(c=>c.Job==1);
+        var profile=(await store.ReadAdventureAsync(Account(),false,default)).Profile;
+        long id=profile.Characters[ally.Id];
+        LocalRaidSquadMember member=new(id,[17,17,80,102,..new int[26]],false,0);
+        LocalRaidSquad own=new(2,[null,null,null,member]),other=own with {Kind=1},blank=own with {Members=[null,null,null,null]};
+        Check.True(await store.WriteRaidSquadAsync(Account(),own,1,default) is not null);
+        Check.True(await store.WriteRaidSquadAsync(Account(),other,2,default) is null);
+        using var module=new LocalEntryModule(store,[],()=>0);
+        var handlers=LocalNativeGapModule.Routes(LocalBlackCrowEliteModule.Wrap(
+            LocalBlackCrowModule.Routes(module.Routes().Append(new(new RouteKey(TransportKind.Game,PacketDirection.ClientToServer,1,72),
+                new Unexpected())),()=>rules),store),store).ToDictionary(p=>p.Key,p=>p.Value);
+        var frames=new List<WirePacket>();var issues=new List<string>();
+        var context=new RouteContext(session,(raw,_)=>{
+            frames.Add(PacketCodec.Decode(raw,TransportKind.Game,PacketDirection.ServerToClient));return ValueTask.CompletedTask;
+        },(result,detail)=>{if(result=="LocalBlackCrowEliteSkipped")issues.Add(detail!);return ValueTask.CompletedTask;}){ChannelId=73};
+        async Task<string> Send(ushort op,byte[] body)
+        {
+            frames.Clear();
+            var raw=PacketCodec.EncodeGame(PacketDirection.ClientToServer,1,op,19,body);
+            var packet=PacketCodec.Decode(raw,TransportKind.Game,PacketDirection.ClientToServer);
+            return (await handlers[new(TransportKind.Game,PacketDirection.ClientToServer,1,op)].HandleAsync(packet,context,default)).Outcome;
+        }
+        void Projected()
+        {
+            var ops=frames.Select(f=>f.Opcode).ToList();
+            int at=ops.IndexOf(1762);
+            Check.True(at>=0&&ops[at+1]==1382&&ops[at+2]==1887&&at+2<ops.IndexOf(29));
+            Check.True(frames.All(f=>f.Opcode!=1810));
+            var row=LocalRaidSquadPackets.Read(frames[at].Body.AsSpan(1));
+            Check.True(row.Kind==2&&row.Rows[3]!.Skills.SequenceEqual(new int[]{17,0,0,102}.Concat(new int[26])));
+            Check.Bytes([1,2],frames[at+1].Body[3..5]);
+            Check.Bytes([2,0],frames[at+2].Body);
+        }
+        Check.True((await session.SubmitAsync(new LocalBlackCrowCreateCommand(5))).Outcome is LocalBlackCrowOutcome {Accepted:true});
+        Check.Equal("LocalBlackCrowStarted",await Send(1851,[]));
+        Projected();
+        var details=frames.Single(f=>f.Opcode==1382).Body;
+        Check.Equal("LocalBlackCrowEliteLoaded",await Send(1810,[2,0]));
+        Check.Bytes(details,frames.Single(f=>f.Opcode==1382).Body);
+        Check.Equal("LocalBlackCrowEliteRejected",await Send(1810,[1,0]));
+        var initial=Challenge();var team=initial.Elites!;
+        Check.Equal((ushort)id,team.Members.Single().NativeId);
+        Check.Equal((byte)1,Run().PartyMemberCount);
+        Check.True(!await store.RecordBlackCrowDeploymentAsync(Account(),team,Guid.NewGuid(),DateTimeOffset.UtcNow,default));
+        byte[] clear=LocalRaidSquadPackets.State([(2,new LocalRaidSquadRow?[4])])[1..];
+        Check.Equal("NativeSquadSaveRejected",await Send(1718,clear));
+        Check.Equal((byte)0,frames.Single(f=>f.Opcode==1762).Class);
+        Check.Equal(0L,(long)DeploymentSql("SELECT count(*)"+deployment)!);
+        Check.Equal("LocalDungeonLoaded",await Send(37,new byte[8]));
+        Check.True(issues.Count==0,string.Join(',',issues));
+        Check.Equal(id,(long)DeploymentSql("SELECT json_extract(payload,'$.Members[0]')"+deployment)!);
+        Check.Equal("LocalDungeonLoadReplay",await Send(37,new byte[8]));
+        Check.True(frames.All(f=>f.Opcode is not (1762 or 1382 or 1887)));
+        Check.Equal("LocalBlackCrowLeft",await Send(72,[1,0]));
+        Check.True(Challenge().Parked is not null&&Challenge().Elites==team);
+        await session.SubmitAsync(new LocalTownRecoveryConfirmedCommand());
+        Check.Equal("LocalBlackCrowResumed",await Send(16,new PacketWriter().U32(100000527).Raw(new byte[17]).Bytes()));
+        Projected();
+        Check.True(Challenge().Challenge==initial.Challenge&&Challenge().ActiveRun!=initial.ActiveRun&&Challenge().Elites==team);
+        Check.Equal("LocalDungeonLoaded",await Send(37,new byte[8]));
+        Check.True(issues.Count==0,string.Join(',',issues));
+        Check.Equal(1,(await store.ReadAssetsAsync(Account(),default)).Receipts.Keys.Count(k=>k.StartsWith("crow-entry:",StringComparison.Ordinal)));
+        Check.True(await store.WriteRaidSquadAsync(Account(),blank,4,default) is not null);
+        Check.True(await store.WriteRaidSquadAsync(Account(),other,5,default) is null);
+        Check.True(await store.WriteRaidSquadAsync(Account(),own,6,default) is not null);
+        Check.True(await store.WriteRaidSquadAsync(Account(),blank,7,default) is not null);
+        long yesterday=LocalOculusEntryRules.Periods(DateTimeOffset.UtcNow.AddDays(-1)).Day;
+        DeploymentSql($"UPDATE native_account_doc SET payload=json_set(payload,'$.Day',{yesterday}) WHERE domain='s9a1_black_crow_elite'");
+        Check.True(await store.WriteRaidSquadAsync(Account(),other,8,default) is not null);
+    }
+    private sealed class Unexpected:IFrameHandler
+    {
+        public ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)=>throw new InvalidOperationException();
+    }
+    private sealed class NoSpecial:ILocalDungeonSpecialRewardCatalog
+    {
+        public byte GhentDailyLimit=>0;
+        public LocalDungeonSpecialRewardPlan? Plan(LocalAccountSnapshot account,LocalAssetsSnapshot assets,LocalDungeonState run,DateTimeOffset now)=>null;
     }
 }

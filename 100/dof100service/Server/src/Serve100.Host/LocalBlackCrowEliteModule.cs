@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Serve100.Game;
 using Serve100.Protocol;
 
@@ -6,6 +7,19 @@ namespace Serve100.Host;
 /// <summary>频道 73 精锐加载。只投递当前账号已保存的普通角色，不把事件 APC 号或本地槽编号当成角色号。</summary>
 public static class LocalBlackCrowEliteModule
 {
+    private sealed record Sent(Guid Run);
+    private static readonly ConditionalWeakTable<GameSession,Sent> Projected=new();
+
+    public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Wrap(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> inner,
+        ILocalRaidSquadStore? store)
+    {
+        foreach(var route in inner)
+            yield return store is ILocalBlackCrowEliteStore deployment&&route.Key is
+                {Transport:TransportKind.Game,Direction:PacketDirection.ClientToServer,Class:1,Opcode:37}
+                ?new(route.Key,new Loaded(route.Value,deployment)):route;
+        foreach(var route in Routes(store))yield return route;
+    }
+
     public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(ILocalRaidSquadStore? store)
     {
         BodyProbes.Register(LocalBlackCrowElitePackets.Load,new ParseBodyProbe(body=>LocalBlackCrowElitePackets.Read(body)));
@@ -22,35 +36,80 @@ public static class LocalBlackCrowEliteModule
             &&s.Get<LocalTownRecovery>()?.Current(account)!=true;
     }
 
-    // 典藏 AdventureRules.Pvf 的可收录转职掩码。缔造者/黑暗武士按唯一分支处理。
-    private static int Branch(LocalCharacter c)=>c.Job is 9 or 10?1:c.Gameplay.Progression.GrowType&15;
-    private static int Job(LocalCharacter c)=>c.Job*16+Branch(c);
-    private static bool Eligible(LocalCharacter c)
+    private static byte[]? Project(LocalAccountSnapshot account,LocalBlackCrowEliteTeam team)
     {
-        ReadOnlySpan<int> masks=[62,30,62,62,30,30,30,30,62,2,2,62,30,30,30,30];
-        return c.Level==100&&c.Gameplay.Initialized&&c.Job<masks.Length&&((c.Gameplay.Progression.GrowType>>4)&7) is 2 or 3
-            &&(masks[c.Job]&(1<<Branch(c)))!=0;
+        var roles=new List<(byte Slot,LocalCharacterView Actor)>();
+        foreach(var member in team.Members)
+        {
+            if(team.Resolve(account,member) is not {} c)return null;
+            var actor=LocalEntryModule.View(c) with {Id=member.NativeId,
+                Skills=c.Gameplay.Skills.Select(s=>new LocalActorSkillView(s.Slot,s.Id,s.Level)).ToArray()};
+            roles.Add((member.Slot,actor));
+        }
+        return roles.Count==0?null:LocalBlackCrowElitePackets.Characters(team.Owner,roles);
     }
 
-    private static byte[]? Project(LocalAccountSnapshot account,LocalRaidSquad? squad,LocalAdventureProfile profile)
+    private static bool Current(RouteContext context,LocalBlackCrowState state,LocalDungeonState run,LocalAccountSnapshot account)
     {
-        if(squad is not {Members.Length:LocalRaidSquad.Slots}||account.Selected is not {} owner)return null;
-        var roles=new List<(byte Slot,LocalCharacterView Actor)>();
-        var jobs=new HashSet<int>{Job(owner)};
-        // C1718 有 4 栏，0 是玩家自己；N1382 仅跟随者，槽位必须减一，不能压缩空位。
-        for(int index=1;index<LocalRaidSquad.Slots;index++)
+        var snapshot=context.Session.Snapshot;
+        return context.ChannelId==LocalBlackCrowModule.ChannelId&&state is
+            {Mode:LocalBlackCrowRules.SquadMode,Phase:LocalBlackCrowPhase.Running,Parked:null,Elites:not null}
+            &&run is {Gate:LocalBlackCrowRules.Gate,Definition.Id:LocalBlackCrowRules.SquadDungeonId,PartyMemberCount:1}
+            &&run.RunId!=Guid.Empty&&state.ActiveRun==run.RunId&&state.Challenge!=Guid.Empty
+            &&LocalEntryRules.Owns(account,context.Session.Id)&&state.Current(account,snapshot.Get<LocalChannelState>())
+            &&run.Current(account)&&snapshot.Get<LocalBlackCrowState>()==state&&snapshot.Get<LocalDungeonState>()==run;
+    }
+
+    // 527 的 [init apc system dungeon] 由客户端接管跟随与攻击。仅首次进图和退回后重进时投影，
+    // 不在每次过门时重置技能，不往 N29 里追加假的怪物或玩家。
+    public static async ValueTask EnterAsync(RouteContext context,ushort sequence,LocalBlackCrowState state,
+        LocalDungeonState run,CancellationToken token)
+    {
+        if(state.Elites is not {} team||run.Phase!=LocalDungeonPhase.Loading
+            ||context.Session.Snapshot.Get<LocalAccountSnapshot>() is not {} account||!Current(context,state,run,account))return;
+        byte[] details,squads;
+        try
         {
-            if(squad.Members[index] is not {} member)continue;
-            if(member.IsEventApc||member.CharacterId is <=0 or >ushort.MaxValue||member.Skills.IsDefault
-                ||member.Skills.Length!=LocalRaidSquad.SkillCount||member.Skills.Any(id=>id is <0 or >=512))return null;
-            // 保存的是 native_id。必须通过本账号 s9a1_roster 映射，不能回退到碰巧同号的 local_id。
-            var candidates=account.Characters.Where(c=>profile.Characters.TryGetValue(c.Id,out uint id)&&id==member.CharacterId).Take(2).ToArray();
-            if(candidates is not [var c]||c.Id==owner.Id||!Eligible(c)||!jobs.Add(Job(c)))return null;
-            var actor=LocalEntryModule.View(c) with {Id=(ushort)member.CharacterId,
-                Skills=c.Gameplay.Skills.Select(s=>new LocalActorSkillView(s.Slot,s.Id,s.Level)).ToArray()};
-            roles.Add(((byte)(index-1),actor));
+            if(Project(account,team) is not {} body)return;
+            details=body;
+            squads=LocalNativeGapModule.SquadState(team.Squads);
         }
-        return roles.Count==0?null:LocalBlackCrowElitePackets.Characters(owner.Id,roles);
+        catch(Exception ex) when(ex is ProtocolException or ArgumentException or OverflowException or InvalidDataException)
+        {
+            await context.RecordResultAsync("LocalBlackCrowEliteSkipped",ex.GetType().Name);
+            return;
+        }
+        await Notice(LocalRaidSquadPackets.StateOpcode,squads);
+        await Notice(LocalBlackCrowElitePackets.Details,details);
+        await Notice(LocalBlackCrowElitePackets.Actors,new PacketWriter().U16(LocalBlackCrowElitePackets.Group).Bytes());
+        Projected.AddOrUpdate(context.Session,new(run.RunId));
+        ValueTask Notice(ushort op,byte[] body)=>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,op,sequence,body),token);
+    }
+
+    private sealed class Loaded(IFrameHandler inner,ILocalBlackCrowEliteStore store):IFrameHandler,IBodyProbe
+    {
+        public bool Accepts(WirePacket packet)=>inner is not IBodyProbe probe||probe.Accepts(packet);
+        public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
+        {
+            var before=context.Session.Snapshot;
+            if(!Projected.TryGetValue(context.Session,out var sent)
+                ||before.Get<LocalDungeonState>() is not {Phase:LocalDungeonPhase.Loading,InitializedRooms.IsEmpty:true} loading
+                ||loading.RunId!=sent.Run)return await inner.HandleAsync(packet,context,token);
+            var result=await inner.HandleAsync(packet,context,token);
+            var after=context.Session.Snapshot;
+            if(after.Get<LocalDungeonState>() is not {Phase:LocalDungeonPhase.Ready,InitializedRooms.IsEmpty:false} ready
+                ||ready.RunId!=sent.Run||after.Get<LocalBlackCrowState>() is not {Elites:{} team} state
+                ||after.Get<LocalAccountSnapshot>() is not {} account||!Current(context,state,ready,account))return result;
+            Projected.Remove(context.Session);
+            try
+            {
+                if(!await store.RecordBlackCrowDeploymentAsync(account,team,state.Challenge,DateTimeOffset.UtcNow,token))
+                    await context.RecordResultAsync("LocalBlackCrowEliteSkipped","ChangedSelection");
+            }
+            catch(Exception ex) when(ex is LocalEntryPersistenceException or LocalEntryLeaseException or InvalidDataException)
+            {await context.RecordResultAsync("LocalBlackCrowEliteSkipped",ex.GetType().Name);}
+            return result;
+        }
     }
 
     private sealed class Handler(ILocalRaidSquadStore? store):IFrameHandler
@@ -60,18 +119,21 @@ public static class LocalBlackCrowEliteModule
             var snapshot=context.Session.Snapshot;
             var account=snapshot.Get<LocalAccountSnapshot>();
             long generation=snapshot.Get<LocalChannelState>()?.SelectionGeneration??-1;
-            if(account is null||!Available(context,account,generation)||store is not ILocalAdventureStore adventure
+            if(account is null||store is not ILocalAdventureStore
                 ||packet.Body.Length!=2||LocalBlackCrowElitePackets.Read(packet.Body)!=LocalBlackCrowElitePackets.Group)
                 return await Refuse("SceneOrGroup");
+            // C1810 可能迟于开始包到达；只重投同一局已核定的编成，不在战斗过程中重新选人。
+            var deployed=snapshot.Get<LocalBlackCrowState>() is {Elites:{} active} state
+                &&snapshot.Get<LocalDungeonState>() is {Phase:LocalDungeonPhase.Loading or LocalDungeonPhase.Ready} run
+                &&Current(context,state,run,account)?active:null;
+            if(deployed is null&&!Available(context,account,generation))return await Refuse("SceneOrGroup");
             byte[]? details;
             try
             {
-                var teams=await store.ReadRaidSquadsAsync(account,token);
-                var squad=teams.SingleOrDefault(s=>s.Kind==LocalBlackCrowElitePackets.Group);
-                if(squad is null)return await Refuse("NoSquad");
-                var (profile,_)=await adventure.ReadAdventureAsync(account,false,token);
-                details=Project(account,squad,profile);
-                if(details is null||!Available(context,account,generation))return await Refuse("Roster");
+                var team=deployed??await LocalBlackCrowEliteTeam.PrepareAsync(store,account,token);
+                if(team is null)return await Refuse("NoSquad");
+                details=Project(account,team);
+                if(details is null||deployed is null&&!Available(context,account,generation))return await Refuse("Roster");
             }
             catch(Exception ex) when(ex is ProtocolException or LocalEntryPersistenceException or LocalEntryLeaseException
                 or InvalidDataException or OverflowException or InvalidOperationException or ArgumentException)

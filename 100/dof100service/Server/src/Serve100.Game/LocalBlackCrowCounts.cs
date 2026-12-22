@@ -2,11 +2,15 @@ using System.Collections.Immutable;
 
 namespace Serve100.Game;
 
-public sealed record LocalBlackCrowTicketCommand(ushort Sequence,ushort Slot,uint Item,uint Reference):SessionCommand
+public sealed record LocalBlackCrowTicketCommand(ushort Sequence,ushort Slot,uint Action):SessionCommand
 {
-    // C507 identifies the stackable action, not its item ID. The inventory
-    // owner must distinguish this ticket from other dungeons' action 198.
-    public bool StackAction {get;init;}
+    // C507 only selects the expected PVF action. The actor must also verify
+    // the template in the real bag slot. Other dungeons share action 198.
+    public uint Item=>Action switch
+    {
+        282=>LocalBlackCrowCounts.EntryTicket,283=>LocalBlackCrowCounts.BothTicket,
+        198=>LocalBlackCrowCounts.CardTicket,_=>0
+    };
 }
 public sealed record LocalBlackCrowTicketReplay(Guid Owner,long Epoch,ushort Character,LocalBlackCrowTicketCommand Request):IModuleState;
 public sealed record LocalBlackCrowTicketOutcome(string Status,LocalAccountSnapshot Account,LocalAssetsSnapshot? Assets=null,
@@ -95,7 +99,7 @@ public readonly record struct LocalBlackCrowCounts(byte DailyRemaining,byte Week
     {
         if(!assets.Current(account))throw new LocalEntryLeaseException();
         if(account.Phase!=LocalEntryPhase.TownReady||account.Selected is not {Gameplay.Initialized:true} c
-            ||!Handles(request.Item)||request.Reference==0)throw new InvalidDataException("Invalid Black Purgatory ticket");
+            ||!Handles(request.Item))throw new InvalidDataException("Invalid Black Purgatory ticket");
         var item=assets.Items.SingleOrDefault(i=>i.Location==0&&i.Slot==request.Slot)
             ??throw new InvalidDataException("Missing Black Purgatory ticket");
         if(item.Template.TemplateId!=request.Item||item.Template.Kind!=LocalItemKind.Stackable||item.Count==0
@@ -127,8 +131,7 @@ public readonly record struct LocalBlackCrowCounts(byte DailyRemaining,byte Week
         {
             var assets=s.Get<LocalAssetsSnapshot>();
             if(assets is null||!assets.Current(a))assets=await store.ReadAssetsAsync(a,token);
-            if(request.StackAction&&(request.Item!=CardTicket||request.Reference!=198
-                ||!assets.Items.Any(i=>i.Location==0&&i.Slot==request.Slot&&i.Template.TemplateId==CardTicket)))
+            if(request.Action==198&&!assets.Items.Any(i=>i.Location==0&&i.Slot==request.Slot&&i.Template.TemplateId==CardTicket))
                 return Fail("Other");
             if(channel is not {Kind:LocalChannelKind.Town}
                 ||s.Get<LocalDungeonState>() is {Phase:not LocalDungeonPhase.Idle}||!LocalAssetsRules.CanMove(a,null,s.Get<LocalTownRecovery>())

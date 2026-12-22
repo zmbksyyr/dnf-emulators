@@ -223,7 +223,7 @@ public static class LocalExileModule
                 await Reply(context,packet,LocalExilePackets.StartOpcode,LocalExilePackets.Rejected(),token);
                 return new("LocalExileStartRejected","Party");
             }
-            var result=await context.Session.SubmitAsync(new LocalExileStartCommand(),token);
+            var result=await context.Session.SubmitAsync(new LocalExileStartCommand(Solo:mates.Count==0),token);
             var outcome=result.Outcome as LocalExileOutcome??throw new ProtocolException("Exile owner returned an unexpected result");
             if(!outcome.Accepted||outcome.State is not {} state)
             {

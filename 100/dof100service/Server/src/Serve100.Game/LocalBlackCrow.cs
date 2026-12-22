@@ -48,7 +48,11 @@ public sealed record LocalBlackCrowState(Guid Owner,long Epoch,ushort CharacterI
     public ushort Mode {get;init;}=LocalBlackCrowRules.SingleMode;
     public long StartedAtUnixMilliseconds {get;init;}
     public Guid ActiveRun {get;init;}
+    public LocalBlackCrowEliteTeam? Elites {get;init;}
     public Guid Challenge {get;init;}
+    // Frozen when the entry is charged. A party that loses all other
+    // members must not turn into an eligible solo disconnect.
+    public bool SoloAdmission {get;init;}
     public int MazeIndex {get;init;}
     public long ApcReadyUnixMs {get;init;}
     public ImmutableArray<LocalExileGrant> Rewards {get;init;}=[];
@@ -102,7 +106,7 @@ public sealed record LocalBlackCrowState(Guid Owner,long Epoch,ushort CharacterI
 }
 
 public sealed record LocalBlackCrowCreateCommand(ushort Mode) : SessionCommand;
-public sealed record LocalBlackCrowStartCommand : SessionCommand;
+public sealed record LocalBlackCrowStartCommand(bool Solo=true) : SessionCommand;
 /// <summary>队员跟随队长开局或再进：副本取自队长，复活币、技能重置和召唤次数是自己的。Party 为空时只检查能否跟随。</summary>
 public sealed record LocalBlackCrowFollowCommand(LocalBlackCrowState Leader,LocalPartyEntry? Party) : SessionCommand;
 public sealed record LocalBlackCrowSelectCommand : SessionCommand;
@@ -203,7 +207,7 @@ public sealed class LocalBlackCrowExecutor(LocalBlackCrowRules? catalog,ICommand
                 if(character.Level<100||!character.Gameplay.Initialized)return Reject("Level");
                 if(!idle||channel is not {Kind:LocalChannelKind.Town})return Reject("Scene");
                 return Done("Created",new(account.OwnerGuid,account.Epoch,character.Id,channel.SelectionGeneration,LocalBlackCrowPhase.Recruiting){Mode=create.Mode});
-            case LocalBlackCrowStartCommand:
+            case LocalBlackCrowStartCommand start:
             {
                 if(!current)return Reject("NoParty");
                 if(running)return Reject("ChallengeActive");
@@ -219,7 +223,7 @@ public sealed class LocalBlackCrowExecutor(LocalBlackCrowRules? catalog,ICommand
                     Visited=ImmutableHashSet.Create((definition.Start.X,definition.Start.Y))
                 };
                 var next=new LocalBlackCrowState(state!.Owner,state.Epoch,state.CharacterId,state.Generation,LocalBlackCrowPhase.Running)
-                    {Mode=state.Mode,MazeIndex=maze,StartedAtUnixMilliseconds=now.ToUnixTimeMilliseconds(),Challenge=run.RunId,ActiveRun=run.RunId,FixApc=rules.Pick(_random())};
+                    {SoloAdmission=start.Solo,Mode=state.Mode,MazeIndex=maze,StartedAtUnixMilliseconds=now.ToUnixTimeMilliseconds(),Challenge=run.RunId,ActiveRun=run.RunId,FixApc=rules.Pick(_random())};
                 return await Admit(next,new(LocalDungeonStatus.EntryStarted,account,run,true){ActorSpace=actors.Next});
             }
             case LocalBlackCrowFollowCommand follow:
@@ -245,7 +249,7 @@ public sealed class LocalBlackCrowExecutor(LocalBlackCrowRules? catalog,ICommand
                     RunId=Guid.NewGuid(),RequestedDungeon=map.Id,Room=room,RewardLevel=character.Level,
                     StartedAtTimestamp=source.StartedAtTimestamp,ClearedRooms=source.ClearedRooms,Visited=source.Visited,NextGroundSlot=source.NextGroundSlot
                 });
-                var next=mine with {ActiveRun=run.RunId,Parked=null};
+                var next=mine with {SoloAdmission=false,ActiveRun=run.RunId,Parked=null};
                 var entry=new LocalDungeonOutcome(resumed?LocalDungeonStatus.EntryResumed:LocalDungeonStatus.EntryStarted,account,run,true);
                 return same?Done("Resumed",next,entry):await Admit(next,entry);
             }
@@ -310,6 +314,8 @@ public sealed class LocalBlackCrowExecutor(LocalBlackCrowRules? catalog,ICommand
             {
                 var assets=await Assets();
                 if(LocalBlackCrowCounts.Read(assets,now).Refusal is {} refusal)return Reject(refusal);
+                if(started.Mode==LocalBlackCrowRules.SquadMode)
+                    started=started with {Elites=await LocalBlackCrowEliteTeam.PrepareAsync(store,account,token)};
                 var next=LocalAssetMutations.PlanChange(account,assets,[],[],new(),
                     new(LocalBlackCrowCounts.EntryKey(started.Challenge,now),$"mode={started.Mode}","admitted"));
                 return await Write(assets,next,"Started",started,entry);

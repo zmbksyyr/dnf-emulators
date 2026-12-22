@@ -44,6 +44,7 @@ public sealed partial class SqliteStateStore : ILocalRaidSquadStore
             FenceAssets(current,account);
             var sql=new Db(db,tx);
             long uid=AdventureUid(sql,current.Account);
+            if(!AllowsBlackCrowSquad(sql,uid,squad,DateTimeOffset.UtcNow))return null;
             foreach(var member in squad.Members)
                 if(member is {IsEventApc:false}
                     &&sql.Value("SELECT count(*) FROM character WHERE id=@p0 AND account_id=@p1",member.CharacterId,uid) is not >0L)return null;
