@@ -24,6 +24,13 @@ public sealed partial class GameServer
             await SendAsync(stream,s,1,opcode,Packets.CeraPackageFailed510(4),"gift-open-rejected");
             return;
         }
+        bool fragmentBox=EpicPieceCN.SelectBox(plan.Source);
+        if(fragmentBox && (!CurrentPlayer(s) || s.Phase!="Town" || IsDuelChannel(s) ||
+            EpicReplay(s,opcode,s.EpicSequence)))
+        {
+            await SendAsync(stream,s,1,opcode,Packets.CeraPackageFailed510(4),"piece-box-invalid");
+            return;
+        }
         CharRow updated=_store.CommitGift(s.Selected,plan);
         if(updated==null)
         {
@@ -33,6 +40,11 @@ public sealed partial class GameServer
         s.Selected=updated;
         int index=s.Roster.FindIndex(c=>c.Id==updated.Id);
         if(index>=0)s.Roster[index]=updated;
+        if(fragmentBox)
+        {
+            RememberEpic(s,opcode,s.EpicSequence);
+            await SyncEpicPiecesAsync(s.Account);
+        }
         // Publish the committed compass rows before the result window is built.
         if(plan.Rewards.Any(r=>JadeInventory.IsCompass(r.Item)))await SendCompassesAsync(stream,s);
         await SendAsync(stream,s,1,opcode,opcode==510?Packets.CeraPackageOpened510(plan.Slot):GiftCatalog.Opened(plan),"gift-open-ack");

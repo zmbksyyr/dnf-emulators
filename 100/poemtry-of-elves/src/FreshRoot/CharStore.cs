@@ -27,6 +27,7 @@ public sealed partial class CharStore
         public Dictionary<string,SeasonState> Seasons {get;set;} = new();
         public Dictionary<string,BladeSongState> BladeSong {get;set;} = new(); // 刃影之歌账号状态，旧存档缺此节=默认值
         public Dictionary<string,Dictionary<byte,long>> PremiumExpirations {get;set;} = new();
+        public Dictionary<string,Dictionary<uint,int>> EpicPieces {get;set;}=new();
         public Dictionary<string,string> AccountCargoItems {get;set;} = new();
         public Dictionary<string,int> AccountCargoCapacity {get;set;} = new();
         // 点券（账号级），旧存档没有此节时为空，启动迁移会从角色 state_json 搬过来

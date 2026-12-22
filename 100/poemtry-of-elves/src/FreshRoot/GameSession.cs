@@ -8,6 +8,9 @@ namespace FreshRoot;
 
 public sealed class GameSession
 {
+    internal ushort? EpicSequence;
+    internal long EpicFrame;
+    internal readonly Queue<(int Character,ushort Op,ushort Sequence,long Frame)> EpicRequests=new();
     public (int Char,uint Quest,bool Combo)? PracticeRound;
     public int PracticeAuto;
     public bool ProductionFatiguePaid;

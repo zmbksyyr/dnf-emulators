@@ -157,6 +157,8 @@ public sealed partial class GameServer
                         }
 						ushort op = tuple.Item2;
 						byte[] body = tuple.Item4;
+                        session.EpicFrame++;
+                        session.EpicSequence = op is 160 or 510 or 549 or 780 or 1409 or 1411 or 1412 ? tuple.Item3 : null;
 						_log.LogOp("C2S", "game", op, body.Length, "from=" + remote + " account=" + (session.Account ?? "-"));
 						await RefreshDailyFatigueAsync(stream,session);
                         TracePlayerInteraction(session, op, body);
@@ -1881,7 +1883,17 @@ public sealed partial class GameServer
 			return;
 		}
 		var item = inv[idx];
-		if(item.ItemId is >=FestivalFirst and <FestivalTradeStart){await FestivalUseAsync(stream,s,body,slot,item.ItemId,itemCode);return;}
+		if(item.ItemId==AttendanceStoneCN.Item)
+        {
+            if(!CanOpenStone(s) || (itemCode!=0 && itemCode!=item.ItemId))
+            {await SendAsync(stream,s,1,44,Packets.Fail(20),"epic-stone-denied");return;}
+            var response=new List<byte>{1};
+            Wire.PutU16(response,slot);response.Add(0);
+            Wire.PutU32(response,instance);Wire.PutU32(response,(uint)item.ItemId);
+            await SendAsync(stream,s,1,44,response.ToArray(),"epic-stone-open");
+            return;
+        }
+        if(item.ItemId is >=FestivalFirst and <FestivalTradeStart){await FestivalUseAsync(stream,s,body,slot,item.ItemId,itemCode);return;}
 		if (GiftCatalog.RetiredEventItem(item.ItemId))
         {
             await SendAsync(stream,s,1,44,Packets.Fail(20),"retired-event-item44");
@@ -2514,6 +2526,7 @@ public sealed partial class GameServer
 		ushort num = (ushort)(((object)s.Selected == null) ? 8 : CharStore.GetCargoCapacity(s.Selected));
         await SendAsync(stream,s,0,13,Packets.PersonalCargo13(s.Selected),"town-item13-c2");
 		await SendAsync(stream, s, 0, 13, AccountCargo13(s), "town-item13-c12");
+        await SendEpicStateAsync(stream,s);
 		var common45 = Packets.CommonInventory45(s.Selected);
 		s.LastCommonInventory45 = common45;
 		await SendAsync(stream, s, 0, 13, common45, "town-item13-c45");
@@ -2809,7 +2822,9 @@ public sealed partial class GameServer
             await HandleEquipRuneAsync(stream,s,body);break;
 		case 1817:
             await HandleAutomaticCompoundRuneAsync(stream,s,body);break;
-		case 44:
+		case 549: case 780: case 1409: case 1411: case 1412:
+            await HandleEpicAsync(stream,s,op,body);break;
+        case 44:
             await HandleUseStackableAsync(stream,s,body);break;
 		case 1542:
 		case 1629:
@@ -4407,8 +4422,11 @@ public sealed partial class GameServer
                         }
                     }
                     if(SpecialObjectives.Tower(s.DungeonId))await TowerClearAsync(stream,s);
-                    if(s.ProductionFatiguePaid && s.AcceptedQuests.Any(id=>id is 10024 or 10026 && !CharStore.WisdomReady(s.Selected,id)) &&
-                       RoomMonstersFor(s).Any(m=>m.Item3>=55 && m.Item4 is 3 or 8) && CurrentPlayer(s) &&
+                    if(s.ProductionFatiguePaid && CurrentPlayer(s) && s.Selected.Level>=55 &&
+                       (s.AcceptedQuests.Any(id=>id is 10024 or 10026 && !CharStore.WisdomReady(s.Selected,id)) ||
+                        (s.SpecialRunKind==0 && s.MiangRun==null && SpecialDungeons.Find(s.DungeonId)==null &&
+                         EpicProductionCN.Read(s.Selected,DateTimeOffset.UtcNow) is {Target:>0})) &&
+                       RoomMonstersFor(s).Any(m=>m.Item3>=55 && m.Item4 is 3 or 8) &&
                        QuestCollectionDrops.Held(s.Selected,10163135)==0)
                     {
                         var carbon=_store.AddInventoryItem(s.Account,s.Selected.Id,10163135,1).Row;
@@ -5130,7 +5148,11 @@ public sealed partial class GameServer
             break;
         case 235:
 		case 26:
-			await HandleDisassembleAsync(stream, s, body, op);
+			var previousDisassembly=s.Selected;
+            await HandleDisassembleAsync(stream, s, body, op);
+            if(previousDisassembly!=null && previousDisassembly!=s.Selected &&
+                CharStore.GetInventory(previousDisassembly).Any(i=>EpicPieceCN.Material(i.ItemId)!=0))
+                await SyncEpicPiecesAsync(previousDisassembly.AccountId);
 			break;
 		case 95:
 			await HandleMailboxExtractAsync(stream, s, body);

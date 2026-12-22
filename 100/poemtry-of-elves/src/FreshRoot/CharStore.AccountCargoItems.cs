@@ -4,7 +4,7 @@ public static partial class AccountCargoPolicy {
  public static bool Allows(long item,bool unsealed){var attach=Attach.Value.GetValueOrDefault(item);return attach is "[trade]" or "[free]" or "[account]" or "[trade limit]" or "[trade limit] 1" || !unsealed&&attach is "[sealing]" or "[sealing trade]";}
 }
 public sealed partial class CharStore {
- private static readonly string[] CargoAttributes={"unsealed","durability","equipment_craft","sort_lock"};
+ private static readonly string[] CargoAttributes={"unsealed","durability","equipment_craft","sort_lock","change_ability"};
  public JsonObject AccountCargoSnapshot(string account){
   if(!PostgresUp){lock(_gate){var root=JsonNode.Parse(_file.AccountCargoItems.GetValueOrDefault(account,"{}"))!.AsObject();root["Capacity"]=_file.AccountCargoCapacity.GetValueOrDefault(account);root["Items"]??=new JsonArray();root["Gold"]??=0;return root;}}
   using var c=new NpgsqlConnection(_cfg.ConnectionString);c.Open();using var q=new NpgsqlCommand("SELECT body FROM settings WHERE account_id=@a AND kind=10002",c);q.Parameters.AddWithValue("a",account);return q.ExecuteScalar() is byte[] bytes?JsonNode.Parse(bytes)!.AsObject():new JsonObject{["Capacity"]=0,["Gold"]=0,["Items"]=new JsonArray()};
@@ -22,6 +22,9 @@ public sealed partial class CharStore {
    if(!BladeSongConsume(inventory,490710936,1,new()))return(null,0);
    virtualRow=virtualRow with{StateJson=WithInventory(virtualRow.StateJson,inventory)};
   }
+  return FinishCargoMove(expected,snapshot,virtualRow,deposit,source,target,count,item,capacity);
+ }
+ private (CharRow Row,int Slot) FinishCargoMove(CharRow expected,JsonObject snapshot,CharRow virtualRow,bool deposit,int source,int target,uint count,long item,int capacity){
   var plan=PlanPersonalCargo(virtualRow,deposit,source,target,count,item,capacity);if(plan.State==null)return(null,0);
   var state=JsonNode.Parse(plan.State)!.AsObject();var next=(JsonObject)snapshot.DeepClone();next["Items"]=state["personal_cargo_items"]!.DeepClone();var attributes=new JsonObject();
   foreach(string key in CargoAttributes){var selected=new JsonObject();if(state[key] is JsonObject all)foreach(var pair in all)if(int.TryParse(pair.Key,out int n)&&n>=131072&&n<196608)selected[pair.Key]=pair.Value?.DeepClone();attributes[key]=selected;}next["Attributes"]=attributes;
@@ -162,7 +165,7 @@ public sealed partial class CharStore {
   if(!PostgresUp){lock(_gate){if(!JsonNode.DeepEquals(AccountCargoSnapshot(expected.AccountId),before))return null;bool existed=_file.AccountCargoItems.TryGetValue(expected.AccountId,out string old);_file.AccountCargoItems[expected.AccountId]=after.ToJsonString();var saved=CommitCharacterState(expected,state);if(saved==null){if(existed)_file.AccountCargoItems[expected.AccountId]=old;else _file.AccountCargoItems.Remove(expected.AccountId);}return saved;}}
   try{using var c=new NpgsqlConnection(_cfg.ConnectionString);c.Open();using var tx=c.BeginTransaction();
    using(var guard=new NpgsqlCommand("SELECT id FROM accounts WHERE id=@a FOR UPDATE",c,tx)){guard.Parameters.AddWithValue("a",expected.AccountId);if(guard.ExecuteScalar()==null)return null;}
-   using(var read=new NpgsqlCommand("SELECT body FROM settings WHERE account_id=@a AND kind=10002",c,tx)){read.Parameters.AddWithValue("a",expected.AccountId);if(read.ExecuteScalar() is not byte[] bytes||!JsonNode.DeepEquals(JsonNode.Parse(bytes),before))return null;}
+   using(var read=new NpgsqlCommand("SELECT body FROM settings WHERE account_id=@a AND kind=10002 FOR UPDATE",c,tx)){read.Parameters.AddWithValue("a",expected.AccountId);if(read.ExecuteScalar() is not byte[] bytes||!JsonNode.DeepEquals(JsonNode.Parse(bytes),before))return null;}
    using(var update=new NpgsqlCommand("UPDATE characters SET state_json=@n,revision=revision+1 WHERE id=@id AND account_id=@a AND state_json=@old",c,tx)){update.Parameters.AddWithValue("n",state);update.Parameters.AddWithValue("id",expected.Id);update.Parameters.AddWithValue("a",expected.AccountId);update.Parameters.AddWithValue("old",expected.StateJson);if(update.ExecuteNonQuery()!=1)return null;}
    using(var save=new NpgsqlCommand("UPDATE settings SET body=@b WHERE account_id=@a AND kind=10002",c,tx)){save.Parameters.AddWithValue("b",System.Text.Encoding.UTF8.GetBytes(after.ToJsonString()));save.Parameters.AddWithValue("a",expected.AccountId);if(save.ExecuteNonQuery()!=1)return null;}tx.Commit();return expected with{StateJson=state};
   }catch(Exception e){_log.Write("DIAG account-cargo transfer rejected "+e.Message);return null;}

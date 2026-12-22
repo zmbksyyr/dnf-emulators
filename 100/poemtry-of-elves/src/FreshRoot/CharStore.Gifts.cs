@@ -49,6 +49,19 @@ public sealed partial class CharStore
         if(!GetInventory(candidate).OrderBy(i=>i.Slot).SequenceEqual(invClean.OrderBy(i=>i.Slot))
             || !GetAvatarInventory(candidate).OrderBy(i=>i.Slot).SequenceEqual(plan.Avatars.OrderBy(i=>i.Slot))
             || !PetInventory.Read(candidate).OrderBy(i=>i.Slot).SequenceEqual(planPets.OrderBy(i=>i.Slot)))return null;
+        if(EpicPieceCN.SelectBox(plan.Source))
+        {
+            if(plan.OpenCount is <1 or >100 || plan.Rewards.Count!=plan.OpenCount)return null;
+            var reward=plan.Rewards[0];
+            if(plan.Rewards.Any(r=>r.Kind!="stackable" || r.Item!=reward.Item ||
+                !EpicPieceCN.ValidGift(plan.Source,r.Item,r.Count)))return null;
+            // Only remove the specified boxes. Never persist fragment rows in the bag.
+            var root=System.Text.Json.Nodes.JsonNode.Parse(expected.StateJson).AsObject();
+            if(!EpicSpend(root,previous,plan.Slot,plan.Source,(int)plan.OpenCount) ||
+                !previous.OrderBy(i=>i.Slot).SequenceEqual(invClean.OrderBy(i=>i.Slot)))return null;
+            return CommitPieces(expected,WithInventory(root.ToJsonString(),previous),
+                new(){{(uint)reward.Item,checked((int)plan.Rewards.Sum(r=>r.Count))}});
+        }
         long tokens=plan.Rewards.Where(r=>r.Item==HappyTokenItem).Sum(r=>r.Count);
         if(tokens<0 || tokens>int.MaxValue)return null;
         // A mixed premium plan cannot be split across independent transactions.
