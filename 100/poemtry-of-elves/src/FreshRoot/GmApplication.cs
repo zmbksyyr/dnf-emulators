@@ -29,6 +29,9 @@ public sealed class GmApplication
 		case "workshop":
         case "guild":
             return await _game.WorkshopAsync(operation,RequireCharacterId(payload),payload);
+        case "privilege-status":
+        case "privilege-update":
+            return _store.ManagePrivilege(payload, operation == "privilege-update", _game, _log);
         case "events-status":
             return _game.Activities.Read();
         case "events-update":

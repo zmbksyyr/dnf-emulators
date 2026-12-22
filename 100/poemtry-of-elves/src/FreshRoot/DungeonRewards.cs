@@ -13,7 +13,7 @@ public static partial class DungeonRewards {
  // The full gear catalog also contains untranslated CHN templates. Keep it for
  // inventory classification, but never issue unresolved-name templates as cards.
  private static readonly Lazy<HashSet<long>> NamedCardItems=new(()=>{using var f=PvfAssetCache.Open("FreshRoot.card-reward-items.json")!;return JsonSerializer.Deserialize<HashSet<long>>(f)!;});
- public static uint Card(int level){var all=Gears.Value.Where(g=>g.Id<400000000&&g.Level<=level&&g.Rarity is 0 or 1 or 2&&NamedCardItems.Value.Contains(g.Id)).ToArray();if(all.Length==0)throw new System.IO.InvalidDataException("No named card rewards for level "+level);int top=all.Max(g=>g.Level);var pool=all.Where(g=>g.Level>=top-5).ToArray();return checked((uint)pool[Random.Shared.Next(pool.Length)].Id);}
+ public static uint Card(int level){var all=Gears.Value.Where(g=>g.Id<400000000&&g.Level<=level&&g.Rarity is 0 or 1 or 2&&NamedCardItems.Value.Contains(g.Id)&&EquipmentMetadata.WornSlot(g.Id) is >=11 and <=23).ToArray();if(all.Length==0)throw new System.IO.InvalidDataException("No named card rewards for level "+level);int top=all.Max(g=>g.Level);var pool=all.Where(g=>g.Level>=top-5).ToArray();return checked((uint)pool[Random.Shared.Next(pool.Length)].Id);}
  public static List<(long Item,long Count)> Wisdom(byte difficulty)=>PrepareWisdom(difficulty).Rewards;
 
 }

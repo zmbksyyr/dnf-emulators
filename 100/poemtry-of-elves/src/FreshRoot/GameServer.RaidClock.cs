@@ -24,6 +24,8 @@ public sealed partial class GameServer
         byte phase=run is SiroccoRun {Phase:2} or OzmaRun {Phase:2} or PreyRun {Phase:2}?(byte)1:(byte)0;
         var state=finished?AntonState.Reward:left==0?AntonState.Failed:pause?AntonState.Intermission:AntonState.Fighting;
         if(s.Anton is {} raid){raid.State=state;raid.Phase=phase;}
+        if(run is OzmaRun && !finished && left>0 && s.Phase=="Town" && !force)
+            await SyncOzmaMeterAsync(s,"tick");
         if(!force && s.RaidClockDue==due && s.RaidClockPhase==phase && s.RaidClockState==state){
             if(refreshMaps && !finished && left>0){
                 await SendLinkedMapsAsync(s,run);

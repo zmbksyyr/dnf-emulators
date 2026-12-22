@@ -20,7 +20,8 @@ public sealed partial class CharStore {
     [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] byte PrivilegeLease=0,
     [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool PurifiedSoul=false,
     [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] int Reinforce11=0,
-    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] int Reinforce12=0);
+    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] int Reinforce12=0,
+        [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] long QuestSource=0);
  public sealed record FusionPart(uint Item,CraftState Source,int? Durability,string Unsealed,string Options);
  public static Dictionary<int,CraftState> GetCraftState(CharRow row){if(row==null)return new();var values=JsonNode.Parse(row.StateJson)?["equipment_craft"]?.Deserialize<Dictionary<int,CraftState>>()??new();
  foreach(var (key,c) in values.ToArray())if(c.TitleRoll!=0)values[key]=c with{TitleTable=(ushort)c.TitleRoll,TitleOption=(ushort)(c.TitleRoll>>16),TitleRoll=0};

@@ -29,7 +29,8 @@ public sealed class MiangRunState
     public bool IsBoss(int room) => Template.Rooms[room].X==Template.BossX && Template.Rooms[room].Y==Template.BossY;
     internal MiangLoading? Loading { get; set; }
     public bool Cleared { get; set; }
-    public bool DamagedMailSent { get; set; }
+    public bool DamagedMailSent { get; internal set; }
+    internal Guid ReturnKey { get; set; }
     public uint NextDropKey { get; set; } = 60000;
     public ushort NextDropScene { get; set; } = 600;
     public List<int> TrialPendingDrops { get; } = new();
@@ -434,6 +435,7 @@ public sealed partial class GameServer
         // Identical layouts, independent loot and kill counters.
         var runs=members.Select(_=>new MiangRunState(def,compass.Raw,s.Selected.Id,s.Account!,seed){PartyGate=gate}).ToArray();
         var run=runs[0];
+        run.ReturnKey=Guid.NewGuid();
         _log.Write($"DIAG miang-spawn ticket={def.ItemId} floor={def.Floor} power={run.FusionPower} options={Convert.ToHexString(run.Options)} roles={string.Join(",",run.MonsterRoles.Values.SelectMany(m=>m.Values).GroupBy(v=>v).Select(g=>$"{g.Key}={g.Count()}"))}");
         uint firstMap=(uint)run.Template.Rooms[0].MapId;
         byte[] info1926=run.BuildDungeonInfo1926();
@@ -583,8 +585,8 @@ public sealed partial class GameServer
                 CancelMiangLoading(pending,"membership");
                 return true;
             }
-            var (rows,error)=_store.CommitMiangParty(members.Select(m=>m.Selected!).ToArray(),
-                pending.Ticket,run.Compass,DateTimeOffset.UtcNow);
+            var (rows,error)=_store.CommitMiangAdmission(members.Select(m=>m.Selected!).ToArray(),
+                pending.Ticket,run.Compass,DateTimeOffset.UtcNow,false,members[0].MiangRun!.ReturnKey);
             if(rows==null)
             {
                 CancelMiangLoading(pending,$"commit-{error}");
@@ -710,7 +712,13 @@ public sealed partial class GameServer
 
     private void OnMiangDungeonCleared(GameSession s)
     {
-        if (s.MiangRun != null) s.MiangRun.Cleared = true;
+        if(s.MiangRun is not {} run)return;
+        run.Cleared=true;
+        if(CurrentPlayer(s) && _store.SettleFragments(s,run) is {} saved)
+        {
+            ApplyTicketRow(s,saved);
+            s.CompassBalances=_store.FragmentBalance(saved);
+        }
     }
 
     private async Task TryIssueDamagedCompassMailAsync(GameSession s)
@@ -749,33 +757,7 @@ public sealed partial class GameServer
             finally { run.PartyGate.Release(); }
         }
         s.MiangRun = null;
-        if (run.Cleared || run.DamagedMailSent || run.Compass.Damaged || run.Compass.Special || run.Compass.DamagedItemId <= 0)
-            return;
-        if (s.Selected == null || s.Selected.Id != run.OwnerCharId) return;
-
-        run.DamagedMailSent = true;
-        try
-        {
-            var raw = MiangCatalog.Current.CreateCompassRaw(run.Compass.DamagedItemId);
-            run.Options.CopyTo(raw, 128);
-            raw[136] = (byte)Math.Clamp(run.RemainingNormal, 0, 255);
-            raw[137] = (byte)Math.Clamp(run.RemainingFollower, 0, 255);
-            BinaryPrimitives.WriteUInt16LittleEndian(raw.AsSpan(138), run.FusionPower);
-
-            var st = await EnsureAuctionStateAsync();
-            await _auctionLock.WaitAsync();
-            try
-            {
-                AppendAuctionMail(st, run.OwnerCharId, run.OwnerAccount, "未央幻境", "损坏的司南补偿",
-                    $"您在未央幻境 {run.Compass.Floor} 阶中途退出或掉线，系统为您补发对应阶段的损坏司南。", 0, 0,
-                    new List<(long, long)> { (run.Compass.DamagedItemId, 1) }, rawItem: raw);
-            }
-            finally { _auctionLock.Release(); }
-            _log.Write($"DIAG miang-damaged-mail char={run.OwnerCharId} floor={run.Compass.Floor} damagedItem={run.Compass.DamagedItemId} remNormal={run.RemainingNormal} remFollower={run.RemainingFollower}");
-        }
-        catch (Exception ex)
-        {
-            _log.Write($"DIAG miang-damaged-mail-error char={run.OwnerCharId} err={ex.Message}");
-        }
+        if(!run.Cleared && s.Selected?.Id==run.OwnerCharId && s.Account==run.OwnerAccount)
+            await RecoverCompassAsync(s,run.ReturnKey,run);
     }
 }

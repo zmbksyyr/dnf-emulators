@@ -66,7 +66,15 @@ public sealed partial class GameServer {
   var before=s.Selected;CharStore.NpcBuyResult? result=null;
   if(CurrentPlayer(s)&&s.Phase=="Town"&&body.Length==17&&body[16]==0){
    uint item=BitConverter.ToUInt32(body,0),qty=BitConverter.ToUInt32(body,4),shop=BitConverter.ToUInt32(body,8),npc=BitConverter.ToUInt32(body,12);
-   if(item is >=FestivalFirst and <=FestivalEnd)
+   if(NeoDimensionCN.Shop(shop,npc))
+   {
+       if(s.Town is 38 or 138 && s.Area==1 && DimensionOpen(s) && !EpicReplay(s,21,s.EpicSequence) && _store.Dimension(before)!=null)
+       {
+           RememberEpic(s,21,s.EpicSequence);
+           result=_store.DimensionBuy(before,s.Town==138,shop,npc,item,qty);
+       }
+   }
+   else if(item is >=FestivalFirst and <=FestivalEnd)
    {
        if(npc==2 && shop==15)result=BuyFestivalService(s,(int)item,qty);
    }
@@ -82,6 +90,15 @@ public sealed partial class GameServer {
        var tx=_store.BladeSongExchangeTx(before,item,(int)qty,blade.Price,blade.LimitKind,blade.LimitCount,
             Guid.NewGuid().ToString("N"),DateTimeOffset.UtcNow);
        if(tx.Result==CharStore.BladeSongTxResult.Ok)result=new(tx.Row,tx.Updates.Last().Slot,item,qty);
+   }
+   else if(item is >=490017338 and <=490017341)
+   {
+       if(!EpicReplay(s,21,s.EpicSequence))
+       {
+           RememberEpic(s,21,s.EpicSequence);
+           result=_store.BuyMiangShop(before,npc,shop,item,qty,DateTimeOffset.UtcNow);
+           s.CompassBalances=_store.FragmentBalance(before);
+       }
    }
    else result=_store.BuyDaphne(before,npc,shop,item,qty)??_store.BuyMiangShop(before,npc,shop,item,qty,DateTimeOffset.UtcNow)??_store.BuyNpcShop(before,npc,shop,item,qty,DateTimeOffset.UtcNow);
    if(result==null)_log.Write($"DIAG npc-buy-rejected npc={npc} shop={shop} item={item} qty={qty}");

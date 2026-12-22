@@ -36,7 +36,46 @@ Check(!PvfResources.TryRead("no/such/file.dgn", out _), "missing path returns fa
 
 var sw = System.Diagnostics.Stopwatch.StartNew();
 Console.WriteLine("INFO autogen " + AutogenDungeons.BuildReport + " ms=" + sw.ElapsedMilliseconds);
-Check(AutogenDungeons.LayoutCount >= 1500, "autogen layouts generated from PVF");
+// V34, same client script evaluated with the previous and current routing.
+// Storm Route and the tower now register rooms before automatic generation.
+// Keep the old coverage floors, and require the moved rooms to be readable.
+static void VerifyRoutes(Action<bool,string> check)
+{
+    uint[] movedDungeons=[7322u,..Enumerable.Range(100000008,143).Select(i=>(uint)i)];
+    uint[] movedRooms=[
+        311393,311394,311395,311396,311397,311398,311399,311400,311401,655529,
+        655530,655531,655533,655534,655535,655536,655537,655538,655539,655540,
+        655541,655542,655543,655544,655568,655569,655570,655571,655634,655635,
+        655636,655639,655640,655641,655642,655644,655645,655646,655647,655648,
+        655732,655733,655734,655735,655736,655737,655738,655739,655740,655742,
+        655743,655745,655746,655747,655748,655749,655754,655755,655756,655757,
+        655758,655759,655760,655761,655762,655824,655825,655826,655827,655837,
+        655838,655839,655840,655841,655961,655962,655963,655964,655976,655980,
+        655981,655982,655983,655984,100000091,100000094,100000095,100000098,100000100,100000101,
+        100000102,100000103,100000104,100000105,100000106,100000107,100000108,100000109,100000110,100000111,
+        100000112,100000113,100000114,100000115,100000116,100000117,100000118,100000119,100000120,100000121,
+        100000122,100000123,100000124,100000125,100000126,100000127,100000128,100000129,100000130,100000131,
+        100000132,100000133,100000134,100000135,100000136,100000137,100000138,100000139,100000140,100000141,
+        100000142,100000143,100000144,100000145,100000146,100000147,100000148,100000149,100000155,100000156,
+        100000157,100000218,100000219,100000220,100000447,100000448,100000449,100000450,100000451,100000452,
+        100000453,100000454,100000455,100000456,100000457,100000458,100002586,100002587,100002588,100002589,
+        100002590,100002591,100002592,100002593,100002594,100002595,100002596,100002597,292105281,292105282,
+        400004000,400004001,400004002,400004003,400004005,400004006,
+    ];
+    foreach(uint dungeon in movedDungeons){
+        var rooms=Packets.DungeonRooms(dungeon);
+        check(Packets.HasNativeDungeonRooms(dungeon) && rooms.Length>0 &&
+            rooms.All(Packets.IsMapDataReady) && !AutogenDungeons.TryGeneric(dungeon,out _),
+            "V34 dedicated route "+dungeon);
+    }
+    check(movedRooms.Length==176 && movedRooms.Distinct().Count()==176 &&
+        movedRooms.All(id=>Packets.HasCuratedRoom(id) && Packets.IsMapDataReady(id) && !AutogenDungeons.TryGetRoom(id,out _)),
+        "all 176 previously generated rooms have explicit data");
+    check(AutogenDungeons.LayoutCount==1464 && AutogenDungeons.StoryLayouts.Length==230 &&
+        AutogenDungeons.LayoutCount+movedDungeons.Length==1608 && AutogenDungeons.RoomCount==4526 &&
+        AutogenDungeons.RoomCount+movedRooms.Length==4702,"V34 generated plus migrated layouts and rooms");
+}
+VerifyRoutes(Check);
 Check(AutogenDungeons.TryGeneric(100002511u, out var w1) && w1.First == 100003442u && w1.Boss == 100003443u && w1.Basis == 135,
     "autogen watcher layout and basis");
 Check(AutogenDungeons.TryGeneric(100002512u, out var w2) && w2.Rooms.Length == 11 && w2.First == 100003454u && w2.Boss == 100003473u,
@@ -97,19 +136,26 @@ int bossDrop1 = BossDropCatalog.Warmup();
 string bossDropReport1 = BossDropCatalog.BuildReport;
 string asset1 = PvfAssetCache.WarmupAll();
 Console.WriteLine($"INFO gift={gift1} report={GiftCatalog.BuildReport} cargo={cargo1} report={AccountCargoPolicy.BuildReport} growth={growth1} report={GrowthBoosterCatalog.BuildReport} battlePass={battlePass1} report={BattlePassCatalog.BuildReport} named={namedMonster1} report={NamedMonsterCatalog.BuildReport} talisman=[{talismanPool1}] runeBoxes=[{runeBox1}] {asset1}");
-Check(report1.Contains("layouts=1600") && report1.Contains("rooms=4647"), "cache: first build report");
+Check(report1.Contains("targets=1910 dgnOk=1910 layouts=1464 generic=1234 quest=230") &&
+      report1.Contains("rooms=4526 failures=676"),"cache: first build V34 routing report");
+VerifyRoutes(Check);
 Check(noDrop1 == 156, "cache: first build no-drop count");
 Check(quest1 >= 2926, "cache: first build quest catalog count");
 Check(skill1 == 3755, "cache: first build job skill count");
 Check(equip1.Contains("items=217751") && equip1.Contains("wear=82014") && equip1.Contains("repair=59415"), "cache: first build equipment catalog");
-Check(npcQuest1 == 634, "cache: first build npc quest count");
+Check(npcQuest1 == 637, "cache: first build npc quest count");
 Check(pastQuest1 == 1022, "cache: first build past quest count");
-Check(reward1 == 2926 && QuestRewards.ItemCategoryCount == 2180, "cache: first build quest rewards");
-Check(shop1 == 9296 && NpcShopCatalog.Current.IsAccountCommon(490710872) && NpcShopCatalog.Current.IsShopGood(3175),
+Check(reward1 == 2929 && QuestRewards.ItemCategoryCount == 2181, "cache: first build quest rewards");
+Check(shop1 == 9321 && NpcShopCatalog.Current.IsAccountCommon(490710872) && NpcShopCatalog.Current.IsShopGood(3175),
     "cache: first build npc shops");
 Check(emblem1 == 2395 && EmblemCatalog.Current.IsEmblem(2050) && EmblemCatalog.Current.InitialSockets(101550507) is { Length: 30 },
     "cache: first build emblem catalog");
-Check(enchant1 == 3755 && EnchantCatalog.TryGet(490710447, out var giftBead) && giftBead.Card == 490708173
+// The local Seria event replaces three bead scripts with exchange products.
+foreach(uint id in new uint[]{490009766,490009768,490009769})
+    Check(PvfResources.TryReadByListId("list/stackable.lst",id,out _,out var product) &&
+        product.Contains("[waste]") && product.Contains("[need material]") &&
+        !EnchantCatalog.Contains(id),"V34 event good is not a bead "+id);
+Check(enchant1 == 3755-3 && EnchantCatalog.TryGet(490710447, out var giftBead) && giftBead.Card == 490708173
     && giftBead.Types.Contains("support") && giftBead.Rarities != null && !giftBead.Rarities.Contains(2)
     && EnchantCatalog.TryGet(490703763, out var randomBead) && randomBead.RandomTitle == 10001
     && randomBead.Limited.Contains(400330167L), "cache: first build enchant beads");
@@ -117,10 +163,12 @@ Check(battlePass1 == 89 && BattlePassCatalog.BuildReport.Contains("missions=89")
 Check(namedMonster1 == 1208 && NamedMonsterCatalog.BuildReport.Contains("named=1208"), "cache: first build named monsters");
 Check(talismanPool1.Contains("talisman=630") && talismanPool1.Contains("saint=882") && asset1.Contains("assetModules=60"), "cache: first build talisman pools/assets: "+talismanPool1+" "+asset1);
 Check(runeBox1.Contains("boxes=217") && runeBox1.Contains("choices=32") && runeBox1.Contains("runes=16835"), "cache: first build rune random boxes: "+runeBox1);
-Check(growth1 == 11 && GrowthBoosterCatalog.Current.FirstLoginItem == 490025807
-    && GrowthBoosterCatalog.RewardForLevel(10) is { Item: 490025811, Count: 1 }
-    && GrowthBoosterCatalog.RewardForLevel(100) is { Item: 490025832, Count: 1 }
-    && GrowthBoosterCatalog.Current.ConnectEventIndex == 851, "cache: first build growth booster catalog");
+// The active V34 event has 18 milestones, independent of the legacy fallback.
+int[] eventLevels=[17,20,25,30,35,40,45,50,55,60,65,70,75,80,85,90,95,100];
+Check(growth1 == eventLevels.Length && GrowthBoosterCatalog.Current.FirstLoginItem==490025807 &&
+    eventLevels.Select((level,i)=>GrowthBoosterCatalog.RewardForLevel(level) is {Count:1} reward &&
+        reward.Item==490022926+i).All(ok=>ok) &&
+    GrowthBoosterCatalog.Current.ConnectEventIndex==851,"cache: all V34 level rewards");
 Check(specialReward1 == 15 && specialRewardReport1.Contains("blocks=15") && specialRewardReport1.Contains("boosters=48") && specialRewardReport1.Contains("smart=4") && specialRewardReport1.Contains("fatigue=27")
     && SpecialRewardCatalog.TryGet(100000180, out var srShare) && srShare.Id == 100000179 && srShare.Cap == 2 && !srShare.Weekly
     && SpecialRewardCatalog.TryGet(100000002, out var srGhent) && srGhent.Cap == 6 && !srGhent.Weekly
@@ -215,6 +263,7 @@ int bossDrop2 = BossDropCatalog.Warmup();
 string asset2 = PvfAssetCache.WarmupAll();
 string delta = File.ReadAllText(db.Log.Path)[logBefore.Length..];
 Check(report2 == report1 && noDrop2 == noDrop1 && quest2 == quest1 && skill2 == skill1 && equip2 == equip1 && npcQuest2 == npcQuest1 && pastQuest2 == pastQuest1 && reward2 == reward1 && shop2 == shop1 && emblem2 == emblem1 && enchant2 == enchant1 && gift2 == gift1 && cargo2 == cargo1 && growth2 == growth1 && battlePass2 == battlePass1 && namedMonster2 == namedMonster1 && talismanPool2 == talismanPool1 && runeBox2 == runeBox1 && specialReward2 == specialReward1 && bossDrop2 == bossDrop1 && asset2 == asset1, "cache: second start returns same data");
+VerifyRoutes(Check);
 Check(!PvfResources.ArchiveLoaded, "cache: second start did not open archive");
 Check(delta.Contains("hit=true source=db"), "cache: second start served from database");
 Check(delta.Contains("module=quest-catalog schema=2 hit=true source=db"), "cache: quest catalog served from database");
@@ -264,10 +313,10 @@ Check(resolved62.Exp == 270519u && resolved62.Gold == 4428u && resolved62.Items.
 Check(resolved7341.Exp == 343001u && resolved7341.Items.Contains((3307L, 1L)), "cache: quest reward items decoded correctly");
 Check(QuestRewards.IsEquipment(24164) && QuestRewards.CategoryRange(3307) == (121, 176) && !QuestRewards.IsEquipment(3307), "cache: quest reward item categories decoded correctly");
 Check(CharStore.CategoryRange(490023244) == (121, 176) && CharStore.CategoryRange(490023243) == (121, 176)
-    && CharStore.CategoryRange(2683441) == (65, 120) && CharStore.CategoryRange(15) == (65, 120)
+    && CharStore.CategoryRange(2683441) == (121, 176) && CharStore.CategoryRange(15) == (65, 120)
     && CharStore.CategoryRange(490710281) == (65, 120) && CharStore.CategoryRange(490710315) == (65, 120)
     && CharStore.CategoryRange(1117) == (65, 120),
-    "cache: only non-cash pvf [material] items classify to material tab; consumables stay 65-120");
+    "cache: ore 2683441 and event materials use 121-176, consumables use 65-120");
 Check(delta.Contains("source=metadata"), "cache: fingerprint reused size/mtime metadata");
 var shopProbe = NpcShopCatalog.Current.Find(1u, 2u, 3175);
 Check(shopProbe != null && shopProbe.Price == 10 && shopProbe.Stackable
@@ -277,9 +326,9 @@ Check(EnchantCatalog.TryGet(490710447, out var cachedBead) && cachedBead.Card ==
     && EnchantCatalog.RandomTitleJob(10001) >= 0, "cache: enchant bead payload decoded correctly");
 Check(GiftCatalog.Contains(27) && GiftCatalog.Contains(490710470) && GiftCatalog.Contains(490710469)
     && !GiftCatalog.Contains(490710514), "cache: gift resources payload decoded correctly");
-Check(GrowthBoosterCatalog.NextReward(0) is { Level: 10, Item: 490025811 }
-    && GrowthBoosterCatalog.NextReward(10) is { Level: 20, Item: 490025814 }
-    && GrowthBoosterCatalog.NextReward(90) is { Level: 95, Item: 490025831 }
+Check(GrowthBoosterCatalog.NextReward(0) is { Level: 17, Item: 490022926 }
+    && GrowthBoosterCatalog.NextReward(17) is { Level: 20, Item: 490022927 }
+    && GrowthBoosterCatalog.NextReward(90) is { Level: 95, Item: 490022942 }
     && GrowthBoosterCatalog.NextReward(100) == null, "cache: growth booster payload decoded correctly");
 Check(BattlePassCatalog.Value.Certificate == 490705043 && BattlePassCatalog.Value.Package == 490705044
     && BattlePassCatalog.Value.WeeklyClaimLimit == 3 && BattlePassCatalog.Value.GoldenRatio == 2

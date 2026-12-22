@@ -149,7 +149,11 @@ public sealed partial class CharStore
         return SaveSeason(row, state, inventory);
     }
     internal CharRow ChargeGuide(CharRow row, uint dungeon, bool jewels, bool solo, out int effect)
+        => ChargeGuide(row,dungeon,jewels,solo,out effect,out _);
+
+    internal CharRow ChargeGuide(CharRow row, uint dungeon, bool jewels, bool solo, out int effect, out bool boosted)
     {
+        boosted = false;
         effect = 0;
         if (dungeon is not (100000151 or 100002511 or 100002512)) return null;
         var state = GetSeason(row.AccountId);
@@ -193,9 +197,14 @@ public sealed partial class CharStore
         if (fatigue < DungeonFatigue.Minimum(dungeon)) return null;
         var json = WithFatigue(WithInventory(row.StateJson, inv),
             Math.Max(0, fatigue - DungeonFatigue.Cost(dungeon)));
-        if (effect != 0 || dungeon == 100002512)
-            return CommitSeasonState(row, state, row with { StateJson = json }, 0);
-        return CommitCharacterState(row, json);
+        bool consume = false;
+        if(dungeon == 100000151 && solo)
+            json = ApplyWisdomPotion(row,json,DateTimeOffset.UtcNow.ToUnixTimeSeconds(),out consume);
+        var saved = effect != 0 || dungeon == 100002512
+            ? CommitSeasonState(row, state, row with { StateJson = json }, 0)
+            : CommitCharacterState(row, json);
+        boosted = consume && saved != null;
+        return saved;
     }
     internal CharRow ChargeGrowthCard(CharRow row)
     {

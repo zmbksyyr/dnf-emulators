@@ -8,6 +8,32 @@ namespace FreshRoot;
 
 public sealed class GameSession
 {
+    internal (int Character,string Stamp)? TowerPage;
+    internal int[] CompassBalances;
+    internal long NextHorn;
+    internal PrivilegePass PrivilegeView;
+    internal bool ChallengeVisitor;
+    internal int TrialCharacter;
+    internal Guid TrialAdmission;
+    internal GatheringRun Gathering;
+    internal GriefTowerCN.Run Grief;
+    internal BloodAltar Altar;
+    internal SoulTournament Tournament;
+    internal AbaddonCN.Run Abaddon;
+    internal (int Character,uint Dungeon,int Stage,int Day,long Ticks)? DimensionEntry;
+    internal EliteParty LoadedEliteParty;
+    internal SirocoQuestChain.Layout ActiveDungeonRoute;
+    internal (int Character,uint Dungeon,uint Map,long Enter,long Tick,int Count)? PaidSkillCubes;
+    internal (int Character,long Tick,byte[] Body)? LastSkillCast;
+    internal (int Character,int Week,long Revision,int Day)? WeeklyView;
+    internal AeternaCN.Run Expedition;
+    internal AeternaCN.View ExpeditionView;
+    internal OperationHope.Run Hope;
+    internal LostLandCN.Run Land;
+    internal GraveTowerCN.Run Grave;
+    internal readonly System.Collections.Generic.Dictionary<int,long> PotionReadyAt=new();
+    internal int EliteOwner;
+    internal (int Character,uint Serial)? PetRenameTarget;
     internal (int Character,byte List,ushort Slot,uint Item,long Until) LastLightRoll;
     internal (int Character,byte List,ushort Slot,uint Item,ushort Material,long Until) LastRemodel;
     internal ushort? EpicSequence;
@@ -128,6 +154,7 @@ public sealed class GameSession
     public long DollExpires;
     public DateTimeOffset DungeonEnteredAt;
     public SeasonRun Season;
+    internal long NextRuneChange;
     public (int Character, DateTimeOffset Until, byte[] Presets)? DestinyEntry;
     public long JewelExpUntil;
     public int DefenseStage; public bool DefenseAction;

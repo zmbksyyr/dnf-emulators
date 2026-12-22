@@ -79,6 +79,16 @@ public static partial class SkillBranches
     {
         if(!Data.Value.TryGetValue(job,out var skills)||!skills.TryGetValue(id,out var data))return null;
         int branch=grow&15;if(branch>5)return null;
+        // Some CN skills have conflicting or missing first sections. Normalize
+        // only the known legacy forms, including an existing PVF cache.
+        data=(job,id) switch
+        {
+            (4,49) when data.Cost is [10] => data with {Cost=[40]},
+            (6,122) when data.Prereq is [] => data with {Prereq=[50,1,37,1]},
+            (14,68) when data.Prereq is [12,1] => data with {Prereq=[]},
+            (4,253 or 298 or 299) or (8,138 or 139) when !data.Active => data with {Active=true},
+            _=>data
+        };
         SkillCatalog.Swordman.TryGetValue(id,out var old);
         int cap=data.Growth.Length>0?(data.Growth.Length>branch?data.Growth[branch]:0):data.Max.FirstOrDefault();
         int required=data.Required.FirstOrDefault(1);

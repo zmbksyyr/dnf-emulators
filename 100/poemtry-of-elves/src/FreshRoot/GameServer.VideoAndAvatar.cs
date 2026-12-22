@@ -35,6 +35,8 @@ public sealed partial class CharStore
             remove.Add(raw);
         }
         foreach(var item in remove) bag.Remove(item);
+        if(root["avatar_dyes"] is JsonObject dyes)
+            foreach(var request in requests)dyes.Remove(request.Slot.ToString());
         return CommitCharacterState(row,root.ToJsonString());
     }
 }

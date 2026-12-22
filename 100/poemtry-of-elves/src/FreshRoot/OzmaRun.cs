@@ -15,7 +15,7 @@ namespace FreshRoot;
 // cross-dungeon unlock chain (liberation -> main, area_1 -> area_2) is the
 // simplified rule from the wiki flow — ozma.etc does not spell out the exact
 // unlock edges, so this is 待真机验证 (see ozma-flow report §8).
-public sealed class OzmaRun {
+public sealed partial class OzmaRun {
     internal readonly RaidLink Link = new();
  public const long EntryCostItem = 490021188L;
  public const int EntryCostCount = 1;

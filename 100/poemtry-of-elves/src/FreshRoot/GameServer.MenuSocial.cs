@@ -9,7 +9,13 @@ using System.Threading.Tasks;
 
 namespace FreshRoot;
 
-public sealed record Contact(int Id,string Name);
+public sealed record Contact(int Id,string Name)
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string Group {get;init;}
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string Note {get;init;}
+}
 public sealed record ContactBook
 {
     public Contact[] Friends { get; init; }=[];
@@ -102,6 +108,22 @@ public sealed partial class GameServer
         var row=s.Selected;
         var name=op is 136 or 290?ContactBook.ReadFriendAddName(body):ContactBook.ReadName(body);
         CharRow target=null;
+        if(name==null && op is 118 or 119 && body.Length>=9)
+        {
+            int offset=0;
+            if(NativeSocialText.Read(body,ref offset,30,out string contact) && offset<body.Length)
+            {
+                offset++;
+                if(NativeSocialText.Read(body,ref offset,16,out string group) && offset==body.Length &&
+                    !string.IsNullOrWhiteSpace(group))
+                {
+                    var matches=_store.ListAllCharacters().Where(p=>(contact.Length==0 || p.Name==contact) &&
+                        (op==118 || _store.Contacts(row).Blocks(p.Id)) &&
+                        _store.GetAdventureGroup(p.AccountId)==group).Take(2).ToArray();
+                    if(matches.Length==1)name=matches[0].Name;
+                }
+            }
+        }
         if(name!=null)
         {
             if(op is 61 or 119)

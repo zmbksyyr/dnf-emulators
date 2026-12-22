@@ -56,6 +56,8 @@ public sealed partial class CharStore {
   }).OrderBy(copy=>copy[0].GetValue<int>()).ToArray();
   foreach(var copy in reordered)packed.Add(copy);
   root["avatar_inventory"]=packed;
+  if(root["avatar_dyes"]!=null)root["avatar_dyes"]=System.Text.Json.JsonSerializer.SerializeToNode(
+      AvatarTints(expected).ToDictionary(x=>mapping.GetValueOrDefault(x.Key,x.Key),x=>x.Value));
   if(root[SkillSwitchKey]?["slots"] is JsonObject bindings){
    foreach(var (key,value) in bindings.ToArray()){
     if(value is not JsonObject binding||binding["list"]?.GetValue<int>()!=1)continue;

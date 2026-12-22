@@ -134,11 +134,15 @@ public sealed partial class GameServer {
  // 线格式: [0..1] U16 bagSlot, [2..3] U16 equipSlot (320..328).
  private async Task HandleEquipRuneAsync(Stream stream,GameSession s,byte[] body){
   if(!CurrentPlayer(s)||s.Phase!="Town"||body.Length<4){await SendAsync(stream,s,1,1651,Packets.Fail(20),"rune-equip-invalid1651");return;}
-  ushort bagSlot=BitConverter.ToUInt16(body,0);
-  ushort targetSlot=BitConverter.ToUInt16(body,2);
+  bool native=body.Length==8 && BitConverter.ToUInt16(body,0) is >=320 and <=328;
+  ushort bagSlot=BitConverter.ToUInt16(body,native?2:0);
+  ushort targetSlot=BitConverter.ToUInt16(body,native?0:2);
   var bag=CharStore.GetTalismanItems(s.Selected);
   var src=bag.FirstOrDefault(b=>b.Slot==bagSlot);
-  if(src==null||targetSlot<320||targetSlot>328){await SendAsync(stream,s,1,1651,Packets.Fail(23),"rune-equip-fail1651");return;}
+  var locked=CharStore.GetTalismanSortLocks(s.Selected);
+  if(src==null || locked.Contains(bagSlot) || locked.Contains(targetSlot) || bagSlot is <80 or >=320 || !CharStore.IsRune(src.Item) ||
+     (native && BitConverter.ToUInt32(body,4)!=src.Item) ||
+     bag.GroupBy(t=>t.Slot).Any(x=>x.Count()!=1) ||targetSlot<320||targetSlot>328){await SendAsync(stream,s,1,1651,Packets.Fail(23),"rune-equip-fail1651");return;}
   var existing=bag.FirstOrDefault(b=>b.Slot==targetSlot);
   bag.Remove(src);
   if(existing!=null){bag.Remove(existing);bag.Add(new CharStore.TalismanItem(bagSlot,existing.Item,existing.Sockets));}

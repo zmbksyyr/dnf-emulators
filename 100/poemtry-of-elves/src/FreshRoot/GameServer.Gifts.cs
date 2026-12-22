@@ -25,7 +25,7 @@ public sealed partial class GameServer
             return;
         }
         bool fragmentBox=EpicPieceCN.SelectBox(plan.Source);
-        if(fragmentBox && (!CurrentPlayer(s) || s.Phase!="Town" || IsDuelChannel(s) ||
+        if((fragmentBox || GiftCatalog.RestrictedChoiceBox(plan.Source)) && (!CurrentPlayer(s) || s.Phase!="Town" || IsDuelChannel(s) ||
             EpicReplay(s,opcode,s.EpicSequence)))
         {
             await SendAsync(stream,s,1,opcode,Packets.CeraPackageFailed510(4),"piece-box-invalid");
@@ -40,6 +40,7 @@ public sealed partial class GameServer
         s.Selected=updated;
         int index=s.Roster.FindIndex(c=>c.Id==updated.Id);
         if(index>=0)s.Roster[index]=updated;
+        if(GiftCatalog.RestrictedChoiceBox(plan.Source))RememberEpic(s,opcode,s.EpicSequence);
         if(fragmentBox)
         {
             RememberEpic(s,opcode,s.EpicSequence);
@@ -77,13 +78,13 @@ public sealed partial class GameServer
         // Initial inventory snapshots use NOTI13, with the specialized avatar
         // expansion/count header. NOTI14 can announce an item if absent locally.
         var rows=CharStore.GetAvatarInventory(s.Selected).OrderBy(r=>r.Slot).ToList();
-        var socketMap=CharStore.GetAvatarBagSockets(s.Selected);
+        var tints=CharStore.AvatarTints(s.Selected);
         var locks=CharStore.GetAvatarSortLocks(s.Selected);
         using var bytes=new MemoryStream();using var writer=new BinaryWriter(bytes);
         writer.Write((byte)1);writer.Write(CharStore.GetAvatarExpansionExtraSlots(s.Selected));writer.Write((ushort)rows.Count);
         long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         foreach(var row in rows)
-            writer.Write(Packets.AvatarRow168(row.Slot,row.ItemId,row.Period,row.PurchasedAt,row.Ability,now,CharStore.GetAvatarBagSocket(s.Selected,row.Slot),locks.Contains(row.Slot)).AsSpan(3));
+            writer.Write(AvatarTintRows.Bag(Packets.AvatarRow168(row.Slot,row.ItemId,row.Period,row.PurchasedAt,row.Ability,now,CharStore.GetAvatarBagSocket(s.Selected,row.Slot),locks.Contains(row.Slot)),tints).AsSpan(3));
         await SendAsync(stream,s,0,13,bytes.ToArray(),"avatar-bag-snapshot");
     }
 }

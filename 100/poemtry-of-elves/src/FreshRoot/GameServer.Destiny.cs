@@ -67,7 +67,7 @@ public sealed partial class SeasonRun
     // reported balance into character gold, inventory items or angel points.
     public bool RecordPurchase(int type,int effect,int price,int remaining)
     {
-        if(!InShop || type is <0 or >2 || effect<0 || price<=0 || remaining<0)return false;
+        if(ResultsShown || !InShop || type is <0 or >2 || effect<0 || price<=0 || remaining<0)return false;
         long before=(long)remaining+price;
         if(before>int.MaxValue || (_shopBalance>=0 && (before>_shopBalance || (_shopBalance-before)%100!=0)))return false;
         _shopBalance=remaining;

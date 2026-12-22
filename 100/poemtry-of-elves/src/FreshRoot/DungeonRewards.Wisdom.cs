@@ -30,17 +30,25 @@ public static partial class DungeonRewards
 
     // These are the workspace's configured compatibility rates, not recovered official rates.
     // Freeze this complete plan at admission; rendering, death and settlement reuse it.
-    public static WisdomPlan PrepareWisdom(byte difficulty, Func<long, long>? draw = null, bool luckyRing=false, bool watcher=false)
+    public static WisdomPlan PrepareWisdom(byte difficulty, Func<long, long>? draw = null, bool luckyRing=false, bool watcher=false, bool potion=false)
     {
         var cfg = WisdomRules.Value.RootElement;
         int scale = cfg.GetProperty("scale").GetInt32();
         var rates = cfg.GetProperty("rates");
         int epic = rates.GetProperty("epicWeight").GetInt32();
-        // Jewel_Craft 1364 uses millionths. Keep the configured base rates unmodified.
-        if(luckyRing) epic=Math.Min(scale,epic+(int)((long)scale*50000/1000000));
         int mythic = rates.GetProperty("mythicWeight").GetInt32();
         int gold = rates.GetProperty("goldPillarWeight").GetInt32();
         int companion = rates.TryGetProperty("rainbowEpicWeight", out var companionValue) ? companionValue.GetInt32() : epic;
+        // Item 490708540 doubles only the base epic rate. Ring 1364 adds
+        // five percentage points separately. Neither changes the mythic roll.
+        if(scale<=0)throw new InvalidDataException("Invalid Wisdom scale");
+        long ring=luckyRing?(long)scale*50000/1000000:0;
+        int quantityWeight=(int)Math.Min(scale,epic+ring);
+        if(potion || luckyRing)
+        {
+            long maximum=scale-mythic+(long)mythic*companion/scale;
+            epic=(int)Math.Min(maximum,(potion?2L:1L)*epic+ring);
+        }
         long normalEpic = (long)epic * scale - (long)gold * scale - (long)mythic * companion;
         long normalScale = (long)(scale - mythic - gold) * scale;
         if (scale <= 0 || epic <= 0 || epic > scale || mythic < 0 || gold < 0 || companion < 0 || companion > scale || normalScale <= 0 || normalEpic < 0 || normalEpic > normalScale)
@@ -80,7 +88,7 @@ public static partial class DungeonRewards
                 if (ticket < weight) { attempts = trial.GetProperty("attempts").GetInt32(); break; }
                 ticket -= weight;
             }
-            int quantity = WisdomEpicCount(attempts, (double)epic / scale, Next(1L << 53) / (double)(1L << 53));
+            int quantity = WisdomEpicCount(attempts, (double)quantityWeight / scale, Next(1L << 53) / (double)(1L << 53));
             // Pool 1 contains tradable products, separate from standard epic drops.
             var pool = WisdomPools.Value["2"];
             for (int i = 0; i < quantity; i++) Pick(pool);

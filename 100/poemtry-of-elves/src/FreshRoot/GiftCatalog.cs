@@ -100,14 +100,16 @@ public static partial class GiftCatalog
         ushort slot=BitConverter.ToUInt16(body,0);
         var inventory=CharStore.GetInventory(row).ToList();
         var source=inventory.SingleOrDefault(i=>i.Slot==slot);
-        if(source.ItemId<=0 || source.Count<1 || !Definitions.Value.TryGetValue(source.ItemId,out var text))
+        bool outfit=AeternaCN.OutfitBox(source.ItemId);
+        if(source.ItemId<=0 || source.Count<1 || !Definitions.Value.TryGetValue(source.ItemId,out var text) && !outfit)
             throw new InvalidDataException("No gift definition for the item in this slot");
         // [set disjoint instance type] 只是成长型圣物礼盒的语义标记（所产装备为互斥实例：
         // 不可分解/合成，装备脚本自身已带 [impossible contents] disjoint 与 [usable period] 30）；
         // [set epic exchange instance type] 同样只是给产出的史诗装备打"可/不可用于黑暗灵魂转换器"
         // 的语义标记，装备携带的字段由脚本自身决定。两者都不影响服务端开盒与发奖，不再拒绝。
+        if(outfit)text="";
         foreach(var policy in new[]{"usable date","enable period","usable count","use limit","set ban transport stone"})
-            if(Regex.IsMatch(text,@"(?m)^\["+Regex.Escape(policy)+@"\]"))
+            if(!(policy=="set ban transport stone" && RestrictedChoiceBox(source.ItemId)) && Regex.IsMatch(text,@"(?m)^\["+Regex.Escape(policy)+@"\]"))
                 throw new InvalidDataException("Gift requires an unavailable source policy: "+policy);
         string minimum=Section(text,"minimum level"),maximum=Section(text,"maximum level");
         if((int.TryParse(minimum,out var min)&&row.Level<min)||(int.TryParse(maximum,out var max)&&row.Level>max))
@@ -117,6 +119,11 @@ public static partial class GiftCatalog
         // 其 PVF 材料要求（诺斯匹斯的文书 10313056 ×400）属于官服的兑换途径，
         // 若照常校验，免费的礼盒会全部被拒，且客户端只会提示“物品栏空间不足”。
         long[] need=SeasonCatalog.Purchased(source.ItemId)||IssuedFreeBoxes.Contains(source.ItemId)||Section(text,"need material").Length==0?Array.Empty<long>():Numbers(Section(text,"need material"));
+        // Seria shop 15 already charges these boxes in BuyNpcShop. Do not
+        // waive unrelated recipe inputs or the actual cost of non-shop gifts.
+        if(source.ItemId is >=490711078 and <=490711080 && need.Length==2 &&
+           NpcShopCatalog.Current.Find(2,15,source.ItemId) is {Stackable:true} shop &&
+           shop.Materials.SequenceEqual(need)) need=[];
         // The spring package supplies two boxes and two cubes. Older builds spent both
         // cubes on the first box. Still require and consume one actual box per selection.
         if(source.ItemId==490710478 && need is [490710480,2])
@@ -127,7 +134,16 @@ public static partial class GiftCatalog
                 throw new InvalidDataException("Gift material is insufficient: "+need[i]);
         string type=Section(text,"stackable type");
         var rewards=new List<Reward>();
-        if(opcode==510)
+        if(outfit)
+        {
+            if(opcode==510 || body.Length!=46 || BitConverter.ToUInt32(body,2)!=1 || body[44]!=0 || body[45]!=0)
+                throw new InvalidDataException("Invalid outfit request");
+            var set=AeternaCN.Outfits.SingleOrDefault(x=>x.Box==source.ItemId && x.Choice==body[7]);
+            if(set==null)throw new InvalidDataException("Unknown outfit");
+            for(int i=0;i<9;i++)rewards.Add(new(BitConverter.ToUInt32(body,8+i*4),1,"avatar"));
+            if(!set.Items.ToHashSet().SetEquals(rewards.Select(x=>(int)x.Item)))throw new InvalidDataException("Wrong outfit");
+        }
+        else if(opcode==510)
         {
             if(body.Length!=3 || body[2]!=0 || (!type.StartsWith("`[usable cera package]`") && !(type.StartsWith("`[cera package]`") && CashShopCatalog.WeddingJobs.Keys.Any(id=>CashShopCatalog.Offers[id].Item==source.ItemId))))
                 throw new InvalidDataException("Invalid fixed package request");
@@ -152,8 +168,12 @@ public static partial class GiftCatalog
         if(rewards.Count==0 || rewards.Count>4096 || rewards.Any(r=>r.Item<=0 || r.Item>=uint.MaxValue || r.Count<1 || r.Count>int.MaxValue))
             throw new InvalidDataException("Invalid gift reward identity or count");
         // Plan every row first. Failure leaves both the source and all rewards untouched.
+        if(outfit)inventory=CharStore.PlanExpeditionOutfit(row,slot,source.ItemId,rewards);
+        else
+        {
         int at=inventory.FindIndex(i=>i.Slot==slot);
         if(source.Count==1)inventory.RemoveAt(at);else inventory[at]=(slot,source.ItemId,source.Count-1);
+        }
         for(int i=0;i<need.Length;i+=2)
         {
             long left=need[i+1];

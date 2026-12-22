@@ -82,6 +82,7 @@ public sealed partial class GameServer
                         await BindRaidRosterAsync(p, seats);
                     }
                 }
+                if(s.Ozma!=null)await SyncOzmaMeterAsync(s,"camp");
                 return true;
             }
             return false;

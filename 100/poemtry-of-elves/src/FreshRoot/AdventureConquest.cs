@@ -75,7 +75,7 @@ internal sealed class ConquestBook
         (CharStore.GetGrowType(c)&15) is >=1 and <=5&&c.Level>0&&
         !string.IsNullOrEmpty(c.Name)&&!c.Name.Contains('\0')&&Encoding.GetEncoding(54936).GetByteCount(c.Name)<30;
 
-    internal static byte[] Characters(IEnumerable<CharRow> roster)
+    internal static byte[] Characters(IEnumerable<CharRow> roster, AdventureLedger ledger=null)
     {
         var rows=roster.Where(CanList).ToArray();
         var b=new byte[8+69*rows.Length];Put(b,4,rows.Length);
@@ -85,6 +85,7 @@ internal sealed class ConquestBook
             Encoding.GetEncoding(54936).GetBytes(c.Name).CopyTo(b,pos+9);
             b[pos+43]=(byte)c.Job;b[pos+44]=(byte)(CharStore.GetGrowType(c)&15);
             Put(b,pos+45,c.Level);
+            ledger?.Training?.GetValueOrDefault(c.Id)?.Write(b,pos,4);
             pos+=69;
         }
         return b;

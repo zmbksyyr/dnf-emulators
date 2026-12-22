@@ -104,6 +104,8 @@ public sealed partial class GameServer
             p.Selected!=null && p.Selected.AccountId==p.Account && CurrentPlayer(p)).ToArray();
         var now=DateTimeOffset.UtcNow;
         string key="raid-final:"+Guid.NewGuid().ToString("N");
+        var grantedMembers=new List<GameSession>();
+        uint final=winner.DungeonId;
         var draw=run is SiroccoRun si && SiroccoRun.IsTeamMap(winner.DungeonId)
             ? new SiroccoDraw(key,now,si.PhaseStartedAt) : null;
         foreach(var p in members)
@@ -125,6 +127,7 @@ public sealed partial class GameServer
                 continue;
             }
             ApplyTicketRow(p,row);
+            grantedMembers.Add(p);
             if(draw!=null)draw.Items[p.Selected.Id]=items;
             else if(p.PartyId==winner.PartyId)
             {
@@ -135,6 +138,12 @@ public sealed partial class GameServer
             // Delivery of an event notification must never interrupt the raid draw.
             try { await SeasonRaidAsync(p); }
             catch(Exception e) { _log.Write($"season raid notification char={p.Selected?.Id} failed: {e.Message}"); }
+        }
+        StartRaidSale(run,final,grantedMembers,now);
+        foreach(var p in grantedMembers)
+        {
+            try{await WeeklyProgressAsync(p.Stream,p,WeeklyEvent.Raid,key);}
+            catch(Exception e){_log.Write("weekly-raid "+e.GetType().Name);}
         }
         foreach(var p in members.Where(p=>p.PartyId!=winner.PartyId))
         {

@@ -21,11 +21,18 @@ internal static class SpecialObjectives
         public int Floor { get; set; }
         public int Keys { get; set; }
         public List<int> Chest { get; set; } = new();
+        [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public List<TowerState> Pending {get;set;}
+        public TowerState Page()=>Pending?.FirstOrDefault()??this;
+        public string Stamp()=>Week+"|"+JsonSerializer.Serialize(Page());
         public static TowerState Read(CharRow row)
         {
             string week=CharStore.DungeonCountsWeek(DateTimeOffset.UtcNow);
             var t=JsonNode.Parse(row.StateJson)?["dazzlement"]?.Deserialize<TowerState>();
-            return t?.Week==week ? t : new TowerState{Week=week};
+            if(t?.Week==week)return t;
+            var pending=t?.Pending??[];
+            if(t is {Keys:>0,Chest.Count:>0}){t.Pending=null;pending.Add(t);}
+            return new TowerState{Week=week,Pending=pending.Count>0?pending:null};
         }
     }
 
@@ -45,6 +52,28 @@ internal static class SpecialObjectives
 
 public sealed partial class CharStore
 {
+    internal CharRow TakeTower(CharRow row,SpecialObjectives.TowerState state,List<int> picks)
+    {
+        var box=state.Page();
+        if(row.Level<95 || picks.Count==0 || picks.Count>3 || box.Keys<picks.Count ||
+            picks.Distinct().Count()!=picks.Count || picks.Any(i=>i<0 || i>=box.Chest.Count))return null;
+        var root=JsonNode.Parse(row.StateJson).AsObject();
+        var bag=GetInventory(row);
+        foreach(int index in picks.OrderDescending())
+        {
+            var key=bag.FirstOrDefault(i=>i.ItemId==10307466 && !EpicLocked(root,i.Slot));
+            if(key.Count<1 || !EpicSpend(root,bag,key.Slot,10307466,1) ||
+                !PlaceInBag(row,bag,box.Chest[index],1,out _))return null;
+            box.Chest.RemoveAt(index);
+            box.Keys--;
+        }
+        if(box.Keys==0 || box.Chest.Count==0)state.Pending?.Remove(box);
+        if(GetAcceptedQuests(row).Contains(6403u))ProveObjective(root,6403);
+        root["dazzlement"]=JsonSerializer.SerializeToNode(state);
+        var json=WriteReceivedItems(row,root.ToJsonString(),bag);
+        return json==null?null:CommitCharacterState(row,json);
+    }
+
     private static void ProveObjective(JsonObject root,uint id)
     {
         if(root["wisdom_map_ready"] is not JsonObject flags)
@@ -75,16 +104,11 @@ public sealed partial class CharStore
         }
         else if(slot>=0)
         {
-            if(state.Keys<=0 || slot>=state.Chest.Count ||
-               !BladeSongConsume(inv,10307466,1,new()) ||
-               !BladeSongGrant(inv,state.Chest[slot],1,new(),GetExpansionExtraSlots(row)))return null;
-            state.Chest.RemoveAt(slot);
-            state.Keys--;
-            if(active.Contains(6403u))ProveObjective(root,6403);
+            return TakeTower(row,state,[slot]);
         }
         else
         {
-            if(state.Chest.Count==0 || !active.Contains(6401u))return null;
+            if(state.Page().Chest.Count==0 || !active.Contains(6401u))return null;
             ProveObjective(root,6401);
         }
         root["dazzlement"]=JsonSerializer.SerializeToNode(state);
@@ -95,6 +119,31 @@ public sealed partial class CharStore
 }
 public sealed partial class GameServer
 {
+    private async Task TowerPageAsync(Stream stream,GameSession s,bool hold=false)
+    {
+        if(!CurrentPlayer(s) || s.Selected.Level<95)return;
+        var state=SpecialObjectives.TowerState.Read(s.Selected);
+        var page=state.Page();
+        if(!hold && page.Chest.Count==0 && s.TowerPage==null)return;
+        s.TowerPage=(s.Selected.Id,hold?"closed":state.Stamp());
+        var packet=new List<byte>{3};
+        Wire.PutU32(packet,(uint)state.Floor);
+        packet.Add((byte)(!hold && page.Keys>0?1:0));
+        packet.Add(0);
+        packet.Add((byte)(page==state?0:1));
+        packet.Add(4);
+        for(int i=0;i<4;i++)
+        {
+            packet.Add((byte)(i==0?1:0));
+            packet.Add((byte)(!hold && i<=page.Keys?1:0));
+            Wire.PutU32(packet,i==0?10307465u:0u);
+            Wire.PutU32(packet,0);
+        }
+        Wire.PutU16(packet,(ushort)(hold?0:page.Chest.Count));
+        if(!hold)foreach(int item in page.Chest){Wire.PutU32(packet,(uint)item);Wire.PutU32(packet,1);}
+        await SendAsync(stream,s,0,1593,packet.ToArray(),"tower-page");
+    }
+
     private async Task SendObjectiveAsync(Stream stream,GameSession s,CharRow next)
     {
         var before=s.Selected;
@@ -166,10 +215,34 @@ public sealed partial class GameServer
         }
         if(op==1584)
         {
-            int slot=body.Length switch {1=>body[0],2=>BitConverter.ToUInt16(body),4=>BitConverter.ToInt32(body),_=>-1};
-            var saved=s.Phase=="Town" && slot>=0 ? _store.TowerAction(s.Selected,0,slot) : null;
-            if(saved!=null)await SendObjectiveAsync(stream,s,saved);
-            return await Result(saved!=null,"tower-reward1584");
+            var state=SpecialObjectives.TowerState.Read(s.Selected);
+            var box=state.Page();
+            bool legacy=body.Length is 1 or 2 or 4;
+            bool valid=s.Phase=="Town" && !EpicReplay(s,op,s.EpicSequence) &&
+                (s.TowerPage==null ? legacy && box==state : s.TowerPage==(s.Selected.Id,state.Stamp()));
+            var picks=new List<int>();
+            if(legacy)picks.Add(body.Length switch {1=>body[0],2=>BitConverter.ToUInt16(body),_=>BitConverter.ToInt32(body)});
+            else if(body.Length is 33 or 46 && body[^33]==4)
+            {
+                for(int i=0;i<4;i++)
+                {
+                    int at=body.Length-32+i*8;
+                    int index=BitConverter.ToInt32(body,at),item=BitConverter.ToInt32(body,at+4);
+                    if(index==-1 && (item is -1 or 0 || i==0 && item==10307465))continue;
+                    if(i==0 || i>box.Keys || index<0 || index>=box.Chest.Count || box.Chest[index]!=item)valid=false;
+                    picks.Add(index);
+                }
+            }
+            var saved=valid?_store.TakeTower(s.Selected,state,picks):null;
+            if(saved!=null)
+            {
+                RememberEpic(s,op,s.EpicSequence);
+                await SendObjectiveAsync(stream,s,saved);
+                await Result(true,"tower-reward1584");
+                await TowerPageAsync(stream,s,box.Week!=state.Page().Week);
+                return true;
+            }
+            return await Result(false,"tower-reward1584");
         }
         if(op==32 || op==7 || op==4)s.PracticeRound=null;
         if(op is not (1262 or 1263 or 1264 or 403) || !IsDuelChannel(s) || s.Phase!="DuelLobby")return false;
