@@ -55,11 +55,36 @@ public static class LocalExileCatalog
                 modes[group.Mode]=new(group.Mode,group.Capacity,100,group.Count,nodes.MoveToImmutable(),entry)
                     {Rewards=LoadRewards(resources,rules,group.Mode,group.Nodes[4],items)};
             }
-            return modes.Count==0?null:new(modes.ToImmutable());
+            return modes.Count==0?null:new LocalExileRules(modes.ToImmutable()){Tickets=LoadTickets(resources)};
         }
         catch(Exception e) when(e is InvalidDataException or FileNotFoundException or KeyNotFoundException or OverflowException)
         {return null;}
     }
+
+    // 三张次数追加券，加上积分商城的“追加入场券”490709258（名字写入场，资源动作是恢复通关奖励）。
+    private static readonly uint[] TicketItems=[10318001,10318002,10318003,490709258];
+    private static ImmutableDictionary<uint,LocalExileTicketKind> LoadTickets(PvfResourceProvider resources)
+    {
+        var tickets=ImmutableDictionary.CreateBuilder<uint,LocalExileTicketKind>();
+        try
+        {
+            var stackables=resources.ReadCommerceIndex("stackable").Entries;
+            foreach(uint id in TicketItems)
+                if(stackables.TryGetValue(id,out string? path)&&ParseTicket(resources.ReadText(path,1048576)) is {} kind)tickets[id]=kind;
+        }
+        catch(Exception e) when(e is InvalidDataException or FileNotFoundException){}
+        return tickets.ToImmutable();
+    }
+    /// <summary>按 [action type] 判断券的用途，不看名字；不是流放次数券返回 null。</summary>
+    public static LocalExileTicketKind? ParseTicket(string text)
+        =>Regex.Matches(text,@"\[action type\]\s*`\[([^\]]+)\]`\s*([\d ]*)") is [{} action]
+            ?(action.Groups[1].Value,action.Groups[2].Value.Trim()) switch
+            {
+                ("mt range of exile retry","0")=>LocalExileTicketKind.Entry,
+                ("mt range of exile drop count","0")=>LocalExileTicketKind.Boss,
+                ("add dungeon special reward count","100000381 1")=>LocalExileTicketKind.Card,
+                _=>null
+            }:null;
 
     // 奖励读不出来只影响发奖（结算照走空牌），不关掉整个玩法。
     private static LocalExileRewards? LoadRewards(PvfResourceProvider resources,string rules,ushort mode,uint final,LocalPvfItemTemplates? items)

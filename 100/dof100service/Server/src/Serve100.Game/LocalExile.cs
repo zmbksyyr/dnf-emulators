@@ -23,7 +23,10 @@ public readonly record struct LocalExileCounts(byte DailyUsed,byte WeeklyUsed)
         var period=LocalOculusEntryRules.Periods(now);
         string week=$"{Prefix}{period.Week}:",day=$"{week}{period.Day}:";
         int Used(string prefix)=>assets.Receipts.Keys.Count(k=>k.StartsWith(prefix,StringComparison.Ordinal));
-        return new((byte)Math.Min(byte.MaxValue,Used(day)),(byte)Math.Min(byte.MaxValue,Used(week))){BossUsed=LocalExileRewardRules.BossUsed(assets,now)};
+        // 用掉的入场次数券抵一次。
+        byte Net(int used,int restored)=>(byte)Math.Clamp(used-restored,0,byte.MaxValue);
+        return new(Net(Used(day),LocalExileTicketRules.EntryRestored(assets,period.Week,period.Day)),
+            Net(Used(week),LocalExileTicketRules.EntryRestored(assets,period.Week))){BossUsed=LocalExileRewardRules.BossUsed(assets,now)};
     }
     public static string Key(Guid challenge,DateTimeOffset now)
     {
@@ -33,6 +36,8 @@ public readonly record struct LocalExileCounts(byte DailyUsed,byte WeeklyUsed)
 }
 public sealed record LocalExileRules(ImmutableDictionary<ushort,LocalExileMode> Modes)
 {
+    /// <summary>次数追加券：物品 → 恢复哪一项。</summary>
+    public ImmutableDictionary<uint,LocalExileTicketKind> Tickets {get;init;}=ImmutableDictionary<uint,LocalExileTicketKind>.Empty;
     // gate192 是流放频道（71 号，类型 72）的入口。
     public const int Gate=192;
     public const int CountdownSeconds=3;

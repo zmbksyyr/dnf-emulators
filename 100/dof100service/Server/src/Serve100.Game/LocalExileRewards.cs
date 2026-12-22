@@ -54,15 +54,16 @@ public sealed record LocalExileBossDrop(ImmutableArray<LocalDungeonDropReward> R
 public static class LocalExileRewardRules
 {
     private const string Card="exile-card:",Boss="exile-boss:";
-    private static byte Used(LocalAssetsSnapshot assets,string prefix,DateTimeOffset now)
+    // 用掉的次数券抵一次。
+    private static byte Used(LocalAssetsSnapshot assets,string prefix,DateTimeOffset now,Func<LocalAssetsSnapshot,long,int> restored)
     {
-        string week=$"{prefix}{LocalOculusEntryRules.Periods(now).Week}:";
-        return (byte)Math.Min(byte.MaxValue,assets.Receipts.Keys.Count(k=>k.StartsWith(week,StringComparison.Ordinal)));
+        long period=LocalOculusEntryRules.Periods(now).Week;string week=$"{prefix}{period}:";
+        return (byte)Math.Clamp(assets.Receipts.Keys.Count(k=>k.StartsWith(week,StringComparison.Ordinal))-restored(assets,period),0,byte.MaxValue);
     }
     private static string Key(string prefix,Guid challenge,DateTimeOffset now)
         =>$"{prefix}{LocalOculusEntryRules.Periods(now).Week}:{challenge:N}";
-    public static byte CardUsed(LocalAssetsSnapshot assets,DateTimeOffset now)=>Used(assets,Card,now);
-    public static byte BossUsed(LocalAssetsSnapshot assets,DateTimeOffset now)=>Used(assets,Boss,now);
+    public static byte CardUsed(LocalAssetsSnapshot assets,DateTimeOffset now)=>Used(assets,Card,now,LocalExileTicketRules.CardRestored);
+    public static byte BossUsed(LocalAssetsSnapshot assets,DateTimeOffset now)=>Used(assets,Boss,now,LocalExileTicketRules.BossRestored);
     // 同一场跨过周四 6 点也只给一次，所以按场次号查，不看周。
     private static bool Claimed(LocalAssetsSnapshot assets,string prefix,Guid challenge)
         =>assets.Receipts.Keys.Any(k=>k.StartsWith(prefix,StringComparison.Ordinal)&&k.EndsWith(challenge.ToString("N"),StringComparison.Ordinal));
