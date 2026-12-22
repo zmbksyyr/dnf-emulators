@@ -110,6 +110,8 @@ public sealed partial class GmWebService
                 LocalGmCargoAction.Sort=>"仓库已整理。",
                 _=>"物品已转移。"
             };
+            if(first.Result==LocalGmStatus.Granted&&!await operators.RefreshLiveAsync(row.Account,null))
+                message+="存档已更新，游戏画面未确认刷新，请切换一次场景。";
             return JsonResult(new {message,detail,replay=first.Result==LocalGmStatus.Replay});
         }
         catch(Exception error) when(error is IOException or InvalidDataException or InvalidOperationException

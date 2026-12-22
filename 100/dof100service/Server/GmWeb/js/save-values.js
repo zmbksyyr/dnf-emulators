@@ -1,0 +1,205 @@
+"use strict";
+// 活动管理与存档数值：读取服务端列出的全部数值，只提交改动过的项；在线账号立即生效。
+(()=>{
+const panel=document.querySelector('[data-panel="save-values"]');
+if(!panel)return;
+const at=id=>document.getElementById("sv-"+id);
+const make=(tag,cls,text)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(text!=null)e.textContent=text;return e};
+const TABLES="@tables";
+let data=null,owner=0,current="wallet",serial=0,saving=false,table=null;
+const edits=new Map();
+const character=()=>window.DNF100GMContext?.getCharacter?.()??null;
+const fields=()=>data.groups.flatMap(g=>g.fields);
+
+function status(text){at("status").textContent=text}
+function sync(){
+    at("save").disabled=saving||!edits.size||!data;
+    at("save").textContent=edits.size?`保存 ${edits.size} 项改动`:"保存改动";
+    at("undo").disabled=saving||!edits.size;
+    for(const b of at("groups").children){
+        const group=data?.groups.find(g=>g.key===b.dataset.key);
+        b.classList.toggle("active",b.dataset.key===current);
+        b.classList.toggle("changed",!!group?.fields.some(f=>edits.has(f.key)));
+    }
+}
+async function load(){
+    const who=character();
+    if(!who)return status("请先选择角色。");
+    if(edits.size&&owner===who.id&&!confirm(`有 ${edits.size} 项改动还没保存，重新读取会丢弃它们。继续？`))return;
+    const run=++serial;
+    status("正在读取…");
+    try{
+        const next=await api(`characters/${who.id}/save-values`);
+        if(run!==serial||character()?.id!==who.id)return;
+        data=next;owner=who.id;edits.clear();table=null;
+        if(current!==TABLES&&!data.groups.some(g=>g.key===current))current="wallet";
+        status(`${who.name} · 账号 ${data.accountId} · ${data.online?"在线，保存后立即生效":"离线，下次进入游戏生效"}`);
+        nav();draw();
+    }catch(e){if(run===serial){status(e.message);message(e.message,"error")}}
+}
+function nav(){
+    at("groups").replaceChildren(...[...data.groups.map(g=>[g.key,g.title,g.fields.length]),[TABLES,"全部存档表",data.tables.length]].map(([key,title,count])=>{
+        const b=make("button","cat");b.type="button";b.dataset.key=key;
+        b.append(make("span","",title),make("small","",count));
+        b.onclick=()=>{current=key;draw()};
+        return b;
+    }));
+}
+function control(field){
+    const row=make("label","sv-field"),changed=edits.has(field.key),value=changed?edits.get(field.key):field.value;
+    row.append(make("span","",field.label));
+    let input;
+    if(field.type==="select"){
+        input=make("select");
+        for(const o of field.options)input.append(new Option(o.label,o.value));
+        if(!field.options.some(o=>o.value===value))input.append(new Option(`编号 ${value}`,value));
+        input.value=value;
+    }else{
+        input=make("input");
+        if(field.type==="bool"){input.type="checkbox";input.checked=value}
+        else if(field.type==="text"){input.type="text";input.value=value??""}
+        else{input.type="number";input.min=field.min;input.max=field.max;input.step=field.type==="real"?"any":"1";input.value=value;input.dataset.noSlider=""}
+    }
+    const update=()=>{
+        const next=field.type==="bool"?input.checked:field.type==="text"?input.value:input.value===""?NaN:Number(input.value);
+        const bad=typeof next==="number"&&!(Number.isFinite(next)&&(field.type==="real"||Number.isSafeInteger(next)&&next>=field.min&&next<=field.max));
+        row.classList.toggle("invalid",bad);
+        row.title=bad?`请输入 ${field.min}–${field.max} 的整数`:"";
+        if(next===field.value)edits.delete(field.key);else edits.set(field.key,next);
+        row.classList.toggle("changed",edits.has(field.key));
+        sync();
+    };
+    input.oninput=input.onchange=update;
+    row.classList.toggle("changed",changed);
+    row.append(input);
+    return row;
+}
+function draw(){
+    if(!data)return;
+    const body=at("fields");
+    if(current===TABLES)drawTables(body);
+    else{
+        const group=data.groups.find(g=>g.key===current),term=at("search").value.trim();
+        const hits=term?data.groups.flatMap(g=>g.fields.filter(f=>f.label.includes(term)||g.title.includes(term)).map(f=>[g,f])):group.fields.map(f=>[group,f]);
+        const parts=new Map();
+        for(const [g,f] of hits){
+            const name=term?g.title:hits.length>40?f.label.split(" · ")[0]:"";
+            parts.has(name)||parts.set(name,[]);parts.get(name).push(f);
+        }
+        const head=make("header","ec-card-head");
+        head.append(make("h3","",term?`搜索“${term}” · ${hits.length} 项`:`${group.title}（${group.scope}）`));
+        const out=[head];
+        if(!term&&group.note)out.push(make("p","hint",group.note));
+        if(!term&&group.key==="wallet")out.push(recharge(group));
+        for(const [name,list] of parts){
+            const grid=make("div","sv-grid");
+            if(!name){grid.append(...list.map(control));out.push(grid);continue}
+            const box=make("details","sv-part");
+            box.open=parts.size<4||list.some(f=>edits.has(f.key));
+            box.append(make("summary","",`${name}（${list.length}）`),grid);
+            // 采矿等分组有几百个输入框，展开时才创建。
+            const fill=()=>{if(box.open&&!grid.childElementCount)grid.append(...list.map(control))};
+            box.ontoggle=fill;fill();out.push(box);
+        }
+        if(!hits.length)out.push(make("p","hint","没有匹配的数值。"));
+        body.replaceChildren(...out);
+    }
+    sync();
+}
+function recharge(group){
+    const box=make("div","sv-recharge"),field=group.fields.find(f=>f.key==="wallet:mileage"),amount=make("input");
+    amount.type="number";amount.min=1;amount.max=field.max;amount.value=10000;amount.dataset.noSlider="";amount.setAttribute("aria-label","充值积分");
+    box.append(make("strong","","积分充值"),amount);
+    for(const n of [1000,10000,100000]){
+        const b=make("button","secondary","+"+n.toLocaleString("zh-CN"));b.type="button";b.onclick=()=>{amount.value=n};box.append(b);
+    }
+    const go=make("button","write","充值");go.type="button";
+    go.onclick=()=>{
+        const n=Number(amount.value);
+        if(!Number.isSafeInteger(n)||n<1||field.value+n>field.max)return message("充值数量无效或超过上限。","warning");
+        submit([{key:field.key,value:field.value+n}]);
+    };
+    box.append(go);
+    return box;
+}
+async function submit(changes){
+    if(saving||!data)return;
+    if(character()?.id!==owner)return message("角色已切换，请重新读取。","warning");
+    if(panel.querySelector(".sv-field.invalid"))return message("有数值超出范围，请先改正标红的项。","warning");
+    saving=true;sync();
+    try{
+        const result=await api(`characters/${owner}/save-values`,{changes});
+        for(const c of changes)edits.delete(c.key);
+        message(result.message);
+        const keep=new Map(edits);edits.clear();
+        saving=false;await load();
+        for(const [k,v] of keep)if(fields().some(f=>f.key===k))edits.set(k,v);
+        draw();
+    }catch(e){message(e.message,"error","没有保存")}
+    finally{saving=false;sync()}
+}
+function drawTables(body){
+    const head=make("header","ec-card-head"),bar=make("div","sv-recharge"),pick=make("select"),view=make("div");
+    head.append(make("h3","","全部存档表"));
+    pick.setAttribute("aria-label","存档表");
+    for(const t of data.tables)pick.append(new Option(`${t.name}（${t.rows} 行）`,t.name));
+    pick.value=table??=data.tables.find(t=>t.rows)?.name??data.tables[0].name;
+    pick.onchange=()=>{table=pick.value;rows(view)};
+    bar.append(pick);
+    body.replaceChildren(head,make("p","hint","直接增、删、改本账号和本角色在数据库里的原始记录。改错可能让角色进不了游戏，请只改清楚含义的列。"),bar,view);
+    rows(view);
+}
+async function rows(view){
+    const name=table,run=++serial;
+    view.replaceChildren(make("p","hint","正在读取…"));
+    let t;
+    try{t=await api(`characters/${owner}/save-table?name=${encodeURIComponent(name)}`)}
+    catch(e){return view.replaceChildren(make("p","hint",e.message))}
+    if(run!==serial||table!==name)return;
+    const grid=make("table","sv-table"),thead=make("thead"),tr=make("tr"),tbody=make("tbody");
+    for(const c of t.columns)tr.append(make("th","",c.name));
+    tr.append(make("th","","操作"));thead.append(tr);
+    const send=async(action,row,values)=>{
+        if(saving)return;
+        saving=true;
+        try{message((await api(`characters/${owner}/save-table`,{table:name,action,row,values})).message);await rows(view)}
+        catch(e){message(e.message,"error","没有保存")}
+        finally{saving=false}
+    };
+    const line=(id,cells)=>{
+        const r=make("tr"),values={};
+        t.columns.forEach((c,i)=>{
+            const td=make("td"),input=make(String(cells[i]??"").length>60?"textarea":"input");
+            input.value=cells[i]??"";input.placeholder=cells[i]==null?"空":"";input.disabled=c.locked;
+            if(id==null&&c.locked)input.placeholder="自动";
+            input.setAttribute("aria-label",c.name);
+            input.oninput=()=>{values[c.name]=input.value===""&&!c.required?null:input.value;input.classList.add("changed")};
+            td.append(input);r.append(td);
+        });
+        const td=make("td","sv-actions"),save=make("button","write",id==null?"新增":"保存");
+        save.type="button";
+        save.onclick=()=>Object.keys(values).length?send(id==null?"insert":"update",id,values):message("这一行没有改动。","warning");
+        td.append(save);
+        if(id!=null){
+            const del=make("button","secondary","删除");del.type="button";
+            del.onclick=()=>confirm(`删除 ${name} 的这一行？删除后不能撤销。`)&&send("delete",id);
+            td.append(del);
+        }
+        r.append(td);return r;
+    };
+    tbody.append(...t.rows.map(r=>line(r.id,r.cells)),line(null,t.columns.map(()=>null)));
+    grid.append(thead,tbody);
+    const wrap=make("div","sv-scroll");wrap.append(grid);
+    view.replaceChildren(make("p","hint",`共 ${t.total} 行${t.total>t.rows.length?`，显示前 ${t.rows.length} 行`:""}；最后一行用于新增。`),wrap);
+}
+at("reload").onclick=load;
+at("undo").onclick=()=>{edits.clear();draw()};
+at("save").onclick=()=>submit([...edits].map(([key,value])=>({key,value})));
+at("search").oninput=()=>{if(current===TABLES)current="wallet";draw()};
+document.querySelector('[data-tab="save-values"]').addEventListener("click",()=>{if(owner!==character()?.id||!data)load()});
+document.addEventListener("dnf100:character-selected",()=>{
+    if(owner===character()?.id)return;
+    data=null;edits.clear();at("groups").replaceChildren();at("fields").replaceChildren();sync();
+    if(!panel.hidden)load();else status("未读取");
+});
+})();

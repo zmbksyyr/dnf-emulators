@@ -18,6 +18,49 @@ public sealed partial class LocalPvfItemTemplates : ILocalGrantedQuestTickets
     private LocalCommerceCatalog? _useCatalog;
     internal void BindUses(LocalCommerceCatalog catalog)=>_useCatalog=catalog;
     public LocalItemTemplate? GetGm(uint id)=>_gmItems.GetValueOrDefault(id)??Get(id);
+
+    // Display-only. Read the catalog path, not the acquisition/template preparation path.
+    public string GmItemDescription(string path)
+    {
+        var script=new GiftResourceScript(_resources.Text(path));
+        var lines=new List<string>();
+        foreach(var field in script.Fields)
+        {
+            if(field.Name is not ("explain" or "basic explain" or "detail explain" or "explain detail"))continue;
+            foreach(Match match in Regex.Matches(field.Value,@"`([^`]*)`"))
+            {
+                string value=_resources.LocalizedText(match.Groups[1].Value).Trim();
+                if(value.Length==0||Regex.IsMatch(value,@"^<\d+::[^>]+>$"))continue;
+                if(!lines.Contains(value))lines.Add(value);
+            }
+        }
+        return string.Join("\n\n",lines);
+    }
+
+    private static readonly HashSet<string> GmDisplayFields=new(StringComparer.Ordinal)
+    {
+        "attach type","item group name","equipment physical attack","equipment magical attack","separate attack","independent attack",
+        "equipment physical defense","equipment magical defense","physical attack","magical attack","physical defense","magical defense",
+        "hp max","mp max","physical critical hit","magical critical hit","attack speed","cast speed","move speed","attack success","hit recovery",
+        "fire resistance","water resistance","dark resistance","light resistance","fire attack","water attack","dark attack","light attack",
+        "all elemental attack","all elemental resistance","inventory limit","hp regen speed","mp regen speed","anti evil","equipment damage",
+        "fame value","level linear ability","elemental property","attack speed type","weight","price","value","repair price","expiration date",
+        "usable period","cool time","trade limit","grade"
+    };
+    /// <summary>悬停提示用的属性、交易类型和价格，保留资源里的原值。</summary>
+    public Dictionary<string,string[]> GmItemFields(string path)
+    {
+        var result=new Dictionary<string,string[]>(StringComparer.Ordinal);
+        foreach(var field in new GiftResourceScript(_resources.Text(path)).Fields)
+        {
+            if(!GmDisplayFields.Contains(field.Name)||result.ContainsKey(field.Name))continue;
+            var values=Regex.Matches(field.Value,@"`([^`]*)`|(\S+)").Take(8)
+                .Select(match=>match.Groups[2].Success?match.Value:_resources.LocalizedText(match.Groups[1].Value).Trim()).Where(value=>value.Length!=0).ToArray();
+            if(values.Length!=0)result.Add(field.Name,values);
+        }
+        return result;
+    }
+
     public void PrepareGm(uint id)
     {
         lock(_gmItemGate)PrepareGmCore(id);

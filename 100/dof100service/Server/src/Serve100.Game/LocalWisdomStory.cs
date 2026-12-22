@@ -14,6 +14,9 @@ public static class LocalWisdomStory
         =>Layer(definition,room)||LocalWeiyangStory.Layer(definition,room);
     public static bool Loaded(LocalDungeonState run)=>run.InCinematicLayer&&run.Room is {} room
         &&CombatLayer(run.Definition,room)&&run.InitializedLayers.Contains((room.X,room.Y));
+    /// <summary>12176 剧情层的终点死亡就是通关：客户端播完演出不会再发 C117，由服务端主动给通关通知。</summary>
+    public static bool FinishedBy(LocalDungeonState run,ushort actor)=>run.DungeonCleared&&Loaded(run)&&run.Room is {} room
+        &&Layer(run.Definition,room)&&actor==LocalDungeonNavigation.SceneActorBase(run)&&run.DeadActors.Contains(actor);
     public static LocalDungeonRoom Room(LocalDungeonState run)=>run.Room is {} room&&CombatLayer(run.Definition,room)
         &&run.InitializedLayers.Contains((room.X,room.Y))&&(run.InCinematicLayer||run.DungeonCleared)
             ?room.CinematicLayer!:run.Room??run.Definition!.Start;

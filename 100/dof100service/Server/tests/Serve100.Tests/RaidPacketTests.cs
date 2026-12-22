@@ -181,8 +181,8 @@ internal static class RaidPacketTests
             var routes=NativeFinishedModule.Routes(module.Routes()).Where(r=>r.Key.Transport==TransportKind.Game)
                 .ToDictionary(r=>r.Key.Opcode,r=>r.Value);
             using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(15));
-            await using var old=new GameSession(8,new LocalEntryExecutor(f.Store,templates));
-            await using var replacement=new GameSession(8,new LocalEntryExecutor(f.Store,templates));
+            await using var old=new GameSession(8,new LocalAdventureExecutor(f.Store,AdventureStoreTests.Rules,new LocalEntryExecutor(f.Store,templates)));
+            await using var replacement=new GameSession(8,new LocalAdventureExecutor(f.Store,AdventureStoreTests.Rules,new LocalEntryExecutor(f.Store,templates)));
             // The first owner returns to the roster on 76. The second opens
             // a new connection to 19 without an orderly C3 from the old owner.
             foreach(var kind in new[]{LocalChannelKind.Ozma,LocalChannelKind.Town})

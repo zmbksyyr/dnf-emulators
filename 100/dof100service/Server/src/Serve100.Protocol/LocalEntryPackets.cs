@@ -54,6 +54,7 @@ public sealed record LocalCharacterView(ushort Id, string Name, byte Job, byte L
     public IReadOnlyList<LocalActorSkillView> Skills { get; init; } = [];
     public IReadOnlyList<LocalActorSkillView>? SecondSkills {get;init;}
     public byte SkillStyle {get;init;}=255;
+    public byte FavoriteSlot {get;init;}
     public ushort BuffSkill {get;init;}
     public byte EquipmentSlotMask { get; init; }
     public bool RenamePending {get;init;}
@@ -67,6 +68,7 @@ public sealed record LocalCharacterView(ushort Id, string Name, byte Job, byte L
     public uint ExpertJobExperience {get;init;}
     public LocalUniqueAvatarActionView? UniqueAvatarAction {get;init;}
     public LocalProficiencyView Proficiency {get;init;}
+    public uint AdventureLevel {get;init;}
     public IReadOnlyList<LocalTalismanView> Talismans {get;init;}=[];
     // 九个符文孔依次对应护石槽 34..36，每枚护石三个；0 表示空孔。
     public IReadOnlyList<uint> SocketedRunes {get;init;}=[];
@@ -180,6 +182,12 @@ public static class LocalEntryPackets
     {
         var reader=new PacketReader(body);string name=ReadName(ref reader);reader.End();return name;
     }
+    // C1/6：列表序号 U16 + 名字（U32 长度 + GBK）。2026-12-23 实测 05 00 | 06 00 00 00 | "123123"。
+    public static (ushort Index,string Name) ReadDeleteRequest(ReadOnlySpan<byte> body)
+    {
+        var reader=new PacketReader(body);ushort index=reader.U16();string name=ReadName(ref reader);reader.End();return (index,name);
+    }
+    public static byte[] DeleteAccepted(ushort character)=>new PacketWriter(3).U8(1).U16(character).Bytes();
     public static LocalCreateCharacterRequest ReadCreateRequest(ReadOnlySpan<byte> body)
     {
         var reader=new PacketReader(body);byte job=reader.U8();
@@ -401,8 +409,7 @@ public static class LocalEntryPackets
                 var worn=Equipment(character);writer.U8(checked((byte)worn.Count));
                 foreach(var row in worn)writer.Raw(LocalEquipmentPackets.Summary(row));
             }
-            // Native100 row tail is 68 bytes; favorite position at offset65
-            // is zero because the local owner has no favorite/order feature.
+            // Native100 row tail is 68 bytes; offset65 is the favorite slot 1..5, 0 = ordinary list (client sub_1433699E0/sub_140BD0F00).
             var tail=new byte[68];
             if(Native.NativeGameCodec.Enabled)
             {
@@ -410,6 +417,7 @@ public static class LocalEntryPackets
                 // 100CN roster flags start at +49. Use the shared raid indices 6/9.
                 tail[49+6]=character.SirocoEntry?(byte)1:(byte)0;
                 tail[49+9]=character.OzmaEntry?(byte)1:(byte)0;
+                tail[65]=character.FavoriteSlot;
             }
             writer.Raw(tail);
         }
@@ -470,7 +478,7 @@ public static class LocalEntryPackets
     private static readonly byte[] NativeMode0Tail=NativeTail(126,(94,8),(102,1));
     // 原生 N2 Mode1：hdr5 + 21B + id + U64 经验 + U32(89)+89B 属性 + mask + 行数 + 装备行 + 26B + 两页技能 + 尾。
     // 装备行后 26 字节中的 +9/+13 为名称装饰卡模板和到期秒，技能页后的尾部首字节为穿戴宠物等级。
-    private static readonly byte[] NativeMode1Tail=NativeTail(22,(10,1));
+    private static readonly byte[] NativeMode1Tail=NativeTail(22);
     private static byte[] NativeTail(int length,params (int Offset,byte Value)[] values)
     {var tail=new byte[length];foreach(var (offset,value) in values)tail[offset]=value;return tail;}
     private static void NativeAppearance(PacketWriter writer,LocalCharacterView character,bool town=false)
@@ -501,6 +509,8 @@ public static class LocalEntryPackets
         // +102 return-user flag (90CN subtype0: U16/U8/U16 channel fields).
         // The selected page follows the saved entitlement even with a pet name.
         tail[108]=character.SkillStyle;
+        // +102 是冒险团等级 U32，客户端收到后会覆盖 Mode1 的值；只刷新外观时写 1 会丢掉四维加成。
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(tail.AsSpan(102,4),Math.Max(1,character.AdventureLevel));
         tail[66]=character.ExpertJob;System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(tail.AsSpan(67,4),character.ExpertJobExperience);
         if(character.Disguise is {} disguise)
         {tail[71]=disguise.Kind;System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(tail.AsSpan(72,4),disguise.TemplateId);}
@@ -542,7 +552,9 @@ public static class LocalEntryPackets
         for(int tree=0;tree<2;tree++)
         {var skills=tree==0?character.Skills:character.SecondSkills??character.Skills;
             writer.U8((byte)skills.Count);foreach(var skill in skills.OrderBy(s=>s.Id))writer.U16(skill.Id).U8(skill.Level);}
-        return writer.U8(character.Pet?.Level??0).Raw(NativeMode1Tail.AsSpan(1)).Bytes();
+        return writer.U8(character.Pet?.Level??0).Raw(NativeMode1Tail.AsSpan(1,9))
+            // 冒险团等级：客户端按它给本体加四维，写成 1 就没有加成。
+            .U32(Math.Max(1,character.AdventureLevel)).Raw(NativeMode1Tail.AsSpan(14)).Bytes();
     }
     public static byte[] Mode0(LocalCharacterView character,bool nativeTownProfile140)
     {

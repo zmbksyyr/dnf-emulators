@@ -59,11 +59,57 @@ public sealed partial class SqliteStateStore : ILocalAdventureStore
             var assets=inventory?await ReadAssets(db,tx,current,token):null;
             if(assets!=null)LocalAssetsRules.Validate(assets,current);
             token.ThrowIfCancellationRequested();
-            tx.Commit();
+            tx.CommitWrite();
             return (profile,assets);
         }
         catch(SqliteException ex){throw new LocalEntryPersistenceException("AdventureQuery",ex);}
         catch(JsonException ex){throw new InvalidDataException("Malformed adventure save",ex);}
+    }
+
+    public async Task<LocalAdventureProfile?> ReadAdventureRosterAsync(LocalAccountSnapshot account,CancellationToken token)
+    {
+        try
+        {
+            using var db=await OpenAssetsDatabase(token);
+            if(db is not NativeStorageSql.PlayersConnection)return null;
+            using var tx=db.BeginTransaction(deferred:true);
+            var current=await ReadLocalSnapshot(db,tx,token);
+            Fence(current,account.OwnerGuid,account.Epoch);
+            return ReadAdventure(new(db,tx),current,LocalAdventureProfile.Default(current));
+        }
+        catch(SqliteException ex){throw new LocalEntryPersistenceException("AdventureRoster",ex);}
+        catch(JsonException ex){throw new InvalidDataException("Malformed adventure save",ex);}
+    }
+
+    public async Task<bool> NameAdventureAsync(LocalAccountSnapshot account,string name,bool preview,DateTimeOffset now,CancellationToken token)
+    {
+        try
+        {
+            using var db=await OpenAssetsDatabase(token);
+            if(db is not NativeStorageSql.PlayersConnection)return false;
+            using var tx=db.BeginTransaction(deferred:preview);
+            var current=await ReadLocalSnapshot(db,tx,token);
+            Fence(current,account.OwnerGuid,account.Epoch);
+            var sql=new Db(db,tx);
+            long uid=AdventureUid(sql,current.Account);
+            string? existing=sql.Value("SELECT name FROM native_adventure_account WHERE account_id=@p0",uid) as string;
+            if(LocalAdventureName.Named(existing))return existing==name;
+            if(sql.Value("SELECT 1 FROM native_adventure_account WHERE name=@p0 COLLATE NOCASE AND account_id<>@p1",name,uid)!=null)return false;
+            if(preview)return true;
+            using var write=db.CreateCommand();
+            write.Transaction=tx;
+            write.CommandText="""
+                INSERT INTO native_adventure_account(account_id,name,created) VALUES($uid,$name,$day)
+                ON CONFLICT(account_id) DO UPDATE SET name=excluded.name,created=excluded.created
+                """;
+            write.Parameters.AddWithValue("$uid",uid);
+            write.Parameters.AddWithValue("$name",name);
+            write.Parameters.AddWithValue("$day",LocalAdventureName.Today(now));
+            write.ExecuteNonQuery();
+            tx.CommitWrite();
+            return true;
+        }
+        catch(SqliteException ex){throw new LocalEntryPersistenceException("AdventureName",ex);}
     }
 
     private sealed record Purchase(int Shop,uint Template,uint Count);
@@ -151,7 +197,7 @@ public sealed partial class SqliteStateStore : ILocalAdventureStore
         {
             using var db=await OpenAssetsDatabase(token);
             if(db is not NativeStorageSql.PlayersConnection)return false;
-            using var tx=db.BeginTransaction();
+            using var tx=await db.BeginWriteAsync(token);
             var current=await ReadLocalSnapshot(db,tx,token);
             FenceAssets(current,account);
             var sql=new Db(db,tx);
@@ -192,7 +238,7 @@ public sealed partial class SqliteStateStore : ILocalAdventureStore
             doc["Observed"]=now.ToUnixTimeSeconds();
             WriteAdventureDoc(sql,uid,ExpeditionDomain,doc.ToJsonString());
             token.ThrowIfCancellationRequested();
-            tx.Commit();
+            tx.CommitWrite();
             return true;
         }
         catch(SqliteException ex){throw new LocalEntryPersistenceException("AdventureObserve",ex);}
@@ -207,7 +253,7 @@ public sealed partial class SqliteStateStore : ILocalAdventureStore
         {
             using var db=await OpenAssetsDatabase(token);
             if(db is not NativeStorageSql.PlayersConnection)return false;
-            using var tx=db.BeginTransaction();
+            using var tx=await db.BeginWriteAsync(token);
             var current=await ReadLocalSnapshot(db,tx,token);
             FenceAssets(current,account);
             var sql=new Db(db,tx);
@@ -225,7 +271,7 @@ public sealed partial class SqliteStateStore : ILocalAdventureStore
             doc["BookSelections"]=rows.Count==0?null:rows;
             WriteAdventureDoc(sql,uid,ExpeditionDomain,doc.ToJsonString());
             token.ThrowIfCancellationRequested();
-            tx.Commit();
+            tx.CommitWrite();
             return true;
         }
         catch(SqliteException ex){throw new LocalEntryPersistenceException("AdventureBookSelection",ex);}

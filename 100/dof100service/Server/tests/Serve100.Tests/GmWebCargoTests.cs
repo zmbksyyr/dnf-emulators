@@ -19,7 +19,7 @@ internal static class GmWebCargoTests
         yield return("GM cargo loopback HTTP on a synthetic vault checks origin, validates revisions, moves items and conserves balances",Http);
         yield return("GM cargo offline expansion and gold conserve both wallets, reject stale input and replay after reconnect",Gold);
         yield return("GM cargo item UID, split, vault and personal compaction, and no-op replay",Inventory);
-        yield return("GM cargo rejects online changes, preserves the roster owner and rolls back on shared write failure",Roster);
+        yield return("GM cargo keeps the selected character on its own session, preserves the roster owner and rolls back on shared write failure",Roster);
     }
 
     private static Task Requests()
@@ -240,7 +240,7 @@ internal static class GmWebCargoTests
         var executor=f.Executor();
         async Task<LocalGmOutcome> Apply(LocalGmCargoCommand command,CommandContext context)
             =>((LocalGmWebValueOutcome)f.Apply(await executor.ExecuteAsync(new LocalGmWebValueCommand(command),context,default)).Outcome!).Target;
-        Check.Equal(LocalGmStatus.Rejected,(await Apply(capacity,f.Context)).Result);
+        Check.Equal(LocalGmStatus.LeaseLost,(await Apply(capacity,f.Context)).Result); // 当前角色走在线会话，不走名单通道
         using(var write=await f.Store.PrepareSaveAsync(f.Account,f.Account with
             {Phase=LocalEntryPhase.CharacterList,Selected=null},false,default))
         {write.Commit();f.Account=write.Proposed;}

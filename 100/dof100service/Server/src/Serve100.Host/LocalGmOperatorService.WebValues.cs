@@ -17,8 +17,7 @@ public sealed partial class LocalGmOperatorService
             if(!snapshot.Active||snapshot.Get<LocalAccountSnapshot>() is not {} current
                 ||!LocalEntryRules.Owns(current,session.Id,account))continue;
             if(current.Selected==null&&LocalEntryRules.CanManageRoster(current))return null;
-            if(current.Selected?.Id!=character)return "同账号正在使用其他角色，请切换到目标角色或返回选角。";
-            return LocalGmItemRules.Ready(snapshot,current)?null:"请用目标角色回到普通城镇后再修改背包。";
+            return LocalGmItemRules.Ready(snapshot,current)?null:"请回到普通城镇后再修改（不需要下线）。";
         }
         return "账号正在切换连接，请刷新后重试。";
     }
@@ -67,10 +66,6 @@ public sealed partial class LocalGmOperatorService
             if(!snapshot.Active||snapshot.Get<LocalAccountSnapshot>() is not {} current
                 ||current.Account!=account||!LocalEntryRules.Owns(current,session.Id,account))continue;
             if(owner!=null)return (Failure(LocalGmStatus.LeaseLost,"账号正在重新连接，请刷新页面后重试。"),null);
-            if(intent is LocalGmItemCommand&&current.Selected is {} other&&other.Id!=character)
-                return (Failure(LocalGmStatus.Rejected,"同账号正在使用其他角色，请切换到目标角色或返回选角。"),null);
-            if(intent is (LocalGmCargoCommand or LocalGmMainQuestCommand)&&current.Selected!=null)
-                return (Failure(LocalGmStatus.Rejected,"gm_account_online"),null);
             owner=session;
             selected=current.Selected?.Id==character;
         }

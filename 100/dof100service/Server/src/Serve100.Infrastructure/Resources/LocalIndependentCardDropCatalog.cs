@@ -118,6 +118,22 @@ public sealed class LocalIndependentCardDropCatalog
         return rows.ToImmutable();
     }
 
+    internal IEnumerable<LocalDropPreviewItem> Preview(LocalDungeonDefinition definition,LocalDungeonMonster monster)
+    {
+        if(!_snapshot.Entries.TryGetValue(monster.Code,out var entries))yield break;
+        foreach(var entry in entries)
+        {
+            if(entry.OwnerKind!=0||entry.LevelMin>0&&monster.Level<entry.LevelMin||entry.LevelMax>0&&monster.Level>entry.LevelMax
+                ||entry.Difficulty>=0&&entry.Difficulty!=definition.Difficulty)continue;
+            double probability=entry.Probabilities[Math.Clamp((int)definition.Difficulty,0,4)]/(double)ProbabilityDenominator;
+            uint attempts=(uint)entry.AttemptsByPartySize[0],cap=(uint)entry.ResultLimit;
+            var list=entry.Flag==3?[(entry.Item,1u)]:entry.List;
+            double total=list.Sum(pair=>(double)pair.Item2);
+            if(total>0)foreach(var (item,weight) in list)
+                yield return new(item,"怪物卡片",LocalDungeonDropCatalog.AtLeastOne(probability,attempts,cap,weight/total),Math.Min(attempts,cap));
+        }
+    }
+
     public ImmutableArray<LocalDungeonDropReward> Roll(LocalDungeonState run,ushort actor,LocalDungeonMonster monster)
     {
         if(!_snapshot.Entries.TryGetValue(monster.Code,out var entries))return [];

@@ -7,7 +7,7 @@ namespace Serve100.Host;
 /// <summary>
 /// C1/268 explicitly unlocks equipment. C1/267 keeps toggle compatibility.
 /// Both complete unlocks immediately with S1/268 zero seconds and N251 state 0.
-/// C1/705 remains the observed position-lock set only.
+/// C1/705 sets the position lock and C1/706 clears it; neither has an extra N251.
 /// Rebuild both lock icons after sorting, moves and character reselection.
 /// </summary>
 public static class LocalItemProtectionModule
@@ -40,14 +40,17 @@ public static class LocalItemProtectionModule
             new Handler(LocalItemProtectionKind.EquipmentLock,unlockOnly:true));
         yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,LocalItemProtectionPackets.PositionLockOpcode),
             new Handler(LocalItemProtectionKind.PositionLock));
+        yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,LocalItemProtectionPackets.PositionUnlockOpcode),
+            new Handler(LocalItemProtectionKind.PositionLock,unlockOnly:true));
     }
 
     public sealed class Handler(LocalItemProtectionKind kind,bool unlockOnly=false):IFrameHandler
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
-            string operation=unlockOnly?"EquipmentUnlock":kind.ToString();
-            if(!LocalItemProtectionPackets.TryRead(packet.Body,out var dto,unlockOnly))
+            bool equipment=kind==LocalItemProtectionKind.EquipmentLock;
+            string operation=unlockOnly?(equipment?"EquipmentUnlock":"PositionUnlock"):kind.ToString();
+            if(!LocalItemProtectionPackets.TryRead(packet.Body,out var dto,equipment&&unlockOnly))
             {
                 await context.RecordResultAsync("LocalItemProtectionInvalid",JsonSerializer.Serialize(new
                     {Length=packet.Body.Length,Kind=operation,Reason="Unsupported item-protection payload",ClientUI="NOT_OBSERVED"}));
@@ -63,7 +66,8 @@ public static class LocalItemProtectionModule
             if(outcome.Result!=LocalAssetsStatus.Protected)
                 return new("LocalItemProtection"+outcome.Result,outcome.Reason);
             ushort opcode=kind==LocalItemProtectionKind.EquipmentLock
-                ?LocalItemProtectionPackets.EquipmentLockOpcode:LocalItemProtectionPackets.PositionLockOpcode;
+                ?LocalItemProtectionPackets.EquipmentLockOpcode
+                :unlockOnly?LocalItemProtectionPackets.PositionUnlockOpcode:LocalItemProtectionPackets.PositionLockOpcode;
             if(kind==LocalItemProtectionKind.EquipmentLock&&outcome.ProtectionUnlocked)
             {
                 // S1/268 is the client's unlock-request answer. Zero remaining

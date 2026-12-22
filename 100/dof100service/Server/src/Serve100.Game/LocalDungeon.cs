@@ -85,6 +85,8 @@ public sealed record LocalDungeonDefinition(uint Id, byte MinimumLevel, byte Maz
     // retain its native monster drops while its clear/card rewards remain
     // disabled (for example a designated-difficulty quest maze).
     public bool UsesOrdinaryMonsterDrops { get; init; }=true;
+    // 半团本节点（魔界、流放、黑鸦）不在普通掉落目录里：小怪、物件、世界材料和付费翻牌都不走普通池，只出专项掉落。
+    public bool DedicatedDropsOnly { get; init; }
     public bool AllowsOrdinaryMonsterDrops
         =>!DisableDrops&&UsesOrdinaryMonsterDrops&&(UsesOrdinaryRewards||Difficulty!=0);
     public ushort EntryFatigueCost { get; init; }=1;
@@ -157,6 +159,8 @@ public interface ILocalDungeonCatalog
         =>challengeStage==0?GetForCharacter(gate,id,character,questHint,eligibleQuests,difficulty,seed):null;
     LocalDungeonDefinition? GetForCharacter(int gate,uint id,LocalCharacter character,uint questHint,ImmutableArray<ushort> eligibleQuests,byte difficulty,uint seed,ushort challengeStage,bool doubleEpic)
         =>doubleEpic?null:GetForCharacter(gate,id,character,questHint,eligibleQuests,difficulty,seed,challengeStage);
+    LocalDungeonDefinition? GetForCharacter(int gate,uint id,LocalCharacter character,uint questHint,ImmutableArray<ushort> eligibleQuests,byte difficulty,uint seed,ushort challengeStage,bool doubleEpic,int epicSet)
+        =>epicSet!=0?null:GetForCharacter(gate,id,character,questHint,eligibleQuests,difficulty,seed,challengeStage,doubleEpic);
     bool IsQuestDestination(int gate,uint dungeon,LocalQuestDefinition quest)=>quest.DestinationDungeons.Contains(checked((int)dungeon));
 }
 /// <summary>Connection-owned network identities. Roster/town/run resets deliberately
@@ -197,6 +201,8 @@ public sealed record LocalDungeonState(Guid Owner, long Epoch, ushort CharacterI
 {
     public static LocalDungeonState Empty { get; } = new(Guid.Empty,0,0,LocalDungeonPhase.Idle,-1,[]);
     public Guid RunId { get; init; }
+    /// <summary>本局开始时的掉率设置，中途修改不影响已开的局。</summary>
+    public LocalPlayPolicy Policy {get;init;}=LocalPlayPolicy.Current;
     public uint RequestedDungeon {get;init;}
     public uint SirocoDamage {get;init;}
     public LocalDungeonDeathCommand? PendingSirocoDeath {get;init;}
@@ -284,10 +290,11 @@ public static class LocalDungeonEntryMaterials
         {
             string prefix=$"rift-entry:v1:{definition.Id}:{LocalProgressionRules.DayKey(instant)}:";
             int slot=1;
-            while(slot<=options.DailyLimit&&before.Receipts.ContainsKey(prefix+slot))slot++;
-            if(slot>options.DailyLimit){rejection=LocalDungeonRejection.DailyEntriesExhausted;return null;}
+            while(before.Receipts.ContainsKey(prefix+slot))slot++;
+            if(slot>options.DailyLimit&&!LocalPlayPolicy.Current.UnlimitedEntries){rejection=LocalDungeonRejection.DailyEntriesExhausted;return null;}
             receipt=new(prefix+slot,definition.ResourceHash,"admitted");
         }
+        if(LocalPlayPolicy.Current.FreeMaterials)return receipt is null?before:Commit();
         // Test each complete payment against the same snapshot. Missing stones must never consume a pass.
         if(options is not null)
             foreach(var pass in options.Passes)
@@ -856,7 +863,11 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                     catch(InvalidDataException error){return Result(LocalDungeonStatus.Rejected,run,reason:error.Message);}
                 }
                 bool doubleEpic=LocalWisdomPotionRules.Applies(character.Gameplay,selectedDungeon,enter.PartySize,DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
-                try{definition=guide?RaidMap(selectedDungeon,seed):catalog.GetForCharacter(run.Gate,selectedDungeon,character,hint,eligible,enter.Difficulty,seed,enter.ChallengeStage,doubleEpic);}
+                int epicSet=0;
+                if(selectedDungeon==LocalWisdomRules.Dungeon&&assetsStore is ILocalWiseDnfLifeStore exploration)
+                    try{epicSet=LocalWiseDnfLifeRules.EpicSet(await exploration.ReadWiseDnfLifeAsync(account,token));}
+                    catch(InvalidDataException){/* 活动存档不可用时按没有增益进图。 */}
+                try{definition=guide?RaidMap(selectedDungeon,seed):catalog.GetForCharacter(run.Gate,selectedDungeon,character,hint,eligible,enter.Difficulty,seed,enter.ChallengeStage,doubleEpic,epicSet);}
                 catch(InvalidDataException ex){return Result(LocalDungeonStatus.Rejected,run,reason:ex.Message);}
                 if(definition is null)return Result(LocalDungeonStatus.Rejected,run,reason:"No ordinary PVF maze is available");
                 if(definition.PartyLimit>0&&enter.PartySize>definition.PartyLimit)
@@ -907,7 +918,7 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                 catch(InvalidDataException ex){return Result(LocalDungeonStatus.Rejected,run,reason:ex.Message);}
                 // The hint chooses among server-qualified resource branches;
                 // it never creates acceptance or bypasses selector permission.
-                var started=run with {Phase=LocalDungeonPhase.Loading,Definition=definition,RunId=nextRunId,ActorFirst=allocation.First,
+                var started=run with {Policy=LocalPlayPolicy.Current,Phase=LocalDungeonPhase.Loading,Definition=definition,RunId=nextRunId,ActorFirst=allocation.First,
                     RewardLevel=character.Level,StartedAtTimestamp=Stopwatch.GetTimestamp(),DeadActors=ImmutableHashSet<ushort>.Empty,
                     DeadPassiveObjects=ImmutableHashSet<(byte,byte,uint)>.Empty,
                     ClearedRooms=ImmutableHashSet<(byte,byte)>.Empty,DungeonCleared=false,TutorialScene=null,ClearElapsedMilliseconds=0,MonsterExperienceTotals=[0,0,0,0],ProficiencyKills=null,
@@ -939,7 +950,7 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                             var now=DateTimeOffset.UtcNow;
                             progress=LocalProgressionRules.RefreshFatigue(progress,now);
                             ushort cost=sirocoAttempt is null?started.AbaddonEntry?.Fatigue??definition.EntryFatigueCost:sirocoCost;
-                            if(cost!=0&&(progress.Fatigue==0||sirocoCost>progress.Fatigue))return Result(LocalDungeonStatus.Rejected,run,
+                            if(LocalPlayPolicy.Current.FatigueCost(cost)!=0&&(progress.Fatigue==0||LocalPlayPolicy.Current.FatigueCost(sirocoCost)>progress.Fatigue))return Result(LocalDungeonStatus.Rejected,run,
                                 reason:"No fatigue available for a new dungeon",rejection:LocalDungeonRejection.FatigueUnavailable);
                             progress=LocalProgressionRules.ChargeFatigue(progress,now,true,cost:cost,
                                 luck:definition.AllowsOrdinaryMonsterDrops?luck:null);
@@ -975,7 +986,7 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                         try
                         {
                             LocalWisdomRules.Validate(definition.WisdomReward??throw new InvalidDataException("Wisdom outcome is absent"));
-                            if(definition.WisdomReward.DoubleEpic!=doubleEpic)
+                            if(definition.WisdomReward.DoubleEpic!=doubleEpic||definition.WisdomReward.EpicSet!=epicSet)
                                 throw new InvalidDataException("Wisdom roll differs from the admitted potion state");
                             if(!LocalWisdomRules.TryEntryDebits(assets,definition.EntryTicketCount,definition.WisdomPasses,out var debits))
                                 return new("LocalDungeon",new LocalDungeonOutcome(LocalDungeonStatus.Rejected,account,run,
@@ -984,7 +995,7 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                             if(doubleEpic)next=next with {Gameplay=LocalWisdomPotionRules.SpendEntry(next.Gameplay)};
                             string input=JsonSerializer.Serialize(new LocalWisdomEntryInput(LocalWisdomRules.Policy,account.OwnerGuid,account.Epoch,character.Id,
                                 started.RunId,definition.Id,definition.ResourceHash,definition.ResourceVariant,definition.Difficulty,definition.EntryTicketCount,
-                                started.Seed,definition.WisdomReward,debits));
+                                started.Seed,definition.WisdomReward,debits){Free=debits.IsEmpty});
                             nextAssets=LocalAssetMutations.PlanChange(account,assets,debits,[],new(),
                                 new($"wisdom-entry:{started.RunId:N}",input,"admitted"),next);
                         }
@@ -1035,7 +1046,7 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                         var now=DateTimeOffset.UtcNow;
                         followProgress=LocalProgressionRules.RefreshFatigue(character.Gameplay.Progression,now);
                         ushort cost=followDefinition.EntryFatigueCost;
-                        if(cost!=0&&followProgress.Fatigue==0)return Result(LocalDungeonStatus.Rejected,run,
+                        if(LocalPlayPolicy.Current.FatigueCost(cost)!=0&&followProgress.Fatigue==0)return Result(LocalDungeonStatus.Rejected,run,
                             reason:"No fatigue available for a new dungeon",rejection:LocalDungeonRejection.FatigueUnavailable);
                         followProgress=LocalProgressionRules.ChargeFatigue(followProgress,now,true,cost:cost,
                             luck:followDefinition.AllowsOrdinaryMonsterDrops?luck:null);

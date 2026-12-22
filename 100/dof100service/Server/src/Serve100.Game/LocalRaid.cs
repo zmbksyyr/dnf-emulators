@@ -106,7 +106,8 @@ public static class LocalRaid
                 ||!raid.Guide.Open(map.Id,timer.Elapsed(guide!.Time))||command.Argument>=raid.Sanity)return rejected;
             return Result(new("Sanity",character,raid.Key,raid with {Sanity=command.Argument},channel));
         }
-        bool free=siroco&&guide!.FreeSiroco(account,raid)||single&&guide!.Ready(account,channel,raid);
+        bool free=siroco&&guide!.FreeSiroco(account,raid)||single&&guide!.Ready(account,channel,raid)
+            ||(normal||siroco||single)&&LocalPlayPolicy.Current.FreeMaterials;
         bool ready=normal||siroco||single;
         if(command.Action==LocalRaidAction.Pulse)
         {
@@ -190,7 +191,7 @@ public static class LocalRaid
                     var bag=await inventory.ReadAssetsAsync(account,token);
                     var now=guide.Time.GetUtcNow();
                     // CH78 allows assembling before the materials are ready. C658 checks eligibility.
-                    if(command.Channel==78||guide.FreeSiroco(account,team)?!CanClear(team,bag,now):Tickets(team,bag,now).Length==0)
+                    if(command.Channel==78||LocalPlayPolicy.Current.FreeMaterials||guide.FreeSiroco(account,team)?!CanClear(team,bag,now):Tickets(team,bag,now).Length==0)
                         return rejected;
                 }
                 return Result(new("Created",character,key,team,lobby));

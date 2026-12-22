@@ -16,7 +16,7 @@ public static class LocalExileModule
     public const ushort ChannelId=LocalChannelCatalog.ExileId;
     // N537 两个次数组（普通/单人共用 100000381，引导 100000386），成品服每次都成对下发。
     private static readonly uint[] CountDungeons=[100000381,100000386];
-    private static readonly ushort[] Wrapped=[12,15,16,46,71,72,117,1645];
+    private static readonly ushort[] Wrapped=[12,15,16,46,71,72,117,507,1645];
 
     public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> inner,
         LocalPartyWorld? world=null)
@@ -27,11 +27,14 @@ public static class LocalExileModule
         {
             if(route.Key==start)hasStart=true;
             yield return route.Key is {Transport:TransportKind.Game,Direction:PacketDirection.ClientToServer,Class:1} key
-                &&Array.IndexOf(Wrapped,key.Opcode)>=0
+                &&(key.Opcode==39||Array.IndexOf(Wrapped,key.Opcode)>=0)
                 ?new(route.Key,new Handler(route.Value,world)):route;
         }
         if(!hasStart)yield return new(start,new Handler(null,world));
     }
+
+    internal static ValueTask ResumeCounts(RouteContext context,WirePacket packet,LocalExileState state,CancellationToken token)
+        =>Counts(context,packet,state,token);
 
     private static bool InChannel(RouteContext context)=>context.ChannelId==ChannelId;
     private static LocalExileState? Current(RouteContext context)
@@ -44,13 +47,26 @@ public static class LocalExileModule
         =>state is not null&&context.Session.Snapshot.Get<LocalDungeonState>() is {Gate:LocalExileRules.Gate} run
             &&run.Phase!=LocalDungeonPhase.Idle&&state.Nodes.Any(n=>n.Dungeon==run.Definition?.Id);
 
-    // 连接时钟调用：倒计时结束时提交一次推进，成功后补发运行中的快照。
+    // 按场次核对连接时钟，避免上场的超时事件结束新挑战。
     public static async ValueTask PulseAsync(RouteContext context,Guid challenge,CancellationToken token)
     {
-        var tick=await context.Session.SubmitAsync(new LocalExileTickCommand(),token);
-        if(tick.Outcome is LocalExileOutcome {Accepted:true,State:{Phase:LocalExilePhase.Running} running}&&running.Challenge==challenge)
+        await LocalRevivalModule.ProjectionGate.WaitAsync(token);
+        try
+        {
+            if(Current(context) is not {Phase:LocalExilePhase.Countdown or LocalExilePhase.Running} prior||prior.Challenge!=challenge)return;
+            var tick=await context.Session.SubmitAsync(new LocalExileTickCommand{Challenge=challenge},token);
+            if(tick.Outcome is not LocalExileOutcome {Accepted:true,State:{} state}||state.Challenge!=challenge||state.Phase==prior.Phase)return;
             await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,LocalExilePackets.SnapshotOpcode,0,
-                Snapshot(running,DateTimeOffset.UtcNow)),token);
+                Snapshot(state,DateTimeOffset.UtcNow)),token);
+            if(state.Phase==LocalExilePhase.Failed&&state.ActiveRun!=Guid.Empty
+                &&context.Session.Snapshot.Get<LocalDungeonState>() is {Gate:LocalExileRules.Gate} run&&run.RunId==state.ActiveRun)
+            {
+                var exit=await context.Session.SubmitAsync(new LocalDungeonReturnCommand(),token);
+                if(exit.Outcome is LocalRevivalOutcome {Result:LocalRevivalStatus.Returned} returned)
+                    await LocalRevivalModule.SendAsync(returned,context,0,42,token);
+            }
+        }
+        finally{LocalRevivalModule.ProjectionGate.Release();}
     }
 
     public static byte[] Snapshot(LocalExileState state,DateTimeOffset now)
@@ -86,6 +102,17 @@ public static class LocalExileModule
                 }
                 case LocalExilePackets.StartOpcode:
                     return await StartAsync(packet,context,token);
+                case LocalQuestTicketPackets.UseOpcode:
+                {
+                    LocalQuestTicketDto use;
+                    try{use=LocalQuestTicketPackets.Read(packet.Body);}catch(ProtocolException){break;}
+                    if(use.Action is not (LocalExileTicketRules.EntryAction or LocalExileTicketRules.BossAction or LocalExileTicketRules.CardAction))break;
+                    var ticket=(await context.Session.SubmitAsync(new LocalExileTicketCommand(use.Slot,use.List,use.Action),token)).Outcome as LocalExileTicketOutcome
+                        ??throw new ProtocolException("Exile ticket owner returned an unexpected result");
+                    // 动作 198 是通用的“增加特殊奖励次数”，别的副本的券交给原处理器。
+                    if(ticket.Status=="Other")break;
+                    return await TicketAsync(packet,context,use,ticket,token);
+                }
                 case 15 when state is {Phase:LocalExilePhase.Running or LocalExilePhase.Countdown}&&InChannel(context):
                 {
                     uint target;
@@ -100,6 +127,7 @@ public static class LocalExileModule
                     if(state.Nodes.All(n=>n.Dungeon!=target))break;
                     return await EnterAsync(packet,context,target,token);
                 }
+                case 39 when NodeRun(context,state)&&LocalSemiRaidLobbyModule.PendingBoss(context):
                 case 117 when NodeRun(context,state):
                     return await BossAsync(packet,context,token);
                 case 1645 when state is {Phase:LocalExilePhase.FinalCleared or LocalExilePhase.MovieClosed}:
@@ -107,12 +135,22 @@ public static class LocalExileModule
                 case 46 when NodeRun(context,state):
                 {
                     LocalExileOutcome? rewarded=null;
+                    if(state!.Phase is LocalExilePhase.FinalCleared or LocalExilePhase.Failed)
+                        return new("LocalExileResultRejected","Phase");
                     if(state!.Phase==LocalExilePhase.MovieClosed&&!state.Rewarded)
+                    {
+                        _=LocalDungeonSettlementPackets.ReadPlayResult(packet.Body,Serve100.Protocol.Native.NativeGameCodec.Enabled);
+                        var snapshot=context.Session.Snapshot;
+                        if(snapshot.Get<LocalAccountSnapshot>() is not {} account||snapshot.Get<LocalDungeonState>() is not {DungeonCleared:true} run
+                            ||snapshot.Get<LocalDungeonSettlementState>()?.Current(account,run)!=true)
+                            return new("LocalExileResultRejected","NoSettlement");
                         rewarded=(await context.Session.SubmitAsync(new LocalExileRewardCommand(),token)).Outcome as LocalExileOutcome;
+                    }
                     var result=await Inner(packet,context,token);
+                    if(rewarded is {MailId:>0})await LocalCommerceModule.ProjectMailAlarmAsync(context,packet.Sequence,rewarded.Account,token);
                     if(rewarded is {Accepted:true,Reason:not null})
                     {
-                        await Notice(context,packet,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement("流放者山脉通关奖励未能放入背包，本周奖励次数未扣除，请清理背包后再挑战。"),token);
+                        await Notice(context,packet,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement("流放者山脉通关奖励发放失败，本次未扣通关奖励次数。请检查背包和邮箱空间。"),token);
                         result=result with {Detail=$"{result.Detail}; exileReward={rewarded.Reason}"};
                     }
                     if(Current(context) is {} after)await Notify(context,packet,after,token);
@@ -178,6 +216,31 @@ public static class LocalExileModule
             return new("LocalExileCreated",$"mode={state.Mode}");
         }
 
+        private static async ValueTask<RouteResult> TicketAsync(WirePacket packet,RouteContext context,LocalQuestTicketDto use,
+            LocalExileTicketOutcome ticket,CancellationToken token)
+        {
+            if(ticket is not {Status:"Used",Assets:{} assets,Rule:{} rule})
+            {
+                await Reply(context,packet,507,LocalQuestTicketPackets.Rejected(use),token);
+                await Notice(context,packet,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(ticket.Reason switch
+                {
+                    "Unused"=>ticket.Kind switch
+                    {
+                        LocalExileTicketKind.Entry=>"本周还没有消耗流放者山脉入场次数，券已保留。",
+                        LocalExileTicketKind.Boss=>"本周还没有领取流放者山脉掉落奖励，券已保留。",
+                        _=>"本周还没有领取流放者山脉通关奖励，券已保留。"
+                    },
+                    "Scene"=>"请回到城镇后再使用流放者山脉次数券。",
+                    _=>"流放者山脉次数券使用失败，券已保留。"
+                }),token);
+                return new("LocalExileTicketRejected",$"{ticket.Kind}; {ticket.Reason}");
+            }
+            await Reply(context,packet,507,LocalQuestTicketPackets.Accepted(use),token);
+            await Notice(context,packet,13,LocalAssetsModule.BagPacket(assets),token);
+            await Counts(context,packet,rule,default,token);
+            return new("LocalExileTicketUsed",ticket.Kind.ToString());
+        }
+
         private async ValueTask<RouteResult> StartAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
             try{LocalExilePackets.ReadStart(packet.Body);}
@@ -187,7 +250,7 @@ public static class LocalExileModule
                 return new("LocalExileStartRejected","Malformed");
             }
             var recruiting=Current(context);
-            var mates=await LocalSemiRaidParty.MemberAsync(world,context,packet,token)?null
+            var mates=!InChannel(context)||await LocalSemiRaidParty.MemberAsync(world,context,packet,token)?null
                 :await LocalSemiRaidParty.ReadyAsync(world,context,packet,recruiting is null?null:async mate=>
                     (await mate.SubmitAsync(new LocalExileJoinCommand(recruiting,false),token)).Outcome is LocalExileOutcome {Accepted:false} refused
                         ?refused.Reason??"Scene":null,token);
@@ -196,7 +259,7 @@ public static class LocalExileModule
                 await Reply(context,packet,LocalExilePackets.StartOpcode,LocalExilePackets.Rejected(),token);
                 return new("LocalExileStartRejected","Party");
             }
-            var result=await context.Session.SubmitAsync(new LocalExileStartCommand(),token);
+            var result=await context.Session.SubmitAsync(new LocalExileStartCommand(Solo:mates.Count==0),token);
             var outcome=result.Outcome as LocalExileOutcome??throw new ProtocolException("Exile owner returned an unexpected result");
             if(!outcome.Accepted||outcome.State is not {} state)
             {
@@ -213,18 +276,21 @@ public static class LocalExileModule
                 return new("LocalExileStartRejected",outcome.Reason);
             }
             await Reply(context,packet,LocalExilePackets.StartOpcode,LocalExilePackets.Accepted(),token);
-            await ShowAsync(context,outcome.Account.Selected!,state,token);
+            await ShowAsync(context,outcome.Account.Selected!,state,outcome.Status=="Started",token);
             foreach(var (_,mate) in mates)
                 await world!.PostAsync(mate.Session,async(own,ct)=>
                 {
                     var joined=(await own.Session.SubmitAsync(new LocalExileJoinCommand(state,true),ct)).Outcome as LocalExileOutcome;
-                    if(joined is {Accepted:true,State:{} mine})await ShowAsync(own,joined.Account.Selected!,mine,ct);
+                    if(joined is {Accepted:true,State:{} mine})await ShowAsync(own,joined.Account.Selected!,mine,joined.Status=="Started",ct);
                     else await LocalSemiRaidParty.SayAsync(own,0,"队长已开始，但你当前的状态无法参加本次挑战。",ct);
                 },token);
 
-            async ValueTask ShowAsync(RouteContext to,LocalCharacter character,LocalExileState current,CancellationToken ct)
+            async ValueTask ShowAsync(RouteContext to,LocalCharacter character,LocalExileState current,bool started,CancellationToken ct)
             {
-                await Notice(to,packet,36,LocalEntryPackets.Fatigue(LocalEntryModule.View(character)),ct);
+                var view=LocalEntryModule.View(character);
+                if(started&&Current(to)?.Challenge==current.Challenge)
+                    await LocalSemiRaidLobbyModule.WaitingAsync(to,packet.Sequence,world,ct);
+                await Notice(to,packet,36,LocalEntryPackets.Fatigue(view),ct);
                 await Notify(to,packet,current,ct);
                 await Counts(to,packet,current,ct);
             }
@@ -300,7 +366,18 @@ public static class LocalExileModule
             bool final=marked is {Accepted:true,FinalCleared:true};
             foreach(var frame in frames)
                 if(!(final&&Is(frame,0,31)))await context.SendAsync(frame,token);
-            if(marked is {Accepted:true,State:{} state})await Notify(context,packet,state,token);
+            if(marked is {Accepted:true,State:{} state})
+            {
+                await Notify(context,packet,state,token);
+                if(state.Rule.Buff is {} buff&&context.Session.Snapshot.Get<LocalDungeonState>()?.Definition is {} map
+                    &&state.Nodes.FirstOrDefault(n=>n.Dungeon==map.Id) is {Kind:0,Cleared:true} cleared)
+                {
+                    if(cleared.Role==1&&state.PassiveUnlocked)
+                        await LocalSemiRaidParty.SayAsync(context,packet.Sequence,$"流放者山脉：已解锁被动增益，伤害增加 {buff.PassivePercent}%。",token);
+                    if(cleared.Role==2&&state.ActiveUnlocked)
+                        await LocalSemiRaidParty.SayAsync(context,packet.Sequence,$"流放者山脉：已解锁主动增益，使用时伤害增加 {buff.ActivePercent}%，最多 {buff.MaxUses} 次，冷却 {buff.CooldownMs/1000} 秒。",token);
+                }
+            }
             return result with {Detail=$"{result.Detail}; exile={(marked is {Accepted:true}?final?"FinalCleared":"NodeCleared":"None")}"};
         }
 
@@ -325,7 +402,12 @@ public static class LocalExileModule
             if(after is {Phase:LocalExilePhase.MovieClosed or LocalExilePhase.Failed}&&left)
             {
                 var closed=await context.Session.SubmitAsync(new LocalExileCloseCommand(),token);
-                if(closed.Outcome is LocalExileOutcome {Accepted:true,State:{} reset})after=reset;
+                if(closed.Outcome is LocalExileOutcome {Accepted:true,State:{} reset})
+                {
+                    // 成品服终图回城：N9 移除队伍，再发 N1948（0 行）和 N1947。失败回城不解散。
+                    if(after.Phase==LocalExilePhase.MovieClosed)await LocalSemiRaidParty.DisbandAsync(world,context,packet.Sequence,token);
+                    after=reset;
+                }
             }
             if(after is not null)
             {
@@ -351,13 +433,28 @@ public static class LocalExileModule
             ?Notice(context,packet,13,LocalAssetsModule.BagPacket(assets),token):ValueTask.CompletedTask;
 
     // N1947 是已用次数（日、周、周 Boss 奖励），N537 是剩余次数；成品服每次都紧跟一条 N1734（剩余翻牌次数）。
-    private static async ValueTask Counts(RouteContext context,WirePacket packet,LocalExileState state,CancellationToken token)
+    private static ValueTask Counts(RouteContext context,WirePacket packet,LocalExileState state,CancellationToken token)
+        =>Counts(context,packet,state.Rule,state.Counts,token);
+    /// <summary>GM 改完次数后更新已打开的流放界面；没开过流放界面时不用发，进频道会重新下发。</summary>
+    internal static async ValueTask ProjectCountsAsync(RouteContext context,LocalAssetsSnapshot assets,CancellationToken token)
+    {
+        if(context.Session.Snapshot.Get<LocalExileState>() is not {} state)return;
+        var used=LocalExileCounts.Read(assets,DateTimeOffset.UtcNow);
+        ValueTask Send(ushort opcode,byte[] body)=>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,opcode,0,body),token);
+        await Send(LocalExilePackets.CountsOpcode,LocalExilePackets.Counts(used.DailyUsed,used.WeeklyUsed,used.BossUsed));
+        foreach(uint dungeon in CountDungeons)
+            await Send(LocalEvildomWarPackets.RemainingOpcode,LocalEvildomWarPackets.Remaining(dungeon,
+                (byte)Math.Max(0,state.Rule.Daily-used.DailyUsed),(byte)Math.Max(0,state.Rule.Weekly-used.WeeklyUsed)));
+    }
+    private static async ValueTask Counts(RouteContext context,WirePacket packet,LocalExileEntryRule rule,LocalExileCounts held,CancellationToken token)
     {
         // 界面停留跨过日界或周界时重新统计。
         var used=context.Session.Snapshot.Get<LocalAccountSnapshot>() is {} account
             &&context.Session.Snapshot.Get<LocalAssetsSnapshot>() is {} assets&&assets.Current(account)
-            ?LocalExileCounts.Read(assets,DateTimeOffset.UtcNow):state.Counts;
-        byte daily=(byte)Math.Max(0,state.Rule.Daily-used.DailyUsed),weekly=(byte)Math.Max(0,state.Rule.Weekly-used.WeeklyUsed);
+            ?LocalExileCounts.Read(assets,DateTimeOffset.UtcNow):held;
+        // 不限次数时按没用过显示，客户端才不会拦住入场。
+        if(LocalPlayPolicy.Current.UnlimitedEntries)used=used with {DailyUsed=0,WeeklyUsed=0};
+        byte daily=(byte)Math.Max(0,rule.Daily-used.DailyUsed),weekly=(byte)Math.Max(0,rule.Weekly-used.WeeklyUsed);
         await Notice(context,packet,LocalExilePackets.CountsOpcode,LocalExilePackets.Counts(used.DailyUsed,used.WeeklyUsed,used.BossUsed),token);
         foreach(uint dungeon in CountDungeons)
             await Notice(context,packet,LocalEvildomWarPackets.RemainingOpcode,LocalEvildomWarPackets.Remaining(dungeon,daily,weekly),token);

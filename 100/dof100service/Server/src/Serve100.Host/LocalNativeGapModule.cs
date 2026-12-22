@@ -105,14 +105,18 @@ public static class LocalNativeGapModule
 
     // C1718 保存小队模式精锐角色（成品服 20261222-012611 #667/#668）：编成写进账号文档 raid_squad、角色文档
     // raid_squad_write，只推 N1762（账号全部已保存的种类），不回 S1718。重登和进团本频道时再推一次。
-    // 本服的攻坚小队还不读这份编成。cls=1 的 1762（IDA sub_140E13220）读 I32 类型 + I32 错误码弹失败提示，这里固定类型 1/码 14。
+    // 黑鸦小队已在使用这份编成；拒绝时还原 N1762。其它频道保留 cls=1 的 1762 类型 1/码 14。
     private sealed class SquadSave(SqliteStateStore? store):IFrameHandler
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
             byte[]? state=null;
             string reason="Scene";
-            if(store is not null&&context.Session.Snapshot.Get<LocalAccountSnapshot>() is {Selected:not null,Phase:LocalEntryPhase.TownReady} account)
+            var snapshot=context.Session.Snapshot;
+            bool crow=context.ChannelId==LocalBlackCrowModule.ChannelId;
+            bool deployed=crow&&snapshot.Get<LocalBlackCrowState>() is {Mode:LocalBlackCrowRules.SquadMode,Active:true} challenge
+                &&snapshot.Get<LocalAccountSnapshot>() is {} owner&&challenge.Current(owner,snapshot.Get<LocalChannelState>());
+            if(!deployed&&store is not null&&snapshot.Get<LocalAccountSnapshot>() is {Selected:not null,Phase:LocalEntryPhase.TownReady} account)
                 try
                 {
                     var (kind,rows)=LocalRaidSquadPackets.Read(packet.Body);
@@ -125,6 +129,11 @@ public static class LocalNativeGapModule
                 {reason=ex.GetType().Name;}
             if(state is null)
             {
+                if(crow&&store is not null&&await SavedSquads(store,context,token) is {} saved)
+                {
+                    await Send(context,packet,0,SquadNoticeOpcode,saved,token);
+                    return new("NativeSquadSaveRejected",$"length={packet.Body.Length};{reason}");
+                }
                 var failure=new byte[8];
                 BinaryPrimitives.WriteInt32LittleEndian(failure,1);
                 BinaryPrimitives.WriteInt32LittleEndian(failure.AsSpan(4),14);

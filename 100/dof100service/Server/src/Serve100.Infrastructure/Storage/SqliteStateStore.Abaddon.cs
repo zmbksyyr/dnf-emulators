@@ -21,7 +21,7 @@ public sealed partial class SqliteStateStore
                         ||row.Key.StartsWith("siroco-attempt:",StringComparison.Ordinal)
                         ||row.Key.StartsWith("dungeon-settlement:",StringComparison.Ordinal))
                     .ToImmutableDictionary()));
-            token.ThrowIfCancellationRequested();transaction.Commit();return result.MoveToImmutable();
+            token.ThrowIfCancellationRequested();transaction.CommitWrite();return result.MoveToImmutable();
         }
         catch(SqliteException error){throw new LocalEntryPersistenceException("AbaddonHistory",error);}
     }

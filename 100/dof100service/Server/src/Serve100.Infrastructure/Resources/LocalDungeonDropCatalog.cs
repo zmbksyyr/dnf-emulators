@@ -857,7 +857,7 @@ public sealed partial class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,I
         {
             if(run.PartyMemberCount!=1)throw new InvalidDataException("Wisdom direct material source is prepared for solo entry");
             LocalWisdomRules.Validate(reward);
-            if(_wisdom is null||!LocalWisdomRules.Same(_wisdom.Plan(run.Seed,reward.DoubleEpic),reward))throw new InvalidDataException("Wisdom outcome differs from its frozen entry seed");
+            if(_wisdom is null||!LocalWisdomRules.Same(_wisdom.Plan(run.Seed,reward.DoubleEpic,reward.EpicSet,reward.EpicPercent??100,reward.MythicPercent??100),reward))throw new InvalidDataException("Wisdom outcome differs from its frozen entry seed");
             if(reward.Reward is {} equipment)ordinary=ordinary.Add(equipment);
             ordinary=ordinary.AddRange(run.Definition.Difficulty==0?reward.NormalMaterials:reward.AdventureMaterials);
         }
@@ -882,7 +882,7 @@ public sealed partial class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,I
     }
     public bool SupportsObject(LocalDungeonState run,LocalDungeonRoom room,uint objectCode)
     {
-        if(Current.Secondary is not {} secondary||run.Definition is not {} definition||definition.DisableDrops
+        if(Current.Secondary is not {} secondary||run.Definition is not {} definition||definition.DisableDrops||definition.DedicatedDropsOnly
             ||room.PassiveObjectCodes.IsDefault||room.PassiveObjectCodes.Count(code=>code==objectCode)!=1
             ||objectCode<402||objectCode>=ushort.MaxValue)return false;
         var source=secondary.Sources.SingleOrDefault(row=>row.Kind==LocalDungeonSecondaryDropSource.SourceKind.Object);
@@ -940,7 +940,7 @@ public sealed partial class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,I
             // difficulty/party/type multiplier matrices. Select the active
             // native difficulty column once, then use its first rarity profile.
             uint chance=row.Values[Math.Clamp(difficulty,0,row.Values.Length-1)];
-            if(!IsHit(chance,EquipmentDropControl(snapshot,monster.Level,difficulty,run.PartyMemberCount)))return [];
+            if(!IsHit(chance,EquipmentDropControl(snapshot,monster.Level,difficulty,run.PartyMemberCount)*run.Policy.Equipment/100))return [];
             // Hell's single equipment channel is still an ordinary ground
             // reward.  Route it through the same native control table as the
             // main monster channel so a level-specific PVF control row cannot
@@ -966,7 +966,7 @@ public sealed partial class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,I
                 (source.PartyBonus.Length>=4*(party+1)?source.PartyBonus[channel*4+party]:1)*
                 (source.MonsterBonus.Length>=4*(monsterKind+1)?source.MonsterBonus[channel*4+monsterKind]:1);
             bool equipment=channel==2;
-            decimal control=equipment?EquipmentDropControl(snapshot,monster.Level,difficulty,run.PartyMemberCount):1;
+            decimal control=equipment?EquipmentDropControl(snapshot,monster.Level,difficulty,run.PartyMemberCount)*run.Policy.Equipment/100:1;
             if(!IsHit(row.Values[channel],multiplier*control))continue;
             int profile=channel-1;
             var reward=PickSecondaryItem(snapshot,source,run,actor,draw,monster,profile,channel,out bool selected,luck);
@@ -1163,6 +1163,7 @@ public sealed partial class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,I
                 ulong chance=native.Scale(row.Per10000[channel],native.DifficultyBonus[channel*5+difficulty],
                     native.PartyBonus[channel*4+party],native.MonsterBonus[channel*4+monsterKind],
                     channel==2?EquipmentDropControl(snapshot,monster.Level,difficulty,run.PartyMemberCount):1,channel==2?firstMultiplier:1);
+                if(channel==2)chance=LocalPlayPolicy.Scale(chance,run.Policy.Equipment,10_000);
                 if(random.Next(10_000)>=chance)continue;
                 uint rarityRoll=checked((uint)random.Next(1_000_000));
                 // Older sampler: creature equipment remains in channel2 and

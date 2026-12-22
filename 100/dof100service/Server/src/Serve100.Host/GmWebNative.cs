@@ -6,6 +6,8 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Data.Sqlite;
+using Serve100.Game;
+using Serve100.Infrastructure.Storage;
 using Microsoft.Extensions.Logging;
 
 namespace Serve100.Host;
@@ -27,7 +29,7 @@ public sealed partial class GmWebService
         "quest.edit","raid.progress","raid.quotas","drop.rates","drop.rates-save","drop.preview",
         "dungeon.difficulty-details","dungeon.unlock-view","event-center.view","event-center.pc-room",
         "event-center.pc-room-reset","event-center.activities","event-center.activities-reset",
-        "guild.hall-edit","guild.hall-finish-upgrade","character.equipment-options-edit"
+        "save.values","guild.hall-edit","guild.hall-finish-upgrade","character.equipment-options-edit"
     };
     private static object[] CapabilitiesFor(bool native,bool advancement,bool mainQuests)
     {
@@ -76,6 +78,12 @@ public sealed partial class GmWebService
         return q;
     }
 
+    // 改完后除角色本身外还要刷新哪些面板。
+    private static IReadOnlySet<string> LiveTopics(string route)
+        =>route=="dungeon-quotas/reset"?new HashSet<string>{"quotas"}:route.Contains("event-center",StringComparison.Ordinal)?SaveDocs.Select(row=>row.Topic).ToHashSet()
+            :route.Contains("mercenary",StringComparison.Ordinal)||route.Contains("adventure",StringComparison.Ordinal)?new HashSet<string>{"adventure"}
+            :new HashSet<string>();
+
     private async Task<IResult> DispatchNative(HttpContext context,CancellationToken token,JsonElement? parsed=null)
     {
         if(!NativeEditing)return Error(FullOnly,501,true);
@@ -106,7 +114,7 @@ public sealed partial class GmWebService
                 {
                     var identity=Identify(db,tx,local);
                     var action=route=="dungeon-difficulty"?route+context.Request.QueryString.Value:route;
-                    value=route=="market"?ReadMarket(db,tx,identity.Cid,identity.Uid,query):GmNativeCharacter.Handle(db,tx,identity.Cid,identity.Uid,action,null)
+                    value=route=="dungeon-quotas"?ReadQuotas(db,tx,local):route=="market"?ReadMarket(db,tx,identity.Cid,identity.Uid,query):GmNativeCharacter.Handle(db,tx,identity.Cid,identity.Uid,action,null)
                         ??GmNativeItems.Handle(db,tx,identity.Cid,identity.Uid,route,null,items);
                     if(value!=null)
                     {
@@ -115,7 +123,6 @@ public sealed partial class GmWebService
                         body["characterId"]=local;
                         body["accountId"]=identity.Uid.ToString(CultureInfo.InvariantCulture);
                         if(route=="equipment-options")AttachEquipmentInstances(db,tx,local,identity,body);
-                        else if(identity.Active)body["editable"]=false;
                         value=body;
                     }
                 }
@@ -132,7 +139,12 @@ public sealed partial class GmWebService
             if(local>0&&(route is "upgrade-item" or "clear-inventory" or "equipment-options"
                 ||route=="delete-item"&&Number(input,"listType",-1)==0))
                 return await EditWebItems(local,route,input,token);
-            var result=await store!.EditOfflinePlayersAsync((db,tx)=>
+            string? owner=null;
+            using(var db=Open())using(var tx=db.BeginTransaction(deferred:true))
+                owner=local>0?Identify(db,tx,local).Account:account>0
+                    ?Scalar(db,tx,"SELECT local_key FROM s9a1_accounts WHERE native_id=@p0",account) as string:null;
+            LocalAssetsSnapshot? receipts=null;bool quotas=route=="dungeon-quotas/reset";
+            var (result,_,shown)=await EditSaveAsync(owner,(db,tx)=>
             {
                 var identity=local>0?Identify(db,tx,local):null;
                 string? requestId=Text(input,"requestId");
@@ -163,11 +175,12 @@ public sealed partial class GmWebService
                 {
                     if(Text(input,"revision")!=i.Revision.ToString(CultureInfo.InvariantCulture))
                         throw new InvalidDataException("gm_revision_changed");
-                    change=route=="grow"?ChangeAdvancement(db,tx,i,local,input)
+                    if(quotas)(receipts,change)=PlanQuotaReset(db,tx,local,input);
+                    else change=route=="grow"?ChangeAdvancement(db,tx,i,local,input)
                         :GmNativeCharacter.Handle(db,tx,i.Cid,i.Uid,route,input)
                         ??GmNativeItems.Handle(db,tx,i.Cid,i.Uid,route,input,items)
                         ??ChangeStatistics(db,tx,i,local,route,input);
-                    if(change!=null)
+                    if(change!=null&&!quotas)
                     {
                         using var bump=Command(db,tx,"UPDATE s9a1_local_entry_characters SET revision=revision+1 WHERE id=@p0",local);
                         bump.ExecuteNonQuery();
@@ -185,7 +198,13 @@ public sealed partial class GmWebService
                     insert.ExecuteNonQuery();
                 }
                 return answer;
-            },token);
+            },quotas?(db,tx)=>{if(receipts is not null)LocalReceiptEditor.Write(db,tx,receipts);}:null,LiveTopics(route),token,quotas?LocalEntryQuotas.Busy:null);
+            if(route=="drop-rates")
+            {
+                LocalPlayPolicy.Current=LocalPlayPolicyStore.Load(database);
+                lastPreview=null;
+            }
+            result["live"]=shown;
             return JsonResult(result);
         }
         catch(NotSupportedException){return Error(FullOnly,501,true);}

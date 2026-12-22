@@ -1,11 +1,12 @@
 using System.Buffers.Binary;
+using System.Globalization;
 using System.Text;
 
 namespace Serve100.Protocol;
 
 public static class LocalMegaphonePackets
 {
-    public const ushort LinkedRequest=416,LinkedNotice=358;
+    public const ushort LinkedRequest=416,LinkedNotice=358,PlainNotice=118;
     private const int LinkSize=206;
     private static readonly Encoding Gbk=StrictGbk();
     private static Encoding StrictGbk()
@@ -72,10 +73,25 @@ public static class LocalMegaphonePackets
         {
             string value=Gbk.GetString(bytes);
             return !string.IsNullOrWhiteSpace(value)&&!value.Any(c=>char.IsControl(c)||c is '<' or '>' or '\u2028' or '\u2029'
-                ||char.GetUnicodeCategory(c) is System.Globalization.UnicodeCategory.Format or System.Globalization.UnicodeCategory.PrivateUse)
+                ||char.GetUnicodeCategory(c) is UnicodeCategory.Format or UnicodeCategory.PrivateUse)
                 &&bytes.SequenceEqual(Gbk.GetBytes(value));
         }
         catch(ArgumentException){return false;}
+    }
+    // 服务器自己发的世界喇叭。客户端见到发送人是自己会扣背包里的喇叭，所以用不会分配给角色的编号。
+    private const ushort SystemActor=ushort.MaxValue-1;
+    public static byte[] System(string text,byte channel)
+    {
+        var body=new List<byte>(256);
+        foreach(var rune in text.EnumerateRunes())
+        {
+            byte[] bytes;
+            try{bytes=Gbk.GetBytes(rune.ToString());}catch(EncoderFallbackException){bytes=[(byte)'?'];}
+            if(!Plain([(byte)'a',..bytes]))bytes=[(byte)'?'];
+            if(body.Count+bytes.Length>256)break;
+            body.AddRange(bytes);
+        }
+        return Notice(11,SystemActor,channel,LocalChannelInformationPackets.ServerGroup,"系统播报",body.ToArray(),"系统播报");
     }
     public static byte[] Notice(byte mode,ushort actor,byte channel,byte group,string sender,byte[] text,string adventure,
         ReadOnlySpan<byte> links=default)

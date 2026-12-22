@@ -161,7 +161,7 @@ internal static class LocalAncientHeroLuckyBoxHostTests
         Check.Equal(0,executor.Opens);Check.Equal(1,frames.Count);Check.Bytes([1],frames[0].Body);
         var ping=routes.Single(x=>x.Key.Opcode==1715).Value;frames.Clear();
         await ping.HandleAsync(Packet(1715,[]),context,default);
-        Check.True(frames.Select(x=>x.Opcode).SequenceEqual(new ushort[]{1715,1987}));Check.Bytes([218,2,0,0],frames[1].Body);
+        Check.True(frames.Select(x=>x.Opcode).SequenceEqual(new ushort[]{1715}));
         // A selected character has no openable town UI; don't project before town ready.
         await owner.SubmitAsync(new Seed(f.Account with {Phase=LocalEntryPhase.Selected},f.Assets with {TreasureGauge=730}));
         frames.Clear();await ping.HandleAsync(Packet(1715,[]),context,default);Check.Equal(1,frames.Count);Check.Equal(0,executor.Opens);

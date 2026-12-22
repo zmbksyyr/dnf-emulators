@@ -9,12 +9,13 @@ public sealed partial class SqliteStateStore : ILocalCharacterOrderStore
     // 只重排账号现有的 storage_slot 集合：第 i 个角色拿到第 i 小的原槽号。
     // UNIQUE(account,storage_slot) 下逐个移动，环形互换借一个空槽中转。
     public async ValueTask<IPreparedLocalEntryWrite> PrepareCharacterOrderAsync(LocalAccountSnapshot expected,
-        ImmutableArray<ushort> order,CancellationToken token)
+        LocalCharacterOrderPlan plan,CancellationToken token)
     {
+        var order=plan.Order;
         SqliteConnection? db=null;SqliteTransaction? transaction=null;
         try
         {
-            db=await OpenLocal(token);transaction=db.BeginTransaction();BeginPlayersWrite(db,transaction);
+            db=await OpenLocal(token);transaction=await db.BeginWriteAsync(token);BeginPlayersWrite(db,transaction);
             var current=await ReadLocalSnapshot(db,transaction,token);Fence(current,expected);
             if(!LocalEntryRules.CanManageRoster(current)||current.Selected is not null)throw new LocalEntryLeaseException();
             if(!LocalAssetsRules.SameAccountFacts(current with {EmptyRosterProbe=expected.EmptyRosterProbe,LastSceneTransition=expected.LastSceneTransition},expected))
@@ -37,9 +38,11 @@ public sealed partial class SqliteStateStore : ILocalCharacterOrderStore
                 update.Parameters.AddWithValue("$slot",slot);update.Parameters.AddWithValue("$id",id);
                 if(await update.ExecuteNonQueryAsync(token)!=1)throw new LocalEntryLeaseException();
             }
+            WriteFavorites(db,transaction,current,plan.Favorites,id=>desired[id]);
             var next=await ReadLocalSnapshot(db,transaction,token);
-            var planned=current.Characters.OrderBy(c=>desired[c.Id]).Select(c=>c.StorageSlot==desired[c.Id]?c:
-                c with {StorageSlot=checked((byte)desired[c.Id]),Revision=c.Revision+1}).ToImmutableArray();
+            var planned=current.Characters.OrderBy(c=>desired[c.Id]).Select(c=>(c.StorageSlot==desired[c.Id]?c:
+                c with {StorageSlot=checked((byte)desired[c.Id]),Revision=c.Revision+1})
+                with {FavoriteSlot=plan.Favorites.GetValueOrDefault(c.Id)}).ToImmutableArray();
             if(!LocalAssetsRules.SameAccountFacts(current with {Characters=planned},next))
                 throw new InvalidDataException("Character order durable readback differs from its exact plan");
             token.ThrowIfCancellationRequested();FlushPlayers(db,transaction,token);return new LocalWrite(db,transaction,next);
@@ -50,6 +53,21 @@ public sealed partial class SqliteStateStore : ILocalCharacterOrderStore
             if(ex is SqliteException)throw new LocalEntryPersistenceException("Prepare",ex);
             throw;
         }
+    }
+    // 只有偏好角色在 native_character_order 占一行；没有偏好时整账号无行。
+    private static void WriteFavorites(SqliteConnection db,SqliteTransaction tx,LocalAccountSnapshot current,
+        ImmutableDictionary<ushort,byte> favorites,Func<ushort,int> slot)
+    {
+        if(current.Characters.All(c=>c.FavoriteSlot==0)&&favorites.IsEmpty)return;
+        if(db is not NativeStorageSql.PlayersConnection)throw new InvalidDataException("Favorite slots require the players database");
+        var sql=new NativeSaveExport.Database(db,tx);
+        foreach(var c in current.Characters)
+            sql.Execute("DELETE FROM native_character_order WHERE character_id=(SELECT native_id FROM s9a1_roster WHERE local_id=@p0)",(long)c.Id);
+        foreach(var (id,favorite) in favorites)
+            sql.Execute("""
+                INSERT INTO native_character_order(character_id,display_order,fixed_slot)
+                SELECT native_id,@p1,@p2 FROM s9a1_roster WHERE local_id=@p0
+                """,(long)id,(long)slot(id),(long)favorite);
     }
 }
 

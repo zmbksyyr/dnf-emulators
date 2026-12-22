@@ -9,6 +9,41 @@ namespace Serve100.Host;
 /// </summary>
 public static class LocalSemiRaidLobbyModule
 {
+    // A stored town transition is deliberately separate from an inventory
+    // transaction. Only the host chooses a point, never a packet coordinate.
+    internal static async ValueTask WaitingAsync(RouteContext context,ushort sequence,LocalPartyWorld? world,CancellationToken token)
+    {
+        LocalTownPoint? point=context.ChannelId switch
+        {
+            LocalChannelCatalog.EvildomWarId=>new(67,2,468,208,5),
+            LocalChannelCatalog.ExileId=>LocalExileReconnectCommand.Waiting,
+            LocalChannelCatalog.BlackCrowId=>new(85,2,350,220,5),
+            _=>null
+        };
+        var owner=context.Session;
+        if(point is not {} waiting||owner.Snapshot.Get<LocalAccountSnapshot>() is not {Selected:{} c} account
+            ||LocalTownRules.Point(c)==waiting)return;
+        var target=new LocalGmSelection(owner.Id,account.Account,c.Id,account.Epoch,owner.Snapshot.Get<LocalChannelState>()?.SelectionGeneration);
+        var moved=await owner.SubmitAsync(new LocalSemiRaidLobbyCommand(target,waiting),token);
+        if(moved.Outcome is not LocalEntryOutcome {Status:LocalEntryStatus.TownAreaChanged or LocalEntryStatus.TownAreaReplay,State.Selected:{} arrived}
+            ||!target.Matches(owner.Id,owner.Snapshot))
+        {
+            await context.RecordResultAsync("SemiRaidWaitingRejected",moved.Status);
+            return;
+        }
+        var view=LocalEntryModule.View(arrived);
+        await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,23,sequence,LocalEntryPackets.Area(view)),token);
+        await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,24,sequence,LocalEntryPackets.Town(view)),token);
+        if(world is not null)await world.UpdateTownAsync(owner,view,token);
+    }
+
+    internal static bool PendingBoss(RouteContext context)
+    {
+        var snapshot=context.Session.Snapshot;
+        return snapshot.Get<LocalDungeonState>() is {} run&&snapshot.Get<LocalAccountSnapshot>() is {} account
+            &&snapshot.Get<LocalDungeonPendingConfirmationState>()?.Current(account,run)==true;
+    }
+
     private static LocalTownPoint? Recruiting(int channel)=>channel switch
     {
         LocalChannelCatalog.EvildomWarId=>new(67,1,891,291,5),
@@ -17,20 +52,22 @@ public static class LocalSemiRaidLobbyModule
         _=>null
     };
     public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> inner,
-        LocalPartyWorld? world=null)
+        LocalPartyWorld? world=null,LocalSemiRaidReconnect? reconnect=null)
     {
         foreach(var route in inner)
             yield return route.Key is {Transport:TransportKind.Game,Direction:PacketDirection.ClientToServer,Class:1,Opcode:120 or 143}
-                ?new(route.Key,new Login(route.Value,world)):route;
+                ?new(route.Key,new Login(route.Value,world,reconnect)):route;
     }
-    private sealed class Login(IFrameHandler inner,LocalPartyWorld? world):IFrameHandler,IBodyProbe
+    private sealed class Login(IFrameHandler inner,LocalPartyWorld? world,LocalSemiRaidReconnect? reconnect):IFrameHandler,IBodyProbe
     {
         public bool Accepts(WirePacket packet)=>inner is not IBodyProbe probe||probe.Accepts(packet);
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
             var result=await inner.HandleAsync(packet,context,token);
-            if(result.Outcome!="LocalEntryTownReady"||Recruiting(context.ChannelId) is not {} point
+            if(result.Outcome!="LocalEntryTownReady"
                 ||context.Session.Snapshot.Get<LocalAccountSnapshot>() is not {Selected:{} character} account)return result;
+            if(reconnect is not null&&await reconnect.ResumeAsync(context,packet,world,token))return result;
+            if(Recruiting(context.ChannelId) is not {} point)return result;
             var owner=context.Session;
             var target=new LocalGmSelection(owner.Id,account.Account,character.Id,account.Epoch,
                 owner.Snapshot.Get<LocalChannelState>()?.SelectionGeneration);

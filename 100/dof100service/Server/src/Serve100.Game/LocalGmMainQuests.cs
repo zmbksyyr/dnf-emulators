@@ -31,15 +31,15 @@ public static class LocalGmMainQuests
         return (state,ids);
     }
 
-    internal static async ValueTask<CommandEffect> ExecuteAsync(ILocalGmWebValueStore store,LocalGmWebTarget target,
+    internal static async ValueTask<CommandEffect> ExecuteAsync(ILocalGmWebValueStore store,LocalGmWebTarget? target,
         LocalAccountSnapshot account,LocalAssetsSnapshot assets,ILocalQuestCatalog quests,LocalGmMainQuestCommand request,
         CancellationToken token)
     {
         CommandEffect Result(LocalGmStatus status,string? reason=null,uint count=0)=>new("LocalGmMainQuests",
             new LocalGmOutcome(status,account,assets,LocalGmOperation.QuestClear2,Count:count,Reason:reason));
         if(account.Selected is not {} character||character.Id!=request.Character||account.Account!=request.Account
-            ||request.OperationId==Guid.Empty||request.Revision<0||target.Live?.Selected!=null)
-            return Result(LocalGmStatus.Rejected,"请先返回选角界面，再刷新角色资料。");
+            ||request.OperationId==Guid.Empty||request.Revision<0)
+            return Result(LocalGmStatus.Rejected,"角色状态已变化，请刷新角色资料。");
         try
         {
             string key=$"gm-main-quests:{request.OperationId:N}";
@@ -64,7 +64,7 @@ public static class LocalGmMainQuests
             {
                 LocalPreparedGameplayProof.Validate(write,account,assets,next,planned);
                 var success=new CommandEffect("LocalGmMainQuests",new LocalGmOutcome(LocalGmStatus.Granted,
-                    write.ProposedAccount,write.ProposedAssets,LocalGmOperation.QuestClear2,Count:(uint)plan.Ids.Length));
+                    write.ProposedAccount,write.ProposedAssets,LocalGmOperation.QuestClear2,Count:(uint)plan.Ids.Length,Apply:target==null));
                 return new("LocalGmMainQuests",Prepared:new LocalDungeonPreparedEffect(write,success,Result(LocalGmStatus.PersistenceFailure)));
             }
             catch{write.Dispose();throw;}

@@ -62,11 +62,12 @@ internal static class AdventurePacketTests
         Check.Bytes(new byte[8],plain[74..82]);
         Check.Bytes(new byte[4],plain[94..98]);
         foreach(var invalid in new[]{view with {Name=new string('月',9)},view with {Name="A\0B"},
-            view with {Level=41},view with {Actor=0},view with {Honor=10000},view with {Valor=251},
+            view with {Level=41},view with {Honor=10000},view with {Valor=251},
             view with {Coins=10001},view with {Members=[member with {Grow=0}]},
             view with {Members=Enumerable.Repeat(member,101).ToArray()},
             view with {Purchases=Enumerable.Range(1,257).ToDictionary(x=>(uint)x,_=>1u)}})
             Check.Throws<ProtocolException>(()=>LocalAdventurePackets.Profile(invalid));
+        Check.Throws<ProtocolException>(()=>LocalAdventurePackets.QueryReply(view with {Actor=0}));
         return Task.CompletedTask;
     }
 

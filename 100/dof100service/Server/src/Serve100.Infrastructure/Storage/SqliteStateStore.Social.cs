@@ -66,7 +66,7 @@ public sealed partial class SqliteStateStore : ILocalSocialStore
         if(owner==0||target==0||owner==target)throw new ArgumentException("Social relation requires two distinct characters");
         try
         {
-            using var db=await OpenLocal(token);using var transaction=db.BeginTransaction();
+            using var db=await OpenLocal(token);using var transaction=await db.BeginWriteAsync(token);
             using(var exists=db.StoreCommand())
             {
                 exists.Transaction=transaction;
@@ -89,7 +89,7 @@ public sealed partial class SqliteStateStore : ILocalSocialStore
                 insert.Parameters.AddWithValue("$target",(long)target);insert.Parameters.AddWithValue("$created",DateTimeOffset.UtcNow.ToUnixTimeSeconds());
                 await insert.ExecuteNonQueryAsync(token);
             }
-            token.ThrowIfCancellationRequested();transaction.Commit();
+            token.ThrowIfCancellationRequested();transaction.CommitWrite();
             return LocalSocialAddOutcome.Added;
         }
         catch(SqliteException ex){throw new LocalEntryPersistenceException("SocialAdd",ex);}

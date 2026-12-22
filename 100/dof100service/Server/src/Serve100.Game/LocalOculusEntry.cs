@@ -55,6 +55,10 @@ public static partial class LocalOculusEntryRules
     public static LocalOculusEntryCounts Read(LocalAssetsSnapshot assets,DateTimeOffset now)
         =>ReadLedger(assets).Counts(now);
 
+    /// <summary>不限次数时只受存档计数上限（127）约束。</summary>
+    internal static bool Exhausted(LocalOculusEntryCounts counts,LocalOculusModeDefinition mode)
+        =>LocalPlayPolicy.Current.UnlimitedEntries?counts.DailyUsed>=127||counts.WeeklyUsed>=127
+            :counts.DailyUsed>=mode.Rules.DailyEntryLimit||counts.WeeklyUsed>=mode.Rules.WeeklyEntryLimit;
     public static LocalOculusEntryPlan Plan(LocalAccountSnapshot account,LocalAssetsSnapshot assets,
         LocalOculusState party,LocalOculusModeDefinition mode,LocalDungeonState run,DateTimeOffset now)
     {
@@ -73,19 +77,20 @@ public static partial class LocalOculusEntryRules
             throw new InvalidDataException("Oculus entry lacks its unchanged armed party, prepared dungeon or fresh run identity");
         var ledger=ReadLedger(assets);var counts=ledger.Counts(now);
         LocalOculusGuideBindingRules.EnsureCanEnter(assets,party.Mode,counts.Week);
-        if(counts.DailyUsed>=mode.Rules.DailyEntryLimit||counts.WeeklyUsed>=mode.Rules.WeeklyEntryLimit)
+        if(Exhausted(counts,mode))
             throw new InvalidDataException("Oculus shared daily or weekly entry limit is exhausted");
         var progression=LocalProgressionRules.RefreshFatigue(character.Gameplay.Progression,now);
-        if(progression.Hp==0||progression.Fatigue<mode.Rules.NeedFatigue)
+        ushort cost=LocalPlayPolicy.Current.FatigueCost(mode.Rules.NeedFatigue);
+        if(progression.Hp==0||progression.Fatigue<cost)
             throw new InvalidDataException("Insufficient fatigue or living player for Oculus entry");
-        ushort remaining=checked((ushort)(progression.Fatigue-mode.Rules.NeedFatigue));
+        ushort remaining=checked((ushort)(progression.Fatigue-cost));
         var nextCharacter=character with {Gameplay=character.Gameplay with {Progression=progression with {Fatigue=remaining}}};
         var receipt=new LocalOculusEntryReceipt(Policy,account.OwnerGuid,account.Epoch,character.Id,party.SelectionGeneration,
             run.RunId,mode.Mode,mode.Dungeon.Id,mode.SourceHash,mode.Dungeon.ResourceHash,mode.Dungeon.MazeIndex,run.Seed,run.ActorFirst,
             run.Room.X,run.Room.Y,run.Room.MapId,now.ToUniversalTime(),counts.Day,counts.Week,
             checked((byte)(counts.DailyUsed+1)),checked((byte)(counts.WeeklyUsed+1)),
-            checked((byte)mode.Rules.DailyEntryLimit),checked((byte)mode.Rules.WeeklyEntryLimit),
-            mode.Rules.NeedFatigue,progression.Fatigue,remaining)
+            checked((byte)Math.Max(mode.Rules.DailyEntryLimit,counts.DailyUsed+1)),checked((byte)Math.Max(mode.Rules.WeeklyEntryLimit,counts.WeeklyUsed+1)),
+            cost,progression.Fatigue,remaining)
         {DailyTicket=NextTicket(ledger.DayTickets,counts.Day),WeeklyTicket=NextTicket(ledger.WeekTickets,counts.Week)};
         string input=JsonSerializer.Serialize(receipt);
         var next=LocalAssetMutations.PlanChange(account,assets,[],[],new(),new(RunKey(run.RunId),input,Result));
@@ -219,7 +224,7 @@ public static partial class LocalOculusEntryRules
                 ||entry.DailyOrdinal!=ledger.Days.GetValueOrDefault(entry.Day)+1||entry.DailyOrdinal>entry.DailyLimit
                 ||entry.WeeklyOrdinal!=ledger.Weeks.GetValueOrDefault(entry.Week)+1||entry.WeeklyOrdinal>entry.WeeklyLimit
                 ||dayTicket!=NextTicket(ledger.DayTickets,entry.Day)||weekTicket!=NextTicket(ledger.WeekTickets,entry.Week)
-                ||entry.FatigueCost==0||entry.FatigueBefore<entry.FatigueCost||entry.FatigueAfter!=entry.FatigueBefore-entry.FatigueCost
+                ||entry.FatigueBefore<entry.FatigueCost||entry.FatigueAfter!=entry.FatigueBefore-entry.FatigueCost
                 ||pair.Key!=RunKey(entry.RunId)||receipt.Result!=Result||ledger.Sources.ContainsKey(entry.RunId)
                 ||JsonSerializer.Serialize(entry)!=receipt.Input)
                 throw new InvalidDataException("Oculus entry receipt conflicts with its frozen source or contiguous limits");

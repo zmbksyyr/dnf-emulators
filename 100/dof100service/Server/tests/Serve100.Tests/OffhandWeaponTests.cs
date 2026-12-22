@@ -16,6 +16,7 @@ internal static class OffhandWeaponTests
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
         yield return("Offhand branch4 light-sword proof skill gates complete swaps and reverse unequip",Rules);
+        yield return("Offhand locked saber preserves its UID through wear swap and cold reload without permitting consumption",LockedSaber);
         yield return("Offhand captured slot24 TCP dual weapons rollback replay and cold restoration",Tcp);
         yield return("Offhand schema30 rows views rollback cancellation and external FK preservation",Migration);
     }
@@ -64,7 +65,7 @@ internal static class OffhandWeaponTests
             character with {Gameplay=character.Gameplay with {Skills=[new(95,1,0)]}},
             character with {Gameplay=character.Gameplay with {Skills=[new(251,1,0)]}}})
             Check.Throws<InvalidDataException>(()=>LocalAssetsRules.Plan(f.Account with {Selected=invalid},f.Assets,request));
-        foreach(var wrong in new[]{source with {Template=Weapon(401040099,false)},source with {Attributes=source.Attributes with {Locked=true}},
+        foreach(var wrong in new[]{source with {Template=Weapon(401040099,false)},source with {Attributes=source.Attributes with {Locked=true,ExpiresAt=0}},
             source with {Attributes=source.Attributes with {ExpiresAt=0}}})
         {
             var before=LocalItemRules.WithItems(f.Assets,LocalItemRules.All(f.Assets).Select(row=>row.InstanceId==source.InstanceId?wrong:row));
@@ -77,6 +78,51 @@ internal static class OffhandWeaponTests
         var offhand=f.Assets.Worn.Single(row=>row.Slot==24);await Move(f,new(91,0,11,0,1,3,24,offhand.Template.TemplateId,0,uint.MaxValue,0,0));
         Check.True(LocalItemRules.Same(offhand with {Location=0,Slot=11},LocalItemRules.All(f.Assets).Single(row=>row.InstanceId==offhand.InstanceId)));
         Check.Equal(primary,f.Assets.Equipped);Check.Equal(1,f.Assets.Worn.Length);await f.ColdUnchanged(f.Assets);
+    }
+    private static async Task LockedSaber()
+    {
+        var f=await Create();
+        await f.Store.ReleaseOwnerAsync(f.Account.OwnerGuid,default);
+        var path=Path.Combine(Program.Work,"offhand-lock-"+Guid.NewGuid().ToString("N"),"players.sqlite3");
+        await SqliteStateStore.CreatePlayersAsync(path,f.Path,null,default);
+        f.Path=path;
+        f.Store=SqliteStateStore.OpenPlayers(path,Path.GetDirectoryName(path)!);
+        await f.Store.InitializeLocalEntryAsync(default);
+        await Reload(f,Guid.NewGuid());
+        var primary=f.Assets.Equipped;
+        var source=LocalItemRules.All(f.Assets).Single(row=>row.Location==0);
+        var target=LocalItemProtectionRules.Plan(f.Assets,new(0,source.Slot,LocalItemProtectionKind.EquipmentLock));
+        using(var write=await f.Store.PrepareItemProtectionAsync(f.Account,f.Assets,target,default))
+        {
+            write.Commit();f.Account=write.ProposedAccount;f.Assets=write.ProposedAssets;
+        }
+        LocalItemAsset Original()=>LocalItemRules.All(f.Assets).Single(row=>row.InstanceId==source.InstanceId);
+        var skills=new LocalGameplayRulesTests.SkillsCatalog();
+        var preference=LocalBuffRegistrationRules.Plan(f.Account,f.Assets,new(0,12,0,source.Slot),skills,1).Gameplay.BuffRegistration;
+        ImmutableArray<LocalBuffRegistrationSlot> Registered()
+        {
+            var c=f.Account.Selected!;
+            return LocalBuffRegistrationRules.Slots(f.Account with {Selected=c with {Gameplay=c.Gameplay with {BuffRegistration=preference}}},f.Assets,1,out _);
+        }
+        Check.Equal(source.Slot,Registered().Single().Slot);
+        Check.True(Original().Attributes.Locked);
+        Check.Throws<InvalidDataException>(()=>LocalAssetMutations.Consume(f.Account,f.Assets,new LocalAssetDebit(source.InstanceId,1,Original())));
+        await Move(f,Request(Original(),24));
+        await Reload(f,Guid.NewGuid());
+        Check.True(Original() is {Location:3,Slot:24,Attributes:{Locked:true,NativeLockOverlay:true}});
+        Check.True(Registered().IsEmpty);
+        Check.Throws<InvalidDataException>(()=>LocalBuffRegistrationRules.Plan(f.Account,f.Assets,new(0,12,3,24),skills,1));
+        Check.True(LocalItemRules.Same(Original(),f.Account.Selected!.Worn.Single(row=>row.Slot==24)));
+        await f.Save(f.Account.Selected!,LocalAssetsRules.PlanGrant(f.Account,f.Assets,new LocalAssetGrant(source.Template,1,new(125,44))));
+        var replacement=LocalItemRules.All(f.Assets).Single(row=>row.Location==0);
+        await Move(f,Request(replacement,24,Original()));
+        await Reload(f,Guid.NewGuid());
+        Check.True(Original() is {Location:0,Attributes:{Locked:true,NativeLockOverlay:true}}&&Original().Slot==replacement.Slot);
+        Check.Equal(replacement.Slot,Registered().Single().Slot);
+        var worn=f.Assets.Worn.Single(row=>row.Slot==24);
+        Check.True(worn.InstanceId==replacement.InstanceId&&!worn.Attributes.Locked);
+        Check.Equal(primary,f.Assets.Equipped);
+        Check.Throws<InvalidDataException>(()=>LocalAssetMutations.Consume(f.Account,f.Assets,new LocalAssetDebit(source.InstanceId,1,Original())));
     }
     private sealed record Boot(LocalGmGameTests.Fixture Fixture):IModuleOutcome
     {public string Status=>"OffhandBoot";public ImmutableArray<IModuleState> StateChanges=>[Fixture.Account,Fixture.Assets];}

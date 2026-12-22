@@ -21,6 +21,7 @@ internal static partial class PartyWorldTests
         yield return("Party world town presence movement area change and disconnect",TownPresence);
         yield return("Party world peer projection forwards own mode1 between mode0 and 0/3",PeerBinding);
         yield return("Party world invite answer kick leader leave chat and disconnect",PartyLifecycle);
+        yield return("Semi raid clear return removes each member and finally the party",SemiRaidFinished);
         yield return("Party world repeated C12 with a live roster never emits a failure announcement",CreateWithRoster);
         yield return("Party world C17 town and solo Fate echo before ACK without leaking to town",SelfChat);
         yield return("Party world native C17 megaphone without a valid item is refused privately",Megaphone);
@@ -183,6 +184,36 @@ internal static partial class PartyWorldTests
             TransportKind.Game,PacketDirection.ClientToServer);
         await handler.HandleAsync(request,new RouteContext(peer.Session,peer.Send,(_,_)=>ValueTask.CompletedTask)
             {NativePartyNotices=true},default);
+    }
+    private static async Task SemiRaidFinished()
+    {
+        await using var world=new LocalPartyWorld(Options(),Server(),NullLogger.Instance);
+        var leader=new Peer(1,"Tom",38,1,executor:new PartyExecutor());var other=new Peer(2,"Eva",38,1);
+        await using var owner=leader.Session;await using var guest=other.Session;
+        await owner.SubmitAsync(new Select(1));
+        await Register(world,leader,1,"local");await Register(world,other,2,"other");
+        await Enter(world,leader);await Enter(world,other);
+        // 单人：建队、通关回城，只收到一个 12 字节的 N9 移除，队伍登记消失。
+        await world.ApplyOrdinaryCreateAsync(owner,new(0,0,4,5,0,0),1,default);
+        leader.Clear();
+        Check.True(await world.LeaveFinishedAsync(owner,7,default));
+        // 另一个 N9 是寻找队伍的目录快照，手动退队时同样会发。
+        var removed=leader.Frames().Where(f=>f.Class==0&&f.Opcode==9&&f.Body.Length==12).ToArray();
+        Check.Equal(1,removed.Length);Check.Equal(12,removed[0].Body.Length);Check.Equal((byte)3,removed[0].Body[9]);
+        Check.True(!leader.Frames().Any(f=>f.Class==1&&f.Opcode==13));
+        Check.True(await world.PartyOfAsync(owner,default) is null);
+        Check.True(!await world.LeaveFinishedAsync(owner,8,default));
+        // 双人：先回城的先离队，另一人仍在队伍里，等他回城后队伍消失。
+        await world.ApplyOrdinaryCreateAsync(owner,new(0,0,4,5,0,0),1,default);
+        await world.InviteAsync(owner,new(2,0,0,0,0),21,default);
+        await world.AnswerAsync(guest,new(1,0,false),22,default);
+        Check.True(await world.PartyHasMultipleMembersAsync(owner,default));
+        Check.True(await world.LeaveFinishedAsync(owner,9,default));
+        Check.True(await world.PartyOfAsync(owner,default) is null&&await world.PartyOfAsync(guest,default) is not null);
+        other.Clear();
+        Check.True(await world.LeaveFinishedAsync(guest,10,default));
+        Check.Equal((byte)3,other.Frames().Single(f=>f.Class==0&&f.Opcode==9&&f.Body.Length==12).Body[9]);
+        Check.True(await world.PartyOfAsync(guest,default) is null);
     }
     private static async Task CreateWithRoster()
     {

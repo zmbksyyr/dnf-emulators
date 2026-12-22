@@ -1,0 +1,201 @@
+'use strict';
+// Headless, fully intercepted browser test. No real accounts, mailbox, host or client.
+const fs = require('node:fs');
+const path = require('node:path');
+const assert = require('node:assert/strict');
+const {chromium} = require('playwright');
+
+async function check(browser) {
+    const root = path.resolve(__dirname, '../Server/GmWeb');
+    const page = await browser.newPage({viewport:{width:1536, height:920}, serviceWorkers:'block'});
+    const errors = [], writes = [], replies = [];
+    const shot = async name => {
+        if (process.env.GM_SHOTS) await page.screenshot({path:path.join(process.env.GM_SHOTS, name+'.png'), animations:'disabled'});
+    };
+    page.setDefaultTimeout(4500);
+    page.on('pageerror', err => { errors.push(err.message); console.error(err); });
+    const account = {uid:'9007199254740993', accountId:1, accountName:'测试账号'};
+    const other = {uid:'91234', accountId:2, accountName:'冒险家'};
+    const role = {classId:1, level:90, experience:20, cera:12, gold:1000, revision:'12'};
+    const characters = [
+        {...role, ...account, id:7, name:'风行者', online:true, cid:'9223372036854775807'},
+        {...role, ...account, id:8, name:'林间', online:false, cid:'882211'},
+        {...role, ...other, id:9, name:'星之旅人', online:false, cid:'724001'}
+    ];
+    const repliesByPath = {
+        setup:{configured:true, launcherManaged:true},
+        status:{configured:true, serverRunning:true, databaseAvailable:true, gmApi:'ready',
+            nativeEditing:true, onlineAdminReady:true, onlineMailReady:true},
+        capabilities:{items:[]}, characters, accounts:[account, other],
+        'stackable-types':[{type:'etc',count:1200}, {type:'waste',count:312},{type:'booster',count:55}],
+        'resource-progress':{state:'idle'}, 'item-labels':{}, equipment:{items:[],total:0}
+    };
+    await page.route('**/*', route => {
+        const req = route.request(), url = new URL(req.url());
+        if (url.origin !== 'http://127.0.0.1') return route.abort();
+        const key = url.pathname.slice(5);
+        if (req.method() !== 'GET') {
+            writes.push({key, body:req.postDataJSON(), header:req.headers()['x-gm-request']});
+            const status = replies.shift() || 'Granted';
+            return status === 'abort' ? route.abort() : route.fulfill({json:{status,queued:status==='Queued'}});
+        }
+        if (url.pathname.startsWith('/api/')) {
+            let json = repliesByPath[key];
+            if (key.endsWith('/progress')) json = {level:90,revision:'12'};
+            if (key.endsWith('/mail') || key.endsWith('/inventory')) json = [];
+            if (key === 'stackables') {
+                const offset = Number(url.searchParams.get('offset'));
+                json = {total:1200, items:Array.from({length:30},(_,i)=>({id:offset+i+1,type:'etc',name:'冒险家成长礼盒 '+(offset+i+1)}))};
+            }
+            if (/^items\/\d+$/.test(key)) {
+                const id = Number(key.slice(6));
+                json = {id,kind:'stackable',grant:'mail',grantable:id!==999,maximumCount:100,name:'物品 '+id};
+            }
+            return json ? route.fulfill({json}) : route.fulfill({status:404,json:{error:'测试未配置此项'}});
+        }
+        const file = path.resolve(root, url.pathname.slice(1) || 'index.html');
+        return file.startsWith(root + path.sep) && fs.existsSync(file) ? route.fulfill({path:file}) : route.abort();
+    });
+    const loc = selector => page.locator(selector);
+    const click = selector => loc(selector).click();
+    const prompt = (answer = '') => page.once('dialog', dialog => dialog.accept(answer));
+    const loaded = () => page.waitForFunction(() => window.GmBatch && window.DNF100GMContext.getCharacter()?.id===7);
+    const idle = () => page.waitForFunction(() => !document.querySelector('#batch-close').disabled);
+    const currentId = () => page.evaluate(() => DNF100GMContext.getCharacter()?.id);
+    await page.goto('http://127.0.0.1/');
+    await loaded();
+    await click('[data-tab=stackables]');
+    await loc('#stack-results .gm-add-item').first().waitFor();
+    await shot('catalog');
+    assert(await loc('#workspace > #gm-targets').isVisible());
+    assert.equal(await loc('.gm-target-account').count(),2);
+    assert.equal(await loc('.gm-target-role').count(),3);
+    await click('#gm-target-online');
+    assert.equal(await loc('.gm-target-account').count(),1);
+    assert.equal(await loc('.gm-target-role').count(),1);
+    await click('#gm-target-online');
+    await loc('#search').fill('林间，uid 91234');
+    assert.equal(await loc('.gm-target-account').count(),2);
+    assert.equal(await loc('.gm-target-role').count(),2);
+    await loc('.gm-target-account').last().click();
+    assert.equal(await loc('.gm-target-role').count(),1);
+    await click('#gm-target-all');
+    assert.equal(await loc('.gm-target-role').count(),2);
+    // 上线后自动变成在线，不用刷新，也不改当前目标。
+    repliesByPath.characters = characters.map(row => row.id === 9 ? {...row, online:true} : row);
+    await page.waitForFunction(() => document.querySelectorAll('.gm-target-role .online').length === 1);
+    assert.equal(await currentId(),7);
+    await loc('#search').fill('CID:724001');
+    assert.equal(await currentId(),7);
+    await click('.gm-target-role');
+    assert.equal(await currentId(),9);
+    await loc('#search').fill('');
+    await loc('#stack-page-input').fill('5');
+    await loc('#stack-page-input').press('Enter');
+    await page.waitForFunction(() => !/礼盒 1(?!\d)/.test(document.querySelector('#stack-results tr').textContent) && document.querySelector('#stack-page-input').value === '5');
+    await loc('.gm-add-item').first().click();
+    await page.waitForFunction(() => document.querySelector('#batch-open').textContent.includes('(1)'));
+    await click('#batch-open');
+    await loc('#batch-code').fill('999');
+    await click('#batch-code-form button[type=submit]');
+    await idle();
+    assert.match(await loc('#batch-feedback').textContent(), /不支持/);
+    await loc('#batch-code').fill('490014471');
+    await loc('#batch-count').fill('3');
+    await click('#batch-code-form button[type=submit]');
+    await idle();
+    await click('#batch-paste');
+    await loc('#batch-text').fill('490014471 2\n490014512\t1');
+    await click('#batch-append');
+    await idle();
+    assert.match(await loc('#batch-summary').textContent(), /3 种 · 7 件/);
+    await loc('#batch-name').fill('测试成长礼');
+    await click('#batch-save');
+    await click('.gm-preset.is-active .gm-star');
+    await click('#batch-pin');
+    await click('#batch-stars');
+    assert.equal(await loc('.gm-preset').count(),1);
+    await page.reload();
+    await loaded();
+    await click('#batch-presets');
+    await click('#batch-stars');
+    await click('.gm-preset-load');
+    assert.equal(await loc('#batch-name').inputValue(), '测试成长礼');
+    assert.match(await loc('#batch-target').textContent(), /风行者/);
+    assert.match(await loc('#batch-list').textContent(), /置顶/);
+    await loc('#batch-name').fill('新名称');
+    await click('#batch-save');
+    prompt('副本');
+    await click('#batch-copy');
+    assert.equal(await loc('#batch-name').inputValue(), '副本');
+    prompt();
+    await click('#batch-delete');
+    assert.equal(await loc('.gm-preset').count(), 2);
+    prompt();
+    await loc('#batch-file').setInputFiles({name:'测试.txt',mimeType:'text/plain',buffer:Buffer.from('490014512\t1\r\n490014471\t5\r\n')});
+    await page.waitForFunction(() => document.querySelector('#batch-name').value === '测试');
+    assert.match(await loc('#batch-summary').textContent(), /2 种 · 6 件/);
+    const received = page.waitForEvent('download');
+    await click('#batch-export');
+    const exported = fs.readFileSync(await (await received).path());
+    const file = JSON.parse(exported);
+    assert.equal(file.name, '测试');
+    assert.deepEqual(file.items.map(row=>[row.itemId,row.count]),[[490014512,1],[490014471,5]]);
+    prompt();
+    await loc('#batch-file').setInputFiles({name:'导入.json',mimeType:'application/json',buffer:exported});
+    await page.waitForFunction(() => !document.querySelector('#batch-close').disabled &&
+        document.querySelector('#batch-feedback').textContent.includes('已导入'));
+    assert.equal(await loc('#batch-rows tr').count(),2);
+    prompt();
+    await loc('.gm-preset-load').filter({hasText:'冒险家回归'}).click();
+    assert.equal(await loc('#batch-rows tr').count(), 9);
+    assert.match(await loc('#batch-summary').textContent(), /9 种 · 13 件/);
+    await shot('batch');
+    assert.equal(writes.length,0);
+    page.once('dialog', dialog => dialog.dismiss());
+    await click('#batch-send');
+    assert.equal(writes.length,0);
+    replies.push('Granted','Queued','abort');
+    prompt();
+    await click('#batch-send');
+    await idle();
+    assert.equal(writes.length,3);
+    assert.equal(await loc('#batch-rows tr[data-state=unknown]').count(),1);
+    prompt();
+    await click('#batch-send');
+    await idle();
+    assert.equal(writes.length,10);
+    assert.deepEqual(writes[2], writes[3]);
+    assert.equal(new Set(writes.map(w=>w.body.requestId)).size,9);
+    assert.equal(writes.at(-1).body.count,5);
+    assert(writes.every(w=>w.header==='1' && w.key==='characters/7/stackable-mail'));
+    assert(await loc('#batch-send').isDisabled());
+    await click('#batch-close');
+    assert.equal(await loc('#gm-log-rows li').count(),10);
+    await page.evaluate(()=>document.documentElement.dataset.theme='light');
+    await shot('log');
+    assert.equal(await loc('#gm-log').isVisible(), false);
+    await click('#gm-log-toggle');
+    assert.equal(await loc('#gm-log-rows').isVisible(), true);
+    await click('#gm-log button');
+    assert.equal(await loc('#gm-log').isVisible(), false);
+    await click('#gm-target-collapse');
+    assert.equal(await loc('#workspace > #gm-targets').count(),0);
+    await page.getByText('展开账号栏',{exact:true}).click();
+    await click('[data-tab=event-center]');
+    assert.equal(await loc('#workspace > #gm-targets').count(),0);
+    await click('[data-tab=stackables]');
+    await page.setViewportSize({width:1000, height:720});
+    await click('.arad-character-open');
+    assert(await loc('.arad-character-dialog #search').isVisible());
+    await page.keyboard.press('Escape');
+    await page.setViewportSize({width:425,height:810});
+    await shot('narrow');
+    assert.equal(writes.length,10);
+    assert.deepEqual(errors,[]);
+    console.log('GM workspace: targets, filters, paging, import, favorites, confirmations, partial retry and responsive layout passed.');
+}
+(async () => {
+    const browser = await chromium.launch({channel:process.env.GM_TEST_BROWSER_CHANNEL || undefined});
+    try { await check(browser); } finally { await browser.close(); }
+})().catch(err => { console.error(err); process.exitCode = 1; });

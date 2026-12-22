@@ -13,11 +13,11 @@ public interface ILocalGmWebValueStore
 {
     Task<(LocalAccountSnapshot Account,LocalAssetsSnapshot Assets)> ReadWebTargetAsync(
         LocalGmWebTarget target,CancellationToken token);
-    ValueTask<IPreparedLocalAssetsWrite> PrepareWebTargetAsync(LocalGmWebTarget target,LocalAccountSnapshot account,
+    ValueTask<IPreparedLocalAssetsWrite> PrepareWebTargetAsync(LocalGmWebTarget? target,LocalAccountSnapshot account,
         LocalAssetsSnapshot assets,LocalCharacter character,LocalAssetsSnapshot next,CancellationToken token);
     ValueTask<IPreparedLocalAssetsWrite> PrepareWebItemsAsync(LocalGmWebTarget? target,LocalAccountSnapshot account,
         LocalAssetsSnapshot assets,LocalAssetsSnapshot next,LocalGmItemCommand operation,CancellationToken token);
-    ValueTask<IPreparedLocalAssetsWrite> PrepareWebCargoAsync(LocalGmWebTarget target,LocalAccountSnapshot account,
+    ValueTask<IPreparedLocalAssetsWrite> PrepareWebCargoAsync(LocalGmWebTarget? target,LocalAccountSnapshot account,
         LocalAssetsSnapshot assets,LocalAssetsSnapshot next,LocalGmCargoCommand operation,CancellationToken token);
 }
 
@@ -71,8 +71,6 @@ internal static class LocalGmWebValues
             return Refuse(LocalGmStatus.Rejected,"该操作不支持离线调整。");
         if(live!=null)
         {
-            if(command.Intent is (LocalGmCargoCommand or LocalGmItemCommand or LocalGmMainQuestCommand)&&live.Selected!=null)
-                return Refuse(LocalGmStatus.Rejected,"gm_account_online");
             if(!LocalEntryRules.Owns(live,context.SessionId)||live.Selected?.Id==id)
                 return Refuse(LocalGmStatus.LeaseLost,"角色状态已变化，请刷新后重试。");
             if(live.Selected==null?!LocalEntryRules.CanManageRoster(live)
@@ -112,6 +110,11 @@ internal static class LocalGmWebValues
                         if(!current.Current(live))throw new LocalEntryLeaseException();
                         var shared=current with {Cera=updated.Cera,AccountRevision=updated.AssetRevision,
                             Premium=updated.Premium,Exchange=updated.Exchange};
+                        // 账号金库由全部角色共用，正在线的角色也要换上新内容。
+                        if(command.Intent is LocalGmCargoCommand&&result.Assets is {} edited)
+                            shared=LocalItemRules.WithItems(shared,LocalItemRules.All(shared).Where(row=>!Shared(row))
+                                .Concat(LocalItemRules.All(edited).Where(Shared))) with {LastMove=current.LastMove,
+                                AccountCargoCapacity=edited.AccountCargoCapacity,AccountCargoGold=edited.AccountCargoGold};
                         LocalAssetsRules.Validate(shared,updated);
                         publish=[updated,shared];
                     }
@@ -124,6 +127,7 @@ internal static class LocalGmWebValues
         catch(LocalEntryPersistenceException ex){return Refuse(LocalGmStatus.PersistenceFailure,ex.Phase);}
     }
 
+    private static bool Shared(LocalItemAsset row)=>LocalItemRules.SharedLocation(row.Location)||LocalSharedMaterialRules.IsShared(row);
     private static CommandEffect Wrap(LocalGmOutcome result,ImmutableArray<IModuleState> changes)
         =>new("LocalGmWebValue",new LocalGmWebValueOutcome(result with {Apply=false},changes));
     private sealed class Prepared(IPreparedCommandEffect inner,CommandEffect success):IPreparedCommandEffect

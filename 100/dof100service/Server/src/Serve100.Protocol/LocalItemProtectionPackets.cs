@@ -3,7 +3,7 @@ using System.Buffers.Binary;
 namespace Serve100.Protocol;
 
 /// <summary>
-/// C267/C705 use 8 bytes and C268 uses 16. Each starts with a list byte and a
+/// C267/C705/C706 use 8 bytes and C268 uses 16. Each starts with a list byte and a
 /// U16 slot followed by a zero tail.
 /// </summary>
 public sealed record LocalItemProtectionRequest(byte List,ushort Slot);
@@ -12,7 +12,7 @@ public sealed record LocalItemProtectionState(byte List,ushort Slot,byte State);
 
 public static class LocalItemProtectionPackets
 {
-    public const ushort EquipmentLockOpcode=267,PositionLockOpcode=705,StateChangedOpcode=251,EquipmentUnlockedOpcode=268;
+    public const ushort EquipmentLockOpcode=267,PositionLockOpcode=705,StateChangedOpcode=251,EquipmentUnlockedOpcode=268,PositionUnlockOpcode=706;
 
     public static LocalItemProtectionRequest Read(ReadOnlySpan<byte> body)=>Read(body,8);
     public static LocalItemProtectionRequest ReadUnlock(ReadOnlySpan<byte> body)=>Read(body,16);
@@ -29,6 +29,7 @@ public static class LocalItemProtectionPackets
     }
 
     // Captured S1/267 and S1/705 body: success U8=1, list U8, slot U16, zero U32.
+    // S1/706 is read as the same list/slot pair and clears the client's position-lock flag.
     // S1/268 uses the same prefix, with the final U32 carrying remaining unlock seconds.
     public static byte[] Accepted(byte list,ushort slot)=>Unlocked(list,slot,0);
     public static byte[] Unlocked(byte list,ushort slot,uint remainingSeconds)
