@@ -122,6 +122,25 @@ try{
  Task Op(GameSession s,ushort op,params byte[] body)=>Call("DispatchAsync",s.Stream,s,"fixture",op,body);
  long Qty(CharRow r,long item)=>CharStore.GetInventory(r).Where(x=>x.ItemId==item).Sum(x=>x.Count);
  var leader=players[0];
+ // The shared dungeon refresh must use each recipient's equipment and sockets.
+ foreach(var member in players.Take(2)){
+  uint item=(uint)(100400002+member.Selected.Id);
+  var original=member.Selected;
+  var json=System.Text.Json.Nodes.JsonNode.Parse(original.StateJson);
+  json["worn_talisman"]=JsonSerializer.SerializeToNode(new[]{new CharStore.TalismanItem(34,item,[(byte)original.Id,2,3])});
+  member.Selected=original with {StateJson=json.ToJsonString()};
+  var gear=new MemoryStream();
+  await Call("SendDungeonGearAsync",gear,member);
+  var gearWire=gear.ToArray();
+  var worn=Packets.WornSnapshot13(member.Selected);
+  int bag=BitConverter.ToInt32(gearWire,3);
+  int delta=bag+BitConverter.ToInt32(gearWire,bag+3);
+  if(BitConverter.ToUInt16(gearWire,1)!=13 || !gearWire.AsSpan(16,bag-16).SequenceEqual(worn) ||
+     gearWire[bag+16]!=46 || BitConverter.ToUInt16(gearWire,delta+1)!=14 ||
+     BitConverter.ToUInt32(gearWire,delta+21)!=item || gearWire[delta+133]!=original.Id)
+      throw new Exception("per-member worn gear and rune refresh");
+  member.Selected=original;
+ }
  byte raidType=raid switch{"Ozma"=>7,"Prey"=>3,"Sirocco"=>6,_=>2};
  async Task CheckLobby(GameSession viewer,int expected){
   var start=(int)viewer.Stream.Length;
@@ -272,7 +291,11 @@ try{
  Console.WriteLine($"AUDIT {raid} {n} squads={string.Join(",",players.GroupBy(s=>s.PartyId).Select(g=>g.Count()))}");
  Task Start()=>Call("Start"+raid+(raid=="CosmoFiend"?"War":"Raid")+"Async",leader.Stream,leader,Array.Empty<byte>(),(ushort)667);
  var last=players.Last();
- last.Selected=db.ApplyItemMove(last.Account,last.Selected.Id,null,[],null,null)!;
+ // Stale last member still passes the inventory precheck. No earlier debit may survive.
+ var stale=db.ApplyItemMove(last.Account,last.Selected.Id,null,[],null,null)!;
+ await Start();
+ if(players.Any(p=>p.SpecialRunKind!=0||Qty(db.FindCharacter(p.Selected.Id),ticket)!=(p==last?0:2)))throw new Exception("stale partial debit");
+ last.Selected=stale;
  await Start();
  if(players.Any(p=>p.SpecialRunKind!=0||Qty(db.FindCharacter(p.Selected.Id),ticket)!=(p==last?0:2)))throw new Exception("partial charge");
  last.Selected=db.AddInventoryItem(last.Account,last.Selected.Id,ticket,2).Row!;
@@ -347,6 +370,35 @@ try{
  await Start();
  Console.WriteLine($"AUDIT {raid} {n} started={players.Count(s=>s.SpecialRunKind!=0)} paid={players.Count(s=>Qty(s.Selected,ticket)==1)}");
  if(players.Any(s=>s.SpecialRunKind==0||Qty(s.Selected,ticket)!=1))throw new Exception("start/cost");
+ // Discard the old session entirely. Wrong instance/channel must leave the seat available.
+ var squadId=last.PartyId;
+ uint instance=last.Ozma?.Id??last.Prey?.Id??last.Sirocco?.Id??last.CosmoFiend.Id;
+ var snapshot=db.FindCharacter(last.Selected.Id);
+ last.Stream=null;
+ await Call("ClearPartyOnDisconnectAsync",last);
+ var fresh=new GameSession{Authed=true,Account=last.Account,Selected=snapshot,Phase="Town",Stream=new MemoryStream(),GamePort=port+1,Town=1};
+ online[snapshot.Id]=fresh;
+ await Op(fresh,669,BitConverter.GetBytes(instance));
+ if(fresh.PartyId!=0)throw new Exception("cross-channel rejoin");
+ fresh.GamePort=port;
+ fresh.Account="other";
+ fresh.Selected=snapshot with {AccountId=fresh.Account};
+ await Op(fresh,669,BitConverter.GetBytes(instance));
+ if(fresh.PartyId!=0)throw new Exception("cross-account rejoin");
+ fresh.Account=last.Account;
+ fresh.Selected=snapshot;
+ await Op(fresh,669,BitConverter.GetBytes(instance+1));
+ if(fresh.PartyId!=0)throw new Exception("wrong instance");
+ if(raid is "Ozma" or "Prey")await Op(fresh,660,BitConverter.GetBytes(lobby.Id));
+ else await Op(fresh,669,BitConverter.GetBytes(instance));
+ if(fresh.PartyId!=squadId)throw new Exception("initial rejoin");
+ await Op(fresh,669,BitConverter.GetBytes(instance));
+ if(fresh.PartyId!=squadId || fresh.SpecialRunMembers!=4 || fresh.Anton!=lobby ||
+    fresh.Ozma!=leader.Ozma || fresh.Prey!=leader.Prey || fresh.Sirocco!=leader.Sirocco ||
+    fresh.CosmoFiend!=leader.CosmoFiend || db.FindCharacter(snapshot.Id).StateJson!=snapshot.StateJson)
+     throw new Exception("reconnect state or duplicate charge");
+ players[^1]=fresh;
+ Console.WriteLine($"PASS stale entry rollback and fresh session rejoin {raid}");
  var expected=players.ToDictionary(s=>s,s=>new Dictionary<uint,long>());
 
   void CheckMarks(Dictionary<int,uint> expected){

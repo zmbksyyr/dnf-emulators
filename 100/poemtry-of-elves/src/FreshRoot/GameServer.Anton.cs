@@ -433,6 +433,8 @@ public sealed partial class GameServer
                         await SendToSessionAsync(peer,0,579,RaidWaitingPacket(s),"raid-waiting579");
                     break;
                 case 660: // REJOIN_RAID: U32 raidId
+                    if (s.Anton == null && IsModernRaidChannel(s) && body.Length == 4)
+                        await RestoreRaidSeatAsync(s, BitConverter.ToUInt32(body, 0), lobby: true);
                     if (body.Length < 4 || s.Anton == null || BitConverter.ToUInt32(body, 0) != s.Anton.Id)
                         throw new InvalidOperationException("Raid rejoin identity mismatch");
                     s.Anton.DisconnectedAt = 0;

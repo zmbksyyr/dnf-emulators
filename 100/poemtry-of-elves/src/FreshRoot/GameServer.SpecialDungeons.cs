@@ -20,7 +20,7 @@ public sealed partial class GameServer {
   bool mode=IsSpecialPartySizeAllowed(kind,s.SpecialPartyMode,party.Length);
   if(body.Length!=0||kind!=(op==1736?6:5)||!leader||entry==0||SpecialDungeons.Find(entry)==null){await SendAsync(stream,s,1,op,Packets.Fail(20),"special-start-invalid");return;}
   if(party.All(p=>p.SpecialRunPartyId==s.PartyId&&p.SpecialRunKind==kind)){await SendAsync(stream,s,1,op,new byte[]{1},"special-start-replay");return;}
-  if(!waiting||!mode){await SendAsync(stream,s,1,op,Packets.Fail(20),"special-start-members-not-ready");return;}
+  if(!waiting||!mode||party.Any(p=>p.SpecialRunPartyId!=0||!CurrentPlayer(p)||p.Stream==null)){await SendAsync(stream,s,1,op,Packets.Fail(20),"special-start-members-not-ready");return;}
   // Oculus entry gate: Lv100 (17173 / DNF 官网）. No fame gate: the server has no
   // fame/antimagic value or formula anywhere (full-tree grep: 0 hits), so the
   // 5750/5938 thresholds cannot be checked; no quest gate either: the pre-quest

@@ -398,6 +398,16 @@ public sealed partial class GameServer
         }
     }
 
+    private async Task SendDungeonGearAsync(Stream stream, GameSession member)
+    {
+        var row = member.Selected;
+        if (row == null) return;
+        await SendAsync(stream, member, 0, 13, Packets.WornSnapshot13(row), "dungeon-worn13");
+        await SendAsync(stream, member, 0, 13, TalismanInventory(row), "dungeon-item13-c46");
+        foreach (var worn in CharStore.GetWornTalismans(row))
+            await SendAsync(stream, member, 0, 14, TalismanWorn14(worn), "dungeon-talisman-worn14");
+    }
+
     private async Task EnterMiangDungeonAsync(Stream stream, GameSession s, int slot, GameSession[] members)
     {
         if (s.MiangPlacedSlot != slot || slot < 0 || slot > 99)
@@ -512,7 +522,7 @@ public sealed partial class GameServer
             await SendAsync(ms, m, 0, 13, Packets.ItemMain13(gold, inv, extra, CharStore.GetUnsealed(m.Selected!), CharStore.GetDurability(m.Selected!), CharStore.GetItemEnchant(m.Selected!)), "miang-dgn-item13-main");
             await SendAsync(ms, m, 0, 13, Packets.ItemContainer13(31u), "miang-dgn-c31");
             await SendAsync(ms, m, 0, 13, MedalInventory(m.Selected!), "miang-dgn-c38");
-            await SendAsync(ms, m, 0, 13, TalismanInventory(m.Selected!), "miang-dgn-c46");
+            await SendDungeonGearAsync(ms, m);
             await SendCompassesAsync(ms, m);
 
             byte[] info28 = Packets.DungeonInfo(m.DungeonId, m.DungeonDifficulty);

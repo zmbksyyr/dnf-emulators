@@ -10,13 +10,18 @@ public sealed partial class CharStore
     {
         granted = false;
         if (expected == null) return null;
+        var plan = PlanSiroccoRaidEntry(expected, now);
+        if (plan == null) return expected;
+        granted = true;
+        return CommitCharacterState(expected, plan);
+    }
+    private static string PlanSiroccoRaidEntry(CharRow expected, DateTimeOffset now) {
         string state = NormalizeDungeonCountsState(expected.StateJson, now, out var counts);
         if (counts.SiroccoRaidDaily >= SiroccoDungeons.DailyEntryCap || counts.SiroccoRaidWeekly >= SiroccoDungeons.WeeklyClearCap)
-            return expected;
+            return null;
         var root = JsonNode.Parse(state)!.AsObject();
         root["sirocco_raid_daily"] = counts.SiroccoRaidDaily + 1;
-        granted = true;
-        return CommitCharacterState(expected, root.ToJsonString());
+        return root.ToJsonString();
     }
 
     public CharRow RecordSiroccoRaidClear(CharRow expected, DateTimeOffset now, out bool granted, string rewardKey=null, (uint Item,uint Count)[] rewards=null, int gold=0)

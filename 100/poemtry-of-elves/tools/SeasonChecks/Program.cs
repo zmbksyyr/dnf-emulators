@@ -121,7 +121,15 @@ void Give(long id, int count)
 async Task Enter(uint id, bool expected = true)
 {
     var b = new byte[25]; GetBytes(id).CopyTo(b, 0);
+    int before = CharStore.GetFatigue(s.Selected);
     await Op(16, b);
+    if (id is 100002511 or 100002512 or 100000151)
+    {
+        if (expected) await Op(16, b);
+        int remaining = expected ? Math.Max(0, before - 8) : before;
+        Check(CharStore.GetFatigue(s.Selected) == remaining &&
+              CharStore.GetFatigue(db.FindCharacter(s.Selected.Id)) == remaining, "guide fatigue and replay " + id);
+    }
     Check(expected ? s.DungeonId == id && s.Phase == "DungeonSelect" : s.Phase == "Town", "entry " + id + " " + s.DungeonId + " " + s.Phase + " " + expected);
     if (expected) await Op(37, []);
 }
@@ -574,7 +582,7 @@ Pass("both world tree town quests and leaves");
 s=Player(7);
 Check(s.AcceptedQuests.SequenceEqual(new uint[]{8885}),"active filter");
 var retired=Enumerable.Range(1,29999).Select(n=>(uint)n).Where(QuestCatalog.IsRetired).ToArray();
-Check(retired.Length==317 && !QuestCatalog.Available(s.Selected).Intersect(retired).Any(),"retired list");
+Check(retired.Length==320 && !QuestCatalog.Available(s.Selected).Intersect(retired).Any(),"retired list");
 Check(Packets.ActiveQuestList(retired,s.Selected).Length==4 &&
     Packets.QuestList(100,retired).SequenceEqual(Packets.QuestList(100,Array.Empty<uint>())),"retired packets");
 foreach(var id in retired)
@@ -587,7 +595,7 @@ var savedActive=JsonNode.Parse(revised.StateJson)["accepted_quests"].Deserialize
 Check(savedActive.Contains(8746u) && savedActive.Contains(20501u),"preserve historical data");
 foreach(uint id in new uint[]{3145,649,650,2636,8885,8895,9758,12212,12450,12462,8717,20737,20738,20743})
     Check(!QuestCatalog.IsRetired(id),"preserve "+id);
-Pass("317 retired quests, hidden active entries, blocked claims and dormant progress");
+Pass("320 retired quests, hidden active entries, blocked claims and dormant progress");
 s=Player(8);
 await Accept(12483);
 await Op(34,Quest(34,12483));
