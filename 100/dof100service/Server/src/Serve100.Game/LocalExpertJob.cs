@@ -23,11 +23,16 @@ public sealed record LocalExpertRoute(byte Job,ushort Skill,ImmutableArray<ushor
 }
 public sealed record LocalExpertFormula(uint Recipe,byte Job,int Rank,bool Enchant,ImmutableArray<LocalQuestItemRequirement> Inputs,
     uint Product,uint Count,uint Crystal,uint Crystals);
-public sealed record LocalExpertExtract(uint Product,double Scale);
-/// <summary>稀有度、等级区间内按权重抽一种，命中率为百分比。</summary>
-public sealed record LocalExpertBonus(int Rarity,int Low,int High,uint Item,int Weight,double Rate);
+/// <summary>BonusGroup/BigWinGroup 是附加产物、大成功表的组号（不是品级），0 表示没有。</summary>
+public sealed record LocalExpertExtract(uint Product,double Scale,int BonusGroup,int BigWinGroup);
+/// <summary>组内按等级区间和权重抽一种，命中率为百分比。</summary>
+public sealed record LocalExpertBonus(int Group,int Low,int High,uint Item,int Weight,double Rate);
 public sealed record LocalExpertTool(byte Job,int Level,int Rank);
-public sealed record LocalExpertEquipment(int Rarity,int Level,double Value);
+/// <summary>Souls 是公共分解表给该品级的灵魂产物（史诗必出史诗灵魂），分解师的分解机与 NPC 分解共用。</summary>
+public sealed record LocalExpertEquipment(int Rarity,int Level,double Value)
+{
+    public Func<Random?,IReadOnlyDictionary<uint,uint>>? Souls {get;init;}
+}
 
 /// <summary>character/expertjob/*.exj 的单职业规则。</summary>
 public sealed record LocalExpertJobTable(byte Job)
@@ -345,15 +350,17 @@ public sealed class LocalExpertJobExecutor(ILocalAssetsStore store,ILocalExpertJ
                     if(rule is null)throw new LocalExpertException("该品级的装备没有对应的提取产物。");
                     debits.Add(new(row.InstanceId,1,row));
                     Add(rule.Product,(uint)Math.Max(1,Math.Floor(item.Value*rule.Scale/table.BaseConstant)));
-                    foreach(var (rows,scaled) in new[]{(table.Bonuses,true),(table.BigWins,false)})
+                    foreach(var (rows,group,scaled) in new[]{(table.Bonuses,rule.BonusGroup,true),(table.BigWins,rule.BigWinGroup,false)})
                     {
-                        var pool=rows.Where(x=>x.Rarity==item.Rarity&&item.Level>=x.Low&&item.Level<=x.High).ToArray();
+                        var pool=rows.Where(x=>group!=0&&x.Group==group&&item.Level>=x.Low&&item.Level<=x.High).ToArray();
                         if(pool.Length==0)continue;
                         int pick=Next(0,pool.Sum(x=>x.Weight));
                         var bonus=pool.First(x=>(pick-=x.Weight)<0);
                         if(!Chance(bonus.Rate))continue;
                         Add(bonus.Item,scaled&&table.BonusDivisor>0?(uint)Math.Max(1,item.Level/table.BonusDivisor):1);
                     }
+                    // 提取器只出提取产物；自己的分解机和 NPC 分解一样给灵魂。
+                    if(self&&item.Souls is {} souls)foreach(var soul in souls(random))Add(soul.Key,soul.Value);
                     var experience=self?table.DisassemblyExperience:table.ToolExperience.GetValueOrDefault(tool);
                     gain+=Next(experience.Minimum,experience.Maximum+1);
                 }

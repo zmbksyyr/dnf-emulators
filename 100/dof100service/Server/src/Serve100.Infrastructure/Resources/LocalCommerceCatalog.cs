@@ -222,7 +222,7 @@ public sealed partial class LocalCommerceCatalog : ILocalCommerceCatalog
     public void PreheatItem(uint id)
     {
         if(_preheatedItems.Contains(id))return;
-        var item=_resources.Cached("commerce-item",id.ToString(CultureInfo.InvariantCulture),()=>ParseItemPreheat(id));
+        var item=_resources.Cached("commerce-item-sale-price",id.ToString(CultureInfo.InvariantCulture),()=>ParseItemPreheat(id));
         if(item.SalePrice is {} price)_sale.Add(id,price);
         if(item.Disassembly is {} recipe)_disassembly.Add(id,recipe);
         if(item.Repair is {} repair)_repairItems.Add(id,repair);
@@ -249,14 +249,10 @@ public sealed partial class LocalCommerceCatalog : ILocalCommerceCatalog
         double raw=CommerceResourceTexts.ItemValue(text);
         if(raw<0 || raw>uint.MaxValue || raw!=Math.Truncate(raw) || CommerceResourceTexts.Number(text,"not for sale")!=0 || CommerceResourceTexts.Number(text,"cannot sell")!=0)
             return new(null,null,repair);
-        long value=(long)raw;
-        var rates=CommerceResourceTexts.Numbers(CommerceResourceTexts.Section(_resources.Text("equipment/pricetable.tbl"),"rate"));
-        if(rates.Length==0 || rates[0] is <=0 or >1000 || rates[0]!=Math.Truncate(rates[0]))
-            throw new InvalidDataException("Equipment sell rate invalid");
-        uint price=(uint)Math.Max(1,checked(value*(long)rates[0])/1000);
+        uint price=CommerceResourceTexts.EquipmentSalePrice(raw,_resources.Text("equipment/pricetable.tbl"));
         try
         {
-            var recipe=LocalDisassemblyRecipe.Parse(id,text,_resources.Text("etc/disjoint.etc"));
+            var recipe=LocalDisassemblyRecipe.Parse(id,text,_resources.Text("etc/disjoint.etc"),price);
             foreach(uint reward in recipe.Additional.Append(recipe.Cube).Append(recipe.Expanded).Where(x=>x!=0))
                 if(_resources.TryResolve("equipment",reward)!=null || _resources.TryResolve("stackable",reward)==null)
                     throw new InvalidDataException("Disassembly reward is not stackable");

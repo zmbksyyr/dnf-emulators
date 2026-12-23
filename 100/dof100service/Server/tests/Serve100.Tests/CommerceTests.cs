@@ -103,11 +103,11 @@ internal static partial class CommerceTests
         const string skill="[all skill item container]\n[all skill item]\n[skill apply condition]\n[value]\n2\n[/skill apply condition]\n[/all skill item]\n[/all skill item container]\n";
         var catalog=FixtureCatalog(equipment:true,equipmentSuffix:skill);
         Check.Equal(20u,catalog.SalePrice(20));
-        Check.Equal(2u,catalog.DisassemblyRewards(20,new Random(1))[10]);
+        Check.Equal(1u,catalog.DisassemblyRewards(20,new Random(1))[10]);
         var fallback=FixtureCatalog(equipment:true,equipmentSuffix:skill,change:(texts,_)=>
             texts["equipment/local.equ"]=texts["equipment/local.equ"].Replace("[value]\n100\n",""));
         Check.Equal(20u,fallback.SalePrice(20));
-        Check.Equal(2u,fallback.DisassemblyRewards(20,new Random(1))[10]);
+        Check.Equal(1u,fallback.DisassemblyRewards(20,new Random(1))[10]);
         Check.Equal(20u,FixtureCatalog(equipment:true,equipmentSuffix:"[detail explain]\n`description\n[value]\n999999\n`\n"+skill).SalePrice(20));
         foreach(string suffix in new[]{skill+"[value]\n200\n",skill+"[price]\n200\n",
             skill.Replace("[/all skill item container]\n",""),"[/all skill item container]\n", "[all skill item container]\n"+skill})
@@ -252,7 +252,7 @@ internal static partial class CommerceTests
         Check.Throws<InvalidDataException>(()=>FixtureCatalog(recoveryRows:"99 10 3 0 0 7 `ordinary` 0 0 99 10 2 0 0 9 `duplicate` 0 0"));
         Check.Throws<InvalidDataException>(()=>FixtureCatalog(recoveryRows:"99 10 3 0 0 7 `ordinary` 0 0 truncated"));
         Check.Throws<InvalidDataException>(()=>FixtureCatalog(recoveryRows:""));
-        Check.Equal(2u,FixtureCatalog(equipment:true).DisassemblyRewards(20,new Random(1))[10]);
+        Check.Equal(1u,FixtureCatalog(equipment:true).DisassemblyRewards(20,new Random(1))[10]);
         Check.Throws<InvalidDataException>(()=>FixtureCatalog(equipment:true,equipmentSuffix:"[impossible contents]\n`disjoint`\n[/impossible contents]\n").DisassemblyRewards(20));
         Check.Throws<InvalidDataException>(()=>FixtureCatalog(equipment:true,disassemblySuffix:"[event result]\n20 10 100\n[/event result]\n").DisassemblyRewards(20));
         const string cube="[stackable type]\n`[material]` 2\n[attach type]\n`[free]`\n[item group name]\n`cube stuff`\n[minimum level]\n1\n[usable job]\n`[all]`\n";
