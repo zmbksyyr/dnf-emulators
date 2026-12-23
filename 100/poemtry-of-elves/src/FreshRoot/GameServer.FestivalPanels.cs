@@ -190,7 +190,9 @@ public sealed partial class GameServer
         var now=DateTimeOffset.UtcNow;
         var st=_store.GetSeason(s.Account);st.Reset(now);
         int Count(string name)=>st.Counts.GetValueOrDefault(name);
-        bool ok=false;
+        // Only the automatic exploration status query can follow tutorial entry outside town.
+        bool ok=enabled && op==1873 && body.Length==25 && I(13)==4 && I(17)==0 && I(21)==0 &&
+            (s.Phase is "DungeonSelect" or "Dungeon") && TutorialCatalog.IsTutorial(s.DungeonId);
         int watchItem=0;ushort watchQty=0;
         // Claim only server-earned entitlements. Legacy auto-paid records
         // have no pending entitlement and cannot be claimed again.
