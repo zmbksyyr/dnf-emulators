@@ -5,15 +5,20 @@ namespace Serve100.Game;
 
 public static partial class LocalGiftBoxRules
 {
+    private static LocalGiftBoxRandomPool[] EligiblePools(LocalCharacter character,ImmutableArray<LocalGiftBoxRandomPool> pools)
+    {
+        var eligible=pools.Where(pool=>character.Job<16 && (pool.UsableJobs&(1<<character.Job))!=0
+            && character.Level>=pool.MinimumLevel && character.Level<=pool.MaximumLevel
+            && (pool.GrowType is null || pool.GrowType==(character.Gameplay.Progression.GrowType&15))).ToArray();
+        if(eligible.Length==0)throw new InvalidDataException("Gift random pool does not match the character");
+        return eligible;
+    }
     private static ImmutableArray<LocalGiftBoxReward> Draw(LocalCharacter character,
         ImmutableArray<LocalGiftBoxRandomPool> pools,DateTimeOffset now,Func<ulong,ulong>? random,
         Action<IReadOnlyList<LocalGiftBoxRandomPool>>? beforeDraw=null,uint openCount=1)
     {
         if(pools.IsDefaultOrEmpty || pools.Length>4096)throw new InvalidDataException("Gift random pools are unavailable");
-        var eligible=pools.Where(pool=>character.Job<16 && (pool.UsableJobs&(1<<character.Job))!=0
-            && character.Level>=pool.MinimumLevel && character.Level<=pool.MaximumLevel
-            && (pool.GrowType is null || pool.GrowType==(character.Gameplay.Progression.GrowType&15))).ToArray();
-        if(eligible.Length==0)throw new InvalidDataException("Gift random pool does not match the character");
+        var eligible=EligiblePools(character,pools);
         var totals=new ulong[eligible.Length];int draws=0;
         // Validate every possible result before drawing; removing/retrying unsupported outcomes biases the pool.
         for(int p=0;p<eligible.Length;p++)

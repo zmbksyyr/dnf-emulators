@@ -17,8 +17,14 @@ internal static class LocalQualityBoxTests
         public LocalItemTemplate Title=new(1003,LocalItemKind.Equipment,9,64,13,1,100,1,ushort.MaxValue,Hash){WornSlotIsNative=true};
         public LocalItemTemplate WeaponBox=new(2683895,LocalItemKind.Stackable,65,120,ushort.MaxValue,1000,0,1,ushort.MaxValue,Hash){PvfGiftItem=true};
         public LocalItemTemplate Silver=new(490013009,LocalItemKind.Stackable,65,120,ushort.MaxValue,1000,0,1,ushort.MaxValue,Hash){PvfGiftItem=true};
+        // 按 PVF 字段识别的防具箱：只收上衣/头肩，90 级以下，史诗(4)除外。
+        public LocalItemTemplate ArmorBox=new(2683896,LocalItemKind.Stackable,65,120,ushort.MaxValue,1000,0,1,ushort.MaxValue,Hash){PvfGiftItem=true};
+        public byte Rarity=3;
+        public LocalQualityBoxTargetFacts? TargetFacts(uint id)=>new(Hash,Rarity,0,0);
+        public LocalQualityBoxScope? Scope(uint id)=>id==ArmorBox.TemplateId?LocalQualityBoxCatalog.ParseScope(
+            "[stackable type]\n`[gold kaleido]` 0\n[usable equip type]\n`[coat]` `[shoulder]`\n[/usable equip type]\n[check usable itemlevel]\n1 90\n[unused rarity]\n4\n[/unused rarity]\n"):null;
         public LocalItemTemplate Gold=new(490013699,LocalItemKind.Stackable,65,120,ushort.MaxValue,1000,0,1,ushort.MaxValue,Hash){PvfGiftItem=true};
-        private LocalItemTemplate[] Boxes=>[WeaponBox,Silver,Gold];
+        private LocalItemTemplate[] Boxes=>[WeaponBox,Silver,Gold,ArmorBox];
         private LocalItemTemplate[] Gears=>[Weapon,Armor,Title];
         public LocalItemTemplate? Source(uint id)=>Boxes.SingleOrDefault(x=>x.TemplateId==id);
         public LocalItemTemplate? Target(uint id)=>Gears.SingleOrDefault(x=>x.TemplateId==id);
@@ -37,9 +43,10 @@ internal static class LocalQualityBoxTests
         public LocalItemTemplate Equipment=new(1001,LocalItemKind.Equipment,9,64,14,1,100,100,ushort.MaxValue,Hash)
             {WornSlotIsNative=true,MythologyHash=Hash,MythologyOptions=3};
         public LocalItemTemplate Grade=new(15,LocalItemKind.Stackable,65,120,ushort.MaxValue,1000,0,1,ushort.MaxValue,Hash){PvfGiftItem=true};
+        public LocalItemTemplate Liberated=>Grade with {TemplateId=897};
         public LocalItemTemplate Box=new(490017880,LocalItemKind.Stackable,65,120,ushort.MaxValue,1000,0,1,ushort.MaxValue,Hash){PvfGiftItem=true};
         public LocalItemTemplate WeaponBox=new(2683895,LocalItemKind.Stackable,65,120,ushort.MaxValue,1000,0,1,ushort.MaxValue,Hash){PvfGiftItem=true};
-        public LocalItemTemplate? Source(uint id)=>id==Grade.TemplateId?Grade:id==WeaponBox.TemplateId?WeaponBox:null;
+        public LocalItemTemplate? Source(uint id)=>id==Grade.TemplateId?Grade:id==897?Liberated:id==WeaponBox.TemplateId?WeaponBox:null;
         public LocalItemTemplate? MythologySource(uint id)=>id==Box.TemplateId?Box:null;
         public LocalItemTemplate? Target(uint id)=>id==Equipment.TemplateId?Equipment:null;
         public LocalMythologyState? RerollMythology(LocalItemTemplate template,LocalMythologyState state,ushort slot,uint seed)
@@ -62,6 +69,7 @@ internal static class LocalQualityBoxTests
         yield return("Quality81 and mythology1733 mythic attribute reroll grade preservation and guards",Mythology);
         yield return("Quality81 legacy mythology target without variant metadata grade preservation",Legacy);
         yield return("Quality81 event gold weapon silver and gold boxes target scope top grade",EventFamily);
+        yield return("Quality81 PVF scoped boxes honour declared slots level and rarity",ScopedFamily);
         yield return("Quality81 ordinary source rejects non-zero mode without asset changes",ModeGuard);
         yield return("Quality81 three event sources reject non-zero mode without asset changes",EventModeGuard);
         yield return("Quality81 mythology source accepts non-zero attribute ordinal and rejects out of range",MythologyMode);
@@ -118,7 +126,8 @@ internal static class LocalQualityBoxTests
         Check.Equal(98765u,Target(plan.Assets).Attributes.QualitySeed);Check.Equal(target.InstanceId,Target(plan.Assets).InstanceId);Check.Equal(2u,Source(plan.Assets).Count);
         Check.Equal(98765u,BinaryPrimitives.ReadUInt32LittleEndian(Target(plan.Assets).Raw119.AsSpan(6,4)));
         Check.Bytes(target.Raw119.Where((_,i)=>i<6||i>9).ToArray(),Target(plan.Assets).Raw119.Where((_,i)=>i<6||i>9).ToArray());
-        foreach(var bad in new[]{request with {Mode=1},request with {TargetTemplate=1002},request with {TargetSlot=request.SourceSlot}})
+        foreach(var bad in new[]{request with {Mode=1},request with {TargetTemplate=1002},request with {TargetSlot=request.SourceSlot},
+            request with {Opcode=1733,TargetTemplate=0}}) // A regular box does not make ordinary equipment mythic.
             Check.Throws<InvalidDataException>(()=>LocalQualityBoxRules.Plan(f.Account,before,bad,c,now,10));
         foreach(uint invalid in new[]{0u,999999998u,uint.MaxValue})Check.Throws<InvalidDataException>(()=>LocalQualityBoxRules.Plan(f.Account,before,request,c,now,invalid));
         foreach(var forged in new[]{plan with {Assets=before},plan with {Assets=plan.Assets with {Gold=plan.Assets.Gold+1}},plan with {Target=Guid.NewGuid()}})
@@ -232,6 +241,22 @@ internal static class LocalQualityBoxTests
         }
         await f.Reconnect(Guid.NewGuid());Check.Equal(999999998u,Target(f.Assets).Attributes.QualitySeed);Check.True(!LocalItemRules.All(f.Assets).Any(x=>x.InstanceId==source.InstanceId));
     }
+    private static async Task ScopedFamily()
+    {
+        Check.True(LocalQualityBoxCatalog.ParseScope("[stackable type]\n`[waste]` 0\n") is null);
+        var f=await QuestCinematicTests.Fixture.Create("scoped-quality-box");var c=new EventCatalog();var now=DateTimeOffset.UtcNow;
+        var assets=LocalAssetsRules.PlanGrant(f.Account,f.Assets,LocalGiftBoxRules.Grant(c.Weapon,1,now,8123),
+            LocalGiftBoxRules.Grant(c.Armor,1,now,8124),LocalGiftBoxRules.Grant(c.ArmorBox,2,now));
+        using(var writer=await f.Store.PrepareGameplayChangeAsync(f.Account,f.Assets,f.Account.Selected!,assets,default))
+        {writer.Commit();f.Account=writer.ProposedAccount;f.Assets=writer.ProposedAssets;}
+        var rows=LocalItemRules.All(f.Assets);
+        LocalQualityBoxPlan Use(uint gear)=>LocalQualityBoxRules.Plan(f.Account,f.Assets,new(1,rows.Single(x=>x.Template.TemplateId==gear).Slot,gear,
+            rows.Single(x=>x.Template.TemplateId==2683896).Slot,0),c,now.ToUnixTimeSeconds(),12345);
+        var plan=Use(1002);LocalQualityBoxRules.ValidatePlan(f.Account,f.Assets,plan);
+        Check.Equal(999999998u,LocalItemRules.All(plan.Assets).Single(x=>x.Template.TemplateId==1002).Attributes.QualitySeed);
+        Check.Throws<InvalidDataException>(()=>Use(1001));
+        c.Rarity=4;Check.Throws<InvalidDataException>(()=>Use(1002));
+    }
     private static async Task EventFamily()
     {
         var f=await QuestCinematicTests.Fixture.Create("event-quality-box");var c=new EventCatalog();var now=DateTimeOffset.UtcNow;
@@ -258,8 +283,7 @@ internal static class LocalQualityBoxTests
             Check.Equal(999999998u,LocalItemRules.All(plan.Assets).Single(x=>x.Template.TemplateId==gear).Attributes.QualitySeed);
             Check.Equal(1u,plan.Result.Remaining);
         }
-        // The dedicated mythology opcodes belong to the mythology source alone; an event grade box
-        // must not borrow them to reach equipment outside its own declared types.
+        // Event boxes cannot use the mythology opcodes to bypass their target scope.
         foreach(ushort opcode in new ushort[]{1733,1826})
             Check.Throws<InvalidDataException>(()=>LocalQualityBoxRules.Plan(f.Account,before,
                 new LocalQualityBoxCommand(2,rows.Single(x=>x.Template.TemplateId==1002).Slot,0,
@@ -332,7 +356,8 @@ internal static class LocalQualityBoxTests
         var gear=LocalGiftBoxRules.Grant(c.Equipment,1,now,8123);
         var raw=gear.Raw119.ToArray();state.Bytes().CopyTo(raw,114);
         gear=gear with {Attributes=gear.Attributes with {Mythology=state},Raw119=raw.ToImmutableArray()};
-        var next=LocalAssetsRules.PlanGrant(f.Account,f.Assets,gear,LocalGiftBoxRules.Grant(c.Box,boxes,now));
+        var next=LocalAssetsRules.PlanGrant(f.Account,f.Assets,gear,LocalGiftBoxRules.Grant(c.Box,boxes,now),
+            LocalGiftBoxRules.Grant(c.Grade,boxes,now));
         using(var writer=await f.Store.PrepareGameplayChangeAsync(f.Account,f.Assets,f.Account.Selected!,next,default))
         {writer.Commit();f.Account=writer.ProposedAccount;f.Assets=writer.ProposedAssets;}
         return(f,c);
@@ -362,11 +387,11 @@ internal static class LocalQualityBoxTests
     {
         var(f,c)=await MythicFixture("mythology-host",4);await using var owner=await OwnerOf(f,c);
         var before=owner.Snapshot.Get<LocalAssetsSnapshot>()!;var target=Item(before,1001);var box=Item(before,490017880);
-        uint remaining=4;
-        foreach((ushort opcode,ushort sequence,byte[] body) in new[]
+        var ordinary=Item(before,15);
+        foreach((ushort opcode,ushort sequence,LocalItemAsset source,byte[] body) in new[]
         {
-            ((ushort)1826,(ushort)30,Body1826(target.Slot,box.Slot,1)),
-            ((ushort)1733,(ushort)31,Body1733(target.Slot,box.Slot)),
+            ((ushort)1826,(ushort)30,box,Body1826(target.Slot,box.Slot,1)),
+            ((ushort)1733,(ushort)31,ordinary,Body1733(target.Slot,ordinary.Slot)),
         })
         {
             var handler=LocalQualityBoxModule.Routes([]).Single(x=>x.Key.Opcode==opcode).Value;
@@ -378,16 +403,17 @@ internal static class LocalQualityBoxTests
             // and the session snapshot at the same revision with exactly one source debited.
             var account=owner.Snapshot.Get<LocalAccountSnapshot>()!;
             Check.True(LocalItemRules.SameAssets(owner.Snapshot.Get<LocalAssetsSnapshot>()!,await f.Store.ReadAssetsAsync(account,default)));
-            remaining--;
-            Check.Equal(remaining,Item(owner.Snapshot.Get<LocalAssetsSnapshot>()!,490017880).Count);
+            Check.Equal(source.Count-1,Item(owner.Snapshot.Get<LocalAssetsSnapshot>()!,source.Template.TemplateId).Count);
             fail=false;
             await handler.HandleAsync(packet,context,default);
             // The reset family refreshes the target first, then the debit, then its bare result byte.
             Check.Equal(3,frames.Count);Check.Equal((ushort)14,frames[0].Opcode);Check.Equal((ushort)14,frames[1].Opcode);Check.Equal(opcode,frames[2].Opcode);
             Check.Bytes(LocalQualityBoxPackets.MythologyAccepted(),frames[2].Body);
             // Replaying the committed request returns its ACK without a second debit.
-            Check.Equal(remaining,Item(owner.Snapshot.Get<LocalAssetsSnapshot>()!,490017880).Count);
+            Check.Equal(source.Count-1,Item(owner.Snapshot.Get<LocalAssetsSnapshot>()!,source.Template.TemplateId).Count);
         }
+        Check.Equal(3u,Item(owner.Snapshot.Get<LocalAssetsSnapshot>()!,490017880).Count);
+        Check.Equal(target.Attributes.QualitySeed,Item(owner.Snapshot.Get<LocalAssetsSnapshot>()!,1001).Attributes.QualitySeed);
         Check.Equal(new LocalMythologyState(Hash,3,7,8,9),Item(owner.Snapshot.Get<LocalAssetsSnapshot>()!,1001).Attributes.Mythology);
     }
     private static async Task Mythology()
@@ -399,7 +425,8 @@ internal static class LocalQualityBoxTests
         var raw=gear.Raw119.ToArray();state.Bytes().CopyTo(raw,114);
         gear=gear with {Attributes=gear.Attributes with {Mythology=state},Raw119=raw.ToImmutableArray()};
         var next=LocalAssetsRules.PlanGrant(f.Account,f.Assets,gear,
-            LocalGiftBoxRules.Grant(c.Box,2,now),LocalGiftBoxRules.Grant(c.Grade,2,now),LocalGiftBoxRules.Grant(c.WeaponBox,2,now));
+            LocalGiftBoxRules.Grant(c.Box,2,now),LocalGiftBoxRules.Grant(c.Grade,2,now),LocalGiftBoxRules.Grant(c.WeaponBox,2,now),
+            LocalGiftBoxRules.Grant(c.Liberated,2,now));
         using(var writer=await f.Store.PrepareGameplayChangeAsync(f.Account,f.Assets,f.Account.Selected!,next,default))
         {writer.Commit();f.Account=writer.ProposedAccount;f.Assets=writer.ProposedAssets;}
         var before=f.Assets;var target=Target(before);
@@ -414,15 +441,15 @@ internal static class LocalQualityBoxTests
         Check.Equal(target.Attributes.QualitySeed,Target(plan.Assets).Attributes.QualitySeed);
         Check.Equal(1u,plan.Result.Remaining);
         Check.Throws<InvalidDataException>(()=>LocalQualityBoxRules.Plan(f.Account,before,single with {Selection=3},c,seconds,9));
-        var all=new LocalQualityBoxCommand(2,target.Slot,0,box.Slot,0,1733,0);
+        var all=new LocalQualityBoxCommand(2,target.Slot,0,gradeBox.Slot,0,1733,0);
         var allPlan=LocalQualityBoxRules.Plan(f.Account,before,all,c,seconds,9);
         LocalQualityBoxRules.ValidatePlan(f.Account,before,allPlan);
         Check.Equal(new LocalMythologyState(Hash,3,7,8,9),Target(allPlan.Assets).Attributes.Mythology);
         Check.Equal(target.Attributes.QualitySeed,Target(allPlan.Assets).Attributes.QualitySeed);
         Check.Throws<InvalidDataException>(()=>LocalQualityBoxRules.Plan(f.Account,before,all with {Selection=1},c,seconds,9));
-        // 1733 is reserved for the mythology source; an ordinary or event grade box cannot borrow it
-        // to reset attributes outside its declared target scope.
-        Check.Throws<InvalidDataException>(()=>LocalQualityBoxRules.Plan(f.Account,before,all with {SourceSlot=gradeBox.Slot},c,seconds,9));
+        Check.Equal(1u,Item(allPlan.Assets,15).Count);Check.Equal(2u,Item(allPlan.Assets,490017880).Count);
+        // The single-attribute box and weapon-only event box cannot reroll all attributes.
+        Check.Throws<InvalidDataException>(()=>LocalQualityBoxRules.Plan(f.Account,before,all with {SourceSlot=box.Slot},c,seconds,9));
         Check.Throws<InvalidDataException>(()=>LocalQualityBoxRules.Plan(f.Account,before,all with {SourceSlot=weaponBox.Slot},c,seconds,9));
         // The source's own target scope also applies to opcode81.
         Check.Throws<InvalidDataException>(()=>LocalQualityBoxRules.Plan(f.Account,before,
@@ -444,13 +471,12 @@ internal static class LocalQualityBoxTests
         var gradePlan=LocalQualityBoxRules.Plan(f.Account,before,grade,c,seconds,9);
         Check.Equal(new LocalMythologyState(Hash,3,1,2,3),Target(gradePlan.Assets).Attributes.Mythology);
         Check.Equal(9u,Target(gradePlan.Assets).Attributes.QualitySeed);
-        // 1733 on the mythology box resets every declared variant and preserves the seed; the
-        // ordinary grade box stays limited to the ten-byte grade request.
-        var reset=new LocalQualityBoxCommand(5,target.Slot,0,box.Slot,0,1733,0);
+        // The liberated box has the same two tabs as the account-bound ordinary box.
+        var reset=all with {SourceSlot=Item(before,897).Slot};
         var resetPlan=LocalQualityBoxRules.Plan(f.Account,before,reset,c,seconds,9);
         Check.Equal(new LocalMythologyState(Hash,3,7,8,9),Target(resetPlan.Assets).Attributes.Mythology);
         Check.Equal(target.Attributes.QualitySeed,Target(resetPlan.Assets).Attributes.QualitySeed);
-        Check.Throws<InvalidDataException>(()=>LocalQualityBoxRules.Plan(f.Account,before,reset with {SourceSlot=gradeBox.Slot},c,seconds,9));
+        Check.Equal(1u,Item(resetPlan.Assets,897).Count);Check.Equal(2u,Item(resetPlan.Assets,15).Count);
         // Reinforcement and the mythology window coexist without erasing each other.
         var reinforced=LocalEquipmentCraftRules.WithAttributes(target,target.Attributes with {Reinforcement=5});
         var enhanced=LocalItemRules.WithItems(before,LocalItemRules.All(before).Select(x=>x.InstanceId==target.InstanceId?reinforced:x));
@@ -482,7 +508,8 @@ internal static class LocalQualityBoxTests
         var target=Target(before);var box=Item(before,490017880);
         var single=new LocalQualityBoxCommand(2,target.Slot,0,box.Slot,0,1826,0);
         Check.Throws<InvalidDataException>(()=>LocalQualityBoxRules.Plan(f.Account,before,single with {Selection=3},c,seconds,9));
-        var all=LocalQualityBoxRules.Plan(f.Account,before,single with {Opcode=1733},c,seconds,9);
+        var all=LocalQualityBoxRules.Plan(f.Account,before,single with {Opcode=1733,SourceSlot=Item(before,15).Slot},c,seconds,9);
+        LocalQualityBoxRules.ValidatePlan(f.Account,before,all);
         Check.Equal(new LocalMythologyState(Hash,3,7,8,9),Target(all.Assets).Attributes.Mythology);
         var adjusted=LocalQualityBoxRules.Plan(f.Account,before,single,c,seconds,9);
         using(var w=await f.Store.PrepareQualityBoxAsync(f.Account,before,adjusted,default))
@@ -520,7 +547,7 @@ internal static class LocalQualityBoxTests
         Check.Bytes(LocalQualityBoxPackets.Accepted(request.SourceSlot,2),frames[1].Body);
         Check.Equal(2u,Source(owner.Snapshot.Get<LocalAssetsSnapshot>()!).Count);
     }
-    private static Task Actual()
+    private static async Task Actual()
     {
         using var config=EffectiveConfiguration.Load(Program.Root);using var pvf=new PvfResourceProvider(config.PvfPath,config.ClientProfilePath);
         var items=new LocalPvfItemTemplates(pvf);items.Prepare([27601,101040585]);
@@ -547,6 +574,9 @@ internal static class LocalQualityBoxTests
             }
             Check.Throws<InvalidDataException>(()=>LocalQualityBoxCatalog.ParseSource(supported,t+"\n[cool time]\n5000\n",h));
         }
+        // 防具/首饰/耳环黄金调整箱不在固定表里，按 PVF 字段识别。
+        foreach(uint id in new uint[]{2683896,2683897,2683898})
+            Check.True(catalog.Source(id)?.TemplateId==id&&catalog.Scope(id) is {Highest:true,WornSlots.IsEmpty:false},"Gold box "+id);
         Check.True(catalog.Source(490017880) is null);Check.True(catalog.MythologySource(490017880) is not null);
         string mythologyPath=pvf.ReadCommerceIndex("stackable").Entries[490017880],mythologyText=pvf.ReadCommerceText(mythologyPath),mythologyHash=pvf.Probe(mythologyPath).Sha256;
         Check.Equal(mythologyHash,catalog.MythologySource(490017880)!.ResourceHash);
@@ -586,6 +616,33 @@ internal static class LocalQualityBoxTests
         Check.True(rerolled.Valid);Check.Equal(initial.First,rerolled.First);Check.Equal(initial.Third,rerolled.Third);
         Check.Equal(rerolled,oculus.RerollMythology(mythicTemplate!,initial,1,7));
         Check.True(oculus.RerollAllMythology(mythicTemplate!,initial,7)!.Valid);
+        // Exercise real EQU, ordinary and liberated source templates together, not just the option table.
+        var fixture=await QuestCinematicTests.Fixture.Create("actual-quality-mythology");
+        await fixture.Save(fixture.Account.Selected! with {Level=100});
+        var now=DateTimeOffset.UtcNow;
+        var gear=LocalGiftBoxRules.Grant(mythicTemplate,1,now,8123);
+        var raw=gear.Raw119.ToArray();initial.Bytes().CopyTo(raw,114);
+        gear=gear with {Attributes=gear.Attributes with {Mythology=initial},Raw119=[..raw]};
+        var grants=LocalAssetsRules.PlanGrant(fixture.Account,fixture.Assets,gear,
+            LocalGiftBoxRules.Grant(items.Get(15)!,1,now),LocalGiftBoxRules.Grant(items.Get(897)!,1,now));
+        using(var writer=await fixture.Store.PrepareGameplayChangeAsync(fixture.Account,fixture.Assets,fixture.Account.Selected!,grants,default))
+        {writer.Commit();fixture.Account=writer.ProposedAccount;fixture.Assets=writer.ProposedAssets;}
+        foreach(uint id in new uint[]{15,897})
+        {
+            var assets=fixture.Assets;
+            var original=Item(assets,mythicId);
+            var command=new LocalQualityBoxCommand(1,original.Slot,0,Item(assets,id).Slot,0,1733);
+            var adjusted=LocalQualityBoxRules.Plan(fixture.Account,assets,command,late,now.ToUnixTimeSeconds(),7);
+            LocalQualityBoxRules.ValidatePlan(fixture.Account,assets,adjusted);
+            var result=Item(adjusted.Assets,mythicId);
+            Check.Equal(original.Attributes with {Mythology=oculus.RerollAllMythology(mythicTemplate,initial,7)},result.Attributes);
+            Check.Bytes(original.Raw119.AsSpan(0,114).ToArray(),result.Raw119.AsSpan(0,114).ToArray());
+            Check.True(!LocalItemRules.All(adjusted.Assets).Any(x=>x.Template.TemplateId==id));
+            using(var writer=await fixture.Store.PrepareQualityBoxAsync(fixture.Account,assets,adjusted,default))
+            {writer.Commit();fixture.Account=writer.ProposedAccount;fixture.Assets=writer.ProposedAssets;}
+            await fixture.Reconnect(Guid.NewGuid());
+            Check.Equal(result.Attributes,Item(fixture.Assets,mythicId).Attributes);
+        }
         var gold=catalog.Source(490000155)!;Check.Equal(1u,gold.StackLimit);Check.Equal(604800u,gold.RelativeLifetimeSeconds);Check.True(gold.PvfGiftItem);
         string goldPath=pvf.ReadCommerceIndex("stackable").Entries[490000155],goldText=pvf.ReadCommerceText(goldPath),goldHash=pvf.Probe(goldPath).Sha256;
         foreach(string bad in new[]{goldText.Replace("`[support]` `[magic stone]`","`[earring]`",StringComparison.Ordinal),goldText.Replace("[usable period]\n7","[usable period]\n0",StringComparison.Ordinal),
@@ -598,6 +655,5 @@ internal static class LocalQualityBoxTests
         Check.Equal((byte)2,LocalQualityBoxCatalog.ParseTargetFacts("[rarity]\n4\n[custom ability count]\n2\n[custom ability type]\n`epic production`\n",Hash).CustomAbilityType);
         Check.Throws<InvalidDataException>(()=>LocalQualityBoxCatalog.ParseTargetFacts("[rarity]\n4\n[custom ability count]\n256\n",Hash));
         Check.Throws<InvalidDataException>(()=>LocalQualityBoxCatalog.ParseTargetFacts("[rarity]\n4\n[custom ability type]\n`epic production`\n[custom ability type]\n`warriors dungeon`\n",Hash));
-        return Task.CompletedTask;
     }
 }

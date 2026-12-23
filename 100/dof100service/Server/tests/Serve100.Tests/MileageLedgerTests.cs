@@ -8,6 +8,7 @@ internal static class MileageLedgerTests
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
         yield return("Mileage N413/N524 carry cumulative and daily earned values like the native frames",Packets);
+        yield return("Mileage account limits count per period and reject the purchase beyond the quota",Limits);
     }
 
     public static IEnumerable<(string,Func<Task>)> FullCases()
@@ -20,7 +21,24 @@ internal static class MileageLedgerTests
         using var pvf=new Serve100.Infrastructure.Resources.PvfResourceProvider(Path.Combine(Program.Root,"Data/Pvf/Script.pvf"),Path.Combine(Program.Root,"Data/Pvf/Client100Profile.json"));
         var items=new Serve100.Infrastructure.Resources.LocalPvfItemTemplates(pvf);var catalog=new LocalMileageCatalog(pvf,id=>items.PrepareGm(id));
         foreach(var offer in new LocalMileageOffer[]{new(1000262,490709593,1,1000),new(1000259,490709590,1,4500),new(1000271,490709595,10,100),new(1000270,490709610,1,50)})
-            Check.Equal(offer,catalog.Find(offer.Sku));
+            Check.Equal(offer,catalog.Find(offer.Sku)! with {Limits=offer.Limits});
+        void Limit(uint sku,params LocalMileageLimit[] expected)=>Check.True(catalog.Find(sku)!.Limits.SequenceEqual(expected),"Limit of "+sku);
+        Limit(1000258,new LocalMileageLimit(1000258,LocalCashPurchasePeriod.Lifetime,1));Limit(1000262,new LocalMileageLimit(1000262,LocalCashPurchasePeriod.Lifetime,2));
+        Limit(1000257,new LocalMileageLimit(302,LocalCashPurchasePeriod.Weekly,1));Limit(1000266,new LocalMileageLimit(305,LocalCashPurchasePeriod.Daily,2));
+        Limit(1000271);
+        return Task.CompletedTask;
+    }
+    private static Task Limits()
+    {
+        var now=new DateTimeOffset(2026,12,24,12,0,0,TimeSpan.FromHours(8));
+        var offer=new LocalMileageOffer(1000266,1,1,1){Limits=[new(305,LocalCashPurchasePeriod.Daily,2)]};
+        var once=LocalMileageRules.Count(System.Collections.Immutable.ImmutableDictionary<uint,LocalCashPurchaseCount>.Empty,offer,now);
+        var twice=LocalMileageRules.Count(once,offer,now);Check.Equal(2u,twice[305].Count);
+        Check.Throws<InvalidDataException>(()=>LocalMileageRules.Count(twice,offer,now));
+        Check.Equal(1u,LocalMileageRules.Count(twice,offer,now.AddDays(1))[305].Count);
+        var lifetime=new LocalMileageOffer(1000258,1,1,1){Limits=[new(1000258,LocalCashPurchasePeriod.Lifetime,1)]};
+        var bought=LocalMileageRules.Count(once,lifetime,now);
+        Check.Throws<InvalidDataException>(()=>LocalMileageRules.Count(bought,lifetime,now.AddYears(1)));
         return Task.CompletedTask;
     }
 

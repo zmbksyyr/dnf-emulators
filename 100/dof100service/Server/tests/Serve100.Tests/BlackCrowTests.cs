@@ -12,6 +12,7 @@ internal static class BlackCrowTests
         foreach(var test in BlackCrowEliteTests.Cases())yield return test;
         yield return("BlackCrow N2002 matches the captured clear and resume frames byte for byte",ProgressVector);
         yield return("BlackCrow N2003/N2004/N2005 and S1853 match the captured bodies",FixedVectors);
+        yield return("BlackCrow guide C40 confirms only a committed death before N32 and the board",GuideDeath);
         yield return("BlackCrow run parks on leave, resumes the same room and settles after the movie",Flow);
         yield return("BlackCrow party mode follows the leader but keeps each member's own revivals",Members);
         yield return("BlackCrow coin revivals stop at the resource limit and only count committed ones",Coins);
@@ -51,6 +52,62 @@ internal static class BlackCrowTests
         Check.Bytes(Convert.FromHexString("0101000000"),LocalBlackCrowPackets.SkillsReset(1));
         Check.Bytes([0,20,0],LocalBlackCrowPackets.Rejected(20));
         return Task.CompletedTask;
+    }
+
+    private sealed class DeathResult:ICommandExecutor
+    {
+        public LocalRevivalStatus Status=LocalRevivalStatus.Dead;
+        public ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
+        {
+            Check.True(command is LocalPlayerDeathCommand);
+            return ValueTask.FromResult(new CommandEffect("LocalRevival",new LocalRevivalOutcome(Status,
+                context.Snapshot.Get<LocalAccountSnapshot>()!,null,context.Snapshot.Get<LocalDungeonState>()!)));
+        }
+    }
+
+    private static async Task GuideDeath()
+    {
+        var backend=new DeathResult();
+        await using var session=new GameSession(8,new EvildomWarTests.Seed(backend));
+        var f=new Fixture {Now=DateTimeOffset.UtcNow};
+        await f.Started();
+        var guide=Rules with {Mode=LocalBlackCrowRules.GuideMode,CoinLimit=5,SelectMap=0,SelectApc=0,FixMap=100003051,
+            Dungeon=Rules.Dungeon with {Id=LocalBlackCrowRules.GuideDungeonId}};
+        var rules=Rules with {Guide=guide};
+        f.Set(f.Run with {Definition=guide.Dungeon});
+        f.Set(f.State with {Mode=guide.Mode,FixApc=new(109070022,1,2)});
+        foreach(var module in f.Modules.Values)await session.SubmitAsync(new EvildomWarTests.SeedCommand(module));
+        var frames=new List<WirePacket>();
+        var context=new RouteContext(session,(raw,_)=>{
+            frames.Add(PacketCodec.Decode(raw,TransportKind.Game,PacketDirection.ServerToClient));return ValueTask.CompletedTask;
+        },(_,_)=>ValueTask.CompletedTask){ChannelId=LocalBlackCrowModule.ChannelId};
+        var registry=new RouteRegistry(LocalBlackCrowModule.Routes(LocalRevivalModule.Routes([]),()=>rules));
+        var raw=PacketCodec.EncodeGame(PacketDirection.ClientToServer,1,40,88,Convert.FromHexString("B607F6000000"));
+        var packet=PacketCodec.Decode(raw,TransportKind.Game,PacketDirection.ClientToServer);
+        Check.True(registry.TryGet(packet.Key,out var handler));
+        async Task Report(LocalRevivalStatus status)
+        {
+            frames.Clear();
+            backend.Status=status;
+            await handler.HandleAsync(packet,context,default);
+        }
+        await Report(LocalRevivalStatus.Dead);
+        Check.Equal("40,32,2003,2004,2005,2002",string.Join(',',frames.Select(p=>p.Opcode)));
+        Check.True(frames[0].Class==1&&frames.Skip(1).All(p=>p.Class==0)&&frames.All(p=>p.Sequence==88));
+        Check.Bytes([1],frames[0].Body);
+        Check.Bytes(LocalRevivalPackets.State(f.State.CharacterId,false),frames[1].Body);
+        Check.Bytes(new byte[5],frames[2].Body);
+        Check.Bytes(Convert.FromHexString("0000000001000000EBECF505C6468006"),frames[3].Body);
+        Check.Bytes(new byte[10],frames[4].Body);
+        Check.Equal(LocalBlackCrowPackets.StateRunning,frames[5].Body[0]);
+        foreach(var status in new[]{LocalRevivalStatus.Replay,LocalRevivalStatus.Ignored})
+        {
+            await Report(status);
+            Check.Equal(0,frames.Count);
+        }
+        await session.SubmitAsync(new EvildomWarTests.SeedCommand(f.State with {Mode=LocalBlackCrowRules.SingleMode}));
+        await Report(LocalRevivalStatus.Dead);
+        Check.Equal("32",string.Join(',',frames.Select(p=>p.Opcode)));
     }
 
     private sealed class Fixture

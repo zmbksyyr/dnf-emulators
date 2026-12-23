@@ -187,16 +187,8 @@ public sealed class LocalPvfGiftBoxCatalog
                         // (same policy as native template id1) instead of listing boxes.
                         if(target==42)return new(1,count,null){Wallet=new(Coin:count)};
                         // This prize owns a 153-byte entry in list 48. Never register an ordinary bag template for it.
-                        if(LocalWeiyangCompass.IsGiftBox(id)&&LocalWeiyangCompass.IsBoundFirstFloor(target))
-                        {
-                            var ticket=new GiftResourceScript(_resources.Text(_resources.Resolve("stackable",target)));
-                            if(count!=1||ticket.Section("stackable type")!="`[compass]` 0"
-                                ||ticket.Section("miang devil palace floor")!="1"||ticket.Section("stack limit")!="1"
-                                ||ticket.Section("attach type")!="`[account]`"||ticket.Section("trade limit")!=""
-                                ||ticket.Section("expiration date")!=""||ticket.Section("usable period")!="")
-                                throw new InvalidDataException("Unsupported first-floor compass reward");
-                            return new(target,1,null){AttachType=5};
-                        }
+                        if(LocalWeiyangTicket.Find(target) is {} compass)
+                            return new(target,count,null){AttachType=(byte)(compass.Tradable?0:5)};
                         // A complete intact container reward does not require expanding its own contents.
                         if(templates.TryGetValue(target,out var preparedReward) && attachTypes.TryGetValue(target,out byte preparedAttach))
                             return new(target,count,preparedReward){AttachType=preparedAttach};

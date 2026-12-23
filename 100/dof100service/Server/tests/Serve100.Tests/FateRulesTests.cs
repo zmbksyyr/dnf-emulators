@@ -601,6 +601,15 @@ internal static class FateRulesTests
         var claimed=ground with {Claimed=true,PickupBody=body};
         var accepted=character with {Gameplay=character.Gameplay with {Fate=profile with {Run=profile.Run! with {Drops=[claimed]}}}};
         LocalAssetsRules.ValidateGameplayPlan(account,before,accepted,next);Check.Equal(1,next.Items.Length);
+        // 通关结算后地上的念珠仍可捡；死亡后不行。
+        foreach(bool dead in new[]{false,true})
+        {
+            LocalCharacter Ended(LocalCharacter value)=>value with {Gameplay=value.Gameplay with {Fate=value.Gameplay.Fate with
+                {Run=value.Gameplay.Fate.Run! with {Settled=true,Dead=dead}}}};
+            var endedAccount=account with {Characters=[Ended(character)],Selected=Ended(character)};
+            void Validate()=>LocalAssetsRules.ValidateGameplayPlan(endedAccount,before,Ended(accepted),next);
+            if(dead)Check.Throws<InvalidDataException>(Validate);else Validate();
+        }
         string nativeBody=Convert.ToBase64String(pickup.CompleteBody.AsSpan()[..20]);
         var nativeNext=LocalFateRules.Collect(account,before,definition,ground,nativeBody);
         var nativeClaimed=ground with {Claimed=true,PickupBody=nativeBody};

@@ -192,6 +192,11 @@ public sealed partial class LocalCommerceCatalog : ILocalCommerceCatalog
             limits[offer.AccountRestriction]=offer.AccountLimit;
             policies[offer.AccountRestriction]=new(offer.AccountLimit,offer.AccountPeriod);
         }
+        // 积分商城与点券商城共用限制编号，客户端按同一张 N851 显示剩余次数。
+        if(_resources.OptionalText("etc/mileageshop_chn.etc") is {} mileage)
+            foreach(var row in CommerceResourceTexts.Numbers(CommerceResourceTexts.Block(mileage,"buy restrict item")).Chunk(5))
+                if(row is [>0,>0,1 or 101 or 102,>0 and <=byte.MaxValue,1]&&!AccountPurchaseCodes.Contains((uint)row[0])&&limits.TryAdd((uint)row[0],(uint)row[3]))
+                    policies.Add((uint)row[0],new((uint)row[3],(LocalCashPurchasePeriod)row[2]));
         if(AccountPurchaseCodes.Overlaps(limits.Keys))throw new InvalidDataException("Cash buy code collides with a periodic restriction");
         CashPurchaseLimits=limits.ToImmutable();
         CashPurchasePolicies=policies.ToImmutable();

@@ -653,6 +653,8 @@ public static partial class LocalDungeonCombatRules
         {
             if(run.Definition?.Id==LocalWisdomRules.Dungeon)LocalWisdomRules.RequireEntry(assets,run);
             if(LocalStormLaneRules.Supported(run.Definition!.Id))LocalStormLaneRules.RequireEntry(assets,run);
+            if(run.Definition.Hope is not null&&!LocalHopeAdmission.HasEntry(assets,run))
+                throw new InvalidDataException("Operation Hope admission is absent");
             if(LocalRubyCurse.Supported(run.Definition!.Id))LocalRubyCurse.RequireEntry(assets,run);
             if(run.Definition.Abaddon)LocalAbaddonRules.RequireEntry(assets,run);
             var input=JsonSerializer.Deserialize<LocalDungeonDeathReceiptInput>(receipt.Input)??throw new InvalidDataException("Death input is absent");
@@ -859,7 +861,8 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
                 nativeDropOnly?false:enableServerQuestDropRolls,objectDrops);
         if(report.ActorKey>=ushort.MaxValue)return Result(LocalDungeonCombatStatus.Rejected,reason:"Generated actor exceeds its native identity range");
         ushort actor=checked((ushort)report.ActorKey);
-        if(run.InCinematicLayer&&actor!=LocalDungeonNavigation.ActorBase(run with {Room=room}))
+        if(run.InCinematicLayer&&actor!=LocalDungeonNavigation.ActorBase(run with {Room=room})
+            &&!(run.Room is {} sourceRoom&&LocalWisdomStory.StormLayer(run.Definition,sourceRoom)))
             return Result(LocalDungeonCombatStatus.Rejected,actor,"Only the shared script terminal belongs to this layer");
         if(run.Definition?.Id==LocalWisdomRules.Dungeon)
         {
@@ -1141,7 +1144,9 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
                 monster.AiScriptIndex is null?(byte)1:(byte)2,quests,questItems);}
         catch(InvalidDataException error){return Result(LocalDungeonCombatStatus.Rejected,actor,error.Message);}
         bool apcIndependent=!removal&&drops is ILocalDungeonApcDropCatalog apcSource&&apcSource.SupportsApcIndependent(run,monster);
-        bool noDrops=!pillar&&(removal||run.Definition.DedicatedDropsOnly||!run.Definition.AllowsOrdinaryMonsterDrops||monster.AiScriptIndex is not null&&!apcIndependent||monster.HellPhase==8);
+        if(run.Definition.Hope is not null&&!LocalHopeAdmission.HasEntry(assets,run))
+            return Result(LocalDungeonCombatStatus.Rejected,actor,"Operation Hope admission is absent");
+        bool noDrops=!pillar&&(removal||run.Definition.DedicatedDropsOnly&&run.Definition.Hope is null||!run.Definition.AllowsOrdinaryMonsterDrops||monster.AiScriptIndex is not null&&!apcIndependent||monster.HellPhase==8);
         string dropHash=noDrops?"":drops?.Hash??"";
         if(!noDrops&&drops is not null&&(dropHash.Length!=64||!dropHash.All(Uri.IsHexDigit)))
             return Result(LocalDungeonCombatStatus.Rejected,actor,"Prepared ground reward provenance is unavailable");
@@ -1235,9 +1240,11 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
             &&(LocalWisdomStory.Loaded(run)?!run.DungeonCleared:!run.ClearedRooms.Contains((room.X,room.Y)))
             &&(!pendingKill||questTargetRemoval||!removal&&LocalQuestsRules.CompletesPendingMonsterKillInRoom(character,quests,run,room,monster.Code));
         if(clear)nextRun=nextRun with {ClearedRooms=nextRun.ClearedRooms.Add((room.X,room.Y))};
-        bool dungeonClear=!run.DungeonCleared&&clear&&room.X==run.Definition.BossX&&room.Y==run.Definition.BossY
+        bool dungeonClear=!run.DungeonCleared&&clear&&run.Definition.IsBossRoom(room)
             &&(run.Definition.Tournament is not null?LocalTournamentRules.Completed(nextRun)
                 :LocalDungeonCombatRules.DungeonClearEvidence(nextRun,room,cinematic));
+        if(dungeonClear&&run.Definition.Hope is not null&&!LocalHopeAdmission.CanClear(assets,nextRun))
+            return Result(LocalDungeonCombatStatus.Rejected,actor,"Operation Hope requires four paid areas and eight cleared rooms");
         if(dungeonClear)nextRun=nextRun with {DungeonCleared=true,ClearElapsedMilliseconds=Elapsed(run.StartedAtTimestamp)};
         nextRun=LocalAbaddonMechanicsRules.Killed(run,nextRun,monster,clear,_time.GetTimestamp(),_time.TimestampFrequency);
         var change=removal?new LocalProgressionChange(character.Level,character.Stats,character.Gameplay.Progression)

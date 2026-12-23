@@ -64,6 +64,9 @@ public static class LocalDungeonSpecialRewardsModule
             await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,
                 LocalDungeonSpecialRewardPackets.CountNotification,sequence,
                 LocalDungeonSpecialRewardPackets.Remaining(rows.Select(row=>(row.Dungeon,row.Remaining)).ToArray())),token);
+        if(count.HopeRemaining is {} hope)
+            await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,537,sequence,
+                LocalEvildomWarPackets.Remaining(LocalOperationHope.Dungeon,hope.Daily,hope.Weekly)),token);
         if(count.OculusEntryCounts is {} entry)
         {
             await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,

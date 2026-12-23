@@ -64,7 +64,8 @@ public sealed record LocalBattlePassCombatProof(LocalDungeonState BeforeRun,Loca
             throw new InvalidDataException("Battle Pass combat input differs from its frozen player spawn");
         bool roomClear=LocalDungeonCombatRules.RoomCleared(NextRun,Room)&&!BeforeRun.ClearedRooms.Contains((Room.X,Room.Y));
         var definition=BeforeRun.Definition!;
-        bool dungeonClear=!BeforeRun.DungeonCleared&&roomClear&&Room.X==definition.BossX&&Room.Y==definition.BossY
+        bool dungeonClear=!BeforeRun.DungeonCleared&&roomClear&&definition.IsBossRoom(Room)
+            &&(definition.Hope is null||LocalHopeAdmission.CanClear(before,NextRun))
             &&(definition.Tournament is not null?LocalTournamentRules.Completed(NextRun)
                 // 必须与战斗提交用同一套通关依据，否则假 Boss 75100 这类场景
                 // 两边算出不同的 DungeonCleared，校验抛异常会直接打断连接。

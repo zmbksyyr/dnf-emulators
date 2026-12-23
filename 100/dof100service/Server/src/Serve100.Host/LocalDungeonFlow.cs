@@ -39,6 +39,8 @@ internal static class LocalDungeonFlow
                     await Notice(LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement("入场材料不足，请检查背包中的材料数量和锁定状态。"));
                 if(outcome.Rejection==LocalDungeonRejection.DailyEntriesExhausted)
                     await Notice(LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement("今天的入场次数已用完。"));
+                if(outcome.Rejection==LocalDungeonRejection.WeeklyEntriesExhausted)
+                    await Notice(LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement("本周的入场次数已用完。"));
             }
             else if(packet.Opcode==15)await Reply(15,LocalEntryPackets.Failure(4));
             else if(packet.Opcode==45)await Reply(45,[0,4,0]);
@@ -240,6 +242,12 @@ internal static class LocalDungeonFlow
             await Notice(29,LocalDungeonPackets.Start(run));
         }
         if(outcome.Run.Gate!=LocalSirocoRun.Gate)await Notice(36,LocalEntryPackets.Fatigue(actor));
+        if(outcome.Result==LocalDungeonStatus.EntryStarted&&definition.Hope is not null&&outcome.Assets is {} hopeAssets)
+        {
+            var remaining=LocalHopeAdmission.Remaining(hopeAssets,DateTimeOffset.UtcNow);
+            await Notice(537,LocalEvildomWarPackets.Remaining(LocalOperationHope.Dungeon,remaining.Daily,remaining.Weekly));
+            await Notice(707,[]);
+        }
         if(LocalRaid.IsGate(outcome.Run.Gate))
         {
             await Notice(120,LocalEntryPackets.TownScene());

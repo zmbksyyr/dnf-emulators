@@ -22,6 +22,8 @@ public interface ILocalDungeonCardRewardCatalog
     LocalDungeonCardRewardPlan Plan(LocalDungeonState run,uint weightedKills,byte rankPoint)=>Plan(run,weightedKills);
     LocalDungeonCardRewardPlan Plan(LocalDungeonState run,uint weightedKills,byte rankPoint,LocalCharacter character,ILocalDungeonLuckPolicy? luck)
         =>Plan(run,weightedKills,rankPoint);
+    LocalDungeonCardRewardPlan Plan(LocalDungeonState run,uint weightedKills,byte rankPoint,LocalCharacter character,ILocalDungeonLuckPolicy? luck,bool hopePrivilege)
+        =>Plan(run,weightedKills,rankPoint,character,luck);
 }
 
 public sealed record LocalDungeonPaidCardItemReward(LocalItemTemplate Template,LocalItemAttributes Attributes,
