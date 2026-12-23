@@ -79,7 +79,7 @@ internal static partial class CommerceIntegrationTests
             Check.Equal(multiMail,BinaryPrimitives.ReadInt64LittleEndian(secondRemoved.Body.AsSpan(4)));
             assets=await receiver.Store.ReadAssetsAsync(receiver.Account,default);Check.Equal(firstUid,LocalItemRules.All(assets).Single().InstanceId);
             Check.True(receiver.Account.Selected!.Gameplay.Mailbox.Mails.All(m=>m.FullyClaimed));
-            await Send(socket,95,new Serve100.Protocol.PacketWriter().U32(1).I64(firstClaim).Bytes(),78);Check.Bytes([0,4,0],(await Expected(socket,1,95,78)).Body);
+            await Send(socket,95,new Serve100.Protocol.PacketWriter().U32(1).I64(firstClaim).Bytes(),78);Check.Bytes([0,0,0],(await Expected(socket,1,95,78)).Body);await Expected(socket,0,Serve100.Protocol.LocalServerNoticePackets.Opcode,78);
         }
     }
 }

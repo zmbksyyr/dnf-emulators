@@ -18,7 +18,8 @@ public static class LocalPlayPolicyStore
                 fatigue_multiplier,free_entry_materials,ignore_entry_limits FROM native_play_policy WHERE id=1
             """;
         using var row=command.ExecuteReader();
-        return row.Read()?new(row.GetInt32(0),row.GetInt32(1),row.GetInt32(2),row.GetInt32(3),row.GetInt32(4),row.GetBoolean(5),row.GetBoolean(6))
+        return row.Read()?new(row.GetInt32(0),row.GetInt32(1),row.GetInt32(2),
+                row.GetInt32(3)==LocalPlayPolicy.Maximum?LocalPlayPolicy.GuaranteedMythic:row.GetInt32(3),row.GetInt32(4),row.GetBoolean(5),row.GetBoolean(6))
             :LocalPlayPolicy.Original;
     }
 }

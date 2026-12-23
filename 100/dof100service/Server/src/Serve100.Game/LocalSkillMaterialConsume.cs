@@ -16,13 +16,15 @@ public sealed record LocalSkillMaterialConsumePlan(LocalSkillMaterialConsumeComm
         LocalSkillMaterialConsumeRules.RequireRun(account,Run);
         if(!LocalSkillMaterialConsumeRules.SamePlan(Assets,next)||!before.Current(account))
             throw new InvalidDataException("Skill material event lacks its dedicated pending transaction");
-        var source=LocalItemRules.All(before).SingleOrDefault(r=>r.Location==0&&r.Slot==367)
+        var row=Request.Rows[0];
+        var source=LocalItemRules.All(before).SingleOrDefault(r=>r.Location==0&&r.Slot==row.Slot)
             ??throw new InvalidDataException("Skill material proof source is absent");
-        if(source.Template.TemplateId!=3037||!LocalSharedMaterialRules.Plain(source)
+        if(source.Template.TemplateId!=row.Template||!LocalSharedMaterialRules.Plain(source)
             ||!LocalSkillMaterialConsumeRules.SamePlan(next,LocalAssetMutations.PlanChange(account,before,
-                [new(source.InstanceId,Request.Rows[0].Count,source)],[],new())))
+                [new(source.InstanceId,row.Count,source)],[],new())))
             throw new InvalidDataException("Skill material event differs from the exact frozen debit");
-        return [new(15,1,3037)];
+        // Equipment effects pay the same material but are not a skill use.
+        return row.Action==2?[new(15,1,3037)]:[];
     }
 }
 
@@ -31,11 +33,19 @@ public static class LocalSkillMaterialConsumeRules
     internal static bool SamePlan(LocalAssetsSnapshot left,LocalAssetsSnapshot right)
         =>left.Owner==right.Owner&&left.Epoch==right.Epoch&&left.CharacterId==right.CharacterId
             &&left.Revision==right.Revision&&left.LastMove==right.LastMove&&LocalItemRules.SameAssets(left,right);
+    // C18 operation2 is a skill cost. 3 is the captured PVF equipment [consume item]
+    // debit; 3/5 are both used by the crystal contract effect equipment.
+    public static bool IsMaterialOperation(uint action)=>action is 2 or 3 or 5;
     public static void RequireRequest(LocalSkillMaterialConsumeCommand request)
     {
-        if(request.List!=0||request.Context!=0||request.State!=1||request.Rows.IsDefaultOrEmpty||request.Rows.Length!=1
-            ||request.Rows[0] is not {} row||row.Action!=2||row.Slot!=367||row.Template!=3037||row.Count==0||row.Count>int.MaxValue)
+        if(request.List!=0||request.Context!=0||request.Rows.IsDefaultOrEmpty||request.Rows.Length!=1
+            ||request.Rows[0] is not {} row||row.Count==0||row.Count>int.MaxValue)
             throw new InvalidDataException("Unsupported native skill material vector");
+        bool known=row.Action==2
+            ?request.State==1&&row.Slot==367&&row.Template==3037
+            :row.Action is 3 or 5&&request.State<=1&&LocalCrystalContractRules.Crystals.Contains(row.Template)
+                &&LocalSharedMaterialRules.TrySlot(row.Template,out ushort slot)&&row.Slot==slot;
+        if(!known)throw new InvalidDataException("Unsupported native skill material vector");
     }
     public static LocalDungeonRoom RequireRun(LocalAccountSnapshot account,LocalDungeonState? run)
     {
@@ -50,12 +60,13 @@ public static class LocalSkillMaterialConsumeRules
         LocalSkillMaterialConsumeCommand request,LocalDungeonState run,ILocalItemTemplates templates)
     {
         RequireRequest(request);_=RequireRun(account,run);LocalAssetsRules.Validate(before,account);
-        var source=LocalItemRules.All(before).SingleOrDefault(r=>r.Location==0&&r.Slot==367)
-            ??throw new InvalidDataException("Clear cube fragment source is absent");
-        if(source.Template.TemplateId!=3037||!LocalSharedMaterialRules.IsShared(source)||!LocalSharedMaterialRules.Plain(source)
-            ||templates.Get(3037) is not {} template||!LocalItemRules.SameBoxSourceTemplate(source.Template,template))
-            throw new InvalidDataException("Clear cube fragment source or resource changed");
-        var next=LocalAssetMutations.PlanChange(account,before,[new(source.InstanceId,request.Rows[0].Count,source)],[],new());
+        var row=request.Rows[0];
+        var source=LocalItemRules.All(before).SingleOrDefault(r=>r.Location==0&&r.Slot==row.Slot)
+            ??throw new InvalidDataException("Cube fragment source is absent");
+        if(source.Template.TemplateId!=row.Template||!LocalSharedMaterialRules.IsShared(source)||!LocalSharedMaterialRules.Plain(source)
+            ||templates.Get(row.Template) is not {} template||!LocalItemRules.SameBoxSourceTemplate(source.Template,template))
+            throw new InvalidDataException("Cube fragment source or resource changed");
+        var next=LocalAssetMutations.PlanChange(account,before,[new(source.InstanceId,row.Count,source)],[],new());
         return new(request,run,next);
     }
     public static void ValidatePlan(LocalAccountSnapshot account,LocalAssetsSnapshot before,LocalSkillMaterialConsumePlan plan,ILocalItemTemplates templates)

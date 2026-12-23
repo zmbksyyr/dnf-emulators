@@ -8,7 +8,7 @@ namespace Serve100.Infrastructure.Resources;
 /// <summary>Explicit, bounded dye/target roots; request handlers only read frozen definitions.</summary>
 public sealed class LocalAvatarDyeCatalog : ILocalAvatarDyeCatalog
 {
-    private const int MaximumRoots=32768;
+    private const int MaximumRoots=262144;
     private readonly CommerceResourceTexts _resources;
     private readonly object _prepareGate=new();
     private HashSet<uint> _attempted=[];

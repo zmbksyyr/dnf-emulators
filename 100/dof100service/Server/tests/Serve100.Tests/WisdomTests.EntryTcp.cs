@@ -124,11 +124,11 @@ internal static partial class WisdomTests
         Check.Equal(2,assets.Receipts.Keys.Count(key=>key.StartsWith("wisdom-entry:",StringComparison.Ordinal)));
     }
     // 再次挑战不回城：服务端进读图场景后直接给出新一局。
-    private static async Task RetryFrames(Socket socket,ushort sequence,byte difficulty)
+    private static async Task RetryFrames(Socket socket,ushort sequence,byte difficulty,bool member=true)
     {
-        await LocalEntryTests.ReadExpected(socket,0,27,sequence);await LocalEntryTests.ReadExpected(socket,0,9,sequence);
+        await LocalEntryTests.ReadExpected(socket,0,27,sequence);if(member)await LocalEntryTests.ReadExpected(socket,0,9,sequence);
         Check.Equal((byte)1,(await LocalEntryTests.ReadExpected(socket,1,16,sequence)).Body[0]);
-        foreach(ushort op in new ushort[]{13,5,2,2,28,1774,29,36,2,9,120})
+        foreach(ushort op in member?new ushort[]{13,5,2,2,28,1774,29,36,2,9,120}:[13,5,2,2,28,1774,29,36,2,120])
         {
             var packet=await LocalEntryTests.ReadExpected(socket,0,op,sequence);
             if(op==28)Check.Equal(difficulty,packet.Body[4]);
@@ -273,7 +273,8 @@ internal static partial class WisdomTests
     {
         public string Hash=>new('D',64);
         public ImmutableArray<LocalDungeonDropReward> Roll(LocalDungeonState run,ushort actor,LocalDungeonMonster monster)
-            =>monster.HellPhase==0?[new(1)]:LocalWisdomRules.PhaseRewards(run.Definition!.WisdomReward!,run.Definition.Difficulty,monster.HellPhase);
+            =>monster.HellPhase==0?[new(1)]:monster.HellPhase==3?LocalWisdomRules.PhaseRewards(run.Definition!.WisdomReward!,run.Definition.Difficulty,3).Insert(0,new(5))
+                :LocalWisdomRules.PhaseRewards(run.Definition!.WisdomReward!,run.Definition.Difficulty,monster.HellPhase);
     }
     private static Task NativeEntryOptionsTcp()=>NativeEntryOptionsTcp(false);
     private static async Task NativeEntryOptionsTcp(bool unavailable)
@@ -312,7 +313,7 @@ internal static partial class WisdomTests
             await socket.ConnectAsync(IPAddress.Loopback,server.GamePort);
             await LocalEntryTests.Send(socket,15,new byte[4],10);
             Check.Bytes([1],(await LocalEntryTests.ReadExpected(socket,1,15,10)).Body);
-            foreach(ushort op in new ushort[]{9,36,5,27})await LocalEntryTests.ReadExpected(socket,0,op,10);
+            foreach(ushort op in new ushort[]{36,5,27})await LocalEntryTests.ReadExpected(socket,0,op,10);
             // Independently copied from the observed 21-byte C16, not produced
             // by the request parser or the supported-options implementation.
             byte[] body=Convert.FromHexString(difficulty==0?"97E1F5050000000100FFFF00000000000000000000":"97E1F5050100000100FFFF00000000000000000000");
@@ -331,9 +332,8 @@ internal static partial class WisdomTests
                 continue;
             }
             await LocalEntryTests.Send(socket,16,body,12);
-            await LocalEntryTests.ReadExpected(socket,0,9,12);
             Check.Bytes([1,3,(byte)id,(byte)(id>>8)],(await LocalEntryTests.ReadExpected(socket,1,16,12)).Body);
-            foreach(ushort op in new ushort[]{13,5,2,2,28,1774,29,36,2,9,120})
+            foreach(ushort op in new ushort[]{13,5,2,2,28,1774,29,36,2,120})
             {
                 var packet=await LocalEntryTests.ReadExpected(socket,0,op,12);
                 if(op==28){Check.Equal(difficulty,packet.Body[4]);Check.Equal((byte)0,packet.Body[7]);}
@@ -391,9 +391,19 @@ internal static partial class WisdomTests
                 BinaryPrimitives.WriteUInt16LittleEndian(death.AsSpan(4),id);ushort sequence=(ushort)(20+phase);
                 await LocalEntryTests.Send(socket,39,death,sequence);
                 var notice=await LocalEntryTests.ReadExpected(socket,0,38,sequence);
-                Check.Equal((ushort)0,BinaryPrimitives.ReadUInt16LittleEndian(notice.Body.AsSpan(2)));
-                Check.Equal(8,notice.Body.Length);Check.True(owner.Snapshot.Get<LocalDungeonState>()!.GroundDrops.IsEmpty);
+                // 真实的领主还会掉普通东西（这里用 5 金币代表）；曾因此在复验时抛错断线。
+                bool boss=phaseActors[phase]==1;
+                Check.Equal((ushort)(boss?1:0),BinaryPrimitives.ReadUInt16LittleEndian(notice.Body.AsSpan(2)));
+                if(!boss)Check.Equal(8,notice.Body.Length);
                 await LocalEntryTests.ReadExpected(socket,0,37,sequence);
+                if(boss)
+                {
+                    var bossDrop=owner.Snapshot.Get<LocalDungeonState>()!.GroundDrops.Values.Single();Check.Equal(5U,bossDrop.Reward.Gold);
+                    var bossPickup=new byte[20];BinaryPrimitives.WriteUInt32LittleEndian(bossPickup,bossDrop.ObjectKey);
+                    Check.Equal(LocalDungeonPickupStatus.Accepted,((LocalDungeonPickupOutcome)(await owner.SubmitAsync(
+                        new LocalDungeonPickupCommand(bossDrop.ObjectKey,bossPickup.ToImmutableArray()))).Outcome!).Result);
+                }
+                Check.True(owner.Snapshot.Get<LocalDungeonState>()!.GroundDrops.IsEmpty);
             }
             var bossFacts=await Facts();byte[] replay=new byte[74];BinaryPrimitives.WriteUInt32LittleEndian(replay,(uint)(first+1));
             BinaryPrimitives.WriteUInt16LittleEndian(replay.AsSpan(4),id);await LocalEntryTests.Send(socket,39,replay,22);
@@ -482,7 +492,7 @@ internal static partial class WisdomTests
             await LocalEntryTests.Send(socket,72,new byte[]{1,exitOption,1},34);
             if(exitOption==0)await LocalEntryTests.ReadExpected(socket,0,36,34);
             Check.Bytes(new byte[]{1,1,exitOption},(await LocalEntryTests.ReadExpected(socket,1,72,34)).Body);
-            if(exitOption==0)await RetryFrames(socket,34,difficulty);
+            if(exitOption==0)await RetryFrames(socket,34,difficulty,false);
             else{await LocalEntryTests.ReadExpected(socket,0,23,34);await LocalEntryTests.ReadExpected(socket,0,24,34);}
             Check.Equal(exitOption==0?LocalDungeonPhase.Loading:LocalDungeonPhase.Idle,owner.Snapshot.Get<LocalDungeonState>()!.Phase);
             async Task RejectEarly(int target,ushort source)

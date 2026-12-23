@@ -5,6 +5,23 @@ namespace Serve100.Game;
 
 // Base trigger rates remain an explicit compatibility policy. Neither the
 // support-drop 20/50 pair nor the item weights prove original server rates.
+/// <summary>入场时生效的畅玩探索增益。Kind 是 PVF [reward buff type info] 的编号；Value 随种类不同：3 为职业，5 为套装编号，6 为持有次数。</summary>
+public readonly record struct LocalWisdomBuff(byte Kind,int Value=0)
+{
+    public const byte Armor=1,Accessory=2,Weapon=3,ExtraEpic=4,EpicSet=5,Mythic=6;
+    // PVF [mythology drop bonus]，每持有一次加这么多。PVF 没写单位，这里按万分比（相对加 2%）处理，没有成品服依据。
+    public const int MythicBonus=200,MythicBonusScale=10_000;
+    public bool Valid=>Kind switch
+    {
+        0 or Armor or Accessory or ExtraEpic=>Value==0,
+        Weapon=>Value is >=0 and <16,
+        EpicSet=>LocalWiseDnfLifeRules.SetCode(Value)!=0,
+        Mythic=>Value is >0 and <=byte.MaxValue,
+        _=>false
+    };
+    /// <summary>进图时扣一次。PVF 写明神话几率增益不扣次数。</summary>
+    public bool Consumed=>Kind is >=Armor and <=EpicSet;
+}
 public sealed record LocalWisdomReward(string Policy,string Hash,uint Outcome,byte Pool,LocalDungeonDropReward? Reward)
 {
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
@@ -14,6 +31,16 @@ public sealed record LocalWisdomReward(string Policy,string Hash,uint Outcome,by
     /// <summary>畅玩探索“获得指定套装”增益：史诗只从这一套里出，0 为不限。</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public int EpicSet {get;init;}
+    /// <summary>除指定套装外的畅玩探索增益。指定套装沿用 EpicSet，旧收据照常可读。</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public byte BuffKind {get;init;}
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public int BuffValue {get;init;}
+    /// <summary>“额外获得1个史诗”增益多出的那一件，只在本局出史诗时有。</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public LocalDungeonDropReward? ExtraEpic {get;init;}
+    [System.Text.Json.Serialization.JsonIgnore]
+    public LocalWisdomBuff Buff=>EpicSet!=0?new(LocalWisdomBuff.EpicSet,EpicSet):new(BuffKind,BuffValue);
     /// <summary>开局时的史诗、神话掉率百分比，空为原规则。</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public int? EpicPercent {get;init;}
@@ -28,9 +55,9 @@ public interface ILocalWisdomEquipmentCatalog
     LocalWisdomReward Plan(uint seed);
     LocalWisdomReward Plan(uint seed,bool doubleEpic)=>doubleEpic
         ?throw new InvalidDataException("This reward catalog does not support Wisdom potions"):Plan(seed);
-    LocalWisdomReward Plan(uint seed,bool doubleEpic,int epicSet)=>epicSet!=0
-        ?throw new InvalidDataException("This reward catalog does not support epic set buffs"):Plan(seed,doubleEpic);
-    LocalWisdomReward Plan(uint seed,bool doubleEpic,int epicSet,int epicPercent,int mythicPercent)=>Plan(seed,doubleEpic,epicSet);
+    LocalWisdomReward Plan(uint seed,bool doubleEpic,LocalWisdomBuff buff)=>buff.Kind!=0
+        ?throw new InvalidDataException("This reward catalog does not support exploration buffs"):Plan(seed,doubleEpic);
+    LocalWisdomReward Plan(uint seed,bool doubleEpic,LocalWisdomBuff buff,int epicPercent,int mythicPercent)=>Plan(seed,doubleEpic,buff);
 }
 public sealed record LocalWisdomEntryInput(string Policy,Guid Owner,long Epoch,ushort Character,Guid Run,uint Dungeon,
     string ResourceHash,uint Variant,byte Difficulty,uint TicketCount,uint Seed,LocalWisdomReward Reward,ImmutableArray<LocalAssetDebit> Debits)
@@ -56,9 +83,10 @@ public static partial class LocalWisdomRules
     public const string Policy="Wisdom/explicit-replica-equipment-and-material-reference;not-native-probability/v1";
     public const string RewardsUnavailable="智慧引导掉落资源不可用，当前禁止入场，不会扣除门票和疲劳。";
     public const uint Denominator=1_000_000,Mythic=600,Epic=100_000,Product=1_000;
-    public static byte Pool(uint outcome,bool doubleEpic=false,int epicPercent=100,int mythicPercent=100)
+    public static byte Pool(uint outcome,bool doubleEpic=false,int epicPercent=100,int mythicPercent=100,int mythicBuffs=0)
     {
-        ulong Mythic=LocalPlayPolicy.Scale(LocalWisdomRules.Mythic,mythicPercent,Denominator),
+        ulong Mythic=Math.Min(Denominator,LocalPlayPolicy.Scale(LocalWisdomRules.Mythic,mythicPercent,Denominator)
+                *(ulong)(LocalWisdomBuff.MythicBonusScale+LocalWisdomBuff.MythicBonus*mythicBuffs)/LocalWisdomBuff.MythicBonusScale),
             Epic=LocalPlayPolicy.Scale(LocalWisdomRules.Epic,epicPercent,Denominator);
         if(outcome>=Denominator)throw new InvalidDataException("Wisdom draw exceeds its bound");
         if(outcome<Mythic)return 3;
@@ -67,8 +95,8 @@ public static partial class LocalWisdomRules
         // Only convert formerly empty draws; keep mythic and product rolls unchanged.
         return doubleEpic&&outcome<Mythic+2*Epic+Product?(byte)2:(byte)0;
     }
-    public static bool Same(LocalWisdomReward a,LocalWisdomReward b)=>a.Policy==b.Policy&&a.Hash==b.Hash&&a.Outcome==b.Outcome
-        &&a.DoubleEpic==b.DoubleEpic&&a.EpicSet==b.EpicSet&&a.EpicPercent==b.EpicPercent&&a.MythicPercent==b.MythicPercent&&a.Pool==b.Pool&&a.Reward==b.Reward&&a.NormalMaterials.SequenceEqual(b.NormalMaterials)&&a.AdventureMaterials.SequenceEqual(b.AdventureMaterials);
+    public static bool Same(LocalWisdomReward a,LocalWisdomReward b)=>a.Policy==b.Policy&&a.Hash==b.Hash&&a.Outcome==b.Outcome&&a.PillarRewards==b.PillarRewards
+        &&a.DoubleEpic==b.DoubleEpic&&a.Buff==b.Buff&&a.ExtraEpic==b.ExtraEpic&&a.EpicPercent==b.EpicPercent&&a.MythicPercent==b.MythicPercent&&a.Pool==b.Pool&&a.Reward==b.Reward&&a.NormalMaterials.SequenceEqual(b.NormalMaterials)&&a.AdventureMaterials.SequenceEqual(b.AdventureMaterials);
     public static ushort RequireClear(LocalAccountSnapshot account,LocalAssetsSnapshot assets,LocalDungeonState run)
     {
         if(!run.Current(account)||run.Definition?.Id!=Dungeon||run.Phase!=LocalDungeonPhase.Ready||!run.DungeonCleared||run.Death is not null
@@ -106,13 +134,23 @@ public static partial class LocalWisdomRules
     }
     public static void Validate(LocalWisdomReward reward)
     {
-        if(reward.Policy!=Policy||reward.Hash.Length!=64||!reward.Hash.All(Uri.IsHexDigit)||reward.Pool!=Pool(reward.Outcome,reward.DoubleEpic,reward.EpicPercent??100,reward.MythicPercent??100)
+        if(reward.Policy!=Policy||reward.Hash.Length!=64||!reward.Hash.All(Uri.IsHexDigit)||reward.Pool!=Pool(reward.Outcome,reward.DoubleEpic,reward.EpicPercent??100,reward.MythicPercent??100,
+                reward.Buff.Kind==LocalWisdomBuff.Mythic?reward.Buff.Value:0)
             ||(reward.Pool==0)!=(reward.Reward is null))throw new InvalidDataException("Wisdom reward lacks its frozen probability source");
         if(reward.Reward is {} item)
         {
             LocalDungeonDropRules.ValidateReward(item);
             if(item.Gold!=0||item.Template?.Kind is not (LocalItemKind.Weapon or LocalItemKind.Equipment)
                 ||(reward.Pool==3)!=(item.Mythology is not null))throw new InvalidDataException("Wisdom equipment pool and rarity differ");
+        }
+        if(!reward.Buff.Valid||reward.EpicSet!=0&&(reward.BuffKind!=0||reward.BuffValue!=0)
+            ||(reward.ExtraEpic is not null)!=(reward.Buff.Kind==LocalWisdomBuff.ExtraEpic&&reward.Pool==2))
+            throw new InvalidDataException("Wisdom reward differs from its exploration buff");
+        if(reward.ExtraEpic is {} extra)
+        {
+            LocalDungeonDropRules.ValidateReward(extra);
+            if(extra.Gold!=0||extra.Mythology is not null||extra.Template?.Kind is not (LocalItemKind.Weapon or LocalItemKind.Equipment))
+                throw new InvalidDataException("Wisdom extra epic is not ordinary equipment");
         }
         if(reward.NormalMaterials.IsDefault||reward.AdventureMaterials.IsDefault||reward.NormalMaterials.Length>6||reward.AdventureMaterials.Length>6)
             throw new InvalidDataException("Wisdom material plan is incomplete");

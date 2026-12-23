@@ -95,10 +95,10 @@ public sealed partial class LocalOculusBossEquipmentCatalog(PvfResourceProvider 
         var epics=pools[2].ToDictionary(row=>row.Id);
         string area=Regex.Matches(table,@"\[drop area\]\s*(\d+)(.*?)\[/drop area\]",RegexOptions.Singleline)
             .Single(match=>match.Groups[1].Value==areas[0][0].ToString(CultureInfo.InvariantCulture)).Groups[2].Value;
-        _sets=LocalGameplayResourceText.Blocks(area,"drop epic item list").Select(Ints).Where(row=>LocalWiseDnfLifeRules.SetCode(row[0])!=0)
+        _sets=LocalGameplayResourceText.Blocks(area,"drop epic item list").Select(Ints).Where(row=>row[0] is WeaponPool or ArmorPool or AccessoryPool||LocalWiseDnfLifeRules.SetCode(row[0])!=0)
             .ToImmutableDictionary(row=>row[0],row=>row.Skip(1).Chunk(2).Select(pair=>epics.TryGetValue(checked((uint)pair[0]),out var item)
                 ?item with {Weight=checked((uint)pair[1])}:throw new InvalidDataException("Epic set pool names an item outside the epic pool")).ToImmutableArray());
-        if(_sets.Count!=LocalWiseDnfLifeRules.Sets.Length)throw new InvalidDataException("Epic set pools are incomplete");
+        if(_sets.Count!=LocalWiseDnfLifeRules.Sets.Length+3)throw new InvalidDataException("Epic set pools are incomplete");
         _pools=pools.ToImmutable();_mythology=mythology.ToImmutable();_hash=Sha(source.ToString());
         return _pools.Values.Sum(pool=>pool.Length);
     }
@@ -229,11 +229,18 @@ public sealed partial class LocalOculusBossEquipmentCatalog(PvfResourceProvider 
         }
         throw new InvalidDataException("神话装备词条绘制超出有界预算");
     }
-    /// <summary>掉落表里编号 31–62 的单套史诗池，供“获得指定套装”增益使用。</summary>
+    // 掉落表里的分类史诗池：4 武器、21 防具、22 首饰和特殊装备，合起来就是 2 号全史诗池；31–62 是单套。供畅玩探索增益使用。
+    public const int WeaponPool=4,ArmorPool=21,AccessoryPool=22;
     public IEnumerable<uint> EpicSetItems(int set)=>_sets.TryGetValue(set,out var rows)?rows.Select(row=>row.Id):[];
+    private ImmutableArray<Candidate> Epics(LocalWisdomBuff buff)=>buff.Kind switch
+    {
+        LocalWisdomBuff.Armor=>_sets[ArmorPool],LocalWisdomBuff.Accessory=>_sets[AccessoryPool],LocalWisdomBuff.EpicSet=>_sets[buff.Value],
+        LocalWisdomBuff.Weapon=>_sets[WeaponPool].Where(row=>row.Template is {} item&&(item.UsableJobs&1<<buff.Value)!=0).ToImmutableArray(),
+        _=>_pools![2]
+    };
     private ImmutableDictionary<int,ImmutableArray<Candidate>> _sets=ImmutableDictionary<int,ImmutableArray<Candidate>>.Empty;
-    public LocalOculusBossEquipmentPlan Plan(Guid run,ushort actor,Func<uint,uint>? random=null)=>Plan(run,actor,random,0);
-    public LocalOculusBossEquipmentPlan Plan(Guid run,ushort actor,Func<uint,uint>? random,int epicSet)
+    public LocalOculusBossEquipmentPlan Plan(Guid run,ushort actor,Func<uint,uint>? random=null)=>Plan(run,actor,random,default);
+    public LocalOculusBossEquipmentPlan Plan(Guid run,ushort actor,Func<uint,uint>? random,LocalWisdomBuff buff)
     {
         if(_pools is null)throw new InvalidOperationException("Oculus equipment catalog is not prepared");
         uint sequence=0;
@@ -253,7 +260,7 @@ public sealed partial class LocalOculusBossEquipmentCatalog(PvfResourceProvider 
         uint outcome=Next(LocalOculusBossEquipmentRules.Denominator);
         byte pool=outcome<mythic?(byte)3:outcome<(ulong)mythic+epic?(byte)2:(byte)0;
         if(pool==0)return new(LocalOculusBossEquipmentRules.Policy,Hash,epic,mythic,outcome,0,0,0,0,0,null);
-        var choices=epicSet!=0&&pool==2?_sets[epicSet]:_pools[pool];uint total=checked((uint)choices.Sum(row=>(long)row.Weight));
+        var choices=pool==2?Epics(buff):_pools[pool];uint total=checked((uint)choices.Sum(row=>(long)row.Weight));
         if(total==0)return new(LocalOculusBossEquipmentRules.Policy,Hash,epic,mythic,outcome,pool,0,0,0,0,null){EmptyPool=true};
         uint draw=Next(total),start=0;
         foreach(var choice in choices)

@@ -41,8 +41,9 @@ public static class LocalWiseDnfLifeModule
         bool rejected=outcome is {Result:LocalWiseDnfLifeStatus.Rejected};
         await Send(1,1873,rejected?[0,1,0,0,0,0,0,0]:accepted);
         if(rejected&&request.Action==LocalWiseDnfLifeAction.SelectBuff&&request.First is >0 and <=LocalWiseDnfLifeRules.Buffs)
-            await Send(0,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(request.First==LocalWiseDnfLifeRules.SetBuff
-                ?"“获得指定套装”增益次数不足。套装选择已保存，在畅玩探索领取第 6 级奖励后即可使用。":"该增益次数不足，请先在畅玩探索领取等级奖励。"));
+            await Send(0,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(
+                (request.First==LocalWiseDnfLifeRules.SetBuff?"“获得指定套装”增益次数不足，套装选择已保存。":"该增益次数不足。")
+                +$"在畅玩探索领取第 {string.Join('、',LocalWiseDnfLifeRules.BuffLevels(request.First))} 级奖励各得 1 次。"));
         if(outcome is {BeforeAssets:{} before,Assets:{} after})
             foreach(var (opcode,body) in LocalActivityNotices.Rewards(before,after))await Send(0,opcode,body);
         if(outcome?.State.Version.Length>0)

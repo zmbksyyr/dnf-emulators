@@ -16,6 +16,7 @@ internal static class StoreConnectionReuseTests
         yield return("Reused save connections are never handed to two owners at once",Exclusive);
         yield return("Checkpoint releases reused connections and the store keeps working",Checkpoint);
         yield return("Role transfer attaches its login database on a separate connection every time",Transfer);
+        yield return("GM account rename keeps characters, assets and password and refuses online or taken names",Rename);
         yield return("Asset validation ignores other accounts but still rejects a cross-table duplicate",Duplicate);
     }
 
@@ -179,6 +180,65 @@ internal static class StoreConnectionReuseTests
             await player.Gold(1);
         }
         finally{await player.Store.CheckpointPlayersAsync(default);}
+    }
+
+    private static async Task Rename()
+    {
+        string path=await Save("account-rename"),login=System.IO.Path.Combine(System.IO.Path.GetDirectoryName(path)!,"accounts.db");
+        var logins=new RemoteAccounts(login,TimeSpan.FromHours(1));
+        foreach(string name in new[]{"alice01","bob01"})Check.Equal(RemoteAccounts.Result.Ok,logins.Register(name,"pass-1234"));
+        var player=await Open(path,true);var store=player.Store;
+        try
+        {
+            LocalAccountSnapshot account;LocalAssetsSnapshot assets;
+            using(LocalAccountContext.Use("alice01"))
+            {
+                using(var w=await store.PrepareLoginAsync(Guid.NewGuid(),default)){w.Commit();account=w.Proposed;}
+                using(var w=await store.PrepareSaveAsync(account,account with {Phase=LocalEntryPhase.CharacterList},false,default)){w.Commit();account=w.Proposed;}
+                var template=new LocalEntryTests.SyntheticTemplates().Get(0)!;
+                template=template with {Stats=new(template.Stats.Values.SetItem("inventory_limit",100000)),
+                    Gameplay=new([new(12,1,0)],new(0,13,0,0,144,156,LocalProgressionRules.DayKey(DateTimeOffset.UtcNow),100,80),LocalQuestState.Empty,true)};
+                foreach(string name in new[]{"改名甲","改名乙"})
+                    using(var w=await store.PrepareCreateAsync(account,name,template,(uint)account.Characters.Length+1,default)){w.Commit();account=w.Proposed;}
+                using(var w=await store.PrepareSaveAsync(account,account with {Phase=LocalEntryPhase.TownReady,Selected=account.Characters[0]},false,default)){w.Commit();account=w.Proposed;}
+                assets=await store.ReadAssetsAsync(account,default);
+                var item=new LocalItemTemplate(110,LocalItemKind.Stackable,121,176,ushort.MaxValue,1000,0,1,ushort.MaxValue,new string('A',64));
+                var plan=LocalAssetMutations.PlanChange(account,assets,[],[new(item,7,new(0,0))],new(Gold:12345),new("test:rename","{}","{}"));
+                using(var w=await store.PrepareGameplayChangeAsync(account,assets,account.Selected!,plan,default)){w.Commit();account=w.ProposedAccount;assets=w.ProposedAssets;}
+            }
+            async Task Refused(string from,string to)
+            {
+                try{await store.RenamePlayersAccountAsync(from,to,login,default);}
+                catch(InvalidDataException){return;}
+                Check.True(false,$"Rename {from} -> {to} must be refused");
+            }
+            string Triggers(){using var db=new SqliteConnection($"Data Source={path};Pooling=False");db.Open();using var sql=db.CreateCommand();
+                sql.CommandText="SELECT group_concat(sql,';') FROM (SELECT sql FROM sqlite_master WHERE type='trigger' ORDER BY name)";return (string)sql.ExecuteScalar()!;}
+            string triggers=Triggers();
+            await Refused("alice01","alice02"); // still online
+            using(LocalAccountContext.Use("alice01"))await store.ReleaseOwnerAsync(account.OwnerGuid,default);
+            await Refused("alice01","bob01");await Refused("alice01","local");await Refused("local","alice02");
+            await Refused("alice01","Bad Name");await Refused("nobody01","alice02");
+            await store.RenamePlayersAccountAsync("alice01","alice02",login,default);
+            Check.Equal(triggers,Triggers());
+            Check.Equal(RemoteAccounts.Result.NotFound,logins.Login("alice01","pass-1234",null,false).Result);
+            Check.Equal(RemoteAccounts.Result.Ok,logins.Login("alice02","pass-1234",null,false).Result);
+            foreach(var current in new[]{store,SqliteStateStore.OpenPlayers(path,System.IO.Path.GetDirectoryName(path)!)})
+                using(LocalAccountContext.Use("alice02"))
+                {
+                    await current.InitializeLocalEntryAsync(default);
+                    LocalAccountSnapshot next;
+                    using(var w=await current.PrepareLoginAsync(Guid.NewGuid(),default)){w.Commit();next=w.Proposed;}
+                    Check.True(next.Characters.Select(c=>(c.Id,c.Name)).SequenceEqual(account.Characters.Select(c=>(c.Id,c.Name))));
+                    using(var w=await current.PrepareSaveAsync(next,next with {Phase=LocalEntryPhase.TownReady,Selected=next.Characters[0]},false,default)){w.Commit();next=w.Proposed;}
+                    var kept=await current.ReadAssetsAsync(next,default);
+                    Check.Equal(assets.Gold,kept.Gold);
+                    Check.True(LocalItemRules.All(assets).Select(i=>(i.InstanceId,i.Count)).Order().SequenceEqual(LocalItemRules.All(kept).Select(i=>(i.InstanceId,i.Count)).Order()));
+                    await current.ReleaseOwnerAsync(next.OwnerGuid,default);
+                }
+            await player.Gold(3);
+        }
+        finally{await store.CheckpointPlayersAsync(default);}
     }
 
     private static async Task Duplicate()

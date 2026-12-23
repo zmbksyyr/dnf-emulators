@@ -15,7 +15,8 @@ internal static class PlayPolicyTests
         yield return ("GM Wisdom rates move the epic and mythic intervals and stay replayable",Wisdom);
     }
     public static IEnumerable<(string,Func<Task>)> FullCases()
-    {yield return ("GM equipment and world rates change actual PVF rolls and stay frozen for a started run",Drops);}
+    {yield return ("GM equipment and world rates change actual PVF rolls and stay frozen for a started run",Drops);
+     yield return ("GM guaranteed Wisdom epic and mythic always carry a real item",Guaranteed);}
 
     private static Task Costs()
     {
@@ -34,6 +35,12 @@ internal static class PlayPolicyTests
             command.ExecuteNonQuery();
         }
         var loaded=LocalPlayPolicyStore.Load(path);
+        using(var db=new SqliteConnection($"Data Source={path};Pooling=False"))
+        {
+            db.Open();using var command=db.CreateCommand();
+            command.CommandText="UPDATE native_play_policy SET wisdom_mythic_drop_percent=10000";command.ExecuteNonQuery();
+        }
+        Check.Equal(LocalPlayPolicy.GuaranteedMythic,LocalPlayPolicyStore.Load(path).Mythic);
         Check.Equal(new LocalPlayPolicy(200,300,400,500,0,true,true),loaded);
         try
         {
@@ -71,6 +78,22 @@ internal static class PlayPolicyTests
         Check.Equal(0,Count(2,0,0)+Count(3,0,0));
         // 史诗加到必掉时仍给神话留出原来的位置。
         Check.Equal(6,Count(3,10000,100));Check.Equal(9994,Count(2,10000,100));
+        Check.Equal(10_000,Count(3,100,LocalPlayPolicy.GuaranteedMythic));Check.Equal(10_000,Count(3,10000,LocalPlayPolicy.GuaranteedMythic));
+        return Task.CompletedTask;
+    }
+
+    private static Task Guaranteed()
+    {
+        using var provider=new PvfResourceProvider(Path.Combine(Program.Root,"Data/Pvf/Script.pvf"),Path.Combine(Program.Root,"Data/Pvf/Client100Profile.json"));
+        var items=new LocalPvfItemTemplates(provider);
+        var catalog=new LocalWisdomEquipmentCatalog(provider,items,new LocalOculusBossEquipmentCatalog(provider,items));catalog.Prepare();
+        for(uint seed=1;seed<=500;seed++)
+        {
+            var mythic=catalog.Plan(seed,false,default(LocalWisdomBuff),100,LocalPlayPolicy.GuaranteedMythic);
+            Check.True(mythic.Pool==3&&mythic.Reward?.Mythology is not null);
+            var epic=catalog.Plan(seed,false,default(LocalWisdomBuff),LocalPlayPolicy.Maximum,100);
+            Check.True(epic.Pool is 2 or 3&&epic.Reward is not null);
+        }
         return Task.CompletedTask;
     }
 

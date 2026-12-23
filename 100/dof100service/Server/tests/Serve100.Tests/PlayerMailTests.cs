@@ -330,16 +330,16 @@ internal static class PlayerMailTests
         }
         // Full acquisition catalogs exceed the original 8192 entries. Keep the larger bound enforced.
         texts["stackable/ordinary.stk"]=ordinary;
-        indices["stackable"]=Enumerable.Range(1,32769).ToDictionary(id=>(long)id,_=>"stackable/ordinary.stk");
+        indices["stackable"]=Enumerable.Range(1,262145).ToDictionary(id=>(long)id,_=>"stackable/ordinary.stk");
         var expanded=LocalPlayerMailPolicy.Parse(texts,indices,new Templates(Stack with {ResourceHash=hash}));
         Check.Equal(8193,expanded.Prepare(Enumerable.Range(1,8193).Select(id=>(uint)id)));
-        Check.Equal(32768,expanded.Prepare(Enumerable.Range(8194,32768-8193).Select(id=>(uint)id)));
-        Check.Equal(32768,expanded.Prepare([110,32768]));
-        Check.Equal(12L,expanded.ItemWeight(32768));Check.True(expanded.Attachment(32768) is null);
+        Check.Equal(262144,expanded.Prepare(Enumerable.Range(8194,262144-8193).Select(id=>(uint)id)));
+        Check.Equal(262144,expanded.Prepare([110,262144]));
+        Check.Equal(12L,expanded.ItemWeight(262144));Check.True(expanded.Attachment(262144) is null);
         Check.Equal(LocalMailAttachmentRule.Free,expanded.Attachment(110)!.Rule);
-        Check.Throws<InvalidDataException>(()=>expanded.Prepare([32769]));
-        Check.Throws<InvalidDataException>(()=>expanded.ItemWeight(32769));
-        Check.Equal(32768,expanded.Prepare([]));
+        // 目录外按需读取不受数量限制，否则表满后新物品的邮件都领不了。
+        Check.Equal(12L,expanded.ItemWeight(262145));Check.Throws<InvalidDataException>(()=>expanded.ItemWeight(262146));
+        Check.Equal(262145,expanded.Prepare([]));
         return Task.CompletedTask;
     }
     private sealed class Templates(LocalItemTemplate template) : ILocalItemTemplates

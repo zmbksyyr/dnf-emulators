@@ -57,6 +57,7 @@ public sealed record LocalCharacterView(ushort Id, string Name, byte Job, byte L
     // 优享礼遇个人标志：N2 Mode0 资料 +0x62。
     public bool Privilege {get;init;}
     public byte FavoriteSlot {get;init;}
+    public byte DisplayFlags {get;init;}=LocalGameOptionPackets.DefaultDisplayFlags;
     public ushort BuffSkill {get;init;}
     public byte EquipmentSlotMask { get; init; }
     public bool RenamePending {get;init;}
@@ -117,6 +118,13 @@ public static class LocalEntryPackets
         if(!body.SequenceEqual(new byte[]{255,255,2}))
             throw new ProtocolException("Local roster request must be FF FF 02");
     }
+    /// <summary>进城后的 C8：U16 目标角色编号、U8 模式（3 为右键“查看信息”），部分模式再带一个 U32。</summary>
+    public static (ushort Actor,byte Mode) ReadUserInfoRequest(ReadOnlySpan<byte> body)
+    {
+        if(body.Length is not (3 or 7)||body[2]==2)throw new ProtocolException("Character information request differs from the native query");
+        return (System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(body),body[2]);
+    }
+    public static bool IsListRequest(ReadOnlySpan<byte> body)=>body.SequenceEqual(new byte[]{255,255,2});
     public static void ReadEmptyRosterProbeRequest(ReadOnlySpan<byte> body)
     {
         // Fixed fae source gates this one-time probe after a truly empty
@@ -512,6 +520,7 @@ public static class LocalEntryPackets
         // +102 return-user flag (90CN subtype0: U16/U8/U16 channel fields).
         // The selected page follows the saved entitlement even with a pet name.
         tail[108]=character.SkillStyle;
+        tail[94]=character.DisplayFlags;
         // +102 是冒险团等级 U32，客户端收到后会覆盖 Mode1 的值；只刷新外观时写 1 会丢掉四维加成。
         System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(tail.AsSpan(102,4),Math.Max(1,character.AdventureLevel));
         tail[66]=character.ExpertJob;System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(tail.AsSpan(67,4),character.ExpertJobExperience);
@@ -534,6 +543,28 @@ public static class LocalEntryPackets
             // when the opening finishes. Keep actor ID at +26 and XP at +28.
             .Raw(new byte[5]).U8(character.TutorialDone?(byte)1:(byte)0).U8(0)
             .U16(character.Id).U64(character.ActorExperience).U32(89).Raw(character.Stats.AsSpan(0,89).ToArray()).U8(character.EquipmentSlotMask);
+        NativeActorDetail(writer,character,3);
+        return writer.U8(character.Pet?.Level??0).Raw(NativeMode1Tail.AsSpan(1,9))
+            // 冒险团等级：客户端按它给本体加四维，写成 1 就没有加成。
+            .U32(Math.Max(1,character.AdventureLevel)).Raw(NativeMode1Tail.AsSpan(14)).Bytes();
+    }
+    // 原生 N2 Mode3（查看信息），读取函数 0336CE60：hdr5 + 27B + id + 经验 + 属性 + 掩码，
+    // 装备到技能页与 Mode1 相同，只是装备行后没有 Mode1 专有的 3 字节（03368130）。
+    private static byte[] NativeMode3(LocalCharacterView character)
+    {
+        var writer=new PacketWriter(8192).U8(3).U16(1).U8(character.ServerGroup).U8(character.Channel)
+            // 27B：+0 冒险团等级，+11 与 Mode1 的 +19 同义。
+            .U32(Math.Max(1,character.AdventureLevel)).Raw(new byte[7]).U8(character.TutorialDone?(byte)1:(byte)0).Raw(new byte[15])
+            .U16(character.Id).U64(character.ActorExperience).U32(89).Raw(character.Stats.AsSpan(0,89).ToArray()).U8(character.EquipmentSlotMask);
+        NativeActorDetail(writer,character,0);
+        return writer.U8(character.Pet?.Level??0)
+            // 033649A0：三个 U32、四个 U8、U8 数量；之后 U32。
+            .Raw(new byte[17]).U32(0)
+            // 033669B0：U16、U32、U8、U8；之后 U32 数量，03365060 与 03365480 各一个 U8 数量。
+            .Raw(new byte[8]).U32(0).U8(0).U8(0).Bytes();
+    }
+    private static void NativeActorDetail(PacketWriter writer,LocalCharacterView character,int afterRows)
+    {
         var worn=Equipment(character);
         writer.U8(checked((byte)(worn.Count+(character.Pet is null?0:1)+(character.PetSkin is null?0:1)+(character.NameTag is null?0:1)+character.Talismans.Count)));
         foreach(var row in worn)writer.Raw(LocalEquipmentPackets.NativeActorRow(row));
@@ -549,15 +580,12 @@ public static class LocalEntryPackets
         writer.U32(0).U8(checked((byte)runes));
         for(int i=0;i<runes;i++)writer.U32(character.SocketedRunes[i]);
         if(character.NameTag is {} status)
-            writer.Raw(new byte[4]).Raw(LocalEquipmentPackets.NameTagStatus(status)).Raw(new byte[8]);
-        else writer.Raw(new byte[20]);
+            writer.Raw(new byte[1+afterRows]).Raw(LocalEquipmentPackets.NameTagStatus(status)).Raw(new byte[8]);
+        else writer.Raw(new byte[17+afterRows]);
         writer.U8(character.SkillStyle==255?(byte)0:character.SkillStyle);
         for(int tree=0;tree<2;tree++)
         {var skills=tree==0?character.Skills:character.SecondSkills??character.Skills;
             writer.U8((byte)skills.Count);foreach(var skill in skills.OrderBy(s=>s.Id))writer.U16(skill.Id).U8(skill.Level);}
-        return writer.U8(character.Pet?.Level??0).Raw(NativeMode1Tail.AsSpan(1,9))
-            // 冒险团等级：客户端按它给本体加四维，写成 1 就没有加成。
-            .U32(Math.Max(1,character.AdventureLevel)).Raw(NativeMode1Tail.AsSpan(14)).Bytes();
     }
     public static byte[] Mode0(LocalCharacterView character,bool nativeTownProfile140)
     {
@@ -616,7 +644,8 @@ public static class LocalEntryPackets
     }
     public static byte[] Mode3(LocalCharacterView character)
     {
-        Validate(character);var writer=new PacketWriter(8192).U8(3).U16(1).U8(character.ServerGroup).U8(character.Channel).Raw(new byte[8])
+        Validate(character);if(Native.NativeGameCodec.Enabled)return NativeMode3(character);
+        var writer=new PacketWriter(8192).U8(3).U16(1).U8(character.ServerGroup).U8(character.Channel).Raw(new byte[8])
             .U16(character.Id).U64(character.ActorExperience).U32(StatsBytes).Raw(character.Stats).U8(character.EquipmentSlotMask);
         EquipmentRows(writer,Equipment(character),character.Pet,character.PetSkin);
         return writer.U32(character.NameTag?.TemplateId??0).U32(character.NameTag?.ExpiresAt??0).U8(character.SkillStyle).Raw(new byte[2]).U8(character.Pet?.Level??0)

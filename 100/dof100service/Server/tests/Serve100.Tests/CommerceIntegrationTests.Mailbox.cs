@@ -106,7 +106,7 @@ internal static partial class CommerceIntegrationTests
         // A repeated claim of an already claimed attachment only receives the native error 4.
         var claimed97=initial[96].Attachments[0].ClaimId;
         await Send(socket,95,new PacketWriter().U32(1).I64(claimed97).Bytes(),++sequence);
-        Check.Bytes([0,4,0],(await Expected(socket,1,95,sequence)).Body);
+        Check.Bytes([0,0,0],(await Expected(socket,1,95,sequence)).Body);await Expected(socket,0,Serve100.Protocol.LocalServerNoticePackets.Opcode,sequence);
         await Reopen(94);
         // A two-attachment letter stays listed after its first claim; its second claim completes it.
         var row=Draft().Attachments[0];

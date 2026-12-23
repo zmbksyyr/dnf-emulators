@@ -9,12 +9,12 @@
         vault:"账号金库与金币", materials:"共享材料与碎片", cash:"点券、黑钻与特权",
         adventure:"冒险团", common:"共享设置与其他"
     };
-    const actions = {export:"导出备份",import:"导入备份",clone:"克隆账号",password:"修改密码"};
+    const actions = {export:"导出备份",import:"导入备份",clone:"克隆账号",rename:"修改账号",password:"修改密码"};
     const button = document.createElement("button");
     button.type = "button";
     button.id = "gm-transfer-open";
     button.textContent = "角色备份";
-    button.title = "导入 / 导出角色、克隆账号、修改密码";
+    button.title = "导入 / 导出角色、克隆账号、修改账号和密码";
     button.setAttribute("aria-haspopup", "dialog");
     $(".arad-character-open").after(button);
     const modal = document.createElement("dialog");
@@ -50,6 +50,10 @@
                     <p class="hint">将此账号下全部角色和共享数据复制到一个新登录账号。原账号不变，重名角色自动加前缀。</p>
                     <label class="tr-field">新账号<input id="transfer-new-account" autocomplete="off" maxlength="16" placeholder="2～16 位小写字母、数字或下划线"></label>
                 </section>
+                <section data-for="rename">
+                    <p class="hint" id="transfer-rename-note"></p>
+                    <label class="tr-field">新账号名<input id="transfer-rename" autocomplete="off" maxlength="16" placeholder="2～16 位小写字母、数字或下划线"></label>
+                </section>
                 <section data-for="clone password">
                     <label class="tr-field">新密码<input type="password" id="transfer-password" autocomplete="new-password" maxlength="64" placeholder="4～64 位"></label>
                     <label class="tr-field">确认密码<input type="password" id="transfer-repeat" autocomplete="new-password" maxlength="64" placeholder="再输入一次"></label>
@@ -66,7 +70,7 @@
     document.body.append(modal);
     const find = selector => modal.querySelector(selector);
     const form = find("form"), file = find("#transfer-file"), mode = find("#transfer-mode"), source = find("#transfer-source");
-    const password = find("#transfer-password"), repeat = find("#transfer-repeat"), destination = find("#transfer-new-account");
+    const password = find("#transfer-password"), repeat = find("#transfer-repeat"), destination = find("#transfer-new-account"), renamed = find("#transfer-rename");
     const run = find("#transfer-run"), result = find("#transfer-result"), summary = find("#transfer-summary");
     let action, account, role, working = false, archive, preview;
     const groups = new Map();
@@ -105,7 +109,7 @@
         run.textContent = action !== "import" ? actions[action] :
             !count && hasShared ? "恢复共享数据" : mode.value === "overwrite" ? "覆盖当前角色" : "新增导入";
         run.disabled = working || (action === "import" && !preview) ||
-            (action === "password" && account === "local");
+            (["password","rename"].includes(action) && account === "local");
     }
     function reset(actionName) {
         action = actionName;
@@ -118,6 +122,10 @@
         password.value = repeat.value = destination.value = "";
         for (const section of modal.querySelectorAll("[data-for]")) section.hidden = !section.dataset.for.split(" ").includes(action);
         for (const tab of modal.querySelectorAll("[data-action]")) tab.setAttribute("aria-pressed", String(tab.dataset.action === action));
+        find("#transfer-rename-note").textContent = account === "local"
+            ? "local 是单机固定登录账号，改名后单机会读不到角色，所以不能修改。需要新账号名时请用“克隆账号”。"
+            : "只改登录账号名，角色、物品和密码都不变。该账号必须已完全退出游戏，改后用新账号名登录。";
+        renamed.disabled = account === "local";
         populate(action === "export" ? [...groups.keys()] : []);
         status();
         update();
@@ -224,6 +232,12 @@
     function prepare() {
         const selection = picked(), personalCount = selection.filter(key => key in personal).length;
         const payload = {account,local:role?.id ?? 0};
+        if (action === "rename") {
+            const target = renamed.value.trim();
+            if (!/^[a-z0-9_]{2,16}$/.test(target) || target==="local" || target===account)
+                throw Error("请填写新的账号名，限 2～16 位小写字母、数字或下划线。");
+            return {account,target};
+        }
         if (action === "password" || action === "clone") {
             if (action === "clone") {
                 const target = destination.value.trim();
@@ -256,7 +270,7 @@
         let payload;
         try { payload = prepare(); } catch (error) { status(error.message,true); return; }
         if (action !== "export") {
-            const scope = action === "password" ? "修改账号「"+account+"」的密码" :
+            const scope = action === "rename" ? "把登录账号「"+account+"」改成「"+payload.target+"」" : action === "password" ? "修改账号「"+account+"」的密码" :
                 action === "clone" ? "将「"+account+"」的全部角色与共享数据复制到新账号「"+payload.target+"」" :
                 "目标账号「"+account+"」\n"+(payload.mode==="overwrite" ? "仅覆盖「"+role.name+"」的已选分类" :
                     payload.groups.some(key=>key in personal) ? "新增所选角色，不覆盖原角色" : "只恢复共享数据")+

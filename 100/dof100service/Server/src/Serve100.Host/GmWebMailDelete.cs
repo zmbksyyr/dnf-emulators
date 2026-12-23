@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Globalization;
 using System.Text.Json;
 using Microsoft.AspNetCore.Http;
@@ -31,9 +32,9 @@ public sealed partial class LocalGmOperatorService
         var reply=await owner.SubmitAsync(edit,token);
         if(reply.Outcome is not LocalCommerceOutcome {Result:LocalCommerceStatus.MailChanged,Apply:true} result
             ||result.Account.Selected is not {} character||character.Id!=edit.Character||character.Revision!=edit.Revision+1
-            ||!character.Gameplay.Mailbox.Mails.Any(m=>m.MailId==edit.MailId&&m.Deleted&&m.FullyClaimed&&!m.Saved))
+            ||character.Gameplay.Mailbox.Mails.Count(m=>edit.MailIds.Contains(m.MailId)&&m.Deleted&&m.FullyClaimed&&!m.Saved)!=edit.MailIds.Length)
             return default;
-        log.LogInformation("GmWebMailDeleted {Account} {Character} {MailId} {Revision}",edit.Account,edit.Character,edit.MailId,character.Revision);
+        log.LogInformation("GmWebMailDeleted {Account} {Character} {MailId} {Revision}",edit.Account,edit.Character,string.Join(',',edit.MailIds),character.Revision);
         bool pushed=await NotifyCommittedAsync(result.Account,
             (ctx,ct)=>LocalCommerceModule.ProjectMailboxAsync(ctx,0,result.Account,ct),token);
         return (true,pushed);
@@ -106,18 +107,23 @@ public sealed partial class GmWebService
     private object[]? BuildSafeMail(long id)=>ReadCharacter(id) is {} row
         ?MailEntries(row).OrderByDescending(m=>m.Id).Select(m=>m.Row).ToArray():null;
 
-    internal static bool ParseMailDelete(JsonElement body,out long mailId,out long revision)
+    internal static bool ParseMailDelete(JsonElement body,out ImmutableArray<long> mailIds,out long revision)
     {
-        mailId=revision=0;
-        static bool Exact(JsonElement body,string key,out long value)
+        mailIds=[];revision=0;
+        static bool Exact(JsonElement raw,out long value)
         {
             value=0;
-            return body.TryGetProperty(key,out var raw)&&raw.ValueKind==JsonValueKind.String
+            return raw.ValueKind==JsonValueKind.String
                 &&long.TryParse(raw.GetString(),NumberStyles.None,CultureInfo.InvariantCulture,out value)
                 &&value.ToString(CultureInfo.InvariantCulture)==raw.GetString();
         }
-        return body.ValueKind==JsonValueKind.Object&&body.EnumerateObject().Count()==3
-            &&Exact(body,"mailId",out mailId)&&mailId>0&&Exact(body,"revision",out revision)
+        if(body.ValueKind!=JsonValueKind.Object||body.EnumerateObject().Count()!=3
+            ||!body.TryGetProperty("mailIds",out var list)||list.ValueKind!=JsonValueKind.Array||list.GetArrayLength() is <1 or >100)return false;
+        var ids=ImmutableArray.CreateBuilder<long>();
+        foreach(var raw in list.EnumerateArray())
+            if(Exact(raw,out long id)&&id>0&&!ids.Contains(id))ids.Add(id);else return false;
+        mailIds=ids.ToImmutable();
+        return body.TryGetProperty("revision",out var version)&&Exact(version,out revision)
             &&body.TryGetProperty("requestId",out var request)&&request.ValueKind==JsonValueKind.String
             &&request.TryGetGuid(out var guid)&&guid!=Guid.Empty;
     }
@@ -126,17 +132,21 @@ public sealed partial class GmWebService
     {
         if(!operators.LocalGmEnabled)return Error(AuthorizationMessage,403);
         var body=await ReadJsonAsync(context,token);
-        if(id is <1 or >ushort.MaxValue||body==null||!ParseMailDelete(body.Value,out var mailId,out var revision))
-            return Error("请选择一封已领取且未收藏的邮件。");
+        if(id is <1 or >ushort.MaxValue||body==null||!ParseMailDelete(body.Value,out var mailIds,out var revision))
+            return Error("请选择 1～100 封未收藏的邮件。");
         var row=ReadCharacter(id);
         if(row==null)return NotFound();
         IResult Stale()=>JsonResult(new {error="角色或邮箱已变化，请刷新后核对。",reason="gm_revision_changed"},409);
         if(row.Revision!=revision)return Stale();
-        var entry=MailEntries(row).FirstOrDefault(m=>m.Id==mailId);
-        if(entry==null)return Stale();
-        if(entry.Issue!=null)return Error(entry.Issue,409);
-        var result=await operators.DeleteWebMailAsync(new(row.Account,(ushort)id,revision,mailId),token);
+        var entries=MailEntries(row);
+        foreach(long mailId in mailIds)
+        {
+            var entry=entries.FirstOrDefault(m=>m.Id==mailId);
+            if(entry==null)return Stale();
+            if(entry.Issue!=null)return Error(entry.Issue,409);
+        }
+        var result=await operators.DeleteWebMailAsync(new(row.Account,(ushort)id,revision,mailIds),token);
         if(!result.Deleted)return Stale();
-        return JsonResult(new {success=true,message=result.Pushed?"邮件已删除。":"邮件已删除，请重新打开游戏邮箱核对。"});
+        return JsonResult(new {success=true,message=$"已删除 {mailIds.Length} 封邮件"+(result.Pushed?"。":"，请重新打开游戏邮箱核对。")});
     }
 }

@@ -66,3 +66,12 @@
     #gm-log-rows li { grid-template-columns: 54px 46px 1fr; line-height: 20px; }
     #gm-log-rows li span:nth-child(n+4) { grid-column: 1 / -1; }
 }
+
+/* 列表隔行变色（斑马纹）、悬停和当前行。颜色写在 tr 上，单元格保持透明。 */
+#content :is(.gm-list-table,.mail-table,.catalog-table,.qm-table) tbody tr:nth-child(even) { background: color-mix(in srgb, var(--text) 6%, transparent); }
+#content :is(.gm-list-table,.mail-table,.catalog-table,.qm-table) tbody tr:hover { background: color-mix(in srgb, var(--accent) 12%, transparent); }
+#content :is(.gm-list-table,.mail-table,.catalog-table,.qm-table) tbody tr:is(.gm-row-active,.mail-row-selected) {
+    background: color-mix(in srgb, var(--accent) 24%, transparent);
+    box-shadow: inset 3px 0 0 var(--accent);
+}
+#gm-log-rows li:nth-child(even) { background: color-mix(in srgb, var(--text) 5%, transparent); }

@@ -118,6 +118,7 @@ internal static partial class LocalGmHostTests
             return result;
         }
         Check.Equal("Rejected",(await Command(create)).Status);
+        Check.Equal("没有门票，需要「黑色大地指向仪」1个，请放在背包里再试。",(await Command(create)).Refusal);
         string path=resources.ReadCommerceIndex("stackable").Entries[LocalOzmaGuide.Ticket];
         var ticket=LocalPvfGiftItemTemplates.Parse(LocalOzmaGuide.Ticket,false,resources.ReadText(path,1024*1024),resources.Probe(path).Sha256);
         var funded=LocalAssetsRules.PlanGrant(f.Account,f.Assets,[LocalGiftBoxRules.Grant(ticket,2,DateTimeOffset.UtcNow)]);
@@ -129,6 +130,7 @@ internal static partial class LocalGmHostTests
         Check.Equal("Created",(await Command(guideRoom)).Status);
         Check.Equal(0u,(await Command(new(LocalRaidAction.Query,0,78))).TicketCount);
         Check.Equal("AdmissionUnavailable",(await Command(new(LocalRaidAction.Start,0,78))).Status);
+        Check.True((await Command(new(LocalRaidAction.Start,0,78))).Refusal!.Contains("破碎的黑色大地指向仪"));
         Check.True(raid.Timer is null);
         string singlePath=resources.ReadCommerceIndex("stackable").Entries[LocalOzmaGuide.GuideTicket];
         var single=LocalPvfGiftItemTemplates.Parse(LocalOzmaGuide.GuideTicket,false,resources.ReadText(singlePath,1024*1024),resources.Probe(singlePath).Sha256);

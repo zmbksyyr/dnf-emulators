@@ -147,3 +147,11 @@
     document.addEventListener("dnf100:history-updated", render);
     render();
 })();
+
+// 点列表里的任意一行就高亮它，方便看清正在操作哪一件。邮件列表自己管理勾选。
+document.addEventListener("click", event => {
+    const row = event.target.closest?.("#content :is(.gm-list-table,.catalog-table,.qm-table) tbody tr");
+    if (!row || row.querySelector("td[colspan]")) return;
+    for (const old of row.closest("table").querySelectorAll(".gm-row-active")) old.classList.remove("gm-row-active");
+    row.classList.add("gm-row-active");
+}, true);
