@@ -61,9 +61,20 @@ internal static partial class LocalDungeonSettlementTests
         Check.Equal(LocalDungeonRejection.None,Enter(now.AddDays(7)));
         Check.Equal(((byte)5,(byte)29),LocalHopeAdmission.Remaining(f.Assets,now.AddDays(7)));
     }
+    private sealed class HopeDrops(LocalOperationHopeDrops source):ILocalDungeonDropCatalog
+    {
+        public string Hash=>source.Hash;
+        public ImmutableArray<LocalDungeonDropReward> Roll(LocalDungeonState run,ushort actor,LocalDungeonMonster monster)
+            =>throw new InvalidOperationException("A Hope drop needs a character");
+        public LocalDungeonDropPlan Plan(LocalDungeonState run,ushort actor,LocalDungeonMonster monster,LocalCharacter character)
+            =>new(source.Roll(run,actor,monster,character,null));
+    }
     private static async Task HopeRun()
     {
         var d=OperationHopeRouteTests.LoadLayouts()[0];var f=await HopeFixture(156);
+        using var pvf=new PvfResourceProvider(Path.Combine(Program.Root,"Data/Pvf/Script.pvf"),Path.Combine(Program.Root,"Data/Pvf/Client100Profile.json"));
+        var items=new LocalPvfItemTemplates(pvf);
+        var drops=new HopeDrops(OperationHopeDropTests.ReadDrops(pvf,items));
         var entry=new LocalDungeonExecutor(f.Store,new HopeTowns(),new HopeCatalog(d),new FoundationExecutor(),f.Store,f.Quests,true);
         async Task<LocalDungeonOutcome> Do(SessionCommand c)=>(LocalDungeonOutcome)f.Apply(await entry.ExecuteAsync(c,f.Context,default)).Outcome!;
         var enter=new LocalDungeonEnterCommand(8523,true,0);
@@ -82,7 +93,10 @@ internal static partial class LocalDungeonSettlementTests
             var first=LocalDungeonNavigation.ActorBase(f.Run);
             for(int i=0;i<room.Monsters.Length;i++)
             {
-                var actor=checked((ushort)(first+i));await Kill(f,actor);
+                var actor=checked((ushort)(first+i));
+                var effect=await Combat(f,Death(actor,f.Account.Selected!.Id),drops:drops);
+                Check.True(effect.Prepared is not null,((LocalDungeonCombatOutcome?)effect.Outcome)?.Reason??"Missing Hope combat preparation");
+                f.Apply(effect);
                 if(room.Monsters[i].Type==3)boss=actor;
             }
             Check.Equal(step==7,f.Run.DungeonCleared);
@@ -95,14 +109,20 @@ internal static partial class LocalDungeonSettlementTests
             Check.Equal(expected,f.Account.Selected!.Gameplay.Progression.Fatigue);
         }
         Check.Equal((ushort)140,expected);
+        var gear=f.Run.GroundDrops.Values.Single(o=>o.Reward.Template?.Kind is LocalItemKind.Equipment or LocalItemKind.Weapon);
+        var pickup=new LocalDungeonPickupExecutor(f.Store,new FoundationExecutor());
+        var body=new byte[20];System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(body,gear.ObjectKey);
+        var request=new LocalDungeonPickupCommand(gear.ObjectKey,body.ToImmutableArray());
+        var picked=(LocalDungeonPickupOutcome)f.Apply(await pickup.ExecuteAsync(request,f.Context,default)).Outcome!;
+        Check.True(picked.Result==LocalDungeonPickupStatus.Accepted,picked.Reason??"Hope equipment was not picked up");
+        Check.Equal(LocalDungeonPickupStatus.Replay,((LocalDungeonPickupOutcome)f.Apply(await pickup.ExecuteAsync(request,f.Context,default)).Outcome!).Result);
         Check.True(LocalHopeAdmission.CanClear(f.Assets,f.Run));
         var proof=f.Assets.Receipts.Keys.First(k=>k.StartsWith("hope-area:",StringComparison.Ordinal));
         Check.True(!LocalHopeAdmission.CanClear(f.Assets with {Receipts=f.Assets.Receipts.Remove(proof)},f.Run));
         Check.Equal(boss,LocalDungeonSettlementRules.ScriptedSettlementActor(f.Run)!.Value);
         Check.Equal(LocalDungeonSettlementStatus.Entered,(await Execute(f,Confirmation(boss,f.Account.Selected!.Id))).Result);
         Check.Equal(LocalDungeonSettlementStatus.EntryReplay,(await Execute(f,Confirmation(boss,f.Account.Selected!.Id,7))).Result);
-        using var pvf=new PvfResourceProvider(Path.Combine(Program.Root,"Data/Pvf/Script.pvf"),Path.Combine(Program.Root,"Data/Pvf/Client100Profile.json"));
-        var cards=new LocalDungeonCardRewardCatalog(pvf,new LocalPvfItemTemplates(pvf));cards.Prepare();
+        var cards=new LocalDungeonCardRewardCatalog(pvf,items);cards.Prepare();
         Check.Equal(LocalDungeonSettlementStatus.Completed,(await Execute(f,Play(),rewards:cards)).Result);
         await Execute(f,new LocalDungeonCardLayoutCommand());
         Check.Equal(LocalDungeonSettlementStatus.FreeCard,(await Execute(f,Free())).Result);
@@ -113,6 +133,7 @@ internal static partial class LocalDungeonSettlementTests
         var assets=await cold.ReadAssetsAsync(account,default);
         Check.Equal(expected,account.Selected!.Gameplay.Progression.Fatigue);
         Check.Equal(count,assets.Items.Single(i=>i.Template.TemplateId==10307917).Count);
+        Check.Equal(1,assets.Items.Count(i=>i.Template.TemplateId==gear.Reward.Template!.TemplateId));
         Check.Equal((1,1),LocalHopeAdmission.Used(assets,f.Run.HopePeriod!.Value));
         Check.True(LocalHopeAdmission.CanClear(assets,f.Run));
     }

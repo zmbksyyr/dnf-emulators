@@ -24,12 +24,7 @@ internal static class OperationHopeDropTests
         var layouts=LocalDungeonCatalog.BuildOperationHope(Key("worldmap",77),Key("dungeon",8523),
             Read("etc/dungeonetc/operationhopedungeoninfo.etc"),Read("etc/dungeonetc/dungeonincountinfo.etc"),
             id=>pvf.ReadDungeonMapText(maps[id],budget),id=>mobs.ContainsKey(id));
-        // Keep the native records intact without preparing unrelated equipment tables.
-        var rows=Regex.Matches(Read("etc/independent_drop.etc"),@"(?s)0 (107005223|107002892|107002807) [^\[]+\[list\].*?\[/list\]");
-        Check.Equal(3,rows.Count);
-        var source="[independent drop]\n"+string.Join("\n",rows.Select(m=>m.Value))+"\n[/independent drop]";
-        var drops=LocalOperationHopeDrops.Prepare(pvf,items,LocalIndependentDropCatalog.Parse(source,[]),
-            LocalIndependentCardDropCatalog.Prepare(pvf,items));
+        var drops=ReadDrops(pvf,items);
         var common=drops.Pool(0,1,12);
         Check.Equal(1116,common.Length);
         Check.Equal(18,drops.Pool(0,0x31,11).Length);
@@ -67,5 +62,14 @@ internal static class OperationHopeDropTests
         }
         Check.Throws<InvalidDataException>(()=>cards.Items(10000,false));
         return Task.CompletedTask;
+    }
+    internal static LocalOperationHopeDrops ReadDrops(PvfResourceProvider pvf,LocalPvfItemTemplates items)
+    {
+        // Keep the native records intact without preparing unrelated equipment tables.
+        var rows=Regex.Matches(pvf.ReadText("etc/independent_drop.etc",1024*1024),@"(?s)0 (107005223|107002892|107002807) [^\[]+\[list\].*?\[/list\]");
+        Check.Equal(3,rows.Count);
+        var source="[independent drop]\n"+string.Join("\n",rows.Select(m=>m.Value))+"\n[/independent drop]";
+        return LocalOperationHopeDrops.Prepare(pvf,items,LocalIndependentDropCatalog.Parse(source,[]),
+            LocalIndependentCardDropCatalog.Prepare(pvf,items));
     }
 }
