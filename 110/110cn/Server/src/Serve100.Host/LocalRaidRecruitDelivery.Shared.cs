@@ -545,6 +545,21 @@ public sealed partial class LocalRaidRecruitDelivery
             var frames=LocalRaidSharedFrames.Scene(sceneRun,identity,account,recipient.Context,entry,
                 prepareLoader:prepareLoader,create:create,runtime.Mechanics.Sanity,runtime.Runs.Values,symbols);
             await SharedBodiesAsync(identity,frames,Guard,token,receipt);
+            if(entry&&client110)
+            {
+                var stageDef=runtime.Reservation.Program.Stages.FirstOrDefault(s=>s.WireIndex==runtime.Stage.Scope.StageIndex);
+                if(stageDef?.Areas.FirstOrDefault(a=>a.DungeonId==sceneRun.Prepared.Dungeon&&a.LimitTimeRaw is >0)?.LimitTimeRaw is >0 and int battleLimitSec)
+                {
+                    long nowUnix=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+                    long freq=runtime.Origin.TimestampFrequency>0?runtime.Origin.TimestampFrequency:System.Diagnostics.Stopwatch.Frequency;
+                    long elapsed=sceneRun.StartedAtTick>0
+                        ?Math.Max(0L,(long)((_recruiting.CurrentTimestamp-sceneRun.StartedAtTick)/(double)freq))
+                        :0L;
+                    uint startUnix=checked((uint)Math.Max(0L,nowUnix-elapsed));
+                    await SendAsync(identity,Client110LegionPreBakalPackets.LegionTimerNoticeOpcode,
+                        Client110LegionPreBakalPackets.Notice1474(checked((uint)battleLimitSec),startUnix),0,Guard,token);
+                }
+            }
             try
             {
                 await recipient.Context.RecordResultAsync("SharedRaidSceneDelivered",
