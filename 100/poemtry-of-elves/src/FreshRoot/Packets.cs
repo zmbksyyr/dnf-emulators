@@ -10928,7 +10928,7 @@ public static partial class Packets
 			PutZ(list, 4);
 			Wire.PutU32(list, 0u);
 			Wire.PutU16(list, 1);
-			PutU8(list, 0);
+			PutU8(list, CharStore.GetRosterShowcase(charRow));
 			PutZ(list, 2);
 		}
 		PutU8(list, 1);

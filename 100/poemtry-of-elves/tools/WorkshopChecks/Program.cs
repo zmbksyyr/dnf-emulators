@@ -2992,3 +2992,57 @@ using (var lkDb=new TestDatabase("inventory_lock"))
         "prion potion doubles prion appearance chance");
     Console.WriteLine("PASS prion potion buff icon and 5-entry watcher boost");
 }
+
+// 角色栏位（选角排序/展示位）op295：保存顺序与展示位并在 N2 Roster 恢复。
+{
+    using var rlDb=new TestDatabase("roster_layout");
+    var rlRows=new List<CharRow>();
+    for(int i=0;i<4;i++)
+        rlRows.Add(new CharRow(201+i,"rosteracct",i,"排序角色"+i,100,0,JsonSerializer.Serialize(new{level=100,job=0,gold=0})));
+    rlDb.Seed(rlRows.ToArray());
+    var rlStore=rlDb.Open();
+    var rlGame=new GameServer(rlDb.Cfg,rlStore,rlDb.Log);
+    var rls=new GameSession{Authed=true,Account="rosteracct",Selected=null,Phase="CharacterList",Roster=CharStore.OrderRoster(rlStore.ListCharacters("rosteracct")),Stream=new MemoryStream()};
+    Check(rls.Roster.Select(r=>r.Id).SequenceEqual(new[]{201,202,203,204}),"roster layout legacy starts in slot order");
+    async Task RosterOp(string hex){
+        ((MemoryStream)rls.Stream).SetLength(0);((MemoryStream)rls.Stream).Position=0;
+        await (Task)typeof(GameServer).GetMethod("DispatchAsync",BindingFlags.Instance|BindingFlags.NonPublic)!.Invoke(rlGame,[rls.Stream,rls,"local",(ushort)295,Convert.FromHexString(hex)])!;
+    }
+    byte[] LastRosterReply(){
+        var rr=((MemoryStream)rls.Stream).ToArray();
+        ushort rop=BitConverter.ToUInt16(rr,1);int total=BitConverter.ToInt32(rr,3);int len=total-16;
+        Check(rop==295&&rr[0]==1,"roster layout dispatch replies op295");
+        return rr.Skip(16).Take(len).ToArray();
+    }
+    await RosterOp("000100030000000001000000");
+    Check(LastRosterReply().SequenceEqual(new byte[]{1}),"roster drag order accepted with ACK [1]");
+    var rlOrdered=CharStore.OrderRoster(rlStore.ListCharacters("rosteracct"));
+    Check(rlOrdered.Select(r=>r.Id).SequenceEqual(new[]{201,204,202,203}),"roster drag saves display order 201,204,202,203");
+    Check(rls.Roster.Select(r=>r.Id).SequenceEqual(new[]{201,202,203,204}),"roster drag keeps live N2 row index mapping");
+    await RosterOp("000000010000000102000000");
+    Check(LastRosterReply().SequenceEqual(new byte[]{1}),"roster move to showcase accepted");
+    var rlShowcase=CharStore.OrderRoster(rlStore.ListCharacters("rosteracct"));
+    Check(CharStore.GetRosterShowcase(rlShowcase.Single(r=>r.Id==202))==2
+        &&rlShowcase.Last().Id==202
+        &&rlShowcase.Take(3).Select(r=>r.Id).SequenceEqual(new[]{201,204,203}),
+        "roster showcase slot saved and sorted after ordinary rows");
+    var rosterBytes=Packets.Roster(rlShowcase);
+    int at=15; var packetOrder=new List<int>(); var packetShowcase=new List<byte>();
+    for(int i=0;i<4;i++){
+        int rowIndex=BitConverter.ToUInt16(rosterBytes,at);at+=2;
+        int nameLen=BitConverter.ToInt32(rosterBytes,at);at+=4+nameLen;
+        at+=7;
+        int worn=rosterBytes[at++];at+=worn*25;
+        packetOrder.Add(rowIndex);packetShowcase.Add(rosterBytes[at+65]);at+=68;
+    }
+    Check(packetOrder.SequenceEqual(new[]{0,1,2,3})&&packetShowcase.SequenceEqual(new byte[]{0,0,0,2}),
+        "roster N2 sends saved order and showcase byte at tail[65]");
+    await RosterOp("0100030000000102000000");
+    Check(LastRosterReply().SequenceEqual(new byte[]{1}),"roster swap showcase accepted");
+    var rlSwapped=CharStore.OrderRoster(rlStore.ListCharacters("rosteracct"));
+    Check(CharStore.GetRosterShowcase(rlSwapped.Single(r=>r.Id==204))==2&&CharStore.GetRosterShowcase(rlSwapped.Single(r=>r.Id==202))==0,
+        "roster mode1 swaps showcase with ordinary");
+    await RosterOp("0100000000000000000000");
+    Check(LastRosterReply().SequenceEqual(new byte[]{0,0,0}),"roster invalid swap rejected");
+    Console.WriteLine("PASS roster layout save and roster N2 showcase");
+}

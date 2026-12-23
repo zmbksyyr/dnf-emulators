@@ -402,7 +402,7 @@ public sealed partial class GameServer
 
 	private async Task SendRosterAsync(Stream stream, GameSession s)
 	{
-		s.Roster = _store.ListCharacters(s.Account);
+		s.Roster = CharStore.OrderRoster(_store.ListCharacters(s.Account));
 		// DIAG blade-song-convert: 满100/活动结束未满100的活动角色在名单阶段转正常（幂等）。
 		BladeSongConvertRoster(s);
 		await SendAsync(stream, s, 0, 2, Packets.Roster(s.Roster), "roster");
@@ -5317,6 +5317,9 @@ public sealed partial class GameServer
         case 368:
         case 1932:
             await SaveMenuAsync(stream,s,op,body);
+			break;
+		case 295:
+			await HandleRosterLayoutAsync(stream,s,body);
 			break;
 		case 18:
 			await HandleDeleteItemAsync(stream, s, body);
