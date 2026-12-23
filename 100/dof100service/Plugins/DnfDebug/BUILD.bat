@@ -1,5 +1,5 @@
 @echo off
-rem Build DnfDebug.dll (x64, MSVC) into out\.
+rem Build DnfAssist.dll (pickup/sell/disjoint/move) and DnfDebug.dll (kill and debug features) into out\.
 setlocal
 set "here=%~dp0"
 set "vswhere=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
@@ -10,6 +10,8 @@ if not exist "%here%out" mkdir "%here%out"
 pushd "%here%out"
 cl /nologo /O2 /LD /EHa /std:c++17 /utf-8 /W3 /DUNICODE /D_UNICODE "%here%DnfDebug.cpp" /I "%here%." /Fe:DnfDebug.dll /link user32.lib kernel32.lib shell32.lib gdi32.lib
 set "rc=%errorlevel%"
+if "%rc%"=="0" cl /nologo /O2 /LD /EHa /std:c++17 /utf-8 /W3 /DUNICODE /D_UNICODE /DDNF_ASSIST "%here%DnfDebug.cpp" /I "%here%." /Fe:DnfAssist.dll /link user32.lib kernel32.lib shell32.lib gdi32.lib
+if "%rc%"=="0" set "rc=%errorlevel%"
 del /q *.obj *.exp *.lib 2>nul
 popd
 exit /b %rc%

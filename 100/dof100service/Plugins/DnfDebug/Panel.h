@@ -10,7 +10,7 @@ enum { M_CTRL = 1, M_ALT = 2, M_SHIFT = 4 };
 struct Hotkey { int vk, mods, on; };
 struct ActionInfo { const wchar_t* key; const wchar_t* label; Hotkey def; const wchar_t* verb; };
 static const ActionInfo g_actions[A_COUNT] = {
-    { L"Panel", L"打开内辅", { VK_END, 0, 1 }, nullptr },
+    { L"Panel", L"打开" APP_NAME, { VK_END, ASSIST ? 0 : M_CTRL, 1 }, nullptr },
     { L"Kill", L"全怪秒杀", { VK_INSERT, 0, 1 }, nullptr },
     { L"Knife", L"刀刀秒杀", { VK_F8, 0, 1 }, nullptr },
     { L"Damage", L"伤害秒杀", { VK_F10, 0, 1 }, nullptr },
@@ -26,7 +26,8 @@ static const ActionInfo g_actions[A_COUNT] = {
     { L"Up", L"向上顺图", { VK_UP, M_ALT, 1 }, L"up" },
     { L"Down", L"向下顺图", { VK_DOWN, M_ALT, 1 }, L"down" },
 };
-static const Hotkey RECOVERY = { VK_HOME, M_CTRL | M_SHIFT, 1 }; // 忘记键位时固定可用
+static const Hotkey RECOVERY = { ASSIST ? VK_HOME : VK_END, M_CTRL | M_SHIFT, 1 }; // 忘记键位时固定可用
+static bool has_action(int a) { return a == A_PANEL || (a >= A_PICKUP) == ASSIST; } // 这个 DLL 有没有这项功能
 static Hotkey g_keys[A_COUNT];
 static SRWLOCK g_keys_lock = SRWLOCK_INIT;
 static volatile LONG g_mask_sell, g_mask_disjoint; // 位号 = 装备品质编号
@@ -71,7 +72,7 @@ static void load_hotkeys(void) {
         wchar_t buf[48] = {}; Hotkey k{};
         GetPrivateProfileStringW(L"Hotkeys", g_actions[i].key, L"", buf, 47, g_ini_path);
         if (swscanf_s(buf, L"%d,%d,%d", &k.vk, &k.mods, &k.on) != 3 || !hotkey_allowed(k)) k = g_actions[i].def;
-        k.on = i == A_PANEL || k.on ? 1 : 0;
+        k.on = i == A_PANEL || (k.on && has_action(i)) ? 1 : 0;
         next[i] = k;
     }
     // 手改 ini 造成重复时，后一个停用，避免一个键触发两件事。
@@ -197,23 +198,25 @@ static const wchar_t* const notes[8] = { nullptr, L"血量直接归零，适合�
     L"怪物打不到你", L"攻速/施放/移动，倍率见下", L"冷却、MP等限制都跳过", L"力量/智力/体力/精神" };
 enum Page { P_DEBUG = 1, P_KEYS, P_SELL, P_DISJOINT };
 enum Id { NONE, CLOSE, TAB = 10, FEATURE = 20, STEP = 40, KEYCELL = 60, KEYSW = 80, GRADE = 100, ALL = 110, CLEAR, RESET };
-static int page = P_DEBUG, hot, pressed, dpi = 96;
+static const int FIRST = ASSIST ? P_KEYS : P_DEBUG, LAST = ASSIST ? P_DISJOINT : P_KEYS;
+static int page = FIRST, hot, pressed, dpi = 96;
 static HFONT f_text;
 static std::wstring note; static COLORREF note_color = MUTED;
 static uint64_t last_state = ~0ull;
 static bool opened; // 用户是否打开了面板；切出游戏时只是暂时藏起来
-static HWND g_btn; static int btn_x = 10, btn_y = 10, btn_state; // 左上角按钮，位置按 600 线高的游戏画面算
+static HWND g_btn; static int btn_x = ASSIST ? 10 : 66, btn_y = 10, btn_state; // 左上角按钮，位置按 600 线高的游戏画面算
 static RECT game_at; // 游戏画面在屏幕上的位置
 
 static int px(int n) { return MulDiv(n, dpi, 96); }
 static RECT box(int x, int y, int w, int h) { return { px(x), px(y), px(x + w), px(y + h) }; }
+static int key_row(int a) { return ASSIST && a ? a - A_PICKUP + 1 : a; }
 static RECT area(int id) {
     if (id == CLOSE) return box(378, 2, 16, 15);
-    if (id > TAB && id <= TAB + 4) return box(10 + (id - TAB - 1) * 76, 26, 75, 21);
+    if (id > TAB && id <= TAB + 4) return box(10 + (id - TAB - FIRST) * 76, 26, 75, 21);
     if (id > FEATURE && id <= FEATURE + 7) return box(12, 56 + (id - FEATURE - 1) * 29, 376, 26);
     if (id >= STEP && id < STEP + 8) return box((id & 1) ? 352 : 268, 276 + ((id - STEP) / 2) * 26, 16, 19);
-    if (id >= KEYCELL && id < KEYCELL + A_COUNT) return box(130, 76 + (id - KEYCELL) * 22, 176, 20);
-    if (id >= KEYSW && id < KEYSW + A_COUNT) return box(334, 76 + (id - KEYSW) * 22, 20, 20);
+    if (id >= KEYCELL && id < KEYCELL + A_COUNT) return box(130, 76 + key_row(id - KEYCELL) * 22, 176, 20);
+    if (id >= KEYSW && id < KEYSW + A_COUNT) return box(334, 76 + key_row(id - KEYSW) * 22, 20, 20);
     if (id >= GRADE && id < GRADE + 8) return box(12 + ((id - GRADE) % 2) * 190, 86 + ((id - GRADE) / 2) * 30, 186, 27);
     if (id == ALL) return box(262, 56, 56, 24);
     if (id == CLEAR) return box(324, 56, 64, 24);
@@ -221,9 +224,9 @@ static RECT area(int id) {
     return {};
 }
 template <class F> static void each_control(F f) {
-    f(CLOSE); for (int i = 1; i <= 4; ++i) f(TAB + i);
+    f(CLOSE); for (int i = FIRST; i <= LAST; ++i) f(TAB + i);
     if (page == P_DEBUG) { for (int i = 1; i <= 7; ++i) f(FEATURE + i); for (int i = 0; i < 8; ++i) f(STEP + i); }
-    else if (page == P_KEYS) { for (int i = 0; i < A_COUNT; ++i) { f(KEYCELL + i); if (i != A_PANEL) f(KEYSW + i); } f(RESET); }
+    else if (page == P_KEYS) { for (int i = 0; i < A_COUNT; ++i) if (has_action(i)) { f(KEYCELL + i); if (i != A_PANEL) f(KEYSW + i); } f(RESET); }
     else { for (int i = 0; i < 8; ++i) f(GRADE + i); f(ALL); f(CLEAR); }
 }
 static int hit(POINT p) { int found = NONE; each_control([&](int id) { RECT r = area(id); if (PtInRect(&r, p)) found = id; }); return found; }
@@ -273,7 +276,8 @@ static void draw_keys(HDC dc) {
     Hotkey k[A_COUNT]; AcquireSRWLockShared(&g_keys_lock); memcpy(k, g_keys, sizeof(k)); ReleaseSRWLockShared(&g_keys_lock);
     text(dc, box(24, 54, 90, 20), L"功能", GOLD); text(dc, box(130, 54, 176, 20), L"快捷键", GOLD, DT_CENTER); text(dc, box(314, 54, 60, 20), L"启用", GOLD, DT_CENTER);
     for (int i = 0; i < A_COUNT; ++i) {
-        int y = 76 + i * 22; bool rec = g_recording == i;
+        if (!has_action(i)) continue;
+        int y = 76 + key_row(i) * 22; bool rec = g_recording == i;
         text(dc, box(24, y, 100, 20), g_actions[i].label, k[i].on ? INK : DIM);
         row(dc, area(KEYCELL + i), rec || hot == KEYCELL + i);
         text(dc, area(KEYCELL + i), rec ? L"请按新键，Esc取消" : combo_name(k[i]), rec ? AMBER : k[i].on ? INK : DIM, DT_CENTER);
@@ -305,11 +309,11 @@ static void paint(HDC dc) {
     int saved = SaveDC(dc); SetBkMode(dc, TRANSPARENT);
     RECT all = box(0, 0, W, H); fill(dc, all, BODY);
     if (!skin::draw(dc, 451, all, { 4, 18, 4, 4 }, dpi, { 8, 8, 8, 8 })) { fill(dc, box(0, 0, W, 18), RGB(34, 29, 25)); SetDCBrushColor(dc, LINE); FrameRect(dc, &all, (HBRUSH)GetStockObject(DC_BRUSH)); }
-    text(dc, box(100, 0, 200, 19), L"内辅", GOLD, DT_CENTER);
+    text(dc, box(100, 0, 200, 19), APP_NAME, GOLD, DT_CENTER);
     art(dc, hot == CLOSE ? 43 : 42, box(381, 5, 10, 9));
     static const wchar_t* const tabs[4] = { L"调试功能", L"快捷键", L"出售品质", L"分解品质" };
     fill(dc, box(10, 47, 380, 1), LINE);
-    for (int i = 1; i <= 4; ++i) {
+    for (int i = FIRST; i <= LAST; ++i) {
         bool on = page == i, h = hot == TAB + i;
         art(dc, on ? 31 : h ? 30 : 29, area(TAB + i), { 5, 5, 5, 3 }, on ? RGB(90, 72, 36) : RGB(40, 40, 42)); text(dc, area(TAB + i), tabs[i - 1], on ? GOLD : h ? INK : MUTED, DT_CENTER);
     }
@@ -317,7 +321,7 @@ static void paint(HDC dc) {
     if (page == P_KEYS) button(dc, RESET, L"恢复默认键位");
     else text(dc, box(270, 422, 116, 20), std::wstring(read_player() ? L"角色已就绪 " : L"等待进入角色 ") + DNFDEBUG_VERSION_W, DIM, DT_RIGHT);
     Hotkey k; AcquireSRWLockShared(&g_keys_lock); k = g_keys[A_PANEL]; ReleaseSRWLockShared(&g_keys_lock);
-    text(dc, box(18, 422, page == P_KEYS ? 270 : 256, 20), note.empty() ? L"忘记键位按 Ctrl + Shift + Home" : note, note.empty() ? DIM : note_color);
+    text(dc, box(18, 422, page == P_KEYS ? 270 : 256, 20), note.empty() ? L"忘记键位按 " + combo_name(RECOVERY) : note, note.empty() ? DIM : note_color);
     RestoreDC(dc, saved);
 }
 // 影响画面的全部状态压成一个数，只有它变了才重画。
@@ -389,7 +393,7 @@ static LRESULT CALLBACK button_proc(HWND h, UINT m, WPARAM w, LPARAM l) { // btn
         if (!skin::draw(dc, btn_state & 2 ? 14 : btn_state & 1 ? 13 : 12, r, { 5, 5, 5, 5 }, d)) fill(dc, r, RGB(12, 44, 84));
         HFONT f = CreateFontW(-MulDiv(12, d, 96), 0, 0, 0, FW_NORMAL, 0, 0, 0, GB2312_CHARSET, 0, 0, d == 96 ? NONANTIALIASED_QUALITY : CLEARTYPE_QUALITY, DEFAULT_PITCH, L"SimSun");
         HGDIOBJ old = SelectObject(dc, f); SetBkMode(dc, TRANSPARENT); SetTextColor(dc, btn_state & 1 ? INK : GOLD);
-        DrawTextW(dc, L"内辅", 2, &r, DT_CENTER | DT_VCENTER | DT_SINGLELINE); SelectObject(dc, old); DeleteObject(f); EndPaint(h, &ps); return 0;
+        DrawTextW(dc, APP_NAME, 2, &r, DT_CENTER | DT_VCENTER | DT_SINGLELINE); SelectObject(dc, old); DeleteObject(f); EndPaint(h, &ps); return 0;
     }
     case WM_LBUTTONDOWN: btn_state = 3; GetCursorPos(&grab); SetCapture(h); InvalidateRect(h, nullptr, FALSE); return 0;
     case WM_MOUSEMOVE: {
@@ -451,7 +455,7 @@ static void click(int id) {
     }
     if (id >= GRADE && id < GRADE + 8) { set_mask((int)(page == P_DISJOINT ? g_mask_disjoint : g_mask_sell) ^ (1 << grades[id - GRADE].bit)); return; }
     if (id == ALL) set_mask(255); else if (id == CLEAR) set_mask(0);
-    else if (id == RESET) { stop_recording(); bool ok = true; for (int i = 0; i < A_COUNT; ++i) ok &= save_hotkey(i, g_actions[i].def); say(ok ? L"已恢复默认键位。" : L"保存失败，请检查 dnfdebug.ini 是否只读。", ok ? GOOD : AMBER); }
+    else if (id == RESET) { stop_recording(); bool ok = true; for (int i = 0; i < A_COUNT; ++i) if (has_action(i)) ok &= save_hotkey(i, g_actions[i].def); say(ok ? L"已恢复默认键位。" : L"保存失败，请检查 dnfdebug.ini 是否只读。", ok ? GOOD : AMBER); }
 }
 static void record_key(int vk) {
     if (vk == VK_CONTROL || vk == VK_MENU || vk == VK_SHIFT || vk == VK_LWIN || vk == VK_RWIN) return;
@@ -503,13 +507,13 @@ static DWORD WINAPI gui_worker(void*) {
     // 挂在一个隐藏窗口名下，系统和启动器就不会把面板误当成游戏主窗口。
     g_ui_owner = CreateWindowExW(WS_EX_TOOLWINDOW, L"STATIC", L"", WS_POPUP, 0, 0, 0, 0, nullptr, nullptr, wc.hInstance, nullptr);
     const DWORD ex = WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
-    HWND h = CreateWindowExW(ex, wc.lpszClassName, L"内辅", WS_POPUP, 0, 0, ui::W, ui::H, g_ui_owner, nullptr, wc.hInstance, nullptr);
+    HWND h = CreateWindowExW(ex, wc.lpszClassName, APP_NAME, WS_POPUP, 0, 0, ui::W, ui::H, g_ui_owner, nullptr, wc.hInstance, nullptr);
     if (!h) { log_line("panel CreateWindow failed err=%lu", (unsigned long)GetLastError()); return 0; }
     WNDCLASSW bc{}; bc.lpfnWndProc = ui::button_proc; bc.hInstance = wc.hInstance; bc.hCursor = wc.hCursor; bc.lpszClassName = L"DnfAssistButton"; RegisterClassW(&bc);
-    ui::btn_x = GetPrivateProfileIntW(L"Panel", L"ButtonX", 10, g_ini_path); ui::btn_y = GetPrivateProfileIntW(L"Panel", L"ButtonY", 10, g_ini_path);
-    ui::g_btn = CreateWindowExW(ex, bc.lpszClassName, L"内辅按钮", WS_POPUP, 0, 0, 1, 1, g_ui_owner, nullptr, bc.hInstance, nullptr);
+    ui::btn_x = GetPrivateProfileIntW(L"Panel", L"ButtonX", ui::btn_x, g_ini_path); ui::btn_y = GetPrivateProfileIntW(L"Panel", L"ButtonY", 10, g_ini_path);
+    ui::g_btn = CreateWindowExW(ex, bc.lpszClassName, APP_NAME L"按钮", WS_POPUP, 0, 0, 1, 1, g_ui_owner, nullptr, bc.hInstance, nullptr);
     g_gui_hwnd = h; SetTimer(h, 2, 100, nullptr);
-    wchar_t hello[96]; swprintf_s(hello, L"内辅已加载，按 %ls 打开。", combo_name(g_keys[A_PANEL]).c_str()); show_tip(hello, false);
+    if (ASSIST) show_tip((L"内辅已加载，按 " + combo_name(g_keys[A_PANEL]) + L" 打开。").c_str(), false); // 两个 DLL 同时加载时只提示一次
     MSG msg; while (GetMessageW(&msg, nullptr, 0, 0) > 0) { TranslateMessage(&msg); DispatchMessageW(&msg); }
     return 0;
 }

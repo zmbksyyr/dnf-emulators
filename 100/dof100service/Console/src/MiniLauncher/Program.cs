@@ -20,6 +20,7 @@ internal static partial class MiniLauncherHost
     private static int _channelPort = 7001;
     private static string _ticket = DefaultTicket;
     private static bool _remote;
+    private static bool _joined; // 连的是别人的服务器
     private static string TicketArguments =>
         $"99?{_channelHost}?{_channelPort}?0?{_ticket}?01?1?0?0?0?0?1?9n2b1c8r3w7y?0?0?19847";
     private const string EnvironmentName = "AMIOKWSDOLN16HCHF9YWS530KM5D78QA";
@@ -133,6 +134,7 @@ internal static partial class MiniLauncherHost
                         Console.Error.WriteLine("Invalid --channel-port (must be 4 digits).");
                         return 1;
                     }
+                    _joined = true;
                     break;
                 case "--ticket":
                     if (++i >= args.Length || args[i].Length != 32 || !args[i].All(Uri.IsHexDigit))
@@ -394,7 +396,7 @@ internal static partial class MiniLauncherHost
 
             SetAcePbcFileState(dnfPath, AcePbcCompatible, "patch");
             StartAceWatcher(connectedPid);
-            DebugPlugin.TryLoad(connectedPid, clientDirectory, Log);
+            DebugPlugin.TryLoad(connectedPid, clientDirectory, _joined ? null : _ticket, Log);
             Log("SUCCESS: TCLS, loopback and native-notify patches are installed. The game keeps running; this launcher can be closed.");
             return 0;
         }

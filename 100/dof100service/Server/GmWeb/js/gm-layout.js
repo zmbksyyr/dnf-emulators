@@ -4,7 +4,7 @@
     "use strict";
     const main = document.querySelector(".arad-main");
     const page = document.getElementById("tool-page");
-    const globalPages = new Set(["event-center", "drop-rates", "dungeon-rules", "guild-hall", "gifts", "clears"]);
+    const globalPages = new Set(["event-center", "drop-rates", "dungeon-rules", "guild-hall", "gifts", "clears", "assist"]);
     const wideEditors = new Set(["wardrobe", "inventory", "equip-options", "cargo", "weiyang", "save-values"]);
     const pref = (key, fallback = "") => {
         try { return localStorage.getItem("gm-layout-" + key) ?? fallback; } catch { return fallback; }

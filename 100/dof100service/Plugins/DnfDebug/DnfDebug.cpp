@@ -53,8 +53,19 @@
 #include <algorithm>
 #include "dnf100_plugin_api.h"
 
-#define DNFDEBUG_VERSION "v20"
-#define DNFDEBUG_VERSION_W L"v20"
+#define DNFDEBUG_VERSION "v21"
+#define DNFDEBUG_VERSION_W L"v21"
+// 同一份源码编两个 DLL：DnfAssist.dll（DNF_ASSIST，内辅：拾取/出售/分解/顺图，人人可用）和
+// DnfDebug.dll（秒杀等调试功能，启动器只给 GM 工具白名单里的账号加载）。各有自己的按钮、面板、ini 和日志。
+#ifdef DNF_ASSIST
+#define APP_NAME L"内辅"
+#define APP_FILE L"dnfassist"
+static const bool ASSIST = true;
+#else
+#define APP_NAME L"秒杀"
+#define APP_FILE L"dnfdebug"
+static const bool ASSIST = false;
+#endif
 
 enum : uint32_t {
     O_TYPE = 0x10C,
@@ -1093,6 +1104,17 @@ static DWORD WINAPI speed_guard_worker(void*) {
 
 // ---- input + housekeeping worker ----------------------------------------------------
 static void request_ghost_toggle(void) { InterlockedExchange(&g_ghost_toggle_req, g_ghost_enabled ? 2 : 1); }
+static DWORD WINAPI assist_worker(void*) { // 内辅只管按键和 ini
+    remember_cfg_timestamp();
+    log_line("ready " DNFDEBUG_VERSION " assist pid=%lu", (unsigned long)GetCurrentProcessId());
+    for (uint64_t next = 0; !g_stop; Sleep(20)) {
+        poll_hotkeys();
+        if (GetTickCount64() < next) continue;
+        next = GetTickCount64() + 500;
+        if (cfg_timestamp_changed()) { remember_cfg_timestamp(); load_hotkeys(); if (g_gui_hwnd) PostMessageW(g_gui_hwnd, UM_CONFIG, 0, 0); }
+    }
+    return 0;
+}
 static DWORD WINAPI worker(void*) {
     Sleep(800);
     ensure_default_ini();
@@ -1173,7 +1195,7 @@ static DWORD start_internal(const Dnf100PluginHost* host) {
     // Everything (ini, flags, logs) lives next to this DLL.
     GetModuleFileNameW(g_module, g_dir, (DWORD)(sizeof(g_dir) / sizeof(g_dir[0])));
     wchar_t* slash = wcsrchr(g_dir, L'\\'); if (slash) *slash = 0;
-    wchar_t logPath[MAX_PATH * 2]; swprintf_s(logPath, L"%ls\\dnfdebug-%lu.log", g_dir, (unsigned long)GetCurrentProcessId());
+    wchar_t logPath[MAX_PATH * 2]; swprintf_s(logPath, L"%ls\\" APP_FILE L"-%lu.log", g_dir, (unsigned long)GetCurrentProcessId());
     g_log = CreateFileW(logPath, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     swprintf_s(g_kill_flag, L"%ls\\dnfdebug-toggle.flag", g_dir);
     swprintf_s(g_knife_flag, L"%ls\\dnfdebug-knife.flag", g_dir);
@@ -1182,7 +1204,7 @@ static DWORD start_internal(const Dnf100PluginHost* host) {
     swprintf_s(g_speed_flag, L"%ls\\dnfdebug-speed.flag", g_dir);
     swprintf_s(g_reload_flag, L"%ls\\dnfdebug-reload.flag", g_dir);
     swprintf_s(g_nocd_flag, L"%ls\\dnfdebug-nocd.flag", g_dir);
-    swprintf_s(g_ini_path, L"%ls\\dnfdebug.ini", g_dir);
+    swprintf_s(g_ini_path, L"%ls\\" APP_FILE L".ini", g_dir);
     swprintf_s(g_stats_flag, L"%ls\\dnfdebug-stats.flag", g_dir);
     swprintf_s(g_attrdump_flag, L"%ls\\dnfdebug-attrdump.flag", g_dir);
     g_tick_msg = RegisterWindowMessageW(L"DnfDebug.GameTick.v13");
@@ -1190,7 +1212,11 @@ static DWORD start_internal(const Dnf100PluginHost* host) {
 
     g_sc_event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
     load_hotkeys();
-    LPTHREAD_START_ROUTINE threads[] = { worker, speed_guard_worker, discovery_worker, shortcut_worker, gui_worker };
+#ifdef DNF_ASSIST
+    LPTHREAD_START_ROUTINE threads[] = { assist_worker, shortcut_worker, gui_worker };
+#else
+    LPTHREAD_START_ROUTINE threads[] = { worker, speed_guard_worker, discovery_worker, gui_worker };
+#endif
     for (auto fn : threads) { HANDLE th = CreateThread(nullptr, 0, fn, nullptr, 0, nullptr); if (th) CloseHandle(th); }
     return 0;
 }
