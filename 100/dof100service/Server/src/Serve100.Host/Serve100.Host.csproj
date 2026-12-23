@@ -1,6 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <PropertyGroup><OutputType>Exe</OutputType><ServerGarbageCollection>true</ServerGarbageCollection>
-    <TieredCompilation>false</TieredCompilation></PropertyGroup>
+  <PropertyGroup><OutputType>Exe</OutputType><ServerGarbageCollection>true</ServerGarbageCollection><TieredPGO>false</TieredPGO></PropertyGroup>
+  <!-- 关掉分层编译时，每个功能第一次执行都要现场完整编译：首次登录、选角、进城合计约 3 秒，第二次只要约 0.25 秒。
+       发布时预编译本服程序集并保留默认的分层编译，首次降到约 0.55 秒，热点代码仍会在运行中重新优化。 -->
+  <PropertyGroup Condition="'$(RuntimeIdentifier)' != ''"><PublishReadyToRun>true</PublishReadyToRun></PropertyGroup>
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <ProjectReference Include="../Serve100.Protocol/Serve100.Protocol.csproj" />

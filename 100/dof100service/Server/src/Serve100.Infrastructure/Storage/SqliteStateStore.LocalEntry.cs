@@ -300,12 +300,12 @@ public sealed partial class SqliteStateStore
         BindAccount(command);
         command.Parameters.AddWithValue("$phase",(int)LocalEntryPhase.Exited);command.Parameters.AddWithValue("$owner",owner.ToString("N"));
         await command.ExecuteNonQueryAsync(token);token.ThrowIfCancellationRequested();FlushPlayers(db,transaction,token);transaction.CommitWrite();
-        if(current.Selected is {} left)
-        {ForgetReceiptJson(left.Id);Volatile.Write(ref _gameplayJson[left.Id%_gameplayJson.Length],null);}
+        // Keep both memos: they are bounded and compared with the durable text before use, and dropping them made
+        // the next login parse the whole history again.
     }
-    private async Task<SqliteConnection> OpenLocal(CancellationToken token)
+    private async Task<SqliteConnection> OpenLocal(CancellationToken token,bool separate=false)
     {
-        var db=NewStoreConnection();db.DefaultTimeout=2;
+        var db=separate?NewSeparateConnection():NewStoreConnection();db.DefaultTimeout=2;
         try
         {
             await db.OpenAsync(token);
@@ -334,6 +334,10 @@ public sealed partial class SqliteStateStore
         if(actual.Phase!=expected.Phase || actual.Selected?.Id!=expected.Selected?.Id || !SameSharedAccount(actual,expected))throw new LocalEntryLeaseException();
     }
     private async Task<LocalAccountSnapshot> ReadLocalSnapshot(SqliteConnection db,SqliteTransaction transaction,CancellationToken token)
+        =>(await ReadLocalSnapshotIndexed(db,transaction,token)).Snapshot;
+    // The identity check already walks every asset of the account; hand its index to writers instead of walking it again.
+    private async Task<(LocalAccountSnapshot Snapshot,(HashSet<Guid> Identities,HashSet<uint> Serials) Index)> ReadLocalSnapshotIndexed(
+        SqliteConnection db,SqliteTransaction transaction,CancellationToken token)
     {
         Guid owner;long epoch,cera,assetRevision,cargoGold;LocalEntryPhase phase;ushort? selectedId;ImmutableArray<byte> gameOptions,hotkeys;
         using(var account=db.StoreCommand())
@@ -461,7 +465,7 @@ public sealed partial class SqliteStateStore
         var exchange=await ReadFateExchange(db,transaction,assetRevision,token);
         var premium=await ReadPremium(db,transaction,token);
         var snapshot=new LocalAccountSnapshot(LocalAccountContext.Current,owner,epoch,phase,entries,selected,cera,AssetRevision:assetRevision) {Exchange=exchange,GameOptions=gameOptions,Hotkeys=hotkeys,Premium=premium,AccountCargoGold=cargoGold};
-        _=await ReadAccountAssetIdentities(db,transaction,snapshot,token);return snapshot;
+        return(snapshot,await ReadAccountAssetIdentities(db,transaction,snapshot,token));
     }
     private sealed class LocalWrite(SqliteConnection db,SqliteTransaction transaction,LocalAccountSnapshot proposed) : IPreparedLocalEntryWrite
     {

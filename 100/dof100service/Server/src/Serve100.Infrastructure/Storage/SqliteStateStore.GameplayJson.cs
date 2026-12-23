@@ -10,8 +10,10 @@ public sealed partial class SqliteStateStore
     // Every snapshot walks the roster in order. A single memo evicts itself on
     // every row. Bound retention per store and keep collisions as cache misses.
     private const int GameplayJsonCharacterLimit=512*1024;
-    private sealed record GameplayJsonMemo(ushort Character,string Json,ILocalItemTemplates? Templates,LocalGameplayProfile Profile);
-    private readonly GameplayJsonMemo?[] _gameplayJson=new GameplayJsonMemo?[128];
+    private sealed record GameplayJsonMemo(ushort Character,string Json,ILocalItemTemplates? Templates,LocalGameplayProfile Profile,bool KnownOnly=false);
+    // An account keeps up to eight or more characters here, so 128 slots thrashed from the 17th account on and every
+    // save parsed the whole roster again. 512 covers about 64 full accounts.
+    private readonly GameplayJsonMemo?[] _gameplayJson=new GameplayJsonMemo?[512];
     private LocalGameplayProfile ReadGameplayJson(ushort character,string json)
     {
         var templates=Volatile.Read(ref _weaponTemplates);
@@ -23,13 +25,14 @@ public sealed partial class SqliteStateStore
             ??throw new InvalidDataException("Gameplay aggregate is absent");
         return RememberGameplayJson(character,json,profile,templates);
     }
-    private LocalGameplayProfile RememberGameplayJson(ushort character,string json,LocalGameplayProfile profile,ILocalItemTemplates? templates)
+    private LocalGameplayProfile RememberGameplayJson(ushort character,string json,LocalGameplayProfile profile,ILocalItemTemplates? templates,
+        bool knownOnly=false)
     {
         // Mapping an empty reservation set only cloned equal mailbox records.
         // Reuse the immutable profile itself when there is nothing to restore.
         var restored=profile.ReservedAssets().IsEmpty?profile:profile.MapReservedAssets(RestoreReservedWeapon);
         Volatile.Write(ref _gameplayJson[character%_gameplayJson.Length],
-            json.Length<=GameplayJsonCharacterLimit?new(character,json,templates,restored):null);
+            json.Length<=GameplayJsonCharacterLimit?new(character,json,templates,restored,knownOnly):null);
         return restored;
     }
 
@@ -42,6 +45,9 @@ public sealed partial class SqliteStateStore
         read.CommandText="SELECT gameplay_json FROM local_entry_characters WHERE id=$id";
         read.Parameters.AddWithValue("$id",character);
         string saved=await read.ExecuteScalarAsync(token) as string??throw new LocalEntryLeaseException();
+        // This store wrote exactly this text itself without any unknown field, so there is nothing to carry over.
+        if(Volatile.Read(ref _gameplayJson[character%_gameplayJson.Length]) is {KnownOnly:true} memo&&memo.Character==character&&memo.Json==saved)
+            return Known(JsonSerializer.Serialize(profile));
         using var original=JsonDocument.Parse(saved);
         if(original.RootElement.ValueKind!=JsonValueKind.Object)throw new InvalidDataException("Saved gameplay must be an object");
         var known=JsonSerializerOptions.Default.GetTypeInfo(typeof(LocalGameplayProfile)).Properties;
@@ -49,12 +55,7 @@ public sealed partial class SqliteStateStore
             .Where(field=>!known.Any(property=>property.Get is not null&&property.Name==field.Name)).ToArray();
         token.ThrowIfCancellationRequested();
         string serialized=JsonSerializer.Serialize(profile);
-        if(unknown.Length==0)
-        {
-            RememberGameplayJson(character,serialized,profile,Volatile.Read(ref _weaponTemplates));
-            if(db is NativeStorageSql.PlayersConnection)NativeSaveExport.RememberProfile(character,serialized,profile);
-            return serialized;
-        }
+        if(unknown.Length==0)return Known(serialized);
         using var current=JsonDocument.Parse(serialized);
         using var buffer=new MemoryStream();
         using(var writer=new Utf8JsonWriter(buffer))
@@ -69,5 +70,12 @@ public sealed partial class SqliteStateStore
         token.ThrowIfCancellationRequested();
         string result=Encoding.UTF8.GetString(buffer.GetBuffer(),0,checked((int)buffer.Length));
         RememberGameplayJson(character,result,profile,Volatile.Read(ref _weaponTemplates));return result;
+
+        string Known(string json)
+        {
+            RememberGameplayJson(character,json,profile,Volatile.Read(ref _weaponTemplates),true);
+            if(db is NativeStorageSql.PlayersConnection)NativeSaveExport.RememberProfile(character,json,profile);
+            return json;
+        }
     }
 }

@@ -156,7 +156,7 @@ public sealed class LocalShortcutService(Func<IEnumerable<GameSession>> sessions
         LocalCommerceCommand command=disjoint
             ?new LocalDisassembleCommand(0,0,ushort.MaxValue,0,picked.Select(r=>r.Slot).ToImmutableArray()){Shortcut=Guid.NewGuid()}
             :new LocalSellCommand(0,0,0,picked.Select(r=>new LocalSaleInput(0,r.Slot,1)).ToImmutableArray()){Shortcut=Guid.NewGuid()};
-        await LocalRevivalModule.ProjectionGate.WaitAsync(token);
+        await LocalRevivalModule.ProjectionGate(session).WaitAsync(token);
         try
         {
             // 挑选之后背包可能刚好变了；版本不一致就放弃，绝不按旧格子号处理别的装备。
@@ -176,7 +176,7 @@ public sealed class LocalShortcutService(Func<IEnumerable<GameSession>> sessions
             return new(true,(disjoint?$"分解了 {picked.Length} 件装备，获得材料 {(outcome.Grants.IsDefault?0:outcome.Grants.Sum(g=>(long)g.Granted))} 个。"
                 :$"出售了 {picked.Length} 件装备，获得 {after.Gold-assets.Gold} 金币。")+tail);
         }
-        finally{LocalRevivalModule.ProjectionGate.Release();}
+        finally{LocalRevivalModule.ProjectionGate(session).Release();}
     }
     private bool Supported(LocalItemAsset row,bool disjoint)
     {
@@ -190,7 +190,7 @@ public sealed class LocalShortcutService(Func<IEnumerable<GameSession>> sessions
 
     private async Task<Reply> MoveAsync(GameSession session,RouteContext context,int dx,int dy,CancellationToken token)
     {
-        await LocalRevivalModule.ProjectionGate.WaitAsync(token);
+        await LocalRevivalModule.ProjectionGate(session).WaitAsync(token);
         try
         {
             if(Playing(session) is not {} run)return Warn("请在副本房间加载完成且角色存活时使用。");
@@ -215,6 +215,6 @@ public sealed class LocalShortcutService(Func<IEnumerable<GameSession>> sessions
             log.LogInformation("ShortcutMove {Run} {Dungeon} {FromX},{FromY} {X},{Y}",run.RunId,dungeon.Id,room.X,room.Y,x,y);
             return new(true,"");
         }
-        finally{LocalRevivalModule.ProjectionGate.Release();}
+        finally{LocalRevivalModule.ProjectionGate(session).Release();}
     }
 }

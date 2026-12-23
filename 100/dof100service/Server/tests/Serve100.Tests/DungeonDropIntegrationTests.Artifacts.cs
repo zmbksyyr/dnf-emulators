@@ -5,15 +5,17 @@ using Serve100.Game;
 namespace Serve100.Tests;
 internal static partial class DungeonDropIntegrationTests
 {
-    private sealed class ArtifactSource : ILocalDungeonDropCatalog
+    private sealed class ArtifactSource(bool sealedItem) : ILocalDungeonDropCatalog
     {
         public string Hash=>new('D',64);
         public ImmutableArray<LocalDungeonDropReward> Roll(LocalDungeonState run,ushort actor,LocalDungeonMonster monster)
-            =>[new(0,null,123456789,45){Artifact=new(63501,LocalSpecialItemKind.PetArtifact,27,45,1,ushort.MaxValue,new('A',64))}];
+            =>[new(0,null,123456789,45){Artifact=new(63501,LocalSpecialItemKind.PetArtifact,27,45,1,ushort.MaxValue,new('A',64)){InitialSealed=sealedItem}}];
     }
-    private static async Task ArtifactDrops()
+    private static Task ArtifactDrops()=>ArtifactDrops(false);
+    private static Task SealedArtifactDrops()=>ArtifactDrops(true);
+    private static async Task ArtifactDrops(bool sealedItem)
     {
-        await using var f=await Fixture.Create(dropCatalog:new ArtifactSource());using var socket=await f.Open();
+        await using var f=await Fixture.Create(dropCatalog:new ArtifactSource(sealedItem));using var socket=await f.Open();
         await LocalEntryTests.List(socket);ushort id=await LocalEntryTests.Create(socket,"ARTIFACT",2);
         await SelectTown(f,socket,id,3);await Enter(f,socket,id,6);
         byte[] notice=await Kill(socket,Death(402,id),20,10);
@@ -38,6 +40,7 @@ internal static partial class DungeonDropIntegrationTests
             return pet;
         }
         var first=await Pick(21,false);var item=f.Character.Gameplay.SpecialAssets.Items.Single();long revision=f.Character.Revision;
+        Check.Equal(sealedItem,item.Template.InitialSealed);Check.Equal((byte)0,item.Attributes.Binding);Check.Equal((byte)0,item.Core153[13]);
         Check.Bytes(first,await Pick(22,true));Check.Equal(revision,f.Character.Revision);
         Check.Equal(item.InstanceId,f.Character.Gameplay.SpecialAssets.Items.Single().InstanceId);
         Check.True(!f.Sink.Traces.Any(t=>t.Outcome=="Sent"&&t.Class==0&&t.Opcode==39&&t.Payload?.Sequence==22));

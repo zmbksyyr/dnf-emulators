@@ -17,6 +17,7 @@ internal static class GmWebServiceTests
         foreach(var test in GmWebItemTests.Cases())yield return test;
         foreach(var test in GmMarketTests.Cases())yield return test;
         yield return("GM web equipment types use canonical frontend codes",EquipmentTypes);
+        yield return("GM web inventory categories follow native templates and dedicated containers",InventoryCategories);
         yield return("GM web catalog ranks exact and continuous matches before ordered Chinese names",CatalogSearch);
         yield return("GM web catalog keeps duplicate equipment names and distinguishes their jobs and origins",CatalogEquipment);
         yield return("GM web quest chain closures follow prerequisites dependencies and children",QuestClosures);
@@ -27,6 +28,23 @@ internal static class GmWebServiceTests
         yield return("GM web readiness follows the local operator policy",WebReadiness);
         yield return("GM web skill reset checks the selected town owner and skill revision before refunding once",ResetSkills);
         yield return("GM web keeps exact native UID and CID separate from local operations and ignores stale mappings",NativeIdentity);
+    }
+
+    private static Task InventoryCategories()
+    {
+        const int stack=(int)LocalItemKind.Stackable;
+        foreach(int list in new[]{0,2,12})
+        {
+            Check.Equal("装备",GmWebService.Category(list,(int)LocalItemKind.Weapon));
+            Check.Equal("消耗品",GmWebService.Category(list,stack,65));
+            Check.Equal("材料",GmWebService.Category(list,stack,121));
+            Check.Equal("任务",GmWebService.Category(list,stack,177));
+            Check.Equal("副职业材料",GmWebService.Category(list,stack,233));
+            Check.Equal("徽章",GmWebService.Category(list,stack,289));
+        }
+        Check.Equal("活动收藏",GmWebService.Category(44,stack,121));
+        Check.Equal("账号共用",GmWebService.Category(45,stack,121));
+        return Task.CompletedTask;
     }
 
     private static Task NativeIdentity()

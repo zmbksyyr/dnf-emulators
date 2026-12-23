@@ -22,21 +22,23 @@ public sealed partial class SqliteStateStore
     private sealed record ReceiptJsonWrite(byte[]? Utf8,int? PrefixLength=null,bool InPlace=false);
     // One entry per character: a single shared entry was evicted by every other online player, forcing a full
     // parse of the whole history on each write. Entries are compared with the durable bytes before use.
-    private const long ReceiptJsonCacheLimit=64L*1024*1024;
+    private const long ReceiptJsonCacheLimit=256L*1024*1024;
     private readonly object _receiptJsonGate=new();
     private readonly Dictionary<long,LinkedListNode<(long Character,ReceiptJson Memo)>> _receiptJson=[];
     private readonly LinkedList<(long Character,ReceiptJson Memo)> _receiptJsonOrder=new();
     private long _receiptJsonBytes;
 
-    private async Task<SqliteConnection> OpenAssetsDatabase(CancellationToken token)
+    private async Task<SqliteConnection> OpenAssetsDatabase(CancellationToken token,bool separate=false)
     {
-        var db=await OpenLocal(token);
+        var db=await OpenLocal(token,separate);
         try
         {
             // Bounded, read-only page mapping avoids repeatedly reading a large
             // receipt through SQLite's smaller page cache. Connection disposal
             // releases it; writes and synchronous COMMIT retain their settings.
-            using var map=db.StoreCommand();map.CommandText="PRAGMA mmap_size=67108864";
+            // Pages still in the WAL cannot be mapped. The default 2 MB cache is smaller than one long-lived
+            // character's history, so every save evicted and reread all of it.
+            using var map=db.StoreCommand();map.CommandText="PRAGMA mmap_size=67108864;PRAGMA cache_size=-16384";
             await map.ExecuteNonQueryAsync(token);return db;
         }
         catch{db.Dispose();throw;}
@@ -154,13 +156,16 @@ public sealed partial class SqliteStateStore
             if(blob.Length!=checked(prefix+value.Utf8.Length))throw new LocalEntryLeaseException();
             token.ThrowIfCancellationRequested();blob.Position=prefix;blob.Write(value.Utf8);
         }
-        // Blob IO preserves the TEXT storage class but does not run SQL CHECK.
-        // Apply that same native JSON validation before the existing full-byte
-        // readback and prepared COMMIT; malformed content cannot be published.
+        // Blob IO preserves the TEXT storage class but does not run SQL CHECK. The prefix is the already validated
+        // history without its closing brace, so only the appended part needs the native JSON check. Checking the
+        // whole text again made every kill slower as a character's history grew.
         using var valid=db.StoreCommand();valid.Transaction=transaction;
-        valid.CommandText="SELECT typeof(receipts_json)='text' AND json_valid(receipts_json) FROM local_character_receipts WHERE character_id=$id";
+        valid.CommandText="SELECT (SELECT typeof(receipts_json) FROM local_character_receipts WHERE character_id=$id)='text' AND json_valid($json)";
+        byte[] appended=value.Utf8;
+        valid.Parameters.AddWithValue("$json",appended[0]==(byte)','?"{"+Encoding.UTF8.GetString(appended,1,appended.Length-1)
+            :"{"+Encoding.UTF8.GetString(appended));
         valid.Parameters.AddWithValue("$id",character);token.ThrowIfCancellationRequested();
-        if(Convert.ToInt64(valid.ExecuteScalar())!=1)throw new InvalidDataException("Stored receipt history is not valid JSON text");
+        if(valid.ExecuteScalar() is not 1L)throw new InvalidDataException("Stored receipt history is not valid JSON text");
         return true;
     }
 
@@ -237,7 +242,6 @@ public sealed partial class SqliteStateStore
             _receiptJsonOrder.Remove(node);_receiptJsonOrder.AddFirst(node);return node.Value.Memo;
         }
     }
-    private void ForgetReceiptJson(long character){lock(_receiptJsonGate)RemoveReceiptJson(character);}
     private void ClearReceiptJson(){lock(_receiptJsonGate){_receiptJson.Clear();_receiptJsonOrder.Clear();_receiptJsonBytes=0;}}
     private void RemoveReceiptJson(long character)
     {

@@ -15,12 +15,16 @@ public sealed partial class SqliteStateStore
 internal class StoreConnection(string connectionString,SemaphoreSlim writeQueue):SqliteConnection(connectionString)
 {
     private static readonly TimeSpan QueueTimeout=TimeSpan.FromSeconds(10);
+    // The provider's pool marks a connection active before recording its owner, and clears the owner before the mark.
+    // Another Open that needs a new connection in between reclaims it as leaked, and two players then share one
+    // transaction. Taking and returning connections one at a time closes both windows.
+    private static readonly object PoolGate=new();
     private int _reserved;
 
     public override void Open()
     {
         if(State==ConnectionState.Open)return;
-        base.Open();
+        lock(PoolGate)base.Open();
         // A closing WAL connection briefly takes the file lock, which can collide with the next writer's BEGIN.
         // SQLite's own handler retries within milliseconds; the provider alone would sleep 150 ms per collision.
         using var command=CreateCommand();command.CommandText="PRAGMA busy_timeout=1000";command.ExecuteNonQuery();
@@ -41,6 +45,8 @@ internal class StoreConnection(string connectionString,SemaphoreSlim writeQueue)
         }
         return base.BeginTransaction(isolationLevel,deferred);
     }
+    public override void Close(){lock(PoolGate)base.Close();}
+    internal void ClearReused(){lock(PoolGate)ClearPool(this);}
     protected override void Dispose(bool disposing)
     {
         // Closing rolls back an unfinished transaction, so the next writer starts after the lock is free.

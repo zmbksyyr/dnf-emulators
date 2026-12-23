@@ -16,7 +16,7 @@ public interface ILocalGmWebValueStore
     ValueTask<IPreparedLocalAssetsWrite> PrepareWebTargetAsync(LocalGmWebTarget? target,LocalAccountSnapshot account,
         LocalAssetsSnapshot assets,LocalCharacter character,LocalAssetsSnapshot next,CancellationToken token);
     ValueTask<IPreparedLocalAssetsWrite> PrepareWebItemsAsync(LocalGmWebTarget? target,LocalAccountSnapshot account,
-        LocalAssetsSnapshot assets,LocalAssetsSnapshot next,LocalGmItemCommand operation,CancellationToken token);
+        LocalAssetsSnapshot assets,LocalCharacter character,LocalAssetsSnapshot next,LocalGmItemCommand operation,CancellationToken token);
     ValueTask<IPreparedLocalAssetsWrite> PrepareWebCargoAsync(LocalGmWebTarget? target,LocalAccountSnapshot account,
         LocalAssetsSnapshot assets,LocalAssetsSnapshot next,LocalGmCargoCommand operation,CancellationToken token);
 }
@@ -111,7 +111,8 @@ internal static class LocalGmWebValues
                         var shared=current with {Cera=updated.Cera,AccountRevision=updated.AssetRevision,
                             Premium=updated.Premium,Exchange=updated.Exchange};
                         // 账号金库由全部角色共用，正在线的角色也要换上新内容。
-                        if(command.Intent is LocalGmCargoCommand&&result.Assets is {} edited)
+                        if(command.Intent is LocalGmCargoCommand or LocalGmItemCommand {Action:LocalGmItemAction.Manage}
+                            &&result.Assets is {} edited)
                             shared=LocalItemRules.WithItems(shared,LocalItemRules.All(shared).Where(row=>!Shared(row))
                                 .Concat(LocalItemRules.All(edited).Where(Shared))) with {LastMove=current.LastMove,
                                 AccountCargoCapacity=edited.AccountCargoCapacity,AccountCargoGold=edited.AccountCargoGold};

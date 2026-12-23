@@ -1,10 +1,10 @@
-/* Only the two delivery catalogues fill the workspace. The optional GM
+/* The two delivery catalogues and mail fill the workspace. The optional GM
    notice and log keep their own heights; the results take the remainder. */
-#detail:has(> #content:not([hidden]) > :is([data-panel=give],[data-panel=stackables]):not([hidden])) {
+#detail:has(> #content:not([hidden]) > :is([data-panel=give],[data-panel=stackables],[data-panel=mail]):not([hidden])) {
     display: flex;
     flex-direction: column;
 }
-#content:not([hidden]):has(> :is([data-panel=give],[data-panel=stackables]):not([hidden])) {
+#content:not([hidden]):has(> :is([data-panel=give],[data-panel=stackables],[data-panel=mail]):not([hidden])) {
     flex: 1 1 0;
     min-height: 0;
     container: gm-catalog / inline-size;
@@ -152,6 +152,33 @@
 }
 #content .gm-catalog-pager span, .gm-page-count { color: var(--text-muted); }
 
+/* 邮件沿用同一分页控件和高度监听。表内只保留水平滚动供窄窗口使用。 */
+#content > .mail-manager:not([hidden]) {
+    display: flex; flex-direction: column; min-height: 340px; height: 100%; gap: 7px;
+}
+#content .mail-manager :is(.mail-manager-heading,.mail-manager-toolbar,.mail-metrics,.mail-footnote) { margin: 0; }
+#content .mail-manager .mail-metrics > div { padding: 6px 12px; }
+#content .mail-manager .mail-metrics strong { font-size: 19px; }
+#content .mail-manager .mail-table-wrap { flex: 1; min-height: 120px; max-height: none; overflow: auto hidden; }
+#content .mail-manager-footer { padding: 0; gap: 6px 10px; }
+#content .mail-manager-footer .gm-catalog-footer { padding: 0; }
+#content .mail-manager .mail-table { min-width: 685px; width: 100%; border-collapse: collapse; table-layout: fixed; }
+#content .mail-table :is(th,td) { padding: 0 5px; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+#content .mail-table th { height: 34px; }
+#content .mail-table th:nth-child(1), #content .mail-table th:nth-child(2) { width: 44px; text-align: center; }
+#content .mail-table th:nth-child(4) { width: 15%; }
+#content .mail-table th:nth-child(5) { width: 158px; }
+#content .mail-table th:nth-child(6) { width: 90px; }
+#content .mail-table th:nth-child(7) { width: 65px; }
+#content .mail-table tbody tr { height: var(--row-height,60px); }
+#content .mail-table .mail-ordinal { color: var(--text-muted); font-variant-numeric: tabular-nums; }
+#content .mail-table td:nth-child(2) { text-align: center; }
+#content .mail-table .mail-attachment { min-width: 0; gap: 8px; }
+#content .mail-table .mail-attachment > div { min-width: 0; }
+#content .mail-table .mail-attachment :is(strong,small) { display: block; line-height: 20px; overflow: hidden; text-overflow: ellipsis; margin: 0; }
+#content .mail-table .mail-empty { padding: 8px; }
+#content .mail-table :is(.mail-id,.mail-date) { font-size: 13px; }
+#content .mail-table :is(.mail-id,.mail-date):hover { overflow: visible; position: relative; background: var(--surface-hover); }
 /* 地方不够时先让物品名放得下。 */
 @container gm-catalog (max-width: 960px) {
     .gm-stack-table :is(th,td):nth-child(2):not([colspan]) { display: none; }

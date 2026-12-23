@@ -38,6 +38,19 @@ internal static partial class GmNativeItems
 
     private static object EquipmentOptions(Store s)
     {
+        if(GmNativeCatalog.Get("equipment-options") is not {ValueKind:JsonValueKind.Array} rules||rules.GetArrayLength()==0)
+        {
+            // Native values remain useful even when the optional, version-specific option
+            // choices were not distributed. Never infer writable IDs from an existing roll.
+            return new {s.AccountId,s.CharacterId,s.Revision,editable=false,online=false,catalogMissing=true,
+                refusal="缺少同版 GmCatalog/equipment-options.json.gz，当前只读显示存档词条。强化、附魔等基础属性可到背包修改。",
+                items=ReadEquipment(s).Select(row=>new
+                {
+                    row.List,row.Slot,row.ItemId,row.Upgrade,amplifyType=row.Amplify,row.Locked,
+                    name=$"装备 #{row.ItemId}",locationLabel=(row.List==3?"穿戴":"背包")+$" · 第 {row.Slot} 格",
+                    savedOptions=new {row.Option,row.Pending,row.Material,row.Grades}
+                })};
+        }
         var catalog=EquipmentCatalog();
         var items=new List<JsonObject>();
         foreach(var row in ReadEquipment(s))

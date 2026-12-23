@@ -332,9 +332,9 @@ public static class LocalFateModule
                     var assets=context.Session.Snapshot.Get<LocalAssetsSnapshot>();
                     if(current?.Selected is {} && assets?.Current(current)==true)
                     {
-                        await LocalRevivalModule.ProjectionGate.WaitAsync(token);
+                        await LocalRevivalModule.ProjectionGate(context.Session).WaitAsync(token);
                         try{await ProjectAsync(context,packet.Sequence,current,assets,definition,token);}
-                        finally{LocalRevivalModule.ProjectionGate.Release();}
+                        finally{LocalRevivalModule.ProjectionGate(context.Session).Release();}
                     }
                 }
                 return result;
@@ -351,7 +351,7 @@ public static class LocalFateModule
                 var target=LocalFatePackets.IsNpcReturnSentinel(request)?request with
                     {Town=returnPoint.Town,Area=checked((byte)returnPoint.Area),X=returnPoint.X,
                         Y=returnPoint.Y,Direction=returnPoint.Direction}:request;
-                await LocalRevivalModule.ProjectionGate.WaitAsync(token);
+                await LocalRevivalModule.ProjectionGate(context.Session).WaitAsync(token);
                 try
                 {
                 var effect=await context.Session.SubmitAsync(new LocalTownChangeCommand(target.Town,target.Area,target.X,target.Y,
@@ -390,17 +390,17 @@ public static class LocalFateModule
                 foreach(var frame in frames)await context.SendAsync(frame,token);
                 return new("LocalFateTownChanged");
                 }
-                finally{LocalRevivalModule.ProjectionGate.Release();}
+                finally{LocalRevivalModule.ProjectionGate(context.Session).Release();}
             }
             SessionCommand command=auxiliary?new LocalFateAuxiliaryReportCommand(packet.Opcode,packet.Body.ToImmutableArray()):Parse(packet);
-            await LocalRevivalModule.ProjectionGate.WaitAsync(token);
+            await LocalRevivalModule.ProjectionGate(context.Session).WaitAsync(token);
             try
             {
                 var effect=await context.Session.SubmitAsync(command,token);
                 if(effect.Outcome is not LocalFateOutcome outcome)throw new ProtocolException("Activity owner returned an unexpected result");
                 return await SendAsync(packet,outcome,context,token);
             }
-            finally{LocalRevivalModule.ProjectionGate.Release();}
+            finally{LocalRevivalModule.ProjectionGate(context.Session).Release();}
         }
     }
     private static SessionCommand Parse(WirePacket packet)

@@ -75,7 +75,7 @@ public static class LocalDungeonCardArtifactRules
         var pending=new LocalSpecialAsset(Guid.Empty,artifact.Template,7,actual.Slot,expected.Attributes,expected.Core153,Artifact:expected.Artifact);
         if(actual.Template!=artifact.Template||actual.Location!=7||actual.Slot is <160 or >215||actual.InstanceId==Guid.Empty)
             throw new InvalidDataException("Artifact card grant does not match its frozen source");
-        if(actual.Artifact is not {} detail||detail.DetailId==Guid.Empty||!LocalSpecialReceiptRules.Matches([pending],grants))
+        if(actual.Artifact is not {} detail||detail.DetailId==Guid.Empty||!LocalSpecialReceiptRules.MatchesAcquisition(pending,grants))
             throw new InvalidDataException("Artifact card grant lost its complete core or detail");
     }
 }

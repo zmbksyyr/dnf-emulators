@@ -8,7 +8,7 @@ async function flushItemResources() {
     for (let start = 0; start < waiting.length; start += 200) {
         const part = waiting.slice(start, start + 200);
         try {
-            const reply = await fetch("/api/resources?ids=" + part.map(([id]) => id).join(","));
+            const reply = await fetch("/api/resources?ids=" + part.map(([id]) => id).join(",") + "&summary=1");
             if (!reply.ok) throw new Error("物品资源查询失败");
             const rows = await reply.json();
             for (const [id, wait] of part) wait.resolve(rows[id] ?? {kind:"unknown", detail:null});
@@ -51,7 +51,7 @@ function itemDisplay(id, resource) {
         set:detail.set, contents:detail.contents};
 }
 function createItemIcon(e,n){const t=document.createElement("span");t.className="gm-item-icon",t.dataset.itemId=e,t.tabIndex=0;const c=document.createElement("span");if(c.textContent=e===0?"金":"物",t.append(c),e<=0)return t;const o=document.createElement("img");return t.setAttribute("aria-label",`物品 ${e} 详情`),o.alt="",o.decoding="async",o.loading="lazy",o.onload=()=>{t.classList.add("loaded")},o.onerror=()=>{o.remove(),t.title=`物品 ${e} 暂无可用图标`},t.append(o),o.src=`/api/items/${e}/icon`,t}const itemDetailCache=new Map,itemTooltip=document.createElement("div");itemTooltip.className="gm-item-tooltip",itemTooltip.hidden=!0,itemTooltip.setAttribute("role","tooltip"),itemTooltip.id="gm-item-tooltip",itemTooltip.setAttribute("popover","manual"),document.body.append(itemTooltip);
-const itemHoverDelay = 2000;
+const itemHoverDelay = 1000;
 let hoveredIcon = null, tooltipSequence = 0, hoverTimer, tooltipHideTimer;
 function scheduleItemTooltip(icon) {
     if (!icon || icon === hoveredIcon) return;

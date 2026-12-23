@@ -6,10 +6,12 @@ namespace Serve100.Infrastructure.Resources;
 /// <summary>Host prepares on demand; Game reads immutable definitions without PVF I/O.</summary>
 public sealed class LocalGmApcCatalog(PvfResourceProvider provider)
 {
+    private readonly object _gate=new();
     private IReadOnlyDictionary<long,string>? _index;
     private ImmutableDictionary<uint,LocalGmApcDefinition> _prepared=ImmutableDictionary<uint,LocalGmApcDefinition>.Empty;
     public LocalGmApcDefinition? Get(uint code)=>_prepared.GetValueOrDefault(code);
-    public void Prepare(uint code)
+    public void Prepare(uint code){lock(_gate)PrepareCore(code);}
+    private void PrepareCore(uint code)
     {
         if(_prepared.ContainsKey(code))return;
         _index??=provider.ReadIndex("aicharacter",1024*1024).Entries;

@@ -22,7 +22,7 @@ public static class LocalFateBoxModule
         {
             if(inner is not null && !ActivityRequest(packet,context))return await inner.HandleAsync(packet,context,token);
             var request=LocalFateBoxPackets.Read(packet.Body);
-            await LocalRevivalModule.ProjectionGate.WaitAsync(token);
+            await LocalRevivalModule.ProjectionGate(context.Session).WaitAsync(token);
             try
             {
                 var effect=await context.Session.SubmitAsync(new LocalFateBoxCommand(packet.Sequence,request.Slot,request.Count,request.CompleteBody),token);
@@ -46,7 +46,7 @@ public static class LocalFateBoxModule
                 foreach(var frame in frames)await context.SendAsync(frame,token);
                 return new("LocalFateBox"+outcome.Status,outcome.Reason);
             }
-            finally{LocalRevivalModule.ProjectionGate.Release();}
+            finally{LocalRevivalModule.ProjectionGate(context.Session).Release();}
         }
         private bool ActivityRequest(WirePacket packet,RouteContext context)
         {

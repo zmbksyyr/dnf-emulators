@@ -46,9 +46,9 @@ public sealed class LocalDeathLifecycle(IConnectionLifecycle inner,ILocalOculusC
             {
                 if(reconnect?.Due(context.Session.Id)==true)
                 {
-                    await LocalRevivalModule.ProjectionGate.WaitAsync(token);
+                    await LocalRevivalModule.ProjectionGate(context.Session).WaitAsync(token);
                     try{await reconnect.PulseAsync(context,token);}
-                    finally{LocalRevivalModule.ProjectionGate.Release();}
+                    finally{LocalRevivalModule.ProjectionGate(context.Session).Release();}
                 }
                 var snapshot=context.Session.Snapshot;
                 if(snapshot.Get<LocalRaidState>() is {Finished:true,ValidOzma:true})
@@ -57,9 +57,9 @@ public sealed class LocalDeathLifecycle(IConnectionLifecycle inner,ILocalOculusC
                     &&(!raid.Finished||snapshot.Get<LocalDungeonState>() is {Gate:LocalOzmaGuide.Gate or LocalSirocoRun.Gate,DungeonCleared:true}))
                 {
                     // Keep N571/board bursts contiguous with dungeon loading and town recovery.
-                    await LocalRevivalModule.ProjectionGate.WaitAsync(token);
+                    await LocalRevivalModule.ProjectionGate(context.Session).WaitAsync(token);
                     try{await LocalRaidModule.PulseAsync(context,raid,token);}
-                    finally{LocalRevivalModule.ProjectionGate.Release();}
+                    finally{LocalRevivalModule.ProjectionGate(context.Session).Release();}
                     snapshot=context.Session.Snapshot;
                 }
                 var luckClock=snapshot.Get<LocalDungeonLuckClock>();
@@ -82,9 +82,9 @@ public sealed class LocalDeathLifecycle(IConnectionLifecycle inner,ILocalOculusC
                 bool cardDue=LocalDungeonSettlementRules.CardTimeoutDue(card,run,_time);
                 if(LocalLostLandSession.Current(snapshot) is {Due:true} island)
                 {
-                    await LocalRevivalModule.ProjectionGate.WaitAsync(token);
+                    await LocalRevivalModule.ProjectionGate(context.Session).WaitAsync(token);
                     try{await LocalLostLandModule.PulseAsync(context,island,token);}
-                    finally{LocalRevivalModule.ProjectionGate.Release();}
+                    finally{LocalRevivalModule.ProjectionGate(context.Session).Release();}
                 }
                 bool abaddonDue=LocalAbaddonMechanicsRules.Due(run,_time.GetTimestamp(),_time.TimestampFrequency);
                 bool spiritDue=run is {Definition.SpiritHeaven:not null,SpiritTimedOut:false,Phase:LocalDungeonPhase.Ready,SpiritLoadedAtTimestamp:>0}
@@ -102,12 +102,12 @@ public sealed class LocalDeathLifecycle(IConnectionLifecycle inner,ILocalOculusC
                 if(account is not null&&snapshot.Get<LocalBlackCrowState>() is {} crow
                     &&crow.Current(account,snapshot.Get<LocalChannelState>())&&crow.Expired(_time.GetUtcNow()))
                 {
-                    await LocalRevivalModule.ProjectionGate.WaitAsync(token);
+                    await LocalRevivalModule.ProjectionGate(context.Session).WaitAsync(token);
                     try{await LocalBlackCrowModule.PulseAsync(context,crow.ActiveRun,blackCrow?.Invoke(),token);}
-                    finally{LocalRevivalModule.ProjectionGate.Release();}
+                    finally{LocalRevivalModule.ProjectionGate(context.Session).Release();}
                 }
                 if(!deathTimed&&!ritualDue&&!countdownDue&&!cardDue&&!abaddonDue&&!spiritDue)continue;
-                await LocalRevivalModule.ProjectionGate.WaitAsync(token);
+                await LocalRevivalModule.ProjectionGate(context.Session).WaitAsync(token);
                 try
                 {
                     if(abaddonDue)
@@ -181,7 +181,7 @@ public sealed class LocalDeathLifecycle(IConnectionLifecycle inner,ILocalOculusC
                         }
                     }
                 }
-                finally{LocalRevivalModule.ProjectionGate.Release();}
+                finally{LocalRevivalModule.ProjectionGate(context.Session).Release();}
             }
         }
         catch(OperationCanceledException) { }

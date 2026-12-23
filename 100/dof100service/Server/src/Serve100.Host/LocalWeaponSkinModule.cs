@@ -23,9 +23,9 @@ public static class LocalWeaponSkinModule
         {
             var use=packet.Opcode==507?LocalQuestTicketPackets.Read(packet.Body):null;
             if(use is not null&&use.Action!=203)return await inner!.HandleAsync(packet,context,token);
-            await LocalRevivalModule.ProjectionGate.WaitAsync(token);
+            await LocalRevivalModule.ProjectionGate(context.Session).WaitAsync(token);
             try{return await Apply(packet,context,use,token);}
-            finally{LocalRevivalModule.ProjectionGate.Release();}
+            finally{LocalRevivalModule.ProjectionGate(context.Session).Release();}
         }
 
         private async ValueTask<RouteResult> Apply(WirePacket packet,RouteContext context,LocalQuestTicketDto? use,CancellationToken token)

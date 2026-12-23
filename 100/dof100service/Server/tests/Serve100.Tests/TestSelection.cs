@@ -74,7 +74,7 @@ internal static class TestSelection
             "FateExchangeResourceTests","FateExchangeStorageTests","FateExchangeTcpTests","FateHostTests","FateIntroductionTests",
             "FateProtocolTests","FateResourceTests","FateRewardBoxGameTests","FateRewardBoxResourceTests","FateRewardBoxTcpTests",
             "FateRulesTests","FateStorageTests","FateStoryCloseTests","WeaponQualificationTests"],
-        ["storage"]=["StoreWriteQueueTests","DatabaseMigrationTests","SqlitePathBoundaryTests","CommitDiagnosticTests","SharedBoundaryTests","RevivalMigrationTests"],
+        ["storage"]=["StoreWriteQueueTests","StoreConnectionReuseTests","DatabaseMigrationTests","SqlitePathBoundaryTests","CommitDiagnosticTests","SharedBoundaryTests","RevivalMigrationTests"],
         ["resources"]=["ResourceCacheTests","ResourceProfileTests","LocalTownResourceTests","DungeonDropResourceTests","InputPreflightTests"],
         ["logging"]=["DiagnosticsTests","ServerLoggingTests","DiagnosticHostFailureTests","BoundedLogRetentionTests","BoundedConsoleTests","CommitDiagnosticTests"],
         ["diagnostics"]=["DiagnosticLifecycleTests","DiagnosticsTests","ServerLoggingTests","DiagnosticHostFailureTests","BoundedLogRetentionTests","BoundedConsoleTests"],

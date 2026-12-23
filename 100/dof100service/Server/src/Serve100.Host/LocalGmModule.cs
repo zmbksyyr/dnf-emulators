@@ -34,7 +34,7 @@ public sealed class LocalGmModule(LocalGmPolicy policy,ILocalQuestCatalog quests
     private sealed class SerializedHandler(IFrameHandler inner):IFrameHandler
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
-        {await LocalRevivalModule.ProjectionGate.WaitAsync(token);try{return await inner.HandleAsync(packet,context,token);}finally{LocalRevivalModule.ProjectionGate.Release();}}
+        {await LocalRevivalModule.ProjectionGate(context.Session).WaitAsync(token);try{return await inner.HandleAsync(packet,context,token);}finally{LocalRevivalModule.ProjectionGate(context.Session).Release();}}
     }
     private sealed class Handler(LocalGmModule module):IFrameHandler
     {

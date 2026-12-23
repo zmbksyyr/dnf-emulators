@@ -12,24 +12,35 @@ public sealed partial class SqliteStateStore
     private readonly SemaphoreSlim _bootstrap=new(1,1);
     private volatile bool _ready;
 
-    private SqliteStateStore(string players,string serverRoot,ILocalAssetCarryPolicy? carry):this(players,carry)
+    // Set only for the running server: idle pooled handles keep the save file open until the shutdown checkpoint.
+    private readonly string? _reusedConnectionString;
+
+    private SqliteStateStore(string players,string serverRoot,ILocalAssetCarryPolicy? carry,bool reuseConnections):this(players,carry)
     {
         _playersRoot=Path.GetFullPath(serverRoot);
         _playersPath=Path.GetFullPath(players);
         _connectionString=new SqliteConnectionStringBuilder(_connectionString){Mode=SqliteOpenMode.ReadWrite}.ToString();
+        if(reuseConnections)
+            _reusedConnectionString=new SqliteConnectionStringBuilder(_connectionString){Pooling=true}.ToString();
     }
 
     private TimeProvider OnlineClock {get;init;}=TimeProvider.System;
-    public static SqliteStateStore OpenPlayers(string path,string serverRoot,ILocalAssetCarryPolicy? carryPolicy=null,TimeProvider? clock=null)
-        =>new(path,serverRoot,carryPolicy){OnlineClock=clock??TimeProvider.System};
+    public static SqliteStateStore OpenPlayers(string path,string serverRoot,ILocalAssetCarryPolicy? carryPolicy=null,TimeProvider? clock=null,
+        bool reuseConnections=false)=>new(path,serverRoot,carryPolicy,reuseConnections){OnlineClock=clock??TimeProvider.System};
 
     internal SqliteConnection NewStoreConnection()=>_playersRoot==null?new StoreConnection(_connectionString,_writeQueue):
+        new NativeStorageSql.PlayersConnection(_reusedConnectionString??_connectionString,_writeQueue);
+    // Reused connections carry the TEMP capture triggers. Editing, transfer, startup and checkpoint work
+    // ATTACHes files or rewrites whole tables, so it must not share them.
+    private SqliteConnection NewSeparateConnection()=>_playersRoot==null?NewStoreConnection():
         new NativeStorageSql.PlayersConnection(_connectionString,_writeQueue);
 
     public async Task CheckpointPlayersAsync(CancellationToken token)
     {
         if(_playersRoot==null||!_ready)return;
-        using var db=NewStoreConnection();
+        if(_reusedConnectionString!=null)
+            using(var pooled=(StoreConnection)NewStoreConnection())pooled.ClearReused();
+        using var db=NewSeparateConnection();
         await db.OpenAsync(token);
         await Checkpoint();
         // Only after the session writers have stopped. Dispose readers and end
@@ -62,6 +73,17 @@ public sealed partial class SqliteStateStore
         var sql=new Db(db,tx);
         if(sql.Value("SELECT 1 FROM s9a1_pending LIMIT 1")!=null)
             throw new InvalidDataException("原生表在服务运行期间被其他程序修改。请停服后重新打开存档。");
+        if(sql.Value("SELECT 1 FROM sqlite_temp_schema WHERE type='table' AND name='s9a1_dirty'")!=null)
+        {
+            // A reused connection keeps the triggers. Writes outside this method were captured too; start from nothing.
+            sql.Execute("""
+                DELETE FROM temp.s9a1_dirty;
+                DELETE FROM temp.s9a1_before_account;
+                DELETE FROM temp.s9a1_before_character;
+                DELETE FROM temp.s9a1_before_items;
+                """);
+            return;
+        }
         sql.Execute("CREATE TEMP TABLE s9a1_dirty(domain TEXT,id INTEGER,account TEXT,PRIMARY KEY(domain,id,account))");
         NativeSaveExport.InstallDelta(db,tx);
     }
@@ -88,7 +110,7 @@ public sealed partial class SqliteStateStore
             if(_ready)return;
             if(!File.Exists(_playersPath!))
                 await CreatePlayersAsync(_playersPath!,Path.Combine(Path.GetDirectoryName(_playersPath!)!,"next-local.db"),null,token);
-            using var db=NewStoreConnection();
+            using var db=NewSeparateConnection();
             await db.OpenAsync(token);
             using var tx=db.BeginTransaction();
             var sql=new Db(db,tx);

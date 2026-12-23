@@ -299,7 +299,7 @@ public static class LocalDungeonDropRules
             if(actual.Template!=artifact||actual.Location!=7||actual.Slot!=result.DestinationSlot
                 ||actual.Slot is <160 or >215||actual.Attributes.QualitySeed!=drop.Reward.QualitySeed
                 ||actual.Attributes.Durability!=drop.Reward.Durability||actual.Attributes.ExpiresAt is not null
-                ||actual.Attributes.Binding!=(artifact.InitialSealed?1:0)||!LocalSpecialReceiptRules.Matches([pending],receipt.SpecialGrants))
+                ||!LocalSpecialReceiptRules.MatchesAcquisition(pending,receipt.SpecialGrants))
                 throw new InvalidDataException("Artifact pickup receipt differs from its frozen ground source");
             return null;
         }

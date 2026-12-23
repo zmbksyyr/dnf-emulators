@@ -24,14 +24,16 @@ window.GmCatalogLayout = (() => {
             timer = setTimeout(changed, 120);
         }).observe(box);
     }
-    const boxOf = prefix => document.getElementById(prefix + "-results").closest(".inventory-table-wrap");
+    const tableOf = prefix => document.getElementById(prefix === "mail" ? "mail-records" : prefix + "-results").closest("table");
+    const boxOf = prefix => tableOf(prefix).closest(".inventory-table-wrap,.mail-table-wrap");
     // 物品列表一行一件，扣掉表头后能放几行就取几件。
     function size(prefix) {
-        const box = boxOf(prefix), table = document.getElementById(prefix + "-results").closest("table");
+        const box = boxOf(prefix), table = tableOf(prefix);
         const height = box.clientHeight - table.tHead.offsetHeight -
             [...box.children].reduce((sum, node) => sum + (node === table ? 0 : node.offsetHeight), 0);
-        const rows = Math.max(3, Math.floor(height / 50));
-        box.style.setProperty("--row-height", Math.max(50, Math.floor(height / rows)) + "px");
+        const minimum = prefix === "mail" ? 60 : 50;
+        const rows = Math.max(prefix === "mail" ? 1 : 3, Math.floor(height / minimum));
+        box.style.setProperty("--row-height", Math.max(minimum, Math.floor(height / rows)) + "px");
         return Math.min(200, rows);
     }
 
@@ -78,13 +80,13 @@ window.GmCatalogLayout = (() => {
         const byId = suffix => document.getElementById(prefix + "-" + suffix);
         const prev = byId("prev"), next = byId("next"), status = byId("page");
         const footer = status.parentElement;
-        const scroller = byId("results").closest(".inventory-table-wrap");
+        const scroller = boxOf(prefix);
         if (prefix === "stack") scroller.closest(".inventory-layout").after(footer);
         footer.classList.add("gm-catalog-footer");
 
         const form = document.createElement("form");
         form.className = "gm-catalog-pager";
-        const label = prefix === "item" ? "装备" : "物品";
+        const label = prefix === "item" ? "装备" : prefix === "mail" ? "邮件" : "物品";
         form.setAttribute("aria-label", label + "翻页");
         form.innerHTML = `
             <button type="button" class="gm-page-edge">首页</button>

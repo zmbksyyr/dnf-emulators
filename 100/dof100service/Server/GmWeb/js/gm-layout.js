@@ -60,7 +60,12 @@
     log.innerHTML = `
         <div class="gm-log-drag" role="separator" tabindex="0" aria-orientation="horizontal"
             aria-label="调整日志高度" title="拖动或用上下键调整日志高度"></div>
-        <div class="gm-log-head"><strong>操作日志</strong><button type="button" class="secondary">收起</button></div>
+        <div class="gm-log-head">
+            <strong>操作日志</strong>
+            <button type="button" class="secondary" id="gm-log-copy">复制</button>
+            <button type="button" class="secondary" id="gm-log-clear">清空</button>
+            <button type="button" class="secondary" id="gm-log-hide">隐藏</button>
+        </div>
         <ol id="gm-log-rows" role="log" aria-live="polite"></ol>`;
     const toggle = document.createElement("button");
     toggle.type = "button";
@@ -77,6 +82,8 @@
     function render() {
         const entries = window.GmOperationActivity.history();
         const last = entries[0];
+        log.querySelector("#gm-log-copy").disabled = !last;
+        log.querySelector("#gm-log-clear").disabled = !entries.some(entry => entry.state !== "pending");
         toggle.dataset.state = last?.state || "";
         toggle.title = last ? "最近一次：" + [time(last), last.target, last.title, labels[last.state], last.message].join(" · ") : "还没有操作记录";
         const list = document.createDocumentFragment();
@@ -95,9 +102,9 @@
         rows.replaceChildren(list);
         resize();
     }
-    // 默认完全收起，点顶栏“操作日志”在页面底部展开。
-    let closed = pref("showLog") !== "1";
-    let height = Number(pref("logHeight")) || 190;
+    // 默认可见，用户手动隐藏后才记住偏好。空日志也给主面板留出空间。
+    let closed = pref("showLog") === "0";
+    let height = Number(pref("logHeight")) || Math.min(155, Math.round(innerHeight * .17));
     const limit = () => Math.max(76, Math.floor(innerHeight * 0.45));
     function resize() {
         const size = Math.max(76, Math.min(height, limit()));
@@ -108,7 +115,11 @@
         log.hidden = closed;
         toggle.setAttribute("aria-expanded", String(!closed));
     }
-    toggle.onclick = log.querySelector("button").onclick = () => {
+    log.querySelector("#gm-log-copy").onclick = () => window.GmTargets.copy(
+        window.GmOperationActivity.history().map(entry =>
+            [time(entry), labels[entry.state], entry.target, entry.title, entry.message].join("\t")).join("\n"), "操作日志");
+    log.querySelector("#gm-log-clear").onclick = () => window.GmOperationActivity.clear();
+    toggle.onclick = log.querySelector("#gm-log-hide").onclick = () => {
         closed = !closed;
         remember("showLog", closed ? "0" : "1");
         resize();

@@ -19,7 +19,7 @@ internal static partial class DungeonDropTests
         await f.Commit(command);var item=f.Account.Selected!.Gameplay.SpecialAssets.Items.Single();
         Check.True(item.InstanceId!=Guid.Empty&&item.Artifact!.DetailId!=Guid.Empty&&item.InstanceId!=item.Artifact.DetailId);
         Check.Equal((byte)7,item.Location);Check.Equal((ushort)160,item.Slot);Check.Equal(123456789U,item.Attributes.QualitySeed);
-        Check.Equal((byte)1,item.Attributes.Binding);Check.True(f.Assets.Items.IsEmpty&&f.Assets.Weapons.IsEmpty);
+        Check.Equal((byte)0,item.Attributes.Binding);Check.Equal((byte)0,item.Core153[13]);Check.True(f.Assets.Items.IsEmpty&&f.Assets.Weapons.IsEmpty);
         string key=LocalDungeonDropRules.PickupKey(f.Run,f.Run.Room!,drop.ObjectKey);
         Check.True(LocalSpecialAssetsRules.Same(item,f.Assets.Receipts[key].SpecialGrants.Single()));
         Check.True(f.Assets.Receipts[key].Grants.IsEmpty);
@@ -41,6 +41,26 @@ internal static partial class DungeonDropTests
         Check.Throws<InvalidDataException>(()=>LocalDungeonDropRules.ValidateReward(ArtifactReward with {Gold=1}));
         Check.Throws<InvalidDataException>(()=>LocalDungeonDropRules.ValidateReward(ArtifactReward with {StackCount=2}));
         Check.Throws<InvalidDataException>(()=>LocalDungeonDropRules.ValidateReward(ArtifactReward with {Artifact=ArtifactReward.Artifact! with {DailyDeletion=true}}));
+    }
+    private static Task ArtifactReceiptSeals()
+    {
+        foreach(bool sealedItem in new[]{false,true})
+        {
+            var template=ArtifactReward.Artifact! with {InitialSealed=sealedItem};
+            var reward=new LocalDungeonCardRewardPlan(LocalDungeonCardArtifactRules.FreePolicy,new('B',64),17,[]){Artifact=new(template,123456789)};
+            var profile=LocalSpecialAssetsRules.PlanGrant(LocalGameplayProfile.Empty,
+                [LocalGiftSpecialRewards.Artifact(template,DateTimeOffset.UnixEpoch,123456789)]);
+            var row=profile.MaterializeSpecialAssets(Guid.NewGuid,()=>1U).SpecialAssets.Items.Single();
+            Check.Equal((byte)0,row.Attributes.Binding);
+            LocalDungeonCardArtifactRules.ValidateReceipt(reward,[row]);
+            var bound=row with {Attributes=row.Attributes with {Binding=1},Core153=row.Core153.SetItem(13,(byte)1)};
+            // 旧回执保留的封装标记仍有效；本来就不封装的装备不能凭空带上封装。
+            if(sealedItem)LocalDungeonCardArtifactRules.ValidateReceipt(reward,[bound]);
+            else Check.Throws<InvalidDataException>(()=>LocalDungeonCardArtifactRules.ValidateReceipt(reward,[bound]));
+            var other=row with {Attributes=row.Attributes with {QualitySeed=123456788}};
+            Check.Throws<InvalidDataException>(()=>LocalDungeonCardArtifactRules.ValidateReceipt(reward,[other]));
+        }
+        return Task.CompletedTask;
     }
     private static async Task ArtifactUnknownCommit()
     {

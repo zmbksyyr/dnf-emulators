@@ -92,18 +92,26 @@ public sealed partial class SqliteStateStore
             if(await command.ExecuteNonQueryAsync(token)!=1)throw new LocalEntryLeaseException();
         }
         using var validate=db.StoreCommand();validate.Transaction=tx;
+        // This save only writes the current account, so check its rows alone: a full scan grows with every registered player.
+        // instance_id is UNIQUE per table; the indexed lookups still find a copy that any account holds in another table.
+        BindAccount(validate);
         validate.CommandText="""
-            SELECT (SELECT COUNT(*) FROM local_weapon_assets WHERE location=255)+(SELECT COUNT(*) FROM local_item_assets WHERE location=255)
+            SELECT (SELECT COUNT(*) FROM local_weapon_assets WHERE account=$account AND location=255)
+                +(SELECT COUNT(*) FROM local_item_assets WHERE account=$account AND location=255)
+                +(SELECT COUNT(*) FROM local_weapon_assets w WHERE w.account=$account AND (
+                    EXISTS(SELECT 1 FROM local_item_assets i WHERE i.instance_id=w.instance_id)
+                    OR EXISTS(SELECT 1 FROM local_shared_material_assets s WHERE s.instance_id=w.instance_id)))
+                +(SELECT COUNT(*) FROM local_item_assets i WHERE i.account=$account AND (
+                    EXISTS(SELECT 1 FROM local_weapon_assets w WHERE w.instance_id=i.instance_id)
+                    OR EXISTS(SELECT 1 FROM local_shared_material_assets s WHERE s.instance_id=i.instance_id)))
+                +(SELECT COUNT(*) FROM local_shared_material_assets s WHERE s.account=$account AND (
+                    EXISTS(SELECT 1 FROM local_weapon_assets w WHERE w.instance_id=s.instance_id)
+                    OR EXISTS(SELECT 1 FROM local_item_assets i WHERE i.instance_id=s.instance_id)))
                 +(SELECT COUNT(*) FROM (
-                    SELECT instance_id FROM (
-                        SELECT instance_id FROM local_weapon_assets UNION ALL SELECT instance_id FROM local_item_assets
-                        UNION ALL SELECT instance_id FROM local_shared_material_assets)
-                    GROUP BY instance_id HAVING COUNT(*)>1))
-                +(SELECT COUNT(*) FROM (
-                    SELECT account,location,slot,COUNT(*) AS count FROM (
-                        SELECT account,location,slot FROM local_weapon_assets WHERE location=12
-                        UNION ALL SELECT account,location,slot FROM local_item_assets WHERE location IN (12,44,45))
-                    GROUP BY account,location,slot HAVING count>1));
+                    SELECT location,slot,COUNT(*) AS count FROM (
+                        SELECT location,slot FROM local_weapon_assets WHERE account=$account AND location=12
+                        UNION ALL SELECT location,slot FROM local_item_assets WHERE account=$account AND location IN (12,44,45))
+                    GROUP BY location,slot HAVING count>1));
             """;
         if(Convert.ToInt64(await validate.ExecuteScalarAsync(token))!=0)throw new InvalidDataException("Stored asset UID/container uniqueness or stage completion failed");
         RemoveInactiveNativeProtection(db,tx,next);
