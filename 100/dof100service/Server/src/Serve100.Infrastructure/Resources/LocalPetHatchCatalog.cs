@@ -21,7 +21,7 @@ public sealed class LocalPetHatchCatalog : ILocalPetHatchCatalog
             foreach(uint id in roots.Distinct())
             {
                 if(_attempted.Contains(id))continue;
-                if(_attempted.Count>=32768)throw new InvalidDataException("Pet hatch roots exceed the explicit catalog budget");
+                if(_attempted.Count>=262144)throw new InvalidDataException("Pet hatch roots exceed the explicit catalog budget");
                 _attempted.Add(id);string? path=_resources.OptionalIndex("equipment").GetValueOrDefault((long)id);if(path is null)continue;
                 try
                 {

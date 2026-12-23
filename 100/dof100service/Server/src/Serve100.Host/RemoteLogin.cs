@@ -92,6 +92,18 @@ public sealed class RemoteAccounts
             var registered=Register(account,password);
             if(registered!=Result.Ok)return Login(account,password,address,autoRegister:false);
         }
+        else if(iterations==0)
+        {
+            // A21 迁入账号：存的是 A21 客户端提交的 32 位 MD5 十六进制（转成 16 字节，iterations=0）。
+            // 验证通过后立刻用同一明文升级为当前 PBKDF2 行；A21 源库不参与。
+            if(hash.Length!=16||!CryptographicOperations.FixedTimeEquals(hash,MD5.HashData(Encoding.UTF8.GetBytes(password))))
+                return (Result.WrongPassword,null,default);
+            byte[] migratedSalt=RandomNumberGenerator.GetBytes(16);
+            using var mdb=Open();using var mc=mdb.CreateCommand();
+            mc.CommandText="UPDATE remote_accounts SET salt=$s,hash=$h,iterations=$i WHERE account=$a AND iterations=0";
+            mc.Parameters.AddWithValue("$s",migratedSalt);mc.Parameters.AddWithValue("$h",Hash(password,migratedSalt,Iterations));
+            mc.Parameters.AddWithValue("$i",Iterations);mc.Parameters.AddWithValue("$a",account);mc.ExecuteNonQuery();
+        }
         else if(!CryptographicOperations.FixedTimeEquals(hash,Hash(password,salt!,iterations)))return (Result.WrongPassword,null,default);
         using(var db=Open())using(var c=db.CreateCommand())
         {

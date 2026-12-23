@@ -576,6 +576,8 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                         activeQuests:state.Selected!.Gameplay.Quests.Active.OrderBy(q=>q.Key)
                             .Select(q=>(q.Key,q.Value.Remaining.IsDefaultOrEmpty?0u:q.Value.Remaining[0])).ToArray(),
                         wulingChannel:context.ChannelId==LocalChannelCatalog.WulingId));
+                    foreach(var titleBookBody in LocalTitleBookPackets.Build(checked((int)state.Selected!.Id)))
+                        await Notice(LocalTitleBookPackets.NotificationOpcode,titleBookBody);
                     // 首登模式选角后不发 0/1378；再登模式发 0/1378=等级U32。
                     if(!Serve100.Protocol.Native.NativeGameCodec.Enabled||!NativeFinishedModule.FirstLoginMode)await Notice(1378,LocalEntryPackets.Level(selected));
                     await ClearWorld();break;

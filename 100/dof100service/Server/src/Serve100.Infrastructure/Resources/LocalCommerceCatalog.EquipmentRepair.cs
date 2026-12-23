@@ -71,6 +71,24 @@ public sealed partial class LocalCommerceCatalog
                 return found.Length==1?found[0].Value.Trim():"";
             }
             string priceText=Unique("repair price"),gradeText=Unique("grade"),durabilityText=Unique("durability");
+            LocalEquipmentRepairGrowth? growth=null;
+            // 成长装备把修理价写成 [level linear ability] 里的“低 高”，段首两个数是等级区间。
+            if(!int.TryParse(priceText,NumberStyles.None,CultureInfo.InvariantCulture,out _)
+                && CommerceResourceTexts.Block(text,"level linear ability") is {Length:>0} linear)
+            {
+                int[] Pair(string value)
+                {
+                    var parts=value.Split((char[]?)null,StringSplitOptions.RemoveEmptyEntries);
+                    return parts.Length==2&&int.TryParse(parts[0],NumberStyles.None,CultureInfo.InvariantCulture,out int a)
+                        &&int.TryParse(parts[1],NumberStyles.None,CultureInfo.InvariantCulture,out int b)?[a,b]:[];
+                }
+                int[] Field(string name)=>Pair(System.Text.RegularExpressions.Regex.Match(linear,@"(?ms)^\["+name+@"\]([^\[]*)").Groups[1].Value);
+                if(Pair(linear.Split('[')[0]) is [var low,var high]&&high>low&&Field("repair price") is [var cheap,var full]&&Field("grade") is [var first,var last])
+                {
+                    growth=new(low,high,first,cheap);
+                    priceText=full.ToString(CultureInfo.InvariantCulture);gradeText=last.ToString(CultureInfo.InvariantCulture);
+                }
+            }
             if(!int.TryParse(priceText,NumberStyles.None,CultureInfo.InvariantCulture,out int price)
                 || !int.TryParse(gradeText,NumberStyles.None,CultureInfo.InvariantCulture,out int grade)
                 || !ushort.TryParse(durabilityText,NumberStyles.None,CultureInfo.InvariantCulture,out ushort durability))return null;
@@ -92,7 +110,7 @@ public sealed partial class LocalCommerceCatalog
                 }
                 _craftedRepair=UnitRates("etc/upgrade.etc")&&UnitRates("etc/amplifyupgrade.etc");_craftedRepairPrepared=true;
             }
-            var definition=new LocalEquipmentRepairDefinition(id,_resources.Hash(path),grade,price,durability,rate){SupportsCrafted=_craftedRepair};
+            var definition=new LocalEquipmentRepairDefinition(id,_resources.Hash(path),grade,price,durability,rate){SupportsCrafted=_craftedRepair,Growth=growth};
             _=LocalEquipmentRepairRules.Cost(definition,0);
             return definition;
         }

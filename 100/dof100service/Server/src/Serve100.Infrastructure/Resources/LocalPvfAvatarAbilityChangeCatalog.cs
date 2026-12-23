@@ -35,7 +35,7 @@ public sealed class LocalPvfAvatarAbilityChangeCatalog : ILocalAvatarAbilityChan
             {
                 if(id is 0 or uint.MaxValue)throw new InvalidDataException("Avatar ability preparation root is invalid");
                 if(attempted.Contains(id))continue;
-                if(attempted.Count>=32768)throw new InvalidDataException("Avatar ability preparation exceeds explicit root budget");
+                if(attempted.Count>=262144)throw new InvalidDataException("Avatar ability preparation exceeds explicit root budget");
                 attempted.Add(id);
                 if(_resources.OptionalIndex("stackable").GetValueOrDefault((long)id) is {} source)
                 {

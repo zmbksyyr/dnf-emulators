@@ -11,7 +11,18 @@ public sealed record LocalEquipmentRepairDefinition(uint TemplateId,string Resou
     ushort MaximumDurability,float CostRate)
 {
     public bool SupportsCrafted {get;init;}
+    /// <summary>传承等成长装备：品级和修理价随角色等级从 Growth 线性涨到主字段的值。</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public LocalEquipmentRepairGrowth? Growth {get;init;}
+    public LocalEquipmentRepairDefinition At(int level)
+    {
+        if(Growth is not {} g)return this;
+        int Value(int low,int high)=>level>=g.MaximumLevel?high:level<=g.MinimumLevel?low
+            :checked((int)(low+(long)(high-low)*(level-g.MinimumLevel)/(g.MaximumLevel-g.MinimumLevel)));
+        return this with {Grade=Value(g.Grade,Grade),RepairPrice=Value(g.RepairPrice,RepairPrice),Growth=null};
+    }
 }
+public sealed record LocalEquipmentRepairGrowth(int MinimumLevel,int MaximumLevel,int Grade,int RepairPrice);
 public sealed record LocalEquipmentRepairLine(Guid InstanceId,ushort PreviousDurability,LocalEquipmentRepairDefinition Definition);
 public sealed record LocalRepairToolSource(Guid InstanceId,uint TemplateId,Guid RunId,uint Dungeon);
 public sealed record LocalDungeonRepairSource(Guid RunId,uint Dungeon,ushort Mode,string AdmissionHash,string SceneHash,
@@ -71,11 +82,11 @@ public static class LocalEquipmentRepairRules
     }
     private static void RequireSource(LocalItemAsset row,LocalAssetsSnapshot assets)
     {
+        // 修理只改耐久，其余字段由事务逐项核对不变，所以不再检查附魔、增幅、加锁等“形状”。
+        // A21 迁移来的装备附魔只写在属性里、原始字节为 0，按形状检查会全部修不了。
         if(row.Template.Kind==LocalItemKind.Stackable || row.Location is not (0 or 3)
-            || row.Location==0 && row.Slot>LocalItemRules.BagLastSlot(row,assets)
-            || row.Attributes.Locked || row.Attributes.ExpiresAt is not null
-            || !Ordinary(row) && !LocalEquipmentCraftRules.RepairableMythology(row))
-            throw new InvalidDataException("Equipment repair requires an ordinary unmodified unlocked equipment instance");
+            || row.Location==0 && row.Slot>LocalItemRules.BagLastSlot(row,assets))
+            throw new InvalidDataException("Equipment repair requires worn or bag equipment");
     }
     public static LocalAssetsSnapshot Plan(LocalAccountSnapshot account,LocalAssetsSnapshot before,LocalEquipmentRepairCommand request,
         ILocalCommerceCatalog catalog)
@@ -89,6 +100,8 @@ public static class LocalEquipmentRepairRules
         var lines=ImmutableArray.CreateBuilder<LocalEquipmentRepairLine>();long total=0;
         foreach(var row in candidates.Where(row=>row.Attributes.Durability<row.Template.MaximumDurability))
         {
+            // 全部修理时，资源没有修理价的装备跳过，不连累其他装备。
+            if(request.Slot==ushort.MaxValue && catalog.FindRepair(row.Template.TemplateId) is null)continue;
             RequireSource(row,before);
             var definition=catalog.FindRepair(row.Template.TemplateId)??throw new InvalidDataException("Equipment repair definition is unavailable");
             if(!Ordinary(row) && !definition.SupportsCrafted)
@@ -96,7 +109,7 @@ public static class LocalEquipmentRepairRules
             if(definition.TemplateId!=row.Template.TemplateId || definition.ResourceHash!=row.Template.ResourceHash
                 || definition.MaximumDurability!=row.Template.MaximumDurability)
                 throw new InvalidDataException("Equipment repair resource differs from the saved instance");
-            if(tool is null)total=checked(total+Cost(definition,row.Attributes.Durability));
+            if(tool is null)total=checked(total+Cost(definition.At(account.Selected!.Level),row.Attributes.Durability));
             lines.Add(new(row.InstanceId,row.Attributes.Durability,definition));
         }
         if(total>before.Gold)throw new InvalidDataException("Insufficient gold for equipment repair");
@@ -151,7 +164,8 @@ public static class LocalEquipmentRepairRules
             throw new InvalidDataException("Equipment repair receipt targets are invalid");
         var previous=LocalItemRules.All(before).ToDictionary(row=>row.InstanceId);var actual=LocalItemRules.All(next).ToDictionary(row=>row.InstanceId);
         if(input.Request.Slot==ushort.MaxValue && !previous.Values.Where(row=>row.Location is 0 or 3
-                && row.Template.Kind!=LocalItemKind.Stackable && row.Attributes.Durability<row.Template.MaximumDurability)
+                && row.Template.Kind!=LocalItemKind.Stackable && row.Attributes.Durability<row.Template.MaximumDurability
+                && catalog.FindRepair(row.Template.TemplateId) is not null)
                 .Select(row=>row.InstanceId).ToHashSet().SetEquals(input.Items.Select(line=>line.InstanceId)))
             throw new InvalidDataException("Full equipment repair must cover the entire damaged inventory and worn set");
         long total=0;
@@ -171,7 +185,7 @@ public static class LocalEquipmentRepairRules
                 || !LocalItemRules.Same(old,row with {Attributes=row.Attributes with {Durability=old.Attributes.Durability}})
                 || row.Attributes.Durability!=old.Template.MaximumDurability)
                 throw new InvalidDataException("Equipment repair changed an unrelated instance field");
-            if(tool is null)total=checked(total+Cost(line.Definition,line.PreviousDurability));
+            if(tool is null)total=checked(total+Cost(line.Definition.At(account.Selected!.Level),line.PreviousDurability));
         }
         var restored=LocalItemRules.WithItems(next,actual.Values.Select(row=>previous.TryGetValue(row.InstanceId,out var old)
             ?row with {Attributes=row.Attributes with {Durability=old.Attributes.Durability}}:row)) with

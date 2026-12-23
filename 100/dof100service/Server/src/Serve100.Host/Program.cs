@@ -136,6 +136,7 @@ public static class Program
             }
             string database=GameDatabase(effective.OwnedRuntimePath("Storage:Database"),gameplay.LocalAccountEnabled),
                 diagnostics=effective.OwnedRuntimePath("Diagnostics:Frames"),stop=effective.OwnedRuntimePath("Lifecycle:StopFile");
+            LocalTitleBookPackets.DatabasePath=database;
             using var access=LockPlayers(database);
             NativeClientViewFlags.Path=Path.Combine(Path.GetDirectoryName(database)!,"client-view-flags.json");
             string? testDatabase=testModules.CounterEnabled ? effective.OwnedRuntimePath("Storage:TestDatabase") : null;

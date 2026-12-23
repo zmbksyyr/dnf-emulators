@@ -8,7 +8,8 @@ namespace Serve100.Infrastructure.Resources;
 /// <summary>Explicit, bounded dye/target roots; request handlers only read frozen definitions.</summary>
 public sealed class LocalAvatarDyeCatalog : ILocalAvatarDyeCatalog
 {
-    private const int MaximumRoots=32768;
+    // A21 迁移后玩家持有模板数增加（~4k），原 32768 根预算会在启动预热时溢出导致无法开服。
+    private const int MaximumRoots=262144;
     private readonly CommerceResourceTexts _resources;
     private readonly object _prepareGate=new();
     private HashSet<uint> _attempted=[];

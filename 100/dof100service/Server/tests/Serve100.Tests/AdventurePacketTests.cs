@@ -187,8 +187,15 @@ internal static class AdventurePacketTests
         }
         foreach(var invalid in new[]{candidate with {Level=0},candidate with {Level=101},candidate with {Job=16},
             candidate with {Grow=16}})
-            Check.Throws<ProtocolException>(()=>LocalAdventureExpeditionPackets.Info(attributes,[invalid]));
+        Check.Throws<ProtocolException>(()=>LocalAdventureExpeditionPackets.Info(attributes,[invalid]));
         Check.Throws<ProtocolException>(()=>LocalAdventureExpeditionPackets.Info(attributes[..5],[]));
+        // A whole account of level-100 characters is now the normal case after
+        // bulk promotion. 100 maximum-length names must fit the response budget.
+        var full=Enumerable.Range(0,LocalAdventureExpeditionPackets.MaximumCandidates)
+            .Select(_=>candidate with {Name=new string('月',15)}).ToArray();
+        var many=LocalAdventureExpeditionPackets.Info(attributes,full);
+        Check.Equal((ushort)100,(ushort)(many[13]|many[14]<<8));
+        Check.True(many.Length>256);
         return Task.CompletedTask;
     }
 }

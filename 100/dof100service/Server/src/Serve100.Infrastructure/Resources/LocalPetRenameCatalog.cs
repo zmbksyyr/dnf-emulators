@@ -23,7 +23,7 @@ public sealed class LocalPetRenameCatalog : ILocalPetRenameCatalog
         while(pending.TryDequeue(out uint id))
         {
             if(!seen.Add(id))continue;
-            if(seen.Count>32768)throw new InvalidDataException("Pet rename roots exceed the preparation budget");
+            if(seen.Count>262144)throw new InvalidDataException("Pet rename roots exceed the preparation budget");
             if(_resources.TryResolve("equipment",id) is not {} path)continue;
             try
             {

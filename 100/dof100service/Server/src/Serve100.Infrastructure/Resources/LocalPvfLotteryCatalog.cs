@@ -47,7 +47,7 @@ public sealed class LocalPvfLotteryCatalog:ILocalLotteryCatalog
                 var script=new GiftResourceScript(_resources.Text(path));
                 bool gold=script.Fields.Any(f=>f.Name=="stackable type"&&f.Value=="`[upgradable legacy]` 0");
                 if(!gold&&!script.Fields.Any(f=>f.Name=="stackable type"&&f.Value=="`[upgradable legacy]` 1"))continue;
-                if(_prepared.Count>=32768)throw new InvalidDataException("Lottery source preparation exceeds its bounded root snapshot");
+                if(_prepared.Count>=262144)throw new InvalidDataException("Lottery source preparation exceeds its bounded root snapshot");
                 _prepared.Add(id);
                 if(gold)
                 {
