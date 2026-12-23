@@ -976,6 +976,36 @@ Pass("six sirocco patterns, replay, 12 raid facts, parent delivery");
     for(int j=0;j<2;j++)await Op(1949,[..new byte[13],..Words(3),0,0]);
     Check(Count(490024939)==1,"tiger final once");
     var oldStatus=db.GetSeason(s.Account).Revision;
+    db.SetAdventureGroup(s.Account,"新手测试团");
+    var originalPhase=s.Phase; var originalDungeon=s.DungeonId;
+    async Task VerifyTutorialReply(ushort cmd,byte[] data,bool expected){
+        await Op(cmd,data);
+        var buf=((MemoryStream)s.Stream).ToArray();
+        var replies=0;bool roster=false;
+        for(int off=0;off<buf.Length;){
+            var size=BitConverter.ToInt32(buf,off+3);
+            Check(size>16 && size<=buf.Length-off,"valid tutorial reply");
+            var id=BitConverter.ToUInt16(buf,off+1);
+            if(buf[off]==0 && id==1880)roster=true;
+            if(buf[off]==1 && id==cmd){replies++;Check(buf[off+16]==(expected?1:0),"tutorial status "+cmd);}
+            off+=size;
+        }
+        Check(replies==1 && (cmd!=1800||roster==expected),"tutorial reply count "+cmd);
+    }
+    foreach(var tutorial in new uint[]{10005,100002457})
+    foreach(var phase in new[]{"DungeonSelect","Dungeon"}){
+        s.Phase=phase;s.DungeonId=tutorial;
+        await VerifyTutorialReply(1800,[0],true);
+        await VerifyTutorialReply(1800,[1],false);
+        await VerifyTutorialReply(1801,[0],false);
+        await VerifyTutorialReply(1873,[..new byte[13],..Words(4,0,0)],true);
+        await VerifyTutorialReply(1873,[..new byte[13],..Words(1,2,0)],false);
+    }
+    s.DungeonId=100000151;
+    await VerifyTutorialReply(1800,[0],false);
+    await VerifyTutorialReply(1873,[..new byte[13],..Words(4,0,0)],false);
+    s.Phase=originalPhase;s.DungeonId=originalDungeon;
+    Pass("tutorial automatic roster and festival queries");
     await Op(1949,[..new byte[13],..Words(4),0,1]);
     await Op(1873,[..new byte[13],..Words(4,0,0)]);
     Check(db.GetSeason(s.Account).Revision==oldStatus,"real auto status requests never consume spare stamps");
