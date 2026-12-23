@@ -229,6 +229,12 @@ async Task Finish(uint id)
 
 if(args.Contains("--objectives")){await CheckObjectives();return;}
 foreach (var d in SeasonCatalog.Data.Dungeons) Check(Route(d).Count > 0, "layout " + d.Id);
+// 回归：所有非活动教程路由的副本都必须可进入（7115 曾因房间 53129/53130 未注册而恒被拒）。
+foreach (var route in TutorialCatalog.Routes.Where(r => !r.EventOnly))
+    Check(Packets.IsDungeonSupported(route.Dungeon), "tutorial dungeon " + route.Dungeon + " job " + route.Job);
+foreach (var room in TutorialCatalog.Find(7115)!.Rooms)
+    Check(Packets.IsMapDataReady(room.Id), "tutorial 7115 room " + room.Id);
+Pass("all tutorial dungeons enterable");
 foreach (var d in BladeSongDungeons.Layouts.Value)
 {
     foreach (var r in d.Rooms) Check(Packets.RoomAt(d.Id, r.X, r.Y).MapId == r.Id, "coord " + d.Id + " " + r.Id);

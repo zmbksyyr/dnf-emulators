@@ -12005,8 +12005,8 @@ if (buffSkill > 0)
 
 	// DIAG fix-minimap-boss28: find the boss room's (X, Y) for a dungeon by
 	// the StartMap room whose monster list contains a WireType-3 monster.
-	// Returns false when no boss room exists (e.g. tutorial 7115, whose
-	// rooms 53129/53130 are not in StartMapRooms; story/scene dungeons).
+	// Returns false when no boss room exists (story/scene dungeons).
+	// 教程 7115 的 53129/53130 现在由 LoadTutorialRooms 注入 StartMapRooms。
 	public static bool TryGetBossRoomCoords(uint dungeonId, out byte bossX, out byte bossY)
 	{
 		bossX = 0;
@@ -12673,7 +12673,7 @@ public static byte[] StartMap(uint mapId, uint seed, HashSet<uint>? excludeActor
 	// DIAG fix-boss-clear: number of monsters StartMap sends for this room.
 	public static int RoomMonsterCount(uint mapId)
 	{
-        if(TutorialCatalog.Map(mapId) is {} tutorial && !(mapId>=53127&&mapId<=53130))return tutorial.Enemies.Length;
+        if(TutorialCatalog.Map(mapId) is {} tutorial)return tutorial.Enemies.Length;
         if(ExtendedQuestRooms.Value.TryGetValue(mapId,out var extended))return extended.Enemies.Length;
         if(!StartMapRooms.ContainsKey(mapId)&&AutogenDungeons.TryGetRoom(mapId,out var autoRoom))return autoRoom.Enemies.Length;
 		if (!TryGetRoom(mapId, out (byte, byte, (ushort, uint, byte, byte, byte, byte)[]) room))
