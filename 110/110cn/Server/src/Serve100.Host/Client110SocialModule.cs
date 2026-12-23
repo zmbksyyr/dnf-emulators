@@ -779,14 +779,14 @@ public static class Client110SocialModule
 
     private static readonly object MegaphonePrepareLock = new();
 
-    private sealed record ChatPeer(RouteContext Context, LocalCharacter Character, long Epoch, long? Selection)
+    private sealed record ChatPeer(RouteContext Context, LocalCharacter Character, string Account, long Epoch, long? Selection)
     {
         public bool Current(uint? guildId = null)
         {
             var snapshot = Context.Session.Snapshot;
-            return snapshot.Get<LocalAccountSnapshot>()?.Epoch == Epoch
+            return snapshot.Get<LocalAccountSnapshot>() is { } owner && owner.Account == Account && owner.Epoch == Epoch
                 && snapshot.Get<LocalChannelState>()?.SelectionGeneration == Selection
-                && CaptureReady(Context, snapshot) is { } current && current.Id == Character.Id
+                && CaptureReady(Context, snapshot) is { } current && current.Id == Character.Id && current.Created == Character.Created
                 && (guildId is null || current.Gameplay.Guild?.Id == guildId);
         }
     }
@@ -794,10 +794,29 @@ public static class Client110SocialModule
     private static ChatPeer? CaptureChatPeer(RouteContext context)
     {
         var snapshot = context.Session.Snapshot;
-        return CaptureReady(context, snapshot) is { } character
-            ? new(context, character, snapshot.Get<LocalAccountSnapshot>()!.Epoch,
-                snapshot.Get<LocalChannelState>()?.SelectionGeneration)
+        return CaptureReady(context, snapshot) is { } character && snapshot.Get<LocalAccountSnapshot>() is { } owner
+            ? new(context, character, owner.Account, owner.Epoch, snapshot.Get<LocalChannelState>()?.SelectionGeneration)
             : null;
+    }
+
+    // The speaker can reselect while the ACK, private echo or inventory update waits.
+    // Guard only personal replies. A paid broadcast still belongs to its original listeners.
+    private static RouteContext BindSpeakerReplies(ChatPeer speaker)
+    {
+        var context = speaker.Context;
+        bool Current() => speaker.Current();
+        async ValueTask Send(byte[] frame, CancellationToken token)
+        {
+            if (!Current()) return;
+            if (context.SendCompletedAsync is not { } send)
+            {
+                await context.SendAsync(frame, token);
+                return;
+            }
+            try { await send(frame, Current, token); }
+            catch (LocalPlayerProjectionStaleException) { }
+        }
+        return context with { SendAsync = Send };
     }
 
     private readonly record struct PublicArea(ushort Town, ushort Area, Guid? Group, uint? Bakal);
@@ -1021,7 +1040,7 @@ public static class Client110SocialModule
     private static async ValueTask<RouteResult> HandleMegaphoneAsync(
         WirePacket packet,
         RouteContext context,
-        LocalCharacter speaker,
+        ChatPeer sender,
         byte kind,
         uint slot,
         string text,
@@ -1031,6 +1050,7 @@ public static class Client110SocialModule
         string successOutcome,
         CancellationToken token)
     {
+        var speaker = sender.Character;
         if (context.ChannelId is < 0 or > byte.MaxValue)
         {
             await RejectChatAsync(context, packet.Opcode, packet.Sequence, "当前频道不允许使用喇叭。", token);
@@ -1079,7 +1099,10 @@ public static class Client110SocialModule
                 slot,
                 text,
                 linksBlob is null ? "" : Convert.ToBase64String(linksBlob),
-                linkCount),
+                linkCount)
+            {
+                Speaker = new LocalChatSpeakerIdentity(sender.Account, sender.Epoch, speaker.Id, speaker.Created, sender.Selection)
+            },
             token);
         var outcome = submit.Outcome as LocalChatOutcome
             ?? throw new ProtocolException("Missing chat owner result");
@@ -1164,11 +1187,12 @@ public static class Client110SocialModule
             if (gmBridge is not null && req.Text.StartsWith("//", StringComparison.Ordinal))
                 return await HandleGmChatAsync(packet, req, speaker, context, gmBridge, token);
 
+            context = BindSpeakerReplies(sender);
             // 1. Megaphone (standard consumable deduction + 188B N14 + N118 server/channel broadcast)
             if (LocalChatRules.MegaphoneItem(req.Kind) != 0)
             {
                 return await HandleMegaphoneAsync(
-                    packet, context, speaker, req.Kind, req.Slot, req.Text,
+                    packet, context, sender, req.Kind, req.Slot, req.Text,
                     linksBlob: null, linkCount: 0, prepareItem, "Client110ChatMegaphoneDelivered", token);
             }
 
@@ -1247,26 +1271,19 @@ public static class Client110SocialModule
             }
 
             // 4. Party & area/channel ordinary chat (N12 with 110CN trailing U32)
+            if (!LocalChatRules.ValidMessage(req.Text, 0))
+            {
+                await RejectChatAsync(context, packet.Opcode, packet.Sequence, "聊天内容为空、过长或包含无效字符。", token);
+                return new("Client110ChatRejected", "invalid_text");
+            }
+
             var audience = CaptureChat110(sender, req.Kind, parties, bakalRaid, raids);
-            byte[]? selfFrame = null;
-            byte[]? peerFrame = null;
-            if (!string.IsNullOrEmpty(req.Text))
-            {
-                byte[] notice = Client110SocialPackets.ChatNotice(req.Kind, speaker.Id, req.Text, speaker.Gameplay.Guild?.Name ?? "");
-                selfFrame = NoticeFrame(Client110SocialPackets.ChatNoticeOpcode, notice, packet.Sequence);
-                peerFrame = NoticeFrame(Client110SocialPackets.ChatNoticeOpcode, notice, 0);
-            }
-
+            byte[] notice = Client110SocialPackets.ChatNotice(req.Kind, speaker.Id, req.Text, speaker.Gameplay.Guild?.Name ?? "");
+            byte[] selfFrame = NoticeFrame(Client110SocialPackets.ChatNoticeOpcode, notice, packet.Sequence);
+            byte[] peerFrame = NoticeFrame(Client110SocialPackets.ChatNoticeOpcode, notice, 0);
             await context.SendAsync(AckFrame(packet.Opcode, packet.Sequence, LocalChatPackets.Reply(true)), token);
-
-            int recipients = 0;
-            if (selfFrame is not null && peerFrame is not null)
-            {
-                await context.SendAsync(selfFrame, token);
-                recipients = 1;
-
-                recipients += DeliverChat110(audience, peerFrame);
-            }
+            await context.SendAsync(selfFrame, token);
+            int recipients = 1 + DeliverChat110(audience, peerFrame);
 
             await context.RecordResultAsync(
                 "Client110ChatDelivered",
@@ -1534,6 +1551,7 @@ public static class Client110SocialModule
                 return new("Client110LinkedChatRejected", $"kind={req.Kind}; channel={context.ChannelId}");
             }
 
+            context = BindSpeakerReplies(sender);
             byte[] linksBlob = req.PackLinksBlob();
             byte linkCount = (byte)req.Links.Count;
             string guildName = speaker.Gameplay.Guild?.Name ?? "";
@@ -1542,8 +1560,15 @@ public static class Client110SocialModule
             if (LocalChatRules.MegaphoneItem(req.Kind) != 0)
             {
                 return await HandleMegaphoneAsync(
-                    packet, context, speaker, req.Kind, req.Slot, req.Text,
+                    packet, context, sender, req.Kind, req.Slot, req.Text,
                     linksBlob, linkCount, prepareItem, "Client110LinkedChatDelivered", token);
+            }
+
+            // Validate before looking up other players or writing a bounded N356/N357 string.
+            if (!LocalChatRules.ValidMessage(req.Text, linkCount))
+            {
+                await RejectChatAsync(context, packet.Opcode, packet.Sequence, "聊天内容或物品链接无效。", token);
+                return new("Client110LinkedChatRejected", "invalid_linked_text");
             }
 
             // 2. Linked private chat (N357, no trailing peer DSTR, no trailing U32)

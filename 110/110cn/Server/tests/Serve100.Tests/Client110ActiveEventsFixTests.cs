@@ -24,6 +24,19 @@ internal static partial class Client110ActiveEventsFixTests
         yield return ("110CN TrainingRoom persistent E2E: C1528 chunk merge + C1529 stopwatch -> C1526/C1527 exact wire & storage", TrainingRoomPersistentEndToEnd);
         yield return ("110CN DungeonAndLife persistent E2E: C1921 build/upgrade/move/deco + C1908 tree -> N2089/N2086/N2096", DungeonAndLifePersistentEndToEnd);
         yield return ("110CN TitleBook persistent E2E: C560 animation + C404 put + N344 5-cat + C405 get/direct-equip swap N14 + 11B unlock fail", TitleBookPersistentEndToEnd);
+        yield return ("110CN B71 social add after relog leaves both request lists empty", () => FriendWriteLogin(1431));
+        yield return ("110CN B71 social accept after logout keeps the invitation", () => FriendWriteLogin(1432));
+        yield return ("110CN B71 social delete cannot follow a different account at the same epoch", () => FriendWriteLogin(1433));
+        yield return ("110CN B71 social refuse after relog keeps both request records", () => FriendWriteLogin(1434));
+        yield return ("110CN B71 social stale memo edit is discarded after waiting for the writer", () => FriendWriteLogin(1435));
+        yield return ("110CN B71 social stale group edit is discarded after waiting for the writer", () => FriendWriteLogin(1675));
+        yield return ("110CN B71 social asset revision still permits accepting a request", () => FriendWriteLogin(1432, true));
+        yield return ("110CN B69 social add drops the request list on relog during the ACK", () => FriendReplyLogin(1431, ReplyChange.Relog));
+        yield return ("110CN B69 social accept drops a private ACK after logout during peer delivery", () => FriendReplyLogin(1432, ReplyChange.Exit));
+        yield return ("110CN B69 social accept rechecks the queued ACK before the socket write", () => FriendReplyLogin(1432, ReplyChange.Queued));
+        yield return ("110CN B69 social accept stops both lists on relog during the ACK", () => FriendReplyLogin(1432, ReplyChange.Relog));
+        yield return ("110CN B69 social accept drops the final list on account change at the same epoch", () => FriendReplyLogin(1432, ReplyChange.Account));
+        yield return ("110CN B69 social accept keeps the full reply across an asset revision", () => FriendReplyLogin(1432, ReplyChange.Revision));
         yield return ("110CN B54 social refresh stops if the login changes during the store read", () => FriendRefresh(RefreshStep.Read));
         yield return ("110CN B54 social refresh drops private friend data after logout during groups", () => FriendRefresh(RefreshStep.Groups));
         yield return ("110CN B54 social refresh binds requests to the original account even at the same epoch", () => FriendRefresh(RefreshStep.Friends));
@@ -1156,7 +1169,7 @@ internal static partial class Client110ActiveEventsFixTests
         await peer.SubmitAsync(new SeedStateCommand(other, inventory));
         store.RegisterAdventureName(other.Account, "BetaAdv");
         if (opcode != 1431)
-            await store.MutatePairAsync(self.Account, other.Account, (a, b) =>
+            await store.MutatePairAsync(new(self, static () => true), other.Account, (a, b) =>
             {
                 if (cancel)
                 {

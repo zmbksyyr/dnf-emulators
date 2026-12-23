@@ -36,17 +36,13 @@ public sealed class Client110AccountFriendModule(
 
         long nowUnix = NowUnix();
         var state = await store.ReadAsync(account.Account, token);
-        // Each await can outlive the login that started this refresh. The social list
-        // belongs to the account, so ordinary character and wallet revisions are fine.
-        bool Current() => context.Session.Snapshot is { Active: true } live
-            && live.Get<LocalAccountSnapshot>() is { } owner && owner.Account == account.Account
-            && owner.Epoch == account.Epoch && LocalEntryRules.Owns(owner, context.Session.Id);
-        if (!Current()) return;
+        if (!CurrentLogin(context, account)) return;
+        context = BindReplies(context, account);
         await SendGroupsAsync(context, sequence, state, token);
-        if (!Current()) return;
+        if (!CurrentLogin(context, account)) return;
         nowUnix = Math.Max(nowUnix, NowUnix());
         await SendFriendsAsync(context, sequence, state, nowUnix, token);
-        if (!Current()) return;
+        if (!CurrentLogin(context, account)) return;
         await SendRequestsAsync(context, sequence, state, nowUnix, token);
     }
 
@@ -81,10 +77,11 @@ public sealed class Client110AccountFriendModule(
         var onlinePeers = peers();
         foreach (var entry in selfState.Friends)
         {
-            var nextFriendState = await friendStore.MutateSingleAsync(
-                entry.TargetAccount,
-                s => Client110AccountFriendRules.TouchFriendLastSeen(s, prior.Account, nowUnix),
-                token);
+            if (StillOnline()) return;
+            var nextFriendState = await friendStore.TouchLastSeenAsync(
+                entry.TargetAccount, prior.Account, entry.FriendshipId, nowUnix, token);
+            if (!nextFriendState.Friends.Any(f => f.TargetAccount == prior.Account && f.FriendshipId == entry.FriendshipId))
+                continue;
             foreach (var peer in onlinePeers)
             {
                 if (peer.Session.Id == previousSession || !peer.Client110Bridge
@@ -94,9 +91,7 @@ public sealed class Client110AccountFriendModule(
                     || !string.Equals(acc.Account, entry.TargetAccount, StringComparison.Ordinal)
                     || !LocalEntryRules.Owns(acc, peer.Session.Id))
                     continue;
-                bool Current() => peer.Session.Snapshot is { Active: true } live
-                    && live.Get<LocalAccountSnapshot>() is { Selected: not null } owner && owner.Epoch == acc.Epoch
-                    && owner.Account == acc.Account && LocalEntryRules.Owns(owner, peer.Session.Id);
+                bool Current() => CurrentLogin(peer, acc) && peer.Session.Snapshot.Get<LocalAccountSnapshot>()?.Selected is not null;
                 var frame = BuildFriendsNoticeFrame(peer, 0, nextFriendState, nowUnix, excludedSessionId: previousSession);
                 if (peer.TrySendProjection is { } enqueue)
                     enqueue([frame], Current, static () => { });
@@ -105,6 +100,34 @@ public sealed class Client110AccountFriendModule(
             }
         }
     }
+
+    private static bool CurrentLogin(RouteContext context, LocalAccountSnapshot account)
+        => context.Session.Snapshot is { Active: true } live
+            && live.Get<LocalAccountSnapshot>() is { } owner && owner.Account == account.Account
+            && owner.Epoch == account.Epoch && LocalEntryRules.Owns(owner, context.Session.Id);
+
+    // An ACK can contain a private memo. Recheck the sender before each frame,
+    // independently of notifications to the other account after a successful commit.
+    private static RouteContext BindReplies(RouteContext context, LocalAccountSnapshot account)
+    {
+        bool Current() => CurrentLogin(context, account);
+        async ValueTask Send(byte[] frame, CancellationToken token)
+        {
+            if (!Current()) return;
+            if (context.SendCompletedAsync is not { } send)
+            {
+                await context.SendAsync(frame, token);
+                return;
+            }
+            // The connection checks the guard again after waiting in the outbound queue.
+            try { await send(frame, Current, token); }
+            catch (LocalPlayerProjectionStaleException) { }
+        }
+        return context with { SendAsync = Send };
+    }
+
+    private static Client110AccountFriendWriter Writer(RouteContext context, LocalAccountSnapshot login)
+        => new(login, () => CurrentLogin(context, login));
 
     private long NowUnix() => (clock ?? (() => DateTimeOffset.UtcNow))().ToUnixTimeSeconds();
 
@@ -228,11 +251,7 @@ public sealed class Client110AccountFriendModule(
                 || !string.Equals(acc.Account, targetAccount, StringComparison.Ordinal)
                 || !LocalEntryRules.Owns(acc, peer.Session.Id))
                 continue;
-            long epoch = acc.Epoch;
-            bool Current() => peer.Session.Snapshot is { Active: true } live
-                && live.Get<LocalAccountSnapshot>() is { } owner && owner.Epoch == epoch
-                && string.Equals(owner.Account, targetAccount, StringComparison.Ordinal)
-                && LocalEntryRules.Owns(owner, peer.Session.Id);
+            bool Current() => CurrentLogin(peer, acc);
             var frames = build(peer);
             try
             {
@@ -260,7 +279,19 @@ public sealed class Client110AccountFriendModule(
         => context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient, 0, opcode, sequence, body), token);
 
     private static KeyValuePair<RouteKey, IFrameHandler> Route(ushort opcode, IFrameHandler handler)
-        => new(new(TransportKind.Game, PacketDirection.ClientToServer, 1, opcode), handler);
+        => new(new(TransportKind.Game, PacketDirection.ClientToServer, 1, opcode), new LoginBoundHandler(handler));
+
+    private sealed class LoginBoundHandler(IFrameHandler inner) : IFrameHandler
+    {
+        public async ValueTask<RouteResult> HandleAsync(WirePacket packet, RouteContext context, CancellationToken token)
+        {
+            try { return await inner.HandleAsync(packet, context, token); }
+            catch (Client110AccountFriendLeaseException)
+            {
+                return new("Client110AccountFriendLeaseLost", "The initiating login has expired");
+            }
+        }
+    }
 
     private sealed class AddRequestHandler(Client110AccountFriendModule module) : IFrameHandler
     {
@@ -273,6 +304,7 @@ public sealed class Client110AccountFriendModule(
                 await SendAckAsync(context, packet.Opcode, packet.Sequence, Client110AccountFriendPackets.RejectedAck(3), token);
                 return new("Client110AccountFriendAddRejected", "unauthenticated");
             }
+            context = BindReplies(context, account);
             string senderAdv = string.IsNullOrWhiteSpace(account.Adventure.Name)
                 ? account.Selected?.Name ?? account.Account
                 : account.Adventure.Name!;
@@ -288,7 +320,7 @@ public sealed class Client110AccountFriendModule(
             long now = 0;
             ushort err = 0;
             var (nextSender, nextTarget) = await module.store.MutatePairAsync(
-                account.Account, target.Account,
+                Writer(context, account), target.Account,
                 (s, t) =>
                 {
                     now = module.NowUnix();
@@ -328,6 +360,7 @@ public sealed class Client110AccountFriendModule(
                 await SendAckAsync(context, packet.Opcode, packet.Sequence, Client110AccountFriendPackets.RejectedAck(3), token);
                 return new("Client110AccountFriendAcceptRejected", "unauthenticated");
             }
+            context = BindReplies(context, account);
 
             string selfAdv = string.IsNullOrWhiteSpace(account.Adventure.Name)
                 ? account.Selected?.Name ?? account.Account
@@ -355,7 +388,7 @@ public sealed class Client110AccountFriendModule(
 
             ushort err = 0;
             var (nextSelf, nextRequester) = await module.store.MutatePairAsync(
-                account.Account, requesterAccount,
+                Writer(context, account), requesterAccount,
                 (a, b) =>
                 {
                     now = module.NowUnix();
@@ -396,6 +429,7 @@ public sealed class Client110AccountFriendModule(
                 await SendAckAsync(context, packet.Opcode, packet.Sequence, Client110AccountFriendPackets.RejectedAck(3), token);
                 return new("Client110AccountFriendDeleteRejected", "unauthenticated");
             }
+            context = BindReplies(context, account);
 
             var selfBefore = await module.store.ReadAsync(account.Account, token);
             var entry = selfBefore.Friends.FirstOrDefault(f =>
@@ -411,10 +445,10 @@ public sealed class Client110AccountFriendModule(
                 : account.Adventure.Name!;
             ushort err = 0;
             await module.store.MutatePairAsync(
-                account.Account, entry.TargetAccount,
+                Writer(context, account), entry.TargetAccount,
                 (a, b) =>
                 {
-                    var (na, nb, e) = Client110AccountFriendRules.Delete(a, b, account.Account, entry.TargetAccount);
+                    var (na, nb, e) = Client110AccountFriendRules.Delete(a, b, account.Account, entry);
                     err = e;
                     return (na, nb);
                 }, token);
@@ -447,6 +481,7 @@ public sealed class Client110AccountFriendModule(
                 await SendAckAsync(context, packet.Opcode, packet.Sequence, Client110AccountFriendPackets.RejectedAck(3), token);
                 return new("Client110AccountFriendRefuseCancelRejected", "unauthenticated");
             }
+            context = BindReplies(context, account);
 
             long now = 0;
             var selfBefore = await module.store.ReadAsync(account.Account, token);
@@ -461,7 +496,7 @@ public sealed class Client110AccountFriendModule(
 
             ushort err = 0;
             var (nextSelf, nextPeer) = await module.store.MutatePairAsync(
-                account.Account, matched.PeerAccount,
+                Writer(context, account), matched.PeerAccount,
                 (a, b) =>
                 {
                     now = module.NowUnix();
@@ -497,9 +532,10 @@ public sealed class Client110AccountFriendModule(
                 await SendAckAsync(context, packet.Opcode, packet.Sequence, Client110AccountFriendPackets.RejectedAck(3), token);
                 return new("Client110AccountFriendUpdateRejected", "unauthenticated");
             }
+            context = BindReplies(context, account);
 
             ushort err = 0;
-            var committed = await module.store.MutateSingleAsync(account.Account, state =>
+            var committed = await module.store.MutateSingleAsync(Writer(context, account), state =>
             {
                 var (next, e) = Client110AccountFriendRules.UpdateFriendInfo(state, req.TargetAdventureName, req.Memo, req.GroupIndex);
                 err = e;
@@ -532,9 +568,10 @@ public sealed class Client110AccountFriendModule(
                 await SendAckAsync(context, packet.Opcode, packet.Sequence, Client110AccountFriendPackets.RejectedAck(159), token);
                 return new("Client110AccountFriendGroupRejected", "unauthenticated");
             }
+            context = BindReplies(context, account);
 
             var groups = rows.Select(r => new Client110AccountFriendGroup(r.IconIndex, r.Name)).ToArray();
-            var next = await module.store.MutateSingleAsync(account.Account,
+            var next = await module.store.MutateSingleAsync(Writer(context, account),
                 state => Client110AccountFriendRules.UpdateGroups(state, groups), token);
             await SendAckAsync(context, packet.Opcode, packet.Sequence,
                 Client110AccountFriendPackets.UpdateGroupsAcceptedAck(), token);

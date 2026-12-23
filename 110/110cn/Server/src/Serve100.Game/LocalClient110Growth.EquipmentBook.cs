@@ -120,6 +120,17 @@ public static partial class LocalClient110GrowthRules
         };
     }
 
+    private static LocalItemAsset UpgradeEquipmentAt(
+        LocalAssetsSnapshot before, ImmutableArray<LocalItemAsset> rows, byte list, ushort slot)
+    {
+        var item = rows.SingleOrDefault(r => r.Location == list && r.Slot == slot)
+            ?? throw new InvalidDataException("Upgrade or carving equipment is absent");
+        if (item.Template.Kind is not (LocalItemKind.Weapon or LocalItemKind.Equipment) || item.Count != 1
+            || !(LocalItemQuickSlots.OpenInventory(item, before) || list == 3 && LocalItemRules.WearSlot(item)))
+            throw new InvalidDataException("Upgrade or carving requires equipment in an open inventory or worn slot");
+        return item;
+    }
+
     // ======================== 1. C2134: 105 → 110 仙界装备升神 ========================
 
     private static LocalClient110GrowthPlan PlanSeonUpgrade(
@@ -131,14 +142,8 @@ public static partial class LocalClient110GrowthRules
         long now,
         int seed)
     {
-        if (cmd.TargetList is not (0 or 3))
-            throw new InvalidDataException("Seon upgrade target list must be 0 (bag) or 3 (worn)");
-
         var rows = LocalItemRules.All(before);
-        var source = rows.SingleOrDefault(r => r.Location == cmd.TargetList && r.Slot == cmd.TargetSlot)
-            ?? throw new InvalidDataException("Seon upgrade target equipment is absent");
-        if (source.Template.Kind is not (LocalItemKind.Weapon or LocalItemKind.Equipment) || source.Count != 1)
-            throw new InvalidDataException("Seon upgrade requires weapon or equipment");
+        var source = UpgradeEquipmentAt(before, rows, cmd.TargetList, cmd.TargetSlot);
         if (source.Attributes.Locked)
             throw NativeError(214, "Seon upgrade equipment is locked");
 
@@ -199,12 +204,8 @@ public static partial class LocalClient110GrowthRules
         long now,
         int seed)
     {
-        if (cmd.SourceList is not (0 or 3))
-            throw new InvalidDataException("Fusion upgrade source list must be 0 or 3");
-
         var rows = LocalItemRules.All(before);
-        var source = rows.SingleOrDefault(r => r.Location == cmd.SourceList && r.Slot == cmd.SourceSlot)
-            ?? throw new InvalidDataException("Fusion upgrade target equipment is absent");
+        var source = UpgradeEquipmentAt(before, rows, cmd.SourceList, cmd.SourceSlot);
         if (cmd.SourceItemId != 0 && source.Template.TemplateId != cmd.SourceItemId)
             throw new InvalidDataException("Fusion upgrade source template mismatch");
         if (source.Attributes.Locked)
@@ -264,15 +265,12 @@ public static partial class LocalClient110GrowthRules
         long now,
         int seed)
     {
-        if (cmd.SourceList is not (0 or 3) || cmd.TargetList is not (0 or 3)
-            || (cmd.SourceList == cmd.TargetList && cmd.SourceSlot == cmd.TargetSlot))
+        if (cmd.SourceList == cmd.TargetList && cmd.SourceSlot == cmd.TargetSlot)
             throw new InvalidDataException("Equipment carving source and target slots are invalid");
 
         var rows = LocalItemRules.All(before);
-        var donor = rows.SingleOrDefault(r => r.Location == cmd.SourceList && r.Slot == cmd.SourceSlot)
-            ?? throw new InvalidDataException("Carving donor equipment is absent");
-        var target = rows.SingleOrDefault(r => r.Location == cmd.TargetList && r.Slot == cmd.TargetSlot)
-            ?? throw new InvalidDataException("Carving target equipment is absent");
+        var donor = UpgradeEquipmentAt(before, rows, cmd.SourceList, cmd.SourceSlot);
+        var target = UpgradeEquipmentAt(before, rows, cmd.TargetList, cmd.TargetSlot);
         if (cmd.SourceItemId != 0 && donor.Template.TemplateId != cmd.SourceItemId
             || cmd.TargetItemId != 0 && target.Template.TemplateId != cmd.TargetItemId)
             throw new InvalidDataException("Carving equipment template changed");
@@ -301,10 +299,11 @@ public static partial class LocalClient110GrowthRules
         if (cmd.PortableTemplateId > 0)
         {
             uint pid = (uint)cmd.PortableTemplateId;
-            var voucher = rows.Where(r => r.Location == 0 && r.Template.TemplateId == pid && r.Count > 0
-                    && !r.Attributes.Locked && !LocalFixedExpirationPolicy.IsExpired(r, now))
+            var voucher = rows.Where(r => r.Template.TemplateId == pid && r.Template.Kind == LocalItemKind.Stackable
+                    && r.Count > 0 && LocalItemQuickSlots.OpenInventory(r, before)
+                    && LocalItemRules.OrdinaryUsable(r) && !LocalFixedExpirationPolicy.IsExpired(r, now))
                 .OrderBy(r => r.Slot).FirstOrDefault()
-                ?? throw new InvalidDataException("Portable carving voucher is missing or expired");
+                ?? throw new InvalidDataException("Portable carving voucher is absent or unavailable");
             debits.Add(new LocalAssetDebit(voucher.InstanceId, 1, voucher));
         }
         else

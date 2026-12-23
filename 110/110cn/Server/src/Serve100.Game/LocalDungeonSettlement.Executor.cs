@@ -50,7 +50,7 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
             // Keep the completed target until a fresh run or explicit ordinary selector replaces it.
             if(account is not null && old is {ExitOption:0} && old.Owner==account.OwnerGuid && old.Epoch==account.Epoch
                 && old.CharacterId==account.Selected?.Id && run.Phase is LocalDungeonPhase.Idle or LocalDungeonPhase.Selecting
-                && command is LocalDungeonEnterCommand enter && enter.Dungeon!=old.ExitDungeon
+                && command is LocalDungeonEnterCommand enter && Client110StormGuide.Resolve(enter.Dungeon,enter.Difficulty)!=old.ExitDungeon
                 &&!(LocalStormLaneRules.Supported(enter.Dungeon)&&LocalStormLaneRules.Supported(old.ExitDungeon))
                 &&!(LocalRubyCurse.Supported(enter.Dungeon)&&LocalRubyCurse.Supported(old.ExitDungeon)))
                 return new("LocalDungeon",new LocalDungeonOutcome(LocalDungeonStatus.Rejected,account,run,Reason:"Retry must name the dungeon just completed"));
@@ -860,6 +860,14 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
             return Reject("No current committed settlement result to exit");
         if(command.Option==0 && Client110AdvancedClearCards.SupportsReturnToTownOnlyRechallenge(run.Definition?.Id??0u))
             return Reject("Weekly advanced dungeon does not allow direct rechallenge");
+        if(retryFatigue is {} hopeFatigue && run.Definition is {Id:LocalOperationHopeAdmission.Dungeon} hope)
+        {
+            var eligibility=LocalDungeonSettlementRules.OperationHopeRetry(account.Selected.Gameplay,hope,hopeFatigue,now);
+            if(eligibility==LocalDungeonRechallengeStatus.FatigueUnavailable)
+                return Reject("Insufficient fatigue for an Operation Hope retry");
+            if(eligibility!=LocalDungeonRechallengeStatus.Allowed)
+                return Reject("Operation Hope retry requires a remaining daily and weekly visit");
+        }
         if(command.Option==0 && LocalStormWrathWeeklyRules.Supports(run.Definition?.Id??0))
         {
             try
@@ -870,7 +878,8 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
             }
             catch(InvalidDataException error){return Reject(error.Message);}
         }
-        else if(retryFatigue==0 && run.Definition?.Abaddon!=true&&!LocalGuildDungeonRules.Supported(run.Definition?.Id??0)&&run.Definition?.MaterialEntryCost is null)return Reject("No fatigue available for a retry");
+        else if(retryFatigue==0 && run.Definition?.MaterialEntryCost is null&&!LocalDungeonSettlementRules.RetryWithoutFatigue(run.Definition))
+            return Reject("No fatigue available for a retry");
         await entryStore.ValidateLocalCharacterAsync(account,token);
         var before=await ReadAssetsAsync(context,account,token);
         // A pass shown in the result window may no longer be usable when retry is confirmed.

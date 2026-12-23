@@ -41,7 +41,8 @@ public static class LocalPlayerMailValidation
             if(escrow.Location is not (0 or LocalWeiyangAssetRules.OddInventory or LocalWeiyangAssetRules.CompassInventory))
                 throw new InvalidDataException("Player mail escrow is not a complete original bag source");
             var old=originals.SingleOrDefault(a=>a.Location==escrow.Location && a.Slot==escrow.Slot);
-            if(old is null || !sources.Add(old.InstanceId) || escrow.Count==0 || escrow.Count>old.Count || !Frozen(old,escrow))
+            if(old is null || !sources.Add(old.InstanceId) || escrow.Count==0 || escrow.Count>old.Count
+                || (old.Location==0 && !LocalItemQuickSlots.OpenInventory(old,before)) || !Frozen(old,escrow))
                 throw new InvalidDataException("Player mail escrow is not a complete original bag source");
             var remains=future.SingleOrDefault(a=>a.InstanceId==old.InstanceId);
             if(escrow.Count==old.Count ? remains is not null || escrow.InstanceId!=old.InstanceId

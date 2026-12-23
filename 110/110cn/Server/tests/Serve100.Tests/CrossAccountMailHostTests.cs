@@ -10,6 +10,18 @@ internal static class CrossAccountMailHostTests
 {
     public static IEnumerable<(string, Func<Task>)> Cases()
     {
+        yield return ("110CN B86 mail sender reselection during name lookup cannot charge postage", () => PendingSender(94));
+        yield return ("110CN B86 mail sender reselection during peer reservation cannot commit a parcel", PendingParcel);
+        yield return ("110CN B86 mail stale same-account lookup cannot enter the delegated send", () => PendingSender(94, same: true));
+        yield return ("110CN B86 mail stale recipient query stops before ACK324", () => PendingSender(324));
+        yield return ("110CN B86 mail sender reselection after commit suppresses the old bag but keeps delivery", SenderAfterCommit);
+        yield return ("110CN B86 mail queued sender replay expires on reselection", () => QueuedSender(true));
+        yield return ("110CN B86 mail queued sender replay survives a mailbox reload", () => QueuedSender(false));
+        yield return ("110CN B86 mail sender lookup survives a reload of the same selection", () => PendingSender(94, reload: true));
+        yield return ("110CN B65 mail queued arrival count cannot overwrite a newer delivery", QueuedCount);
+        yield return ("110CN B65 mail queued arrival expires on same character reselection", () => QueuedSelection(true));
+        yield return ("110CN B65 mail queued arrival survives a reload of the same unread letters", () => QueuedSelection(false));
+        yield return ("110CN B65 mail fallback cannot attach an old alarm to a later selection", ReselectBeforeAlarm);
         yield return("CrossAccountMailHostTests disconnect between lookup and reservation preserves the requester",RecipientLeavesDuringLookup);
         yield return ("Cross account online mail resolves the exact owner without listing connections", IndexedRecipient);
         yield return ("Cross account mail publishes both live owners before ACK bag and mailbox alarm and replays once", Online);
@@ -33,6 +45,91 @@ internal static class CrossAccountMailHostTests
         yield return ("Cross account immediate arrival enqueue preserves the existing successful mail alarm baseline", ArrivalBaseline);
         yield return ("Cross account mail saturated delivery retires only its receiver and preserves the healthy peer notification", SaturatedDelivery);
         yield return ("Social owner acquisition sorts opposite inputs and releases partial acquisition on cancellation", OwnerAcquisition);
+    }
+
+    private static async Task PendingSender(ushort opcode, bool same = false, bool reload = false)
+    {
+        await using var f = await Fixture.Create();
+        f.SenderContext = f.SenderContext with { Client110Bridge = true };
+        if (same)
+            f.Store.FoundOverride = new(f.SenderAccount, f.RecipientAccount.Selected!);
+        f.Store.DuringFind = async () =>
+        {
+            if (reload) await f.Sender.SubmitAsync(new ReloadMailbox());
+            else await f.Sender.SubmitAsync(new Reselect());
+        };
+        if (opcode == 324) await f.Query("MailReceiver", 1);
+        else await f.Handle(server: 1);
+        Check.Equal(0, f.FallbackCalls);
+        Check.Equal(reload ? 1 : 0, f.Store.Prepares);
+        Check.Equal(reload ? 1 : 0, f.Store.Commits);
+        Check.Equal(reload ? 1 : 0, f.RecipientAccount.Selected!.Gameplay.Mailbox.Mails.Length);
+        if (reload) Check.Bytes([1], f.SenderPackets.Single(p => p.Class == 1).Body);
+        else
+        {
+            Check.Equal(100000L, f.Store.Sender.Assets!.Gold);
+            Check.Equal(0, f.SenderPackets.Count);
+            Check.Equal(0, f.RecipientPackets.Count);
+        }
+    }
+
+    private static async Task PendingParcel()
+    {
+        await using var f = await Fixture.Create();
+        var located = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        f.SenderContext = f.SenderContext with { Client110Bridge = true,
+            FindOnlinePeer = _ => { located.TrySetResult(); return f.RecipientContext; } };
+        var gate = LocalSessionProjectionGate.For(f.Recipient);
+        await gate.WaitAsync();
+        var original = f.Store.Sender.Assets!;
+        var send = f.SendItems(315, original.Items);
+        try
+        {
+            await located.Task.WaitAsync(TimeSpan.FromSeconds(3));
+            await f.Sender.SubmitAsync(new Reselect());
+        }
+        finally { gate.Release(); }
+        await send;
+        Check.Equal(0, f.Store.Prepares);
+        Check.True(LocalItemRules.SameAssets(original, f.Store.Sender.Assets!));
+        Check.True(f.RecipientAccount.Selected!.Gameplay.Mailbox.Mails.IsEmpty);
+        Check.Equal(0, f.SenderPackets.Count + f.RecipientPackets.Count);
+    }
+
+    private static async Task SenderAfterCommit()
+    {
+        await using var f = await Fixture.Create();
+        f.SenderContext = f.SenderContext with
+        {
+            Client110Bridge = true,
+            RecordResultAsync = async (outcome, _) =>
+            {
+                if (outcome == "LocalPlayerMailSent") await f.Sender.SubmitAsync(new Reselect());
+            }
+        };
+        await f.Handle(server: 1, attachment: true);
+        Check.Equal(1, f.Store.Commits);
+        Check.Equal(98895L, f.Store.Sender.Assets!.Gold);
+        Check.Equal(1, f.RecipientAccount.Selected!.Gameplay.Mailbox.Mails.Length);
+        Check.Equal((ushort)99, f.RecipientPackets.Single().Opcode);
+        Check.Equal(0, f.SenderPackets.Count);
+    }
+
+    private static async Task QueuedSender(bool reselect)
+    {
+        await using var f = await Fixture.Create();
+        f.SenderContext = f.SenderContext with { Client110Bridge = true };
+        await f.Handle(server: 1, attachment: true);
+        Func<bool>? current = null;
+        f.SenderContext = f.SenderContext with { TrySendProjection = (_, guard, _) =>
+            { current = guard; return true; } };
+        await f.Handle(server: 1, attachment: true);
+        Check.True(current is not null && current());
+        if (reselect) await f.Sender.SubmitAsync(new Reselect());
+        else await f.Sender.SubmitAsync(new ReloadMailbox());
+        Check.Equal(!reselect, current!());
+        Check.Equal(1, f.Store.Commits);
+        Check.Equal(1, f.RecipientPackets.Count);
     }
 
     private static async Task RecipientLeavesDuringLookup()
@@ -282,6 +379,68 @@ internal static class CrossAccountMailHostTests
         await f.Sender.SubmitAsync(new ObserveFrameCommand("resumed"), deadline.Token);
     }
 
+    private static async Task QueuedCount()
+    {
+        await using var f = await Fixture.Create();
+        f.SenderContext = f.SenderContext with { Client110Bridge = true };
+        List<Func<bool>> guards = [];
+        f.RecipientContext = f.RecipientContext with { TrySendProjection = (frames, guard, _) =>
+        {
+            Check.True(guard());
+            guards.Add(guard);
+            var alarm = PacketCodec.Decode(frames.Single(), TransportKind.Game, PacketDirection.ServerToClient);
+            Check.Equal((ushort)99, alarm.Opcode);
+            Check.Bytes([(byte)guards.Count, 0], alarm.Body);
+            return true;
+        }};
+        await f.Handle(server: 1);
+        await f.Handle(server: 1, sequence: 41);
+        await f.Handle(server: 1, sequence: 41);
+        Check.Equal(2, f.Store.Commits);
+        Check.Equal(2, guards.Count);
+        Check.True(!guards[0]());
+        Check.True(guards[1]());
+    }
+
+    private static async Task QueuedSelection(bool reselect)
+    {
+        await using var f = await Fixture.Create();
+        f.SenderContext = f.SenderContext with { Client110Bridge = true };
+        Func<bool>? current = null;
+        f.RecipientContext = f.RecipientContext with { TrySendProjection = (_, guard, _) =>
+        { current = guard; return true; }};
+        await f.Handle(server: 1);
+        Check.True(current is not null && current());
+        if (reselect) await f.Recipient.SubmitAsync(new Reselect());
+        else
+        {
+            var original = f.RecipientAccount.Selected!.Gameplay.Mailbox;
+            await f.Recipient.SubmitAsync(new ReloadMailbox());
+            Check.True(!ReferenceEquals(original, f.RecipientAccount.Selected!.Gameplay.Mailbox));
+        }
+        Check.Equal(!reselect, current!());
+        Check.Equal(1, f.RecipientAccount.Selected!.Gameplay.Mailbox.Mails.Length);
+    }
+
+    private static async Task ReselectBeforeAlarm()
+    {
+        await using var f = await Fixture.Create();
+        f.SenderContext = f.SenderContext with
+        {
+            Client110Bridge = true,
+            RecordResultAsync = async (outcome, _) =>
+            {
+                if (outcome == "LocalPlayerMailSent") await f.Recipient.SubmitAsync(new Reselect());
+            }
+        };
+        await f.Handle(server: 1);
+        Check.Equal(1L, f.Recipient.Snapshot.Get<LocalChannelState>()!.SelectionGeneration);
+        Check.Equal(1, f.Store.Commits);
+        Check.Equal(1, f.RecipientAccount.Selected!.Gameplay.Mailbox.Mails.Length);
+        Check.Equal(0, f.RecipientPackets.Count);
+        Check.Bytes([1], f.SenderPackets[0].Body);
+    }
+
     private static async Task ArrivalBaseline()
     {
         await using var f = await Fixture.Create();
@@ -422,11 +581,27 @@ internal static class CrossAccountMailHostTests
     private static LocalCharacter Character(ushort id, string name) => new(id, 0, name, 0, 5, 0, 0,
         new(ImmutableDictionary<string, long>.Empty.Add("inventory_limit", 10000)), 38, 0, 1, 1, 0, 0, Hash);
     private sealed record Boot : SessionCommand;
+    private sealed record Reselect : SessionCommand;
+    private sealed record ReloadMailbox : SessionCommand;
     private sealed record Publication(ImmutableArray<IModuleState> StateChanges) : IModuleOutcome { public string Status => "Applied"; }
     private sealed class SeedExecutor(Func<Guid, LocalSocialParticipant> participant) : ICommandExecutor
     {
         public ValueTask<CommandEffect> ExecuteAsync(SessionCommand command, CommandContext context, CancellationToken token)
         {
+            if (command is Reselect) return ValueTask.FromResult(new CommandEffect("Reselect",
+                new Publication([new LocalChannelState(LocalChannelKind.Town, true) { SelectionGeneration = 1 }])));
+            if (command is ReloadMailbox)
+            {
+                var account = context.Snapshot.Get<LocalAccountSnapshot>()!;
+                var actor = account.Selected!;
+                var box = actor.Gameplay.Mailbox;
+                var copy = box with { Mails = box.Mails.Select(mail => mail with { }).ToImmutableArray() };
+                var updated = actor with { Gameplay = actor.Gameplay with { Mailbox = copy } };
+                return ValueTask.FromResult(new CommandEffect("ReloadMailbox", new Publication([account with
+                {
+                    Selected = updated, Characters = account.Characters.Select(c => c.Id == actor.Id ? updated : c).ToImmutableArray()
+                }])));
+            }
             if (command is not Boot) return ValueTask.FromResult(new CommandEffect(((ObserveFrameCommand)command).Name));
             var state = participant(context.SessionId);
             return ValueTask.FromResult(new CommandEffect("Boot", new Publication(state.Assets == null ? [state.Account] : [state.Account, state.Assets])));
@@ -449,8 +624,12 @@ internal static class CrossAccountMailHostTests
         public LocalSocialCharacter? FoundOverride;
         public Exception? CommitError;
         public int Prepares, Commits;
-        public Task<LocalSocialCharacter?> FindSocialCharacterAsync(string name, CancellationToken token)
-            => Task.FromResult(FoundOverride ?? (Recipient.Account.Characters.FirstOrDefault(c => LocalEntryRules.NameKey(c.Name) == LocalEntryRules.NameKey(name)) is { } character ? new LocalSocialCharacter(Recipient.Account, character) : null));
+        public Func<Task>? DuringFind;
+        public async Task<LocalSocialCharacter?> FindSocialCharacterAsync(string name, CancellationToken token)
+        {
+            if (DuringFind is { } during) await during();
+            return FoundOverride ?? (Recipient.Account.Characters.FirstOrDefault(c => LocalEntryRules.NameKey(c.Name) == LocalEntryRules.NameKey(name)) is { } character ? new LocalSocialCharacter(Recipient.Account, character) : null);
+        }
         public Task<LocalSocialParticipant> ReadSocialParticipantAsync(LocalAccountSnapshot expected, CancellationToken token)
         {
             var current = expected.Account == Sender.Account.Account ? Sender : Recipient;

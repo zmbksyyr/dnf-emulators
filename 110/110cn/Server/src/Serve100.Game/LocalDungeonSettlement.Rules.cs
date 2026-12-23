@@ -7,6 +7,11 @@ namespace Serve100.Game;
 
 public static class LocalDungeonSettlementRules
 {
+    // Other dungeons may report zero here because a separate admission owner charges fatigue.
+    internal static bool RetryWithoutFatigue(LocalDungeonDefinition? definition)
+        =>definition?.Abaddon==true||LocalGuildDungeonRules.Supported(definition?.Id??0)
+            ||definition is {Id:LocalDungeonCommerceRules.LostLandDungeonId,EntryFatigueCost:0,RoomFatigueCost:0,MaterialEntryCost:null};
+
     public static LocalDungeonRechallengeStatus? Rechallenge(LocalCharacter character,LocalAssetsSnapshot assets,
         LocalDungeonDefinition? definition,DateTimeOffset when,bool client110Bridge=false)
     {
@@ -19,7 +24,10 @@ public static class LocalDungeonSettlementRules
             or LocalDungeonCombatRules.ArbitratorDungeonId or >=100003295u and <=100003297u
             or 400002192u or 400002193u;
         if(!knownRechallenge&&!client110Bridge)return null;
-        bool fatigueAvailable=LocalProgressionRules.RefreshFatigue(character.Gameplay.Progression,when).Fatigue>0;
+        ushort fatigue=LocalProgressionRules.RefreshFatigue(character.Gameplay.Progression,when).Fatigue;
+        if(definition.Id==LocalOperationHopeAdmission.Dungeon)
+            return OperationHopeRetry(character.Gameplay,definition,fatigue,when);
+        bool fatigueAvailable=fatigue>0;
         if(definition.MaterialEntryCost is {} matCost)
         {
             if(matCost.TryPlanAdmission(assets,when,fatigueAvailable,out _,out _,out _))
@@ -28,7 +36,7 @@ public static class LocalDungeonSettlementRules
                 ?LocalDungeonRechallengeStatus.FatigueUnavailable
                 :LocalDungeonRechallengeStatus.EntryCostUnavailable;
         }
-        if(definition.Abaddon||LocalGuildDungeonRules.Supported(definition.Id))
+        if(RetryWithoutFatigue(definition))
             return LocalDungeonRechallengeStatus.Allowed;
         if(!fatigueAvailable)
             return LocalDungeonRechallengeStatus.FatigueUnavailable;
@@ -44,6 +52,22 @@ public static class LocalDungeonSettlementRules
                 ?LocalDungeonRechallengeStatus.Allowed:LocalDungeonRechallengeStatus.EntryCostUnavailable;
         }
         return LocalDungeonRechallengeStatus.Allowed;
+    }
+    internal static LocalDungeonRechallengeStatus OperationHopeRetry(LocalGameplayProfile profile,
+        LocalDungeonDefinition definition,ushort fatigue,DateTimeOffset when)
+    {
+        if(fatigue==0||definition.OperationHope is {} layout&&fatigue<layout.MinimumFatigue)
+            return LocalDungeonRechallengeStatus.FatigueUnavailable;
+        if(definition.OperationHopeQuota is not {} quota)
+            return LocalDungeonRechallengeStatus.EntryCostUnavailable;
+        // A retry hint must never spend a visit or invalidate a completed card claim.
+        try
+        {
+            var remaining=LocalOperationHopeAdmission.Remaining(profile,quota,when);
+            return remaining.Daily>0&&remaining.Weekly>0
+                ?LocalDungeonRechallengeStatus.Allowed:LocalDungeonRechallengeStatus.EntryCostUnavailable;
+        }
+        catch(InvalidDataException){return LocalDungeonRechallengeStatus.EntryCostUnavailable;}
     }
     public const string SpecificPaidPolicy="PVFSpecificPaidCard/v1";
     public const string ChallengePremiumPolicyPrefix="LocalFarmingChallengeResourcePremium/v1";

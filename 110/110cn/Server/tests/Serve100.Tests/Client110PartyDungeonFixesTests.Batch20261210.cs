@@ -40,6 +40,24 @@ internal static partial class Client110PartyDungeonFixesTests
             () => TownRejoinRetry(RejoinRetry.QueueRefused));
         yield return ("110CN Party disconnect rejoin retry rejects an old selection reply and allows the next offer",
             () => TownRejoinRetry(RejoinRetry.OldSelection));
+        yield return ("110CN B85 party rejoin rejects an old selection retry after the team was full",
+            () => TownRejoinRetry(RejoinRetry.ReselectedAfterFull));
+        yield return ("110CN B85 party rejoin rejects an old selection retry after an endpoint failure",
+            () => TownRejoinRetry(RejoinRetry.ReselectedAfterEndpoint));
+        yield return ("110CN B85 party rejoin keeps the original selection across authorization before the first offer",
+            () => TownRejoinRetry(RejoinRetry.QueuedBeforeOffer));
+        yield return ("110CN B85 party rejoin allows an immediate retry from the same selection once a slot opens",
+            () => TownRejoinRetry(RejoinRetry.DirectRetryAfterFull));
+        yield return ("110CN B90 party early rejoin error 23 delays the first prompt until C2",
+            () => TownRejoinRetry(RejoinRetry.EndpointBeforeOffer));
+        yield return ("110CN B90 party direct retry error 23 waits for C2 after a full-team refusal",
+            () => TownRejoinRetry(RejoinRetry.EndpointAfterFull));
+        yield return ("110CN B90 party queued rejoin retry drops when the recipient registration becomes stale",
+            () => TownRejoinRetry(RejoinRetry.RecipientEndpointLost));
+        yield return ("110CN B90 party queued rejoin retry drops when a teammate registration becomes stale",
+            () => TownRejoinRetry(RejoinRetry.PeerEndpointLost));
+        yield return ("110CN B90 party queued rejoin retry survives a valid C2 port change",
+            () => TownRejoinRetry(RejoinRetry.EndpointRefreshed));
         yield return ("110CN B36 party queued rejoin dropped while recipient selects a dungeon retries without roster changes",
             () => TownRejoinRetry(RejoinRetry.QueuedRecipientSelecting));
         yield return ("110CN B36 party queued rejoin checks the leader again before writing and retries after loading",
@@ -543,7 +561,9 @@ internal static partial class Client110PartyDungeonFixesTests
 
     private enum RejoinRetry { QueuedWhileFull, FullAtReply, WrongParty, WrongChannel, QueueRefused, OldSelection,
         Endpoint, Busy, Selector, LoadingRace, AckFailure, QueuedRecipientSelecting, QueuedLeaderLoading, DeliveredBeforeSelect,
-        LateKick, LateKickFailure, KickBeforeClose, LeaveAfterLogin, LateClose }
+        LateKick, LateKickFailure, KickBeforeClose, LeaveAfterLogin, LateClose,
+        ReselectedAfterFull, ReselectedAfterEndpoint, QueuedBeforeOffer, DirectRetryAfterFull,
+        EndpointBeforeOffer, EndpointAfterFull, RecipientEndpointLost, PeerEndpointLost, EndpointRefreshed }
 
     private static async Task TownRejoinRetry(RejoinRetry scenario)
     {
@@ -677,7 +697,10 @@ internal static partial class Client110PartyDungeonFixesTests
             .U8(0x27).U8(0x10).U32(1500).Block("townrejoin"u8).Bytes();
         ushort seq = 500;
         await f.SendAsync(0, 2, endpoint, ++seq);
-        await f.SendAsync(1, 2, endpoint, ++seq);
+        bool delayedRegistration = scenario is RejoinRetry.EndpointAfterFull or RejoinRetry.RecipientEndpointLost
+            or RejoinRetry.PeerEndpointLost or RejoinRetry.EndpointRefreshed;
+        if (!delayedRegistration && scenario != RejoinRetry.EndpointBeforeOffer)
+            await f.SendAsync(1, 2, endpoint, ++seq);
         ValueTask<RouteResult> Move() => f.Module.HandleAsync(ClientPacket(35, new byte[7], ++seq), new StubInnerHandler(), context, default);
         async Task Reply(RouteContext source, uint key, ushort error)
         {
@@ -689,6 +712,29 @@ internal static partial class Client110PartyDungeonFixesTests
                 f.Sent[1].Single(p => p.Class == 1 && p.Opcode == Client110PartyPackets.RejoinPartyOpcode).Body);
         }
 
+        if (scenario == RejoinRetry.EndpointBeforeOffer)
+        {
+            await Reply(context, party.Id, 23);
+            await Move();
+            Check.Equal(0, offers.Count);
+            await f.SendAsync(1, 2, endpoint, ++seq);
+        }
+        if (scenario == RejoinRetry.QueuedBeforeOffer)
+        {
+            // Reselection is queued ahead of C1646 authorization, but the request arrives under the old selection.
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            Task pending;
+            await using (await session.ReserveAsync(deadline.Token))
+            {
+                var channel = session.Snapshot.Get<LocalChannelState>()!;
+                var reselect = player.Publish(channel with { SelectionGeneration = channel.SelectionGeneration + 1 });
+                var confirm = Reply(context, party.Id, 20);
+                Check.False(confirm.IsCompleted);
+                pending = Task.WhenAll(reselect, confirm);
+            }
+            await pending.WaitAsync(deadline.Token);
+            Check.True(world.For(player.Identity) is null);
+        }
         if (scenario is RejoinRetry.KickBeforeClose or RejoinRetry.LeaveAfterLogin)
         {
             if (scenario == RejoinRetry.LeaveAfterLogin)
@@ -747,7 +793,45 @@ internal static partial class Client110PartyDungeonFixesTests
             Check.False(first.Current());
             return;
         }
-        if (scenario is RejoinRetry.Endpoint or RejoinRetry.Busy or RejoinRetry.Selector or RejoinRetry.LoadingRace)
+        if (delayedRegistration)
+        {
+            if (scenario == RejoinRetry.EndpointAfterFull)
+            {
+                Check.True((await world.SetAsync(f.Leader, party.Settings with { Capacity = 1 })).Accepted);
+                await Reply(context, party.Id, 7);
+                Check.True((await world.SetAsync(f.Leader, party.Settings with { Capacity = 2 })).Accepted);
+            }
+            await Reply(context, party.Id, 23);
+            await Move();
+            Check.Equal(1, offers.Count);
+            await f.SendAsync(1, 2, endpoint, ++seq);
+            await Move();
+            Check.Equal(2, offers.Count);
+            var retry = offers[1];
+            Check.True(retry.Current());
+            if (scenario is RejoinRetry.RecipientEndpointLost or RejoinRetry.PeerEndpointLost)
+            {
+                int index = scenario == RejoinRetry.RecipientEndpointLost ? 1 : 0;
+                var member = index == 1 ? player : f.Players[0];
+                var registration = member.Session.Snapshot.Get<LocalPartyPeerState>()!;
+                await member.Publish(registration with { Epoch = registration.Epoch + 1 });
+                Check.False(retry.Current());
+                await Move();
+                Check.Equal(2, offers.Count);
+                await f.SendAsync(index, 2, endpoint, ++seq);
+                await Move();
+                Check.Equal(3, offers.Count);
+                Check.False(retry.Current());
+            }
+            else if (scenario == RejoinRetry.EndpointRefreshed)
+            {
+                endpoint[10]++; // Network port 10000 -> 10001, same owner and epoch.
+                Check.Equal("LocalPartyPeerRegistered", (await f.SendAsync(1, 2, endpoint, ++seq)).Outcome);
+            }
+            Check.True(offers[^1].Current());
+            offers[^1].Sent!.Invoke();
+        }
+        else if (scenario is RejoinRetry.Endpoint or RejoinRetry.Busy or RejoinRetry.Selector or RejoinRetry.LoadingRace)
         {
             var leader = f.Players[0];
             var prior = f.Contexts[0];
@@ -780,12 +864,35 @@ internal static partial class Client110PartyDungeonFixesTests
             Check.True(offers[1].Current());
             offers[1].Sent?.Invoke();
         }
-        else if (scenario == RejoinRetry.OldSelection)
+        else if (scenario is RejoinRetry.OldSelection or RejoinRetry.ReselectedAfterFull
+            or RejoinRetry.ReselectedAfterEndpoint or RejoinRetry.DirectRetryAfterFull)
         {
+            if (scenario is RejoinRetry.ReselectedAfterFull or RejoinRetry.DirectRetryAfterFull)
+            {
+                Check.True((await world.SetAsync(f.Leader, party.Settings with { Capacity = 1 })).Accepted);
+                await Reply(context, party.Id, 7);
+                Check.True((await world.SetAsync(f.Leader, party.Settings with { Capacity = 2 })).Accepted);
+            }
+            else if (scenario == RejoinRetry.ReselectedAfterEndpoint)
+            {
+                var prior = f.Contexts[0];
+                f.Contexts[0] = prior with { NativePeerKey = 0 };
+                await Reply(context, party.Id, 23);
+                f.Contexts[0] = prior;
+            }
+            // No new C35 or N1662 between the refusal and this retry.
+            if (scenario == RejoinRetry.DirectRetryAfterFull)
+            {
+                await Reply(context, party.Id, 0);
+                Check.Equal(party.Generation, world.For(player.Identity)!.Generation);
+                Check.Equal(1, offers.Count);
+                return;
+            }
             var channel = session.Snapshot.Get<LocalChannelState>()!;
             await player.Publish(channel with { SelectionGeneration = channel.SelectionGeneration + 1 });
             Check.False(first.Current());
             await Reply(context, party.Id, 20);
+            Check.True(world.For(player.Identity) is null);
             await Move();
             Check.Equal(2, offers.Count);
             Check.True(offers[1].Current());

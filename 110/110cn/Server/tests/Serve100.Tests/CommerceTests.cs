@@ -22,6 +22,11 @@ internal static partial class CommerceTests
         yield return("Commerce independent100 request and native153 ACK vectors",()=>Run(Wire));
         yield return("Inventory sort20 independent protobuf success rejection and malformed envelope bounds",()=>Run(InventorySortWire));
         yield return("Commerce closed PVF NPC/shop/job/price and recovery restrictions",()=>Run(Catalog));
+        yield return("110CN B96 shop sale rejects a partial stack in an unopened slot",()=>SaleCapacity(97,0,false));
+        yield return("110CN B96 shop mixed sale refuses the whole batch before adding buyback rows",()=>SaleCapacity(97,0,true));
+        yield return("110CN B96 shop valor trace rejects an unopened source before credit and quota",NpcPurchaseTests.ValorTraceSlot);
+        yield return("110CN B96 shop expanded sale applies both credits and buyback entries",()=>SaleCapacity(97,8,true));
+        yield return("110CN B96 shop quick slot remains eligible for sale and buyback",()=>SaleCapacity(3,0,false));
         yield return("110CN C22 requires a resolved shop owner even for explicit NPC roles",()=>Run(Client110SaleIdentity));
         yield return("110CN C21 keeps unknown awakening shop limits closed on preparation and fallback",()=>Run(Client110AwakeningLimits));
         yield return("110CN B38 shop incomplete bonus rows close only the affected products",()=>Run(Client110BonusEligibility));
@@ -122,6 +127,39 @@ internal static partial class CommerceTests
         Check.True(catalog.NpcPurchaseOffers(c,1).IsEmpty);
         Check.Throws<InvalidDataException>(()=>catalog.ResolveNpc(c,1,2,10));
         Check.Throws<InvalidDataException>(()=>catalog.ResolveNpc(c,0,2,10));
+    }
+    private static async Task SaleCapacity(ushort slot,ushort expansion,bool mixed)
+    {
+        await using var f=await QuestCinematicTests.Fixture.Create("sale-capacity");
+        await f.Position(38,0,100,100);
+        var catalog=FixtureCatalog(budgetPolicy:ResourceBudgetPolicy.Client110,change:(texts,_)=>
+            texts["stackable/local.stk"]=texts["stackable/local.stk"].Replace("[value]\n10\n","[value]\n1000\n"));
+        var template=new LocalItemTemplate(10,LocalItemKind.Stackable,65,120,ushort.MaxValue,1000,0,1,ushort.MaxValue,new('A',64));
+        var source=LocalPlayerTradeTests.Item(5,slot) with {Template=template};
+        var open=LocalPlayerTradeTests.Item(3,96) with {Template=template};
+        var before=f.Assets with {BagExpansion=expansion,Items=f.Assets.Items.Add(open).Add(source)};
+        LocalAssetsRules.Validate(before,f.Account);
+        f.Assets=before;
+        var store=new Client110BakalRaidTests.InMemoryBakalMailStore();
+        store.Seed(f.Account,before);
+        var executor=new LocalCommerceExecutor(store,catalog,new CommerceIntegrationTests.Items(),new FoundationExecutor());
+        var request=new LocalSellCommand(40,0,2,mixed?[new(0,96,1),new(0,slot,2)]:[new(0,slot,2)])
+            {AllowClient110Lists=true,NativeRequestIsNew=true,NativeRequestPosition=40};
+        var result=await executor.ExecuteAsync(request,f.Context(),default);
+        using var write=result.Prepared;
+        if(slot==97&&expansion==0)
+        {
+            Check.True(write is null&&result.Outcome is LocalCommerceOutcome {Result:LocalCommerceStatus.Rejected,Repurchase:null});
+            Check.True(LocalItemRules.SameAssets(before,store.CurrentAssets));
+            return;
+        }
+        Check.True(write is not null&&write.Commit() is null);
+        var sold=(LocalCommerceOutcome)write!.Success.Outcome!;
+        Check.Equal(LocalCommerceStatus.Sold,sold.Result);
+        Check.Equal(mixed?2:1,sold.Repurchase!.Entries.Length);
+        Check.True(catalog.SalePrice(source)>0);
+        Check.Equal(before.Gold+catalog.SalePrice(source)*(mixed?3L:2L),store.CurrentAssets.Gold);
+        Check.Equal(3u,store.CurrentAssets.Items.Single(x=>x.InstanceId==source.InstanceId).Count);
     }
     private static void NativeSale()
     {

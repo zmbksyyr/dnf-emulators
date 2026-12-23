@@ -10,7 +10,12 @@ public sealed record Client110AccountFriendEntry(
     string AdventureName,
     byte GroupIndex,
     string Memo,
-    long LastSeenUnix);
+    long LastSeenUnix)
+{
+    // Both sides of a new relationship share this ID. Legacy rows omit it.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public Guid FriendshipId { get; init; }
+}
 
 public sealed record Client110AccountFriendRequestEntry(
     string PeerAccount,
@@ -43,16 +48,32 @@ public sealed record Client110AccountFriendState
     public ImmutableArray<Client110AccountFriendRequestEntry> OutgoingRequests { get; init; } = [];
 }
 
+// The live check belongs to the initiating connection. The persistent store also
+// checks that login against the locked account row before changing either side.
+public readonly record struct Client110AccountFriendWriter(LocalAccountSnapshot Login, Func<bool> IsCurrent)
+{
+    public void RequireCurrent()
+    {
+        if (!LocalEntryRules.Owns(Login, Login.OwnerGuid) || !IsCurrent())
+            throw new Client110AccountFriendLeaseException();
+    }
+}
+
+public sealed class Client110AccountFriendLeaseException : Exception;
+
 public interface IClient110AccountFriendStore
 {
     Task<Client110AccountFriendState> ReadAsync(string account, CancellationToken token);
     Task<(string Account, string AdventureName)?> FindByAdventureNameAsync(string adventureName, CancellationToken token);
+    // Server-side departure only. It cannot change a peer's memo, groups or requests.
+    Task<Client110AccountFriendState> TouchLastSeenAsync(
+        string account, string departed, Guid friendshipId, long nowUnix, CancellationToken token);
     Task<Client110AccountFriendState> MutateSingleAsync(
-        string account,
+        Client110AccountFriendWriter writer,
         Func<Client110AccountFriendState, Client110AccountFriendState> mutate,
         CancellationToken token);
     Task<(Client110AccountFriendState First, Client110AccountFriendState Second)> MutatePairAsync(
-        string accountA,
+        Client110AccountFriendWriter writer,
         string accountB,
         Func<Client110AccountFriendState, Client110AccountFriendState, (Client110AccountFriendState, Client110AccountFriendState)> mutate,
         CancellationToken token);
@@ -86,23 +107,39 @@ public sealed class InMemoryClient110AccountFriendStore : IClient110AccountFrien
             : null);
     }
 
+    public Task<Client110AccountFriendState> TouchLastSeenAsync(
+        string account, string departed, Guid friendshipId, long nowUnix, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        lock (_gate)
+        {
+            var current = _states.GetValueOrDefault(account, Client110AccountFriendState.Empty);
+            var next = Client110AccountFriendRules.TouchFriendLastSeen(current, departed, nowUnix, friendshipId);
+            if (!ReferenceEquals(current, next)) _states[account] = next;
+            return Task.FromResult(next);
+        }
+    }
+
     public Task<Client110AccountFriendState> MutateSingleAsync(
-        string account,
+        Client110AccountFriendWriter writer,
         Func<Client110AccountFriendState, Client110AccountFriendState> mutate,
         CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
         lock (_gate)
         {
+            writer.RequireCurrent();
+            string account = writer.Login.Account;
             var current = _states.GetValueOrDefault(account, Client110AccountFriendState.Empty);
             var next = mutate(current);
+            writer.RequireCurrent();
             _states[account] = next;
             return Task.FromResult(next);
         }
     }
 
     public Task<(Client110AccountFriendState First, Client110AccountFriendState Second)> MutatePairAsync(
-        string accountA,
+        Client110AccountFriendWriter writer,
         string accountB,
         Func<Client110AccountFriendState, Client110AccountFriendState, (Client110AccountFriendState, Client110AccountFriendState)> mutate,
         CancellationToken token)
@@ -110,9 +147,12 @@ public sealed class InMemoryClient110AccountFriendStore : IClient110AccountFrien
         token.ThrowIfCancellationRequested();
         lock (_gate)
         {
+            writer.RequireCurrent();
+            string accountA = writer.Login.Account;
             var curA = _states.GetValueOrDefault(accountA, Client110AccountFriendState.Empty);
             var curB = _states.GetValueOrDefault(accountB, Client110AccountFriendState.Empty);
             var (nextA, nextB) = mutate(curA, curB);
+            writer.RequireCurrent();
             _states[accountA] = nextA;
             _states[accountB] = nextB;
             return Task.FromResult((nextA, nextB));
@@ -213,15 +253,25 @@ public static class Client110AccountFriendRules
         byte requesterGroup = outgoing.GroupIndex <= 4 ? outgoing.GroupIndex : (byte)0;
         string requesterMemo = outgoing.Memo;
 
+        // A same-second re-add can have the same names, timestamps and memos.
+        // A legacy invitation has no RequestId, so allocate an ID once for both sides.
+        var friendshipId = incoming.RequestId == Guid.Empty ? Guid.NewGuid() : incoming.RequestId;
+        ImmutableArray<Client110AccountFriendEntry> Connect(ImmutableArray<Client110AccountFriendEntry> friends,
+            string account, string name, byte group, string note)
+        {
+            for (int i = 0; i < friends.Length; i++)
+                if (friends[i].TargetAccount == account)
+                    return friends.SetItem(i, friends[i] with { FriendshipId = friendshipId });
+            return friends.Add(new(account, name, group, note, nowUnix) { FriendshipId = friendshipId });
+        }
+
         var nextAccepter = accepterState with
         {
             IncomingRequests = accepterState.IncomingRequests
                 .Where(r => !string.Equals(r.PeerAccount, requesterAccount, StringComparison.Ordinal)).ToImmutableArray(),
             OutgoingRequests = accepterState.OutgoingRequests
                 .Where(r => !string.Equals(r.PeerAccount, requesterAccount, StringComparison.Ordinal)).ToImmutableArray(),
-            Friends = accepterState.Friends.Any(f => string.Equals(f.TargetAccount, requesterAccount, StringComparison.Ordinal))
-                ? accepterState.Friends
-                : accepterState.Friends.Add(new Client110AccountFriendEntry(requesterAccount, requesterAdventureName, accepterGroup, memo, nowUnix))
+            Friends = Connect(accepterState.Friends, requesterAccount, requesterAdventureName, accepterGroup, memo)
         };
         var nextRequester = requesterState with
         {
@@ -229,9 +279,7 @@ public static class Client110AccountFriendRules
                 .Where(r => !string.Equals(r.PeerAccount, accepterAccount, StringComparison.Ordinal)).ToImmutableArray(),
             IncomingRequests = requesterState.IncomingRequests
                 .Where(r => !string.Equals(r.PeerAccount, accepterAccount, StringComparison.Ordinal)).ToImmutableArray(),
-            Friends = requesterState.Friends.Any(f => string.Equals(f.TargetAccount, accepterAccount, StringComparison.Ordinal))
-                ? requesterState.Friends
-                : requesterState.Friends.Add(new Client110AccountFriendEntry(accepterAccount, accepterAdventureName, requesterGroup, requesterMemo, nowUnix))
+            Friends = Connect(requesterState.Friends, accepterAccount, accepterAdventureName, requesterGroup, requesterMemo)
         };
         return (nextAccepter, nextRequester, 0);
     }
@@ -240,9 +288,17 @@ public static class Client110AccountFriendRules
         Client110AccountFriendState actorState,
         Client110AccountFriendState peerState,
         string actorAccount,
-        string peerAccount)
+        Client110AccountFriendEntry expected)
     {
-        if (!actorState.Friends.Any(f => string.Equals(f.TargetAccount, peerAccount, StringComparison.Ordinal)))
+        string peerAccount = expected.TargetAccount;
+        var current = actorState.Friends.FirstOrDefault(f => f.TargetAccount == peerAccount);
+        var other = peerState.Friends.FirstOrDefault(f => f.TargetAccount == actorAccount);
+        // Memo and group edits don't replace the relationship. A missing reverse
+        // row may still be cleaned up locally, but never delete a different pair.
+        if (current is null || current.FriendshipId != expected.FriendshipId
+            || (current.FriendshipId == Guid.Empty && (current.LastSeenUnix != expected.LastSeenUnix
+                || current.AdventureName != expected.AdventureName))
+            || (other is not null && other.FriendshipId != current.FriendshipId))
             return (actorState, peerState, 21);
         var nextActor = actorState with
         {
@@ -347,14 +403,15 @@ public static class Client110AccountFriendRules
     public static Client110AccountFriendState TouchFriendLastSeen(
         Client110AccountFriendState state,
         string targetAccount,
-        long lastSeenUnix)
+        long lastSeenUnix,
+        Guid friendshipId = default)
     {
         for (int i = 0; i < state.Friends.Length; i++)
         {
             var entry = state.Friends[i];
             if (!string.Equals(entry.TargetAccount, targetAccount, StringComparison.Ordinal))
                 continue;
-            if (entry.LastSeenUnix >= lastSeenUnix)
+            if (entry.FriendshipId != friendshipId || entry.LastSeenUnix >= lastSeenUnix)
                 return state;
             return state with { Friends = state.Friends.SetItem(i, entry with { LastSeenUnix = lastSeenUnix }) };
         }

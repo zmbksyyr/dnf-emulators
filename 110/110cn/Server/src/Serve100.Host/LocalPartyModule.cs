@@ -26,9 +26,8 @@ public sealed partial class LocalPartyModule(LocalPartyWorld world,LocalPartyDun
     private static readonly TimeSpan DisconnectedTicketTtl=TimeSpan.FromMinutes(3);
     // A send completion belongs only to this offer. A late callback cannot mark a
     // replacement selection or a later attempt as delivered.
-    private sealed class RejoinOffer((Guid Session,long Epoch,long Selection) recipient,long version)
+    private sealed class RejoinOffer(long version)
     {
-        public (Guid Session,long Epoch,long Selection) Recipient {get;}=recipient;
         public long RosterVersion {get;}=version;
         private const int Queued=0,Sent=1,Dropped=2;
         private int _state;
@@ -60,6 +59,8 @@ public sealed partial class LocalPartyModule(LocalPartyWorld world,LocalPartyDun
         ImmutableDictionary<uint,LocalDungeonGroundDrop> OriginalGroundDrops,
         DateTimeOffset ExpiresAt)
     {
+        // Retain the selection across retryable refusals even when the old prompt is released.
+        public (Guid Session,long Epoch,long Selection)? Recipient {get;init;}
         public RejoinOffer? Offer {get;init;}
         public bool WaitForEndpoints {get;init;}
     }
@@ -123,11 +124,18 @@ public sealed partial class LocalPartyModule(LocalPartyWorld world,LocalPartyDun
             return await HandleRealtimeCall110Async(packet,inner,context,token);
         if(packet is {Transport:TransportKind.Game,Class:1,Opcode:Client110PartyPackets.RejoinPartyOpcode})
             return await HandleRejoinParty110Async(packet,inner,context,token);
-        // Even town C11/C13/C14 pass through the shared dungeon projection gate.
+        // Even town C10/C11/C12/C13/C14/C121 pass through the shared dungeon projection gate.
         // Keep the original request and memberships across that wait and player authorization.
+        var invite=packet.Opcode==10&&Handles(packet)
+            ?(context.Client110Bridge?Client110PartyPackets.ReadInvite110(packet.Body):LocalPartyPeerPackets.ReadInvite(packet.Body))
+            :null;
+        var selectedPeer=context.Client110Bridge&&invite is {Kind:0 or LocalPartyPeerPackets.NearbyMenuKind}
+            ?FindCharacter(context,invite.Target):null;
+        var selectedInvite=ObserveInvite(context,selectedPeer);
         var observedInvite=context.Client110Bridge&&packet.Opcode==11?world.InvitationFor(context.Session):null;
-        var removalRoster=context.Client110Bridge&&packet.Opcode is 13 or 14
-            &&CaptureScope(context.Session,context.ChannelId) is {} removing?world.For(removing):null;
+        var actor=context.Client110Bridge&&packet.Opcode is 12 or 13 or 14 or LocalPartyPeerPackets.TransferLeaderOpcode
+            ?CaptureScope(context.Session,context.ChannelId):null;
+        var observedRoster=actor is null?null:world.For(actor);
         if(raids is not null&&await raids.HandleAsync(packet,context,token) is {} raidResult)return raidResult;
         bool client110LegionDungeonEntry=context.Client110Bridge&&packet.Opcode is 15 or 16
             &&LocalSpecialChannelRules.IsClient110LegionOrPreBakal(context.ChannelId);
@@ -162,7 +170,7 @@ public sealed partial class LocalPartyModule(LocalPartyWorld world,LocalPartyDun
         {
             if(packet.Opcode!=12||ReadCreate(packet.Body,context).SemiRaidType is var semiRaidType
                 &&(semiRaidType is 0 or 5 or 7 or 8||((client110LegionLobby||context.Client110Bridge)&&semiRaidType<=21)))
-                return await PartyAsync(packet,context,observedInvite,removalRoster,token);
+                return await PartyAsync(packet,context,(invite,selectedPeer,selectedInvite),observedInvite,actor,observedRoster,token);
         }
         if(dungeons is null&&packet.Opcode==LocalWeiyangPackets.DungeonCommand&&world.RequiresSharedAdmission(context.Session.Id)
             &&packet.Body.Length==18&&packet.Body[13]==2)
@@ -285,25 +293,23 @@ public sealed partial class LocalPartyModule(LocalPartyWorld world,LocalPartyDun
     }
 
     private async ValueTask<RouteResult> PartyAsync(WirePacket packet,RouteContext context,
-        LocalPartyInvitation? observedInvite,LocalPartyRoster? removalRoster,CancellationToken token)
+        (LocalPartyInviteRequest? Request,RouteContext? Peer,LocalPartyInviteSelection? Selection) invitation,
+        LocalPartyInvitation? observedInvite,LocalPartyIdentity? actor,LocalPartyRoster? roster,CancellationToken token)
     {
         // Parse all fields before authorization or touching the shared owner.
-        var invite=packet.Opcode==10
-            ?(context.Client110Bridge?Client110PartyPackets.ReadInvite110(packet.Body):LocalPartyPeerPackets.ReadInvite(packet.Body))
-            :null;
+        var (invite,selectedPeer,selectedInvite)=invitation;
         if(invite is {Kind:LocalPartyPeerPackets.NearbyMenuKind})
-            return await NearbyMenuAsync(packet,context,invite,token);
+            return await NearbyMenuAsync(packet,context,invite,selectedInvite,token);
         var answer=packet.Opcode==11?LocalPartyPeerPackets.ReadAnswer(packet.Body):null;
         var settings=packet.Opcode==12?ReadCreate(packet.Body,context):null;
         uint leave=packet.Opcode==13?LocalPartyPackets.ReadLeave(packet.Body):0;
         byte slot=packet.Opcode==14?LocalPartyPeerPackets.ReadKick(packet.Body):(byte)0;
         bool transfer=packet.Opcode==LocalPartyPeerPackets.TransferLeaderOpcode;
-        // C11 identifies the sender, C13 has no party ID and C14 only identifies a slot.
+        // C11 identifies the sender, C13 has no party ID and C14/C121 only identify a slot.
         // The party owner checks the original invitation or membership again atomically.
         bool removal=context.Client110Bridge&&packet.Opcode is 13 or 14;
-        var roster=transfer&&CaptureScope(context.Session,context.ChannelId) is {} sender?world.For(sender):removalRoster;
-        var selectedPeer=context.Client110Bridge&&invite is {Kind:0}?FindCharacter(context,invite.Target):null;
-        var selectedInvite=ObserveInvite(context,selectedPeer);
+        if(transfer&&!context.Client110Bridge&&CaptureScope(context.Session,context.ChannelId) is {} sender)
+            roster=world.For(sender);
         byte targetSlot=transfer?LocalPartyPeerPackets.ReadLeaderSlot(packet.Body):(byte)0;
         var member=roster?.Members.FirstOrDefault(m=>m.Slot==targetSlot);
         byte kind=invite?.Kind??answer?.Kind??0;
@@ -336,11 +342,16 @@ public sealed partial class LocalPartyModule(LocalPartyWorld world,LocalPartyDun
                 :await world.AnswerAsync(identity,answer.Target,answer.Accepted,token);
         }
         else if(settings is not null)
-            change=await world.SetAsync(identity,new(settings.KindRaw,settings.TitleStyle,settings.TitleBytes.ToImmutableArray(),
-                    settings.Capacity,settings.Difficulty,settings.DetailRaw6,settings.DetailRaw8,settings.Dungeon,settings.OptionsRaw)
-                    {SemiRaidType=settings.SemiRaidType,SemiRaidMode=settings.SemiRaidMode,EvildomChallenge=identity.EvildomChallenge,
-                        AllowClient110OrdinarySemiRaid=context.Client110Bridge,
-                        Client110UnknownForest=context.Client110Bridge&&context.ChannelId==87&&settings.SemiRaidType==16},token);
+        {
+            var preferences=new LocalPartyPreferences(settings.KindRaw,settings.TitleStyle,settings.TitleBytes.ToImmutableArray(),
+                settings.Capacity,settings.Difficulty,settings.DetailRaw6,settings.DetailRaw8,settings.Dungeon,settings.OptionsRaw)
+                {SemiRaidType=settings.SemiRaidType,SemiRaidMode=settings.SemiRaidMode,EvildomChallenge=identity.EvildomChallenge,
+                    AllowClient110OrdinarySemiRaid=context.Client110Bridge,
+                    Client110UnknownForest=context.Client110Bridge&&context.ChannelId==87&&settings.SemiRaidType==16};
+            change=!context.Client110Bridge?await world.SetAsync(identity,preferences,token)
+                :actor!=identity?new(false,"Rejected","The original party selection changed")
+                :await world.SetCurrentAsync(identity,preferences,roster,token);
+        }
         else if(transfer)
         {
             var peer=roster?.Leader==identity.Session.Id&&member is not null&&member.Identity!=identity?Find(context,member.Identity):null;
@@ -560,7 +571,8 @@ public sealed partial class LocalPartyModule(LocalPartyWorld world,LocalPartyDun
             :"当前无法执行队伍操作，请确认队长权限、队伍人数和城镇就绪状态。"
     };
 
-    private async ValueTask<RouteResult> NearbyMenuAsync(WirePacket packet,RouteContext context,LocalPartyInviteRequest request,CancellationToken token)
+    private async ValueTask<RouteResult> NearbyMenuAsync(WirePacket packet,RouteContext context,LocalPartyInviteRequest request,
+        LocalPartyInviteSelection? observed,CancellationToken token)
     {
         var viewer=await Authorize(context,token);
         bool validBody=packet.Body.Length==13
@@ -569,14 +581,19 @@ public sealed partial class LocalPartyModule(LocalPartyWorld world,LocalPartyDun
             &&NearbyScene(context.Session.Snapshot)
             &&viewer.Character!=request.Target&&validBody
             ?FindCharacter(context,request.Target):null;
+        // A character UID survives reselection. Do not resolve an old click against a new selection.
+        if(context.Client110Bridge&&(observed is null||viewer!=observed.Sender
+            ||peer?.Session!=observed.Target.Session||!observed.Target.IsCurrent()))peer=null;
         var target=peer is null?null:await AuthorizePeer(peer,token);
         bool bakalChannel=context.Client110Bridge&&context.ChannelId==Client110BakalRaidPackets.ChannelId;
         ushort? ResolveTargetPartyId(LocalPartyIdentity candidate)
             =>bakalChannel?bakalRaid?.TryGetActivePartyWireId(candidate.Session.Id):world.For(candidate)?.Id;
-        var partyId=target is null?null:ResolveTargetPartyId(target);
+        var partyId=context.Client110Bridge&&!bakalChannel?observed?.TargetParty?.Id
+            :target is null?null:ResolveTargetPartyId(target);
         bool Visible()
         {
             if(viewer is null||target is null||target.Character!=request.Target||!viewer.IsCurrent()||!target.IsCurrent())return false;
+            if(context.Client110Bridge&&target!=observed?.Target)return false;
             var source=viewer.Session.Snapshot;
             var destination=target.Session.Snapshot;
             if(!NearbyScene(source)||!NearbyScene(destination)
@@ -754,9 +771,24 @@ public sealed partial class LocalPartyModule(LocalPartyWorld world,LocalPartyDun
             throw new ProtocolException("110CN C166 party realtime request requires an empty body");
         if(CaptureScope(context.Session,context.ChannelId,ready:false) is not {} id||world.For(id) is not {} roster)
             return new("Client110PartyRealtimeNoParty");
+        // N153 carries character IDs but no party or admission ID. Settings edits retain
+        // the immutable member array, while leaving and returning to the same slot replaces it.
+        bool Current()=>world.For(id) is {} live&&live.Generation==roster.Generation&&live.Members==roster.Members
+            &&roster.Members.All(member=>member.Identity.IsCurrent(false));
+        if(!Current())return new("Client110PartyRealtimeStale");
         var realtime=BuildRealtimeViews110(roster,context);
-        if(realtime.Count>0)
-            await context.SendAsync(Frame(153,LocalPartyPeerPackets.Realtime(realtime,roster.Settings.Client110UnknownForest)),token);
+        var frame=Frame(153,LocalPartyPeerPackets.Realtime(realtime,roster.Settings.Client110UnknownForest));
+        if(context.SendCompletedAsync is {} send)
+        {
+            try{await send(frame,Current,token);}
+            catch(LocalPlayerProjectionStaleException){return new("Client110PartyRealtimeStale");}
+        }
+        else if(context.TrySendBatch is {} enqueue)
+        {
+            if(!enqueue([frame],Current))return new("Client110PartyRealtimeStale");
+        }
+        else if(Current())await context.SendAsync(frame,token);
+        else return new("Client110PartyRealtimeStale");
         return new("Client110PartyRealtimeProjected");
     }
 
@@ -780,22 +812,25 @@ public sealed partial class LocalPartyModule(LocalPartyWorld world,LocalPartyDun
             return;
         }
         if(liveParty.Members.Length>=liveParty.Settings.Capacity||ticket.ChannelId!=context.ChannelId)return;
+        var selection=(context.Session.Id,recipient.Epoch,recipient.SelectionGeneration);
+        if(ticket.Recipient==selection&&ticket.Offer is {} previous&&previous.Covers(liveParty.Version))return;
         if(ticket.WaitForEndpoints&&!ReadyPeers(context,recipient,liveParty.Members[0].Identity))return;
         bool CanOffer(LocalPartyRoster roster)=>dungeons is not null&&dungeons.HasActiveCohort(roster.Generation)
             ?dungeons.CanOfferRejoin(roster,ticket.OriginalRunId)
             :roster.Members.All(member=>member.Identity.IsCurrent());
         if(!CanOffer(liveParty))return;
-        var selection=(context.Session.Id,recipient.Epoch,recipient.SelectionGeneration);
-        if(ticket.Offer is {} previous&&previous.Recipient==selection&&previous.Covers(liveParty.Version))return;
-        var offer=new RejoinOffer(selection,liveParty.Version);
-        var queued=ticket with {Offer=offer,WaitForEndpoints=false};
+        var offer=new RejoinOffer(liveParty.Version);
+        // A queued retry may still be dropped. Keep its C2 requirement until confirmation.
+        var queued=ticket with {Recipient=selection,Offer=offer};
         byte[] n1662=Frame(Client110PartyPackets.DisconnInfoNoticeOpcode,
             Client110PartyPackets.DisconnInfo110(liveParty.Id,(byte)Client110ChannelDirectoryPackets.DefaultServerGroup,checked((ushort)ticket.ChannelId),modeFlag:1));
         bool Current()=>offer.Check(recipient.IsCurrent()&&DateTimeOffset.UtcNow<=queued.ExpiresAt
             &&_disconnectedTickets.TryGetValue(key,out var current)&&ReferenceEquals(current,queued)
             &&world.For(recipient) is null&&world.FindById(queued.PartyId) is {Members.Length:>0} party
             &&party.Generation==queued.PartyGeneration&&party.Version==offer.RosterVersion
-            &&party.Members.Length<party.Settings.Capacity&&CanOffer(party));
+            &&party.Members.Length<party.Settings.Capacity&&CanOffer(party)
+            &&(!queued.WaitForEndpoints||LocalPartyPeerState.Ready(recipient)
+                &&party.Members.All(member=>LocalPartyPeerState.Ready(member.Identity))));
         if(!_disconnectedTickets.TryUpdate(key,queued,ticket))return;
         bool accepted=false;
         try
@@ -815,12 +850,13 @@ public sealed partial class LocalPartyModule(LocalPartyWorld world,LocalPartyDun
         if(!context.Client110Bridge)
             return inner is not null?await inner.HandleAsync(packet,context,token):new("LocalPartyRejoinIgnored");
         uint partyKey=Client110PartyPackets.ReadRejoinParty110(packet.Body);
+        var requested=CaptureScope(context.Session,context.ChannelId);
         var identity=await Authorize(context,token);
-        if(identity is null||!identity.IsCurrent()
+        if(identity is null||identity!=requested||!identity.IsCurrent()
             ||!_disconnectedTickets.TryGetValue((identity.Account,identity.Character),out var ticket)
             ||ticket.PartyId!=partyKey
             ||ticket.ChannelId!=context.ChannelId
-            ||ticket.Offer is {} offer&&offer.Recipient!=(identity.Session.Id,identity.Epoch,identity.SelectionGeneration))
+            ||ticket.Recipient is {} recipient&&recipient!=(identity.Session.Id,identity.Epoch,identity.SelectionGeneration))
         {
             await Reply(context,Client110PartyPackets.RejoinPartyOpcode,packet.Sequence,
                 Client110PartyPackets.RejoinPartyRejected110(20,partyKey),token);
@@ -831,8 +867,9 @@ public sealed partial class LocalPartyModule(LocalPartyWorld world,LocalPartyDun
         void ReleaseOffer(bool waitForEndpoints=false)
         {
             // Preserve the original slot and deadline. Never clear a newer request's offer.
-            if(ticket.Offer is not null)_disconnectedTickets.TryUpdate(key,ticket with
-                {Offer=null,WaitForEndpoints=waitForEndpoints},ticket);
+            // A direct C1646 can precede the first prompt or follow an already released one.
+            if(ticket.Offer is not null||waitForEndpoints&&!ticket.WaitForEndpoints)
+                _disconnectedTickets.TryUpdate(key,ticket with {Offer=null,WaitForEndpoints=waitForEndpoints},ticket);
         }
         var liveParty=world.FindById(ticket.PartyId);
         if(DateTimeOffset.UtcNow>ticket.ExpiresAt||liveParty is null||liveParty.Generation!=ticket.PartyGeneration||liveParty.Members.IsEmpty)

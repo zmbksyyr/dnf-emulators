@@ -155,6 +155,7 @@ public static class LocalPlayerMailRules
                 throw Reject(LocalPlayerMailError.InvalidAttachment,"Player mail source space, slot or amount is invalid");
             var row=rows.SingleOrDefault(a=>a.Location==sourceLocation && a.Slot==input.Slot);
             if(row is null || row.Template.TemplateId!=input.TemplateId || input.Count>row.Count
+                || sourceLocation==0 && !LocalItemQuickSlots.OpenInventory(row,before)
                 || row.Template.Kind!=LocalItemKind.Stackable && input.Count!=1)
                 throw Reject(LocalPlayerMailError.InvalidAttachment,"Player mail source differs from the complete held instance");
             if(row.Attributes.Locked)throw Reject(LocalPlayerMailError.ItemLocked,"Player mail source is locked");
@@ -242,7 +243,7 @@ public static class LocalPlayerMailRules
                 }
                 bool sealedEquipment=(definition.Rule==LocalMailAttachmentRule.Sealed
                         ||policy.AllowClient110ExtendedMail&&definition.Rule==LocalMailAttachmentRule.TradeLimit&&row.Template.InitialSealed)
-                    &&SealedEquipment(row,before,allowFiniteTrade:policy.AllowClient110ExtendedMail);
+                    &&SealedEquipment(row,allowFiniteTrade:policy.AllowClient110ExtendedMail);
                 bool sealedFiniteAdvanced=false;
                 if(sealedEquipment&&(row.Template.AccountAfterFirstTrade||row.Template.TradePolicy is not null||row.Attributes.TradeState is not null))
                 {
@@ -298,11 +299,10 @@ public static class LocalPlayerMailRules
     }
     // A transferable seal is a resource permission plus a complete saved state;
     // account binding, unidentified affixes and finite trades are independent policies.
-    private static bool SealedEquipment(LocalItemAsset row,LocalAssetsSnapshot assets,bool allowFiniteTrade=false)
+    private static bool SealedEquipment(LocalItemAsset row,bool allowFiniteTrade=false)
     {
         if(row.Template.Kind is not (LocalItemKind.Weapon or LocalItemKind.Equipment)||!row.Template.InitialSealed
             ||row.Attributes.Binding!=1||row.Raw119.Length!=119||row.Raw119[13]!=1
-            ||!LocalItemQuickSlots.OpenInventory(row,assets)
             ||!allowFiniteTrade&&(row.Template.AccountAfterFirstTrade||row.Template.TradePolicy is not null||row.Attributes.TradeState is not null)
             ||row.Attributes.Inherited||row.Attributes.InitialAmplification
             ||row.Attributes.MagicSeal is not null||row.Attributes.Mythology is not null||row.Attributes.TitleEnchant is not null
@@ -347,7 +347,10 @@ public sealed class LocalPlayerMailExecutor(ILocalPlayerMailStore store,ILocalPl
                 return new("LocalPlayerMail",new LocalPlayerMailOutcome(LocalPlayerMailStatus.RecipientFound,account,before,LocalPlayerMailRules.Recipient(durable.Account,query.Name,query.Mode)));
             var send=(LocalPlayerMailSendCommand)mail;
             if(send.Attachments.IsDefault || send.Attachments.Any(a=>a is null))throw new InvalidDataException("Player mail attachments are unavailable");
-            string request=JsonSerializer.Serialize(send);
+            // The 110CN lookup and cross-account route already treat ASCII case variants
+            // as one character. Keep the original command for planning and persistence.
+            string request=JsonSerializer.Serialize(policy.AllowClient110ExtendedMail && send.Recipient is { } name
+                ? send with {Recipient=LocalEntryRules.NameKey(name)} : send);
             if(context.Snapshot.Get<LocalPlayerMailReplay>() is {} replay && replay.Request==request
                 && replay.SenderRevision==before.Revision && replay.AccountRevision==before.AccountRevision
                 && replay.Result.Account.OwnerGuid==account.OwnerGuid && replay.Result.Account.Epoch==account.Epoch

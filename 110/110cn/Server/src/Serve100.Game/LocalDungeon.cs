@@ -446,6 +446,12 @@ public sealed record LocalMaterialEntryCost(
         bool IsFreeFatigue(uint itemId)
             => !FreeFatiguePassItemIds.IsDefaultOrEmpty && FreeFatiguePassItemIds.Contains(itemId);
 
+        // An old save can retain closed slots and opaque cores. Check only matching
+        // entry items, including reusable passes that never reach the debit path.
+        bool UsableSource(LocalItemAsset row)
+            => LocalItemQuickSlots.OpenInventory(row, assets) && !row.Raw119.IsDefault && !row.Detail.IsDefault
+                && LocalItemRules.OrdinaryUsable(row);
+
         // 1. 无限制通行证优先（不消耗数量）：0 疲劳时仅匹配无限制免疲劳通行证；有疲劳时优先无限制免疲劳，其次普通无限制。
         if (!ReusableFreePassItemIds.IsDefaultOrEmpty)
         {
@@ -459,7 +465,7 @@ public sealed record LocalMaterialEntryCost(
                     continue;
                 foreach (var row in bagRows)
                 {
-                    if (row.Template.TemplateId != passId)
+                    if (row.Template.TemplateId != passId || !UsableSource(row))
                         continue;
                     var deadline = LocalFixedExpirationPolicy.EffectiveDeadline(row);
                     var key = (isFree ? 0 : 1, deadline.HasValue ? 0 : 1, deadline ?? long.MaxValue, idx, row.Slot);
@@ -491,7 +497,7 @@ public sealed record LocalMaterialEntryCost(
                     continue;
                 foreach (var row in bagRows)
                 {
-                    if (row.Template.TemplateId != passId)
+                    if (row.Template.TemplateId != passId || !UsableSource(row))
                         continue;
                     var deadline = LocalFixedExpirationPolicy.EffectiveDeadline(row);
                     var key = (deadline.HasValue ? 0 : 1, deadline ?? long.MaxValue, idx, row.Slot);
@@ -536,7 +542,7 @@ public sealed record LocalMaterialEntryCost(
         }
 
         var orderedMaterials = bagRows
-            .Where(r => candidateOrder.ContainsKey(r.Template.TemplateId))
+            .Where(r => candidateOrder.ContainsKey(r.Template.TemplateId) && UsableSource(r))
             .OrderBy(r => candidateOrder[r.Template.TemplateId].Tier)
             .ThenBy(r => LocalFixedExpirationPolicy.EffectiveDeadline(r) ?? long.MaxValue)
             .ThenBy(r => candidateOrder[r.Template.TemplateId].OrderIdx)
@@ -1276,7 +1282,10 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                     return Unavailable(enter.Dungeon,"No current selector owner or active run");
                 if(!enter.NormalOptions&&!enter.TrainingOptions)
                     return Unavailable(enter.Dungeon,"Unsupported dungeon enter options");
-                if(!run.Permissions.Contains(enter.Dungeon))
+                // Translate guide aliases only. Standalone definitions retain their own
+                // difficulty contract. The guide catalog rejects invalid child/difficulty pairs.
+                uint selectedDungeon=Client110StormGuide.Resolve(enter.Dungeon,enter.Difficulty)??enter.Dungeon;
+                if(!run.Permissions.Contains(enter.Dungeon)||!run.Permissions.Contains(selectedDungeon))
                     return Unavailable(enter.Dungeon,$"No current selector permission for dungeon {enter.Dungeon} at gate {run.Gate}");
                 bool gaeBolgFloorMove=loading&&run.Gate==355&&enter.DirectMoveReplaceActive
                     &&enter.Dungeon is >=100003323u and <=100003325u;
@@ -1349,8 +1358,10 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                     :(LocalSpecialChannelRules.Client110AdvancedDungeonGateByDungeon(enter.Dungeon,enterNativeTownGate)
                         ??enterNativeTownGate
                         ??LocalSpecialChannelRules.Client110AdvancedDungeonGateByTownArea(character.Town,character.Area));
-                if((run.Gate!=LocalTutorialRules.Gate && currentGate!=run.Gate)
-                    ||!catalog.AvailableForCharacter(run.Gate,character).Contains(enter.Dungeon))
+                if(run.Gate!=LocalTutorialRules.Gate && currentGate!=run.Gate)
+                    return Result(LocalDungeonStatus.Rejected,run,reason:"The current entrance or quest qualification changed after selection");
+                var available=catalog.AvailableForCharacter(run.Gate,character);
+                if(!available.Contains(enter.Dungeon)||!available.Contains(selectedDungeon))
                     return Result(LocalDungeonStatus.Rejected,run,reason:"The current entrance or quest qualification changed after selection");
                 uint hint=enter.QuestHint==uint.MaxValue?0:enter.QuestHint;
                 var eligible=quests is null?ImmutableArray<ushort>.Empty:character.Gameplay.Quests.Active.Keys
@@ -1367,7 +1378,6 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                 LocalDungeonDefinition? definition;
                 var effectiveIdentity=planningIdentity??enter.SharedIdentity;
                 uint seed=effectiveIdentity?.Seed??BitConverter.ToUInt32(RandomNumberGenerator.GetBytes(4));
-                uint selectedDungeon=enter.Dungeon;
                 LocalAssetsSnapshot? stormAssets=null;
                 LocalAssetsSnapshot? rubyAssetsEntry=null;
                 if(LocalRubyCurse.Supported(enter.Dungeon))
@@ -1710,7 +1720,7 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                                 started.RunId,definition.Id,definition.ResourceHash,watcher.Hash,definition.MazeIndex,started.Seed,
                                 admitted.ToUnixTimeSeconds(),definition.WatcherReward!,selectedTickets){Gauge=gauge,Prion=prion.Debit};
                             nextAssets=LocalAssetMutations.PlanChange(account,assets,selectedTickets.Debits,[],new(),
-                                new(LocalWatcherRules.EntryKey(started.RunId),JsonSerializer.Serialize(input),"admitted"),next);
+                                new(LocalWatcherRules.EntryKey(started.RunId),JsonSerializer.Serialize(input),"admitted"),next,debitTime:admitted);
                         }
                         catch(InvalidDataException error){return Result(LocalDungeonStatus.Rejected,run,reason:error.Message);}
                     }
