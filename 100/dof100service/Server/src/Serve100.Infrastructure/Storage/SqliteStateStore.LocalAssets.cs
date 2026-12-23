@@ -287,7 +287,7 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
         LocalMiningState? mining=null,LocalDungeonState? sirocoReturn=null,LocalWeiyangChange? weiyangChange=null,
         LocalTalismanChange? talismanChange=null,Guid expertEnchanted=default,
         LocalEquipmentDisassemblyPlan? disassembly=null,LocalWiseDnfLifePlan? wise=null,LocalFissureWatcherPlan? fissure=null,
-        LocalWeeklyMissionPlan? weekly=null)
+        LocalWeeklyMissionPlan? weekly=null,LocalPrivilegePlan? privilege=null,ILocalItemTemplates? privilegeTemplates=null)
     {
         LocalAssetsRules.Validate(before,expected);
         if(disassembly is not null)LocalEquipmentDisassemblyRules.ValidatePlan(expected,before,disassembly);
@@ -371,6 +371,7 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
         if(rename is not null)verifiedCharacter=LocalPetRenameRules.RestoreDetails(verifiedCharacter,expected.Selected!);
         if(battlePass is not null)LocalBattlePassRules.ValidatePlan(expected,before,battlePass,battlePassTemplates!);
         if(battlePassMission is not null)LocalBattlePassMissionRules.ValidatePlan(expected,before,battlePassMission);
+        if(privilege is not null)LocalPrivilegeRules.ValidatePlan(expected,before,privilege,privilegeTemplates!);
         if(auraSkin is not null)verifiedCharacter=verifiedCharacter with {Gameplay=verifiedCharacter.Gameplay with
             {AuraSkinUnlocked=expected.Selected!.Gameplay.AuraSkinUnlocked,PetSkinUnlocked=expected.Selected.Gameplay.PetSkinUnlocked}};
         if(skillStyle is not null)verifiedCharacter=verifiedCharacter with {Gameplay=verifiedCharacter.Gameplay with {SkillStyles=expected.Selected!.Gameplay.SkillStyles}};
@@ -378,7 +379,7 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
         if(premium is null&&freePurchase is not null&&!freePurchase.Lines.IsDefault
             &&freePurchase.Lines.Any(row=>row?.Commodity==LocalPremiumRules.KingOffer.Commodity))
             throw new InvalidDataException("King contract counter requires a complete premium cart proof");
-        var verifiedAssets=skillStyle is null&&premium is null&&battlePass is null&&battlePassMission is null?next:next with {Premium=before.Premium};
+        var verifiedAssets=skillStyle is null&&premium is null&&battlePass is null&&battlePassMission is null&&privilege is null?next:next with {Premium=before.Premium};
         if(weaponSkin is not null)
         {
             verifiedCharacter=verifiedCharacter with {Gameplay=verifiedCharacter.Gameplay with {WeaponSkins=expected.Selected!.Gameplay.WeaponSkins}};
@@ -498,6 +499,7 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
             if(skillStyle is not null)LocalSkillStyles.ValidatePurchase(current,actual,nextCharacter,next,skillStyle,premiumCatalog!,freeTemplates!,premiumAvatars,skillCatalog!);
             if(battlePass is not null)LocalBattlePassRules.ValidatePlan(current,actual,battlePass,battlePassTemplates!);
             if(battlePassMission is not null)LocalBattlePassMissionRules.ValidatePlan(current,actual,battlePassMission);
+            if(privilege is not null)LocalPrivilegeRules.ValidatePlan(current,actual,privilege,privilegeTemplates!);
             if(battlePassCombat is not null)_=battlePassCombat.Events(current,actual,next);
             LocalPremiumRules.ValidateNewWear(current,actual,nextCharacter,next);
             if(npcPurchase is not null)LocalNpcPurchaseRules.Validate(current,actual,nextCharacter,next,npcPurchase,npcCatalog!);

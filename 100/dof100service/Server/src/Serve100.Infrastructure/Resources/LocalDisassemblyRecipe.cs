@@ -14,7 +14,7 @@ internal sealed record LocalDisassemblyRecipe(uint Cube,uint Cubes,ImmutableArra
             || CommerceResourceTexts.Section(item,"attach type").Contains("trade delete",StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("PVF prohibits equipment disassembly");
     }
-    public static LocalDisassemblyRecipe Parse(uint template,string item,string config)
+    public static LocalDisassemblyRecipe Parse(uint template,string item,string config,uint salePrice)
     {
         RequireDisassemblable(item);
         var events=CommerceResourceTexts.Numbers(CommerceResourceTexts.Block(config,"event result"));
@@ -29,14 +29,28 @@ internal sealed record LocalDisassemblyRecipe(uint Cube,uint Cubes,ImmutableArra
             throw new InvalidDataException("Disassembly base parameters are invalid");
         var cubeSection=Regex.Matches(config,@"(?ims)^\[cube index\]\s*(.*?)^\[/cube index\]").Cast<Match>().SingleOrDefault(m=>m.Groups[1].Value.Contains("[no element]",StringComparison.Ordinal));
         var cubeIds=CommerceResourceTexts.Numbers(cubeSection?.Groups[1].Value??"");if(cubeIds.Length==0)throw new InvalidDataException("Disassembly cube mapping is absent");
-        // Retained Serve100 DNF90 compatibility policy; native reader proves counts, not official server math.
-        uint cubes=checked((uint)Math.Max(1,Math.Floor(value*constants[rarity+1]/constants[0])));
+        // 无色数量按出售价（原价 × pricetable.tbl 的 [rate] / 1000）计算，与装备损毁返还、115 国服改版一致；不是官方服务端公式的证明。
+        uint cubes=checked((uint)Math.Max(1,Math.Floor(salePrice*constants[rarity+1]/constants[0])));
         var pools=Pools(config,"additional result","additional result const",4,rarity);
+        var expanded=ExpandedPool(template,config,rarity);
+        return new(Id(cubeIds[0]),cubes,pools.Items,pools.Coefficients.ElementAtOrDefault(0),pools.Coefficients.ElementAtOrDefault(1),pools.Coefficients.ElementAtOrDefault(2),
+            expanded.Item,expanded.Coefficients.ElementAtOrDefault(0),expanded.Coefficients.ElementAtOrDefault(1),expanded.Coefficients.ElementAtOrDefault(2),level);
+    }
+    private static (uint Item,double[] Coefficients) ExpandedPool(uint template,string config,int rarity)
+    {
         var expanded=Pools(config,"additional result expand","additional result expand const",3,rarity);
         if(expanded.Items.Length>1)throw new InvalidDataException("Multi-item expanded disassembly selection is unsupported");
         bool excluded=CommerceResourceTexts.Numbers(CommerceResourceTexts.Block(config,"exclude additional result expand")).Contains(template);
-        return new(Id(cubeIds[0]),cubes,pools.Items,pools.Coefficients.ElementAtOrDefault(0),pools.Coefficients.ElementAtOrDefault(1),pools.Coefficients.ElementAtOrDefault(2),
-            excluded?0:expanded.Items.FirstOrDefault(),expanded.Coefficients.ElementAtOrDefault(0),expanded.Coefficients.ElementAtOrDefault(1),expanded.Coefficients.ElementAtOrDefault(2),level);
+        return(excluded?0:expanded.Items.FirstOrDefault(),expanded.Coefficients);
+    }
+    // 分解师自己的分解机只用公共表里的灵魂产物，无色与元素材料按 disjointer.exj。
+    public static Func<Random?,IReadOnlyDictionary<uint,uint>>? Souls(uint template,string item,string config)
+    {
+        var (soul,c)=ExpandedPool(template,config,checked((int)CommerceResourceTexts.Number(item,"rarity",0)));
+        if(soul==0)return null;
+        var recipe=new LocalDisassemblyRecipe(0,0,[],0,0,0,soul,c.ElementAtOrDefault(0),c.ElementAtOrDefault(1),c.ElementAtOrDefault(2),
+            Math.Max(1,checked((int)CommerceResourceTexts.Number(item,"minimum level",1))));
+        return random=>{var result=new Dictionary<uint,uint>();recipe.RollSouls(result,random);return result;};
     }
     private static (ImmutableArray<uint> Items,double[] Coefficients) Pools(string config,string name,string coefficientName,int nonzeroWidth,int rarity)
     {
@@ -59,14 +73,20 @@ internal sealed record LocalDisassemblyRecipe(uint Cube,uint Cubes,ImmutableArra
     private static uint Id(double value)=>value is >0 and <uint.MaxValue && value==Math.Truncate(value)?(uint)value:throw new InvalidDataException("Disassembly reward ID invalid");
     public IReadOnlyDictionary<uint,uint> Roll(Random? random)
     {
-        int Next(int maximum)=>random?.Next(maximum)??RandomNumberGenerator.GetInt32(maximum);
-        double Percent()=>Next(1_000_000)/10_000.0;
-        uint Quantity(double divisor)
-        {if(divisor<=0)return 1;double expected=Level/divisor;return checked((uint)Math.Max(1,Math.Floor(expected)+(Percent()/100<expected-Math.Floor(expected)?1:0)));}
         var result=new Dictionary<uint,uint>{{Cube,Cubes}};
         void Add(uint id,uint count){if(count==0)throw new InvalidDataException("Disassembly amount is zero");result[id]=checked(result.GetValueOrDefault(id)+count);}
-        if(!Additional.IsEmpty){double divisor=Percent()<LowChance && LowDivisor>0?LowDivisor:HighDivisor;Add(Additional[Next(Additional.Length)],Quantity(divisor));}
-        if(Expanded!=0 && Percent()<ExpandedChance)Add(Expanded,checked(Quantity(ExpandedDivisor)+(Percent()<ExtraChance?1u:0u)));
+        if(!Additional.IsEmpty){double divisor=Percent(random)<LowChance && LowDivisor>0?LowDivisor:HighDivisor;Add(Additional[Next(random,Additional.Length)],Quantity(random,divisor));}
+        RollSouls(result,random);
         return result;
     }
+    private void RollSouls(Dictionary<uint,uint> result,Random? random)
+    {
+        if(Expanded==0||Percent(random)>=ExpandedChance)return;
+        uint count=checked(Quantity(random,ExpandedDivisor)+(Percent(random)<ExtraChance?1u:0u));
+        result[Expanded]=checked(result.GetValueOrDefault(Expanded)+count);
+    }
+    private static int Next(Random? random,int maximum)=>random?.Next(maximum)??RandomNumberGenerator.GetInt32(maximum);
+    private static double Percent(Random? random)=>Next(random,1_000_000)/10_000.0;
+    private uint Quantity(Random? random,double divisor)
+    {if(divisor<=0)return 1;double expected=Level/divisor;return checked((uint)Math.Max(1,Math.Floor(expected)+(Percent(random)/100<expected-Math.Floor(expected)?1:0)));}
 }

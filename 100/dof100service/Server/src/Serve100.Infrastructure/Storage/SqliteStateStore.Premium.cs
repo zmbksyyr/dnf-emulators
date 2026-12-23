@@ -50,6 +50,7 @@ public sealed partial class SqliteStateStore
                 state=state with {BattlePass=System.Text.Json.JsonSerializer.Deserialize<LocalBattlePassState>(json)
                     ??throw new InvalidDataException("Saved Battle Pass state is absent")};
         }
+        state=state with {Privilege=await ReadPrivilege(db,transaction,token)};
         LocalPremiumRules.Validate(state);return state;
     }
     private static async Task SavePremium(SqliteConnection db,SqliteTransaction transaction,LocalAssetsSnapshot before,
@@ -66,6 +67,7 @@ public sealed partial class SqliteStateStore
             slots.Parameters.AddWithValue("$before",before.Premium.CharacterSlotExpansion);
             if(await slots.ExecuteNonQueryAsync(token)!=1)throw new LocalEntryLeaseException();
         }
+        await SavePrivilege(db,transaction,before.Premium.Privilege,next.Premium.Privilege,token);
         await SaveCharacterServices(db,transaction,before.Premium.Services,next.Premium.Services,token);
         if(before.Premium.BattlePass!=next.Premium.BattlePass)
         {

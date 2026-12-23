@@ -85,7 +85,7 @@ internal static class CommercePreparationCacheTests
             Check.Equal(20u,commerce.SalePrice(22));
             var rewards=commerce.DisassemblyRewards(20,new Random(1));
             Check.Equal(2,rewards.Count);
-            Check.Equal(2u,rewards[10]);
+            Check.Equal(1u,rewards[10]);
             Check.Equal(1u,rewards[11]);
             Check.Throws<InvalidDataException>(()=>commerce.DisassemblyRewards(21));
             Check.Throws<InvalidDataException>(()=>commerce.DisassemblyRewards(22));
@@ -109,8 +109,9 @@ internal static class CommercePreparationCacheTests
         {
             PrepareAndCheck(warm);
             var wrongHash=new LocalPlayerMailPolicy(warm,new Items(template with {ResourceHash=new string('0',64)}));
-            Check.Throws<InvalidDataException>(()=>wrongHash.Prepare([20]));
-            Check.True(wrongHash.Attachment(20) is null);
+            // 一件对不上只关掉它自己的邮寄，重量和其余物品照常。
+            Check.Equal(2,wrongHash.Prepare([20,11]));Check.Equal(9L,wrongHash.ItemWeight(20));
+            Check.True(wrongHash.Attachment(20) is null&&wrongHash.Mismatched.SetEquals([20u]));
             Check.True(!Enumerable.Range(0,5).Any(loaded.Contains));
             Check.True(warm.PreparationCacheInfo.Hits>=7);
         }

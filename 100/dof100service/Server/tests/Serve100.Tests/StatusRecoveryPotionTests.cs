@@ -84,7 +84,7 @@ internal static class StatusRecoveryPotionTests
             Check.Throws<InvalidDataException>(()=>LocalPvfPotionCatalog.Parse(template,
                 Text("`poison` 115 `myself`").Replace("`[waste]` 0","`[waste]` "+subtype,StringComparison.Ordinal)));
         Check.Throws<InvalidDataException>(()=>LocalPvfPotionCatalog.Parse(PotionTests.Template(8),Text("`poison` 115 `myself`")));
-        Check.True(!catalog.Prepare(PotionTests.Template(7102),Text("`poison` 115 `party`")));Check.True(catalog.GetPotion(7102) is null);
+        Check.True(catalog.Prepare(PotionTests.Template(7102),Text("`poison` 115 `party`")));Check.True(catalog.GetPotion(7102)!.ClientEffect);
         return Task.CompletedTask;
     }
     private static Task Storage()=>Storage(false);

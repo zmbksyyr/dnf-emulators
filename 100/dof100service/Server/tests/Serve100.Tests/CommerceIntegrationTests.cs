@@ -144,7 +144,7 @@ internal static partial class CommerceIntegrationTests
         var rejected=await Run(owner,new LocalDisassembleCommand(61,0,ushort.MaxValue,1,[9]));Check.Equal(LocalCommerceStatus.PersistenceFailure,rejected.Result);
         var restored=await store.ReadAssetsAsync(Account(owner),default);Check.Equal(input.Weapon.InstanceId,restored.Weapons.Single().Weapon.InstanceId);Check.Equal(0,restored.Items.Length);Check.Equal(400L,restored.Gold);
         Sql(path,"DROP TRIGGER reject_disassembly_reward");var result=await Run(owner,new LocalDisassembleCommand(61,0,ushort.MaxValue,1,[9]));Check.Equal(LocalCommerceStatus.Disassembled,result.Result);
-        Check.Equal(0,result.Assets!.Weapons.Length);Check.Equal(2u,result.Assets.Items.Single(x=>x.Template.TemplateId==10).Count);Check.Equal(400L,result.Assets.Gold);
+        Check.Equal(0,result.Assets!.Weapons.Length);Check.Equal(1u,result.Assets.Items.Single(x=>x.Template.TemplateId==10).Count);Check.Equal(400L,result.Assets.Gold);
         var crystal=result.Assets.Items.Single(x=>x.Template.TemplateId==3166);Check.Equal(1u,crystal.Count);Check.Equal((ushort)121,crystal.Slot);
         Check.True(LocalItemRules.SameAssets(result.Assets,await store.ReadAssetsAsync(Account(owner),default)));
         Check.Equal(LocalCommerceStatus.Replayed,(await Run(owner,new LocalDisassembleCommand(61,0,ushort.MaxValue,1,[9]))).Result);

@@ -12,7 +12,7 @@ internal sealed class ActivityFixture:IAsyncDisposable
     private sealed record Seed(LocalAccountSnapshot Account,LocalAssetsSnapshot Assets):SessionCommand,IModuleOutcome
     {
         public string Status=>"Seed";
-        public ImmutableArray<IModuleState> StateChanges=>[Account,Assets];
+        public ImmutableArray<IModuleState> StateChanges=>[Account,Assets,new LocalChannelState(LocalChannelKind.Town)];
     }
     private sealed class Bootstrap(ICommandExecutor executor):ICommandExecutor
     {

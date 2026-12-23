@@ -54,6 +54,8 @@ public sealed record LocalCharacterView(ushort Id, string Name, byte Job, byte L
     public IReadOnlyList<LocalActorSkillView> Skills { get; init; } = [];
     public IReadOnlyList<LocalActorSkillView>? SecondSkills {get;init;}
     public byte SkillStyle {get;init;}=255;
+    // 优享礼遇个人标志：N2 Mode0 资料 +0x62。
+    public bool Privilege {get;init;}
     public byte FavoriteSlot {get;init;}
     public ushort BuffSkill {get;init;}
     public byte EquipmentSlotMask { get; init; }
@@ -495,6 +497,7 @@ public static class LocalEntryPackets
         // 100CN N2 Mode0 reads 140 bytes at 0376BFE8, then the weapon appearance
         // from profile + 0x78 at 0376D3CF. The equipped weapon row remains intact.
         System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(profile.AsSpan(120,4),character.WeaponSkin);
+        if(character.Privilege)profile[0x62]=1;
         if(character.UniqueAvatarAction is {} action)
         {
             if(action.Action is <1 or >3||action.Kind>31)throw new ProtocolException("Invalid native unique avatar action");

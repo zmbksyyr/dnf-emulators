@@ -255,7 +255,11 @@ internal static class LocalPremiumTests
         var c=new LocalCharacter(1,0,"contract",0,1,0,0,new(ImmutableDictionary<string,long>.Empty),38,0,0,0,0,0,"");
         var offer=catalog.ResolveCash(c,LocalPremiumRules.Commodity);LocalPremiumRules.RequireOffer(offer);
         Check.True(!catalog.TemplateIds.Contains(offer.TemplateId));
-        foreach(uint unknown in new uint[]{100043,100205})Check.Throws<InvalidDataException>(()=>catalog.ResolveCash(c,unknown));
+        Check.Throws<InvalidDataException>(()=>catalog.ResolveCash(c,100043));
+        // premium 分区里的普通道具（拍卖行优惠券）照常出售。
+        Check.Equal(780U,catalog.ResolveCash(c,100205).Cera);
+        var privilege=catalog.ResolveCash(c,LocalPrivilegeRules.Commodity);LocalPremiumRules.RequireOffer(privilege);
+        Check.Equal(LocalPrivilegeRules.Offer,privilege);Check.True(!catalog.TemplateIds.Contains(LocalPrivilegeRules.TemplateId));
         return Task.CompletedTask;
     }
     private sealed record SetProjection(LocalAccountSnapshot Account,LocalChannelKind Kind=LocalChannelKind.Town):SessionCommand;

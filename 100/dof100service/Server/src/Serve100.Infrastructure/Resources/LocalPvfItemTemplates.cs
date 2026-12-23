@@ -91,7 +91,12 @@ public sealed partial class LocalPvfItemTemplates : ILocalItemTemplates, ILocalM
     }
     public LocalItemTemplate? Get(uint template)=>_templates.GetValueOrDefault(template);
     public LocalInventoryDiscardDefinition? GetDiscard(uint template)=>_discard.GetValueOrDefault(template);
-    public LocalPotionDefinition? GetPotion(uint template)=>_potions.GetPotion(template);
+    public LocalPotionDefinition? GetPotion(uint template)
+    {
+        if(_potions.GetPotion(template) is {} ready)return ready;
+        // GM 或邮件发放的药品只在发放时登记；重启后背包里剩下的要在使用时补登记。
+        PrepareGm(template);return _potions.GetPotion(template);
+    }
     public uint DungeonLimit(uint template,uint dungeon)=>_potions.DungeonLimit(template,dungeon);
     public LocalExperienceItemDefinition? GetExperienceItem(uint template)=>_experienceItems.GetExperienceItem(template);
     public LocalLevelTicketDefinition? GetLevelTicket(uint template)=>_levelTickets.GetLevelTicket(template);

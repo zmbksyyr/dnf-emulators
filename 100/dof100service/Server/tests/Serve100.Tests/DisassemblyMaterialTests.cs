@@ -56,7 +56,7 @@ internal static class DisassemblyMaterialTests
         });
         Check.True(catalog.FindRepair(100050921) is not null&&catalog.FindRepair(999) is null);
         var late=catalog.DisassemblyRewards(100050921,new Random(1));
-        Check.Equal(1017u,late[10]);Check.Equal(1u,late[10158124]);
+        Check.Equal(203u,late[10]);Check.Equal(1u,late[10158124]);
         Check.Equal(16960u,catalog.SalePrice(100050921));
         Check.Equal(16960u,catalog.SalePrice(21));
         Check.Equal(6u,catalog.SalePrice(31));
@@ -89,7 +89,9 @@ internal static class DisassemblyMaterialTests
         var catalog=new LocalCommerceCatalog(provider);catalog.Prepare();
         var templates=new LocalPvfItemTemplates(provider);
         var epic=catalog.DisassemblyRewards(100050921,new Random(1));
-        Check.Equal(1017u,epic[3037]);Check.Equal(1u,epic[10158124]);
+        Check.Equal(203u,epic[3037]);Check.Equal(1u,epic[10158124]);
+        // 副职业分解机与 NPC 分解同以出售价为基数。
+        Check.Equal((double)catalog.SalePrice(100050921),new LocalExpertJobCatalog(provider).Equipment(100050921).Value);
         templates.Prepare([3166U,3167U]);Check.True(templates.Get(3166) is not null && templates.Get(3167) is not null);
         foreach(uint id in new uint[]{100310582,101010374})
         {
