@@ -530,6 +530,10 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
             if(packet.Opcode==35&&outcome.Status==LocalEntryStatus.InvalidPhase&&Serve100.Protocol.Native.NativeGameCodec.Enabled
                 &&context.Session.Snapshot.Get<LocalAccountSnapshot>() is {Phase:LocalEntryPhase.TownLoading})
                 return new("LocalEntryPositionDuringTownLoadingIgnored");
+            // 位置和移动上报没有失败回包。落点不在可走区域时只丢弃这一次、保留原坐标；
+            // 断开连接会让客户端带旧密钥重连，1928 连续校验失败，十几秒内进不来。
+            if(outcome.Status==LocalEntryStatus.Invalid&&(command is LocalPositionCommand||command is LocalMotionCommand move&&LocalTownRules.ValidMotion(move)))
+                return new("LocalEntryPositionIgnored",outcome.Status.ToString());
             if(outcome.Status is LocalEntryStatus.LeaseLost or LocalEntryStatus.InvalidPhase or LocalEntryStatus.TownRouteUnavailable)
                 throw new ProtocolException("Local entry session/phase rejected: "+outcome.Status);
             if(outcome.Status is LocalEntryStatus.Invalid or LocalEntryStatus.NameTaken or LocalEntryStatus.CapacityReached

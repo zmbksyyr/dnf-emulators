@@ -47,7 +47,16 @@ public sealed partial class LocalPvfPotionCatalog : ILocalPotionCatalog
                 if(!LocalItemRules.ValidTemplate(template)||_wisdom.Value.TryParse(template,definition) is not {} potion)return false;
                 parsed=potion;
             }
-            else parsed=Parse(template,definition);
+            else
+            {
+                try{parsed=Parse(template,definition);}
+                catch(InvalidDataException)
+                {
+                    if(_definitions.TryGetValue(template.TemplateId,out var ready)&&ready.ClientEffect
+                        &&ready.ResourceHash==template.ResourceHash)return true;
+                    parsed=ParseClientEffect(template,definition);
+                }
+            }
         }
         catch(InvalidDataException){return false;}
         if(_limits is not null)_=_limits.Value;
@@ -196,7 +205,8 @@ public sealed partial class LocalPvfPotionCatalog : ILocalPotionCatalog
             var duration=Regex.Match(script.Section("stat change duration"),@"^(\d+)\s+`myself`$");
             string rows=script.Section("stat change");
             const string row=@"`\+`\s+\d+\s+`[^`]+`";
-            if(script.Section("stackable type")!="`[waste]` 0"
+            // 黄金羊毛10007483、黄金羊奶10007482 等 waste1 物品走同一 C44 和同一属性回调（与洞察属性药一致）。
+            if(script.Section("stackable type") is not ("`[waste]` 0" or "`[waste]` 1")
                 ||script.Fields.Count(f=>f.Name=="stat change")!=1
                 ||!Regex.IsMatch(rows,@"^"+row+@"(?:\s+"+row+@")*$")
                 ||!duration.Success||!uint.TryParse(duration.Groups[1].Value,NumberStyles.None,CultureInfo.InvariantCulture,out uint milliseconds)

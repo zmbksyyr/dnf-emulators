@@ -61,6 +61,10 @@ public sealed record LocalPotionDefinition(uint TemplateId,string ResourceHash,b
     public LocalRaidAttackBuff? NativeRaidAttack {get;init;}
     public LocalPotionNativeApcSummon? NativeApcSummon {get;init;}
     public ImmutableHashSet<uint> Dungeons { get; init; }=ImmutableHashSet<uint>.Empty;
+    // 临时增益、异常解除等由客户端按 PVF 自行执行；服务端只管扣除、回血回蓝、冷却和使用场景。
+    public bool ClientEffect { get; init; }
+    // PVF 的 action usable place 为 [dungeon]，但没有限定具体副本。
+    public bool DungeonOnly { get; init; }
     public byte? WeeklyDeletionDay { get; init; }
     public LocalPotionNativeSelfStats? NativeSelfStats { get; init; }
 }
@@ -145,15 +149,15 @@ public static class LocalPotionRules
                 ||definition.NativeAnyStatusRecoveryLevel is not null||definition.NativeSelfStatusRecovery is not null
                 ||definition.NativeSelfStatChanges is not null||definition.NativeApcSummon is not null))
             throw new InvalidDataException("Raid attack potion differs from its native effect");
-        if(definition.Dungeons is null||(raidScope is null?definition.Dungeons.Count>2:!raidScope.SetEquals(definition.Dungeons))
+        if(definition.Dungeons is null||(raidScope is null?definition.Dungeons.Count>2&&!definition.ClientEffect:!raidScope.SetEquals(definition.Dungeons))
             ||definition.Dungeons.Any(id=>id is 0 or uint.MaxValue)
-            ||!definition.Dungeons.IsEmpty&&(run is null||!LocalRevivalRules.Active(account,run)||run.Death is not null
-                ||run.DungeonCleared||run.Definition is null||!definition.Dungeons.Contains(run.Definition.Id)
+            ||(definition.DungeonOnly||!definition.Dungeons.IsEmpty)&&(run is null||!LocalRevivalRules.Active(account,run)||run.Death is not null
+                ||run.DungeonCleared||run.Definition is null||!definition.Dungeons.IsEmpty&&!definition.Dungeons.Contains(run.Definition.Id)
                 ||run.Room is not {} room||!run.InitializedRooms.Contains((room.X,room.Y))
                 ||!LocalDungeonNavigation.OrderedRooms(run.Definition).Contains(room)))
             throw new InvalidDataException("Potion requires its resource-authorized live dungeon");
         if(now<=0||use.List!=0||use.Reserved!=0||use.NativeReference==0||use.TemplateId!=definition.TemplateId
-            ||!townEffect&&definition.Hp is null&&definition.Mp is null&&definition.NativeSelfStats is null&&definition.NativeAnyStatusRecoveryLevel is null
+            ||!townEffect&&!definition.ClientEffect&&definition.Hp is null&&definition.Mp is null&&definition.NativeSelfStats is null&&definition.NativeAnyStatusRecoveryLevel is null
                 &&definition.NativeSelfStatusRecovery is null&&definition.NativeSelfStatChanges is null&&definition.NativeApcSummon is null&&definition.NativeRaidAttack is null
             ||definition.NativeApcSummon is {} summon&&(!summon.Supported||definition.Hp is not null||definition.Mp is not null
                 ||definition.NativeAnyStatusRecoveryLevel is not null||definition.NativeSelfStatusRecovery is not null||definition.NativeSelfStatChanges is not null||definition.NativeSelfStats is not null)

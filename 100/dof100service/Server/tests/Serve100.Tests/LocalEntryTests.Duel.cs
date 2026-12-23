@@ -43,6 +43,8 @@ internal static partial class LocalEntryTests
             // 623 uses the same axes but its complete thirteen-byte grammar.
             await Send(client,35,[0xC2,1,0xEA,0,5,0x68,0],20);
             await Send(client,623,[0xCC,1,0xEB,0,9,0x68,0,0,0,0,0,0,0],21);
+            // 越界坐标只丢弃，不断线、不改位置。
+            await Send(client,35,[0xE7,3,0xE7,3,5,0x68,0],22);await Send(client,623,[0xE7,3,0xE7,3,9,0x68,0,0,0,0,0,0,0],23);
             await Send(client,35,[0xC2,1,0xEA,0,5,0x68,0],20);
             foreach(ushort sequence in new ushort[]{4,4})
             {

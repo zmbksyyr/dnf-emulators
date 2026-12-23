@@ -65,7 +65,7 @@ internal static class PotionTests
         Check.Equal(10000u,hp.CooldownMilliseconds);Check.Equal(0u,hp.CooldownGroup!.Value);Check.True(hp.Mp is null);
         var mixed=new Catalog().GetPotion(13)!;Check.True(mixed.Hp!.Percent);Check.Equal(12.5m,mixed.Hp.Amount);Check.True(mixed.CooldownGroup is null);
         var frozen=new LocalPvfPotionCatalog();Check.True(frozen.Prepare(Template(10),Text()));Check.Equal(hp,frozen.GetPotion(10)!);
-        Check.True(!frozen.Prepare(Template(20),Text()+"[stat change]\n`%` 10 `attack`\n[/stat change]\n"));Check.True(frozen.GetPotion(20) is null);
+        Check.True(!frozen.Prepare(Template(20),Text()+"[monster summons]\n61718 -1 -1 30000 5\n"));Check.True(frozen.GetPotion(20) is null);
         Check.Equal(1u,LocalPvfPotionCatalog.Parse(Template(10),Text()+"[cool time]\n1\n").CooldownMilliseconds);
         foreach(string invalid in new[]{Text().Replace("180 1000","-1 1000"),Text().Replace("180 1000","0 1000"),
             Text().Replace("180 1000","180 -1"),Text().Replace("myself","party"),Text().Replace("`+` 180","`%` 101"),
@@ -500,7 +500,7 @@ internal static class PotionTests
         uint[] ids=[10092436,10158696,10318854,490705234,2683253,490013846,490016803,10156344];
         var items=new LocalPvfItemTemplates(provider);items.Prepare(ids);
         var gifts=new LocalPvfGiftBoxCatalog(provider);gifts.Prepare(ids);items.RegisterGiftTemplates(gifts.Templates.Values);
-        foreach(uint id in ids.Take(5))Check.True(items.GetPotion(id) is not null,"Expected complete potion family resource: "+id);
+        foreach(uint id in ids.SkipLast(1))Check.True(items.GetPotion(id) is not null,"Expected complete potion family resource: "+id);
         var daily=items.Get(10158696)!;Check.True(daily.PvfGiftItem&&daily.DailyDeletion);
         Check.Equal(15m,items.GetPotion(10158696)!.Hp!.Amount);Check.Equal(5000u,items.GetPotion(10158696)!.Mp!.DurationMilliseconds);
         // A fixed PVF end date is extended to the native ceiling by LocalItemTemplate.
@@ -512,7 +512,7 @@ internal static class PotionTests
         Check.Equal(30m,items.GetPotion(10092436)!.Hp!.Amount);Check.Equal(15000u,items.GetPotion(10092436)!.CooldownMilliseconds);
         Check.True(items.GetPotion(490705234)!.Mp is null);Check.Equal(30m,items.GetPotion(2683253)!.Mp!.Amount);
         Check.True(items.GetPotion(2683253)!.CooldownGroup is null);
-        foreach(uint id in ids.Skip(5))Check.True(items.GetPotion(id) is null,"Unimplemented use restrictions remain rejected: "+id);
+        foreach(uint id in ids.TakeLast(1))Check.True(items.GetPotion(id) is null,"Unimplemented use restrictions remain rejected: "+id);
         return Task.CompletedTask;
     }
     private static Task ActualResources()
@@ -552,8 +552,10 @@ internal static class PotionTests
             Check.True(potion.Dungeons.SetEquals(row.Id<400000000?new uint[]{100000007,100002669}:new uint[]{400000389}));
             items.RegisterGiftTemplates([template]);Check.Equal(potion,items.GetPotion(row.Id)!);
         }
-        items.Prepare([10312869U,490015879U,10313638U]);
-        Check.True(new uint[]{10312869,490015879,10313638}.All(id=>items.GetPotion(id) is null));
+        items.Prepare([10312869U,490015879U,10313638U]);Check.True(items.GetPotion(10313638) is null);
+        // 百分比增伤由客户端执行，服务端保留洞察副本限制。
+        foreach(var (id,dungeons) in new[]{(10312869U,new uint[]{100000007,100002669}),(490015879U,new uint[]{400000389})})
+            Check.True(items.GetPotion(id) is {ClientEffect:true,DungeonOnly:true} potion&&potion.Dungeons.SetEquals(dungeons));
         return Task.CompletedTask;
     }
 }

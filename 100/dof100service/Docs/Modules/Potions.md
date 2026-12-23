@@ -98,7 +98,7 @@ GM 按需准备同样登记已经通过严格使用资格校验的传送目录�
 
 ## 自身临时属性药剂
 
-同一普通C44使用路径支持waste0、完整`stat change`块以及正I32毫秒`stat change duration`/myself。当前已证属性为all activestatus resistance、physical attack、magical attack、hp max、mp max、move speed、cast speed、attack speed、physical defense、magical defense、physical critical hit、magical critical hit；后两项同时接受原生critical rate别名并归一到同一属性。均保留正I32原始值及`+`模式，不自行将速度100改写成百分比或将HP1500写进角色基础Stats。重复属性、不闭合块、未知标签、party目标、未知次数/场景/材料规则或其他效果整体拒绝。可以与既有HP/MP及自身异常解除组成完整同次使用，不部分接入。
+同一普通C44使用路径支持waste0和waste1（如黄金羊毛10007483、黄金羊奶10007482；GM或邮件发放的药品重启后在首次使用时补登记）、完整`stat change`块以及正I32毫秒`stat change duration`/myself。当前已证属性为all activestatus resistance、physical attack、magical attack、hp max、mp max、move speed、cast speed、attack speed、physical defense、magical defense、physical critical hit、magical critical hit；后两项同时接受原生critical rate别名并归一到同一属性。均保留正I32原始值及`+`模式，不自行将速度100改写成百分比或将HP1500写进角色基础Stats。重复属性、不闭合块、未知标签、party目标、未知次数/场景/材料规则或其他效果整体拒绝。可以与既有HP/MP及自身异常解除组成完整同次使用，不部分接入。
 
 `cool time`与`cooltime group`按原生标量赋值采用最后一次出现的值，所有出现值仍逐项校验范围，其他重复字段不因此放宽。原生052F161C写resource+134、052F15C9写resource+758，随后返回同一字段读取循环；实例03B08435及03B089B3复制其最终值。匹配PVF共321个waste0临时属性来源中，93个通过完整取得及使用资格；其余包含额外效果、场景或材料等未实现合同，继续整体拒绝。这不是321个道具全部已实现。
 
