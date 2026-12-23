@@ -37,6 +37,7 @@ internal static class BattlePassTests
         yield return("Battle Pass rejected claims show native text without changing rewards or disguising success",ClaimFailureFeedback);
         yield return("Battle Pass approved maximum bonus consumes one threshold atomically and keeps remainder",MaximumBonus);
         yield return("Battle Pass EV2520 padded Lv1 basic claim capture keeps native reply order",Ev2520ClaimCapture);
+        yield return("Battle Pass 0304 weekly mission 23 native success, duplicate and unmet claims",WeeklyClaimCapture);
     }
     public static IEnumerable<(string,Func<Task>)> FullCases()
     {yield return("Actual100 Battle Pass SKU prices PVF level rewards and native template ownership",Actual);}
@@ -285,6 +286,56 @@ internal static class BattlePassTests
         }
         finally{NativeGameCodec.Enabled=previous;}
     }
+    private static async Task WeeklyClaimCapture()
+    {
+        var f=await QuestCinematicTests.Fixture.Create("battlepass-0304");
+        var basis=BattlePassMissionTests.Definition();
+        var definition=basis with
+        {
+            Schedule=Definition.Schedule,Rewards=Definition.Rewards,
+            SeasonMissionIds=Enumerable.Range(45,30).ToImmutableArray(),
+            Missions=basis.Missions.SetItem(23,new(23,3,4500,30,"weekly",-1))
+                .SetItem(73,new(73,9,4000,36,"season",1)).SetItem(74,new(74,24,6000,36,"season",1))
+        };
+        var state=LocalBattlePassMissionRules.Refresh(LocalBattlePassState.Empty,definition,DateTimeOffset.UtcNow,new Random(1));
+        state=state with {MissionState=state.MissionState with {Weekly=state.MissionState.Weekly.SetItem(0,new(23,3))}};
+        f.Sql("INSERT INTO local_account_battle_pass(account,state_json) VALUES('"+f.Account.Account+"','"
+            +System.Text.Json.JsonSerializer.Serialize(state).Replace("'","''")+"')");
+        await using var session=new GameSession(8,new LocalBattlePassExecutor(f.Store,definition,new Items(),new SetExecutor()));
+        await f.Reconnect(session.Id);await session.SubmitAsync(new SetState(f.Account,f.Assets));
+        var frames=new List<WirePacket>();
+        var context=new RouteContext(session,(bytes,_)=>
+        {frames.Add(PacketCodec.Decode(bytes,TransportKind.Game,PacketDirection.ServerToClient));return ValueTask.CompletedTask;},(_,_)=>ValueTask.CompletedTask);
+        bool previous=NativeGameCodec.Enabled;
+        try
+        {
+            NativeGameCodec.Enabled=true;
+            var routes=LocalBattlePassModule.Routes([],()=>definition).ToDictionary(r=>r.Key.Opcode,r=>r.Value);
+            async Task Send(ushort opcode,byte[] body)
+            {
+                frames.Clear();
+                var packet=PacketCodec.Decode(PacketCodec.EncodeGame(PacketDirection.ClientToServer,1,opcode,1,body),
+                    TransportKind.Game,PacketDirection.ClientToServer);
+                await routes[opcode].HandleAsync(packet,context,default);
+            }
+            var mission=new byte[29];mission[13]=1;mission[14]=23;mission[16]=1;
+            var reward=new byte[19];reward[15]=2;
+            await Send(1768,reward);Check.Bytes(new byte[]{0,1,0},frames[0].Body);
+            await Send(1767,mission);
+            Check.True(frames.Select(p=>p.Opcode).SequenceEqual(new ushort[]{1767,1850,1851,1852,1863}));
+            var ack=new byte[17];ack[0]=1;Check.Bytes(ack,frames[0].Body);
+            Check.Bytes(LocalBattlePassPackets.Info(false,5,500),frames[1].Body);
+            Check.Equal(505,frames[2].Body.Length);Check.Equal((byte)1,frames[2].Body[6*12+9]);
+            foreach(int index in new[]{40,41})Check.Equal(1,System.Buffers.Binary.BinaryPrimitives.ReadInt32LittleEndian(frames[2].Body.AsSpan(index*12+4)));
+            Check.Bytes(new byte[28],frames[3].Body);Check.Bytes(new byte[8],frames[4].Body);
+            var after=f.Facts();
+            await Send(1767,mission);Check.Bytes(new byte[]{0,1,0},frames[0].Body);
+            Check.True(frames.All(p=>p.Opcode!=1863));Check.Equal(after,f.Facts());
+            mission[14]=24;
+            await Send(1767,mission);Check.Bytes(new byte[]{0,1,0},frames[0].Body);Check.Equal(after,f.Facts());
+        }
+        finally{NativeGameCodec.Enabled=previous;}
+    }
     private static Task Actual()
     {
         using var config=EffectiveConfiguration.Load(Program.Root);using var resources=new PvfResourceProvider(config.PvfPath,config.ClientProfilePath);
@@ -348,7 +399,7 @@ internal static class BattlePassTests
         Check.True(LocalBattlePassRules.Claimed(session.Snapshot.Get<LocalAccountSnapshot>()!.Premium.BattlePass,1,0));
         fail=false;await handler.HandleAsync(packet,context,default);
         Check.True(frames.Select(p=>p.Opcode).SequenceEqual(new ushort[]{1768,488,1850,1852}));
-        Check.Bytes(new byte[]{0,0,0},frames[0].Body);Check.Equal((byte)1,frames[3].Body[0]);
+        Check.Bytes(new byte[]{0,1,0},frames[0].Body);Check.Equal((byte)1,frames[3].Body[0]);
         // The first rejected retry populated the projection cache. A subsequent
         // rejection must still restore the native claim buttons, without grants.
         frames.Clear();

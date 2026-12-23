@@ -29,7 +29,7 @@ internal static class BattlePassMissionProtocolTests
         var body=Body(1,42,2,5);
         Check.Equal(((byte)1,(ushort)42,2,5),LocalBattlePassPackets.ReadMission(body));
         var ack=LocalBattlePassPackets.MissionAcknowledged(body);Check.Equal(17,ack.Length);Check.Equal((byte)1,ack[0]);
-        Check.Bytes(body[13..],ack[1..]);
+        Check.Bytes(new byte[16],ack[1..]);
         Check.Throws<ProtocolException>(()=>LocalBattlePassPackets.ReadMission(body[..28]));
         var wrong=body.ToArray();wrong[24]=1;Check.Throws<ProtocolException>(()=>LocalBattlePassPackets.ReadMission(wrong));
         wrong=body.ToArray();wrong[28]=1;Check.Throws<ProtocolException>(()=>LocalBattlePassPackets.ReadMission(wrong));
