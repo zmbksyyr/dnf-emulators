@@ -251,6 +251,10 @@ public static partial class LocalEquipmentCraftRules
                 long chance=(100000L-quote.FailureWeight)*(100000L+consumable.SuccessBonus)/100000;
                 quote=quote with {Gold=0,MaterialId=consumable.TemplateId,MaterialCount=1,FailureWeight=100000-(int)Math.Min(chance,100000)};
             }
+            // 热更新：GM 覆盖强化/增幅成功率（十万分比）；按目标等级查表，覆盖 PVF 与强化器/便携装置计算后的最终成功率。
+            if((command.Method is LocalEquipmentCraftMethod.Reinforce or LocalEquipmentCraftMethod.Amplify)
+                &&LocalHotUpdateOverrides.UpgradeSuccessWeight(command.Method==LocalEquipmentCraftMethod.Reinforce?"reinforce":"amplify",old+1,account.Selected!.Id) is int successWeight and >=0)
+                quote=quote with {FailureWeight=100000-Math.Clamp(successWeight,0,100000)};
             quote=LocalUpgradePotion.Apply(account.Selected!.Gameplay,command.Method,quote,DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
             if(command.Method==LocalEquipmentCraftMethod.Remodel)
             {

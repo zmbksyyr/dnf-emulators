@@ -24,7 +24,7 @@ public static class LocalAncientHeroLuckyBoxRules
     public static LocalAncientHeroLuckyBoxPlan Plan(LocalAccountSnapshot account,LocalAssetsSnapshot before,LocalAncientHeroLuckyBoxOpenCommand request,
         ILocalAncientHeroLuckyBoxCatalog catalog,ILocalTownRoutes towns,DateTimeOffset now,Func<long,long>? random=null)
     {
-        var definition=catalog.FindLuckyBox(request.SourceTemplateId)??throw new InvalidDataException("Complete lucky-box resources are unavailable");
+        var definition=catalog.FindLuckyBox(request.SourceTemplateId,account.Selected?.Id??0)??throw new InvalidDataException("Complete lucky-box resources are unavailable");
         var source=RequireSource(account,before,request,definition,towns,now);
         random??=Random.Shared.NextInt64;
         long Draw(long maximum)
@@ -159,6 +159,38 @@ public static class LocalAncientHeroLuckyBoxRules
         }
         return LocalAssetMutations.PlanChange(account,before,debits,grants.ToImmutable(),new()) with {TreasureGauge=gauge};
     }
+    /// <summary>把 PVF 的「箱子类型随机 × 类型内结果等级随机」换算为 B/A/S/SS 四档奖池的整体概率权重（合计 100000）。</summary>
+    public static ImmutableArray<uint> OverallGradeWeights(LocalAncientHeroLuckyBoxDefinition definition)
+    {
+        long[] numerators = new long[4];
+        foreach (var type in definition.Types)
+        {
+            if (!definition.Grades.TryGetValue(type.Value, out var grades)) continue;
+            foreach (var grade in grades)
+            {
+                if (grade.Value is >= 1 and <= 4 && type.Weight > 0 && grade.Weight > 0)
+                    numerators[grade.Value - 1] += (long)type.Weight * grade.Weight;
+            }
+        }
+        long[] weights = new long[4];
+        long[] remainders = new long[4];
+        long assigned = 0;
+        for (int i = 0; i < 4; i++)
+        {
+            weights[i] = numerators[i] / ProbabilityScale;
+            remainders[i] = numerators[i] % ProbabilityScale;
+            assigned += weights[i];
+        }
+        long left = ProbabilityScale - assigned;
+        foreach (int i in Enumerable.Range(0, 4).OrderByDescending(i => remainders[i]).ThenBy(i => i))
+        {
+            if (left <= 0) break;
+            weights[i]++;
+            left--;
+        }
+        return weights.Select(static x => (uint)x).ToImmutableArray();
+    }
+
     private static T Pick<T>(IEnumerable<T> values,Func<T,long> weight,long roll)
     {
         foreach(var value in values){long amount=weight(value);if(roll<amount)return value;roll-=amount;}

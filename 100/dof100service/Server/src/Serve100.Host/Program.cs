@@ -406,7 +406,8 @@ public static class Program
                         Dungeons=(LocalDungeonCatalog)sp.GetRequiredService<ILocalDungeonCatalog>(),Drops=sp.GetService<LocalDungeonDropCatalog>(),
                         SpecialLimit=dungeon=>sp.GetService<ILocalDungeonSpecialRewardCatalog>()?.DailyLimit(dungeon)??0,
                         WardrobeResources=sp.GetRequiredService<PvfResourceProvider>(),
-                        WorldDrops=sp.GetService<LocalAwakeningMaterialDropCatalog>()});
+                        WorldDrops=sp.GetService<LocalAwakeningMaterialDropCatalog>(),
+                        LuckyBoxes=sp.GetService<LocalPvfAncientHeroLuckyBoxCatalog>()});
             var host=builder.Build();Exception? primaryFailure=null;
             try
             {
@@ -422,6 +423,9 @@ public static class Program
                 log.LogInformation("StartupResourceOpen ArchiveMilliseconds={ArchiveMilliseconds} ParsedCacheMilliseconds={ParsedCacheMilliseconds} TextCacheMilliseconds={TextCacheMilliseconds} PreparedEntries={PreparedEntries} Parallel=true",
                     Math.Round(loading.Archive,2),Math.Round(loading.ParsedCache,2),Math.Round(loading.TextCache,2),host.Services.GetRequiredService<PvfResourceProvider>().PreparationCacheInfo.Entries);
                 if(File.Exists(database))LocalPlayPolicy.Current=LocalPlayPolicyStore.Load(database);
+                LocalHotUpdateStore.MigrateLegacy(database);
+                LocalHotUpdateOverrides.Loader=()=>LocalHotUpdateStore.Load(database);
+                LocalHotUpdateOverrides.Invalidate();
                 await host.StartAsync();
                 if(gameplay.LocalAccountEnabled)
                     log.LogInformation("LocalExperienceEventConfigured Multiplier={Multiplier} QuestCompletion=true MonsterDeath={MonsterDeath} Policy=LocalExperienceEvent/v1",gameplay.ExperienceMultiplier,gameplay.ClientDelegatedCombatEnabled);

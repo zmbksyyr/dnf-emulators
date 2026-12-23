@@ -173,13 +173,16 @@
                 li.dataset.key = key;
                 li.innerHTML = '<button type="button" class="gm-target-' + type + '" aria-haspopup="menu">' +
                     '<small class="gm-target-no"></small><i class="gm-target-state" role="img"></i>' +
-                    '<span class="gm-target-name"></span><small class="gm-target-meta"></small></button>';
+                    '<span class="gm-target-name"><span class="gm-target-name-text"></span><small class="gm-target-id"></small></span>' +
+                    '<small class="gm-target-meta"></small></button>';
             }
             old.delete(key);
             const button = li.firstElementChild;
-            const [number, state, name, meta] = button.children;
+            const [number, state, nameWrap, meta] = button.children;
+            const name = nameWrap.firstElementChild, idBadge = nameWrap.lastElementChild;
             if (number.textContent !== String(index + 1)) number.textContent = index + 1;
             if (name.textContent !== String(model.name)) name.textContent = model.name;
+            if (idBadge.textContent !== String(model.idText || "")) idBadge.textContent = model.idText || "";
             if (meta.textContent !== model.meta) meta.textContent = model.meta;
             const status = model.online ? "在线" : "离线";
             if (state.getAttribute("aria-label") !== status) {
@@ -225,6 +228,7 @@
         const locked = busy || !!window.GmOperationActivity?.pending();
         renderEntries(characters, "role", visible.map(role => ({
             id:role.id, name:role.name, online:role.online === true,
+            idText:"CID " + (role.cid == null || role.cid === "" ? "未映射" : role.cid),
             meta:"Lv." + role.level + (shown.length > 1 ? " · " + (role.accountName || role.accountId) : " " + characterJob(role)),
             title:["Lv." + role.level + " " + characterJob(role), role.accountName, gmIdentityText(role)],
             active:role.id === selected?.id, disabled:locked, click:() => select(role), role,
@@ -262,6 +266,7 @@
             const user = group.account;
             const uid = user.uid ?? group.all[0]?.uid;
             return {id:group.id, name:user.accountName || group.id, online:group.online, account:user,
+                idText:uid == null ? "" : "UID " + uid,
                 meta:group.all.length + " 个角色", title:[uid == null ? "本地账号" : "UID " + uid],
                 active:group.id === previewId, click:() => {
                 previewId = previewId === group.id ? null : group.id;
