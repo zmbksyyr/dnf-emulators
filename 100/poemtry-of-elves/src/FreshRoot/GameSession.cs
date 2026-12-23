@@ -154,6 +154,8 @@ public sealed class GameSession
     public long DollExpires;
     public DateTimeOffset DungeonEnteredAt;
     public SeasonRun Season;
+    // 成长活动地下城通关随机掉落结果（SeasonClearAsync 发放，op46 结算 N35 展示同一份）。
+    public List<(uint Item, uint Count)> GrowthClearRewards;
     internal long NextRuneChange;
     public (int Character, DateTimeOffset Until, byte[] Presets)? DestinyEntry;
     public long JewelExpUntil;

@@ -27,6 +27,7 @@ CharStore Open()=>db.Open();
 var store=Open();
 void Check(bool ok,string name){if(!ok)throw new Exception(name);Console.WriteLine("PASS "+name);}
 void Deny(Action action,string name){try{action();}catch(InvalidOperationException){Check(true,name);return;}throw new Exception(name);}
+Check(QuestCatalog.Available(Hero(75,0,[],0)).Contains(8895u),"growth booster support quest 8895 offered");
 Check(store.ProfessionAction(a,"learn",2600146)==null,"wrong job");
 Check(store.ProfessionAction(a,"learn",2600137,sourceSlot:66)==null,"wrong recipe slot");
 Check(Professions.Catalog.Value.Beads.Keys.All(GuildDungeon.Catalog.Value.BeadItems.Contains),"bead use coverage");

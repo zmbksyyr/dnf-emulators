@@ -3480,7 +3480,7 @@ public sealed partial class GameServer
             s.ChannelEntryAreaPending = false;
             await ClearPartyOnDisconnectAsync(s);
             s.TownAvatarRefreshPending = false;
-            s.Season=null;s.DefenseStart=default;s.BackpackInitSent=false;s.DungeonId=0;s.MapId=0;s.Room=0;s.Kills=0;s.Op43Count=0;s.Op31Sent=false;s.PickedDrops.Clear();s.RoomKills.Clear();s.KilledByMap.Clear();s.KillSummary.Reset();
+            s.Season=null;s.GrowthClearRewards=null;s.DefenseStart=default;s.BackpackInitSent=false;s.DungeonId=0;s.MapId=0;s.Room=0;s.Kills=0;s.Op43Count=0;s.Op31Sent=false;s.PickedDrops.Clear();s.RoomKills.Clear();s.KilledByMap.Clear();s.KillSummary.Reset();
             if(s.SpecialRunKind==6&&s.Oculus!=null)foreach(var group in s.Oculus.Killed.GroupBy(k=>k.Map))s.KilledByMap[group.Key]=group.Select(k=>k.Actor).ToHashSet();s.SettlementStarted=false;
 			s.Selected = null;
 			s.Phase = "CharacterList";
@@ -4806,6 +4806,24 @@ public sealed partial class GameServer
             await BattlePassFactAsync(stream,s,0,1);
             if(s.Season?.Dungeon.NoCards==true)
             {
+                // 成长加速作战/成长资源活动地下城（400002101-104）不翻牌，但客户端需要 N34/N35 通关结算
+                // 才会播放通关动画并给出“返回城镇”；奖励已由 SeasonClearAsync 入包，这里只投影结算界面。
+                if (IsGrowthDungeon(s.DungeonId))
+                {
+                    s.FreeCardClaimed = true;
+                    byte growthRank = body.Length > 10 ? body[10] : (byte)0;
+                    long growthElapsed = s.DungeonEnteredAt == default ? 0 : (long)Math.Clamp((DateTimeOffset.UtcNow - s.DungeonEnteredAt).TotalMilliseconds, 0, 2147483647L);
+                    var growthSlot = CardMemberSlot(s);
+                    var growthRewards = (s.GrowthClearRewards ?? GrowthDungeonRewards.Roll(s.DungeonId))
+                        .Select(x => (x.Item, x.Count)).ToArray();
+                    await SendAsync(stream, s, 0, 34, Packets.PlayResult((ushort)s.Selected.Id, (uint)growthElapsed, growthRank, new[] { (ushort)s.Selected.Id }), "growth-settle34");
+                    await SendAsync(stream, s, 0, 37, Packets.ExpBody((byte)s.Selected.Level, CharStore.GetExp(s.Selected), (ushort)AvailableSp(s, s.Selected.Level), (ushort)AvailableTp(s)), "growth-settle37");
+                    await SendAsync(stream, s, 0, 35, Packets.ClearReward(0u, 0u, growthSlot,
+                        new Dictionary<int, uint> { [growthSlot] = 0u }, new Dictionary<int, (uint, uint)[]> { [growthSlot] = growthRewards },
+                        new Dictionary<int, uint>(), new Dictionary<int, uint>(), 0u, null, s.KillSummary), "growth-settle35");
+                    await SendAsync(stream, s, 0, 36, FatiguePacketFor(s), "growth-settle36");
+                    break;
+                }
                 s.FreeCardClaimed=true;
                 await SendAsync(stream,s,0,31,new byte[]{1},"season-complete31");
                 break;

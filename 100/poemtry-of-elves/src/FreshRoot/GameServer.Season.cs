@@ -78,13 +78,30 @@ public sealed partial class GameServer
         return BitConverter.GetBytes(Math.Clamp(gauge, 0, 300000));
     }
 
+    // 成长加速作战/成长资源地下城 400002101-104：通关按预览列表随机掉落（GrowthDungeonRewards）。
+    private static bool IsGrowthDungeon(uint id) => id is >= 400002101 and <= 400002104;
+
     private bool SeasonEntryAllowed(GameSession s, SeasonCatalog.Dungeon d)
     {
         if (!CurrentPlayer(s) || s.Account != s.Selected.AccountId || s.Selected.Level < d.Min ||
            s.SpecialRunKind != 0 || _parties.Members(s.PartyId).Count > 1 || CharStore.GetFatigue(s.Selected) < DungeonFatigue.Minimum(d.Id)) return false;
-        if (d.Activity != 0 && !Activities.Active(d.Activity)) return false;
+        if (IsGrowthDungeon(d.Id))
+        {
+            // 成长加速作战(368)开放时任意角色持成长数据卡可进；刃影之歌(2107)开放时刃影活动角色仍可进。
+            bool byGrowth = Activities.Active(GrowthBoosterCatalog.ActivityId);
+            bool byBlade = Activities.Active(BladeSongCatalog.ActivityId) && IsBladeSongChar(s.Selected) && _store.GetBladeSong(s.Account).CharId == s.Selected.Id;
+            if (!byGrowth && !byBlade)
+            {
+                _log.Write($"DIAG growth-entry-denied char={s.Selected?.Id} dungeon={d.Id} growth={byGrowth} blade={byBlade}");
+                return false;
+            }
+        }
+        else
+        {
+            if (d.Activity != 0 && !Activities.Active(d.Activity)) return false;
+            if (d.Activity == 2107 && (!IsBladeSongChar(s.Selected) || _store.GetBladeSong(s.Account).CharId != s.Selected.Id)) return false;
+        }
         if (Festival.IsOther(d.Id) && (CharStore.GetGrowType(s.Selected)>>4)<2) return false;
-        if (d.Activity == 2107 && (!IsBladeSongChar(s.Selected) || _store.GetBladeSong(s.Account).CharId != s.Selected.Id)) return false;
         if (d.Id == 100000286 && !s.AcceptedQuests.Contains(d.Maze == 0 ? 12213u : 12214u)) return false;
         if (d.Id == 100000287 && !s.AcceptedQuests.Contains(12216u)) return false;
         if (d.Id == SeasonCatalog.Destiny && !CharStore.GetCompletedQuests(s.Selected).Contains(8884u)) return false;
@@ -135,6 +152,14 @@ public sealed partial class GameServer
                 var charged = _store.ChargeGrowthCard(s.Selected);
                 ok = charged != null;
                 if (ok) ApplyTicketRow(s, charged);
+                else if (IsGrowthDungeon(id))
+                {
+                    _log.Write($"DIAG growth-card-rejected char={s.Selected?.Id} dungeon={id}");
+                    s.DungeonId = 0; s.DungeonDifficulty = 0;
+                    await SendAsync(stream, s, 1, 16, Packets.Fail(20), "growth-card-rejected16");
+                    await SendAsync(stream, s, 0, 488, CrystalNotice488("入场材料不足：需要1个成长数据卡。"), "growth-card-rejected488");
+                    return false;
+                }
             }
             int effect = 0;
             bool prionBoosted = false;
@@ -148,6 +173,7 @@ public sealed partial class GameServer
                 long prionNow = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
                 bool prionPerfect = prionBoosted && CharStore.PrionPotionPerfect(s.Selected, prionNow);
                 s.Season = new SeasonRun(d, effect, prionBoosted, prionPerfect);
+                s.GrowthClearRewards = null;
                 if (prionBoosted) _log.Write($"DIAG prion-potion-entry char={s.Selected?.Id} dungeon={d.Id} perfect={prionPerfect} remaining={CharStore.PrionPotionRemaining(s.Selected, prionNow)}");
                 if(d.Id==SeasonCatalog.Destiny){
                     if(s.DestinyEntry is {} entry && entry.Character==s.Selected.Id && entry.Until>=DateTimeOffset.UtcNow)
@@ -230,7 +256,18 @@ public sealed partial class GameServer
             if (proper && tree) { state.Advance(0); state.Advance(9); }
             if (proper && Activities.Active(4181) && state.Take("d/gems", 3)) state.Grant(490025757);
             if (d?.Activity == 4188) state.ForestClear((int)d.Id - 500000002, tree);
-            if (d?.Activity == 2107) state.Grant(490025851);
+            if (d != null && d.Activity == 2107)
+            {
+                // 成长加速作战/成长资源活动地下城：按地图奖励表逐项发放（金光细沙为通用保底）。
+                if (IsGrowthDungeon(d.Id))
+                {
+                    var rolled = GrowthDungeonRewards.Roll(d.Id);
+                    s.GrowthClearRewards = rolled;
+                    foreach (var (reward, count) in rolled) state.Grant((int)reward, (int)count);
+                    _log.Write($"DIAG growth-clear-rewards char={s.Selected?.Id} dungeon={d.Id} drops=[{string.Join(",", rolled.Select(x => x.Item + "x" + x.Count))}]");
+                }
+                else state.Grant(490025851);
+            }
             if (d?.Id == 100002511)
             {
                 // watcher gauge earning value, V34 thewatcherofcrack.etc

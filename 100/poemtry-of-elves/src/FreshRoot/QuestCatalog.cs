@@ -195,7 +195,7 @@ public static partial class QuestCatalog
     // Event quests actually implemented by a server system. Every other PVF
     // event quest is an old unopened activity; its client-side reward panel is
     // empty, so keep it out of the quest manual until an event is implemented.
-    private static readonly HashSet<uint> ActiveEventQuests = [8891u,8892u,8893u,SeriaDailyQuest.QuestId, 9758u, 9759u];
+    private static readonly HashSet<uint> ActiveEventQuests = [8891u,8892u,8893u,8895u,8896u,SeriaDailyQuest.QuestId, 9758u, 9759u]; // 8895/8896：成长支援教官/司令部任务（解锁活动NPC进入）
     private static bool IsUnopenedEventQuest(uint id, bool eventPath, bool eventTag, HashSet<uint> accepted)
         => (eventPath || eventTag) && !ActiveEventQuests.Contains(id) && !accepted.Contains(id);
     private static bool IsUnopenedEventQuest(uint id)

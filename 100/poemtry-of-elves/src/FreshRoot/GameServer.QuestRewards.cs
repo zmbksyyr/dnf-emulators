@@ -23,6 +23,8 @@ public sealed partial class GameServer
     {
         if (s.Selected == null || s.Account == null) return 0u;
         var (exp, gold, items) = QuestRewards.Resolve(s.Selected, questId, selection);
+        // 活动 368 成长支援：[活动]成长支援司令部(8896) 的页面标注奖励为 100 金币 + 成长数据卡 15 个，PVF 任务脚本未写卡，补发。
+        if (questId == 8896) items.Add((490025849, 15));
         // Apply only to the table reward, before any level catch-up replaces it.
         if (exp > 0 && s.Selected.Level < 100 && PremiumActive(s, PremiumContracts.GrowthType, DateTimeOffset.UtcNow.ToUnixTimeSeconds()))
             exp = QuestGrowth.BoostExperience(exp);

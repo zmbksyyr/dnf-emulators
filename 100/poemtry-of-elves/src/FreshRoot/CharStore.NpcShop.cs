@@ -34,6 +34,18 @@ public sealed partial class CharStore
 
     // 历史存档里的圣者金币/世界树果实等共享材料可能落在消耗品栏（65-120）。
     // 进入城镇时迁到材料栏 121-176（槽位冲突顺延到下一个空位）。
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<long, bool> PvfAccountCommonFlags = new();
+
+    // PVF 道具脚本里带 [stack in account common item inventory] 的道具属于大区共享材料，
+    // 客户端按 op13 list=45 的大区共享列表统计持有数（如金色细沙 490025851）。
+    public static bool IsPvfAccountCommon(long itemId)
+    {
+        if (itemId <= 0 || itemId > uint.MaxValue || !PvfResources.Available) return false;
+        return PvfAccountCommonFlags.GetOrAdd(itemId, static id =>
+            PvfResources.TryReadByListId("list/stackable.lst", (uint)id, out _, out string script)
+            && script.Contains("[stack in account common item inventory]", StringComparison.OrdinalIgnoreCase));
+    }
+
     public CharRow NormalizeAccountCommonSlots(CharRow expected)
     {
         if (expected == null) return expected;
