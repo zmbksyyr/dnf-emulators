@@ -65,7 +65,7 @@ namespace Serve100.Infrastructure.Resources.NativePvf100
         private readonly Dictionary<int, List<int>> _pathCollisions = new();
         private long _bodyOffset;
         private bool _isClient100;
-        private byte[] _decodedEnvelope;
+        private byte[][] _envelopePrefixes;
 
         private readonly object _loadSync = new();
         private readonly bool _stableSource;
@@ -161,15 +161,15 @@ namespace Serve100.Infrastructure.Resources.NativePvf100
                 header = DecryptProtectedCore("iNfO", rawHeader, 0x269EC3);
                 if (BinaryPrimitives.ReadUInt32LittleEndian(header) != MagicSignature)
                 {
-                    // Only wrapped resources need a decoded memory image. The
-                    // regular unwrapped 100 archive remains range-read-only.
+                    // Wrapped resources keep only their decoded region prefixes;
+                    // every other byte is range-read exactly like an unwrapped archive.
                     if (string.IsNullOrWhiteSpace(clientProfilePath))
                         throw new InvalidOperationException("封装PVF需要显式外部 Resources:ClientProfile；仓库不内嵌真实解码配置。");
-                    _decodedEnvelope = File.ReadAllBytes(SourcePath);
                     var sidecar = Path.Combine(Path.GetDirectoryName(SourcePath)!, "sk.dat");
                     if (!File.Exists(sidecar)) throw new InvalidOperationException("无法识别 PVF 格式；100封装资源需要同目录配套 sk.dat。");
-                    new NativePvf100.Client100Envelope(File.ReadAllBytes(sidecar), clientProfilePath).Decode(_decodedEnvelope);
-                    header = DecryptProtectedCore("iNfO", _decodedEnvelope.AsSpan(0, HeaderSize).ToArray(), 0x269EC3);
+                    _envelopePrefixes = new NativePvf100.Client100Envelope(File.ReadAllBytes(sidecar), clientProfilePath)
+                        .DecodePrefixes(_fileLength, (offset, data) => ReadFile(offset, data));
+                    header = DecryptProtectedCore("iNfO", ReadRange(0, HeaderSize), 0x269EC3);
                     if (BinaryPrimitives.ReadUInt32LittleEndian(header) != MagicSignature)
                         throw new InvalidOperationException("不支持的 PVF 格式（100 NKPI 签名不匹配）");
                 }
@@ -181,7 +181,7 @@ namespace Serve100.Infrastructure.Resources.NativePvf100
             GroupCount = BinaryPrimitives.ReadInt32LittleEndian(header.AsSpan(36));
             HashSize = BinaryPrimitives.ReadInt32LittleEndian(header.AsSpan(40));
             NameSize = BinaryPrimitives.ReadInt32LittleEndian(header.AsSpan(44));
-            Format = _isClient100 ? _decodedEnvelope == null ? "client100_nkpi" : "client100_sk_nkpi" : "protected_nkpi";
+            Format = _isClient100 ? _envelopePrefixes == null ? "client100_nkpi" : "client100_sk_nkpi" : "protected_nkpi";
 
             if (FileCount < 0 || GroupCount < 0 || HashSize < 0 || NameSize < 0 || bodySize < 0)
                 throw new InvalidOperationException("PVF 头部字段非法");
@@ -211,20 +211,22 @@ namespace Serve100.Infrastructure.Resources.NativePvf100
                 throw new InvalidOperationException($"PVF 读取区间越界: offset={offset}, length={length}");
 
             var data = new byte[length];
-            if (_decodedEnvelope != null)
-            {
-                _decodedEnvelope.AsSpan(checked((int)offset), length).CopyTo(data);
-                return data;
-            }
+            ReadFile(offset, data);
+            if (_envelopePrefixes != null)
+                NativePvf100.Client100Envelope.Overlay(_envelopePrefixes, offset, data);
+            return data;
+        }
+
+        private void ReadFile(long offset, Span<byte> data)
+        {
             var total = 0;
-            while (total < length)
+            while (total < data.Length)
             {
-                var read = RandomAccess.Read(_handle, data.AsSpan(total), offset + total);
+                var read = RandomAccess.Read(_handle, data[total..], offset + total);
                 if (read <= 0)
-                    throw new EndOfStreamException($"PVF 读取提前结束: {offset}+{length}");
+                    throw new EndOfStreamException($"PVF 读取提前结束: {offset}+{data.Length}");
                 total += read;
             }
-            return data;
         }
 
         private void BuildStringBuffers(long nameOffset, int nameSize)
@@ -692,7 +694,7 @@ namespace Serve100.Infrastructure.Resources.NativePvf100
             _strW = Array.Empty<byte>();
             _bodyOffset = 0;
             _isClient100 = false;
-            _decodedEnvelope = null;
+            _envelopePrefixes = null;
             FileCount = 0;
             GroupCount = 0;
             HashSize = 0;

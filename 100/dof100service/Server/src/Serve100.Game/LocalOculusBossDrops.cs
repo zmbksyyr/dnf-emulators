@@ -143,7 +143,7 @@ public static class LocalOculusBossDropRules
     {
         var ledger=new Ledger();var markers=new HashSet<string>(StringComparer.Ordinal);long revision=0,latest=0;
         foreach(var pair in assets.Receipts.Where(pair=>pair.Key.StartsWith("dungeon-death:",StringComparison.Ordinal)
-            &&pair.Value.Result.Contains("\"OculusBossPolicy\"",StringComparison.Ordinal)).OrderBy(pair=>pair.Value.Revision))
+            &&pair.Value.ResultContains("\"OculusBossPolicy\"")).OrderBy(pair=>pair.Value.Revision))
         {
             var death=pair.Value;
             var input=Parse<LocalDungeonDeathReceiptInput>(death.Input);
