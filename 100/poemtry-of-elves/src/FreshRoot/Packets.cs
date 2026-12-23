@@ -10921,7 +10921,8 @@ public static partial class Packets
 			PutZ(list, 4);
 			Wire.PutU32(list, 0u);
 			Wire.PutU16(list, 1);
-			PutU8(list, 0);
+			// 展示位：0 为普通栏位，1..n 为上方展示位序号（客户端按第 65 字节读取）。
+			PutU8(list, (byte)Math.Clamp(CharStore.RosterShowcase(charRow.StateJson), 0, 255));
 			PutZ(list, 2);
 		}
 		PutU8(list, 1);

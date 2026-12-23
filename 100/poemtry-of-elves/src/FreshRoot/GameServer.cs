@@ -397,7 +397,10 @@ public sealed partial class GameServer
 
 	private async Task SendRosterAsync(Stream stream, GameSession s)
 	{
-		s.Roster = _store.ListCharacters(s.Account);
+		s.Roster = _store.ListCharacters(s.Account)
+			.OrderBy(c => CharStore.RosterShowcase(c.StateJson) == 0 ? 0 : 1)
+			.ThenBy(c => { int showcase = CharStore.RosterShowcase(c.StateJson); return showcase == 0 ? c.Slot : showcase; })
+			.ToList();
 		// DIAG blade-song-convert: 满100/活动结束未满100的活动角色在名单阶段转正常（幂等）。
 		BladeSongConvertRoster(s);
 		await SendAsync(stream, s, 0, 2, Packets.Roster(s.Roster), "roster");
@@ -3036,6 +3039,87 @@ public sealed partial class GameServer
 			_log.Write($"DIAG op475 level={lvl475} totalExp={totExp475} sp={AvailableSp(s, lvl475)}");
 			break;
 		}
+		case 295:
+		{
+			// 角色选择界面的栏位拖拽：area=0 是下方普通栏位下标，area=1 是上方展示位序号（1 起）。
+			if (s.Selected==null && s.Phase=="CharacterList" && body.Length is 11 or 12 && body[0]<=1)
+			{
+				byte mode=body[0];
+				if (body.Length==(mode==0?12:11))
+				{
+					int at=1;
+					byte direction=mode==0?body[at++]:(byte)0;
+					byte sourceArea=body[at++];
+					uint source=System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(body.AsSpan(at));at+=4;
+					byte destinationArea=body[at++];
+					uint destination=System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(body.AsSpan(at));
+					var roster=_store.ListCharacters(s.Account);
+					int Showcase(CharRow c)=>CharStore.RosterShowcase(c.StateJson);
+					var ordinary=roster.Where(c=>Showcase(c)==0).OrderBy(c=>c.Slot).ToList();
+					int? Resolve(byte area,uint index)
+					{
+						if (area==0) return index<(uint)ordinary.Count?ordinary[(int)index].Id:(int?)null;
+						if (index==0||index>255) return null;
+						var hit=roster.FirstOrDefault(c=>Showcase(c)==(int)index);
+						return hit?.Id;
+					}
+					int? sourceId=Resolve(sourceArea,source);
+					int? targetId=Resolve(destinationArea,destination);
+					if (sourceArea<=1 && destinationArea<=1 && direction<=1 && sourceId!=null)
+					{
+						var showcase=roster.ToDictionary(c=>c.Id,c=>Showcase(c));
+						var order=ordinary.Select(c=>c.Id).ToList();
+						int src=sourceId.Value;
+						bool saved=false;
+						if (mode==1)
+						{
+							// 交换：两个位置都必须是已占用的角色。
+							if (targetId!=null && targetId.Value!=src)
+							{
+								int dst=targetId.Value;
+								int srcAt=order.IndexOf(src), dstAt=order.IndexOf(dst);
+								if (srcAt>=0&&dstAt>=0) (order[srcAt],order[dstAt])=(order[dstAt],order[srcAt]);
+								else if (srcAt>=0&&dstAt<0) order[srcAt]=dst;
+								else if (dstAt>=0&&srcAt<0) order[dstAt]=src;
+								(showcase[src],showcase[dst])=(showcase[dst],showcase[src]);
+								saved=true;
+							}
+						}
+						else if (destinationArea==1)
+						{
+							// 移到上方展示位：目标必须为空位。
+							if (targetId==null)
+							{
+								order.Remove(src);
+								showcase[src]=(int)destination;
+								saved=true;
+							}
+						}
+						else
+						{
+							// 移到下方普通栏位：插到目标之前(direction=1)或之后(direction=0)。
+							order.Remove(src);
+							int insert=targetId==null?0:Math.Min(order.Count,order.IndexOf(targetId.Value)+(direction==0?1:0));
+							order.Insert(Math.Max(0,insert),src);
+							showcase[src]=0;
+							saved=true;
+						}
+						if (saved)
+						{
+							var ids=order.Concat(roster.Where(c=>showcase[c.Id]>0).OrderBy(c=>showcase[c.Id]).Select(c=>c.Id)).ToList();
+							if (ids.Count==roster.Count && ids.Distinct().Count()==ids.Count)
+								saved=_store.ReorderRoster(s.Account,ids,showcase);
+							else saved=false;
+						}
+						await SendAsync(stream,s,1,295,saved?new byte[]{1}:new byte[]{0,0,0},"ack-295");
+						if(saved) await SendRosterAsync(stream,s);
+						break;
+					}
+				}
+			}
+			await SendAsync(stream,s,1,295,new byte[]{0,0,0},"reject-295");
+			break;
+		}
 		case 191:
 			if (body.Length >= 2)
 			{
@@ -5388,7 +5472,7 @@ public sealed partial class GameServer
 			if (await HandleOzmaRaidAsync(stream, s, remote, op, body)) break;
 			break;
 		default:
-			_log.Write($"game unknown opcode={op} from={remote} account={s.Account ?? "-"} body={body.Length} (no reply)");
+			_log.Write($"game unknown opcode={op} from={remote} account={s.Account ?? "-"} body={body.Length} hex={Convert.ToHexString(body.AsSpan(0, Math.Min(32, body.Length)))} (no reply)");
 			break;
 		case 38:
             if(s.Phase=="Dungeon" && !s.PlayerDead && !s.SettlementStarted && IsBladeSongChar(s.Selected) &&
