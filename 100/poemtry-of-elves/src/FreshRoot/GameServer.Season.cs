@@ -57,6 +57,7 @@ public sealed partial class GameServer
         {
             await SeriesFactAsync(s.Stream,s,"raid",s.SpecialRunKind==10 ? 6u : 7u);
             await BladeFactAsync(s.Stream, s, raid: s.SpecialRunKind == 10 ? 6 : 7);
+            await GrowthBoosterFactAsync(s.Stream, s, raid: s.SpecialRunKind == 10 ? 6 : 7);
         }
         bool tree = Activities.Active(4182), explore = Activities.Active(Festival.Explore);
         bool tiger=Activities.Active(Festival.Tiger);
@@ -269,6 +270,7 @@ public sealed partial class GameServer
         }
         await PublishPanelsAsync(stream,s);
         await BladeFactAsync(stream, s, dungeon: s.DungeonId);
+        await GrowthBoosterFactAsync(stream, s, dungeon: s.DungeonId);
         return true;
     }
 

@@ -2692,7 +2692,10 @@ public sealed partial class GameServer
         if(first && run==s.StoryParty) await MirrorStoryDeathAsync(s,run!,(ushort)actor,remote,body);
         await MaybeAutomaticCardAsync(stream,s,DateTimeOffset.UtcNow);await MaybePublishOculusAsync(s,DateTimeOffset.UtcNow);await MaybePublishExileAsync(s,DateTimeOffset.UtcNow);
         if(op is 19 or 34 or 507 or 1421 && before!=null && s.Selected?.Id==before.Id && before.StateJson!=s.Selected.StateJson)
+        {
             await BladeFactAsync(stream,s);
+            await GrowthBoosterFactAsync(stream,s);
+        }
         if(before==null||s.Selected?.Id!=before.Id||!CurrentPlayer(s)||!BattlePassOpen()||op is 1767 or 1768 or 1772)return;
         if(op==16){int fatigue=CharStore.GetFatigue(before)-CharStore.GetFatigue(s.Selected);if(fatigue>0)await BattlePassFactAsync(stream,s,3,fatigue);}
         if(op is 34 or 507){int completed=CharStore.GetCompletedQuests(s.Selected).Except(CharStore.GetCompletedQuests(before)).Count();if(completed>0)await BattlePassFactAsync(stream,s,13,completed);}
@@ -5441,10 +5444,16 @@ public sealed partial class GameServer
 			_log.Write($"game unknown opcode={op} from={remote} account={s.Account ?? "-"} body={body.Length} (no reply)");
 			break;
 		case 38:
-            if(s.Phase=="Dungeon" && !s.PlayerDead && !s.SettlementStarted && IsBladeSongChar(s.Selected) &&
-               body.Length>=15 && (body.Length-15)%161==0 && BitConverter.ToUInt16(body,1) is 297 or 300 &&
-               SkillsForClient(s).TryGetValue(BitConverter.ToUInt16(body,1),out var bladeCast) && bladeCast.Level>0)
-                await BladeFactAsync(stream,s,cast:BitConverter.ToUInt16(body,1));
+            if(s.Phase=="Dungeon" && !s.PlayerDead && !s.SettlementStarted &&
+               body.Length>=15 && (body.Length-15)%161==0)
+            {
+                ushort castSkill=BitConverter.ToUInt16(body,1);
+                if(IsBladeSongChar(s.Selected) && castSkill is 297 or 300 &&
+                   SkillsForClient(s).TryGetValue(castSkill,out var bladeCast) && bladeCast.Level>0)
+                    await BladeFactAsync(stream,s,cast:castSkill);
+                if(CurrentPlayer(s) && s.Selected!=null && SkillBranches.AwakeningStage(s.Selected.Job,castSkill)>0)
+                    await GrowthBoosterFactAsync(stream,s,cast:castSkill);
+            }
             await HandleGaleBuffAsync(stream,s,body);
             break;
 		case 433:
