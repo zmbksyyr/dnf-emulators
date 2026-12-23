@@ -339,7 +339,10 @@ public sealed partial class GameServer
         async Task Fail(ushort code){
             if(!earn)await SendAsync(stream,s,1,op,[0,..BitConverter.GetBytes(code)],$"adventure-rejected code={code}");
         }
-        if(actor==null||s.Account!=actor.AccountId||(!earn&&s.Phase!="Town")){await Fail(19);return;}
+        // The client sends the roster request after auto-entering the tutorial, before loading completes.
+        bool tutorialList=op==1800 && body is [0] && s.Authed &&
+            (s.Phase is "DungeonSelect" or "Dungeon") && TutorialCatalog.IsTutorial(s.DungeonId);
+        if(actor==null||s.Account!=actor.AccountId||(!earn&&s.Phase!="Town"&&!tutorialList)){await Fail(19);return;}
         AdventureLedger data;
         byte[] ack;
         CharRow saved;
