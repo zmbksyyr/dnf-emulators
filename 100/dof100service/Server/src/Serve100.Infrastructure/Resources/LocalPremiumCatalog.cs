@@ -15,7 +15,15 @@ internal static class LocalPremiumCatalog
     internal static ImmutableArray<LocalCashOffer> Prepare(CommerceResourceTexts resources)
         =>PrepareOne(resources,LocalPremiumRules.Conqueror).AddRange(PrepareOne(resources,LocalPremiumRules.SkillMaster))
             .AddRange(PrepareOne(resources,LocalPremiumRules.Crystal)).AddRange(PrepareOne(resources,LocalPremiumRules.Growth))
-            .AddRange(LocalCharacterServiceCatalog.Prepare(resources));
+            .AddRange(LocalCharacterServiceCatalog.Prepare(resources)).AddRange(PreparePrivilege(resources));
+    // 优享礼遇单独放在 [privilege service] 分区：数量列为 0，第四列是 30 天期限。
+    private static ImmutableArray<LocalCashOffer> PreparePrivilege(CommerceResourceTexts resources)
+    {
+        string block=CommerceResourceTexts.Block(resources.Text("etc/(r)cerashop.etc"),"privilege service");
+        var row=Regex.Match(block,$@"(?<!\d){LocalPrivilegeRules.Commodity}\s+{LocalPrivilegeRules.TemplateId}\s+0\s+30\s+0\s+{LocalPrivilegeRules.Price}\s+`",
+            RegexOptions.CultureInvariant,TimeSpan.FromSeconds(1));
+        return row.Success?[LocalPrivilegeRules.Offer]:[];
+    }
     private static ImmutableArray<LocalCashOffer> PrepareOne(CommerceResourceTexts resources,byte premiumType)
     {
         var (commodity,template,gold,hash)=premiumType switch

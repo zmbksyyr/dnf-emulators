@@ -11,6 +11,7 @@ public sealed record LocalAccountPremium(long ConquerorExpiresAt=0,long SkillMas
     public long GrowthExpiresAt {get;init;}
     public LocalServiceDeadlines Services {get;init;}=LocalServiceDeadlines.Empty;
     public LocalBattlePassState BattlePass {get;init;}=LocalBattlePassState.Empty;
+    public LocalPrivilegeState Privilege {get;init;}=LocalPrivilegeState.Empty;
     public static LocalAccountPremium Empty { get; }=new();
 }
 public sealed record LocalPremiumPurchase(ImmutableArray<LocalCashBuySelection> Lines,DateTimeOffset PurchasedAt)
@@ -49,6 +50,7 @@ public static class LocalPremiumRules
         _=LocalCharacterSlots.Capacity(state);
         LocalCharacterServiceRules.Validate(state.Services,LocalServiceUsage.Empty);
         LocalBattlePassRules.Validate(state.BattlePass);
+        LocalPrivilegeRules.Validate(state.Privilege);
     }
     public static ulong Remaining(LocalAccountPremium state,DateTimeOffset now)
         =>Remaining(state,Conqueror,now);
@@ -59,7 +61,7 @@ public static class LocalPremiumRules
         =>state.GrowthExpiresAt>now.ToUnixTimeSeconds()?GrowthExperience(amount):amount;
     internal static uint GrowthExperience(uint amount)=>(uint)Math.Min(uint.MaxValue,(ulong)amount*120/100);
     public static long Deadline(LocalAccountPremium state,byte type)=>type switch
-    {Conqueror=>state.ConquerorExpiresAt,SkillMaster=>state.SkillMasterExpiresAt,Crystal=>state.CrystalExpiresAt,Growth=>state.GrowthExpiresAt,LocalCharacterServiceRules.AutoRepairPurchaseType=>state.Services.Get(6),LocalFastJarService.PurchaseType=>state.Services.Get(LocalFastJarService.Slot),LocalSevenBuffService.PurchaseType=>state.Services.Get(LocalSevenBuffService.Slot),LocalHpMpRecoveryService.PurchaseType=>state.Services.Get(4),LocalDoubleJarService.PurchaseType=>state.Services.Get(LocalDoubleJarService.Slot),LocalQuestHelperService.PurchaseType=>state.Services.Get(LocalQuestHelperService.Slot),LocalFreeStaminaService.PurchaseType=>state.Services.Get(LocalFreeStaminaService.Slot),_=>throw new InvalidDataException("Unsupported premium type")};
+    {Conqueror=>state.ConquerorExpiresAt,SkillMaster=>state.SkillMasterExpiresAt,Crystal=>state.CrystalExpiresAt,Growth=>state.GrowthExpiresAt,LocalCharacterServiceRules.AutoRepairPurchaseType=>state.Services.Get(6),LocalFastJarService.PurchaseType=>state.Services.Get(LocalFastJarService.Slot),LocalSevenBuffService.PurchaseType=>state.Services.Get(LocalSevenBuffService.Slot),LocalHpMpRecoveryService.PurchaseType=>state.Services.Get(4),LocalDoubleJarService.PurchaseType=>state.Services.Get(LocalDoubleJarService.Slot),LocalQuestHelperService.PurchaseType=>state.Services.Get(LocalQuestHelperService.Slot),LocalFreeStaminaService.PurchaseType=>state.Services.Get(LocalFreeStaminaService.Slot),LocalPrivilegeRules.PurchaseType=>state.Privilege.ExpiresAt,_=>throw new InvalidDataException("Unsupported premium type")};
     public static bool AllowsLevel(LocalAccountSnapshot account,byte minimum,bool eligible,DateTimeOffset now,bool allowPremium=true)
         =>account.Selected is {} character && (character.Level>=minimum
             ||eligible&&allowPremium&&Remaining(account.Premium,now)>0&&(int)character.Level+10>=minimum);
@@ -83,8 +85,9 @@ public static class LocalPremiumRules
                 &&offer.Gold==0&&offer.Cera==LocalCharacterServiceRules.AutoRepairPrice
                 &&offer.Premium==new LocalPremiumOffer(LocalCharacterServiceRules.AutoRepairPurchaseType,Duration,LocalCharacterServiceRules.AutoRepairHash)
             ||LocalFastJarService.Matches(offer)||LocalSevenBuffService.Matches(offer)||LocalHpMpRecoveryService.Matches(offer)
-            ||LocalDoubleJarService.Matches(offer)||LocalQuestHelperService.Matches(offer)||LocalFreeStaminaService.Matches(offer);
-        if(!known||offer.Count!=1||offer.Cera!=0&&!characterService||offer.NativeFreePointOnly
+            ||LocalDoubleJarService.Matches(offer)||LocalQuestHelperService.Matches(offer)||LocalFreeStaminaService.Matches(offer)
+            ||LocalPrivilegeRules.Matches(offer);
+        if(!known||offer.Count!=1||offer.Cera!=0&&!characterService&&offer.Premium?.Type!=LocalPrivilegeRules.PurchaseType||offer.NativeFreePointOnly
             ||offer.TargetBagExpansion!=0||offer.TargetPersonalCargoCapacity!=0||offer.TargetAccountCargoCapacity!=0
             ||offer.TargetAvatarExpansion!=0||offer.NameTag is not null||offer.PetTemplate is not null||offer.RevivalCoins||offer.BattlePass is not null
             ||offer.AccountRestriction!=0||offer.CharacterRestriction!=0||offer.AccountLimit!=0||offer.CharacterDailyLimit!=0
@@ -129,6 +132,7 @@ public static class LocalPremiumRules
         if(offer.Type==LocalDoubleJarService.PurchaseType)return LocalDoubleJarService.Extend(before,offer,now);
         if(offer.Type==LocalQuestHelperService.PurchaseType)return LocalQuestHelperService.Extend(before,offer,now);
         if(offer.Type==LocalFreeStaminaService.PurchaseType)return LocalFreeStaminaService.Extend(before,offer,now);
+        if(offer.Type==LocalPrivilegeRules.PurchaseType)return LocalPrivilegeRules.Extend(before,offer,now);
         string? hash=offer.Type switch {Conqueror=>SourceHash,SkillMaster=>SkillMasterSourceHash,Crystal=>CrystalSourceHash,Growth=>GrowthSourceHash,_=>null};
         if(hash is null||offer.Seconds!=Duration||offer.ResourceHash!=hash||now.ToUnixTimeSeconds()<=0)
             throw new InvalidDataException("Unsupported premium duration or source");

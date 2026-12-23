@@ -13,6 +13,7 @@ internal static class EquipmentEnchantResourceTests
     {
         yield return ("Equipment enchant bead resolves card identity, permitted types, upgrades and target intersections",Definition);
         yield return ("Equipment enchant bead resolves missing templates on demand and accepts expiring beads",OnDemand);
+        yield return ("Equipment enchant beads ignore descriptive fields and keep level, item level and material rules",Lenient);
         yield return ("Equipment enchant resources reject ambiguous identities, unsupported use rules and malformed card tables",Reject);
         yield return ("Equipment craft material subtype1 admission and bead account-after-trade metadata stay explicit",Templates);
     }
@@ -45,15 +46,27 @@ internal static class EquipmentEnchantResourceTests
         var expiring=LocalEquipmentCraftCatalog.ParseEnchant(7001,Bead+"[expiration date]\n2030-12-09 06:00:00\n",Hash,Card,CardHash);
         Check.Equal(7002U,expiring.CardTemplateId);return Task.CompletedTask;
     }
+    // 复仇之混沌恶神奥兹玛宝珠只因 [icon mark]/[bidding start price] 就被拒：说明字段不再影响附魔。
+    private static Task Lenient()
+    {
+        var bead=LocalEquipmentCraftCatalog.ParseEnchant(7001,Bead.Replace("[minimum level]\n1\n","[minimum level]\n85\n")
+            +"[maximum level]\n100\n[icon mark]\n`x.img` 3\n[bidding start price]\n1000\n[never seen before]\n`text` 5\n[action usable place]\n`[town]`\n[/action usable place]\n"
+            +"[check usable itemlevel]\n100 100\n[need material]\n10015553 1 10154439 500\n[/need material]\n[target item id]\n8001 8001\n[/target item id]\n",Hash,
+            Card.Replace("[item category]\n`monster card`\n[/item category]\n",string.Empty).Replace("`[shoes]` `[waist]`","`[creature]` `[shoes]` `[shoes]`"),CardHash);
+        Check.Equal(85,bead.MinimumLevel);Check.Equal(100,bead.MaximumLevel);Check.Equal(100,bead.MinimumItemLevel);Check.Equal(100,bead.MaximumItemLevel);
+        Check.Equal(2,bead.Materials.Count);Check.Equal(500U,bead.Materials[10154439]);
+        Check.Equal("[shoes]",bead.EquipmentTypes.Single());Check.Equal(8001U,bead.TargetTemplateIds.Single());
+        return Task.CompletedTask;
+    }
     private static Task Reject()
     {
         foreach(string bead in new[]{Bead.Replace("7002","7002 7003"),Bead.Replace("7002","0"),
-            Bead+"[enchant index]\n7003\n",Bead.Replace("`[all]`","`[swordman]`"),Bead.Replace("\n1\n","\n50\n"),
-            Bead+"[maximum level]\n99\n",Bead+"[target item id]\n0\n",Bead+"[target item id]\n8001 8001\n",
+            Bead+"[enchant index]\n7003\n",Bead.Replace("`[all]`","`[swordman]`"),Bead+"[target item id]\n0\n",
+            Bead+"[need material]\n10015553\n",Bead+"[check usable itemlevel]\n100\n",
             Bead+"[variable need material]\n3227 5\n",Bead+"[action type]\n`[add fatigue]` 10\n"})
             Check.Throws<InvalidDataException>(()=>LocalEquipmentCraftCatalog.ParseEnchant(7001,bead,Hash,Card,CardHash));
         foreach(string card in new[]{Card.Replace("`[shoes]` `[waist]`","`[creature]`"),Card.Replace("`[shoes]` `[waist]`","`[shoes]` junk"),
-            Card.Replace("`monster card`","`material`"),Card.Replace("[material expert job]","[material]"),
+            Card.Replace("[material expert job]","[material]"),
             Card.Replace("[enchant index]\n2","[enchant index]\n0"),Card.Replace("[enchant index]\n2","[enchant index]\n256"),
             Card.Replace("[/enchant table]",string.Empty),Card.Replace("[enchant table]","[enchant table]\n[enchant table]"),
             Card.Replace("[enchant index]\n2","[enchant index]\n-1")})
@@ -76,7 +89,16 @@ internal static class EquipmentEnchantResourceTests
         Check.True(shoe.UpgradeLevels.SequenceEqual(new byte[]{0,1,2}));
         var waist=catalog.FindEnchant(2600315)??throw new InvalidDataException("Actual waist bead missing");
         Check.Equal(3621U,waist.CardTemplateId);Check.True(waist.EquipmentTypes.SequenceEqual(new[]{"[waist]"}));
-        Check.True(catalog.FindEnchant(3619) is null);return Task.CompletedTask;
+        Check.True(catalog.FindEnchant(3619) is null);
+        // 用户实报：奥兹玛宝珠（可交易版/账号绑定版）附魔 100 级魔法石。
+        foreach(uint ozma in new uint[]{490021385,490021750})
+        {
+            var stone=catalog.FindEnchant(ozma)??throw new InvalidDataException("Ozma bead is rejected");
+            Check.Equal(490021384U,stone.CardTemplateId);Check.True(stone.EquipmentTypes.Contains("[magic stone]"));
+        }
+        catalog.Prepare([100353401U]);
+        Check.Equal("[magic stone]",(catalog.FindEquipment(100353401)??throw new InvalidDataException("Magic stone missing")).EquipmentType);
+        return Task.CompletedTask;
     }
     private static Task Templates()
     {

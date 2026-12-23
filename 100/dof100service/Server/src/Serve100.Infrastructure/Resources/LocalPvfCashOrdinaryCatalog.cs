@@ -40,7 +40,7 @@ internal static class LocalPvfCashOrdinaryCatalog
                     &&!mileage.Contains(sku)&&!returning.Contains(sku)&&!returning.Contains(Number(8));
                 if(sku is 0 or uint.MaxValue||!seen.Add(sku))throw new InvalidDataException("Ordinary cash SKU is invalid or duplicated");
                 if(existing.Contains(sku))continue;
-                if(id==LocalCharacterSlots.TemplateId)continue; // Native account service, never a bag fallback.
+                if(id==LocalCharacterSlots.TemplateId||sku==LocalCharacterRenameRules.Commodity)continue; // Native account service, never a bag fallback.
                 var originalPrices=Enumerable.Range(0,discounts.Length/2).Where(i=>discounts[i*2]==sku).ToArray();
                 if(id is 0 or uint.MaxValue||count is 0 or >ushort.MaxValue||price is 0 or >int.MaxValue
                     ||Number(4)!=0||Number(5)!=0||Number(7)>2||Number(8)!=0&&!capsule
@@ -58,7 +58,7 @@ internal static class LocalPvfCashOrdinaryCatalog
                     bool avatarSource=LocalPvfAvatarSourceAcquisition.RequireMetadata(script);
                     bool actionSource=LocalPvfActionSourceAcquisition.RequireMetadata(script);
                     if(actionSource&&(nonstackable.Contains(sku)||nonstackable.Contains(id)||mileage.Contains(sku)||returning.Contains(sku)))continue;
-                    if(section is "item mod or ext" or "premium" && !avatarSource&&!actionSource)continue;
+                    if(section is "item mod or ext" or "premium" && !avatarSource&&!actionSource&&type!="`[etc]` 0")continue;
                     bool ordinary=section=="creature"?(type is "`[feed]` 1" or "`[creature]` 1"||capsule&&type=="`[etc]` 0")
                         :type is "`[etc]` 0" or "`[material]` 0" or "`[material]` 1" or "`[waste]` 0"
                             or "`[town and dungeon]` 0" or "`[equipment effect]` 0" || avatarSource||actionSource;
