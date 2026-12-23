@@ -111,11 +111,12 @@ internal static partial class WisdomTests
                 var weapon=Buffed(new(3,job),600,Rest).Reward!.Template!;
                 Check.True(weapons.Contains(weapon.TemplateId)&&(weapon.UsableJobs&1<<job)!=0,"job "+job);
             }
-            // 额外史诗：第一件和材料不变，柱子上多一件。
+            // 额外史诗：第一件和材料不变，只多一件。
             var plain=Buffed(default,600,Rest);var twice=Buffed(new(4),600,Rest);
             Check.Equal(plain.Reward,twice.Reward);Check.True(twice.ExtraEpic is not null&&plain.NormalMaterials.SequenceEqual(twice.NormalMaterials));
+            ushort phase=plain.PillarRewards?(ushort)8:(ushort)3;
             foreach(byte difficulty in new byte[]{0,1})
-                Check.Equal(LocalWisdomRules.PhaseRewards(plain,difficulty,8).Length+1,LocalWisdomRules.PhaseRewards(twice,difficulty,8).Length);
+                Check.Equal(LocalWisdomRules.PhaseRewards(plain,difficulty,phase).Length+1,LocalWisdomRules.PhaseRewards(twice,difficulty,phase).Length);
             Check.Throws<InvalidDataException>(()=>LocalWisdomRules.Validate(twice with {ExtraEpic=null}));
             var restored=System.Text.Json.JsonSerializer.Deserialize<LocalWisdomReward>(System.Text.Json.JsonSerializer.Serialize(twice))!;
             Check.Equal(new LocalWisdomBuff(4),restored.Buff);Check.Equal(System.Text.Json.JsonSerializer.Serialize(twice),System.Text.Json.JsonSerializer.Serialize(restored));
@@ -133,6 +134,17 @@ internal static partial class WisdomTests
         }
         var materials=new LocalAwakeningMaterialDropCatalog(provider,items);materials.Prepare(definitions);
         var drops=new LocalDungeonDropCatalog(provider,items,equipment);drops.Prepare(definitions);
+        {
+            // 真正掷一次掉落：额外的史诗必须和第一件一起落地。
+            uint seed=1;while(equipment.Plan(seed,false,new LocalWisdomBuff(4)).ExtraEpic is null)seed++;
+            var reward=equipment.Plan(seed,false,new LocalWisdomBuff(4));
+            var chosen=definitions.First(d=>d.Rooms.SelectMany(r=>r.Monsters).Any(m=>m.HellPhase==3&&m.Code==109010632U)) with {WisdomReward=reward};
+            var room=chosen.Rooms.Single(r=>r.X==1);int at=room.Monsters.ToList().FindIndex(m=>m.HellPhase==(reward.PillarRewards?8:3));
+            var run=new LocalDungeonState(Guid.NewGuid(),1,1,LocalDungeonPhase.Ready,182,[LocalWisdomRules.Dungeon],chosen)
+                {RunId=Guid.NewGuid(),Room=room,Seed=seed,RewardLevel=100};
+            var fallen=drops.Roll(run,checked((ushort)(LocalDungeonNavigation.ActorBase(run)+at)),room.Monsters[at]);
+            Check.True(fallen.Contains(reward.Reward!)&&fallen.Contains(reward.ExtraEpic!));
+        }
         foreach(var definition in definitions)
         {
             uint seed=77;var reward=equipment.Plan(seed);
