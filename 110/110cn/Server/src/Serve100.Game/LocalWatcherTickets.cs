@@ -70,7 +70,7 @@ public static class LocalWatcherTicketRules
             &&row.Template.TemplateId==source.Item&&row.Template.ResourceHash==source.ResourceHash
             &&row.Count>0&&row.Count<=LocalItemRules.StackCapacity(row.Template)&&LocalItemRules.ValidTemplate(row.Template)
             &&!row.Template.FateCollection&&!row.Template.AccountCommonInventory&&!row.Template.PetConsumable
-            &&LocalItemQuickSlots.OpenInventory(row,assets)&&!row.Attributes.Locked&&LocalItemRules.OrdinaryNew(row)
+            &&LocalItemQuickSlots.OpenInventory(row,assets)&&!row.Attributes.Locked&&LocalItemRules.OrdinaryUsable(row)
             &&!LocalFixedExpirationPolicy.IsExpired(row,now);
     }
     private static bool Hash(string? value)=>value is {Length:64}&&value.All(Uri.IsHexDigit);

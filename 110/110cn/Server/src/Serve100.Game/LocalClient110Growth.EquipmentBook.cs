@@ -468,6 +468,9 @@ public static partial class LocalClient110GrowthRules
             throw new InvalidDataException("Fusion equipment or material template changed");
         if (target.InstanceId == donor.InstanceId || target.Attributes.Locked || donor.Attributes.Locked)
             throw NativeError(214, "Fusion equipment or material is locked");
+        if (target.Location == 0 && !LocalItemQuickSlots.OpenInventory(target, before)
+            || donor.Location == 0 && !LocalItemQuickSlots.OpenInventory(donor, before) && !LocalSharedMaterialRules.IsShared(donor))
+            throw new InvalidDataException("Fusion target or material slot is not open");
         if (target.Template.Kind is not (LocalItemKind.Weapon or LocalItemKind.Equipment) || target.Count != 1)
             throw new InvalidDataException("Fusion target must be weapon or equipment");
         if (catalog.IsFusionSource(target.Template.TemplateId))
@@ -617,6 +620,8 @@ public static partial class LocalClient110GrowthRules
             throw new InvalidDataException("Separation target template changed");
         if (target.Attributes.Locked)
             throw NativeError(214, "Separation target equipment is locked");
+        if (target.Location == 0 && !LocalItemQuickSlots.OpenInventory(target, before))
+            throw new InvalidDataException("Separation target slot is not open");
         var fusion = target.Attributes.Amalgamation
             ?? throw new InvalidDataException("Target equipment has no fusion to separate");
 
@@ -727,8 +732,8 @@ public static partial class LocalClient110GrowthRules
             ?? throw new InvalidDataException("Fusion reroll target is absent");
         if (target.Attributes.Locked)
             throw NativeError(214, "Fusion reroll target is locked");
-        if (target.Attributes.Amalgamation is null)
-            throw new InvalidDataException("Fusion reroll requires fused equipment");
+        if (target.Attributes.Amalgamation is not { Group: 0 })
+            throw new InvalidDataException("Legacy fusion reroll cannot replace modern fusion options");
 
         var mat = rows.SingleOrDefault(r => r.Location == 0 && r.Slot == cmd.MaterialSlot)
             ?? throw new InvalidDataException("Fusion reroll material is absent");
@@ -753,8 +758,9 @@ public static partial class LocalClient110GrowthRules
     {
         if (row.Template.Kind != LocalItemKind.Weapon || row.Count != 1)
             return false;
-        return rules.OutputWeapons.Contains(row.Template.TemplateId)
-            || row.Attributes.Amalgamation is { Group: 7 };
+        return row.Attributes.Amalgamation is { Group: 7 } film
+            ? rules.OutputWeapons.Contains(film.SourceTemplateId)
+            : rules.OutputWeapons.Contains(row.Template.TemplateId);
     }
 
     private static (byte Opt0, byte Opt1, byte Opt2) ReadBakalOptions(LocalItemAsset row, ILocalClient110GrowthCatalog catalog)
@@ -825,6 +831,10 @@ public static partial class LocalClient110GrowthRules
                 ?? throw new InvalidDataException($"Bakal craft source weapon slot {slot} is empty");
             if (r.Template.Kind != LocalItemKind.Weapon || r.Count != 1 || r.Attributes.Locked)
                 throw NativeError(214, "Bakal craft source weapon is invalid or locked");
+            if (!LocalItemQuickSlots.OpenInventory(r, before) || LocalFixedExpirationPolicy.IsExpired(r, now))
+                throw new InvalidDataException("Bakal craft source weapon is unavailable");
+            if (r.Attributes.Amalgamation is not null)
+                throw new InvalidDataException("Separate the fusion before using a dragon weapon for crafting");
             return r;
         }
 
@@ -912,8 +922,13 @@ public static partial class LocalClient110GrowthRules
             throw NativeError(214, "Bakal weapon is locked");
         if (!IsBakalWeaponTarget(target, rules))
             throw new InvalidDataException("Target item is neither a Bakal fusion weapon nor fused with one");
+        if (target.Location == 0 && !LocalItemQuickSlots.OpenInventory(target, before)
+            || LocalFixedExpirationPolicy.IsExpired(target, now))
+            throw new InvalidDataException("Bakal weapon is unavailable for option changes");
 
         var (opt0, opt1, opt2) = ReadBakalOptions(target, catalog);
+        if (cmd.NewOptionId == (cmd.OptionIndex == 0 ? opt0 : opt1))
+            throw new InvalidDataException("The selected Bakal weapon option is already active");
         byte otherNormal = cmd.OptionIndex == 0 ? opt1 : opt0;
         if (otherNormal == cmd.NewOptionId)
             throw new InvalidDataException("Bakal weapon options 1 and 2 cannot be identical");
@@ -963,7 +978,7 @@ public static partial class LocalClient110GrowthRules
 
         var cube = rows.SingleOrDefault(r => r.Location == 0 && r.Slot == cmd.CubeSlot)
             ?? throw new InvalidDataException("Bakal flame roll cube is absent");
-        RequireUsableTicket(cube, now);
+        RequireUsableTicket(cube, before, now);
 
         bool isOpenCube = rules.OpenCubeIds.Contains(cube.Template.TemplateId);
         bool isRerollCube = rules.RerollCubeIds.Contains(cube.Template.TemplateId);
@@ -1020,12 +1035,16 @@ public static partial class LocalClient110GrowthRules
             throw new InvalidDataException("Invalid Bakal flame apply choice");
 
         var rows = LocalItemRules.All(before);
-        // C2092 请求体不携带 list 字节，先查背包再查穿戴栏定位匹配目标武器
-        var weapon = rows.SingleOrDefault(r => r.Location == 0 && r.Slot == cmd.TargetSlot
-                && (cmd.TargetItemId == 0 || r.Template.TemplateId == cmd.TargetItemId))
-            ?? rows.SingleOrDefault(r => r.Location == 3 && r.Slot == cmd.TargetSlot
-                && (cmd.TargetItemId == 0 || r.Template.TemplateId == cmd.TargetItemId))
+        // C2092 不带 list。背包与穿戴栏可能存在同格同模板的两把武器，按洗练时的实例区分。
+        bool Matches(LocalItemAsset row) => row.Slot == cmd.TargetSlot
+            && (cmd.TargetItemId == 0 || row.Template.TemplateId == cmd.TargetItemId)
+            && (cmd.ExpectedRoll is null || row.InstanceId == cmd.ExpectedRoll.WeaponInstanceId);
+        var weapon = rows.SingleOrDefault(r => r.Location == 0 && Matches(r))
+            ?? rows.SingleOrDefault(r => r.Location == 3 && Matches(r))
             ?? throw new InvalidDataException("Bakal flame apply target weapon is absent");
+        if (cmd.ExpectedRoll is { } roll && (weapon.Template.TemplateId != roll.WeaponTemplateId
+            || !weapon.Raw119.AsSpan(FusionOptionOffset, 3).SequenceEqual(roll.WeaponCore.AsSpan(FusionOptionOffset, 3))))
+            throw new InvalidDataException("Bakal weapon or fusion options changed after rolling");
         if (weapon.Attributes.Locked)
             throw NativeError(214, "Bakal weapon is locked");
         if (!IsBakalWeaponTarget(weapon, rules))
@@ -1087,7 +1106,7 @@ public static partial class LocalClient110GrowthRules
 
         var cube = rows.SingleOrDefault(r => r.Location == 0 && r.Slot == cmd.CubeSlot)
             ?? throw new InvalidDataException("Bakal auto-roll cube is absent");
-        RequireUsableTicket(cube, now);
+        RequireUsableTicket(cube, before, now);
         if (!rules.RerollCubeIds.Contains(cube.Template.TemplateId))
             throw new InvalidDataException("Selected item is not a Bakal flame reroll cube");
 

@@ -1,6 +1,7 @@
 using System.Runtime.CompilerServices;
 using Serve100.Game;
 using Serve100.Protocol;
+using Recipient = Serve100.Game.LocalClient110FriendRecipient;
 
 namespace Serve100.Host;
 
@@ -26,7 +27,7 @@ public sealed class Client110FriendModule(Client110AccountFriendModule? accountF
         var recipient = Recipient.Capture(context.Session.Snapshot);
         if (packet.Opcode == Client110PreferencePackets.AccountFriendRefreshOpcode)
         {
-            var refresh = await SubmitAsync(context, new(LocalClient110FriendAction.List, ServerGroup), token);
+            var refresh = await SubmitAsync(context, recipient, new(LocalClient110FriendAction.List, ServerGroup), token);
             if (refresh.Status == LocalClient110FriendStatus.LeaseLost)
                 return new("Client110FriendLeaseLost", refresh.Reason);
             if (refresh.Status == LocalClient110FriendStatus.Listed)
@@ -39,7 +40,7 @@ public sealed class Client110FriendModule(Client110AccountFriendModule? accountF
         bool add = packet.Opcode == Client110FriendPackets.AddOpcode;
         var request = add ? Client110FriendPackets.ReadAdd(packet.Body) : Client110FriendPackets.ReadRemove(packet.Body);
         var action = add ? LocalClient110FriendAction.Add : LocalClient110FriendAction.Remove;
-        var outcome = await SubmitAsync(context, new(action, request.Server == 0 ? ServerGroup : request.Server, request.Name), token);
+        var outcome = await SubmitAsync(context, recipient, new(action, request.Server == 0 ? ServerGroup : request.Server, request.Name), token);
         if (outcome.Status == LocalClient110FriendStatus.LeaseLost)
             return new("Client110FriendLeaseLost", outcome.Reason);
 
@@ -126,7 +127,7 @@ public sealed class Client110FriendModule(Client110AccountFriendModule? accountF
         var recipient = Recipient.Capture(snapshot);
         if (entry.Identity == recipient)
             return result;
-        var outcome = await SubmitAsync(context, new(LocalClient110FriendAction.List, ServerGroup), token);
+        var outcome = await SubmitAsync(context, recipient, new(LocalClient110FriendAction.List, ServerGroup), token);
         if (outcome.Status == LocalClient110FriendStatus.Listed)
         {
             await SendListAsync(context, recipient, outcome.Friends, full: true, token);
@@ -140,9 +141,9 @@ public sealed class Client110FriendModule(Client110AccountFriendModule? accountF
     }
 
     private static async ValueTask<LocalClient110FriendOutcome> SubmitAsync(
-        RouteContext context, LocalClient110FriendCommand command, CancellationToken token)
+        RouteContext context, Recipient recipient, LocalClient110FriendCommand command, CancellationToken token)
     {
-        var result = await context.Session.SubmitAsync(command, token);
+        var result = await context.Session.SubmitAsync(command with { Requester = recipient }, token);
         return result.Outcome as LocalClient110FriendOutcome
             ?? throw new ProtocolException("Friend list owner omitted its result");
     }
@@ -179,20 +180,6 @@ public sealed class Client110FriendModule(Client110AccountFriendModule? accountF
         }
         try { await send(frame, Current, token); }
         catch (LocalPlayerProjectionStaleException) { }
-    }
-
-    private readonly record struct Recipient(string? Account, long? Epoch, ushort? Character, uint? Created, long? Selection)
-    {
-        public static Recipient Capture(SessionSnapshot snapshot)
-        {
-            var account = snapshot.Get<LocalAccountSnapshot>();
-            return new(account?.Account, account?.Epoch, account?.Selected?.Id, account?.Selected?.Created,
-                snapshot.Get<LocalChannelState>()?.SelectionGeneration);
-        }
-
-        public bool Current(GameSession session)
-            => session.Snapshot is { Active: true } live && live.Get<LocalAccountSnapshot>() is { } account
-                && LocalEntryRules.Owns(account, session.Id) && this == Capture(live);
     }
 
     private sealed class EntryProjection
