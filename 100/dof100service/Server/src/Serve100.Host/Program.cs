@@ -1075,8 +1075,17 @@ internal sealed class FoundationService(TcpServer server,IStateStore store,IReso
             preparedResources.FlushPreparationCache();
             var cache=preparedResources.PreparationCacheInfo;
             log.LogInformation("PvfPreparationCache Entries={Entries} Bytes={Bytes} Hits={Hits} Misses={Misses} Skipped={Skipped}",cache.Entries,cache.Bytes,cache.Hits,cache.Misses,preparedResources.PreparationCacheSkipped);
+            preparedResources.ReleasePreparationCache();
         }
         Phase("CacheFlush");
+        // Catalog preparation allocates tens of gigabytes of short-lived text and leaves a large,
+        // fragmented heap behind. Compact once before players arrive and return the unused pages.
+        System.Runtime.GCSettings.LargeObjectHeapCompactionMode=System.Runtime.GCLargeObjectHeapCompactionMode.CompactOnce;
+        GC.Collect(GC.MaxGeneration,GCCollectionMode.Aggressive,blocking:true,compacting:true);
+        var heap=GC.GetGCMemoryInfo();
+        log.LogInformation("StartupHeapCompacted LiveBytes={LiveBytes} CommittedBytes={CommittedBytes} FragmentedBytes={FragmentedBytes}",
+            heap.HeapSizeBytes,heap.TotalCommittedBytes,heap.FragmentedBytes);
+        Phase("HeapCompaction");
         await server.StartAsync(cancellationToken);
         await ClientLaunchPreparation.WriteReadyAsync(root,server,localStore!=null,cancellationToken,runtimeLog?.RunId,runtimeLog?.EventsPath,localGmCommands);
         Phase("ListenAndReady");

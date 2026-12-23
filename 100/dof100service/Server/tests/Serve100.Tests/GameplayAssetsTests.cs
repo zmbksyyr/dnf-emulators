@@ -18,6 +18,7 @@ internal static partial class GameplayAssetsTests
         yield return("Gameplay JSON memo rechecks durable text after rollback same-length edits and oversized opaque roots",GameplayJsonMemoProof);
         yield return("Gameplay receipt JSON memo preserves legacy Unicode rollback and rejects changed durable content",ReceiptJsonIntegrity);
         yield return("Gameplay receipt JSON memo remains lossless beyond its byte budget",ReceiptJsonBudget);
+        yield return("Gameplay long dungeon history stays compressed in memory and is saved without reparsing",LongHistory);
         yield return("Gameplay receipt JSON append boundaries preserve durable history and detect same-length edits",ReceiptJsonAppendBoundaries);
         yield return("Gameplay receipt schema32 preserves byte-exact history IDs leases balances and restart",ReceiptMigration);
         yield return("Gameplay receipt schema32 SQL failure cancellation and unknown legacy observer preserve schema31",ReceiptMigrationRollback);

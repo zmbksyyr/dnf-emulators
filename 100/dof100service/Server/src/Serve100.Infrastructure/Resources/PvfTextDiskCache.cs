@@ -1,5 +1,7 @@
+using System.Buffers;
 using System.Buffers.Binary;
 using System.Text;
+using Microsoft.Win32.SafeHandles;
 
 namespace Serve100.Infrastructure.Resources;
 
@@ -10,7 +12,8 @@ namespace Serve100.Infrastructure.Resources;
 /// PVF entry. A PVF contains tens of thousands of small text resources; a
 /// directory with one file per entry makes the next startup spend more time in
 /// filesystem metadata and antivirus scans than in PVF decoding. The existing
-/// file is loaded as UTF-8 once and only requested records are decoded.
+/// file is indexed once; requested records are read from disk, so the text
+/// stays in the reclaimable system file cache instead of the managed heap.
 /// </summary>
 internal sealed class PvfTextDiskCache : IDisposable
 {
@@ -27,7 +30,8 @@ internal sealed class PvfTextDiskCache : IDisposable
     private readonly object _gate = new();
     private readonly string _path;
     private Dictionary<int, Record> _records = new();
-    private byte[] _snapshot = [];
+    private SafeFileHandle? _source;
+    private int _snapshotLength;
     private FileStream? _append;
     private int _recordCount;
     private int _recentCharacters;
@@ -63,11 +67,17 @@ internal sealed class PvfTextDiskCache : IDisposable
                 return true;
             }
             if (record.Offset < 0) return false;
-            var bytes = _snapshot.AsSpan(record.Offset, record.ByteLength);
-            if (bytes.Length > maximumCharacters && Encoding.UTF8.GetCharCount(bytes) > maximumCharacters)
-                return false;
-            text = Encoding.UTF8.GetString(bytes);
-            return true;
+            byte[] rented = ArrayPool<byte>.Shared.Rent(record.ByteLength);
+            try
+            {
+                var bytes = rented.AsSpan(0, record.ByteLength);
+                if (!ReadSource(record.Offset, bytes)) return false;
+                if (bytes.Length > maximumCharacters && Encoding.UTF8.GetCharCount(bytes) > maximumCharacters)
+                    return false;
+                text = Encoding.UTF8.GetString(bytes);
+                return true;
+            }
+            finally { ArrayPool<byte>.Shared.Return(rented); }
         }
     }
 
@@ -82,7 +92,7 @@ internal sealed class PvfTextDiskCache : IDisposable
                 EnsureLoaded();
                 if (!_canAppend || _recordCount >= MaximumRecords || _records.ContainsKey(index)) return;
                 int byteLength = Encoding.UTF8.GetByteCount(text);
-                long position = _append?.Position ?? Math.Max(_snapshot.Length, Header.Length);
+                long position = _append?.Position ?? Math.Max(_snapshotLength, Header.Length);
                 if (byteLength > MaximumRecordBytes || position + RecordHeaderBytes + byteLength > MaximumFileBytes)
                     return;
                 if (!EnsureAppendStream())
@@ -142,28 +152,49 @@ internal sealed class PvfTextDiskCache : IDisposable
                 return;
             }
             if (length < Header.Length || length > MaximumFileBytes) return;
-            byte[] snapshot = GC.AllocateUninitializedArray<byte>((int)length);
-            stream.ReadExactly(snapshot);
-            if (!snapshot.AsSpan(0, Header.Length).SequenceEqual(Header)) return;
-            _snapshot = snapshot;
+            Span<byte> header = stackalloc byte[Header.Length];
+            stream.ReadExactly(header);
+            if (!header.SequenceEqual(Header)) return;
+            _source = File.OpenHandle(_path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, FileOptions.RandomAccess);
+            _snapshotLength = (int)length;
             int offset = Header.Length;
-            while (snapshot.Length - offset >= RecordHeaderBytes && _recordCount < MaximumRecords)
+            Span<byte> record = stackalloc byte[RecordHeaderBytes];
+            while (_snapshotLength - offset >= RecordHeaderBytes && _recordCount < MaximumRecords)
             {
-                var record = snapshot.AsSpan(offset, RecordHeaderBytes);
+                stream.ReadExactly(record);
                 int index = BinaryPrimitives.ReadInt32LittleEndian(record);
                 int byteLength = BinaryPrimitives.ReadInt32LittleEndian(record[4..]);
                 int body = offset + RecordHeaderBytes;
                 if (index < 0 || byteLength < 0 || byteLength > MaximumRecordBytes ||
-                    snapshot.Length - body < byteLength) break;
+                    _snapshotLength - body < byteLength) break;
+                stream.Seek(byteLength, SeekOrigin.Current);
                 _records[index] = new(body, byteLength);
                 _recordCount++;
                 offset = body + byteLength;
             }
             // Never append behind an incomplete record that could consume the new bytes.
-            _canAppend = offset == snapshot.Length;
+            _canAppend = offset == _snapshotLength;
         }
         catch (IOException) { }
         catch (UnauthorizedAccessException) { }
+    }
+
+    private bool ReadSource(long offset, Span<byte> bytes)
+    {
+        if (_source is null) return false;
+        try
+        {
+            while (!bytes.IsEmpty)
+            {
+                int read = RandomAccess.Read(_source, bytes, offset);
+                if (read <= 0) return false;
+                offset += read;
+                bytes = bytes[read..];
+            }
+            return true;
+        }
+        catch (IOException) { return false; }
+        catch (UnauthorizedAccessException) { return false; }
     }
 
     private bool EnsureAppendStream()
@@ -173,18 +204,18 @@ internal sealed class PvfTextDiskCache : IDisposable
         if (!string.IsNullOrEmpty(parent)) Directory.CreateDirectory(parent);
         _append = new FileStream(_path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.Read,
             64 * 1024, FileOptions.SequentialScan);
-        if (_append.Length != _snapshot.Length)
+        if (_append.Length != _snapshotLength)
         {
             _append.Dispose();
             _append = null;
             return false;
         }
-        if (_snapshot.Length == 0)
+        if (_snapshotLength == 0)
         {
             _append.Write(Header);
             _append.Flush(flushToDisk: false);
         }
-        else _append.Position = _snapshot.Length;
+        else _append.Position = _snapshotLength;
         return true;
     }
 
@@ -196,7 +227,9 @@ internal sealed class PvfTextDiskCache : IDisposable
             _disposed = true;
             try { _append?.Dispose(); } catch (IOException) { }
             _append = null;
-            _snapshot = [];
+            _source?.Dispose();
+            _source = null;
+            _snapshotLength = 0;
             _records = new();
         }
     }

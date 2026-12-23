@@ -14,7 +14,7 @@ internal sealed class PvfPreparationCache : IDisposable
     private readonly int _maxEntries;
     private readonly long _maxBytes;
     private readonly Dictionary<string,byte[]> _entries=new(StringComparer.Ordinal);
-    private bool _loaded,_dirty,_disposed;
+    private bool _loaded,_dirty,_released,_disposed;
     private long _bytes,_hits,_misses;
     private readonly HashSet<string> _skipped=new(StringComparer.Ordinal);
     internal string Skipped {get{lock(_gate)return string.Join(",",_skipped.Order());}}
@@ -29,7 +29,9 @@ internal sealed class PvfPreparationCache : IDisposable
     {
         string name=category+"\0"+key;byte[]? payload;
         if(Encoding.UTF8.GetByteCount(name)>1024) return factory();
-        lock(_gate){ObjectDisposedException.ThrowIf(_disposed,this);Load();_entries.TryGetValue(name,out payload);}
+        bool released;
+        lock(_gate){ObjectDisposedException.ThrowIf(_disposed,this);released=_released;Load();_entries.TryGetValue(name,out payload);}
+        if(released)return factory();
         if(payload is not null)
         {
             try
@@ -50,6 +52,7 @@ internal sealed class PvfPreparationCache : IDisposable
         lock(_gate)
         {
             ObjectDisposedException.ThrowIf(_disposed,this);
+            if(_released)return result;
             if(!_entries.ContainsKey(name)&&_entries.Count<_maxEntries&&payload.Length<=128*1024*1024&&cost<=_maxBytes-_bytes)
             {_entries.Add(name,payload);_bytes+=cost;_dirty=true;}
             else if(!_entries.ContainsKey(name))Skip(category,"admission-"+payload.Length);
@@ -93,7 +96,7 @@ internal sealed class PvfPreparationCache : IDisposable
     {
         lock(_gate)
         {
-            if(_disposed||!_dirty)return;
+            if(_disposed||_released||!_dirty)return;
             string pending=_path+".pending";bool owned=false;FileStream? guard=null;
             try
             {
@@ -118,5 +121,8 @@ internal sealed class PvfPreparationCache : IDisposable
             finally{if(owned){try{File.Delete(pending);}catch(IOException){}catch(UnauthorizedAccessException){}}guard?.Dispose();}
         }
     }
+    // Entries only speed up startup and are published by its single Flush. Afterwards every catalog owns its
+    // parsed rows, so keeping the serialized copies would hold hundreds of megabytes for nothing.
+    internal void Release(){lock(_gate){_loaded=_released=true;_dirty=false;_entries.Clear();_entries.TrimExcess();_bytes=0;}}
     public void Dispose(){lock(_gate){_disposed=true;_entries.Clear();_bytes=0;}}
 }

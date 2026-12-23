@@ -22,7 +22,7 @@ public sealed partial class SqliteStateStore
     private sealed record ReceiptJsonWrite(byte[]? Utf8,int? PrefixLength=null,bool InPlace=false);
     // One entry per character: a single shared entry was evicted by every other online player, forcing a full
     // parse of the whole history on each write. Entries are compared with the durable bytes before use.
-    private const long ReceiptJsonCacheLimit=256L*1024*1024;
+    private const long ReceiptJsonCacheLimit=96L*1024*1024;
     private readonly object _receiptJsonGate=new();
     private readonly Dictionary<long,LinkedListNode<(long Character,ReceiptJson Memo)>> _receiptJson=[];
     private readonly LinkedList<(long Character,ReceiptJson Memo)> _receiptJsonOrder=new();
@@ -211,7 +211,7 @@ public sealed partial class SqliteStateStore
         long bytes=0;
         foreach(var row in rows)
         {
-            bytes+=2L*(row.Input.Length+row.Result.Length+row.Key.Length);
+            bytes+=row.RetainedBytes;
             if(bytes>ReceiptJsonByteLimit)break;
         }
         return bytes;
@@ -219,8 +219,8 @@ public sealed partial class SqliteStateStore
 
     private ReceiptJson? RememberReceiptJson(long character,ReceiptJson value)
     {
-        // A small compressed image may expand to a large object graph. Appends
-        // already checked the old values, so count only the new strings there.
+        // Compressed values stay compressed in memory and count as such; plain values count their strings.
+        // Appends already checked the old values, so only the new ones are counted there.
         if(value.PayloadBytes==0)value=value with {PayloadBytes=ReceiptPayloadBytes(value.Values.Values)};
         var memo=value.RetainedBytes<=ReceiptJsonByteLimit&&value.Length<=ReceiptJsonByteLimit
             &&value.PayloadBytes<=ReceiptJsonByteLimit?value:null;
