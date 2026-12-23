@@ -17,7 +17,7 @@
 110/   110cn/  S9A5Server/  S9A5ClientPatch/
 ```
 
-一级目录按等级/版本划分，二级目录沿用上游仓库原名。每个上游的完整提交历史重写合并进唯一 `main`，新旧 SHA 对照见 [`docs/history-map/`](docs/history-map/README.md)；`〔非模拟端〕` 表示服务端/客户端为源码重建或完全重写，而非传统模拟端。
+一级目录按等级/版本划分，二级目录沿用上游仓库原名。每个上游的完整提交历史重写合并进唯一 `main`，新旧 SHA 对照见 [`docs/history-map/`](docs/history-map/README.md)；`〔非模拟端〕` 表示服务端/客户端为源码重建或完全重写，而非传统模拟端；`〔有客户端〕` 表示百度网盘 `DNF模拟端聚合资源/<等级>/<目录>/` 备有可运行客户端或单机整合包。
 
 ## 等级索引
 
@@ -27,13 +27,13 @@
 |---|---|---|---|
 | [`dnf-60-server`](60/dnf-60-server) 〔非模拟端〕 | 服务端 / 登录器 / 补丁 / Web 控制台 | onlyGuo · 张萌萌的 2026-12-20 [p/11314177799](https://tieba.baidu.com/p/11314177799)《我把 2008 年的那个 DNF，又重写了》 | Java 27 + Spring Boot 4.2 + Netty + Vue 3 + MySQL 8.4；Java 重写 60 服务端，210 个协议脚本走 GraalJS 热更新，含 Web 控制台、PVF 编辑、登录器与客户端补丁；仅重制服务端，在「进化之光」客户端测试通过；`client-patch/DNF_test.exe`（约 24.6 MiB）超 20 MB 被剔除。 |
 | [`dnf-classic`](60/dnf-classic) 〔非模拟端〕 | 客户端 + 服务端 | 1moreScene · 薄许烟一缕_ 2026-12-20 [p/11315560536](https://tieba.baidu.com/p/11315560536)《rust开源重制客户端&服务端发布》 | Rust 源码级重制 60 客户端 + 服务端（参考 Citris 60），目标跨平台；已接入 PVF/ANI/UI/NPK/音效与频道、角色、装备、副本、组队、PVP 等；发布包约 0.9 GB 但无公开下载链接，需按 README 自行构建打包。 |
-| [`dnf60-a4`](60/dnf60-a4) | 服务端 / 客户端补丁 / 登录器 / GM | 唐泽雪穗狐 2026-11-18 源码包；无贴吧原帖 | 按客户端二进制逆向的 `CHINA_SEASON2_ACT5` 60 级服务端，Java 25 + Netty 4.2 + SQLite；覆盖账号角色、技能任务、强化/增幅/附魔、商城、公会、PVP、死亡之塔、副本等，附 C++ 客户端补丁、登录网关、WPF 启动器与 GM 指令；需自备客户端与 `Script.pvf`。 |
+| [`dnf60-a4`](60/dnf60-a4) 〔有客户端〕 | 服务端 / 客户端补丁 / 登录器 / GM | 唐泽雪穗狐 2026-11-18 源码包；无贴吧原帖 | 按客户端二进制逆向的 `CHINA_SEASON2_ACT5` 60 级服务端，Java 25 + Netty 4.2 + SQLite；覆盖账号角色、技能任务、强化/增幅/附魔、商城、公会、PVP、死亡之塔、副本等，附 C++ 客户端补丁、登录网关、WPF 启动器与 GM 指令；需自备客户端与 `Script.pvf`。 |
 
 ### 70 · 70S3A3
 
 | 目录 | 组件 | 来源（作者 · 贴吧作者与原帖） | 说明 |
 |---|---|---|---|
-| [`Server-70s3a3`](70/Server-70s3a3) | 服务端 | Meowmeow-creator · NA、、 [p/11286611562](https://tieba.baidu.com/p/11286611562)《70S3A3 CN模拟端 2.0》 | FG175 基线 145 份源码，现 150 份开发 / 155 份联合修复候选，稳定区与研究区分离；CI 仅验证结构与编译；楼主称「基本完结」，只修影响游戏的 BUG。 |
+| [`Server-70s3a3`](70/Server-70s3a3) 〔有客户端〕 | 服务端 | Meowmeow-creator · NA、、 [p/11286611562](https://tieba.baidu.com/p/11286611562)《70S3A3 CN模拟端 2.0》 | FG175 基线 145 份源码，现 150 份开发 / 155 份联合修复候选，稳定区与研究区分离；CI 仅验证结构与编译；楼主称「基本完结」，只修影响游戏的 BUG。 |
 | [`Launcher-70s3a3`](70/Launcher-70s3a3) | 启动器 | Meowmeow-creator · NA、、 2025-11-12 [p/11188162551](https://tieba.baidu.com/p/11188162551)《70S3A3 CN模拟端源码 v0.8》 | Tauri 2 + Rust + TypeScript；一键起服、查存档账号角色、本机 GM；起服/角色/GM 已实测，清图与自动拾取代码已接但未真实验证。 |
 
 ### 85 · 台服 1031
@@ -52,37 +52,37 @@
 | [`ServerS4A21`](86/ServerS4A21) | 服务端 | rewio · 风骑士；相关讨论 [p/11256337453](https://tieba.baidu.com/p/11256337453) | S4A21 服务端研究版，持续补副本、背包/GM、拍卖与持久化；BUG 较多，不再附种子库，需自备 `inventory.db`；A12/A21 的 ItemCore 与 DLL 不通用。 |
 | [`S4A21GmTool`](86/S4A21GmTool) | Web GM | rewio · 风骑士；同上 | S4A21 独立 Web GM（端口 5051），适配 99 字节 ItemCore 与新背包/任务/称号/成就表，仅兼容 A21 数据库。 |
 | [`S4A21ClientPatch`](86/S4A21ClientPatch) | 客户端补丁 | rewio · 风骑士；同上 | `az.dll` 修复 EXE IAT、明文字符串、socket staging 与回城 UDP 监听，加载 `GameGaurd.dll` 插件；含 Extensions 扩展示例。 |
-| [`DNF-Server-86-Version`](86/DNF-Server-86-Version) 〔非模拟端〕 | 服务端 + GM 后台 | Gloria-GK-406 · 落叶丶无痕😇 2026-12-20 [p/11314895277](https://tieba.baidu.com/p/11314895277)《【JP 86 A21】0.4.2 服务端堂堂发布》 | .NET 10 日服 Act.86 服务端（致谢 rewio ServerS4A21），单进程含游戏服务、登录网关与网页 GM，SQLite 开箱即用；覆盖角色、技能、副本、装备、商店、组队、公会、任务、决斗场与活动，目标补齐 A21 全部协议；兼容 rewio 登录器；当前 Release v0.4.2。 |
+| [`DNF-Server-86-Version`](86/DNF-Server-86-Version) 〔有客户端〕 〔非模拟端〕 | 服务端 + GM 后台 | Gloria-GK-406 · 落叶丶无痕😇 2026-12-20 [p/11314895277](https://tieba.baidu.com/p/11314895277)《【JP 86 A21】0.4.2 服务端堂堂发布》 | .NET 10 日服 Act.86 服务端（致谢 rewio ServerS4A21），单进程含游戏服务、登录网关与网页 GM，SQLite 开箱即用；覆盖角色、技能、副本、装备、商店、组队、公会、任务、决斗场与活动，目标补齐 A21 全部协议；兼容 rewio 登录器；当前 Release v0.4.2。 |
 
 ### 90 · 90CN S5A3 / 90USDFO
 
 | 目录 | 组件 | 来源（作者 · 贴吧作者与原帖） | 说明 |
 |---|---|---|---|
-| [`ServerS5A3`](90/ServerS5A3) | 服务端 | Cec1c · 袜子不干怎么办 [p/11121850723](https://tieba.baidu.com/p/11121850723)、发布帖 [p/11259934353](https://tieba.baidu.com/p/11259934353) | 90CN Go 服务端，Docker + MariaDB，120 频道表、双组 Buff、公会、排行、组队中继、PVF 镜像；公开包至 V221（Pack A 无剑影 / Pack B 含剑影）；须用 Docker 配置生成器，切勿裸跑二进制。 |
+| [`ServerS5A3`](90/ServerS5A3) 〔有客户端〕 | 服务端 | Cec1c · 袜子不干怎么办 [p/11121850723](https://tieba.baidu.com/p/11121850723)、发布帖 [p/11259934353](https://tieba.baidu.com/p/11259934353) | 90CN Go 服务端，Docker + MariaDB，120 频道表、双组 Buff、公会、排行、组队中继、PVF 镜像；公开包至 V221（Pack A 无剑影 / Pack B 含剑影）；须用 Docker 配置生成器，切勿裸跑二进制。 |
 | [`PurpleMagic`](90/PurpleMagic) | 登录器 / 网关 / GM | Cec1c · 袜子不干怎么办 [p/11259934353](https://tieba.baidu.com/p/11259934353)《『轻装上阵』PurpleMagic V218 Final-发布》 | 玩家登录器 + 更新网关 + React GM Console + .NET 引擎 + MariaDB；支持 PVF 索引、自动福利、活动管理、QQ 绑定，兼容 S5A3/S5A9；作者称公开完结封版。 |
 | [`DNF90GM`](90/DNF90GM) | 独立 Web GM | Cec1c · 袜子不干怎么办；同上 | 从 ServerS5A3 提取；账号/角色查询、PVF 物品搜索、邮件发物、福利规则、在线状态与活动配置；需 MariaDB 与匹配 PVF。 |
-| [`90UD`](90/90UD) | 服务端 / 登录器 / GM 后台 / 组队中继 | 90USDFO（jzy76471795-eng） · Meroy鑫 2026-12-22 [p/11322391183](https://tieba.baidu.com/p/11322391183)《90US 自上次 GitHub 同步以来的更新记录》 | 90USDFO 自建 90 服务：Python 3.12 服务端 + Go GM 后台与组队中继 + WPF 登录器；现役 1.5.40 RC9；不含游戏资源与签名构建输入，需自备客户端、`Script.pvf` 等；`RotatingBackground3.png`（约 24.8 MB）超阈值被剔除。 |
+| [`90UD`](90/90UD) 〔有客户端〕 | 服务端 / 登录器 / GM 后台 / 组队中继 | 90USDFO（jzy76471795-eng） · Meroy鑫 2026-12-22 [p/11322391183](https://tieba.baidu.com/p/11322391183)《90US 自上次 GitHub 同步以来的更新记录》 | 90USDFO 自建 90 服务：Python 3.12 服务端 + Go GM 后台与组队中继 + WPF 登录器；现役 1.5.40 RC9；不含游戏资源与签名构建输入，需自备客户端、`Script.pvf` 等；`RotatingBackground3.png`（约 24.8 MB）超阈值被剔除。 |
 
 ### 95 · 95JP / S5A9
 
 | 目录 | 组件 | 来源（作者 · 贴吧作者与原帖） | 说明 |
 |---|---|---|---|
-| [`95JP-Store`](95/95JP-Store) | 服务端（联机修复） | skyhen · 苍茫云海间▫ 2025-12-13 [p/11286142819](https://tieba.baidu.com/p/11286142819)《95JP开源贴 12.12》 | C#/.NET 10 + SQLite，含 PVF 解析库、自测与架构检查；保留 UDP 组队中继、漩涡退场/撤退、黑白世界入口修复；作者称魔界大战修复得差不多，完整 Boss 流程待验证。 |
-| [`ServerS5A9`](95/ServerS5A9) | 服务端（S5A9 多人） | Cec1c · 袜子不干怎么办 [p/11276759986](https://tieba.baidu.com/p/11276759986)《说好的95版本》；关联 [p/11275355355](https://tieba.baidu.com/p/11275355355)、[p/11275664459](https://tieba.baidu.com/p/11275664459) | C#/.NET 10 + Docker/MariaDB 10.11+，Rust 零 GC UDP 组队边车；覆盖魔界大战、普雷、超时空漩涡、泰波尔斯；SQLite 仅历史留档、不再维护。 |
+| [`95JP-Store`](95/95JP-Store) 〔有客户端〕 | 服务端（联机修复） | skyhen · 苍茫云海间▫ 2025-12-13 [p/11286142819](https://tieba.baidu.com/p/11286142819)《95JP开源贴 12.12》 | C#/.NET 10 + SQLite，含 PVF 解析库、自测与架构检查；保留 UDP 组队中继、漩涡退场/撤退、黑白世界入口修复；作者称魔界大战修复得差不多，完整 Boss 流程待验证。 |
+| [`ServerS5A9`](95/ServerS5A9) 〔有客户端〕 | 服务端（S5A9 多人） | Cec1c · 袜子不干怎么办 [p/11276759986](https://tieba.baidu.com/p/11276759986)《说好的95版本》；关联 [p/11275355355](https://tieba.baidu.com/p/11275355355)、[p/11275664459](https://tieba.baidu.com/p/11275664459) | C#/.NET 10 + Docker/MariaDB 10.11+，Rust 零 GC UDP 组队边车；覆盖魔界大战、普雷、超时空漩涡、泰波尔斯；SQLite 仅历史留档、不再维护。 |
 
 ### 100 · 100CN
 
 | 目录 | 组件 | 来源（作者 · 贴吧作者与原帖） | 说明 |
 |---|---|---|---|
-| [`poemtry-of-elves`](100/poemtry-of-elves) | 服务端 | ilzr1314 · 雠花无情 2025-12-12 [p/11284699384](https://tieba.baidu.com/p/11284699384)《Poetry of elves 服务端源码 + 客户端》 | 100CN 精灵之诗 V34.1.6.0 本地服务端，C#/.NET 10 + 文件存储，含 GM Web、管理器与测试探针；已接入账号/角色/城镇/技能/任务/仓库/组队/新手副本，主线等部分未完整测完。 |
-| [`dof100service`](100/dof100service) 〔非模拟端〕 | 服务端 + GM 控制台 | nnlt（城北徐公没我帅） · 唐泽雪穗狐 2026-12-14 [p/11292994537](https://tieba.baidu.com/p/11292994537)《Y佬100cn版本开源客户端可以复用告别mod时代》 | DNF100（S9A1）本地学习/测试服务端，.NET 10 + SQLite，`BUILD.bat` 一键生成 WinForms 控制台 + `Server/`；面向 WeGame DNF100 37.9.13，内置精简启动器与网页 GM；仅个人本机单机学习测试。 |
-| [`100cn-diancang`](100/100cn-diancang) | 服务端 / 启动器 / MOD 与 GM / 客户端组件 | 100CN 典藏单机版作者（源码包未署名）；随 2026-12-22 V1.0 源码包发布，无贴吧原帖 | 100CN 典藏单机版 V1.0 修复源码（`20261222-065933`）：.NET 10 服务端（精灵之诗 FreshRoot 分支）、WinForms + WebView2 启动器、MOD 管理核心与 C++ 客户端组件；不含客户端、第三方引擎源码与存档。 |
+| [`poemtry-of-elves`](100/poemtry-of-elves) 〔有客户端〕 | 服务端 | ilzr1314 · 雠花无情 2025-12-12 [p/11284699384](https://tieba.baidu.com/p/11284699384)《Poetry of elves 服务端源码 + 客户端》 | 100CN 精灵之诗 V34.1.6.0 本地服务端，C#/.NET 10 + 文件存储，含 GM Web、管理器与测试探针；已接入账号/角色/城镇/技能/任务/仓库/组队/新手副本，主线等部分未完整测完。 |
+| [`dof100service`](100/dof100service) 〔有客户端〕 〔非模拟端〕 | 服务端 + GM 控制台 | nnlt（城北徐公没我帅） · 唐泽雪穗狐 2026-12-14 [p/11292994537](https://tieba.baidu.com/p/11292994537)《Y佬100cn版本开源客户端可以复用告别mod时代》 | DNF100（S9A1）本地学习/测试服务端，.NET 10 + SQLite，`BUILD.bat` 一键生成 WinForms 控制台 + `Server/`；面向 WeGame DNF100 37.9.13，内置精简启动器与网页 GM；仅个人本机单机学习测试。 |
+| [`100cn-diancang`](100/100cn-diancang) 〔有客户端〕 | 服务端 / 启动器 / MOD 与 GM / 客户端组件 | 100CN 典藏单机版作者（源码包未署名）；随 2026-12-22 V1.0 源码包发布，无贴吧原帖 | 100CN 典藏单机版 V1.0 修复源码（`20261222-065933`）：.NET 10 服务端（精灵之诗 FreshRoot 分支）、WinForms + WebView2 启动器、MOD 管理核心与 C++ 客户端组件；不含客户端、第三方引擎源码与存档。 |
 
 ### 110 · 110CN 幽暗岛 / S9A5
 
 | 目录 | 组件 | 来源（作者 · 贴吧作者与原帖） | 说明 |
 |---|---|---|---|
-| [`110cn`](110/110cn) | 服务端（110 幽暗岛） | 1906879626 · 银耳而😄 2025-12-05 [p/11260941469](https://tieba.baidu.com/p/11260941469)《110台改，幽暗岛版本开源》 | 110CN 幽暗岛服务端，C#/.NET 10 + MySQL 8.4，含云登录器、GM 管理台、抓包与资源工具及客户端插件；覆盖 110 装备体系、巴卡尔/幽暗岛、公会拍卖等；实验性项目；跑 110CN 需启用 `Client110BridgeEnabled` 与 `Client110Profile.json`。 |
+| [`110cn`](110/110cn) 〔有客户端〕 | 服务端（110 幽暗岛） | 1906879626 · 银耳而😄 2025-12-05 [p/11260941469](https://tieba.baidu.com/p/11260941469)《110台改，幽暗岛版本开源》 | 110CN 幽暗岛服务端，C#/.NET 10 + MySQL 8.4，含云登录器、GM 管理台、抓包与资源工具及客户端插件；覆盖 110 装备体系、巴卡尔/幽暗岛、公会拍卖等；实验性项目；跑 110CN 需启用 `Client110BridgeEnabled` 与 `Client110Profile.json`。 |
 | [`S9A5Server`](110/S9A5Server) | 服务端（S9A5） | DogDogWoW · DNF超级狂热者 2025-12-15 [p/11297075420](https://tieba.baidu.com/p/11297075420)《[开源] DOF 110 创新世纪·第十章·外传 公开》 | S9A5 服务端，Rust + SQLite；频道目录、普通/幽暗岛频道、本机网页管理；测试版，DB v1，当前仅单本地账号，多人玩法待完善。 |
 | [`S9A5ClientPatch`](110/S9A5ClientPatch) | 客户端补丁（S9A5） | DogDogWoW · DNF超级狂热者；同上 | Windows x64 宿主 `GameNative.dll`（日志、网络限制、异常转储、插件加载）+ `MultiInstance.dll` 多开；提供 SPV1 x64 插件接口。 |
 
