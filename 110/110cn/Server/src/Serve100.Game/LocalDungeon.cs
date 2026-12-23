@@ -439,8 +439,7 @@ public sealed record LocalMaterialEntryCost(
         long nowUnix = now.ToUnixTimeSeconds();
         var bagRows = LocalItemRules.All(assets)
             .Where(r => r.Location == 0 && r.Template.Kind == LocalItemKind.Stackable
-                && !r.Attributes.Locked && r.Count > 0
-                && (r.Attributes.ExpiresAt is null || r.Attributes.ExpiresAt > nowUnix))
+                && !r.Attributes.Locked && r.Count > 0 && !LocalFixedExpirationPolicy.IsExpired(r, nowUnix))
             .OrderBy(r => r.Slot)
             .ToArray();
 
@@ -462,7 +461,8 @@ public sealed record LocalMaterialEntryCost(
                 {
                     if (row.Template.TemplateId != passId)
                         continue;
-                    var key = (isFree ? 0 : 1, row.Attributes.ExpiresAt.HasValue ? 0 : 1, row.Attributes.ExpiresAt ?? long.MaxValue, idx, row.Slot);
+                    var deadline = LocalFixedExpirationPolicy.EffectiveDeadline(row);
+                    var key = (isFree ? 0 : 1, deadline.HasValue ? 0 : 1, deadline ?? long.MaxValue, idx, row.Slot);
                     if (bestReusable is null || key.CompareTo(bestKey) < 0)
                     {
                         bestReusable = row;
@@ -493,7 +493,8 @@ public sealed record LocalMaterialEntryCost(
                 {
                     if (row.Template.TemplateId != passId)
                         continue;
-                    var key = (row.Attributes.ExpiresAt.HasValue ? 0 : 1, row.Attributes.ExpiresAt ?? long.MaxValue, idx, row.Slot);
+                    var deadline = LocalFixedExpirationPolicy.EffectiveDeadline(row);
+                    var key = (deadline.HasValue ? 0 : 1, deadline ?? long.MaxValue, idx, row.Slot);
                     if (bestPass is null || key.CompareTo(bestKey) < 0)
                     {
                         bestPass = row;
@@ -537,8 +538,7 @@ public sealed record LocalMaterialEntryCost(
         var orderedMaterials = bagRows
             .Where(r => candidateOrder.ContainsKey(r.Template.TemplateId))
             .OrderBy(r => candidateOrder[r.Template.TemplateId].Tier)
-            .ThenBy(r => r.Attributes.ExpiresAt.HasValue ? 0 : 1)
-            .ThenBy(r => r.Attributes.ExpiresAt ?? long.MaxValue)
+            .ThenBy(r => LocalFixedExpirationPolicy.EffectiveDeadline(r) ?? long.MaxValue)
             .ThenBy(r => candidateOrder[r.Template.TemplateId].OrderIdx)
             .ThenBy(r => r.Slot);
 
@@ -1672,7 +1672,7 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                         try
                         {
                             LocalWisdomRules.Validate(definition.WisdomReward??throw new InvalidDataException("Wisdom outcome is absent"));
-                            if(!LocalWisdomRules.TryEntryDebits(assets,definition.EntryTicketCount,definition.WisdomPasses,out var debits,definition.WisdomMaterials,definition.ExtraWisdomMaterialIds))
+                            if(!LocalWisdomRules.TryEntryDebitsAt(assets,definition.EntryTicketCount,definition.WisdomPasses,out var debits,definition.WisdomMaterials,definition.ExtraWisdomMaterialIds,admissionTime))
                                 return new("LocalDungeon",new LocalDungeonOutcome(LocalDungeonStatus.Rejected,account,run,
                                     Reason:"Not enough time guide stones for Wisdom entry")
                                     {Rejection=LocalDungeonRejection.WisdomTicketUnavailable,RequiredEntryTickets=definition.EntryTicketCount});
@@ -1683,7 +1683,7 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                                 started.RunId,definition.Id,definition.ResourceHash,definition.ResourceVariant,definition.Difficulty,definition.EntryTicketCount,
                                 started.Seed,definition.WisdomReward,debits){Materials=definition.WisdomMaterials,Potion=potion.Debit});
                             nextAssets=LocalAssetMutations.PlanChange(account,assets,debits,[],new(),
-                                new(LocalWisdomRules.EntryKey(started.RunId),input,"admitted"),next);
+                                new(LocalWisdomRules.EntryKey(started.RunId),input,"admitted"),next,debitTime:admissionTime);
                         }
                         catch(InvalidDataException error){return Result(LocalDungeonStatus.Rejected,run,reason:error.Message);}
                     }

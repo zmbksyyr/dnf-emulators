@@ -24,6 +24,8 @@ internal static partial class CommerceTests
         yield return("Commerce closed PVF NPC/shop/job/price and recovery restrictions",()=>Run(Catalog));
         yield return("110CN C22 requires a resolved shop owner even for explicit NPC roles",()=>Run(Client110SaleIdentity));
         yield return("110CN C21 keeps unknown awakening shop limits closed on preparation and fallback",()=>Run(Client110AwakeningLimits));
+        yield return("110CN B38 shop incomplete bonus rows close only the affected products",()=>Run(Client110BonusEligibility));
+        yield return("110CN B38 shop mixed basket rejects missing bonuses and complete checkout persists every grant",Client110BonusCheckout);
         yield return("Commerce native sale quotes cover unlisted equipment and stackables",()=>Run(NativeSale));
         yield return("Commerce equipment monetary value excludes skill container values",()=>Run(EquipmentValue));
         yield return("Commerce zero-price disposal keeps purchase prices and forbidden sale closed",()=>Run(ZeroSaleValue));
@@ -32,6 +34,59 @@ internal static partial class CommerceTests
         yield return("Cash cart independent native ordinary rows and final-index24B ACK vectors",()=>Run(CashCartWire));
     }
     private static Task Run(Action action){action();return Task.CompletedTask;}
+    private static LocalCommerceCatalog Client110BonusCatalog()
+    {
+        var rows=Enumerable.Range(61001,6).Select(id=>$"{id} 10 1 0 0 7 `bundle` 0 0");
+        return FixtureCatalog(cashSuffix:"[item event third category]\n"+string.Join("\n",rows)+"\n[/item event third category]\n",
+            budgetPolicy:ResourceBudgetPolicy.Client110,change:(texts,indices)=>
+            {
+                string[] bundles=["61001 62001 1 62002 2","61002 62003 1 62999 1","61003 62001 1 62002 0",
+                    "61004 62001 1 62002","61005 62001 1","61005 62002 2","61006 62001 65536"];
+                texts["etc/chn_cerashop_multibonus.etc"]="[one plus one bonus item info ipg]\n"
+                    +string.Concat(bundles.Select(row=>$"[bonus item]\n{row}\n[/bonus item]\n"))+"[/one plus one bonus item info ipg]\n";
+                foreach(uint id in new uint[]{62001,62002,62003})
+                {
+                    string path=$"stackable/bonus-{id}.stk";
+                    ((Dictionary<long,string>)indices["stackable"])[id]=path;
+                    texts[path]=CashGiftCatalogTests.Definition(CashGiftCatalogTests.Permanent);
+                }
+            });
+    }
+    private static void Client110BonusEligibility()
+    {
+        var catalog=Client110BonusCatalog();
+        var buyer=CashOwlPurchaseTests.Character;
+        Check.True(catalog.ResolveCash(buyer,61001).BonusItems.SequenceEqual(new LocalCashBonus[]{new(62001,1),new(62002,2)}));
+        Check.True(catalog.ResolveCash(buyer,99).BonusItems.IsEmpty);
+        foreach(uint sku in new uint[]{61002,61003,61004,61005,61006})
+            Check.Throws<InvalidDataException>(()=>catalog.ResolveCash(buyer,sku));
+        Check.False(catalog.Client110CashTemplates.Any(item=>item.TemplateId==62003));
+    }
+    private sealed class BonusItems(LocalCommerceCatalog catalog):ILocalItemTemplates
+    {
+        public LocalItemTemplate? Get(uint id)=>catalog.Client110CashTemplates.SingleOrDefault(template=>template.TemplateId==id);
+    }
+    private static async Task Client110BonusCheckout()
+    {
+        var catalog=Client110BonusCatalog();
+        await using var f=await QuestCinematicTests.Fixture.Create("cash-bonuses");
+        var funded=LocalAssetMutations.PlanChange(f.Account,f.Assets,[],[],new(Cera:14));
+        using(var write=await f.AssetsStore.PrepareGameplayChangeAsync(f.Account,f.Assets,f.Account.Selected!,funded,default))
+        {write.Commit();f.Account=write.ProposedAccount;f.Assets=write.ProposedAssets;}
+        long original=f.Assets.Cera;
+        var executor=new LocalCommerceExecutor(f.AssetsStore,catalog,new BonusItems(catalog),new FoundationExecutor());
+        var rejected=await executor.ExecuteAsync(new LocalCashBuyCommand(41,[61001,61002]),f.Context(),default);
+        using(rejected.Prepared)Check.True(rejected.Outcome is LocalCommerceOutcome {Result:LocalCommerceStatus.Rejected});
+        await f.Reconnect(Guid.NewGuid());
+        Check.Equal(original,f.Assets.Cera);
+        Check.False(f.Assets.Items.Any(item=>item.Template.TemplateId is 10 or 62001 or 62002 or 62003));
+        using(var prepared=(await executor.ExecuteAsync(new LocalCashBuyCommand(42,61001),f.Context(),default)).Prepared)
+            Check.True(prepared is not null&&prepared.Commit() is null);
+        await f.Reconnect(Guid.NewGuid());
+        Check.Equal(original-7,f.Assets.Cera);
+        foreach(var (id,count) in new (uint,int)[]{(10,1),(62001,1),(62002,2)})
+            Check.Equal(count,f.Assets.Items.Where(item=>item.Template.TemplateId==id).Sum(item=>(int)item.Count));
+    }
     private static void Client110SaleIdentity()
     {
         var c=new LocalCharacter(1,0,"test",0,20,0,1,new(ImmutableDictionary<string,long>.Empty),38,0,100,100,0,0,"");

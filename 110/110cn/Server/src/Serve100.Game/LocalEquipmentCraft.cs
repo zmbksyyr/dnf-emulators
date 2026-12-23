@@ -211,6 +211,20 @@ public static partial class LocalEquipmentCraftRules
     public static bool Remodelable(LocalItemAsset row)
         =>(row.Detail.IsDefault || row.Detail.Length is 0 or 5)
             &&Ordinary(row with {Detail=ImmutableArray<byte>.Empty});
+    private static bool CraftTarget(LocalItemAsset source,LocalEquipmentCraftMethod method,ILocalItemTemplates templates,bool allowUnpurified)
+    {
+        if(method==LocalEquipmentCraftMethod.Remodel)return Remodelable(source);
+        // 穿戴绑定装备仍可在原实例上打造。先核对原始状态和该版本的穿戴规则，
+        // 仅对核心校验副本移除交易标记，结算与收据复核继续使用原实例。
+        if(source.Attributes.TradeState is {BoundByWear:true})
+        {
+            if(method is not (LocalEquipmentCraftMethod.Reinforce or LocalEquipmentCraftMethod.Amplify
+                or LocalEquipmentCraftMethod.Forge or LocalEquipmentCraftMethod.Enchant or LocalEquipmentCraftMethod.Ticket)
+                ||!LocalItemTradeRules.IsValidState(source)||!templates.BindsOnWear(source.Template))return false;
+            source=source with {Attributes=source.Attributes with {TradeState=null}};
+        }
+        return Ordinary(source,allowMythology:true,allowUnpurified:allowUnpurified);
+    }
     public static LocalItemAsset WithAttributes(LocalItemAsset item,LocalItemAttributes attributes)
     {
         var raw=item.Raw119.ToArray();raw[10]=attributes.Reinforcement;raw[0x57]=attributes.Forge;
@@ -256,7 +270,7 @@ public static partial class LocalEquipmentCraftRules
             ??throw new InvalidDataException("Crafting equipment slot is empty");
         // Mythic equipment keeps its five-byte variant tail through ordinary crafting;
         // the supported-new proof below validates both the core and that tail.
-        if(!(command.Method==LocalEquipmentCraftMethod.Remodel?Remodelable(source):Ordinary(source,allowMythology:true,allowUnpurified:allowUnpurified))
+        if(!CraftTarget(source,command.Method,templates,allowUnpurified)
             || source.Location==0 && source.Slot>LocalItemRules.BagLastSlot(source,before)
             || command.TemplateId!=0 && command.TemplateId!=source.Template.TemplateId
             || !UpgradeTicket(command,ticket) && !allowUnpurified && !LocalItemRules.DurabilityFreeEquipment(source.Template)&&source.Attributes.Durability==0&&source.Template.MaximumDurability>0)

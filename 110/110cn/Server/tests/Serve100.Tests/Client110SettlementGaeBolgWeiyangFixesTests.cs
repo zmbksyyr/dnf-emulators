@@ -18,6 +18,10 @@ internal static class Client110SettlementGaeBolgWeiyangFixesTests
             SettlementUnlockErrorCodeAndN261RechallengeFlow);
         yield return ("110CN settlement allows 0-fatigue retry C72(1,0) when holding a free-fatigue entry pass and rejects without one",
             ZeroFatigueFreePassRechallengeExitFlow);
+        yield return ("110CN B52 dungeon Arbitrator retry rejects 35 mist cores and leaves 36 untouched until admission",
+            MaterialRetryRequiresFullCost);
+        yield return ("110CN B52 dungeon Storm Wrath rechecks the pass at confirmation and keeps other exits available",
+            MaterialRetryRechecksPass);
         yield return ("110CN GaeBolg F4 vehicle-attributed kill on 109015730 commits clear, passes receipt replay, and suppresses N31",
             GaeBolgPhase4VehicleKillClearsAndSuppressesN31);
         yield return ("110CN GaeBolg F4 C1645 handles CloseReplay and disbanded shared fallback without getting stuck",
@@ -147,20 +151,101 @@ internal static class Client110SettlementGaeBolgWeiyangFixesTests
 
     private static async Task ZeroFatigueFreePassRechallengeExitFlow()
     {
-        var now = new DateTimeOffset(2026, 12, 8, 12, 0, 0, TimeSpan.Zero);
-        var store = new Client110BakalRaidTests.InMemoryBakalMailStore();
-        Guid ownerId = Guid.NewGuid();
-        var character = MakeCharacter(110, 5002, "FreePassRetry", fatigue: 0) with { Revision = 2 };
-        var account = new LocalAccountSnapshot("cloud:5002", ownerId, 1, LocalEntryPhase.TownReady, [character], character);
-
         var passTpl = new LocalItemTemplate(10347350u, LocalItemKind.Stackable, 121, 176, ushort.MaxValue, 100, 0, 1, ushort.MaxValue, HashA);
         var matCost = new LocalMaterialEntryCost(10339423u, 36, "雾核", "均衡仲裁者",
             FreePassItemIds: [10347350u])
         {
             FreeFatiguePassItemIds = [10347350u]
         };
+        var window = CreateRetryWindow(LocalDungeonCombatRules.ArbitratorDungeonId, matCost, fatigue: 0);
+        var pass = new LocalItemAsset(Guid.NewGuid(), passTpl, 1, 0, 121, new(0, 0), ImmutableArray.Create(new byte[119]), []);
+        Check.Equal(LocalDungeonSettlementStatus.Rejected, (await window.Exit([])).Result);
+        Check.Equal(LocalDungeonSettlementStatus.Exited, (await window.Exit([pass])).Result);
+    }
+
+    private static async Task MaterialRetryRequiresFullCost()
+    {
+        var cost = new LocalMaterialEntryCost(10345004u, 36, "雾核", "均衡仲裁者", [10350579u]);
+        var window = CreateRetryWindow(LocalDungeonCombatRules.ArbitratorDungeonId, cost, fatigue: 20);
+        var template = new LocalItemTemplate(cost.MaterialItemId, LocalItemKind.Stackable, 121, 176,
+            ushort.MaxValue, 100, 0, 1, ushort.MaxValue, HashA);
+        var material = new LocalItemAsset(Guid.NewGuid(), template, 35, 0, 121, new(0, 0), ImmutableArray.Create(new byte[119]), []);
+        var rejected = await window.Exit([material]);
+        Check.Equal(LocalDungeonSettlementStatus.Rejected, rejected.Result);
+        Check.True(!rejected.Apply && rejected.Return is null && rejected.StateChanges.IsEmpty);
+        Check.Equal(window.Run.RunId, rejected.Run.RunId);
+        Check.True(rejected.Settlement is { ResultSent: true, ExitOption: null });
+
+        var enough = material with { Count = 36 };
+        var allowed = await window.Exit([enough]);
+        Check.Equal(LocalDungeonSettlementStatus.Exited, allowed.Result);
+        Check.Equal(enough, allowed.Assets!.Items.Single());
+        Check.Equal(window.Assets.Revision, allowed.Assets.Revision);
+        Check.Equal((ushort)20, allowed.Account.Selected!.Gameplay.Progression.Fatigue);
+    }
+
+    private static async Task MaterialRetryRechecksPass()
+    {
+        var cost = new LocalMaterialEntryCost(10327283u, 30, "金绿柱石", "风暴逆鳞（普通）", [10338766u]);
+        var window = CreateRetryWindow(100003295u, cost, fatigue: 20);
+        var template = new LocalItemTemplate(10338766u, LocalItemKind.Stackable, 121, 176,
+            ushort.MaxValue, 100, 0, 1, ushort.MaxValue, HashA) { PvfGiftItem = true, RelativeLifetimeSeconds = 60 };
+        long expires = RetryTime.ToUnixTimeSeconds();
+        byte[] raw = new byte[119];
+        BinaryPrimitives.WriteInt32LittleEndian(raw.AsSpan(56), checked((int)expires));
+        var pass = new LocalItemAsset(Guid.NewGuid(), template, 1, 0, 121, new(0, 0, ExpiresAt: expires), raw.ToImmutableArray(), []);
+        bool saved = LocalFixedExpirationPolicy.DisableAllItemExpirations;
+        try
+        {
+            LocalFixedExpirationPolicy.DisableAllItemExpirations = false;
+            var before = RetryTime.AddSeconds(-1);
+            Check.Equal(LocalDungeonRechallengeStatus.Allowed, LocalDungeonSettlementRules.Rechallenge(
+                window.Account.Selected!, window.Assets with { Items = [pass] }, window.Run.Definition, before));
+            Check.Equal(LocalDungeonSettlementStatus.Exited, (await window.Exit([pass], when: before)).Result);
+            Check.Equal(LocalDungeonSettlementStatus.ChoicePreview, (await window.Exit([pass], action: 2)).Result);
+            var rejected = await window.Exit([pass]);
+            Check.Equal(LocalDungeonSettlementStatus.Rejected, rejected.Result);
+            Check.True(rejected.Return is null && rejected.StateChanges.IsEmpty);
+            foreach (byte option in new byte[] { 1, 2, 3 })
+                Check.Equal(LocalDungeonSettlementStatus.Exited, (await window.Exit([pass], option: option)).Result);
+        }
+        finally
+        {
+            LocalFixedExpirationPolicy.DisableAllItemExpirations = saved;
+        }
+    }
+
+    private static readonly DateTimeOffset RetryTime = new(2026, 12, 8, 12, 0, 0, TimeSpan.Zero);
+
+    private sealed record RetryWindow(LocalAccountSnapshot Account, LocalDungeonState Run,
+        LocalAssetsSnapshot Assets, LocalDungeonSettlementState Settlement)
+    {
+        public async Task<LocalDungeonSettlementOutcome> Exit(ImmutableArray<LocalItemAsset> items,
+            byte action = 1, byte option = 0, DateTimeOffset? when = null)
+        {
+            var assets = Assets with { Items = items };
+            var store = new Client110BakalRaidTests.InMemoryBakalMailStore();
+            store.Seed(Account, assets);
+            var executor = new LocalDungeonSettlementExecutor(store, store, new StubReturnExecutor(),
+                timeProvider: new FixedTimeProvider(when ?? RetryTime));
+            var command = new LocalDungeonSettlementExitCommand(action, option, action == 2 ? [action, option, 1] : [action, option]);
+            var effect = await executor.ExecuteAsync(command,
+                new(Account.OwnerGuid, new(true, 0, null, ImmutableDictionary<Type, IModuleState>.Empty
+                    .Add(typeof(LocalAccountSnapshot), Account)
+                    .Add(typeof(LocalAssetsSnapshot), assets)
+                    .Add(typeof(LocalDungeonState), Run)
+                    .Add(typeof(LocalDungeonSettlementState), Settlement))), default);
+            return (LocalDungeonSettlementOutcome)effect.Outcome!;
+        }
+    }
+
+    private static RetryWindow CreateRetryWindow(uint dungeon, LocalMaterialEntryCost matCost, ushort fatigue)
+    {
+        Guid ownerId = Guid.NewGuid();
+        var character = MakeCharacter(110, 5002, "FreePassRetry", fatigue) with { Revision = 2 };
+        var account = new LocalAccountSnapshot("cloud:5002", ownerId, 1, LocalEntryPhase.TownReady, [character], character);
         var room = new LocalDungeonRoom(0, 0, 100009002, [new(109019002, 110, 3, BlocksRoom: true)]);
-        var def = new LocalDungeonDefinition(LocalDungeonCombatRules.ArbitratorDungeonId, 110, 0, 0, 0, room)
+        var def = new LocalDungeonDefinition(dungeon, 110, 0, 0, 0, room)
         {
             Rooms = [room],
             ResourceHash = HashA,
@@ -195,38 +280,9 @@ internal static class Client110SettlementGaeBolgWeiyangFixesTests
             .Add(LocalDungeonSettlementRules.ResultKey(run), new(LocalDungeonSettlementRules.ResultKey(run),
                 JsonSerializer.Serialize(resultInput), JsonSerializer.Serialize(resultPayload)) { Revision = 2 });
 
-        var assetsWithoutPass = new LocalAssetsSnapshot(ownerId, 1, character.Id, character.Revision, []) { Revision = 2, Receipts = receipts };
-        var passItem = new LocalItemAsset(Guid.NewGuid(), passTpl, 1, 0, 121, new(0, 0), ImmutableArray.Create(new byte[119]), []);
-        var assetsWithPass = assetsWithoutPass with { Items = [passItem] };
+        var assets = new LocalAssetsSnapshot(ownerId, 1, character.Id, character.Revision, []) { Revision = 2, Receipts = receipts };
         var settlement = new LocalDungeonSettlementState(ownerId, 1, character.Id, run.RunId, bossActor, ResultSent: true, LayoutSent: true);
-
-        var fixedTime = new FixedTimeProvider(now);
-        var returnStub = new StubReturnExecutor();
-        var executor = new LocalDungeonSettlementExecutor(store, store, returnStub, timeProvider: fixedTime);
-
-        // 无免疲劳通行证 + 0 疲劳 -> 拒绝
-        store.Seed(account, assetsWithoutPass);
-        var rejected = (LocalDungeonSettlementOutcome)(await executor.ExecuteAsync(
-            new LocalDungeonSettlementExitCommand(1, 0, [1, 0]),
-            new(ownerId, new(true, 0, null, ImmutableDictionary<Type, IModuleState>.Empty
-                .Add(typeof(LocalAccountSnapshot), account)
-                .Add(typeof(LocalAssetsSnapshot), assetsWithoutPass)
-                .Add(typeof(LocalDungeonState), run)
-                .Add(typeof(LocalDungeonSettlementState), settlement))),
-            default)).Outcome!;
-        Check.Equal(LocalDungeonSettlementStatus.Rejected, rejected.Result);
-
-        // 持有免疲劳通行证 + 0 疲劳 -> 放行并成功退图准备重开
-        store.Seed(account, assetsWithPass);
-        var allowed = (LocalDungeonSettlementOutcome)(await executor.ExecuteAsync(
-            new LocalDungeonSettlementExitCommand(1, 0, [1, 0]),
-            new(ownerId, new(true, 0, null, ImmutableDictionary<Type, IModuleState>.Empty
-                .Add(typeof(LocalAccountSnapshot), account)
-                .Add(typeof(LocalAssetsSnapshot), assetsWithPass)
-                .Add(typeof(LocalDungeonState), run)
-                .Add(typeof(LocalDungeonSettlementState), settlement))),
-            default)).Outcome!;
-        Check.Equal(LocalDungeonSettlementStatus.Exited, allowed.Result);
+        return new(account, run, assets, settlement);
     }
 
     private static async Task GaeBolgPhase4VehicleKillClearsAndSuppressesN31()

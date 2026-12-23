@@ -1089,32 +1089,43 @@ public static class Client110SocialModule
             return new("Client110ChatRejected", outcome.Reason ?? "megaphone_rejected");
         }
 
-        // Freeze listeners at confirmed consumption. ACK, echo and N14 can each wait while
-        // a peer switches characters. A replay only acknowledges the previous consumption.
+        // Only confirmed consumption creates a broadcast. A retry remains ACK-only.
         var audience = outcome.Status == "Replay" ? null : CollectAllOnlineReadyPeers(context);
-        await context.SendAsync(AckFrame(packet.Opcode, packet.Sequence, LocalChatPackets.Reply(true)), token);
-        if (audience is null)
-            return new("Client110ChatReplay");
-
-        await context.SendAsync(selfFrame, token);
-        await context.SendAsync(
-            NoticeFrame(14, Client110AssetsSkillsModule.ConsumableSlotPacket110(outcome.Assets!, checked((ushort)slot)), packet.Sequence),
-            token);
-
         int recipients = 1;
         bool serverWide = LocalChatRules.ServerWide(kind);
-        foreach (var peer in audience)
+        try
         {
-            if (!serverWide && peer.Context.ChannelId != context.ChannelId)
-                continue;
-            var targetPeer = peer.Context;
-            if (await DeliverPeerFrameAsync(
-                targetPeer,
-                peerFrame,
-                () => peer.Current() && (serverWide || targetPeer.ChannelId == context.ChannelId),
-                token))
+            await context.SendAsync(AckFrame(packet.Opcode, packet.Sequence, LocalChatPackets.Reply(true)), token);
+            if (audience is null)
+                return new("Client110ChatReplay");
+            await context.SendAsync(selfFrame, token);
+            await context.SendAsync(
+                NoticeFrame(14, Client110AssetsSkillsModule.ConsumableSlotPacket110(outcome.Assets!, checked((ushort)slot)), packet.Sequence),
+                token);
+        }
+        finally
+        {
+            // A lost reply cannot undo the debit. Use each listener's own bounded
+            // transport even if the speaker has disconnected or cancelled its request.
+            if (audience is not null)
             {
-                recipients++;
+                foreach (var peer in audience)
+                {
+                    if (!serverWide && peer.Context.ChannelId != context.ChannelId)
+                        continue;
+                    try
+                    {
+                        if (await DeliverPeerFrameAsync(peer.Context, peerFrame,
+                            () => peer.Current() && (serverWide || peer.Context.ChannelId == context.ChannelId),
+                            CancellationToken.None))
+                            recipients++;
+                    }
+                    catch (Exception error) when (error is IOException or OperationCanceledException or ObjectDisposedException
+                        or System.Net.Sockets.SocketException or System.Threading.Channels.ChannelClosedException)
+                    {
+                        // A failed listener cannot suppress delivery to the remaining audience.
+                    }
+                }
             }
         }
 

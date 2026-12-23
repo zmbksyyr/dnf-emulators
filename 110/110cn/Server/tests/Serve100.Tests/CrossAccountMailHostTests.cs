@@ -14,6 +14,14 @@ internal static class CrossAccountMailHostTests
         yield return ("Cross account online mail resolves the exact owner without listing connections", IndexedRecipient);
         yield return ("Cross account mail publishes both live owners before ACK bag and mailbox alarm and replays once", Online);
         yield return ("110CN cross-account mail retry after recipient activity cannot charge the sender twice",RecipientChangedBeforeRetry);
+        yield return ("110CN B60 mail single jade replay restores only the emptied odd inventory",
+            () => WeiyangReplay(multi: false, retainOdd: false));
+        yield return ("110CN B60 mail mixed replay restores both emptied inventories once each",
+            () => WeiyangReplay(multi: true, retainOdd: false));
+        yield return ("110CN B60 mail mixed replay retains the remaining jade and clears the compass inventory",
+            () => WeiyangReplay(multi: true, retainOdd: true));
+        yield return ("110CN B60 mail nonempty odd inventory replay adds no empty compass or duplicate snapshot",
+            () => WeiyangReplay(multi: false, retainOdd: true));
         yield return ("Cross account mail updates an online unselected recipient roster without touching selected assets", OtherSelected);
         yield return ("Cross account mail supports offline recipients without a second online owner", Offline);
         yield return ("Cross account mail preserves same account fallback outside coordinated locks", SameAccount);
@@ -109,6 +117,58 @@ internal static class CrossAccountMailHostTests
         Check.Equal(2,f.Store.Commits);
         Check.Equal(2,f.Store.Recipient.Account.Characters[0].Gameplay.Mailbox.Mails.Length);
     }
+    private static async Task WeiyangReplay(bool multi, bool retainOdd)
+    {
+        var jade = LocalPlayerTradeTests.WeiyangItem(kind: 0, slot: 5);
+        ImmutableArray<LocalItemAsset> sent = multi
+            ? [jade, LocalPlayerTradeTests.WeiyangItem(kind: 1, slot: 1), LocalPlayerTradeTests.WeiyangItem(kind: 2, slot: 3)]
+            : [jade];
+        var held = retainOdd ? sent.Add(LocalPlayerTradeTests.WeiyangItem(kind: 0, slot: 7)) : sent;
+        await using var f = await Fixture.Create(weiyang: held);
+        f.SenderContext = f.SenderContext with { Client110Bridge = true };
+        ushort opcode = multi ? (ushort)315 : (ushort)94;
+        var first = await f.SendItems(opcode, sent);
+        Check.True(first.Outcome == "LocalPlayerMailSent", first.Detail ?? first.Outcome);
+        var after = f.Sender.Snapshot.Get<LocalAssetsSnapshot>()!;
+        Check.Equal(100000L - LocalPlayerMailRules.Fee(0, sent.Length), after.Gold);
+        Check.Equal(multi ? 1L : 0L, after.AccountRevision);
+        Check.Equal(after.AccountRevision, f.SenderAccount.AssetRevision);
+        Check.Equal(retainOdd ? 1 : 0, after.Items.Length);
+        var letter = f.RecipientAccount.Selected!.Gameplay.Mailbox.Mails.Single();
+        Check.True(letter.Attachments.Select(a => a.Asset.InstanceId).SequenceEqual(sent.Select(a => a.InstanceId)));
+        Check.Equal(1, f.RecipientPackets.Count);
+        var containers = sent.GroupBy(row => row.Location).ToArray();
+        Check.Equal(2 + containers.Length, f.SenderPackets.Count);
+        foreach (var group in containers)
+        {
+            var delta = f.SenderPackets.Single(p => p.Class == 0 && p.Opcode == 14 && p.Body[0] == group.Key);
+            Check.Bytes(Client110WeiyangPackets.ClearSlots(group.Key, group.Select(row => row.Slot).ToArray()), delta.Body);
+        }
+
+        // Simulate a lost sender projection by retaining only the retransmission.
+        f.SenderPackets.Clear();
+        var replay = await f.SendItems(opcode, sent);
+        Check.Equal("LocalPlayerMailReplayed", replay.Outcome);
+        Check.Equal(1, f.Store.Prepares);
+        Check.Equal(1, f.Store.Commits);
+        Check.Equal(1, f.RecipientPackets.Count);
+        Check.Equal(letter, f.RecipientAccount.Selected!.Gameplay.Mailbox.Mails.Single());
+        Check.True(LocalItemRules.SameAssets(after, f.Sender.Snapshot.Get<LocalAssetsSnapshot>()!));
+        Check.Equal(2 + containers.Length, f.SenderPackets.Count);
+        Check.True(f.SenderPackets.All(p => p.Sequence == 40));
+        Check.Equal(opcode, f.SenderPackets[0].Opcode);
+        Check.Bytes([1], f.SenderPackets[0].Body);
+        Check.Bytes(Client110AssetsSkillsModule.OrdinaryBagPacket110(after), f.SenderPackets[1].Body);
+        foreach (var group in containers)
+        {
+            var full = f.SenderPackets.Single(p => p.Class == 0 && p.Opcode == 13 && p.Body[0] == group.Key);
+            if (retainOdd && group.Key == LocalWeiyangAssetRules.OddInventory)
+                Check.Bytes(Client110AssetsSkillsModule.WeiyangOddBagPacket110(after), full.Body);
+            else
+                Check.Bytes([group.Key, 0, 0], full.Body);
+        }
+    }
+
     private static async Task OtherSelected()
     {
         foreach (bool list in new[] { false, true })
@@ -283,9 +343,11 @@ internal static class CrossAccountMailHostTests
         private IReadOnlyDictionary<ushort, IFrameHandler> _handlers = null!;
         private readonly CancellationTokenSource _deadline = new(TimeSpan.FromSeconds(10));
 
-        public static async Task<Fixture> Create(bool otherSelected = false, bool characterList = false, bool offline = false)
+        public static async Task<Fixture> Create(bool otherSelected = false, bool characterList = false, bool offline = false,
+            ImmutableArray<LocalItemAsset> weiyang = default)
         {
             var f = new Fixture();
+            f.Policy.Weiyang = weiyang;
             LocalSocialParticipant Participant(Guid owner, bool sender)
             {
                 var first = Character(sender ? (ushort)1 : (ushort)2, sender ? "MailSender" : "MailReceiver");
@@ -297,7 +359,8 @@ internal static class CrossAccountMailHostTests
                 if (sender)
                 {
                     var template = new LocalItemTemplate(110, LocalItemKind.Stackable, 121, 176, ushort.MaxValue, 10, 0, 1, ushort.MaxValue, Hash);
-                    assets = assets! with { Items = [new(Guid.NewGuid(), template, 4, 0, 121, new(0, 0), new byte[119].ToImmutableArray(), [])] };
+                    assets = assets! with { Items = weiyang.IsDefault
+                        ? [new(Guid.NewGuid(), template, 4, 0, 121, new(0, 0), new byte[119].ToImmutableArray(), [])] : weiyang };
                 }
                 return new(account, assets);
             }
@@ -330,6 +393,17 @@ internal static class CrossAccountMailHostTests
                 .U32(attachment ? 110u : 0u).U32(attachment ? 1u : 0u).Block("hello"u8).U32(special).U8(server);
             await _handlers[94].HandleAsync(new(TransportKind.Game, PacketDirection.ClientToServer, 1, 94, sequence, false, writer.Bytes(), []), SenderContext, _deadline.Token);
         }
+        public async Task<RouteResult> SendItems(ushort opcode, ImmutableArray<LocalItemAsset> items)
+        {
+            var writer = new PacketWriter().Block("MailReceiver"u8).U32(0);
+            if (opcode == 315) writer.U8(checked((byte)items.Length));
+            foreach (var item in items)
+                writer.U8(item.Location).U16(item.Slot).U32(item.Template.TemplateId).U32(item.Count);
+            writer.Block("hello"u8).U32(0).U8(1);
+            return await _handlers[opcode].HandleAsync(new(TransportKind.Game, PacketDirection.ClientToServer, 1,
+                opcode, 40, false, writer.Bytes(), []), SenderContext, _deadline.Token);
+        }
+
         public async Task Query(string name, byte server)
             => await _handlers[324].HandleAsync(new(TransportKind.Game, PacketDirection.ClientToServer, 1, 324, 41, false,
                 new PacketWriter().Block(Encoding.ASCII.GetBytes(name)).U8(server).Bytes(), []), SenderContext, _deadline.Token);
@@ -360,6 +434,10 @@ internal static class CrossAccountMailHostTests
     }
     private sealed class Policy : ILocalPlayerMailPolicy
     {
+        public ImmutableArray<LocalItemAsset> Weiyang;
+        public bool AllowClient110ExtendedMail => !Weiyang.IsDefault;
+        public LocalItemTemplate? WeiyangTradeTemplate(uint id) => Weiyang.IsDefault ? null
+            : Weiyang.FirstOrDefault(row => row.Template.TemplateId == id)?.Template;
         public LocalMailAttachmentRule Rule = LocalMailAttachmentRule.Free;
         public long GoldCarryLimit(byte level) => 10000000;
         public long ItemWeight(uint templateId) => 1;
@@ -390,7 +468,11 @@ internal static class CrossAccountMailHostTests
         {
             var character = change.Character with { Revision = change.Character.Revision + 1, Gameplay = change.Character.Gameplay.MaterializePendingAssets(Guid.NewGuid) };
             var account = before.Account with { Characters = before.Account.Characters.Select(c => c.Id == character.Id ? character : c).ToImmutableArray(), Selected = before.Account.Selected?.Id == character.Id ? character : before.Account.Selected };
-            return new(account, change.Assets?.CharacterId == character.Id ? change.Assets with { Revision = character.Revision } : change.Assets);
+            // Match MySqlStateStore.SocialTransfers for account-wide compass removals.
+            if (before.Assets is {} original && change.Assets is {} next && LocalPlayerTradeRules.SharedInventoryChanged(original, next))
+                account = account with { AssetRevision = checked(account.AssetRevision + 1) };
+            return new(account, change.Assets?.CharacterId == character.Id
+                ? change.Assets with { Revision = character.Revision, AccountRevision = account.AssetRevision } : change.Assets);
         }
         private sealed class Write(Store store, LocalSocialParticipant senderNext, LocalSocialParticipant recipientNext, LocalSocialTransferPlan plan) : IPreparedLocalSocialTransferWrite
         {

@@ -150,10 +150,13 @@ public static partial class LocalWisdomRules
         =>TryEntryDebits(assets,count,passes,out var debits,materials,extraMaterials)?debits:throw new InvalidDataException("Not enough time guide stones for Wisdom entry");
     public static bool TryEntryDebits(LocalAssetsSnapshot assets,uint count,ImmutableArray<LocalWisdomPass> passes,out ImmutableArray<LocalAssetDebit> debits,
         ImmutableArray<LocalWisdomMaterial> materials=default,ImmutableArray<uint> extraMaterials=default)
+        =>TryEntryDebitsAt(assets,count,passes,out debits,materials,extraMaterials,DateTimeOffset.UtcNow);
+    internal static bool TryEntryDebitsAt(LocalAssetsSnapshot assets,uint count,ImmutableArray<LocalWisdomPass> passes,out ImmutableArray<LocalAssetDebit> debits,
+        ImmutableArray<LocalWisdomMaterial> materials,ImmutableArray<uint> extraMaterials,DateTimeOffset when)
     {
         if(count==0)throw new InvalidDataException("Wisdom ticket cost is absent");
         ValidateMaterials(materials);
-        long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        long now=when.ToUnixTimeSeconds();
         if(!passes.IsDefaultOrEmpty)
         {
             var usableRows=LocalItemRules.All(assets).Where(Usable).ToArray();
@@ -165,7 +168,8 @@ public static partial class LocalWisdomRules
                 foreach(var item in usableRows)
                 {
                     if(item.Template.TemplateId!=pass.Item||item.Count<pass.Count)continue;
-                    var key=(item.Attributes.ExpiresAt.HasValue?0:1,item.Attributes.ExpiresAt??long.MaxValue,idx,item.Slot);
+                    var deadline=LocalFixedExpirationPolicy.EffectiveDeadline(item);
+                    var key=(deadline.HasValue?0:1,deadline??long.MaxValue,idx,item.Slot);
                     if(bestPass is null||key.CompareTo(bestKey)<0)
                     {
                         bestPass=item;bestCount=pass.Count;bestKey=key;
@@ -176,8 +180,7 @@ public static partial class LocalWisdomRules
         }
         var result=ImmutableArray.CreateBuilder<LocalAssetDebit>();uint remaining=count;
         foreach(var item in LocalItemRules.All(assets).Where(item=>Usable(item)&&Stone(item.Template.TemplateId,materials,extraMaterials))
-            .OrderBy(item=>item.Attributes.ExpiresAt.HasValue?0:1)
-            .ThenBy(item=>item.Attributes.ExpiresAt??long.MaxValue)
+            .OrderBy(item=>LocalFixedExpirationPolicy.EffectiveDeadline(item)??long.MaxValue)
             .ThenBy(item=>item.Template.TemplateId==Ticket?1:0)
             .ThenBy(item=>item.Slot))
         {
@@ -189,7 +192,7 @@ public static partial class LocalWisdomRules
 
         bool Usable(LocalItemAsset item)=>item.Template.Kind==LocalItemKind.Stackable&&item.Count>0
             &&LocalItemQuickSlots.OpenInventory(item,assets)&&!item.Attributes.Locked
-            &&(item.Attributes.ExpiresAt is null||item.Attributes.ExpiresAt>now);
+            &&!LocalFixedExpirationPolicy.IsExpired(item,now);
     }
     private static bool Stone(uint item,ImmutableArray<LocalWisdomMaterial> materials,ImmutableArray<uint> extraMaterials=default)
         =>item==Ticket||!materials.IsDefaultOrEmpty&&materials.Any(source=>source.Item==item)
