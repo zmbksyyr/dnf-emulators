@@ -14,13 +14,14 @@ public sealed record LocalRaidState(uint Key,LocalRaidOptions? Options) : IModul
     public uint Sanity {get;init;}=100;
     public ushort GuideDeaths {get;init;}
     public LocalAssetGrant? PaidGuideTicket {get;init;}
+    public bool ResumedGuide {get;init;}
     public bool GuideFailed=>ValidOzma&&!Guide.Normal&&!Finished&&Timer?.Reported==LocalRaidTimer.Duration;
     public LocalSirocoRun? Siroco {get;init;}
     // C656/S656 use [number:u16][channel:u8][server group:u8].
     public byte Channel=>(byte)(Key>>16);
     public bool ValidSiroco=>Options is {Raid:6,Option1:0,Option2:0,Filter:>=1 and <=7}&&Siroco is not null
         &&(!Siroco.Single||Options.Filter==7)
-        &&(Channel,Options.Option0,Siroco.Single) is (67,0,false) or (68,1,true);
+        &&(Channel,Options.Option0,Siroco.Single) is (67,0,false) or (67 or 68,1,true);
     public int Gate=>ValidSiroco?LocalSirocoRun.Gate:LocalOzmaGuide.Gate;
     public int Limit=>Siroco is null?Guide.Limit:LocalSirocoRun.PhaseSeconds;
     public bool Finished=>Siroco?.Finished??Guide.Finished;
@@ -28,7 +29,8 @@ public sealed record LocalRaidState(uint Key,LocalRaidOptions? Options) : IModul
     public IEnumerable<uint> Available(int elapsed)=>Siroco?.Available(elapsed)??Guide.Available(elapsed);
     public bool ValidOzma=>Siroco is null&&Options is {Raid:7,Option1:0,Option2:0,Filter:>=1 and <=7}
         &&(Guide.Normal||Options.Filter==7)
-        &&(Channel,Options.Option0,Guide.Normal) is (76,0,true) or (78,1,false);
+        &&((Channel,Options.Option0,Guide.Normal) is (76,0,true) or (78,1,false)
+            ||(Channel,Options.Option0,Guide.Normal)==(76,1,false)&&ResumedGuide&&Timer is {Running:true});
     public static LocalRaidState Empty {get;}=new(0,null);
 }
 public sealed record LocalRaidOutcome(string Status,LocalCharacter? Leader=null,uint Key=0,
@@ -74,9 +76,9 @@ public static class LocalRaid
         LocalChannelKind.Siroco=>83,LocalChannelKind.Ozma=>98,_=>throw new ArgumentOutOfRangeException(nameof(kind))
     };
     private static bool Supported(byte channel,LocalRaidOptions options)=>options is
-        {Filter:>=1 and <=7,Option1:0,Title.Length:>0 and <=255}&&(channel is 67 or 76||options.Filter==7)&&!string.IsNullOrWhiteSpace(options.Title)
+        {Filter:>=1 and <=7,Option1:0,Title.Length:>0 and <=255}&&(options.Option0==0||options.Filter==7)&&!string.IsNullOrWhiteSpace(options.Title)
         &&!options.Title.Any(char.IsControl)&&(channel,options.Raid,options.Option0,options.Option2) is
-            (67,6,0,0) or (68,6,1,0 or 3) or (76,7,0,0) or (78,7,1,0 or 3);
+            (67,6,0 or 1,0) or (68,6,1,0 or 3) or (76,7,0,0) or (78,7,1,0 or 3);
 
     public static async ValueTask<CommandEffect> ExecuteAsync(ILocalEntryStore store,LocalRaidCommand command,
         CommandContext context,CancellationToken token,LocalOzmaGuide? guide=null)
@@ -166,6 +168,10 @@ public static class LocalRaid
             throw new LocalEntryLeaseException();
         bool active=raid.Key!=0;
         if(active&&(position.Area!=2||raid.Channel!=command.Channel||(byte)(raid.Key>>24)!=command.Group))return rejected;
+        // 0330：切换频道后 C658 是恢复战况，不是再次支付或重新计时。
+        if(command.Action==LocalRaidAction.Start&&command.OperatorTarget is null&&single
+            &&raid is {ResumedGuide:true,Finished:false,Timer:{Running:true} resumed}&&resumed.Elapsed(guide!.Time)<raid.Limit)
+            return Result(new("Resumed",character,raid.Key,raid,channel));
         LocalAssetsSnapshot? assets=null;
         LocalItemAsset[] tickets=[];
         if(ready&&command.Action is LocalRaidAction.Query or LocalRaidAction.Start)
@@ -184,8 +190,9 @@ public static class LocalRaid
                 if(command.AllocateNumber?.Invoke() is not ushort number||number is 0 or ushort.MaxValue)return rejected;
                 uint key=number|((uint)command.Channel<<16)|((uint)command.Group<<24);
                 var waiting=new LocalTownPoint(position.Town,2,560,channel.Kind==LocalChannelKind.Siroco?(ushort)243:(ushort)376,0);
-                var team=new LocalRaidState(key,options){Instance=Guid.NewGuid(),Guide=new(){Normal=command.Channel==76},
-                    Siroco=options.Raid==6?new(command.Channel==68):null};
+                var team=new LocalRaidState(key,options){Instance=Guid.NewGuid(),
+                    Guide=new(){Normal=command.Channel==76,Alternate=command.Channel==78&&guide?.HasAlternateEntrance==true},
+                    Siroco=options.Raid==6?new(options.Option0==1):null};
                 var lobby=channel with {Position=waiting,LastTransition=null};
                 bool gmOzma=guide?.Ready(account,lobby,team)==true;
                 if(command.OperatorTarget is not null&&!gmOzma)return rejected;
@@ -232,6 +239,10 @@ public static class LocalRaid
             catch{write.Dispose();throw;}
         }
     }
+
+    // chn_raidresetday.etc 的 siroco、ozma 均为 6（周六北京时间 06:00）。
+    // 保留已有凭证的周四日期标签，仅将换周边界后移两天，不改变半团本周期。
+    internal static long WeeklyReceiptPeriod(DateTimeOffset now)=>LocalOculusEntryRules.Periods(now.AddDays(-2)).Week;
 
     // 普通与引导共享角色通关次数。首阶段邮件单独去重，不占最终通关名额。
     public static bool CanClear(LocalRaidState raid,LocalAssetsSnapshot assets,DateTimeOffset now)

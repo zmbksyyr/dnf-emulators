@@ -106,7 +106,7 @@ public static class LocalRaidCardsModule
             screen.Select(id);
             if(screen.Shown)return;
             var clock=new LocalRaidClock(raid.Timer!.StartedAt,raid.Timer.Reported);
-            var progress=new LocalOzmaProgress(raid.Guide.Phase,raid.Guide.Cleared,raid.Guide.AuxiliaryReset,raid.Sanity);
+            var progress=LocalRaidModule.OzmaProgress(raid);
             foreach(var (opcode,body) in OzmaNotices(clock,actor,progress,failureDeaths:raid.GuideDeaths))
             {
                 if(!Camp(context.Session.Snapshot,id))return;

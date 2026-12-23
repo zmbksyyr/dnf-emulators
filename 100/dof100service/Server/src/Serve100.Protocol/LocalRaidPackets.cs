@@ -153,16 +153,26 @@ public static partial class LocalRaidPackets
     private static byte[] LoginNotice(ushort opcode)=>NativeFinishedTemplates.AfterSelect.Single(p=>p.Opcode==opcode).Body;
     public static byte[] Counters()=>LoginNotice(CountersOpcode);
 
-    public static IEnumerable<(ushort Opcode,byte[] Body)> QueryNotifications(ushort? actor,bool ready=false,uint carriedCount=0)
+    // 0330、0426：单人开战后 N1615 增加当前角色的一行；6/11 为引导类别，不是频道或角色编号。
+    public static byte[] CurrentGuideBinding(bool siroco,string name)=>
+        new PacketWriter().U16(1).U32(siroco?6u:11u).U16(1).Block(EncodeText(name,MaximumNameBytes)).U32(0).Bytes();
+
+    public static IEnumerable<(ushort Opcode,byte[] Body)> QueryNotifications(ushort? actor,bool ready=false,uint carriedCount=0,
+        byte[]? guideBinding=null)
     {
         // N585 每行是角色、可支付标记和有符号 16 位范围的持有量，无队时发空表。
         var costs=new PacketWriter(9).U32(actor.HasValue?1u:0u);
         if(actor is ushort id)costs.U16(Actor(id)).U8(ready?(byte)1:(byte)0).U16((ushort)Math.Min(carriedCount,32767u));
         yield return (585,costs.Bytes());
+        foreach(var row in QueryStatusNotifications(guideBinding))yield return row;
+    }
+
+    public static IEnumerable<(ushort Opcode,byte[] Body)> QueryStatusNotifications(byte[]? guideBinding=null)
+    {
         yield return (CountersOpcode,Counters());
         yield return (1448,LoginNotice(1448));
         yield return (1449,LoginNotice(1449));
-        yield return (1615,new byte[2]);
+        yield return (1615,guideBinding??new byte[2]);
     }
 
     private const uint GuideEntrance=400001551,TimedDungeon=400001554;

@@ -260,8 +260,8 @@ internal static partial class LocalGmHostTests
         Check.True(Stage(retry.Raid,100000610).Mail>0);
         Check.True(bag.Receipts.ContainsKey(LocalOzmaRun.DailyKey(DateTimeOffset.UtcNow)));
         Check.Throws<InvalidDataException>(()=>Stage(firstPhase,100000601));
-        var thursday=new DateTimeOffset(2026,12,17,6,0,0,TimeSpan.FromHours(8));
-        Check.True(LocalOzmaRun.WeeklyKey(thursday.AddSeconds(-1),1)!=LocalOzmaRun.WeeklyKey(thursday,1));
-        Check.Equal(LocalOzmaRun.WeeklyKey(thursday,1),LocalOzmaRun.WeeklyKey(thursday.AddDays(6),1));
+        var saturday=new DateTimeOffset(2026,12,19,6,0,0,TimeSpan.FromHours(8));
+        Check.True(LocalOzmaRun.WeeklyKey(saturday.AddSeconds(-1),1)!=LocalOzmaRun.WeeklyKey(saturday,1));
+        Check.Equal(LocalOzmaRun.WeeklyKey(saturday,1),LocalOzmaRun.WeeklyKey(saturday.AddDays(6),1));
     }
 }

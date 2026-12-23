@@ -20,14 +20,16 @@ internal static class RaidDirectoryTests
     }
     public static IEnumerable<(string Name,Func<Task> Run)> Cases()
     {
-        yield return ("Raid directory per-character daily clear and Thursday weekly reset across ordinary and guide",ClearPeriods);
+        yield return ("Raid directory per-character daily clear and Saturday weekly reset across ordinary and guide",ClearPeriods);
         yield return ("Raid directory Siroco two accounts, application, admission and reconnect",()=>Recruit(67));
         yield return ("Raid directory Ozma two accounts, application, admission and reconnect",()=>Recruit(76));
     }
     private static Task ClearPeriods()
     {
-        var thursday=new DateTimeOffset(2026,12,17,6,0,0,TimeSpan.FromHours(8));
-        var friday=thursday.AddDays(1);
+        var saturday=new DateTimeOffset(2026,12,19,6,0,0,TimeSpan.FromHours(8));
+        var sunday=saturday.AddDays(1);
+        var thursday=saturday.AddDays(5);
+        var next=saturday.AddDays(7);
         foreach(bool siroco in new[]{true,false})
         {
             string Day(DateTimeOffset at)=>siroco?LocalSirocoRun.DailyKey(at):LocalOzmaRun.DailyKey(at);
@@ -38,19 +40,29 @@ internal static class RaidDirectoryTests
             var bag=new LocalAssetsSnapshot(Guid.NewGuid(),1,2,0,[]);
             void Remember(string key)=>bag=bag with {Receipts=bag.Receipts.Add(key,new(key,"{}","{}"))};
             bool Allowed(bool guide,DateTimeOffset at)=>LocalRaid.CanClear(Team(guide),bag,at);
-            Check.Equal(Day(thursday),Day(thursday.ToUniversalTime()));
-            Check.True(Day(friday.AddTicks(-1))!=Day(friday));
-            Check.True(Week(thursday.AddTicks(-1),1)!=Week(thursday,1));
-            Check.Equal(Week(thursday,1),Week(thursday.AddDays(2),1));
-            Remember(Week(thursday,1)+":first");
-            Check.True(Allowed(false,thursday)&&Allowed(true,thursday));
-            Remember(Day(thursday));Remember(Week(thursday,1));
-            Check.True(!Allowed(false,friday.AddTicks(-1))&&!Allowed(true,friday.AddTicks(-1)));
-            Check.True(Allowed(true,friday)&&Allowed(false,friday));
-            Remember(Day(friday));Remember(Week(friday,2));
-            Check.True(!Allowed(false,friday.AddDays(1))&&!Allowed(true,friday.AddDays(1)));
-            Check.True(!Allowed(false,thursday.AddDays(7).AddTicks(-1)));
-            Check.True(Allowed(true,thursday.AddDays(7))&&Allowed(false,thursday.AddDays(7)));
+            Check.Equal(Day(saturday),Day(saturday.ToUniversalTime()));
+            Check.True(Day(sunday.AddTicks(-1))!=Day(sunday));
+            Check.True(Week(saturday.AddTicks(-1),1)!=Week(saturday,1));
+            Check.Equal(Week(saturday,1),Week(saturday.ToUniversalTime(),1));
+            Check.Equal((siroco?"siroco":"ozma-normal")+":week:20261217:1",Week(saturday,1));
+            Check.Equal(Week(saturday,1),Week(thursday,1));
+            Remember(Week(saturday,1)+":first");
+            Check.True(Allowed(false,saturday)&&Allowed(true,saturday));
+            Remember(Day(saturday));Remember(Week(saturday,1));
+            Check.True(!Allowed(false,sunday.AddTicks(-1))&&!Allowed(true,sunday.AddTicks(-1)));
+            Check.True(Allowed(true,sunday)&&Allowed(false,sunday));
+            Remember(Day(sunday));Remember(Week(sunday,2));
+            Check.True(!Allowed(false,thursday)&&!Allowed(true,next.AddTicks(-1)));
+            Check.True(Allowed(true,next)&&Allowed(false,next));
+            string id=siroco?"raid:siroco":"raid:ozma";
+            var quota=LocalEntryQuotas.Read(bag,thursday).Single(row=>row.Key==id);
+            Check.True(quota.WeeklyUsed==2&&quota.ResetCycle.Contains("周六"));
+            Check.True(LocalEntryQuotas.Read(bag,next).Single(row=>row.Key==id).Empty);
+            var previous=Week(saturday.AddTicks(-1),2);
+            Remember(previous);
+            bag=LocalEntryQuotas.Reset(bag,[id],thursday);
+            Check.True(Allowed(true,thursday)&&bag.Receipts.ContainsKey(previous));
+            Check.True(!bag.Receipts.ContainsKey(Week(saturday,1)+":first"));
         }
         return Task.CompletedTask;
     }
@@ -82,11 +94,11 @@ internal static class RaidDirectoryTests
         var baseRoutes=LocalRaidModule.Routes().Concat(entry.Routes().Where(r=>r.Key.Opcode==13));
         var routes=LocalRaidModule.Multiplayer(baseRoutes,store,clock).ToDictionary(r=>r.Key.Opcode,r=>r.Value);
         uint ticket=channel==67?LocalSirocoRun.NormalTicket:LocalOzmaGuide.Ticket;
-        string path=resources.ReadCommerceIndex("stackable").Entries[ticket];
-        var item=LocalPvfGiftItemTemplates.Parse(ticket,false,resources.ReadText(path,1048576),resources.Probe(path).Sha256);
         var templates=new LocalEntryTests.SyntheticTemplates();
-        async Task Seed(string name)
+        async Task Seed(string name,uint ticketId)
         {
+            string path=resources.ReadCommerceIndex("stackable").Entries[ticketId];
+            var item=LocalPvfGiftItemTemplates.Parse(ticketId,false,resources.ReadText(path,1048576),resources.Probe(path).Sha256);
             using var scope=LocalAccountContext.Use(name);
             LocalAccountSnapshot a;
             using(var w=await store.PrepareLoginAsync(Guid.NewGuid(),default)){w.Commit();a=w.Proposed;}
@@ -102,10 +114,10 @@ internal static class RaidDirectoryTests
             using(var w=await store.PrepareGameplayChangeAsync(a,before,a.Selected! with {Level=100},granted,default))w.Commit();
             await store.ReleaseOwnerAsync(a.OwnerGuid,default);
         }
-        async Task<Client> Login(string name)
+        async Task<Client> Login(string name,int? destination=null)
         {
             var client=new Client(new GameSession(8,new LocalAssetsExecutor(store,
-                new LocalEntryExecutor(store,templates,guide:guide))){Account=name},channel);
+                new LocalEntryExecutor(store,templates,guide:guide))){Account=name},destination??channel);
             await client.Session.SubmitAsync(new LocalLoginCommand(channel==67?LocalChannelKind.Siroco:LocalChannelKind.Ozma));
             await client.Session.SubmitAsync(new LocalSelectCommand(0));
             await client.Session.SubmitAsync(new LocalTownSyncCommand());
@@ -134,16 +146,47 @@ internal static class RaidDirectoryTests
             var raw=PacketCodec.EncodeGame(PacketDirection.ClientToServer,1,op,++seq,body);
             await routes[op].HandleAsync(PacketCodec.Decode(raw,TransportKind.Game,PacketDirection.ClientToServer),c.Context,default);
         }
-        await Seed("captain");await Seed("fighter");
+        await Seed("captain",ticket);await Seed("fighter",ticket);
         await using var a=await Login("captain");
         await using var b=await Login("fighter");
         Check.True(a.Actor!=b.Actor);
+        async Task Query(Client client,byte mode,byte[] costs)
+        {
+            await Send(client,650,[mode]);
+            Check.True(client.Frames.Select(f=>f.Opcode).SequenceEqual(new ushort[]{585,1434,1448,1449,1615,650}));
+            Check.Bytes(costs,client.Frames[0].Body);
+            Check.Bytes([1],client.Ack(650));
+            await Send(client,650,[]);
+            Check.Equal(1,client.Frames.Count);
+            Check.Bytes([0,2,0],client.Ack(650));
+        }
+        foreach(byte mode in new byte[]{0,1})await Query(a,mode,[0,0,0,0]);
+        if(channel==67)
+        {
+            // 0426：在 67 建引导团，未公开招募，团号仍带真实频道。
+            await Seed("guide",LocalSirocoRun.GuideTicket);
+            await using var solo=await Login("guide");
+            a.Frames.Clear();
+            await Send(solo,656,[6,5,0,0,0,.."sir03"u8.ToArray(),1,0,0,7]);
+            Check.Equal((byte)1,solo.Ack(656)[0]);
+            Check.True(solo.Raid is {Channel:67,ValidSiroco:true,Siroco.Single:true});
+            await Query(solo,0,LocalRaidPackets.EntryCosts([(solo.Actor,2)]));
+            await Send(solo,658,[]);
+            Check.Bytes(LocalRaidPackets.StartAccepted(),solo.Ack(658));
+            Check.True(solo.Raid.Timer!=null);
+            Check.Equal(0,a.Frames.Count);
+            await LocalRaidModule.ExitDirectoryAsync(store,solo.Session,false);
+        }
         await Send(b,659,[0,type]);Check.Bytes([1],b.Ack(659));
         await Send(a,656,[type,4,0,0,0,84,101,97,109,0,0,0,7]);
         uint key=BinaryPrimitives.ReadUInt32LittleEndian(a.Ack(656).AsSpan(1));
         Check.Equal(a.Raid.Key,key);
         Check.True(b.Frames.Any(f=>f.Opcode==577)&&b.Frames.Any(f=>f.Opcode==578&&f.Body[4]==2));
         Check.True(!b.Frames.Any(f=>f.Opcode==578&&f.Body[4]==3));
+        await Query(a,1,LocalRaidPackets.EntryCosts([(a.Actor,2)]));
+        await Send(a,656,[type,3,0,0,0,78,101,119,0,0,0,7]);
+        Check.Bytes([0,41,0],a.Ack(656));
+        Check.Equal(key,a.Raid.Key);
         // C662 普通团改名只允许团长提交，且至少要保留一种招募对象；频道内双方都收到新的 N577 与 N578。
         byte[] rename=[type,7,0,0,0,(byte)'R',(byte)'e',(byte)'n',(byte)'a',(byte)'m',(byte)'e',(byte)'d',3];
         a.Frames.Clear();b.Frames.Clear();
@@ -267,5 +310,42 @@ internal static class RaidDirectoryTests
         await Send(late,13,new byte[4]);Check.Bytes([1],late.Ack(13));Check.Equal(1,late.Frames.Count);
         await LocalRaidModule.ExitDirectoryAsync(store,late.Session,false);
         await LocalRaidModule.ExitDirectoryAsync(store,captain.Session,false);
+        if(channel!=76)return;
+        // 0325 → 0330 → 0424：营地换线仍是同一个已扣票的引导团，不延长一小时计时。
+        await Seed("guide",LocalOzmaGuide.GuideTicket);
+        await using var original=await Login("guide",78);
+        await Send(original,656,[7,6,0,0,0,.."raid01"u8.ToArray(),1,0,0,7]);
+        await Send(original,658,[]);
+        clock.Seconds+=3;
+        await LocalRaidModule.PulseAsync(original.Context,original.Raid,default);
+        var camp=original.Raid;
+        Check.True(camp is {ValidOzma:true,Guide.Normal:false,Timer.Running:true,PaidGuideTicket:not null});
+        await Disconnect(original);
+        clock.Seconds+=305;
+        await using var other=await Login("fighter");
+        Check.Equal(0u,other.Raid.Key);
+        await Disconnect(other);
+        await using var resumed=await Login("guide",76);
+        Check.Equal(camp.Instance,resumed.Raid.Instance);
+        Check.Equal((camp.Key&0xff00ffffu)|(76u<<16),resumed.Raid.Key);
+        await Send(resumed,656,[7,6,0,0,0,.."ozma02"u8.ToArray(),1,0,0,7]);
+        Check.Bytes([0,41,0],resumed.Ack(656));
+        await Send(resumed,650,[0]);
+        Check.Bytes(LocalRaidPackets.CurrentGuideBinding(false,"guide"),resumed.Frames.Single(f=>f.Opcode==1615).Body);
+        await Send(resumed,658,[]);
+        Check.True(resumed.Frames.Select(f=>f.Opcode).SequenceEqual(new ushort[]{658,578,583,570,572,584,574,2066}));
+        Check.Equal(resumed.Raid.Key,BitConverter.ToUInt32(resumed.Frames[1].Body));
+        Check.Equal(3295,BitConverter.ToInt32(resumed.Frames[5].Body,1));
+        Check.Equal(camp.Timer!.StartedAt,resumed.Raid.Timer!.StartedAt);
+        Check.Equal(1u,LocalRaid.Tickets(resumed.Raid,(await Read(resumed)).Assets,clock.GetUtcNow()).Single().Count);
+        await Disconnect(resumed);
+        await using var back=await Login("guide",78);
+        Check.Equal(camp.Key,back.Raid.Key);
+        Check.Equal(camp.Instance,back.Raid.Instance);
+        await Disconnect(back);
+        clock.Seconds+=LocalRaidTimer.Duration;
+        await using var expired=await Login("guide",76);
+        Check.Equal(0u,expired.Raid.Key);
+        await Disconnect(expired);
     }
 }

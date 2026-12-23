@@ -7,8 +7,10 @@ namespace Serve100.Game;
 // boards have separate map sets, and never grant permissions to one another.
 public sealed record LocalOzmaRun
 {
-    public const uint Fork=400001551,Terror=400001552,Tower=400001554,Throne=400001555;
+    public const uint Fork=400001551,Terror=400001552,AlternateFork=400001553,Tower=400001554,Throne=400001555;
     public bool Normal {get;init;}
+    public bool Alternate {get;init;}
+    public uint Entrance=>Alternate?AlternateFork:Fork;
     public ImmutableHashSet<uint> Cleared {get;init;}=ImmutableHashSet<uint>.Empty;
     public byte Phase=>Cleared.Contains(Normal?100000601u:Terror)?(byte)1:(byte)0;
     public bool Finished=>Normal?Cleared.Any(IsThrone):Cleared.Contains(Throne);
@@ -19,16 +21,16 @@ public sealed record LocalOzmaRun
     public bool RetryPending(DateTimeOffset now)=>now<RetryAfter;
     public Guid LastRun {get;init;}
     public static string Key(Guid run)=>$"ozma-guide:clear:v1:{run:N}";
-    private static readonly uint[] Maps=[Fork,Terror,Tower,Throne];
+    private static readonly uint[] Maps=[Tower,Fork,AlternateFork,Terror,Throne];
     private static readonly uint[] NormalMaps=Enumerable.Range(100000592,21).Select(i=>(uint)i).ToArray();
     public IEnumerable<uint> Available(int elapsed)=>(Normal?NormalMaps:Maps).Where(id=>Open(id,elapsed));
     public int Limit=>Normal?(Phase==0?1800:1200):LocalRaidTimer.Duration;
     public bool Open(uint id,int elapsed)=>elapsed>=0&&elapsed<Limit&&!Finished&&(Normal?NormalOpen(id,elapsed):id switch
     {
-        Fork=>Phase==0&&!Cleared.Contains(Fork),
-        Terror=>Phase==0&&Cleared.Contains(Fork),
+        Fork or AlternateFork=>id==Entrance&&Phase==0&&!Cleared.Contains(Entrance),
+        Terror=>Phase==0&&Cleared.Contains(Entrance),
         Tower=>Phase==0&&elapsed-AuxiliaryReset>=300,
-        Throne=>Phase==1&&Cleared.Contains(Fork),
+        Throne=>Phase==1&&Cleared.Contains(Entrance),
         _=>false
     });
 
@@ -72,7 +74,7 @@ public sealed record LocalOzmaRun
         Fork or 100000596=>109012547,Terror or 100000601=>109012541,Tower or 100000607=>109012561,
         Throne or >=100000610 and <=100000612=>109010898,
         100000593=>109012551,100000594=>109012549,100000595=>109012552,100000598=>109012545,
-        100000599=>109012543,100000600=>109012546,100000603=>109012554,100000604=>109012556,
+        100000599=>109012543,100000600=>109012546,AlternateFork or 100000603=>109012554,100000604=>109012556,
         100000605=>109012559,100000606=>109012560,100000608=>109012564,100000609=>109012570,_=>0
     };
     public static bool DeadBoss(LocalDungeonState run,LocalDungeonRoom room)
@@ -139,5 +141,5 @@ public sealed record LocalOzmaRun
     public static string DailyKey(DateTimeOffset now)
         =>FormattableString.Invariant($"ozma-normal:day:{LocalOculusEntryRules.Periods(now).Day}");
     public static string WeeklyKey(DateTimeOffset now,int ordinal)
-        =>FormattableString.Invariant($"ozma-normal:week:{LocalOculusEntryRules.Periods(now).Week}:{ordinal}");
+        =>FormattableString.Invariant($"ozma-normal:week:{LocalRaid.WeeklyReceiptPeriod(now)}:{ordinal}");
 }

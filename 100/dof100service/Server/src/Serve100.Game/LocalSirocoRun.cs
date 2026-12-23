@@ -20,7 +20,7 @@ public sealed record LocalSirocoRun(bool Single)
     public static string DailyKey(DateTimeOffset now)
         =>FormattableString.Invariant($"siroco:day:{LocalOculusEntryRules.Periods(now).Day}");
     public static string WeeklyKey(DateTimeOffset now,int ordinal)
-        =>FormattableString.Invariant($"siroco:week:{LocalOculusEntryRules.Periods(now).Week}:{ordinal}");
+        =>FormattableString.Invariant($"siroco:week:{LocalRaid.WeeklyReceiptPeriod(now)}:{ordinal}");
 
     private uint[] Floor()
     {

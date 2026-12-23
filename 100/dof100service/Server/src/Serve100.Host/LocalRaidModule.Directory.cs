@@ -92,7 +92,7 @@ public static partial class LocalRaidModule
             Records([new(raid.Key,Request(raid),new(Member(context.Session.Snapshot.Get<LocalAccountSnapshot>()!.Selected!)),2,raid.Siroco?.Phase??raid.Guide.Phase)]);
     public static async ValueTask EnterDirectoryAsync(ILocalEntryStore store,RouteContext context)
     {
-        if(context.ChannelId is 67 or 76&&Worlds.TryGetValue(store,out var directory))await directory.Connect(context);
+        if(context.ChannelId is 67 or 76 or 78&&Worlds.TryGetValue(store,out var directory))await directory.Connect(context);
     }
     public static async ValueTask ExitDirectoryAsync(ILocalEntryStore store,GameSession session,bool disconnect)
     {
@@ -110,6 +110,8 @@ public static partial class LocalRaidModule
         private readonly SemaphoreSlim gate=new(1,1);
         private readonly Dictionary<Guid,Peer> peers=[];
         private readonly Dictionary<uint,Lobby> lobbies=[];
+        // 同一服务进程内的引导营地换线。只留服务器已开战的状态，不登记到多人招募和小队列表。
+        private readonly Dictionary<(string Account,ushort Actor),LocalRaidState> guideCamps=[];
         private readonly List<Invite> invitations=[];
         private long Now=>time.GetUtcNow().ToUnixTimeSeconds();
         private IEnumerable<Peer> Same(Peer peer)=>peers.Values.Where(p=>p.Channel==peer.Channel&&p.Live);
@@ -135,7 +137,21 @@ public static partial class LocalRaidModule
                 await Expire();
                 var p=new Peer(this,context,owner);
                 peers.Add(context.Session.Id,p);Connected.Add(context.Session,p);
-                await Snapshot(p,true);
+                if(p.Channel!=78)await Snapshot(p,true);
+                if(p.Channel is 76 or 78&&guideCamps.TryGetValue((p.Account,p.Id),out var saved))
+                {
+                    // 0325→0330：保留原团的低 16 位和服务器组，名册中的频道由 78 变 76。
+                    uint key=(saved.Key&0xff00ffffu)|((uint)p.Channel<<16);
+                    var timer=saved.Timer!;
+                    var camp=saved with {Key=key,ResumedGuide=true,Timer=timer with {Reported=timer.Elapsed(time)}};
+                    if(!lobbies.ContainsKey(key)&&await Bind(p,camp,true,true))
+                    {
+                        guideCamps.Remove((p.Account,p.Id));
+                        await Area(p);
+                        return;
+                    }
+                }
+                if(p.Channel==78)return;
                 var returning=lobbies.Values.FirstOrDefault(t=>t.Channel==p.Channel&&t.Seats.Any(s=>s.Online==null&&s.Owns(p)&&s.Expires>Now));
                 if(returning==null)return;
                 p.Offer=returning.Key;
@@ -152,7 +168,15 @@ public static partial class LocalRaidModule
         }
         private async ValueTask Drop(Peer p,bool disconnect)
         {
-            peers.Remove(p.Context.Session.Id);Connected.Remove(p.Context.Session);
+            if(!peers.Remove(p.Context.Session.Id))return;
+            Connected.Remove(p.Context.Session);
+            var snapshot=p.Context.Session.Snapshot;
+            if(disconnect&&p.Team==null&&p.Channel is 76 or 78
+                &&snapshot.Get<LocalAccountSnapshot>()?.Selected?.Id==p.Id
+                &&snapshot.Get<LocalDungeonState>() is null or {Phase:LocalDungeonPhase.Idle or LocalDungeonPhase.Selecting}
+                &&snapshot.Get<LocalRaidState>() is {ValidOzma:true,Guide.Normal:false,Finished:false,Timer:{Running:true} timer} camp
+                &&timer.Elapsed(time)<camp.Limit)
+                guideCamps[(p.Account,p.Id)]=camp;
             await WaitingFor(p,false);
             await Cancel(i=>i.From==p||i.To==p);
             if(p.Team is not {} team)return;
@@ -187,6 +211,8 @@ public static partial class LocalRaidModule
         }
         private async ValueTask Expire()
         {
+            foreach(var row in guideCamps.Where(x=>x.Value.Timer!.Elapsed(time)>=x.Value.Limit).ToArray())
+                guideCamps.Remove(row.Key);
             await Cancel(i=>i.Until<=Now||!i.From.Live||!i.To.Live);
             foreach(var team in lobbies.Values.ToArray())
             {
@@ -244,7 +270,7 @@ public static partial class LocalRaidModule
             var actor=LocalEntryModule.View(c) with {Town=(byte)point.Town,Area=checked((byte)point.Area),X=point.X,Y=point.Y,Direction=point.Direction,AreaState=1};
             await Notify(p,23,LocalEntryPackets.Area(actor));await Notify(p,24,LocalEntryPackets.Town(actor));
             await Notify(p,CountersOpcode,Counters());
-            if(World is not null)await World.UpdateTownAsync(p.Context.Session,actor,CancellationToken.None);
+            if(World is not null&&LocalPartyWorld.RaidChannel(p.Channel))await World.UpdateTownAsync(p.Context.Session,actor,CancellationToken.None);
         }
     }
 }

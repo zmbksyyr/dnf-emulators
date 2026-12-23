@@ -156,8 +156,10 @@ internal static partial class LocalEntryTests
             byte[] request=Convert.FromHexString(hex);
             byte[] wrong=(byte[])request.Clone();wrong[0]=(byte)(town==83?7:6);
             await Send(client,656,wrong,5);Check.Bytes([0,19,0],(await ReadExpected(client,1,656,5)).Body);
-            byte[] wrongMode=(byte[])request.Clone();wrongMode[^5]^=1;
+            await ReadExpected(client,0,LocalServerNoticePackets.Opcode,5);
+            byte[] wrongMode=(byte[])request.Clone();wrongMode[^5]=channel==67?(byte)2:(byte)(wrongMode[^5]^1);
             await Send(client,656,wrongMode,39);Check.Bytes([0,19,0],(await ReadExpected(client,1,656,39)).Body);
+            await ReadExpected(client,0,LocalServerNoticePackets.Opcode,39);
             await Send(client,35,Position(442,260),6);
             byte[] key=await CreateRaid(7);
             Check.Bytes(key,await CreateRaid(8));

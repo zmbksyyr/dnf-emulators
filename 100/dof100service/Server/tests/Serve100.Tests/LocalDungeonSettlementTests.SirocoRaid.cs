@@ -38,7 +38,7 @@ internal static partial class LocalDungeonSettlementTests
             }
         }
         Check.Equal(60,count);
-        var reset=new DateTimeOffset(2026,12,17,6,0,0,TimeSpan.FromHours(8));
+        var reset=new DateTimeOffset(2026,12,19,6,0,0,TimeSpan.FromHours(8));
         Check.True(LocalSirocoRun.WeeklyKey(reset,1)!=LocalSirocoRun.WeeklyKey(reset.AddSeconds(-1),1));
         await Run(false,[100000234,100000233,100000231,100000232,100000238,100000239,100000240,100000246,100000245,
             100000261,100000262,100000264,100000263,100000267,100000268,100000272,100000274,100000269]);

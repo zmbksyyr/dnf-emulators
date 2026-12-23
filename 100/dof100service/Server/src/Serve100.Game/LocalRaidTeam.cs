@@ -33,12 +33,15 @@ public static class LocalRaidTeam
         if(command is LocalRaidBind bind)
         {
             var team=bind.Team;
-            if(bind.Character!=character.Id||prior.Key!=bind.Previous||team.Key==0||team.Channel is not (67 or 76)
+            bool resumeGuide=bind is {Rejoin:true,Previous:0}&&team is {ValidOzma:true,ResumedGuide:true,Guide.Normal:false,
+                Finished:false,Timer:{Running:true} timer}&&timer.Elapsed(guide.Time)<team.Limit;
+            if(bind.Character!=character.Id||prior.Key!=bind.Previous||team.Key==0||team.Channel is not (67 or 76)&&!resumeGuide
                 ||bind.Previous!=0&&team.Key!=prior.Key||bind.Previous==0&&!idle
                 ||team.Timer!=null&&prior.Timer==null&&!bind.Rejoin
                 ||prior.Instance!=Guid.Empty&&team.Instance!=prior.Instance)return Reject();
             var waiting=channel with {Position=new(position.Town,2,560,team.ValidSiroco?(ushort)243:(ushort)376,0),LastTransition=null};
-            if(!guide.NormalReady(account,waiting,team)&&!guide.SirocoReady(account,waiting,team))return Reject();
+            if(resumeGuide?!guide.SingleReady(account,waiting,team)
+                :!guide.NormalReady(account,waiting,team)&&!guide.SirocoReady(account,waiting,team))return Reject();
             if(bind.Previous==0&&!bind.Rejoin&&!LocalRaid.CanClear(team,await inventory.ReadAssetsAsync(account,token),guide.Time.GetUtcNow()))
                 return Reject();
             return new("LocalRaid",new LocalRaidOutcome("Bound",character,team.Key,team,bind.Previous==0?waiting:channel));

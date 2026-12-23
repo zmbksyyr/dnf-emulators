@@ -151,7 +151,7 @@ public static class LocalRevivalModule
                 var member=new LocalRaidMember(character.Id,character.Name,character.Job,character.Gameplay.Progression.GrowType,character.Level);
                 var request=new LocalRaidCreateRequest(options.Raid,options.Title,options.Option0,options.Option1,options.Option2,options.Filter);
                 var clock=new LocalRaidClock(timer.StartedAt,timer.Elapsed(TimeProvider.System));
-                var progress=new LocalOzmaProgress(raid.Guide.Phase,raid.Guide.Cleared,raid.Guide.AuxiliaryReset,raid.Sanity);
+                var progress=LocalRaidModule.OzmaProgress(raid);
                 await Notice(2,LocalActorProjection.Mode0(context,actor));
                 await Notice(23,LocalEntryPackets.Area(actor));
                 await Notice(24,LocalEntryPackets.Town(actor));

@@ -152,6 +152,7 @@ public static class LocalBattlePassModule
             }
             else if(packet.Opcode==1768)
             {
+                var before=context.Session.Snapshot.Get<LocalAssetsSnapshot>();
                 LocalBattlePassOutcome outcome;bool singleClaim;
                 try
                 {
@@ -172,9 +173,16 @@ public static class LocalBattlePassModule
                     // Native claim replies acknowledge first and then deliver the
                     // committed inventory update; legacy clients keep bag-first.
                     if(NativeGameCodec.Enabled)await Send(1,1768,LocalBattlePassPackets.Acknowledged());
-                    await Send(0,13,LocalAssetsModule.BagPacket(outcome.Assets!));
-                    if(outcome.Assets!.Items.Any(i=>i.Location==7))
-                        await Send(0,13,LocalSpecialAssetsModule.PetBagPacket(outcome.Account.Selected!,outcome.Assets));
+                    var after=outcome.Assets!;
+                    // 0304 单项领奖：N14 只带奖励行，不附加未变动的金币、复活币。
+                    if(NativeGameCodec.Enabled&&singleClaim&&before is not null&&before.Gold==after.Gold
+                        &&before.Coin==after.Coin&&LocalInventoryAcquisitionModule.HasAcquisition(before,after))
+                    {
+                        foreach(var (opcode,body) in LocalActivityNotices.Rewards(before,after))await Send(0,opcode,body);
+                    }
+                    else await Send(0,13,LocalAssetsModule.BagPacket(after));
+                    if(after.Items.Any(i=>i.Location==7))
+                        await Send(0,13,LocalSpecialAssetsModule.PetBagPacket(outcome.Account.Selected!,after));
                     if(!NativeGameCodec.Enabled)await Send(1,1768,LocalBattlePassPackets.Acknowledged());
                 }
                 else
