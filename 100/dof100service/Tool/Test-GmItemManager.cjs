@@ -128,6 +128,71 @@ async function check(browser) {
     await page.waitForFunction(()=>!busy&&!GmOperationActivity.pending());
     assert.deepEqual(writes.at(-1)[1].itemIds,[201]);
     assert.equal(writes.at(-1)[0],"characters/9/manage-items");
+    // 模拟视图按存档槽位显示，切换或改变选区不能写入，背包全选不包含快捷栏。
+    const before=writes.length;
+    await go("inventory");
+    await tile("0:9").waitFor();
+    await get('[data-inventory-view="simulation"]').click();
+    assert.equal(await get(".sim-scroll .sim-slot").count(),56);
+    assert.equal(await get(".sim-scroll .sim-slot").first().getAttribute("data-inventory-key"),"0:9");
+    assert.equal(await get(".sim-belt [data-inventory-key]").count(),2);
+    const selectAll=get(".item-manager-actions:visible input[type=checkbox]");
+    await selectAll.check();
+    assert.deepEqual(await get('.bag-window [data-inventory-key][aria-pressed="true"]').evaluateAll(
+        tiles=>tiles.map(tile=>tile.dataset.inventoryKey)),["0:9"]);
+    await selectAll.uncheck();
+    await get(".sim-sections").first().getByText("宠物",{exact:true}).click();
+    assert.equal(await get(".sim-scroll .sim-slot").nth(1).getAttribute("data-inventory-key"),"7:1");
+    await get(".sim-sections").first().getByText("物品栏",{exact:true}).click();
+    await get(".sim-sections").last().getByText("材料",{exact:true}).click();
+    assert.equal(await get(".bag-materials .sim-slot").count(),6);
+    assert.equal(await get('.bag-materials [data-sim-key="0:363"]').count(),1);
+    await get(".bag-swap").click();
+    assert.equal(await get('.bag-materials [data-sim-key="0:369"]').count(),1);
+    await get(".sim-sections").last().getByText("装备",{exact:true}).click();
+    assert.equal(await get(".bag-materials").count(),0);
+    await get('[data-inventory-view="list"]').click();
+    await tile("0:5").waitFor();
+    await go("cargo");
+    await vault.waitFor();
+    await get('[data-cargo-view="simulation"]').click();
+    assert.equal(await get('[data-cargo-grid="2"] .sim-slot').count(),24);
+    assert.equal(await get('[data-cargo-grid="12"] .sim-slot').count(),8);
+    assert.equal(await vault.getAttribute("data-sim-slot"),"1");
+    assert.equal(await vault.isVisible(),false);
+    await get('.vault-tab[data-vault="12"]').click();
+    assert.equal(await vault.isVisible(),true);
+    assert.equal(await get('[data-cargo-grid="2"]').isVisible(),false);
+    assert.ok(await get('[data-cargo-grid="12"] .is-locked:visible').count()>0);
+    await get(".item-manager-actions:visible input[type=checkbox]").check();
+    assert.equal(await get('[data-cargo-grid="2"] [aria-pressed=true]').count(),0);
+    await get(".item-manager-actions:visible input[type=checkbox]").uncheck();
+    await get('[data-cargo-view="management"]').click();
+    assert.equal(await get(".cargo-columns .sim-slot").count(),0);
+    assert.equal(writes.length,before);
+    // 新版服务允许带锁改属性、显式解锁以及原位管理穿戴；仍须传入原实例和槽位。
+    inventory[0].wornManagement=true;
+    const worn={...inventory.find(r=>r.itemId===110),listType:3,slot:12,instanceId:"worn-12",
+        locked:true,unlockable:true,qualitySeed:0};
+    inventory.push(worn);
+    await go("inventory");
+    await page.evaluate(()=>loadInventory(true));
+    await tile("3:12").dblclick();
+    await field("upgradeLevel").fill("16");
+    await field("amplificationType").selectOption("1");
+    assert.equal(await get("#item-manager-dialog [type=submit]").isDisabled(),true);
+    await field("amplificationValue").fill("15");
+    const lockedEdit=await save("update");
+    assert.equal(lockedEdit.upgradeLevel,16);
+    assert.ok(!("qualitySeed" in lockedEdit));
+    await tile("3:12").click();
+    await choose("unlock");
+    assert.equal((await save("unlock")).items[0].instanceId,"worn-12");
+    worn.locked=worn.unlockable=false;
+    await page.evaluate(()=>loadInventory(true));
+    await tile("3:12").click();
+    await choose("unequip");
+    assert.deepEqual((await save("unequip")).items,[{listType:3,slot:12,instanceId:"worn-12",expectedItemId:110}]);
     assert.deepEqual(errors,[]);
 }
 (async()=>{

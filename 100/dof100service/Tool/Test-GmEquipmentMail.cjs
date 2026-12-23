@@ -9,6 +9,8 @@ const {setImmediate: flush} = require('node:timers/promises');
 class Element {
     value = '';
     children = [];
+    get childElementCount() { return this.children.length; }
+    style = {setProperty(key, value) { this[key] = String(value); }};
     dataset = {};
     classList = {add() {}, remove() {}};
     append(...nodes) { this.children.push(...nodes); }
@@ -26,6 +28,7 @@ function $(selector) {
 const weapon = {id: 123, name: '测试武器', type: 'weapon', level: 100, jobs: '[swordman]'};
 const detail = {id: 123, grant: 'mail', grantable: true, maximumCount: 1, reinforceMaximum: 31, forgeMaximum: 8};
 const writes = [];
+const messages = [];
 let template = detail, filter, failOnce = false, nextId = 0;
 const env = {
     $, URLSearchParams, selected: {id: 2, name: '测试收件人', classId: 1, level: 1},
@@ -33,12 +36,12 @@ const env = {
     document: {createElement: () => new Element(), querySelector: $, addEventListener() {}},
     crypto: {randomUUID: () => '00000000-0000-4000-8000-' + String(++nextId).padStart(12, '0')},
     lock() { env.updateEquipmentControls(); }, afterMailDelivery() {}, gmSaveText: original => original,
-    confirm: () => true, message() {}, refresh() {},
+    confirm: () => true, message(...args) { messages.push(args); }, refresh() {},
     async api(route, body) {
         if (body) {
             writes.push({route, body});
             if (failOnce) { failOnce = false; throw new Error('超时'); }
-            return {};
+            return body.itemId === 124 ? {status:'Queued'} : {status:'Granted'};
         }
         if (route.startsWith('sets/7')) return {id: 7, count: 2, items: [weapon, {id: 124, type: 'coat', name: '上衣'}]};
         if (route === 'item-labels') return {};
@@ -60,7 +63,10 @@ async function main() {
     vm.runInNewContext(fs.readFileSync(script, 'utf8'), env, {filename: script});
     await flush();
     assert.equal(filter.get('job'), '-1');
-    const give = $('#item-results').children[0].children.at(-1).children[0];
+    const result = $('#item-results').children[0];
+    assert.equal(result.style['--row-index'], '1');
+    const give = result.children.at(-1).children[0];
+    assert.equal(give.textContent, '发放');
     give.onclick();
     assert.equal(send.disabled, true, 'wait for template check');
     await flush();
@@ -109,6 +115,8 @@ async function main() {
     $('#equipment-forging').value = '2';
     env.updateEquipmentControls();
     await $('#equipment-set-send').onclick();
+    assert.match(messages.at(-1)[0], /已送达 1 件，已排队 1 件/);
+    assert.equal(messages.at(-1)[2], '等待投递');
     assert.deepEqual(writes.slice(3).map(x => ({...x.body.equipment})), [
         {upgradeLevel: 12, amplifyType: 3, forgingLevel: 2},
         {upgradeLevel: 12, amplifyType: 3, forgingLevel: 0}

@@ -102,7 +102,9 @@
                 }
                 if (issue) {
                     summary.error++;
-                    onUpdate(entry.row, {state: "error", message: issue, requestId: entry.requestId});
+                    // A failed local preflight says nothing about a previous unconfirmed POST.
+                    const state = entry.row.state === "unknown" ? "unknown" : "error";
+                    onUpdate(entry.row, {state, message: issue, requestId: entry.requestId});
                     continue;
                 }
                 codes.add(itemId);

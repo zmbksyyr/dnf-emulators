@@ -12,6 +12,61 @@ public sealed partial class GmWebService
     private static readonly string[] AvatarJobs=["sm","ft","gn","mg","pr","gg","th","fm","mm","sm","mg","sg","kn","dl","pg","gb"];
     private static readonly string[] AvatarParts=["cap","hair","face","neck","coat","belt","pants","shoes","skin","weapon","aura"];
     private sealed record Fitting(GmCatalogItem Item,string Part);
+    private sealed record WardrobeFrame(int Index,int Delay);
+    private sealed record WardrobeMotion(string Key,WardrobeFrame[] Frames);
+    private readonly ConcurrentDictionary<(int Job,bool Local),WardrobeMotion[]> wardrobeMotions=new();
+    private static readonly (string Key,string Section)[] WardrobeActions=
+    [
+        ("stand","waiting"),("walk","move"),("dash","dash"),("rest","rest"),
+        ("attack","attack"),("sit","sit")
+    ];
+
+    // Frame indices are local to the class's body atlas. In particular, frame 0 is
+    // an attack for the swordsman, not a universal idle pose.
+    private WardrobeMotion[] ReadWardrobeMotions((int Job,bool Local) request)
+    {
+        var (job,local)=request;
+        const int budget=1024*1024;
+        var resources=WardrobeResources;
+        if(resources==null)return [];
+        string character,folder;
+        try
+        {
+            if(!resources.ReadIndex("character",budget).Entries.TryGetValue(job,out var path))return [];
+            character=resources.ReadText(path,budget);
+            folder=path[..(path.LastIndexOf('/')+1)];
+        }
+        catch(Exception e) when(e is IOException or InvalidDataException){return [];}
+
+        List<WardrobeMotion> result=[];
+        foreach(var (key,section) in WardrobeActions)
+        {
+            var match=Regex.Match(character,@"(?im)^\["+section+@" motion\]\s*`([^`]+\.ani)`");
+            if(!match.Success)continue;
+            try
+            {
+                string animation=resources.ReadText(folder+match.Groups[1].Value,budget);
+                var frames=new List<WardrobeFrame>();
+                foreach(var block in Regex.Split(animation,@"(?i)\[FRAME\d+\]").Skip(1))
+                {
+                    var image=Regex.Match(block,@"\[IMAGE EX\]\s+0\s+(\d+)");
+                    var delay=Regex.Match(block,@"\[DELAY\]\s+(\d+)");
+                    int index=ParseInt(image.Groups[1].Value,-1),ms=ParseInt(delay.Groups[1].Value,0);
+                    if(index is <0 or >500||ms<=0){frames.Clear();break;}
+                    // A long hold waits for game input. Show the actual held pose
+                    // instead of inventing a timer for that action in the viewer.
+                    if(ms>=5000){frames.Clear();frames.Add(new(index,ms));break;}
+                    frames.Add(new(index,ms));
+                }
+                // In browser-local mode the image archive lives on the administrator's machine.
+                if(frames.Count!=0&&(local||TryFittingLayer(job,"skin","body",job==9?10:0,0,frames[0].Index,out _)))
+                    result.Add(new(key,frames.ToArray()));
+            }
+            catch(Exception e) when(e is IOException or InvalidDataException){/* Other poses can still load. */}
+        }
+        return result.ToArray();
+    }
+
     private readonly ConcurrentDictionary<int,Dictionary<long,Fitting>> closets=new();
     private async Task<Dictionary<long,Fitting>> Closet(int job)
     {
@@ -41,7 +96,7 @@ public sealed partial class GmWebService
             int Param(string name,int fallback=0)=>ParseInt(q[name],fallback);
             if(view=="profile")
             {
-                return JsonResult(new {motions=new[]{new {key="stand",frames=new[]{new {index=0,delay=250}}}}});
+                return JsonResult(new {motions=wardrobeMotions.GetOrAdd((job,q["local"]=="1"),ReadWardrobeMotions)});
             }
             if(view=="frame")return FittingFrame(job,q["part"].ToString(),q["layer"].ToString(),
                 Param("variation"),Param("palette"),Param("frame"),context);
@@ -75,12 +130,18 @@ public sealed partial class GmWebService
         {
             string script=WardrobeResources.ReadText(row.Item.Path,1024*1024);
             var sections=script.Split("[animation job]");
-            string text=sections.FirstOrDefault(s=>s.TrimStart().StartsWith("`["+JobLabels[job]+"]`",StringComparison.OrdinalIgnoreCase))??sections.Last();
+            // Some outfits repeat the class header before the actual variation.
+            string text=sections.FirstOrDefault(s=>s.TrimStart().StartsWith("`["+JobLabels[job]+"]`",StringComparison.OrdinalIgnoreCase)
+                &&s.Contains("[variation]",StringComparison.Ordinal))??sections.Last();
             var variant=Regex.Match(text,@"\[variation\]\s+(\d+)\s+(\d+)");
-            var layers=Regex.Match(text,@"\[layer variation\]\s*([^\[]+)");
-            if(!variant.Success||!layers.Success)return null;
-            var parts=Regex.Matches(layers.Groups[1].Value,@"(-?\d+)\s+`([a-zA-Z0-9_]+)`")
-                .Select(m=>new{order=ParseInt(m.Groups[1].Value,0),name=m.Groups[2].Value.ToLowerInvariant()}).ToArray();
+            if(!variant.Success)return null;
+            // A garment can repeat [layer variation] before and behind the body.
+            // Skin resources specify a variation on the body, not a clothing layer.
+            var parts=Regex.Matches(text,@"\[layer variation\]\s*([^\[]+)")
+                .SelectMany(layer=>Regex.Matches(layer.Groups[1].Value,@"(-?\d+)\s+`([a-zA-Z0-9_]+)`"))
+                .Select(m=>new{order=ParseInt(m.Groups[1].Value,0),name=m.Groups[2].Value.ToLowerInvariant()})
+                .Distinct().ToArray();
+            if(row.Part=="skin")parts=[new{order=0,name="body"}];
             if(parts.Length==0)return null;
             return new {part=row.Part,variation=ParseInt(variant.Groups[1].Value,0),palette=ParseInt(variant.Groups[2].Value,0),layers=parts};
         }
@@ -90,18 +151,20 @@ public sealed partial class GmWebService
     {
         if(!AvatarParts.Contains(part)||variant is <0 or >9999||palette is <0 or >9999||frame is <0 or >500
             ||layer.Length>32||!Regex.IsMatch(layer,"^[a-z0-9_]+$"))return NotFound();
-        string folder=JobLabels[job].Split(' ')[^1];
+        if(!TryFittingLayer(job,part,layer,variant,palette,frame,out var png))return NotFound();
+        context.Response.Headers.CacheControl="private,max-age=3600";
+        return Results.File(png,"image/png");
+    }
+
+    private bool TryFittingLayer(int job,string part,string layer,int variant,int palette,int frame,out byte[] png)
+    {
+        string folder=job switch{13=>"demoniclancer",15=>"gunblader",_=>JobLabels[job].Split(' ')[^1]};
         string equipment=JobLabels[job].StartsWith("at ",StringComparison.Ordinal)?"atequipment":"equipment";
         var split=layer.Split('_',2);
         string suffix=split.Length==2?split[1]:"";
         string prefix=$"character/{folder}/{equipment}/avatar/{part}/{AvatarJobs[job]}_{split[0]}";
         string path=$"{prefix}{variant:00}{palette:00}{suffix}.img";
-        if(icons.TryLayer(path,frame,0,out var png)
-            ||palette!=0&&icons.TryLayer($"{prefix}{variant:00}00{suffix}.img",frame,palette,out png))
-        {
-            context.Response.Headers.CacheControl="private,max-age=3600";
-            return Results.File(png,"image/png");
-        }
-        return NotFound();
+        return icons.TryLayer(path,frame,0,out png)
+            ||palette!=0&&icons.TryLayer($"{prefix}{variant:00}00{suffix}.img",frame,palette,out png);
     }
 }

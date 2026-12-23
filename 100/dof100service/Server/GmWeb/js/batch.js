@@ -10,9 +10,22 @@
     const status = {sending:"发送中", success:"已送达", queued:"已排队", error:"未发送", unknown:"结果未确认"};
     let draft = [], active = null, dirty = false, starsOnly = false;
     let locked = false, stopping = false, recipient = null;
+    let additions = Promise.resolve(), pending = 0;
+    const journal = "gm100.batch-in-progress.v1";
     const current = () => store.list().find(item => item.id === active);
     const hasReceipts = () => draft.some(row => done(row) || row.state === "unknown");
     const keyOf = who => JSON.stringify([who.id, who.accountId, who.uid, who.cid, who.name]);
+    const targetOf = who => who && ({
+        id:who.id, accountId:who.accountId, accountName:who.accountName,
+        uid:who.uid, cid:who.cid, name:who.name
+    });
+    const mismatch = who => !!recipient && (!who || keyOf(who) !== keyOf(recipient));
+    const rebind = document.createElement("button");
+    rebind.type = "button";
+    rebind.id = "batch-rebind";
+    rebind.textContent = "改为当前角色";
+    rebind.hidden = true;
+    el("target").after(rebind);
     const identity = who => who ? [who.name, "账号 " + (who.accountName || who.accountId),
         who.uid != null ? "UID " + who.uid : "", "CID " + (who.cid ?? "未映射")].filter(Boolean).join(" · ") : "未选择角色";
 
@@ -20,17 +33,80 @@
         el("feedback").textContent = text;
         el("feedback").classList.toggle("error", error);
     }
+    // 只在当前标签页保存仍需处理的投递；绝不写入可导出或共享的预设。
+    let storageFailed = false;
+    function checkpoint() {
+        try {
+            if (!recipient || !draft.some(row => !done(row)) ||
+                !draft.some(row => done(row) || row.state === "sending" || row.state === "unknown")) {
+                sessionStorage.removeItem(journal);
+            } else {
+                const items = draft.map(({itemId, count, name, state, requestId}) =>
+                    ({itemId, count, name, state, requestId}));
+                sessionStorage.setItem(journal, JSON.stringify({recipient, items}));
+            }
+        } catch {
+            if (!storageFailed) message("当前浏览器无法保存发放进度。请勿刷新页面，先核对邮箱。", "warning");
+            storageFailed = true;
+        }
+    }
+    function recover() {
+        try {
+            const data = sessionStorage.getItem(journal);
+            if (!data) return;
+            const saved = JSON.parse(data);
+            if (!saved.recipient?.id || !saved.recipient.name || !Array.isArray(saved.items) ||
+                store.normalize(saved.items).length !== saved.items.length) throw Error();
+            const restored = saved.items.map(row => {
+                if (row.state === "sending" || row.state === "unknown") {
+                    if (typeof row.requestId !== "string" || !row.requestId) throw Error();
+                    row.state = "unknown";
+                    row.message = "投递结果未确认，请核对邮箱；继续时复用原请求号。";
+                }
+                return row;
+            });
+            recipient = targetOf(saved.recipient);
+            draft = restored;
+            for (const row of draft) if (row.state === "unknown")
+                stackRequests.set(JSON.stringify([recipient.id, row.itemId, row.count]), row.requestId);
+            dirty = true;
+            note("已恢复未完成的发放。请先核对收件角色和邮箱，已提交项目将自动跳过。", true);
+            summary();
+        } catch {
+            note("发放进度无法恢复，请先核对邮箱，避免重复发送。", true);
+        }
+    }
+    function snapshot() {
+        const blocked = mismatch(context.getCharacter());
+        const busyNow = locked || pending > 0;
+        const canRemove = !busyNow && !hasReceipts();
+        return {
+            items:draft.map(({itemId,name,count,state}) => ({itemId,name,count,state:state || "draft",canRemove})),
+            recipient:targetOf(recipient), pending, locked:busyNow, canRemove, blocked
+        };
+    }
+    function removeItem(itemId) {
+        if (locked || pending) return false;
+        const index = draft.findIndex(row => row.itemId === Number(itemId));
+        if (index < 0 || done(draft[index]) || draft[index].state === "unknown") return false;
+        draft.splice(index, 1);
+        if (!draft.length) recipient = null;
+        checkpoint();
+        dirty = true;
+        renderRows();
+        return true;
+    }
     function guard(fn) {
         return async event => {
             event?.preventDefault();
-            if (locked) return;
+            if (locked || pending) return;
             try { await fn(); } catch (error) { note(error.message, true); }
         };
     }
     function lockEditor(value, sending = false) {
         locked = value;
-        box.querySelector(".gm-batch-body").inert = value;
-        el("close").disabled = value;
+        box.querySelector(".gm-batch-body").inert = value || pending > 0;
+        el("close").disabled = value || pending > 0;
         el("stop").hidden = !(value && sending);
         el("stop").disabled = false;
         summary();
@@ -39,7 +115,9 @@
         const waiting = draft.filter(row => !done(row));
         const who = context.getCharacter();
         const info = context.getStatus();
-        const blocked = recipient && (!who || keyOf(who) !== keyOf(recipient));
+        const blocked = mismatch(who);
+        rebind.hidden = !blocked || !who || hasReceipts();
+        rebind.disabled = locked || pending > 0;
         el("target").textContent = "收件人：" + identity(recipient || who);
         el("target").title = el("target").textContent;
         el("summary").textContent = draft.length + " 种 · " + total(draft) + " 件" +
@@ -47,17 +125,31 @@
         const send = el("send");
         const unsavedInput = el("code").value.trim() || el("text").value.trim();
         const invalid = draft.some(row => !row.count);
-        const issue = blocked ? "收件角色已变化，请切回原角色，或新建清单。" :
+        const issue = blocked ? (rebind.hidden ? "收件角色已变化，请切回原角色，或新建清单。" :
+            "清单仍属于「" + recipient.name + "」，如需更换请点「改为当前角色」。") :
             !who ? "请先选择角色。" : !info.mailReady ? "邮件服务尚未就绪。" :
             invalid ? "请检查清单数量。" : unsavedInput ? "请先将输入的代码加入清单，或清空输入。" : "";
         send.textContent = !waiting.length && draft.length ? "已全部提交" : hasReceipts() ? "继续发送剩余项" : "确认发送";
-        send.disabled = locked || !waiting.length || !!issue || info.busy;
+        send.disabled = locked || pending > 0 || !waiting.length || !!issue || info.busy;
         send.title = issue;
-        el("clear").disabled = locked || !draft.length;
+        el("clear").disabled = locked || pending > 0 || !draft.length;
         el("save").disabled = el("export").disabled = el("copy").disabled = !draft.length || invalid || !!unsavedInput;
-        el("open").textContent = "自定义 / 批量发送" + (waiting.length ? " (" + waiting.length + ")" : "");
-        if (blocked && !locked) note(issue, true);
+        el("open").textContent = (pending ? "校验中 " + pending :
+            draft.some(row => row.state === "unknown") ? "待核对邮箱" :
+            hasReceipts() && waiting.length ? "继续发放" : "自定义 / 批量发送") +
+            (waiting.length ? " (" + waiting.length + ")" : "");
+        if (blocked && !locked && box.open) note(issue, true);
+        document.dispatchEvent(new CustomEvent("gm:batch-changed", {detail:snapshot()}));
     }
+    rebind.onclick = guard(() => {
+        const who = context.getCharacter();
+        if (!who || !mismatch(who) || hasReceipts()) return;
+        if (!confirm("将整份未发送清单的收件人从「" + identity(recipient) +
+            "」改为「" + identity(who) + "」？")) return;
+        recipient = targetOf(who);
+        note("已更换收件角色，请核对清单。");
+        summary();
+    });
     function renderList() {
         const query = el("find").value.toLowerCase().trim();
         const library = el("list");
@@ -112,12 +204,14 @@
         el("stars").setAttribute("aria-pressed", String(stars));
         renderList();
     }
-    function renderRows() {
+    function renderRows(changed) {
         const body = el("rows");
-        body.replaceChildren();
+        const existing = changed && body.rows[draft.indexOf(changed)];
+        if (!existing) body.replaceChildren();
         el("empty").hidden = !!draft.length;
-        for (const item of draft) {
-            const tr = body.insertRow();
+        for (const item of existing ? [changed] : draft) {
+            const tr = existing || body.insertRow();
+            if (existing) tr.replaceChildren();
             tr.dataset.state = item.state || "draft";
             const name = tr.insertCell();
             const label = document.createElement("span");
@@ -154,17 +248,14 @@
                 result.textContent = item.count ? "待发送" : "数量无效";
                 result.title = "";
                 tr.dataset.state = item.count ? "draft" : "error";
+                if (item.count && hasReceipts()) checkpoint();
                 summary();
             };
             const remove = document.createElement("button");
             remove.type = "button";
             remove.textContent = "移除";
             remove.disabled = count.disabled;
-            remove.onclick = () => {
-                draft = draft.filter(other => other !== item);
-                dirty = true;
-                renderRows();
-            };
+            remove.onclick = () => removeItem(item.itemId);
             tr.insertCell().append(remove);
         }
         summary();
@@ -178,7 +269,8 @@
     function reset(preset) {
         active = preset?.id || null;
         draft = preset ? preset.items.map(item => ({...item})) : [];
-        recipient = null;
+        recipient = draft.length ? targetOf(context.getCharacter()) : null;
+        checkpoint();
         dirty = false;
         el("name").value = preset?.name || "";
         el("text").value = el("code").value = "";
@@ -209,8 +301,9 @@
 
     // Resolve names from the server instead of trusting names from an imported file.
     // Commit changes only after all rows have passed their catalog checks.
-    async function append(rows, replace = false) {
+    async function append(rows, replace = false, owner = targetOf(context.getCharacter())) {
         if (!replace && hasReceipts()) throw Error("此清单已有发送记录，请先新建清单或重新载入预设。");
+        if (!replace && mismatch(owner)) throw Error("清单属于「" + recipient.name + "」，请先在批量发送中确认更换收件人。");
         const merged = store.normalize(replace ? rows : [...draft, ...rows]);
         const changed = new Set(rows.map(row => Number(row.itemId)));
         lockEditor(true);
@@ -226,6 +319,7 @@
             }
             if (replace) reset();
             draft = checked;
+            recipient ??= owner;
             dirty = true;
             renderRows();
             note("已更新清单 · " + draft.length + " 种物品，相同代码自动合并。");
@@ -266,15 +360,15 @@
         try {
             const result = await delivery.send(draft, target, (row, reply) => {
                 if (reply.state === "sending") {
-                    recipient = target;
+                    recipient = targetOf(target);
                     note("正在发放：" + row.name + " × " + row.count);
                 }
                 Object.assign(row, reply);
                 if (reply.state === "error") delete row.requestId;
-                renderRows();
+                checkpoint();
+                renderRows(row);
             }, () => stopping);
-            note(result.message, result.stopped);
-            if (!hasReceipts()) recipient = null;
+            note(result.unknown ? "投递结果未确认，请先核对邮箱。继续发送会复用原请求号，请勿新建相同清单。" : result.message, result.stopped);
         } finally { lockEditor(false); }
     }
     function open(library) {
@@ -283,6 +377,7 @@
         renderRows();
         if (store.issue()) note(store.issue(), true);
         if (!box.open) box.showModal();
+        summary();
         (library ? el("find") : el("code")).focus();
     }
     el("open").onclick = () => open(false);
@@ -343,17 +438,38 @@
         note("正在停止，不会再提交下一封。");
     };
     for (const event of ["dnf100:state-changed", "dnf100:character-selected"])
-        document.addEventListener(event, () => { if (box.open) summary(); });
+        document.addEventListener(event, () => { if (box.open || draft.length) summary(); });
     window.addEventListener("storage", event => {
         if (event.key === store.storageKey) { store.read(); renderList(); }
     });
     window.GmBatch = {
-        async add(itemId, count, name) {
-            if (locked) return;
-            try {
-                await append([{itemId, count, name}]);
-                message(name + " × " + count + " 已加入清单。", "success", "已加入清单");
-            } catch (error) { message(error.message, "warning", "未加入清单"); }
+        snapshot, remove:itemId => !hasReceipts() && removeItem(itemId), open:() => open(false),
+        add(itemId, count, name) {
+            const owner = targetOf(context.getCharacter());
+            if (!owner || (locked && !pending)) {
+                message(!owner ? "请先选择收件角色。" : "正在处理清单，请稍后再试。", "warning", "未加入清单");
+                return Promise.resolve(false);
+            }
+            // 按点击顺序提交到草稿。同一代码按前一项校验后的总数合并，单项失败不影响后续。
+            pending++;
+            summary();
+            additions = additions.then(async () => {
+                try {
+                    await append([{itemId, count, name}], false, owner);
+                    // 清单和行标记原位反馈，避免连续操作时浮层遮住下一件物品或核对按钮。
+                    const label = name || draft.find(entry=>entry.itemId === Number(itemId))?.name || "#"+itemId;
+                    message(label + " × " + count + " 已加入清单。", "success", "已加入清单");
+                    return true;
+                } catch (error) {
+                    message((name || "#"+itemId) + "：" + error.message, "warning", "未加入清单");
+                    return false;
+                } finally {
+                    pending--;
+                    lockEditor(false);
+                }
+            });
+            return additions;
         }
     };
+    recover();
 })();

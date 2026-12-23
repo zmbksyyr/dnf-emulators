@@ -2,7 +2,7 @@
 // 背包和仓库共用编辑器。仓库接口没有实例 ID，写入前必须与同版本的背包快照匹配。
 window.GmItemManager = (() => {
     const node=inventoryNode;
-    const labels={add:"添加物品",update:"修改",copy:"复制",move:"移动",replace:"替换",delete:"删除"};
+    const labels={add:"添加物品",update:"修改",copy:"复制",move:"移动",unequip:"卸下",unlock:"解锁",replace:"替换",delete:"删除"};
     const spaces={0:"背包",2:"个人仓库",12:"账号金库"};
     const rarities=["普通","高级","稀有","神器","史诗","勇者","传说","神话","太初"];
     const isSpecial=row=>["Avatar","Pet","PetArtifact"].includes(row.kind);
@@ -60,11 +60,18 @@ window.GmItemManager = (() => {
         function edit(name,label,min,max,options) {
             const initial=all(row=>row[name]===rows[0][name])?rows[0][name]:null;
             const input=field(name,label,initial,min,max,options);
+            // 旧存档中可能有新版表单范围以外的原值。只校验本次真正要写入的字段。
+            if (!options && min!=null && initial!=null && !input.validity.valid) {
+                input.value=input.dataset.original="";
+                input.placeholder="原值 "+initial+" · 留空不变";
+                return input;
+            }
             if (!options) input.placeholder=initial==null?"不同值 · 留空不变":"留空不变";
             return input;
         }
         if (all(row=>row.kind==="Stackable")) {
-            edit("count","每格数量",1,Math.min(4294967295,...rows.map(row=>row.stackLimit||4294967295)));
+            const max=Math.min(4294967295,...rows.map(row=>row.stackLimit||4294967295));
+            edit("count","每格数量（1～"+max+"）",1,max);
         }
         if (all(row=>row.kind==="Weapon" || row.kind==="Equipment")) {
             edit("upgradeLevel","强化等级（0～31）",0,31);
@@ -91,6 +98,8 @@ window.GmItemManager = (() => {
         if (source.length<=1) field("slot","目标格号（从 0 起）","",0,32767).placeholder="自动落位";
     }
     function details(item,dl) {
+        if (item.unlockable) dl.append(node("dt","保护"),node("dd","已锁定，可直接改属性；移动或删除前请点「解锁」。"));
+        if (item.expired) dl.append(node("dt","期限"),node("dd","已过期，可删除或替换。"));
         for (const [label,value] of [["宠物名",item.petName],["饱食度",item.satiety],["品级种子",item.qualitySeed],
             ["宠物等级",item.petLevel],["共享",item.shared?"账号共享":null],
             ["状态",item.canSeal?(item.binding?"封装":"解封"):null],
@@ -117,8 +126,19 @@ window.GmItemManager = (() => {
             return "背包或仓库版本已变化，请关闭后重新选择。";
         if (current.action==="update") {
             if (!fields.childElementCount) return "没有共同可修改的属性，请选择相同类型的物品。";
-            if (Object.keys(data()).length===4) return "只保存修改过的字段，留空表示不改。";
+            const changes=data();
+            if (Object.keys(changes).length===4) return "只保存修改过的字段，留空表示不改。";
+            if (changes.amplificationType!=null || changes.amplificationValue!=null) {
+                for (const row of current.rows) {
+                    const type=changes.amplificationType??row.amplificationType??0;
+                    const value=changes.amplificationValue??row.amplificationValue??0;
+                    if (type && !value) return "已选择增幅类型，请填写正数增幅值。";
+                    if (!type && value) return "请先选择增幅类型，或将增幅值改为 0。";
+                }
+            }
         }
+        const invalid=fields.querySelector(":invalid");
+        if (invalid) return invalid.closest("label").firstChild.textContent+"："+invalid.validationMessage;
         return "";
     }
     function validate() {
@@ -128,12 +148,14 @@ window.GmItemManager = (() => {
             add:"自动落位按物品类型分配。时装、宠物请选择背包。",
             copy:"保留原物品，复制完整实例属性并分配新实例。",
             move:"移动整格物品。转移部分数量请用仓库页的数量框。",
+            unequip:"从穿戴栏卸下并放入对应背包空格，保留原物品属性。",
+            unlock:"解除选中物品的装备锁和位置锁。只修改属性可直接双击，无需解锁。",
             delete:"删除所选整格物品，包括该格全部数量。",
-            update:"未改动的属性会保留。多选时仅写入共同修改的字段。",
+            update:current.rows.some(row=>row.locked)?"只修改已填写的属性，不解除物品锁。":"未改动的属性会保留。多选时仅写入共同修改的字段。",
             replace:"在原格按新模板建立物品，原物品属性不保留。"
         })[current.action];
     }
-    function open(action,rows,target) {
+    function open(action,rows,target,material=null) {
         const {revision,accountRevision}=wallet();
         current={action,id:selected.id,revision,accountRevision,rows};
         menu.hidePopover();
@@ -156,13 +178,22 @@ window.GmItemManager = (() => {
             field("itemId","物品 ID","",1,4294967295).required=true;
             field("count","数量",1,1,4294967295).required=true;
         }
+        if (material) {
+            picker.hidden=true;
+            const id=fields.querySelector("[name=itemId]");
+            id.value=String(material.id);
+            id.readOnly=true;
+            preview.append(node("strong",material.name+" · 账号共享 · 格 "+material.slot));
+        }
         if (action==="update") editFields(rows);
-        if (["add","copy","move"].includes(action)) destination(rows,target);
+        if (material) field("slot","专用格",material.slot,0,32767).readOnly=true;
+        else if (["add","copy","move"].includes(action)) destination(rows,target);
         submit.textContent="确认"+labels[action];
         submit.classList.toggle("inventory-remove",["replace","delete"].includes(action));
         validate();
         dialog.showModal();
         if (!picker.hidden) query.focus();
+        else if (material) fields.querySelector("[name=count]").select();
         else if (action!=="delete") fields.querySelector("input,select")?.focus();
     }
     async function search() {
@@ -243,11 +274,11 @@ window.GmItemManager = (() => {
         restore.title="选择 .gm100 文件并切换为只覆盖当前角色。按分类恢复，不是仅撤销所选格。";
         bar.append(...actions,restore);
         (isCargo?storageHeader:inventory.querySelector(".inventory-toolbar")).after(bar);
-        let rows=new Map(), tiles=[], anchor=null, picks=new Set(), owner=null, snapshot=null;
+        let rows=new Map(), tiles=[], bulk=[], anchor=null, picks=new Set(), owner=null, snapshot=null;
         function display() {
-            selectAll.checked=!!tiles.length && picks.size===tiles.length;
-            selectAll.indeterminate=!!picks.size && picks.size<tiles.length;
-            selectAll.disabled=!tiles.length;
+            selectAll.checked=!!bulk.length && bulk.every(tile=>picks.has(keyOf(tile)));
+            selectAll.indeterminate=!!picks.size && !selectAll.checked;
+            selectAll.disabled=!bulk.length;
             counter.textContent=picks.size?"已选 "+picks.size:"全选";
             for (const tile of tiles) {
                 const pressed=String(picks.has(keyOf(tile)));
@@ -258,8 +289,12 @@ window.GmItemManager = (() => {
         function state() {
             const off=!!reading() || owner!==selected?.id || !snapshot;
             restore.disabled=!!reading() || !window.GmTransfer;
+            const worn=!isCargo && !!wallet()?.wornManagement && picks.size>0 && [...picks].every(k=>rows.get(k)?.listType===3);
             for (const b of actions) {
                 const action=b.dataset.itemAction;
+                if (action==="unequip") b.hidden=!worn;
+                if (action==="move") b.hidden=worn;
+                if (action==="unlock") b.hidden=![...picks].some(k=>rows.get(k)?.unlockable);
                 b.disabled=off || (action!=="add" && !picks.size) || action==="replace" && picks.size!==1;
                 b.title=off?"请先读取角色物品。":action==="replace"?"仅支持单格替换":"按 Ctrl 多选、Shift 连选";
             }
@@ -287,6 +322,10 @@ window.GmItemManager = (() => {
                 }
                 tiles.push(tile);
             }
+            // 模拟页顶部穿戴和底部快捷栏也能点选，但不能与当前背包分区一起全选。
+            const simulation=!isCargo && inventoryView.mode==="simulation";
+            bulk=simulation?tiles.filter(tile=>tile.closest(".sim-scroll")):tiles;
+            check.title=simulation?"全选当前分区，不含穿戴及快捷栏":"全选当前筛选结果";
             const shown=new Set(tiles.map(keyOf));
             for (const key of picks) {
                 const next=rows.get(key), before=old.get(key);
@@ -301,7 +340,7 @@ window.GmItemManager = (() => {
             }
             display();
         }
-        selectAll.onchange=()=>{picks=selectAll.checked?new Set(tiles.map(keyOf)):new Set();display();};
+        selectAll.onchange=()=>{picks=selectAll.checked?new Set(bulk.map(keyOf)):new Set();display();};
         panel.addEventListener("click",event=>{
             const tile=event.target.closest(".inventory-tile");
             if (!tile) return;
@@ -326,7 +365,7 @@ window.GmItemManager = (() => {
             event.preventDefault();
             hideItemTooltip();
             if (!picks.has(keyOf(tile))) tile.click();
-            menu.replaceChildren(...actions.map(action=>{
+            menu.replaceChildren(...actions.filter(action=>!action.hidden).map(action=>{
                 const b=button(action.textContent,()=>{menu.hidePopover(); action.click();},action.className);
                 b.disabled=action.disabled;
                 return b;
@@ -360,13 +399,23 @@ window.GmItemManager = (() => {
             if (!wallet() || wallet().accountRevision==null) return warn("未读取到物品版本，请更新服务端并刷新。");
             if (wallet().refusal) return warn(wallet().refusal);
             const instances=new Map(inventoryView.rows.map(row=>[inventoryKey(row),row]));
-            const items=entries.map(row=>instances.get(inventoryKey(row)));
+            let items=entries.map(row=>instances.get(inventoryKey(row)));
             if (items.some((row,i)=>!row || row.itemId!==entries[i].itemId || row.count!==entries[i].count))
                 return warn("仓库物品已变化，请刷新后重新选择。");
+            if (action==="unlock") {
+                items=items.filter(row=>row.unlockable);
+                if (!items.length) return warn("所选物品没有可解除的锁。");
+            }
             const denied=items.find(row=>!row.manageable || !inventoryHasInstance(row));
             if (denied) return warn(inventoryName(denied)+"："+(denied.refusal||"该物品未开放编辑或已被锁定。"));
-            if (items.some(row=>row.listType===3) && !["update","copy"].includes(action))
-                return warn("已穿戴物品只能修改或复制，请先卸下再操作。");
+            if (items.some(row=>row.locked) && !["update","unlock"].includes(action))
+                return warn("选择「解锁」后再操作。仅修改属性不需要解锁。");
+            if (items.some(row=>row.expired) && !["delete","replace","unlock","unequip"].includes(action))
+                return warn("已过期物品可以直接删除或替换。");
+            if (items.some(row=>row.listType===3) && action==="move")
+                return warn("请单独选择穿戴中的物品，使用「卸下」放入对应背包。");
+            if (!wallet().wornManagement && items.some(row=>row.listType===3) && !["update","copy"].includes(action))
+                return warn("当前服务端仍是旧版，请更新后再操作穿戴物品。");
             if (action==="move" && items.some(isSpecial)) return warn("时装和宠物不能转移至普通仓库。");
             const origin=items[0]?.listType ?? (isCargo?2:({cargo:2,vault:12}[inventoryView.group]||0));
             const target=action==="move"?(origin===0?2:0):([2,12].includes(origin)?origin:0);
@@ -387,6 +436,13 @@ window.GmItemManager = (() => {
         if (menu.matches(":popover-open")) menu.hidePopover();
     });
     return {
+        addMaterial(id,name,slot) {
+            if(reading()||inventoryView.loading||inventoryView.owner!==selected?.id||!wallet()?.accountRevision||wallet().refusal)
+                return message(wallet()?.refusal||"请刷新对应角色背包后再添加。","warning");
+            if(inventoryView.rows.some(item=>item.listType===0&&item.slot===slot))
+                return message("该专用格已有物品，请刷新后双击修改数量。","warning");
+            open("add",[],0,{id,name,slot});
+        },
         inventory:rows=>bindInventory(rows,!inventoryView.loading&&!inventoryView.error,inventoryView.owner),
         cargo:cargoRows,detail:details,
         matches:item=>(!rarity.value || inventoryRarity(item)===Number(rarity.value))

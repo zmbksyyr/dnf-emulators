@@ -45,13 +45,59 @@ function list() {
     window.GmTargets?.render();
     document.dispatchEvent(new Event("dnf100:characters-updated"));
 }
+// 角色和资产版本变化只使缓存失效；打开对应页面才读。试衣间发放也依赖背包中的钱包版本。
+let selectionRequired = false;
+window.GmRoleData = (() => {
+    let progressDirty = true;
+    function invalidate() {
+        progressDirty = true;
+        for (const view of [inventoryView, mailView]) {
+            ++view.sequence;
+            view.dirty = true;
+            view.loading = false;
+            view.error = "";
+            if (view.owner !== selected?.id) {
+                view.rows = [];
+                view.owner = null;
+                view.deletion = null;
+            }
+        }
+        if (mailView.owner == null) mailView.selected.clear();
+        if (inventoryView.owner == null) inventoryView.chosen = null;
+    }
+    function open(quiet = false) {
+        if (!selected) return;
+        if (!$("[data-panel=mail]").hidden)
+            return mailView.dirty ? loadMail(quiet) : undefined;
+        const overview = !$("[data-panel=overview]").hidden;
+        const inventory = !$("[data-panel=inventory]").hidden;
+        if (overview && progressDirty && window.GmRoleData.loadProgress) {
+            progressDirty = false;
+            window.GmRoleData.loadProgress();
+        }
+        if (overview || inventory || !$("[data-panel=wardrobe]").hidden) {
+            if (inventoryView.dirty) return loadInventory(quiet);
+            if (inventory && inventoryView.needsRender) renderInventory();
+            if (overview) window.GmRoleData.showEquipment?.();
+        }
+    }
+    function refreshAssets(quiet = true) {
+        invalidate();
+        return open(quiet);
+    }
+    return {open, invalidate, refreshAssets, requiresSelection:()=>selectionRequired};
+})();
 function accountOnline(e){return!!e&&rows.some(t=>t.accountId===e.accountId&&t.online===!0)}async function select(e,t=!1){if(!t&&e.id!==selected?.id&&(busy||window.GmOperationActivity?.pending())){message("当前操作正在处理，请等待结果后切换角色。","warning"),document.dispatchEvent(new Event("dnf100:character-selected"));return}
     selected=e;
+    selectionRequired=false;
+    window.GmRoleData.invalidate();
     updateSelectedSummary(e);
     list();
     lock();
     document.dispatchEvent(new Event("dnf100:character-selected"));
-    await Promise.allSettled([loadMail(),loadInventory()]);
+    // 右键从角色跳到另一页面时，等同一事件里的导航完成。
+    await Promise.resolve();
+    await window.GmRoleData.open();
 }
 function updateSelectedSummary(role) {
     $("#content").hidden = !role;
@@ -65,7 +111,9 @@ function updateSelectedSummary(role) {
     if($("#exp")) $("#exp").value=role.experience??0;
 }
 function clearSelectedCharacter(){
+    selectionRequired ||= !!selected;
     selected=null;
+    window.GmRoleData.invalidate();
     updateSelectedSummary(null);
     list();
     lock();
@@ -82,9 +130,17 @@ let refreshSequence=0,statusSequence=0,statusRequest=null,statusApplied=!1;funct
         if(e!==refreshSequence)return;
         accountInfo=new Map(roster.accounts.map(a=>[a.accountId,a]));
         rows=roster.characters;
-        const target=rows.find(a=>String(a.id)===String(preferredId))??rows.find(a=>a.id===selected?.id)??rows[0];
-        if(target) await select(target,true);
-        else clearSelectedCharacter();
+        const target = preferredId != null ? rows.find(a=>String(a.id)===String(preferredId))
+            : selected ? rows.find(a=>a.id===selected.id && a.accountId===selected.accountId &&
+                (selected.cid == null || a.cid===selected.cid))
+            : !selectionRequired ? rows[0] : null;
+        if (target) await select(target,true);
+        else {
+            const missing = !!selected || preferredId != null;
+            selectionRequired ||= missing;
+            clearSelectedCharacter();
+            if (missing) message("原角色已移除或身份已变化，请重新选择目标。","warning");
+        }
     }catch(t){e===refreshSequence&&(onlineAdminReady=!1,onlineMailReady=!1,lock(),t.notImplemented&&window.GmLastStatus?.gmApi==="notimplemented"||message(t.message,t.notImplemented?"warning":"error",t.notImplemented?"未实现":void 0))}finally{e===refreshSequence&&($("#refresh").disabled=!1)}}async function pollStatus(){const{status:e}=await readStatus();return e.serverRunning?5e3:3e4}const adminRequests=new Map;async function manage(e,t){if(busy||!selected||!onlineAdminReady)return;const o=selected.id,{expectedRevision:n,...s}=t,a=JSON.stringify([o,e,s]);adminRequests.has(a)||adminRequests.set(a,{revision:n??selected.revision,...t,requestId:crypto.randomUUID()}),busy=!0,lock();try{const i=await api(`characters/${o}/${e}`,adminRequests.get(a));adminRequests.delete(a),message(i.message,i.readBack===false?"warning":"success",i.readBack===false?"已保存，请刷新核对":void 0),await refresh()}catch(i){(i.notImplemented||i.confirmed&&i.httpStatus<500&&i.httpStatus!==408)&&adminRequests.delete(a),message(i.message,i.notImplemented?"warning":"error",i.notImplemented?"未实现":i.reason==="gm_account_online"?"请核对角色在线状态":i.reason==="gm_revision_changed"||i.reason==="gm_item_changed"?"数据已变化":void 0),["gm_revision_changed","gm_item_changed","gm_account_online"].includes(i.reason)&&refresh()}finally{busy=!1,lock()}}
 // Only a server explicitly reporting false uses the older local operator contract.
 function gmSaveText(original,stored){
@@ -106,6 +162,8 @@ function gmUpdateSaveNotes(){
 function gmLegacyMode(){return window.GmLastStatus?.nativeEditing===false}
 function gmValueIssue(form,character){
     if(!character)return "请先选择角色。";
+    if(form.id==="exp-form"&&!character.online&&window.GmLastStatus?.offlineProgression!==true)
+        return "当前服务端未开放离线经验调整，请用该角色进入城镇，刷新后再操作。";
     if(!gmLegacyMode())return "";
     if(form.id==="level-form"||form.id==="cera-form"||character.online)return "";
     return "请用该角色进入城镇，刷新角色状态后再操作。";
@@ -132,4 +190,14 @@ for(const kind of ["level","cera","gold","exp"]){
         return manage(kind,kind==="cera"&&gmLegacyMode()?{amount:input.valueAsNumber}:{value:input.valueAsNumber});
     };
 }
-$("#mail-refresh").onclick=loadMail,$("#refresh").onclick=()=>refresh(),document.querySelectorAll("[data-tab]").forEach(e=>e.onclick=()=>{document.querySelectorAll("[data-panel]").forEach(t=>t.hidden=t.dataset.panel!==e.dataset.tab),document.querySelectorAll("[data-tab]").forEach(t=>t.classList.toggle("active",t===e))}),refresh(),GmPolling.create(pollStatus,{interval:5e3});
+$("#mail-refresh").onclick=()=>loadMail();
+$("#refresh").onclick=()=>refresh();
+document.querySelectorAll("[data-tab]").forEach(e=>e.onclick=()=>{
+    document.querySelectorAll("[data-panel]").forEach(t=>t.hidden=t.dataset.panel!==e.dataset.tab);
+    document.querySelectorAll("[data-tab]").forEach(t=>t.classList.toggle("active",t===e));
+    window.GmRoleData.open();
+});
+// 页签恢复后再读取首个目标，避免打开到邮件等页面时先发总览请求。
+if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", () => refresh(), {once:true});
+else refresh();
+GmPolling.create(pollStatus,{interval:5e3});

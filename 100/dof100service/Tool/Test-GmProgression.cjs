@@ -130,7 +130,14 @@ async function test(page) {
     assert.equal(await submit.isDisabled(), true);
     await page.keyboard.press('Escape');
     const main = control('complete-quests');
-    assert.equal(await main.isDisabled(), true);
+    // 在线角色也可预览主线；无可完成任务时禁止的是提交，不是入口。
+    const writesBeforePreview = writes.length;
+    assert.equal(await main.isEnabled(), true);
+    await main.click();
+    await page.waitForFunction(() => document.querySelector('#progression-status').textContent.includes('暂无待完成'));
+    assert.equal(await submit.isDisabled(), true);
+    await page.keyboard.press('Escape');
+    assert.equal(writes.length, writesBeforePreview);
     await select(3);
     await main.click();
     await page.waitForSelector('#progression-submit:enabled');

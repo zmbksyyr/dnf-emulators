@@ -26,13 +26,14 @@ internal static class LocalGmInventory
         if(before.AccountRevision!=edit.AccountRevision)throw new InvalidDataException("gm_revision_changed");
         bool create=edit.Action is "add" or "replace";
         if(op.OperationId==Guid.Empty||op.Items.IsDefault||op.Items.Length>500||op.Options!=null||op.Upgrade!=0||op.Forge!=0
-            ||edit.Action is not ("add" or "delete" or "move" or "copy" or "replace" or "update")
+            ||edit.Action is not ("add" or "delete" or "move" or "copy" or "replace" or "update" or "unlock" or "unequip")
             ||edit.ItemIds.IsDefault||edit.ItemIds.Length>15||create!=(!edit.ItemIds.IsEmpty)
             ||edit.Destination is not (0 or 2 or 12)||edit.Count==0
             ||(edit.Action=="add")!=op.Items.IsEmpty
             ||edit.Action=="replace"&&(op.Items.Length!=1||edit.ItemIds.Length!=1)
             ||edit.Slot!=null&&(edit.ItemIds.Length>1||op.Items.Length>1)
-            ||edit.ItemIds.Length>1&&edit.Count>1)
+            ||edit.ItemIds.Length>1&&edit.Count>1
+            ||edit.Action is "unlock" or "unequip"&&(edit.Destination!=0||edit.Slot!=null||edit.Count!=null))
             throw new InvalidDataException("操作参数错误，请重新选择物品及目标格。");
 
         var old=LocalItemRules.All(before);
@@ -54,6 +55,15 @@ internal static class LocalGmInventory
         void Place(LocalItemAsset item,byte destination,ushort? slot)
         {
             var t=item.Template;
+            if(destination==3&&slot is {} worn)
+            {
+                var equipped=item with {Location=3,Slot=worn};
+                if(!LocalItemRules.WearSlot(equipped)||!LocalAssetsRules.WearerAllows(account,equipped,worn,edit.Created.ToUnixTimeSeconds(),true))
+                    throw new InvalidDataException("新装备与原穿戴部位、职业或等级不符。原装备已保留。");
+                LocalItemRules.Validate(equipped,before,pending:true);
+                rows.Add(equipped);
+                return;
+            }
             if(t.FateCollection||destination is 2 or 12&&(t.AccountCommonInventory||t.PetConsumable)
                 ||destination==12&&t.TemplateId==LocalWeaponSkinRules.CharacterSkin)
                 throw new InvalidDataException("该道具不支持放入所选容器。");
@@ -73,6 +83,16 @@ internal static class LocalGmInventory
         }
         void PlaceSpecial(LocalSpecialAsset item,byte destination,ushort? slot)
         {
+            if(destination==3&&slot is {} worn)
+            {
+                var t=item.Template;
+                if(!LocalSpecialAssetsRules.FitsWornSlot(t,worn)||(t.UsableJobs&(1<<account.Selected!.Job))==0
+                    ||!LocalPremiumRules.AllowsLevel(account,t.MinimumLevel,t.Kind==LocalSpecialItemKind.Avatar,edit.Created)
+                    ||worn==11&&!account.Selected.Gameplay.AuraSkinUnlocked||worn==33&&!account.Selected.Gameplay.PetSkinUnlocked)
+                    throw new InvalidDataException("新物品与穿戴部位、职业或等级不符。原物品已保留。");
+                special.Add(item with {Location=3,Slot=worn});
+                return;
+            }
             var bag=LocalSpecialAssetsRules.Bag(item.Template.Kind,state.AvatarExpansion);
             if(destination!=0&&destination!=bag.List)throw new InvalidDataException("时装、宠物和宠物装备只能放入对应专用栏。");
             special.Add(item with {Location=bag.List,Slot=Free(bag.List,bag.First,bag.Last,slot)});
@@ -89,11 +109,21 @@ internal static class LocalGmInventory
                 throw new InvalidDataException(changed);
             if(target.List==44)throw new InvalidDataException("活动收集栏请在对应活动中管理。");
             var a=row?.Attributes??sp!.Attributes;
-            if(a.PinnedForSort||a.ExpiresAt is {} end&&end<=DateTimeOffset.UtcNow.ToUnixTimeSeconds())
-                throw new InvalidDataException("所选物品已锁定或已过期。");
-            if(target.List==3&&edit.Action is not ("update" or "copy"))throw new InvalidDataException("请先卸下穿戴中的物品。");
+            if(a.PinnedForSort&&(row==null||edit.Action is not ("update" or "unlock")))
+                throw new InvalidDataException("请先选择「解锁」解除物品保护。修改属性无需解锁。");
+            if(a.ExpiresAt is {} end&&end<=edit.Created.ToUnixTimeSeconds()&&edit.Action is not ("delete" or "unlock" or "unequip" or "replace"))
+                throw new InvalidDataException("该物品已过期，可以直接删除或替换。");
             switch(edit.Action)
             {
+                case "unlock":
+                    if(row==null||!a.PinnedForSort)throw new InvalidDataException("物品未锁定或锁状态已更新，请刷新。");
+                    rows[rows.IndexOf(row)]=row with {Attributes=a with {Locked=false,NativeSortLocked=false,NativeLockOverlay=false}};
+                    break;
+                case "unequip":
+                    if(target.List!=3)throw new InvalidDataException("请选择正在穿戴的物品。");
+                    if(row!=null){rows.Remove(row);Place(row,0,null);}
+                    else {special.Remove(sp!);PlaceSpecial(sp!,0,null);}
+                    break;
                 case "replace":
                 case "delete":
                     occupied.Remove((target.List,target.Slot));

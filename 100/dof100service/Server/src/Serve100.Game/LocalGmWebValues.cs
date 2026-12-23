@@ -62,6 +62,8 @@ internal static class LocalGmWebValues
         {
             LocalGmWalletGrantCommand {GoldAmount:0,CeraAmount:>0} wallet when wallet.Account==LocalAccountContext.Current=>wallet.Character,
             LocalGmLevelGrantCommand level when level.Account==LocalAccountContext.Current=>level.Character,
+            LocalGmExperienceGrantCommand exp when exp.Account==LocalAccountContext.Current=>exp.Character,
+            LocalGmResetSkillsCommand reset when reset.Account==LocalAccountContext.Current=>reset.Character,
             LocalGmItemCommand edit when edit.Account==LocalAccountContext.Current=>edit.Character,
             LocalGmCargoCommand operation when operation.Account==LocalAccountContext.Current=>operation.Character,
             LocalGmMainQuestCommand main when main.Account==LocalAccountContext.Current=>main.Character,
@@ -86,18 +88,27 @@ internal static class LocalGmWebValues
             var snapshot=new SessionSnapshot(true,0,null,ImmutableDictionary<Type,IModuleState>.Empty
                 .Add(typeof(LocalAccountSnapshot),account).Add(typeof(LocalAssetsSnapshot),assets));
             var planContext=new CommandContext(context.SessionId,snapshot);
+            if(command.Intent is LocalGmResetSkillsCommand resetSkills)
+            {
+                if(skills is null||progression is null)return Refuse(LocalGmStatus.Rejected,"技能或成长数据尚未加载。");
+                if(account.Selected is not {Gameplay.Initialized:true} selected||selected.Revision!=resetSkills.Revision)
+                    return Refuse(LocalGmStatus.Rejected,"目标角色或技能页数据已变化，请刷新后再操作。");
+            }
             var effect=command.Intent switch
             {
+                // Use the same ordinary-page reset and prepared gameplay proof as a selected town owner.
+                LocalGmResetSkillsCommand=>await new LocalSkillsExecutor(scoped,skills!,progression!,new FoundationExecutor())
+                    .ExecuteAsync(new LocalSkillResetCommand(account.Selected!.Gameplay.SkillStyles?.Active??0,0),planContext,token),
                 LocalGmItemCommand edit=>await LocalGmItemRules.ExecuteAsync(storage,target,account,assets,edit,token),
                 LocalGmCargoCommand cargo=>await LocalGmCargoRules.ExecuteAsync(storage,target,account,assets,cargo,token),
                 LocalGmMainQuestCommand main=>await LocalGmMainQuests.ExecuteAsync(storage,target,account,assets,quests,main,token),
                 LocalGmWalletGrantCommand grant=>await LocalGmWalletExecution.ExecuteAsync(scoped,policy,grant,planContext,token),
                 _=>await LocalGmProgressionExecution.ExecuteAsync(scoped,policy,progression,skills,command.Intent,planContext,token)
             };
-            if(effect.Prepared is not {} write)return Wrap((LocalGmOutcome)effect.Outcome!,[]);
+            if(effect.Prepared is not {} write)return Wrap(Result(effect),[]);
             try
             {
-                var result=(LocalGmOutcome)write.Success.Outcome!;
+                var result=Result(write.Success);
                 ImmutableArray<IModuleState> publish=[];
                 if(live!=null)
                 {
@@ -128,13 +139,27 @@ internal static class LocalGmWebValues
         catch(LocalEntryPersistenceException ex){return Refuse(LocalGmStatus.PersistenceFailure,ex.Phase);}
     }
 
+    private static LocalGmOutcome Result(CommandEffect effect)
+    {
+        if(effect.Outcome is not LocalGameplayOutcome reset)return (LocalGmOutcome)effect.Outcome!;
+        var status=reset.Result switch
+        {
+            LocalGameplayStatus.SkillsReset=>LocalGmStatus.Granted,
+            LocalGameplayStatus.Unchanged=>LocalGmStatus.Unchanged,
+            LocalGameplayStatus.LeaseLost=>LocalGmStatus.LeaseLost,
+            LocalGameplayStatus.PersistenceFailure=>LocalGmStatus.PersistenceFailure,
+            _=>LocalGmStatus.Rejected
+        };
+        return new(status,reset.Account,reset.Assets,LocalGmOperation.ResetSkills,Reason:reset.Reason);
+    }
+
     private static bool Shared(LocalItemAsset row)=>LocalItemRules.SharedLocation(row.Location)||LocalSharedMaterialRules.IsShared(row);
     private static CommandEffect Wrap(LocalGmOutcome result,ImmutableArray<IModuleState> changes)
         =>new("LocalGmWebValue",new LocalGmWebValueOutcome(result with {Apply=false},changes));
     private sealed class Prepared(IPreparedCommandEffect inner,CommandEffect success):IPreparedCommandEffect
     {
         public CommandEffect Success=>success;
-        public CommandEffect? Commit()=>inner.Commit() is {} failure?Wrap((LocalGmOutcome)failure.Outcome!,[]):null;
+        public CommandEffect? Commit()=>inner.Commit() is {} failure?Wrap(Result(failure),[]):null;
         public void Dispose()=>inner.Dispose();
     }
     private sealed class TargetStore(ILocalGmWebValueStore store,LocalGmWebTarget target,

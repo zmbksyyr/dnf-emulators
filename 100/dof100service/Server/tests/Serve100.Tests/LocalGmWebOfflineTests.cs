@@ -11,6 +11,7 @@ internal static class LocalGmWebOfflineTests
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
         yield return("Web GM offline Cera and level persist, reject conflicting intents and replay after login",OfflineValues);
+        yield return("Web GM offline experience follows growth and a revision-bound reset refunds purchased skills only once",OfflineProgression);
         yield return("Web GM offline requests cannot take over a real login or reuse a stale roster",LoginFence);
         yield return("Web GM updates the roster and shared wallet without switching the current character",OtherCharacter);
     }
@@ -94,6 +95,46 @@ internal static class LocalGmWebOfflineTests
             Check.Equal(LocalGmStatus.Replay,((LocalGmOutcome)replay.Outcome!).Result);
         }
         await f.ColdUnchanged(f.Assets);
+    }
+
+    private static async Task OfflineProgression()
+    {
+        var f=await LocalGmGameTests.New("web-offline-progress");
+        var initial=f.Account.Selected!;
+        var skills=new LocalSkillsExecutor(f.Store,new LocalGameplayRulesTests.SkillsCatalog(),
+            new LocalGameplayRulesTests.ProgressionCatalog(),new FoundationExecutor());
+        var buy=new LocalSkillTrainCommand(new(0,0,[new(10,1,false)]));
+        var learned=(LocalGameplayOutcome)f.Apply(await skills.ExecuteAsync(buy,f.Context,default)).Outcome!;
+        Check.Equal(LocalGameplayStatus.Learned,learned.Result);
+        var trained=f.Account.Selected!;
+        Check.True(trained.Gameplay.Progression.Sp<initial.Gameplay.Progression.Sp);
+        using var web=new LocalGmOperatorService(Program.Work,new(["local"]),
+            NullLogger<LocalGmOperatorService>.Instance,webExecutor:()=>f.Executor());
+        var reset=new LocalGmResetSkillsCommand("local",trained.Id,trained.Revision);
+        var exp=new LocalGmExperienceGrantCommand("local",trained.Id,450,Guid.NewGuid(),"Offline experience");
+        // The database still belongs to a live session absent from this operator's registry.
+        Check.Equal("LeaseLost",(await web.ResetOfflineSkillsAsync(reset,default)).Status);
+        Check.Equal("LeaseLost",(await web.GrantOfflineExperienceAsync(exp,default)).Status);
+        await f.Store.ReleaseOwnerAsync(f.Account.OwnerGuid,default);
+        Check.Equal("Rejected",(await web.ResetOfflineSkillsAsync(reset with {Revision=initial.Revision},default)).Status);
+        Check.Equal("SkillsReset",(await web.ResetOfflineSkillsAsync(reset,default)).Status);
+        Check.Equal("Rejected",(await web.ResetOfflineSkillsAsync(reset,default)).Status);
+        var result=await web.GrantOfflineExperienceAsync(exp,default);
+        Check.True(result.ReadBack);
+        Check.Equal("Granted",result.Status);
+        Check.Equal((byte)5,result.Level);
+        Check.Equal((ushort)41,result.Sp);
+        Check.Equal("Replay",(await web.GrantOfflineExperienceAsync(exp,default)).Status);
+        Check.Equal("Rejected",(await web.GrantOfflineExperienceAsync(exp with {Experience=455},default)).Status);
+        Check.Equal("Rejected",(await web.GrantOfflineExperienceAsync(exp with {Experience=399,OperationId=Guid.NewGuid()},default)).Status);
+        Check.Equal("Unchanged",(await web.ResetOfflineSkillsAsync(reset with {Revision=result.CharacterRevision},default)).Status);
+        using var login=await f.Store.PrepareLoginAsync(Guid.NewGuid(),default);
+        login.Commit();
+        var saved=login.Proposed.Characters.Single();
+        Check.Equal(450UL,saved.Gameplay.Progression.Experience);
+        Check.Equal(result.CharacterRevision,saved.Revision);
+        Check.Equal(result.Sp,saved.Gameplay.Progression.Sp);
+        Check.True(saved.Gameplay.Skills.All(skill=>skill.Id!=10));
     }
 
     private static CommandContext Roster(LocalAccountSnapshot account)=>new(account.OwnerGuid,

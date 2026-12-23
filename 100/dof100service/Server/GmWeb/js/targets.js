@@ -38,8 +38,9 @@
         </div>`;
     $("#characters").before(search);
     search.type = "search";
-    search.placeholder = "账号 / 角色名 / UID，多个用空格或逗号隔开";
-    search.title = "一次查多人：用空格、逗号或换行隔开，例如 小明 小红 UID:12";
+    search.placeholder = "账号 / 角色 / UID / CID  ·  Alt+K";
+    search.title = "Alt+K 查找玩家。多人用空格、逗号或换行隔开，例如 小明 小红 UID:12";
+    search.setAttribute("aria-keyshortcuts", "Alt+K");
     search.setAttribute("aria-label", "搜索账号、角色、UID 或 CID，可一次查多个");
     // 从表格里复制的一列名字也能直接粘贴。
     search.onpaste = event => {
@@ -47,7 +48,7 @@
         if (!/[\r\n\t]/.test(text)) return;
         event.preventDefault();
         search.setRangeText(text.trim().split(/\s+/).join(" "), search.selectionStart, search.selectionEnd, "end");
-        render(true);
+        filterPlayers();
     };
     const accounts = $("#gm-accounts");
     const characters = $("#gm-target-roles");
@@ -100,7 +101,7 @@
         };
     }
     let pinned = false;
-    let previewId, lastTargetId;
+    let previewId, lastTargetId, renderedRows;
 
     function sync(next) {
         if (pinned === next) return;
@@ -114,14 +115,19 @@
         }
     }
     open.onclick = () => {
-        if (!pinned) {
-            showDialog();
-            if (dialog.open) revealSelection();
-            return;
-        }
+        if (!pinned && !dialog.open) showDialog();
+        if (!pinned && !dialog.open) return;
+        if (dialog.open) revealSelection();
         search.focus();
         search.select();
     };
+    document.addEventListener("keydown", event => {
+        if (event.defaultPrevented || event.isComposing || !event.altKey || event.ctrlKey ||
+            event.metaKey || event.shiftKey || event.code !== "KeyK" || open.disabled ||
+            document.querySelector("dialog[open]:not(.arad-character-dialog), #mail-overlay:not(.hidden)")) return;
+        event.preventDefault();
+        if (!event.repeat) open.click();
+    });
     collapse.onclick = () => window.GmLayout.collapseTargets();
 
     function node(tag, text, className) {
@@ -225,12 +231,28 @@
             account:accountInfo.get(role.accountId) || role
         })), shown.length ? "此账号暂无角色" : "没有匹配的角色");
         // Browsing another account or filtering must never change the recipient.
-        notice.hidden = !selected || visible.some(role => role.id === selected.id);
+        updateNotice(visible.some(role => role.id === selected?.id));
+    }
+    function updateNotice(visible) {
+        notice.hidden = !selected || visible;
         notice.firstElementChild.textContent = notice.hidden ? "" : "当前目标仍为：" + selected.name;
     }
     function render(reset = false) {
         const changed = lastTargetId !== selected?.id;
         lastTargetId = selected?.id;
+        // 仅切换角色时不重建分组、标题和整列事件。名单刷新会换成新的 rows。
+        if (changed && !reset && renderedRows === rows) {
+            const previous = characters.querySelector(".active");
+            const next = selected && characters.querySelector('li[data-key="' + CSS.escape(String(selected.id)) + '"] > button');
+            previous?.classList.remove("active");
+            previous?.setAttribute("aria-pressed", "false");
+            next?.classList.add("active");
+            next?.setAttribute("aria-pressed", "true");
+            updateNotice(!!next);
+            revealSelection();
+            return;
+        }
+        renderedRows = rows;
         const list = groups();
         if (!list.some(group => group.id === previewId)) previewId = null;
         const oldAccountScroll = accounts.scrollTop;
@@ -272,7 +294,12 @@
         onlineOnly.setAttribute("aria-pressed", String(onlineOnly.getAttribute("aria-pressed") !== "true"));
         render(true);
     };
-    search.oninput = () => { previewId = null; render(true); };
+    function filterPlayers() {
+        previewId = null;
+        render(true);
+    }
+    search.oninput = event => { if (!event.isComposing) filterPlayers(); };
+    search.oncompositionend = filterPlayers;
 
 
     async function copy(value, label) {
@@ -372,17 +399,10 @@
     const isBusy = () => busy || window.GmOperationActivity?.pending() || $("#refresh").disabled;
     const editing = () => document.querySelector("dialog[open]:not(.arad-character-dialog), #mail-overlay:not(.hidden)") ||
         document.activeElement?.closest("[data-panel=inventory] input, [data-panel=cargo] input, [data-panel=cargo] select");
-    let deferredAssets = false;
-    document.addEventListener("dnf100:character-selected", () => { deferredAssets = false; });
-    function refreshAssets() {
-        if (!deferredAssets || !selected || editing() || isBusy()) return;
-        deferredAssets = false;
-        if (!$("[data-panel=cargo]").hidden) window.GmCargo?.reload?.(true);
-        loadInventory(true);
-        loadMail(true);
-    }
+    const activeInterval = 1500, idleInterval = 3000;
     async function pollRoster() {
-        if (isBusy() || !window.GmLastStatus?.configured || !running) return;
+        // 弹窗编辑时不能应用新版本，先不请求；关闭后最迟下一轮接收。
+        if (isBusy() || editing() || !window.GmLastStatus?.configured || !running) return;
         const before = rows, version = refreshSequence;
         const {characters:fresh, accounts:users} = await readRoster();
         if (rows !== before || version !== refreshSequence || isBusy()) return;
@@ -393,33 +413,35 @@
                 return differs(previous,user,accountFields) || previous.adventure?.name !== user.adventure?.name ||
                     previous.adventure?.level !== user.adventure?.level;
             });
-        if (!changed) return refreshAssets();
+        if (!changed) return idleInterval;
         // 编辑器在用旧 revision 时不给它偷偷替换版本号；关闭后下一次轮询再接收。
         if (editing()) return;
         dismiss();
         const newAccounts = new Map(users.map(user => [user.accountId,user]));
-        const current = fresh.find(role => role.id === selected?.id && role.accountId === selected.accountId);
-        if (current) {
-            deferredAssets ||= selected.revision !== current.revision || selected.online !== current.online ||
-                accountInfo.get(current.accountId)?.assetRevision !== newAccounts.get(current.accountId)?.assetRevision;
-        }
+        const current = selected && fresh.find(role => role.id === selected.id && role.accountId === selected.accountId &&
+            (selected.cid == null || role.cid === selected.cid));
+        const assetsChanged = current && (selected.revision !== current.revision || selected.online !== current.online ||
+            accountInfo.get(current.accountId)?.assetRevision !== newAccounts.get(current.accountId)?.assetRevision);
         accountInfo = newAccounts;
         rows = fresh;
         if (selected && !current) {
             clearSelectedCharacter();
-            message("原角色已移除，请重新选择目标。", "warning");
+            message("原角色已移除或身份已变化，请重新选择目标。", "warning");
             return;
         }
-        if (!selected && !before.length && rows.length) return select(rows[0]);
+        if (!selected && !before.length && rows.length && !window.GmRoleData.requiresSelection()) return select(rows[0]);
         if (current) {
             selected = current;
             updateSelectedSummary(current);
         }
         list();
         lock();
-        refreshAssets();
+        if (assetsChanged) {
+            if (!$("[data-panel=cargo]").hidden) window.GmCargo?.reload?.(true);
+            window.GmRoleData.refreshAssets(true);
+        }
     }
-    const people = window.GmPolling.create(pollRoster, {interval:1500, maxInterval:12000});
+    const people = window.GmPolling.create(pollRoster, {interval:activeInterval, maxInterval:12000});
     document.addEventListener("dnf100:operation-finished", event => {
         if (event.detail.path.startsWith("transfer/")) return;
         if (event.detail.state === "success" || event.detail.state === "queued") people.refresh();

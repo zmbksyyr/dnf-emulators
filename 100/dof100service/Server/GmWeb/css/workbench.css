@@ -1,0 +1,199 @@
+/* 屏幕分工：功能、当前账号与角色、编辑区；仅在有附件时再留出清单。 */
+:root {
+    --canvas:#121924; --surface:#192333; --surface-raised:#222f42; --surface-hover:#29394e;
+    --surface-selected:#383631; --text:#e8eef8; --text-muted:#adbed3; --text-faint:#859ab4;
+    --border:#314054; --accent:#ecc78a; --accent-border:#ae925c80; --success:#6fdbb6;
+    --gm-link:#a4ceff; --gm-sidebar:178px; --gm-catalog-row-height:40px; --gm-mail-row-height:54px;
+}
+:root[data-theme=light] {
+    --canvas:#f1f4f8; --surface:#fff; --surface-raised:#edf2f8; --surface-hover:#e5edf6;
+    --surface-selected:#fff3d8; --text:#18283a; --text-muted:#485d75; --text-faint:#617692;
+    --border:#ced9e6; --accent:#81540a; --accent-strong:#654307; --success:#18765e; --gm-link:#215f9d;
+}
+.arad-app { font-variant-numeric:tabular-nums; }
+.arad-app button:hover:not(:disabled) { transform:none; box-shadow:none; }
+.arad-app button:focus-visible, .arad-app :is(input,select,textarea):focus-visible { outline:2px solid var(--gm-link); outline-offset:1px; }
+.arad-app button:is(.primary,.write,[type=submit]):not(:disabled):hover { background:#f4d7a4; color:#261f16; }
+[data-theme=light] .arad-app button:is(.primary,.write,[type=submit]):not(:disabled) { color:white; background:#80520b; }
+.arad-app .arad-sidebar { background:#192333; border-color:#314054; padding:14px 10px 6px; }
+.arad-sidebar .arad-brand { display:grid; grid-template-columns:24px 1fr; gap:5px; align-items:center; color:#fff; margin:0 6px 14px; }
+.arad-brand .ui-icon { color:#ecc78a; }
+.arad-brand strong { font-size:16px; font-weight:600; }
+.arad-brand span { grid-column:1/-1; font-size:11px; letter-spacing:1.7px; color:#9eb3cc; }
+.arad-app .arad-nav-search { padding-inline:8px; }
+.arad-sidebar .tool-navigation.tabs { margin-top:6px; gap:2px; padding-bottom:10px; }
+.arad-sidebar .tool-navigation .gm-nav-heading {
+    min-height:32px; flex:0 0 auto; gap:6px; padding:0 6px; color:#9badc5; font-size:13px;
+    border:0; border-radius:0; border-top:1px solid #304055; margin-top:5px;
+}
+.arad-sidebar .tool-navigation .gm-nav-heading:first-child { border:0; margin:0; }
+.gm-nav-heading span { margin-left:auto; font-size:12px; }
+.gm-nav-heading::after { content:"›"; font:18px/1 Arial; }
+.gm-nav-heading[aria-expanded=true]::after { transform:rotate(90deg); }
+.arad-sidebar .tool-navigation .gm-nav-heading.has-active { color:#ecc78a; }
+.gm-nav-list { flex:none; }
+.arad-sidebar .tool-navigation .tab { gap:8px; font-size:14px; padding:3px 5px; min-height:35px; line-height:1.35; }
+.arad-sidebar .tool-navigation .tab span:last-child { overflow:hidden; text-overflow:ellipsis; }
+.arad-sidebar .tool-navigation .tab.active { color:#f2d196; border-color:transparent; border-left-color:#ecc78a; background:#3c3834; }
+.arad-sidebar .tool-navigation .ui-icon { width:17px; height:17px; }
+.arad-main { background:var(--canvas); }
+.arad-main .tool-header { background:var(--surface); padding:6px 14px; gap:7px; min-height:52px; }
+.arad-main .tool-header h1 { font-size:18px; line-height:1.35; }
+.arad-main .tool-header button { padding-inline:9px; font-size:13px; }
+.arad-main .tool-header .gm-favorite { font:18px/1 "Segoe UI Symbol",sans-serif; padding:0 4px; border:none; background:none; color:var(--text-muted); }
+.arad-main .tool-header .gm-favorite[aria-pressed=true] { color:var(--accent); }
+.arad-main .tool-header .operation-context { padding-inline:10px; border-left:1px solid var(--border); border-radius:0; }
+.tool-header .operation-context > div { gap:2px 10px; }
+.tool-header .operation-character-meta { color:var(--text-muted); font-size:13px; }
+.tool-header .operation-context strong { color:var(--text); font-size:15px; }
+.arad-main .tool-header .header-actions { gap:6px; }
+.arad-main .tool-header button#send-mail { color:var(--gm-link); }
+#gm-targets { position:relative; }
+#gm-targets .gm-target-tools small { overflow:hidden; text-overflow:ellipsis; }
+#gm-targets .side-card { padding:10px; }
+#gm-targets .gm-target-tools { gap:4px; }
+#gm-targets .gm-target-tools strong { font-size:14px; }
+#gm-targets .gm-target-tools button { min-height:28px; font-size:13px; padding:2px 6px; }
+#gm-targets .gm-target-tools small { font-size:11px; }
+#gm-targets #characters ul button { min-height:36px; gap:6px; padding:4px; }
+#gm-targets #characters ul .gm-target-name { font-size:14px; }
+#gm-targets #characters ul .gm-target-meta { font-size:12px; max-width:48%; }
+#gm-role-width { position:absolute; right:-4px; top:0; bottom:0; width:8px; z-index:3; cursor:col-resize; touch-action:none; }
+#gm-role-width:hover, #gm-role-width:focus-visible { background:var(--accent-border); }
+dialog #gm-role-width { display:none; }
+@media (min-width:761px) {
+    .arad-sidebar { width:var(--gm-sidebar); }
+    .arad-main { margin-left:var(--gm-sidebar); }
+    .gm-targets-on .arad-app .arad-main main#workspace { grid-template-columns:var(--gm-role-width,250px) minmax(0,1fr); }
+    .arad-app .arad-main #detail, .arad-app.studio-mode .arad-main #detail { padding:12px 14px; }
+}
+@media (min-width:761px) and (max-width:1230px) {
+    :root { --gm-sidebar:160px; }
+    .arad-main .tool-header .header-actions { gap:4px; }
+    .arad-main .tool-header button { padding-inline:6px; }
+    .gm-targets-on .tool-header .arad-character-open { display:none; }
+    .arad-sidebar .tool-navigation .tab { font-size:13px; }
+}
+@media (max-width:760px) {
+    .arad-main .tool-header { flex-wrap:wrap; padding:5px 9px; }
+    .arad-main .tool-header .operation-context { margin:0; min-width:110px; flex:1; }
+    .arad-main .tool-header .header-actions { justify-content:flex-start; gap:4px; }
+    .arad-main .tool-header button { padding:3px 6px; }
+    .arad-main .tool-header .operation-character-meta { display:none; }
+    .arad-main .tool-header h1 { flex:none; }
+}
+.arad-app .arad-metric, .arad-app .arad-equipped, .arad-app .gm-progression { border-radius:8px; box-shadow:none; }
+.arad-app .arad-metric:not(:disabled):hover { background:var(--surface-raised); }
+.arad-app .arad-equipped-item { border-radius:6px; }
+.arad-app .inventory-board { grid-template-columns:minmax(0,1fr) minmax(248px,30%); }
+.arad-app .inventory-grid:not(.is-list) { grid-template-columns:repeat(auto-fill,minmax(min(193px,100%),1fr)); gap:6px; }
+@media (max-width:920px) { .arad-app .inventory-board { grid-template-columns:1fr; } }
+#content > :is([data-panel=give],[data-panel=stackables]):not([hidden]) {
+    grid-template-columns:minmax(0,1fr); grid-template-rows:auto minmax(162px,1fr) auto;
+    grid-template-areas:"tools" "results" "paging"; gap:0;
+}
+#content :is(#item-search,#stack-search) { gap:6px; margin:0 0 10px; padding:0; background:transparent; border:0; flex-wrap:wrap; }
+#content :is(#item-search,#stack-search) :is(input,button,select) { min-height:34px; background-color:var(--surface); font-size:14px; }
+#content :is(#stack-query,#item-query) { flex:1 1 152px; width:auto; min-width:120px; }
+#content :is(#item-search,#stack-search) .gm-filter-type { flex:0 1 134px; width:134px; }
+#content :is(#item-search,#stack-search) button { color:var(--text); }
+#content :is(#item-search,#stack-search) button:hover { background-color:var(--surface-hover); }
+#content #stack-search #batch-open, #content #item-search button[type=submit] { color:var(--accent); border-color:var(--accent-border); }
+#content .gm-list-table th { height:34px; font-size:13px; font-weight:500; }
+#content .gm-list-table :is(th,td) { padding:0 8px; }
+#content .gm-list-table :is(.gm-item-icon,.item-result-icon) { width:28px; height:28px; }
+#content .gm-list-table :is(.gm-item-icon,.item-result-icon) img { max-width:100%; max-height:100%; }
+#content .gm-list-table .item-card-name { font-size:14px; }
+#content .gm-list-table td button { min-height:28px; min-width:28px; padding:2px 7px; color:var(--gm-link); background:none; border-color:var(--border); font-size:13px; }
+#content .gm-list-table td button:not(:disabled):hover { background:var(--surface-hover); color:var(--accent); border-color:var(--accent-border); }
+#content .gm-stack-table .stack-quantity { width:100%; min-height:29px; height:29px; padding:2px 6px; }
+#content .gm-stack-table th:nth-child(3) { width:108px; }
+#content .gm-stack-table th:nth-child(4) { width:96px; }
+#content .gm-stack-table th:nth-child(5) { width:158px; }
+#content .gm-equipment-table th:nth-child(7) { width:100px; }
+#content .gm-list-table tbody tr:nth-child(even) { background:color-mix(in srgb,var(--text) 2.5%,transparent); }
+#content .gm-list-table tbody tr:hover { background:var(--surface-hover); }
+#content .gm-catalog-footer { padding-top:8px; gap:4px 9px; }
+#content .gm-catalog-pager { gap:4px; }
+#content .gm-catalog-pager button { padding:2px 8px; min-height:30px; font-size:13px; }
+#content .gm-catalog-pager input { min-height:30px; }
+#content .gm-list-table { font-size:13px; }
+#content > [data-panel=compose]:not([hidden]) { display:grid; grid-template-columns:minmax(0,1.5fr) minmax(270px,1fr); gap:14px; align-items:start; }
+.gm-compose-card,.gm-cart {
+    min-width:0; padding:16px; border:1px solid var(--border); border-radius:8px;
+    background:var(--surface); color:var(--text);
+}
+.gm-compose-card h2 { font-size:19px; margin:0 0 8px; }
+.gm-compose-card p.hint { font-size:13px; line-height:1.7; margin:0; }
+#gm-compose-line { display:flex; align-items:flex-end; flex-wrap:wrap; gap:10px; margin:18px 0; }
+#gm-compose-line label { display:grid; gap:6px; margin:0; font-size:13px; flex:1 1 120px; }
+#gm-compose-line label:nth-child(2) { max-width:100px; }
+#gm-compose-line :is(button,input) { width:100%; height:36px; }
+#gm-compose-line button { width:auto; }
+.gm-compose-choices { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(180px,100%),1fr)); gap:10px; margin:18px 0; }
+.arad-app .gm-compose-choices button { display:grid; align-content:start; gap:5px; text-align:left; padding:14px; background:var(--canvas); }
+.gm-compose-choices b { font-size:15px; color:var(--gm-link); }
+.gm-compose-choices span { font-size:13px; color:var(--text-muted); }
+.gm-cart { display:flex; flex-direction:column; min-height:0; padding:12px; gap:10px; font-size:14px; overflow:auto; }
+[data-panel=compose] .gm-cart { max-height:max(360px,100dvh - 144px); min-height:345px; }
+.gm-cart-head,.gm-cart-row { display:flex; align-items:center; gap:7px; }
+.gm-cart-head { justify-content:space-between; font-size:16px; }
+.arad-app .gm-cart :is(.gm-cart-head,.gm-cart-row) button { min-height:27px; min-width:26px; font-size:13px; padding:0 4px; background:none; color:var(--gm-link); }
+.gm-cart-target { border-radius:5px; background:var(--surface-raised); padding:8px; font-size:13px; overflow-wrap:anywhere; }
+.gm-cart-rows { flex:1; min-height:55px; overflow:auto; scrollbar-width:thin; }
+.gm-cart-row { min-height:46px; border-bottom:1px solid var(--border); }
+.gm-cart-row img { width:24px; height:24px; }
+.gm-cart-row span { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.gm-cart-row b { font:13px Consolas,monospace; }
+.gm-cart-note,.gm-cart-row small { color:var(--text-muted); font-size:12px; }
+.gm-cart.is-blocked :is(.gm-cart-target,.gm-cart-note) { color:var(--danger); }
+.gm-cart-total { font-weight:600; }
+.arad-app .gm-cart .gm-cart-review { min-height:36px; }
+/* 连续加清单的轻反馈不会压住任何按钮；未确认/失败仍用可交互的完整提示。 */
+.arad-app .gm-feedback.gm-inline-added {
+    pointer-events:none; inset:auto auto 16px 50%; transform:translateX(-50%); width:max-content;
+    max-width:min(70vw,430px); padding:4px 12px; border-radius:6px;
+}
+.gm-feedback.gm-inline-added .gm-feedback-actions { display:none; }
+.gm-feedback.gm-inline-added .gm-feedback-copy p { font-size:13px; margin:0; color:var(--text); }
+/* 装备弹窗内的失败原因已在 #mail-state 显示，上一笔回执不能挡住确认/重试。 */
+.arad-app:has(#mail-overlay:not(.hidden)) .gm-feedback { visibility:hidden; }
+#content .mail-table .mail-select-label {
+    display:inline-flex; align-items:center; margin:0; cursor:pointer; color:inherit; font:inherit; user-select:none;
+}
+#content .mail-filters { flex-wrap:wrap; }
+@container gm-catalog (min-width:835px) {
+    #content > [data-panel=stackables]:not([hidden]):has(.gm-cart:not([hidden])) {
+        grid-template-columns:minmax(0,1fr) clamp(216px,24%,320px);
+        grid-template-areas:"tools tools" "results cart" "paging cart"; column-gap:12px;
+    }
+    [data-panel=stackables] .gm-cart { grid-area:cart; }
+}
+@container gm-catalog (max-width:1060px) {
+    [data-panel=stackables]:has(.gm-cart:not([hidden])) .gm-stack-table :is(th,td):nth-child(2):not([colspan]) { display:none; }
+}
+@container gm-catalog (min-width:735px) and (max-width:960px) {
+    [data-panel=stackables]:not(:has(.gm-cart:not([hidden]))) .gm-stack-table :is(th,td):nth-child(2):not([colspan]) { display:table-cell; }
+}
+@container gm-catalog (max-width:834px) {
+    #content > [data-panel=stackables]:not([hidden]):has(.gm-cart:not([hidden])) {
+        grid-template-rows:auto minmax(162px,1fr) auto auto; grid-template-areas:"tools" "results" "paging" "cart";
+    }
+    [data-panel=stackables] .gm-cart { grid-area:cart; flex-direction:row; align-items:center; flex-wrap:wrap; padding:5px 8px; margin-top:8px; gap:6px; }
+    [data-panel=stackables] .gm-cart :is(.gm-cart-head,.gm-cart-rows,.gm-cart-note) { display:none; }
+    [data-panel=stackables] .gm-cart-target { padding:4px; flex:1; }
+    [data-panel=stackables] .gm-cart-total { font-size:13px; }
+}
+@container gm-catalog (max-width:540px) {
+    #content :is([data-panel=give],[data-panel=stackables]) .inventory-table-wrap { overflow-x:auto; }
+    #content .gm-stack-table { min-width:350px; }
+    #content .gm-stack-table :is(th,td) { padding-inline:3px; }
+    #content .gm-stack-table :is(th,td):nth-child(3):not([colspan]) { display:none; }
+    #content .gm-stack-table th:nth-child(5) { width:126px; }
+    #content .gm-stack-table td button { padding-inline:4px; }
+    #content .gm-stack-table td button + button { margin-left:3px; }
+    #content .gm-equipment-table { min-width:530px; }
+    #content .gm-stack-table th:nth-child(4) { width:76px; }
+}
+@media(max-width:1080px){ #content > [data-panel=compose]:not([hidden]) { grid-template-columns:1fr; } }
+@media(prefers-reduced-motion:reduce) { .arad-app * { transition:none !important; animation:none !important; } }

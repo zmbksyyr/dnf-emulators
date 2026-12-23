@@ -32,13 +32,23 @@
         return node;
     }
     function mark(host, node) {
-        host.querySelector(".gm-row.active")?.classList.remove("active");
+        const previous = host.querySelector(".gm-row.active");
+        previous?.classList.remove("active");
+        previous?.setAttribute("aria-pressed", "false");
         node.classList.add("active");
+        node.setAttribute("aria-pressed", "true");
     }
 
     const level = select("等级范围", [["", "全部等级"], ["1-49", "1–49 级"], ["50-84", "50–84 级"], ["85-94", "85–94 级"], ["95-99", "95–99 级"], ["100-", "100 级"]]);
-    const dungeonQuery = search("搜索副本名或编号", () => dungeons.reset());
-    level.onchange = () => dungeons.reset();
+    const dungeonQuery = search("搜索副本名或编号", filterDungeons);
+    level.onchange = filterDungeons;
+    function filterDungeons() {
+        dungeon = monster = monsterRows = null;
+        tabs.replaceChildren();
+        monsters.clear("先在左边选一个副本");
+        clearDrops("选择怪物后显示掉落物品和概率");
+        dungeons.reset();
+    }
     const left = column("副本", level);
     left.box.append(dungeonQuery);
     const dungeons = list(left.box, {
@@ -69,7 +79,9 @@
         async load(offset, limit) {
             if (!dungeon) return {total:0, items:[], empty:"先在左边选一个副本"};
             monsterRows ||= api(`drops/dungeons/${dungeon.id}/monsters?difficulty=${difficulty}`);
-            const reply = await monsterRows;
+            const current = monsterRows;
+            const reply = await current;
+            if (current !== monsterRows) return;
             if (!monster && reply.items.length) {
                 monster = reply.items[0];
                 openDrops();
@@ -104,7 +116,8 @@
     }
     async function openMonsters(keep) {
         const current = monsterRows = api(`drops/dungeons/${dungeon.id}/monsters?difficulty=${difficulty}`);
-        drops.clear("正在读取…");
+        monsters.clear("正在读取…");
+        clearDrops("选择怪物后显示掉落物品和概率");
         if (keep) {
             // 换难度后停在同一只怪物上。
             const reply = await current.catch(() => null);
@@ -121,13 +134,17 @@
     source.onchange = rarity.onchange = () => drops.reset();
     const right = column("掉落物品", dropQuery, source, rarity);
     const summary = el("p", "gm-drop-summary");
+    let dropSequence = 0;
     right.box.append(summary);
     const drops = list(right.box, {
         label:"掉落物品", rowHeight:52, empty:"这只怪物没有普通掉落。团本、深渊等的专属奖励另外结算，不在这里。",
         async load(offset, limit) {
             if (!monster) return {total:0, items:[], empty:"选择怪物后显示掉落物品和概率"};
+            const request = ++dropSequence;
             const reply = await api(`drops/dungeons/${dungeon.id}/items?` + new URLSearchParams({difficulty, code:monster.code,
                 level:monster.level, type:monster.type, q:dropQuery.value, source:source.value, rarity:rarity.value, offset, limit}));
+            // 分页器只保护行内容，异步返回的来源、概率也必须对应当前怪物。
+            if (request !== dropSequence) return;
             const chosen = source.value;
             source.replaceChildren(new Option("全部来源", ""), ...reply.sources.map(name => new Option(name, name)));
             if (chosen && !reply.sources.includes(chosen)) source.append(new Option(chosen, chosen));
@@ -146,8 +163,16 @@
             return node;
         }
     });
+    function clearDrops(text) {
+        ++dropSequence;
+        drops.clear(text);
+        right.heading.textContent = "掉落物品";
+        source.replaceChildren(new Option("全部来源", ""));
+        summary.textContent = "";
+        summary.title = "";
+    }
     function openDrops() {
-        source.value = "";
+        clearDrops("正在读取…");
         right.heading.textContent = monster.name + " 的掉落";
         drops.reset();
     }

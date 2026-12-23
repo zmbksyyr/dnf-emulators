@@ -126,7 +126,11 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
             });
             web.UseDefaultFiles();
             web.UseStaticFiles();
-            if(NativeEditing)GmNativeCatalog.Load(root);
+            if(NativeEditing)
+            {
+                GmNativeCatalog.Load(root,WardrobeResources);
+                GmPvfEquipmentOptions.Bind(WardrobeResources);
+            }
             Map(web);
             await web.StartAsync(cancellationToken);
             app=web;
@@ -168,12 +172,17 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
         {
             name="DNF100CN GM",version="1.0",configured=true,launcherManaged=true,gmApi="ready",
             message=!authorized?AuthorizationMessage:!databaseAvailable?"玩家数据库尚未就绪。":"",
-            serverRunning=true,databaseAvailable,onlineMailReady=ready,onlineAdminReady=ready,nativeEditing
+            serverRunning=true,databaseAvailable,onlineMailReady=ready,onlineAdminReady=ready,nativeEditing,
+            offlineProgression=nativeEditing&&ready
         });
     }
 
     private void Map(WebApplication web)
     {
+        var inventorySkin = new Lazy<string>(() => GmInventorySkin.Build(icons));
+        web.MapGet("/client-inventory.css",()=>Results.Text(inventorySkin.Value,"text/css"));
+        web.MapGet("/api/local-assets/skin",()=>JsonResult(GmInventorySkin.Frames));
+        web.MapGet("/api/local-assets",(HttpContext context,CancellationToken _)=>LocalAssetIcons(context));
         web.MapGet("/api/status",()=>WebStatus(File.Exists(database),operators.LocalGmEnabled,NativeEditing));
         web.MapGet("/api/setup",()=>JsonResult(new {configured=true,launcherManaged=true}));
         web.MapPost("/api/setup",()=>Error("GM 连接由 S9A1 启动器管理。",409));
@@ -1379,9 +1388,15 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
                     ProgressionOperation(request,"level"),"网页 GM 调整等级"),token);
                 return LevelResult(reply);
             }
-            ulong target=checked((ulong)desired);
-            var experienceReply=await operators.GrantExperienceAsync(row.Account,(ushort)id,target,
-                ProgressionOperation(request,"exp"),"网页 GM 调整经验",token);
+            if(desired>9_007_199_254_740_991L)return Error("目标经验超过网页可精确表示的整数范围。");
+            var experience=new LocalGmExperienceGrantCommand(row.Account,checked((ushort)id),(ulong)desired,
+                ProgressionOperation(request,"exp"),"网页 GM 调整经验");
+            var experienceReply=NativeEditing&&!operators.IsCharacterOnline(row.Account,experience.Character)
+                ?await operators.GrantOfflineExperienceAsync(experience,token)
+                :await operators.GrantExperienceAsync(row.Account,experience.Character,experience.Experience,
+                    experience.OperationId,experience.Reason,token);
+            if(experienceReply.Reason=="Experience target is below the current level minimum")
+                return Error("目标经验低于当前等级所需的最低累计经验。若要降级，请使用调整等级。",409);
             return ProgressionResult(experienceReply,"角色经验",$"角色经验已调整为 {experienceReply.Experience}（Lv.{experienceReply.Level}）。");
         }
         catch(Exception error) when(error is InvalidDataException or IOException or OverflowException or InvalidOperationException)
@@ -1481,7 +1496,10 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
         {
             if(Text(body.Value,"revision")!=row.Revision.ToString(CultureInfo.InvariantCulture))
                 return Error("角色数据已变化，请关闭弹窗并重新查看当前技能页。",409);
-            var reply=await operators.ResetSkillsAsync(row.Account,(ushort)id,row.Revision,token);
+            ushort character=checked((ushort)id);
+            var reply=NativeEditing&&!operators.IsCharacterOnline(row.Account,character)
+                ?await operators.ResetOfflineSkillsAsync(new(row.Account,character,row.Revision),token)
+                :await operators.ResetSkillsAsync(row.Account,character,row.Revision,token);
             if(reply.Status=="Unchanged")return JsonResult(new {message="当前技能页没有可返还的点数，技能未变化。"});
             if(reply.Status=="SkillsReset")
                 return JsonResult(new {message="当前启用技能页已重置，返还对应 SP/TP；另一技能页保留。"});

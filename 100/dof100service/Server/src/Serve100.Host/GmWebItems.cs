@@ -48,7 +48,8 @@ public sealed partial class GmWebService
             var item=entries[i]!.AsObject();
             int list=(int)item["list"]!,slot=(int)item["slot"]!;
             var row=rows.GetValueOrDefault((list,slot));
-            if(missing&&row?.Kind is not (LocalItemKind.Equipment or LocalItemKind.Weapon))
+            bool hasSaved=missing||item["savedOptions"]!=null;
+            if(hasSaved&&row?.Kind is not (LocalItemKind.Equipment or LocalItemKind.Weapon))
             {
                 entries.RemoveAt(i);
                 continue;
@@ -58,7 +59,7 @@ public sealed partial class GmWebService
             if(row==null||row.Template!=template||!guards.TryGetValue((list,slot,template),out var guard)
                 ||guard!=null||row.Attributes.Locked||row.Attributes.ExpiresAt is {} end&&end<=DateTimeOffset.UtcNow.ToUnixTimeSeconds())
                 item["locked"]=true;
-            if(missing&&row!=null)
+            if(hasSaved&&row!=null)
             {
                 var saved=item["savedOptions"]!;
                 saved["amplificationValue"]=row.Attributes.AmplificationValue;
@@ -89,11 +90,16 @@ public sealed partial class GmWebService
         using var account=Command(db,tx,"SELECT asset_revision FROM s9a1_local_entry_accounts WHERE account=@p0",who.Account);
         string accountRevision=Convert.ToString(account.ExecuteScalar(),CultureInfo.InvariantCulture)!;
         string revision=row.Revision.ToString(CultureInfo.InvariantCulture);
-        var guards=SqliteStateStore.NativeGmSlots(db,tx,who.Cid);
+        var locks=new HashSet<(int List,int Slot,long Template)>();
+        var guards=SqliteStateStore.NativeGmSlots(db,tx,who.Cid,locks);
+        using var profile=JsonDocument.Parse(row.Gameplay);
+        var assets=TryGet(profile.RootElement,"SpecialAssets",out var special)?special.Deserialize<LocalSpecialAssetsState>():null;
+        var bagCapacity=32+Convert.ToInt32(Scalar(db,tx,"SELECT bag_expansion FROM s9a1_local_entry_characters WHERE id=@p0",row.Id),CultureInfo.InvariantCulture);
+        var avatarCapacity=120+(assets?.AvatarExpansion??0);
         var result=new List<object>
         {
             new {itemId=0L,name="金币",listType=0,slot=0L,count=row.Gold,category="金币",quality=0,durability=0,
-                instance="",revision,accountRevision,equipment=false,deletable=false,manageable=false,refusal=state}
+                instance="",revision,accountRevision,bagCapacity,avatarCapacity,wornManagement=true,equipment=false,deletable=false,manageable=false,refusal=state}
         };
         void Add(string instance,long itemId,int listType,int slot,long count,string kind,string category,
             LocalItemAttributes a,long maxDurability,long stackLimit,bool sealedTemplate,LocalSpecialAsset? special=null,
@@ -104,19 +110,20 @@ public sealed partial class GmWebService
             if(listType==44)issue="请通过活动管理收集栏。";
             if(issue==null&&special==null&&!shared)
                 issue=guards.TryGetValue((listType,slot,itemId),out var value)?value:"存档格位已变化，请刷新。";
-            if(a.Locked||a.ExpiresAt is {} end&&end<=DateTimeOffset.UtcNow.ToUnixTimeSeconds())
-                issue="物品已锁定或已过期。";
+            bool locked=a.Locked||!shared&&special==null&&locks.Contains((listType,slot,itemId));
+            bool expired=a.ExpiresAt is {} end&&end<=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            if(locked&&special!=null)issue??="专用物品锁定中。";
             bool ordinaryGear=kind is "Equipment" or "Weapon";
             bool editable=issue==null;
             result.Add(new
             {
                 itemId,name="",listType,slot,count,category,firstBagSlot,quality=0,a.Durability,instance,instanceId=instance,kind,
                 revision,accountRevision,shared,manageable=editable,onlineEditable=editable,
-                equipment=listType==3,deletable=editable&&listType==0&&!shared,refusal=issue,
+                equipment=listType==3,deletable=editable&&!locked&&!expired&&listType==0&&!shared,refusal=issue,
                 upgradeLevel=a.Reinforcement,forgingLevel=a.Forge,canForge=kind=="Weapon",
-                upgradeEditable=editable&&ordinaryGear&&listType is 0 or 3&&!a.InitialAmplification&&a.AmplificationType==0,
+                upgradeEditable=editable&&!locked&&!expired&&ordinaryGear&&listType is 0 or 3&&!a.InitialAmplification&&a.AmplificationType==0,
                 a.QualitySeed,maxDurability,stackLimit,a.AmplificationType,a.AmplificationValue,a.Enchantment,a.Binding,a.ExpiresAt,
-                canSeal=sealedTemplate&&listType!=3,locked=a.Locked,
+                canSeal=sealedTemplate&&listType!=3,locked,expired,unlockable=editable&&locked&&special==null,
                 growth=new {upgrade=a.Reinforcement,forge=a.Forge,amplifyType=a.AmplificationType,
                     amplifyValue=a.AmplificationValue,enchant=a.Enchantment},
                 petName=special?.Pet?.Name,satiety=special?.Pet?.Satiety,petLevel=special?.Pet?.Level,
@@ -163,8 +170,7 @@ public sealed partial class GmWebService
                 }
             }
         }
-        using var profile=JsonDocument.Parse(row.Gameplay);
-        if(TryGet(profile.RootElement,"SpecialAssets",out var special)&&special.Deserialize<LocalSpecialAssetsState>() is {} assets)
+        if(assets!=null)
             foreach(var item in assets.Items.OrderBy(x=>x.Location).ThenBy(x=>x.Slot))
                 Add(item.InstanceId.ToString("N"),item.Template.TemplateId,item.Location,item.Slot,1,item.Template.Kind.ToString(),
                     item.Location==3?"穿戴":item.Avatar!=null?"时装":"宠物",item.Attributes,item.Template.MaximumDurability,

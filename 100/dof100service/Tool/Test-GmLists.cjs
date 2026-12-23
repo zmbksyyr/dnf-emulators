@@ -48,9 +48,34 @@ async function check(browser){
     await page.goto("http://127.0.0.1/");
     await page.waitForFunction(()=>window.DNF100GMContext?.getCharacter()?.id===7);
 
-    // 邮件：跨页全选、整行点选、未领取的明确提示、一次请求提交整批。
+    // 离线可选中，但仅在线可提交；同一角色刷新只保留原来选择中仍然有效的 ID。
+    const onlineMails=mails;
+    mails=Array.from({length:70},(_,i)=>mail(i+1,{deleted:i>=12,deletable:false,refusal:"请返回普通城镇"}));
+    role.online=false;
     await click('.tool-navigation [data-tab="mail"]');
+    await page.waitForFunction(()=>document.querySelector("#mail-total-count").textContent==="12");
+    await click(".mail-select-label");
+    assert.match(await loc("#mail-selection").textContent(),/已选 12 封/);
+    assert.equal(await loc("#mail-delete-selected").isDisabled(),true);
+    await click('[data-mail-filter="deleted"]');
+    assert.match(await loc("#mail-selection").textContent(),/共 58 封/);
+    assert.equal(await loc("#mail-select-all").isDisabled(),true);
+    await click('[data-mail-filter="all"]');
+    mails=Array.from({length:70},(_,i)=>mail(i+1,{deletable:false,refusal:"请返回普通城镇"}));
+    await click("#mail-refresh");
+    await page.waitForFunction(()=>document.querySelector("#mail-total-count").textContent==="70");
+    await click("#mail-select-all");
+    await click("#mail-next");
+    assert.match(await loc("#mail-selection").textContent(),/已选 70 封/);
+    assert.equal(await loc("#mail-records input:not(:checked)").count(),0);
+    assert.equal(writes.length,0);
+    role.online=true;
+    mails=onlineMails;
+    await click("#mail-refresh");
     await page.waitForFunction(()=>document.querySelector("#mail-total-count").textContent==="32");
+    assert.match(await loc("#mail-selection").textContent(),/已选 31 封/);
+    assert.equal(await loc("#mail-delete-selected").isEnabled(),true);
+    // 邮件：跨页全选、整行点选、未领取的明确提示、一次请求提交整批。
     await page.waitForFunction(()=>!document.querySelector("#mail-select-all").disabled);
     await click('[data-mail-filter="pending"]');
     assert.equal(await loc("#mail-records input:enabled").count()>0,true);

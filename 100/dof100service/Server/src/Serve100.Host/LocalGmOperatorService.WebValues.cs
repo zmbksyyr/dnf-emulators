@@ -50,6 +50,20 @@ public sealed partial class LocalGmOperatorService
         return ProgressionReply(read,intent.OperationId,true) with {Status=first.Status};
     }
 
+    internal async Task<LocalGmProgressionReply> GrantOfflineExperienceAsync(LocalGmExperienceGrantCommand intent,CancellationToken token)
+    {
+        var (first,read)=await RunWebValueAsync(intent.Account,intent.Character,intent,token);
+        if(first.Result==LocalGmStatus.Unchanged)return ProgressionReply(first,intent.OperationId,false);
+        return read is null?new(first.Status,intent.OperationId,first.Reason)
+            :ProgressionReply(read,intent.OperationId,true) with {Status=first.Status};
+    }
+
+    internal async Task<LocalGmOperatorReply> ResetOfflineSkillsAsync(LocalGmResetSkillsCommand intent,CancellationToken token)
+    {
+        var (first,_)=await RunWebValueAsync(intent.Account,intent.Character,intent,token);
+        return new(first.Result==LocalGmStatus.Granted?"SkillsReset":first.Status,Guid.Empty,first.Reason);
+    }
+
     private async Task<(LocalGmOutcome First,LocalGmOutcome? Read)> RunWebValueAsync(
         string account,ushort character,SessionCommand intent,CancellationToken token)
     {
@@ -70,6 +84,8 @@ public sealed partial class LocalGmOperatorService
             selected=current.Selected?.Id==character;
         }
         if(owner is null&&webExecutor is null)return (Failure(LocalGmStatus.Rejected,"离线 GM 尚未启用。"),null);
+        if(selected&&intent is LocalGmResetSkillsCommand or LocalGmExperienceGrantCommand)
+            return (Failure(LocalGmStatus.LeaseLost,"角色刚刚上线，请刷新后重试。"),null);
 
         // Only the registered owner can publish changes to a live account. The short-lived
         // worker never logs in or registers; the store must fence a concurrent login.
@@ -90,6 +106,8 @@ public sealed partial class LocalGmOperatorService
         {
             var priorLevel=selected&&intent is LocalGmLevelGrantCommand?target.Snapshot.Get<LocalAccountSnapshot>()?.Selected?.Level:null;
             var first=await Submit();
+            // A skill reset is guarded by the original character revision, not a replay receipt.
+            if(intent is LocalGmResetSkillsCommand)return (first,null);
             if(first.Result is not (LocalGmStatus.Granted or LocalGmStatus.Replay))return (first,null);
             // Keep both owner and intent pinned: never reroute a readback after a switch.
             var read=await Submit();
