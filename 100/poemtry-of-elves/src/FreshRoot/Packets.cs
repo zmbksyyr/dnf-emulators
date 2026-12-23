@@ -10881,8 +10881,12 @@ public static partial class Packets
             PutU8(list, CharStore.GetGrowType(charRow));
 			PutU8(list, (byte)charRow.Level);
 			PutZ(list, 2);
+			// 选择角色界面也要显示克隆装扮复制到的外观，否则这里下发的是无外观的克隆件本身。
+			var rosterLooks = AvatarLooks.Resolve(charRow).ToDictionary(x => x.Slot, x => (long)x.Visual);
 			(byte, uint)[] array = (from e in CharStore.GetEquipment(charRow)
-				select ((byte)CharStore.ActorSlotForEquipSlot(e.EquipSlot), ItemId: e.ItemId) into e
+				let avatarSlot = CharStore.AvatarWornSlot(e.ItemId)
+				select ((byte)CharStore.ActorSlotForEquipSlot(e.EquipSlot),
+					ItemId: avatarSlot >= 0 && rosterLooks.TryGetValue(avatarSlot, out var visual) ? (uint)visual : e.ItemId) into e
 				orderby e.Item1
 				select e).ToArray();
 			PutU8(list, (byte)array.Length);
