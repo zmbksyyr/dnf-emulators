@@ -23,6 +23,8 @@ public sealed partial class GameServer
     private async Task ProjectGrowthCapsuleAsync(Stream stream, GameSession s, long itemId)
     {
         int target = GrowthCapsules.TargetLevel(itemId);
+        var autoRow = _store.RestoreAutomaticAwakening(s.Selected, DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+        if (autoRow != null && !ReferenceEquals(autoRow, s.Selected)) ApplyTicketRow(s, autoRow);
         ulong exp = CharStore.GetExp(s.Selected);
         await SendAsync(stream, s, 0, 37, Packets.ExpBody((byte)target, exp, (ushort)AvailableSp(s, target), (ushort)AvailableTp(s)), "use-capsule-exp37");
         await SendAsync(stream, s, 0, 2, UserInfo637For(s, 2), "use-capsule-state2");

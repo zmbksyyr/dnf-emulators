@@ -774,7 +774,7 @@ public sealed partial class GameServer
         if(!IsDuelChannel(s)&&s.Selected!=null){var fixedSkillRow=_store.NormalizeSkillQuestDiscount(s.Selected);if(fixedSkillRow!=null){s.Selected=fixedSkillRow;int fixedSkillIndex=s.Roster.FindIndex(c=>c.Id==fixedSkillRow.Id);if(fixedSkillIndex>=0)s.Roster[fixedSkillIndex]=fixedSkillRow;}}
         if(IsDuelChannel(s)&&s.Selected!=null){var duelSkillRow=_store.NormalizeDuelSkillQuestDiscount(s.Selected);if(duelSkillRow!=null){s.Selected=duelSkillRow;int duelSkillIndex=s.Roster.FindIndex(c=>c.Id==duelSkillRow.Id);if(duelSkillIndex>=0)s.Roster[duelSkillIndex]=duelSkillRow;}}
         // 达人契约过期回收超上限技能并退 SP/TP（110 LocalSkillMasterRules.Expire，选角/登录时执行）。
-        if(s.Selected!=null&&s.Account!=null&&!IsDuelChannel(s)){var exRow=_store.ExpireSkillMaster(s.Selected,DateTimeOffset.UtcNow.ToUnixTimeSeconds());if(exRow!=null&&!ReferenceEquals(exRow,s.Selected)){ApplyTicketRow(s,exRow);_log.Write($"DIAG skill-master-expired-select char={s.Selected.Id} sp={CharStore.GetSpSpent(s.Selected)}");}}
+        if(s.Selected!=null&&s.Account!=null&&!IsDuelChannel(s)){long selectNow=DateTimeOffset.UtcNow.ToUnixTimeSeconds();var exRow=_store.ExpireSkillMaster(s.Selected,selectNow);if(exRow!=null&&!ReferenceEquals(exRow,s.Selected)){ApplyTicketRow(s,exRow);_log.Write($"DIAG skill-master-expired-select char={s.Selected.Id} sp={CharStore.GetSpSpent(s.Selected)}");}var autoRow=_store.RestoreAutomaticAwakening(s.Selected,selectNow);if(autoRow!=null&&!ReferenceEquals(autoRow,s.Selected)){ApplyTicketRow(s,autoRow);_log.Write($"DIAG awakening-auto-level-select char={s.Selected.Id}");}}
         await RefreshDailyFatigueAsync(stream,s);
 		// Client clears EventMgr+0x38 (0x0325B78B -> 0x033B3C30) on channel switch and skips op8,
 		// so re-publish Noti 108 on every op4 to keep raid channels (414/462/482/2449) & events active.
@@ -4154,6 +4154,9 @@ public sealed partial class GameServer
                 s.DimensionEntry=(s.Selected.Id,s.DungeonId,stageNeo,CharStore.DimensionDay(),s.DungeonEnteredAt.UtcTicks);
             EnterStoryParty(s);
 			s.Op31Sent = false;
+            // 进副本加载完成后重推一次 Buff强化全量（N1361），否则客户端只收到 N1360 行表，
+            // Buff强化技能等级按未完整恢复计算，城镇 Lv20 / 地下城 Lv16 不一致。
+            s.SkillSwitchPushed = false;
             s.SpecialPeerActorsInitialized=false;
             s.OzmaRoomTransition=false;
             s.ThroneVisibleActors.Clear();

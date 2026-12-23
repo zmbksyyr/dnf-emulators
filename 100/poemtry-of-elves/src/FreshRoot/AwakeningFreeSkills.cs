@@ -23,7 +23,7 @@ public static class AwakeningFreeSkills
         return rules.GroupBy(r => r.Job).ToDictionary(g => g.Key, g => g.ToArray());
     });
 
-    public static IEnumerable<KeyValuePair<int, int>> Floors(CharRow row)
+    public static IEnumerable<KeyValuePair<int, int>> Floors(CharRow row, int? learningLevel = null)
     {
         if (!Rules.Value.TryGetValue(row.Job, out var rules)) yield break;
         var completed = CharStore.GetCompletedQuests(row).ToHashSet();
@@ -35,16 +35,16 @@ public static class AwakeningFreeSkills
             if (profile == null || !profile.Selectable.Contains(rule.Skill)) continue;
             var def = SkillBranches.Get(row.Job, rule.Skill, grow);
             if (def == null || def.UsesTp) continue;
-            int rank = SkillCatalog.Cap(def, row.Level);
+            int rank = SkillCatalog.Cap(def, learningLevel ?? row.Level);
             if (rank > 0) yield return new(rule.Skill, rank);
         }
     }
 
     public static Dictionary<int, (int Level, int Slot)> Apply(CharRow row,
-        Dictionary<int, (int Level, int Slot)> skills)
+        Dictionary<int, (int Level, int Slot)> skills, int? learningLevel = null)
     {
         var used = skills.Values.Select(s => s.Slot).ToHashSet();
-        foreach (var floor in Floors(row))
+        foreach (var floor in Floors(row, learningLevel))
         {
             bool exists = skills.TryGetValue(floor.Key, out var saved);
             if (exists && saved.Level >= floor.Value) continue;
