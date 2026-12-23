@@ -14,7 +14,7 @@ public sealed partial class SqliteStateStore
     {
         if(_playersRoot==null)throw new InvalidDataException("此功能需要 players.sqlite3。");
         await InitializePlayersAsync(token);
-        using var db=NewStoreConnection();
+        using var db=NewSeparateConnection();
         await db.OpenAsync(token);
         using var tx=await db.BeginWriteAsync(token);
         if(account!=null&&new Db(db,tx).Value("""
@@ -34,7 +34,7 @@ public sealed partial class SqliteStateStore
         SqliteConnection? db=null;SqliteTransaction? tx=null;
         try
         {
-            db=await OpenAssetsDatabase(token);
+            db=await OpenAssetsDatabase(token,separate:true);
             tx=await db.BeginWriteAsync(token);
             var before=await ReadLocalSnapshot(db,tx,token);
             if(expected.Selected is null)Fence(before,expected);else FenceAssets(before,expected);

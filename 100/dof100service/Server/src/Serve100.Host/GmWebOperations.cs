@@ -41,7 +41,15 @@ public sealed partial class GmWebService
         }));
         web.MapGet("/api/clears/settings",()=>Guard(()=>JsonResult(Operations.ClearSettings())));
         web.MapPost("/api/clears/settings",(HttpContext context,CancellationToken token)=>GuardAsync(()=>SaveClearSettings(context,token)));
+        web.MapGet("/api/assist",()=>Guard(()=>JsonResult(new {enabled=Operations.AssistEnabled()})));
+        web.MapPost("/api/assist",(HttpContext context,CancellationToken token)=>GuardAsync(()=>SaveAssist(context,token)));
         web.MapPost("/api/clears/delete",(HttpContext context,CancellationToken token)=>GuardAsync(()=>DeleteClears(context,token)));
+    }
+    private async Task<IResult> SaveAssist(HttpContext context,CancellationToken token)
+    {
+        if(await ReadJsonAsync(context,token) is not {ValueKind:JsonValueKind.Object} body)return Error("请求正文无效。");
+        bool enabled=Flag(body,"enabled");Operations.SaveAssistEnabled(enabled);
+        return JsonResult(new {enabled,message=enabled?"内辅已打开，立即生效。":"内辅已关闭，立即生效。"});
     }
     private GmOperationsStore Operations=>operators.Operations??throw new InvalidDataException("服务端没有启用这项功能。");
     private static int Offset(HttpContext context)=>Math.Max(0,ParseInt(context.Request.Query["offset"],0));

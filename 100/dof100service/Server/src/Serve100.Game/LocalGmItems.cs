@@ -4,7 +4,7 @@ using System.Text.Json.Serialization;
 
 namespace Serve100.Game;
 
-public enum LocalGmItemAction { Upgrade, Delete, Clear, Options }
+public enum LocalGmItemAction { Upgrade, Delete, Clear, Options, Manage }
 public sealed record LocalGmItemTarget(byte List,ushort Slot,uint Template,Guid InstanceId);
 public sealed record LocalGmEquipmentOptions(byte Option,uint Material,ushort Grades,ImmutableArray<uint> KnownMaterials);
 public sealed record LocalGmItemCommand(string Account,ushort Character,Guid OperationId,long Revision,
@@ -12,6 +12,8 @@ public sealed record LocalGmItemCommand(string Account,ushort Character,Guid Ope
     LocalGmEquipmentOptions? Options=null) : SessionCommand
 {
     [JsonIgnore] public string Key=>$"gm-items:{OperationId:N}";
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public LocalGmInventoryEdit? Edit {get;init;}
+    [JsonIgnore] public Action<System.Data.Common.DbConnection,System.Data.Common.DbTransaction>? SavePrevious {get;init;}
 }
 
 public static class LocalGmItemRules
@@ -21,11 +23,20 @@ public static class LocalGmItemRules
         =>account.Phase==LocalEntryPhase.TownReady&&!LocalSkillBuilds.IsDuel(snapshot.Get<LocalChannelState>())
             &&LocalAssetsRules.CanMove(account,snapshot.Get<LocalDungeonState>(),snapshot.Get<LocalTownRecovery>());
 
-    private static LocalAssetsSnapshot Plan(LocalAccountSnapshot account,LocalAssetsSnapshot before,LocalGmItemCommand op)
+    private static LocalAssetsSnapshot Plan(LocalAccountSnapshot account,LocalAssetsSnapshot before,LocalGmItemCommand op,
+        out LocalCharacter character)
     {
         if(!before.Current(account)||op.Account!=account.Account||op.Character!=before.CharacterId
             ||account.Selected is not {Gameplay.Initialized:true})throw new LocalEntryLeaseException();
         if(op.Revision!=before.Revision)throw new InvalidDataException("gm_revision_changed");
+        character=account.Selected;
+        if(op.Action==LocalGmItemAction.Manage)
+        {
+            var managed=LocalGmInventory.Plan(account,before,op,out character);
+            if(ReferenceEquals(managed,before))return before;
+            var stamp=new LocalRewardReceipt(op.Key,Input(op),op.Action.ToString());
+            return managed with {Receipts=before.Receipts.Add(op.Key,stamp)};
+        }
         if(op.OperationId==Guid.Empty||op.Items.IsDefaultOrEmpty||op.Items.Length>500
             ||op.Action!=LocalGmItemAction.Clear&&op.Items.Length!=1||!Enum.IsDefined(op.Action)
             ||op.Action!=LocalGmItemAction.Upgrade&&(op.Upgrade!=0||op.Forge!=0)
@@ -72,11 +83,13 @@ public static class LocalGmItemRules
     }
 
     public static void Validate(LocalGmWebTarget? target,LocalAccountSnapshot account,LocalAssetsSnapshot before,
-        LocalAssetsSnapshot next,LocalGmItemCommand op)
+        LocalAssetsSnapshot next,LocalGmItemCommand op,LocalCharacter proposed)
     {
         if(target!=null&&(target.Owner!=account.OwnerGuid||target.Character!=op.Character)
             ||before.Receipts.ContainsKey(op.Key))throw new LocalEntryLeaseException();
-        var expected=Plan(account,before,op);
+        var expected=Plan(account,before,op,out var character);
+        if(!LocalSpecialAssetsRules.SameState(character.Gameplay.SpecialAssets,proposed.Gameplay.SpecialAssets))
+            throw new InvalidDataException("时装或宠物变动与请求不一致。");
         if(ReferenceEquals(expected,before)||expected.Revision!=next.Revision||expected.LastMove!=next.LastMove
             ||!LocalItemRules.SameAssets(expected,next))throw new InvalidDataException("物品变动与请求不一致。");
     }
@@ -120,12 +133,12 @@ public static class LocalGmItemRules
                     return Result(LocalGmStatus.Rejected,"同一个请求编号不能用于其他物品操作。");
                 return Result(LocalGmStatus.Replay);
             }
-            var next=Plan(account,assets,op);
+            var next=Plan(account,assets,op,out var character);
             if(ReferenceEquals(next,assets))return Result(LocalGmStatus.Unchanged);
-            var write=await store.PrepareWebItemsAsync(target,account,assets,next,op,token);
+            var write=await store.PrepareWebItemsAsync(target,account,assets,character,next,op,token);
             try
             {
-                LocalPreparedGameplayProof.Validate(write,account,assets,account.Selected!,next);
+                LocalPreparedGameplayProof.Validate(write,account,assets,character,next);
                 var success=new CommandEffect("LocalGmItems",new LocalGmOutcome(LocalGmStatus.Granted,
                     write.ProposedAccount,write.ProposedAssets,Apply:target==null));
                 return new("LocalGmItems",Prepared:new LocalDungeonPreparedEffect(write,success,Result(LocalGmStatus.PersistenceFailure)));

@@ -158,7 +158,7 @@ public static class Program
             {
                 var carry=gameplay.LocalAccountEnabled?sp.GetRequiredService<LocalPlayerMailPolicy>():null;
                 return Path.GetFileName(database).Equals("players.sqlite3",StringComparison.OrdinalIgnoreCase)
-                    ?SqliteStateStore.OpenPlayers(database,root,carry):new SqliteStateStore(database,carry);
+                    ?SqliteStateStore.OpenPlayers(database,root,carry,reuseConnections:true):new SqliteStateStore(database,carry);
             });
             builder.Services.AddSingleton<IStateStore>(sp=>sp.GetRequiredService<SqliteStateStore>());
             if(gameplay.LocalAccountEnabled)
@@ -385,6 +385,15 @@ public static class Program
                  wisdomEquipment:gameplay.ClientDelegatedCombatEnabled?sp.GetRequiredService<LocalWisdomEquipmentCatalog>():null,
                  tutorials:gameplay.LocalAccountEnabled?sp.GetRequiredService<LocalTutorialCatalog>():null));
             if(gameplay.LocalAccountEnabled)builder.Services.AddSingleton<IHostedService>(sp=>sp.GetRequiredService<LocalGmOperatorService>());
+            if(gameplay.LocalAccountEnabled)
+                builder.Services.AddSingleton<IHostedService>(sp=>
+                {
+                    var operators=sp.GetRequiredService<LocalGmOperatorService>();var equipment=sp.GetRequiredService<LocalEquipmentCraftCatalog>();
+                    return new LocalShortcutService(()=>operators.Sessions,session=>sp.GetRequiredService<TcpServer>().GameRoute(session),
+                        opcode=>sp.GetRequiredService<TcpServer>().GameHandler(opcode),sp.GetRequiredService<ILocalCommerceCatalog>(),
+                        template=>equipment.FindEquipment(template)?.Rarity,sp.GetRequiredService<ILogger<LocalShortcutService>>(),
+                        ()=>operators.Operations?.AssistEnabled()??true);
+                });
             if(gmWeb && gameplay.LocalAccountEnabled)
                 builder.Services.AddSingleton<IHostedService>(sp=>new GmWebService(root,pvf,effective.ClientProfilePath,database,
                     sp.GetRequiredService<LocalGmOperatorService>(),sp.GetRequiredService<LocalPvfItemTemplates>(),
@@ -392,9 +401,10 @@ public static class Program
                     sp.GetRequiredService<ILogger<GmWebService>>(),sp.GetRequiredService<SqliteStateStore>(),
                     sp.GetRequiredService<LocalSkillCatalog>(),sp.GetRequiredService<ILocalProgressionCatalog>(),
                     string.IsNullOrWhiteSpace(gameplay.ClientDirectory)?null:Path.GetFullPath(gameplay.ClientDirectory,root),
-                    sp.GetService<ILocalFateCatalog>()){AdventureRules=sp.GetRequiredService<AdventureResources>().Rules,
+                    sp.GetService<ILocalFateCatalog>()){LoginAccounts=sp.GetService<RemoteAccounts>(),AdventureRules=sp.GetRequiredService<AdventureResources>().Rules,
                         Dungeons=(LocalDungeonCatalog)sp.GetRequiredService<ILocalDungeonCatalog>(),Drops=sp.GetService<LocalDungeonDropCatalog>(),
                         SpecialLimit=dungeon=>sp.GetService<ILocalDungeonSpecialRewardCatalog>()?.DailyLimit(dungeon)??0,
+                        WardrobeResources=sp.GetRequiredService<PvfResourceProvider>(),
                         WorldDrops=sp.GetService<LocalAwakeningMaterialDropCatalog>()});
             var host=builder.Build();Exception? primaryFailure=null;
             try
@@ -408,8 +418,8 @@ public static class Program
                 _=host.Services.GetServices<IHostedService>().ToArray();
                 log.LogInformation("StartupPhase Phase={Phase} Milliseconds={Milliseconds}","ServiceConstruction",Math.Round(servicesClock.Elapsed.TotalMilliseconds,2));
                 var loading=host.Services.GetRequiredService<PvfResourceProvider>().StartupMilliseconds;
-                log.LogInformation("StartupResourceOpen ArchiveMilliseconds={ArchiveMilliseconds} ParsedCacheMilliseconds={ParsedCacheMilliseconds} TextCacheMilliseconds={TextCacheMilliseconds} Parallel=true",
-                    Math.Round(loading.Archive,2),Math.Round(loading.ParsedCache,2),Math.Round(loading.TextCache,2));
+                log.LogInformation("StartupResourceOpen ArchiveMilliseconds={ArchiveMilliseconds} ParsedCacheMilliseconds={ParsedCacheMilliseconds} TextCacheMilliseconds={TextCacheMilliseconds} PreparedEntries={PreparedEntries} Parallel=true",
+                    Math.Round(loading.Archive,2),Math.Round(loading.ParsedCache,2),Math.Round(loading.TextCache,2),host.Services.GetRequiredService<PvfResourceProvider>().PreparationCacheInfo.Entries);
                 if(File.Exists(database))LocalPlayPolicy.Current=LocalPlayPolicyStore.Load(database);
                 await host.StartAsync();
                 if(gameplay.LocalAccountEnabled)
@@ -802,6 +812,8 @@ internal sealed class FoundationService(TcpServer server,IStateStore store,IReso
             // These independent owners only share immutable PVF reads. Commerce does not
             // publish into itemTemplates; its registration stays after this join.
             // Await all on failure too, before host/provider disposal can begin.
+            // Fate reads only its own activity resources; the world job joins it where its result is needed.
+            var fateTask=Task.Run(()=>fate?.Prepare()??0,cancellationToken);
             (int Dungeon,int Fate,int Exchange,int Boxes) PrepareWorld()
             {
                 if(oculus is not null)
@@ -828,7 +840,7 @@ internal sealed class FoundationService(TcpServer server,IStateStore store,IReso
                         log.LogWarning("LocalMainlineMazeUnavailable Dungeon={Dungeon} Maze={Maze} Reason={Reason}",issue.Dungeon,issue.Maze,issue.Reason);
                 }
                 Phase("DungeonDefinitions");
-                int fateLayouts=fate?.Prepare()??0;
+                int fateLayouts=fateTask.GetAwaiter().GetResult();
                 int fateExchangeCount=Optional("FateExchange",()=>fateExchange?.Prepare(fate?.Definition)??0,0);
                 int fateRewardBoxCount=Optional("FateRewardBoxes",()=>fateRewardBoxes?.Prepare(fateExchange?.Definition)??0,0);
                 Phase("Fate");
@@ -895,7 +907,7 @@ internal sealed class FoundationService(TcpServer server,IStateStore store,IReso
                     "SpecialItemsAndCashAvatars",Math.Round(timer.Elapsed.TotalMilliseconds,2));
                 return prepared;
             },cancellationToken);
-            await Task.WhenAll(worldTask,commerceTask,characterResourcesTask);
+            await Task.WhenAll(worldTask,commerceTask,characterResourcesTask,fateTask);
             var (dungeonCount,fateLayouts,fateExchangeCount,fateRewardBoxCount)=worldTask.Result;
             int commerceCount=commerceTask.Result;
             Phase("WorldAndCommerceJoin");
@@ -942,12 +954,18 @@ internal sealed class FoundationService(TcpServer server,IStateStore store,IReso
             catch(Exception contractError){log.LogWarning(contractError,"LocalContractsProbeFailed");}
             Phase("GiftBoxesAndContracts");
             cashAvatars?.PrepareGiftBoxes(quests.RewardTemplateIds.Concat(commerce.TemplateIds).Concat(existingIds));
-            commerce.PrepareDyes((cashAvatars?.TemplateIds??[]).Concat(commerce.GiftTemplateIds).Concat(commerce.TemplateIds).Concat(existingIds),items);
-            commerce.PrepareAvatarAbilityChanges((cashAvatars?.TemplateIds??[]).Concat(commerce.GiftTemplateIds).Concat(commerce.TemplateIds).Concat(existingIds),items);
-            commerce.PreparePetHatches(existingIds);
-            commerce.PetCare.Prepare();
-            commerce.PetGrowth.Prepare();
-            commerce.PreparePetRenames(existingIds);
+            // Each owner only reads prepared roots and immutable PVF data, so they run together.
+            // Item registration stays serial, in the original order, after every owner has joined.
+            uint[] avatarRoots=(cashAvatars?.TemplateIds??[]).Concat(commerce.GiftTemplateIds).Concat(commerce.TemplateIds).Concat(existingIds).ToArray();
+            await Task.WhenAll(
+                Task.Run(()=>commerce.PrepareDyes(avatarRoots),cancellationToken),
+                Task.Run(()=>commerce.PrepareAvatarAbilityChanges(avatarRoots),cancellationToken),
+                Task.Run(()=>commerce.PreparePetHatches(existingIds),cancellationToken),
+                Task.Run(()=>commerce.PetCare.Prepare(),cancellationToken),
+                Task.Run(()=>commerce.PetGrowth.Prepare(),cancellationToken),
+                Task.Run(()=>commerce.PreparePetRenames(existingIds),cancellationToken));
+            items.RegisterGiftTemplates(commerce.AvatarDyes.SourceTemplates);
+            items.RegisterGiftTemplates(commerce.AvatarAbilityChanges.SourceTemplates);
             log.LogInformation("LocalGiftBoxesReady Boxes={Boxes} Templates={Templates} ClientUI=NOT_OBSERVED",giftBoxes,commerce.GiftTemplateIds.Count());
             Phase("GiftDependencies");
             if(dungeonExperience is not null)items!.PrepareLostLand();

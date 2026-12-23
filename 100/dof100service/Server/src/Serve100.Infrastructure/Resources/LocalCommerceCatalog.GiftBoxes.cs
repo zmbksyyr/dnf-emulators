@@ -23,9 +23,11 @@ public sealed partial class LocalCommerceCatalog
     public LocalGiftBoxDefinition? FindGiftBox(uint template)=>_giftBoxes?.Get(template);
     private ImmutableDictionary<uint,LocalGiftSpecialProduct> _gmSpecialItems=ImmutableDictionary<uint,LocalGiftSpecialProduct>.Empty;
     private long _gmSpecialBytes;
+    private readonly object _gmSpecialGate=new();
     private ImmutableDictionary<uint,ImmutableDictionary<byte,ushort>>? _gmAbilityCases;
     public LocalGiftSpecialProduct? FindGmSpecialItem(uint template)=>_gmSpecialItems.GetValueOrDefault(template)??_giftBoxes?.GetSpecialProduct(template);
-    public void PrepareGmSpecialItem(uint template)
+    public void PrepareGmSpecialItem(uint template){lock(_gmSpecialGate)PrepareGmSpecialCore(template);}
+    private void PrepareGmSpecialCore(uint template)
     {
         if(_gmSpecialItems.ContainsKey(template))return;
         string path=_resources.Resolve("equipment",template),text=_resources.Text(path);

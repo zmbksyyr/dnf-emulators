@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
+using Microsoft.Data.Sqlite;
 
 namespace Serve100.Host;
 
@@ -7,7 +8,7 @@ internal static partial class GmNativeCharacter
 {
     private static readonly string[] Difficulties=["普通","冒险","勇士","王者","地狱"];
 
-    private static int DungeonId(string route)
+    internal static int DungeonId(string route)
     {
         int index=route.IndexOf('?');
         int id=0;
@@ -48,9 +49,13 @@ internal static partial class GmNativeCharacter
         return new(info.GetProperty("name").GetString(),min,rule,supported,unlockable);
     }
 
-    private static object Difficulty(Store s,int id)
+    internal static object PreparedDifficulty(SqliteConnection db,SqliteTransaction tx,long cid,long uid,int id,
+        string name,int minimumLevel,int[] supported)
+        =>Difficulty(new Store(db,tx,cid,uid),id,new Dungeon(name,minimumLevel,"prepared",supported,[]));
+
+    private static object Difficulty(Store s,int id,Dungeon? source=null)
     {
-        var d=Lookup(id);
+        var d=source??Lookup(id);
         var clears=s.Rows("""
             SELECT c.difficulty,count(*),sum(CASE WHEN json_valid(r.state_json)
                 THEN coalesce(json_extract(r.state_json,'$.Gm')='dungeon-difficulty',0) ELSE 0 END),
@@ -67,7 +72,8 @@ internal static partial class GmNativeCharacter
         return new
         {
             s.AccountId,s.CharacterId,dungeonId=id,d.Name,minimumLevel=d.MinLevel,
-            d.Rule,ruleNote=d.Rule=="sequential"?"档案按普通副本声明显示。补写只增加前置通关记录，不发经验与奖励。":"此副本不支持按前置通关记录补写难度。",
+            d.Rule,ruleNote=d.Rule=="prepared"?"本服按装载的迷宫、任务和入口条件校验难度，原生通关记录仅供核对，不用于逐级解锁。":
+                d.Rule=="sequential"?"档案按普通副本声明显示。补写只增加前置通关记录，不发经验与奖励。":"此副本不支持按前置通关记录补写难度。",
             d.Supported,cleared=clears.Select(row=>row.difficulty).ToArray(),clears,d.Available,d.Unlockable,
             difficulties=Difficulties,s.Revision,editable=d.Rule=="sequential"
         };

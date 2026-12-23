@@ -16,6 +16,7 @@ public sealed class LocalPvfAvatarAbilityChangeCatalog : ILocalAvatarAbilityChan
     private ImmutableDictionary<uint,string> _unavailable=ImmutableDictionary<uint,string>.Empty;
     private string? _abilityDatas;
     private ImmutableDictionary<uint,ImmutableDictionary<byte,ushort>>? _cases;
+    private ILookup<uint,string>? _caseBlocks;
     public LocalPvfAvatarAbilityChangeCatalog(PvfResourceProvider provider)=>_resources=new(provider);
     internal LocalPvfAvatarAbilityChangeCatalog(CommerceResourceTexts resources)=>_resources=resources;
     public static LocalPvfAvatarAbilityChangeCatalog Parse(IReadOnlyDictionary<string,string> texts,
@@ -51,7 +52,8 @@ public sealed class LocalPvfAvatarAbilityChangeCatalog : ILocalAvatarAbilityChan
                         {
                             _abilityDatas??=_resources.Text("skill/abilitydatas.dat");
                             _cases??=LocalCashAvatarCatalog.ParseAbilityCases(_abilityDatas);
-                            targets[id]=ParseTarget(id,text,_resources.Hash(target),_abilityDatas,_cases);
+                            _caseBlocks??=CaseBlocks(_abilityDatas);
+                            targets[id]=ParseTarget(id,text,_resources.Hash(target),_caseBlocks,_cases);
                         }
                         catch(InvalidDataException ex){unavailable[id]="Avatar ability target: "+ex.Message;}
                 }
@@ -96,8 +98,13 @@ public sealed class LocalPvfAvatarAbilityChangeCatalog : ILocalAvatarAbilityChan
     }
 
     public static LocalAvatarAbilityChangeTarget ParseTarget(uint id,string definition,string hash,string abilityDatas)
-        =>ParseTarget(id,definition,hash,abilityDatas,LocalCashAvatarCatalog.ParseAbilityCases(abilityDatas));
-    private static LocalAvatarAbilityChangeTarget ParseTarget(uint id,string definition,string hash,string abilityDatas,
+        =>ParseTarget(id,definition,hash,CaseBlocks(abilityDatas),LocalCashAvatarCatalog.ParseAbilityCases(abilityDatas));
+    // The shared table is large and never changes; scan it once instead of once per avatar.
+    private static ILookup<uint,string> CaseBlocks(string abilityDatas)
+        =>Regex.Matches(abilityDatas,@"(?ims)^\[ability case\]\s*(\d+)\s+(.*?)^\[/ability case\]",RegexOptions.CultureInvariant,TimeSpan.FromSeconds(1))
+            .Select(b=>(Valid:uint.TryParse(b.Groups[1].Value,NumberStyles.None,CultureInfo.InvariantCulture,out uint id),Id:id,Text:b.Groups[2].Value))
+            .Where(b=>b.Valid).ToLookup(b=>b.Id,b=>b.Text);
+    private static LocalAvatarAbilityChangeTarget ParseTarget(uint id,string definition,string hash,ILookup<uint,string> caseBlocks,
         ImmutableDictionary<uint,ImmutableDictionary<byte,ushort>> cases)
     {
         var script=new GiftResourceScript(definition);
@@ -119,10 +126,9 @@ public sealed class LocalPvfAvatarAbilityChangeCatalog : ILocalAvatarAbilityChan
             // identical repetitions resolve to this same key, just as native overwrite does.
             if(!uint.TryParse(caseFields[0].Value,NumberStyles.None,CultureInfo.InvariantCulture,out uint key))
                 throw new InvalidDataException("Avatar shared ability case identity is invalid");
-            var blocks=Regex.Matches(abilityDatas,@"(?ims)^\[ability case\]\s*(\d+)\s+(.*?)^\[/ability case\]",RegexOptions.CultureInvariant,TimeSpan.FromSeconds(1));
-            var matches=blocks.Where(b=>uint.TryParse(b.Groups[1].Value,NumberStyles.None,CultureInfo.InvariantCulture,out uint candidate)&&candidate==key).ToArray();
+            string[] matches=caseBlocks[key].ToArray();
             if(matches.Length!=1)throw new InvalidDataException("Avatar shared ability case is absent or repeated");
-            selected=matches[0].Groups[2].Value;
+            selected=matches[0];
         }
         else selected=script.Fields.Last(f=>f.Name=="avatar select ability").Value;
         // Native0387A6CF distinguishes type43 and0387A6E8 checks the local

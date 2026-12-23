@@ -157,11 +157,7 @@ public static class LocalDungeonCombatModule
         System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(2),target);
         try
         {
-            // 8720 的实战首领会紧跟真实 C117；只有旧的电影销毁才需要合成确认。
-            if(run.Definition?.Id==LocalWeiyangStory.Dungeon
-                &&(snapshot.Get<LocalAssetsSnapshot>() is not {} assets
-                    ||!LocalDungeonCombatRules.ReadCommittedDeath(account,assets,run,LocalWisdomStory.Room(run),target).ScriptedRemoval))
-                return false;
+            // 8720 的实战首领死后客户端不一定发 C117，同样在这里结算；晚到的 C117 按重放应答。
             var entry=await context.Session.SubmitAsync(new LocalDungeonBossConfirmationCommand(target,character.Id,
                 System.Collections.Immutable.ImmutableArray.Create(body)),token);
             var scripted=entry.Outcome as LocalDungeonSettlementOutcome

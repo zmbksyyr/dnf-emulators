@@ -45,6 +45,26 @@ public sealed class RemoteAccounts
 
     public enum Result {Ok,BadInput,Exists,NotFound,WrongPassword}
 
+    internal static (byte[] Salt,byte[] Hash,int Rounds) NewCredentials(string account,string password)
+    {
+        if(!LocalAccountContext.ValidName(account)||account==LocalAccountSnapshot.LocalAccount||!ValidPassword(password))
+            throw new InvalidDataException("仅限注册账号：账号用 2～16 位小写字母、数字、下划线，密码 4～64 位。单机 local 不使用密码。");
+        byte[] salt=RandomNumberGenerator.GetBytes(16);
+        return (salt,Hash(password,salt,Iterations),Iterations);
+    }
+
+    internal void ResetPassword(string account,string password)
+    {
+        var credential=NewCredentials(account,password);
+        using var db=Open();using var c=db.CreateCommand();
+        c.CommandText="UPDATE remote_accounts SET salt=$s,hash=$h,iterations=$i WHERE account=$a";
+        c.Parameters.AddWithValue("$s",credential.Salt);c.Parameters.AddWithValue("$h",credential.Hash);
+        c.Parameters.AddWithValue("$i",credential.Rounds);c.Parameters.AddWithValue("$a",account);
+        if(c.ExecuteNonQuery()!=1)throw new InvalidDataException("该角色所属账号未注册登录密码。");
+        foreach(var entry in _tickets)
+            if(entry.Value.Account==account)_tickets.TryRemove(entry.Key,out _);
+    }
+
     public Result Register(string account,string password)
     {
         if(!LocalAccountContext.ValidName(account)||account==LocalAccountSnapshot.LocalAccount||!ValidPassword(password))return Result.BadInput;

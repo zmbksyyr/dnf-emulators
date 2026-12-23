@@ -6,7 +6,7 @@ const path = require('node:path');
 const {chromium} = require('playwright');
 const root = path.resolve(__dirname, '../Server/GmWeb');
 const tabs = ['overview', 'inventory', 'equip-options', 'cargo', 'give', 'stackables', 'weiyang',
-    'quests', 'mercenary', 'wedding', 'mail', 'wardrobe', 'gifts', 'clears', 'save-values', 'event-center', 'guild-hall', 'market',
+    'quests', 'mercenary', 'wedding', 'mail', 'wardrobe', 'gifts', 'clears', 'assist', 'save-values', 'event-center', 'guild-hall', 'market',
     'raid-progress', 'drop-rates', 'dungeon-rules'];
 const actions = ['grow', 'complete-quests', 'unlock-special-slots', 'set-sp', 'set-tp',
     'expertjob', 'creature-effect', 'reset-skills', 'reset-fatigue', 'pvp-exp', 'pvp-rank'];

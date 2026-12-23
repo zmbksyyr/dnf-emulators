@@ -20,6 +20,7 @@ internal static partial class DungeonDropTests
         yield return("Dungeon timed selections freeze calendar and relative deadlines without reroll",TimedDeadlines);
         yield return("Dungeon timed pickup preserves expiry across rollback replay and durable reload",TimedPickup);
         yield return("Dungeon artifact pickup preserves complete special identity receipt rollback capacity and replay after move",ArtifactPickup);
+        yield return("Dungeon artifact card receipt accepts unsealed and legacy sealed grants without accepting changed items",ArtifactReceiptSeals);
         yield return("Dungeon artifact unknown commit retires owner and restores the one committed special grant",ArtifactUnknownCommit);
     }
     private static LocalItemTemplate Weapon=>new(120,LocalItemKind.Weapon,9,64,12,1,45,1,1,new string('A',64));

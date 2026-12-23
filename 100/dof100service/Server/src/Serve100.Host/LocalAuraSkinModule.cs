@@ -30,9 +30,9 @@ public static class LocalAuraSkinModule
                 await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,507,packet.Sequence,LocalQuestTicketPackets.Rejected(dto)),token);
                 return new("LocalPetSkinRejected","Pet skin use requires its native zero arguments and ordinary source list");
             }
-            await LocalRevivalModule.ProjectionGate.WaitAsync(token);
+            await LocalRevivalModule.ProjectionGate(context.Session).WaitAsync(token);
             try{return await UseAsync(packet,context,token,()=>PreparePetSource(context,dto.Slot,prepare),(dto.Slot,33),dto);}
-            finally{LocalRevivalModule.ProjectionGate.Release();}
+            finally{LocalRevivalModule.ProjectionGate(context.Session).Release();}
         }
     }
     private sealed class Handler(Action prepare,Action<uint>? preparePet):IFrameHandler

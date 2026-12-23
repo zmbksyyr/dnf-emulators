@@ -1,7 +1,7 @@
 /* Keep the original arad navigation, tool header and theme variables. */
 .gm-targets-on .arad-app .arad-main main#workspace {
     display: grid;
-    grid-template-columns: clamp(282px, 20vw, 326px) minmax(0, 1fr);
+    grid-template-columns: clamp(306px, 21vw, 366px) minmax(0, 1fr);
     grid-template-rows: minmax(0, 1fr);
 }
 .arad-app .arad-main #workspace > #detail { min-width: 0; min-height: 0; }
@@ -36,7 +36,9 @@
 .gm-log-drag:hover::after { background: var(--accent); opacity: 1; }
 .gm-log-head { display: flex; align-items: center; gap: 14px; height: 34px; flex-shrink: 0; }
 .gm-log-head strong { color: var(--text); white-space: nowrap; }
-#gm-log .gm-log-head button { min-height: 29px; padding: 1px 9px; margin-left: auto; white-space: nowrap; font-size: 13px; }
+#gm-log .gm-log-head button { min-height: 29px; padding: 1px 9px; white-space: nowrap; font-size: 13px; }
+#gm-log-copy { margin-left: auto; }
+#gm-log .gm-log-head { gap: 6px; }
 #gm-log-rows { list-style: none; padding: 0; margin: 0; overflow: auto; scrollbar-width: thin; }
 #gm-log-rows li {
     display: grid; grid-template-columns: 74px 64px minmax(120px, .85fr) minmax(135px, 1fr) 2fr;
@@ -47,6 +49,17 @@
 #gm-log-rows li[data-state=success] span:nth-child(2) { color: var(--success); }
 #gm-log-rows li[data-state=error] span:nth-child(2) { color: var(--danger); }
 #gm-log-rows li.gm-log-empty { display: block; }
+#content :is(.qm-table,.catalog-table) tbody { counter-reset: gm-row; }
+#content :is(.qm-table,.catalog-table) tbody tr:not([hidden]) { counter-increment: gm-row; }
+#content :is(.qm-table,.catalog-table) tbody td:first-child:not([colspan])::before {
+    content: counter(gm-row);
+    display: inline-block;
+    min-width: 1.5em;
+    margin-inline-end: 5px;
+    color: var(--text-muted);
+    font-size: .87em;
+    font-variant-numeric: tabular-nums;
+}
 #gm-log-rows li:is([data-state=unknown],[data-state=pending],[data-state=queued]) span:nth-child(2) { color: var(--notice-text); }
 @media (max-width: 950px) {
     #gm-log { padding-inline: 12px; }

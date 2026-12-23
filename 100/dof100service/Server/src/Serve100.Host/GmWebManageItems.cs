@@ -1,0 +1,161 @@
+using System.Collections.Immutable;
+using System.Globalization;
+using System.Text.Json;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.Logging;
+using Serve100.Game;
+using Serve100.Infrastructure.Resources;
+using Serve100.Protocol;
+
+namespace Serve100.Host;
+
+public sealed partial class GmWebService
+{
+    internal static LocalGmItemCommand ParseInventoryEdit(string account,ushort local,JsonElement body)
+    {
+        long Version(string field)=>long.TryParse(Text(body,field),NumberStyles.None,CultureInfo.InvariantCulture,out var v)
+            ?v:Number(body,field,-1);
+        long revision=Version("revision"),accountRevision=Version("accountRevision");
+        if(revision<0||accountRevision<0||!Guid.TryParse(Text(body,"requestId"),out var request)||request==Guid.Empty)
+            throw new InvalidDataException("缺少背包或账号版本、操作编号，请刷新后再试。");
+        var action=Text(body,"action")??"";
+        uint? Arg(string key,uint min=0,uint max=uint.MaxValue)
+        {
+            if(!TryGet(body,key,out var raw))return null;
+            if(raw.ValueKind!=JsonValueKind.Number||!raw.TryGetUInt32(out var value)||value<min||value>max)
+                throw new InvalidDataException($"{key} 应为 {min} 到 {max} 之间的整数。");
+            return value;
+        }
+        var rows=ImmutableArray.CreateBuilder<LocalGmItemTarget>();
+        if(TryGet(body,"items",out var selected))
+        {
+            if(selected.ValueKind!=JsonValueKind.Array||selected.GetArrayLength()>500)
+                throw new InvalidDataException("一次最多选择 500 格。");
+            foreach(var row in selected.EnumerateArray())
+            {
+                long list=Number(row,"listType",-1),slot=Number(row,"slot",-1),template=Number(row,"expectedItemId",-1);
+                if(list is not (0 or 1 or 2 or 3 or 7 or 12 or 38 or 45)||slot is <0 or >32767||template is <1 or >uint.MaxValue
+                    ||!Guid.TryParse(Text(row,"instanceId"),out var id)||id==Guid.Empty)
+                    throw new InvalidDataException("所选物品实例或格位无效，请刷新后再试。");
+                rows.Add(new((byte)list,(ushort)slot,(uint)template,id));
+            }
+        }
+        ImmutableArray<uint> ids=[];
+        if(TryGet(body,"itemIds",out var batch))
+        {
+            if(action!="add"||TryGet(body,"itemId",out _)||batch.ValueKind!=JsonValueKind.Array||batch.GetArrayLength() is <1 or >15)
+                throw new InvalidDataException("搭配发放每次支持 1–15 件。");
+            ids=[..batch.EnumerateArray().Select(item=>item.ValueKind==JsonValueKind.Number&&item.TryGetUInt32(out var id)&&id!=0
+                ?id:throw new InvalidDataException("请检查搭配中的物品 ID。"))];
+        }
+        else if(Arg("itemId",1) is {} item)ids=[item];
+        var edit=new LocalGmInventoryEdit(action,accountRevision,ids,(byte)(Arg("destination",0,12)??0),
+            (ushort?)Arg("slot",0,32767),Arg("count",1),(byte?)Arg("upgradeLevel",0,31),(byte?)Arg("forgingLevel",0,8),
+            (ushort?)Arg("durability",0,65535),Arg("qualitySeed",1,999999998),(byte?)Arg("amplificationType",0,4),
+            (ushort?)Arg("amplificationValue",0,65535),Arg("enchantment"),(byte?)Arg("binding",0,1),Text(body,"petName"),
+            (byte?)Arg("satiety",0,100));
+        if(action is not ("add" or "replace" or "update" or "move" or "copy" or "delete")
+            ||action=="add"&&rows.Count!=0||action!="add"&&rows.Count==0
+            ||(action is "add" or "replace")!=(!ids.IsEmpty)
+            ||action is not ("add" or "replace" or "update")&&edit.Count!=null
+            ||action!="update"&&(edit.Gear||edit.PetName!=null||edit.Satiety!=null||edit.Durability!=null
+                ||edit.QualitySeed!=null||edit.Binding!=null)
+            ||edit.Destination is not (0 or 2 or 12))
+            throw new InvalidDataException("请重新选择操作、物品和目标栏。");
+        return new(account,local,request,revision,LocalGmItemAction.Manage,rows.ToImmutable()){Edit=edit};
+    }
+
+    private async Task<LocalGmInventoryEdit> PrepareInventoryProducts(LocalGmInventoryEdit edit,CancellationToken token)
+    {
+        if(edit.ItemIds.IsEmpty)return edit;
+        await prepareGate.WaitAsync(token);
+        try
+        {
+            foreach(uint id in edit.ItemIds.Distinct())
+            {
+                token.ThrowIfCancellationRequested();
+                try
+                {
+                    items.PrepareGm(id);
+                    if(items.GetGm(id) is {} template)
+                        edit=edit with {Templates=edit.Templates.Add(id,template)};
+                    else if(commerce is LocalCommerceCatalog catalog)
+                    {
+                        catalog.PrepareGmSpecialItem(id);
+                        if(catalog.FindGmSpecialItem(id) is not {} product)throw new InvalidDataException();
+                        edit=edit with {Products=edit.Products.Add(id,product)};
+                    }
+                    else throw new InvalidDataException();
+                }
+                catch(Exception e) when(e is IOException or KeyNotFoundException or OverflowException or InvalidDataException)
+                {
+                    throw new InvalidDataException($"找不到物品 #{id} 的完整模板，整批未发放。",e);
+                }
+            }
+            return edit;
+        }
+        finally{prepareGate.Release();}
+    }
+
+    private async Task<IResult> ManageItems(long id,HttpContext context,CancellationToken token)
+    {
+        if(!NativeEditing||!operators.LocalGmEnabled)return Error(AuthorizationMessage,403);
+        try
+        {
+            if(id is <1 or >ushort.MaxValue||ReadCharacter(id) is not {} row)return NotFound();
+            if(await ReadJsonAsync(context,token) is not {ValueKind:JsonValueKind.Object} input)return Error("物品操作参数无效。");
+            var op=ParseInventoryEdit(row.Account,(ushort)id,input);
+            var edit=await PrepareInventoryProducts(op.Edit!,token);
+            string? backup=null;
+            bool shared=edit.Destination==12||op.Items.Any(x=>x.List is 12 or 45||x.List==0&&x.Slot is >=363 and <=374)
+                ||edit.Templates.Values.Any(x=>x.AccountCommonInventory||LocalSharedMaterialRules.TrySlot(x.TemplateId,out _));
+            op=op with {Edit=edit,SavePrevious=edit.Action is "add" or "copy"?null:
+                (db,tx)=>backup=SaveItemRestorePoint((SqliteConnection)db,(SqliteTransaction)tx,id,shared)};
+            var (first,read)=await operators.RunWebItemsAsync(op,token);
+            if(first.Result==LocalGmStatus.Unchanged)return JsonResult(new {success=true,message="物品属性未变化。"});
+            if(first.Result==LocalGmStatus.Forbidden)return Error(AuthorizationMessage,403);
+            if(first.Result==LocalGmStatus.PersistenceFailure)return Error("未能确认存档写入，请刷新核对。",503);
+            if(first.Result is not (LocalGmStatus.Granted or LocalGmStatus.Replay))
+            {
+                string? reason=first.Result==LocalGmStatus.LeaseLost?"gm_revision_changed":first.Reason;
+                if(reason is "gm_revision_changed" or "Carried inventory weight would exceed the character limit"
+                    or "Destination container is full")return CargoError(reason);
+                string error=reason is {Length:>0}&&reason[0]>127?reason:"未通过物品规则校验，请核对类别、目标格、数量及属性。";
+                return JsonResult(new {error,reason},409);
+            }
+            bool replay=first.Result==LocalGmStatus.Replay;
+            string message=replay?"该操作已处理，没有重复执行。":edit.Action switch
+            {
+                "add"=>$"已添加 {(long)(edit.Count??1)*edit.ItemIds.Length} 件物品。",
+                "update"=>$"已修改 {op.Items.Length} 格物品。",
+                "delete"=>$"已删除 {op.Items.Length} 格物品。",
+                "copy"=>$"已复制 {op.Items.Length} 格物品。",
+                "move"=>$"已转移 {op.Items.Length} 格物品。",
+                _=>"已替换原格物品。"
+            };
+            if(backup!=null)message+=" 恢复点：runtime/gm-restore/"+backup;
+            if(read?.Assets==null)message+=" 回读未确认，请刷新核对。";
+            if(!replay)
+            {
+                bool projected=first.Apply&&first.Assets is {} current&&first.Account.Selected is {} character
+                    ?await operators.NotifyCommittedAsync(first.Account,async (ctx,ct)=>
+                    {
+                        await LocalAssetsModule.ProjectGameplayAsync(ctx,0,first.Account,current,ct);
+                        if(!edit.Products.IsEmpty||op.Items.Any(x=>x.List is 1 or 7 or 3))
+                            foreach(var packet in LocalSpecialAssetsModule.BuildProjection(character,current,ctx.PetNames))
+                                await ctx.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,packet.Opcode,0,packet.Body),ct);
+                    },token)
+                    :!shared||await operators.RefreshLiveAsync(row.Account,null);
+                if(!projected)message+=" 游戏内刷新未确认，请重新选择角色核对。";
+            }
+            return JsonResult(new {success=true,message,backup,replay,readBack=read?.Assets!=null});
+        }
+        catch(InvalidDataException ex){return Error(ex.Message,409);}
+        catch(Exception ex) when(ex is IOException or InvalidOperationException or JsonException or SqliteException or OverflowException)
+        {
+            log.LogWarning(ex,"GmInventoryWriteFailed {Character}",id);
+            return Error("未能确认物品操作，请刷新核对。",503);
+        }
+    }
+}

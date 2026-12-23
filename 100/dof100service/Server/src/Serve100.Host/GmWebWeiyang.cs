@@ -48,7 +48,7 @@ public sealed partial class LocalGmOperatorService
             return Reject("请先切换到 CH.69 云上长安。");
         var account=snapshot.Get<LocalAccountSnapshot>()!;
         var target=new LocalGmSelection(owner.Id,account.Account,character,account.Epoch,snapshot.Get<LocalChannelState>()?.SelectionGeneration);
-        await LocalRevivalModule.ProjectionGate.WaitAsync(token);
+        await LocalRevivalModule.ProjectionGate(owner).WaitAsync(token);
         try
         {
             var result=await owner.SubmitAsync(new LocalWeiyangLobbyCommand(target),token);
@@ -65,6 +65,6 @@ public sealed partial class LocalGmOperatorService
             },CancellationToken.None);
             return sent?new("Moved",Guid.Empty):Reject("位置已保存，场景通知未完成。请停止移动后重试。");
         }
-        finally{LocalRevivalModule.ProjectionGate.Release();}
+        finally{LocalRevivalModule.ProjectionGate(owner).Release();}
     }
 }

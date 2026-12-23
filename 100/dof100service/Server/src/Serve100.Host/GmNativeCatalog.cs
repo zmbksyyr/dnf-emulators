@@ -1,5 +1,6 @@
 using System.IO.Compression;
 using System.Text.Json;
+using Serve100.Game;
 
 namespace Serve100.Host;
 
@@ -27,6 +28,19 @@ internal static class GmNativeCatalog
         }
         if(rows.TryGetValue("dungeon-difficulty/catalog",out var all)&&all.TryGetProperty("dungeons",out var list))
             dungeons=list.EnumerateArray().DistinctBy(x=>x.GetProperty("id").GetInt32()).ToDictionary(x=>x.GetProperty("id").GetInt32());
+        // Native grant supports only these templates with verified option bytes.
+        // A clean deployment need not carry the optional full-GM catalog to use them.
+        if(!rows.ContainsKey("weiyang/catalog"))
+        {
+            uint[] supported=[490015175,490015195,490015355,490015755];
+            var tickets=supported.Select(LocalWeiyangTicket.Find).OfType<LocalWeiyangTicket>().ToArray();
+            rows["weiyang/catalog"]=JsonSerializer.SerializeToElement(new {
+                directOnly=true,maximumCount=9,odds=Array.Empty<object>(),oddOptions=Array.Empty<object>(),
+                compasses=tickets.Select(t=>new {item=t.Item,floor=t.Floor,party=t.Party,broken=t.Broken,
+                    name=$"{t.Floor} 阶司南",dungeonName=$"地下城 {t.Dungeon}"}),
+                floors=tickets.DistinctBy(t=>t.Floor).Select(t=>new {floor=t.Floor,oddPowerRequire=t.RequiredPower,optionCount=t.OptionCount})
+            });
+        }
         data=rows;
     }
     internal static JsonElement? Get(string name)=>data.TryGetValue(name,out var value)?value:null;

@@ -1,13 +1,20 @@
-# DNF100 本地调试插件 DnfDebug（v16）
+# DNF100 内辅与秒杀插件（v21）
 
-团本测试用：全怪秒杀、刀刀秒杀、透明无敌、速度修改、技能无CD、四维修改。**只用于本机测试服**。所有功能启动时默认关闭。
+同一份源码编出两个 DLL，各有自己的按钮、面板、ini 和日志：
+
+| 文件 | 按钮 | 功能 |
+|---|---|---|
+| `DnfAssist.dll` | 内辅 | 一键拾取、出售、分解、顺图 |
+| `DnfDebug.dll` | 秒杀 | 三种秒杀、透明无敌、速度修改、技能无CD、四维修改 |
+
+客户端里有哪个就加载哪个。**给外网玩家的客户端里不要放 `DnfDebug.dll`**。内辅可以在 GM 工具“内辅管理”里关闭。所有功能启动时默认关闭。
 
 适用客户端：`DNF.exe` SHA-256 `F8AAF5D94DEA0D2AFB33CDD48530683EDB156585042D2B1FC83393584432BE60`（控制台内置启动器固定的那一版）。
 
 ## 安装（给小伙伴）
 
-1. 在客户端目录（有 `DNF.exe` 的那层）新建文件夹 `DnfDebug`，把 `DnfDebug.dll` 放进去：`<客户端>\DnfDebug\DnfDebug.dll`。
-2. 用 **20261221_1 及以后的 DNF 控制台**（或同源码编译的登录器）点“启动游戏”。游戏连上服务端后，启动器会自动加载插件，控制台日志会显示 `DnfDebug: 调试插件已加载到 PID …`。
+1. 在客户端目录（有 `DNF.exe` 的那层）新建文件夹 `DnfDebug`，把 `DnfAssist.dll` 放进去；需要秒杀的本机测试客户端再放 `DnfDebug.dll`。
+2. 用同一版的控制台点“启动游戏”。游戏连上服务端后自动加载，控制台日志会显示 `内辅: 已加载到 PID …`。旧控制台只认识 `DnfDebug.dll`。
 3. 不想用插件时，删掉或改名 `DnfDebug` 文件夹即可，启动器会直接跳过。
 
 旧的 `DNF100CN.plugins` 加载方式（`GetDnf100ModuleAbi` / `StartDnf100Module`）仍然兼容。
@@ -20,20 +27,27 @@
 
 ## 使用
 
-屏幕右上角会出现“DNF100 调试助手 v16”面板（点面板**不会抢游戏焦点**），托盘图标左键显示或隐藏，右键弹出开关菜单。
+游戏左上角有“内辅”和“秒杀”两个按钮，点一下打开对应面板，再点一下收起（按住可拖到别处，位置会记住）；内辅也可以按 **End**，秒杀按 **Ctrl+End**。切到别的软件时按钮和面板自动收起（点面板**不会抢游戏焦点**）。面板默认隐藏，只在状态变化时重画。窗口框、选项卡、按钮、勾选框和分解机图案都是运行时从客户端 `ImagePacks2\sprite_interface.NPK` 只读取出的原版图，不随插件分发；读不到时自动改用纯色面板。忘记键位时，内辅按 Ctrl+Shift+Home，秒杀按 Ctrl+Shift+End。所有键位都能在“快捷键”页修改或关闭。
 
-| 按键（游戏在前台时） | 功能 |
+| 默认按键（游戏在前台时） | 功能 |
 |---|---|
+| End / Ctrl+End | 打开/关闭内辅面板 / 秒杀面板 |
 | Insert | 全怪秒杀（所有敌人 HP 直接写 0，适合普通副本） |
-| F8 | 刀刀秒杀（团本用：血量超过 100 万的目标压到 1 血，**自己补一刀**才死；小怪不碰）。与全怪秒杀互斥，开一个会自动关另一个 |
+| F8 | 刀刀秒杀（团本用：高血量目标压到 1 血，**自己补一刀**才死）。与全怪秒杀互斥 |
+| F10 | 伤害秒杀（真实命中的扣血乘倍数，倍数在面板里调，默认 100） |
 | Delete | 透明 + 无敌 |
-| Home | 速度修改（倍率见 `dnfdebug.ini`） |
+| Home | 速度修改（倍率在面板里调） |
 | F9 | 技能无CD |
-| PageUp | 四维修改（力量/智力/体力/精神，目标值见 `dnfdebug.ini [Stats]`） |
-| PageDown | 把角色所有加密属性写到 `dnfdebug-attrs-<PID>.txt`（排查偏移用） |
-| End | 重载 `dnfdebug.ini` |
+| PageUp | 四维修改（目标值见 `dnfdebug.ini [Stats]`） |
+| Ctrl+F5 | 一键拾取当前房间掉落 |
+| Ctrl+F7 / Ctrl+F8 | 一键出售 / 一键分解（城镇，直接执行不再询问） |
+| Alt+方向键 | 顺图到相邻房间 |
 
-按住 Ctrl/Shift/Alt 时这些按键不会触发。`dnfdebug.ini` 在首次运行时自动生成在 DLL 同目录，保存后约 1 秒自动生效：
+出售和分解的品质默认**一个都不选**，要先在面板里勾选。已穿戴、已锁定、强化、增幅、附魔、限时、开封过的装备会自动跳过；未开封的封装装备算在内。
+
+拾取、出售、分解、顺图由本机服务端执行（命名管道 `Serve100.Shortcut`，代码 `Server/src/Serve100.Host/LocalShortcutService.cs`），需要服务端与游戏在同一台电脑，并且只登录一个角色。顺图不支持团本、组队、深渊等特殊副本。
+
+按键要与设置完全一致才触发，多按 Ctrl/Shift/Alt 不算。内辅的设置在 `dnfassist.ini`（键位、品质要重新设一次），秒杀的在 `dnfdebug.ini`。`dnfdebug.ini` 在首次运行时自动生成在 DLL 同目录，保存后约 1 秒自动生效：
 
 ```ini
 [Speed]
@@ -53,9 +67,9 @@ SprOffset=32C0,2360,2B10
 Type=int
 ```
 
-四维偏移是在本客户端上用属性导出（PageDown）实测对出来的：角色对象 `0x3290/0x32A0/0x32B0/0x32C0` 是面板上显示的最终力量、体力、智力、精神；`0x2330…` 和 `0x2AE0…` 两组是基础值副本，客户端会用它们重算最终值。所以每项要写三处：最终值直接设成目标值，两份基础值按“目标值 − 原来的装备/buff 加成”写入，客户端重算后也正好等于目标值，面板不会来回跳。开启时记录原值，关闭时全部恢复；只有字段按校验和解密成功才会写入。（`2021年10月14日最新十进制基址.txt` 的全局地址与本客户端一致，但表里的属性偏移不能直接换算成对象偏移。）
+四维偏移是在本客户端上用属性导出（`dnfdebug-attrdump.flag`）实测对出来的：角色对象 `0x3290/0x32A0/0x32B0/0x32C0` 是面板上显示的最终力量、体力、智力、精神；`0x2330…` 和 `0x2AE0…` 两组是基础值副本，客户端会用它们重算最终值。所以每项要写三处：最终值直接设成目标值，两份基础值按“目标值 − 原来的装备/buff 加成”写入，客户端重算后也正好等于目标值，面板不会来回跳。开启时记录原值，关闭时全部恢复；只有字段按校验和解密成功才会写入。（`2021年10月14日最新十进制基址.txt` 的全局地址与本客户端一致，但表里的属性偏移不能直接换算成对象偏移。）
 
-日志：`DnfDebug\dnfdebug-<PID>.log`。标志文件（放进 `DnfDebug` 文件夹，读取后自动删除）：`dnfdebug-toggle.flag`（秒杀）、`dnfdebug-ghost.flag`、`dnfdebug-speed.flag`、`dnfdebug-nocd.flag`、`dnfdebug-stats.flag`、`dnfdebug-attrdump.flag`、`dnfdebug-reload.flag`。
+日志：`DnfDebug\dnfdebug-<PID>.log`。标志文件（放进 `DnfDebug` 文件夹，读取后自动删除）：`dnfdebug-toggle.flag`（全怪秒杀）、`dnfdebug-knife.flag`、`dnfdebug-dmg.flag`、`dnfdebug-ghost.flag`、`dnfdebug-speed.flag`、`dnfdebug-nocd.flag`、`dnfdebug-stats.flag`、`dnfdebug-attrdump.flag`、`dnfdebug-reload.flag`。
 
 ## v13 相对 v12 的改动（解决卡顿）
 
@@ -68,7 +82,7 @@ Type=int
 
 ## 编译
 
-需要 Visual Studio 2022（带 C++ 工具），运行 `BUILD.bat`，输出 `out\DnfDebug.dll`。
+需要 Visual Studio 2022（带 C++ 工具），运行 `BUILD.bat`，输出 `out\DnfAssist.dll` 和 `out\DnfDebug.dll`。界面在 `Panel.h` 和 `Tip.h`，原版界面图的读取和绘制在 `Skin.h`，功能在 `DnfDebug.cpp`。
 
 ## 边界
 

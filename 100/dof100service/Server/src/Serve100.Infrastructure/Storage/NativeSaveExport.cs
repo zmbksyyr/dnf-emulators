@@ -134,7 +134,7 @@ public static partial class NativeSaveExport
     // The whole text is compared, so the character ID only picks a slot and other stores just miss.
     private const int ProfileMemoCharacterLimit=512*1024;
     private sealed record ProfileMemo(string Json,LocalGameplayProfile Profile,ProfileMemo? Older);
-    private static readonly ProfileMemo?[] ProfileMemos=new ProfileMemo?[16];
+    private static readonly ProfileMemo?[] ProfileMemos=new ProfileMemo?[512];
     private static LocalGameplayProfile ReadProfile(long character,string json)
     {
         if(json=="{}")return LocalGameplayProfile.Empty;

@@ -44,7 +44,7 @@ public static class LocalEvildomWarModule
     // 连接时钟在倒计时结束和整场耗尽时各推进一次，包括仍在节点内的玩家。
     public static async ValueTask PulseAsync(RouteContext context,Guid challenge,CancellationToken token)
     {
-        await LocalRevivalModule.ProjectionGate.WaitAsync(token);
+        await LocalRevivalModule.ProjectionGate(context.Session).WaitAsync(token);
         try
         {
             if(Current(context) is not {Phase:LocalEvildomWarPhase.Countdown or LocalEvildomWarPhase.Running} prior||prior.Challenge!=challenge)return;
@@ -60,7 +60,7 @@ public static class LocalEvildomWarModule
                     await LocalRevivalModule.SendAsync(returned,context,0,42,token);
             }
         }
-        finally{LocalRevivalModule.ProjectionGate.Release();}
+        finally{LocalRevivalModule.ProjectionGate(context.Session).Release();}
     }
 
     public static byte[] Snapshot(LocalEvildomWarState state,DateTimeOffset now)

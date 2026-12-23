@@ -29,8 +29,8 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
         =>PrepareGameplayChangeCore(account,assets,character,next,null,token,webTarget:target);
 
     public ValueTask<IPreparedLocalAssetsWrite> PrepareWebItemsAsync(LocalGmWebTarget? target,LocalAccountSnapshot account,
-        LocalAssetsSnapshot assets,LocalAssetsSnapshot next,LocalGmItemCommand operation,CancellationToken token)
-        =>PrepareGameplayChangeCore(account,assets,account.Selected!,next,null,token,webTarget:target,webItems:operation);
+        LocalAssetsSnapshot assets,LocalCharacter character,LocalAssetsSnapshot next,LocalGmItemCommand operation,CancellationToken token)
+        =>PrepareGameplayChangeCore(account,assets,character,next,null,token,webTarget:target,webItems:operation);
 
     public ValueTask<IPreparedLocalAssetsWrite> PrepareWebCargoAsync(LocalGmWebTarget? target,LocalAccountSnapshot account,
         LocalAssetsSnapshot assets,LocalAssetsSnapshot next,LocalGmCargoCommand operation,CancellationToken token)
@@ -292,7 +292,7 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
         LocalAssetsRules.Validate(before,expected);
         if(disassembly is not null)LocalEquipmentDisassemblyRules.ValidatePlan(expected,before,disassembly);
         if(itemProtection is not null)LocalItemProtectionRules.ValidatePlan(before,itemProtection);
-        if(webItems is not null)LocalGmItemRules.Validate(webTarget,expected,before,next,webItems);
+        if(webItems is not null)LocalGmItemRules.Validate(webTarget,expected,before,next,webItems,nextCharacter);
         if(webCargo is not null)LocalGmCargoRules.Validate(webTarget,expected,before,next,webCargo);
         if(tutorial is not null)LocalTutorialRules.Validate(expected,before,tutorial);
         else if(nextCharacter.Gameplay.Tutorial!=expected.Selected!.Gameplay.Tutorial)
@@ -393,7 +393,11 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
         if(accountCargoGold is not null)verifiedAssets=verifiedAssets with {AccountCargoGold=before.AccountCargoGold};
         if(accountCargoOpen is not null)verifiedAssets=verifiedAssets with {AccountCargoCapacity=before.AccountCargoCapacity};
         // The exact attribute delta was checked by the item plan. Generic writes still cannot edit gear.
-        if(webItems?.Action==LocalGmItemAction.Upgrade)verifiedAssets=before with {Receipts=next.Receipts};
+        if(webItems?.Action is LocalGmItemAction.Upgrade or LocalGmItemAction.Manage)
+            verifiedAssets=before with {Receipts=next.Receipts};
+        if(webItems?.Action==LocalGmItemAction.Manage)
+            verifiedCharacter=verifiedCharacter with {Gameplay=verifiedCharacter.Gameplay with
+                {SpecialAssets=expected.Selected!.Gameplay.SpecialAssets}};
         if(webCargo is not null)verifiedAssets=verifiedAssets with {AccountCargoGold=before.AccountCargoGold,
             AccountCargoCapacity=before.AccountCargoCapacity,PersonalCargoCapacity=before.PersonalCargoCapacity};
         if(compound is not null)verifiedCharacter=LocalAvatarDyeRules.RestoreDetails(verifiedCharacter,expected.Selected!);
@@ -430,7 +434,7 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
             bool readOnly=unchanged&&adventure is null&&mining is null&&weiyangChange is null&&talismanChange is null;
             transaction=readOnly?db.BeginTransaction(deferred:true):await db.BeginWriteAsync(token);
             if(!readOnly)BeginPlayersWrite(db,transaction);
-            var source=await ReadLocalSnapshot(db,transaction,token);
+            var (source,identityIndex)=await ReadLocalSnapshotIndexed(db,transaction,token);
             var current=webTarget?.Project(source)??source;
             FenceAssets(current,expected);
             if(!LocalAssetsRules.SameAccountFacts(current with {EmptyRosterProbe=expected.EmptyRosterProbe,LastSceneTransition=expected.LastSceneTransition},expected))
@@ -447,8 +451,11 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
             if(accountCargoGold is not null)LocalAccountCargoGoldRules.Validate(current,actual,next,accountCargoGold,accountCargoCatalog!);
             if(webItems is not null)
             {
-                LocalGmItemRules.Validate(webTarget,current,actual,next,webItems);
-                GuardNativeGmItems(db,transaction,webItems);
+                LocalGmItemRules.Validate(webTarget,current,actual,next,webItems,nextCharacter);
+                GuardNativeGmItems(db,transaction,webItems,current.Selected!);
+                webItems.SavePrevious?.Invoke(db,transaction);
+                if(webItems.Edit?.Action=="copy"&&db is NativeStorageSql.PlayersConnection)
+                    CopyNativeGmDetails(db,transaction,webItems,actual,next);
             }
             if(webCargo is not null)LocalGmCargoRules.Validate(webTarget,current,actual,next,webCargo);
             if(luckyBox is not null)LocalAncientHeroLuckyBoxRules.ValidatePlan(current,actual,luckyBox,luckyBoxTowns!);
@@ -524,7 +531,8 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
                 if(adventure is not null||mining is not null||weiyangChange is not null||talismanChange is not null)FlushPlayers(db,transaction,token);
                 return new AssetsWrite(db,transaction,expected,before);
             }
-            var identityIndex=await ReadAccountAssetIdentities(db,transaction,current,token);var used=identityIndex.Identities;
+            if(webTarget is not null)identityIndex=await ReadAccountAssetIdentities(db,transaction,current,token);
+            var used=identityIndex.Identities;
             Guid Allocate(){Guid id;do{id=Guid.NewGuid();}while(!used.Add(id));return id;}
             uint AllocatePetSerial()
             {
@@ -648,10 +656,17 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
             await SavePremium(db,transaction,before,materialized,token);
             await AppendFateExchange(db,transaction,before,next,materialized,token);
             if(itemProtection is not null)SaveItemProtection(db,transaction,current,actual,itemProtection);
+            // Kills are the most frequent write. The full state was checked above under the writer lock, every row update
+            // reports its count, and the next save compares the durable rows again before it changes anything.
+            if(battlePassCombat is not null&&itemProtection is null)
+            {
+                token.ThrowIfCancellationRequested();FlushPlayers(db,transaction,token);
+                return new AssetsWrite(db,transaction,proposed,materialized,progressProof);
+            }
             var saved=await ReadLocalSnapshot(db,transaction,token);
             if(webTarget!=null)saved=webTarget.Project(saved);
             var savedAssets=await ReadAssets(db,transaction,saved,token);
-            _=await ReadAccountAssetIdentities(db,transaction,saved,token);
+            if(webTarget!=null)_=await ReadAccountAssetIdentities(db,transaction,saved,token);
             LocalAssetsRules.Validate(savedAssets,saved);
             var facts=saved with {EmptyRosterProbe=proposed.EmptyRosterProbe,LastSceneTransition=proposed.LastSceneTransition};
             var expectedAssets=itemProtection is null?materialized:LocalItemProtectionRules.Project(before,itemProtection);

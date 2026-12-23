@@ -57,6 +57,20 @@ internal static partial class MiniLauncherHost
     private static readonly byte[] LoopbackPre = Convert.FromHexString("4C8965E8BA10000000E8D771CC0284DB");
     private static readonly byte[] LoopbackPost = Convert.FromHexString("488B06488BCEFF50");
 
+    // 客户端解析 audio.xml 时，对约 3.7 万条音效逐条打开所属 NPK、只为核对文件大小（函数 RVA 0x49F4F90）。
+    // 第一处直接跳到 fclose 之后，不再开文件；第二处去掉“偏移+大小超出文件”的分支。两处都落在整条指令上，
+    // 即使线程正停在这个函数里也能安全改写。先写第二处，再写第一处。
+    private sealed record AudioSite(int Rva, byte[] Original, byte[] Patched, byte[] Post);
+    private static readonly AudioSite[] AudioSites =
+    [
+        new(0x49F50E2, Convert.FromHexString("0F8F46010000"), Convert.FromHexString("909090909090"),
+            Convert.FromHexString("488B5D97E8FFF4FEFF488BF848895DA7")),
+        new(0x49F5088, Convert.FromHexString("488D0DB1FFCA01"), Convert.FromHexString("BF02000000EB42"),
+            Convert.FromHexString("E8FC1C0000488BD0488B4D97E868580901")),
+    ];
+    // 窗口出现后约 2 秒才开始读音效表，过了这个时限就不再等，不影响进游戏。
+    private const int AudioPatchGraceMilliseconds = 1000;
+
     // TCLS stubs from S9A1 ClientTools/Launcher/Stubs.cs, with the FetchTail length
     // adjusted to 4 characters to match the finished ClientHost's observed code.
     private const string LoginStubHex =
@@ -300,6 +314,8 @@ internal static partial class MiniLauncherHost
                         }
                     }
 
+                    TryPatchAudioOnce(pid, dnfPath, state);
+
                     if (state.TclsPatched && state.LoopbackPatched)
                     {
                         try { process.Refresh(); } catch { }
@@ -344,6 +360,10 @@ internal static partial class MiniLauncherHost
         if (windowTitle is not null)
         {
             Log($"Game window detected: PID {windowPid} title=\"{windowTitle}\"");
+            TargetState audio = targets[windowPid];
+            for (var grace = Stopwatch.StartNew(); !audio.AudioPatched && grace.ElapsedMilliseconds < AudioPatchGraceMilliseconds; Thread.Sleep(10))
+                TryPatchAudioOnce(windowPid, dnfPath, audio);
+            if (!audio.AudioPatched) Log($"Audio pack check patch skipped (startup is only slower): {audio.AudioError}");
             if (skipNativeNotify)
             {
                 Log("SUCCESS: TCLS and loopback patches are installed; native-notify was skipped by --skip-native-notify.");
@@ -614,6 +634,98 @@ internal static partial class MiniLauncherHost
             CloseHandle(handle);
         }
     }
+
+    /// <summary>可选的提速补丁：没装上只是启动慢一点，不影响其他补丁和进游戏。</summary>
+    private static void TryPatchAudioOnce(int pid, string expectedImagePath, TargetState state)
+    {
+        if (state.AudioPatched) return;
+        if (TryPatchAudio(pid, expectedImagePath, out string reason))
+        {
+            state.AudioPatched = true;
+            Log($"Audio pack check skipped in PID {pid}");
+        }
+        else state.AudioError = reason;
+    }
+
+    private static bool TryPatchAudio(int pid, string expectedImagePath, out string message)
+    {
+        message = "";
+        IntPtr handle = OpenProcess(0x1C38, false, pid);
+        if (handle == IntPtr.Zero)
+        {
+            message = "OpenProcess failed (Win32 " + Marshal.GetLastWin32Error() + ")";
+            return false;
+        }
+
+        try
+        {
+            if (!PathEquals(GetImagePath(handle), expectedImagePath))
+            {
+                message = "not the target client image";
+                return false;
+            }
+            long imageBase = GetMainModuleBase(handle, pid);
+            if (imageBase == 0)
+            {
+                message = "main module base address is unavailable";
+                return false;
+            }
+            if (AudioSites.All(site => BytesEqual(handle, imageBase + site.Rva, site.Patched))) return true;
+            if (!AudioSitesOriginal(handle, imageBase))
+            {
+                // 记下实际字节，便于核对客户端运行时代码和分析用镜像差在哪。
+                message = "audio site signature mismatch: " + string.Join("; ", AudioSites.Select(site =>
+                    $"0x{site.Rva:X}=" + (ReadBytes(handle, imageBase + site.Rva, site.Original.Length + site.Post.Length) is { } bytes
+                        ? Convert.ToHexString(bytes) : "unreadable")));
+                return false;
+            }
+
+            int suspend = NtSuspendProcess(handle);
+            if (suspend != 0)
+            {
+                message = "NtSuspendProcess failed (status 0x" + suspend.ToString("X") + ")";
+                return false;
+            }
+            try
+            {
+                if (!AudioSitesOriginal(handle, imageBase))
+                    throw new InvalidOperationException("audio site changed while patching");
+                try
+                {
+                    foreach (AudioSite site in AudioSites)
+                    {
+                        WriteCode(handle, imageBase + site.Rva, site.Patched);
+                        if (!BytesEqual(handle, imageBase + site.Rva, site.Patched))
+                            throw new InvalidOperationException("audio site read-back mismatch");
+                    }
+                }
+                catch
+                {
+                    foreach (AudioSite site in AudioSites.Reverse())
+                        try { WriteCode(handle, imageBase + site.Rva, site.Original); } catch { }
+                    throw;
+                }
+            }
+            finally
+            {
+                NtResumeProcess(handle);
+            }
+            return true;
+        }
+        catch (Exception error)
+        {
+            message = error.Message;
+            return false;
+        }
+        finally
+        {
+            CloseHandle(handle);
+        }
+    }
+
+    private static bool AudioSitesOriginal(IntPtr handle, long imageBase) => AudioSites.All(site =>
+        BytesEqual(handle, imageBase + site.Rva, site.Original) &&
+        BytesEqual(handle, imageBase + site.Rva + site.Original.Length, site.Post));
 
     private static long AllocateBlock(IntPtr handle, long imageBase)
     {
@@ -1290,6 +1402,8 @@ internal static partial class MiniLauncherHost
         public bool LoopbackPatched;
         public string? TclsError;
         public string? LoopbackError;
+        public bool AudioPatched;
+        public string? AudioError;
     }
 
     [DllImport("kernel32.dll", SetLastError = true)]

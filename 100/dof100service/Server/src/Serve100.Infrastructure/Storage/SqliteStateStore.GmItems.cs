@@ -5,13 +5,8 @@ namespace Serve100.Infrastructure.Storage;
 
 public sealed partial class SqliteStateStore
 {
-    public static string? NativeGmItemIssue(SqliteConnection db,SqliteTransaction tx,long cid,int list,int slot,long template)
-    {
-        using var cmd=db.CreateCommand();
-        cmd.Transaction=tx;
-        cmd.CommandText="""
-            SELECT CASE
-              WHEN i.template<>$p2 THEN '物品已变化，请刷新背包。'
+    private const string GmSlotsSql="""
+            SELECT i.list,i.slot,i.template,CASE
               WHEN coalesce(g.pending_change_ability,0)<>0 THEN '装备有待确认的遴选。'
               WHEN g.cargo_locked=1 OR p.state<>0 OR p.sort_lock<>0 THEN '物品已锁定或尚未解锁。'
               WHEN g.template<>i.template OR p.template<>i.template OR o.template<>i.template OR
@@ -26,21 +21,85 @@ public sealed partial class SqliteStateStore
             LEFT JOIN native_cash_avatar_period a USING(character_id,list,slot)
             LEFT JOIN native_talisman_instance t USING(character_id,list,slot)
             LEFT JOIN native_item_daily d ON d.scope=0 AND d.holder=i.character_id AND d.list=i.list AND d.slot=i.slot
-            WHERE i.character_id=$c AND i.list=$p0 AND i.slot=$p1
+            WHERE i.character_id=$c
             """;
+    public static Dictionary<(int List,int Slot,long Template),string?> NativeGmSlots(SqliteConnection db,
+        SqliteTransaction tx,long cid)
+    {
+        using var cmd=db.CreateCommand();
+        cmd.Transaction=tx;
+        cmd.CommandText=GmSlotsSql;
+        cmd.Parameters.AddWithValue("$c",cid);
+        using var reader=cmd.ExecuteReader();
+        var result=new Dictionary<(int,int,long),string?>();
+        while(reader.Read())result.Add((reader.GetInt32(0),reader.GetInt32(1),reader.GetInt64(2)),
+            reader.GetString(3) is {Length:>0} problem?problem:null);
+        return result;
+    }
+
+    public static string? NativeGmItemIssue(SqliteConnection db,SqliteTransaction tx,long cid,int list,int slot,long template)
+    {
+        using var cmd=db.CreateCommand();
+        cmd.Transaction=tx;
+        cmd.CommandText=GmSlotsSql+" AND i.list=$p0 AND i.slot=$p1";
         cmd.Parameters.AddWithValue("$c",cid);
         cmd.Parameters.AddWithValue("$p0",list);
         cmd.Parameters.AddWithValue("$p1",slot);
-        cmd.Parameters.AddWithValue("$p2",template);
-        return cmd.ExecuteScalar() switch
-        {
-            ""=>null,
-            string issue=>issue,
-            _=>"该槽位物品已不存在，请刷新背包。"
-        };
+        using var reader=cmd.ExecuteReader();
+        if(!reader.Read())return "该槽位物品已不存在，请刷新背包。";
+        if(reader.GetInt64(2)!=template)return "物品已变化，请刷新背包。";
+        return reader.GetString(3) is {Length:>0} problem?problem:null;
     }
 
-    private static void GuardNativeGmItems(SqliteConnection db,SqliteTransaction tx,LocalGmItemCommand op)
+    // Native-only sockets, seals and option rows are not in Raw119. Copy them before the
+    // ordinary projection upserts the core, under the same transaction and slot checks.
+    private static void CopyNativeGmDetails(SqliteConnection db,SqliteTransaction tx,LocalGmItemCommand op,
+        LocalAssetsSnapshot before,LocalAssetsSnapshot next)
+    {
+        var sql=new NativeSaveExport.Database(db,tx);
+        var cid=sql.Value("SELECT native_id FROM s9a1_roster WHERE local_id=@p0",op.Character);
+        var uid=sql.Value("SELECT native_id FROM s9a1_accounts WHERE local_key=@p0",op.Account);
+        var ordinary=LocalItemRules.All(before).ToDictionary(x=>x.InstanceId);
+        // Pending instances preserve selection order within each template.
+        var added=LocalItemRules.All(next).Where(x=>x.InstanceId==Guid.Empty).GroupBy(x=>x.Template.TemplateId)
+            .ToDictionary(g=>g.Key,g=>new Queue<LocalItemAsset>(g));
+        foreach(var target in op.Items)
+        {
+            if(!ordinary.TryGetValue(target.InstanceId,out var source))continue;
+            var copy=added[target.Template].Dequeue();
+            if(source.Location==12)
+            {
+                if(sql.Value("SELECT instance_state FROM native_account_vault_item WHERE account_id=@p0 AND slot=@p1",uid,source.Slot)
+                    is not "")throw new InvalidDataException("金库物品带有独有实例数据，不能直接复制。");
+                continue;
+            }
+            if(source.Location==45||LocalSharedMaterialRules.IsShared(source))continue;
+            if(copy.Location==12)
+            {
+                if(sql.Value($"""
+                    SELECT 1 FROM native_item_growth WHERE character_id=@p0 AND list=@p1 AND slot=@p2 AND {NativeSaveExport.ExtraGrowth}
+                    UNION ALL SELECT 1 FROM native_item_origin WHERE character_id=@p0 AND list=@p1 AND slot=@p2
+                    """,cid,source.Location,source.Slot)!=null)
+                    throw new InvalidDataException("该物品含无法转存至账号金库的专有属性，请复制到背包或个人仓库。");
+                continue;
+            }
+            const string columns="template,upgrade,amplify_type,amplify_value,enchant,enchant_level,forge,sockets,cargo_locked,seal_state,"
+                +"custom_ability_grades,magic_seal,clear_avatar,equipment_sockets,guild_medal_gems,avatar_color,change_ability,"
+                +"pending_change_ability,amalgamation,random_title_enchant,chronicle_enchant,reinforcement_failures";
+            sql.Execute($"""
+                INSERT INTO native_item_growth(character_id,list,slot,{columns})
+                SELECT character_id,@p3,@p4,{columns} FROM native_item_growth
+                WHERE character_id=@p0 AND list=@p1 AND slot=@p2 AND {NativeSaveExport.ExtraGrowth}
+                """,cid,source.Location,source.Slot,copy.Location,copy.Slot);
+            sql.Execute("""
+                INSERT INTO native_item_origin(character_id,list,slot,template,instance,source_box,no_disjoint,no_cargo,origin_kind,exchange_count)
+                SELECT character_id,@p3,@p4,template,@p5,source_box,no_disjoint,no_cargo,origin_kind,exchange_count
+                FROM native_item_origin WHERE character_id=@p0 AND list=@p1 AND slot=@p2
+                """,cid,source.Location,source.Slot,copy.Location,copy.Slot,Guid.NewGuid().ToString("N"));
+        }
+    }
+
+    private static void GuardNativeGmItems(SqliteConnection db,SqliteTransaction tx,LocalGmItemCommand op,LocalCharacter character)
     {
         if(db is not NativeStorageSql.PlayersConnection)
         {
@@ -57,8 +116,14 @@ public sealed partial class SqliteStateStore
         cmd.Parameters.AddWithValue("$account",op.Account);
         if(cmd.ExecuteScalar() is not long cid)throw new LocalEntryLeaseException();
         foreach(var item in op.Items)
+        {
+            // Vault/fixed-account rows have a different holder, checked by NativeSaveExport.CheckSlot.
+            // Special assets are persisted as complete instances in the character profile.
+            if(item.List is 12 or 45||item.List==0&&item.Slot is >=363 and <=374
+                ||character.Gameplay.SpecialAssets.Items.Any(x=>x.InstanceId==item.InstanceId))continue;
             if(NativeGmItemIssue(db,tx,cid,item.List,item.Slot,item.Template) is {} issue)
                 throw new InvalidDataException(issue);
+        }
         if(op.Options is not {} opt)return;
         // These native-only fields have no equivalent in Raw119. Keep them attached to
         // the fenced instance, in the same transaction as the receipt and revision.

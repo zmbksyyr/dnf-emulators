@@ -126,9 +126,9 @@ public static class LocalBlackCrowModule
         {
             if(Current(context) is {} pending&&pending.Expired(DateTimeOffset.UtcNow))
             {
-                await LocalRevivalModule.ProjectionGate.WaitAsync(token);
+                await LocalRevivalModule.ProjectionGate(context.Session).WaitAsync(token);
                 try{await PulseAsync(context,pending.ActiveRun,source(),token);}
-                finally{LocalRevivalModule.ProjectionGate.Release();}
+                finally{LocalRevivalModule.ProjectionGate(context.Session).Release();}
                 if(packet.Opcode!=12)return new("LocalBlackCrowExpired");
             }
             if(packet.Opcode==507&&packet.Body.Length==19

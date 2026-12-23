@@ -9,7 +9,7 @@ internal sealed class Settings
 {
     /// <summary>用户选的客户端文件夹（DNF.exe 可以在它的子目录里，控制台自己找）。</summary>
     public string ClientFolder { get; set; } = "";
-    /// <summary>服务端就绪后自动进游戏（单机调试用）。</summary>
+    /// <summary>启动服务端后自动进游戏（单机调试用）；本机 local 方式下会在服务端加载时提前拉起。</summary>
     public bool AutoLaunchGame { get; set; }
     /// <summary>“进入游戏”用的账号。local = 本机单机账号；其他账号要服务端开账号登录（只对本机开放）。</summary>
     public string DefaultAccount { get; set; } = AccountStore.LocalAccount;

@@ -1,6 +1,10 @@
 using System.Buffers.Binary;
 using System.Collections.Immutable;
+using System.Net;
+using System.Net.Sockets;
+using Microsoft.Extensions.Logging.Abstractions;
 using Serve100.Game;
+using Serve100.Host;
 using Serve100.Infrastructure.Resources;
 using Serve100.Infrastructure.Storage;
 using Serve100.Protocol;
@@ -135,5 +139,101 @@ internal static partial class LocalDungeonSettlementTests
         var play=native?new LocalDungeonPlayResultCommand(result.RankPoint,result.CompleteBody):Play();
         Check.Equal(LocalDungeonSettlementStatus.Completed,(await Execute(f,play)).Result);
         Check.Equal(LocalDungeonSettlementStatus.ResultReplay,(await Execute(f,play)).Result);
+    }
+
+    // 不依赖 PVF 的 8720 末房：已进剧情层、首领未死。走真实 TCP 路由核对结算顺序。
+    // early=false：客户端不发 C117 也要结算，晚到的 C117 只算重放。
+    // early=true：C117 先到、死亡后到，仍只结算一次。
+    private static async Task WeiyangSettlementTcp(bool early)
+    {
+        using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(40));
+        var bootstrap=new SyntheticBootstrapExecutor();await using var owner=new GameSession(8,bootstrap);
+        var quest=LocalQuestCatalog.Parse(8720,"[grade]\n`[side]`\n[job]\n`[all]`\n[level]\n100 10000\n[type]\n`[clear map]`\n[sub type]\n-1\n[int data]\n400000708\n[/int data]\n[dungeon info]\n400000186 -1\n[/dungeon info]\n")
+            with {Hash=LocalWeiyangStory.QuestHash};
+        var quests=new LocalGameplayRulesTests.QuestCatalog(quest);
+        var scene=new LocalDungeonRoom(6,1,400000708,[new(407000676,95,3)],0){CinematicDestroys=[new(0,400000065,null,new('B',64))]};
+        var room=new LocalDungeonRoom(6,1,400000709,[],4){CinematicLayer=scene};
+        var definition=new LocalDungeonDefinition(LocalWeiyangStory.Dungeon,95,0,6,1,room){Difficulty=1,Rooms=[room],
+            QuestConnections=ImmutableHashSet.Create(LocalWeiyangStory.Quest),ResourceHash=new('A',64),BasisLevel=95,ExperienceMultiplier=1};
+        Check.True(LocalWeiyangStory.Layer(definition,room));
+        var f=await Seed("weiyang-tcp-"+early,room,quests:quests,owner:owner.Id,token:deadline.Token);
+        var leveled=f.Account.Selected! with {Level=100};
+        using(var write=await f.Store.PrepareGameplayChangeAsync(f.Account,f.Assets,leveled,f.Assets,deadline.Token))
+        {write.Commit();f.Account=write.ProposedAccount;f.Assets=write.ProposedAssets;}
+        var at=ImmutableHashSet.Create(((byte)6,(byte)1));
+        f.Run=f.Run with {Definition=definition,Gate=246,RewardLevel=100,Visited=at,InitializedRooms=at,InitializedLayers=at,InCinematicLayer=true};
+        ushort player=f.Account.Selected!.Id,boss=LocalDungeonNavigation.SceneActorBase(f.Run);
+        // 233256:957–958 的实战击杀和 C117，只改首领与角色编号；测试线路是旧的 39 字节格式，去掉末尾补零。
+        var hit=Convert.FromHexString("BA01000001000000000000000000000000007D1E470000000000B03C000001110101000016470000000000010004045101000000015E3E016400000000581C0100000000E6056D01000000000000000000000000F574BC4D");
+        BinaryPrimitives.WriteUInt32LittleEndian(hit,boss);
+        BinaryPrimitives.WriteUInt16LittleEndian(hit.AsSpan(4),player);
+        BinaryPrimitives.WriteUInt16LittleEndian(hit.AsSpan(33),player);
+        var native=Convert.FromHexString("0100BA010000000011000000006400000000581C0100000000E6056D0100000000000000000000");
+        BinaryPrimitives.WriteUInt16LittleEndian(native,player);
+        BinaryPrimitives.WriteUInt16LittleEndian(native.AsSpan(2),boss);
+        byte[] confirmed=[1,1,(byte)boss,(byte)(boss>>8)];
+
+        TcpServer? server=null;using var entry=new LocalEntryModule(f.Store,[],()=>server!.GamePort);
+        var routes=LocalRevivalModule.Routes(LocalDungeonSettlementModule.Routes(LocalDungeonCombatModule.Routes(entry.Routes(),quests)),quests);
+        server=new TcpServer(new(){ChannelPort=0,GamePort=0},RouteRegistry.Foundation(routes,false),new MemorySink(),NullLogger.Instance,()=>owner);
+        bootstrap.Fixture=f;
+        bootstrap.Inner=new LocalDungeonSettlementExecutor(f.Store,f.Store,new LocalRevivalExecutor(f.Store,
+            new LocalDungeonCombatExecutor(f.Store,quests,new LocalGameplayRulesTests.ProgressionCatalog(),new Exp(),
+                new LocalEntryExecutor(f.Store,new CommerceIntegrationTests.Characters()),true)));
+        using var client=new Socket(AddressFamily.InterNetwork,SocketType.Stream,ProtocolType.Tcp){NoDelay=true};
+        using var registration=deadline.Token.Register(client.Dispose);
+        // 收完本次请求的全部应答：心跳应答之前的都算。
+        async Task<List<(ushort Opcode,byte[] Body)>> Request(ushort opcode,byte[] body,ushort sequence)
+        {
+            await LocalEntryTests.Send(client,opcode,body,sequence);
+            await LocalEntryTests.Send(client,120,[],(ushort)(sequence+1));
+            var replies=new List<(ushort,byte[])>();
+            while(true)
+            {
+                var packet=await LocalEntryTests.Read(client);
+                if(packet.Class==1&&packet.Opcode==120)return replies;
+                replies.Add((packet.Opcode,packet.Body.ToArray()));
+            }
+        }
+        static byte[] One(List<(ushort Opcode,byte[] Body)> replies,ushort opcode)=>replies.Single(r=>r.Opcode==opcode).Body;
+        try
+        {
+            await server.StartAsync(deadline.Token);await client.ConnectAsync(IPAddress.Loopback,server.GamePort,deadline.Token);
+            await owner.SubmitAsync(new SyntheticBootstrapCommand(),deadline.Token);
+            if(early)
+            {
+                var waiting=await Request(117,native,10);
+                Check.Bytes([1,0,(byte)boss,(byte)(boss>>8)],One(waiting,115));Check.True(waiting.All(r=>r.Opcode!=31));
+            }
+            var killed=await Request(39,hit,20);
+            Check.Equal(boss,BinaryPrimitives.ReadUInt16LittleEndian(One(killed,38)));
+            Check.Bytes(confirmed,One(killed,115));Check.Bytes([0],One(killed,31));
+            var run=owner.Snapshot.Get<LocalDungeonState>()!;var account=owner.Snapshot.Get<LocalAccountSnapshot>()!;
+            Check.True(run.DungeonCleared);Check.Equal(0U,account.Selected!.Gameplay.Quests.Active[8720].Remaining[0]);
+            var saved=await f.Store.ReadAssetsAsync(account,deadline.Token);
+            string stored=LocalDungeonSettlementRules.ReadEntry(account,saved,run).Body;
+            Check.Equal(Convert.ToBase64String(early?native:LocalWeiyangStory.Confirmation(player,boss).AsSpan()),stored);
+            // 晚到或重复的 C117 只重发确认；结算后重发的 C39 按通用规则拒绝。都不重开结算、不写档。
+            foreach(var (opcode,body,sequence) in new (ushort,byte[],ushort)[]{(117,native,30),(39,hit,40),(117,native,50)})
+            {
+                var again=await Request(opcode,body,sequence);
+                if(opcode==117)Check.Bytes(confirmed,One(again,115));
+                Check.True(again.All(r=>r.Opcode!=31));
+            }
+            var after=await f.Store.ReadAssetsAsync(account,deadline.Token);
+            Check.Equal(saved.Revision,after.Revision);
+            Check.Equal(stored,LocalDungeonSettlementRules.ReadEntry(account,after,run).Body);
+            if(early)
+            {
+                // 两份不同的客户端正文仍是冲突。
+                var forged=(byte[])native.Clone();forged[13]^=1;
+                var conflict=await owner.SubmitAsync(new LocalDungeonBossConfirmationCommand(boss,player,forged.ToImmutableArray()),deadline.Token);
+                Check.Equal(LocalDungeonSettlementStatus.Rejected,((LocalDungeonSettlementOutcome)conflict.Outcome!).Result);
+            }
+            var play=Play();
+            var result=await owner.SubmitAsync(play,deadline.Token);
+            Check.Equal(LocalDungeonSettlementStatus.Completed,((LocalDungeonSettlementOutcome)result.Outcome!).Result);
+        }
+        finally{client.Dispose();await server.DisposeAsync();}
     }
 }

@@ -997,6 +997,14 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
                 }
                 input=LocalDungeonSettlementRules.Proof(account,assets,run,boss.Actor,confirmationBody,OculusScope(context,account,assets,run));
                 key=LocalDungeonSettlementRules.EntryKey(run);
+                // 8720 由服务端先结算，真实 C117 可能随后才到（或相反）。两份正文不同但确认的是
+                // 同一次首领死亡，沿用已入库的那份；两份不同的客户端正文仍按冲突拒绝。
+                if(run.Definition.Id==LocalWeiyangStory.Dungeon&&assets.Receipts.ContainsKey(key))
+                {
+                    string stored=LocalDungeonSettlementRules.ReadEntry(account,assets,run).Body;
+                    string server=Convert.ToBase64String(LocalWeiyangStory.Confirmation(account.Selected!.Id,boss.Actor).AsSpan());
+                    if(stored==server||input.Body==server)input=input with {Body=stored};
+                }
                 result=new(input.ElapsedMilliseconds,0,input.MonsterExperienceTotals);
                 state=old?.Current(account,run)==true?old:new(run.Owner,run.Epoch,run.CharacterId,run.RunId,boss.Actor,
                     assets.Receipts.ContainsKey(LocalDungeonSettlementRules.ResultKey(run)));

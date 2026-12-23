@@ -27,8 +27,7 @@ internal static partial class GmNativeGlobal
     {
         long? id=body is {} request?Number(request,"guildId"):QueryId(query,"guildId");
         if(body==null&&id==null&&QueryId(query,"characterId") is {} selectedCharacter)
-            id=db.Value("SELECT guild_id FROM native_guild_member WHERE character_id=@p0",selectedCharacter) as long?
-                ??throw new InvalidDataException("gm_guild_character_not_in_guild");
+            id=db.Value("SELECT guild_id FROM native_guild_member WHERE character_id=@p0",selectedCharacter) as long?;
         const string select="""
             SELECT g.guild_id,g.name,g.guild_points,g.storage_capacity,coalesce(h.experience,0),coalesce(h.today_experience,0),
                 coalesce(h.public_funds,0),coalesce(h.guild_crystal,0),coalesce(n.level,1)-1,
