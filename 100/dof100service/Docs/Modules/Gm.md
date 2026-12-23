@@ -163,3 +163,7 @@ $id = '31570003-' + ([guid]::NewGuid().ToString().Substring(9))
 ### 热更新作用域
 
 物品出售价、强化/增幅成功率、智慧引导概率、圣者遗物箱奖励均支持 全局 / 账号 / 角色 作用域，优先级为 角色 > 账号 > 全局 > 原规则（PVF）。界面每页上方可选择作用域（账号填账号名/UID，角色填 CID/角色名），下方列表首列显示作用域（全局、账号 local、角色 #角色名）。旧版无作用域覆盖表在服务端启动时自动迁移为全局作用域。
+
+## 全服道具查询（全服管理）
+
+网页 GM 侧栏“全服管理 → 道具查询”只读查询玩家库中全服角色持有的某件道具：输入物品 ID 或名称后，按 `native_item` 的 list 0/2/3 统计每个角色的背包、角色仓库、穿戴装备数量，另计 `native_account_vault_item` 与 `native_account_common_item` 的账号金库数量和 `native_mail` 未领取未过期邮件附件数量，并给出合计；显示每个角色的槽位与在线状态。名称搜索走物品目录，匹配多个物品时可点击切换。另提供“查询金币”：按账号汇总角色背包金币（`native_inventory.gold`）、账号金库金币（`native_account_vault.money`）与未领取未过期邮件金币（`native_mail.gold`），并列出角色背包金币明细。接口：`GET /api/item-query?q=`、`GET /api/item-query/gold`，仅在 `players.sqlite3` 原生模式与本地 GM 已授权时可用。
