@@ -63,6 +63,7 @@ const inventoryIcons=new IntersectionObserver(entries=>{
 async function loadInventory(quiet=false) {
     const owner=selected?.id;
     if (owner==null) return;
+    inventoryView.dirty=false;
     const seq=++inventoryView.sequence;
     const current=()=>selected?.id===owner && seq===inventoryView.sequence;
     inventoryUpgrade.dialog.close();
@@ -110,16 +111,27 @@ async function loadInventory(quiet=false) {
     }
 }
 
+let inventorySearchTimer;
 function renderInventory() {
+    clearTimeout(inventorySearchTimer);
+    inventorySearchTimer=0;
+    // 总览仅消费穿戴摘要，仓库/试衣间只需要数据，不在隐藏面板构建所有格子。
+    inventoryView.needsRender=document.querySelector("[data-panel=inventory]").hidden;
+    if (inventoryView.needsRender) {
+        if (!document.querySelector("[data-panel=overview]").hidden)
+            document.dispatchEvent(new Event("dnf100:inventory-rendered"));
+        return;
+    }
     const grid=document.getElementById("inventory-grid"), groups=document.getElementById("inventory-groups");
     inventoryIcons.disconnect();
     const focus=document.activeElement?.dataset.inventoryKey;
     const items=inventoryItems(), query=document.getElementById("inventory-query").value.trim().toLowerCase();
+    const simulator=window.GmBagSimulation?.prepare(items);
     const counts=new Map();
     const visible=items.filter(item=>{
         const key=inventoryGroup(item);
         counts.set(key,(counts.get(key)||0)+1);
-        return (inventoryView.group==="all" || key===inventoryView.group)
+        return (simulator ? simulator.has(inventoryKey(item)) : inventoryView.group==="all" || key===inventoryView.group)
             && (!query || `${inventoryName(item)} ${item.itemId} ${item.petName||""} ${item.display?.type||""} ${item.display?.level??""}`.toLowerCase().includes(query))
             && (window.GmItemManager?.matches(item)??true);
     });
@@ -176,7 +188,9 @@ function renderInventory() {
         fragment.append(button);
         if (focus===inventoryKey(row)) focusAfter=button;
     }
-    grid.replaceChildren(fragment);
+    if (simulator && !inventoryView.loading && !inventoryView.error)
+        window.GmBagSimulation.paint(grid,fragment);
+    else grid.replaceChildren(fragment);
     focusAfter?.focus({preventScroll:true});
     renderInventoryDetail();
     window.GmItemManager?.inventory(visible);
@@ -217,6 +231,9 @@ if(inventoryCanDelete(t)){
 updateInventoryControls()}
 
 const inventoryHasInstance=item=>typeof item.instanceId==="string"&&item.instanceId.trim()!=="";
+// accountOnline 是旧版全局写锁。在线角色单件/批量删除都要遵循格位自身的许可。
+const inventoryDeletionAllowed=item=>!(selected?.online || selected?.accountOnline)
+    || (selected.online && item.onlineEditable===true && item.deletable===true);
 function inventoryWriteIssue(item,remove){
     if(busy||window.GmOperationActivity?.pending())return "上一项操作尚未完成。";
     if(!onlineAdminReady||!selected)return "请选择角色并检查 GM 连接。";
@@ -225,7 +242,7 @@ function inventoryWriteIssue(item,remove){
     if(item.locked)return "装备已锁定，请先在游戏内解锁。";
     if(remove){
         if(!inventoryCanDelete(item))return item.refusal||"此物品不允许删除。";
-        if(selected.accountOnline&&!(selected.online&&item.onlineEditable===true&&item.deletable===true))
+        if(!inventoryDeletionAllowed(item))
             return item.refusal||"该物品不支持当前在线状态下的删除。";
     }else if(item.upgradeEditable!==true||!inventoryHasInstance(item)||item.revision==null){
         return "当前装备不可修改，请刷新背包。";
@@ -320,7 +337,7 @@ const inventoryBatch=(()=>{
     let rows=[];
     function render(visible){
         const current=visible.filter(item=>item.listType===0&&item.itemId>0&&item.deletable===true
-            &&inventoryHasInstance(item)&&item.revision!=null&&!item.locked&&(!selected?.accountOnline||selected.online&&item.onlineEditable===true));
+            &&inventoryHasInstance(item)&&item.revision!=null&&!item.locked&&inventoryDeletionAllowed(item));
         if(dialog.open&&(rows.length!==current.length||rows.some((row,i)=>row!==current[i])))dialog.close();
         rows=current;
     }
@@ -387,7 +404,16 @@ function updateInventoryControls(){
     inventoryUpgrade.update();
     inventoryBatch.update();
 }
-document.getElementById("inventory-query").oninput=renderInventory,document.getElementById("inventory-clear").onclick=()=>{document.getElementById("inventory-query").value="",renderInventory()},document.getElementById("inventory-refresh").onclick=loadInventory,document.querySelectorAll("[data-inventory-view]").forEach(e=>e.onclick=()=>{inventoryView.mode=e.dataset.inventoryView,renderInventory()}),document.getElementById("inventory-delete-dialog").addEventListener("close",async()=>{const e=inventoryView.deletion;if(inventoryView.deletion=null,document.getElementById("inventory-delete-dialog").returnValue!=="confirm"||!e||selected?.id!==e.owner)return;const t=e.row;
+const inventoryQuery=document.getElementById("inventory-query");
+inventoryQuery.oninput=event=>{
+    clearTimeout(inventorySearchTimer);
+    if (event.isComposing) return;
+    if (!inventoryQuery.value) return renderInventory();
+    inventorySearchTimer=setTimeout(renderInventory,110);
+};
+inventoryQuery.oncompositionend=inventoryQuery.oninput;
+inventoryQuery.onchange=()=>{ if (inventorySearchTimer) renderInventory(); };
+document.getElementById("inventory-clear").onclick=()=>{document.getElementById("inventory-query").value="",renderInventory()},document.getElementById("inventory-refresh").onclick=loadInventory,document.querySelectorAll("[data-inventory-view]").forEach(e=>e.onclick=()=>{inventoryView.mode=e.dataset.inventoryView,renderInventory()}),document.getElementById("inventory-delete-dialog").addEventListener("close",async()=>{const e=inventoryView.deletion;if(inventoryView.deletion=null,document.getElementById("inventory-delete-dialog").returnValue!=="confirm"||!e||selected?.id!==e.owner)return;const t=e.row;
 const issue=inventoryWriteIssue(t,true);
 if(issue)return message(issue,"warning");
 await manage("delete-item",{listType:t.listType,slot:t.slot,expectedItemId:t.itemId,expectedRevision:t.revision,

@@ -20,6 +20,7 @@ internal static partial class GmNativeItems
         if(body is not {} data)return action switch
         {
             "equipment-options"=>EquipmentOptions(s),
+            "weiyang"=>WeiyangInventory(s),
             "creatures"=>Creatures(s),
             "creature-effect"=>CreatureEffect(s),
             "talismans"=>Talismans(s),

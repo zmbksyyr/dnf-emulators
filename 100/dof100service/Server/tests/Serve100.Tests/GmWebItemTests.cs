@@ -335,7 +335,7 @@ internal static class GmWebItemTests
             Check.Equal(LocalGmStatus.Granted,options.First.Result);
             var view=await http.GetFromJsonAsync<JsonElement>("api/characters/1/equipment-options",timeout.Token);
             Check.True(view.GetProperty("catalogMissing").GetBoolean()&&!view.GetProperty("editable").GetBoolean());
-            Check.True(view.GetProperty("refusal").GetString()!.Contains("equipment-options.json.gz",StringComparison.Ordinal));
+            Check.True(view.GetProperty("refusal").GetString()!.Contains("没有符合本版词条表的装备",StringComparison.Ordinal));
             var gear=view.GetProperty("items").EnumerateArray().Single();
             Check.Equal(120,gear.GetProperty("itemId").GetInt32());
             Check.Equal(7,gear.GetProperty("savedOptions").GetProperty("option").GetInt32());

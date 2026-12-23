@@ -10,7 +10,10 @@ namespace Serve100.Game;
 public sealed record LocalWeiyangCompass(ushort Slot,uint Template,string Identity,ImmutableArray<byte> Core)
 {
     public const uint FirstFloor=490015175;
-    public static bool IsGiftBox(uint id)=>id is 490015913 or 490015917 or 490015922 or 490016662;
+    /// <summary>抽取结果全是司南的礼盒；司南存放在专用栏，不能按普通背包道具发。</summary>
+    public static bool IsGiftBox(LocalGiftBoxDefinition gift)=>gift.RandomUse&&!gift.RandomPools.IsDefaultOrEmpty
+        &&gift.RandomPools.All(pool=>!pool.Entries.IsDefaultOrEmpty&&pool.Entries.All(e=>e.Weight==0
+            ||e.Reward is {Template:null,SpecialProduct:null,Wallet:null}&&LocalWeiyangTicket.Find(e.Reward.TemplateId) is not null));
     public static bool IsBoundFirstFloor(uint id)=>id is 490015177 or 490015182 or 490015187 or 490015192;
     public LocalWeiyangTicket Info=>LocalWeiyangTicket.Find(Template)??throw new InvalidDataException("Unknown compass");
     public byte Floor=>Info.Floor;
@@ -71,7 +74,7 @@ public interface ILocalWeiyangStore
     ValueTask<IPreparedLocalAssetsWrite> PrepareCompassImportAsync(LocalAccountSnapshot account,LocalAssetsSnapshot before,
         ImmutableArray<LocalWeiyangCompass> incoming,CancellationToken token);
     ValueTask<IPreparedLocalAssetsWrite> PrepareCompassGiftAsync(LocalAccountSnapshot account,LocalAssetsSnapshot before,
-        LocalItemAsset box,ImmutableArray<LocalWeiyangCompass> incoming,CancellationToken token);
+        LocalAssetDebit box,ImmutableArray<LocalWeiyangCompass> incoming,CancellationToken token);
     ValueTask<IPreparedLocalAssetsWrite> PrepareWeiyangEntryAsync(LocalAccountSnapshot account,LocalAssetsSnapshot before,
         LocalCharacter character,LocalAssetsSnapshot next,LocalWeiyangCompass ticket,CancellationToken token);
 }

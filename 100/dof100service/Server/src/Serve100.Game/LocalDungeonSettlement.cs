@@ -262,6 +262,16 @@ public static class LocalDungeonSettlementRules
     public static ushort? ScriptedSettlementActor(LocalDungeonState run)
     {
         if(!run.DungeonCleared||run.Definition is not {} definition||run.Room is not {} room)return null;
+        // 希望的 (8,1) 仅为占位；终点整房清完后确认真正死亡的首领，不依赖客户端补发 C117。
+        if(definition.Hope is not null)
+        {
+            if(!LocalOperationHope.Won(run))return null;
+            int start=LocalDungeonNavigation.ActorBase(run);
+            for(int i=0;i<room.Monsters.Length;i++)
+                if(room.Monsters[i] is {Type:3,Dummy:false}&&run.DeadActors.Contains(checked((ushort)(start+i))))
+                    return (ushort)(start+i);
+            return null;
+        }
         if(room.X!=definition.BossX||room.Y!=definition.BossY)return null;
         if(definition.Id==LocalWeiyangStory.Dungeon)
         {
@@ -329,10 +339,12 @@ public static class LocalDungeonSettlementRules
         if(!run.Current(account) || run.RunId==Guid.Empty || run.Phase!=LocalDungeonPhase.Ready || run.Death is not null
             || account.Selected is not {Gameplay.Initialized:true} selected || selected.Gameplay.Progression.Hp==0
             || !assets.Current(account) || run.Definition is not {} definition || LocalWisdomStory.Room(run) is not {} room
-            || !run.InitializedRooms.Contains((room.X,room.Y)) || room.X!=definition.BossX || room.Y!=definition.BossY
+            || !run.InitializedRooms.Contains((room.X,room.Y)) || !definition.IsBossRoom(room)
             || !run.DungeonCleared || !LocalDungeonCombatRules.RoomCleared(run,room)
             || run.MonsterExperienceTotals.IsDefault || run.MonsterExperienceTotals.Length!=4 || body.IsDefaultOrEmpty || body.Length>4096)
             throw new InvalidDataException("No living loaded player with committed boss-room completion");
+        if(definition.Hope is not null&&!LocalHopeAdmission.CanClear(assets,run))
+            throw new InvalidDataException("Operation Hope settlement lacks its route or fatigue receipts");
         if(LocalOculusRewardRules.Supported(definition.Id))
             LocalOculusClearRules.Validate(oculus??throw new InvalidDataException("Oculus clear lacks its retained challenge proof"),run);
         else if(oculus is not null)throw new InvalidDataException("Ordinary settlement received an Oculus clear proof");
@@ -962,11 +974,11 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
                 bool dungeonClearConfirmation=target.Code==LocalDungeonCombatRules.DungeonClearFakeBossCode
                     ||target.Dummy||markerConfirmation
                     ||LocalDungeonCombatRules.ForgottenForestClearVictim(account,assets,run)==boss.Actor;
-                if(target.Type!=3&&!dungeonClearConfirmation||stormObject)
+                if(target.Type!=3&&!dungeonClearConfirmation||stormObject||run.Definition.Hope is not null&&!run.Definition.IsBossRoom(room))
                     return new("LocalDungeonSettlement",new LocalDungeonSettlementOutcome(LocalDungeonSettlementStatus.ObjectConfirmed,
                         account,run,old,assets,Apply:false,Reason:"Ordinary generated object confirmation; no death or clear decision")
                         {ConfirmationActor=boss.Actor});
-                if(room.X!=run.Definition!.BossX || room.Y!=run.Definition.BossY)
+                if(!run.Definition!.IsBossRoom(room))
                     throw new InvalidDataException("Boss confirmation is outside the current boss room");
                 LocalDungeonSettlementRules.ValidateConfirmationDeaths(account,assets,run);
                 bool currentPending=pending?.Current(account,run)==true;
@@ -997,9 +1009,9 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
                 }
                 input=LocalDungeonSettlementRules.Proof(account,assets,run,boss.Actor,confirmationBody,OculusScope(context,account,assets,run));
                 key=LocalDungeonSettlementRules.EntryKey(run);
-                // 8720 由服务端先结算，真实 C117 可能随后才到（或相反）。两份正文不同但确认的是
+                // 8720、8523 由服务端先结算，真实 C117 可能随后才到（或相反）。两份正文不同但确认的是
                 // 同一次首领死亡，沿用已入库的那份；两份不同的客户端正文仍按冲突拒绝。
-                if(run.Definition.Id==LocalWeiyangStory.Dungeon&&assets.Receipts.ContainsKey(key))
+                if((run.Definition.Id==LocalWeiyangStory.Dungeon||run.Definition.Hope is not null)&&assets.Receipts.ContainsKey(key))
                 {
                     string stored=LocalDungeonSettlementRules.ReadEntry(account,assets,run).Body;
                     string server=Convert.ToBase64String(LocalWeiyangStory.Confirmation(account.Selected!.Id,boss.Actor).AsSpan());
@@ -1068,7 +1080,8 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
                         }
                         else
                         {
-                            freeCard=cardRewards?.Plan(run,rewardWeight,play.RankPoint,account.Selected!,luck);
+                            freeCard=cardRewards?.Plan(run,rewardWeight,play.RankPoint,account.Selected!,luck,
+                                run.Definition.Hope is not null&&account.Premium.Privilege.Active(_time.GetUtcNow()));
                             paidCard=run.Definition.DedicatedDropsOnly?null:paidCardRewards?.Plan(run,rewardWeight,account.Selected!,luck);
                             if(freeCard?.Luck is not null||paidCard?.Luck is not null)
                                 _pendingCards=new(account.OwnerGuid,account.Epoch,account.Selected!.Id,run.RunId,input.Body,rewardWeight,play.RankPoint,freeCard,paidCard);

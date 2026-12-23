@@ -61,13 +61,13 @@ public sealed partial class SqliteStateStore : ILocalWeiyangStore,ILocalWeiyangC
             .Where(ticket=>ticket.Usable).ToImmutableArray();
 
     public ValueTask<IPreparedLocalAssetsWrite> PrepareCompassGiftAsync(LocalAccountSnapshot account,LocalAssetsSnapshot before,
-        LocalItemAsset box,ImmutableArray<LocalWeiyangCompass> incoming,CancellationToken token)
+        LocalAssetDebit box,ImmutableArray<LocalWeiyangCompass> incoming,CancellationToken token)
     {
-        if(_playersRoot is null||!LocalWeiyangCompass.IsGiftBox(box.Template.TemplateId)||box.Location!=0
+        if(_playersRoot is null||box.Expected is not {Location:0}||box.Count==0
             ||incoming.IsDefaultOrEmpty||incoming.Length>100||incoming.Select(c=>c.Identity).Distinct().Count()!=incoming.Length
-            ||incoming.Any(c=>!LocalWeiyangCompass.IsBoundFirstFloor(c.Template)||!c.Usable))
+            ||incoming.Any(c=>!c.Usable))
             throw new InvalidDataException("Invalid native compass gift");
-        var next=LocalAssetsRules.Consume(account,before,new LocalAssetDebit(box.InstanceId,(uint)incoming.Length,box));
+        var next=LocalAssetsRules.Consume(account,before,box);
         return PrepareGameplayChangeCore(account,before,account.Selected!,next,null,token,compassImport:incoming);
     }
 

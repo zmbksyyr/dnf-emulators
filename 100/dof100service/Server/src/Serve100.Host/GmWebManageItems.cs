@@ -55,7 +55,7 @@ public sealed partial class GmWebService
             (ushort?)Arg("durability",0,65535),Arg("qualitySeed",1,999999998),(byte?)Arg("amplificationType",0,4),
             (ushort?)Arg("amplificationValue",0,65535),Arg("enchantment"),(byte?)Arg("binding",0,1),Text(body,"petName"),
             (byte?)Arg("satiety",0,100));
-        if(action is not ("add" or "replace" or "update" or "move" or "copy" or "delete")
+        if(action is not ("add" or "replace" or "update" or "move" or "copy" or "delete" or "unlock" or "unequip")
             ||action=="add"&&rows.Count!=0||action!="add"&&rows.Count==0
             ||(action is "add" or "replace")!=(!ids.IsEmpty)
             ||action is not ("add" or "replace" or "update")&&edit.Count!=null
@@ -129,6 +129,8 @@ public sealed partial class GmWebService
             {
                 "add"=>$"已添加 {(long)(edit.Count??1)*edit.ItemIds.Length} 件物品。",
                 "update"=>$"已修改 {op.Items.Length} 格物品。",
+                "unlock"=>$"已解除 {op.Items.Length} 格物品的装备锁及位置锁。",
+                "unequip"=>$"已卸下 {op.Items.Length} 件物品，放回对应背包。",
                 "delete"=>$"已删除 {op.Items.Length} 格物品。",
                 "copy"=>$"已复制 {op.Items.Length} 格物品。",
                 "move"=>$"已转移 {op.Items.Length} 格物品。",

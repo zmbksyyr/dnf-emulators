@@ -22,11 +22,11 @@ internal static partial class GmNativeItems
             r.GetBoolean(5),r.GetInt64(6),r.GetInt64(7),r.GetInt64(8),r.GetInt64(9)));
 
     private static Dictionary<long,JsonElement> EquipmentCatalog()
-    {
-        if(GmNativeCatalog.Get("equipment-options") is not {ValueKind:JsonValueKind.Array} catalog)
-            throw new InvalidDataException("尚未加载本版装备词条目录。");
-        return catalog.EnumerateArray().ToDictionary(row=>Number(row,"itemId",1));
-    }
+        =>GmNativeCatalog.Get("equipment-options") is {ValueKind:JsonValueKind.Array} catalog
+            ?catalog.EnumerateArray().ToDictionary(row=>Number(row,"itemId",1)):[];
+
+    private static JsonElement? Template(Dictionary<long,JsonElement> catalog,long id)
+        =>catalog.TryGetValue(id,out var row)?row:GmPvfEquipmentOptions.Lookup(id);
 
     private static int MaterialGroup(JsonElement scent,long material)
     {
@@ -38,60 +38,77 @@ internal static partial class GmNativeItems
 
     private static object EquipmentOptions(Store s)
     {
-        if(GmNativeCatalog.Get("equipment-options") is not {ValueKind:JsonValueKind.Array} rules||rules.GetArrayLength()==0)
-        {
-            // Native values remain useful even when the optional, version-specific option
-            // choices were not distributed. Never infer writable IDs from an existing roll.
-            return new {s.AccountId,s.CharacterId,s.Revision,editable=false,online=false,catalogMissing=true,
-                refusal="缺少同版 GmCatalog/equipment-options.json.gz，当前只读显示存档词条。强化、附魔等基础属性可到背包修改。",
-                items=ReadEquipment(s).Select(row=>new
-                {
-                    row.List,row.Slot,row.ItemId,row.Upgrade,amplifyType=row.Amplify,row.Locked,
-                    name=$"装备 #{row.ItemId}",locationLabel=(row.List==3?"穿戴":"背包")+$" · 第 {row.Slot} 格",
-                    savedOptions=new {row.Option,row.Pending,row.Material,row.Grades}
-                })};
-        }
         var catalog=EquipmentCatalog();
         var items=new List<JsonObject>();
+        var saved=new List<JsonObject>();
         foreach(var row in ReadEquipment(s))
         {
-            if(!catalog.TryGetValue(row.ItemId,out var template))continue;
+            string location=(row.List==3?"穿戴":"背包")+$" · 第 {row.Slot} 格";
+            if(Template(catalog,row.ItemId) is not {} template)
+            {
+                saved.Add(new JsonObject {
+                    ["list"]=row.List,["slot"]=row.Slot,["itemId"]=row.ItemId,["upgrade"]=row.Upgrade,
+                    ["amplifyType"]=row.Amplify,["locked"]=row.Locked,["name"]=$"装备 #{row.ItemId}",
+                    ["locationLabel"]=location,["refusal"]="本装备没有已核对的遴选或残香配置，仅显示已保存的属性。",
+                    ["savedOptions"]=new JsonObject {["option"]=row.Option,["pending"]=row.Pending,
+                        ["material"]=row.Material,["grades"]=row.Grades}
+                });
+                continue;
+            }
             // Clone the static rules. No field describing the character or current
             // selection may be taken from the template example.
             var item=JsonObject.Create(template)!;
             item["list"]=row.List;
             item["slot"]=row.Slot;
-            item["locationLabel"]=(row.List==3?"穿戴":"背包")+$"·第 {row.Slot} 格";
+            item["locationLabel"]=location;
             item["upgrade"]=row.Upgrade;
             item["amplifyType"]=row.Amplify;
             var choice=item["changeAbility"]!;
             choice["rawChangeAbility"]=row.Option;
             choice["pendingChangeAbility"]=row.Pending;
             choice["slots"]![0]!["currentOption"]=row.Option;
-            int group=MaterialGroup(template.GetProperty("residualScent"),row.Material);
-            item["locked"]=row.Locked||group is not (0 or 1 or 3)||row.Grades>65535||row.Pending!=0;
-            var scent=item["residualScent"]!;
-            scent["currentGroup"]=group;
-            scent["currentMaterial"]=row.Material;
-            foreach(var (key,kind) in new[]{("normalSlots",1),("synergySlots",3)})
-                for(int i=0;i<2;i++)
-                    scent[key]![i]!["currentIndex"]=kind==group?(row.Grades>>(8*i))&255:0;
+            var rule=template.GetProperty("changeAbility").GetProperty("slots")[0];
+            bool valid=row.Option==0||HasChoice(rule,row.Option);
+            if(item["residualScent"] is {} scent)
+            {
+                var table=template.GetProperty("residualScent");
+                int group=MaterialGroup(table,row.Material);
+                valid&=group is 0 or 1 or 3&&row.Grades is >=0 and <=65535&&(group!=0||row.Grades==0);
+                scent["currentGroup"]=group;
+                scent["currentMaterial"]=row.Material;
+                foreach(var (key,kind) in new[]{("normalSlots",1),("synergySlots",3)})
+                    for(int i=0;i<2;i++)
+                    {
+                        long index=kind==group?(row.Grades>>(8*i))&255:0;
+                        if(kind==group&&!HasChoice(table.GetProperty(key)[i],index))valid=false;
+                        scent[key]![i]!["currentIndex"]=index;
+                    }
+            }
+            else valid&=row.Material==0&&row.Grades==0;
+            item["locked"]=row.Locked||!valid||row.Pending!=0;
+            if(!valid)item["refusal"]="现有词条不在本版可选范围内，为保留原值只允许查看。";
             items.Add(item);
         }
-        return new {s.AccountId,s.CharacterId,s.Revision,items,editable=true,online=false};
+        bool missing=items.Count==0;
+        items.AddRange(saved);
+        return new {s.AccountId,s.CharacterId,s.Revision,items,editable=!missing,online=false,catalogMissing=missing,
+            refusal=missing?"当前角色没有符合本版词条表的装备。强化、附魔等基础属性可到背包修改。":null};
     }
+
+    private static bool HasChoice(JsonElement slot,long option)
+        =>slot.GetProperty("choices").EnumerateArray().Any(c=>Number(c,"id")==option);
 
     private static int Option(JsonElement input,JsonElement slot,bool allowZero)
     {
         if(input.ValueKind==JsonValueKind.Number&&input.TryGetInt32(out int option)&&option is >=0 and <=255
-            &&((allowZero&&option==0)||slot.GetProperty("choices").EnumerateArray().Any(c=>Number(c,"id")==option)))
+            &&((allowZero&&option==0)||HasChoice(slot,option)))
             return option;
         throw new InvalidDataException("所选词条不属于本版该装备的可选范围。");
     }
 
     internal static LocalGmEquipmentOptions ParseOptions(JsonElement data)
     {
-        if(!EquipmentCatalog().TryGetValue(Number(data,"itemId",1),out var template))
+        if(Template(EquipmentCatalog(),Number(data,"itemId",1)) is not {} template)
             throw new InvalidDataException("该装备没有经过核对的词条目录。");
         foreach(string field in new[]{"remodelStage","mythologyGrades","ozmaGrades"})
             if(data.TryGetProperty(field,out var other)&&other.ValueKind!=JsonValueKind.Null)
@@ -101,7 +118,12 @@ internal static partial class GmNativeItems
             ||chosen.ValueKind!=JsonValueKind.Array||chosen.GetArrayLength()!=1)
             throw new InvalidDataException("请为该装备选择一个圣者遴选词条。");
         int option=Option(chosen[0],rules[0],allowZero:true);
-        var scent=template.GetProperty("residualScent");
+        if(!template.TryGetProperty("residualScent",out var scent)||scent.ValueKind==JsonValueKind.Null)
+        {
+            if(data.TryGetProperty("residualMaterial",out _)||data.TryGetProperty("residualOptions",out _))
+                throw new InvalidDataException("此装备不支持残香。");
+            return new((byte)option,0,0,[]);
+        }
         long material=Number(data,"residualMaterial");
         int group=MaterialGroup(scent,material);
         if(group is not (0 or 1 or 3))

@@ -1,0 +1,64 @@
+/* 248 × 179 client scenes. The equipment slots remain ordinary interactive inventory tiles. */
+#content .gm-sim .bag-window .sim-avatar-stage {
+    background:
+        var(--dnf-avatar-title,none) 112px 7px no-repeat,
+        var(--dnf-avatar-base,none) 5px 13px no-repeat,
+        var(--dnf-avatar-light,none) 7px 60px no-repeat,
+        var(--dnf-rays,none) -12px 0 no-repeat,
+        linear-gradient(90deg,#080b1073,#050509d9 49%,#070607df),
+        var(--dnf-forest,none) center/cover no-repeat #09090d;
+}
+#content .gm-sim .bag-window .sim-avatar-stage .sim-doll {
+    left:5px; right:auto; width:107px; height:127px; bottom:14px;
+}
+#content .gm-sim .bag-window .sim-avatar-stage .special-closet {
+    --art:var(--dnf-avatar-closet); position:absolute; left:222px; top:7px; width:20px; height:20px;
+}
+#content .gm-sim .bag-window .sim-avatar-stage .special-emblems {
+    --art:var(--dnf-avatar-emblems); position:absolute; left:145px; top:133px; width:97px; height:22px;
+}
+#content .gm-sim .bag-window .sim-avatar-stage .special-emblems:hover {
+    --art:var(--dnf-avatar-emblems-hover,var(--dnf-avatar-emblems)); filter:none;
+}
+#content .gm-sim .bag-window .sim-pet-stage {
+    background:
+        var(--dnf-pet-base,none) left top no-repeat,
+        var(--dnf-pet-light,none) 76px 27px no-repeat,
+        linear-gradient(#060609c9,#09090bd9),
+        var(--dnf-forest,none) center/cover no-repeat #09090d;
+}
+#content .gm-sim .bag-window :is(.sim-avatar-stage,.sim-pet-stage) .sim-slot {
+    position:absolute; width:30px; height:30px;
+}
+#content .gm-sim .bag-window :is(.sim-avatar-stage,.sim-pet-stage) .sim-slot.is-empty {
+    background:none; border:0; box-shadow:none; color:transparent;
+}
+#content .gm-sim .bag-window :is(.sim-avatar-stage,.sim-pet-stage) .sim-slot.special-skin {
+    width:22px; height:22px; z-index:2;
+}
+#content .gm-sim .bag-window .sim-avatar-stage .special-skin.is-empty { background:var(--dnf-avatar-skin,none) center no-repeat; }
+#content .gm-sim .bag-window .sim-pet-stage .special-skin.is-empty { background:var(--dnf-pet-skin,none) center no-repeat; }
+#content .gm-sim .bag-window .special-skin :is(.gm-item-icon,img) { width:20px; height:20px; }
+#content .gm-sim .bag-window .sim-pet-stage {
+    font:12px/13px SimSun,"宋体",sans-serif; color:#eee;
+    text-shadow:-1px -1px #000,1px 1px #000,-1px 1px #000,1px -1px #000;
+}
+#content .gm-sim .bag-window .sim-pet-stage .special-pet-icon {
+    position:absolute; left:100px; top:64px; width:54px; height:54px;
+    background:transparent; border:0; box-shadow:none; image-rendering:pixelated;
+    filter:drop-shadow(1px 2px 3px #000);
+}
+#content .gm-sim .bag-window .sim-pet-stage .special-pet-icon img {
+    width:100%; height:100%; max-width:none; max-height:none; object-fit:contain; image-rendering:pixelated;
+}
+#content .gm-sim .special-pet-empty { position:absolute; top:89px; left:77px; width:100px; text-align:center; color:#c6b08a; }
+#content .gm-sim .special-pet-name {
+    position:absolute; left:9px; top:130px; color:#53bdda;
+    max-width:158px; white-space:nowrap; text-overflow:ellipsis; overflow:hidden;
+}
+#content .gm-sim .special-pet-level { position:absolute; left:9px; top:143px; }
+#content .gm-sim .special-pet-food { position:absolute; left:9px; top:157px; display:flex; gap:7px; align-items:center; }
+#content .gm-sim .special-food-bar { width:71px; height:5px; background:#1d1221; outline:1px solid #000; }
+#content .gm-sim .special-food-bar::after {
+    content:""; display:block; width:var(--satiety); height:100%; background:linear-gradient(#ad52d7,#842995 50%,#420956);
+}

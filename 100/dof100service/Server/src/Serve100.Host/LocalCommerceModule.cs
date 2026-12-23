@@ -43,7 +43,7 @@ public static class LocalCommerceModule
                     CharacterCashPurchasePolicies=catalog.CharacterCashPurchasePolicies},token);
             if(reportUnknown && context.Session.Snapshot.Get<LocalAssetsSnapshot>() is {} assets)
             {
-                uint[] unknown=assets.CashPurchases.Keys.Where(id=>!LocalNpcPurchaseRules.IsCounter(id)&&!limits.ContainsKey(id)&&!catalog.AccountPurchaseCodes.Contains(id)).Order().ToArray();
+                uint[] unknown=assets.CashPurchases.Keys.Where(id=>!LocalNpcPurchaseRules.IsCounter(id)&&!LocalMileageRules.IsProductKey(id)&&!limits.ContainsKey(id)&&!catalog.AccountPurchaseCodes.Contains(id)).Order().ToArray();
                 if(unknown.Length!=0)await context.RecordResultAsync("LocalCashPurchaseLimitsUnrecognized",
                     System.Text.Json.JsonSerializer.Serialize(new{Restrictions=unknown,Policy="History retained; unsupported products unavailable; snapshot contains qualified limits"}));
             }
@@ -519,7 +519,7 @@ public static class LocalCommerceModule
         if(limits.Any(row=>row.Key is 0 or >int.MaxValue || row.Value is 0 or >byte.MaxValue))
             throw new ProtocolException("Cash purchase limit definition is invalid");
         if(policies is not null && policies.Any(row=>row.Value is null || !limits.TryGetValue(row.Key,out uint limit)
-            || limit!=row.Value.Limit || row.Value.Period is not (LocalCashPurchasePeriod.Weekly or LocalCashPurchasePeriod.Monthly)))
+            || limit!=row.Value.Limit || row.Value.Period is not (LocalCashPurchasePeriod.Daily or LocalCashPurchasePeriod.Weekly or LocalCashPurchasePeriod.Monthly)))
             throw new ProtocolException("Account cash purchase period disagrees with the frozen catalog");
         var instant=now??DateTimeOffset.UtcNow;
         var rows=limits.Select(row=>

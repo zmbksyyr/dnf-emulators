@@ -133,7 +133,7 @@ internal static partial class CommerceIntegrationTests
             using var db=new SqliteConnection(new SqliteConnectionStringBuilder{DataSource=path,Pooling=false}.ToString());db.Open();
             using var read=db.CreateCommand();read.CommandText="SELECT raw119,attributes_json FROM local_weapon_assets";
             byte[] raw;string attributes;using(var rows=read.ExecuteReader()){Check.True(rows.Read());raw=(byte[])rows.GetValue(0);attributes=rows.GetString(1);}
-            raw[10]=reinforcement;var json=System.Text.Json.Nodes.JsonNode.Parse(attributes)!;json["Reinforcement"]=reinforcement;
+            raw[10]=reinforcement;raw[0x57]=8;var json=System.Text.Json.Nodes.JsonNode.Parse(attributes)!;json["Reinforcement"]=reinforcement;json["Forge"]=8;
             using var update=db.CreateCommand();update.CommandText="UPDATE local_weapon_assets SET raw119=$raw,attributes_json=$attributes";
             update.Parameters.AddWithValue("$raw",raw);update.Parameters.AddWithValue("$attributes",json.ToJsonString());update.ExecuteNonQuery();
         }

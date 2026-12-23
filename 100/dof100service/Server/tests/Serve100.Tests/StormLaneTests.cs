@@ -131,7 +131,52 @@ internal static class StormLaneTests
         yield return("Storm Lane hidden actual TCP Prion arrival clear result cards and return complete without tail maps",LocalDungeonSettlementTests.StormLaneHiddenTcp);
     }
     public static IEnumerable<(string,Func<Task>)> FullCases()
-    {yield return("Actual Storm Lane prepares all144 routes75 native maps and fixed-difficulty reward bindings",Actual);}
+    {
+        yield return("Actual Storm Lane prepares all144 routes75 native maps and fixed-difficulty reward bindings",Actual);
+        yield return("Actual Storm Lane 12196 navigation at levels 96 and 100 persists and opens the next episode",Navigation);
+    }
+    private static async Task Navigation()
+    {
+        using var pvf=new PvfResourceProvider(Path.Combine(Program.Root,"Data/Pvf/Script.pvf"),Path.Combine(Program.Root,"Data/Pvf/Client100Profile.json"));
+        var quests=new LocalQuestCatalog(pvf);
+        ushort[] chain=[12122,12196,12168,12169,12170,12171,12172];
+        quests.Prepare(chain);
+        for(int i=1;i<chain.Length;i++)
+        {
+            var row=quests.Get(chain[i])!;
+            Check.True(row.UnsupportedReason is null,row.UnsupportedReason??"");
+            Check.True(row.Required.Any(group=>group.SequenceEqual(new[]{chain[i-1]})));
+        }
+        var q=quests.Get(12196)!;Check.Equal(LocalQuestKind.StormLaneNavigation,q.Kind);
+        var f=await QuestCinematicTests.Fixture.Create("storm-navigation",catalog:quests);
+        var actor=f.Account.Selected! with {Level=100};
+        Check.True(LocalQuestsRules.AcceptanceIssue(actor,q,quests) is not null);
+        var flags=actor.Gameplay.Quests with {Cleared=actor.Gameplay.Quests.Cleared.Add(12122,1)};
+        actor=actor with {Gameplay=actor.Gameplay with {Quests=flags}};
+        Check.True(LocalQuestsRules.AcceptanceIssue(actor with {Level=95},q,quests) is not null);
+        Check.True(LocalQuestsRules.AcceptanceIssue(actor with {Level=96},q,quests) is null);
+        await f.Save(actor);
+        await f.Apply(new LocalQuestAcceptCommand(12196),LocalGameplayStatus.Accepted);
+        await f.Reject(new LocalQuestCompleteCommand(12196));
+        var callback=new LocalQuestTriggerCommand(12196,0,0);
+        await f.Reject(callback);
+        await f.Position(76,0,100,100);
+        await f.Reject(callback with {Increment=1});
+        await f.Apply(callback,LocalGameplayStatus.Progressed);
+        await f.Reconnect(Guid.NewGuid());
+        Check.Equal(0u,LocalQuestsRules.Remaining(f.Account.Selected!,f.Assets,q,quests));
+        await f.Apply(new LocalQuestCompleteCommand(12196),LocalGameplayStatus.Completed);
+        foreach(ushort id in new ushort[]{12168,12169,12170})
+        {
+            await f.Apply(new LocalQuestAcceptCommand(id),LocalGameplayStatus.Accepted);
+            await f.Apply(new LocalQuestTriggerCommand(id,0,0),LocalGameplayStatus.Progressed);
+            await f.Apply(new LocalQuestCompleteCommand(id),LocalGameplayStatus.Completed);
+        }
+        await f.Apply(new LocalQuestAcceptCommand(12171),LocalGameplayStatus.Accepted);
+        await f.Reject(new LocalQuestCompleteCommand(12171));
+        await f.Reject(new LocalQuestAcceptCommand(12172));
+        Check.True(!LocalStormLaneRules.Allowed(f.Account.Selected!));
+    }
     private static Task Resources()
     {
         var catalog=Catalog();var definitions=catalog.PreparedDefinitions();Check.Equal(144,definitions.Length);

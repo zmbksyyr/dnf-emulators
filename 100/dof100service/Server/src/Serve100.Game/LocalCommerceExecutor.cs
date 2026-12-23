@@ -92,6 +92,8 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
     ILocalOculusCatalog? oculus=null,TimeProvider? timeProvider=null,ILocalSkillCatalog? skills=null) : ICommandExecutor
 {
     private readonly TimeProvider _time=timeProvider??TimeProvider.System;
+    /// <summary>司南词条表，开高阶司南礼盒时用来生成词条。</summary>
+    public Func<LocalWeiyangData?>? WeiyangData {get;init;}
     public async ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
     {
         if(command is LocalFateExchangeQueryCommand query)
@@ -309,16 +311,16 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                             choices=LocalGiftBoxRules.ResolveChoices(open,gift.SelectionCount==0?category.Rewards.Length:gift.SelectionCount);
                         }
                         else if(!open.Candidates.IsEmpty)throw new InvalidDataException("Non-selection gift cannot accept choice vectors");
-                        if(LocalWeiyangCompass.IsGiftBox(openedBoxTemplate))
+                        if(LocalWeiyangCompass.IsGiftBox(gift))
                         {
                             if(store is not ILocalWeiyangStore compassStore||!open.Selections.IsEmpty||open.Category!=0||open.Subcategory!=0)
                                 throw new InvalidDataException("Compass gift requires a native inventory and a random request");
                             var (_,_,slots)=await compassStore.ReadWeiyangAsync(account,true,token);
-                            compasses=LocalGiftBoxRules.DrawCompasses(character,before,box,gift,openTime,open.OpenCount,slots);
+                            compasses=LocalGiftBoxRules.DrawCompasses(character,before,box,gift,openTime,open.OpenCount,slots,WeiyangData?.Invoke());
                             giftDebits=[new(box.InstanceId,open.OpenCount,box)];
                             next=LocalAssetsRules.Consume(account,before,giftDebits[0]);
                             giftRewards=compasses.GroupBy(c=>c.Template).Select(g=>new LocalGiftBoxReward(g.Key,(uint)g.Count(),null)
-                                {AttachType=5}).ToImmutableArray();
+                                {AttachType=(byte)(g.First().Info.Tradable?0:5)}).ToImmutableArray();
                             status=LocalCommerceStatus.PackageOpened;
                             break;
                         }
@@ -486,7 +488,7 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
             if(LocalItemRules.SameAssets(before,next) && LocalItemRules.SameProfile(character.Gameplay,nextCharacter.Gameplay))
                 return new("LocalCommerce",new LocalCommerceOutcome(status,account,before,Claims:claims,MailId:mailId));
             var write=!compasses.IsEmpty
-                ?await ((ILocalWeiyangStore)store).PrepareCompassGiftAsync(account,before,giftDebits[0].Expected!,compasses,token)
+                ?await ((ILocalWeiyangStore)store).PrepareCompassGiftAsync(account,before,giftDebits[0],compasses,token)
                 :commerce is LocalAccountCargoGoldCommand goldTransferCommand
                 ?await store.PrepareAccountCargoGoldAsync(account,before,next,goldTransferCommand,catalog,token)
                 :commerce is LocalAccountCargoUpgradeCommand cargoUpgrade

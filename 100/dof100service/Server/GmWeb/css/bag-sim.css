@@ -1,0 +1,156 @@
+.sim-switch, #content .inventory-view-switch { display:inline-flex; align-items:center; gap:2px; background:var(--canvas); border:1px solid var(--border); border-radius:7px; padding:2px; }
+#content :is(.sim-switch,.inventory-view-switch) button { min-height:30px; margin:0; padding:3px 11px; color:var(--text-muted); border:1px solid transparent; background:none; border-radius:4px; font-size:13px; white-space:nowrap; }
+#content :is(.sim-switch,.inventory-view-switch) button[aria-pressed=true] { color:var(--accent); border-color:var(--accent); background:var(--surface-selected); }
+#content :is(.sim-switch,.inventory-view-switch) button:hover { color:var(--text); background:var(--surface-hover); }
+#content .gm-sim { --slot:38px; --brass:#d7b776; --edge:#6a5536; --ink:#d1cbbf; --panel:#090d14; }
+#content .gm-sim .sim-frame {
+    color-scheme:dark; color:var(--ink); background:linear-gradient(128deg,#17212d,#070b10 31%,#0b121b);
+    border:1px solid #836b42; border-radius:5px; box-shadow:inset 0 0 0 2px #030405,inset 0 0 0 3px #27313a,0 5px 12px #0002;
+}
+#content .gm-sim .sim-title { border:1px solid #334763; background:linear-gradient(#172e4b,#0c1a2f 60%,#091328); color:#f3d28d; text-shadow:0 1px 2px #000; }
+#content .gm-sim .sim-grid {
+    display:grid; grid-template-columns:repeat(8,var(--slot)); grid-auto-rows:var(--slot);
+    gap:2px; justify-content:center; align-content:start; background:#030408;
+}
+#content .gm-sim .sim-slot {
+    box-sizing:border-box; width:var(--slot); height:var(--slot); min-width:0; min-height:0;
+    position:relative; display:grid; place-items:center; padding:0; margin:0; gap:0; overflow:hidden;
+    border:1px solid #3e4958; border-radius:2px; color:#b1bccc;
+    background:linear-gradient(135deg,#172332,#090e18); box-shadow:inset 0 0 0 1px #0009;
+}
+#content .gm-sim .sim-slot.is-empty { background:#06090f; border-color:#202532; color:#676e78; box-shadow:inset 1px 2px 5px #000; font-size:11px; user-select:none; }
+#content .gm-sim button.sim-slot:focus-visible,#content .gm-sim button.sim-slot:hover { border-color:#8ccdff; outline:1px solid #549fec; outline-offset:-2px; }
+#content .gm-sim button.sim-slot[aria-pressed=true] { border-color:#fff0b4; outline:2px solid #ffc24b; outline-offset:-3px; }
+#content .gm-sim button.sim-slot[aria-pressed=true]::after { content:""; position:absolute; inset:2px; background:#ffad2036; pointer-events:none; }
+
+#content .inventory-manager.gm-sim :is(.inventory-wallet,.inventory-groups) { display:none; }
+#content .inventory-manager.gm-sim .inventory-board { display:grid; grid-template-columns:max-content minmax(218px,1fr); gap:18px; align-items:start; max-width:920px; margin-inline:auto; }
+#content .inventory-manager.gm-sim #inventory-grid { display:block; padding:0; width:auto; margin:0; background:none; border:none; overflow:visible; max-height:none; }
+/* 客户端以 256×558 为基准。缩放整个窗口，不单独拉伸图标或改变槽位间距。 */
+#content .gm-sim .bag-window {
+    --slot:30px; --bag-tab:var(--dnf-tab,linear-gradient(#333,#111));
+    box-sizing:border-box; position:relative; width:256px; height:558px; margin:0 44px 0 0;
+    zoom:var(--bag-scale); color:#a7863f; color-scheme:dark;
+    background:#09090d; border:0; border-radius:0 0 5px 5px;
+    box-shadow:inset 0 0 0 1px #080809,inset 0 0 0 2px #383739,inset 0 0 0 3px #19191e,0 2px 5px #0005;
+    font:12px/1 SimSun,"宋体",sans-serif; text-shadow:1px 1px #000;
+}
+#content .gm-sim .bag-window[data-page="0"] { margin-bottom:43px; }
+#content .inventory-manager.gm-sim #inventory-grid.bag-pinned:has(.bag-window) { position:sticky; top:4px; }
+#content .gm-sim .bag-window .sim-title {
+    box-sizing:border-box; position:absolute; inset:1px 1px auto; padding:0; height:25px; text-align:center;
+    background:var(--dnf-title,none) center top no-repeat,linear-gradient(#192336,#183261 16%,#0c1a31 78%,#060b13);
+    border:0; box-shadow:inset 0 1px #01050b,inset 0 2px #314261,inset 0 -1px #02050b;
+}
+#content .gm-sim .bag-window .sim-title b { color:#dbad4d; font:12px/25px SimSun,"宋体",sans-serif; text-shadow:-1px -1px #000,1px 1px #000,-1px 1px #000,1px -1px #000; }
+#content .gm-sim .bag-window button.bag-icon {
+    display:block; flex:none; width:21px; height:23px; min-width:0; min-height:0; border:0; margin:0; padding:0;
+    background:var(--art,none) center no-repeat; border-radius:0; box-shadow:none; transform:none; cursor:pointer; image-rendering:pixelated;
+}
+#content .gm-sim .bag-window button.bag-icon:is(:hover,:focus-visible) { filter:brightness(1.55) drop-shadow(0 0 2px #5af); }
+#content .gm-sim .bag-window .bag-pin { --art:var(--dnf-pin); position:absolute; right:21px; top:1px; }
+#content .gm-sim .bag-window .bag-pin[aria-pressed=true] { --art:var(--dnf-pinned); }
+#content .gm-sim .bag-window .bag-close { --art:var(--dnf-close); position:absolute; right:2px; top:1px; }
+#content .gm-sim .bag-window button.bag-book {
+    --art:var(--dnf-book); position:absolute; top:232px; left:252px; width:45px; height:51px; z-index:2;
+}
+#content .gm-sim .bag-window .sim-sections {
+    position:absolute; top:29px; left:7px; width:240px; display:flex; gap:0; padding:0; height:22px; align-items:end;
+    border:0; box-shadow:0 1px #302e28; background:#060608;
+}
+#content .gm-sim .bag-window .sim-stage ~ .sim-sections { top:235px; left:6px; }
+#content .gm-sim .bag-window .sim-sections button {
+    flex:1 1 48px; min-height:0; min-width:0; height:22px; margin:0; padding:3px 0 0; border:0; border-radius:0;
+    color:#907c54; font:12px/18px SimSun,"宋体",sans-serif; background:var(--bag-tab) center/100% 100% no-repeat;
+    text-shadow:1px 1px #060503; box-shadow:none; transform:none;
+}
+#content .gm-sim .bag-window .sim-sections button:hover { --bag-tab:var(--dnf-hover); color:#d7bf82; }
+#content .gm-sim .bag-window .sim-sections button[aria-pressed=true] {
+    --bag-tab:var(--dnf-active,linear-gradient(#57482c,#1c1914)); padding-top:1px; color:#daceb0;
+}
+#content .gm-sim .sim-stage {
+    position:absolute; inset:52px 4px auto; height:179px; overflow:hidden; isolation:isolate;
+    background:var(--dnf-rays,none) center top no-repeat,var(--dnf-forest,linear-gradient(#061025,#23362f)) center/cover no-repeat;
+    outline:1px solid #282522; image-rendering:pixelated;
+}
+#content .gm-sim .bag-window[data-page="0"] .sim-stage::before {
+    content:""; position:absolute; top:6px; left:109px; width:17px; height:16px; background:var(--dnf-gem,none) no-repeat;
+}
+#content .gm-sim .sim-doll { position:absolute; left:52px; right:52px; bottom:10px; height:112px; pointer-events:none; }
+#content .gm-sim .sim-doll canvas { min-height:0; min-width:0; position:absolute; inset:0; filter:drop-shadow(1px 2px 1px #0009); }
+#content .gm-sim .sim-gear { position:absolute; left:5px; top:9px; display:grid; grid-template-columns:repeat(2,30px); gap:2px; z-index:1; }
+#content .gm-sim .sim-doll + .sim-gear { left:auto; right:7px; }
+#content .gm-sim .bag-window .sim-gear .sim-slot.is-empty { background:#0009; color:#6e6142; font-size:10px; border-color:#443922; }
+#content .gm-sim .sim-gear .is-empty[data-sim-key="3:24"] { visibility:hidden; }
+#content .gm-sim .bag-tools { position:absolute; left:3px; right:7px; bottom:4px; display:flex; }
+#content .gm-sim .bag-tools .bag-dress { --art:var(--dnf-dress); }
+#content .gm-sim .bag-tools .bag-switch { --art:var(--dnf-switch); }
+#content .gm-sim .bag-tools .bag-armor { --art:var(--dnf-armor); }
+#content .gm-sim .bag-tools .bag-shield { --art:var(--dnf-shield); margin-left:auto !important; }
+#content .gm-sim .bag-tools .bag-shirt { --art:var(--dnf-shirt); }
+#content .gm-sim .sim-scroll { position:absolute; top:263px; left:6px; width:240px; height:210px; overflow:auto; overscroll-behavior:contain; scrollbar-width:none; background:#09090d; }
+#content .gm-sim .sim-scroll .sim-grid { gap:0; background:none; }
+#content .gm-sim .sim-scroll:has(.sim-slot:nth-child(57)) {
+    width:249px; overflow-x:hidden; scrollbar-width:thin; scrollbar-color:#93753d #08080c;
+}
+#content .gm-sim .sim-scroll:has(.sim-slot:nth-child(57)) .sim-grid { justify-content:start; }
+#content .gm-sim .bag-window .sim-slot { border:1px solid #09090d; border-radius:0; box-shadow:none; background:var(--dnf-slot,none) center #09090d; color:#736c60; }
+#content .gm-sim .bag-window .sim-slot.is-empty { background:#030305; box-shadow:inset 0 0 0 1px #1e1d21; }
+#content .gm-sim .bag-window .sim-gear .inventory-tile { outline:1px solid #5f5035; outline-offset:-1px; }
+#content .gm-sim .bag-window button.sim-slot:hover { outline:1px solid #80deff; outline-offset:-2px; }
+#content .gm-sim .bag-window button.sim-slot[aria-pressed=true] { outline:2px solid #ffdc65; outline-offset:-2px; }
+#content .gm-sim .bag-window .sim-capacity {
+    position:absolute; top:476px; left:10px; width:240px; height:23px; color:#b38d33;
+    display:flex; align-items:center; font-size:12px; white-space:nowrap;
+}
+#content .gm-sim .bag-cap { max-width:144px; overflow:hidden; text-overflow:ellipsis; }
+#content .gm-sim .bag-meter { width:125px; margin:0 auto 0 2px; height:10px; background:var(--dnf-bar,none) center #080604; }
+#content .gm-sim .bag-meter::before { content:""; display:block; width:var(--used); height:10px; background:var(--dnf-fill,linear-gradient(#6f260e,#c05923)); }
+#content .gm-sim .sim-capacity .bag-search { --art:var(--dnf-search); width:23px !important; }
+#content .gm-sim .sim-capacity .bag-settings { --art:var(--dnf-settings); }
+#content .gm-sim .sim-capacity .bag-list { --art:var(--dnf-list); width:27px !important; }
+#content .gm-sim .bag-window .sim-money {
+    position:absolute; left:3px; top:503px; width:248px; height:49px; display:grid; grid-template-columns:1fr 1fr;
+    grid-template-rows:24px 25px; color:#b28b32; background:var(--dnf-wallet,none) center no-repeat;
+    font:11px/24px SimSun,"宋体",sans-serif; text-align:right; image-rendering:pixelated;
+}
+#content .gm-sim .sim-money span { padding-right:6px; }
+#content .gm-sim .sim-money span:nth-child(3) { background:var(--dnf-cash,none) left center no-repeat; }
+#content .gm-sim .sim-money span:nth-child(4) { background:var(--dnf-gold,none) 2px center no-repeat; }
+#content .gm-sim .bag-window .sim-belt {
+    position:absolute; top:563px; width:256px; height:36px; display:flex; gap:2px; align-items:center;
+    justify-content:center; background:#0c0c0e; box-shadow:inset 0 0 0 1px #4f4533; border-radius:3px;
+}
+#content .gm-sim .sim-belt > span:first-child { width:48px; text-align:center; }
+
+#content .gm-sim .sim-links { display:flex; flex-wrap:wrap; gap:6px; margin:8px 0; }
+#content .gm-sim #inventory-detail .sim-links button { width:auto; margin:0; padding:4px 9px; min-height:30px; }
+#content .gm-sim .sim-equipped { display:grid; grid-template-columns:1fr; margin:10px 0; }
+#content .gm-sim #inventory-detail .sim-equipped button {
+    display:grid; align-items:center; gap:8px; grid-template-columns:3em minmax(0,1fr) auto;
+    min-height:30px; padding:4px 5px; margin:0; text-align:left; font-size:13px;
+    background:transparent; border:0; border-bottom:1px solid var(--border); border-radius:0; color:var(--text);
+}
+#content .gm-sim #inventory-detail .sim-equipped button:hover { background:var(--surface-hover); }
+#content .gm-sim .sim-equipped button small { color:var(--text-muted); }
+#content .gm-sim .sim-equipped button span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+#content .gm-sim .sim-equipped button b { color:var(--accent); }
+#content .gm-sim .bag-window .sim-slot .inventory-slot,#content .gm-sim .bag-window .inventory-name,#content .gm-sim .sim-single .inventory-quantity { display:none; }
+#content .gm-sim .bag-window button.sim-slot { grid-template:1fr/1fr; transform:none; }
+#content .gm-sim .bag-window :is(.inventory-visual,.gm-item-icon) {
+    position:relative; grid-area:1/1; display:grid; place-items:center; padding:0; margin:0;
+    width:100%; height:100%; background:none; border:0; min-width:0; min-height:0; color:#8993aa;
+}
+#content .gm-sim .bag-window .gm-item-icon img { display:block; width:100%; height:100%; max-width:28px; max-height:28px; object-fit:contain; image-rendering:pixelated; }
+#content .gm-sim .bag-window :is(.inventory-quantity,.sim-upgrade,.sim-locked) { position:absolute; display:block; z-index:2; text-shadow:0 1px 1px #000,1px 0 #000,-1px 0 #000; font:10px/10px SimSun,monospace; padding:0 1px; border:0; background:#0008; color:white; bottom:0; right:0; pointer-events:none; }
+#content .gm-sim .bag-window .sim-single .inventory-quantity { display:none; }
+#content .gm-sim .bag-window .sim-upgrade { bottom:0; color:#eee; background:transparent; }
+#content .gm-sim .bag-window .sim-locked { left:0; right:auto; color:#ffbe77; }
+#content .inventory-manager.gm-sim { container-type:inline-size; }
+#content .inventory-manager.gm-sim #inventory-detail { position:sticky; top:6px; max-width:560px; }
+@container (max-width:645px) {
+    #content .inventory-manager.gm-sim .inventory-board { grid-template-columns:minmax(0,1fr); justify-items:center; }
+    #content .gm-sim .bag-window { zoom:min(var(--bag-scale),tan(atan2(100cqi,300px))); }
+    #content .inventory-manager.gm-sim #inventory-detail { position:static; width:100%; }
+    #content .inventory-manager.gm-sim #inventory-grid.bag-pinned:has(.bag-window) { position:static; }
+}

@@ -359,9 +359,9 @@ public sealed class LocalDungeonPickupExecutor(ILocalAssetsStore store,ICommandE
             || run.RunId==Guid.Empty || run.Death is not null || account.Selected is not {Gameplay.Initialized:true} character
             || character.Gameplay.Progression.Hp==0 || !LocalDungeonDropRules.BodyMatches(pickup))
             return Reject("Pickup requires a living current loaded player and complete native input");
-        // Quest 8720 keeps the empty movie scene in run.Room. Its real C39 receipt
-        // and possible drops belong to the loaded boss layer instead.
-        var room=run.Definition?.Id==LocalWeiyangStory.Dungeon?LocalWisdomStory.Room(run):run.Room??run.Definition!.Start;
+        // Quests 8720 and 12171 keep the base scene in run.Room. Pickups belong
+        // to the loaded combat layer that produced their death receipts.
+        var room=run.Definition?.Id is LocalWeiyangStory.Dungeon or 100000196?LocalWisdomStory.Room(run):run.Room??run.Definition!.Start;
         if(!run.InitializedRooms.Contains((room.X,room.Y)))return Reject("The pickup room was not confirmed loaded");
         try
         {

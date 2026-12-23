@@ -8,12 +8,12 @@ public sealed partial class SqliteStateStore
     private const string GmSlotsSql="""
             SELECT i.list,i.slot,i.template,CASE
               WHEN coalesce(g.pending_change_ability,0)<>0 THEN '装备有待确认的遴选。'
-              WHEN g.cargo_locked=1 OR p.state<>0 OR p.sort_lock<>0 THEN '物品已锁定或尚未解锁。'
               WHEN g.template<>i.template OR p.template<>i.template OR o.template<>i.template OR
                    d.template<>i.template OR d.data<>i.data OR a.template<>i.template OR a.data<>i.data
                    THEN '物品附加记录与当前物品不一致，请先检查存档。'
               WHEN t.template IS NOT NULL THEN '无法从普通背包删除带护石实例的物品。'
-              ELSE '' END
+              WHEN $checkLock AND (g.cargo_locked=1 OR p.state<>0 OR p.sort_lock<>0) THEN '物品已锁定或尚未解锁。'
+              ELSE '' END,coalesce(g.cargo_locked,0) OR coalesce(p.state,0) OR coalesce(p.sort_lock,0)
             FROM native_item i
             LEFT JOIN native_item_growth g USING(character_id,list,slot)
             LEFT JOIN native_item_protection p USING(character_id,list,slot)
@@ -24,24 +24,33 @@ public sealed partial class SqliteStateStore
             WHERE i.character_id=$c
             """;
     public static Dictionary<(int List,int Slot,long Template),string?> NativeGmSlots(SqliteConnection db,
-        SqliteTransaction tx,long cid)
+        SqliteTransaction tx,long cid,HashSet<(int List,int Slot,long Template)>? locks=null)
     {
         using var cmd=db.CreateCommand();
         cmd.Transaction=tx;
         cmd.CommandText=GmSlotsSql;
+        cmd.Parameters.AddWithValue("$checkLock",locks==null?1:0);
         cmd.Parameters.AddWithValue("$c",cid);
         using var reader=cmd.ExecuteReader();
         var result=new Dictionary<(int,int,long),string?>();
-        while(reader.Read())result.Add((reader.GetInt32(0),reader.GetInt32(1),reader.GetInt64(2)),
-            reader.GetString(3) is {Length:>0} problem?problem:null);
+        while(reader.Read())
+        {
+            var key=(reader.GetInt32(0),reader.GetInt32(1),reader.GetInt64(2));
+            result.Add(key,reader.GetString(3) is {Length:>0} problem?problem:null);
+            if(reader.GetBoolean(4))locks?.Add(key);
+        }
         return result;
     }
 
     public static string? NativeGmItemIssue(SqliteConnection db,SqliteTransaction tx,long cid,int list,int slot,long template)
+        =>NativeGmItemIssue(db,tx,cid,list,slot,template,true);
+
+    private static string? NativeGmItemIssue(SqliteConnection db,SqliteTransaction tx,long cid,int list,int slot,long template,bool checkLock)
     {
         using var cmd=db.CreateCommand();
         cmd.Transaction=tx;
         cmd.CommandText=GmSlotsSql+" AND i.list=$p0 AND i.slot=$p1";
+        cmd.Parameters.AddWithValue("$checkLock",checkLock);
         cmd.Parameters.AddWithValue("$c",cid);
         cmd.Parameters.AddWithValue("$p0",list);
         cmd.Parameters.AddWithValue("$p1",slot);
@@ -99,8 +108,38 @@ public sealed partial class SqliteStateStore
         }
     }
 
-    private static void GuardNativeGmItems(SqliteConnection db,SqliteTransaction tx,LocalGmItemCommand op,LocalCharacter character)
+    // Only explicit GM unlock clears native protection, after SavePrevious in the same transaction.
+    // cargo_locked is projected from the ordinary/vault item's attributes by the normal asset write.
+    private static void UnlockNativeGmItems(SqliteConnection db,SqliteTransaction tx,LocalGmItemCommand op)
     {
+        var sql=new NativeSaveExport.Database(db,tx);
+        var cid=sql.Value("SELECT native_id FROM s9a1_roster WHERE local_id=@p0",op.Character)
+            ??throw new LocalEntryLeaseException();
+        bool changed=false;
+        foreach(var item in op.Items)
+        {
+            if(item.List is 12 or 45||item.List==0&&item.Slot is >=363 and <=374)continue;
+            sql.Execute("""
+                DELETE FROM native_item_protection
+                WHERE character_id=@p0 AND list=@p1 AND slot=@p2 AND template=@p3 AND (state<>0 OR sort_lock<>0)
+                """,cid,item.List,item.Slot,item.Template);
+            changed|=sql.Value("SELECT changes()") is 1L;
+        }
+        if(!changed)return;
+        sql.Execute("""
+            UPDATE native_inventory SET revision=revision+1,updated_utc=@p1
+            WHERE character_id=@p0 AND revision<9223372036854775807
+            """,cid,DateTimeOffset.UtcNow.ToString("O"));
+        if(sql.Value("SELECT changes()") is not 1L)throw new LocalEntryLeaseException();
+    }
+
+    private static void GuardNativeGmItems(SqliteConnection db,SqliteTransaction tx,LocalGmItemCommand op,LocalCharacter character,
+        LocalAssetsSnapshot before,LocalAssetsSnapshot next)
+    {
+        bool unlock=op.Action==LocalGmItemAction.Manage&&op.Edit?.Action=="unlock";
+        bool update=op.Action==LocalGmItemAction.Manage&&op.Edit?.Action=="update";
+        if(op.Edit?.Action=="unlock"&&(!unlock||op.SavePrevious==null||db is not NativeStorageSql.PlayersConnection))
+            throw new InvalidDataException("仅支持在可备份的原生存档中执行 GM 解锁。");
         if(db is not NativeStorageSql.PlayersConnection)
         {
             if(op.Options!=null)throw new InvalidDataException("装备遴选仅支持原生存档。");
@@ -115,14 +154,46 @@ public sealed partial class SqliteStateStore
         cmd.Parameters.AddWithValue("$id",op.Character);
         cmd.Parameters.AddWithValue("$account",op.Account);
         if(cmd.ExecuteScalar() is not long cid)throw new LocalEntryLeaseException();
+        var sql=new NativeSaveExport.Database(db,tx);
+        var previous=unlock||update?LocalItemRules.All(before).ToDictionary(x=>x.InstanceId):null;
+        var planned=unlock||update?LocalItemRules.All(next).ToDictionary(x=>x.InstanceId):null;
         foreach(var item in op.Items)
         {
+            bool checkProtection=false;
+            if((unlock||update)&&previous!.TryGetValue(item.InstanceId,out var source))
+            {
+                var a=source.Attributes;
+                checkProtection=a.PinnedForSort;
+                if(!planned!.TryGetValue(item.InstanceId,out var dest)||dest.Location!=source.Location||dest.Slot!=source.Slot
+                    ||unlock&&(!a.PinnedForSort||dest.Attributes.PinnedForSort||dest.Attributes.NativeLockOverlay)
+                    ||update&&(a.Locked!=dest.Attributes.Locked||a.NativeSortLocked!=dest.Attributes.NativeSortLocked
+                        ||a.NativeLockOverlay!=dest.Attributes.NativeLockOverlay))
+                    throw new InvalidDataException("物品锁定状态已变化，请刷新后重试。");
+            }
+            else if(unlock)throw new InvalidDataException("仅支持普通物品的原生锁定记录。");
             // Vault/fixed-account rows have a different holder, checked by NativeSaveExport.CheckSlot.
             // Special assets are persisted as complete instances in the character profile.
             if(item.List is 12 or 45||item.List==0&&item.Slot is >=363 and <=374
                 ||character.Gameplay.SpecialAssets.Items.Any(x=>x.InstanceId==item.InstanceId))continue;
-            if(NativeGmItemIssue(db,tx,cid,item.List,item.Slot,item.Template) is {} issue)
+            if(NativeGmItemIssue(db,tx,cid,item.List,item.Slot,item.Template,!checkProtection) is {} issue)
                 throw new InvalidDataException(issue);
+            if(!checkProtection)continue;
+            var row=previous![item.InstanceId];
+            var locks=sql.Read("""
+                SELECT i.data,i.durability,p.instance,coalesce(p.state,0),coalesce(p.sort_lock,0),coalesce(g.cargo_locked,0)
+                FROM native_item i LEFT JOIN native_item_protection p USING(character_id,list,slot)
+                LEFT JOIN native_item_growth g USING(character_id,list,slot)
+                WHERE i.character_id=@p0 AND i.list=@p1 AND i.slot=@p2 AND i.template=@p3
+                """,r=>(Data:r.GetInt64(0),Durability:r.GetInt32(1),Instance:r.IsDBNull(2)?null:r.GetString(2),
+                    Protected:r.GetInt32(3)!=0,Sorted:r.GetInt32(4)!=0,Cargo:r.GetInt32(5)!=0),cid,item.List,item.Slot,item.Template);
+            if(locks.Count!=1)throw new LocalEntryLeaseException();
+            var state=locks[0];
+            if(state.Data!=(row.Template.Kind==LocalItemKind.Stackable?row.Count:row.Attributes.QualitySeed)
+                ||state.Durability!=row.Attributes.Durability
+                ||Guid.TryParseExact(state.Instance,"N",out var uid)&&uid!=item.InstanceId
+                ||row.Attributes.Locked!=(state.Protected||state.Cargo)||row.Attributes.NativeSortLocked!=state.Sorted
+                ||row.Attributes.NativeLockOverlay!=(state.Protected&&!state.Cargo))
+                throw new InvalidDataException("原生保护记录与物品实例不一致，请刷新后重试。");
         }
         if(op.Options is not {} opt)return;
         // These native-only fields have no equivalent in Raw119. Keep them attached to

@@ -61,7 +61,7 @@ internal sealed class LocalMainlineDungeonCatalog
     internal bool Contains(int gate,uint id)=>_gates.TryGetValue(gate,out var rows)&&rows.Any(row=>row.Dungeon==id);
     private bool Qualified(ushort id,LocalCharacter character)=>_quests.Get(id) is {} quest
         &&_questHashes.GetValueOrDefault(id)==quest.Hash&&LocalQuestsRules.IsCurrentDungeonCandidate(character,quest,_quests)
-        &&(id is not (LocalWeiyangStory.Quest or 6371 or >=6069 and <=6071 or 12213 or 12214 or 12216)
+        &&(id is not (LocalWeiyangStory.Quest or 6371 or >=6069 and <=6071 or 12171 or 12213 or 12214 or 12216)
             ||character.Gameplay.Quests.Active[id].Remaining is [1])
         &&(id is not (>=6069 and <=6071)||_dungeons.TryGetValue(100000005,out var stories)
             &&stories.Any(d=>d.MazeIndex==id-6069&&d.Start.CinematicDestroys is [{Index:0,TriggerIndex:null} rule]&&rule.Movie==13705+id-6069));
@@ -133,7 +133,7 @@ internal sealed class LocalMainlineDungeonCatalog
         // Explicit quest subsets and legacy exclusions change the prepared gates
         // and maze graph even when the archive itself is the same.
         string key=Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(
-            new {Quests=questRows,Legacy=legacy.Order().ToArray(),WeiyangStory=1,RubyEpisode=1,SoldorosEpisode=1,GhentEmergency=1,AbaddonStory=1,DarkDimensionStory=1,OrdinaryVariants=1},SnapshotJson)));
+            new {Quests=questRows,Legacy=legacy.Order().ToArray(),WeiyangStory=1,RubyEpisode=1,SoldorosEpisode=1,GhentEmergency=1,AbaddonStory=1,DarkDimensionStory=1,OrdinaryVariants=1,StormLaneStory=1},SnapshotJson)));
         return resources.Cached("mainline-dungeon-catalog",key,()=>new CachedMainline(PrepareCore(resources,quests,legacy,questRows)))
             .Value.Bind(quests);
     }
@@ -173,6 +173,13 @@ internal sealed class LocalMainlineDungeonCatalog
         }
         var worldTexts=worlds.Entries.ToDictionary(row=>checked((int)row.Key),row=>resources.ReadText(row.Value,Budget));
         IncludeWisdomIntroduction(quests,mainline,mainlineQuests);
+        // The one-shot Storm Lane episode precedes the 144 repeatable routes.
+        if(quests.Get(12171) is {UnsupportedReason:null,Grade:"episode",Kind:LocalQuestKind.ClearMap,
+            Subtype:-1,MinimumLevel:96,Data:[100000548],DestinationDungeons:[100000196],Required:[[12170]]})
+        {
+            mainline.Add(100000196);
+            mainlineQuests.Add(12171);
+        }
         IncludeRubyEpisode(quests,mainline,mainlineQuests);
         IncludeSoldorosEpisode(quests,mainline,mainlineQuests);
         // The story at gate 187 and the repeatable dungeon at gate 188 share a display name.
@@ -334,6 +341,7 @@ internal sealed class LocalMainlineDungeonCatalog
             try
             {
                 var rows=LocalDungeonCatalog.ParseSkySelector(text).Where(row=>wanted.Contains(row.Dungeon)
+                    &&(row.Dungeon!=100000196||gate==LocalStormLaneRules.Gate&&row.InProgress&&row.Quest==12171&&mainlineQuests.Contains(12171))
                     &&(row.Dungeon is not (100000286 or 100000287)||gate==187&&row.InProgress
                         &&DarkDimensionStory.Any(d=>d.Dungeon==row.Dungeon&&d.Quest==row.Quest&&mainlineQuests.Contains(d.Quest)))
                     &&(row.Dungeon!=100000005||gate==100&&row.InProgress&&row.Quest is >=6069 and <=6071&&mainlineQuests.Contains((ushort)row.Quest))
@@ -411,6 +419,18 @@ internal sealed class LocalMainlineDungeonCatalog
                     if(definition.Difficulty!=0)
                         definition=definition with {UsesOrdinaryRewards=false,UsesOrdinaryMonsterDrops=!definition.DisableDrops};
                     if(id is 100000195 or 100000197)RequireWisdomIntroduction(definition);
+                    else if(id==100000196)
+                    {
+                        if(maze!=0||definition.MinimumLevel!=96||definition.BasisLevel!=135||definition.Difficulty!=0
+                            ||!definition.QuestConnections.SetEquals([12171])||definition.StoryExperience?.BonusPercents.Length!=1
+                            ||definition.Rooms.Length!=3||definition.Start is not {X:0,Y:0,MapId:100000486}
+                            ||definition.BossX!=2||definition.BossY!=0
+                            ||!definition.Rooms.Any(room=>LocalWisdomStory.StormLayer(definition,room))
+                            ||!definition.Rooms.Any(room=>room is {X:2,Y:0,MapId:100000548,Monsters:[{Code:109010261,Type:3,BlocksRoom:true}]})
+                            ||definition.Rooms.SelectMany(room=>room.Monsters).Any(monster=>monster.Level!=135))
+                            throw new InvalidDataException("Storm Lane introduction requires quest12171, its combat layer and Prion boss");
+                        definition=definition with {SelectableDifficulties=[]};
+                    }
                     else if(definition.Rooms.SelectMany(r=>r.Monsters).Any(m=>m.Level is <3 or >100))
                         throw new InvalidDataException("Mainline monster level is outside prepared rewards");
                     if(definitions.Count>=4096)throw new InvalidDataException("Mainline prepared maze capacity is exceeded");

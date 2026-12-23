@@ -29,8 +29,10 @@ internal static class LocalPreparedGameplayProof
         if(next.Selected is null||!LocalSpecialAssetsRules.MatchesSpecialMaterialization(character.Gameplay,next.Selected.Gameplay))
             throw new InvalidDataException("Prepared gameplay changes its frozen special acquisition plan");
         var materializedCharacter=character with {Gameplay=character.Gameplay with {SpecialAssets=next.Selected.Gameplay.SpecialAssets}};
+        // MatchesMaterialization 已逐格核对模板、属性和既有实例。新穿戴物的
+        // Guid.Empty 由事务分配，检查人物穿戴投影时须用刚核对过的正式实例。
         var expected=LocalAssetsRules.ProposedGameplayAccount(account,before,materializedCharacter,planned with
-            {AccountRevision=assets.AccountRevision,Exchange=assets.Exchange,PendingExchange=null});
+            {Items=assets.Items,Weapons=assets.Weapons,AccountRevision=assets.AccountRevision,Exchange=assets.Exchange,PendingExchange=null});
         if(!LocalAssetsRules.SameAccountFacts(expected,next))throw new InvalidDataException("Prepared gameplay changes its character or unrelated account facts");
         foreach(var pair in planned.Receipts.Where(p=>!before.Receipts.ContainsKey(p.Key)&&!p.Value.SpecialGrants.IsDefault))
         {

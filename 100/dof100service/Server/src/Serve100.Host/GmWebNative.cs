@@ -130,7 +130,7 @@ public sealed partial class GmWebService
                         value=body;
                     }
                 }
-                else if(route=="drop-catalog")value=GmDropPreview.Catalog(db,tx);
+                else if(route=="drop-catalog")value=ReadDropCatalog(db,tx);
                 else if(route=="drop-preview"&&int.TryParse(query["dungeonId"],out var dungeon)&&int.TryParse(query["difficulty"],out var difficulty))
                     value=GmDropPreview.Read(db,tx,dungeon,difficulty);
                 else value=GmNativeGlobal.Handle(db,tx,account,route,null,query);

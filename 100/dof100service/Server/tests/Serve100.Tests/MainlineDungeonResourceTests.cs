@@ -65,9 +65,53 @@ internal static partial class MainlineDungeonResourceTests
         yield return ("Actual Soldoros tower episode and Elting Memorial story gates validate quests and rooms",SoldorosEpisode);
         yield return ("Actual Ghent emergency 6371 selects only world 12 maze 0 and advances at room 35916",GhentEmergency);
         yield return ("Actual Wisdom introduction episode prepares native route experience rewards and target room progress",WisdomIntroductionResources);
+        yield return ("Actual Storm Lane introduction 12171 requires an active story and advances only at Prion",StormLaneIntroduction);
         yield return ("Actual Wisdom series validates all five quests story layer settlement and repeatable dungeon unlock",WisdomSeriesResources);
         yield return("Actual farming special rewards Ghent Memory Land daily pools epic branches premium materials and frozen replay",GhentSpecialSource);
         yield return ("Actual mainline resources prepare all qualified gates mazes and level100 rewards with explicit coverage gaps",Actual);
+    }
+    private static Task StormLaneIntroduction()
+    {
+        using var resources=new PvfResourceProvider(Path.Combine(Program.Root,"Data/Pvf/Script.pvf"),Path.Combine(Program.Root,"Data/Pvf/Client100Profile.json"));
+        var quests=new LocalQuestCatalog(resources);quests.Prepare();var catalog=new LocalDungeonCatalog(resources,quests);
+        var quest=quests.Get(12171)!;
+        foreach(byte level in new byte[]{96,100})
+        {
+            var actor=TownRouteCatalogTests.Character(level,12170) with {Gameplay=LocalGameplayProfile.Empty with
+                {Initialized=true,Quests=LocalQuestState.Empty with {Cleared=ImmutableDictionary<ushort,byte>.Empty.Add(12170,1)}}};
+            var assets=new LocalAssetsSnapshot(Guid.NewGuid(),1,actor.Id,actor.Revision,[]);
+            Check.True(!catalog.AvailableForCharacter(182,actor).Contains(100000196));
+            actor=LocalQuestsRules.Accept(actor,assets,quest,quests);
+            var available=catalog.AvailableForCharacter(182,actor);
+            Check.True(available.Contains(100000196),string.Join(";",catalog.UnavailableMainlineMazes.Where(r=>r.Dungeon==100000196).Select(r=>r.Reason)));
+            Check.True(!available.Any(LocalStormLaneRules.Supported));
+            Check.True(catalog.GetForCharacter(182,100000196,actor,12171,[12171],4) is null);
+            Check.True(catalog.GetForCharacter(17,100000196,actor,12171,[12171],0) is null);
+            var dungeon=catalog.GetForCharacter(182,100000196,actor,12171,[12171],0)!;
+            Check.True(dungeon.QuestConnections.SetEquals([12171])&&dungeon.StoryExperience?.BonusPercents is [2450]);
+            var middle=dungeon.Rooms.Single(r=>r.X==1);
+            var boss=dungeon.Rooms.Single(r=>r.MapId==100000548);
+            Check.True(LocalWisdomStory.StormLayer(dungeon,middle));
+            var run=new LocalDungeonState(assets.Owner,1,actor.Id,LocalDungeonPhase.Ready,182,[100000196],dungeon){Room=middle,RunId=Guid.NewGuid()};
+            var layered=run with {InCinematicLayer=true,InitializedLayers=run.InitializedLayers.Add((1,0))};
+            Check.Equal(100000488U,LocalWisdomStory.Room(layered).MapId);
+            Check.True(LocalDungeonNavigation.ActorBase(run)<LocalDungeonNavigation.SceneActorBase(layered)
+                &&LocalDungeonNavigation.SceneActorBase(layered)<LocalDungeonNavigation.ActorBase(run with {Room=boss}));
+            var first=LocalDungeonNavigation.SceneActorBase(layered);
+            var partial=layered with {ClearedRooms=layered.ClearedRooms.Add((1,0)),
+                DeadActors=Enumerable.Range(first,4).Select(id=>(ushort)id).ToImmutableHashSet()};
+            Check.True(!LocalDungeonCombatRules.RoomCleared(partial,middle.CinematicLayer!));
+            var cleared=partial with {DeadActors=partial.DeadActors.Add((ushort)(first+4))};
+            Check.True(LocalDungeonCombatRules.RoomCleared(cleared,middle.CinematicLayer!));
+            Check.Equal(100000548U,LocalDungeonNavigation.Destination(cleared,2,0).MapId);
+            Check.Throws<InvalidDataException>(()=>LocalDungeonNavigation.Destination(cleared,2,1));
+            Check.Equal(1U,LocalDungeonCombatRules.AdvanceRoom(actor,assets,run,middle,quests).Gameplay.Quests.Active[12171].Remaining[0]);
+            var done=LocalDungeonCombatRules.AdvanceRoom(actor,assets,run with {Room=boss},boss,quests);
+            Check.Equal(0U,done.Gameplay.Quests.Active[12171].Remaining[0]);
+            Check.True(!catalog.AvailableForCharacter(182,done).Contains(100000196));
+            Check.True(!LocalStormLaneRules.Allowed(done));
+        }
+        return Task.CompletedTask;
     }
     private static Task DarkDimensionEpisode()
     {

@@ -116,6 +116,9 @@ if(Test-Path -LiteralPath $pvfSrc){
 # 网页 GM 前端：服务端按 <root>\GmWeb 加载，所以放进 dist\Server\GmWeb（先镜像服务端时 /MIR 会删掉它，这里再补上）
 & robocopy (Join-Path $Root 'Server\GmWeb') (Join-Path $dist 'Server\GmWeb') /MIR /NFL /NDL /NJH /NJS /NP | Out-Null
 if($LASTEXITCODE -ge 8){ Fail "复制网页 GM 到 dist 失败 (robocopy $LASTEXITCODE)" }
+# 只合并已复制的页面；不支持的资源格式或写入故障均保留原始入口。
+try { & (Join-Path $PSScriptRoot 'Pack-GmWeb.ps1') -WebRoot (Join-Path $dist 'Server\GmWeb') }
+catch { Write-Warning ("网页 GM 合并未完成，保留原版页面："+$_.Exception.Message) }
 # 顶层 GM 目录由可选的独立编辑器使用，保留本机组件。
 # 控制台 exe：正在运行就先改名让位
 $consoleWasRunning=(Get-Running $consoleExe).Count -gt 0

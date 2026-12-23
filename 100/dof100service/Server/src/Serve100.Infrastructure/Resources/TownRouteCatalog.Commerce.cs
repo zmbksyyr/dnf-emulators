@@ -19,22 +19,11 @@ internal sealed partial class TownRouteCatalog
         public int AreaCount=>_areas.Count;
         public ImmutableArray<TownRoutingGap> Gaps=>_gaps.Freeze();
         public IEnumerable<uint> Npcs=>_maps.Values.SelectMany(ids=>ids).Distinct();
+        // 剧情阶段由客户端决定显示哪张地图，服务端的任务记录可能与之不一致（例如跳级角色）。
+        // 能点开 NPC 就说明它在场，因此只核对它是否属于角色所在区域的任一阶段地图。
         public bool HasNpc(LocalCharacter character,uint npc)
-        {
-            var key=new AreaKey(character.Town,character.Area);
-            if(npc==0 || !_areas.TryGetValue(key,out var area) || !area.Permission.Allows(character.Level,character))return false;
-            var rules=_phases[key.Town];
-            if(!PhaseExempt(key) && rules.Any(rule=>rule.Kind is not ("completed quest" or "by event" or "depend townarea event")))return false;
-            string Variant(int index)=>index<0 || area.Phases.IsEmpty?area.Path:index<area.Phases.Length?area.Phases[index]:"";
-            IEnumerable<string> maps;
-            if(PhaseExempt(key))maps=[area.Path];
-            else if(CompletedPhase(rules,character) is {} phase)maps=[Variant(phase)];
-            // Mode4 first requires a town/area event entry (04F4C737..75B).
-            // This host has no NOTI589 publisher. Mode3 is different: a missing
-            // town event can match zero, so retain its conservative intersection.
-            else maps=rules.Where(rule=>rule.Kind=="by event").Select(rule=>Variant(rule.Index)).Prepend(area.Path);
-            return maps.Distinct(StringComparer.OrdinalIgnoreCase).All(path=>_maps.TryGetValue(path,out var ids)&&ids.Contains(npc));
-        }
+            =>npc!=0&&_areas.TryGetValue(new(character.Town,character.Area),out var area)
+                &&area.Phases.Prepend(area.Path).Any(path=>_maps.TryGetValue(path,out var ids)&&ids.Contains(npc));
         public static CommerceScenes Read(CommerceResourceTexts resources)
         {
             var result=new CommerceScenes();var towns=resources.Index("town");

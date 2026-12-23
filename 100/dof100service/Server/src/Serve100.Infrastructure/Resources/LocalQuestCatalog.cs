@@ -49,7 +49,7 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
         // The full directory depends only on this provider's immutable resources.
         // Explicit subsets still read just their own rows and title rewards.
         var prepared=selected is null
-            ?resources.Cached("quest-catalog","all-hunt-any-v2",()=>new CachedRows(PrepareRows(index,null))).Value
+            ?resources.Cached("quest-catalog","all-storm-hope-v3",()=>new CachedRows(PrepareRows(index,null))).Value
             :PrepareRows(index,selected);
         _quests=prepared.Quests;_experience=prepared.Experience;PastQuests=prepared.Past;TicketQuests=prepared.Tickets;
         return _quests.Count;
@@ -176,6 +176,11 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
         if(grade is not ("" or "normal" or "side" or "sub" or "epic" or "episode" or "mission" or "achievement" or "common unique" or "realization" or "system") && !fateIntroduction&&!fateDungeon&&!dailyCollection)throw new InvalidDataException("Repeated/daily or unknown quest grade is unsupported");
         int subtype=Scalar("sub type",-1);var data=Data("int data");if(data.IsEmpty)throw new InvalidDataException("Quest objective data is empty");
         string type=Tag("type");var kind=type switch {"meet npc"=>LocalQuestKind.MeetNpc,"clear map"=>LocalQuestKind.ClearMap,
+            "ui click" when id==12196&&grade=="episode"&&subtype==6&&data is [2]
+                &&Scalar("npc index",0)==100000198&&Scalar("complete npc index",0)==100000198
+                &&Data("level") is [96,10000]&&Data("pre required quest") is [12122]
+                &&Regex.IsMatch(LocalGameplayResourceText.Section(text,"go guide"),@"^\s*76\s+0\s+100000199\s+-1\s+")
+                =>LocalQuestKind.StormLaneNavigation,
             "hunt enemy"=>LocalQuestKind.HuntEnemy,"hunt monster"=>LocalQuestKind.HuntMonster,"seeking"=>LocalQuestKind.Seeking,
             "seek n meet npc"=>LocalQuestKind.SeekAndMeetNpc,"quest clear"=>LocalQuestKind.QuestClear,"reach the range"=>LocalQuestKind.ReachRange,
             "condition under clear"=>LocalQuestKind.ClearCondition,"look cinematic"=>LocalQuestKind.Cinematic,"question"=>LocalQuestKind.Question,"custom quest" or "self disjoint item" when LocalExpertJobRules.Route(id)?.Final==id=>LocalQuestKind.ExpertPractice,"use item n meet npc"=>LocalQuestKind.UseItemAndMeetNpc,"custom multi condition" when LocalQuestDuelTraining.IsKnown(id)=>LocalQuestKind.DuelTraining,"clear a dungeon" when fateDungeon=>LocalQuestKind.FateDungeon,
@@ -206,7 +211,12 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
                     &&Scalar("complete npc index",0)==100000320&&Data("pre required quest").SequenceEqual(new[]{12167})
                     &&Data("level").SequenceEqual(new[]{100,10000})&&Tag("reward type")=="item"
                     &&Data("reward int data").SequenceEqual(new[]{0,0});
-                if(subtype!=-1&&!scroll&&!oculusIntroduction||data.Length!=1||data[0]<=0)throw new InvalidDataException("Invalid meet-NPC objective");
+                // [代号 : 希望] 追击佧修派：替代 NPC 只改变剧情中的人物，交付目标仍为 611。
+                bool hopeIntroduction=id==6170&&subtype==1&&grade=="side"
+                    &&data.SequenceEqual(new[]{611})&&Scalar("npc index",0)==607&&Scalar("complete npc index",0)==611
+                    &&Data("pre required quest").SequenceEqual(new[]{6045})&&Data("level").SequenceEqual(new[]{95,10000})
+                    &&Tag("reward type")=="item"&&Data("reward int data").SequenceEqual(new[]{0,0});
+                if(subtype!=-1&&!scroll&&!oculusIntroduction&&!hopeIntroduction||data.Length!=1||data[0]<=0)throw new InvalidDataException("Invalid meet-NPC objective");
                 break;
             case LocalQuestKind.ClearMap: if(subtype!=-1||data[0]<=0||!(data.Length==1||data.Length==2&&data[1]==-1))throw new InvalidDataException("Invalid clear-map objective");break;
             case LocalQuestKind.HuntEnemy: case LocalQuestKind.HuntMonster:

@@ -226,7 +226,8 @@ public sealed class LocalFateExecutor(ILocalAssetsStore store,ILocalFateCatalog 
                 case LocalFatePickupCommand pickup:
                     if(!loaded || !BodyPickup(pickup))return Failure(LocalFateStatus.Rejected,"Pickup has no current activity visit or complete native telemetry");
                     ground=profile.Run!.Drops.SingleOrDefault(drop=>drop.ObjectKey==pickup.ObjectKey);
-                    if(ground is null || ground.RuleHash!=definition.ResourceHash || ground.Phase!=profile.Run.Phase || profile.Run.Dead || profile.Run.Settled)
+                    // 通关结算只会发生在五个阶段全部打完之后，地上已冻结的念珠仍归玩家；死亡或放弃会同时置 Dead。
+                    if(ground is null || ground.RuleHash!=definition.ResourceHash || ground.Phase!=profile.Run.Phase || profile.Run.Dead)
                         return Failure(LocalFateStatus.Rejected,"Activity pickup does not identify an eligible frozen object");
                     if(System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(pickup.CompleteBody.AsSpan().Slice(12))!=ground.X
                         || System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(pickup.CompleteBody.AsSpan().Slice(14))!=ground.Y)

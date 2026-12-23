@@ -264,6 +264,19 @@ public sealed partial class LocalIndependentDropCatalog
         }
     }
 
+    // The three Hope bosses share a single guaranteed, equal-weight equipment
+    // draw. Keep the actual independent table, not a union of all job lists.
+    internal ImmutableArray<uint> HopePool(uint monster)
+    {
+        if(!_entries.TryGetValue((0,monster),out var rows)||rows is not [var row]
+            ||row.Flag!=1||row.Difficulty!=-1||row.LevelMin!=50||row.LevelMax!=100
+            ||row.Probabilities[LocalOperationHope.Difficulty]!=InlineProbabilityDenominator
+            ||row.AttemptsByPartySize[0]!=1||row.ResultLimit!=1||row.Main.IsEmpty
+            ||row.Main.Any(c=>c.Weight==0||c.Weight!=row.Main[0].Weight))
+            throw new InvalidDataException("Operation Hope boss drop rule differs from its single equipment draw");
+        return [..row.Main.Select(c=>c.Item)];
+    }
+
     public ImmutableArray<LocalDungeonDropReward> Roll(LocalDungeonState run,ushort actor,LocalDungeonMonster monster)
         =>Roll(run,actor,monster,null);
 

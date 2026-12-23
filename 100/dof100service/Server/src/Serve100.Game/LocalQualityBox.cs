@@ -8,6 +8,8 @@ public interface ILocalQualityBoxCatalog
     LocalItemTemplate? Source(uint id);
     LocalItemTemplate? Target(uint id);
     LocalQualityBoxTargetFacts? TargetFacts(uint id)=>null;
+    // 按资源字段识别的其余调整箱（各部位黄金箱、活动箱）的使用范围；固定那几种仍走各自的规则。
+    LocalQualityBoxScope? Scope(uint id)=>null;
     // Mythology single-attribute box source; absent from the ordinary grade source family.
     LocalItemTemplate? MythologySource(uint id)=>null;
     LocalMythologyState? RerollMythology(LocalItemTemplate template,LocalMythologyState state,ushort slot,uint seed)=>null;
@@ -15,6 +17,9 @@ public interface ILocalQualityBoxCatalog
 }
 // Prepared from the same equipment resource as Target; never inferred from its display name.
 public sealed record LocalQualityBoxTargetFacts(string ResourceHash,byte Rarity,byte CustomAbilityCount,byte CustomAbilityType);
+/// <summary>调整箱自己声明的范围：部位（空表示不限）、装备等级、不可用的稀有度，以及是否必出最高品级。</summary>
+public sealed record LocalQualityBoxScope(ImmutableHashSet<ushort> WornSlots,byte MinimumLevel,byte MaximumLevel,
+    ImmutableHashSet<byte> UnusedRarities,bool Highest);
 public sealed record LocalQualityBoxCommand(ushort Sequence,ushort TargetSlot,uint TargetTemplate,ushort SourceSlot,ushort Mode,
     ushort Opcode=81,ushort Selection=0):SessionCommand;
 public sealed record LocalQualityBoxResult(ushort SourceSlot,uint Remaining);
@@ -56,20 +61,21 @@ public static class LocalQualityBoxRules
         var mythologySource=catalog.MythologySource(source.Template.TemplateId);
         var material=mythologySource??catalog.Source(source.Template.TemplateId)??throw new InvalidDataException("Quality box source resource is unavailable");
         bool mythologyBox=mythologySource is not null;
+        var scope=mythologyBox?null:catalog.Scope(source.Template.TemplateId);
         // Ordinary and event grade boxes must not carry a request mode: the client's trailing U16
         // stays the mythology attribute ordinal, so a non-zero mode there would otherwise change
         // the target while still debiting the source.
         if(!mythologyBox&&request.Mode!=0)
             throw new InvalidDataException("Quality box requires mode 0 for ordinary and event sources");
-        // The mythology box is the only source admitted for the dedicated mythology opcodes:
-        // opcode81 selects inside the ten-byte request, opcode1826 carries a separate ordinal and
-        // opcode1733 resets every attribute. Ordinary and event grade boxes stay on opcode81 so
-        // their own declared target scope keeps applying.
-        if(mythologyBox?request.Opcode is not (81 or 1733 or 1826):request.Opcode!=81)
+        // 1733 is the ordinary box's "all mythology attributes" tab, not a use
+        // of the single-attribute box. Event and grade-limited boxes stay on 81.
+        if(request.Opcode==1733&&source.Template.TemplateId is not (15 or 897)
+            ||request.Opcode==1826&&!mythologyBox)
             throw new InvalidDataException("Quality box source does not support this operation");
         uint targetTemplate=request.Opcode==81?request.TargetTemplate:target.Template.TemplateId;
         var definition=catalog.Target(targetTemplate)??throw new InvalidDataException("Quality box target resource is unavailable");
-        if(!LocalItemRules.SameBoxSourceTemplate(source.Template,material)||source.Template.Kind!=LocalItemKind.Stackable
+        if(!(scope is null?LocalItemRules.SameBoxSourceTemplate(source.Template,material):source.Template.ResourceHash==material.ResourceHash)
+            ||source.Template.Kind!=LocalItemKind.Stackable
             ||!LocalItemRules.OrdinaryNew(source)||source.InstanceId==Guid.Empty||source.Count==0
             ||!LocalItemQuickSlots.OpenInventory(source,before)||source.Attributes.Locked||!source.Detail.IsEmpty
             ||character.Level<source.Template.MinimumLevel||character.Job>15||(source.Template.UsableJobs&(1<<character.Job))==0)
@@ -81,7 +87,7 @@ public static class LocalQualityBoxRules
             ||!supported||!LocalItemRules.Position(target,before)
             ||target.Slot>LocalItemRules.BagLastSlot(target,before))
             throw new InvalidDataException("Quality box requires complete equipment and validated option detail");
-        if(mythologyBox&&target.Attributes.Mythology is null)
+        if((mythologyBox||request.Opcode==1733)&&target.Attributes.Mythology is null)
         {
             if(definition.MythologyHash is not {} hash||definition.MythologyOptions is not (3 or 4))
                 throw new InvalidDataException("Mythology adjustment requires mythology equipment");
@@ -100,6 +106,10 @@ public static class LocalQualityBoxRules
         if(source.Template.TemplateId==2683895&&target.Template.Kind!=LocalItemKind.Weapon
             ||source.Template.TemplateId is 490013009 or 490013699&&target.Template.WornSlot==13)
             throw new InvalidDataException("Event quality box requires its declared equipment types");
+        if(scope is not null&&(scope.WornSlots.Count!=0&&!scope.WornSlots.Contains(target.Template.WornSlot)
+            ||target.Template.MinimumLevel<scope.MinimumLevel||target.Template.MinimumLevel>scope.MaximumLevel
+            ||scope.UnusedRarities.Count!=0&&(catalog.TargetFacts(target.Template.TemplateId) is not {} grade||scope.UnusedRarities.Contains(grade.Rarity))))
+            throw new InvalidDataException("Quality box does not cover this equipment type, level or rarity");
         foreach(var row in new[]{source,target})
             if(row.Attributes.ExpiresAt is {} end&&end<=now||row.Template.ResourceExpiration is {} resourceEnd&&resourceEnd<=now)
                 throw new InvalidDataException("Quality box source or target has expired");
@@ -133,7 +143,7 @@ public static class LocalQualityBoxRules
         }
         else
         {
-            uint appliedSeed=Highest(source.Template.TemplateId)?TopSeed:seed;
+            uint appliedSeed=scope?.Highest??Highest(source.Template.TemplateId)?TopSeed:seed;
             var raw=target.Raw119.ToArray();BinaryPrimitives.WriteUInt32LittleEndian(raw.AsSpan(6),appliedSeed);
             changed=target with {Attributes=target.Attributes with {QualitySeed=appliedSeed},Raw119=raw.ToImmutableArray()};
         }

@@ -31,12 +31,13 @@ public static class LocalBattlePassPackets
             throw new ProtocolException("Invalid Battle Pass mission action fields");
         return(action,id,argument,slot);
     }
-    // D10100 consumes exactly sixteen bytes on success, with no semantic use.
-    // Preserve the validated request tail instead of inventing response fields.
+    // 0304: 任务领取成功为 01 + 16 个零（逻辑 17 字节）；商城访问不在本次样本内。
     public static byte[] MissionAcknowledged(ReadOnlySpan<byte> request)
     {
-        _=ReadMission(request);
-        var body=new byte[17];body[0]=1;request[13..].CopyTo(body.AsSpan(1));return body;
+        var mission=ReadMission(request);
+        var body=new byte[17];body[0]=1;
+        if(mission.Action==0)request[13..].CopyTo(body.AsSpan(1));
+        return body;
     }
     // D10310 copies 505 bytes. D114D0/D11510 split the 6/6/30 native rows.
     public static byte[] Missions(IReadOnlyList<LocalBattlePassMissionWire> daily,IReadOnlyList<LocalBattlePassMissionWire> weekly,
@@ -93,5 +94,7 @@ public static class LocalBattlePassPackets
         return bytes;
     }
     public static byte[] Acknowledged()=>[1];
+    // 任务领取、单项奖励领取的业务拒绝；不套用到社交、格式错误或存储失败。
+    public static byte[] ClaimRejected()=>[0,1,0];
     public static byte[] Rejected()=>[0,0,0];
 }

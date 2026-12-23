@@ -127,15 +127,17 @@ public static class LocalBattlePassModule
             }
             if(packet.Opcode==1767)
             {
-                LocalBattlePassOutcome? outcome=null;string? reason=null;
+                LocalBattlePassOutcome? outcome=null;string? reason=null;bool missionClaim=false;
                 try
                 {
                     var input=LocalBattlePassPackets.ReadMission(packet.Body);
+                    missionClaim=input.Action==1;
                     if(!await RefreshMissions())reason="Battle Pass mission period is unavailable";
                     else
                     {
-                        SessionCommand command=input.Action==0?new LocalBattlePassShopVisitCommand():
-                            new LocalBattlePassMissionClaimCommand((LocalBattlePassMissionGroup)input.Argument,input.MissionId);
+                        SessionCommand command=missionClaim
+                            ?new LocalBattlePassMissionClaimCommand((LocalBattlePassMissionGroup)input.Argument,input.MissionId)
+                            :new LocalBattlePassShopVisitCommand();
                         var effect=await context.Session.SubmitAsync(command,token);
                         outcome=effect.Outcome as LocalBattlePassOutcome??throw new ProtocolException("Battle Pass mission owner omitted outcome");
                     }
@@ -143,16 +145,18 @@ public static class LocalBattlePassModule
                 catch(ProtocolException ex){reason=ex.Message;}
                 if(outcome?.Status=="LeaseLost")throw new ProtocolException("Battle Pass account owner is retired");
                 bool accepted=outcome?.Status is "MissionClaimed" or "ShopVisited" or "ShopVisitCurrent";
-                await Send(1,1767,accepted?LocalBattlePassPackets.MissionAcknowledged(packet.Body):LocalBattlePassPackets.Rejected());
+                await Send(1,1767,accepted?LocalBattlePassPackets.MissionAcknowledged(packet.Body)
+                    :missionClaim&&outcome?.Status=="Rejected"?LocalBattlePassPackets.ClaimRejected():LocalBattlePassPackets.Rejected());
                 result=new("LocalBattlePass"+(outcome?.Status??"MissionRejected"),outcome?.Reason??reason);
                 await context.RecordResultAsync(result.Outcome,result.Detail??"Mission experience and claim committed together");
             }
             else if(packet.Opcode==1768)
             {
-                LocalBattlePassOutcome outcome;
+                LocalBattlePassOutcome outcome;bool singleClaim;
                 try
                 {
                     var input=LocalBattlePassPackets.ReadClaim(packet.Body);
+                    singleClaim=input.Action==0;
                     var effect=await context.Session.SubmitAsync(new LocalBattlePassClaimCommand(new(input.Action,input.Tier,input.Level)),token);
                     outcome=effect.Outcome as LocalBattlePassOutcome??throw new ProtocolException("Battle Pass owner omitted outcome");
                 }
@@ -173,9 +177,12 @@ public static class LocalBattlePassModule
                         await Send(0,13,LocalSpecialAssetsModule.PetBagPacket(outcome.Account.Selected!,outcome.Assets));
                     if(!NativeGameCodec.Enabled)await Send(1,1768,LocalBattlePassPackets.Acknowledged());
                 }
-                else await Send(1,1768,LocalBattlePassPackets.Rejected());
-                if(outcome.Status!="Claimed")
+                else
+                {
+                    await Send(1,1768,singleClaim&&outcome.Status=="Rejected"
+                        ?LocalBattlePassPackets.ClaimRejected():LocalBattlePassPackets.Rejected());
                     await Send(0,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(LocalBattlePassFeedback.ClaimFailure(outcome.Reason)));
+                }
                 await context.RecordResultAsync("LocalBattlePass"+outcome.Status,outcome.Reason??"Account reward and claim committed together");
                 result=new("LocalBattlePass"+outcome.Status,outcome.Reason);
             }
@@ -209,7 +216,8 @@ public static class LocalBattlePassModule
                 }
                 foreach(ushort opcode in new ushort[]{1850,1851,1852})
                     if(ProgressBody(opcode,pass,catalog) is {} body)await Send(0,opcode,body);
-                if(NativeGameCodec.Enabled&&packet.Opcode==1768&&result.Outcome=="LocalBattlePassClaimed")
+                if(NativeGameCodec.Enabled&&((packet.Opcode==1767&&result.Outcome=="LocalBattlePassMissionClaimed")
+                    ||(packet.Opcode==1768&&result.Outcome=="LocalBattlePassClaimed")))
                     await Send(0,1863,LocalBattlePassPackets.EmptySocial());
                 projection.Last=stamp;
             }

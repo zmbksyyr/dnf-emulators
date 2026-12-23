@@ -11,6 +11,7 @@ internal static class QuestAdvancementTests
     {
         yield return("Quest advancement native grow-number index and ordered stages preserve branch and reject skips",Stages);
         yield return("Quest advancement resource alternatives preserve exact targets and unsupported reward effects",Resources);
+        yield return("Operation Hope 6170 accepts only the expected NPC hand-in after 6045 at level 95",HopeIntroduction);
     }
 
     private static string Resource(int chain,int stage,string target="")=>$"""
@@ -44,6 +45,36 @@ internal static class QuestAdvancementTests
     private static LocalCharacter Character(byte packed,byte job=0)=>new(1,0,"ADVANCEMENT",job,100,1,0,
         new(ImmutableDictionary<string,long>.Empty),38,0,0,0,0,0,"SYNTHETIC")
         {Gameplay=new([],new(0,100,0,packed,156,156,0,100,100),LocalQuestState.Empty,true)};
+
+    private static Task HopeIntroduction()
+    {
+        string text=LocalGameplayRulesTests.MeetNpc.Replace("[normal]","[side]",StringComparison.Ordinal)
+            .Replace("[sub type]\n-1","[sub type]\n1",StringComparison.Ordinal)
+            .Replace("100\n[/int data]","611\n[/int data]",StringComparison.Ordinal)
+            .Replace("1 90","95 10000",StringComparison.Ordinal)
+            +"[npc index]\n607\n[complete npc index]\n611\n[pre required quest]\n6045\n[/pre required quest]\n"
+            +"[reward type]\n`[item]`\n[reward int data]\n0 0\n[/reward int data]\n";
+        var hope=LocalQuestCatalog.Parse(6170,text);
+        Check.True(hope is {Kind:LocalQuestKind.MeetNpc,Subtype:1,Grade:"side",MinimumLevel:95}&&hope.Rewards.IsEmpty);
+        Check.Throws<InvalidDataException>(()=>LocalQuestCatalog.Parse(6171,text));
+        Check.Throws<InvalidDataException>(()=>LocalQuestCatalog.Parse(6170,text.Replace("6045","6044",StringComparison.Ordinal)));
+        Check.Throws<InvalidDataException>(()=>LocalQuestCatalog.Parse(6170,text.Replace("611","612",StringComparison.Ordinal)));
+        var prior=LocalQuestCatalog.Parse(6045,LocalGameplayRulesTests.MeetNpc.Replace("[normal]","[epic]",StringComparison.Ordinal)
+            .Replace("1 90","94 10000",StringComparison.Ordinal).Replace("100\n[/int data]","469\n[/int data]",StringComparison.Ordinal));
+        var catalog=new LocalGameplayRulesTests.QuestCatalog(prior,hope);
+        var actor=Character(1) with {Level=95};
+        var assets=new LocalAssetsSnapshot(Guid.NewGuid(),1,1,0,[]);
+        Check.Throws<InvalidDataException>(()=>LocalQuestsRules.Accept(actor,assets,hope,catalog));
+        actor=LocalQuestsRules.MarkCompleted(actor,prior);
+        Check.Throws<InvalidDataException>(()=>LocalQuestsRules.Accept(actor with {Level=94},assets,hope,catalog));
+        var accepted=LocalQuestsRules.Accept(actor,assets,hope,catalog);
+        Check.Equal(1U,LocalQuestsRules.Remaining(accepted,assets,hope,catalog));
+        var met=LocalQuestsRules.Trigger(accepted,assets,hope,0,0,catalog);
+        Check.Equal(0U,LocalQuestsRules.Remaining(met,assets,hope,catalog));
+        var state=LocalQuestsRules.MarkCompleted(met,hope).Gameplay.Quests;
+        Check.True(state.Cleared[6045]==1&&state.Cleared[6170]==1&&!state.Active.ContainsKey(6170));
+        return Task.CompletedTask;
+    }
 
     private static Task Stages()
     {

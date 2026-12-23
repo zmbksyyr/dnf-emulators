@@ -1,6 +1,7 @@
 using System.IO.Compression;
 using System.Text.Json;
 using Serve100.Game;
+using Serve100.Infrastructure.Resources;
 
 namespace Serve100.Host;
 
@@ -9,7 +10,8 @@ internal static class GmNativeCatalog
 {
     static IReadOnlyDictionary<string,JsonElement> data=new Dictionary<string,JsonElement>();
     static IReadOnlyDictionary<int,JsonElement> dungeons=new Dictionary<int,JsonElement>();
-    internal static void Load(string root)
+    static Lazy<JsonElement?>? creatureEffects;
+    internal static void Load(string root,PvfResourceProvider? resources=null)
     {
         var rows=new Dictionary<string,JsonElement>(StringComparer.Ordinal);
         foreach(var name in new[]{"dungeon-difficulty/catalog","dungeon-difficulty/details","drop-catalog","weiyang/catalog",
@@ -41,8 +43,20 @@ internal static class GmNativeCatalog
                 floors=tickets.DistinctBy(t=>t.Floor).Select(t=>new {floor=t.Floor,oddPowerRequire=t.RequiredPower,optionCount=t.OptionCount})
             });
         }
+        // Share the running server's PVF. A missing optional GM export must not slow down login.
+        creatureEffects=resources==null||rows.ContainsKey("creature-effects")?null:
+            new Lazy<JsonElement?>(()=>
+            {
+                try{return GmPvfCreatureEffects.Read(resources);}
+                catch(Exception ex) when(ex is IOException or InvalidDataException or FormatException or JsonException)
+                {
+                    Console.Error.WriteLine("GM 宠物特效目录读取失败："+ex.Message);
+                    return null;
+                }
+            });
         data=rows;
     }
-    internal static JsonElement? Get(string name)=>data.TryGetValue(name,out var value)?value:null;
+    internal static JsonElement? Get(string name)=>data.TryGetValue(name,out var value)?value:
+        name=="creature-effects"?creatureEffects?.Value:null;
     internal static JsonElement? Dungeon(int id)=>dungeons.TryGetValue(id,out var value)?value:null;
 }

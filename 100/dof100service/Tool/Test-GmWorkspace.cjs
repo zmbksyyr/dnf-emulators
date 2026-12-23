@@ -74,7 +74,7 @@ async function check(browser) {
     const currentId = () => page.evaluate(() => DNF100GMContext.getCharacter()?.id);
     await page.goto('http://127.0.0.1/');
     await loaded();
-    assert.equal(await loc('#gm-log').isVisible(),true);
+    assert.equal(await loc('#gm-log').isVisible(),false);
     assert.equal(await loc('.gm-target-account .gm-target-no').last().textContent(),'2');
     assert.equal(await loc('.gm-target-role .gm-target-no').last().textContent(),'3');
     await loc('.gm-target-account').first().click({button:'right'});
@@ -111,6 +111,7 @@ async function check(browser) {
     await loc('#mail-query').fill('');
     await shot('mail');
     assert(await loc('.mail-table-wrap').evaluate(el=>el.scrollHeight<=el.clientHeight+1));
+    await click('[aria-controls=gm-links-dungeon]');
     await click('[data-tab=dungeon-rules]');
     await loc('.dungeon-rows button').getByText('细节',{exact:true}).click();
     await page.waitForFunction(()=>document.querySelector('.dungeon-detail')?.textContent.includes('关联任务 55'));
@@ -225,6 +226,7 @@ async function check(browser) {
     assert(writes.every(w=>w.header==='1' && w.key==='characters/7/stackable-mail'));
     assert(await loc('#batch-send').isDisabled());
     await click('#batch-close');
+    await click('#gm-log-toggle');
     assert.equal(await loc('#gm-log-rows li').count(),10);
     await page.evaluate(()=>document.documentElement.dataset.theme='light');
     await shot('log');
@@ -240,6 +242,7 @@ async function check(browser) {
     await click('#gm-target-collapse');
     assert.equal(await loc('#workspace > #gm-targets').count(),0);
     await page.getByText('展开账号栏',{exact:true}).click();
+    await click('[aria-controls=gm-links-server]');
     await click('[data-tab=event-center]');
     assert.equal(await loc('#workspace > #gm-targets').count(),0);
     await click('[data-tab=stackables]');

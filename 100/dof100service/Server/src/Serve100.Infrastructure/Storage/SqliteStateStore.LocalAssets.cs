@@ -453,8 +453,9 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
             if(webItems is not null)
             {
                 LocalGmItemRules.Validate(webTarget,current,actual,next,webItems,nextCharacter);
-                GuardNativeGmItems(db,transaction,webItems,current.Selected!);
+                GuardNativeGmItems(db,transaction,webItems,current.Selected!,actual,next);
                 webItems.SavePrevious?.Invoke(db,transaction);
+                if(webItems.Edit?.Action=="unlock")UnlockNativeGmItems(db,transaction,webItems);
                 if(webItems.Edit?.Action=="copy"&&db is NativeStorageSql.PlayersConnection)
                     CopyNativeGmDetails(db,transaction,webItems,actual,next);
             }

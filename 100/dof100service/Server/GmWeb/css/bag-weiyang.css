@@ -1,0 +1,46 @@
+/* 未央窗口以 344×452 为基准，坐标与 odd.img 的插槽中心对齐。 */
+#content .gm-sim .bag-window .wy-window {
+    position:absolute; inset:0 auto auto -344px; width:344px; height:452px;
+    box-sizing:border-box; z-index:9; background:linear-gradient(110deg,#191712f7,#0c0a08ef 70%,#201d18f5);
+    color:#ba994d; border:1px solid #8c793e; border-bottom-color:#50432c;
+    box-shadow:inset 0 0 0 2px #0a0906,0 3px 9px #0009; font:12px/1.2 SimSun,"宋体",serif;
+    &.wy-overlay {left:0;background-color:#100f0c}
+    & button,& select {
+        padding:0; min-height:0; margin:0; box-shadow:none; min-width:0;
+        background:linear-gradient(#343332,#110f0c); border:1px solid #100f0a; border-radius:2px;
+        color:#ad935d; font:inherit; text-shadow:1px 1px #000;
+    }
+    & button:is(:hover,:focus-visible),& button[aria-pressed=true] {
+        color:#edd599; background:linear-gradient(#54472d,#100f0a); border-color:#887043;
+    }
+    & .wy-title { height:23px; text-align:center; font:12px/23px SimSun,"宋体",serif; color:#e8ba59;
+        background:linear-gradient(#254170,#102346 54%,#070c17); box-shadow:inset 0 1px #5272a3,inset 0 -1px #050607; }
+    & .wy-close { position:absolute; right:2px; top:1px; width:21px;height:21px; color:#e1ae41; font:15px/19px Arial; background:none; border:none; }
+    & .wy-nav {position:absolute; left:10px; top:27px; display:flex; align-items:end; height:21px}
+    & .wy-nav button {width:60px; height:19px}
+    & .wy-nav button[aria-pressed=true] {height:21px}
+    & .wy-stage { position:absolute; top:53px; left:10px; width:322px; height:212px; background:var(--dnf-wy-base,none) #080808; }
+    &[data-wy="1"] .wy-stage {background-image:var(--dnf-wy-runes,none)}
+    & .wy-info { position:absolute; top:62px; left:161px; width:161px; max-height:196px; white-space:pre-line;
+        overflow:auto; font-size:12px; line-height:1.7; color:#d1b986; overflow-wrap:anywhere; }
+    & .wy-power { position:absolute; left:49px; top:91px; width:50px; text-align:center; white-space:pre-line; color:#ceaa48; }
+    & .wy-filters { position:absolute; left:11px; top:269px; width:320px; height:19px; display:flex; align-items:center; justify-content:space-between; flex-wrap:nowrap; padding:0; margin:0; gap:2px; }
+    & .wy-filters select {width:89px;flex:none;height:19px; background:#080806; border:1px solid #695832; color:#cb9c32}
+    & label {font:inherit; color:inherit; display:inline-flex; align-items:center; white-space:nowrap; gap:2px; margin:0; padding:0; min-width:0; width:auto; flex:none}
+    & input[type=checkbox] {margin:0; padding:0; min-width:0; width:13px; height:13px; min-height:0; border-radius:0; accent-color:#ba8f42;}
+    & .wy-grid { position:absolute; left:11px; top:289px; padding:1px; width:318px; height:152px;
+        overflow:auto; display:grid; grid-template-columns:repeat(10,30px); grid-auto-rows:30px; overscroll-behavior:contain;
+        scrollbar-width:thin; scrollbar-color:#635640 #0a0906; background:#020102a1; }
+    & .wy-cell { box-sizing:border-box; display:block; width:28px; height:28px; margin:1px; border:1px solid #302b25; background:#030304ab; border-radius:0; }
+    & button.wy-cell:hover {border-color:#b99147; background:#242318}
+    & .wy-stage .wy-cell {position:absolute; border:none; margin:0; background:none}
+    &[data-wy="2"] .wy-stage {display:none}
+    &[data-wy="2"] .wy-filters {top:54px;height:36px;display:grid; grid-template-columns:122px repeat(3,1fr);grid-template-rows:repeat(2,18px)}
+    &[data-wy="2"] .wy-filters select {grid-row:1/3;align-self:end}
+    &[data-wy="2"] .wy-grid {top:96px;height:302px}
+    &[data-wy="2"] .wy-info {left:12px;top:402px;width:157px;max-height:30px;line-height:1.25}
+    & .wy-grant {position:absolute;left:11px;bottom:2px;width:71px;height:17px}
+    & .wy-fragments {position:absolute;right:11px;bottom:11px;display:grid;grid-template-columns:repeat(2,74px);gap:3px 5px}
+    & .wy-fragments > span {display:flex;align-items:center;justify-content:space-between;height:15px;color:#eee;background:#050507;border:1px solid #342113;padding-right:2px}
+    & .wy-fragments .gm-item-icon {width:13px;height:13px}
+}
