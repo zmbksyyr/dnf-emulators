@@ -11,6 +11,7 @@ namespace Serve100.Host;
 public sealed partial class GmWebService
 {
     internal RemoteAccounts? LoginAccounts {get;init;}
+    internal LocalGuildService? Guilds {get;init;}
     private string RestoreDirectory=>Path.Combine(root,"runtime","gm-restore");
     private string SaveItemRestorePoint(SqliteConnection db,SqliteTransaction tx,long local,bool includeShared)
     {
@@ -49,6 +50,19 @@ public sealed partial class GmWebService
                     return Error("仅能改本服已注册账号的密码。");
                 (LoginAccounts??new RemoteAccounts(loginFile,TimeSpan.FromHours(1))).ResetPassword(account,Text(input,"password")??"");
                 return JsonResult(new {message="新密码已保存，原登录票据已失效。"});
+            }
+            if(action=="rename")
+            {
+                string renamed=Text(input,"target")??"";
+                if(account==LocalAccountSnapshot.LocalAccount)return Error("local 是单机固定账号，不能改名。可以用“克隆账号”复制成新账号。");
+                if(!LocalAccountContext.ValidName(renamed)||renamed==LocalAccountSnapshot.LocalAccount||renamed==account)
+                    return Error("请输入新的账号名：2～16 位小写字母、数字或下划线。");
+                var logins=LoginAccounts??new RemoteAccounts(loginFile,TimeSpan.FromHours(1));
+                await store!.RenamePlayersAccountAsync(account,renamed,loginFile,token);
+                logins.RevokeTickets(account);
+                if(Guilds!=null)await Guilds.RenameAccountAsync(account,renamed);
+                log.LogInformation("GmAccountRenamed {Account} {Target}",account,renamed);
+                return JsonResult(new {message=$"账号「{account}」已改为「{renamed}」，密码不变，请用新账号登录。"});
             }
             GmRoleArchive.Pack pack;
             if(action is "clone" or "export")

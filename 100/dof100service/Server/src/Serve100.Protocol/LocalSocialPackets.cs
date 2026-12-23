@@ -31,14 +31,14 @@ public static class LocalSocialPackets
         return name.ToArray();
     }
 
-    // C2S 1/1396: native party-search captures have 64 bytes including padding.
-    // LocalSocialModule sends ACK1396 and projects the party directory.
-    public static void ReadPartySearch(ReadOnlySpan<byte> body)
+    // C2S 1/1396：U16 自己的角色编号、U8 类型，后面是查询条件。客户端有三种写法：
+    // 类型 1 共 62 字节（02390970），类型 2 共 22 字节（03A8D980），其余类型由 03A92A00 写出。
+    // 角色编号因人而异，不能固定成抓包里的 1。返回 true 表示要回队伍目录；类型 2 会在客户端
+    // 收到 0/9 之后自动发出，再回目录会来回循环，所以只应答。
+    public static bool ReadPartySearch(ReadOnlySpan<byte> body)
     {
-        // Captures use fields through byte 29. Their zero suffix does not
-        // establish how many of the 64 bytes belong to the application.
-        if(body.Length is <30 or >64||body[0]!=1||body[2]!=1)
-            throw new ProtocolException("Party-search request differs from the native query");
+        if(body.Length is 0 or >64)throw new ProtocolException("Party-search request differs from the native query");
+        return body.Length>2&&body[2]==1;
     }
 
     // C2S 1/1445: fixed 16-byte guild-board query. Only the leading selector byte

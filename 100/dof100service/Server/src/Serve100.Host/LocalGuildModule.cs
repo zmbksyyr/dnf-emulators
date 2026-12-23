@@ -87,6 +87,22 @@ public sealed class LocalGuildService
         _officers=_registry.Guilds.SelectMany(g=>g.Members).Where(m=>LocalGuildRules.CanManage(m.Grade))
             .Select(m=>m.Id).ToImmutableHashSet();
     }
+    /// <summary>GM 修改登录账号后，成员和申请里记的账号一起改。</summary>
+    internal async Task RenameAccountAsync(string account,string target)
+    {
+        await _gate.WaitAsync();
+        try
+        {
+            bool changed=false;
+            foreach(var guild in _registry.Guilds)
+            {
+                foreach(var member in guild.Members.Where(m=>m.Account==account)){member.Account=target;changed=true;}
+                foreach(var row in guild.Applications.Where(a=>a.Account==account)){row.Account=target;changed=true;}
+            }
+            if(changed)Commit();
+        }
+        finally{_gate.Release();}
+    }
     private void Commit(){_store.Save(_registry.State);RebuildIndex();}
 
     private static P.GuildRow Row(LocalGuild g)=>new(g.Id,g.Name,g.Master?.Name??"",g.Promotion,g.JoinMode,(ushort)g.Members.Count,g.Level);
@@ -255,7 +271,7 @@ public sealed class LocalGuildService
             }
             case P.InviteReplyOpcode:
             {
-                if(r.Byte0>1||packet.Body.AsSpan(1).ContainsAnyExcept((byte)0)
+                if(r.Byte0>1||packet.Body.AsSpan(Math.Min(1,packet.Body.Length)).ContainsAnyExcept((byte)0)
                     ||selection.Invite is not {} invite||invite.Expires<=_clock.GetUtcNow())
                 {await Ack(context,packet,P.Fail(P.ErrorGeneric),token);return "invite reply: none pending";}
                 selection.Invite=null;
@@ -419,7 +435,7 @@ public sealed class LocalGuildService
     private async ValueTask<string> CreatePermitReplyAsync(P.Request r,WirePacket packet,RouteContext context,Selection selection,
         List<Func<ValueTask>> after,CancellationToken token)
     {
-        if(r.Byte0>1||packet.Body.AsSpan(1).ContainsAnyExcept((byte)0)
+        if(r.Byte0>1||packet.Body.AsSpan(Math.Min(1,packet.Body.Length)).ContainsAnyExcept((byte)0)
             ||selection.Permit is not {} permit||permit.Expires<=_clock.GetUtcNow()
             ||!permit.Creator.TryGetTarget(out var owner)||Current(owner,permit.Actor)?.Draft!=permit.Draft
             ||permit.Draft.Founder!=selection.Key)

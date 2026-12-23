@@ -137,6 +137,7 @@ public static class Program
             string database=GameDatabase(effective.OwnedRuntimePath("Storage:Database"),gameplay.LocalAccountEnabled),
                 diagnostics=effective.OwnedRuntimePath("Diagnostics:Frames"),stop=effective.OwnedRuntimePath("Lifecycle:StopFile");
             using var access=LockPlayers(database);
+            LocalTitleBookPackets.DatabasePath=database;
             NativeClientViewFlags.Path=Path.Combine(Path.GetDirectoryName(database)!,"client-view-flags.json");
             string? testDatabase=testModules.CounterEnabled ? effective.OwnedRuntimePath("Storage:TestDatabase") : null;
             if(testDatabase!=null && (!testDatabase.StartsWith(Path.Combine(root,"runtime","test-modules")+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase)
@@ -401,7 +402,7 @@ public static class Program
                     sp.GetRequiredService<ILogger<GmWebService>>(),sp.GetRequiredService<SqliteStateStore>(),
                     sp.GetRequiredService<LocalSkillCatalog>(),sp.GetRequiredService<ILocalProgressionCatalog>(),
                     string.IsNullOrWhiteSpace(gameplay.ClientDirectory)?null:Path.GetFullPath(gameplay.ClientDirectory,root),
-                    sp.GetService<ILocalFateCatalog>()){LoginAccounts=sp.GetService<RemoteAccounts>(),AdventureRules=sp.GetRequiredService<AdventureResources>().Rules,
+                    sp.GetService<ILocalFateCatalog>()){LoginAccounts=sp.GetService<RemoteAccounts>(),Guilds=sp.GetService<LocalGuildService>(),AdventureRules=sp.GetRequiredService<AdventureResources>().Rules,
                         Dungeons=(LocalDungeonCatalog)sp.GetRequiredService<ILocalDungeonCatalog>(),Drops=sp.GetService<LocalDungeonDropCatalog>(),
                         SpecialLimit=dungeon=>sp.GetService<ILocalDungeonSpecialRewardCatalog>()?.DailyLimit(dungeon)??0,
                         WardrobeResources=sp.GetRequiredService<PvfResourceProvider>(),
@@ -551,6 +552,7 @@ public static class Program
         routes=LocalCharacterServiceModule.Routes(LocalHpMpModule.Routes(routes.Concat(LocalSevenBuffModule.Routes())));
         routes=LocalCrystalContractModule.Routes(routes);
         routes=LocalBuffRegistrationModule.Routes(routes);
+        routes=LocalEpicWishModule.Routes(routes);
         routes=LocalAuraSkinModule.PetUseRoutes(routes,services.GetRequiredService<LocalAuraSkinCatalog>().PreparePet);
         routes=LocalWeaponSkinModule.Routes(routes,services.GetRequiredService<LocalWeaponSkinCatalog>().Prepare);
         routes=routes.Concat(LocalUniqueAvatarActionModule.Routes(services.GetRequiredService<LocalUniqueAvatarActionCatalog>().Prepare));
@@ -671,6 +673,7 @@ public static class Program
         executor=new LocalSevenBuffExecutor(assets,executor);
         executor=new LocalCrystalContractExecutor(assets,executor);
         executor=new LocalBuffRegistrationExecutor(assets,services.GetRequiredService<ILocalSkillCatalog>(),executor);
+        executor=new LocalEpicWishExecutor(assets,executor);
         executor=new LocalBattlePassExecutor(assets,services.GetRequiredService<LocalCommerceCatalog>().BattlePass,services.GetRequiredService<ILocalItemTemplates>(),executor);
         executor=new LocalPrivilegeExecutor(assets,services.GetRequiredService<ILocalItemTemplates>(),executor);
         executor=new LocalHpMpRecoveryExecutor(assets,executor);

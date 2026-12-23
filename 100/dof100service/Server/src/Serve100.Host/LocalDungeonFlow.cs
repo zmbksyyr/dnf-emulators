@@ -77,7 +77,7 @@ internal static class LocalDungeonFlow
                 if(outcome.RequiredEntryTickets>0)await MissingWisdomTickets();break;
             case LocalDungeonStatus.EntryStarted:
                 await SendEntryAsync(outcome,context,packet.Sequence,true,token);
-                if(outcome.Run.Definition?.WisdomReward is {EpicSet:not 0})
+                if(outcome.Run.Definition?.WisdomReward is {Buff.Consumed:true})
                     await LocalWiseDnfLifeModule.ProjectAsync(context,packet.Sequence,token);
                 break;
             case LocalDungeonStatus.EntryResumed:

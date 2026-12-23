@@ -13,6 +13,7 @@ internal static partial class WisdomTests
         yield return("Wisdom entry and pillar deaths share SQL rollback replay pickup and cold-load contracts",Transactions);
         yield return("Wisdom potion C44 actual 13 PVF editions solo admissions reset and cold state",Potion);
         yield return("Wisdom native entry TCP missing stones notice funding admission and replay",AdmissionFeedbackTcp);
+        yield return("Wisdom pillar releases its rewards only after ordinary monsters and every earlier phase over TCP",()=>NativeEntryOptionsTcp(false));
         yield return("Wisdom cleared TCP no-card result progresses once and all exit choices return",FinishFeedbackTcp);
     }
     public static IEnumerable<(string,Func<Task>)> FullCases()
@@ -86,15 +87,44 @@ internal static partial class WisdomTests
             var members=shared.EpicSetItems(set).ToHashSet();Check.True(members.Count==(set<45?5:3),set+":"+members.Count);
             foreach(uint end in new uint[]{0,1})
             {
-                int calls=0;var chosen=equipment.Plan(17,bound=>calls++==0?600U:end==0?0U:bound-1,epicSet:set);
+                int calls=0;var chosen=equipment.Plan(17,bound=>calls++==0?600U:end==0?0U:bound-1,buff:new(5,set));
                 Check.True(chosen.EpicSet==set&&members.Contains(chosen.Reward!.Template!.TemplateId));LocalWisdomRules.Validate(chosen);
             }
         }
         foreach(uint draw in new uint[]{0,100600,999999})
         {
-            LocalWisdomReward Roll(int set){int calls=0;return equipment.Plan(17,bound=>calls++==0?draw:bound-1,epicSet:set);}
+            LocalWisdomReward Roll(int set){int calls=0;return equipment.Plan(17,bound=>calls++==0?draw:bound-1,buff:set==0?default:new(5,set));}
             Check.Equal(Roll(0).Reward,Roll(31).Reward);
         }
+        // 防具、首饰、武器三个池合起来正好是全部史诗；本职业武器只出能用的。
+        uint[] weapons=[..shared.EpicSetItems(4)],armor=[..shared.EpicSetItems(21)],accessories=[..shared.EpicSetItems(22)];
+        Check.Equal((74,82,42),(weapons.Length,armor.Length,accessories.Length));
+        Check.Equal(198,weapons.Concat(armor).Concat(accessories).Distinct().Count());
+        LocalWisdomReward Buffed(LocalWisdomBuff buff,uint draw,Func<uint,uint> rest){int calls=0;return equipment.Plan(17,bound=>calls++==0?draw:rest(bound),buff:buff);}
+        foreach(uint part in new uint[]{0,1,2,3,4})
+        {
+            uint Rest(uint bound)=>(uint)((bound-1UL)*part/4);
+            Check.True(armor.Contains(Buffed(new(1),600,Rest).Reward!.Template!.TemplateId));
+            Check.True(accessories.Contains(Buffed(new(2),600,Rest).Reward!.Template!.TemplateId));
+            for(int job=0;job<16;job++)
+            {
+                var weapon=Buffed(new(3,job),600,Rest).Reward!.Template!;
+                Check.True(weapons.Contains(weapon.TemplateId)&&(weapon.UsableJobs&1<<job)!=0,"job "+job);
+            }
+            // 额外史诗：第一件和材料不变，柱子上多一件。
+            var plain=Buffed(default,600,Rest);var twice=Buffed(new(4),600,Rest);
+            Check.Equal(plain.Reward,twice.Reward);Check.True(twice.ExtraEpic is not null&&plain.NormalMaterials.SequenceEqual(twice.NormalMaterials));
+            foreach(byte difficulty in new byte[]{0,1})
+                Check.Equal(LocalWisdomRules.PhaseRewards(plain,difficulty,8).Length+1,LocalWisdomRules.PhaseRewards(twice,difficulty,8).Length);
+            Check.Throws<InvalidDataException>(()=>LocalWisdomRules.Validate(twice with {ExtraEpic=null}));
+            var restored=System.Text.Json.JsonSerializer.Deserialize<LocalWisdomReward>(System.Text.Json.JsonSerializer.Serialize(twice))!;
+            Check.Equal(new LocalWisdomBuff(4),restored.Buff);Check.Equal(System.Text.Json.JsonSerializer.Serialize(twice),System.Text.Json.JsonSerializer.Serialize(restored));
+        }
+        // 没出史诗时增益不凭空给装备；神话增益只放宽神话区间，史诗区间宽度不变。
+        foreach(byte kind in new byte[]{1,2,4})foreach(uint draw in new uint[]{0,100600,999999})
+            Check.True(Buffed(new(kind),draw,bound=>bound-1) is {ExtraEpic:null} same&&same.Reward==Buffed(default,draw,bound=>bound-1).Reward);
+        foreach(var (draw,pool) in new (uint,byte)[]{(635,3),(636,2),(100635,2),(100636,1),(101636,0)})
+            Check.Equal(pool,Buffed(new(6,3),draw,bound=>bound-1).Pool);
         foreach(var (draw,pool) in new (uint,byte)[]{(599,3),(600,2),(100599,2),(100600,1),(101599,1),(101600,2),(201599,2),(201600,0)})
         {
             int calls=0;var boosted=equipment.Plan(17,bound=>calls++==0?draw:bound-1,true);

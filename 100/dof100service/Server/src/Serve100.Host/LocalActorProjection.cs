@@ -25,8 +25,9 @@ public static class LocalActorProjection
             && row.Pet?.NativeSerial==pet.NativeSerial && row.Template.TemplateId==pet.TemplateId
             && names.DefaultName(pet.TemplateId,row.Template.ResourceHash)==pet.Name)
             character=character with {Pet=pet with {Name=""}};
-        if(context.Session.Snapshot.Get<LocalAccountSnapshot>()?.Selected?.Id==character.Id)
+        if(context.Session.Snapshot.Get<LocalAccountSnapshot>() is {} owner&&owner.Selected?.Id==character.Id)
             character=character with {AdventureLevel=LocalAdventureModule.Level(context.Session),
+                DisplayFlags=LocalGameOptionPackets.DisplayFlags(owner.GameOptions.AsSpan()),
                 Privilege=context.Session.Snapshot.Get<LocalAccountSnapshot>()!.Premium.Privilege.Active(DateTimeOffset.UtcNow)};
         return LocalEntryPackets.Mode0(Bind(context,LocalUniqueAvatarActionModule.Decorate(context,LocalDisguiseModule.Decorate(context,character))),context.NativeTownProfile140);
     }
@@ -49,7 +50,11 @@ public static class LocalActorProjection
         return LocalEntryPackets.Mode1(Bind(context,LocalTalismanModule.Decorate(context,character)),full);
     }
     public static byte[] Mode3(RouteContext context,LocalCharacterView character)
-        =>LocalEntryPackets.Mode3(Bind(context,character));
+    {
+        if(context.Session.Snapshot.Get<LocalAccountSnapshot>()?.Selected is {} current&&current.Id==character.Id)
+            character=character with {AdventureLevel=LocalAdventureModule.Level(context.Session)};
+        return LocalEntryPackets.Mode3(Bind(context,LocalTalismanModule.Decorate(context,character)));
+    }
     public static byte[] ActorDisplayRemove(RouteContext context,LocalCharacterView character,bool nativePartyNotices)
         =>LocalEntryPackets.ActorDisplayRemove(Bind(context,character),nativePartyNotices);
     public static byte[] ActorDisplayAdd(RouteContext context,LocalCharacterView character,bool nativePartyNotices)

@@ -102,6 +102,9 @@ internal static partial class AdventureStoreTests
             Check.Equal(4u,AdventureLevel(leveled));Check.Equal(actor.Length,leveled.Length);
             var look=LocalActorProjection.Mode0(context,LocalEntryModule.View(restored));
             Check.Equal(4u,BinaryPrimitives.ReadUInt32LittleEndian(look.AsSpan(look.Length-24)));
+            Check.Equal((byte)0x08,look[^32]);
+            var hidden=LocalEntryPackets.Mode0(LocalEntryModule.View(restored) with {DisplayFlags=0x18});
+            Check.Equal(look.Length,hidden.Length);Check.Equal((byte)0x18,hidden[^32]);
             var death=new LocalDungeonCombatOutcome(LocalDungeonCombatStatus.Accepted,
                 live.Snapshot.Get<LocalAccountSnapshot>()!,null,LocalDungeonState.Empty,Actor:402,ExperienceAward:6267);
             await LocalDungeonCombatModule.ProjectDeathAsync(death,quests,context,1,default,drainPending:false);

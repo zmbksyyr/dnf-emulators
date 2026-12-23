@@ -27,7 +27,9 @@ public static class LocalAutomaticRepairRules
         // reaches zero. Ordinary damaged bag items alone cannot claim a free use.
         if(!candidates.Any(row=>row.Attributes.Durability==0&&(row.Location==3||row.Location==0&&row.Slot<9)))
             return new(request,run,now,character,before,[],catalog);
-        var targets=candidates.Where(row=>row.Attributes.Durability<row.Template.MaximumDurability).ToArray();
+        // 没有修理价的装备跳过，不连累其他装备。
+        var targets=candidates.Where(row=>row.Attributes.Durability<row.Template.MaximumDurability
+            &&catalog.FindRepair(row.Template.TemplateId) is not null).ToArray();
         foreach(var row in targets)
         {
             var resource=catalog.FindRepair(row.Template.TemplateId)??throw new InvalidDataException("Automatic repair target resource is unavailable");

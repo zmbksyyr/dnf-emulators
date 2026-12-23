@@ -64,6 +64,19 @@ public sealed partial class LocalPartyWorld
         foreach(var target in targets)await SendFramesAsync(target,0,[(cls,opcode,body)],token);
     }
 
+    /// <summary>装扮显示开关变化：更新以后进场者看到的外观，并通知当前同场景玩家。</summary>
+    public async ValueTask DisplayChangedAsync(GameSession session,ushort actor,byte[] profile,byte[] notice,CancellationToken token)
+    {
+        await _gate.WaitAsync(token);
+        try
+        {
+            if(!_peers.TryGetValue(session.Id,out var me)||me.Actor!=actor||me.Profile is null)return;
+            me.Profile=profile;
+        }
+        finally{_gate.Release();}
+        await SendToSceneAsync(session,0,Serve100.Protocol.LocalGameOptionPackets.DisplayOpcode,notice,token);
+    }
+
     /// <summary>与 session 同场景、可见的其他在线角色（公会模块据此补发头顶公会信息）。</summary>
     public async ValueTask<IReadOnlyList<OnlinePeer>> ScenePeersAsync(GameSession session,CancellationToken token)
     {

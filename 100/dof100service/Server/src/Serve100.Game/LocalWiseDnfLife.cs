@@ -125,8 +125,19 @@ public static class LocalWiseDnfLifeRules
     ];
     /// <summary>套装编号（31–62）对应的 PVF 套装码，0 表示没有这个编号。</summary>
     public static int SetCode(int index)=>index>=FirstSet&&index<FirstSet+Sets.Length?Sets[index-FirstSet]:0;
-    /// <summary>本次进智慧的引导时，史诗只出哪一套（编号同掉落表的单套池）；没选、没次数或没指定套装时为 0。</summary>
-    public static int EpicSet(LocalWiseDnfLifeState state)=>state.ActiveBuff==SetBuff&&state.BuffCounts[SetBuff]>0&&SetCode(state.SelectedSet)!=0?state.SelectedSet:0;
+    /// <summary>本次进智慧的引导时生效的增益；没选、没次数或没指定套装时为空。</summary>
+    public static LocalWisdomBuff EntryBuff(LocalWiseDnfLifeState state,byte job)
+    {
+        byte kind=state.ActiveBuff;
+        if(kind is 0 or >Buffs||state.BuffCounts[kind]==0)return default;
+        var buff=new LocalWisdomBuff(kind,kind switch
+        {
+            LocalWisdomBuff.Weapon=>job,LocalWisdomBuff.EpicSet=>state.SelectedSet,LocalWisdomBuff.Mythic=>state.BuffCounts[kind],_=>0
+        });
+        return buff.Valid?buff:default;
+    }
+    /// <summary>能领到该增益次数的探索等级。</summary>
+    public static IEnumerable<int> BuffLevels(int buff)=>Levels.Select((row,i)=>(row.Buff,Level:i+1)).Where(row=>row.Buff==buff).Select(row=>row.Level);
     public static IEnumerable<uint> RewardTemplates=>Levels.Where(row=>row.Item!=0).Select(row=>row.Item).Append(Coin).Distinct();
     private static ImmutableArray<(int,int)> Stage(params int[] goals)
     {
@@ -161,10 +172,11 @@ public static class LocalWiseDnfLifeRules
     {
         foreach(var fact in facts)
         {
-            if(fact.Type==LocalActivityFacts.EpicSetUsed&&state.BuffCounts[SetBuff]>0)
+            if(fact.Type==LocalActivityFacts.ExplorationBuffUsed&&fact.Amount is >0 and <=Buffs&&state.BuffCounts[fact.Amount]>0)
             {
-                byte left=(byte)(state.BuffCounts[SetBuff]-1);
-                state=state with {BuffCounts=state.BuffCounts.SetItem(SetBuff,left),ActiveBuff=left==0?(byte)0:state.ActiveBuff};
+                byte left=(byte)(state.BuffCounts[fact.Amount]-1);
+                state=state with {BuffCounts=state.BuffCounts.SetItem(fact.Amount,left),
+                    ActiveBuff=left==0&&state.ActiveBuff==fact.Amount?(byte)0:state.ActiveBuff};
             }
             foreach(var mission in Missions)
                 if(mission.Type==fact.Type&&(mission.Dungeons.IsEmpty||mission.Dungeons.Contains(fact.Dungeon)))

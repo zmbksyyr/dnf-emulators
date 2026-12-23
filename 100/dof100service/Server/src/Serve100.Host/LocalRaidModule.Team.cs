@@ -43,7 +43,12 @@ public static partial class LocalRaidModule
             {
                 var result=await leader.Context.Session.SubmitAsync(new LocalRaidCommand(LocalRaidAction.Start,
                     LocalChannelInformationPackets.ServerGroup,(byte)leader.Channel),token);
-                if(result.Outcome is not LocalRaidOutcome {Status:"Starting",Next:{} started})return await Reject(StartRejected());
+                if(result.Outcome is not LocalRaidOutcome {Status:"Starting",Next:{} started})
+                {
+                    var refused=await Reject(StartRejected());
+                    await Explain(leader,(result.Outcome as LocalRaidOutcome)?.Refusal);
+                    return refused;
+                }
                 team.State=started;
             }
             else

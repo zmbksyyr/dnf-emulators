@@ -1,6 +1,8 @@
+using System.Collections.Immutable;
+
 namespace Serve100.Game;
 
-public sealed record LocalGmDeleteMailCommand(string Account,ushort Character,long Revision,long MailId):SessionCommand;
+public sealed record LocalGmDeleteMailCommand(string Account,ushort Character,long Revision,ImmutableArray<long> MailIds):SessionCommand;
 
 public static class LocalGmDeleteMailRules
 {
@@ -16,12 +18,10 @@ public static class LocalGmDeleteMailRules
         if(mail.Saved)return "已收藏";
         if(mail.MailId<=0||mail.Attachments.IsDefault||mail.Attachments.Any(a=>a?.Asset?.Template==null
             ||a.Asset.Count==0||a.Asset.InstanceId==Guid.Empty))return "邮件状态不完整";
-        if(!mail.FullyClaimed)return "请先领取全部附件和金币";
-        if(mail.Attachments.IsEmpty&&mail.Gold==0)return "仅可删除已领取的邮件";
         return page.AllowedMessages.Contains(mail.MailId)?null:"不在游戏邮箱当前页";
     }
 
-    // Executed on the owning session's queue, immediately before the normal mailbox transaction.
+    // Executed on the owning session's queue, immediately before the mailbox transaction.
     public static ValueTask<CommandEffect> ExecuteAsync(ICommandExecutor inner,LocalGmDeleteMailCommand op,
         CommandContext context,CancellationToken token)
     {
@@ -36,10 +36,14 @@ public static class LocalGmDeleteMailRules
         try
         {
             var page=LocalMailboxRules.Project(mailbox);
-            var mail=mailbox.Mails.SingleOrDefault(m=>m.MailId==op.MailId);
-            if(mail==null)return Reject("找不到这封邮件。");
-            if(Refusal(mail,page) is {} issue)return Reject(issue);
-            return inner.ExecuteAsync(new LocalMailChangeCommand(0,[op.MailId],0),context,token);
+            // 整批一起提交：有一封不能删就都不删。
+            foreach(long id in op.MailIds)
+            {
+                var mail=mailbox.Mails.SingleOrDefault(m=>m.MailId==id);
+                if(mail==null)return Reject("找不到这封邮件。");
+                if(Refusal(mail,page) is {} issue)return Reject(issue);
+            }
+            return inner.ExecuteAsync(new LocalMailDiscardCommand(op.MailIds),context,token);
         }
         catch(InvalidDataException){return Reject("邮件状态不完整，请刷新邮箱。");}
     }

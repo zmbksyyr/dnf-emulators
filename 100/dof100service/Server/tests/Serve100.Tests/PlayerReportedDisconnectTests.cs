@@ -1,0 +1,176 @@
+using System.Buffers.Binary;
+using System.Collections.Immutable;
+using System.Net;
+using System.Net.Sockets;
+using Microsoft.Extensions.Logging.Abstractions;
+using Serve100.Game;
+using Serve100.Host;
+using Serve100.Infrastructure.Storage;
+using Serve100.Protocol;
+using Serve100.Protocol.Native;
+
+namespace Serve100.Tests;
+
+/// <summary>按未修改客户端的加密和补零方式发包的无头客户端，用来复现玩家反馈的“点一下就断线”。</summary>
+internal sealed class HeadlessNativeClient(int port,byte[] material):IDisposable
+{
+    private readonly TcpClient _tcp=new();
+    private readonly Cn115CipherDispatch _cipher=new(material);
+    private ushort _sequence=1;
+    public async Task ConnectAsync()
+    {
+        await _tcp.ConnectAsync(IPAddress.Loopback,port);
+        await _tcp.GetStream().WriteAsync(PacketCodec.EncodeGame(PacketDirection.ClientToServer,1,1,_sequence,[0]));
+        Check.Equal(((byte)0,(ushort)1),(await ReadAsync(plain:true)) is var first?(first.Class,first.Opcode):default);
+    }
+    public async Task<ushort> SendAsync(ushort op,byte[] body)
+    {
+        int block=Cn115CipherDispatch.Slots[Cn115CipherDispatch.SelectAlgo(op)].BlockSize;
+        byte[] padded=new byte[(body.Length+block-1)/block*block];body.CopyTo(padded,0);
+        byte[] raw=PacketCodec.EncodeGame(PacketDirection.ClientToServer,1,op,++_sequence,padded);
+        _cipher.Encrypt(op,padded).CopyTo(raw,13);
+        await _tcp.GetStream().WriteAsync(raw);return _sequence;
+    }
+    public async Task<(byte Class,ushort Opcode,byte[] Body)> ReadAsync(bool plain=false)
+    {
+        using var stop=new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        byte[] head=new byte[16];await _tcp.GetStream().ReadExactlyAsync(head,stop.Token);
+        byte[] body=new byte[BinaryPrimitives.ReadInt32LittleEndian(head.AsSpan(3))-16];await _tcp.GetStream().ReadExactlyAsync(body,stop.Token);
+        ushort op=BinaryPrimitives.ReadUInt16LittleEndian(head.AsSpan(1));
+        return(head[0],op,plain?body:_cipher.Decrypt(op,body));
+    }
+    public async Task<byte[]> ExpectAsync(byte kind,ushort op)
+    {
+        while(true){var frame=await ReadAsync();if(frame.Class==kind&&frame.Opcode==op)return frame.Body;}
+    }
+    public void Dispose(){_tcp.Dispose();_cipher.Dispose();}
+}
+
+internal static class PlayerReportedDisconnectTests
+{
+    public static IEnumerable<(string,Func<Task>)> Cases()
+    {
+        yield return("Headless native client party search, character information and unreadable requests keep the connection",Tcp);
+        yield return("Native Mode3 character information follows every field of the client reader",Layout);
+        yield return("Ignored request budget refills by window and stops a flood",Budget);
+    }
+    private static Task Budget()
+    {
+        long now=0;var budget=new IgnoredRequestBudget(3,1000,()=>now);
+        for(int i=0;i<3;i++)Check.True(budget.Allow());
+        Check.True(!budget.Allow());now=999;Check.True(!budget.Allow());now=1000;Check.True(budget.Allow());
+        Check.True(IgnoredRequestBudget.Recoverable("Party-search request differs from the native query"));
+        foreach(string fatal in new[]{"Battle Pass account owner is retired","GM account lease lost"})Check.True(!IgnoredRequestBudget.Recoverable(fatal));
+        return Task.CompletedTask;
+    }
+    private sealed class LoginHandler(byte[] material):IFrameHandler
+    {
+        public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
+        {
+            await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,1,packet.Sequence,
+                LocalChannelInformationPackets.Create(19,1_700_000_000,material)),token);
+            return new("Ready");
+        }
+    }
+    private sealed class Unreadable:IFrameHandler
+    {
+        public ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)=>throw new ProtocolException("not understood");
+    }
+    private static async Task Tcp()
+    {
+        bool previous=NativeGameCodec.Enabled;NativeGameCodec.Enabled=true;
+        try
+        {
+            string path=Path.Combine(Program.Work,"headless-"+Guid.NewGuid().ToString("N"));
+            var (store,viewer)=await EpicWishTests.Ready(path+"-a.sqlite",1);var (_,other)=await EpicWishTests.Ready(path+"-b.sqlite",2);
+            await using var viewerSession=viewer;await using var otherSession=other;
+            ushort self=Selected(viewer).Id,target=Selected(other).Id;Check.True(self!=target);
+            await using var world=new LocalPartyWorld(new(){Enabled=true,EnableUdp=false,RelayBindAddress="127.0.0.1",RelayAdvertisedAddress="127.0.0.1"},
+                new(){Address="127.0.0.1",AdvertisedAddress="127.0.0.1"},NullLogger.Instance);
+            var pushed=new System.Collections.Concurrent.ConcurrentQueue<byte[]>();
+            foreach(var (session,name,key) in new[]{(viewer,"a",101u),(other,"b",102u)})
+            {
+                await world.RegisterAsync(session,(raw,_)=>{if(session==viewer)pushed.Enqueue(raw);return ValueTask.CompletedTask;},new(IPAddress.Loopback,40000+(int)key),19,name,key,default);
+                var view=LocalEntryModule.View(Selected(session));await world.EnterTownAsync(session,view,LocalEntryPackets.Mode0(view),default);
+            }
+            byte[] material=System.Security.Cryptography.RandomNumberGenerator.GetBytes(LocalChannelInformationPackets.CodecMaterialLength);
+            using var module=new LocalEntryModule(store,[],()=>10019,world:world);
+            const ushort broken=60001;
+            RouteKey Key(ushort op)=>new(TransportKind.Game,PacketDirection.ClientToServer,1,op);
+            var routes=LocalSocialModule.Routes(module.Routes().Where(r=>r.Key.Opcode==8),world).Where(r=>r.Key.Opcode is 8 or 1396)
+                .Append(new(Key(1),new LoginHandler(material))).Append(new(Key(broken),new Unreadable()));
+            routes=LocalEpicWishModule.Routes(routes);
+            var sink=new MemorySink();
+            await using var server=new TcpServer(new(){ChannelPort=0,GamePort=0},new RouteRegistry(routes),sink,NullLogger.Instance,()=>viewer);
+            await server.StartAsync();
+            using var client=new HeadlessNativeClient(server.GamePort,material);await client.ConnectAsync();
+
+            int Directories()=>pushed.Count(raw=>raw[0]==0&&BinaryPrimitives.ReadUInt16LittleEndian(raw.AsSpan(1))==9);
+            // 寻找队伍：编号是玩家自己的，不是抓包里的 1。
+            byte[] search=new byte[62];BinaryPrimitives.WriteUInt16LittleEndian(search,0x1234);search[2]=1;search[29]=7;
+            pushed.Clear();await client.SendAsync(1396,search);
+            Check.Equal((byte)1,(await client.ExpectAsync(1,1396))[0]);await Check.Eventually(()=>Directories()==1);
+            // 收到目录后客户端自动追发的类型 2，只应答，不再回目录。
+            await client.SendAsync(1396,search[..2].Concat(new byte[]{2}).Concat(new byte[19]).ToArray());
+            var second=await client.ReadAsync();Check.Equal(((byte)1,(ushort)1396),(second.Class,second.Opcode));Check.Equal(1,Directories());
+
+            // 查看别人和自己。
+            foreach(ushort actor in new[]{target,self})
+            {
+                await client.SendAsync(8,[(byte)actor,(byte)(actor>>8),3]);
+                byte[] info=await client.ExpectAsync(0,2);
+                Check.Equal((byte)3,info[0]);Check.Equal(actor,BinaryPrimitives.ReadUInt16LittleEndian(info.AsSpan(32)));
+            }
+            // 对方不在：提示一句，不断线。其余模式、完全看不懂的请求：不回包，也不断线。
+            await client.SendAsync(8,[0x99,0x77,3]);await client.ExpectAsync(0,LocalServerNoticePackets.Opcode);
+            foreach(byte[] body in new[]{new byte[]{1,0,7,1,0,0,0},[1,0,16],[1,0,5,9]})await client.SendAsync(8,body);
+            for(int i=0;i<5;i++)await client.SendAsync(broken,[1,2,3]);
+
+            // 祈愿：先收到新清单，再收到成功应答。
+            await client.SendAsync(1346,LocalUpdate(0,[100050001,7]));
+            Check.Bytes(LocalEpicWishPackets.List([100050001,7],[]),(await client.ExpectAsync(0,1280))[..13]);
+            Check.Equal((byte)1,(await client.ExpectAsync(1,1346))[0]);
+            Check.Equal(1,server.ActiveConnections);
+            Check.True(sink.Count("RejectedProtocol")>=5);
+            Check.Equal(LocalEntryPhase.TownReady,viewer.Snapshot.Get<LocalAccountSnapshot>()!.Phase);
+
+            // 一直刷看不懂的包仍然会被断开。
+            for(int i=0;i<70;i++){try{await client.SendAsync(broken,[1]);}catch(IOException){break;}}
+            await Check.Eventually(()=>server.ActiveConnections==0);
+        }
+        finally{NativeGameCodec.Enabled=previous;}
+    }
+    internal static byte[] LocalUpdate(byte list,uint[] items)
+    {
+        var writer=new PacketWriter(64).U8(list).U8((byte)items.Length);foreach(uint item in items)writer.U32(item);return writer.Bytes();
+    }
+    private static LocalCharacter Selected(GameSession session)=>session.Snapshot.Get<LocalAccountSnapshot>()!.Selected!;
+
+    // 独立按客户端 0336CE60 的读取顺序走一遍，多一个或少一个字节都算错。
+    private static Task Layout()
+    {
+        bool previous=NativeGameCodec.Enabled;NativeGameCodec.Enabled=true;
+        try
+        {
+            var plain=new LocalCharacterView(0x1234,"测试",0,100,0,1,new byte[92],true,38,1,450,234,5,3){AdventureLevel=17,ServerGroup=0,Channel=19,
+                Skills=[new(0,5,1),new(1,169,3)]};
+            foreach(var view in new[]{plain,plain with {SocketedRunes=[1,2,3,0,0,0,0,0,0]},plain with {NameTag=null,Skills=[]}})
+            {
+                byte[] body=LocalEntryPackets.Mode3(view);int at=0;
+                byte U8()=>body[at++];
+                ushort U16(){at+=2;return BinaryPrimitives.ReadUInt16LittleEndian(body.AsSpan(at-2));}
+                uint U32(){at+=4;return BinaryPrimitives.ReadUInt32LittleEndian(body.AsSpan(at-4));}
+                Check.Equal((byte)3,U8());Check.Equal((ushort)1,U16());Check.Equal((byte)0,U8());Check.Equal((byte)19,U8());
+                Check.Equal(17u,U32());at+=23;Check.Equal((ushort)0x1234,U16());at+=8;Check.Equal(89u,U32());at+=89;U8();
+                Check.Equal((byte)0,U8()); // 没有穿戴行
+                U32();int runes=U8();Check.Equal(view.SocketedRunes.Count==0?0:3,runes);at+=4*runes;Check.Equal((byte)0,U8());
+                at+=16; // 名称装饰与到期
+                U8();for(int tree=0;tree<2;tree++){int n=U8();Check.Equal(view.Skills.Count,n);at+=3*n;}
+                U8();at+=16;Check.Equal((byte)0,U8());U32();at+=8;Check.Equal(0u,U32());Check.Equal((byte)0,U8());Check.Equal((byte)0,U8());
+                Check.Equal(body.Length,at);
+            }
+        }
+        finally{NativeGameCodec.Enabled=previous;}
+        return Task.CompletedTask;
+    }
+}

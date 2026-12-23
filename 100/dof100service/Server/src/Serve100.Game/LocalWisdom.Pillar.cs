@@ -15,11 +15,17 @@ public static partial class LocalWisdomRules
     {
         Validate(reward);
         var materials=difficulty==0?reward.NormalMaterials:reward.AdventureMaterials;
-        if(!reward.PillarRewards)return phase==3?(reward.Reward is {} item?materials.Insert(0,item):materials):[];
+        if(!reward.PillarRewards)
+        {
+            if(phase!=3)return [];
+            if(reward.ExtraEpic is {} second)materials=materials.Insert(0,second);
+            return reward.Reward is {} item?materials.Insert(0,item):materials;
+        }
         if(phase==3)return materials.Where(row=>row.Template?.TemplateId is not (Fragment or Ticket)).ToImmutableArray();
         if(phase!=8)return [];
         var rows=ImmutableArray.CreateBuilder<LocalDungeonDropReward>();
         if(reward.Reward is {} equipment)rows.Add(equipment);
+        if(reward.ExtraEpic is {} extra)rows.Add(extra);
         foreach(var row in materials.Where(row=>row.Template?.TemplateId is Fragment or Ticket))
         {
             if(row.StackCount>13)throw new InvalidDataException("Wisdom pillar material count exceeds its frozen bound");
@@ -55,16 +61,14 @@ public static partial class LocalWisdomRules
         int index=input.Actor-LocalDungeonNavigation.ActorBase(run with {Room=room});
         if(index<0||index>=room.Monsters.Length)throw new InvalidDataException("Wisdom reward actor is absent");
         var monster=room.Monsters[index];
-        if(monster.HellPhase is not (3 or 8))return;
-        if(monster.HellPhase==8)
-        {
-            if(!IsPillarRewardActor(run,monster)||input.Code!=PillarMarker||input.ScriptTerminal is not null||input.CompanionActor!=0
-                ||input.ExperienceAward!=0||result.ExperienceAward!=0||result.QuestDrop is not null||result.MaterialPolicy is not null)
-                throw new InvalidDataException("Wisdom reward does not belong to its final pillar marker");
-            ushort boss=RequirePillarPrerequisites(account,assets,run,room,revision);
-            if(input.CleanupBossActor!=0&&input.CleanupBossActor!=boss)
-                throw new InvalidDataException("Wisdom pillar differs from its committed boss dependency");
-        }
+        // 领主同时有普通怪掉落（药剂、印章、金币、卡片等），不能和入场计划逐条比；只有柱子只出计划内的东西。
+        if(monster.HellPhase!=8)return;
+        if(!IsPillarRewardActor(run,monster)||input.Code!=PillarMarker||input.ScriptTerminal is not null||input.CompanionActor!=0
+            ||input.ExperienceAward!=0||result.ExperienceAward!=0||result.QuestDrop is not null||result.MaterialPolicy is not null)
+            throw new InvalidDataException("Wisdom reward does not belong to its final pillar marker");
+        ushort boss=RequirePillarPrerequisites(account,assets,run,room,revision);
+        if(input.CleanupBossActor!=0&&input.CleanupBossActor!=boss)
+            throw new InvalidDataException("Wisdom pillar differs from its committed boss dependency");
         var expected=PhaseRewards(reward,definition.Difficulty,monster.HellPhase);
         var actual=result.Drops.Select(row=>row.Reward.ExpiresAt is not null?row.Reward with {ExpiresAt=null}:row.Reward).ToImmutableArray();
         if(JsonSerializer.Serialize(expected)!=JsonSerializer.Serialize(actual))
