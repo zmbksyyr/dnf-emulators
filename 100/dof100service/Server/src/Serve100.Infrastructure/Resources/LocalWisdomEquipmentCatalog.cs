@@ -74,10 +74,10 @@ public sealed class LocalWisdomEquipmentCatalog(PvfResourceProvider resources,Lo
     }
     public LocalWisdomReward Plan(uint seed)=>Plan(seed,null);
     public LocalWisdomReward Plan(uint seed,bool doubleEpic)=>Plan(seed,null,doubleEpic);
-    public LocalWisdomReward Plan(uint seed,bool doubleEpic,int epicSet)=>Plan(seed,null,doubleEpic,epicSet);
-    public LocalWisdomReward Plan(uint seed,bool doubleEpic,int epicSet,int epicPercent,int mythicPercent)
-        =>Plan(seed,null,doubleEpic,epicSet,epicPercent,mythicPercent);
-    internal LocalWisdomReward Plan(uint seed,Func<uint,uint>? random,bool doubleEpic=false,int epicSet=0,int epicPercent=100,int mythicPercent=100)
+    public LocalWisdomReward Plan(uint seed,bool doubleEpic,LocalWisdomBuff buff)=>Plan(seed,null,doubleEpic,buff);
+    public LocalWisdomReward Plan(uint seed,bool doubleEpic,LocalWisdomBuff buff,int epicPercent,int mythicPercent)
+        =>Plan(seed,null,doubleEpic,buff,epicPercent,mythicPercent);
+    internal LocalWisdomReward Plan(uint seed,Func<uint,uint>? random,bool doubleEpic=false,LocalWisdomBuff buff=default,int epicPercent=100,int mythicPercent=100)
     {
         uint sequence=0;
         uint Next(uint bound)
@@ -93,17 +93,19 @@ public sealed class LocalWisdomEquipmentCatalog(PvfResourceProvider resources,Lo
             }
             throw new InvalidDataException("Wisdom rejection draw exceeded its budget");
         }
-        uint outcome=Next(LocalWisdomRules.Denominator);byte selected=LocalWisdomRules.Pool(outcome,doubleEpic,epicPercent,mythicPercent);
+        uint outcome=Next(LocalWisdomRules.Denominator);byte selected=LocalWisdomRules.Pool(outcome,doubleEpic,epicPercent,mythicPercent,
+            buff.Kind==LocalWisdomBuff.Mythic?buff.Value:0);
         LocalDungeonDropReward? reward=null;
-        if(selected is 2 or 3)
+        if(selected is 2 or 3)reward=Equipment(selected,selected==2?buff:default);
+        LocalDungeonDropReward? Equipment(byte pool,LocalWisdomBuff limit)
         {
             // Reuse complete epic/mythology instance preparation, but consume
             // only this owner's single outcome roll. The forced selector does
             // not make a second independent equipment probability roll.
             bool first=true;
-            reward=equipment.Plan(new Guid((int)seed,0,0,new byte[8]),402,bound=>
-            {if(first){first=false;return selected==3?0U:LocalOculusBossEquipmentRules.ReferenceMythic;}return Next(bound);},
-                selected==2?epicSet:0).Reward;
+            return equipment.Plan(new Guid((int)seed,0,0,new byte[8]),402,bound=>
+            {if(first){first=false;return pool==3?0U:LocalOculusBossEquipmentRules.ReferenceMythic;}return Next(bound);},
+                limit).Reward;
         }
         if(selected==1)
         {
@@ -127,8 +129,11 @@ public sealed class LocalWisdomEquipmentCatalog(PvfResourceProvider resources,Lo
             rows.Add(new(0,_materials[490020105]){StackCount=1,PvfDungeonReward=true});
             return rows.ToImmutable();
         }
+        // 放在最后抽，其余结果和没开增益时一样。
+        var extraEpic=selected==2&&buff.Kind==LocalWisdomBuff.ExtraEpic?Equipment(2,default):null;
         var plan=new LocalWisdomReward(LocalWisdomRules.Policy,Hash,outcome,selected,reward)
-            {NormalMaterials=Materials(false),AdventureMaterials=Materials(true),DoubleEpic=doubleEpic,EpicSet=epicSet,
+            {PillarRewards=true,NormalMaterials=Materials(false),AdventureMaterials=Materials(true),DoubleEpic=doubleEpic,EpicSet=buff.Kind==LocalWisdomBuff.EpicSet?buff.Value:0,
+                BuffKind=buff.Kind==LocalWisdomBuff.EpicSet?(byte)0:buff.Kind,BuffValue=buff.Kind==LocalWisdomBuff.EpicSet?0:buff.Value,ExtraEpic=extraEpic,
                 EpicPercent=epicPercent==100?null:epicPercent,MythicPercent=mythicPercent==100?null:mythicPercent};
         LocalWisdomRules.Validate(plan);return plan;
     }

@@ -8,8 +8,6 @@ namespace Serve100.Infrastructure.Resources;
 /// <summary>Preparation alone reads resources. All owner and writer checks use frozen metadata.</summary>
 public sealed class LocalPlayerMailPolicy : ILocalPlayerMailPolicy
 {
-    // Includes crafting, gift and stored-item unions, not only the original merchant catalog.
-    private const int MaximumPreparedTemplates=32768;
     private readonly CommerceResourceTexts _resources;private readonly ILocalItemTemplates _templates;
     private readonly object _prepareGate=new();
     private ImmutableDictionary<byte,long> _gold=ImmutableDictionary<byte,long>.Empty;
@@ -86,7 +84,9 @@ public sealed class LocalPlayerMailPolicy : ILocalPlayerMailPolicy
         lock(_prepareGate)
         {
             if(_weight.TryGetValue(templateId,out value))return value;
-            if(templateId==0||_weight.Count>=MaximumPreparedTemplates)
+            // No count quota here either: the PVF index already bounds the table, and a full
+            // quota rejected every item outside the startup snapshot.
+            if(templateId==0)
                 throw new InvalidDataException("Asset weight metadata was not prepared");
             string? path=_resources.TryResolve("equipment",templateId)??_resources.TryResolve("stackable",templateId);
             if(path is null)throw new InvalidDataException("Saved ordinary asset has no authoritative weight metadata");

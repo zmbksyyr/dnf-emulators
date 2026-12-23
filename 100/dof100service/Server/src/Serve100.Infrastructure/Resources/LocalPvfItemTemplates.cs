@@ -253,8 +253,8 @@ public sealed partial class LocalPvfItemTemplates : ILocalItemTemplates, ILocalM
                 "support weapon"=>24,"name tag"=>30,"charm"=>31,"talisman"=>34,"talisman addition"=>35,"talisman third"=>36,"odd"=>37,
                 _=>throw new InvalidDataException("Special equipment requires an independent detail owner")};
             kind=label=="weapon"?LocalItemKind.Weapon:LocalItemKind.Equipment;first=9;last=64;limit=1;
-            // Native zero-durability weapons and flags retain their resource 0/0.
-            durability=checked((ushort)Integer(CommerceResourceTexts.Section(definition,"durability"),label is "flag" or "weapon"?0u:1u,ushort.MaxValue,fallback:45));
+            // 资源没写耐久就是 0：外网存档里的称号和首饰都按 0 保存。
+            durability=checked((ushort)Integer(CommerceResourceTexts.Section(definition,"durability"),label is "flag" or "weapon"?0u:1u,ushort.MaxValue,fallback:0));
         }
         else
         {

@@ -336,6 +336,7 @@
         option(account.uid == null ? "复制本地账号 ID" : "复制账号 UID", () => copy(account.uid ?? account.accountId, "账号编号"));
         menu.append(node("hr", ""));
         if (!role) {
+            transfer("修改账号", "rename");
             transfer("修改密码", "password");
             transfer("克隆账号", "clone");
         }

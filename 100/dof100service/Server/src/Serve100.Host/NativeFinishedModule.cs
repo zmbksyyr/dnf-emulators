@@ -212,6 +212,7 @@ public static class NativeFinishedModule
                 =>LocalWeaponSkinPackets.Owned(skins.Owned),
             1546 when push.Hex.StartsWith("04",StringComparison.Ordinal)&&account?.Selected?.Gameplay.WeaponSkins is {Selected:>0} skin
                 =>LocalWeaponSkinPackets.Selected(skin.Selected),
+            LocalEpicWishPackets.ListOpcode=>LocalEpicWishModule.List(account?.Selected),
             1330 when account?.Selected is {Gameplay.Tutorial:{Completed:false}} opening=>LocalRaidPackets.GuideStatus(opening.Id),
             // 角色列表和选角共用此模板。尚无回归资格判定，不把样本中的回归活动推给所有账号。
             108=>NativeEventListTemplate.WithoutEvent(push.Body,2531,schedule?.Active(DateTimeOffset.UtcNow)==true

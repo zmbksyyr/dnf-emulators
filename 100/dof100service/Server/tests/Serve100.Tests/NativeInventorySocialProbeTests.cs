@@ -106,7 +106,10 @@ internal static class NativeInventorySocialProbeTests
         Check.Equal(61,candidates[0].Body.Length);
         Check.Bytes(search[..61],candidates.First(Probe(1396).Accepts).Body);
         Check.True(Probe(1396).Accepts(Decode(Frame(1396,search))));
-        Reject(1396,search[..29]);Reject(1396,[..search,0]);
-        search[2]=0;Reject(1396,search);
+        Reject(1396,[]);Reject(1396,[..search,0]);
+        // 首个 U16 是玩家自己的编号，类型 2 只有 22 字节；两者都是客户端真实写法，不能拒绝。
+        search[0]=0x34;search[1]=0x12;Check.True(Probe(1396).Accepts(Decode(Frame(1396,search))));
+        Check.True(LocalSocialPackets.ReadPartySearch(search));
+        search[2]=2;Check.True(!LocalSocialPackets.ReadPartySearch(search.AsSpan(0,22)));
     });
 }

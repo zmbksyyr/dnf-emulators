@@ -122,8 +122,9 @@ public static partial class LocalAssetsRules
                 || oldReserved.Any(x=>x.InstanceId==row.InstanceId) && row.Count!=old.Count && !transferred.Contains(row.InstanceId))
                 throw new InvalidDataException("Gameplay mutation forges an identity or changes a frozen asset");
         }
+        var discarded=LocalMailboxRules.Discarded(previous.Gameplay.Mailbox,character.Gameplay.Mailbox);
         foreach(var old in oldReserved)
-            if(!reserved.Any(x=>LocalItemRules.Same(old,x))
+            if(!reserved.Any(x=>LocalItemRules.Same(old,x)) && !discarded.Contains(old.InstanceId)
                 && !inventory.Any(x=>x.InstanceId==old.InstanceId && Frozen(old,x) && x.Count==old.Count)
                 && !transferred.Contains(old.InstanceId))
                 throw new InvalidDataException("An unclaimed reserved asset must remain saved or transfer in full to inventory");

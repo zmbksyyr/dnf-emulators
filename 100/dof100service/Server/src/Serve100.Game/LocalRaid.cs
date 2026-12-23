@@ -41,6 +41,8 @@ public sealed record LocalRaidOutcome(string Status,LocalCharacter? Leader=null,
     public long SharedMail {get;init;}
     public LocalRaidOptions? Listing {get;init;}
     public bool ListingStarted {get;init;}
+    /// <summary>可以直接给玩家看的拒绝原因。</summary>
+    public string? Refusal {get;init;}
     public ImmutableArray<IModuleState> StateChanges=>Next is null?[]:
         Account is not null&&Assets is not null?[Next,Channel!,Account,Assets]:[Next,Channel!];
 }
@@ -81,6 +83,7 @@ public static class LocalRaid
     {
         static CommandEffect Result(LocalRaidOutcome result)=>new("LocalRaid",result);
         var rejected=Result(new("Rejected"));
+        static CommandEffect Refused(string? reason,string status="Rejected")=>Result(new LocalRaidOutcome(status){Refusal=reason});
         var account=context.Snapshot.Get<LocalAccountSnapshot>();
         var channel=context.Snapshot.Get<LocalChannelState>();
         if(account is not {Phase:LocalEntryPhase.TownReady,Selected:{} character}
@@ -176,7 +179,8 @@ public static class LocalRaid
         switch(command.Action)
         {
             case LocalRaidAction.Create when command.Options is {} options&&Supported(command.Channel,options):
-                if(active)return raid.Timer is null&&raid.Options==options&&(command.OperatorTarget is null||ready)?Result(new("Replayed",character,raid.Key,Channel:channel)):rejected;
+                if(active)return raid.Timer is null&&raid.Options==options&&(command.OperatorTarget is null||ready)?Result(new("Replayed",character,raid.Key,Channel:channel))
+                    :Refused("你已经在攻坚队中，请先退出再创建。");
                 if(command.AllocateNumber?.Invoke() is not ushort number||number is 0 or ushort.MaxValue)return rejected;
                 uint key=number|((uint)command.Channel<<16)|((uint)command.Group<<24);
                 var waiting=new LocalTownPoint(position.Town,2,560,channel.Kind==LocalChannelKind.Siroco?(ushort)243:(ushort)376,0);
@@ -192,9 +196,10 @@ public static class LocalRaid
                     var now=guide.Time.GetUtcNow();
                     // CH78 allows assembling before the materials are ready. C658 checks eligibility.
                     if(command.Channel==78||LocalPlayPolicy.Current.FreeMaterials||guide.FreeSiroco(account,team)?!CanClear(team,bag,now):Tickets(team,bag,now).Length==0)
-                        return rejected;
+                        return Refused(AdmissionRefusal(team,bag,now,command.Channel!=78&&!LocalPlayPolicy.Current.FreeMaterials&&!guide.FreeSiroco(account,team)));
                 }
                 return Result(new("Created",character,key,team,lobby));
+            case LocalRaidAction.Create:return Refused("暂不支持这种攻坚模式或招募设置。");
             case LocalRaidAction.Inspect when active&&command.Argument==raid.Key:
                 return Result(new("Inspected",character,raid.Key));
             case LocalRaidAction.Search:
@@ -207,7 +212,8 @@ public static class LocalRaid
             case LocalRaidAction.Leave when active&&command.Argument==character.Id:
                 return Result(new("Left",character,raid.Key,LocalRaidState.Empty,channel with {Position=Spawn(channel.Kind),LastTransition=null}));
             case LocalRaidAction.Start when active:
-                if(!ready||raid.Timer!=null)return Result(new("AdmissionUnavailable"));
+                if(!ready||raid.Timer!=null)return Refused(raid.Timer is null&&assets is not null
+                    ?AdmissionRefusal(raid,assets,guide!.Time.GetUtcNow(),!free):null,"AdmissionUnavailable");
                 var starting=raid with {Timer=LocalRaidTimer.Begin(guide!.Time)};
                 if(single||free)return Result(new("Starting",character,raid.Key,starting,channel));
                 return await Pay((ILocalAssetsStore)store,assets!,tickets[0],starting);
@@ -233,10 +239,31 @@ public static class LocalRaid
             ?!assets.Receipts.ContainsKey(LocalSirocoRun.DailyKey(now))&&!assets.Receipts.ContainsKey(LocalSirocoRun.WeeklyKey(now,2))
             :!assets.Receipts.ContainsKey(LocalOzmaRun.DailyKey(now))&&!assets.Receipts.ContainsKey(LocalOzmaRun.WeeklyKey(now,2));
 
+    private static uint Ticket(LocalRaidState raid)
+        =>raid.Siroco?.Ticket??(raid.Guide.Normal?LocalOzmaGuide.Ticket:LocalOzmaGuide.GuideTicket);
+    private static string TicketName(uint ticket)=>ticket switch
+    {
+        LocalSirocoRun.NormalTicket=>"净化之圣物",LocalSirocoRun.GuideTicket=>"小型净化之圣物",
+        LocalOzmaGuide.Ticket=>"黑色大地指向仪",_=>"破碎的黑色大地指向仪"
+    };
+    /// <summary>次数和门票哪一项不满足，就说哪一项。都满足时返回 null。</summary>
+    public static string? AdmissionRefusal(LocalRaidState raid,LocalAssetsSnapshot assets,DateTimeOffset now,bool needsTicket)
+    {
+        string name=raid.ValidSiroco?"希洛克攻坚战":"奥兹玛攻坚战";
+        if(assets.Receipts.ContainsKey(raid.ValidSiroco?LocalSirocoRun.WeeklyKey(now,2):LocalOzmaRun.WeeklyKey(now,2)))
+            return $"本周的{name}通关次数已用完。";
+        if(!CanClear(raid,assets,now))return $"今天的{name}通关次数已用完，请明天再来。";
+        if(!needsTicket||Tickets(raid,assets,now).Length>0)return null;
+        uint ticket=Ticket(raid);
+        return LocalItemRules.All(assets).Any(row=>row is {Location:0,Count:>0}&&row.Template.TemplateId==ticket)
+            ?$"背包里的门票「{TicketName(ticket)}」已锁定或已过期，无法使用。"
+            :$"没有门票，需要「{TicketName(ticket)}」1个，请放在背包里再试。";
+    }
+
     public static LocalItemAsset[] Tickets(LocalRaidState raid,LocalAssetsSnapshot assets,DateTimeOffset now)
         =>!CanClear(raid,assets,now)?[]:LocalItemRules.All(assets)
             .Where(row=>row is {Location:0,Count:>0,Attributes.Locked:false}
-                &&row.Template.TemplateId==(raid.Siroco?.Ticket??(raid.Guide.Normal?LocalOzmaGuide.Ticket:LocalOzmaGuide.GuideTicket))
+                &&row.Template.TemplateId==Ticket(raid)
                 &&(row.Attributes.ExpiresAt is null||row.Attributes.ExpiresAt>now.ToUnixTimeSeconds()))
             .OrderBy(row=>row.Slot).ToArray();
 

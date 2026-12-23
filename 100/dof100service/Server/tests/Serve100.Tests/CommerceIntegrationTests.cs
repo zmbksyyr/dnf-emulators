@@ -243,7 +243,7 @@ internal static partial class CommerceIntegrationTests
         // ACK134 is the whole reply to the automatic delete; the next frame is the answer to a new open.
         await Send(socket,96,[],53);Check.Bytes([1,0,0],(await Expected(socket,1,96,53)).Body);
         Check.Bytes(new byte[6],(await Expected(socket,0,97,53)).Body);
-        await Send(socket,95,new PacketWriter().U32(1).I64(claimId).Bytes(),54);Check.Bytes([0,4,0],(await Expected(socket,1,95,54)).Body);
+        await Send(socket,95,new PacketWriter().U32(1).I64(claimId).Bytes(),54);Check.Bytes([0,0,0],(await Expected(socket,1,95,54)).Body);await Expected(socket,0,LocalServerNoticePackets.Opcode,54);
     }
     private static async Task QuestProjectionTcp()
     {

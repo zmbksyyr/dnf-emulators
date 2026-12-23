@@ -14,7 +14,7 @@ internal static class EquipmentRepairTests
     internal static LocalItemTemplate Template(uint id)=>new(id,id==20?LocalItemKind.Weapon:LocalItemKind.Equipment,
         9,64,id==20?(ushort)12:(ushort)14,1,id==20?(ushort)45:(ushort)50,1,ushort.MaxValue,Hash)
         {WornSlotIsNative=id!=20,WeaponQualification=LocalWeaponQualification.None};
-    internal sealed class Catalog(ushort town=39,Func<LocalEquipmentRepairDefinition,LocalEquipmentRepairDefinition>? change=null) : ILocalCommerceCatalog
+    internal sealed class Catalog(ushort town=39,Func<LocalEquipmentRepairDefinition,LocalEquipmentRepairDefinition?>? change=null) : ILocalCommerceCatalog
     {
         public void RequireNpc(LocalCharacter character,uint npc)
         {if(character.Town!=town || character.Area!=0 || npc!=1)throw new InvalidDataException("Synthetic NPC absent");}
@@ -25,7 +25,7 @@ internal static class EquipmentRepairTests
         {
             if(id is not (20 or 30))return null;
             var result=new LocalEquipmentRepairDefinition(id,Hash,id==20?3:5,id==20?1680:1000,Template(id).MaximumDurability,0.08415f);
-            return change?.Invoke(result)??result;
+            return change is null?result:change(result);
         }
         public LocalNpcOffer ResolveNpc(LocalCharacter c,uint npc,uint shop,uint id)=>throw new InvalidDataException();
         public LocalCashOffer ResolveCash(LocalCharacter c,uint id)=>throw new InvalidDataException();
@@ -116,11 +116,23 @@ internal static class EquipmentRepairTests
         {
             row=>row with {Attributes=row.Attributes with {Locked=true}},
             row=>row with {Attributes=row.Attributes with {Reinforcement=1}},
-            row=>row with {Attributes=row.Attributes with {ExpiresAt=1}},
-            row=>row with {Detail=[1]},row=>row with {Raw119=row.Raw119.SetItem(100,1)}
+            row=>row with {Detail=[1]},row=>row with {Raw119=row.Raw119.SetItem(100,1)},
+            // 外网 A21 迁移装备：附魔只在属性里，原始字节是 0。
+            row=>row with {Attributes=row.Attributes with {Enchantment=930003}}
         })
-            Check.Throws<InvalidDataException>(()=>LocalEquipmentRepairRules.Plan(f.Account,
-                LocalItemRules.WithItems(before,LocalItemRules.All(before).Select(mutate)),command,catalog));
+        {
+            var odd=LocalItemRules.WithItems(before,LocalItemRules.All(before).Select(mutate));
+            var fixedRows=LocalEquipmentRepairRules.Plan(f.Account,odd,command,new Catalog(change:d=>d with {SupportsCrafted=true}));
+            Check.True(LocalItemRules.All(fixedRows).All(row=>row.Attributes.Durability==row.Template.MaximumDurability));
+            Check.True(LocalItemRules.All(odd).All(old=>LocalItemRules.All(fixedRows).Any(row=>LocalItemRules.Same(old,
+                row with {Attributes=row.Attributes with {Durability=old.Attributes.Durability}}))));
+        }
+        // 全部修理跳过没有修理价的装备；单独修它仍然拒绝。
+        var partial=new Catalog(change:d=>d.TemplateId==30?null:d);
+        var some=LocalEquipmentRepairRules.Plan(f.Account,before,command,partial);
+        Check.Equal((ushort)10,LocalItemRules.All(some).Single(row=>row.Template.TemplateId==30).Attributes.Durability);
+        Check.Equal((ushort)45,LocalItemRules.All(some).Single(row=>row.Template.TemplateId==20).Attributes.Durability);
+        Check.Throws<InvalidDataException>(()=>LocalEquipmentRepairRules.Plan(f.Account,before,new(2,3,14,65535,0,0),partial));
         foreach(var changedCatalog in new[]{new Catalog(change:d=>d with {ResourceHash=new string('B',64)}),
             new Catalog(change:d=>d with {MaximumDurability=44}),new Catalog(change:d=>d with {CostRate=float.NaN})})
             Check.Throws<InvalidDataException>(()=>LocalEquipmentRepairRules.Plan(f.Account,before,command,changedCatalog));
@@ -149,11 +161,20 @@ internal static class EquipmentRepairTests
         }
         long revision=f.Account.Selected!.Revision;
         Check.True(ReferenceEquals(f.Assets,LocalEquipmentRepairRules.Plan(f.Account,f.Assets,command,catalog)));
-        Check.Equal(revision,f.Account.Selected.Revision);
+        Check.Equal(revision,f.Account.Selected!.Revision);
         var saved=f.Assets;var retired=f.Account;await f.Reconnect(Guid.NewGuid());Check.Equal(845L,f.Assets.Gold);
         Check.True(LocalItemRules.All(saved).All(old=>LocalItemRules.All(f.Assets).Any(row=>LocalItemRules.Same(old,row))));
         Check.Equal(1,f.Assets.Receipts.Count(pair=>pair.Key.StartsWith("equipment-repair:",StringComparison.Ordinal)));
         await Check.ThrowsAsync<LocalEntryLeaseException>(async()=>{using var write=await f.Store.PrepareEquipmentRepairAsync(retired,saved,saved,catalog,default);});
+        // A21 迁移形状的装备要能真正落库，附魔保持原样。
+        f.Sql("UPDATE local_item_assets SET attributes_json=json_set(json_remove(attributes_json,'$.MagicSeal'),'$.Durability',10,'$.Enchantment',930003) WHERE location=3");
+        await f.Reconnect(Guid.NewGuid());
+        var crafted=new Catalog(change:d=>d with {SupportsCrafted=true});
+        var migrated=LocalEquipmentRepairRules.Plan(f.Account,f.Assets,command,crafted);
+        using(var write=await f.Store.PrepareEquipmentRepairAsync(f.Account,f.Assets,migrated,crafted,default))
+        {write.Commit();f.Account=write.ProposedAccount;f.Assets=write.ProposedAssets;}
+        await f.Reconnect(Guid.NewGuid());
+        Check.True(LocalItemRules.All(f.Assets).Single(row=>row.Location==3).Attributes is {Durability:50,Enchantment:930003});
     }
     private static async Task LostLandTool()
     {
@@ -220,6 +241,11 @@ internal static class EquipmentRepairTests
         Check.Throws<InvalidDataException>(()=>catalog.RequireRepair(character with {Area=ushort.MaxValue},ushort.MaxValue));
         Check.Equal(1680,definition!.RepairPrice);Check.Equal(3,definition.Grade);Check.Equal((ushort)45,definition.MaximumDurability);
         Check.Equal(0.08415f,definition.CostRate);Check.Equal(113u,LocalEquipmentRepairRules.Cost(definition,0));
+        // 传承成长装备的修理价随等级变化。
+        catalog.PreheatItem(100230437);
+        var heirloom=catalog.FindRepair(100230437)!;
+        Check.Equal(new LocalEquipmentRepairGrowth(1,80,3,3920),heirloom.Growth!);
+        Check.Equal((3,3920),(heirloom.At(1).Grade,heirloom.At(1).RepairPrice));Check.Equal((82,48216),(heirloom.At(100).Grade,heirloom.At(100).RepairPrice));
         Check.True(definition.SupportsCrafted,"Actual native100 upgrade and amplify repair multipliers must all be1 before permitting crafted repairs");
         return Task.CompletedTask;
     }

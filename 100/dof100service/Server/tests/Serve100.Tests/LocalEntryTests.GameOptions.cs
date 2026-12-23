@@ -24,6 +24,13 @@ internal static partial class LocalEntryTests
         foreach(var body in new[]{Array.Empty<byte>(),request[..^1],request.Concat(new byte[]{0}).ToArray(),new byte[376]})
             Check.Throws<ProtocolException>(()=>LocalGameOptionPackets.ReadSave(body));
         Check.Throws<ArgumentException>(()=>LocalGameOptionPackets.Restore(new byte[371]));
+        // 成品服抓包：选项 1=0、55=0、74=1 时 N2 Mode0 的标志为 08。
+        static byte Flags(byte effect,byte common,byte awakening)
+        {var options=new byte[372];options[2]=effect;options[110]=common;options[148]=awakening;return LocalGameOptionPackets.DisplayFlags(options);}
+        Check.Equal((byte)0x08,Flags(0,0,1));Check.Equal((byte)0x18,Flags(0,0,0));Check.Equal((byte)0x00,Flags(0,1,1));
+        Check.Equal((byte)0x0A,Flags(1,0,1));Check.Equal((byte)0x28,Flags(2,0,1));Check.Equal((byte)0x48,Flags(3,0,1));
+        Check.Equal((byte)0x08,LocalGameOptionPackets.DisplayFlags([]));
+        Check.Bytes([0x34,0x12,0x18],LocalGameOptionPackets.Display(0x1234,0x18));
         return Task.CompletedTask;
     }
     private static async Task GameOptionRoundTrip()

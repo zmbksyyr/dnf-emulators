@@ -827,7 +827,8 @@ public static class LocalQuestsRules
             {
                 if(!allowCleanup||!LocalDungeonCombatRules.IsBossCleanupReport(report,new(input.Code,input.Level,input.Type,input.BlocksRoom)
                     {Dummy=input.Dummy,AiScriptIndex=input.AiScriptIndex})
-                    ||input.ExperienceAward!=0||result.ExperienceAward!=0||!result.Drops.IsEmpty||result.DropRuleHash.Length!=0
+                    ||input.ExperienceAward!=0||result.ExperienceAward!=0
+                    ||(!result.Drops.IsEmpty||result.DropRuleHash.Length!=0)&&input is not {Dungeon:LocalWisdomRules.Dungeon,Code:LocalWisdomRules.PillarMarker}
                     ||input.CleanupBossActor==input.Actor||!assets.Receipts.TryGetValue($"dungeon-death:{run:N}:{maze}:{x}:{y}:{input.CleanupBossActor}",out var boss)
                     ||boss.Revision>=receipt.Revision)throw new InvalidDataException("Town terminal cleanup lacks its earlier boss death");
                 var proof=HistoricalDeath(boss.Key,boss,assets,account,c,terminal,run,maze,x,y,map,false);

@@ -10,19 +10,20 @@ internal static class GmWebMailDeleteTests
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
         yield return("GM web mail deletion preserves 63-bit IDs and requires complete claim flags",Input);
-        yield return("GM web mail deletion uses the town owner, rejects pending or saved mail and commits only once",Online);
+        yield return("GM web mail deletion uses the town owner, discards unclaimed attachments in one batch, rejects saved mail and commits only once",Online);
     }
 
     private static Task Input()
     {
         var requestId=Guid.NewGuid();
-        var input=new {requestId,mailId="9223372036854775807",revision="17"};
-        Check.True(GmWebService.ParseMailDelete(JsonSerializer.SerializeToElement(input),out long id,out long revision));
-        Check.Equal(long.MaxValue,id);
+        var input=new {requestId,mailIds=new[]{"9223372036854775807","5"},revision="17"};
+        Check.True(GmWebService.ParseMailDelete(JsonSerializer.SerializeToElement(input),out var ids,out long revision));
+        Check.True(ids.SequenceEqual([long.MaxValue,5L]));
         Check.Equal(17L,revision);
-        foreach(var bad in new object[]{input with {requestId=Guid.Empty},input with {mailId="0"},input with {revision="-1"},
-            new {requestId,mailId=long.MaxValue,revision="17"},new {requestId,mailId="1",revision="17",discardMailAttachments=true},
-            new {requestId,mailIds=new[]{"1","2"},revision="17"}})
+        foreach(var bad in new object[]{input with {requestId=Guid.Empty},input with {mailIds=["0"]},input with {mailIds=[]},input with {mailIds=["5","5"]},
+            input with {mailIds=Enumerable.Range(1,101).Select(n=>n.ToString()).ToArray()},input with {revision="-1"},
+            new {requestId,mailIds=new[]{long.MaxValue},revision="17"},new {requestId,mailId="1",revision="17"},
+            new {requestId,mailIds=new[]{"1"},revision="17",extra=true}})
             Check.True(!GmWebService.ParseMailDelete(JsonSerializer.SerializeToElement(bad),out _,out _));
         Check.True(!GmWebService.KnownMailState(JsonSerializer.SerializeToElement(
             new {Gold=0,GoldClaimed=true,Deleted=false,Attachments=Array.Empty<int>()})));
@@ -67,22 +68,22 @@ internal static class GmWebMailDeleteTests
         var mail=Current().Gameplay.Mailbox.Mails.Single();
         Check.Equal(sent.MailId,mail.MailId);
         Check.True(GmWebService.KnownMailState(JsonSerializer.SerializeToElement(mail)));
-        LocalGmDeleteMailCommand Edit()=>new("local",Current().Id,Current().Revision,mail.MailId);
+        LocalGmDeleteMailCommand Edit()=>new("local",Current().Id,Current().Revision,[mail.MailId]);
         var pending=Edit();
-        Check.True(!(await service.DeleteWebMailAsync(pending,token)).Deleted);
+        // 客户端自己的删除请求仍然不能丢掉没领的附件。
+        Check.True(((LocalCommerceOutcome)(await owner.SubmitAsync(new LocalMailChangeCommand(9,[mail.MailId],0),token)).Outcome!).Result!=LocalCommerceStatus.MailChanged);
         Check.Equal(pending.Revision,Current().Revision);
         await Run(new LocalMailClaimCommand(1,[mail.Attachments.Single().ClaimId]),LocalCommerceStatus.MailClaimed);
         var claimed=Current().Gameplay.Mailbox.Mails.Single();
         var page=LocalMailboxRules.Project(Current().Gameplay.Mailbox);
         Check.True(LocalGmDeleteMailRules.Refusal(claimed,page)==null);
-        Check.True(LocalGmDeleteMailRules.Refusal(claimed with {GoldClaimed=false},page)!=null);
-        Check.True(LocalGmDeleteMailRules.Refusal(claimed with {Attachments=mail.Attachments},page)!=null);
+        Check.True(LocalGmDeleteMailRules.Refusal(claimed with {Attachments=mail.Attachments},page)==null);
         Check.True(LocalGmDeleteMailRules.Refusal(claimed with {Saved=true},page)!=null);
         var edit=Edit();
         using var disabled=new LocalGmOperatorService(Program.Work,new([]),NullLogger<LocalGmOperatorService>.Instance);
         disabled.Register(owner);
         Check.True(!(await disabled.DeleteWebMailAsync(edit,token)).Deleted);
-        foreach(var bad in new[]{pending,edit with {Character=2},edit with {Account="other"},edit with {MailId=0}})
+        foreach(var bad in new[]{pending,edit with {Character=2},edit with {Account="other"},edit with {MailIds=[0]},edit with {MailIds=[mail.MailId,1]}})
             Check.True(!(await service.DeleteWebMailAsync(bad,token)).Deleted);
         Check.Equal(edit.Revision,Current().Revision);
         var before=owner.Snapshot.Get<LocalAssetsSnapshot>()!;
@@ -94,5 +95,18 @@ internal static class GmWebMailDeleteTests
         Check.Equal(edit.Revision+1,cold.Selected!.Revision);
         Check.True(cold.Selected.Gameplay.Mailbox.Mails.Single() is {Deleted:true,FullyClaimed:true});
         Check.True(LocalItemRules.SameAssets(before,await f.Store.ReadAssetsAsync(cold,token)));
+
+        // 两封没领的信一起删：附件和金币作废，背包和金币不变。
+        var batch=new List<long>();
+        foreach(string key in new[]{"web-discard-a","web-discard-b"})
+            batch.Add((await Run(new LocalSystemMailCommand(key,new("GM","Test","Test",25,
+                [new(stack,3,new(0,0))]),1234),LocalCommerceStatus.MailDelivered)).MailId);
+        before=owner.Snapshot.Get<LocalAssetsSnapshot>()!;
+        Check.True((await service.DeleteWebMailAsync(new("local",Current().Id,Current().Revision,[..batch]),token)).Deleted);
+        cold=await f.Store.ReadLocalEntryAsync(owner.Id,f.Account.Epoch,token);
+        Check.True(cold.Selected!.Gameplay.Mailbox.Mails.All(m=>m.Deleted&&m.FullyClaimed)&&cold.Selected.Gameplay.ReservedAssets().Length==0);
+        var after=await f.Store.ReadAssetsAsync(cold,token);
+        Check.Equal(before.Gold,after.Gold);
+        Check.True(LocalItemRules.All(before).Select(i=>(i.InstanceId,i.Count)).Order().SequenceEqual(LocalItemRules.All(after).Select(i=>(i.InstanceId,i.Count)).Order()));
     }
 }

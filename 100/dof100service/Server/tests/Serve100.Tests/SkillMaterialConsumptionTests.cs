@@ -9,8 +9,8 @@ internal static class SkillMaterialConsumptionTests
 {
     private sealed class Items:ILocalItemTemplates
     {
-        public LocalItemTemplate? Get(uint id)=>id==3037
-            ?new(3037,LocalItemKind.Stackable,121,176,ushort.MaxValue,999999,0,1,ushort.MaxValue,new('A',64)):null;
+        public LocalItemTemplate? Get(uint id)=>id is 3036 or 3037
+            ?new(id,LocalItemKind.Stackable,121,176,ushort.MaxValue,999999,0,1,ushort.MaxValue,new('A',64)):null;
     }
     private sealed record Set(LocalAccountSnapshot Account,LocalAssetsSnapshot Assets,LocalDungeonState Run):SessionCommand;
     private sealed record SetOutcome(Set Value):IModuleOutcome
@@ -27,6 +27,8 @@ internal static class SkillMaterialConsumptionTests
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
         yield return("Skill material captured native18 request and operation2 acknowledgement",Wire);
+        yield return("Equipment effect captured native18 operation3 acknowledgement and crystal whitelist",EffectWire);
+        yield return("Equipment effect operation3 and5 debit crystals silently without a skill mission",EffectTransaction);
         yield return("Skill material native route SQLite debit mission rollback replay rejection and reconnect",Transaction);
     }
     private static byte[] Body(byte count=2)=>Convert.FromHexString($"1000000010001A0A080210EF0218DD1720{count:X2}200001");
@@ -114,5 +116,80 @@ internal static class SkillMaterialConsumptionTests
         var stale=await executor.Inner.ExecuteAsync(new LocalSkillMaterialConsumeCommand(95,0,0,1,[new(2,367,3037,1)]),
             new(old.OwnerGuid,new(true,0,null,ImmutableDictionary<Type,IModuleState>.Empty.Add(typeof(LocalAccountSnapshot),old).Add(typeof(LocalAssetsSnapshot),empty).Add(typeof(LocalDungeonState),run))),default);
         Check.Equal(LocalCommerceStatus.LeaseLost,((LocalCommerceOutcome)stale.Outcome!).Result);
+    }
+    // Captured 2026-12-23: worn [consume item] equipment effect, state0, padded tail.
+    private const string Effect3="1000000010001A0A080310EF0218DD172001200000";
+    private static Task EffectWire()
+    {
+        var request=LocalInventoryDiscardPackets.Read(Convert.FromHexString(Effect3));
+        Check.Equal((byte)0,request.State);Check.Equal(new LocalDiscardRow(3,367,3037,1),request.Rows.Single());
+        Check.Bytes(Convert.FromHexString("010D0000000800120708EF02100118031800"),LocalInventoryDiscardPackets.SkillMaterialAccepted(request.Rows));
+        Check.Throws<ProtocolException>(()=>LocalInventoryDiscardPackets.Accepted(request.Rows));
+        for(int i=0;i<LocalCrystalContractRules.Crystals.Length;i++)foreach(uint action in new uint[]{3,5})
+        {
+            uint id=LocalCrystalContractRules.Crystals[i];ushort slot=(ushort)(363+i);
+            LocalSkillMaterialConsumeRules.RequireRequest(new(1,0,0,0,[new(action,slot,id,1)]));
+            _=LocalInventoryDiscardPackets.SkillMaterialAccepted([new(action,slot,id,1)]);
+        }
+        foreach(var (action,slot,id,count) in new (uint,ushort,uint,uint)[]{(3,366,3037,1),(3,369,10100115,1),(3,367,3037,0),(4,367,3037,1),(1,367,3037,1),(2,366,3036,1)})
+        {
+            Check.Throws<InvalidDataException>(()=>LocalSkillMaterialConsumeRules.RequireRequest(new(1,0,0,(byte)(action==2?1:0),[new(action,slot,id,count)])));
+            Check.Throws<ProtocolException>(()=>LocalInventoryDiscardPackets.SkillMaterialAccepted([new(action,slot,id,count)]));
+        }
+        Check.Throws<InvalidDataException>(()=>LocalSkillMaterialConsumeRules.RequireRequest(new(1,0,0,0,[new(2,367,3037,1)])));
+        return Task.CompletedTask;
+    }
+    private static async Task EffectTransaction()
+    {
+        var executor=new Executor();await using var session=new GameSession(16,executor);
+        var f=await QuestCinematicTests.Fixture.Create("effect-material",session.Id);var items=new Items();
+        var seeded=LocalAssetMutations.PlanChange(f.Account,f.Assets,[],[new(items.Get(3037)!,5,new(0,0)),new(items.Get(3036)!,5,new(0,0))],new());
+        using(var write=await f.Store.PrepareGameplayChangeAsync(f.Account,f.Assets,f.Account.Selected!,seeded,default))
+        {write.Commit();f.Account=write.ProposedAccount;f.Assets=write.ProposedAssets;}
+        var now=new DateTimeOffset(2026,10,19,6,0,0,TimeSpan.FromHours(8));
+        var definition=BattlePassMissionTests.Definition();
+        definition=definition with {Missions=definition.Missions.SetItem(1,new(1,5,200,15,"colorless skill",3037))};
+        f.Store.BindBattlePassDefinition(definition,()=>now);
+        var refresh=LocalBattlePassMissionRules.PlanRefresh(f.Account,f.Assets,definition,now);
+        using(var write=await f.Store.PrepareBattlePassMissionAsync(f.Account,f.Assets,refresh,default))
+        {write.Commit();f.Account=write.ProposedAccount;f.Assets=write.ProposedAssets;}
+        var room=new LocalDungeonRoom(0,0,100,[new(200,20,3)]);
+        var dungeon=new LocalDungeonDefinition(10,1,0,0,0,room){ResourceHash=new('A',64)};
+        var run=new LocalDungeonState(f.Account.OwnerGuid,f.Account.Epoch,f.Account.Selected!.Id,LocalDungeonPhase.Ready,0,[],dungeon)
+            {RunId=Guid.NewGuid(),RewardLevel=22,InitializedRooms=ImmutableHashSet.Create(((byte)0,(byte)0))};
+        executor.Inner=new LocalCommerceExecutor(f.Store,CommerceTests.FixtureCatalog(),items,new FoundationExecutor());
+        await session.SubmitAsync(new Set(f.Account,f.Assets,run));
+        var handler=LocalCommerceModule.Routes().Single(r=>r.Key.Opcode==18).Value;var frames=new List<WirePacket>();
+        var context=new RouteContext(session,(bytes,_)=>{frames.Add(PacketCodec.Decode(bytes,TransportKind.Game,PacketDirection.ServerToClient));return ValueTask.CompletedTask;},(_,_)=>ValueTask.CompletedTask);
+        async Task Send(string body,ushort seq)
+        {
+            frames.Clear();var packet=PacketCodec.Decode(PacketCodec.EncodeGame(PacketDirection.ClientToServer,1,18,seq,Convert.FromHexString(body)),TransportKind.Game,PacketDirection.ClientToServer);
+            await handler.HandleAsync(packet,context,default);
+            f.Account=session.Snapshot.Get<LocalAccountSnapshot>()!;f.Assets=session.Snapshot.Get<LocalAssetsSnapshot>()!;
+        }
+        uint Count(uint id)=>LocalItemRules.All(f.Assets).Single(r=>r.Template.TemplateId==id).Count;
+        int Progress()=>f.Account.Premium.BattlePass.MissionState.Daily.Single(r=>r.Id==1).Progress;
+        await Send(Effect3,90);
+        Check.Bytes(Convert.FromHexString("010D0000000800120708EF02100118031800"),frames[0].Body);
+        Check.True(frames.Select(p=>p.Opcode).SequenceEqual(new ushort[]{18,14}));
+        Check.Equal(4u,Count(3037));Check.Equal(5u,Count(3036));Check.Equal(0,Progress());
+        await Send(Effect3,90);Check.Equal(4u,Count(3037));
+        await Send(Effect3,91);Check.Equal(3u,Count(3037));
+        await Send("1000000010001A0A080510EE0218DC172001200000",92);
+        Check.True(frames.Select(p=>p.Opcode).SequenceEqual(new ushort[]{18,14}));
+        Check.Equal(3u,Count(3037));Check.Equal(4u,Count(3036));Check.Equal(0,Progress());
+        // A skill use on the same stack still advances the mission.
+        await Send("1000000010001A0A080210EF0218DD172001200001",93);Check.Equal(2u,Count(3037));Check.Equal(1,Progress());
+        var kept=f.Assets;
+        async Task Silent(string body,ushort seq)
+        {
+            await Send(body,seq);Check.Bytes(LocalInventoryDiscardPackets.Rejected(),frames.Single().Body);
+            Check.True(LocalItemRules.SameAssets(kept,f.Assets));
+        }
+        await Silent("1000000010001A0A080310EF0218DD172009200000",94);
+        await Silent("1000000010001A0A080310EE0218DD172001200000",95);
+        // Between rooms or after leaving, the effect is refused without the discard announcement.
+        await session.SubmitAsync(new Set(f.Account,f.Assets,run with {Phase=LocalDungeonPhase.Loading}));await Silent(Effect3,96);
+        await session.SubmitAsync(new Set(f.Account,f.Assets,run with {Phase=LocalDungeonPhase.Idle}));await Silent(Effect3,97);
     }
 }

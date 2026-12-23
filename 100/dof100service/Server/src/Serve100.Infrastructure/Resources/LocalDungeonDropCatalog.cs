@@ -849,18 +849,14 @@ public sealed partial class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,I
     }
     private ImmutableArray<LocalDungeonDropReward> Roll(LocalDungeonState run,ushort actor,LocalDungeonMonster monster,LuckDraw? luck,uint firstMultiplier=1)
     {
+        // The pillar marker is not a monster kill: it releases only the frozen entry plan.
+        if(LocalWisdomRules.IsPillarRewardActor(run,monster))return WisdomRewards(run,monster);
         var ordinary=RollOrdinary(run,actor,monster,luck,firstMultiplier);
         if(RestrictsItems(monster))return ordinary;
         if(monster.AiScriptIndex is not null)
             return SupportsApcIndependent(run,monster)?Current.IndependentDrops!.Roll(run,actor,monster,Current.EquipmentGeneration):[];
-        if(run.Definition is {Id:LocalWisdomRules.Dungeon,WisdomReward:{} reward}&&monster.HellPhase==3)
-        {
-            if(run.PartyMemberCount!=1)throw new InvalidDataException("Wisdom direct material source is prepared for solo entry");
-            LocalWisdomRules.Validate(reward);
-            if(_wisdom is null||!LocalWisdomRules.Same(_wisdom.Plan(run.Seed,reward.DoubleEpic,reward.EpicSet,reward.EpicPercent??100,reward.MythicPercent??100),reward))throw new InvalidDataException("Wisdom outcome differs from its frozen entry seed");
-            if(reward.Reward is {} equipment)ordinary=ordinary.Add(equipment);
-            ordinary=ordinary.AddRange(run.Definition.Difficulty==0?reward.NormalMaterials:reward.AdventureMaterials);
-        }
+        if(run.Definition is {Id:LocalWisdomRules.Dungeon,WisdomReward:not null}&&monster.HellPhase==3)
+            ordinary=ordinary.AddRange(WisdomRewards(run,monster));
         // Native ordinary sampling handles the extra table first and keeps
         // its selection flag even when the local item instance is unsupported.
         // Only legacy synthetic fixtures retain their separate append path.
@@ -879,6 +875,14 @@ public sealed partial class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,I
             &&Current.FarmingBosses is {} bosses&&bosses.Covers(run,actor,monster))
             ordinary=ordinary.AddRange(bosses.Roll(run,actor,monster));
         return Current.PvfRewards is {} rewards?ordinary.AddRange(rewards.Roll(run,actor,monster)):ordinary;
+    }
+    private ImmutableArray<LocalDungeonDropReward> WisdomRewards(LocalDungeonState run,LocalDungeonMonster monster)
+    {
+        var reward=run.Definition!.WisdomReward!;
+        if(run.PartyMemberCount!=1)throw new InvalidDataException("Wisdom direct material source is prepared for solo entry");
+        LocalWisdomRules.Validate(reward);
+        if(_wisdom is null||!LocalWisdomRules.Same(_wisdom.Plan(run.Seed,reward.DoubleEpic,reward.Buff,reward.EpicPercent??100,reward.MythicPercent??100),reward))throw new InvalidDataException("Wisdom outcome differs from its frozen entry seed");
+        return LocalWisdomRules.PhaseRewards(reward,run.Definition.Difficulty,monster.HellPhase);
     }
     public bool SupportsObject(LocalDungeonState run,LocalDungeonRoom room,uint objectCode)
     {
