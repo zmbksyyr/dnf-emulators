@@ -184,9 +184,14 @@ public static partial class Client110DungeonModule
             Difficulty = definition.Difficulty,
             ChallengeStage = definition.ChallengeStage,
             Wisdom = definition.Id == LocalWisdomRules.Dungeon,
-            HellType = definition.Id == LocalDungeonCombatRules.ArbitratorDungeonId
-                ? ArbitratorHellGrade(run.Seed, arbitratorPity)
-                : WisdomHellType(definition)
+            HellX = definition.HellRoomX ?? (byte)0xFF,
+            HellY = definition.HellRoomY ?? (byte)0xFF,
+            HellType = definition.HellRoomType != 0
+                ? definition.HellRoomType
+                : definition.Id == LocalDungeonCombatRules.ArbitratorDungeonId
+                    ? ArbitratorHellGrade(run.Seed, arbitratorPity)
+                    : WisdomHellType(definition),
+            HellPartyFlag = definition.ActiveHarlemHellMode != LocalHarlemHellRules.ModeNone
         };
     }
 
@@ -210,7 +215,8 @@ public static partial class Client110DungeonModule
         {
             ExtraItems = createRoom ? LostLandExtraItems(run, next.X, next.Y) : [],
             Companions = next.Companions.Select(c => new LocalDungeonWireCompanion(c.Code, c.Level, c.Type, c.ScriptIndex)).ToArray(),
-            TransitionMode = run.TransitionMode
+            TransitionMode = run.TransitionMode,
+            HellPartyFlag = definition.ActiveHarlemHellMode != LocalHarlemHellRules.ModeNone
         };
     }
 

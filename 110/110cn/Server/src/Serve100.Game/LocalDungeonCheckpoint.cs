@@ -25,7 +25,7 @@ public sealed record LocalDungeonCheckpoint(string Policy,string RunJson,uint El
         SharedPartyGeneration:var shared,WeiyangEntry:null,ExileEntry:null,BlackPurgatoryEntry:null,
         EvildomWarProof:null,EvildomChallengeProof:null,AbaddonEntry:null,RubyEntry:null,GuildParty:null}
         &&id!=Guid.Empty&&shared==Guid.Empty&&run.Gate>=0&&run.Gate<1000&&run.Gate!=LocalTutorialRules.Gate
-        &&d.QuestConnections.IsEmpty&&d.UsesOrdinaryRewards&&d.UsesOrdinaryMonsterDrops
+        &&d.QuestConnections.IsEmpty&&d.UsesOrdinaryRewards&&d.UsesOrdinaryMonsterDrops&&d.HarlemHell is null
         &&d.OperationHope is null&&d.Watcher is null&&d.Tournament is null&&!d.Abaddon
         &&d.WisdomReward is null&&!LocalStormLaneRules.Supported(d.Id)&&!LocalGuildDungeonRules.Supported(d.Id)
         &&(!LocalStormWrathWeeklyRules.Supports(d.Id)||run.StormWrathWeek!=0)
