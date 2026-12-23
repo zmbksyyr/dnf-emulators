@@ -392,7 +392,7 @@ public static class Program
                     return new LocalShortcutService(()=>operators.Sessions,session=>sp.GetRequiredService<TcpServer>().GameRoute(session),
                         opcode=>sp.GetRequiredService<TcpServer>().GameHandler(opcode),sp.GetRequiredService<ILocalCommerceCatalog>(),
                         template=>equipment.FindEquipment(template)?.Rarity,sp.GetRequiredService<ILogger<LocalShortcutService>>(),
-                        ()=>operators.Operations?.PluginSettings()??new(false,[]),ticket=>sp.GetService<RemoteAccounts>()?.Resolve(ticket));
+                        ()=>operators.Operations?.AssistEnabled()??true);
                 });
             if(gmWeb && gameplay.LocalAccountEnabled)
                 builder.Services.AddSingleton<IHostedService>(sp=>new GmWebService(root,pvf,effective.ClientProfilePath,database,

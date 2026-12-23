@@ -41,43 +41,15 @@ public sealed partial class GmWebService
         }));
         web.MapGet("/api/clears/settings",()=>Guard(()=>JsonResult(Operations.ClearSettings())));
         web.MapPost("/api/clears/settings",(HttpContext context,CancellationToken token)=>GuardAsync(()=>SaveClearSettings(context,token)));
-        web.MapGet("/api/plugin/settings",()=>Guard(()=>PluginView(Operations.PluginSettings())));
-        web.MapPost("/api/plugin/settings",(HttpContext context,CancellationToken token)=>GuardAsync(()=>SavePlugin(context,token)));
+        web.MapGet("/api/assist",()=>Guard(()=>JsonResult(new {enabled=Operations.AssistEnabled()})));
+        web.MapPost("/api/assist",(HttpContext context,CancellationToken token)=>GuardAsync(()=>SaveAssist(context,token)));
         web.MapPost("/api/clears/delete",(HttpContext context,CancellationToken token)=>GuardAsync(()=>DeleteClears(context,token)));
     }
-    private IResult PluginView(GmPluginSettings settings,string? message=null)
-    {
-        using var db=Open();
-        return JsonResult(new {settings.Enabled,settings.Accounts,known=AccountNames(db),message});
-    }
-    private static string[] AccountNames(SqliteConnection db)
-    {
-        using var command=db.CreateCommand();
-        command.CommandText=$"SELECT account FROM ({AccountSource(db,LocalTablePrefix(db,null),null).Sql}) ORDER BY account";
-        using var reader=command.ExecuteReader();var names=new List<string>();
-        while(reader.Read())names.Add(reader.GetString(0));
-        return names.ToArray();
-    }
-    private async Task<IResult> SavePlugin(HttpContext context,CancellationToken token)
+    private async Task<IResult> SaveAssist(HttpContext context,CancellationToken token)
     {
         if(await ReadJsonAsync(context,token) is not {ValueKind:JsonValueKind.Object} body)return Error("请求正文无效。");
-        if(!TryGet(body,"accounts",out var list)||list.ValueKind!=JsonValueKind.Array)return Error("缺少授权名单。");
-        var before=Operations.PluginSettings();string[] known;
-        using(var db=Open())known=AccountNames(db);
-        var accounts=new List<string>();
-        foreach(var row in list.EnumerateArray())
-        {
-            string name=(row.ValueKind==JsonValueKind.String?row.GetString():null)?.Trim()??"";
-            // 账号后来被删掉也允许留在名单里，不影响保存其他改动。
-            string account=known.Concat(before.Accounts).FirstOrDefault(value=>value.Equals(name,StringComparison.OrdinalIgnoreCase))
-                ??throw new InvalidDataException($"没有找到账号“{name}”，请检查拼写，或先用这个账号创建角色。");
-            if(!accounts.Contains(account))accounts.Add(account);
-        }
-        var next=new GmPluginSettings(Flag(body,"enabled"),accounts.ToArray());
-        Operations.SavePluginSettings(next);
-        log.LogInformation("GmPluginSettingsSaved Enabled={Enabled} Accounts={Accounts}",next.Enabled,string.Join(',',next.Accounts));
-        return PluginView(next,before.Enabled==next.Enabled?"白名单已保存，下次启动游戏时生效。"
-            :next.Enabled?"内辅已打开，下次启动游戏时加载。":"内辅已关闭，下次启动游戏时不再加载。");
+        bool enabled=Flag(body,"enabled");Operations.SaveAssistEnabled(enabled);
+        return JsonResult(new {enabled,message=enabled?"内辅已打开，立即生效。":"内辅已关闭，立即生效。"});
     }
     private GmOperationsStore Operations=>operators.Operations??throw new InvalidDataException("服务端没有启用这项功能。");
     private static int Offset(HttpContext context)=>Math.Max(0,ParseInt(context.Request.Query["offset"],0));

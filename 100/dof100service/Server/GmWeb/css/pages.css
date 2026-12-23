@@ -169,8 +169,6 @@
 /* 内辅管理 */
 .gm-assist { max-width: 620px; }
 .gm-assist .hint { margin: 0; }
-.gm-assist-add { display: flex; gap: 8px; }
-.arad-app .gm-assist-add input { flex: 1; min-width: 0; }
 
 @media (max-width: 1080px) {
     #content > .gm-page:not([hidden]), .gm-drop-browser:not([hidden]) { grid-template-columns: minmax(0, 1fr) !important; height: auto !important; }

@@ -21,23 +21,16 @@ internal static partial class CommerceIntegrationTests
         Sql(path,"UPDATE local_entry_characters SET gameplay_json=json_set(gameplay_json,'$.Initialized',json('true'),'$.Progression.Hp',100,'$.Progression.Mp',80),revision=revision+1");
         var store=new SqliteStateStore(path);var catalog=CommerceTests.FixtureCatalog(equipment:true);
         await using var owner=new GameSession(8,new LocalCommerceExecutor(store,catalog,new Items(),new LocalAssetsExecutor(store,new LocalEntryExecutor(store,new Characters()),new Items())));await Enter(owner);
-        var plugin=new GmPluginSettings(true,[]);
+        bool enabled=true;
         var sent=new List<ushort>();var address=IPAddress.Loopback;int? grade=1;
         RouteContext Route(GameSession session)=>new(session,(raw,_)=>{sent.Add(BitConverter.ToUInt16(raw,1));return ValueTask.CompletedTask;},(_,_)=>ValueTask.CompletedTask)
             {RemoteEndPoint=new(address,5000)};
         // 用独立管道名，不能连到本机正在运行的服务端。
         string pipeName="Serve100.Shortcut.Test."+Guid.NewGuid().ToString("N");
-        using var service=new LocalShortcutService(()=>[owner],Route,_=>null,catalog,_=>grade,NullLogger<LocalShortcutService>.Instance,()=>plugin,ticket=>ticket=="friend"?"friend1":null,pipeName);
-        Check.Equal("on",(await service.RunAsync("access none",default)).Text);
-        plugin=new(true,["local"]);Check.Equal("full",(await service.RunAsync("access none",default)).Text);
-        Check.Equal("on",(await service.RunAsync("access friend",default)).Text);
-        plugin=new(true,["friend1"]);Check.Equal("full",(await service.RunAsync("access friend",default)).Text);
-        Check.Equal("on",(await service.RunAsync("access none",default)).Text);
-        plugin=new(false,["local"]);Check.Equal("off",(await service.RunAsync("access none",default)).Text);
-        Check.True((await service.RunAsync("sell 2",default)) is {Ok:false} closed&&closed.Text.Contains("GM 工具",StringComparison.Ordinal));
-        var saved=new GmOperationsStore(path);saved.SavePluginSettings(new(true,["friend1"]));
-        Check.True(new GmOperationsStore(path).PluginSettings() is {Enabled:true,Accounts:["friend1"]});
-        plugin=new(true,[]);
+        using var service=new LocalShortcutService(()=>[owner],Route,_=>null,catalog,_=>grade,NullLogger<LocalShortcutService>.Instance,()=>enabled,pipeName);
+        enabled=false;Check.True((await service.RunAsync("sell 2",default)) is {Ok:false} closed&&closed.Text.Contains("GM 工具",StringComparison.Ordinal));enabled=true;
+        var saved=new GmOperationsStore(path);Check.True(saved.AssistEnabled());saved.SaveAssistEnabled(false);
+        Check.True(!saved.AssistEnabled()&&!new GmOperationsStore(path).AssistEnabled());
         async Task Buy(ushort seq)
         {
             var bought=await Run(owner,new LocalNpcBuyCommand(seq,20,0,1,2));Check.Equal(LocalCommerceStatus.Bought,bought.Result);

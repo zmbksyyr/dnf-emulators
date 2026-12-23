@@ -38,20 +38,13 @@ public sealed record GmClearQuery(string Text="",uint Dungeon=0,int Difficulty=-
     DateTimeOffset? From=null,DateTimeOffset? To=null,string Sort="time",int Offset=0,int Limit=30,bool? Abandoned=null);
 
 /// <summary>GM 运营数据：赠送活动、领取记录、通关记录和播报名单。放在玩家库里，随存档一起备份。</summary>
-/// <summary>内辅总开关，以及 GM 手动添加、可以加载秒杀插件的账号。本机启动游戏时核对，外网不加载秒杀。</summary>
-public sealed record GmPluginSettings(bool Enabled,string[] Accounts)
-{
-    public static GmPluginSettings Default {get;}=new(true,[]);
-    /// <summary>off：都不加载；on：只加载内辅；full：内辅和秒杀都加载。</summary>
-    public string Access(string account)=>!Enabled?"off":Accounts.Contains(account,StringComparer.OrdinalIgnoreCase)?"full":"on";
-}
 public sealed class GmOperationsStore(string database)
 {
     private static readonly JsonSerializerOptions Json=new(JsonSerializerDefaults.Web);
     private readonly object gate=new();
     private GmGiftCampaign[]? campaigns;
     private GmClearSettings? settings;
-    private GmPluginSettings? plugin;
+    private bool? assist;
     private bool prepared;
 
     private SqliteConnection Open()
@@ -74,7 +67,7 @@ public sealed class GmOperationsStore(string database)
                   elapsed_ms INTEGER NOT NULL,members TEXT NOT NULL,broadcast INTEGER NOT NULL);
                 CREATE INDEX IF NOT EXISTS s9a1_clear_records_time ON s9a1_clear_records(cleared);
                 CREATE TABLE IF NOT EXISTS s9a1_clear_settings(id INTEGER PRIMARY KEY CHECK(id=1),value TEXT NOT NULL);
-                CREATE TABLE IF NOT EXISTS s9a1_plugin_settings(id INTEGER PRIMARY KEY CHECK(id=1),value TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS s9a1_assist_settings(id INTEGER PRIMARY KEY CHECK(id=1),enabled INTEGER NOT NULL);
                 """);
             using(var column=Command(db,"SELECT 1 FROM pragma_table_info('s9a1_clear_records') WHERE name='abandoned'"))
                 if(column.ExecuteScalar() is null)Execute(db,"ALTER TABLE s9a1_clear_records ADD COLUMN abandoned INTEGER NOT NULL DEFAULT 0");
@@ -177,19 +170,20 @@ public sealed class GmOperationsStore(string database)
         Execute(db,"INSERT INTO s9a1_clear_settings VALUES(1,@p0) ON CONFLICT(id) DO UPDATE SET value=excluded.value",JsonSerializer.Serialize(value,Json));
         lock(gate)settings=value;
     }
-    public GmPluginSettings PluginSettings()
+    /// <summary>内辅总开关，默认打开。</summary>
+    public bool AssistEnabled()
     {
-        lock(gate)if(plugin is {} known)return known;
-        using var db=Open();using var command=Command(db,"SELECT value FROM s9a1_plugin_settings WHERE id=1");
-        var value=command.ExecuteScalar() is string text?JsonSerializer.Deserialize<GmPluginSettings>(text,Json)!:GmPluginSettings.Default;
+        lock(gate)if(assist is {} known)return known;
+        using var db=Open();using var command=Command(db,"SELECT enabled FROM s9a1_assist_settings WHERE id=1");
+        bool value=command.ExecuteScalar() is not 0L;
         // 读取期间可能刚好保存了新设置，以保存的为准。
-        lock(gate)return plugin??=value;
+        lock(gate)return assist??=value;
     }
-    public void SavePluginSettings(GmPluginSettings value)
+    public void SaveAssistEnabled(bool value)
     {
         using var db=Open();
-        Execute(db,"INSERT INTO s9a1_plugin_settings VALUES(1,@p0) ON CONFLICT(id) DO UPDATE SET value=excluded.value",JsonSerializer.Serialize(value,Json));
-        lock(gate)plugin=value;
+        Execute(db,"INSERT INTO s9a1_assist_settings VALUES(1,@p0) ON CONFLICT(id) DO UPDATE SET enabled=excluded.enabled",value?1:0);
+        lock(gate)assist=value;
     }
     public void AddClear(GmClearRecord row)
     {

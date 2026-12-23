@@ -1,11 +1,8 @@
 using System.Diagnostics;
-using System.IO.Pipes;
 using System.Runtime.InteropServices;
-using System.Text;
 
 /// <summary>
-/// 可选插件（客户端目录 DnfDebug）：DnfAssist.dll 是内辅，人人可用；DnfDebug.dll 是秒杀等调试功能，
-/// 只在本机服务端、且账号在 GM 工具白名单里时加载，外网一律不加载。文件不存在直接跳过。
+/// 可选插件（客户端目录 DnfDebug）：DnfAssist.dll 是内辅，DnfDebug.dll 是秒杀等调试功能。有哪个就加载哪个，没有就跳过。
 /// 加载方式与 QuickTestLoader 相同：只对游戏主窗口线程挂一次 WH_GETMESSAGE 线程钩子，
 /// 由游戏自己的消息线程装入 DLL；DLL 在 DllMain 中把自己钉住并启动，随后立即取消钩子。
 /// 不创建远程线程，不写游戏内存。
@@ -16,41 +13,15 @@ internal static class DebugPlugin
     private const string HookExport = "DnfDebugGetMsgHook";
     private const int WhGetMessage = 3;
 
-    internal static void TryLoad(int pid, string clientDirectory, string? localTicket, Action<string> log)
+    internal static void TryLoad(int pid, string clientDirectory, Action<string> log)
     {
-        string folder = Path.Combine(clientDirectory, FolderName);
-        if (!Directory.Exists(folder)) return;
-        string plugins = localTicket == null ? "on" : AskLocalServer(localTicket);
-        if (plugins == "off") { log("插件: 内辅已在 GM 工具里关闭，没有加载。"); return; }
-        LoadIfPresent(pid, Path.Combine(folder, "DnfAssist.dll"), "内辅", log);
-        if (plugins == "full") LoadIfPresent(pid, Path.Combine(folder, "DnfDebug.dll"), "秒杀", log);
-        else if (localTicket != null) log("插件: 当前账号不在白名单，没有加载秒杀。");
-    }
-
-    /// <summary>按登录票据查这个账号的权限。问不到时只加载内辅。</summary>
-    private static string AskLocalServer(string ticket)
-    {
-        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(8));
-        try
+        foreach (var (name, file) in new[] { ("内辅", "DnfAssist.dll"), ("秒杀", "DnfDebug.dll") })
         {
-            return Task.Run(async () =>
-            {
-                using var pipe = new NamedPipeClientStream(".", "Serve100.Shortcut", PipeDirection.InOut, PipeOptions.Asynchronous);
-                await pipe.ConnectAsync(limit.Token);
-                await pipe.WriteAsync(Encoding.ASCII.GetBytes($"access {ticket}\n"), limit.Token);
-                using var reader = new StreamReader(pipe, Encoding.UTF8);
-                string reply = await reader.ReadLineAsync(limit.Token) ?? "";
-                return reply.StartsWith("ok\t", StringComparison.Ordinal) ? reply[3..] : "on";
-            }).GetAwaiter().GetResult();
+            string dll = Path.Combine(clientDirectory, FolderName, file);
+            if (!File.Exists(dll)) continue;
+            try { Load(pid, dll, name, log); }
+            catch (Exception error) { log($"{name}: 加载失败（不影响游戏）：" + error.Message); }
         }
-        catch (Exception error) when (error is OperationCanceledException or IOException or UnauthorizedAccessException) { return "on"; }
-    }
-
-    private static void LoadIfPresent(int pid, string dll, string name, Action<string> log)
-    {
-        if (!File.Exists(dll)) return;
-        try { Load(pid, dll, name, log); }
-        catch (Exception error) { log($"{name}: 加载失败（不影响游戏）：" + error.Message); }
     }
 
     private static void Load(int pid, string dll, string name, Action<string> log)

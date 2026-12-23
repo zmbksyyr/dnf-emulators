@@ -56,7 +56,7 @@
 #define DNFDEBUG_VERSION "v21"
 #define DNFDEBUG_VERSION_W L"v21"
 // 同一份源码编两个 DLL：DnfAssist.dll（DNF_ASSIST，内辅：拾取/出售/分解/顺图，人人可用）和
-// DnfDebug.dll（秒杀等调试功能，启动器只给 GM 工具白名单里的账号加载）。各有自己的按钮、面板、ini 和日志。
+// DnfDebug.dll（秒杀等调试功能，客户端里有这个文件就加载）。各有自己的按钮、面板、ini 和日志。
 #ifdef DNF_ASSIST
 #define APP_NAME L"内辅"
 #define APP_FILE L"dnfassist"

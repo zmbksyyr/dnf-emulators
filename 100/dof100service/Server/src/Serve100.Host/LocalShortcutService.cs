@@ -5,7 +5,6 @@ using System.Text;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Serve100.Game;
-using Serve100.Infrastructure.Storage;
 using Serve100.Protocol;
 
 namespace Serve100.Host;
@@ -21,7 +20,7 @@ public sealed partial class LocalGmOperatorService
 /// </summary>
 public sealed class LocalShortcutService(Func<IEnumerable<GameSession>> sessions,Func<GameSession,RouteContext?> route,
     Func<ushort,IFrameHandler?> handler,ILocalCommerceCatalog commerce,Func<uint,int?> rarity,
-    ILogger<LocalShortcutService> log,Func<GmPluginSettings>? settings=null,Func<string,string?>? account=null,string pipeName=LocalShortcutService.PipeName) : BackgroundService
+    ILogger<LocalShortcutService> log,Func<bool>? enabled=null,string pipeName=LocalShortcutService.PipeName) : BackgroundService
 {
     public const string PipeName="Serve100.Shortcut";
     private const int MaximumRequest=64;
@@ -84,11 +83,8 @@ public sealed class LocalShortcutService(Func<IEnumerable<GameSession>> sessions
     {
         var parts=request.Split(' ',StringSplitOptions.RemoveEmptyEntries);
         int mask=0;
-        var plugin=settings?.Invoke()??GmPluginSettings.Default;
-        // 启动器带登录票据来问能加载哪些插件；没有用账号登录的就是单机 local。
-        if(parts is ["access",var ticket])return new(true,plugin.Access(account?.Invoke(ticket)??LocalAccountSnapshot.LocalAccount));
         if(parts.Length is 0 or >2||parts.Length==2&&(!int.TryParse(parts[1],out mask)||mask is <0 or >255))return Warn("插件请求格式不对，请更新插件。");
-        if(!plugin.Enabled)return Warn("内辅已在 GM 工具里关闭。");
+        if(enabled?.Invoke()==false)return Warn("内辅已在 GM 工具里关闭。");
         var online=sessions().Where(s=>s.Snapshot.Active&&s.Snapshot.Get<LocalAccountSnapshot>() is {Selected.Gameplay.Initialized:true} a
                 &&LocalEntryRules.Owns(a,s.Id))
             .Select(s=>(Session:s,Context:route(s)))
