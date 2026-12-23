@@ -9,12 +9,12 @@ internal sealed partial class CommerceResourceTexts
 {
     private readonly PvfResourceProvider? _provider;
     private readonly Dictionary<string,string> _syntheticTexts=new(StringComparer.OrdinalIgnoreCase);
-    private readonly ResourceReadCache<string,string> _texts=new(8*1024*1024,4096,1,static text=>text.Length,2*1024*1024,StringComparer.OrdinalIgnoreCase);
-    private readonly Dictionary<string,IReadOnlyDictionary<long,string>> _indices=new(StringComparer.OrdinalIgnoreCase);
+    private readonly ResourceReadCache<string,string> _texts=new(8*1024*1024,4096,8,static text=>text.Length,2*1024*1024,StringComparer.OrdinalIgnoreCase);
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string,IReadOnlyDictionary<long,string>> _indices=new(StringComparer.OrdinalIgnoreCase);
     public CommerceResourceTexts(PvfResourceProvider provider)=>_provider=provider;
     internal ResourceReadCacheInfo TextCacheInfo=>_texts.Info;
     public CommerceResourceTexts(IReadOnlyDictionary<string,string> texts,IReadOnlyDictionary<string,IReadOnlyDictionary<long,string>> indices)
-    {foreach(var row in texts)_syntheticTexts.Add(row.Key,row.Value.Replace("\r",""));foreach(var row in indices)_indices.Add(row.Key,row.Value);}
+    {foreach(var row in texts)_syntheticTexts.Add(row.Key,row.Value.Replace("\r",""));foreach(var row in indices)_indices[row.Key]=row.Value;}
     public IReadOnlyDictionary<long,string> Index(string category)
     {
         if(_indices.TryGetValue(category,out var rows))return rows;
