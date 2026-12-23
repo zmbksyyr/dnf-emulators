@@ -26,8 +26,8 @@
 | 目录 | 组件 | 来源（作者 · 贴吧作者与原帖） | 说明 |
 |---|---|---|---|
 | [`dnf-60-server`](60/dnf-60-server) 〔非模拟端〕 | 服务端 / 登录器 / 补丁 / Web 控制台 | onlyGuo · 张萌萌的 2026-12-20 [p/11314177799](https://tieba.baidu.com/p/11314177799)《我把 2008 年的那个 DNF，又重写了》 | Java 27 + Spring Boot 4.2 + Netty + Vue 3 + MySQL 8.4；Java 重写 60 服务端，210 个协议脚本走 GraalJS 热更新，含 Web 控制台、PVF 编辑、登录器与客户端补丁；仅重制服务端，在「进化之光」客户端测试通过；`client-patch/DNF_test.exe`（约 24.6 MiB）超 20 MB 被剔除。 |
-| [`dnf-classic`](60/dnf-classic) 〔非模拟端〕 | 客户端 + 服务端 | 1moreScene · 薄许烟一缕_ 2026-12-20 [p/11315560536](https://tieba.baidu.com/p/11315560536)《rust开源重制客户端&服务端发布》 | Rust 源码级重制 60 客户端 + 服务端（参考 Citris 60），目标跨平台；已接入 PVF/ANI/UI/NPK/音效与频道、角色、装备、副本、组队、PVP 等；发布包约 0.9 GB 但无公开下载链接，需按 README 自行构建打包；AGPL-3.0-only。 |
-| [`dnf60-a4`](60/dnf60-a4) | 服务端 / 客户端补丁 / 登录器 / GM | 唐泽雪穗狐 2026-11-18 源码包；无贴吧原帖 | 按客户端二进制逆向的 `CHINA_SEASON2_ACT5` 60 级服务端，Java 25 + Netty 4.2 + SQLite；覆盖账号角色、技能任务、强化/增幅/附魔、商城、公会、PVP、死亡之塔、副本等，附 C++ 客户端补丁、登录网关、WPF 启动器与 GM 指令；需自备客户端与 `Script.pvf`；AGPL-3.0。 |
+| [`dnf-classic`](60/dnf-classic) 〔非模拟端〕 | 客户端 + 服务端 | 1moreScene · 薄许烟一缕_ 2026-12-20 [p/11315560536](https://tieba.baidu.com/p/11315560536)《rust开源重制客户端&服务端发布》 | Rust 源码级重制 60 客户端 + 服务端（参考 Citris 60），目标跨平台；已接入 PVF/ANI/UI/NPK/音效与频道、角色、装备、副本、组队、PVP 等；发布包约 0.9 GB 但无公开下载链接，需按 README 自行构建打包。 |
+| [`dnf60-a4`](60/dnf60-a4) | 服务端 / 客户端补丁 / 登录器 / GM | 唐泽雪穗狐 2026-11-18 源码包；无贴吧原帖 | 按客户端二进制逆向的 `CHINA_SEASON2_ACT5` 60 级服务端，Java 25 + Netty 4.2 + SQLite；覆盖账号角色、技能任务、强化/增幅/附魔、商城、公会、PVP、死亡之塔、副本等，附 C++ 客户端补丁、登录网关、WPF 启动器与 GM 指令；需自备客户端与 `Script.pvf`。 |
 
 ### 70 · 70S3A3
 
@@ -40,7 +40,7 @@
 
 | 目录 | 组件 | 来源（作者 · 贴吧作者与原帖） | 说明 |
 |---|---|---|---|
-| [`rednf`](85/rednf) 〔非模拟端〕 | 服务端（源码重建） | LoyieKing · 紫烟阿夜 2025-10-14 [p/11104835079](https://tieba.baidu.com/p/11104835079)《rednf - 台服服务端源码重建版，源码公开！》 | 台服 1031 原版服务端源码重建，14 个 `df_*_r` 服务由 C++/CMake 重建、可直接替换原版 ELF；含 Docker、MySQL 初始化、启停脚本与拍卖行机器人；`secsvr` 三件套暂无一键构建；CC BY-NC-SA 4.0，禁止商用。 |
+| [`rednf`](85/rednf) 〔非模拟端〕 | 服务端（源码重建） | LoyieKing · 紫烟阿夜 2025-10-14 [p/11104835079](https://tieba.baidu.com/p/11104835079)《rednf - 台服服务端源码重建版，源码公开！》 | 台服 1031 原版服务端源码重建，14 个 `df_*_r` 服务由 C++/CMake 重建、可直接替换原版 ELF；含 Docker、MySQL 初始化、启停脚本与拍卖行机器人；`secsvr` 三件套暂无一键构建。 |
 
 ### 86 · 86JP（S4A12 / S4A21）
 
@@ -52,13 +52,13 @@
 | [`ServerS4A21`](86/ServerS4A21) | 服务端 | rewio · 风骑士；相关讨论 [p/11256337453](https://tieba.baidu.com/p/11256337453) | S4A21 服务端研究版，持续补副本、背包/GM、拍卖与持久化；BUG 较多，不再附种子库，需自备 `inventory.db`；A12/A21 的 ItemCore 与 DLL 不通用。 |
 | [`S4A21GmTool`](86/S4A21GmTool) | Web GM | rewio · 风骑士；同上 | S4A21 独立 Web GM（端口 5051），适配 99 字节 ItemCore 与新背包/任务/称号/成就表，仅兼容 A21 数据库。 |
 | [`S4A21ClientPatch`](86/S4A21ClientPatch) | 客户端补丁 | rewio · 风骑士；同上 | `az.dll` 修复 EXE IAT、明文字符串、socket staging 与回城 UDP 监听，加载 `GameGaurd.dll` 插件；含 Extensions 扩展示例。 |
-| [`DNF-Server-86-Version`](86/DNF-Server-86-Version) 〔非模拟端〕 | 服务端 + GM 后台 | Gloria-GK-406 · 落叶丶无痕😇 2026-12-20 [p/11314895277](https://tieba.baidu.com/p/11314895277)《【JP 86 A21】0.4.2 服务端堂堂发布》 | .NET 10 日服 Act.86 服务端（致谢 rewio ServerS4A21），单进程含游戏服务、登录网关与网页 GM，SQLite 开箱即用；覆盖角色、技能、副本、装备、商店、组队、公会、任务、决斗场与活动，目标补齐 A21 全部协议；兼容 rewio 登录器；当前 Release v0.4.2；AGPL-3.0-only。 |
+| [`DNF-Server-86-Version`](86/DNF-Server-86-Version) 〔非模拟端〕 | 服务端 + GM 后台 | Gloria-GK-406 · 落叶丶无痕😇 2026-12-20 [p/11314895277](https://tieba.baidu.com/p/11314895277)《【JP 86 A21】0.4.2 服务端堂堂发布》 | .NET 10 日服 Act.86 服务端（致谢 rewio ServerS4A21），单进程含游戏服务、登录网关与网页 GM，SQLite 开箱即用；覆盖角色、技能、副本、装备、商店、组队、公会、任务、决斗场与活动，目标补齐 A21 全部协议；兼容 rewio 登录器；当前 Release v0.4.2。 |
 
 ### 90 · 90CN S5A3 / 90USDFO
 
 | 目录 | 组件 | 来源（作者 · 贴吧作者与原帖） | 说明 |
 |---|---|---|---|
-| [`ServerS5A3`](90/ServerS5A3) | 服务端 | Cec1c · 袜子不干怎么办 [p/11121850723](https://tieba.baidu.com/p/11121850723)、发布帖 [p/11259934353](https://tieba.baidu.com/p/11259934353) | 90CN Go 服务端，Docker + MariaDB，120 频道表、双组 Buff、公会、排行、组队中继、PVF 镜像；公开包至 V221（Pack A 无剑影 / Pack B 含剑影）；须用 Docker 配置生成器，切勿裸跑二进制；GPLv3。 |
+| [`ServerS5A3`](90/ServerS5A3) | 服务端 | Cec1c · 袜子不干怎么办 [p/11121850723](https://tieba.baidu.com/p/11121850723)、发布帖 [p/11259934353](https://tieba.baidu.com/p/11259934353) | 90CN Go 服务端，Docker + MariaDB，120 频道表、双组 Buff、公会、排行、组队中继、PVF 镜像；公开包至 V221（Pack A 无剑影 / Pack B 含剑影）；须用 Docker 配置生成器，切勿裸跑二进制。 |
 | [`PurpleMagic`](90/PurpleMagic) | 登录器 / 网关 / GM | Cec1c · 袜子不干怎么办 [p/11259934353](https://tieba.baidu.com/p/11259934353)《『轻装上阵』PurpleMagic V218 Final-发布》 | 玩家登录器 + 更新网关 + React GM Console + .NET 引擎 + MariaDB；支持 PVF 索引、自动福利、活动管理、QQ 绑定，兼容 S5A3/S5A9；作者称公开完结封版。 |
 | [`DNF90GM`](90/DNF90GM) | 独立 Web GM | Cec1c · 袜子不干怎么办；同上 | 从 ServerS5A3 提取；账号/角色查询、PVF 物品搜索、邮件发物、福利规则、在线状态与活动配置；需 MariaDB 与匹配 PVF。 |
 | [`90UD`](90/90UD) | 服务端 / 登录器 / GM 后台 / 组队中继 | 90USDFO（jzy76471795-eng） · Meroy鑫 2026-12-22 [p/11322391183](https://tieba.baidu.com/p/11322391183)《90US 自上次 GitHub 同步以来的更新记录》 | 90USDFO 自建 90 服务：Python 3.12 服务端 + Go GM 后台与组队中继 + WPF 登录器；现役 1.5.40 RC9；不含游戏资源与签名构建输入，需自备客户端、`Script.pvf` 等；`RotatingBackground3.png`（约 24.8 MB）超阈值被剔除。 |
@@ -128,6 +128,6 @@
 
 ## 来源与说明
 
-- 源码著作权归各上游作者，本镜像只做收集、保存与索引，不修改上游代码；部分仓库未附 LICENSE，以各自上游为准。
+- 源码著作权归各上游作者，本镜像只做收集、保存与索引，不修改上游代码。
 - 「版本阶段与进度」来自上游 README 或贴吧原帖的作者自述，未在真实客户端逐项验证；贴吧信息只记录可核实的作者、日期与原帖链接。
 - 仅用于开源代码保存、学习与研究，不提供游戏服务，不隶属于任何游戏开发商或发行商。
