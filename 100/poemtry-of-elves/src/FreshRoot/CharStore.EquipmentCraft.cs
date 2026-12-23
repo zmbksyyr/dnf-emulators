@@ -32,9 +32,21 @@ public sealed partial class CharStore {
  private static bool ConsumeCraft(List<(int Slot,long ItemId,long Count)> inv,int slot,long item,int count){int at=inv.FindIndex(i=>i.Slot==slot&&i.ItemId==item&&i.Count>=count);if(at<0)return false;var old=inv[at];inv.RemoveAt(at);if(old.Count>count)inv.Add((old.Slot,item,old.Count-count));return true;}
  public sealed record CraftOutcome(CharRow Row,int BookSlot,long Remaining,int TargetSlot,CraftState State,byte Previous=0,byte Result=0,List<(ushort Slot,uint Item,uint Count)> Returns=null);
  public CraftOutcome UseAmplifyBook(CharRow expected,byte action,int targetSlot,uint targetItem,int bookSlot,uint bookItem,byte choice){
-  var cfg=EquipmentCraftCatalog.Data.Value;if(expected==null||!cfg.Books.TryGetValue(bookItem,out var rule)||action!=rule[0])return null;
+  if(expected==null)return null;
+  var cfg=EquipmentCraftCatalog.Data.Value;
+  bool targeted=action==2&&TargetedAmplifyBooks.Contains(bookItem);
+  var rule=System.Array.Empty<int>();
+  if(!targeted&&(!cfg.Books.TryGetValue(bookItem,out rule)||action!=rule[0]))return null;
   var inv=GetInventory(expected);if(!inv.Any(i=>i.Slot==targetSlot&&i.ItemId==targetItem&&i.Count==1)||EquipmentMetadata.Level(targetItem)<55||EquipmentMetadata.Rarity(targetItem)<2||WornSlotForEquipment(targetItem) is <11 or 17 or >23)return null;
   var states=GetCraftState(expected);var old=states.GetValueOrDefault(targetSlot)??new CraftState(targetItem);if(old.Item!=targetItem || RemodelCN.CanRemodel(targetItem) || !GearSlotsOpen(expected,targetSlot,bookSlot))return null;
+  if(targeted){
+   // 黄金增幅书系列（定向扭转）：choice=1..4 必须与原有属性不同；未净化的异界气息装备(Type>=128)不可使用；
+   // 覆盖原有强化/增幅等级，按 PVF [amplification random value] 权重随机增幅等级。
+   if(choice is <1 or >4||old.Type is <0 or >4||old.Type==choice||!ConsumeCraft(inv,bookSlot,bookItem,1))return null;
+   var targetedNext=old with{Type=choice,Upgrade=TargetedAmplifyBooks.Roll(bookItem)};states[targetSlot]=targetedNext;
+   var targetedRow=CommitCharacterState(expected,WithCraftState(WithInventory(expected.StateJson,inv),states));
+   return targetedRow==null?null:new(targetedRow,bookSlot,inv.Where(i=>i.Slot==bookSlot).Sum(i=>i.Count),targetSlot,targetedNext);
+  }
   if(action==0&&(old.Type!=0||old.Upgrade!=0)||action==1&&(old.Type is <1 or >4||old.Upgrade>rule[3]))return null;
   int type=rule[1]==5?choice:rule[1]==6?System.Security.Cryptography.RandomNumberGenerator.GetInt32(1,5):rule[1];if(type is <1 or >4||type==old.Type)return null;
   if(rule[1] is >=1 and <=4&&choice!=0&&choice!=type)return null;

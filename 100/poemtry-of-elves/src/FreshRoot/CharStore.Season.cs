@@ -193,14 +193,7 @@ public sealed partial class CharStore
         if(!pass && !singlePass)
         {
             int due=cost-(discount?1:0);
-            foreach(int item in new[]{490023775,490023697,490023487,10312874})
-            {
-                long spend=Math.Min(due,inv.Where(i=>i.ItemId==item).Sum(i=>i.Count));
-                if(spend>0 && !BladeSongConsume(inv,item,spend,new()))return null;
-                due-=(int)spend;
-                if(due==0)break;
-            }
-            if(due>0)return null;
+            if(!ConsumeWisdomStones(inv,due))return null;
         }
         if (effect != 0) state.RingUses--;
         // Tickets, gauge/ring uses and the fixed entry fatigue share one revision check.
@@ -208,24 +201,28 @@ public sealed partial class CharStore
         if (fatigue < DungeonFatigue.Minimum(dungeon)) return null;
         var json = WithFatigue(WithInventory(row.StateJson, inv),
             ApplyFatigueCost(fatigue, DungeonFatigue.Cost(dungeon)));
-        // 普利昂追击药水：仅单人进入裂缝注视者(100002511)消耗 1 次，令普利昂出现率翻倍。
+        bool prionUsed=false, wisdomUsed=false;
+        // 普利昂追击药水：仅单人进入裂缝注视者(100002511)消耗 1 次；普通药水翻倍出现率，完美药水 100% 出现。
         if (dungeon == 100002511 && solo)
         {
             var prionRoot = JsonNode.Parse(json)!.AsObject();
-            if (ConsumePrionPotionEntry(prionRoot, nowUnix, out _))
+            if (ConsumePrionPotionEntry(prionRoot, nowUnix, out _, out _))
             {
                 json = prionRoot.ToJsonString();
-                prionBoosted = true;
+                prionUsed = true;
             }
         }
         bool consume = false;
         if(dungeon == 100000151 && solo)
+        {
             json = ApplyWisdomPotion(row,json,nowUnix,out consume);
+            wisdomUsed = consume;
+        }
         var saved = effect != 0 || dungeon == 100002512
             ? CommitSeasonState(row, state, row with { StateJson = json }, 0)
             : CommitCharacterState(row, json);
-        boosted = consume && saved != null;
-        if (saved == null) prionBoosted = false;
+        boosted = wisdomUsed && saved != null;
+        prionBoosted = prionUsed && saved != null;
         return saved;
     }
     internal CharRow ChargeGrowthCard(CharRow row)

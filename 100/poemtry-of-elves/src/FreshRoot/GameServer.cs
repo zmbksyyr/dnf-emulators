@@ -1844,7 +1844,9 @@ public sealed partial class GameServer
 			// The worn actor slot is outcome.DstSlot on equip (the server
 			// computes it for auto-equip, request dstSlot is 0xFFFF) and
 			// srcSlot on unequip.
-			if (IsWorn(srcList) || IsWorn(dstList))
+			// 时装穿戴/脱下走 list 1<->3，IsWorn(dstList)=true 也会进入这里；但时装不是153B穿戴装备行，
+			// 不能发 WornUpdate14（否则会用错误的装备行覆盖刚由 Mode1 下发的时装 ability/期限）。
+			if ((IsWorn(srcList) || IsWorn(dstList)) && !(outcome.ItemId>0 && CharStore.AvatarWornSlot(outcome.ItemId)>=0))
 			{
 				int wornActorSlot = IsWorn(srcList) ? srcSlot : outcome.DstSlot;
 				int wornEquipSlot = CharStore.InternalSlotForActorSlot(wornActorSlot);
@@ -2622,12 +2624,12 @@ public sealed partial class GameServer
 
     public static bool CanRetryWisdom(GameSession s) =>
         s.Selected!=null && s.Account==s.Selected.AccountId && CharStore.GetFatigue(s.Selected)>0 &&
-        CharStore.GetInventory(s.Selected).Where(i=>i.ItemId is 10312874 or 490023775 or 490023697 or 490023487).Sum(i=>i.Count)>=18;
+        CharStore.WisdomStoneCount(s.Selected)>=18;
 
     private bool CanRetryGuide(GameSession s)
     {
         if(s.Selected==null || s.Account!=s.Selected.AccountId || CharStore.GetFatigue(s.Selected)<=0)return false;
-        var stones=CharStore.GetInventory(s.Selected).Where(i=>i.ItemId is 10312874 or 490023775 or 490023697 or 490023487).Sum(i=>i.Count);
+        var stones=CharStore.WisdomStoneCount(s.Selected);
         return stones>=18 || stones==17 && Activities.Active(4181) && _store.GetSeason(s.Account).ActiveRing(s.Selected.Id)==18;
     }
     private async Task DispatchAsync(Stream stream,GameSession s,string remote,ushort op,byte[] body){
@@ -3506,6 +3508,8 @@ public sealed partial class GameServer
 		case 120:
 			if(!CurrentPlayer(s)||body.Length!=0)break;
             await SendAsync(stream,s,1,120,ContactBook.NamesPacket(_store.Contacts(s.Selected).Blocked,true),"ack-blacklist120");
+            // 城镇同步后重发角色选项：客户端在场景加载阶段会重置三觉绑定等选项，原生协议在 C120 后下发 N376。
+            await SendAsync(stream,s,0,376,CharStore.CharacterOptions376(s.Selected),"town-376");
             await BeginTutorialIfPendingAsync(stream,s);
             await RestoreGuildInTownAsync(stream,s);
 			break;
@@ -4130,7 +4134,7 @@ public sealed partial class GameServer
             if(s.DungeonId is 100000176u or 100000177u or 100000178u or 100000179u or 100000180u or 100000181u)_log.Write($"DIAG delos-enter id={s.Selected?.Id} dungeon={s.DungeonId} firstRoom={s.MapId} rooms={Packets.DungeonRooms(s.DungeonId).Length}");
 			// fix-card-autoflip-exit: 进新图前补翻（安全网；正常流程已在 op42 补翻过）。
 			await ClaimFreeCardOnExitAsync(stream,s,"exit");
-			s.AutoCardDue=default;s.GroundDrops.Clear();s.GroundDropCounter=0;s.WisdomLootGranted=false;s.WisdomLootPlan=wisdomPlan?.Rewards;s.WisdomRewardPlan=wisdomPlan;s.WisdomPillarInitialized=false;s.CardEquipment=0;s.SpecialRewards=Array.Empty<(uint,uint)>();s.PlayerDead = false; s.Kills = 0;
+			s.AutoCardDue=default;s.GroundDrops.Clear();s.GroundDropCounter=0;s.WisdomLootGranted=false;s.WatcherPrionDropped=false;s.WisdomLootPlan=wisdomPlan?.Rewards;s.WisdomRewardPlan=wisdomPlan;s.WisdomPillarInitialized=false;s.CardEquipment=0;s.SpecialRewards=Array.Empty<(uint,uint)>();s.PlayerDead = false; s.Kills = 0;
 			s.Room = sirocoLayout==null?0:Math.Max(0,Array.FindIndex(sirocoLayout.Rooms,r=>r.Id==sirocoLayout.First));
 			s.Op43Count = 0;
 			s.PickedDrops.Clear();
@@ -4919,7 +4923,7 @@ public sealed partial class GameServer
             s.InteractionTraceCounts.TryGetValue(72,out int choiceTrace);if(choiceTrace<12){s.InteractionTraceCounts[72]=choiceTrace+1;_log.Write($"DIAG settlement-choice char={s.Selected?.Id} body={Convert.ToHexString(body)} published={s.SettlementPublished} card={s.FreeCardClaimed}");}
             if(s.SettlementPublished&&s.CardLayoutReady&&s.Phase=="Dungeon"&&!s.FreeCardClaimed){if(!await ClaimFreeCardAsync(stream,s,"continue")){await SendAsync(stream,s,1,72,new byte[]{0,22,0,body.Length>1?body[1]:(byte)0},"card-full72");break;}await SendCardOwnersAsync(stream,s);}
             if(s.DungeonId==100000151u&&s.Phase=="Dungeon"&&s.SettlementPublished&&body.Length is 2 or 3&&body[0] is 1 or 2&&body[1]==0){
-             if(!CanRetryGuide(s)){_log.Write($"wisdom retry denied fatigue={CharStore.GetFatigue(s.Selected)} stones={CharStore.GetInventory(s.Selected).Where(i=>i.ItemId is 10312874 or 490023775 or 490023697 or 490023487).Sum(i=>i.Count)}");await SendAsync(stream,s,1,72,new byte[]{0,4,0,0},"wisdom-retry-rejected72");break;}
+             if(!CanRetryGuide(s)){_log.Write($"wisdom retry denied fatigue={CharStore.GetFatigue(s.Selected)} stones={CharStore.WisdomStoneCount(s.Selected)}");await SendAsync(stream,s,1,72,new byte[]{0,4,0,0},"wisdom-retry-rejected72");break;}
              if(body[0]==2){if(body.Length==3&&body[2]==1)await SendAsync(stream,s,1,72,new byte[]{1,2,0},"wisdom-retry-preview72");break;}
              byte difficulty=s.DungeonDifficulty;await SendAsync(stream,s,1,72,new byte[]{1,1,0},"wisdom-retry72");s.Phase="Town";
              await SendAsync(stream,s,0,27,new byte[47],"wisdom-retry-selector27");

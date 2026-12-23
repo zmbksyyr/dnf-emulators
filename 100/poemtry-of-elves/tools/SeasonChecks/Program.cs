@@ -555,7 +555,7 @@ if (!args.Contains("--fast"))
 
 
 var visitor = typeof(SeasonRun).GetMethod("Visitor", BindingFlags.Static | BindingFlags.NonPublic);
-uint Visit(uint id, int ring, int value) => (uint)visitor.Invoke(null, [id, ring, value]);
+uint Visit(uint id, int ring, int value, bool prionBoosted = false, bool prionPerfect = false) => (uint)visitor.Invoke(null, [id, ring, value, prionBoosted, prionPerfect]);
 Check(Visit(100002511, 0, 165000) == 0 && Visit(100002511, 21, 165000) == 109013261, "good fortune");
 Check(Visit(100002512, 0, 90000) == 0 && Visit(100002512, 31, 90000) != 0, "fortune");
 long Fixed(long bound) => bound == 100000 ? 50000 : bound * 6 / 100;

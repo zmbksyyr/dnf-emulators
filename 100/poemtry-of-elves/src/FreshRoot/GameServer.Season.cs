@@ -145,8 +145,10 @@ public sealed partial class GameServer
                 if (ok) ApplyTicketRow(s, paid);
             }
             if (ok) {
-                s.Season = new SeasonRun(d, effect, prionBoosted);
-                if (prionBoosted) _log.Write($"DIAG prion-potion-entry char={s.Selected?.Id} dungeon={d.Id} remaining={CharStore.PrionPotionRemaining(s.Selected, DateTimeOffset.UtcNow.ToUnixTimeSeconds())}");
+                long prionNow = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+                bool prionPerfect = prionBoosted && CharStore.PrionPotionPerfect(s.Selected, prionNow);
+                s.Season = new SeasonRun(d, effect, prionBoosted, prionPerfect);
+                if (prionBoosted) _log.Write($"DIAG prion-potion-entry char={s.Selected?.Id} dungeon={d.Id} perfect={prionPerfect} remaining={CharStore.PrionPotionRemaining(s.Selected, prionNow)}");
                 if(d.Id==SeasonCatalog.Destiny){
                     if(s.DestinyEntry is {} entry && entry.Character==s.Selected.Id && entry.Until>=DateTimeOffset.UtcNow)
                         s.Season.Presets=entry.Presets;

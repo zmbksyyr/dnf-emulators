@@ -2988,9 +2988,35 @@ using (var lkDb=new TestDatabase("inventory_lock"))
     Check((uint)visitor.Invoke(null,new object[]{100002511u,0,149999,false})==109013261u
         &&(uint)visitor.Invoke(null,new object[]{100002511u,0,150000,false})==109013271u
         &&(uint)visitor.Invoke(null,new object[]{100002511u,0,299999,true})==109013261u
-        &&(uint)visitor.Invoke(null,new object[]{100002511u,0,300000,true})==109013271u,
-        "prion potion doubles prion appearance chance");
+        &&(uint)visitor.Invoke(null,new object[]{100002511u,0,300000,true})==109013271u
+        &&(uint)visitor.Invoke(null,new object[]{100002511u,0,999999,false,true})==109013261u,
+        "prion potion doubles prion appearance chance and perfect potion guarantees prion");
     Console.WriteLine("PASS prion potion buff icon and 5-entry watcher boost");
+}
+// 完美普利昂药水(1次)与成长加速5000期限时间引导石：药水1次100%普利昂；期限时间引导石可用于注视者入场并按优先顺序消耗。
+{
+    using var pfDb=new TestDatabase("prion_perfect_timed");
+    var pfHero=new CharRow(154,"prionp",0,"prion154",100,8,JsonSerializer.Serialize(new{
+        level=100,job=0,gold=0,inventory=new object[]{
+            new object[]{109,490025854,2},new object[]{110,490024545,30},new object[]{111,10312874,5}}}));
+    pfDb.Seed(pfHero);
+    var pfStore=pfDb.Open();
+    var pfNow=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+    var pfRow=pfStore.ActivatePrionPotion(pfStore.FindCharacter(154)!,109,pfNow,DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),out var pfWhy);
+    Check(pfRow!=null&&CharStore.PrionPotionRemaining(pfRow,pfNow)==1&&CharStore.PrionPotionPerfect(pfRow,pfNow),"perfect prion potion activates one perfect entry "+pfWhy);
+    Check(CharStore.IsPerfectPrionPotion(490025854)&&CharStore.IsPerfectPrionPotion(490025472)&&CharStore.IsPerfectPrionPotion(490025772)&&CharStore.IsPerfectPrionPotion(490026086),"perfect prion potion ids");
+    var pfCharge=typeof(CharStore).GetMethod("ChargeGuide",BindingFlags.Instance|BindingFlags.NonPublic,null,
+        new[]{typeof(CharRow),typeof(uint),typeof(bool),typeof(bool),typeof(long),typeof(int).MakeByRefType(),typeof(bool).MakeByRefType(),typeof(bool).MakeByRefType()},null)!;
+    var pfArgs=new object?[]{pfRow!,100002511u,false,true,pfNow,0,false,false};
+    var pfPaid=pfCharge.Invoke(pfStore,pfArgs) as CharRow;
+    Check(pfPaid!=null&&(bool)pfArgs[7]==true&&CharStore.PrionPotionRemaining(pfPaid,pfNow)==0
+        &&CharStore.PrionPotionPerfect(pfPaid,pfNow),"perfect prion entry consumed");
+    Check(CharStore.WisdomStoneCount(pfPaid!)==8
+        &&CharStore.GetInventory(pfPaid!).Any(i=>i.ItemId==490024545&&i.Count==3)
+        &&CharStore.GetInventory(pfPaid!).Any(i=>i.ItemId==10312874&&i.Count==5),
+        "watcher entry consumes 27 from timed growth stones first and keeps permanent stones");
+    Check((bool)pfArgs[6]==true,"perfect prion boost flag retained for visitor generation");
+    Console.WriteLine("PASS perfect prion potion 100% and growth timed wisdom stones accepted");
 }
 
 // 角色栏位（选角排序/展示位）op295：保存顺序与展示位并在 N2 Roster 恢复。
