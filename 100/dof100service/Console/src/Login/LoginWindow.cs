@@ -86,7 +86,7 @@ internal sealed class LoginWindow : Stage
         Text = _s.ServerName + " 登录器";
         SetBackground("bg", () => File.Exists(picture) ? Image.FromStream(new MemoryStream(File.ReadAllBytes(picture)))
             : Image.FromStream(typeof(LoginWindow).Assembly.GetManifestResourceStream("bg.jpg")!));
-        _note = updated ? $"已更新到 {UpdateFeed.CurrentText}，玩的时候不要关这个窗口" : "玩的时候不要关这个窗口";
+        _note = updated ? $"已更新到 {UpdateFeed.CurrentText}" : "游戏过程中请勿关闭登录器";
         _updateBlocked = UpdateFeed.Configured;
         _tick.Tick += (_, _) => Tick();
         Shown += async (_, _) => { Say($"登录器 {UpdateFeed.CurrentText} 打开"); FocusInput(_s.Account.Length == 0 ? "account" : "password"); await CheckUpdate(); };
@@ -94,7 +94,7 @@ internal sealed class LoginWindow : Stage
         _tick.Start();
     }
 
-    void Save() { try { File.WriteAllBytes(_settingsPath, Json.Write(_s)); } catch (Exception e) { Say("设置没存上：" + e.Message); } }
+    void Save() { try { File.WriteAllBytes(_settingsPath, Json.Write(_s)); } catch (Exception e) { Say("保存设置失败：" + e.Message); } }
     void Say(string text) { lock (_log) { _log.Add(DateTime.Now.ToString("HH:mm:ss.fff ") + text); if (_log.Count > 5000) _log.RemoveRange(0, 1000); } }
 
     protected override void Compose()
@@ -117,27 +117,27 @@ internal sealed class LoginWindow : Stage
         {
             case Page.Starting:
                 Card("正在进入游戏", _s.ServerName);
-                Progress(() => (_shown, _step), "游戏窗口出来前，不用再点，也不要关这个窗口。");
+                Progress(() => (_shown, _step), "游戏窗口稍后自动弹出，请勿关闭登录器。");
                 CardMain("取消", Cancel, Look.Plain);
                 break;
             case Page.Updating:
-                Card("正在更新到 " + _newVersion, "更新完会自动重新打开");
-                Progress(() => (_size > 0 ? 100.0 * _got / _size : 0, _size > 0 ? $"{_got >> 20} MB / {_size >> 20} MB" : "正在连接"), "账号密码不用重填。没反应就检查网络，登录器会自己重试。");
+                Card("正在更新到 " + _newVersion, "完成后自动重启");
+                Progress(() => (_size > 0 ? 100.0 * _got / _size : 0, _size > 0 ? $"{_got >> 20} MB / {_size >> 20} MB" : "正在连接"), "");
                 CardMain("进入游戏", null);
                 break;
             case Page.Playing:
-                Card("正在游戏里", _s.ServerName);
+                Card("游戏运行中", _s.ServerName);
                 Label("当前账号", InX, CardY + 146, InW, 24, 14, Ink.Mute);
                 Label(_s.Account, InX, CardY + 170, InW, 44, 28, bold: true);
                 Rule(InX, CardY + 232, InW);
-                Para(_error.Length > 0 ? _error : "玩的时候不要关这个窗口。关了以后，回选角色、换频道会断线。", InX, CardY + 250, InW, color: _error.Length > 0 ? Ink.Red : Ink.Mute);
-                CardMain("关闭游戏", async () => { if (await Ask("关闭游戏？", "游戏会马上关掉。", "关闭游戏")) await Task.Run(GameRun.KillGame); }, Look.Plain);
+                Para(_error.Length > 0 ? _error : "请勿关闭登录器，否则切换角色或频道时会断线。", InX, CardY + 250, InW, color: _error.Length > 0 ? Ink.Red : Ink.Mute);
+                CardMain("关闭游戏", async () => { if (await Ask("关闭游戏？", "游戏将立即关闭。", "关闭游戏")) await Task.Run(GameRun.KillGame); }, Look.Plain);
                 break;
             default:
                 Card(_s.ServerName, _s.Subtitle);
                 if (_s.Server.Length == 0)
                 {
-                    Para("这个登录器里没有服务器地址。请找服主要一个新的登录器。", InX, CardY + 146, InW, 16, 28, Ink.Text);
+                    Para("登录器未配置服务器地址，请联系服主获取新的登录器。", InX, CardY + 146, InW, 16, 28, Ink.Text);
                     CardMain("进入游戏", null);
                     break;
                 }
@@ -183,14 +183,14 @@ internal sealed class LoginWindow : Stage
         string account = Value("account").Trim().ToLowerInvariant(), password = Value("password");
         if (LoginApi.Check(account, password) is { } bad) { Fail(bad); FocusInput(account.Length == 0 ? "account" : "password"); return; }
         if (GameRun.FindClient(_s.ClientDir, 0) == null && !PickClient()) return;
-        if (GameRun.Running()) { Fail("已经有一个游戏开着，先关掉它。"); return; }
+        if (GameRun.Running()) { Fail("游戏已在运行，请先关闭。"); return; }
         _busy = true; _error = ""; _shown = 0; _target = 12; _step = "正在登录"; _run = null;
         Go(Page.Starting);
         try
         {
             var reply = await LoginApi.Login(_s.Server, _s.HttpPort, account, password);
             if (_page != Page.Starting) return;
-            if (!reply.Ok) { Fail(reply.Message ?? "登录没成功。"); return; }
+            if (!reply.Ok) { Fail(reply.Message ?? "登录失败，请重试。"); return; }
             _s.Account = account; _s.SavedPassword = _s.RememberPassword ? Secret.Protect(password) : ""; Save();
             _ticket = reply.Ticket; _target = 36; _step = "登录成功";
             _gateway?.Dispose();
@@ -202,9 +202,9 @@ internal sealed class LoginWindow : Stage
             Go(Page.Playing);
             _exit = await run.Exit;
             if (_exit != 0 && _page == Page.Playing && _run == run && GameRun.Running())
-            { _error = "游戏开了，但有个补丁没装上，过传送门可能会卡。遇到了就关掉游戏重新进。"; Rebuild(); }
+            { _error = "部分补丁未生效，如遇卡顿请重新进入游戏。"; Rebuild(); }
         }
-        catch (Exception e) { Say(e.ToString()); Fail("没进去：" + e.Message); }
+        catch (Exception e) { Say(e.ToString()); Fail("进入游戏失败：" + e.Message); }
         finally { _busy = false; if (_page == Page.Login) Rebuild(); }
     }
 
@@ -218,13 +218,13 @@ internal sealed class LoginWindow : Stage
 
     bool PickClient()
     {
-        using var d = new FolderBrowserDialog { Description = "选游戏所在的文件夹（里面有 DNF.exe）", ShowNewFolderButton = false };
+        using var d = new FolderBrowserDialog { Description = "选择游戏文件夹（DNF.exe 所在的文件夹）", ShowNewFolderButton = false };
         while (d.ShowDialog(this) == DialogResult.OK)
         {
             if (GameRun.FindClient(d.SelectedPath) is { } found) { GameRun.Client = _s.ClientDir = found; Save(); return true; }
-            d.Description = "刚才那个文件夹里没有 DNF.exe，再选一次";
+            d.Description = "所选文件夹里没有 DNF.exe，请重新选择";
         }
-        Fail("把登录器放进游戏文件夹，就不用选了。");
+        Fail("请选择游戏文件夹，或把登录器放进游戏文件夹。");
         return false;
     }
 
@@ -241,31 +241,31 @@ internal sealed class LoginWindow : Stage
             int rows = register ? 3 : 4;
             float h = 236 + rows * 72;
             var at = DialogFrame(560, h, register ? "注册账号" : "改密码");
-            Label(register ? "账号用小写字母和数字，2 到 16 位。密码 4 到 64 位。" : "改完用新密码进游戏。", at.X, at.Y - 6, 488, 24, 14, Ink.Mute);
+            Label(register ? "账号 2-16 位小写字母或数字，密码 4-64 位" : "新密码 4-64 位", at.X, at.Y - 6, 488, 24, 14, Ink.Mute);
             float y = at.Y + 32;
             Input("d1", "账号", at.X, y, 488, initial: account);
             if (!register) Input("d4", "原密码", at.X, y += 72, 488, password: true);
             Input("d2", register ? "密码" : "新密码", at.X, y += 72, 488, password: true);
-            Input("d3", "再输一次", at.X, y += 72, 488, password: true);
+            Input("d3", "确认密码", at.X, y += 72, 488, password: true);
             y += 70;
             if (_dialogError.Length > 0) Label(_dialogError, at.X, y - 6, 488, 24, 14, Ink.Red);
-            float x = ButtonLeft(working ? "稍等" : register ? "注册" : "改密码", at.X + 488, y + 24, 50, working ? null : Submit, Look.Main, 17, 28);
+            float x = ButtonLeft(working ? "请稍候" : register ? "注册" : "改密码", at.X + 488, y + 24, 50, working ? null : Submit, Look.Main, 17, 28);
             ButtonLeft("取消", x - 12, y + 24, 50, CloseDialog, size: 17, pad: 28);
         }
         async void Submit()
         {
             string name = Value("d1").Trim().ToLowerInvariant(), next = Value("d2");
-            _dialogError = LoginApi.Check(name, next) ?? (next != Value("d3") ? "两次密码不一样。" : "");
+            _dialogError = LoginApi.Check(name, next) ?? (next != Value("d3") ? "两次输入的密码不一致" : "");
             if (_dialogError.Length > 0) { ShowDialogBody(Body); return; }
             working = true; ShowDialogBody(Body);
             var reply = register ? await LoginApi.Register(_s.Server, _s.HttpPort, name, next)
                 : await LoginApi.ChangePassword(_s.Server, _s.HttpPort, _s.PasswordPort, name, Value("d4"), next);
             working = false;
             Say($"{(register ? "注册" : "改密码")} {(reply.Ok ? "成功" : "失败：" + reply.Message)}");
-            if (!reply.Ok) { _dialogError = reply.Message ?? "没成功，再试一次。"; ShowDialogBody(Body); return; }
+            if (!reply.Ok) { _dialogError = reply.Message ?? "操作失败，请重试"; ShowDialogBody(Body); return; }
             _error = ""; CloseDialog();
             SetValue("account", name); SetValue("password", next);
-            _note = register ? "注册好了，点「进入游戏」" : "密码改好了，点「进入游戏」";
+            _note = register ? "注册成功" : "密码修改成功";
             Rebuild();
         }
         ShowDialogBody(Body);
@@ -298,9 +298,9 @@ internal sealed class LoginWindow : Stage
             if (_s.MadeAt == 0) try { UseRemoteText(await UpdateFeed.Get($"{UpdateFeed.BaseUrl}/{UpdateFeed.LoginProduct}/ui.json?t={DateTime.UtcNow.Ticks}", 64 << 10)); } catch (Exception e) { Say("读公告：" + e.Message); }
             var info = await UpdateFeed.Fetch(UpdateFeed.LoginProduct, _s.BootstrapIssued);
             if (info.Issued > _s.BootstrapIssued) { _s.BootstrapIssued = info.Issued; Save(); }
-            if (!UpdateFeed.IsRequired(info)) { _updateBlocked = false; _error = ""; _note = $"已是最新版 {UpdateFeed.CurrentText}，玩的时候不要关这个窗口"; return; }
+            if (!UpdateFeed.IsRequired(info)) { _updateBlocked = false; _error = ""; _note = $"已是最新版本 {UpdateFeed.CurrentText}"; return; }
             _updateBlocked = true;
-            if (GameRun.Running()) { _error = $"有新版本 {info.Version}。先关掉游戏，会自动更新。"; return; }
+            if (GameRun.Running()) { _error = $"有新版本 {info.Version}。关闭游戏后自动更新"; return; }
             _newVersion = info.Version; _got = _size = 0; _page = Page.Updating; Rebuild();
             string exe = UpdateFeed.ExecutablePath, fresh = exe + ".new";
             await UpdateFeed.Download(info, fresh, (got, size) => { _got = got; _size = size; }, CancellationToken.None);
@@ -315,7 +315,7 @@ internal sealed class LoginWindow : Stage
             _page = Page.Login;
             // 局域网登录器查不到更新照样能玩
             if (_s.LooseUpdate && _newVersion.Length == 0) _updateBlocked = false;
-            else _error = _newVersion.Length > 0 ? "更新没成功，过一会儿自动再试。" : "查不到更新，检查一下网络。过一会儿自动再试。";
+            else _error = _newVersion.Length > 0 ? "更新失败，稍后自动重试" : "检查更新失败，稍后自动重试";
         }
         finally { _checking = false; if (!IsDisposed && !_closing) Rebuild(); }
     }
@@ -349,9 +349,9 @@ internal sealed class LoginWindow : Stage
             DiagnosticsPack.Create(path, "DNF100 登录器", UpdateFeed.CurrentText, runtime, info,
                 Tail.Read(new[] { Path.Combine(_home, "minilauncher.log"), CrashLog.FilePath(_home) }), new[] { Value("password"), _s.SavedPassword, _ticket ?? "", account });
             Process.Start("explorer.exe", $"/select,\"{path}\"");
-            _note = "诊断包做好了，把弹出来的文件发给服主"; Rebuild();
+            _note = "诊断包已导出，请发给服主"; Rebuild();
         }
-        catch (Exception e) { Say(e.ToString()); _error = "诊断包没做成：" + e.Message; Rebuild(); }
+        catch (Exception e) { Say(e.ToString()); _error = "导出诊断包失败：" + e.Message; Rebuild(); }
     }
 
     protected override void OnFormClosing(FormClosingEventArgs e)
@@ -363,6 +363,6 @@ internal sealed class LoginWindow : Stage
         }
         else { _tick.Stop(); _gateway?.Dispose(); }
         base.OnFormClosing(e);
-        async void Confirm() { if (await Ask("游戏还开着，确定关？", "关了以后，回选角色、换频道会断线。", "还是关掉")) { _closing = true; Close(); } }
+        async void Confirm() { if (await Ask("游戏正在运行", "关闭登录器后，切换角色或频道时会断线。", "仍要关闭")) { _closing = true; Close(); } }
     }
 }

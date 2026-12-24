@@ -20,9 +20,9 @@ internal sealed partial class AccountStore(string databasePath)
 
     public static string? CheckInput(string account, string password)
     {
-        if (!NamePattern().IsMatch(account)) return "账号要 2 到 16 位，只能用小写字母、数字、下划线。";
-        if (account == LocalAccount) return "local 是本机账号，换一个名字。";
-        if (password.Length is < 4 or > 64) return "密码要 4 到 64 位。";
+        if (!NamePattern().IsMatch(account)) return "账号须为 2-16 位小写字母、数字或下划线";
+        if (account == LocalAccount) return "local 是保留账号，请换一个";
+        if (password.Length is < 4 or > 64) return "密码须为 4-64 位";
         return null;
     }
 
@@ -64,7 +64,7 @@ internal sealed partial class AccountStore(string databasePath)
         c.CommandText = "INSERT INTO remote_accounts(account,salt,hash,iterations,created) VALUES($a,$s,$h,$i,$t) ON CONFLICT(account) DO NOTHING";
         c.Parameters.AddWithValue("$a", account); c.Parameters.AddWithValue("$s", salt); c.Parameters.AddWithValue("$h", Hash(password, salt, Iterations));
         c.Parameters.AddWithValue("$i", Iterations); c.Parameters.AddWithValue("$t", DateTimeOffset.UtcNow.ToUnixTimeSeconds());
-        return c.ExecuteNonQuery() == 1 ? null : "这个账号已经有了。";
+        return c.ExecuteNonQuery() == 1 ? null : "账号已存在";
     }
 
     public string? SetPassword(string account, string password)
@@ -75,7 +75,7 @@ internal sealed partial class AccountStore(string databasePath)
         c.CommandText = "UPDATE remote_accounts SET salt=$s,hash=$h,iterations=$i WHERE account=$a";
         c.Parameters.AddWithValue("$a", account); c.Parameters.AddWithValue("$s", salt); c.Parameters.AddWithValue("$h", Hash(password, salt, Iterations));
         c.Parameters.AddWithValue("$i", Iterations);
-        return c.ExecuteNonQuery() == 1 ? null : "没有这个账号。";
+        return c.ExecuteNonQuery() == 1 ? null : "账号不存在";
     }
 
     public bool Delete(string account)

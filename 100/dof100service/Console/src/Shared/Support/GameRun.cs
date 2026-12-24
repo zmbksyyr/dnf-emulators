@@ -85,11 +85,11 @@ internal sealed class GameRun
     {
         void At(double percent, string step) { if (percent > Percent) { Percent = percent; Step = step; } }
         if (line.Contains("ERROR")) LastError = Strip(line);
-        if (line.Contains("正在生成")) At(15, "第一次开，正在整理游戏文件");
-        else if (line.Contains("TCLS patch installed")) At(60, "等游戏窗口出来");
-        else if (line.Contains("Loopback channel selection enabled")) At(70, "等游戏窗口出来");
-        else if (line.Contains("Started DNF") || line.Contains("Launch")) At(30, "正在打开游戏");
-        else if (line.Contains("Game window detected")) { At(100, "游戏已经打开"); _window.TrySetResult(true); }
+        if (line.Contains("正在生成")) At(15, "首次启动，正在建立资源索引");
+        else if (line.Contains("TCLS patch installed")) At(60, "正在等待游戏窗口");
+        else if (line.Contains("Loopback channel selection enabled")) At(70, "正在等待游戏窗口");
+        else if (line.Contains("Started DNF") || line.Contains("Launch")) At(30, "正在启动游戏");
+        else if (line.Contains("Game window detected")) { At(100, "游戏已启动"); _window.TrySetResult(true); }
     }
 
     static string Strip(string line) => line.Length > 13 && line[2] == ':' && line[5] == ':' && line[8] == '.' && line[12] == ' ' ? line.Substring(13) : line;
@@ -98,13 +98,13 @@ internal sealed class GameRun
     public string Explain()
     {
         string e = LastError;
-        if (e.Contains("mismatch") || e.Contains("pinned")) return "这个游戏客户端的版本不对，要用 100 级版本（37.9.13）的客户端。";
-        if (e.Contains("administrator")) return "没有管理员权限。关掉后，右键选「以管理员身份运行」。";
-        if (e.Contains("already") && e.Contains("DNF")) return "已经有一个游戏开着，先关掉它。";
+        if (e.Contains("mismatch") || e.Contains("pinned")) return "客户端版本不符，需要 100 级版本（37.9.13）。";
+        if (e.Contains("administrator")) return "请以管理员身份运行。";
+        if (e.Contains("already") && e.Contains("DNF")) return "游戏已在运行，请先关闭。";
         var all = Process.GetProcessesByName("DNF");
         foreach (var p in all) p.Dispose();
-        if (all.Length > 0) return "游戏自己退出了。这台电脑上还开着别的版本的 DNF，先关掉它，再试一次。";
-        return "游戏没打开。点「导出诊断包」，把文件发给我们看。";
+        if (all.Length > 0) return "检测到其他版本的 DNF 正在运行，请关闭后重试。";
+        return "游戏未能启动，请导出诊断包反馈。";
     }
 
     /// <summary>在文件夹里找 DNF.exe：本层，或往下 3 层。</summary>

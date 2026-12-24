@@ -216,7 +216,7 @@ internal abstract class Stage : Form
 
     /// <summary>输入框。同一个 id 一直是同一个控件，切页回来内容还在。</summary>
     protected TextBox Input(string id, string label, float x, float y, float w, float h = 58, string? initial = null, bool password = false,
-        bool lines = false, float size = 17, bool enabled = true, string? hint = null)
+        bool lines = false, float size = 17, bool enabled = true, string? hint = null, float tail = 0)
     {
         float lead = label.Length == 0 ? 0 : Measure(label, 15) + 16;
         if (!_boxes.TryGetValue(id, out var box))
@@ -232,7 +232,7 @@ internal abstract class Stage : Form
         if (box.UseSystemPasswordChar != password) box.UseSystemPasswordChar = password;
         float left = x + 18 + lead, top = lines ? y + 12 : 0;
         int height = lines ? Px(h - 24) : box.PreferredHeight;
-        box.Bounds = new Rectangle(Px(left), lines ? Px(top) : Px(y + h / 2) - height / 2, Px(x + w - 16 - left), height);
+        box.Bounds = new Rectangle(Px(left), lines ? Px(top) : Px(y + h / 2) - height / 2, Px(x + w - 16 - tail - left), height);
         bool live = enabled && (_dialog == null || _layer == 1);
         if (live) { _used.Add(id); box.TabIndex = _used.Count; if (!box.Visible) box.Visible = true; }
         var control = box;
@@ -241,7 +241,7 @@ internal abstract class Stage : Form
             p.Fill(R(x, y, w, h), Ink.Field, 4);
             p.Stroke(R(x, y, w, h), live && control.Focused ? Ink.Gold : Ink.Edge, 4);
             if (label.Length > 0) p.Text(label, R(x + 18, y, lead, h), 15, Ink.Mute, false);
-            var inside = R(left, y, x + w - 16 - left, h);
+            var inside = R(left, y, x + w - 16 - tail - left, h);
             if (!enabled) p.Text(hint ?? "", inside, size, Ink.Dim, false);
             else if (!live) p.Text(password ? new string('●', Math.Min(control.TextLength, 12)) : control.Text.Replace("\r\n", "  "), inside, size, Ink.Text, false);
         }, live ? () => control.Focus() : null);

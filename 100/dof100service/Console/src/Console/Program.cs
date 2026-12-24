@@ -34,7 +34,7 @@ internal static class Program
         try { mine = single.WaitOne(args.Contains("--updated") ? 20000 : 0); } catch (AbandonedMutexException) { mine = true; }
         if (!mine)
         {
-            MessageBox.Show("控制台已经打开了，在任务栏里找一下。", "DNF100 控制台", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            MessageBox.Show("控制台已在运行。", "DNF100 控制台", MessageBoxButtons.OK, MessageBoxIcon.Information);
             return 0;
         }
         Directory.CreateDirectory(paths.ConsoleDir);

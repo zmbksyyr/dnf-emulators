@@ -129,7 +129,12 @@ internal sealed class Core(AppPaths paths, Settings settings)
         .Select(n => n.GetIPProperties())
         .OrderByDescending(p => p.GatewayAddresses.Any(g => IsServerAddress(g.Address.ToString())))
         .SelectMany(p => p.UnicastAddresses).Select(a => a.Address.ToString())
-        .Where(a => IsServerAddress(a) && !a.StartsWith("169.254.") && !a.StartsWith("127.")).Distinct().ToList();
+        .Where(a => IsServerAddress(a) && !a.StartsWith("169.254.") && !a.StartsWith("127.") && !IsProxy(a)).Distinct().ToList();
+
+    /// <summary>198.18.0.0/15 是代理软件虚拟网卡用的假地址，别人连不到。</summary>
+    static bool IsProxy(string ip) => ip.StartsWith("198.18.") || ip.StartsWith("198.19.");
+    public static bool ProxyOn() => NetworkInterface.GetAllNetworkInterfaces()
+        .Any(n => n.OperationalStatus == OperationalStatus.Up && n.GetIPProperties().UnicastAddresses.Any(a => IsProxy(a.Address.ToString())));
 
     static bool IsPrivate(string ip)
     {
@@ -150,9 +155,9 @@ internal sealed class Core(AppPaths paths, Settings settings)
             try
             {
                 string ip = Encoding.ASCII.GetString(await UpdateFeed.Get(url, 256)).Trim();
-                if (IsServerAddress(ip)) return _public = ip;
+                if (IsServerAddress(ip) && !IsProxy(ip) && !IsPrivate(ip)) return _public = ip;
             }
-            catch (Exception e) { Emit("查公网 IP 失败：" + e.Message, LogKind.Muted); }
+            catch (Exception e) { Emit("获取公网 IP 失败：" + e.Message, LogKind.Muted); }
         return "";
     }
 
@@ -186,7 +191,7 @@ internal sealed class Core(AppPaths paths, Settings settings)
 
     public async Task StartServer(Mode mode, bool accountMode, CancellationToken cancel, Action? canLaunchEarly = null)
     {
-        if (Interlocked.Exchange(ref _starting, 1) == 1) throw new Trouble("服务器正在启动", "等它启动完。");
+        if (Interlocked.Exchange(ref _starting, 1) == 1) throw new Trouble("服务器正在启动", "请稍候。");
         try { await StartServerCore(mode, accountMode || mode != Mode.Single, cancel, canLaunchEarly); }
         finally { Volatile.Write(ref _starting, 0); }
     }
@@ -194,7 +199,7 @@ internal sealed class Core(AppPaths paths, Settings settings)
     async Task StartServerCore(Mode mode, bool accountMode, CancellationToken cancel, Action? canLaunchEarly)
     {
         Percent = 3; Step = "正在准备"; Slow = !File.Exists(P.PreparedCache);
-        if (!File.Exists(P.HostExe)) throw new Trouble("服务器文件不见了", "控制台旁边少了 Server 文件夹。重新解压一份，或者点左下角更新。");
+        if (!File.Exists(P.HostExe)) throw new Trouble("缺少服务器文件", "控制台目录下没有 Server 文件夹，请重新解压。");
         using (var left = ServerProcess()) if (left != null) throw Leftover(left.Id);
         var owners = ListenerOwners();
         foreach (int port in accountMode ? [ChannelPort, GamePort, LoginPort] : new[] { ChannelPort, GamePort })
@@ -202,7 +207,7 @@ internal sealed class Core(AppPaths paths, Settings settings)
         await EnsurePvf(cancel);
 
         string address = mode switch { Mode.Lan => LanAddress(), Mode.Public => await PublicAddress(), _ => TestAddress ?? "127.0.0.1" };
-        if (!IsServerAddress(address)) throw new Trouble("没找到 IP", mode == Mode.Lan ? "这台电脑好像没连上网。插好网线或连上 Wi-Fi，再试一次。" : "没查到公网 IP。点「自己填 IP」填上再启动。");
+        if (!IsServerAddress(address)) throw new Trouble("获取 IP 失败", mode == Mode.Lan ? "请检查网络连接。" : "请手动填写公网 IP 后再启动。");
         bool open = mode != Mode.Single;
         // 单机只绑本机；联机监听全部网卡，账号要先注册，登录时不会自动建号。
         var env = new Dictionary<string, string>
@@ -248,24 +253,24 @@ internal sealed class Core(AppPaths paths, Settings settings)
                 written = true;
             }
             if (p == null && clock.Elapsed > TimeSpan.FromSeconds(10))
-                throw new Trouble("服务器自己退出了", "启动到一半停了。点「看日志」能看到原因，也可以导出诊断包发给我们。", "再试一次");
+                throw new Trouble("服务器意外退出", "请查看日志，或导出诊断包反馈。", "重试");
             // 客户端从打开到第一次连服务器约 15 秒，服务端确定很快就好时先打开游戏，两边一起加载。
             if (_cacheWarm) warmAt ??= clock.Elapsed;
             if (canLaunchEarly != null && p != null && warmAt is { } at && (at <= TimeSpan.FromSeconds(6) || _nearReady)) { canLaunchEarly(); canLaunchEarly = null; }
             if (p != null && _readySeen && Listening(p.Id, ListenerOwners()))
             {
-                Percent = 100; Step = "开好了";
-                Emit($"服务器开好了，用了 {clock.Elapsed.TotalSeconds:0} 秒。", LogKind.Ok);
+                Percent = 100; Step = "启动完成";
+                Emit($"服务器启动完成，用时 {clock.Elapsed.TotalSeconds:0} 秒。", LogKind.Ok);
                 return;
             }
         }
         await KillServer();
-        throw new Trouble("服务器一直没开好", "等了 6 分钟还没好，已经停掉。先导出诊断包发给我们，再试一次。", "再试一次");
+        throw new Trouble("启动超时", "服务器 6 分钟内没有启动完成，已停止。请导出诊断包反馈。", "重试");
     }
 
-    Trouble Leftover(int pid) => new("上次的服务器没关干净", "点下面的黄色按钮，会自动关掉它，再开一次。\n存档没有受影响。", "修好再开", async () =>
+    Trouble Leftover(int pid) => new("上次的服务器仍在运行", "需要先关闭它才能重新启动，存档不受影响。", "关闭并重新启动", async () =>
     {
-        Emit($"关掉上次留下的服务器（PID {pid}）");
+        Emit($"关闭残留的服务器（PID {pid}）");
         await KillServer();
         return true;
     });
@@ -277,21 +282,21 @@ internal sealed class Core(AppPaths paths, Settings settings)
         try { using var p = Process.GetProcessById(pid); name = p.ProcessName; file = p.MainModule?.FileName ?? ""; } catch { }
         Emit($"{port} 端口被占用：{name}（PID {pid}）", LogKind.Error);
         if (name == Name && Path.GetDirectoryName(Path.GetDirectoryName(file)) is { } root)
-            return new("另一个服务器开着", $"这台电脑上还开着另一个 DNF100 服务器，在 {root}。\n关掉它，正在那边玩的人会掉线，存档会先存好。", "关掉它再开", async () =>
+            return new("已有其他服务器在运行", $"位置：{root}\n关闭后在线玩家会掉线，存档会自动保存。", "关闭并启动", async () =>
             {
                 await Run(file, $"--request-stop --root \"{root}\"", root);
                 for (int i = 0; i < 80; i++) { if (!ListenerOwners().TryGetValue(port, out int now) || now != pid) return true; await Task.Delay(500); }
-                throw new Trouble("那个服务器没停下来", "请到它自己的控制台里停止，再回来启动。", "再试一次");
+                throw new Trouble("无法关闭该服务器", "请在它的控制台里停止后重试。", "重试");
             });
-        return new("有别的程序挡着", $"「{(name.Length > 0 ? name : "PID " + pid)}」占用了 {port} 端口。先把它关掉，再试一次。", "再试一次");
+        return new("端口被占用", $"「{(name.Length > 0 ? name : "PID " + pid)}」占用了 {port} 端口。请关闭后重试。", "重试");
     }
 
     /// <summary>服务端要用和客户端一模一样的 Script.pvf；没有就从客户端复制。</summary>
     async Task EnsurePvf(CancellationToken cancel)
     {
         if (File.Exists(P.Pvf)) return;
-        string source = Path.Combine(ClientDir() ?? throw new Trouble("还没选游戏文件夹", "到「设置」里选一下游戏位置。"), "Script.pvf");
-        if (!File.Exists(source)) throw new Trouble("游戏文件不全", "游戏文件夹里少了 Script.pvf。换一个完整的 100 级客户端。");
+        string source = Path.Combine(ClientDir() ?? throw new Trouble("未设置游戏位置", "请在「设置」里选择游戏文件夹。"), "Script.pvf");
+        if (!File.Exists(source)) throw new Trouble("游戏文件不全", "游戏文件夹里缺少 Script.pvf，请使用完整的 100 级客户端。");
         Step = "正在复制游戏数据"; Slow = true;
         Directory.CreateDirectory(Path.GetDirectoryName(P.Pvf)!);
         await Task.Run(() => File.Copy(source, P.Pvf + ".tmp", true), cancel);
@@ -303,12 +308,12 @@ internal sealed class Core(AppPaths paths, Settings settings)
     {
         using var p = ServerProcess();
         if (p == null) return true;
-        Emit("正在停止服务器，会先存档");
+        Emit("正在保存存档并停止服务器");
         await Run(P.HostExe, $"--request-stop --root \"{P.ServerRoot}\"", P.ServerRoot);
         if (await Task.Run(() => p.WaitForExit(30_000))) { Emit("服务器已停止。", LogKind.Ok); return true; }
-        if (!await Ask("服务器还没停下来", "已经等了 30 秒。强制停止的话，最后一点进度可能没存上。", "强制停止")) return false;
-        try { p.Kill(true); p.WaitForExit(5000); } catch (Exception e) { throw new Trouble("没停掉", "强制停止也没成功：" + e.Message); }
-        Emit("服务器被强制停止。", LogKind.Warn);
+        if (!await Ask("服务器停止超时", "强制停止可能会丢失最近的进度。", "强制停止")) return false;
+        try { p.Kill(true); p.WaitForExit(5000); } catch (Exception e) { throw new Trouble("停止失败", e.Message); }
+        Emit("服务器已强制停止。", LogKind.Warn);
         return true;
     }
 
@@ -330,17 +335,17 @@ internal sealed class Core(AppPaths paths, Settings settings)
     /// <summary>单机页的“进入游戏”：服务器没开就开，方式不对就问一下再换，然后登录、打开游戏，等到游戏窗口出来。</summary>
     public async Task Play(string account, string password, CancellationToken cancel)
     {
-        string client = ClientDir() ?? throw new Trouble("还没选游戏文件夹", "到「设置」里选一下游戏位置。");
-        if (GameRun.Running()) throw new Trouble("已经有一个游戏开着", "先关掉它，再进入游戏。", "关掉再进", async () => { await Task.Run(GameRun.KillGame); return true; });
+        string client = ClientDir() ?? throw new Trouble("未设置游戏位置", "请在「设置」里选择游戏文件夹。");
+        if (GameRun.Running()) throw new Trouble("游戏已在运行", "需要先关闭当前游戏。", "关闭并重新进入", async () => { await Task.Run(GameRun.KillGame); return true; });
         bool local = account == AccountStore.LocalAccount;
-        if (!local && !Accounts.Verify(account, password)) throw new Trouble("账号或密码不对", "看看有没有输错。还没有账号就先点「注册新账号」。");
+        if (!local && !Accounts.Verify(account, password)) throw new Trouble("账号或密码错误", "请返回单机页重新输入。");
 
         var now = await Task.Run(Snap);
         if (now.ServerPid != null && !now.Ready) throw Leftover(now.ServerPid.Value);
         if (now.Ready && now.Running?.AccountMode != !local)
         {
             bool open = now.Running is { Mode: not Mode.Single };
-            if (!await Ask("要重开一次服务器", (open ? "服务器正开给别人玩，本机 local 账号进不去。换成单机，别人会掉线。" : "换账号要重开服务器，大概十几秒。") + "\n会先存档。", "重开并进入")) throw new OperationCanceledException();
+            if (!await Ask("需要重启服务器", open ? "local 账号只能在单机模式使用，切换后在线玩家会掉线。" : "切换账号类型需要重启服务器，约十几秒。", "重启并进入")) throw new OperationCanceledException();
             if (!await StopServer()) throw new OperationCanceledException();
             now = now with { Ready = false };
         }
@@ -354,7 +359,7 @@ internal sealed class Core(AppPaths paths, Settings settings)
             if (!local)
             {
                 var reply = await LoginApi.Login(TestAddress ?? "127.0.0.1", LoginPort, account, password);
-                if (!reply.Ok) throw new Trouble("登录没成功", reply.Message ?? "再试一次。", "再试一次");
+                if (!reply.Ok) throw new Trouble("登录失败", reply.Message ?? "请重试。", "重试");
                 ticket = reply.Ticket;
             }
             cancel.ThrowIfCancellationRequested();
@@ -364,7 +369,7 @@ internal sealed class Core(AppPaths paths, Settings settings)
         var window = run.WaitWindow();
         await Task.WhenAny(window, Task.Delay(Timeout.Infinite, cancel));
         cancel.ThrowIfCancellationRequested();
-        if (!await window && !GameRun.Running()) throw new Trouble("游戏没打开", run.Explain(), "再试一次");
+        if (!await window && !GameRun.Running()) throw new Trouble("游戏启动失败", run.Explain(), "重试");
         Emit("游戏已打开。", LogKind.Ok);
     }
     void Muted(string text) => Emit(text, text.Contains("ERROR") || text.Contains("错误") ? LogKind.Error : LogKind.Muted);
@@ -380,7 +385,7 @@ internal sealed class Core(AppPaths paths, Settings settings)
             if ((await Task.Run(Snap)).GmUrl is { } url) { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); return; }
             await Task.Delay(500);
         }
-        throw new Trouble("网页 GM 没打开", "服务器开着，但网页 GM 没准备好。停止服务器再开一次。");
+        throw new Trouble("网页 GM 不可用", "请重启服务器后再试。");
     }
 
     /// <summary>复制一份存档。服务器开着也能备份：数据库用 SQLite 自己的备份接口，保证是完整的一份。</summary>
@@ -417,7 +422,7 @@ internal sealed class Core(AppPaths paths, Settings settings)
     /// <summary>把服务器地址、名字、公告和底图写进登录器，返回做好的 exe。</summary>
     public string MakeLogin(Mode mode, string address, byte[]? background)
     {
-        if (!File.Exists(P.LoginTemplate)) throw new Trouble("少了登录器模板", "Console 文件夹里没有登录器模板。重新解压一份，或者点左下角更新。");
+        if (!File.Exists(P.LoginTemplate)) throw new Trouble("缺少登录器模板", "请重新解压控制台。");
         string folder = Path.Combine(P.LoginOutput, mode == Mode.Lan ? "局域网" : "公网");
         Directory.CreateDirectory(folder);
         string target = Path.Combine(folder, "DNF100登录器.exe");
@@ -426,7 +431,7 @@ internal sealed class Core(AppPaths paths, Settings settings)
             MadeAt = DateTimeOffset.UtcNow.ToUnixTimeSeconds(), Server = address, HttpPort = LoginPort, Name = S.ServerName, Subtitle = S.Subtitle,
             Notices = S.Notices, StrictUpdate = mode == Mode.Public, Background = background,
         }.Build(P.LoginTemplate, target);
-        Emit("登录器做好了：" + target, LogKind.Ok);
+        Emit("登录器已生成：" + target, LogKind.Ok);
         return target;
     }
 

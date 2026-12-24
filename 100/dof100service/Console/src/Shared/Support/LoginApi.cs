@@ -48,10 +48,10 @@ internal static class LoginApi
 
     public static string? Check(string account, string password)
     {
-        if (account.Length == 0) return "先填账号。";
-        if (!Name.IsMatch(account)) return "账号要 2 到 16 位，只能用小写字母、数字、下划线。";
-        if (account == "local") return "local 是本机账号，换一个名字。";
-        return password.Length is < 4 or > 64 ? "密码要 4 到 64 位。" : null;
+        if (account.Length == 0) return "请输入账号";
+        if (!Name.IsMatch(account)) return "账号须为 2-16 位小写字母、数字或下划线";
+        if (account == "local") return "local 是保留账号，请换一个";
+        return password.Length is < 4 or > 64 ? "密码须为 4-64 位" : null;
     }
 
     public static Task<LoginReply> Login(string host, int port, string account, string password) =>
@@ -65,7 +65,7 @@ internal static class LoginApi
         var body = new LoginRequest { Account = account, OldPassword = old, NewPassword = next };
         var reply = await Post(host, port, "change-password", body).ConfigureAwait(false);
         if (reply.Status == 404 && reply.Message == null && oldPort != port) reply = await Post(host, oldPort, "change-password", body).ConfigureAwait(false);
-        if (reply.Status == 404 && reply.Message == null) reply.Message = "这个服务器还不能自己改密码，请找服主改。";
+        if (reply.Status == 404 && reply.Message == null) reply.Message = "服务器版本过旧，不支持修改密码";
         return reply;
     }
 
@@ -78,14 +78,14 @@ internal static class LoginApi
             using var response = await Http.PostAsync($"http://{host}:{port}/api/{action}", content).ConfigureAwait(false);
             var reply = Json.Read<LoginReply>(await response.Content.ReadAsByteArrayAsync().ConfigureAwait(false));
             int status = (int)response.StatusCode;
-            if (reply == null) return new LoginReply { Status = status, Message = status == 404 ? null : status == 403 ? "服务器没放行你的 IP，请找服主。" : $"服务器回复不对（{status}）。" };
+            if (reply == null) return new LoginReply { Status = status, Message = status == 404 ? null : status == 403 ? "你的 IP 不在服务器白名单内" : $"服务器响应异常（{status}）" };
             reply.Status = status;
-            if (reply.Ok && action == "login" && (string.IsNullOrEmpty(reply.Ticket) || reply.ChannelPort is < 1 or > 65535)) { reply.Ok = false; reply.Message = "服务器回复不完整，请找服主。"; }
+            if (reply.Ok && action == "login" && (string.IsNullOrEmpty(reply.Ticket) || reply.ChannelPort is < 1 or > 65535)) { reply.Ok = false; reply.Message = "服务器响应不完整"; }
             return reply;
         }
         catch (Exception e) when (e is HttpRequestException or TaskCanceledException or IOException)
         {
-            return new LoginReply { Message = "连不上服务器。可能没开服，或者网络不通。" };
+            return new LoginReply { Message = "连接服务器失败，请检查网络或确认服务器已启动" };
         }
     }
 }
