@@ -2851,7 +2851,9 @@ using (var lkDb=new TestDatabase("inventory_lock"))
         Check(iack>=0&&seq[iack].Len==7&&rr[seq[iack].Off]==1&&BitConverter.ToUInt16(rr,seq[iack].Off+1)==321&&BitConverter.ToUInt32(rr,seq[iack].Off+3)==0u,
             "rune ACK1651 is 7 bytes with socket and zero reserved field");
     }
-    await RuneOp(323,81); RuneAt(323);
+    await RuneOp(323,81,1);
+    Check(CharStore.GetTalismanItems(trStore.FindCharacter(151)!).Any(x=>x.Slot==81&&x.Item==10608454u),"reject mismatched native rune ID");
+    await RuneOp(323,81,(ushort)(10608454u & 65535),(ushort)(10608454u >> 16)); RuneAt(323);
     await RuneOp(82,35,2); RuneAt(325);
     await RuneOp(83,4); RuneAt(324);
     Check(!CharStore.GetTalismanItems(trStore.FindCharacter(151)!).Any(x=>x.Slot is 80 or 81 or 82 or 83),"runes removed from bag slots after equip");
@@ -2986,10 +2988,10 @@ using (var lkDb=new TestDatabase("inventory_lock"))
     Check(ppPaid6!=null&&(bool)ppArgs6[7]==false&&CharStore.PrionPotionRemaining(ppPaid6,ppNow)==0,
         "prion potion no longer boosts after 5 runs");
     var visitor=typeof(SeasonRun).GetMethod("Visitor",BindingFlags.Static|BindingFlags.Public|BindingFlags.NonPublic)!;
-    Check((uint)visitor.Invoke(null,new object[]{100002511u,0,149999,false})==109013261u
-        &&(uint)visitor.Invoke(null,new object[]{100002511u,0,150000,false})==109013271u
-        &&(uint)visitor.Invoke(null,new object[]{100002511u,0,299999,true})==109013261u
-        &&(uint)visitor.Invoke(null,new object[]{100002511u,0,300000,true})==109013271u
+    Check((uint)visitor.Invoke(null,new object[]{100002511u,0,149999,false,false})==109013261u
+        &&(uint)visitor.Invoke(null,new object[]{100002511u,0,150000,false,false})==109013271u
+        &&(uint)visitor.Invoke(null,new object[]{100002511u,0,299999,true,false})==109013261u
+        &&(uint)visitor.Invoke(null,new object[]{100002511u,0,300000,true,false})==109013271u
         &&(uint)visitor.Invoke(null,new object[]{100002511u,0,999999,false,true})==109013261u,
         "prion potion doubles prion appearance chance and perfect potion guarantees prion");
     Console.WriteLine("PASS prion potion buff icon and 5-entry watcher boost");
@@ -3016,7 +3018,7 @@ using (var lkDb=new TestDatabase("inventory_lock"))
         &&CharStore.GetInventory(pfPaid!).Any(i=>i.ItemId==490024545&&i.Count==3)
         &&CharStore.GetInventory(pfPaid!).Any(i=>i.ItemId==10312874&&i.Count==5),
         "watcher entry consumes 27 from timed growth stones first and keeps permanent stones");
-    Check((bool)pfArgs[6]==true,"perfect prion boost flag retained for visitor generation");
+    Check((bool)pfArgs[7] && !(bool)pfArgs[6],"perfect prion boost is independent of the wisdom drop boost");
     Console.WriteLine("PASS perfect prion potion 100% and growth timed wisdom stones accepted");
 }
 

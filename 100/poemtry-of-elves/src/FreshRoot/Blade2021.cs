@@ -180,6 +180,10 @@ internal static class Blade2021
         int priorRank=Math.Clamp(b.Level,0,Levels.Length);
         int earned=bonus+250*Chapter(b,1)+100*(Chapter(b,2)+Chapter(b,3)+Chapter(b,4))
             +70*(Chapter(b,5)+Chapter(b,20))+20*Area.Sum(x=>Chapter(b,x));
+        // All 29 regional and six basic tracks total 9800. Existing characters
+        // cannot earn the leveling bonus, so complete the final tier on full completion.
+        if(earned < Get(48).Goal && Basics.Concat(Area).All(i=>Chapter(b,i)==ChapterLimit(i)))
+            earned=Get(48).Goal;
         b.Exp=Math.Max(b.Exp,earned);
         b.Level=Math.Max(priorRank,Levels.Count(x=>Get(x).Goal<=b.Exp));
 
