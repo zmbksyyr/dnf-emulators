@@ -320,7 +320,10 @@ public static partial class Client110FestivalItemsModule
         private static bool HasResolvedPackage(ILocalCommerceCatalog? commerce, uint templateId)
         {
             if (commerce is null) return false;
-            if (commerce is LocalCommerceCatalog localCatalog) return localCatalog.HasCashPackage(templateId);
+            if (commerce is LocalCommerceCatalog localCatalog && localCatalog.HasCashPackage(templateId)) return true;
+            if ((commerce.FindGiftBox(templateId) ?? commerce.EnsureGiftBox(templateId)) is { RequestOpcode: Client110FestivalItemsPackets.CashPackageOpenOpcode })
+                return true;
+            if (commerce is LocalCommerceCatalog) return false;
             try { return commerce.ResolvePackage(templateId) is not null; }
             catch (InvalidDataException) { return false; }
         }
