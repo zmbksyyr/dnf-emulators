@@ -15,7 +15,7 @@ public sealed partial class CharStore
         if(plan.Medals.Count>0){var bag=GetMedals(row);if(!TryAddMedals(bag,plan.Medals))throw new InvalidDataException("Medal inventory is full");state=WithMedals(state,bag);}
         if(plan.Craft.Count>0){var craft=GetCraftState(row);foreach(var kv in plan.Craft)craft[kv.Key]=kv.Value;state=WithCraftState(state,craft);}
         if(plan.Talismans.Count>0){var root=System.Text.Json.Nodes.JsonNode.Parse(state)!.AsObject();root["talisman_inventory"]=System.Text.Json.JsonSerializer.SerializeToNode(plan.Talismans);state=root.ToJsonString();}
-        return row with{StateJson=state};
+        return row with{StateJson=FinalizeGiftState(row,plan,state)};
     }
     public CharRow CommitGift(CharRow expected,GiftCatalog.Plan plan)
     {
@@ -49,6 +49,7 @@ public sealed partial class CharStore
             state=ApplyPurifiedSoulGift(expected,plan,state);
             if(state==null)return null;
         }
+        state=FinalizeGiftState(expected,plan,state);
         var candidate=expected with {StateJson=state};
         if(!GetInventory(candidate).OrderBy(i=>i.Slot).SequenceEqual(invClean.OrderBy(i=>i.Slot))
             || !GetAvatarInventory(candidate).OrderBy(i=>i.Slot).SequenceEqual(plan.Avatars.OrderBy(i=>i.Slot))

@@ -22,13 +22,13 @@ public static class QuestCollectionDrops {
  private static readonly Lazy<HashSet<long>> DropItems = new(() =>
   Catalog.Value.Values.SelectMany(q => q.Rules).Where(r => r.Length >= 5 && r[4] > 0)
    .Select(r => (long)r[4]).ToHashSet());
- internal static bool IsQuestStack(long item) => item is 4726 or 4727 || DropItems.Value.Contains(item);
+ internal static bool IsQuestStack(long item) => item is 4365 or 4726 or 4727 || DropItems.Value.Contains(item);
  public static bool Handles(uint quest)=>Catalog.Value.ContainsKey(quest);
  public static Definition Get(uint quest)=>Catalog.Value.GetValueOrDefault(quest);
  public static Dictionary<long,long> Required(Definition q) {
   var result=new Dictionary<long,long>();for(int i=0;i<q.Requirements.Length;i+=2)result[q.Requirements[i]]=result.GetValueOrDefault(q.Requirements[i])+q.Requirements[i+1];return result;
  }
- public static long Held(CharRow row,long item)=>CharStore.GetInventory(row).Where(i=>i.ItemId==item).Sum(i=>i.Count);
+ public static long Held(CharRow row,long item)=>item==0?CharStore.GetGold(row):CharStore.GetInventory(row).Where(i=>i.ItemId==item).Sum(i=>i.Count);
  public static uint Remaining(CharRow row,uint quest) {
   var q=Get(quest);if(q==null)return 1;var required=Required(q);uint mask=0;
   for(int i=0;i<q.Requirements.Length;i+=2)if(Held(row,q.Requirements[i])<required[q.Requirements[i]])mask|=1u<<(i/2);
@@ -41,6 +41,18 @@ public static class QuestCollectionDrops {
  }
 }
 public sealed partial class CharStore {
+ internal (CharRow Row,int Slot) AcceptChalice(CharRow row) {
+  if(!QuestCatalog.CanRequestStory(row,5654) || GetCompletedQuests(row).Contains(5654u))return(null,-1);
+  var bag=GetInventory(row);
+  int slot=-1;
+  if(!bag.Any(i=>i.ItemId==4365 && i.Count>0)){
+   slot=FirstFreeSlot(bag.Select(i=>i.Slot).ToHashSet(),177,232);
+   if(slot<0)return(null,-1);
+   bag.Add((slot,4365,1));
+  }
+  string state=WithAcceptedQuests(WithInventory(row.StateJson,bag),GetAcceptedQuests(row).Append(5654u).Distinct().ToList());
+  return(CommitCharacterState(row,state),slot);
+ }
  public (CharRow Row,List<(int Slot,long Item,long Count)> Updates) GrantQuestCollections(CharRow expected,uint dungeon,int difficulty,uint code,int kind=1,Func<int> draw=null,bool growthActive=false,bool helperActive=false) {
   var updates=new Dictionary<int,(int Slot,long Item,long Count)>();if(expected==null||difficulty<0||difficulty>4)return(null,new());
   var inv=GetInventory(expected);bool changed=false;
@@ -75,6 +87,7 @@ public sealed partial class CharStore {
    updates.AddRange(inv.Where(i=>i.ItemId==DestructionFragment));
   }
   else foreach(var need in QuestCollectionDrops.Required(q)) {
+   if(need.Key==0)continue; // Currency is stored in the wallet, never an inventory slot.
    long remaining=need.Value;
    for(int i=inv.Count-1;i>=0&&remaining>0;i--)if(inv[i].ItemId==need.Key){var item=inv[i];long used=Math.Min(remaining,item.Count);remaining-=used;long left=item.Count-used;inv.RemoveAt(i);if(left>0)inv.Add((item.Slot,item.ItemId,left));updates.Add((item.Slot,left>0?item.ItemId:4294967295L,left));}
    if(remaining>0)return(null,new());
@@ -91,6 +104,11 @@ public sealed partial class CharStore {
   var accepted=GetAcceptedQuests(expected).Where(id=>id!=quest).ToList();var completed=GetCompletedQuests(expected);completed.Add(quest);
   var state=WithCompletedQuests(WithAcceptedQuests(WithInventory(expected.StateJson,inv),accepted),completed);
   if(ExpertJobs.StartType(quest)!=0)state=ExpertJobs.Assign(state,quest);
-  var row=CommitCharacterState(expected,state);return(row,row==null?new():updates);
+  if(QuestCollectionDrops.Required(q).TryGetValue(0,out long price)){
+   if(price<0||price>GetGold(expected))return(null,new());
+   state=WithGold(state,GetGold(expected)-(int)price);
+  }
+  state=ApplyClassQuest(expected,quest,state);
+  var row=state==null?null:CommitCharacterState(expected,state);return(row,row==null?new():updates);
  }
 }

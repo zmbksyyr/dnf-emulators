@@ -15,6 +15,17 @@ public sealed partial class GameServer
         string ackTag, string activeTag, string completedTag, bool refreshJob = false)
     {
         var row = s.Selected;
+        if(ClassQuestRules.Stage(id)!=0)
+        {
+            await ProjectCompletionTicketsAsync(stream,s,[],awakeningCompleted:true,finishedQuest:id,earnedExp:exp);
+            return;
+        }
+        if(ClassQuestRules.Slot(id)!=0)
+        {
+            await SendAsync(stream,s,0,14,Packets.GoldWallet14((uint)CharStore.GetGold(row)),"slot-debit14");
+            await SendAsync(stream,s,0,2,UserInfo637For(s,2),"slot-summary2");
+            await SendSelfActorAsync(stream,s,TownUserInfo549For(s),"slot-details2");
+        }
         bool child = IsActiveStoryStep(s, id);
         Task Completed() => SendAsync(stream,s,0,342,QuestCatalog.Completed(row,s.Town,s.Area),completedTag,compressed:true);
         Task Active() => SendAsync(stream,s,0,561,

@@ -12,6 +12,7 @@ internal static class StoryQuestObjects
     // [passive object] entries. Only accept as many reports as placed per room.
     private static readonly Dictionary<(uint Quest,uint Dungeon,uint Map,uint Code),int> Placements = new()
     {
+        [(13602, 4000, 11211, 37080)] = 1,
         [(3735, 102, 76511, 16111)] = 2,
         [(3735, 102, 76511, 16112)] = 2,
         [(3735, 102, 76512, 16111)] = 5,
@@ -106,6 +107,7 @@ public sealed partial class GameServer
     private async Task<bool> HandleStoryObjectAsync(Stream stream,GameSession s,uint code,byte[] body)
     {
         uint quest=s.SirocoChainQuest;
+        if(s.DungeonId==4000 && s.MapId==11211 && code==37080)quest=13602;
         // Gold Cave 3260 ends on a quest dummy, not an enemy death.
         // Keep it out of Placements: the hunt counts real enemies in earlier rooms.
         if (quest == 3260 && s.DungeonId == 153 && s.MapId == 70107 && code == 69291)
@@ -172,7 +174,7 @@ public sealed partial class GameServer
         // Replaying a quest with saved progress still needs a fresh terminal
         // report. Populated boss rooms continue to use the combat clear path.
         _log.Write($"DIAG story-object quest={quest} map={s.MapId} code={code} remaining={remaining}");
-        if(remaining==0)await TryClearStorySceneAsync(stream,s,quest);
+        if(remaining==0 && quest!=13602)await TryClearStorySceneAsync(stream,s,quest);
         return true;
     }
 

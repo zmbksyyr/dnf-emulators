@@ -7,7 +7,7 @@ public static class AwakeningDialogue {
  public static bool Ready(CharRow row,uint quest){try{return JsonNode.Parse(row.StateJson)?["npc_quest_ready"]?[quest.ToString()]?.GetValue<bool>()==true;}catch{return false;}}
  public static bool HasScroll(CharRow row)=>row!=null&&CharStore.GetInventory(row).Any(i=>i.ItemId==CharStore.EnlightenmentItem&&i.Count>0);
  public static uint Remaining(CharRow row,uint quest)=>quest==6420?(HasScroll(row)?0u:1u)|(Ready(row,quest)?0u:512u):Ready(row,quest)?0u:1u;
- public static bool Eligible(CharRow row,uint quest)=>Handles(quest)&&row!=null&&row.Level>=100&&(CharStore.GetGrowType(row)>>4)==2&&QuestCatalog.CharacterEligible(row,quest)&&CharStore.GetAcceptedQuests(row).Contains(quest)&&!CharStore.GetCompletedQuests(row).Contains(quest)&&CharStore.GetCompletedQuests(row).Contains(quest==6420?12313u:quest-1);
+ public static bool Eligible(CharRow row,uint quest)=>Handles(quest)&&row!=null&&row.Level>=100&&(CharStore.GetGrowType(row)>>4)==2&&QuestCatalog.CharacterEligible(row,quest)&&CharStore.GetAcceptedQuests(row).Contains(quest)&&!CharStore.GetCompletedQuests(row).Contains(quest)&&(CharStore.GetCompletedQuests(row).Contains(quest==6420?12313u:quest-1) || quest==6420 && CharStore.GetCompletedQuests(row).Contains(6413u));
 }
 public sealed partial class CharStore {
  public CharRow MeetAwakeningRoy(CharRow expected,uint quest){

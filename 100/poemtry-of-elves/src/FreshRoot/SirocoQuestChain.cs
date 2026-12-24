@@ -58,6 +58,11 @@ public static class SirocoQuestChain {
    if(layouts.Any(l=>l.Quest==al.Quest))continue;
    layouts.Add(new Layout(al.Quest,al.Dungeon,al.First,al.Boss,al.Target,al.Rooms.Select(r=>new Room(r.Id,r.X,r.Y,false)).ToArray(),al.Maze));
   }
+  // D5100 has one four-room maze, shared by all second-awakening branches.
+  foreach(uint id in ClassQuestRules.SecondFinal)
+   if(!layouts.Any(l=>l.Quest==id))
+    layouts.Add(new Layout(id,5100,95261,95264,95264,
+     [new(95261,0,0,false),new(95262,1,0,false),new(95263,2,0,false),new(95264,3,0,false)],0));
   // D94 maze 0 has two successive drops at the same coordinate.
   int cartel=layouts.FindIndex(l=>l.Quest==3600 && l.Dungeon==94);
   if(cartel>=0 && !layouts[cartel].Rooms.Any(r=>r.Id==37055)){

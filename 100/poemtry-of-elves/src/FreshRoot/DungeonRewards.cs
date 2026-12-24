@@ -19,6 +19,11 @@ public static partial class DungeonRewards {
 }
 public sealed partial class CharStore {
  public CharRow GrantDungeonLoot(CharRow expected,string key,List<(long Item,long Count)> rewards,int gold=0,int goldCost=0,uint groundQuality=0){
+  var planned=PlanDungeonLoot(expected,key,rewards,gold,goldCost,groundQuality);
+  if(planned==null || ReferenceEquals(planned,expected))return planned;
+  return CommitCharacterState(expected,planned.StateJson);
+ }
+ internal static CharRow PlanDungeonLoot(CharRow expected,string key,List<(long Item,long Count)> rewards,int gold=0,int goldCost=0,uint groundQuality=0){
   var state=JsonNode.Parse(expected.StateJson)!.AsObject();var receipts=state["dungeon_reward_receipts"]?.DeepClone() as JsonObject??new JsonObject();if(receipts.ContainsKey(key))return expected;
   if(gold<0 || goldCost<0 || GetGold(expected)<goldCost || (long)GetGold(expected)+gold-goldCost>int.MaxValue)return null;
   var craft=GetCraftState(expected);bool rolled=false;
@@ -43,6 +48,6 @@ public sealed partial class CharStore {
    if(state["raid_pending"] is not JsonObject pending || !pending.Remove(key))return null;
    if(pending.Count==0)state.Remove("raid_pending");
   }
-  receipts[key]=true;state["dungeon_reward_receipts"]=receipts;return CommitCharacterState(expected,state.ToJsonString());
+  receipts[key]=true;state["dungeon_reward_receipts"]=receipts;return expected with {StateJson=state.ToJsonString()};
  }
 }

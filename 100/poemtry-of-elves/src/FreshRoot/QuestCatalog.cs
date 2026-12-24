@@ -12,7 +12,14 @@ public static partial class QuestCatalog
     private static Lazy<Quest[]> Quests=new Lazy<Quest[]>(BuildMergedQuests,true);
     public static void ResetForTests() => Quests=new Lazy<Quest[]>(BuildMergedQuests,true);
     private static Quest[] BuildMergedQuests(){
-        var main=LoadMainCatalog();
+        var main=LoadMainCatalog().Select(q=>q.Id switch {
+            6067 => q with {Min=95,Previous=[6066],Chain=0},
+            8683 => q with {Excluded=[8643]},
+            13200 => q with {Excluded=[2943,12830]},
+            6413 => q with {Excluded=[12313]},
+            12313 => q with {Excluded=[6413]},
+            _=>q
+        }).ToArray();
         // DIAG blade-song-quests: 合并刃影专属任务目录（blade-quest-catalog.json，
         // 12450-12461 剧情链 + 12443-12446 指引；12486-12497 无原文不进目录）。
         // 主目录已有的 ID 以主目录为准，不覆盖。
@@ -195,7 +202,7 @@ public static partial class QuestCatalog
     // Event quests actually implemented by a server system. Every other PVF
     // event quest is an old unopened activity; its client-side reward panel is
     // empty, so keep it out of the quest manual until an event is implemented.
-    private static readonly HashSet<uint> ActiveEventQuests = [8884u,8885u,8886u,8891u,8892u,8893u,8895u,8896u,SeriaDailyQuest.QuestId, 9758u, 9759u]; // 8895/8896：成长支援教官/司令部任务（解锁活动NPC进入）
+    private static readonly HashSet<uint> ActiveEventQuests = [20737u,20738u,20743u,8884u,8885u,8886u,8891u,8892u,8893u,8895u,8896u,SeriaDailyQuest.QuestId, 9758u, 9759u]; // 8895/8896：成长支援教官/司令部任务（解锁活动NPC进入）
     private static bool IsUnopenedEventQuest(uint id, bool eventPath, bool eventTag, HashSet<uint> accepted)
         => (eventPath || eventTag) && !ActiveEventQuests.Contains(id) && !accepted.Contains(id);
     private static bool IsUnopenedEventQuest(uint id)
@@ -209,6 +216,9 @@ public static partial class QuestCatalog
     // any complete group qualifies, but every quest within that group is required.
     private static bool PrerequisitesMet(Quest q, HashSet<uint> complete, uint? finished = null)
     {
+        // Legacy upper awakening and the current scroll are alternate paths.
+        if(q.Id==6420) return finished.HasValue ? (finished.Value is 6413 or 12313) && complete.Contains(finished.Value)
+            : complete.Contains(6413u) || complete.Contains(12313u);
         // 2679 has two separate [pre required quest] blocks in V34.
         if(q.Id==2679)return finished.HasValue?finished.Value is 2674 or 2678 && complete.Contains(finished.Value)
             : complete.Contains(2674u) || complete.Contains(2678u);
@@ -233,6 +243,7 @@ public static partial class QuestCatalog
         return Array.AsReadOnly(Quests.Value.Where(q=>
             (EpicQuests.ParentOf(q.Id)==0 || accepted.Contains(EpicQuests.ParentOf(q.Id)))
             && !IsRetired(q.Id)
+            && !(q.Id==12313 && accepted.Contains(6413u) || q.Id==6413 && accepted.Contains(12313u))
             && (!CharStore.BookIds.Contains(q.Id) || accepted.Contains(q.Id) || books.Contains(q.Id))
             && TitleAchievements.MayOffer(q.Id,history)
             && (!TitleAchievements.Handles(q.Id) || row.Level>=q.Min && row.Level<=q.Max)
@@ -246,15 +257,15 @@ public static partial class QuestCatalog
     public static bool CanRequestStory(CharRow row, uint id)
     {
         var active = CharStore.GetAcceptedQuests(row);
-        if (IsRetired(id) || !FactionQuests.Visible(row,id)) return false;
+        if (!Exists(id) || IsRetired(id) || !FactionQuests.Visible(row,id)) return false;
         if (TitleAchievements.Handles(id)) return Available(row).Contains(id);
         if (active.Contains(id)) return true;
         if(CharStore.BookIds.Contains(id))return Available(row).Contains(id);
         if (id is >=8737 and <=8743) return active.Contains(8736u) && Available(row).Contains(id);
         if (id==8736) return Available(row).Contains(id);
-        if (QuestSeries.Catalog.TryGetValue(id,out var series) && series.Mode!="existing" && EpicQuests.ParentOf(id)==0)
+        if (QuestSeries.Catalog.ContainsKey(id) || Quests.Value.Any(q=>q.Id==id && q.Chain is 2 or 3 or 4))
             return Available(row).Contains(id);
-        if (id is >=8891 and <=8893 || SeasonCatalog.ProofQuest(id) || id is >=8884 and <=8885 or >=12211 and <=12217 or >=6062 and <=6065) return Available(row).Contains(id);
+        if (id is >=8891 and <=8893 or 8895 or 8896 or 9758 or 9759 or >=8884 and <=8886 or >=12211 and <=12217 or >=6062 and <=6065 || SeasonCatalog.ProofQuest(id)) return Available(row).Contains(id);
         if (IsUnopenedEventQuest(id)) return false;
         uint parent = EpicQuests.ParentOf(id);
         if (parent != 0 && Quests.Value.Any(q=>q.Id==parent && q.Grade=="`[epic]`"))

@@ -25,7 +25,10 @@ public static partial class GiftCatalog
     public sealed record Plan(ushort Slot,long Source,List<(int Slot,long ItemId,long Count)> Inventory,
         List<(int Slot,long ItemId,int Period,long PurchasedAt,long Count,int Ability)> Avatars,
         List<Reward> Rewards,List<int> NewAvatarSlots)
-    { public List<PetItem> Pets {get;init;} = new(); public uint OpenCount {get;init;}=1; public Dictionary<int,string> InitialSockets {get;init;} = new(); public List<(long Item,long Count)> Medals {get;init;} = new(); public Dictionary<int,CharStore.CraftState> Craft {get;init;} = new(); public List<CharStore.TalismanItem> Talismans {get;init;} = new(); }
+    {
+        public int GoldDelta {get;init;}
+        public List<long> DeferredItems {get;init;}=new();
+        public List<PetItem> Pets {get;init;} = new(); public uint OpenCount {get;init;}=1; public Dictionary<int,string> InitialSockets {get;init;} = new(); public List<(long Item,long Count)> Medals {get;init;} = new(); public Dictionary<int,CharStore.CraftState> Craft {get;init;} = new(); public List<CharStore.TalismanItem> Talismans {get;init;} = new(); }
     // 110 规则：礼盒时装的创建模型为 4 时自带 [avatar type select] 第 4 行预开孔。
     private static string AvatarInitialSocketHex(Reward reward)
     {
@@ -75,7 +78,7 @@ public static partial class GiftCatalog
         return declared;
     }
     internal static bool RetiredEventItem(long item) => item is 490016725 or 490021624;
-    public static bool Contains(long id)=>Definitions.Value.ContainsKey(id);
+    public static bool Contains(long id)=>Definition(id,out _);
     // 满级邮件发放的礼盒：免费开启，忽略 PVF 的 [need material] 材料要求。
     private static readonly HashSet<long> IssuedFreeBoxes=new(){CharStore.HighestWeaponBox,CharStore.HighestArmorBoxCloth,CharStore.HighestArmorBoxLeather,CharStore.HighestArmorBoxLight,CharStore.HighestArmorBoxHeavy,CharStore.HighestArmorBoxPlate,CharStore.HighestAccessoryBox,CharStore.HighestSpecialBox};
     public static Plan Build(CharRow row,byte[] body,ushort opcode,long now)
@@ -84,15 +87,19 @@ public static partial class GiftCatalog
         uint count=BitConverter.ToUInt32(body,2);
         if(count is <1 or >100)throw new InvalidDataException("Gift batch count must be between one and one hundred");
         if(count==1)return BuildOne(row,body,opcode,now);
+        long source=CharStore.GetInventory(row).FirstOrDefault(x=>x.Slot==BitConverter.ToUInt16(body)).ItemId;
+        if(IsJar(source)||IsFixedUse(source)||source is 10307159 or 10309136 or 10309139 or 10309141)
+            throw new InvalidDataException("Open these items one at a time");
         var single=(byte[])body.Clone();BitConverter.GetBytes(1u).CopyTo(single,2);
-        Plan final=null;var rewards=new List<Reward>();var slots=new List<int>();var initialSockets=new Dictionary<int,string>();var medals=new List<(long Item,long Count)>();
+        var batchCraft=new Dictionary<int,CharStore.CraftState>();Plan final=null;var rewards=new List<Reward>();var slots=new List<int>();var initialSockets=new Dictionary<int,string>();var medals=new List<(long Item,long Count)>();
         for(int i=0;i<count;i++){
             final=BuildOne(row,single,opcode,now);rewards.AddRange(final.Rewards);slots.AddRange(final.NewAvatarSlots);medals.AddRange(final.Medals);
+            foreach(var kv in final.Craft)batchCraft[kv.Key]=kv.Value;
             foreach(var kv in final.InitialSockets)initialSockets[kv.Key]=kv.Value;
             if(rewards.Count>4096)throw new InvalidDataException("Gift batch contains too many rewards");
             row=CharStore.PreviewGift(row,final);
         }
-        return final with{Rewards=rewards,NewAvatarSlots=slots,OpenCount=count,InitialSockets=initialSockets,Medals=medals};
+        return final with{Craft=batchCraft,Rewards=rewards,NewAvatarSlots=slots,OpenCount=count,InitialSockets=initialSockets,Medals=medals};
     }
     private static Plan BuildOne(CharRow row,byte[] body,ushort opcode,long now)
     {
@@ -101,13 +108,18 @@ public static partial class GiftCatalog
         var inventory=CharStore.GetInventory(row).ToList();
         var source=inventory.SingleOrDefault(i=>i.Slot==slot);
         bool outfit=AeternaCN.OutfitBox(source.ItemId);
-        if(source.ItemId<=0 || source.Count<1 || !Definitions.Value.TryGetValue(source.ItemId,out var text) && !outfit)
+        if(source.ItemId<=0 || source.Count<1 || !Definition(source.ItemId,out var text) && !outfit)
             throw new InvalidDataException("No gift definition for the item in this slot");
         // [set disjoint instance type] 只是成长型圣物礼盒的语义标记（所产装备为互斥实例：
         // 不可分解/合成，装备脚本自身已带 [impossible contents] disjoint 与 [usable period] 30）；
         // [set epic exchange instance type] 同样只是给产出的史诗装备打"可/不可用于黑暗灵魂转换器"
         // 的语义标记，装备携带的字段由脚本自身决定。两者都不影响服务端开盒与发奖，不再拒绝。
         if(outfit)text="";
+        if(opcode is 27 or 44 && !IsJar(source.ItemId)&&!IsFixedUse(source.ItemId))
+            throw new InvalidDataException("Wrong consumable type");
+        if(CharStore.IsLockedForOpening(row,slot))throw new InvalidDataException("Source item is locked");
+        int goldDelta=0;
+        var deferred=new List<long>();
         foreach(var policy in new[]{"usable date","enable period","usable count","use limit","set ban transport stone"})
             if(!(policy=="set ban transport stone" && RestrictedChoiceBox(source.ItemId)) && Regex.IsMatch(text,@"(?m)^\["+Regex.Escape(policy)+@"\]"))
                 throw new InvalidDataException("Gift requires an unavailable source policy: "+policy);
@@ -118,14 +130,10 @@ public static partial class GiftCatalog
         // 满级邮件发放的最高天礼盒（CharStore.Level100Mail）是服务端自己发出的，
         // 其 PVF 材料要求（诺斯匹斯的文书 10313056 ×400）属于官服的兑换途径，
         // 若照常校验，免费的礼盒会全部被拒，且客户端只会提示“物品栏空间不足”。
-        // NPC 商店在售商品的 [need material] 是购买价格（如圣者金币 490709560 / 世界树果实 490710872），
-        // 开盒时不能再次扣除；否则商店礼盒（如梦想白金徽章礼盒 490710903）会被二次收费而无法开启。
-        long[] need=source.ItemId==490022823||Stella21.Items.Any(x=>x.Id==source.ItemId)||SeasonCatalog.Purchased(source.ItemId)||IssuedFreeBoxes.Contains(source.ItemId)||NpcShopCatalog.Current.IsShopGood(source.ItemId)||Section(text,"need material").Length==0?Array.Empty<long>():Numbers(Section(text,"need material"));
-        // Seria shop 15 already charges these boxes in BuyNpcShop. Do not
-        // waive unrelated recipe inputs or the actual cost of non-shop gifts.
-        if(source.ItemId is >=490711078 and <=490711080 && need.Length==2 &&
-           NpcShopCatalog.Current.Find(2,15,source.ItemId) is {Stackable:true} shop &&
-           shop.Materials.SequenceEqual(need)) need=[];
+        long[] need=source.ItemId==490022823||Stella21.Items.Any(x=>x.Id==source.ItemId)||SeasonCatalog.Purchased(source.ItemId)||IssuedFreeBoxes.Contains(source.ItemId)||Section(text,"need material").Length==0?Array.Empty<long>():Numbers(Section(text,"need material"));
+        // NPC purchases already consumed this exact item price. Never waive unrelated recipe inputs.
+        if(need.Length>0 && (NpcShopCatalog.Current.MatchesMaterialPrice(source.ItemId,need) ||
+            IsIssuedReward(row,source.ItemId,need))) need=[];
         // The spring package supplies two boxes and two cubes. Older builds spent both
         // cubes on the first box. Still require and consume one actual box per selection.
         if(source.ItemId==490710478 && need is [490710480,2])
@@ -140,34 +148,47 @@ public static partial class GiftCatalog
         {
             if(opcode==510 || body.Length!=46 || BitConverter.ToUInt32(body,2)!=1 || body[44]!=0 || body[45]!=0)
                 throw new InvalidDataException("Invalid outfit request");
-            var set=AeternaCN.Outfits.SingleOrDefault(x=>x.Box==source.ItemId && x.Choice==body[7]);
+            // Client builds encode the outfit variant in either category or colour.
+            if(body[6]!=0&&body[7]!=0)throw new InvalidDataException("Invalid outfit group");
+            var set=AeternaCN.Outfits.SingleOrDefault(x=>x.Box==source.ItemId && x.Choice==(body[6]|body[7]));
             if(set==null)throw new InvalidDataException("Unknown outfit");
             for(int i=0;i<9;i++)rewards.Add(new(BitConverter.ToUInt32(body,8+i*4),1,"avatar"));
             if(!set.Items.ToHashSet().SetEquals(rewards.Select(x=>(int)x.Item)))throw new InvalidDataException("Wrong outfit");
+        }
+        else if(IsJar(source.ItemId)||IsFixedUse(source.ItemId))
+        {
+            if(opcode==510||body.Length!=6||BitConverter.ToUInt32(body,2)!=1)
+                throw new InvalidDataException("Invalid consumable use");
+            if(Extras.Value.Jars.TryGetValue(source.ItemId,out var jar))goldDelta=ReadJar(row,jar,rewards);
+            else if(source.ItemId==490023114)rewards.Add(new(490022976,2000,"stackable"));
+            else ReadRandom(text,rewards,row);
         }
         else if(opcode==510)
         {
             if(body.Length!=3 || body[2]!=0 || (!type.StartsWith("`[usable cera package]`") && !(type.StartsWith("`[cera package]`") && CashShopCatalog.WeddingJobs.Keys.Any(id=>CashShopCatalog.Offers[id].Item==source.ItemId))))
                 throw new InvalidDataException("Invalid fixed package request");
-            long[] values=Numbers(Section(text,"package data"));
-            if(values.Length==0 || values.Length%2!=0)throw new InvalidDataException("Invalid package data");
-            for(int i=0;i<values.Length;i+=2)rewards.Add(new(values[i],values[i+1],Kind(values[i],"stackable")));
+            ReadFixed(text,rewards,row);
         }
         else
         {
             if(body.Length<6 || BitConverter.ToUInt32(body,2)!=1)throw new InvalidDataException("Gift opens must be one complete transaction");
-            if(type.StartsWith("`[booster selection]`"))
-                ReadSelection(text,body,rewards);
-            else if(type.StartsWith("`[booster]`") || type.StartsWith("`[booster random]`"))
+            text=ChoiceCatalog(source.ItemId,text);
+            if(text.Contains("[booster select category]"))
+                ReadSelection(text,body,rewards,source.ItemId,row);
+            else if(text.Contains("[booster info]") && !type.Contains("cera package"))
             {
                 if(body.Length!=6 && !(body.Length==8 && body[6]==0 && body[7]==0))throw new InvalidDataException("Random gift must not contain client-chosen rewards");
-                ReadRandom(text,rewards);
+                ReadRandom(text,rewards,row);
             }
             else throw new InvalidDataException("Item is not a booster gift");
         }
+        if(goldDelta>0&&CharStore.GetGold(row)>int.MaxValue-goldDelta)throw new InvalidDataException("Gold limit");
+        bool largePack=source.ItemId is 10307159 or 10309136 or 10309139 or 10309141;
+        if(largePack && row.StateJson.Contains("pending_box_items"))
+            throw new InvalidDataException("Collect pending items first");
         rewards.RemoveAll(r=>RetiredEventItem(r.Item));
         for(int i=0;i<rewards.Count;i++){var mapped=ExpansionCatalog.UsableGrantVariant(rewards[i].Item);if(mapped!=rewards[i].Item)rewards[i]=rewards[i] with{Item=mapped};}
-        if(rewards.Count==0 || rewards.Count>4096 || rewards.Any(r=>r.Item<=0 || r.Item>=uint.MaxValue || r.Count<1 || r.Count>int.MaxValue))
+        if(rewards.Count==0 || rewards.Count>4096 || rewards.Any(r=>(r.Item<=0 && r.Kind!="gold") || r.Item>=uint.MaxValue || r.Count<1 || r.Count>int.MaxValue))
             throw new InvalidDataException("Invalid gift reward identity or count");
         // Plan every row first. Failure leaves both the source and all rewards untouched.
         if(outfit)inventory=CharStore.PlanExpeditionOutfit(row,slot,source.ItemId,rewards);
@@ -179,7 +200,7 @@ public static partial class GiftCatalog
         for(int i=0;i<need.Length;i+=2)
         {
             long left=need[i+1];
-            foreach(var material in inventory.Where(x=>x.ItemId==need[i]).OrderBy(x=>x.Slot).ToList())
+            foreach(var material in inventory.Where(x=>x.ItemId==need[i]&&!CharStore.IsLockedForOpening(row,x.Slot)).OrderBy(x=>x.Slot).ToList())
             {
                 if(left<=0)break;
                 int take=(int)Math.Min(left,material.Count);
@@ -203,7 +224,7 @@ public static partial class GiftCatalog
                     throw new InvalidDataException("Invalid epic piece selection");
                 continue;
             }
-                        if(reward.Kind=="premium" || reward.Item==CharStore.HappyTokenItem)continue;
+                        if(reward.Kind is "gold" or "premium" || reward.Item==CharStore.HappyTokenItem)continue;
                         if(reward.Kind is "talisman" or "rune")
                         {
                             // 护石进护石栏 0..79（随机 3 个 1..5 符文气息孔），符文进 80..319。
@@ -303,99 +324,26 @@ public static partial class GiftCatalog
                         var range=equipment?(Start:9,End:64):reward.Kind=="emblem"?(Start:289,End:344):CharStore.CategoryRange(reward.Item);
                         if(CharStore.IsRune(reward.Item)||CharStore.IsTalisman(reward.Item))throw new InvalidDataException("Unsupported gift reward container");
                         var used=inventory.Select(i=>i.Slot).ToHashSet();
-                        int free=CharStore.FirstFreeSlot(used,range.Start,range.End);
+                        int last=largePack||IsJar(source.ItemId)
+                            ? Math.Min(range.End,range.Start+23+CharStore.GetExpansionExtraSlots(row)):range.End;
+                        int free=CharStore.FirstFreeSlot(used,range.Start,last);
+                        if(free<0 && largePack){
+                            // These four fixed packs contain 57-65 distinct items for a 56-slot tab.
+                            if(deferred.Count>=64||reward.Count!=1)
+                                throw new InvalidDataException("Main inventory is full");
+                            deferred.Add(reward.Item);
+                            continue;
+                        }
                         if(free<0)throw new InvalidDataException("Main inventory is full");
                         inventory.Add((free,reward.Item,equipment?1:reward.Count));
-                        if(equipment && reward.Upgrade>0)
-                            craftAdds[free]=new CharStore.CraftState(reward.Item,Upgrade:reward.Upgrade);
+                        if(equipment && (reward.Upgrade>0||reward.Separate>0))
+                            craftAdds[free]=new CharStore.CraftState(reward.Item,Upgrade:reward.Upgrade,Forge:reward.Separate);
                     }
                 }
             }
         }
-        return new(slot,source.ItemId,inventory,avatars,rewards,added){Pets=pets,InitialSockets=initialSockets,Medals=medalGrants,Craft=craftAdds,Talismans=talismans};
-    }
-    private static void ReadSelection(string text,byte[] body,List<Reward> rewards)
-    {
-        if(body.Length<14 || body.Length>2305 || body[^1]!=0)throw new InvalidDataException("Incomplete gift selection");
-        var categories=Regex.Matches(text,@"(?ms)^\[booster select category\]\s*(.*?)^\[/booster select category\]");
-        string chosen=null;
-        foreach(Match block in categories)
-        {
-            var header=Regex.Match(block.Groups[1].Value,@"^\s*(\d+)\s+(\d+)\s+");
-            if(header.Success && int.Parse(header.Groups[1].Value)==body[6] && int.Parse(header.Groups[2].Value)==body[7])
-            {if(chosen!=null)throw new InvalidDataException("Ambiguous gift category");chosen=block.Groups[1].Value[header.Length..];}
-        }
-        if(chosen==null)throw new InvalidDataException("Gift category or color is not in the resource");
-        // 成长型圣物/史诗武器礼盒在分类块内附带单行强化与锻造等级：
-        //   [booster equipment upgrade] 10   产出装备强化 +10
-        //   [booster equipment separate] 5   产出装备锻造 +5
-        int upgradeLevel=0,separateLevel=0;
-        { var m=Regex.Match(chosen,@"(?m)^\[booster equipment upgrade\][ \t]*\r?\n[ \t]*(\d+)"); if(m.Success)upgradeLevel=int.Parse(m.Groups[1].Value); }
-        { var m=Regex.Match(chosen,@"(?m)^\[booster equipment separate\][ \t]*\r?\n[ \t]*(\d+)"); if(m.Success)separateLevel=int.Parse(m.Groups[1].Value); }
-        var products=new List<Reward>();
-        foreach(Match block in Regex.Matches(chosen,@"(?ms)^\[([^/\]\r\n]+)\]\s*(.*?)^\[/\1\]"))
-        {
-            string kind=block.Groups[1].Value;
-            if(kind is not ("avatar" or "equipment" or "stackable" or "etc" or "creature" or "emblem"))
-                throw new InvalidDataException("Unsupported gift category field: "+kind);
-            long[] values=Numbers(block.Groups[2].Value);int width=kind=="avatar"?4:2;
-            if(values.Length==0 || values.Length%width!=0)throw new InvalidDataException("Malformed gift reward tuple");
-            for(int i=0;i<values.Length;i+=width)
-            {
-                if(kind=="avatar" && values[i+3]!=0)throw new InvalidDataException("Unsupported avatar resource period");
-                products.Add(new(values[i],values[i+1],Kind(values[i],kind),kind=="avatar"?(int)values[i+2]:3,
-                    Upgrade:kind=="equipment"?upgradeLevel:0,Separate:kind=="equipment"?separateLevel:0));
-            }
-        }
-        // Reject modifiers rather than silently issuing an incorrectly configured item.
-        string stripped=Regex.Replace(chosen,@"(?m)^\[booster equipment (?:upgrade|separate)\][ \t]*\r?\n[ \t]*\d+[ \t]*\r?$","");
-        string remainder=Regex.Replace(stripped,@"(?ms)^\[([^/\]\r\n]+)\]\s*(.*?)^\[/\1\]","").Trim();
-        if(remainder.Length!=0 || products.Count==0)throw new InvalidDataException("Gift has unsupported category modifiers");
-        int selection=int.Parse(Section(text,"booster selection num"));int count=selection==0?products.Count:selection;
-        if(count<1 || count>255)throw new InvalidDataException("Invalid gift selection count");
-        int attrOffset=8+4*count;
-        if(attrOffset>=body.Length || body.Length!=10+4*count+5*body[attrOffset])throw new InvalidDataException("Gift choices do not match the resource count");
-        var ids=Enumerable.Range(0,count).Select(i=>(long)BitConverter.ToUInt32(body,8+4*i)).ToArray();
-        if(ids.Distinct().Count()!=ids.Length || ids.Any(id=>products.All(p=>p.Item!=id)) || (selection==0&&!ids.ToHashSet().SetEquals(products.Select(p=>p.Item))))
-            throw new InvalidDataException("Client selected a reward outside this gift");
-        var abilities=new Dictionary<long,int>();
-        for(int i=0;i<body[attrOffset];i++)
-        {
-            int pos=attrOffset+1+5*i;long id=BitConverter.ToUInt32(body,pos);int ability=body[pos+4];
-            if(!ids.Contains(id) || ability==255 || !abilities.TryAdd(id,ability) || products.Single(p=>p.Item==id).Kind!="avatar")
-                throw new InvalidDataException("Invalid gift avatar option");
-        }
-        foreach(long id in ids)rewards.Add(products.Single(p=>p.Item==id) with {Ability=abilities.GetValueOrDefault(id)});
-    }
-    private static void ReadRandom(string text,List<Reward> rewards)
-    {
-        var region=Regex.Match(text,@"(?ms)^\[booster info\]\s*(.*?)^\[/booster info\]");
-        if(!region.Success)throw new InvalidDataException("Missing random gift pools");
-        string content=region.Groups[1].Value;
-        var blocks=Regex.Matches(content,@"(?ms)^\[([^/\]\r\n]+)\]\s*(.*?)^\[/\1\]");
-        if(Regex.Replace(content,@"(?ms)^\[([^/\]\r\n]+)\]\s*(.*?)^\[/\1\]","").Trim().Length!=0)
-            throw new InvalidDataException("Unsupported random gift pool modifier");
-        foreach(Match pool in blocks)
-        {
-            string kind=pool.Groups[1].Value;
-            if(kind is not ("etc" or "equipment" or "stackable" or "emblem" or "booster" or "avatar" or "creature" or "cera"))
-                throw new InvalidDataException("Unsupported conditional random gift pool: "+kind);
-            long[] values=Numbers(pool.Groups[2].Value);int width=kind=="avatar"?5:3;
-            if(values.Length<1 || values[0]<1 || values[0]>255 || (values.Length-1)%width!=0)throw new InvalidDataException("Invalid random gift pool shape");
-            long total=0;
-            for(int i=1;i<values.Length;i+=width){if(values[i+1]<0)throw new InvalidDataException("Negative gift probability");total=checked(total+values[i+1]);}
-            if(total<=0 || total>int.MaxValue)throw new InvalidDataException("Invalid gift total probability");
-            for(int draw=0;draw<values[0];draw++)
-            {
-                int ticket=RandomNumberGenerator.GetInt32((int)total);long cumulative=0;
-                for(int i=1;i<values.Length;i+=width)
-                {
-                    cumulative+=values[i+1];if(ticket>=cumulative)continue;
-                    if(kind=="avatar" && (values[i+3]!=0 || values[i+4]<0 || values[i+4]>=255))throw new InvalidDataException("Unsupported random avatar period/ability");
-                    rewards.Add(new(values[i],values[i+2],kind=="cera"?(values[i]==1?"coin":PremiumContracts.Rules.ContainsKey(values[i])?"premium":Kind(values[i],"stackable")):Kind(values[i],kind),3,kind=="avatar"?(int)values[i+4]:0));break;
-                }
-            }
-        }
+        if(largePack&&deferred.Count==rewards.Count)throw new InvalidDataException("Main inventory is full");
+        return new(slot,source.ItemId,inventory,avatars,rewards,added){GoldDelta=goldDelta,DeferredItems=deferred,Pets=pets,InitialSockets=initialSockets,Medals=medalGrants,Craft=craftAdds,Talismans=talismans};
     }
     // 护石随机符文气息：从 1..5 取三个不重复（与 CharStore.TalismanBoxes 的洗牌法一致）。
     private static byte[] RandomTalismanCamps()

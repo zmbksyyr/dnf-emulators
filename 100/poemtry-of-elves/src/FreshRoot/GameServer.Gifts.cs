@@ -9,7 +9,8 @@ public sealed partial class GameServer
 {
     private async Task OpenGiftAsync(Stream stream, GameSession s, byte[] body, ushort opcode)
     {
-        if (await TryOpenExpansionBoosterAsync(stream, s, body, opcode)) return;
+        if (opcode is not (27 or 44) && await TryOpenExpansionBoosterAsync(stream, s, body, opcode)) return;
+        var before=s.Selected;
         GiftCatalog.Plan plan;
         var previous=s.Selected==null?new System.Collections.Generic.List<(int Slot,long ItemId,long Count)>():CharStore.GetInventory(s.Selected);
         try
@@ -17,11 +18,13 @@ public sealed partial class GameServer
             if(s.Selected==null || s.Account==null || s.Selected.AccountId!=s.Account)
                 throw new InvalidDataException("Gift has no authenticated character owner");
             plan=GiftCatalog.Build(s.Selected,body,opcode,DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+            if((GiftCatalog.IsJar(plan.Source)||GiftCatalog.IsFixedUse(plan.Source))&&(!CurrentPlayer(s)||s.Phase!="Town"))
+                throw new InvalidDataException("Use in town");
         }
         catch(Exception ex) when(ex is InvalidDataException or ArgumentException or OverflowException or FormatException or InvalidOperationException)
         {
             _log.Write($"DIAG gift-open-rejected op={opcode} account={s.Account} char={s.Selected?.Id} slot={(body.Length>=2?System.BitConverter.ToUInt16(body,0):-1)} length={body.Length} payload={System.Convert.ToHexString(body)} reason={ex.Message}");
-            await SendAsync(stream,s,1,opcode,Packets.CeraPackageFailed510(4),"gift-open-rejected");
+            await SendAsync(stream,s,1,opcode,opcode is 27 or 44?Packets.Fail(20):Packets.CeraPackageFailed510(4),"gift-open-rejected");
             return;
         }
         if((plan.Source==Stella21.Box||plan.Source==490022823||Stella21.Items.Any(x=>x.Id==plan.Source))&&
@@ -38,7 +41,7 @@ public sealed partial class GameServer
         CharRow updated=_store.CommitGift(s.Selected,plan);
         if(updated==null)
         {
-            await SendAsync(stream,s,1,opcode,Packets.CeraPackageFailed510(4),"gift-open-persist-failed");
+            await SendAsync(stream,s,1,opcode,opcode is 27 or 44?Packets.Fail(20):Packets.CeraPackageFailed510(4),"gift-open-persist-failed");
             return;
         }
         s.Selected=updated;
@@ -52,7 +55,15 @@ public sealed partial class GameServer
         }
         // Publish the committed compass rows before the result window is built.
         if(plan.Rewards.Any(r=>JadeInventory.IsCompass(r.Item)))await SendCompassesAsync(stream,s);
-        await SendAsync(stream,s,1,opcode,opcode==510?Packets.CeraPackageOpened510(plan.Slot):GiftCatalog.Opened(plan),"gift-open-ack");
+        byte[] ack=opcode switch {
+            27=>JarReply(before,updated,plan),
+            44=>new byte[]{1}.Concat(BitConverter.GetBytes(plan.Slot)).Concat(new byte[5]).Concat(BitConverter.GetBytes((uint)plan.Source)).ToArray(),
+            510=>Packets.CeraPackageOpened510(plan.Slot),
+            _=>GiftCatalog.Opened(plan)
+        };
+        await SendAsync(stream,s,1,opcode,ack,"gift-open-ack");
+        if(plan.GoldDelta!=0)await SendAsync(stream,s,0,14,Packets.GoldWallet14((uint)CharStore.GetGold(updated)),"jar-gold14");
+        if(plan.DeferredItems.Count>0)await SendAsync(stream,s,0,488,CrystalNotice488($"有{plan.DeferredItems.Count}件道具暂存，清理背包后重新选择角色即可领取。"),"gift-delivery");
         if(plan.Rewards.Any(r=>r.Item==CharStore.HappyTokenItem))
             await SendAsync(stream,s,0,53,Wallet53(s,_store.GetCera(updated)),"gift-happy-wallet53");
         // Publish only changed slots: an unrelated quickbar item must not be re-announced.
