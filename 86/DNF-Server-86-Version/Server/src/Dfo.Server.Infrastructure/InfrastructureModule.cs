@@ -124,6 +124,8 @@ public sealed class InfrastructureModule : IServerModule
         services.TryAddSingleton<IMailItemDefinitionSource, PvfMailItemDefinitionSource>();
         services.TryAddSingleton<Dfo.Server.Abstractions.Auction.IAuctionItemDefinitionSource, PvfAuctionItemDefinitionSource>();
         services.TryAddSingleton<Dfo.Server.Abstractions.Content.ILimitedCubeDefinitionSource, PvfLimitedCubeDefinitionSource>();
+        services.TryAddSingleton<Dfo.Server.Abstractions.Content.IEquipmentEffectRuneDefinitionSource, PvfEquipmentEffectRuneDefinitionSource>();
+        services.TryAddSingleton<Dfo.Server.Abstractions.Content.ITitleChangeDefinitionSource, PvfTitleChangeDefinitionSource>();
         services.TryAddSingleton<IInventoryExpansionDefinitionSource, PvfInventoryExpansionDefinitionSource>();
         services.TryAddSingleton<ICargoItemDefinitionSource, PvfCargoItemDefinitionSource>();
         services.TryAddSingleton<ICargoTransportStoneDefinitionSource, PvfCargoTransportStoneDefinitionSource>();
@@ -301,6 +303,8 @@ public sealed class InfrastructureModule : IServerModule
         .AddContentWarmup<IInventoryExpansionDefinitionSource>()
         .AddContentWarmup<IItemCatalogSource>()
         .AddContentWarmup<Dfo.Server.Abstractions.Content.ILimitedCubeDefinitionSource>()
+        .AddContentWarmup<Dfo.Server.Abstractions.Content.IEquipmentEffectRuneDefinitionSource>()
+        .AddContentWarmup<Dfo.Server.Abstractions.Content.ITitleChangeDefinitionSource>()
         .AddContentWarmup<IEquipmentCompoundDefinitionSource>()
         .AddContentWarmup<IEquipmentSynthesizerDefinitionSource>()
         .AddContentWarmup<IAvatarConversionDefinitionSource>()

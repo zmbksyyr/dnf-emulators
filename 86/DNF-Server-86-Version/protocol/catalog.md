@@ -1,5 +1,24 @@
 # 协议清单
 
+## 劳动节称号变更（#151，2026-12-24）
+
+**ClientStatic / ContentStatic / CurrentImplementation / ClientVerified（总体实机反馈）**。核对 PVF `0.4.2` 与 A21 反汇编确认两条独立路径：
+- 2016 劳动节称号随机变更券（`490700080`）声明 `[limited cube]` 走 [CMD `0x0152`](game/client-to-server/0x0152.md#a21-回包与-2016-劳动节称号券补证1512026-12-23clientstatic--currentimplementation)（目标 `400330076..400330078`，耗 `3037 × 10`，权重 `4750/4750/500`）。按 A21 `RVA 0x00D1F4C0` 补齐 12 字节成功体（加入 `u32 ResultSlotIndex`），装备目标改为原位换模板以保留 `ItemUid`、宝珠和交易状态。
+- 2015 劳动节哥特称号绣线（`10005036`/`10007724`/`10007725`）来自 `etc/aradtitlechange_main.etc` 与 `sub.etc`，走 [CMD `0x03B0`](game/client-to-server/0x03B0.md#a21-逆向与当前实现1512026-12-23clientstatic--currentimplementation)（4 字节请求 `u16 SourceSlot + u16 TargetSlot`，10 字节成功体 `01 + u8 IsSuccessBranch + u32 ResultItemId + u32 SourceItemId`）。已实现完整协议切片、规则/领域服务与重放保护。
+- 2026-12-24 用户在隔离服 A21 `Client-151`、`Title151`、`0.4.2` PVF、候选 `b52addb` 验收反馈「符合预期」（总体反馈，无单列逐项实测或新增抓包）。[任务契约](../Document/tasks/bug-043-151/TaskContract.md)
+
+## 武器特效符文（#150，2026-12-24）
+
+**ClientStatic / ContentStatic / CurrentImplementation / ClientVerified（局部）**。[CMD `0x039F`](game/client-to-server/0x039F.md#a21-静态逆向与服务端实现1502026-12-23)（`ADD_EQUIPMENT_EFFECT`）静态确认请求 22 字节（偏移 0..13 为客户端未初始化栈字节，偏移 14 `i32` 目标武器主背包槽，偏移 18 `i32` 符文主背包槽）；成功应答 17 字节（`u8 1 + i32 0 + i32 targetItemId + u32 effectId + i32 targetSlot`）并前置两条 `NOTI 0x000E` 刷新符文与武器槽，失败回 2 字节 `[0x00, errorCode]` 且不扣物。支持 PVF `2682369`（桃花，特效 1）与 `2682371`（解除，特效 0）；武器黄金蜜蜡封装与升级模板变更时清空 `Rune`。2026-12-24 用户在 A21 `Client-150B`（`Rune86`，0.4.2 PVF）确认客户端识别符文并显示特效符合预期；其余解除、拒绝与清空边界由隔离自动化/线测覆盖。见[任务契约](../Document/tasks/bug-043-150/TaskContract.md)。
+
+## 个人仓库存取（#197，2026-12-23）
+
+**CurrentImplementation / ClientVerified**。[CMD `0x0013`](game/client-to-server/0x0013.md#个人仓库与背包装备栏的明确空格移动197) 确认普通背包装备栏与个人仓库之间未锁单件装备移入指定空格后，只回正常成功 ACK。需纠偏的分支继续发送快照。用户使用 A21 在满载角色上确认存入和取出符合预期。
+
+## 邮箱打开顺序（#152）
+
+**CurrentImplementation / ClientVerified**。成功打开先交付完整的 [NOTI `0x0061`](game/server-to-client/NOTI-0x0061.md)，再交付 [CMD `0x0060` 成功 ACK](game/client-to-server/0x0060.md#邮箱打开顺序152)。2026-12-23 用户通过 A21 首次打开、选择接收、重开、在线补发、空箱和 21 封分页验收。[任务契约](../Document/tasks/bug-043-152/TaskContract.md)
+
 ## 任务追踪栏保存（#130，2026-12-20）
 
 **ClientStatic / WireCaptured / ClientVerified / CurrentImplementation**。[CMD `0x01FB`](game/client-to-server/0x01FB.md#线上实帧证据与参照核对1302026-12-18)（`SAVE_QUEST_NOTIFY`，与同号 [NOTI `0x01FB`](game/server-to-client/NOTI-0x01FB.md) 综合匹配独立）接入 `SaveQuestNotifyDecoder` → `GameSaveQuestNotifyCommandHandler` → `QuestNotifySelectionDomainService` → `IQuestLog.TrackAsync`，无 S2C 应答帧；入场投影 `CharacterSkillQuestEntryProjection` 已改为保留槽位顺序回填 `CMD 0x0004` ACK 的 4 个 `u32` 追踪槽。2026-12-20 A21 实机已验证 1–4 槽保存、非升序槽位保序回填（`7339→3588→2712→5655`）、交/接任务联动自动上报、4 槽上限与同账号切角隔离；`count = 0` 清空路径由自动化测试覆盖。
@@ -646,6 +665,9 @@ ClientStatic 确认 [CMD 0x0292](game/client-to-server/0x0292.md) 的 20 字节�
 换角后主盾图标通过本人的 [USERINFO 子类型 1](game/server-to-client/NOTI-0x0002.md#精灵骑士主盾图标409)
 投影到空闲装备槽 24，用户复测确认恢复。拖拽虚影的原生行为待确认。
 [自动验证和实机步骤](../Document/tasks/a21-issue-409/user-test.md)。
+
+**#165 CurrentImplementation / ClientVerified（单客户端）。** 两个盾牌栏入口在有效主盾变化后登记
+[主盾外观刷新](game/server-to-client/NOTI-0x0002.md#守护者主盾外观165)。用户确认本人换盾实测符合预期。双端模型显示待验证。
 
 ## 2026-11-28 选角每日副本提示（普通角色，本轮A21验收通过）
 
