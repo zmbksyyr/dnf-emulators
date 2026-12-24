@@ -7,6 +7,8 @@ public sealed record LocalBagItemView(ushort Slot,uint TemplateId,uint CountOrQu
     bool Equipment=false,byte Reinforcement=0,byte Forge=0,byte AmplificationType=0,ushort AmplificationValue=0,byte Binding=0)
 {
     public bool Emblem {get;init;}
+    public uint Amalgamation {get;init;}
+    public uint ChangeAbility {get;init;}
 }
 
 /// <summary>Matched launcher inventory119 grammar; actor equipment continues using its independent56 grammar.</summary>
@@ -140,6 +142,13 @@ public static class LocalAssetsPackets
             row[10]=item.Reinforcement;BinaryPrimitives.WriteUInt16LittleEndian(row.AsSpan(11),item.Durability);
             row[13]=item.Binding;row[19]=item.AmplificationType;
             BinaryPrimitives.WriteUInt16LittleEndian(row.AsSpan(20),item.AmplificationValue);row[0x57]=item.Forge;
+            if(ItemCore.Width==ItemCore.Native&&(item.Amalgamation!=0||item.ChangeAbility!=0))
+            {
+                row=ItemCore.Widen(row);
+                if(item.Amalgamation!=0)row[123]|=4;
+                BinaryPrimitives.WriteUInt32LittleEndian(row.AsSpan(124),item.Amalgamation);
+                BinaryPrimitives.WriteUInt32LittleEndian(row.AsSpan(144),item.ChangeAbility);
+            }
         }
         return row;
     }

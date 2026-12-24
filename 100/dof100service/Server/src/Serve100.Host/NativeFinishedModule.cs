@@ -251,6 +251,8 @@ public static class NativeFinishedModule
                 var recovery=context.Session.Snapshot.Get<LocalTownRecovery>();
                 bool opening=context.Session.Snapshot.Get<LocalAccountSnapshot>() is {} player&&recovery?.AtTutorialReturn(player)==true;
                 await SendPushes(opening?AfterOpening:NativeFinishedTemplates.AfterBootstrap,"before",packet,context,token);
+                if(context.Session.Snapshot.Get<LocalAccountSnapshot>()?.Selected?.Gameplay.OzmaCompound!=null)
+                    await LocalOzmaCompoundModule.RestoreAsync(context,packet.Sequence,token);
                 var early=await inner.HandleAsync(packet,context,token);
                 await FlushDeferred(context,token);
                 return early;

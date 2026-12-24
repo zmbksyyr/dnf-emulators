@@ -488,6 +488,8 @@ public static class Program
             .Routes(LocalSpecialAssetsModule.Routes(LocalAssetsModule.Routes(services.GetRequiredService<LocalEntryModule>().Routes(),services.GetRequiredService<LocalInventorySortCatalog>().Prepare),services.GetRequiredService<LocalAvatarCloneCatalog>().Prepare)),quests)
             .Concat(LocalCommerceModule.Routes()).Concat(LocalLotteryModule.Routes()).Concat(LocalEquipmentCraftModule.Routes()).Concat(LocalPotionModule.Routes()).Concat(LocalTeleportModule.Routes()).Concat(LocalPlayerMailModule.Routes()).Concat(LocalFateExchangeModule.Routes())
             .Concat(LocalFateExchangeModule.TradingRoutes())
+            .Concat(LocalAmalgamationModule.Routes()).Concat(LocalBlackCrowRemodelModule.Routes())
+            .Concat(LocalBlackCrowToolsModule.Routes())
             .Select(LocalClassChangeModule.WithReplacementState).Concat(new LocalClassChangeModule(quests).Routes())
             .Select(LocalGoldExpansionModule.WithState).Concat(LocalGoldExpansionModule.Routes());
         routes=new LocalQuestQuestionModule(quests).Routes(routes);
@@ -531,6 +533,7 @@ public static class Program
             services.GetRequiredService<LocalPvfItemTemplates>().Prepare([490015886,490015887]);
             routes=LocalWeiyangModule.Routes(routes);
             routes=routes.Concat(LocalMythConversionModule.Routes());
+            routes=routes.Concat(LocalOzmaCompoundModule.Routes());
             var talismans=services.GetRequiredService<LocalPvfItemTemplates>().Talismans;
             routes=LocalTalismanModule.Routes(routes,id=>talismans.Box(id) is not null);
             routes=LocalExpertJobModule.Routes(routes,services.GetRequiredService<LocalPvfItemTemplates>().ExpertJobs,quests);
@@ -602,6 +605,8 @@ public static class Program
             executor=new LocalMythConversionExecutor(services.GetRequiredService<SqliteStateStore>(),new LocalMythConversionCatalog(
                 services.GetRequiredService<PvfResourceProvider>(),services.GetRequiredService<LocalPvfItemTemplates>(),
                 services.GetRequiredService<LocalOculusBossEquipmentCatalog>()),executor);
+            executor=new LocalOzmaCompoundExecutor(services.GetRequiredService<SqliteStateStore>(),
+                new LocalOzmaCompoundCatalog(services.GetRequiredService<LocalPvfItemTemplates>()),executor);
             executor=new LocalTalismanExecutor(services.GetRequiredService<SqliteStateStore>(),
                 services.GetRequiredService<LocalPvfItemTemplates>().Talismans,executor);
             var expertTemplates=services.GetRequiredService<LocalPvfItemTemplates>();
@@ -655,6 +660,7 @@ public static class Program
             (ILocalCharacterRenameStore)assets,services.GetRequiredService<LocalPvfCharacterRenameCatalog>(),executor,
             services.GetRequiredService<ILocalTownRoutes>());
         executor=new LocalEquipmentCraftExecutor(assets,services.GetRequiredService<ILocalEquipmentCraftCatalog>(),services.GetRequiredService<ILocalItemTemplates>(),executor);
+        executor=new LocalBlackCrowRemodelExecutor(assets,services.GetRequiredService<ILocalEquipmentCraftCatalog>(),services.GetRequiredService<ILocalItemTemplates>(),executor);
         executor=new LocalCargoStageGiftExecutor(assets,services.GetRequiredService<LocalPvfCargoStageGiftCatalog>(),services.GetRequiredService<ILocalTownRoutes>(),executor);
         executor=new LocalContainerCouponExecutor(assets,services.GetRequiredService<LocalPvfContainerCouponCatalog>(),services.GetRequiredService<ILocalTownRoutes>(),executor);
         executor=new LocalAvatarDyeExecutor(assets,services.GetRequiredService<LocalCommerceCatalog>().AvatarDyes,executor);

@@ -111,7 +111,10 @@ public static partial class LocalAssetsRules
             if(row.InstanceId==Guid.Empty)
             {
                 bool split=oldItems.Any(old=>old.Template.Kind==LocalItemKind.Stackable && Frozen(old,row) && row.Count<=old.Count);
-                if(!LocalItemRules.SupportedNew(row)&&!split)throw new InvalidDataException("New asset has unsupported special attributes, opaque core or detail");
+                // 分离可能返还已强化的材料装备。仅接受上面按融合回执完整重算通过的原件。
+                if(!LocalItemRules.SupportedNew(row)&&!split&&!oldItems.Any(host=>crafted.Contains(host.InstanceId)
+                    &&LocalEquipmentCraftRules.ReturnedFusionSource(host,row)))
+                    throw new InvalidDataException("New asset has unsupported special attributes, opaque core or detail");
             }
             else if(!original.TryGetValue(row.InstanceId,out var old)
                 || (!Frozen(old,row) && !(socketedItems is {} socketed && socketed.Contains(row.InstanceId)

@@ -42,7 +42,7 @@ public static class LocalBlackCrowEliteModule
         foreach(var member in team.Members)
         {
             if(team.Resolve(account,member) is not {} c)return null;
-            var actor=LocalEntryModule.View(c) with {Id=member.NativeId,
+            var actor=LocalEntryModule.CombatView(c) with {Id=member.NativeId,
                 Skills=c.Gameplay.Skills.Select(s=>new LocalActorSkillView(s.Slot,s.Id,s.Level)).ToArray()};
             roles.Add((member.Slot,actor));
         }

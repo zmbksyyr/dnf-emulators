@@ -4,7 +4,7 @@ using System.Text.Json;
 
 namespace Serve100.Game;
 
-public enum LocalEquipmentCraftMethod { Reinforce,Amplify,Forge,Enchant,Ticket,Remodel,Inherit,TextureChange }
+public enum LocalEquipmentCraftMethod { Reinforce,Amplify,Forge,Enchant,Ticket,Remodel,Inherit,TextureChange,BlackCrowRemodel,Fuse,Separate,Residue,BlackCrowSelect,BlackCrowTransfer }
 public enum LocalEquipmentTicketKind { Reinforce,Amplify,Book,Forge,PortableReinforce,PortableAmplify,PortableForge,PortableInherit,PortableTextureChange }
 public sealed record LocalEquipmentTicketDefinition(uint TemplateId,LocalEquipmentTicketKind Kind,byte Level,
     ImmutableArray<(int Value,int Weight)> RandomValues,string ResourceHash)
@@ -98,6 +98,16 @@ public sealed record LocalEquipmentCraftCommand(ushort Sequence,LocalEquipmentCr
     public byte TextureType {get;init;}
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public uint TextureDeviceId {get;init;}
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public uint FusionMaterial {get;init;}
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public LocalChannelKind FusionChannel {get;init;}
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public int BlackCrowSecondDraw {get;init;}
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public int BlackCrowThirdDraw {get;init;}
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public uint BlackCrowOutput {get;init;}
 }
 public sealed record LocalEquipmentBookLevel(int Required,int Actual);
 public sealed record LocalEquipmentCraftInput(LocalEquipmentCraftCommand Command,Guid InstanceId,int Draw,
@@ -115,6 +125,8 @@ public sealed record LocalEquipmentCraftResult(bool Succeeded,byte PreviousLevel
 {
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public LocalEquipmentTicketKind? Consumable {get;init;}
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public uint BlackCrowOption {get;init;}
 }
 public sealed record LocalEquipmentCraftPlan(LocalAssetsSnapshot Assets,LocalEquipmentCraftResult Result);
 
@@ -170,6 +182,11 @@ public static partial class LocalEquipmentCraftRules
         ILocalEquipmentCraftCatalog catalog,ILocalItemTemplates templates,int draw,int rewardSeed=0)
     {
         if(!before.Current(account))throw new LocalEntryLeaseException();RequireTown(account);
+        if(command.Method==LocalEquipmentCraftMethod.BlackCrowRemodel)return PlanBlackCrow(account,before,command,catalog,draw);
+        if(command.Method is LocalEquipmentCraftMethod.BlackCrowSelect or LocalEquipmentCraftMethod.BlackCrowTransfer)
+            return PlanBlackCrowTools(account,before,command,catalog);
+        if(command.Method is LocalEquipmentCraftMethod.Fuse or LocalEquipmentCraftMethod.Separate or LocalEquipmentCraftMethod.Residue)
+            return PlanFusion(account,before,command,catalog,rewardSeed);
         var inventory=LocalItemRules.All(before);
         if(command.Method==LocalEquipmentCraftMethod.TextureChange)
             return PlanTextureChange(account,before,command,catalog,inventory);

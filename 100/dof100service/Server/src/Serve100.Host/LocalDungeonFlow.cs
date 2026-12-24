@@ -204,7 +204,7 @@ internal static class LocalDungeonFlow
         bool acknowledgeEntry,CancellationToken token)
     {
         var selected=outcome.Account.Selected??throw new ProtocolException("Dungeon entry has no committed character");
-        var actor=LocalEntryModule.View(selected);var definition=outcome.Run.Definition!;
+        var actor=LocalEntryModule.CombatView(selected);var definition=outcome.Run.Definition!;
         var room=outcome.Run.Room??definition.Start;
         var run=new LocalDungeonWireRun(definition.Id,definition.MazeIndex,definition.BossX,definition.BossY,
             room.X,room.Y,room.MapId,outcome.Run.Seed,room.Monsters.Select(m=>new LocalDungeonWireMonster(m.Code,m.Level,m.Type){AiScriptIndex=m.AiScriptIndex,NativeSpawnIndex=m.NativeSpawnIndex,HellPhase=m.HellPhase}).ToArray(),LocalDungeonNavigation.ActorBase(outcome.Run))
