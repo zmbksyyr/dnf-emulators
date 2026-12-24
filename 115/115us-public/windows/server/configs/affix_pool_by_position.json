@@ -1,0 +1,2575 @@
+{
+  "version": 1,
+  "source": "PVF etc/newrandomoption（4 槽数据源，modifycollection 白名单 + 武器 common/weapon）",
+  "note": "C2 机械生成：族=stat_type 首分量（damage 按 skill attack data rate 拆出），skill attack data rate 与 active status damage/convert 整族权重 0；R_50xxx/55xxx 单独 _class 族、class 留空、权重 0；CDR 固定 800，仅 weapon/pants 出现。其余非零族按原比例缩放到 10000-CDR，余数给原权重最大族；因职业键而空的主族整族不出现，不写 0 权重占位。缩放比例：weapon=0.920000(cdr=800); jacket=1.023227; pants=0.920000(cdr=800); shoulder=1.023751; belt=1.000000; shoes=1.023751; wrist=1.000000; amulet=1.000000; ring=1.000000; support=1.000000; magicstone=1.000000; earring=1.027749；D-41（2026-11-09）元素族单列：上限 5 个 key，补回 40016 水/40018 暗，族权重不变、按 5 key 等分余数归最大 id。weapon element 单列 6 键：581 复合键（全属强+攻速+施放+移速+HP+MP+技能攻击）与 40015 火/40016 水/40017 光/40018 暗/40026 全属并存，族权重仍 1495，按 249x5 分配、余数 250 给 40026；属有意为之，勿按其他 11 部位对齐。",
+  "positions": {
+    "weapon": {
+      "families": [
+        {
+          "family": "skill",
+          "class": "",
+          "positions": [
+            "weapon"
+          ],
+          "keys": [
+            {
+              "key": 505,
+              "weight": 715
+            },
+            {
+              "key": 521,
+              "weight": 715
+            },
+            {
+              "key": 1268,
+              "weight": 716
+            }
+          ]
+        },
+        {
+          "family": "resistance",
+          "class": "",
+          "positions": [
+            "weapon"
+          ],
+          "keys": [
+            {
+              "key": 508,
+              "weight": 713
+            },
+            {
+              "key": 588,
+              "weight": 713
+            },
+            {
+              "key": 40025,
+              "weight": 713
+            }
+          ]
+        },
+        {
+          "family": "hp",
+          "class": "",
+          "positions": [
+            "weapon"
+          ],
+          "keys": [
+            {
+              "key": 511,
+              "weight": 499
+            },
+            {
+              "key": 40002,
+              "weight": 499
+            },
+            {
+              "key": 40024,
+              "weight": 501
+            }
+          ]
+        },
+        {
+          "family": "element",
+          "class": "",
+          "positions": [
+            "weapon"
+          ],
+          "keys": [
+            {
+              "key": 581,
+              "weight": 249
+            },
+            {
+              "key": 40015,
+              "weight": 249
+            },
+            {
+              "key": 40016,
+              "weight": 249
+            },
+            {
+              "key": 40017,
+              "weight": 249
+            },
+            {
+              "key": 40018,
+              "weight": 249
+            },
+            {
+              "key": 40026,
+              "weight": 250
+            }
+          ]
+        },
+        {
+          "family": "speed",
+          "class": "",
+          "positions": [
+            "weapon"
+          ],
+          "keys": [
+            {
+              "key": 528,
+              "weight": 284
+            },
+            {
+              "key": 40008,
+              "weight": 284
+            },
+            {
+              "key": 40014,
+              "weight": 286
+            }
+          ]
+        },
+        {
+          "family": "defense",
+          "class": "",
+          "positions": [
+            "weapon"
+          ],
+          "keys": [
+            {
+              "key": 515,
+              "weight": 213
+            },
+            {
+              "key": 40005,
+              "weight": 213
+            },
+            {
+              "key": 40006,
+              "weight": 215
+            }
+          ]
+        },
+        {
+          "family": "crit",
+          "class": "",
+          "positions": [
+            "weapon"
+          ],
+          "keys": [
+            {
+              "key": 40007,
+              "weight": 213
+            },
+            {
+              "key": 40027,
+              "weight": 213
+            }
+          ]
+        },
+        {
+          "family": "cdr",
+          "class": "",
+          "positions": [
+            "weapon"
+          ],
+          "keys": [
+            {
+              "key": 1301,
+              "weight": 800
+            }
+          ]
+        }
+      ],
+      "scaling": {
+        "ratio": 0.92,
+        "base_total": 10000,
+        "cdr_weight": 800,
+        "target_total": 10000
+      }
+    },
+    "jacket": {
+      "families": [
+        {
+          "family": "damage",
+          "class": "",
+          "positions": [
+            "jacket"
+          ],
+          "keys": [
+            {
+              "key": 44012,
+              "weight": 1240
+            },
+            {
+              "key": 44018,
+              "weight": 1240
+            },
+            {
+              "key": 44026,
+              "weight": 1240
+            }
+          ]
+        },
+        {
+          "family": "resistance",
+          "class": "",
+          "positions": [
+            "jacket"
+          ],
+          "keys": [
+            {
+              "key": 40020,
+              "weight": 696
+            },
+            {
+              "key": 40025,
+              "weight": 696
+            },
+            {
+              "key": 44030,
+              "weight": 698
+            }
+          ]
+        },
+        {
+          "family": "element",
+          "class": "",
+          "positions": [
+            "jacket"
+          ],
+          "keys": [
+            {
+              "key": 40015,
+              "weight": 279
+            },
+            {
+              "key": 40016,
+              "weight": 279
+            },
+            {
+              "key": 40017,
+              "weight": 279
+            },
+            {
+              "key": 40018,
+              "weight": 279
+            },
+            {
+              "key": 40026,
+              "weight": 279
+            }
+          ]
+        },
+        {
+          "family": "hp",
+          "class": "",
+          "positions": [
+            "jacket"
+          ],
+          "keys": [
+            {
+              "key": 40001,
+              "weight": 388
+            },
+            {
+              "key": 40003,
+              "weight": 388
+            },
+            {
+              "key": 40024,
+              "weight": 389
+            }
+          ]
+        },
+        {
+          "family": "speed",
+          "class": "",
+          "positions": [
+            "jacket"
+          ],
+          "keys": [
+            {
+              "key": 40008,
+              "weight": 233
+            },
+            {
+              "key": 40009,
+              "weight": 233
+            },
+            {
+              "key": 40014,
+              "weight": 233
+            }
+          ]
+        },
+        {
+          "family": "defense",
+          "class": "",
+          "positions": [
+            "jacket"
+          ],
+          "keys": [
+            {
+              "key": 40005,
+              "weight": 233
+            },
+            {
+              "key": 40006,
+              "weight": 233
+            }
+          ]
+        },
+        {
+          "family": "crit",
+          "class": "",
+          "positions": [
+            "jacket"
+          ],
+          "keys": [
+            {
+              "key": 40007,
+              "weight": 232
+            },
+            {
+              "key": 40027,
+              "weight": 233
+            }
+          ]
+        },
+        {
+          "family": "skill attack data rate",
+          "class": "",
+          "positions": [
+            "jacket"
+          ],
+          "keys": [
+            {
+              "key": 44001,
+              "weight": 0
+            },
+            {
+              "key": 44006,
+              "weight": 0
+            },
+            {
+              "key": 44011,
+              "weight": 0
+            }
+          ]
+        },
+        {
+          "family": "damage_class",
+          "class": "",
+          "positions": [
+            "jacket"
+          ],
+          "keys": [
+            {
+              "key": 50001,
+              "weight": 0
+            },
+            {
+              "key": 55001,
+              "weight": 0
+            }
+          ]
+        },
+        {
+          "family": "skill_class",
+          "class": "",
+          "positions": [
+            "jacket"
+          ],
+          "keys": [
+            {
+              "key": 55002,
+              "weight": 0
+            }
+          ]
+        }
+      ],
+      "scaling": {
+        "ratio": 1.023227,
+        "base_total": 9773,
+        "cdr_weight": 0,
+        "target_total": 10000
+      }
+    },
+    "pants": {
+      "families": [
+        {
+          "family": "damage",
+          "class": "",
+          "positions": [
+            "pants"
+          ],
+          "keys": [
+            {
+              "key": 44012,
+              "weight": 1096
+            },
+            {
+              "key": 44018,
+              "weight": 1096
+            },
+            {
+              "key": 44026,
+              "weight": 1097
+            }
+          ]
+        },
+        {
+          "family": "resistance",
+          "class": "",
+          "positions": [
+            "pants"
+          ],
+          "keys": [
+            {
+              "key": 40020,
+              "weight": 656
+            },
+            {
+              "key": 40025,
+              "weight": 656
+            },
+            {
+              "key": 44030,
+              "weight": 658
+            }
+          ]
+        },
+        {
+          "family": "element",
+          "class": "",
+          "positions": [
+            "pants"
+          ],
+          "keys": [
+            {
+              "key": 40015,
+              "weight": 262
+            },
+            {
+              "key": 40016,
+              "weight": 262
+            },
+            {
+              "key": 40017,
+              "weight": 262
+            },
+            {
+              "key": 40018,
+              "weight": 262
+            },
+            {
+              "key": 40026,
+              "weight": 265
+            }
+          ]
+        },
+        {
+          "family": "hp",
+          "class": "",
+          "positions": [
+            "pants"
+          ],
+          "keys": [
+            {
+              "key": 40001,
+              "weight": 366
+            },
+            {
+              "key": 40003,
+              "weight": 366
+            },
+            {
+              "key": 40024,
+              "weight": 366
+            }
+          ]
+        },
+        {
+          "family": "speed",
+          "class": "",
+          "positions": [
+            "pants"
+          ],
+          "keys": [
+            {
+              "key": 40008,
+              "weight": 218
+            },
+            {
+              "key": 40009,
+              "weight": 218
+            },
+            {
+              "key": 40014,
+              "weight": 220
+            }
+          ]
+        },
+        {
+          "family": "defense",
+          "class": "",
+          "positions": [
+            "pants"
+          ],
+          "keys": [
+            {
+              "key": 40005,
+              "weight": 218
+            },
+            {
+              "key": 40006,
+              "weight": 219
+            }
+          ]
+        },
+        {
+          "family": "crit",
+          "class": "",
+          "positions": [
+            "pants"
+          ],
+          "keys": [
+            {
+              "key": 40007,
+              "weight": 218
+            },
+            {
+              "key": 40027,
+              "weight": 219
+            }
+          ]
+        },
+        {
+          "family": "skill attack data rate",
+          "class": "",
+          "positions": [
+            "pants"
+          ],
+          "keys": [
+            {
+              "key": 44001,
+              "weight": 0
+            },
+            {
+              "key": 44006,
+              "weight": 0
+            },
+            {
+              "key": 44011,
+              "weight": 0
+            }
+          ]
+        },
+        {
+          "family": "cdr",
+          "class": "",
+          "positions": [
+            "pants"
+          ],
+          "keys": [
+            {
+              "key": 50007,
+              "weight": 800
+            }
+          ]
+        },
+        {
+          "family": "active status damage/convert_class",
+          "class": "",
+          "positions": [
+            "pants"
+          ],
+          "keys": [
+            {
+              "key": 55004,
+              "weight": 0
+            }
+          ]
+        },
+        {
+          "family": "damage_class",
+          "class": "",
+          "positions": [
+            "pants"
+          ],
+          "keys": [
+            {
+              "key": 55003,
+              "weight": 0
+            }
+          ]
+        }
+      ],
+      "scaling": {
+        "ratio": 0.92,
+        "base_total": 10000,
+        "cdr_weight": 800,
+        "target_total": 10000
+      }
+    },
+    "shoulder": {
+      "families": [
+        {
+          "family": "damage",
+          "class": "",
+          "positions": [
+            "shoulder"
+          ],
+          "keys": [
+            {
+              "key": 44012,
+              "weight": 1188
+            },
+            {
+              "key": 44018,
+              "weight": 1188
+            },
+            {
+              "key": 44026,
+              "weight": 1190
+            }
+          ]
+        },
+        {
+          "family": "resistance",
+          "class": "",
+          "positions": [
+            "shoulder"
+          ],
+          "keys": [
+            {
+              "key": 40020,
+              "weight": 714
+            },
+            {
+              "key": 40025,
+              "weight": 714
+            },
+            {
+              "key": 44030,
+              "weight": 714
+            }
+          ]
+        },
+        {
+          "family": "element",
+          "class": "",
+          "positions": [
+            "shoulder"
+          ],
+          "keys": [
+            {
+              "key": 40015,
+              "weight": 286
+            },
+            {
+              "key": 40016,
+              "weight": 286
+            },
+            {
+              "key": 40017,
+              "weight": 286
+            },
+            {
+              "key": 40018,
+              "weight": 286
+            },
+            {
+              "key": 40026,
+              "weight": 287
+            }
+          ]
+        },
+        {
+          "family": "hp",
+          "class": "",
+          "positions": [
+            "shoulder"
+          ],
+          "keys": [
+            {
+              "key": 40001,
+              "weight": 397
+            },
+            {
+              "key": 40003,
+              "weight": 397
+            },
+            {
+              "key": 40024,
+              "weight": 398
+            }
+          ]
+        },
+        {
+          "family": "speed",
+          "class": "",
+          "positions": [
+            "shoulder"
+          ],
+          "keys": [
+            {
+              "key": 40008,
+              "weight": 238
+            },
+            {
+              "key": 40009,
+              "weight": 238
+            },
+            {
+              "key": 40014,
+              "weight": 239
+            }
+          ]
+        },
+        {
+          "family": "defense",
+          "class": "",
+          "positions": [
+            "shoulder"
+          ],
+          "keys": [
+            {
+              "key": 40005,
+              "weight": 238
+            },
+            {
+              "key": 40006,
+              "weight": 239
+            }
+          ]
+        },
+        {
+          "family": "crit",
+          "class": "",
+          "positions": [
+            "shoulder"
+          ],
+          "keys": [
+            {
+              "key": 40007,
+              "weight": 238
+            },
+            {
+              "key": 40027,
+              "weight": 239
+            }
+          ]
+        },
+        {
+          "family": "skill attack data rate",
+          "class": "",
+          "positions": [
+            "shoulder"
+          ],
+          "keys": [
+            {
+              "key": 44001,
+              "weight": 0
+            },
+            {
+              "key": 44006,
+              "weight": 0
+            },
+            {
+              "key": 44011,
+              "weight": 0
+            }
+          ]
+        },
+        {
+          "family": "damage_class",
+          "class": "",
+          "positions": [
+            "shoulder"
+          ],
+          "keys": [
+            {
+              "key": 55005,
+              "weight": 0
+            }
+          ]
+        },
+        {
+          "family": "skill attack data rate_class",
+          "class": "",
+          "positions": [
+            "shoulder"
+          ],
+          "keys": [
+            {
+              "key": 50013,
+              "weight": 0
+            }
+          ]
+        },
+        {
+          "family": "skill_class",
+          "class": "",
+          "positions": [
+            "shoulder"
+          ],
+          "keys": [
+            {
+              "key": 55006,
+              "weight": 0
+            }
+          ]
+        }
+      ],
+      "scaling": {
+        "ratio": 1.023751,
+        "base_total": 9768,
+        "cdr_weight": 0,
+        "target_total": 10000
+      }
+    },
+    "belt": {
+      "families": [
+        {
+          "family": "damage",
+          "class": "",
+          "positions": [
+            "belt"
+          ],
+          "keys": [
+            {
+              "key": 44012,
+              "weight": 1110
+            },
+            {
+              "key": 44018,
+              "weight": 1110
+            },
+            {
+              "key": 44026,
+              "weight": 1112
+            }
+          ]
+        },
+        {
+          "family": "resistance",
+          "class": "",
+          "positions": [
+            "belt"
+          ],
+          "keys": [
+            {
+              "key": 40020,
+              "weight": 714
+            },
+            {
+              "key": 40025,
+              "weight": 714
+            },
+            {
+              "key": 44030,
+              "weight": 714
+            }
+          ]
+        },
+        {
+          "family": "element",
+          "class": "",
+          "positions": [
+            "belt"
+          ],
+          "keys": [
+            {
+              "key": 40015,
+              "weight": 285
+            },
+            {
+              "key": 40016,
+              "weight": 285
+            },
+            {
+              "key": 40017,
+              "weight": 285
+            },
+            {
+              "key": 40018,
+              "weight": 285
+            },
+            {
+              "key": 40026,
+              "weight": 288
+            }
+          ]
+        },
+        {
+          "family": "hp",
+          "class": "",
+          "positions": [
+            "belt"
+          ],
+          "keys": [
+            {
+              "key": 40001,
+              "weight": 398
+            },
+            {
+              "key": 40003,
+              "weight": 398
+            },
+            {
+              "key": 40024,
+              "weight": 398
+            }
+          ]
+        },
+        {
+          "family": "defense",
+          "class": "",
+          "positions": [
+            "belt"
+          ],
+          "keys": [
+            {
+              "key": 40005,
+              "weight": 357
+            },
+            {
+              "key": 40006,
+              "weight": 357
+            }
+          ]
+        },
+        {
+          "family": "speed",
+          "class": "",
+          "positions": [
+            "belt"
+          ],
+          "keys": [
+            {
+              "key": 40008,
+              "weight": 238
+            },
+            {
+              "key": 40009,
+              "weight": 238
+            },
+            {
+              "key": 40014,
+              "weight": 238
+            }
+          ]
+        },
+        {
+          "family": "crit",
+          "class": "",
+          "positions": [
+            "belt"
+          ],
+          "keys": [
+            {
+              "key": 40007,
+              "weight": 238
+            },
+            {
+              "key": 40027,
+              "weight": 238
+            }
+          ]
+        },
+        {
+          "family": "skill attack data rate",
+          "class": "",
+          "positions": [
+            "belt"
+          ],
+          "keys": [
+            {
+              "key": 44001,
+              "weight": 0
+            },
+            {
+              "key": 44006,
+              "weight": 0
+            },
+            {
+              "key": 44011,
+              "weight": 0
+            }
+          ]
+        },
+        {
+          "family": "active status damage/convert_class",
+          "class": "",
+          "positions": [
+            "belt"
+          ],
+          "keys": [
+            {
+              "key": 55007,
+              "weight": 0
+            },
+            {
+              "key": 55008,
+              "weight": 0
+            }
+          ]
+        },
+        {
+          "family": "defense_class",
+          "class": "",
+          "positions": [
+            "belt"
+          ],
+          "keys": [
+            {
+              "key": 50019,
+              "weight": 0
+            }
+          ]
+        }
+      ],
+      "scaling": {
+        "ratio": 1.0,
+        "base_total": 10000,
+        "cdr_weight": 0,
+        "target_total": 10000
+      }
+    },
+    "shoes": {
+      "families": [
+        {
+          "family": "damage",
+          "class": "",
+          "positions": [
+            "shoes"
+          ],
+          "keys": [
+            {
+              "key": 44012,
+              "weight": 1109
+            },
+            {
+              "key": 44018,
+              "weight": 1109
+            },
+            {
+              "key": 44026,
+              "weight": 1111
+            }
+          ]
+        },
+        {
+          "family": "resistance",
+          "class": "",
+          "positions": [
+            "shoes"
+          ],
+          "keys": [
+            {
+              "key": 40020,
+              "weight": 714
+            },
+            {
+              "key": 40025,
+              "weight": 714
+            },
+            {
+              "key": 44030,
+              "weight": 714
+            }
+          ]
+        },
+        {
+          "family": "element",
+          "class": "",
+          "positions": [
+            "shoes"
+          ],
+          "keys": [
+            {
+              "key": 40015,
+              "weight": 286
+            },
+            {
+              "key": 40016,
+              "weight": 286
+            },
+            {
+              "key": 40017,
+              "weight": 286
+            },
+            {
+              "key": 40018,
+              "weight": 286
+            },
+            {
+              "key": 40026,
+              "weight": 287
+            }
+          ]
+        },
+        {
+          "family": "hp",
+          "class": "",
+          "positions": [
+            "shoes"
+          ],
+          "keys": [
+            {
+              "key": 40001,
+              "weight": 397
+            },
+            {
+              "key": 40003,
+              "weight": 397
+            },
+            {
+              "key": 40024,
+              "weight": 398
+            }
+          ]
+        },
+        {
+          "family": "speed",
+          "class": "",
+          "positions": [
+            "shoes"
+          ],
+          "keys": [
+            {
+              "key": 40008,
+              "weight": 238
+            },
+            {
+              "key": 40009,
+              "weight": 238
+            },
+            {
+              "key": 40014,
+              "weight": 239
+            }
+          ]
+        },
+        {
+          "family": "defense",
+          "class": "",
+          "positions": [
+            "shoes"
+          ],
+          "keys": [
+            {
+              "key": 40005,
+              "weight": 357
+            },
+            {
+              "key": 40006,
+              "weight": 357
+            }
+          ]
+        },
+        {
+          "family": "crit",
+          "class": "",
+          "positions": [
+            "shoes"
+          ],
+          "keys": [
+            {
+              "key": 40007,
+              "weight": 238
+            },
+            {
+              "key": 40027,
+              "weight": 239
+            }
+          ]
+        },
+        {
+          "family": "skill attack data rate",
+          "class": "",
+          "positions": [
+            "shoes"
+          ],
+          "keys": [
+            {
+              "key": 44001,
+              "weight": 0
+            },
+            {
+              "key": 44006,
+              "weight": 0
+            },
+            {
+              "key": 44011,
+              "weight": 0
+            }
+          ]
+        },
+        {
+          "family": "active status damage/convert_class",
+          "class": "",
+          "positions": [
+            "shoes"
+          ],
+          "keys": [
+            {
+              "key": 55010,
+              "weight": 0
+            }
+          ]
+        },
+        {
+          "family": "defense_class",
+          "class": "",
+          "positions": [
+            "shoes"
+          ],
+          "keys": [
+            {
+              "key": 55009,
+              "weight": 0
+            }
+          ]
+        },
+        {
+          "family": "skill_class",
+          "class": "",
+          "positions": [
+            "shoes"
+          ],
+          "keys": [
+            {
+              "key": 50025,
+              "weight": 0
+            }
+          ]
+        }
+      ],
+      "scaling": {
+        "ratio": 1.023751,
+        "base_total": 9768,
+        "cdr_weight": 0,
+        "target_total": 10000
+      }
+    },
+    "wrist": {
+      "families": [
+        {
+          "family": "defense",
+          "class": "",
+          "positions": [
+            "wrist"
+          ],
+          "keys": [
+            {
+              "key": 40005,
+              "weight": 876
+            },
+            {
+              "key": 46006,
+              "weight": 876
+            },
+            {
+              "key": 46013,
+              "weight": 877
+            }
+          ]
+        },
+        {
+          "family": "damage",
+          "class": "",
+          "positions": [
+            "wrist"
+          ],
+          "keys": [
+            {
+              "key": 46014,
+              "weight": 816
+            },
+            {
+              "key": 46020,
+              "weight": 816
+            },
+            {
+              "key": 46026,
+              "weight": 818
+            }
+          ]
+        },
+        {
+          "family": "skill",
+          "class": "",
+          "positions": [
+            "wrist"
+          ],
+          "keys": [
+            {
+              "key": 46031,
+              "weight": 408
+            },
+            {
+              "key": 46033,
+              "weight": 408
+            },
+            {
+              "key": 46035,
+              "weight": 409
+            }
+          ]
+        },
+        {
+          "family": "element",
+          "class": "",
+          "positions": [
+            "wrist"
+          ],
+          "keys": [
+            {
+              "key": 40015,
+              "weight": 211
+            },
+            {
+              "key": 40016,
+              "weight": 211
+            },
+            {
+              "key": 40017,
+              "weight": 211
+            },
+            {
+              "key": 40018,
+              "weight": 211
+            },
+            {
+              "key": 40026,
+              "weight": 212
+            }
+          ]
+        },
+        {
+          "family": "hp",
+          "class": "",
+          "positions": [
+            "wrist"
+          ],
+          "keys": [
+            {
+              "key": 40001,
+              "weight": 293
+            },
+            {
+              "key": 40003,
+              "weight": 293
+            },
+            {
+              "key": 40024,
+              "weight": 294
+            }
+          ]
+        },
+        {
+          "family": "resistance",
+          "class": "",
+          "positions": [
+            "wrist"
+          ],
+          "keys": [
+            {
+              "key": 40020,
+              "weight": 293
+            },
+            {
+              "key": 40022,
+              "weight": 293
+            },
+            {
+              "key": 40025,
+              "weight": 294
+            }
+          ]
+        },
+        {
+          "family": "speed",
+          "class": "",
+          "positions": [
+            "wrist"
+          ],
+          "keys": [
+            {
+              "key": 40008,
+              "weight": 176
+            },
+            {
+              "key": 40009,
+              "weight": 176
+            },
+            {
+              "key": 40014,
+              "weight": 176
+            }
+          ]
+        },
+        {
+          "family": "crit",
+          "class": "",
+          "positions": [
+            "wrist"
+          ],
+          "keys": [
+            {
+              "key": 40007,
+              "weight": 176
+            },
+            {
+              "key": 40027,
+              "weight": 176
+            }
+          ]
+        },
+        {
+          "family": "active status damage/convert",
+          "class": "",
+          "positions": [
+            "wrist"
+          ],
+          "keys": [
+            {
+              "key": 46027,
+              "weight": 0
+            },
+            {
+              "key": 46028,
+              "weight": 0
+            },
+            {
+              "key": 46030,
+              "weight": 0
+            }
+          ]
+        },
+        {
+          "family": "damage_class",
+          "class": "",
+          "positions": [
+            "wrist"
+          ],
+          "keys": [
+            {
+              "key": 50031,
+              "weight": 0
+            }
+          ]
+        },
+        {
+          "family": "skill_class",
+          "class": "",
+          "positions": [
+            "wrist"
+          ],
+          "keys": [
+            {
+              "key": 55013,
+              "weight": 0
+            },
+            {
+              "key": 55014,
+              "weight": 0
+            }
+          ]
+        }
+      ],
+      "scaling": {
+        "ratio": 1.0,
+        "base_total": 10000,
+        "cdr_weight": 0,
+        "target_total": 10000
+      }
+    },
+    "amulet": {
+      "families": [
+        {
+          "family": "defense",
+          "class": "",
+          "positions": [
+            "amulet"
+          ],
+          "keys": [
+            {
+              "key": 40005,
+              "weight": 893
+            },
+            {
+              "key": 46006,
+              "weight": 893
+            },
+            {
+              "key": 46013,
+              "weight": 895
+            }
+          ]
+        },
+        {
+          "family": "damage",
+          "class": "",
+          "positions": [
+            "amulet"
+          ],
+          "keys": [
+            {
+              "key": 46014,
+              "weight": 771
+            },
+            {
+              "key": 46020,
+              "weight": 771
+            },
+            {
+              "key": 46026,
+              "weight": 772
+            }
+          ]
+        },
+        {
+          "family": "element",
+          "class": "",
+          "positions": [
+            "amulet"
+          ],
+          "keys": [
+            {
+              "key": 40015,
+              "weight": 214
+            },
+            {
+              "key": 40016,
+              "weight": 214
+            },
+            {
+              "key": 40017,
+              "weight": 214
+            },
+            {
+              "key": 40018,
+              "weight": 214
+            },
+            {
+              "key": 40026,
+              "weight": 218
+            }
+          ]
+        },
+        {
+          "family": "hp",
+          "class": "",
+          "positions": [
+            "amulet"
+          ],
+          "keys": [
+            {
+              "key": 40001,
+              "weight": 357
+            },
+            {
+              "key": 40003,
+              "weight": 357
+            },
+            {
+              "key": 40024,
+              "weight": 359
+            }
+          ]
+        },
+        {
+          "family": "skill",
+          "class": "",
+          "positions": [
+            "amulet"
+          ],
+          "keys": [
+            {
+              "key": 46031,
+              "weight": 356
+            },
+            {
+              "key": 46033,
+              "weight": 356
+            },
+            {
+              "key": 46035,
+              "weight": 356
+            }
+          ]
+        },
+        {
+          "family": "resistance",
+          "class": "",
+          "positions": [
+            "amulet"
+          ],
+          "keys": [
+            {
+              "key": 40020,
+              "weight": 298
+            },
+            {
+              "key": 40022,
+              "weight": 298
+            },
+            {
+              "key": 40025,
+              "weight": 299
+            }
+          ]
+        },
+        {
+          "family": "speed",
+          "class": "",
+          "positions": [
+            "amulet"
+          ],
+          "keys": [
+            {
+              "key": 40008,
+              "weight": 179
+            },
+            {
+              "key": 40009,
+              "weight": 179
+            },
+            {
+              "key": 40014,
+              "weight": 179
+            }
+          ]
+        },
+        {
+          "family": "crit",
+          "class": "",
+          "positions": [
+            "amulet"
+          ],
+          "keys": [
+            {
+              "key": 40007,
+              "weight": 179
+            },
+            {
+              "key": 40027,
+              "weight": 179
+            }
+          ]
+        },
+        {
+          "family": "active status damage/convert",
+          "class": "",
+          "positions": [
+            "amulet"
+          ],
+          "keys": [
+            {
+              "key": 46027,
+              "weight": 0
+            },
+            {
+              "key": 46028,
+              "weight": 0
+            },
+            {
+              "key": 46030,
+              "weight": 0
+            }
+          ]
+        },
+        {
+          "family": "hp_class",
+          "class": "",
+          "positions": [
+            "amulet"
+          ],
+          "keys": [
+            {
+              "key": 50037,
+              "weight": 0
+            }
+          ]
+        },
+        {
+          "family": "skill_class",
+          "class": "",
+          "positions": [
+            "amulet"
+          ],
+          "keys": [
+            {
+              "key": 55011,
+              "weight": 0
+            }
+          ]
+        }
+      ],
+      "scaling": {
+        "ratio": 1.0,
+        "base_total": 10000,
+        "cdr_weight": 0,
+        "target_total": 10000
+      }
+    },
+    "ring": {
+      "families": [
+        {
+          "family": "defense",
+          "class": "",
+          "positions": [
+            "ring"
+          ],
+          "keys": [
+            {
+              "key": 40005,
+              "weight": 893
+            },
+            {
+              "key": 46006,
+              "weight": 893
+            },
+            {
+              "key": 46013,
+              "weight": 895
+            }
+          ]
+        },
+        {
+          "family": "damage",
+          "class": "",
+          "positions": [
+            "ring"
+          ],
+          "keys": [
+            {
+              "key": 46014,
+              "weight": 771
+            },
+            {
+              "key": 46020,
+              "weight": 771
+            },
+            {
+              "key": 46026,
+              "weight": 772
+            }
+          ]
+        },
+        {
+          "family": "skill",
+          "class": "",
+          "positions": [
+            "ring"
+          ],
+          "keys": [
+            {
+              "key": 46031,
+              "weight": 415
+            },
+            {
+              "key": 46033,
+              "weight": 415
+            },
+            {
+              "key": 46035,
+              "weight": 416
+            }
+          ]
+        },
+        {
+          "family": "element",
+          "class": "",
+          "positions": [
+            "ring"
+          ],
+          "keys": [
+            {
+              "key": 40015,
+              "weight": 214
+            },
+            {
+              "key": 40016,
+              "weight": 214
+            },
+            {
+              "key": 40017,
+              "weight": 214
+            },
+            {
+              "key": 40018,
+              "weight": 214
+            },
+            {
+              "key": 40026,
+              "weight": 218
+            }
+          ]
+        },
+        {
+          "family": "hp",
+          "class": "",
+          "positions": [
+            "ring"
+          ],
+          "keys": [
+            {
+              "key": 40001,
+              "weight": 298
+            },
+            {
+              "key": 40003,
+              "weight": 298
+            },
+            {
+              "key": 40024,
+              "weight": 299
+            }
+          ]
+        },
+        {
+          "family": "resistance",
+          "class": "",
+          "positions": [
+            "ring"
+          ],
+          "keys": [
+            {
+              "key": 40020,
+              "weight": 298
+            },
+            {
+              "key": 40022,
+              "weight": 298
+            },
+            {
+              "key": 40025,
+              "weight": 299
+            }
+          ]
+        },
+        {
+          "family": "speed",
+          "class": "",
+          "positions": [
+            "ring"
+          ],
+          "keys": [
+            {
+              "key": 40008,
+              "weight": 179
+            },
+            {
+              "key": 40009,
+              "weight": 179
+            },
+            {
+              "key": 40014,
+              "weight": 179
+            }
+          ]
+        },
+        {
+          "family": "crit",
+          "class": "",
+          "positions": [
+            "ring"
+          ],
+          "keys": [
+            {
+              "key": 40007,
+              "weight": 179
+            },
+            {
+              "key": 40027,
+              "weight": 179
+            }
+          ]
+        },
+        {
+          "family": "active status damage/convert",
+          "class": "",
+          "positions": [
+            "ring"
+          ],
+          "keys": [
+            {
+              "key": 46027,
+              "weight": 0
+            },
+            {
+              "key": 46028,
+              "weight": 0
+            },
+            {
+              "key": 46030,
+              "weight": 0
+            }
+          ]
+        },
+        {
+          "family": "active status damage/convert_class",
+          "class": "",
+          "positions": [
+            "ring"
+          ],
+          "keys": [
+            {
+              "key": 50043,
+              "weight": 0
+            }
+          ]
+        },
+        {
+          "family": "skill_class",
+          "class": "",
+          "positions": [
+            "ring"
+          ],
+          "keys": [
+            {
+              "key": 55015,
+              "weight": 0
+            },
+            {
+              "key": 55016,
+              "weight": 0
+            }
+          ]
+        }
+      ],
+      "scaling": {
+        "ratio": 1.0,
+        "base_total": 10000,
+        "cdr_weight": 0,
+        "target_total": 10000
+      }
+    },
+    "support": {
+      "families": [
+        {
+          "family": "skill",
+          "class": "",
+          "positions": [
+            "support"
+          ],
+          "keys": [
+            {
+              "key": 48001,
+              "weight": 950
+            },
+            {
+              "key": 48005,
+              "weight": 950
+            },
+            {
+              "key": 48010,
+              "weight": 952
+            }
+          ]
+        },
+        {
+          "family": "element",
+          "class": "",
+          "positions": [
+            "support"
+          ],
+          "keys": [
+            {
+              "key": 40015,
+              "weight": 343
+            },
+            {
+              "key": 40016,
+              "weight": 343
+            },
+            {
+              "key": 40017,
+              "weight": 343
+            },
+            {
+              "key": 40018,
+              "weight": 343
+            },
+            {
+              "key": 40026,
+              "weight": 344
+            }
+          ]
+        },
+        {
+          "family": "resistance",
+          "class": "",
+          "positions": [
+            "support"
+          ],
+          "keys": [
+            {
+              "key": 40020,
+              "weight": 571
+            },
+            {
+              "key": 40022,
+              "weight": 571
+            },
+            {
+              "key": 40025,
+              "weight": 573
+            }
+          ]
+        },
+        {
+          "family": "hp",
+          "class": "",
+          "positions": [
+            "support"
+          ],
+          "keys": [
+            {
+              "key": 40001,
+              "weight": 476
+            },
+            {
+              "key": 40003,
+              "weight": 476
+            },
+            {
+              "key": 40024,
+              "weight": 478
+            }
+          ]
+        },
+        {
+          "family": "speed",
+          "class": "",
+          "positions": [
+            "support"
+          ],
+          "keys": [
+            {
+              "key": 40008,
+              "weight": 286
+            },
+            {
+              "key": 40009,
+              "weight": 286
+            },
+            {
+              "key": 40014,
+              "weight": 286
+            }
+          ]
+        },
+        {
+          "family": "defense",
+          "class": "",
+          "positions": [
+            "support"
+          ],
+          "keys": [
+            {
+              "key": 40005,
+              "weight": 285
+            },
+            {
+              "key": 40006,
+              "weight": 285
+            },
+            {
+              "key": 48037,
+              "weight": 287
+            }
+          ]
+        },
+        {
+          "family": "crit",
+          "class": "",
+          "positions": [
+            "support"
+          ],
+          "keys": [
+            {
+              "key": 40007,
+              "weight": 286
+            },
+            {
+              "key": 40027,
+              "weight": 286
+            }
+          ]
+        },
+        {
+          "family": "active status damage/convert",
+          "class": "",
+          "positions": [
+            "support"
+          ],
+          "keys": [
+            {
+              "key": 48019,
+              "weight": 0
+            },
+            {
+              "key": 48020,
+              "weight": 0
+            },
+            {
+              "key": 48022,
+              "weight": 0
+            }
+          ]
+        },
+        {
+          "family": "resistance_class",
+          "class": "",
+          "positions": [
+            "support"
+          ],
+          "keys": [
+            {
+              "key": 50049,
+              "weight": 0
+            }
+          ]
+        }
+      ],
+      "scaling": {
+        "ratio": 1.0,
+        "base_total": 10000,
+        "cdr_weight": 0,
+        "target_total": 10000
+      }
+    },
+    "magicstone": {
+      "families": [
+        {
+          "family": "skill",
+          "class": "",
+          "positions": [
+            "magicstone"
+          ],
+          "keys": [
+            {
+              "key": 48001,
+              "weight": 1017
+            },
+            {
+              "key": 48005,
+              "weight": 1017
+            },
+            {
+              "key": 48010,
+              "weight": 1018
+            }
+          ]
+        },
+        {
+          "family": "element",
+          "class": "",
+          "positions": [
+            "magicstone"
+          ],
+          "keys": [
+            {
+              "key": 40015,
+              "weight": 333
+            },
+            {
+              "key": 40016,
+              "weight": 333
+            },
+            {
+              "key": 40017,
+              "weight": 333
+            },
+            {
+              "key": 40018,
+              "weight": 333
+            },
+            {
+              "key": 40026,
+              "weight": 336
+            }
+          ]
+        },
+        {
+          "family": "hp",
+          "class": "",
+          "positions": [
+            "magicstone"
+          ],
+          "keys": [
+            {
+              "key": 40001,
+              "weight": 555
+            },
+            {
+              "key": 40003,
+              "weight": 555
+            },
+            {
+              "key": 40024,
+              "weight": 557
+            }
+          ]
+        },
+        {
+          "family": "resistance",
+          "class": "",
+          "positions": [
+            "magicstone"
+          ],
+          "keys": [
+            {
+              "key": 40020,
+              "weight": 463
+            },
+            {
+              "key": 40022,
+              "weight": 463
+            },
+            {
+              "key": 40025,
+              "weight": 464
+            }
+          ]
+        },
+        {
+          "family": "speed",
+          "class": "",
+          "positions": [
+            "magicstone"
+          ],
+          "keys": [
+            {
+              "key": 40008,
+              "weight": 278
+            },
+            {
+              "key": 40009,
+              "weight": 278
+            },
+            {
+              "key": 40014,
+              "weight": 278
+            }
+          ]
+        },
+        {
+          "family": "defense",
+          "class": "",
+          "positions": [
+            "magicstone"
+          ],
+          "keys": [
+            {
+              "key": 40005,
+              "weight": 277
+            },
+            {
+              "key": 40006,
+              "weight": 277
+            },
+            {
+              "key": 48037,
+              "weight": 279
+            }
+          ]
+        },
+        {
+          "family": "crit",
+          "class": "",
+          "positions": [
+            "magicstone"
+          ],
+          "keys": [
+            {
+              "key": 40007,
+              "weight": 278
+            },
+            {
+              "key": 40027,
+              "weight": 278
+            }
+          ]
+        },
+        {
+          "family": "active status damage/convert",
+          "class": "",
+          "positions": [
+            "magicstone"
+          ],
+          "keys": [
+            {
+              "key": 48019,
+              "weight": 0
+            },
+            {
+              "key": 48020,
+              "weight": 0
+            },
+            {
+              "key": 48022,
+              "weight": 0
+            }
+          ]
+        },
+        {
+          "family": "hp_class",
+          "class": "",
+          "positions": [
+            "magicstone"
+          ],
+          "keys": [
+            {
+              "key": 50055,
+              "weight": 0
+            }
+          ]
+        },
+        {
+          "family": "skill attack data rate_class",
+          "class": "",
+          "positions": [
+            "magicstone"
+          ],
+          "keys": [
+            {
+              "key": 55019,
+              "weight": 0
+            }
+          ]
+        },
+        {
+          "family": "skill_class",
+          "class": "",
+          "positions": [
+            "magicstone"
+          ],
+          "keys": [
+            {
+              "key": 55020,
+              "weight": 0
+            }
+          ]
+        }
+      ],
+      "scaling": {
+        "ratio": 1.0,
+        "base_total": 10000,
+        "cdr_weight": 0,
+        "target_total": 10000
+      }
+    },
+    "earring": {
+      "families": [
+        {
+          "family": "skill",
+          "class": "",
+          "positions": [
+            "earring"
+          ],
+          "keys": [
+            {
+              "key": 48001,
+              "weight": 1111
+            },
+            {
+              "key": 48005,
+              "weight": 1111
+            },
+            {
+              "key": 48010,
+              "weight": 1111
+            }
+          ]
+        },
+        {
+          "family": "element",
+          "class": "",
+          "positions": [
+            "earring"
+          ],
+          "keys": [
+            {
+              "key": 40015,
+              "weight": 332
+            },
+            {
+              "key": 40016,
+              "weight": 332
+            },
+            {
+              "key": 40017,
+              "weight": 332
+            },
+            {
+              "key": 40018,
+              "weight": 332
+            },
+            {
+              "key": 40026,
+              "weight": 336
+            }
+          ]
+        },
+        {
+          "family": "hp",
+          "class": "",
+          "positions": [
+            "earring"
+          ],
+          "keys": [
+            {
+              "key": 40001,
+              "weight": 463
+            },
+            {
+              "key": 40003,
+              "weight": 463
+            },
+            {
+              "key": 40024,
+              "weight": 465
+            }
+          ]
+        },
+        {
+          "family": "resistance",
+          "class": "",
+          "positions": [
+            "earring"
+          ],
+          "keys": [
+            {
+              "key": 40020,
+              "weight": 462
+            },
+            {
+              "key": 40022,
+              "weight": 462
+            },
+            {
+              "key": 40025,
+              "weight": 463
+            }
+          ]
+        },
+        {
+          "family": "speed",
+          "class": "",
+          "positions": [
+            "earring"
+          ],
+          "keys": [
+            {
+              "key": 40008,
+              "weight": 278
+            },
+            {
+              "key": 40009,
+              "weight": 278
+            },
+            {
+              "key": 40014,
+              "weight": 279
+            }
+          ]
+        },
+        {
+          "family": "defense",
+          "class": "",
+          "positions": [
+            "earring"
+          ],
+          "keys": [
+            {
+              "key": 40005,
+              "weight": 278
+            },
+            {
+              "key": 40006,
+              "weight": 278
+            },
+            {
+              "key": 48037,
+              "weight": 278
+            }
+          ]
+        },
+        {
+          "family": "crit",
+          "class": "",
+          "positions": [
+            "earring"
+          ],
+          "keys": [
+            {
+              "key": 40007,
+              "weight": 278
+            },
+            {
+              "key": 40027,
+              "weight": 278
+            }
+          ]
+        },
+        {
+          "family": "active status damage/convert",
+          "class": "",
+          "positions": [
+            "earring"
+          ],
+          "keys": [
+            {
+              "key": 48019,
+              "weight": 0
+            },
+            {
+              "key": 48020,
+              "weight": 0
+            },
+            {
+              "key": 48022,
+              "weight": 0
+            }
+          ]
+        },
+        {
+          "family": "damage_class",
+          "class": "",
+          "positions": [
+            "earring"
+          ],
+          "keys": [
+            {
+              "key": 50061,
+              "weight": 0
+            }
+          ]
+        },
+        {
+          "family": "skill_class",
+          "class": "",
+          "positions": [
+            "earring"
+          ],
+          "keys": [
+            {
+              "key": 55021,
+              "weight": 0
+            },
+            {
+              "key": 55022,
+              "weight": 0
+            }
+          ]
+        }
+      ],
+      "scaling": {
+        "ratio": 1.027749,
+        "base_total": 9730,
+        "cdr_weight": 0,
+        "target_total": 10000
+      }
+    }
+  }
+}

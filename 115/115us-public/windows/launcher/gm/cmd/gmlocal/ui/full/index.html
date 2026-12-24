@@ -1,0 +1,1284 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DFO-115US 单机一键启动器</title>
+<script>if (location.hash === '#gm') document.documentElement.classList.add('gm-window');</script>
+<link rel="stylesheet" href="app.css">
+<link rel="stylesheet" href="gm.css">
+<link rel="stylesheet" href="gm-difficulty.css">
+<link rel="stylesheet" href="desktop.css">
+</head>
+<body>
+
+<!-- ============================================================================
+     离线矢量图标库（SVG sprite）
+     为什么内嵌在这里而不是外部 .svg / 图标字体 / CDN：
+       1. 外部文件 + <use href="x.svg#id"> 在 file:// 下会被 Chromium 的同源策略拒绝，
+          内嵌 <symbol> 是唯一"本地离线也一定可用"的写法；
+       2. 图标字体要额外的字体文件与私用区映射，体积、清晰度都不如 SVG；
+       3. 界面原来用的是 emoji（存盘/拼图/扳手/齿轮/场记板等，U+1F4BE 一类）与字符字形
+          （短横、方框、叉号、圆箭头、下三角、乘号、全角加号、问号，即 U+2500/U+25A1/U+2715
+          一类）：emoji 由系统字体渲染 —— Windows 上是**彩色**字形，颜色不受 CSS 控制、
+          在深色标题栏上会跟主题打架，不同机器上还长得不一样；字符字形则各字体度量不一，
+          大小与基线对不齐。
+     用法：<svg class="ico"><use href="#i-名字"></use></svg>
+     样式：.ico（app.css）统一 24×24 viewBox、描边跟随 currentColor、尺寸默认 1em。
+     约束：新增图标必须同时加 <symbol>，ui_sprite_test.go 会校验"引用都有定义、定义了都有人用"，
+          并禁止 UI 资源里再出现 emoji。CSS 里单独用的勾（gm.css 的选中标记）走 data-URI，
+          不经 sprite（mask 无法跨文档引用 <use>）。
+     ============================================================================ -->
+<svg class="svg-sprite" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" focusable="false">
+  <symbol id="i-min" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+  <symbol id="i-max" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="1.5"/></symbol>
+  <!-- 还原：本地新增。上游只给最大化画了单形态，而这里的最大化/还原是两个形态靠
+       #btnMax 上的 class 切换（app.js 早已不写 textContent，否则会把图标冲成文本字形），
+       所以要多一颗还原形。 -->
+  <symbol id="i-restore" viewBox="0 0 24 24"><rect x="4" y="8" width="12" height="12" rx="1.6"/><path d="M8 8V6.4A1.6 1.6 0 0 1 9.6 4.8h8A1.6 1.6 0 0 1 19.2 6.4v8a1.6 1.6 0 0 1-1.6 1.6H16"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6 18 18M18 6 6 18"/></symbol>
+  <!-- i-home 已摘掉：「首页」不再是导航条目（改成非首页页面右下角那颗纯文字按钮），
+       sprite 的门禁要求"定义了就得有人引用"。 -->
+  <!-- i-save 已回来（业主 2026-10-06「存档可以读取到的话加回来」）：后端补上了
+       store.saveInfo / store.export / store.import / store.delete 四个真 RPC，
+       存档页重新有入口。软盘形状沿用原来那颗。 -->
+  <symbol id="i-save" viewBox="0 0 24 24"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><path d="M17 21v-8H7v8M7 3v5h8"/></symbol>
+  <!-- 删除存档：垃圾桶（本地新增。删除必须一眼认出来，所以不用「×」这类含糊符号）。 -->
+  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M3.6 6.4h16.8"/><path d="M8.4 6.4V4.6h7.2v1.8"/><path d="M18.4 6.4v13.2a1.8 1.8 0 0 1-1.8 1.8H7.4a1.8 1.8 0 0 1-1.8-1.8V6.4"/><path d="M10.2 10.6v6.6M13.8 10.6v6.6"/></symbol>
+  <symbol id="i-keys" viewBox="0 0 24 24"><rect x="2.4" y="6.4" width="19.2" height="11.2" rx="2"/><path d="M6.3 10.1h.01M10.1 10.1h.01M13.9 10.1h.01M17.7 10.1h.01M8.4 13.9h7.2"/></symbol>
+  <!-- MOD 工具：沿用上游加这个导航项时自己画的那条"魔杖+星点"路径，只是并入 sprite 统一管理 -->
+  <symbol id="i-mods" viewBox="0 0 24 24"><path d="m21.64 3.64-1.28-1.28a1.21 1.21 0 0 0-1.72 0L2.36 18.64a1.21 1.21 0 0 0 0 1.72l1.28 1.28a1.2 1.2 0 0 0 1.72 0L21.64 5.36a1.2 1.2 0 0 0 0-1.72M14 7l3 3M5 6v4m14 4v4M10 2v2M7 8H3m18 8h-4M11 3H9"/></symbol>
+  <symbol id="i-gear" viewBox="0 0 24 24"><path d="M21.12 9.73A9.4 9.4 0 0 1 21.12 14.27L18.99 13.74A7.2 7.2 0 0 1 17 17.18L18.53 18.76A9.4 9.4 0 0 1 14.59 21.04L13.98 18.92A7.2 7.2 0 0 1 10.02 18.92L9.41 21.04A9.4 9.4 0 0 1 5.47 18.76L7 17.18A7.2 7.2 0 0 1 5.01 13.74L2.88 14.27A9.4 9.4 0 0 1 2.88 9.73L5.01 10.26A7.2 7.2 0 0 1 7 6.82L5.47 5.24A9.4 9.4 0 0 1 9.41 2.96L10.02 5.08A7.2 7.2 0 0 1 13.98 5.08L14.59 2.96A9.4 9.4 0 0 1 18.53 5.24L17 6.82A7.2 7.2 0 0 1 18.99 10.26Z"/><circle cx="12" cy="12" r="3.1"/></symbol>
+  <!-- 开发者：终端窗口（提示符 >_ ）。比 </> 在小尺寸下好认得多（18px 时两个尖括号会糊成一团）。 -->
+  <symbol id="i-code" viewBox="0 0 24 24"><rect x="2.8" y="4.6" width="18.4" height="14.8" rx="2"/><path d="M7.2 9.8 10.4 12.2 7.2 14.6"/><path d="M12.4 15h4.4"/></symbol>
+  <symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.3"/><path d="M9.6 9.7a2.5 2.5 0 1 1 3.4 2.3c-.7.3-1 .8-1 1.5v.4"/><path d="M12 17h.01"/></symbol>
+  <!-- i-refresh 已摘掉：重新体检按钮挪进左下日志面板后，操作条里那颗圆箭头没人引用了。
+       GM 那颗皇冠形同一条路子也已摘掉：业主 2026-10-06 要「移除GM工具左侧的图标」，
+       GM 按钮只剩文字，它就没有引用者了（上游那 16 颗里没有 GM，删掉不影响与上游的对照）。
+       这里刻意不写成井号加图标名的字面写法 —— 本文件末尾那条约定同样适用于注释：
+       sprite 用例扫的是全文，注释里出现那个字面会被当成一条引用，然后报"引用了不存在的图标"。 -->
+  <symbol id="i-fold" viewBox="0 0 24 24"><path d="M6.5 9.5 12 15l5.5-5.5"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5.2v13.6M5.2 12h13.6"/></symbol>
+  <symbol id="i-warn" viewBox="0 0 24 24"><path d="M12 3.8 21 19.4H3z"/><path d="M12 9.6v4.3"/><path d="M12 16.9h.01"/></symbol>
+  <!-- 勾：难度向导的"步骤已完成"标记（gm-difficulty.js）。GM 下拉的选中勾走 gm.css 的 data-URI，不经 sprite。 -->
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6.5 9.2 17.3 4 12.1"/></symbol>
+  <!-- 动态背景：胶片格（对应原来那个场记板 emoji）。背景是玩家自备的视频壁纸。 -->
+  <symbol id="i-bg" viewBox="0 0 24 24"><rect x="2.8" y="4.8" width="18.4" height="14.4" rx="2"/><path d="M7.6 4.8v14.4M16.4 4.8v14.4M2.8 9.4h4.8M2.8 14.6h4.8M16.4 9.4h4.8M16.4 14.6h4.8"/></symbol>
+  <!-- 界面档位两颗（第四十五批，顶栏切换入口）：形状就是各自那一版的骨架缩略图，
+       这样不必读文字也能认出"点下去会变成什么样"。
+       左边这颗 = 一张主卡 + 右下角那颗悬浮面板；右边那颗 = 左侧一列导航 + 右侧两张概览卡。 -->
+  <symbol id="i-ui-simple" viewBox="0 0 24 24"><rect x="2.8" y="3.8" width="18.4" height="16.4" rx="2.2"/><path d="M6.4 8.2h11.2M6.4 11.6h6.6"/><rect x="13.6" y="13.4" width="5.2" height="4.2" rx="1.3"/></symbol>
+  <symbol id="i-ui-intuitive" viewBox="0 0 24 24"><rect x="2.8" y="3.8" width="18.4" height="16.4" rx="2.2"/><path d="M9 3.8v16.4"/><path d="M5.1 7.8h.01M5.1 11.4h.01M5.1 15h.01"/><rect x="11.2" y="6.6" width="7.4" height="4.6" rx="1.3"/><rect x="11.2" y="13.2" width="7.4" height="4.2" rx="1.3"/></symbol>
+</svg>
+
+<!-- 液态玻璃的边缘折射滤镜（第五十一批，只做简洁版这一棵树）。
+     原理：把"往哪个方向偏"编码成一张法线图 —— R 通道 = 横向、G 通道 = 纵向，128 表示不偏移，
+     图本身是圆角矩形带符号距离场的梯度，只有贴着边的一圈不是 128。feImage 把这张图铺满
+     滤镜区，feDisplacementMap 再按它去搬背景像素，于是每块面板的边沿都会把身后的原画
+     向外侧掰开一点 —— 这才是"玻璃有厚度"的来源，纯 blur 做不出来。
+     滤镜区域和图元都取 objectBoundingBox 单位，所以同一张图随宿主面板自动拉伸，
+     不必按元素尺寸重生成（代价：折射带深度按面板边长成比例，大面板明显、小按钮几乎为零，
+     这正好是想要的效果）。scale 0.06 的实测最大位移 = 0.5 × 0.06 × 面板短边。
+     href 与 xlink:href 两份都写：这是本机 WebView2（Edge 154）实测能解出图的形态；
+     图没读到时会退化成整块面板平移半个 scale，看着像错位而不像玻璃。
+     app.css 里 --glass 只有在 <html class="glass"> 时才引用 #ldg-edge，那个类由 app.js
+     在确认 CSS.supports 认这个写法、且这个 id 真在 DOM 里之后才加。 -->
+<svg class="ldg-defs" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" focusable="false">
+  <defs>
+    <filter id="ldg-edge" filterUnits="objectBoundingBox" x="0" y="0" width="1" height="1"
+            primitiveUnits="objectBoundingBox" color-interpolation-filters="sRGB">
+      <feImage result="ldgmap" x="0" y="0" width="1" height="1" preserveAspectRatio="none"
+               href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAGAAAABACAIAAABqVuVZAAABG0lEQVR42u3cMW6DQBQG4VlYxLOFqRAFB/A5c2gkL8KwKUJSpkuVmSN82lfun57Pj3FlWllezG8CI2DOLDemgbyOAEPmfABQ9YFEA9EyBnmdyAP7zrFTT22+fGgbuo7oyK+Fx8l+UAp18wUBpET0dEHbkt8zwFnZKqVw3/QhevqgSZDIxPVoKmx3cQB6SN+31sjxewIJJJBAAgkkkEACmUACCSSQQAIJJJAJJJBAAgkkkEACmUACCSSQQAIJJJBAJpBAAgkkkEACCWQCCSSQQAIJJJBAJpBAAv1xmSABiZToA3pN2DZqgUqt5DxDQ9PSB/HzYfx/VyrbxlngIN8W2rh2KpIHB0CFcl57JnmYiPHaqfi6NauVg2vP5BPo+EEiu6OkEQAAAABJRU5ErkJggg=="
+               xlink:href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAGAAAABACAIAAABqVuVZAAABG0lEQVR42u3cMW6DQBQG4VlYxLOFqRAFB/A5c2gkL8KwKUJSpkuVmSN82lfun57Pj3FlWllezG8CI2DOLDemgbyOAEPmfABQ9YFEA9EyBnmdyAP7zrFTT22+fGgbuo7oyK+Fx8l+UAp18wUBpET0dEHbkt8zwFnZKqVw3/QhevqgSZDIxPVoKmx3cQB6SN+31sjxewIJJJBAAgkkkEACmUACCSSQQAIJJJAJJJBAAgkkkEACmUACCSSQQAIJJJBAJpBAAgkkkEACCWQCCSSQQAIJJJBAJpBAAv1xmSABiZToA3pN2DZqgUqt5DxDQ9PSB/HzYfx/VyrbxlngIN8W2rh2KpIHB0CFcl57JnmYiPHaqfi6NauVg2vP5BPo+EEiu6OkEQAAAABJRU5ErkJggg=="/>
+      <feDisplacementMap in="SourceGraphic" in2="ldgmap" scale="0.06"
+                         xChannelSelector="R" yChannelSelector="B"/>
+    </filter>
+  </defs>
+</svg>
+
+<!-- 动态背景层（视频壁纸）。z-index:-1 让它落在 body 的静态原画之上、所有内容之下，
+     关掉时只需摘掉 src，底下露出来的就是初始静态背景。
+     素材是内嵌的那一段：uiembed.go 把 livebg/default.webm 释放到 <数据目录>\ui\assets\live-bg.webm，
+     src 由 app.js 按 bg.get 返回的 {enabled, url} 赋值（玩家不再自己往 wallpapers 目录放文件）。 -->
+<video id="bgVideo" muted autoplay loop playsinline preload="auto" tabindex="-1" aria-hidden="true"></video>
+<div id="bgVeil" aria-hidden="true"></div>
+
+<!-- 无边框窗口的 8 向缩放手柄 -->
+<div class="rz rz-n"  data-edge="top"></div>
+<div class="rz rz-s"  data-edge="bottom"></div>
+<div class="rz rz-w"  data-edge="left"></div>
+<div class="rz rz-e"  data-edge="right"></div>
+<div class="rz rz-nw" data-edge="topleft"></div>
+<div class="rz rz-ne" data-edge="topright"></div>
+<div class="rz rz-sw" data-edge="bottomleft"></div>
+<div class="rz rz-se" data-edge="bottomright"></div>
+
+<!-- 自定义标题栏 -->
+<header id="titlebar">
+  <div class="tb-brand">
+    <img class="tb-logo" src="assets/logo.png" alt="" onerror="this.style.display='none'">
+    <div>
+      <div class="tb-title">DFO-115US 单机一键启动器</div>
+      <div class="tb-sub" id="tbSub">启动器 · 正在初始化…</div>
+    </div>
+  </div>
+  <div id="gmGlobalTarget" aria-label="全局管理对象">
+    <label for="gmAccount">账号</label><select id="gmAccount"><option value="">请选择账号</option></select>
+    <label for="gmStudioRole">角色</label><select id="gmStudioRole" aria-label="当前角色"><option value="">请选择角色</option></select>
+  </div>
+  <div class="tb-drag" id="tbDrag"></div>
+  <div class="tb-actions"><button class="btn btn-mini" id="desktopSettings">账号工具 / 目录设置</button><button class="btn btn-mini" id="desktopLogout">退出登录</button>
+    <!-- 界面档位切换（第四十五批：从设置页那一行搬到顶栏，业主口径「放右上角、启动器版本那颗的左侧，
+         与下方环境检测同大小」）。两颗图标并排 = 两档都在手上，亮着的那颗就是当前这一档：
+         点另一颗整页跳过去，点当前这颗只重载本页（直观版不再被丢去简洁版）。
+         档位写在 launcher.settings.json，下次启动仍是这一版；两棵树的顶栏长得一样，切过去也找得回来。 -->
+    <div class="ui-switch" id="uiSwitch">
+      <button class="ui-switch-opt" id="btnUiSimple" title="简洁版：一张主卡 + 右下悬浮面板（当前档再点一次 = 重新加载本页）" aria-label="简洁版"><svg class="ico"><use href="#i-ui-simple"></use></svg></button>
+      <button class="ui-switch-opt" id="btnUiIntuitive" title="直观版：左侧一列导航 + 首页信息卡概览（当前档再点一次 = 重新加载本页）" aria-label="直观版"><svg class="ico"><use href="#i-ui-intuitive"></use></svg></button>
+    </div>
+    <!-- 启动器自身的版本与更新（2026-10-04：从左侧导航底部挪到顶栏，让位给 GM 工具）。
+         压成与状态胶囊同高的琥珀色一条；有新版本时亮红角标并出现「更新」按钮。
+         点版本号 = 手动检查更新；启动时后端也会静默自检一次。 -->
+    <div class="nav-foot" id="navFoot">
+      <span class="nav-foot-label">启动器</span>
+      <button class="nav-ver" id="btnNavVersion" title="点击检查启动器更新">v—</button>
+      <span class="nav-badge" id="navUpdateBadge" hidden></span>
+      <button class="btn btn-mini nav-update" id="btnNavUpdate" hidden>更新</button>
+    </div>
+    <!-- 动态背景开关（2026-10-04：从「工具」面板里抽出来，做成顶栏无底板图标按钮，放最小化左侧）。
+         开关是高频操作，藏在 hover 面板里要点两层；且它刻意不带 .nav-item。
+         #bgToggleText 必须留着（app.js 的 bgSync 会写它），只是不显示，状态改由 .active 上色 + title 表达。 -->
+    <button class="tb-btn tb-bg" id="btnBgToggle" title="动态背景：点击开启" aria-label="动态背景"><svg class="ico"><use href="#i-bg"></use></svg><span id="bgToggleText">动态背景</span></button>
+    <!-- 窗口三键：图标走 sprite（本地内联 SVG 已全部并入上游那套 symbol + use 体系）。
+         最大化有两个形态，靠 #btnMax 上的 .maxed class 切换（app.js:264 已从写 textContent
+         改成切 class，否则第一次点最大化就会把整颗图标冲成文本字形）。上游只有单形态的
+         最大化图标，所以本地在 sprite 里额外补了一颗还原形。
+         注意：这段注释里不要出现 symbol id="…" 或井号加图标名的字面写法 ——
+         ui_sprite_test.go 是用正则扫原文的，那样会被当成真定义/真引用（实测踩过）。 -->
+    <button class="tb-btn" id="btnMin" title="最小化" aria-label="最小化"><svg class="ico"><use href="#i-min"></use></svg></button>
+    <button class="tb-btn" id="btnMax" title="最大化" aria-label="最大化"><svg class="ico ic-max"><use href="#i-max"></use></svg><svg class="ico ic-restore"><use href="#i-restore"></use></svg></button>
+    <button class="tb-btn tb-close" id="btnClose" title="关闭" aria-label="关闭"><svg class="ico"><use href="#i-close"></use></svg></button>
+  </div>
+</header>
+
+<!-- 主体 -->
+<main id="main">
+
+  <!-- 悬浮工具面板（替代原左侧导航）。#toolslot 是 hover 容器、#toolfly 是弹开的面板、
+       #toolbtn 是常驻入口。整块 position:fixed，不参与 #main 的 flex 布局，
+       所以留在 <main> 里也能跨页面常驻（.bottom-bar 只在首页存在，入口不能挂在它下面）。
+       条目沿用 .nav-item 类：app.js 的切页绑定与 .active 高亮都按这个类走。
+       2026-10-04 两项从这里搬走：「首页」改成非首页页面右下角的固定按钮（见 #btnHomeBack），
+       GM 工具改成操作条里的一颗按钮（见 .bottom-bar 中的 #btnGm）——面板里不再有这两项。
+       图标一律走上方的 sprite（<use href="#i-*">）。 -->
+  <div id="toolslot">
+   <div id="toolfly">
+    <!-- 「存档」导航项回来了（业主 2026-10-06「存档可以读取到的话加回来」）：后端这次真的有
+         store.saveInfo / store.export / store.import / store.delete 四个 RPC（见 cmd/launcher/main.go
+         与 internal/savestore），不再是一条点了必然报错的死入口。
+         位置在「MOD 工具」之前：它与扩展/MOD 一样是"对本地文件做事"，和后面三项（设置/开发者/说明）
+         分得开。 -->
+    <button class="nav-item" data-page="save"><span class="nav-ico" aria-hidden="true"><svg class="ico"><use href="#i-save"></use></svg></span><span>存档</span></button>
+    <button class="nav-item" data-page="extend"><span class="nav-ico" aria-hidden="true"><svg class="ico"><use href="#i-keys"></use></svg></span><span>扩展</span></button>
+    <!-- 图标来源：Lucide wand-sparkles；以下保留随图标分发的授权原文。
+    ISC License
+    Copyright (c) 2026 Lucide Icons and Contributors
+    Permission to use, copy, modify, and/or distribute this software for any
+    purpose with or without fee is hereby granted, provided that the above
+    copyright notice and this permission notice appear in all copies.
+    THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+    WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+    MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+    ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+    WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+    ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+    OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+    -->
+    <button class="nav-item" data-page="mods"><span class="nav-ico" aria-hidden="true"><svg class="ico"><use href="#i-mods"></use></svg></span><span>MOD 工具</span></button>
+    <button class="nav-item" data-page="settings"><span class="nav-ico" aria-hidden="true"><svg class="ico"><use href="#i-gear"></use></svg></span><span>设置</span></button>
+    <button class="nav-item" data-page="dev"><span class="nav-ico" aria-hidden="true"><svg class="ico"><use href="#i-code"></use></svg></span><span>开发者</span></button>
+    <button class="nav-item" data-page="help"><span class="nav-ico" aria-hidden="true"><svg class="ico"><use href="#i-help"></use></svg></span><span>说明</span></button>
+
+    <!-- 快捷操作组（2026-10-04：原首页「快捷」页签整块搬进来，页签本身已摘除）。
+         四个 id 都由 app.js 直接绑定（#btnServerOnly 还在 app.js 里被解除 disabled），
+         所以只能换容器、不能改名。原来那条可见提示收进「导出诊断包」的 title 里：
+         面板是菜单，塞一段说明文字太吵，但内容不能丢。 -->
+    <div class="toolfly-group">
+      <span class="toolfly-label">快捷操作</span>
+      <button class="btn" id="btnServerOnly" disabled>仅启动服务端</button>
+      <button class="btn" id="btnOpenLogDir">打开日志目录</button>
+      <button class="btn" id="btnOpenConfig">打开配置目录</button>
+      <button class="btn" id="btnDiag" title="启动异常时点它，把生成的 zip 发给提供者即可（含启动器日志与本次运行日志）">导出诊断包</button>
+      <!-- 缓存用后即清（主线 1.6.x）：构建/更新之后会自动清，这里给玩家一个手动入口。
+           app.js 里 #btnCleanCache 有绑定，所以这个元素不能少。 -->
+      <button class="btn" id="btnCleanCache"
+              title="清掉可再生的缓存（更新缓存、旧备份、过期 PVF 归档缓存、编译缓存）；不会动存档、设置与客户端">清理缓存</button>
+    </div>
+   </div>
+    <button id="toolbtn" title="工具与页面">工具</button>
+  </div>
+
+  <!-- 内容区 -->
+  <section id="content">
+    <div class="page" id="page-gm">
+      <header class="gm-heading"><div><h1>GM 管理工作区</h1><span id="gmResourceStatus">账号、角色与游戏资产</span></div><div class="gm-heading-actions"><button class="btn" id="gmPrepare" hidden>重新连接</button> <button class="btn" id="gmRefresh">刷新数据</button></div></header>
+      <div id="gmStatus" role="status" aria-live="polite" title="点击关闭" hidden>选择账号和角色开始管理。</div>
+      <div class="gm-layout" id="gmLayout" data-inspector="off">
+        <section class="gm-workspace">
+          <div id="gmTarget">尚未选择角色</div>
+          <nav class="gm-tabs" aria-label="管理功能">
+            <button data-gm-tab="character" class="active">角色属性</button><button data-gm-tab="bag">背包装备</button><button data-gm-tab="equipment">装备发放</button><button data-gm-tab="items">物品发放</button><button data-gm-tab="pets">宠物发放</button><button data-gm-tab="avatar">时装搭配</button><button data-gm-tab="materials">晶体仓库</button><button data-gm-tab="quests">任务管理</button><button data-gm-tab="difficulty">本机副本难度</button>
+          </nav>
+          <section id="gmCharacter" class="gm-pane">
+            <section class="gm-advance">
+              <h2>角色进阶</h2>
+              <div class="gm-advance-actions">
+                <button class="gm-advance-btn" type="button" data-advance="profession">转职 / 觉醒</button>
+                <button class="gm-advance-btn" type="button" data-advance="mainline">一键完成主线任务</button>
+                <button class="gm-advance-btn" type="button" data-advance="equipment">开启特殊装备槽</button>
+                <button class="gm-advance-btn" type="button" data-advance="sp">增加 SP</button>
+              </div>
+              <p id="gmProfessionSummary" class="gm-note">选择角色后显示当前转职分支与觉醒阶段。</p>
+            </section>
+            <div class="gm-cards">
+              <form id="gmLevel" class="gm-card">
+                <h2>角色等级</h2>
+                <p class="gm-note">按输入的数值调整当前角色等级。</p>
+                <p id="gmLevelNow" class="gm-card-value">尚未选择角色</p>
+                <label>等级<input name="value" type="number" min="1" max="65535" step="1" value="1" required></label>
+                <button class="btn btn-blue" type="submit">保存等级</button>
+              </form>
+              <form id="gmGold" class="gm-card">
+                <h2>角色金币</h2>
+                <p class="gm-note">为当前角色增加金币，账号点券不受影响。</p>
+                <p id="gmGoldNow" class="gm-card-value">尚未选择角色</p>
+                <label>金币<input name="gold" type="number" min="0" max="4294967295" step="1" value="0" required></label>
+                <button class="btn btn-blue" type="submit">保存金币</button>
+              </form>
+              <form id="gmCera" class="gm-card">
+                <h2>账号点券</h2>
+                <p class="gm-note">同一账号所有角色共享余额。</p>
+                <p id="gmCeraNow" class="gm-card-value">尚未选择角色</p>
+                <label>点券<input name="cera" type="number" min="0" max="9007199254740991" step="1" value="0" required></label>
+                <button class="btn btn-blue" type="submit">保存点券</button>
+              </form>
+            </div>
+            <form id="gmArchive" class="gm-card gm-card-row">
+              <div><h2>删除角色</h2><p class="gm-note">永久删除当前角色及其物品、邮件和进度；账号点券、晶体等共享数据保留，原存档保留归档。</p></div>
+              <label>输入完整角色名<input name="name" required autocomplete="off"></label>
+              <button class="btn btn-danger" type="submit">删除角色</button>
+            </form>
+            <p class="gm-note">游戏运行中也能直接保存；角色在游戏中时，退到选角界面重新进入即可看到结果。操作按真实目录校验，保留原有存档字段。</p>
+          </section>
+          <section id="gmCatalog" class="gm-pane" hidden>
+            <header id="gmStudioBar" class="gm-studio-bar" hidden><div><h2>时装工作室</h2></div><div class="gm-studio-actions"><button class="btn" id="gmStudioFocus" type="button">专注预览</button><button class="btn" id="gmStudioLoad" type="button">载入草稿</button><button class="btn" id="gmStudioSave" type="button">保存草稿</button><button class="btn" id="gmStudioClear" type="button">重置</button></div></header>
+            <div class="gm-cat-body">
+              <aside id="gmCatTree" class="gm-cat-tree" aria-label="物品分类"></aside>
+              <div class="gm-cat-main">
+                <section id="gmStudio" class="gm-studio" hidden>
+                  <header class="gm-studio-title"><strong>试衣间 <small id="gmStudioCount">0 / 11</small></strong><span>点击右侧时装试穿，同部位自动替换</span></header>
+                  <div class="gm-studio-stage" title="滚轮缩放，按住鼠标左键拖动；点击“适应”恢复居中。">
+                    <div id="gmStudioLayers" class="gm-studio-layers" aria-label="时装预览"></div>
+                    <span id="gmStudioEmpty" class="gm-studio-empty">正在合成…</span>
+                  </div>
+                  <div id="gmStudioList" class="gm-studio-list"></div>
+                  <div class="gm-studio-toolbar">
+                    <div class="gm-studio-actions">
+                      <button class="btn" id="gmStudioPlay" type="button">暂停</button>
+                      <label class="gm-studio-action">动作<select id="gmStudioAction" aria-label="预览动作"><option value="rest">站街</option><option value="stay">进图</option><option value="move">移动</option></select></label>
+                      <label class="gm-studio-smooth"><input id="gmStudioSmooth" type="checkbox">平滑放大</label>
+                      <label class="gm-studio-action gm-studio-background">背景<select id="gmStudioBackground" aria-label="画布背景"><option value="dark">深灰</option><option value="black">纯黑</option><option value="light">雾白</option><option value="warm">暖灰</option><option value="blue">藏蓝</option><option value="checker-light">浅棋盘</option><option value="checker-dark">深棋盘</option></select></label>
+                      <button class="btn" id="gmStudioZoomOut" type="button" aria-label="缩小预览"><svg class="ico ico-14"><use href="#i-min"></use></svg></button>
+                      <button class="btn" id="gmStudioFit" type="button">适应</button>
+                      <button class="btn" id="gmStudioZoomIn" type="button" aria-label="放大预览"><svg class="ico ico-14"><use href="#i-plus"></use></svg></button>
+                    </div>
+                    <p id="gmStudioHint" class="gm-studio-hint" role="status">请选择角色</p>
+                  </div>
+                  <div class="gm-studio-share">
+                    <label for="gmShareCode">搭配分享码</label>
+                    <input id="gmShareCode" type="text" spellcheck="false" autocomplete="off"
+                           placeholder="点「生成」得到分享码；把别人的码粘进来再点「载入搭配」">
+                    <button class="btn" id="gmShareMake" type="button">生成</button>
+                    <button class="btn btn-blue" id="gmShareCopy" type="button">复制</button>
+                    <button class="btn" id="gmShareApply" type="button">载入搭配</button>
+                  </div>
+                  <footer class="gm-studio-footer"><span id="gmStudioRecipient">尚未选择角色</span><button class="btn btn-blue" id="gmStudioSend" type="button" disabled>邮件发送搭配（0 件）</button></footer>
+                </section>
+                <header id="gmAvatarHeader" class="gm-avatar-header" hidden><div><h2>时装图鉴</h2><span id="gmAvatarCount"></span></div><div class="gm-avatar-controls"><label class="gm-avatar-job">预览职业<select id="gmStudioJob" aria-label="预览职业"></select></label><div class="gm-avatar-modes" role="group" aria-label="时装目录模式"><button type="button" data-avatar-mode="single" aria-pressed="true" class="active">单件</button><button type="button" data-avatar-mode="sets" aria-pressed="false">套装</button></div></div></header>
+                <nav id="gmAvatarParts" class="gm-avatar-parts" aria-label="时装部位" hidden></nav>
+                <button id="gmAvatarRelated" type="button" class="gm-avatar-related" hidden></button>
+                <form id="gmFilter" class="gm-cat-search">
+                  <input name="q" placeholder="物品名称或 ID（回车搜索）" aria-label="物品名称或 ID">
+                  <input type="hidden" name="type" id="gmFilterType">
+                  <label class="gm-lv">Lv <input name="level_min" type="number" min="0" max="255" placeholder="最低" aria-label="最低等级"><span>-</span><input name="level_max" type="number" min="0" max="255" placeholder="最高" aria-label="最高等级"></label>
+                  <select name="rarity" aria-label="稀有度"><option value="">全部稀有度</option></select>
+                  <button class="btn btn-blue" type="submit">搜索</button>
+                  <button class="btn" id="gmFilterReset" type="button">重置</button>
+                  <span id="gmCatalogCount" class="gm-cat-count"></span>
+                </form>
+                <div id="gmAvatarGrid" class="gm-avatar-grid" hidden></div>
+                <div id="gmCatalogBulk" class="gm-catalog-bulk" hidden><span id="gmCatalogSelected" aria-live="polite">当前页已选 0 项</span><button type="button" id="gmCatalogAddSelected" class="btn" disabled>加入发放清单</button><span class="gm-note">按各行数量加入，右侧统一核对发放</span></div>
+                <div class="gm-table-wrap"><table class="gm-table gm-cat-table"><thead><tr><th class="gm-col-select"><input type="checkbox" id="gmCatalogSelectAll" class="gm-catalog-check" aria-label="全选当前页" title="全选当前页" disabled></th><th class="gm-col-icon"></th><th>ID</th><th>名称</th><th id="gmCatalogLevel">Lv</th><th>品质</th><th>类型</th><th class="gm-col-fame" title="未加工装备的基础名望">基础名望</th><th class="gm-col-amount">数量</th><th>操作</th></tr></thead><tbody id="gmItems"></tbody></table></div>
+                <footer class="gm-pagination">
+                  <span id="gmPage" role="status" aria-live="polite"></span>
+                  <div class="gm-page-nav" role="group" aria-label="分页导航"><button class="btn" id="gmFirst" type="button">首页</button><button class="btn" id="gmPrev" type="button">上一页</button><button class="btn" id="gmNext" type="button">下一页</button><button class="btn" id="gmLast" type="button">末页</button></div>
+                  <div class="gm-page-jump"><label for="gmPageJump">跳到</label><input id="gmPageJump" type="number" min="1" step="1" inputmode="numeric" aria-label="跳转页码"><span>页</span><button class="btn" id="gmPageGo" type="button">跳转</button></div>
+                  <label class="gm-page-size">每页<select id="gmPageSize" aria-label="每页条数"><option value="15">15 条</option><option value="30">30 条</option><option value="35">35 条</option><option value="50">50 条</option><option value="60">60 条</option><option value="100">100 条</option><option value="200">200 条</option></select></label>
+                </footer>
+              </div>
+            </div>
+          </section>
+          <section id="gmBag" class="gm-pane" hidden>
+            <div class="gm-bag-bar">
+              <div id="gmBagChips" class="gm-chips" role="group" aria-label="背包分类"></div>
+              <input id="gmBagSearch" placeholder="筛选物品名称或 ID" aria-label="筛选背包物品">
+              <div class="gm-view-toggle" role="group" aria-label="显示方式">
+                <button class="btn active" data-bag-view="grid" type="button">网格</button>
+                <button class="btn" data-bag-view="list" type="button">列表</button>
+              </div>
+            </div>
+            <div class="gm-bag-body">
+              <div id="gmBagGrid" class="gm-bag-grid"></div>
+              <aside id="gmBagDetail" class="gm-bag-detail"><p class="gm-note">选择一件物品查看详情。</p></aside>
+            </div>
+          </section>
+          <section id="gmMaterials" class="gm-pane" hidden>
+            <header class="gm-material-heading"><div><h2>晶体仓库</h2><p class="gm-note">读取所选角色所在账号的仓库，同账号共享。保存会将数量设为指定值。</p></div><button id="gmMaterialsRefresh" class="btn btn-blue" type="button">刷新数量</button></header>
+            <p id="gmMaterialsStatus" class="gm-note" role="status">请选择角色后读取仓库。</p>
+            <div id="gmCrystalCards" class="gm-material-grid"></div>
+            <details id="gmSoulStorage" class="gm-material-more"><summary>灵魂材料</summary><div id="gmSoulCards" class="gm-material-grid"></div></details>
+          </section>
+          <section id="gmQuests" class="gm-pane" hidden>
+            <header class="gm-quest-heading"><div><h2>任务管理</h2><p class="gm-note">完成操作不发放奖励；标记可交后可进游戏正常交付。修改需先停止游戏服务，保存后重新选角生效。</p></div><button id="gmQuestsRefresh" class="btn btn-blue">刷新任务</button></header>
+            <div class="gm-quest-filters"><input id="gmQuestSearch" placeholder="搜索任务名称 / ID" aria-label="搜索任务名称或 ID"><select id="gmQuestStatus" aria-label="任务状态"><option value="active">进行中 / 可交付</option><option value="accepted">进行中</option><option value="ready">可交付</option><option value="completed">已完成</option><option value="all">全部状态</option></select><select id="gmQuestGrade" aria-label="任务类型"><option value="">全部类型</option></select></div>
+            <div class="gm-quest-toolbar"><button id="gmQuestSelectPage" class="btn">选择本页</button><button id="gmQuestClearSelection" class="btn">清空选择</button><button id="gmQuestBatchReady" class="btn btn-blue" disabled>批量标记可交</button><button id="gmQuestBatchComplete" class="btn" disabled>批量完成（无奖励）</button></div>
+            <p id="gmQuestNotice" class="gm-note" role="status"></p>
+            <div class="gm-table-wrap"><table class="gm-table gm-quest-table"><thead><tr><th>选择</th><th>任务</th><th>状态</th><th>剩余触发值</th><th>说明 / 前置</th><th>操作</th></tr></thead><tbody id="gmQuestRows"></tbody></table></div>
+            <footer class="gm-quest-pagination"><button id="gmQuestPrev" class="btn">上一页</button><span id="gmQuestPage" class="gm-note"></span><button id="gmQuestNext" class="btn">下一页</button></footer>
+          </section>
+          <section id="gmDifficulty" class="gm-pane" hidden>      <section class="tp-patch" id="tpPatch">
+        <header><h2>游戏实时执行</h2><span class="tp-chip" id="tpLiveState">正在读取…</span></header>
+        <div class="tp-patch-actions">
+          <button class="btn btn-blue" type="button" id="tpLiveStart">安装并加载 DLL</button>
+          <button class="btn" type="button" id="tpLiveStop">停用并恢复</button><button class="btn" id="tpDLLRemove" type="button">卸载 DLL</button>
+        </div>
+        <p class="tp-patch-msg" id="tpLiveMsg" role="status"></p>
+        <p class="tp-patch-note">安装一次后，每次游戏启动自动加载。规则通常约 1 秒生效，关闭 GM 或启动器后仍继续执行；停用可恢复存活怪物，卸载需先退出游戏。</p>
+      </section>
+      <p class="tp-pane-hint">同一时间只启用一条规则。启用另一条时，其余规则自动停用；全部停用则恢复原版。</p>
+
+            <div class="gm-dr-shell">
+              <div class="gm-dr-topbar">
+                <div>
+                  <h2>副本难度</h2>
+                  <p class="gm-dr-lead">全局规则与所选角色无关。三步建立一条难度规则：选范围 → 设参数 → 确认保存。启用一条规则后，其余规则自动停用；分类只作显示参考。</p>
+                </div>
+                <div class="gm-dr-topactions">
+                  <span class="gm-dr-pill" id="gmDr-saveState">正在读取…</span>
+                  <button class="btn" type="button" id="gmDr-reload">重新读取</button>
+                  <button class="btn" type="button" id="gmDr-selfcheck">自检</button>
+                  <button class="btn" type="button" id="gmDr-reset">清空全部</button>
+                  <button class="btn" type="button" id="gmDr-help">使用说明</button>
+                </div>
+              </div>
+
+              <div class="gm-dr-banner"><div><strong>血量、攻防、速度、攻击行为及受击硬直参数已接入。</strong> 切换血量倍率保留受伤比例，整数取整可能产生少量损耗；死亡怪物不会复活。原值为 0 的属性乘倍仍为 0，原本关闭的抗性系统保持关闭。</div></div>
+
+              <div class="gm-dr-diagnostics" id="gmDr-diagnostics" hidden></div>
+              <ul class="gm-dr-warnings" id="gmDr-warnings" hidden></ul>
+
+              <section class="gm-dr-card">
+                <div class="gm-dr-steps" id="gmDr-steps"></div>
+                <div class="gm-dr-stepbody" id="gmDr-stepBody"></div>
+              </section>
+
+              <section class="gm-dr-card">
+                <header>
+                  <h2>已保存规则</h2>
+                  <div class="gm-dr-topactions">
+                    <span class="gm-dr-muted" id="gmDr-rulesSummary"></span>
+                    <button class="btn" type="button" id="gmDr-import">批量导入</button>
+                    <button class="btn" type="button" id="gmDr-export">批量导出</button>
+                    <input id="gmDr-importFiles" type="file" accept=".json,application/json" multiple hidden>
+                  </div>
+                </header>
+                <div class="gm-dr-stepbody">
+                  <div class="gm-dr-rulelist" id="gmDr-rules"></div>
+                </div>
+              </section>
+
+              <footer class="gm-dr-page">全服规则，与当前选择的角色无关。切换菜单会保留未保存的编辑。</footer>
+            </div>
+
+            <dialog id="gmDr-importDialog">
+              <div class="gm-dr-dlghead"><div><h2>批量导入规则</h2><small>追加到现有列表末尾，保留文件内顺序，不覆盖已有规则。</small></div><button type="button" class="btn" data-close>关闭</button></div>
+              <div class="gm-dr-dlgbody">
+                <p id="gmDr-importSummary"></p>
+                <ol id="gmDr-importNames"></ol>
+                <p class="gm-dr-muted">导入后最多保留一条启用；已有启用规则优先保留。导出的规则包含全部参数和例外副本，不包含角色存档。</p>
+                <p id="gmDr-importError" role="alert"></p>
+              </div>
+              <div class="gm-dr-dlgactions"><button type="button" class="btn" data-close>取消</button><button id="gmDr-importConfirm" type="button" class="btn btn-blue">确认追加导入</button></div>
+            </dialog>
+
+            <dialog id="gmDr-detailDialog">
+              <div class="gm-dr-dlghead">
+                <div><h2 id="gmDr-detailTitle">副本</h2><small id="gmDr-detailSub"></small></div>
+                <button class="btn" data-close>关闭</button>
+              </div>
+              <div class="gm-dr-dlgbody" id="gmDr-detailBody"></div>
+              <div class="gm-dr-dlgactions"><button class="btn" data-close>关闭</button></div>
+            </dialog>
+
+            <dialog id="gmDr-impactDialog">
+              <div class="gm-dr-dlghead">
+                <div><h2>命中清单</h2><small>按当前唯一启用的规则计算。</small></div>
+                <button class="btn" data-close>关闭</button>
+              </div>
+              <div class="gm-dr-dlgbody">
+                <div class="gm-dr-filters">
+                  <label class="gm-dr-field">搜索副本中文名、ID 或路径<input id="gmDr-impactQ" type="search" placeholder="例如：幽暗密林、5、Act1"></label>
+                  <label class="gm-dr-field">只看某条规则<select id="gmDr-impactRule"></select></label>
+                </div>
+                <div class="gm-dr-tablewrap">
+                  <table class="gm-table">
+                    <thead><tr><th>副本</th><th>入场等级</th><th>分类</th><th>采用规则</th><th></th></tr></thead>
+                    <tbody id="gmDr-impactRows"></tbody>
+                  </table>
+                  <div class="gm-dr-empty" id="gmDr-impactEmpty" hidden>没有命中的副本。</div>
+                </div>
+                <div class="gm-dr-pager"><span id="gmDr-impactCount"></span><span class="gm-dr-nav"><button class="btn" id="gmDr-impactPrev">上一页</button><button class="btn" id="gmDr-impactNext">下一页</button></span></div>
+              </div>
+              <div class="gm-dr-dlgactions"><button class="btn" data-close>关闭</button></div>
+            </dialog>
+
+            <dialog id="gmDr-helpDialog">
+              <div class="gm-dr-dlghead">
+                <div><h2>使用说明</h2><small>三步建立一条规则</small></div>
+                <button class="btn" data-close>关闭</button>
+              </div>
+              <div class="gm-dr-dlgbody">
+                <p class="gm-dr-muted">沿用启动器已选择的服务端和客户端目录；目录及中文名来自当前客户端 PVF。规则保存到服务端 runtime/storage/dungeon-rules.json，首次保存自动创建。关闭 GM 后 DLL 继续执行，重启游戏自动加载；点击「停用并恢复」才停止执行。卸载 DLL 需要先退出游戏。</p><ol class="gm-dr-helpsteps">
+                  <li><b>① 生效范围</b>：按入场等级范围批量命中，或手工指定副本（不限制选择数量）。等级是副本自己的最低入场等级，与玩家等级无关；等级未知的副本只能用「指定副本」方式加入。</li>
+                  <li><b>② 参数</b>：在共用参数、小怪、BOSS 三组中设置倍率，可选排除个别副本。1 为原版；小于 1 可降低非血量属性或减慢加速项。</li>
+                  <li><b>③ 确认保存</b>：先看命中数量与分类分布，再保存。保存后回到第一步，可以接着建下一条。</li>
+                </ol>
+                <p class="gm-dr-muted">同一时间最多启用一条规则，启用另一条会自动停用其余规则。范围以副本入场等级或指定 ID 判断，例外副本保持原版。</p>
+                <p class="gm-dr-muted">点击「安装并加载 DLL」后，保存与切换规则通常约 1 秒生效。停止执行、停用规则或离开规则范围会恢复原值。血量按原生基础值缩放，实际最大血量由游戏系数和取整决定。</p>
+                <p class="gm-dr-muted"><b>115 白图血量提示：</b>部分普通白图小怪的原始血量很低，增加 2～3 倍可能仍会被一击打死；可能需要几十倍到 100 倍才有明显效果。请根据角色伤害调整，并在目标副本观察实际耐打程度。</p>
+                <p class="gm-dr-muted">攻速过高可能导致动作抖动或无法命中，建议从较小倍率调整。技能原冷却为 0 时加速无变化；硬直恢复值不等于硬直持续时间。</p>
+                <p class="gm-dr-muted">分类依据（布局、任务、世界地图、证据）保留在副本详情里，可用来判断某个副本该不该加血。副本显示 DGN 英文文件名与已核对的 PVF 中文名，可按中文名、ID 与路径搜索。</p>
+
+
+
+
+              </div>
+              <div class="gm-dr-dlgactions"><button class="btn" data-close>关闭</button></div>
+            </dialog>
+
+            <div class="gm-dr-toast" id="gmDr-toast" role="status" aria-live="polite"></div>
+          </section>
+
+<section id="gmData" class="gm-pane" hidden>
+            <input id="gmDataSearch" placeholder="筛选当前记录" aria-label="筛选当前记录"><div class="gm-table-wrap"><table class="gm-table"><thead id="gmDataHead"></thead><tbody id="gmDataBody"></tbody></table></div>
+          </section>
+        </section>
+        <aside class="gm-inspector" id="gmInspector" hidden><div class="gm-inspector-heading"><h2>发放清单</h2><button class="btn" id="gmHistoryOpen" type="button">历史发放清单</button></div><p id="gmBasketTarget">请先选择角色</p><div id="gmBasket"></div><label>发放原因<input id="gmReason" value="GM 调整" maxlength="200"></label><label>发放方式<select id="gmDelivery"><option value="mail">发送到角色邮箱</option><option value="direct">直接写入背包</option></select></label><button class="btn btn-primary" id="gmSend">核对并发放清单</button><button class="btn" id="gmDraftSave">保存清单草稿</button><button class="btn" id="gmDraftLoad">读取清单草稿</button><button class="btn" id="gmClear">清空清单</button><p class="gm-note">邮件方式支持普通装备、道具与时装，宠物请选择直接发放。整组事务提交，失败时整组撤销。</p></aside>
+      </div>
+      <dialog id="gmConfirm"><h2>确认管理操作</h2><pre id="gmConfirmText"></pre><div class="gm-actions"><button class="btn" id="gmCancel">取消</button><button class="btn btn-primary" id="gmAccept">确认执行</button></div></dialog>
+      <dialog id="gmHistoryDialog" class="gm-history-dialog" aria-labelledby="gmHistoryTitle">
+        <header class="gm-history-heading"><h2 id="gmHistoryTitle">历史发放清单</h2><button class="btn" id="gmHistoryClose" type="button" aria-label="关闭历史发放清单"><svg class="ico ico-14"><use href="#i-close"></use></svg></button></header>
+        <p id="gmHistorySummary" class="gm-note">读取当前账号的装备、物品与宠物发放记录。</p>
+        <div class="gm-history-toolbar"><label>目标角色<select id="gmHistoryTarget"></select></label><button class="btn" id="gmHistorySelectAll" type="button">全选</button><button class="btn" id="gmHistoryClear" type="button">清空选择</button></div>
+        <div id="gmHistoryRows" class="gm-history-rows"></div>
+        <footer class="gm-actions"><button class="btn" id="gmHistoryRefresh" type="button">刷新</button><button class="btn btn-primary" id="gmHistoryReplay" type="button">复制发放</button></footer>
+      </dialog>
+      <dialog id="gmEquipmentDialog" aria-labelledby="gmEquipmentTitle">
+        <form id="gmEquipmentForm">
+          <header class="gm-advance-heading"><h2 id="gmEquipmentTitle">发送装备</h2><button class="btn" id="gmEquipmentClose" type="button" aria-label="关闭装备发送窗口"><svg class="ico ico-14"><use href="#i-close"></use></svg></button></header>
+          <p id="gmEquipmentTarget" class="gm-note"></p>
+          <div id="gmEquipmentFields" class="gm-advance-fields">
+            <label>强化等级（可留空）<input name="reinforce_level" type="number" min="0" max="31" placeholder="留空 = 不设置强化"></label>
+            <label>增幅等级（可留空）<input name="amplify_level" type="number" min="0" max="31" placeholder="留空 = 不设置增幅"></label>
+            <label>增幅类型<select name="amplify_type"><option value="1">体力</option><option value="2">精神</option><option value="3" selected>力量</option><option value="4">智力</option></select></label>
+            <label>锻造等级（可留空，只有武器）<input name="refine_level" type="number" min="0" max="8" placeholder="留空 = 不锻造；只有武器能锻造"></label>
+            <label>红字初始值（独立于等级）<input name="amplify_value" type="number" min="0" max="255" placeholder="按增幅书 PVF 随机值填写"></label>
+          </div>
+          <p id="gmEquipmentHint" class="gm-advance-hint">强化 / 增幅 / 锻造都留空：发送普通邮件；填写任一项：直接写入角色背包（重新选择角色或小退重进后生效）。</p>
+          <p id="gmEquipmentError" role="alert" hidden></p>
+          <footer class="gm-actions"><button class="btn" id="gmEquipmentCancel" type="button">取消</button><button class="btn btn-primary" type="submit">发送</button></footer>
+        </form>
+      </dialog>
+      <dialog id="gmProfessionDialog" aria-labelledby="gmProfessionTitle" aria-describedby="gmProfessionHelp">
+        <form id="gmProfessionForm">
+          <header class="gm-profession-heading"><h2 id="gmProfessionTitle">转职 / 觉醒</h2><button class="btn" id="gmProfessionClose" type="button" aria-label="关闭转职觉醒窗口"><svg class="ico ico-14"><use href="#i-close"></use></svg></button></header>
+          <p id="gmProfessionTarget"></p>
+          <div class="gm-profession-fields"><label>转职分支<select name="branch" required autofocus></select></label><label>觉醒阶段<select name="stage" required><option value="0">未觉醒</option><option value="1">一次觉醒</option><option value="2">二次觉醒</option><option value="3">三次觉醒</option></select></label></div>
+          <p id="gmProfessionHelp">更换分支后按所选阶段完成觉醒并补齐觉醒技能。等级、经验、装备及现有技能加点、SP / TP 保留。</p>
+          <p class="gm-profession-hint">重新进入角色后生效。</p>
+          <p id="gmProfessionError" role="alert" hidden></p>
+          <footer class="gm-actions"><button class="btn" id="gmProfessionCancel" type="button">取消</button><button class="btn btn-primary" type="submit">确认</button></footer>
+        </form>
+      </dialog>
+      <dialog id="gmAdvanceDialog" aria-labelledby="gmAdvanceTitle">
+        <form id="gmAdvanceForm">
+          <header class="gm-advance-heading"><h2 id="gmAdvanceTitle">角色进阶</h2><button class="btn" id="gmAdvanceClose" type="button" aria-label="关闭进阶操作窗口"><svg class="ico ico-14"><use href="#i-close"></use></svg></button></header>
+          <p id="gmAdvanceTarget"></p>
+          <div id="gmAdvanceFields" class="gm-advance-fields"></div>
+          <p id="gmEquipmentStatus" class="gm-note" hidden>请先选择角色查看解锁状态。</p>
+          <p id="gmAdvanceHelp"></p>
+          <p class="gm-advance-hint">重新进入角色后生效。</p>
+          <p id="gmAdvanceError" role="alert" hidden></p>
+          <footer class="gm-actions"><button class="btn" id="gmAdvanceCancel" type="button">取消</button><button class="btn btn-primary" type="submit">确认</button></footer>
+        </form>
+      </dialog>
+    </div>
+
+    <!-- 首页 -->
+    <div class="page active" id="page-home">
+      <div class="card">
+        <div class="card-tabs">
+          <button class="tab active" data-tab="status">状态</button>
+          <button class="tab" data-tab="update">更新<span class="tab-badge" id="badgeUpdate" hidden></span></button>
+          <!-- 状态区折叠开关（与左下日志面板那个同款箭头）：只在「状态」页出现，
+               体检全绿时默认收起、出现 warn/error 时自动展开，见 app.js「状态区折叠」。 -->
+          <button class="tab-fold" id="btnStatusFold" title="折叠状态区" aria-label="折叠状态区"><svg class="ico ico-14"><use href="#i-fold"></use></svg></button>
+        </div>
+
+        <div class="tabpane active" id="tab-status">
+          <!-- 收起时高度滑到 0（动画与左下日志面板同一路子，见 app.css #statusDetail），
+               只留下面那行结论 -->
+          <div id="statusDetail">
+            <div class="fold-inner">
+              <div class="row">
+                <span class="dot dot-idle" id="dotServer"></span><span class="row-name">服务端</span>
+                <span class="row-val" id="valServer">未运行</span>
+              </div>
+              <div class="row">
+                <span class="dot dot-idle" id="dotClient"></span><span class="row-name">游戏客户端</span>
+                <span class="row-val mono" id="valClient">未配置</span>
+              </div>
+              <div class="row">
+                <span class="dot dot-idle" id="dotPorts"></span><span class="row-name">启动端口</span>
+                <span class="row-val mono" id="valPorts">7001</span>
+              </div>
+              <!-- 存档（启动环境）：玩家 2026-10-05 决策「移除 pgsql 支持」—— 界面不再提供
+                   PostgreSQL 这一档，只认内置 SQLite 存档。这一行只读显示当前活动档，
+                   随体检结果一起刷新（见 app.js applyStatusFromCheck）。 -->
+              <div class="row">
+                <span class="dot dot-idle" id="dotStorage"></span><span class="row-name">存档</span>
+                <span class="row-val" id="valStorage">SQLite</span>
+              </div>
+              <div class="row-actions">
+                <button class="btn" id="btnCheck">立即体检</button>
+                <button class="btn" id="btnDeepCheck">深度校验</button>
+                <button class="btn-link" id="btnToggleList" hidden>查看全部</button>
+              </div>
+              <div class="check-list" id="checkList" hidden></div>
+            </div>
+          </div>
+
+          <div class="status-summary" id="statusSummary" hidden>
+            <span class="dot dot-idle" id="sumDot"></span><span id="sumText">尚未体检</span>
+            <!-- 原来是 .btn-link「展开详情」：460px 窄栏里被长结论挤成两行。
+                 换成实体小按钮 + 两字标签，app.js 仍按 #btnStatusExpand 绑点击与 hidden 切换。 -->
+            <button class="btn btn-mini" id="btnStatusExpand" title="展开状态详情">详情</button>
+          </div>
+
+          <!-- 环境引导不参与折叠：它是"该做什么"的入口，收起来就等于把修复入口藏了 -->
+          <div class="guide" id="envGuide" hidden>
+            <div class="guide-title" id="guideTitle"></div>
+            <div class="guide-steps" id="guideSteps"></div>
+          </div>
+        </div>
+
+        <div class="tabpane" id="tab-update">
+          <!-- 更新页排版（业主 2026-10-06 两轮；2026-10-10 再收一次）：第一排 = 服务端两个动作 + 检查更新。
+               通道那两颗按钮（Dev / Release）**删掉了** —— 玩家不需要挑通道，跟随哪一条由后端
+               launcher.settings.json 的 update.channel 决定（默认 dev），当前是哪一条只看第二行提示。
+               「跟随最新」勾选框与版本下拉早已从页面上删掉：要回退到哪一笔提交改到「回退服务端」
+               的弹窗里挑（见 app.js switchVersion 的 rollback 分支）。
+               这一排动作统一成一种淡蓝描边的胶囊（.btn-soft），不再用蓝/琥珀/红给动作分色。 -->
+          <div class="row-actions">
+            <!-- 两个动作各自一颗、同时在场：点哪颗就是哪个动作，不再由勾选状态推断。 -->
+            <button class="btn btn-pill btn-soft" id="btnUpdateServer"
+                    title="自动更新到当前通道的最新更新（默认是默认分支的最新提交），并在落地后重新编译服务端（请先停止游戏）">更新服务端</button>
+            <button class="btn btn-pill btn-soft" id="btnRollbackServer"
+                    title="在弹窗里挑一笔提交，把本地服务端源码回退到它：其后新增的文件删除、被改动的恢复成那一版（被覆盖的先备份），随后重新编译服务端（请先停止游戏）">回退服务端</button>
+            <button class="btn btn-pill btn-amber" id="btnApplyUpdate" hidden>应用更新</button>
+            <button class="btn btn-pill btn-amber" id="btnSetBaseline" hidden>以此为起点</button>
+            <button class="btn btn-pill btn-soft" id="btnCheckUpdate"
+                    title="检查更新（只读）：看看上游有没有新提交，只替换 server 目录，不动存档与启动器本体">检查更新</button>
+          </div>
+          <div class="row-actions wrap">
+            <span class="hint" id="updateChannelHint">—</span>
+          </div>
+          <div class="row-actions wrap">
+            <span class="hint" id="updateHint">跟随上游仓库更新（仅替换 server 目录，不动存档）</span>
+          </div>
+          <div class="row-actions wrap">
+            <!-- 开发者功能标注（2026-10-05 业主口径：Dev 源码跟随保留，但要让玩家看出它属于开发者功能）。 -->
+            <span class="hint hint-inline" id="updateDevHint"
+                  title="开发者功能：按通道/版本切服务端源码，再自己强制编译服务端。普通玩家不需要它，只要点「检查更新」">
+              开发者功能：Dev 通道 / 版本切换 / 强制编译服务端（源码跟随）</span>
+            <!-- 这颗原来顶在行末（row-end 推到最右），业主 2026-10-06 第二轮要求挪到标注之后。
+                 更新换掉的只是源码，盘上的服务端程序还是旧的：更新成功后启动器会自动编一遍，
+                 失败或玩家自己动过源码时，要在**这一页**能手动重试（以前只有「开发者」页有入口）。
+                 业主 2026-10-06 口径：它**无论如何都要触发一次编译**（不是"能编就编、不能编就
+                 取预编译程序"的自我评估），所以文案照实写成「强制编译服务端」；它走 server.rebuild，
+                 后端实现为 cmd/launcher/syncbuild.go 的 forceCompileServer。 -->
+            <button class="btn btn-pill btn-soft" id="btnUpdateRebuild"
+                    title="强制编译：把本地服务端源码编成 exe（服务端程序 bin/wireprobe-pvf.exe + 编排 CLI bin/dfolauncher.exe）并立即把 server_binary 切过去。不做「能不能编」的自我评估，也不会改用预编译程序 —— 编译环境未备齐时按发布清单取回，随后编译；编不出来会明确报错。下载编译环境在后台进行（不占界面、可照常游戏），编译与切换在停止游戏后进行（游戏在跑就先排队，停止后自动开始）">强制编译服务端</button>
+          </div>
+          <div class="progress" id="updateProgress" hidden>
+            <div class="progress-bar"><i></i></div>
+            <span class="progress-text"></span>
+          </div>
+          <div class="check-list" id="updateList" hidden></div>
+        </div>
+
+        <!-- 这里原本挂着「开始游戏」门槛那句解释与那颗「选择 DFO.exe…」（第三十批从底部操作条
+             挪上来的 #startGateRow）。业主 2026-10-06 第二轮：状态页的「环境引导」已经在说同一件
+             事（"客户端程序不见了，请重新选择 DFO.exe" + 同一颗按钮），两行并排就是重复，
+             整行删掉 —— 引导只留 #envGuide 那一份，主按钮该灰还是灰（app.js applyStartGate）。 -->
+      </div>
+
+      <!-- 「强制编译服务端」的后台进度：**非模态**细横幅（业主 2026-10-06：「编译组件下载进度不要遮罩，
+           当道这俩框中间」——即上面这张首页卡片（状态/更新）与下面那个「运行日志」面板之间的空当）。
+           为什么用 position:fixed 而不是普通流：首页卡片是 flex:0 1 auto 且可以长到 #main 的整高，
+           它和同样是 fixed 的日志面板之间**没有**真正的空白 —— 普通流的横幅会被卡片或日志盖住/挤扁。
+           固定的几何与日志面板同一套反推值（#main 左内边距 14px、--rail 宽、日志面板
+           bottom = --note-h + --lift、高 260px），所以它正好落在左轨里、卡片之下、日志之上：
+             left = 14px（与卡片/日志左边界对齐）、width = --rail（同宽，右边界也对齐）
+             bottom = --note-h + --lift + 260px + 8px（日志面板上边再留 8px 缝）。
+           z-index 26：压过日志面板（25，它的底板是实心的），又不越过右下「工具」按钮（30）。
+           只读、不拦点击（pointer-events:none），也不参与任何按钮的启用/禁用 ——
+           所以「开始游戏」全程可用，下载在后台继续。没有任务时由 app.js 加 hidden 收起（[hidden] 是
+           display:none !important），整条不存在，布局与从前完全一样。 -->
+      <div id="bgTask" class="bgtask-banner" role="status" aria-live="polite" hidden></div>
+
+      <!-- 账号指示（2026-10-04：从底部操作条最左摘出来独立成固定元素）。
+           原来那个位置正压在左下日志面板的左下角上（操作条 z-index:31 > 日志 25，
+           是账号盖住日志）。现在贴到「工具」按钮左边，把整块左侧让给日志。
+           留在 #page-home 内而不是提到 body：这样它仍随首页显隐，不会跑到其他页面上。
+           （中间一度把 GM 与它包成 .home-chips 一行，好让 GM 落在账号左边；现在 GM 搬进
+           操作条了，那层包装只剩一个孩子，故撤掉，.account 恢复自己 fixed 定位。） -->
+      <!-- 这一格既是账号显示、也是账号选择器（业主 2026-10-09 两轮：先报「账号位置无法下拉选择新名」，
+           再指定「把账号选择的功能直接做进账号显示位置」）。下拉原本挂在状态页「登录账号」那一行，
+           与这里的名字显示分处两处、看着像只读 ⇒ 整行搬进这一格，同名控件只留这一个入口（id 沿用
+           #selAccount，app.js 的绑定一行都不用改）。名字不再写死 probe：由 app.js 按 config.get 的
+           account 渲染（renderAccount）。
+           清单口径：后端 config.get 的 accounts（当前账号排最前，其后是 GM 工具连上服务端后报上来的
+           旧账号，见 gm.js 的 account.remember），末项固定「新建账号…」。建档归服务端 —— 名字第一次
+           被登录时由服务端建出存档行，启动器只存这个名字，不建档也不读数据库；合法字符集与长度只有
+           一份判据，在后端 config.ValidateAccount，界面不复制正则。渲染与联动见 renderAccount /
+           pickNewAccount。 -->
+      <div class="account">账号：<select class="account-sel" id="selAccount"></select><span class="dim">（开发账号）</span></div>
+
+      <div class="bottom-bar">
+        <div class="spacer"></div>
+        <!-- 环境检查状态（2026-10-04：从顶栏挪到原「GM 工具」的位置，GM 入口已挪去右下「工具」面板）。
+             app.js 按 #pill 里的 .dot 上色、#pillText 写文案。 -->
+        <div class="status-pill" id="pill">
+          <span class="dot dot-idle"></span><span id="pillText">环境未检查</span>
+        </div>
+        <!-- 底部条上的「游戏模式 · 按角色」按钮已按业主 2026-10-06 指示删除（第二次）：
+             它是开发者页「游戏模式」那一行的重复入口（同一个弹窗、同一个 config.setGameMode），
+             留着只会让底部条被挤宽。游戏模式现在只有开发者页一个入口（app.js 的 renderGameMode
+             只剩写 devGameMode 那一句）。操作条上保留的仍是：状态胶囊、GM 工具、开始游戏。 -->
+        <!-- GM 工具入口（2026-10-04：从右下「工具」面板里独立出来，放在游戏模式与开始游戏之间）。
+             id 沿用 #btnGm ⇒ app.js 的绑定一行都不用改；它不带 .nav-item——那个类被统一
+             绑成切页，带上会切到 page-undefined 让内容区整块空白。
+             左右间距不用自己写：.bottom-bar 已经是 gap:10px 的 flex 行，进来就与两侧同宽。
+             文字左边那列图标已按业主 2026-10-06 指示删掉（「移除GM工具左侧的图标」）：
+             sprite 里那颗皇冠形从此零引用，一并摘掉，理由同那颗圆箭头 —— 留着只会让人以为还有地方在用。 -->
+        <button class="btn btn-primary btn-gm" id="btnGm" title="打开独立 GM 工具窗口" aria-label="打开 GM 工具窗口"><span>GM 工具</span></button>
+        <!-- 重新体检按钮已挪进左下日志面板右下角（2026-10-04），操作条这里留空。
+             上游这一带还留着重新体检那颗按钮，本地已按需求把它删掉并搬进日志面板 ⇒ 不收；
+             因此 sprite 里那颗圆箭头在本地没有任何引用者，一并从 sprite 里摘掉。
+             （#btnRefresh 在 app.js 里也只剩一句"已删除"的注释，所以删元素不会留下空绑定。） -->
+        <!-- 2026-10-04：原先悬停在这里浮出「检查更新」、并有一根绿色进度条与主按钮互换，
+             现已按用户要求取消（更新入口在「状态」卡的「更新」页签里）。
+             红点做成 .has-update::after 伪元素而不是子节点：applyGamePhase 用
+             btnStart.textContent 改文案（开始游戏/停止游戏/启动中…），
+             塞进去的 <span> 会在第一次阶段变化时被整抹掉。 -->
+        <!-- 「开始游戏」门槛：服务端预编译程序没补齐、或客户端还没配置时把主按钮置灰
+             （判据 app.js applyStartGate ← 后端 readiness.state）。置灰时**不再在这里显示**
+             那句解释与那颗「选择 DFO.exe…」—— 业主 2026-10-06 两轮：第一轮要求操作条
+             「不在此处显示任何提示和按钮」（挪去卡片底部），第二轮发现卡片那一行与状态页
+             「环境引导」重复，于是整件删除。操作条始终只有环境检测提示、GM 工具、开始游戏。
+             引导与那颗按钮的唯一入口在 #envGuide（renderGuide）；「帮助」页 FAQ 的第 3 步也是指它。 -->
+        <button class="btn btn-primary" id="btnStart" title="原生启动：启动服务端后直接把启动参数交给客户端，不依赖 probe.exe">开始游戏</button>
+      </div>
+
+    <!-- 日志面板（2026-10-04：从 <main> 直属挪进 #page-home 内）。
+         它仍是 position:fixed，视觉位置不变；挪进来只为借 .page:not(.active){display:none}
+         实现"离开首页就不显示"，不需要额外 JS 或 body class。
+         #main / #content 上都没有 filter / transform，不会给 fixed 重建包含块。 -->
+    <aside id="logpanel">
+      <div class="log-head">
+        <span>运行日志</span>
+        <div class="log-actions">
+          <button class="btn btn-mini" id="btnLogCopy">复制</button>
+          <button class="btn btn-mini" id="btnLogClear">清空</button>
+          <button class="btn btn-mini" id="btnLogFold" title="折叠">&#x25BC;</button>
+        </div>
+      </div>
+      <pre class="log-body" id="logBody"></pre>
+    </aside>
+
+    </div>
+
+    <!-- 存档（业主 2026-10-06「存档可以读取到的话加回来」）
+         三件事：看清存档在哪 / 导出存档 / 导入存档；再加一件危险动作：删除存档（二次确认）。
+         所有路径、状态、可否操作都由后端 store.saveInfo 说了算（界面只负责显示与置灰），
+         所以"存档读不到"时页面会照实说原因，而不是给一堆点了没用的按钮。
+         导出/导入/删除三个动作的 RPC 都是异步注册的（后端要弹模态的系统文件对话框）。 -->
+    <div class="page" id="page-save">
+      <div class="card">
+        <h2>存档</h2>
+        <div class="row">
+          <span class="row-name">存档位置</span>
+          <span class="row-val mono" id="savePath">—</span>
+          <button class="btn btn-mini row-btn" id="btnSaveCopyPath" title="把存档的完整路径复制到剪贴板">复制路径</button>
+          <button class="btn btn-mini" id="btnSaveOpenDir" title="在资源管理器里打开存档所在的文件夹（不会打开库文件本身）">打开目录</button>
+        </div>
+        <div class="row">
+          <span class="row-name">存档状态</span>
+          <span class="row-val"><span class="dot dot-idle" id="saveDot"></span> <span id="saveState">读取中…</span></span>
+        </div>
+        <div class="row">
+          <span class="row-name">大小 / 最后写入</span>
+          <span class="row-val mono" id="saveMeta">—</span>
+        </div>
+        <p class="hint" id="saveHint">正在读取存档状态…</p>
+
+        <div class="row-actions wrap">
+          <!-- 导出用琥珀色标成主操作，但**尺寸与「导入存档…」一致**（业主 2026-10-06）：
+               原来挂的是 .btn-primary —— 那是「开始游戏」的规格（42px 高 / 34px 内边距 / 15px 字号），
+               放在这一排里比邻按钮大整整一圈。 -->
+          <button class="btn btn-amber" id="btnSaveExport">导出存档…</button>
+          <button class="btn" id="btnSaveImport">导入存档…</button>
+          <span class="hint" id="saveActionHint">导出走只读快照（含还没写回主文件的改动），游戏运行时也能安全导出；导入需要先停止游戏，覆盖前会自动把当前存档备份一份。</span>
+        </div>
+
+        <div class="result" id="saveResult" role="status" aria-live="polite" hidden></div>
+      </div>
+
+      <div class="card card-danger">
+        <h2>删除存档</h2>
+        <div class="row">
+          <span class="row-name">当前存档</span>
+          <span class="row-val mono" id="saveDeleteTarget">—</span>
+        </div>
+        <p class="hint">
+          删除会<b>先自动备份</b>当前存档，再把存档文件连同它的 <span class="mono">-wal</span> /
+          <span class="mono">-shm</span> 附属文件一起移除；备份留在存档目录下的
+          <span class="mono">backup\</span> 里，随时可以「导入存档…」找回。<br>
+          删除后下次「开始游戏」会<b>从零开始一份新存档</b>（角色、背包与进度都不再存在）。
+          游戏运行中不能删除，请先点「停止游戏」。
+        </p>
+        <div class="row-actions wrap">
+          <button class="btn btn-danger" id="btnSaveDelete"><span class="ico" aria-hidden="true"><svg class="ico"><use href="#i-trash"></use></svg></span><span>删除存档…</span></button>
+          <span class="hint" id="saveDeleteHint">点一次只会展开确认面板，不会立即删除。</span>
+        </div>
+
+        <!-- 二次确认（就地展开，不弹浏览器 confirm）：把"会发生什么"逐条写清楚，
+             并要求手动输入「删除」两个字才放开那颗不可逆的按钮。 -->
+        <div class="save-confirm" id="saveDeleteConfirm" hidden>
+          <div class="save-confirm-title">确认删除存档</div>
+          <div class="body-text">
+            将要删除：<b class="mono" id="saveDeletePath">—</b><br>
+            · 连同它的 <span class="mono">-wal</span> / <span class="mono">-shm</span> 附属文件<br>
+            · 删除前会自动备份到：<b class="mono" id="saveDeleteBackupDir">—</b><br>
+            · 之后游戏会从零开始，<b>当前进度不会保留在游戏里</b><br>
+            · 游戏运行中不允许删除（需要先「停止游戏」）
+          </div>
+          <label class="save-confirm-label" for="saveDeletePhrase">
+            请输入 <b>删除</b> 两个字以启用下面的按钮：
+          </label>
+          <input type="text" id="saveDeletePhrase" autocomplete="off" spellcheck="false" placeholder="删除">
+          <div class="row-actions wrap">
+            <button class="btn btn-danger" id="btnSaveDeleteConfirm" disabled>确认删除</button>
+            <button class="btn" id="btnSaveDeleteCancel">取消</button>
+            <span class="hint" id="saveDeleteConfirmHint">确认后会立即删除当前存档。</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 扩展：自定义按键连发 -->
+    <div class="page" id="page-extend">
+      <div class="card">
+        <h2>扩展 · 自动拾取与按键连发</h2>
+        <div class="row">
+          <span class="row-name">自动拾取</span>
+          <span class="row-val"><label class="af-check"><input type="checkbox" id="afAutoPickup"> 怪物掉落自动入包，无需走近</label></span>
+        </div>
+        <p class="hint">保存后停止游戏环境，再重新启动生效；需配套新版服务端。仅本机连接，背包满时保留地面物品。独立于连发和 F10。</p>
+        <div class="row">
+          <span class="dot dot-idle" id="afDot"></span><span class="row-name">连发功能</span>
+          <span class="row-val" id="afState">未启用</span>
+          <button class="btn btn-mini row-btn" id="btnAfToggle">启用</button>
+        </div>
+        <div class="row">
+          <span class="row-name">连发总开关</span>
+          <span class="row-val" id="afHotkeyBox"></span>
+          <span class="hint" id="afHotkeyHint">任何窗口下都能按（按一下开、再按一下关）</span>
+        </div>
+        <div class="row">
+          <span class="row-name">生效范围</span>
+          <span class="row-val" id="afGate">仅当目标进程在前台时发送</span>
+        </div>
+        <div class="row">
+          <span class="row-name">开关提示音</span>
+          <span class="row-val"><label class="af-check"><input type="checkbox" id="afSound"> 开关连发功能时发一声提示音</label></span>
+        </div>
+
+        <div class="af-list" id="afList"></div>
+
+        <div class="row-actions wrap">
+          <button class="btn" id="btnAfAdd">添加连发键</button>
+          <button class="btn" id="btnAfAddCombo">添加一键连招</button>
+          <button class="btn" id="btnAfAddMotion">添加一键搓招</button>
+          <button class="btn btn-amber" id="btnAfSave" hidden>保存设置</button>
+          <button class="btn btn-mini" id="btnAfReload">放弃修改</button>
+          <span class="hint" id="afHint"></span>
+        </div>
+
+        <div class="help-block">
+          <h3>怎么用</h3>
+          <ul>
+            <li><b>连发总开关</b>：默认 <b>F10</b>，在<b>任何窗口</b>下按一下打开连发、再按一下关闭（有提示音）。该键会被启动器独占（其它程序收不到它），若与常用功能冲突请换一个</li>
+            <li><b>按住连发</b>：按住列表里的键不放，启动器就以设定间隔自动重复该键（例：按住 X 自动连续普攻，省手）</li>
+            <li><b>一键连招</b>：按一次「触发键」，启动器按你排好的顺序依次按键（例：A → D → F 一套技能）。间隔建议 <b>40~80ms</b>，让每个技能都放出来</li>
+            <li><b>一键搓招</b>：同一个功能，把步骤设成方向键 + 技能键即可（例：<b>→ → Z</b>）。搓招要<b>快</b>，间隔建议 <b>15~30ms</b>，太慢游戏会不认</li>
+            <li>间隔越大越省，越小越快；<b>建议 20~35ms</b>，低于 15ms 容易丢键或卡顿</li>
+            <li>连发只在游戏窗口处于<b>前台</b>时生效，不会影响你在其它程序里打字</li>
+          </ul>
+          <h3>注意事项</h3>
+          <ul>
+            <li>游戏聊天框内请勿按住连发键，否则会把按键打进去</li>
+            <li>请让<b>开关热键</b>与游戏内已绑定的快捷键错开（例如游戏里 F7 是「冒险指南」）</li>
+            <li>本功能是系统级模拟按键，仅在本机生效；请仅用于自己搭建的单机/局域网环境</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+
+    <!-- MOD 工具：mod 库管理器 + 热加载开关（业主 2026-10-06 定分页列表，2026-10-11 定热加载模式）。
+         原来的「汉化补丁」勾选框随同一天的决定下线（后端 RPC mods.status / mods.set 也已删）——
+         那个补丁仍是启动链的一部分，只是不再由这个页面开关。
+         列表列：复选框 / mod 名称 / 简介 / 添加日期 / 安装状态（只读标记）/ 启用 / 生效 / 操作 / 制作人。
+         这一页有两个控件，各管各的事，别混：
+           · 「启用」列的开关管**用不用**（业主 2026-10-11 定：单独占一列，排在「生效」之前）。
+             服务端层的 mod 写 mods/enabled.json（服务端每秒读一次并迁移在跑的集合 —— 不重启、不重新编译）；
+             客户端层的 mod 写它自己包内声明的客户端旗子，同样是真开关，不是灰死的控件；
+             两边都不管的行（纯资源层）没有开关，只有只读徽章。
+           · 「生效」列只显示结论：勾了没勾、在不在跑、要不要重启，一律不接手。
+           · 工具栏左边的勾选框 + 「安装选中 / 卸载选中」管**装没装**（引擎负责落位与逐字节还原）。
+         安装状态**只是展示**。「操作」列只在 mod 拥有自带管理页（包内 settings 目录）时出现「编辑」按钮。 -->
+    <div class="page" id="page-mods">
+      <div class="card card-fold fold-open" id="cardMods">
+        <!-- 标题即折叠开关（业主 2026-10-07：两张卡改成手风琴——同一时间只展开一张，
+             展开的那张拿走全部剩余高度，好把 mod 列表多露几行）。 -->
+        <h2 class="card-head" id="headMods" role="button" tabindex="0"
+            aria-expanded="true" aria-controls="bodyMods">
+          <span class="fold-ico" aria-hidden="true"></span><span>MOD 工具</span>
+        </h2>
+        <div class="card-body" id="bodyMods">
+
+        <div class="ml-bar">
+          <button class="btn btn-primary" id="btnModImport" type="button">导入 mod…</button>
+          <!-- 这四颗都要先勾选：开口就是灰的，免得点一下什么都没发生（进页面读一次列表后就按勾选态解禁）。 -->
+          <button class="btn" id="btnModExport" type="button" disabled>导出选中</button>
+          <button class="btn" id="btnModInstall" type="button" disabled>安装选中</button>
+          <button class="btn" id="btnModUninstall" type="button" disabled>卸载选中</button>
+          <button class="btn btn-red" id="btnModDelete" type="button" disabled>删除选中</button>
+          <label class="chk-inline ml-dry" title="只求解与报告，不写任何文件（游戏运行时也能用）">
+            <input type="checkbox" id="modDryRun">预演（不写盘）
+          </label>
+          <span class="spacer"></span>
+          <button class="btn btn-mini" id="btnModOpenDir" type="button" disabled>打开 mod 库</button>
+        </div>
+
+        <p class="hint" id="modHint" role="status" aria-live="polite">正在读取 mod 库…</p>
+
+        <div class="ml-wrap">
+          <!-- ml-table-mods 是 MOD 列表**专用**的表类（业主 2026-10-07：界面拉宽、简介单独一列、行高缩减）。
+               列宽/截断规则一律挂在它下面 —— 下面 Lua 列表共用 .ml-table 这个类名，别写通用规则。 -->
+          <table class="ml-table ml-table-mods">
+            <thead>
+              <tr>
+                <th class="ml-chk"><input type="checkbox" id="modCheckAll" aria-label="全选本页"></th>
+                <th class="ml-name-col">mod 名称</th>
+                <th class="ml-desc">简介</th>
+                <th class="ml-date">添加日期</th>
+                <th class="ml-state">安装状态</th>
+                <th class="ml-enable">启用</th>
+                <th class="ml-effective">生效</th>
+                <th class="ml-ops">操作</th>
+                <th class="ml-author">制作人</th>
+              </tr>
+            </thead>
+            <tbody id="modRows"></tbody>
+          </table>
+        </div>
+        <p class="hint" id="modEmpty" hidden>mod 库里还没有 mod。点「导入 mod…」选一个 .zip 包（单 mod 或多 mod 都可以）。</p>
+
+        <div class="ml-pager" id="modPager" hidden>
+          <span class="hint" id="modCount"></span>
+          <span class="hint" id="modSelCount"></span>
+          <span class="spacer"></span>
+          <label class="chk-inline ml-size">每页
+            <select class="row-sel" id="modPageSize">
+              <option value="10">10</option>
+              <option value="20" selected>20</option>
+              <option value="50">50</option>
+              <option value="100">100</option>
+            </select>
+          </label>
+          <button class="btn btn-mini" id="modPrev" type="button">上一页</button>
+          <span class="hint" id="modPageInfo"></span>
+          <button class="btn btn-mini" id="modNext" type="button">下一页</button>
+        </div>
+
+        <!-- 安装/卸载的步骤面板：引擎原文照抄，不加工。 -->
+        <div class="ml-steps" id="modSteps" hidden></div>
+        </div><!-- /card-body#bodyMods -->
+      </div>
+
+      <!-- Lua 规则脚本：服务端启动时会读 <服务端模块>\mods\scripts\*.lua，
+           这是"不重新编译就能加一条奖励规则"的正式入口（改完重启服务端生效）。
+           由 mod 落位的脚本在这一页**只读**：那是 mod 的内容，要改就得卸载它。
+           字段与判据都在后端（internal/modlib + internal/modkit），前端只渲染。 -->
+      <div class="card card-fold fold-collapsed" id="cardLua">
+        <h2 class="card-head" id="headLua" role="button" tabindex="0"
+            aria-expanded="false" aria-controls="bodyLua">
+          <span class="fold-ico" aria-hidden="true"></span><span>Lua 规则脚本</span>
+        </h2>
+        <div class="card-body" id="bodyLua">
+        <p class="hint" id="luaHint" role="status" aria-live="polite">正在读取脚本目录…</p>
+
+        <div class="ml-bar">
+          <button class="btn btn-primary" id="btnLuaNew" type="button">新建脚本…</button>
+          <button class="btn" id="btnLuaImport" type="button">导入 .lua…</button>
+          <button class="btn" id="btnLuaReload" type="button">刷新</button>
+          <span class="spacer"></span>
+          <button class="btn btn-mini" id="btnLuaOpenDir" type="button" disabled>打开脚本目录</button>
+        </div>
+
+        <div class="ml-wrap lua-wrap">
+          <table class="ml-table">
+            <thead>
+              <tr>
+                <th>脚本</th>
+                <th class="ml-date">修改时间</th>
+                <th class="ml-author">来源</th>
+              </tr>
+            </thead>
+            <tbody id="luaRows"></tbody>
+          </table>
+        </div>
+        <p class="hint" id="luaEmpty" hidden>脚本目录还是空的。点「新建脚本…」写一条，或用「导入 .lua…」把现成的脚本放进来。</p>
+
+        <!-- 编辑区：点列表里的脚本才展开。 -->
+        <div class="lua-editor" id="luaEditor" hidden>
+          <div class="lua-editor-head">
+            <span class="ml-name" id="luaEditName">—</span>
+            <span class="hint" id="luaEditNote"></span>
+            <span class="spacer"></span>
+            <button class="btn btn-primary" id="btnLuaSave" type="button">保存</button>
+            <button class="btn btn-red" id="btnLuaDelete" type="button">删除</button>
+            <button class="btn" id="btnLuaClose" type="button">关闭</button>
+          </div>
+          <textarea id="luaBody" class="lua-text" spellcheck="false" wrap="off" aria-label="脚本内容"></textarea>
+        </div>
+        </div><!-- /card-body#bodyLua -->
+      </div>
+    </div>
+
+    <!-- 设置 -->
+    <div class="page" id="page-settings">
+      <div class="card"><h2>设置</h2>
+        <div class="row">
+          <span class="row-name">整合包目录</span>
+          <span class="row-val mono" id="setRepoRoot">—</span>
+          <span class="hint">固定为启动器所在目录（不再去找别的整合包）</span>
+        </div>
+        <div class="row">
+          <span class="row-name">游戏客户端</span>
+          <span class="row-val mono" id="setClientDir">—</span>
+          <button class="btn btn-mini row-btn" id="btnPickClient">更换…</button>
+        </div>
+        <div class="row">
+          <span class="row-name">本地存储</span>
+          <span class="row-val" id="setStoreState">—</span>
+          <button class="btn btn-mini row-btn" id="btnInitStore">初始化…</button>
+        </div>
+        <!-- 启动环境（存储）：玩家 2026-10-05 决策「移除 pgsql 支持」——
+             界面不再有 PostgreSQL 入口，只认内置 SQLite 档。这一行只读显示当前档位 +
+             一个迁移出口：万一活动档还是旧的 PG 档，能从这里**单向**切回 SQLite；
+             已经是 SQLite 时按钮禁用（没有别的档可切）。见 app.js pickStorageRoute。 -->
+        <div class="row">
+          <span class="row-name">启动环境</span>
+          <span class="row-val" id="setStorageRoute">—</span>
+          <button class="btn btn-mini row-btn" id="btnSetStorageRoute">切换…</button>
+        </div>
+        <!-- 「界面」那一行已搬去顶栏（第四十五批，业主口径：切换入口放右上角、与启动器版本那颗并排）。
+             顶栏跨页面常驻，切一次当场就能看到效果；留在设置页里要点两层才摸到。
+             入口本身见本文件顶部 .ui-switch 与 app.js chooseUiVariant。 -->
+        <!-- 更新源（业主 2026-10-07）：**固定为主源**，所以这里没有下拉、没有"应用"按钮 ——
+             源切换功能已按要求禁用（界面上不再提供任何切换/选择交互）。要自定义就手工编辑
+             launcher.settings.json 的 update.endpoint / selfupdate.endpoint（仍生效）。 -->
+        <div class="row">
+          <span class="row-name">更新源</span>
+          <span class="row-val mono" id="setUpdateSource">—</span>
+        </div>
+        <div class="row">
+          <span class="row-name">启动器更新源</span>
+          <span class="row-val mono" id="setLauncherSource">—</span>
+        </div>
+        <p class="hint" id="sourceFixedHint">更新源已固定（服务端 fuckworld/115 · 启动器 yh9/115us-dfolauncher），不再支持源切换与自动回退；如需自定义，请编辑 launcher.settings.json 的 update.endpoint / selfupdate.endpoint。</p>
+        <div class="row">
+          <span class="row-name">打开设置文件</span>
+          <span class="row-val mono" id="setSettingsPath">launcher.settings.json</span>
+          <button class="btn btn-mini row-btn" id="btnOpenSettings">打开</button>
+        </div>
+        <div class="row"><span class="row-name">运行权限</span><span class="row-val" id="setAdmin">—</span></div>
+        <div class="row">
+          <span class="row-name">日志与缓存</span>
+          <span class="row-val mono" id="setAppDir">—</span>
+          <button class="btn btn-mini row-btn" id="btnOpenAppDir2">打开</button>
+        </div>
+
+        <p class="hint">更多设置项将随功能里程碑逐步开放。</p>
+      </div>
+    </div>
+
+    <!-- 说明 -->
+    <!-- 开发者 -->
+    <div class="page" id="page-dev">
+      <div class="card"><h2>开发者选项</h2>
+        <div class="row">
+          <span class="row-name">游戏模式</span>
+          <span class="row-val" id="devGameMode">按角色（自动）</span>
+          <button class="btn btn-mini row-btn" id="btnDevGameMode">切换…</button>
+        </div>
+        <div class="row">
+          <span class="row-name">启动档位</span>
+          <span class="row-val" id="devLaunchMode">原生启动</span>
+          <button class="btn btn-mini row-btn" id="btnDevLaunchMode">切换…</button>
+        </div>
+        <!-- 启动环境（存储）一行按玩家 2026-10-05 决策「移除 pgsql 支持」下线：
+             界面不再提供 PostgreSQL 这一档，启动链一律走内置 SQLite（开箱即用、不需要
+             初始化数据库）。当前档位与唯一的迁移出口（旧 PG 档 → SQLite）留在「设置」页。 -->
+
+        <div class="row">
+          <span class="row-name">关闭游戏后</span>
+          <span class="row-val" id="devAutoStopClient">自动停止服务端</span>
+          <button class="btn btn-mini row-btn" id="btnDevAutoStopClient">切换…</button>
+        </div>
+        <div class="row">
+          <span class="row-name">服务端程序</span>
+          <!-- 业主 2026-10-06：这一行是「强制编译」的入口之一，文案照实写；按钮 id 不变（btnDevRebuild），
+               与更新页行末那颗 #btnUpdateRebuild 走同一个函数、同一个 RPC server.rebuild。 -->
+          <span class="row-val">强制编译本地服务端为 exe（不做自我评估，也不改用预编译程序）</span>
+          <button class="btn btn-mini row-btn" id="btnDevRebuild"
+                  title="强制编译：把本地服务端源码编成 exe（服务端程序 bin/wireprobe-pvf.exe + 编排 CLI bin/dfolauncher.exe）并切换过去。不做「能不能编」的自我评估，也不会改用预编译程序 —— 编译环境未备齐时按发布清单取回，随后编译；编不出来会明确报错，盘上原程序不受影响。下载编译环境在后台进行（不占界面、可照常游戏），编译与切换在停止游戏后进行（游戏在跑就先排队，停止后自动开始）">强制编译服务端</button>
+        </div>
+        <div class="row">
+          <span class="row-name">内层 PVF</span>
+          <span class="row-val">从客户端三件套重新解出脚本数据</span>
+          <button class="btn btn-mini row-btn" id="btnDevRegenPVF">生成内层 PVF</button>
+        </div>
+
+        <!-- 「存档备份 / 还原」这一行已摘掉（业主决策 2026-10-06「去掉存档」）：它读的
+             storage.syncInfo 与两个写入口 storage.syncBackup / storage.syncRestore 后端都已不存在，
+             留着就是一行永远显示"不可用：未知方法"的死入口。 -->
+
+        <!-- 缓存用后即清（用户规则 2026-10-04）：编译/更新之后会自动清，这里给个手动入口 -->
+        <div class="row">
+          <span class="row-name">缓存清理</span>
+          <span class="row-val" id="devCacheState">PVF 归档与磁盘缓存（各留最新一份）/ 旧备份 / 更新缓存 / 编译缓存</span>
+          <button class="btn btn-mini row-btn" id="btnDevCleanCache"
+                  title="清掉可再生的缓存（不会动存档、设置、客户端与服务端程序本体）">清理缓存</button>
+        </div>
+        <!-- 「从源码编译服务端」整行已摘掉（业主决策 2026-10-06）：这一行（状态 + 两个下载/编译
+             按钮 + 下面那段 97 MB / 425 MB 的说明）连同 app.js 的 buildServer* 接线、build.progress
+             / build.done / build.failed 处理与加载时那次 server.buildFromSource{action:'estimate'}
+             一起下线 —— 业主不要这条入口，后端也不再为它留界面出口。
+             上面「服务端程序 / 重新编译」那一行走的是 server.rebuild（强制编译），照旧保留。 -->
+
+        <p class="hint">
+          <b>关闭游戏后</b>：默认「自动停止服务端」——检测到 <span class="mono">DFO.exe</span>
+          退出后，启动器会自动停掉服务端与数据库/缓存，不必再点一次「停止游戏」；
+          想保持服务端常驻（多次重进游戏、联机或调试）就切到「保持服务端运行」。<br>
+          其余项是给本地开发与排查用的，改动在下次「开始游戏」时生效（正在运行请先「停止游戏」）。<br>
+          <b>游戏模式</b>：默认「按角色」——启动器不干预服务端，每个角色按自己创建时选的模式进入（剧情 / 奥德赛）。
+          若服务端脚本还是旧版（按启动参数统一投影），启动器会自动回落到「强制奥德赛」并在日志里说明，更新服务端文件后会自动恢复。
+          首页底部的「游戏模式」按钮与这里改的是同一项（右下角那个按钮点一下就能切）。<br>
+          强制剧情 / 强制奥德赛会把<b>所有</b>角色统一投影成指定模式，等价于上游的
+          <span class="mono">启动游戏.cmd</span> 与 <span class="mono">启动游戏-奥德赛.cmd</span> 两个入口，只在复现问题或做对比时使用。<br>
+          <b>启动档位</b>：原生启动直接把参数交给客户端；调试模式走 <span class="mono">probe.exe</span> 链路（装回环网络隔离、按断点记录协议要点），部分机器上 probe 会静默失败。
+        </p>
+      </div>
+    </div>
+
+    <div class="page" id="page-help">
+      <div class="card"><h2>使用说明</h2>
+        <div class="help-block">
+          <h3>首次使用</h3>
+          <ol>
+            <li>双击启动器，弹出 UAC 授权框时点「<b>是</b>」（游戏网络隔离需要管理员权限，属正常要求）</li>
+            <li>按首页「环境引导」操作：若提示选择客户端 → 点「选择 DFO.exe…」选中游戏程序；若提示初始化数据库 → 点「开始初始化」等待 10–30 秒</li>
+            <li>就绪后点「<b>开始游戏</b>」，启动器会自动依次拉起 数据库 → 缓存 → 服务端 → 客户端</li>
+          </ol>
+          <p class="hint">
+            第一次打开时启动器会自带一遍<b>新手指引</b>（更新启动器 → 选择游戏程序 → 初始化数据库 →
+            更新服务端 → 强制编译服务端 → 开始游戏），跟着点就能进游戏；中途可以随时「跳过引导」。
+            想再看一遍：<button class="btn btn-mini" id="btnReplayTour">重新播放新手指引</button>
+          </p>
+        </div>
+        <div class="help-block">
+          <h3>常见问题</h3>
+          <dl>
+            <dt>提示端口被占用</dt>
+            <dd>上一次环境没有退干净：点「停止游戏」重试；或在体检明细里查看是哪个进程占着</dd>
+            <dt>体检里「客户端文件」显示 n/3 通过</dt>
+            <dd>这是<b>可忽略的提醒</b>（不会算作环境问题）：这份清单由发布方按某个客户端版本量出，
+              你的客户端版本与它不完全一致时就会显示不通过，只要游戏运行正常就不用管。
+              真出现异常时，再与整合包提供者核对 <span class="mono">client-requirements.json</span> 是否为最新版本</dd>
+            <dt>杀毒软件拦截 / 报毒</dt>
+            <dd>本程序未做代码签名，属正常误报，请添加信任后重试</dd>
+            <dt>界面一片空白</dt>
+            <dd>可能缺少 Microsoft Edge WebView2 运行时（Win10/11 一般自带；缺时启动器会弹窗提示）</dd>
+            <dt>游戏卡在登录/选角</dt>
+            <dd>先点「立即体检」看环境是否就绪；仍异常时把左下「运行日志」截给提供者</dd>
+            <dt>玩完关掉游戏了，服务端怎么还在运行 / 想让它自动停</dt>
+            <dd>默认<b>已经会自动停</b>：启动器检测到 <span class="mono">DFO.exe</span> 退出后，会自动把服务端与
+              数据库/缓存一起停掉（和点「停止游戏」是同一套流程）。若没生效，打开右下「工具」面板 →
+              「<b>开发者</b>」页，看「关闭游戏后」是不是被切成了「保持服务端运行」，改回「自动停止服务端」即可（下次「开始游戏」生效）。
+              另外，只有真的启动过客户端才会触发；「仅启动服务端」那一档不会自动停</dd>
+            <dt>点了「开始游戏」但游戏窗口一直没出来</dt>
+            <dd>启动器只负责"请求启动"，无法替游戏显示画面。先看左下「运行日志」最后几条提示，再点右下「工具」面板里的
+              <b>「导出诊断包」</b>把 zip 发给提供者；同时可在任务管理器确认 <span class="mono">DFO.exe</span> 是否出现过</dd>
+            <!-- 存档页曾在 2026-10-06 整块下线过（当时后端没有 save.* / storage.syncInfo），
+                 同一天又随 store.* 的落地重新上线：本行以下保留当年的下线说明作为历史记录。 -->
+            <!-- 「想备份存档，或者换一份存档玩」这一条已摘掉（业主决策 2026-10-06「去掉存档」）：
+                  它指的「工具」面板 →「存档」页与页里的「备份存档 / 导入存档…」按钮都不存在了，
+                  留着就是把玩家指到一个点不到的入口。 -->
+                 它指的「工具」面板 →「存档」页与页里的「备份存档 / 导入存档…」按钮都不存在了，
+                 留着就是把玩家指到一个点不到的入口。 -->
+            <dt>体检里「环境路径」显示失效（整包从别的机器或别的盘搬过来之后）</dt>
+            <!-- 存档 FAQ 回来了（业主 2026-10-06）：store.export / store.import / store.delete 后端都已实现 -->
+            <dt>想备份存档、换一份存档玩，或者想从头开始</dt>
+            <dd>打开右下「工具」面板 →「<b>存档</b>」页：那一页显示存档的真实位置与状态，并可
+              <b>「导出存档…」</b>把存档另存成一份 <span class="mono">.sqlite3</span> 文件（走只读快照，
+              游戏运行时导出也安全）、<b>「导入存档…」</b>把另一份存档放进来（<b>需要先停止游戏</b>，
+              覆盖前会自动把当前存档备份到存档目录下的 <span class="mono">backup\</span>）；
+              「<b>删除存档…</b>」则先自动备份再删除（需输入「删除」二次确认），删除后下次「开始游戏」从零开始</dd>
+            <dd>整合包是从别的机器或别的盘搬来的，配置里仍指向旧位置（不是启动器找不到，而是配置写错了）。
+              点该项的「<b>修复路径</b>」即可自动改好：只会纠正失效的路径，<b>不会动你的存档</b>；
+              也可以跑一次整合包根目录的 <span class="mono">配置环境.cmd</span></dd>
+            <dt>底部的「调试模式」是做什么用的？</dt>
+            <dd>「开始游戏」是<b>原生启动</b>：只启动服务端，再把启动参数直接交给客户端，不依赖任何额外组件。
+              旁边的<b>调试模式</b>会走 <span class="mono">probe.exe</span>（安装回环网络隔离、按断点记录协议要点），
+              主要给本地开发与排查用。默认不用它，是因为 <span class="mono">probe.exe</span> 在部分机器上会
+              <b>静默失败</b>（连日志都不留），表现正是"服务端起来了、游戏窗口却始终不出现"</dd>
+            <dt>提示「更新源尚未配置」</dt>
+            <dd>服务端更新源还没配好（发布方待办），<b>不影响游玩</b>；启动器自身的更新不受影响 ——
+              看<b>顶栏右侧</b>的版本号：点它可手动检查更新，有新版本时会亮角标并出现「更新」按钮</dd>
+            <dt>更新页的「通道」是干什么的？回退了怎么回到最新？</dt>
+            <dd><b>通道</b>决定提交列表从哪来：<span class="mono">Dev · 最新(不稳定)</span> 是默认分支
+              <span class="mono">main</span> 的提交记录（列表从新到旧，时间在最前面），<span class="mono">Release · 稳定版</span>
+              是发布版本（如 <span class="mono">v1.0.7</span> 这类标签）。<b>界面上不再有切换通道的按钮</b>，
+              当前跟随哪一条写在更新页第二行提示里（默认是 Dev）。<br>
+              <b>「更新服务端」</b>：把服务端源码同步到当前通道的最新（就是「跟随最新」勾选着时的默认动作）。<br>
+              <b>「回退服务端」</b>：在第二行的版本清单里选一笔提交，把<b>本地</b> <span class="mono">server/</span>
+              源码恢复成那一版（该提交之后新增的文件会被删除、被改动的文件恢复，被覆盖的先备份）。
+              <b>跟随目标不变</b>，所以之后照旧点「更新服务端」或「检查更新」就能再往前走回最新。<br>
+              两种动作都会在完成后<b>让服务端程序跟上</b>；盘上的程序没跟上时用行末的「强制编译服务端」补一次。
+              操作前请先退出游戏（环境运行中不允许操作）。</dd>
+          </dl>
+        </div>
+        <div class="help-block">
+          <h3>重要提醒</h3>
+          <ul>
+            <li><b>请勿删除</b> <span class="mono">server\work\dfo-lan\runtime\storage\</span> 下的存档文件 ——
+              <span class="mono">dfolan.sqlite3</span>（SQLite 启动环境）或 <span class="mono">pgdata</span>（PostgreSQL 启动环境），
+              那是你的游戏存档（角色/背包/进度）</li>
+            <li>日志目录：「工具」面板 →「打开日志目录」（<span class="mono">%LOCALAPPDATA%\DFO115US\logs</span>）；一键取证用「工具」面板 →「导出诊断包」</li>
+            <li>游戏内容版权归 Neople / 腾讯所有；本工具仅用于本地学习与联机测试</li>
+          </ul>
+        </div>
+        <div class="help-block">
+          <h3>作者与使用声明</h3>
+          <div class="body-text">
+            本启动器（DFO-115US 单机一键启动器）由 <b>@起飞</b> 与 <b>@Kink</b> 开发：负责运行环境体检、服务启停编排、更新与扩展功能，不包含游戏客户端与游戏服务端。「MOD 工具」页是本地 mod 库管理器：列出整合包根 <span class="mono">mods</span> 目录里的 mod，可批量导入/导出（zip）、删除，以及安装/卸载；落位前先备份，卸载逐字节还原。
+          </div>
+          <ul>
+            <li>游戏客户端、服务端及相关资源由原作者 / 整合包提供方提供，<b>相关游戏内容与知识产权归原权利人所有</b>（游戏内容版权归 Neople / 腾讯所有）。</li>
+            <li>本项目仅供<b>免费</b>技术交流与个人学习研究使用，<b>严禁倒卖、收费传播或任何形式的商业牟利</b>。如您通过付费购买获得本项目，请立即联系卖家申请退款。</li>
+            <li>使用本启动器即视为已知悉并同意以上说明；因使用本项目产生的账号与数据风险由使用者自行承担。</li>
+          </ul>
+          <p class="hint">如发现倒卖或收费传播，欢迎向作者或发布方反馈。</p>
+        </div>
+
+        <p class="hint" id="helpVersion">版本加载中…</p>
+      </div>
+    </div>
+    <!-- 「首页」返回按钮（2026-10-04）：工具面板里的「首页」项被移除后，这是非首页页面
+         唯一的回法，所以它必须**在所有 .page 之外**（放进 #page-home 就会被
+         .page:not(.active){display:none} 一起藏掉，正好藏在该显示的时候）。
+         位置 = 「工具」按钮左边那一格，尺寸对齐 #toolbtn（72×44）。那一格在首页时是
+         账号指示（.account 在 #page-home 内，离开首页就藏起来），所以两处共用同一个槽、
+         按页面换内容，不会打架。
+         显隐纯 CSS（#main:has(#page-home.active) 时不显示），不引入需要与切页逻辑同步的 JS 状态。
+         不带图标：这一格宽只有 72px，图标 + 两个汉字放不下；同排的「工具」也是纯文字。 -->
+    <button class="btn btn-homeback" id="btnHomeBack" title="返回首页">首页</button>
+  </section>
+</main>
+
+<!-- 底部作者与使用声明：固定在最底部、不参与主体布局（主体底边仍是「开始游戏」那一行） -->
+<footer class="author-note" id="authorNote">
+  <div>版本 <b id="anVersion">—</b> · 启动器作者：<b id="anAuthor">起飞 · Kink</b> · 本启动器仅负责运行环境体检、启停编排与自身更新，<b>不包含游戏客户端与服务端</b>；游戏内容及相关知识产权归原权利人所有。</div>
+  <div>仅供免费技术交流与个人学习研究使用，<b>严禁倒卖、收费传播或任何形式的商业牟利</b>；如您通过付费购买获得本项目，请立即联系卖家申请退款。使用本启动器即视为已知悉并同意以上说明。</div>
+</footer>
+
+<div id="toast" class="toast"></div>
+
+<!-- 首次启动的静默准备（整合包开箱即用）：只在需要初始化/修复时出现 -->
+<div class="modal-mask" id="setupMask" hidden>
+  <div class="modal-box setup-box">
+    <div class="setup-spinner"></div>
+    <div class="modal-title">正在准备游戏环境…</div>
+    <div class="modal-body" id="setupDetail">检查运行环境…</div>
+    <div class="progress" id="setupProgress" hidden>
+      <div class="progress-bar"><i></i></div>
+      <span class="progress-text"></span>
+    </div>
+  </div>
+</div>
+
+<!-- 应用内模态对话框（M3.1：替代原生 MessageBox） -->
+<div class="modal-mask" id="modalMask" hidden>
+  <div class="modal-box">
+    <div class="modal-title" id="modalTitle"></div>
+    <div class="modal-body" id="modalBody"></div>
+    <!-- 弹窗里要放交互控件（如「回退服务端」的版本下拉）时挂这里：#modalBody 是用 textContent
+         写正文的（配置里的文本永不进 innerHTML，防注入），塞不进 DOM 节点，所以另开一个容器，
+         由调用方用 DOM API 造内容（见 app.js showModal 的 opts.slot）。 -->
+    <div class="modal-slot" id="modalSlot" hidden></div>
+    <div class="modal-actions" id="modalActions"></div>
+  </div>
+</div>
+
+<script src="icons.js"></script>
+<script src="adapter.js"></script>
+<script src="gm-window.js"></script>
+<script src="gm-difficulty.js"></script>
+<script src="gm-difficulty-live.js"></script>
+<script src="gm.js"></script>
+</body>
+</html>

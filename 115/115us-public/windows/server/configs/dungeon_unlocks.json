@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "note": "任务/等级 → 难度静态映射。运行时解锁状态以 character_dungeon_unlocks 表为准；本文件只定义门槛，不保存玩家状态。required_quest=0 表示无任务前置（当前口径按等级门禁）。",
+  "difficulties": [
+    {"difficulty": 0, "name": "普通", "min_level": 1, "required_quest": 0, "message": ""},
+    {"difficulty": 1, "name": "噩梦", "min_level": 50, "required_quest": 0, "message": "噩梦难度需要角色达到 50 级"},
+    {"difficulty": 2, "name": "地狱", "min_level": 72, "required_quest": 0, "message": "地狱难度需要角色达到 72 级"},
+    {"difficulty": 3, "name": "深渊", "min_level": 105, "required_quest": 0, "message": "深渊难度需要角色达到 105 级"}
+  ],
+  "entry_limits_note": "weekly_limit 取自源层声明值，非设计覆盖：100004994 末世录 legionsystem.cos weekly_enter_count=3；100003630 城堡、100005013 龟书库 .ctp [weekly max dungeon incount]=1。本表只是把服务端缺失的准入闸门补上，不重新平衡源层奖励。400001963 命运抉择为局内构筑容器（免疲劳、单房间、通关产出 storybook ×2），不是刷装本，源层无周次数声明，故按策略设日 1、周不限（weekly_limit=0 表示该档不限制，非关闭闸门）。",
+  "entry_limits": [
+    {"dungeon_id": 100003630, "daily_limit": 0, "weekly_limit": 1},
+    {"dungeon_id": 100005013, "daily_limit": 0, "weekly_limit": 1},
+    {"dungeon_id": 100004994, "daily_limit": 0, "weekly_limit": 3},
+    {"dungeon_id": 400001963, "daily_limit": 1, "weekly_limit": 0}
+  ],
+  "final_pool": {
+    "difficulty": 3,
+    "min_level": 115
+  }
+}

@@ -1,0 +1,103 @@
+{
+  "version": 1,
+  "source": "PVF etc/customability/{individualcustomability,partsetcustomability,mythoptions}.lst",
+  "note": "只锁定 key 与合法数值，全部复用 PVF 现有 option 名；(u16 id) 偏移待 TF 确认。权重按 数值平衡/02_装备词缀池.md §3/§4 归一：per_key = floor(族合计 / 该族可用 key 数)，余数全部给该族序号最大的 key；suffix/special 各自合计精确 10000。物防固定/魔防固定/全技能容器/全技能等级四族本版权重 0（key 全部保留、weights 写 0，不参与 roll）。",
+  "rarity_codes": {
+    "white": 0,
+    "blue": 1,
+    "yellow": 2,
+    "green": 6,
+    "orange": 7,
+    "red": 8
+  },
+  "slot_rules": {
+    "white": [],
+    "blue": ["prefix"],
+    "yellow": ["prefix", "suffix"],
+    "green": ["prefix", "suffix", "special"],
+    "orange": ["suffix", "suffix", "special", "special"],
+    "red": ["suffix", "suffix", "special", "special"]
+  },
+  "slot_limits": {
+    "max_affixes": 4,
+    "same_family_max": 2,
+    "second_same_family_max_variant_offset": 2
+  },
+  "grade_weights": {
+    "blue": [7000, 2900, 100, 0],
+    "yellow": [6000, 3000, 800, 200],
+    "green": [3000, 4500, 2000, 500],
+    "orange": [1000, 4000, 3800, 1200],
+    "red": [200, 2300, 5000, 2500]
+  },
+  "prefix": {
+    "table": "etc/customability/individualcustomability.lst",
+    "count": 16,
+    "groups": [
+      {"name": "attack_crit", "weight": 7000},
+      {"name": "stats_speed", "weight": 2000},
+      {"name": "element", "weight": 1000}
+    ],
+    "entries": [
+      {"key": 1, "family": "physical_attack", "sections": ["[physical attack]"], "group": "attack_crit", "grade": [[12], [14], [16], [18]], "slots": ["武器", "上衣", "下装"]},
+      {"key": 2, "family": "magical_attack", "sections": ["[magical attack]"], "group": "attack_crit", "grade": [[12], [14], [16], [18]], "slots": ["武器", "上衣", "下装"]},
+      {"key": 3, "family": "physical_defense", "sections": ["[physical defense]"], "group": "attack_crit", "grade": [[12], [14], [16], [18]], "slots": ["头肩", "腰带", "鞋"]},
+      {"key": 4, "family": "magical_defense", "sections": ["[magical defense]"], "group": "attack_crit", "grade": [[12], [14], [16], [18]], "slots": ["头肩", "腰带", "鞋"]},
+      {"key": 5, "family": "move_attack_speed", "sections": ["[move speed]", "[attack speed]"], "group": "stats_speed", "grade": [[20, 20], [30, 30], [40, 40], [50, 50]], "slots": ["鞋", "腰带"]},
+      {"key": 6, "family": "move_cast_speed", "sections": ["[move speed]", "[cast speed]"], "group": "stats_speed", "grade": [[20, 30], [30, 45], [40, 60], [50, 75]], "slots": ["鞋", "腰带"]},
+      {"key": 7, "family": "attack_cast_speed", "sections": ["[attack speed]", "[cast speed]"], "group": "stats_speed", "grade": [[20, 30], [30, 45], [40, 60], [50, 75]], "slots": ["武器", "手镯"]},
+      {"key": 11, "family": "equipment_physical_attack", "sections": ["[equipment physical attack]", "[separate attack]"], "group": "attack_crit", "grade": [[49, 49], [56, 56], [63, 63], [70, 70]], "slots": ["武器"]},
+      {"key": 12, "family": "equipment_magical_attack", "sections": ["[equipment magical attack]", "[separate attack]"], "group": "attack_crit", "grade": [[49, 49], [56, 56], [63, 63], [70, 70]], "slots": ["武器"]},
+      {"key": 13, "family": "physical_critical_hit", "sections": ["[physical critical hit]"], "group": "attack_crit", "grade": [[6], [7], [8], [9]], "slots": ["头肩", "手镯", "戒指"]},
+      {"key": 14, "family": "magical_critical_hit", "sections": ["[magical critical hit]"], "group": "attack_crit", "grade": [[6], [7], [8], [9]], "slots": ["头肩", "手镯", "戒指"]},
+      {"key": 21, "family": "fire_attack", "sections": ["[fire attack]"], "group": "element", "grade": [[7], [8], [9], [10]], "slots": ["项链", "戒指", "魔法石"]},
+      {"key": 22, "family": "water_attack", "sections": ["[water attack]"], "group": "element", "grade": [[7], [8], [9], [10]], "slots": ["项链", "戒指", "魔法石"]},
+      {"key": 23, "family": "light_attack", "sections": ["[light attack]"], "group": "element", "grade": [[7], [8], [9], [10]], "slots": ["项链", "戒指", "魔法石"]},
+      {"key": 24, "family": "dark_attack", "sections": ["[dark attack]"], "group": "element", "grade": [[7], [8], [9], [10]], "slots": ["项链", "戒指", "魔法石"]},
+      {"key": 25, "family": "all_elemental_attack", "sections": ["[all elemental attack]"], "group": "element", "grade": [[7], [8], [9], [10]], "slots": ["项链", "戒指", "魔法石"]}
+    ]
+  },
+  "suffix": {
+    "table": "etc/customability/partsetcustomability.lst",
+    "count": 252,
+    "families": [
+      {"family": "unique_increase_damage", "sections": ["[unique increase damage]"], "keys": [1, 11], "d": {"from": 5, "to": 15}, "weight": 684, "weights": [62, 62, 62, 62, 62, 62, 62, 62, 62, 62, 64]},
+      {"family": "unique_increase_critical_damage", "sections": ["[unique increase critical damage]"], "keys": [12, 22], "d": {"from": 5, "to": 15}, "weight": 683, "weights": [62, 62, 62, 62, 62, 62, 62, 62, 62, 62, 63]},
+      {"family": "add_absolute_damage_buff", "sections": ["[add absolute damage buff]"], "keys": [23, 33], "d": {"from": 3, "to": 13}, "weight": 683, "weights": [62, 62, 62, 62, 62, 62, 62, 62, 62, 62, 63]},
+      {"family": "physical_attack_rate", "sections": ["[physical attack]"], "keys": [34, 44], "d": {"from": 5, "to": 15}, "weight": 598, "weights": [54, 54, 54, 54, 54, 54, 54, 54, 54, 54, 58]},
+      {"family": "magical_attack_rate", "sections": ["[magical attack]"], "keys": [45, 55], "d": {"from": 5, "to": 15}, "weight": 598, "weights": [54, 54, 54, 54, 54, 54, 54, 54, 54, 54, 58]},
+      {"family": "physical_attack_flat", "sections": ["[physical attack]"], "keys": [56, 66], "d_values": [116, 135, 154, 173, 193, 212, 231, 250, 270, 289, 310], "weight": 598, "weights": [54, 54, 54, 54, 54, 54, 54, 54, 54, 54, 58]},
+      {"family": "magical_attack_flat", "sections": ["[magical attack]"], "keys": [67, 77], "d_values": [116, 135, 154, 173, 193, 212, 231, 250, 270, 289, 310], "weight": 598, "weights": [54, 54, 54, 54, 54, 54, 54, 54, 54, 54, 58]},
+      {"family": "physical_defense_flat", "sections": ["[physical defense]"], "keys": [78, 88], "d_values": [116, 135, 154, 173, 193, 212, 231, 250, 270, 289, 310], "weight": 0, "weights": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]},
+      {"family": "magical_defense_flat", "sections": ["[magical defense]"], "keys": [89, 99], "d_values": [116, 135, 154, 173, 193, 212, 231, 250, 270, 289, 310], "weight": 0, "weights": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]},
+      {"family": "equipment_physical_attack_rate", "sections": ["[equipment physical attack]", "[separate attack]"], "keys": [100, 110], "d": {"from": 5, "to": 15}, "weight": 427, "weights": [38, 38, 38, 38, 38, 38, 38, 38, 38, 38, 47]},
+      {"family": "equipment_magical_attack_rate", "sections": ["[equipment magical attack]", "[separate attack]"], "keys": [111, 121], "d": {"from": 5, "to": 15}, "weight": 427, "weights": [38, 38, 38, 38, 38, 38, 38, 38, 38, 38, 47]},
+      {"family": "physical_critical_hit", "sections": ["[physical critical hit]"], "keys": [122, 136], "d": {"from": 2, "to": 30}, "weight": 427, "weights": [28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 35]},
+      {"family": "magical_critical_hit", "sections": ["[magical critical hit]"], "keys": [137, 151], "d": {"from": 2, "to": 30}, "weight": 427, "weights": [28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 35]},
+      {"family": "fire_attack", "sections": ["[fire attack]"], "keys": [152, 171], "d_values": [2, 4, 7, 9, 11, 13, 15, 18, 20, 22, 24, 26, 29, 31, 33, 35, 37, 40, 42, 44], "weight": 770, "weights": [38, 38, 38, 38, 38, 38, 38, 38, 38, 38, 38, 38, 38, 38, 38, 38, 38, 38, 38, 48]},
+      {"family": "water_attack", "sections": ["[water attack]"], "keys": [172, 191], "d_values": [2, 4, 7, 9, 11, 13, 15, 18, 20, 22, 24, 26, 29, 31, 33, 35, 37, 40, 42, 44], "weight": 770, "weights": [38, 38, 38, 38, 38, 38, 38, 38, 38, 38, 38, 38, 38, 38, 38, 38, 38, 38, 38, 48]},
+      {"family": "light_attack", "sections": ["[light attack]"], "keys": [192, 211], "d_values": [2, 4, 7, 9, 11, 13, 15, 18, 20, 22, 24, 26, 29, 31, 33, 35, 37, 40, 42, 44], "weight": 770, "weights": [38, 38, 38, 38, 38, 38, 38, 38, 38, 38, 38, 38, 38, 38, 38, 38, 38, 38, 38, 48]},
+      {"family": "dark_attack", "sections": ["[dark attack]"], "keys": [212, 231], "d_values": [2, 4, 7, 9, 11, 13, 15, 18, 20, 22, 24, 26, 29, 31, 33, 35, 37, 40, 42, 44], "weight": 770, "weights": [38, 38, 38, 38, 38, 38, 38, 38, 38, 38, 38, 38, 38, 38, 38, 38, 38, 38, 38, 48]},
+      {"family": "all_elemental_attack", "sections": ["[all elemental attack]"], "keys": [232, 251], "d_values": [2, 4, 7, 9, 11, 13, 15, 18, 20, 22, 24, 26, 29, 31, 33, 35, 37, 40, 42, 44], "weight": 770, "weights": [38, 38, 38, 38, 38, 38, 38, 38, 38, 38, 38, 38, 38, 38, 38, 38, 38, 38, 38, 48]},
+      {"family": "all_skill_item_container", "sections": ["[all skill item container]"], "keys": [252, 252], "d_values": [1], "weight": 0, "weights": [0]}
+    ]
+  },
+  "special": {
+    "table": "etc/customability/mythoptions.lst",
+    "count": 125,
+    "families": [
+      {"family": "add_increase_damage", "sections": ["[add increase damage]"], "keys": [1, 15], "d": {"from": 1, "to": 1}, "a": {"from": 3, "to": 12}, "weight": 2136, "weights": [142, 142, 142, 142, 142, 142, 142, 142, 142, 142, 142, 142, 142, 142, 148]},
+      {"family": "add_increase_critical_damage", "sections": ["[add increase critical damage]"], "keys": [21, 35], "d": {"from": 1, "to": 1}, "a": {"from": 4, "to": 15}, "weight": 1748, "weights": [116, 116, 116, 116, 116, 116, 116, 116, 116, 116, 116, 116, 116, 116, 124]},
+      {"family": "add_absolute_damage_buff", "sections": ["[add absolute damage buff]"], "keys": [41, 55], "d": {"from": 1, "to": 2}, "a": {"from": 4, "to": 12}, "weight": 874, "weights": [58, 58, 58, 58, 58, 58, 58, 58, 58, 58, 58, 58, 58, 58, 62]},
+      {"family": "add_attack_flat", "sections": ["[add physical attack]", "[add magical attack]"], "keys": [61, 66], "d": {"from": 20, "to": 100}, "a": {"from": 140, "to": 300}, "weight": 194, "weights": [32, 32, 32, 32, 32, 34]},
+      {"family": "attack_rate_pair", "sections": ["[physical attack]", "[magical attack]"], "keys": [71, 87], "d": {"from": 1, "to": 1}, "a": {"from": 3, "to": 12}, "weight": 971, "weights": [57, 57, 57, 57, 57, 57, 57, 57, 57, 57, 57, 57, 57, 57, 57, 57, 59]},
+      {"family": "equipment_attack_flat", "sections": ["[equipment physical attack]", "[equipment magical attack]", "[separate attack]"], "keys": [91, 96], "d": {"from": 10, "to": 80}, "a": {"from": 70, "to": 170}, "weight": 291, "weights": [48, 48, 48, 48, 48, 51]},
+      {"family": "equipment_attack_rate", "sections": ["[equipment physical attack]", "[equipment magical attack]", "[separate attack]"], "keys": [101, 115], "d": {"from": 1, "to": 1}, "a": {"from": 3, "to": 13}, "weight": 1165, "weights": [77, 77, 77, 77, 77, 77, 77, 77, 77, 77, 77, 77, 77, 77, 87]},
+      {"family": "all_attack_bonus_rate", "sections": ["[all attack bonus rate]"], "keys": [121, 135], "d": {"from": 1, "to": 1}, "a": {"from": 4, "to": 12}, "weight": 1456, "weights": [97, 97, 97, 97, 97, 97, 97, 97, 97, 97, 97, 97, 97, 97, 98]},
+      {"family": "skill_attack_bonus_rate", "sections": ["[skill attack bonus rate]"], "keys": [141, 146], "d": {"from": 1, "to": 1}, "a": {"from": 3, "to": 6}, "weight": 388, "weights": [64, 64, 64, 64, 64, 68]},
+      {"family": "all_skill_item_container", "sections": ["[all skill item container]"], "keys": [151, 156], "d": {"from": 1, "to": 1}, "a": {"from": 1, "to": 1}, "weight": 0, "weights": [0, 0, 0, 0, 0, 0]},
+      {"family": "all_elemental_attack", "sections": ["[all elemental attack]"], "keys": [161, 167], "d": {"from": 4, "to": 20}, "a": {"from": 16, "to": 40}, "weight": 680, "weights": [97, 97, 97, 97, 97, 97, 98]},
+      {"family": "continuation_damage_buff", "sections": ["[continuation damage buff]"], "keys": [171, 172], "d": {"from": 1, "to": 2}, "a": {"from": 5, "to": 10}, "weight": 97, "weights": [48, 49]}
+    ]
+  }
+}

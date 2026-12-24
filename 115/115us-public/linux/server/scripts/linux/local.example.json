@@ -1,0 +1,8 @@
+{
+  "driver": "sqlite",
+  "sqlite_path": "/home/dfo115/storage/dfolan.sqlite3",
+  "max_connections": 4,
+  "sqlite_busy_timeout_ms": 5000,
+  "durable_writes": true
+}
+

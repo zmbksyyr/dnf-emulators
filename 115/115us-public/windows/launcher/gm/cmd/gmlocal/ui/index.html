@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<!-- [115US-NEW:gmlocal] 二开新增（上游基线无此文件） -->
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>DFO 115US GM 工具</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div id="app">
+
+  <!-- 登录遮罩 -->
+  <div id="loginOverlay">
+    <div class="login-card">
+      <div class="login-title" data-drag>DFO 115US <span>GM 工具</span></div>
+      <div class="login-sub">本地 PVF 解析 · 5051 管理接口</div>
+
+      <div class="field-row">
+        <label>服务器地址</label>
+        <input id="loginAddr" type="text" placeholder="IP / 域名 / https://域名" spellcheck="false">
+      </div>
+      <div class="field-row">
+        <label>端口</label>
+        <input id="loginPort" type="text" value="5051" spellcheck="false">
+      </div>
+      <div class="field-row">
+        <label>账号</label>
+        <input id="loginUser" type="text" value="admin" spellcheck="false">
+      </div>
+      <div class="field-row">
+        <label>授权密码</label>
+        <input id="loginPass" type="password" placeholder="5051 admin 授权密码">
+      </div>
+      <label class="checkbox-row"><input id="loginRemember" type="checkbox"> 记住密码</label>
+
+      <div class="field-row client-row">
+        <label>客户端目录</label>
+        <div class="client-input">
+          <input id="clientDir" type="text" placeholder="选择含 Script.pvf / DFO.exe / sk.dat 的目录" spellcheck="false">
+          <button id="btnBrowse" class="btn ghost">浏览</button>
+        </div>
+      </div>
+
+      <div id="resProgressWrap" class="progress-wrap hidden">
+        <div class="progress-bar"><div id="resProgressFill"></div></div>
+        <div id="resProgressText" class="progress-text"></div>
+      </div>
+      <div id="resStatus" class="res-status"></div>
+
+      <div id="loginMsg" class="login-msg"></div>
+
+      <button id="btnLogin" class="btn primary big">连 接 服 务 器</button>
+    </div>
+  </div>
+
+  <!-- 主界面 -->
+  <div id="main" class="hidden">
+    <header id="titlebar" data-drag>
+      <div class="tb-left">
+        <span class="tb-logo">GM</span>
+        <span class="tb-title">DFO 115US GM 工具</span>
+        <span id="chipRes" class="chip">资源检测中…</span>
+        <span id="chipSrv" class="chip">未连接</span>
+      </div>
+      <div class="tb-right">
+        <button class="win-btn" id="btnMin" title="最小化">&#x2500;</button>
+        <button class="win-btn" id="btnMax" title="最大化/还原">&#x25A1;</button>
+        <button class="win-btn close" id="btnClose" title="关闭">&#x2715;</button>
+      </div>
+    </header>
+
+    <div id="notice" role="status" aria-live="polite">请选择账号与目标角色。</div>
+    <div id="activeTarget" class="target-line">未选择目标</div>
+    <div id="layout">
+      <nav id="sidenav">
+        <button class="nav-btn active" data-panel="account"><span class="nav-ico">&#128100;</span>账号角色</button>
+        <button class="nav-btn" data-panel="items"><span class="nav-ico">&#127759;</span>物品发放</button>
+        <button class="nav-btn" data-panel="mail"><span class="nav-ico">&#9993;</span>资产发放<span id="cartBadge" class="badge hidden">0</span></button>
+        <button class="nav-btn" data-panel="equipment">装备打造</button>
+        <button class="nav-btn" data-panel="history">发放记录</button>
+        <button class="nav-btn" data-panel="settings"><span class="nav-ico">&#9881;</span>设置</button>
+      </nav>
+
+      <main id="content">
+
+        <!-- 账号角色 -->
+        <section id="panel-account" class="panel active">
+          <div class="panel-head"><h2>账号 / 角色管理</h2></div>
+          <div class="search-row">
+            <input id="accSearch" type="text" placeholder="输入游戏账号名（如 123456）" spellcheck="false">
+            <button id="btnAccFind" class="btn primary">查询账号</button>
+          </div>
+          <div id="accInfo" class="card hidden">
+            <div class="acc-line">账号：<b id="accName"></b>　ID：<b id="accId"></b>　点券：<b id="accCera" class="cera"></b></div>
+            <div class="table-wrap">
+              <table class="tbl">
+                <thead><tr><th>角色名</th><th>职业</th><th>等级</th><th>金币</th><th>状态</th><th>操作</th></tr></thead>
+                <tbody id="charRows"></tbody>
+              </table>
+            </div>
+          </div>
+          <div class="card hidden" id="accOps">
+            <h3>点券发放</h3>
+            <div class="inline-ops">
+              <input id="ceraAmount" type="number" placeholder="±点券数量（负数为扣除）">
+              <input id="ceraReason" type="text" placeholder="备注（GM 发放）">
+              <button id="btnGrantCera" class="btn primary">发放</button>
+            </div>
+            <h3>账号操作</h3><p class="hint">操作对象以当前查询账号为准；角色操作需另选目标。改等级仅改数值，不补成长属性。</p>
+            <div class="inline-ops">
+              <input id="newPassword" type="password" placeholder="新密码（≥6位）">
+              <button id="btnChangePass" class="btn ghost">改密码</button>
+              <input id="newUsername" type="text" placeholder="新账号名（3-20位字母数字下划线）">
+              <button id="btnRename" class="btn ghost">账号改名</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- 物品发放 -->
+        <section id="panel-items" class="panel">
+          <div class="panel-head"><h2>物品发放 <span class="hint">（数据来自本地客户端 PVF）</span></h2></div>
+          <div class="filter-bar">
+            <input id="itemQ" type="text" placeholder="物品名称 / 物品ID" spellcheck="false">
+            <select id="itemType"></select>
+            <select id="itemSlot"></select>
+            <select id="itemLevel"></select>
+            <select id="itemRarity"></select>
+            <button id="btnItemSearch" class="btn primary">搜索</button>
+            <button id="btnItemReset" class="btn ghost">重置</button>
+          </div>
+          <div class="items-layout">
+            <div id="itemList" class="item-list scroll"></div>
+            <aside id="itemDetail" class="item-detail hidden"></aside>
+          </div>
+          <div class="pager">
+            <button id="pgPrev" class="btn ghost small">&#9664; 上一页</button>
+            <span id="pgInfo">-</span>
+            <button id="pgNext" class="btn ghost small">下一页 &#9654;</button>
+          </div>
+        </section>
+
+        <!-- 资产发放 -->
+        <section id="panel-mail" class="panel">
+          <div class="panel-head"><h2>物品 / 金币 / 点券发放</h2></div>
+          <div class="card">
+            <div class="target-line">当前目标：<b id="targetName" class="warn">未选择</b>
+              <span class="hint">在「账号角色」页查询账号后，点击角色行的「选为目标」</span>
+            </div>
+            <p class="hint">游戏邮件由服务端实际邮箱投递；背包发放支持在线刷新。金币、点券为追加数量。</p>
+            <div class="inline-ops">
+              <select id="grantDelivery"><option value="mail">游戏邮件（物品）</option><option value="">直接入背包</option></select>
+              <input id="grantGold" type="number" min="0" max="4294967295" value="0" aria-label="追加金币" title="追加金币">
+              <input id="grantCera" type="number" min="0" max="4294967295" value="0" aria-label="追加点券" title="追加点券">
+            </div>
+            <div class="inline-ops"><label>追加金币 / 追加点券（上方）</label><input id="grantReason" type="text" placeholder="发放备注（写入服务端记录）"></div>
+
+          </div>
+          <div class="card">
+            <h3>发放清单 <span id="cartCount" class="hint"></span></h3>
+            <div id="cartList" class="cart-list scroll"></div>
+            <div class="inline-ops">
+              <button id="btnSendMail" class="btn primary">确认整批发放</button>
+              <button id="btnClearCart" class="btn ghost">清空清单</button>
+            </div>
+            <div id="mailLog" class="mail-log scroll hidden"></div>
+          </div>
+        </section>
+
+        <section id="panel-equipment" class="panel">
+          <div class="panel-head"><h2>装备打造</h2></div>
+          <div class="card"><p>在物品详情中加入装备；每行代表一件，支持强化、增幅及独立锻造字段。</p>
+            <p class="hint">整批通过服务端规则校验后一次入包；任一行无效或容量不足时整批拒绝。数值上限与适用装备由服务端判定。</p>
+            <div class="table-wrap"><table class="tbl"><thead><tr><th>装备</th><th>方式</th><th>等级</th><th>增幅属性</th><th>附加锻造（可空）</th><th>操作</th></tr></thead><tbody id="equipmentRows"></tbody></table></div>
+            <div class="inline-ops"><input id="equipmentReason" placeholder="打造备注"><button id="btnEquipmentSend" class="btn primary">确认打造并发放</button><button id="btnEquipmentClear" class="btn ghost">清空</button></div>
+          </div>
+        </section>
+        <section id="panel-history" class="panel">
+          <div class="panel-head"><h2>发放记录与回执</h2></div>
+          <div class="card"><h3>结果待核对的发放</h3><p class="hint">网络中断后使用原流水重试，服务端按流水去重；切勿另建同内容发放。</p><div id="pendingRows"></div></div>
+          <div class="card"><div class="inline-ops"><button id="btnHistory" class="btn primary">读取当前账号最近 100 笔</button></div><div id="historyRows" class="history-list"></div></div>
+          <div class="card"><h3>旧管理台邮件队列</h3><p class="hint">仅供查看/撤销旧版管理记录，不是游戏邮箱。游戏内邮件不在此撤回。</p>
+            <div class="inline-ops"><select id="legacyStatus"><option value="">全部状态</option><option value="unread">未读</option><option value="read">已读</option><option value="revoked">revoked</option></select><button id="btnLegacyMail" class="btn ghost">查询旧记录</button></div><div id="legacyRows"></div>
+          </div>
+        </section>
+
+        <!-- 设置 -->
+        <section id="panel-settings" class="panel">
+          <div class="panel-head"><h2>设置</h2></div>
+          <div class="card">
+            <h3>客户端资源</h3>
+            <div class="client-input">
+              <input id="setClientDir" type="text" spellcheck="false">
+              <button id="btnSetBrowse" class="btn ghost">浏览</button>
+              <button id="btnSetApply" class="btn primary">应用</button>
+            </div>
+            <div class="inline-ops top-gap">
+              <button id="btnRebuild" class="btn ghost">重建本地索引缓存</button>
+              <span id="setResInfo" class="hint"></span>
+            </div>
+          </div>
+          <div class="card">
+            <h3>服务器</h3>
+            <div id="setSrvInfo" class="hint"></div>
+            <div class="inline-ops top-gap">
+              <button id="btnPing" class="btn ghost">测延迟</button>
+              <button id="btnBackend" class="btn ghost">打开 5051 管理后台</button>
+              <button id="btnLogout" class="btn ghost">退出登录</button>
+            </div>
+          </div>
+          <div class="card">
+            <h3>关于</h3>
+            <div class="hint">DFO 115US 本地独立 GM 工具 v<span id="verText"></span><br>
+              物品名称/图标/详情全部从本地客户端 Script.pvf 与 ImagePacks2 解析；<br>
+              GM 操作通过服务器 5051 端口的 admin 授权接口执行。</div>
+          </div>
+        </section>
+
+      </main>
+    </div>
+  </div>
+</div>
+<script src="app.js"></script>
+</body>
+</html>

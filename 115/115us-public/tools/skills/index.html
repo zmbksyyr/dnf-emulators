@@ -1,0 +1,283 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>技能词条生成器 · 技能攻击力 / 技能范围</title>
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<div class="wrap">
+
+  <header class="top">
+    <div>
+      <h1>技能词条生成器</h1>
+      <div class="sub">按 PVF 原文语法生成「技能攻击力 / 技能范围」的 .etc 片段，可粘贴、可核对出处</div>
+    </div>
+    <div class="pkg">
+      <span class="pill ok" id="pkgPill">读取数据中…</span>
+      <span class="pill" id="dataPill"></span>
+    </div>
+  </header>
+
+  <div class="layout">
+
+    <!-- ============ 左侧：控制 ============ -->
+    <div>
+
+      <section class="panel">
+        <h2><span class="num">1</span>词条类型</h2>
+        <div class="type-row">
+          <label class="check on" id="typeAttackBox">
+            <input type="checkbox" id="typeAttack" checked>
+            技能攻击力
+          </label>
+          <label class="check" id="typeRangeBox">
+            <input type="checkbox" id="typeRange">
+            技能范围
+          </label>
+        </div>
+        <span class="cite">
+          技能攻击力：<code>[skill attack data rate]</code> / <code>[skill index attack data rate]</code>，
+          全库 113 / 27 份样本。技能范围：<code>[skill data up]</code> + <code>[skill scale data]</code>，
+          全库 304 份文件、310 处（<code>etc/newrandomoption</code> 内 40 份）。
+        </span>
+      </section>
+
+      <section class="panel">
+        <h2><span class="num">2</span>作用对象</h2>
+        <div class="seg" role="tablist">
+          <button type="button" id="modeRange" class="on" role="tab" aria-selected="true">按等级区间</button>
+          <button type="button" id="modeSkill" role="tab" aria-selected="false">按具体技能</button>
+        </div>
+
+        <!-- 等级区间 -->
+        <div id="rangePane">
+          <p class="hint">等级是<strong>技能等级</strong>（不是角色等级）。每段三列：起始等级、结束等级、数值。</p>
+          <table class="segs">
+            <thead>
+              <tr>
+                <th>起始</th>
+                <th>结束</th>
+                <th class="colAttack">攻击力 %</th>
+                <th class="colRange" hidden>范围 %</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody id="segBody"></tbody>
+          </table>
+          <div style="display:flex;gap:8px;align-items:center;margin-top:9px;flex-wrap:wrap">
+            <button type="button" class="btn" id="addSeg">+ 添加一段</button>
+            <label class="field" id="activeOnlyWrap">
+              <input type="checkbox" id="activeOnly">
+              仅主动技能（<code>`active`</code>，仅单段可用）
+            </label>
+          </div>
+          <span class="cite">
+            原文：<b>newrandomoption_r_44001.etc</b> <code>15	15	5</code>；
+            多段最多 4 段：<b>20040_creation_amulet_unique.etc</b> <code>1	48	10	60	80	10	95	95	10	1	100	1</code>。
+          </span>
+        </div>
+
+        <!-- 具体技能 -->
+        <div id="skillPane" hidden>
+          <div class="picker-tools">
+            <select id="jobFilter" aria-label="职业筛选">
+              <option value="all">全部职业</option>
+            </select>
+            <select id="typeFilter" aria-label="技能类型">
+              <option value="active" selected>主动技能</option>
+              <option value="passive">被动技能</option>
+              <option value="all">全部类型</option>
+            </select>
+            <input type="text" id="skillSearch" placeholder="搜索技能名 / 技能 id">
+          </div>
+          <div class="skill-list" id="skillList"></div>
+          <p class="hint" id="skillListHint"></p>
+
+          <table class="selected" id="selectedTable">
+            <thead>
+              <tr>
+                <th>职业</th>
+                <th>技能</th>
+                <th>id</th>
+                <th class="colAttack">攻击力 %</th>
+                <th class="colRange" hidden>范围 %</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody id="selectedBody"></tbody>
+          </table>
+          <p class="hint">攻击力走 <code>[skill index attack data rate]</code>（已验证：职业 + 技能 id + 数值）。</p>
+          <div class="alert ok show" id="rangeSkillWarn">
+            <b>技能范围 + 具体技能：已取得原文样本。</b>
+            生成块与 <code>stackable/rune/priest/crusader/10603860.stk</code> 等
+            25 份 .stk/.equ 样本逐字符一致（职业选择器 + 技能 id +
+            <code>[skill scale data]</code>）。本包 <code>etc/newrandomoption</code> 内未出现该组合，
+            粘贴后建议单件实测一次。
+          </div>
+        </div>
+      </section>
+
+      <section class="panel" id="defaultsPanel">
+        <h2><span class="num">3</span>新增技能的默认数值</h2>
+        <div style="display:flex;gap:14px;flex-wrap:wrap">
+          <label class="field">攻击力默认 <input type="text" id="defAttack" value="15"> %</label>
+          <label class="field">范围默认 <input type="text" id="defRange" value="15"> %</label>
+        </div>
+        <span class="cite">已选技能可在下方逐行改数值；原库中同一段数值可以不同（如 R_50015 末段 -13.04）。</span>
+      </section>
+
+    </div>
+
+    <!-- ============ 右侧：输出 ============ -->
+    <div>
+      <section class="panel output-panel">
+        <div class="preview-head">
+          <h2><span class="num">4</span>生成片段</h2>
+          <span class="grow"></span>
+          <button type="button" class="btn primary" id="copyBtn">复制</button>
+        </div>
+        <div class="alert bad" id="errorBox"></div>
+        <pre class="preview" id="preview"></pre>
+        <p class="hint" id="placeHint">
+          放置位置：<code>[skill data up]</code> 块放在 <code>[parameter]</code> 之后；
+          <code>[combat info]</code> 块放在 <code>[then]</code> 之后、<code>[basic explain]</code> 之前。
+        </p>
+      </section>
+    </div>
+
+  </div>
+
+  <!-- ============ 出处 ============ -->
+  <section class="evidence">
+    <h2>字段出处与样本</h2>
+    <p class="lead">全部取自当前加载的 115US 正式包，只读；样本路径与片段可逐字核对。未找到样本的写法明确标为「未确认」。</p>
+
+    <div class="ev-grid">
+
+      <div class="ev-card">
+        <h3><span class="badge ok">已确认</span>技能攻击力 · 等级区间</h3>
+        <p class="src">etc/newrandomoption/newrandomoption/random/armor/newrandomoption_r_44001.etc</p>
+        <pre>[combat info]
+
+[skill attack data rate]
+15	15	5	
+[/skill attack data rate]
+
+[/combat info]</pre>
+        <p class="note">命中 <b>113 份</b>文件、<b>133 个块</b>；每段三个整数 = 起始技能等级、结束技能等级、百分比。最多 <b>4 段</b>（20040）。</p>
+      </div>
+
+      <div class="ev-card">
+        <h3><span class="badge ok">已确认</span>技能攻击力 · 具体技能</h3>
+        <p class="src">etc/newrandomoption/newrandomoption/random/proper/newrandomoption_r_50015.etc</p>
+        <pre>[skill index attack data rate]
+`at swordman`
+91	15	`at fighter`
+52	15	
+[/skill index attack data rate]</pre>
+        <p class="note">命中 <b>27 份</b>文件、<b>27 个块</b>；职业选择器用反引号包裹、每个技能前重复一次，最后一个数值后带制表符。单块最多 <b>26 组</b>。</p>
+      </div>
+
+      <div class="ev-card">
+        <h3><span class="badge ok">已确认</span>技能范围 · 等级区间</h3>
+        <p class="src">同 R_44001；另见 20027_utility_wrist_unique.etc（1–100 级全技能）</p>
+        <pre>[skill data up]
+`[all]`
+`[level range]`
+15	15	`[all]`
+`[skill scale data]`
+0	`%`
+15	
+[/skill data up]</pre>
+        <p class="note"><b>[skill data up]</b> 在 <code>etc/newrandomoption</code> 内 52 份、<b>41 个</b> [level range]，最多 1 段/块；全库含 <code>[skill scale data]</code> 共 304 份、310 处。第三位 <code>`[all]`</code> 在 41/41 个样本中无其它取值；<code>0	%</code> 同样 41/41 一致——两者语义均未取得字段名级证据，只能按固定占位使用。</p>
+      </div>
+
+      <div class="ev-card">
+        <h3><span class="badge ok">已确认</span>技能范围 · 具体技能</h3>
+        <p class="src">stackable/rune/priest/crusader/10603860.stk（同一写法共 25 份文件 / 26 处）</p>
+        <pre>[skill data up]
+`[priest]`
+23	`[all]`
+`[skill scale data]`
+0	`%`
+3	
+[/skill data up]</pre>
+        <p class="note">选择器 = 职业 token + 技能 id + <code>`[all]`</code>，与等级区间版逐位对应（只替换选择器）。
+        另见 <b>equipment/character/common/earring/100391055.equ</b> 的全技能写法
+        <code>`[all]` -1 `[all]` `[skill scale data]` 0 `%` 10</code>；
+        <b>equipment/character/archer/weapon/lbow/117010092.equ</b> 在同一块内并列
+        <code>`[static]`/`[level]`/`[skill scale data]`</code> 三种属性。
+        载体分布：equipment 21 份、stackable/rune 4 份；<b>etc/newrandomoption 内 0 份</b>。</p>
+      </div>
+
+      <div class="ev-card">
+        <h3><span class="badge ok">已确认</span>技能范围 · 另一套扁平标签</h3>
+        <p class="src">etc/115lvability2/equipmentoath/remainparameter/100.etc（94 份同款）</p>
+        <pre>[skill range]
+15	</pre>
+        <p class="note">整条只有一个数值，<b>不带任何职业/技能选择器</b>，也不与 <code>[skill data up]</code> 同块；
+        94 份全部位于 <code>etc/115lvability2/equipmentoath/remainparameter/</code>，是誓约/装备固定参数，不是随机词条。</p>
+      </div>
+
+      <div class="ev-card">
+        <h3><span class="badge gray">普查</span>范围标签覆盖与排除项</h3>
+        <p class="src">全库 5,746,467 条 / 文本条目 5,746,316 条，解码成功 5,746,316，失败 0</p>
+        <pre>[skill scale data]          310 处 / 304 份
+[skill range]                94 处 /  94 份
+[sum of all skill scale]      2 处 /   1 份（仅作 [if] 条件比较）
+[skill area]                  0
+[skill size]                  0
+[add skill scale]             0</pre>
+        <p class="note">只带范围、不带攻击标签（<code>[skill attack data rate]</code>/<code>[skill index attack data rate]</code>/<code>[skill bonus rate]</code>）
+        的文件共 <b>237 份</b>：appendage 199、equipment 19、live 9、etc 5、stackable 4、contents 1。
+        <code>etc/newrandomoption</code> 内只有 <b>1 份</b>：<b>equipmentspecificity/4_skill/skill_3_2.etc</b>（45/45 与 60/60 两段，各 +30%）。
+        全量清单见 tools 同级的 <code>evidence/range_only_inventory.md</code>。</p>
+      </div>
+
+      <div class="ev-card">
+        <h3><span class="badge ok">已确认</span>等级段 = 技能等级</h3>
+        <p class="src">string/newrandomoption.uv.str</p>
+        <pre>R_44001_basic_explain&gt;
+15级技能攻击力 +5%
+15级技能范围 +15%
+
+P_20054_basic_explain&gt;
+35级主动技能攻击力 +12%
+35级技能范围 +12%</pre>
+        <p class="note">显示文本的 <b>15/35</b> 与文件里的 <code>15	15</code>、<code>35	35</code> 一一对应；不是角色等级。</p>
+      </div>
+
+      <div class="ev-card">
+        <h3><span class="badge gray">统计</span>段数与上限</h3>
+        <p class="src">2,385 份 etc/newrandomoption 全量扫描</p>
+        <pre>[skill attack data rate]
+1 段 93 块 · 2 段 8 块
+3 段 31 块 · 4 段 1 块
+
+[level range]
+41 处，全部 1 段/块
+最多 2 个 [skill data up] 块/文件
+（skill_3_2.etc）
+
+[skill index attack data rate]
+1 组 20 块 · 2 组 6 块 · 26 组 1 块</pre>
+        <p class="note">一段内不能列多个等级区间；具体技能只能走 <code>[skill index attack data rate]</code> 的平铺三元组。</p>
+      </div>
+
+    </div>
+  </section>
+
+  <div class="foot">
+    <p>数据：<span id="footMeta">…</span></p>
+    <p>本页只读 PVF，不写包、不改 <code>115US天青整合\</code>。技能清单由 REST 接口 <code>GetFileContent</code> 抓取后固化到 <code>data/skills.js</code>；双击 <code>index.html</code> 即可离线使用。若要让浏览器直接查询 PVF（跨域会被拦），先运行同目录 <code>proxy.py</code>，再打开 <code>http://127.0.0.1:8810/index.html</code>；重新抓取技能表用 <code>python tools/fetch_skills.py</code>。范围类词条的全库原文清单见 <code>evidence/range_only_inventory.md</code>。</p>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script src="data/skills.js"></script>
+<script src="assets/app.js"></script>
+</body>
+</html>

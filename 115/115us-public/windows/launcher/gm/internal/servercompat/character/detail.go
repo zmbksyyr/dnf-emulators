@@ -1,0 +1,212 @@
+package character
+
+import (
+	"dfolauncher/gm/internal/servercompat/game/protocol"
+	"dfolauncher/gm/internal/servercompat/inventory"
+	"dfolauncher/gm/internal/servercompat/storage"
+	"encoding/json"
+	"fmt"
+	"math"
+)
+
+// EntryAddition uses persisted source attributes and initial skills in native
+// wire units. Equipment and advancement-specific skill learning are separate.
+func (s *Service) EntryAddition(role storage.Character) ([]byte, error) {
+	var state State
+	if e := json.Unmarshal(role.State, &state); e != nil {
+		return nil, e
+	}
+	if state.SourceSHA256 == "" {
+		return nil, fmt.Errorf("missing source character data")
+	}
+	v := state.Attributes
+	var failure error
+	scaled := func(name string, multiplier, max float64) uint32 {
+		n := float64(v[name]) * multiplier
+		if math.IsNaN(n) || math.IsInf(n, 0) || n < 0 || n > max {
+			failure = fmt.Errorf("attribute %s out of native bounds", name)
+			return 0
+		}
+		return uint32(math.Round(n))
+	}
+	signed := func(name string, multiplier float64) int16 {
+		n := float64(v[name]) * multiplier
+		if math.IsNaN(n) || math.IsInf(n, 0) || n < math.MinInt16 || n > math.MaxInt16 {
+			failure = fmt.Errorf("attribute %s out of signed native bounds", name)
+			return 0
+		}
+		return int16(math.Round(n))
+	}
+	stats := protocol.PackedEntryStats{
+		HP: scaled("[hp max]", 10, math.MaxUint32), MP: scaled("[mp max]", 10, math.MaxUint32),
+		Core: [4]uint16{uint16(scaled("[physical attack]", 10, math.MaxUint16)), uint16(scaled("[physical defense]", 10, math.MaxUint16)), uint16(scaled("[magical attack]", 10, math.MaxUint16)), uint16(scaled("[magical defense]", 10, math.MaxUint16))},
+		// Native 145d2e760 divides these wire values by ten before applying
+		// actor attributes. Source parser 147557e90 scales all input by ten,
+		// including MP regeneration, whose effective runtime unit differs.
+		Element:       [4]int16{signed("[fire resistance]", 10), signed("[water resistance]", 10), signed("[dark resistance]", 10), signed("[light resistance]", 10)},
+		Inventory:     int32(scaled("[inventory limit]", 10, math.MaxInt32)),
+		Regeneration:  [2]int16{signed("[hp regen speed]", 10), signed("[mp regen speed]", 10)},
+		Movement:      scaled("[move speed]", 10, math.MaxUint32),
+		AttackCasting: [2]uint16{uint16(scaled("[attack speed]", 10, math.MaxUint16)), uint16(scaled("[cast speed]", 10, math.MaxUint16))},
+		RecoveryJump:  [2]int16{signed("[hit recovery]", 10), signed("[jump power]", 10)},
+		Weight:        int32(scaled("[weight]", 10, math.MaxInt32)), BasePercent: 100,
+	}
+	if failure != nil {
+		return nil, failure
+	}
+	var trees [2][]protocol.EntrySkill
+	for i := range trees {
+		known, e := s.knownSkills(role, state, i)
+		if e != nil {
+			return nil, e
+		}
+		ids := skillOrder(state, known)
+		for _, id := range ids {
+			trees[i] = append(trees[i], protocol.EntrySkill{ID: uint16(id), Level: known[uint16(id)]})
+		}
+	}
+	var projection struct {
+		Inventory struct {
+			Worn []protocol.DetailedWorn `json:"worn"`
+		} `json:"inventory"`
+	}
+	if e := json.Unmarshal(role.State, &projection); e != nil {
+		return nil, e
+	}
+	var worn []protocol.DetailedWorn
+	if s.DetailedWornCandidate {
+		var wornProjection struct {
+			Inventory struct {
+				Worn []inventory.BagEquipment `json:"worn"`
+			} `json:"inventory"`
+		}
+		if e := json.Unmarshal(role.State, &wornProjection); e == nil {
+			b := inventory.Bag{Worn: wornProjection.Inventory.Worn}
+			for _, item := range b.WornBaseItems() {
+				// Avatar slots (<= 11) ride the avatar row layout; the creature
+				// body slot 26 and creature gear slots 27..29 ride the plain /
+				// creature-extension layouts (protocol.DetailedEquipment pins all
+				// three against native reader sub_1452C1540). Slots 12..25 stay
+				// excluded exactly as before: their window data already arrives
+				// via NOTI 13/14 and their mode-1 projection is a separate,
+				// unverified change.
+				if !(item.Slot <= 11 || (item.Slot >= 26 && item.Slot <= 29)) {
+					continue
+				}
+				var dw protocol.DetailedWorn
+				dw.Slot = item.Slot
+				dw.Template = item.Template
+				dw.Durability = item.Durability
+				dw.Record = item.Record
+				dw.AvatarOptions = item.AvatarOptions
+				dw.AvatarSockets = item.AvatarSockets
+				dw.Period = item.Period
+				if item.Slot <= 11 && item.Group == 0 {
+					// Coexisting ordinary look: the row's primary template remains
+					// the clear avatar. Native sub_1452C1540 treats row+24 as the
+					// appearance override for this item category (bit 21). row+28
+					// is consumed only when row+24 has bit 25, the random-clear-
+					// avatar category, so keep it zero for a normal look.
+					for _, other := range b.Worn {
+						if other.Slot == item.Slot && other.Group == 1 {
+							dw.HeaderTemplateA = other.Template
+							break
+						}
+					}
+				}
+				worn = append(worn, dw)
+			}
+		}
+	}
+	fame, err := s.EquipmentFame(role.State)
+	if err != nil {
+		return nil, err
+	}
+	flags, err := s.EquipmentSlotFlags(role)
+	if err != nil {
+		return nil, err
+	}
+	return protocol.UserInfoAdditionProbe(protocol.EntryAdditionProbe{ActorServerID: role.WireID, Experience: state.Experience, Stats: stats, SkillTrees: trees, Worn: worn, Fame: fame, ExpandEquipFlags: flags})
+}
+
+// EquipmentFame 汇总实际穿戴物品的原版基础名望，不计背包、仓库或未穿戴宠物。
+// 强化、附魔等额外名望尚无已验证公式，不能据此虚构附加值。
+func (s *Service) EquipmentFame(raw json.RawMessage) (uint32, error) {
+	if s.Equipment == nil {
+		return 0, nil
+	}
+	bag, err := inventory.ReadBag(raw)
+	if err != nil {
+		return 0, err
+	}
+	var total uint64
+	// 与装备属性投影一致，同槽克隆和普通外观仅取基础物品，避免重复计入名望。
+	for _, item := range bag.WornBaseItems() {
+		if item.Template == 0 || item.Template == math.MaxUint32 {
+			continue
+		}
+		definition, err := s.Equipment.Definition(item.Template)
+		if err != nil {
+			return 0, err
+		}
+		values := definition.Fields["[fame value]"]
+		if len(values) == 0 {
+			continue
+		}
+		if len(values) != 1 || values[0].Type != 0 || values[0].Value < 0 {
+			return 0, fmt.Errorf("装备基础名望格式无效：%d", item.Template)
+		}
+		total += uint64(values[0].Value)
+		if total > math.MaxInt32 {
+			return 0, fmt.Errorf("装备基础名望超出客户端范围")
+		}
+	}
+	return uint32(total), nil
+}
+
+// The exact .chr loader at 147559d80 stores (ID, first value) in the
+// initial-skill vector and (ID, second value) in a separate vector. All 17
+// imported professions use second value=1 in their initial section. Preserve
+// that supported shape; do not interpret arbitrary growth/PvP conditions.
+//
+// The [skill] block this reads sits in the profession's top-level [initial
+// value] section and is shared by every advancement slot, so an advanced
+// character keeps it. The upstream 46d34763 advancement/pilot refusal was
+// removed (user ruling 20260918): advanced non-pilot characters are valid
+// and were served by the baseline loader.
+//
+// 单机裁定 20260919（无条件通过）：不可建模的源行——第三格≠1 的未达标授予
+// （骑士进阶槽 [4/1/5] [3/1/10] 曾让建号后的自动进场整包被拒）、越界 id/等级
+// ——一律跳过（记零），绝不拒绝入场追加包。行语义（等级门槛）未建模，不猜。
+func initialSkills(s State) []protocol.EntrySkill {
+	cells := s.InitialSkills
+	cells = cells[:len(cells)-len(cells)%3]
+	var out []protocol.EntrySkill
+	for i := 0; i+2 < len(cells); i += 3 {
+		id, level, condition := cells[i], cells[i+1], cells[i+2]
+		if id <= 0 || id > 65535 || level <= 0 || level > 255 || condition != 1 {
+			continue
+		}
+		out = append(out, protocol.EntrySkill{ID: uint16(id), Level: byte(level)})
+	}
+	return out
+}
+
+func (s *Service) EntrySkills(role storage.Character) ([]byte, error) {
+	var state State
+	if e := json.Unmarshal(role.State, &state); e != nil {
+		return nil, e
+	}
+	// Current NOTI19 sends learned rows only. The client owns the catalog of
+	// future learnable skills from PVF; the server must not invent zero-rank
+	// rows that were absent from the captured initial packet.
+	var trees [2]protocol.SkillTree
+	for i := range trees {
+		rows, e := s.skillRows(role, state, i)
+		if e != nil {
+			return nil, e
+		}
+		trees[i] = protocol.SkillTree{SP: state.SkillPoints[i], TP: state.TechniquePoints[i], Skills: rows}
+	}
+	return protocol.SkillInfoTrees(state.Level, trees)
+}

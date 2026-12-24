@@ -1,0 +1,13 @@
+{
+  "max_characters": 24,
+  "initial_level": 1,
+  "swordmaster_pilot": true,
+  "all_jobs_pilot": true,
+  "odyssey_pilot": true,
+  "variation_growth": {
+    "unlock_level": 1,
+    "full_level": 100,
+    "initial_points": 1,
+    "final_points": 5
+  }
+}

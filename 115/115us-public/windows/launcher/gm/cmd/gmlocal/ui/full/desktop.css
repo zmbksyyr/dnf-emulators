@@ -1,0 +1,6 @@
+.gm-window #uiSwitch, .gm-window #logpanel, .gm-window #authorNote,
+.gm-window #bgLayer, .gm-window #gmGlobalTarget ~ .tb-drag + .tb-actions #navFoot {display:none!important}
+.gm-window .tb-sub {max-width:440px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.gm-window .tb-logo {display:none}
+.gm-window .tb-actions {gap:6px}
+.desktop-local-note {padding:10px 14px;margin:0;color:#e9c685;background:#30291e;border-radius:8px;font-size:12px}

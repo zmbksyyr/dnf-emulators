@@ -1,0 +1,621 @@
+package dungeon
+
+import (
+	"crypto/rand"
+	"dfolauncher/gm/internal/servercompat/catalog"
+	"dfolauncher/gm/internal/servercompat/game/protocol"
+	"encoding/hex"
+	"fmt"
+	"sort"
+	"time"
+)
+
+type Session struct {
+	RunID     string
+	StartedAt time.Time
+	// Difficulty 是这次进图实际用的难度，沿用客户端 1 起算的编号
+	// （1=普通 2=专家 3=达人 4=王者 5=英雄；奥德赛恒等于副本的
+	// [designated difficulty]）。掉落按它取难度加成，见 loot.Session.Death。
+	Difficulty byte
+	Definition catalog.DungeonDefinition
+	Maze       catalog.DungeonMaze
+	Room       catalog.DungeonRoom
+	Monsters   []protocol.DungeonMonster
+	Loaded     bool
+	Dead       map[uint16]bool
+	// Unowned marks a monster this character did not kill. It dies and the
+	// room clears, but it pays no loot and no experience.
+	Unowned       map[uint16]bool
+	Visited       map[uint32][]protocol.DungeonMonster
+	ScriptWarps   map[uint32]bool
+	NextEntity    uint16
+	Extra         uint16
+	WeeklyRewards [100]byte
+	SeasonRewards [100]byte
+	// companions are friendly map-native APCs already encountered in this
+	// run. A later room that does not declare the same AIC receives a dynamic
+	// NOTI29 row through the client's native SourceIndex=10000 branch.
+	companions          []protocol.DungeonMonster
+	completionTarget    uint16
+	completed           bool
+	lotusClosingReached bool
+}
+
+func Select(c catalog.DungeonCatalog, r protocol.DungeonSelection, level byte, accepted map[uint16]bool) (*Session, error) {
+	d, ok := c.Dungeons[r.ID]
+	if !ok {
+		return nil, fmt.Errorf("dungeon absent from imported source")
+	}
+	if uint32(level) < d.MinimumLevel {
+		return nil, fmt.Errorf("dungeon minimum level not met")
+	}
+	// 客户端的难度是 1 起算的（1=普通 2=专家 3=达人 4=王者 5=英雄），
+	// 原来这里要求 Difficulty==0，结果正常选图全被拒
+	// （实测日志：dungeon_request_refused / unsupported dungeon option，
+	//   请求字节 Difficulty=1 而客户端界面显示的就是 Normal）。
+	// 现在放宽到 0..5，其余字段仍然严格校验。
+	if r.Difficulty > 5 || (d.Odyssey && r.Difficulty != d.DesignatedDifficulty) {
+		return nil, fmt.Errorf("unsupported dungeon difficulty %d", r.Difficulty)
+	}
+	// Elvenmere 特殊副本（ID 100003126）支持在选图界面选择 Zone（Extra 为选中的初始层数 1..100，如 1、36、61、86），
+	// 其余普通副本严格要求 r.Extra == 0。
+	extraValid := r.Extra == 0
+	if d.ID == 100003126 && r.Extra <= 100 {
+		extraValid = true
+	}
+	if d.Tutorial || !extraValid || r.Mode != 0 || r.Flag != 0 || r.Party != 65535 || r.Reserved != 0 || r.Tail != 0 || r.Options != [2]byte{} || r.Event != 0 {
+		return nil, fmt.Errorf("unsupported dungeon option")
+	}
+	if r.Quest > 65535 || r.Quest != 0 && !accepted[uint16(r.Quest)] {
+		return nil, fmt.Errorf("quest is not accepted by this character")
+	}
+	var chosen *catalog.DungeonMaze
+	for _, m := range d.Mazes {
+		if uint32(m.Quest) != r.Quest {
+			continue
+		}
+		// 源里同一个 quest 经常对应多张 maze（实测 3200 个副本里有 288 个副本的
+		// quest==0 有多张，通常是不同难度或随机版本）。原来只要匹配到第二张就
+		// 直接报 ambiguous source maze，玩家点图完全没反应。
+		// 现在按 index 最小者确定性选取，跳过解析不完整的 maze。
+		if len(m.Pending) > 0 {
+			continue
+		}
+		if chosen == nil || m.Index < chosen.Index {
+			copy := m
+			chosen = &copy
+		}
+	}
+	if chosen == nil {
+		return nil, fmt.Errorf("no resolved source maze for requested quest")
+	}
+	s, err := newSession(c, d, *chosen)
+	if err != nil {
+		return nil, err
+	}
+	s.Extra = r.Extra
+	s.Difficulty = r.Difficulty
+	if d.ID == 100003126 && s.Extra > 1 {
+		// 跳区入场（如从第 36、61、86 层开始），前面的层数标记为已通关/已领奖
+		start := int(s.Extra)
+		if start > 100 {
+			start = 100
+		}
+		for i := 0; i < start-1; i++ {
+			s.WeeklyRewards[i] = 1
+			if (i+1)%5 == 0 {
+				s.SeasonRewards[i] = 1
+			}
+		}
+	}
+	return s, nil
+}
+
+// resolveRoomMap 取该房间可用的地图脚本：先用主地图，主地图不在目录里时
+// 按源里给出的顺序退到备选地图。源列出多张候选地图表示这张房可以是其中任意
+// 一张（零售端按权重随机），因此选到任意一张已导入的都是合法结果。
+func resolveRoomMap(c catalog.DungeonCatalog, r catalog.DungeonRoom) (catalog.DungeonRoom, catalog.ScriptRecord, bool) {
+	if s, ok := c.Maps[r.Map]; ok {
+		return r, s, true
+	}
+	for _, alt := range r.Alternates {
+		if s, ok := c.Maps[alt]; ok {
+			r.Map = alt
+			return r, s, true
+		}
+	}
+	return r, catalog.ScriptRecord{}, false
+}
+
+// newSession builds the owned run for an already-resolved maze. Both the
+// ordinary quest/town entry and the job tutorial entry share it so a tutorial
+// room is spawned by exactly the same verified source rules.
+func newSession(c catalog.DungeonCatalog, d catalog.DungeonDefinition, chosen catalog.DungeonMaze) (*Session, error) {
+	s := &Session{Definition: d, Maze: chosen, StartedAt: time.Now()}
+	var run [16]byte
+	if _, e := rand.Read(run[:]); e != nil {
+		return nil, e
+	}
+	s.RunID = hex.EncodeToString(run[:])
+	// 源里同一个节点可以列多张候选地图（boss_selection_probability 是带权重的
+	// 随机 BOSS 房），同一个起始坐标也可能出现多次。运行时的规则：
+	// 优先用地图已导入的那一张；都没有才报错。
+	// 原来只要坐标出现两次就报 ambiguous start room，只要首选地图没导入就报
+	// start map not imported —— 于是这些图在客户端表现为"点了没反应"。
+	var start catalog.DungeonRoom
+	var script catalog.ScriptRecord
+	found := false
+	for _, room := range chosen.Rooms {
+		if [2]byte{room.X, room.Y} != chosen.Start {
+			continue
+		}
+		resolved, sc, ok := resolveRoomMap(c, room)
+		if !ok {
+			if start.Map == 0 {
+				start = room
+			}
+			continue
+		}
+		start, script, found = resolved, sc, true
+		break
+	}
+	if !found {
+		if start.Map == 0 {
+			return nil, fmt.Errorf("missing source start room")
+		}
+		return nil, fmt.Errorf("start map not imported")
+	}
+	s.Room = start
+	monsters, e := fixedMonsters(script, d.BasisLevel)
+	if e != nil {
+		return nil, e
+	}
+	s.Monsters = monsters
+	s.companions = rememberCompanions(nil, monsters)
+	s.Dead = map[uint16]bool{}
+	s.Visited = map[uint32][]protocol.DungeonMonster{s.Room.Map: monsters}
+	s.NextEntity = uint16(4096 + len(monsters))
+	return s, nil
+}
+
+func (s *Session) ConfirmDeath(entity uint32, killer, actor uint16) (bool, error) {
+	if s == nil || !s.Loaded || actor == 0 || actor == 65535 {
+		return false, fmt.Errorf("death does not belong to loaded solo actor")
+	}
+	for _, m := range s.Monsters {
+		if uint32(m.Entity) == entity {
+			// killerFFFF means the client attributes the death to nobody.
+			// Live capture 20260912T001341 shows the whole boss room report
+			// six deaths inside three milliseconds: 0x1015, 0x1019 and 0x101a
+			// with this actor as killer, and 0x1018, 0x101b and 0x101c with
+			// FFFF, because the boss dying clears the rest of its room. The
+			// same sentinel carries the cinematic despawn already seen in
+			// live76123. Refusing it withheld the death confirmation, so the
+			// client kept those monsters alive, the gate never opened, and
+			// the room could only be left by returning to town.
+			//
+			// A death with no killer is therefore accepted and clears the
+			// room, but it stays unowned: no loot, no experience. A foreign
+			// killer that names some other actor is still refused.
+			unowned := killer == 65535
+			// 奥德赛章节目标（[hunt boss]）是玩家亲手击杀的，但客户端在过场/清场
+			// 阶段会把这次死亡归给「无人」（killer FFFF）—— 2026-09-23 实机三场里
+			// 有两场的最终领主就是这样。它是本章金币与章节装备盒的唯一来源，判成
+			// 无主就等于本章一件不掉。只对「奥德赛 + Rank3 + 与 [hunt boss] 同模板」
+			// 这一只怪生效；被 BOSS 连带清场的杂兵仍是 FFFF、按原规则不给掉落。
+			if unowned && s.Definition.Odyssey && s.Definition.HuntBoss != 0 && m.Rank == 3 && m.Template == s.Definition.HuntBoss {
+				unowned = false
+			}
+			// 只有「点名了别人的击杀者」才算外来击杀；FFFF 是客户端自己放弃归属。
+			if killer != actor && killer != 65535 {
+				return false, fmt.Errorf("foreign combat killer")
+			}
+			if s.Dead[m.Entity] {
+				return false, nil
+			}
+			if unowned {
+				if s.Unowned == nil {
+					s.Unowned = map[uint16]bool{}
+				}
+				s.Unowned[m.Entity] = true
+			}
+			s.Dead[m.Entity] = true
+			s.tryComplete()
+			return true, nil
+		}
+	}
+	if s.Definition.ID == 100003126 {
+		unowned := killer == 65535
+		if killer != actor && !unowned {
+			return false, fmt.Errorf("foreign combat killer")
+		}
+		if s.Dead == nil {
+			s.Dead = map[uint16]bool{}
+		}
+		if s.Dead[uint16(entity)] {
+			return false, nil
+		}
+		if unowned {
+			if s.Unowned == nil {
+				s.Unowned = map[uint16]bool{}
+			}
+			s.Unowned[uint16(entity)] = true
+		}
+		s.Dead[uint16(entity)] = true
+		s.tryComplete()
+		return true, nil
+	}
+	return false, fmt.Errorf("monster absent from current source room")
+}
+func (s *Session) RoomCleared() bool {
+	if s == nil || !s.Loaded {
+		return false
+	}
+	if s.Room.Map == 100016294 {
+		return true
+	}
+	if s.Definition.Odyssey {
+		return true
+	}
+	keyRoom := s.warpKeyRoom()
+	for _, m := range s.Monsters {
+		if (!m.NonCombat || m.Rank == 3 && keyRoom) && !s.Dead[m.Entity] {
+			return false
+		}
+	}
+	return true
+}
+func (s *Session) Move(c catalog.DungeonCatalog, target [2]byte) (*Session, error) {
+	if s.Completed() || s.completionTarget != 0 {
+		return nil, fmt.Errorf("boss completion is pending or already accepted")
+	}
+	if !s.RoomCleared() {
+		return nil, fmt.Errorf("current room not loaded or still has live enemies")
+	}
+	dx, dy := int(target[0])-int(s.Room.X), int(target[1])-int(s.Room.Y)
+	if dx*dx+dy*dy != 1 {
+		return nil, fmt.Errorf("target is not adjacent")
+	}
+	var room *catalog.DungeonRoom
+	for _, r := range s.Maze.Rooms {
+		if [2]byte{r.X, r.Y} == target {
+			v := r
+			room = &v
+			break
+		}
+	}
+	if room == nil {
+		return nil, fmt.Errorf("target absent from source maze")
+	}
+	// Return to the last entered scene, including rooms with zero monsters.
+	return s.enterRoom(c, s.latestLayer(*room))
+}
+
+func (s *Session) enterRoom(c catalog.DungeonCatalog, room catalog.DungeonRoom) (*Session, error) {
+	next := *s
+	next.Room = room
+	next.Loaded = false
+	next.Visited = map[uint32][]protocol.DungeonMonster{}
+	for id, m := range s.Visited {
+		next.Visited[id] = m
+	}
+	monsters, seen := next.Visited[room.Map]
+	if !seen {
+		script, ok := c.Maps[room.Map]
+		if !ok {
+			return nil, fmt.Errorf("target map not imported")
+		}
+		var e error
+		monsters, e = fixedMonsters(script, s.Definition.BasisLevel)
+		if e != nil {
+			return nil, e
+		}
+		for i := range monsters {
+			if next.NextEntity >= 65535 {
+				return nil, fmt.Errorf("monster identity exhausted")
+			}
+			monsters[i].Entity = next.NextEntity
+			next.NextEntity++
+		}
+	}
+	// Harvest only map-native friendly APCs. Ordinary team-0 cinematic
+	// monsters and hostile/neutral APCs are intentionally excluded. A native
+	// row in this room wins; otherwise add one dynamic row with the sentinel
+	// source index proven in native145b20dc0.
+	next.companions = rememberCompanions(s.companions, monsters)
+	var e error
+	monsters, e = appendMissingCompanions(monsters, next.companions, &next.NextEntity)
+	if e != nil {
+		return nil, e
+	}
+	next.Visited[room.Map] = monsters
+	next.Monsters = monsters
+	return &next, nil
+}
+
+const dynamicAPCSourceIndex uint32 = 10000
+
+func rememberCompanions(known, monsters []protocol.DungeonMonster) []protocol.DungeonMonster {
+	out := append([]protocol.DungeonMonster(nil), known...)
+	byTemplate := make(map[uint32]int, len(out))
+	for i, m := range out {
+		byTemplate[m.Template] = i
+	}
+	for _, m := range monsters {
+		if !m.APC || m.Team != 0 || m.SourceIndex == dynamicAPCSourceIndex {
+			continue
+		}
+		m.Entity = 0
+		m.SourceIndex = dynamicAPCSourceIndex
+		m.NonCombat = true
+		m.SourceTail = [2]int32{}
+		if i, ok := byTemplate[m.Template]; ok {
+			out[i] = m
+			continue
+		}
+		byTemplate[m.Template] = len(out)
+		out = append(out, m)
+	}
+	return out
+}
+
+func appendMissingCompanions(monsters, companions []protocol.DungeonMonster, nextEntity *uint16) ([]protocol.DungeonMonster, error) {
+	present := make(map[uint32]bool, len(monsters))
+	for _, m := range monsters {
+		if m.APC && m.Team == 0 {
+			present[m.Template] = true
+		}
+	}
+	for _, companion := range companions {
+		if present[companion.Template] {
+			continue
+		}
+		if len(monsters) >= 255 || *nextEntity == 0 || *nextEntity >= 65535 {
+			return nil, fmt.Errorf("companion identity exhausted")
+		}
+		companion.Entity = *nextEntity
+		*nextEntity++
+		companion.SourceIndex = dynamicAPCSourceIndex
+		companion.Team = 0
+		companion.NonCombat = true
+		companion.APC = true
+		if companion.Rank < 5 || companion.Rank > 8 {
+			companion.Rank = 5
+		}
+		monsters = append(monsters, companion)
+		present[companion.Template] = true
+	}
+	return monsters, nil
+}
+
+// ClearedMaps lists every source map this run actually entered. A room
+// transition requires the previous room to be cleared, so a completed run has
+// cleared each of them; a source [clear map] objective may name any one, not
+// only the final boss room.
+func (s *Session) ClearedMaps() []uint32 {
+	if s == nil {
+		return nil
+	}
+	seen := map[uint32]bool{}
+	for id := range s.Visited {
+		seen[id] = true
+	}
+	// A run that never moved has no visit history but has still cleared the
+	// room it is standing in.
+	if s.Room.Map != 0 {
+		seen[s.Room.Map] = true
+	}
+	out := make([]uint32, 0, len(seen))
+	for id := range seen {
+		out = append(out, id)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i] < out[j] })
+	return out
+}
+
+func (s *Session) LivingMonsters() []protocol.DungeonMonster {
+	var out []protocol.DungeonMonster
+	for _, m := range s.Monsters {
+		if !s.Dead[m.Entity] {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+// Preserve source indices: the native map parser uses them to retrieve spawn
+// coordinates, behavior and cinematic flags from its matching PVF map row.
+// Only fixed, exactly-one spawns are supported here; random rows are refused.
+func fixedMonsters(script catalog.ScriptRecord, basis uint32) ([]protocol.DungeonMonster, error) {
+	var out []protocol.DungeonMonster
+	active := false
+	c := script.Cells
+	for i := 0; i < len(c); i++ {
+		if c[i].Type == 3 {
+			active = c[i].Text == "[monster]"
+			continue
+		}
+		if !active {
+			continue
+		}
+		if i+8 > len(c) {
+			return nil, fmt.Errorf("short monster row")
+		}
+		var v [8]int32
+		for j := range v {
+			if c[i+j].Type != 0 {
+				return nil, fmt.Errorf("unsupported monster row")
+			}
+			v[j] = c[i+j].Value
+		}
+		i += 8
+		fixed, rankSeen, nonCombat := false, false, false
+		var rank byte
+		for i < len(c) && c[i].Type == 6 {
+			switch c[i].Text {
+			case "[fixed]":
+				fixed = true
+			case "[normal]", "[champion]", "[boss]":
+				// Monster ranks: normal 0, champion 1, boss 3. Live capture
+				// 20260912T025417 refused CMD45 (move to the next room) with
+				// "unresolved monster spawn option [champion]" - a champion in
+				// the target room stalled dungeon progression entirely because
+				// the parser only knew [normal] and [boss].
+				if rankSeen {
+					return nil, fmt.Errorf("duplicate source monster rank")
+				}
+				rankSeen = true
+				switch c[i].Text {
+				case "[champion]":
+					rank = 1
+				case "[boss]":
+					rank = 3
+				}
+			case "[cinematic]": // The native source index retains animation/event behavior.
+			case "[dummy]", "[displayhuntdummy]":
+				nonCombat = true
+			default:
+				return nil, fmt.Errorf("unresolved monster spawn option %q", c[i].Text)
+			}
+			i++
+		}
+		// A champion row carries one extra trailing field after its options
+		// that normal and boss rows do not. The sole champion in the runtime
+		// catalog (map 58570) shows a single 0 here; without consuming it the
+		// next row is read from the wrong offset and reports a template-0
+		// "invalid source row". Consume exactly one trailing zero for a
+		// champion so the rest of the room aligns.
+		if rank == 1 && i < len(c) && c[i].Type == 0 && c[i].Value == 0 {
+			i++
+		}
+		i--
+		if !fixed || !rankSeen || v[0] <= 0 || v[6] < 0 || v[7] < 0 || len(out) >= 255 {
+			return nil, fmt.Errorf("unsupported random monster placement or invalid source row")
+		}
+		level := int64(v[2])
+		if v[1] == 1 {
+			level += int64(basis)
+		} else if v[1] != 0 {
+			return nil, fmt.Errorf("unsupported monster level expression")
+		}
+		if level == 0 && basis > 0 {
+			level = int64(basis)
+		}
+		if level < 0 || level > 255 {
+			return nil, fmt.Errorf("invalid monster level")
+		}
+		out = append(out, protocol.DungeonMonster{Entity: uint16(4096 + len(out)), SourceIndex: uint32(len(out)), Level: byte(level), Template: uint32(v[0]), Rank: rank, Team: 100, NonCombat: nonCombat, SourceTail: [2]int32{v[6], v[7]}})
+	}
+	// Source teams are parallel to monster rows. Team0 supplies friendly
+	// cinematic actors in this route; team100 supplies enemies. Never remove
+	// either from the spawn list: client scripts address their source index.
+	var teams []int32
+	active = false
+	for _, cell := range c {
+		if cell.Type == 3 {
+			active = cell.Text == "[monster team]"
+			continue
+		}
+		if !active {
+			continue
+		}
+		if cell.Type != 0 || cell.Value < 0 {
+			return nil, fmt.Errorf("unresolved monster team")
+		}
+		teams = append(teams, cell.Value)
+	}
+	if len(teams) > 0 {
+		if len(teams) != len(out) {
+			return nil, fmt.Errorf("source monster/team count mismatch")
+		}
+		for i, team := range teams {
+			out[i].Team = uint32(team)
+			out[i].NonCombat = out[i].NonCombat || team == 0
+		}
+	}
+	return appendFixedAPCs(script, out)
+}
+
+// Fixed map APCs use the ordinary NOTI29 list with rank5..8, not the
+// separate random-APC list. Native1471d34ca parses their own source indices;
+// 145b25e79 dispatches them to145b20dc0, which loads level from the AIC.
+func appendFixedAPCs(script catalog.ScriptRecord, out []protocol.DungeonMonster) ([]protocol.DungeonMonster, error) {
+	c := script.Cells
+	active, index := false, uint32(0)
+	for i := 0; i < len(c); {
+		if c[i].Type == 3 {
+			active = c[i].Text == "[ai character]"
+			i++
+			continue
+		}
+		if !active {
+			i++
+			continue
+		}
+		if i+4 > len(c) {
+			return nil, fmt.Errorf("short fixed APC row")
+		}
+		for j := 0; j < 4; j++ {
+			if c[i+j].Type != 0 {
+				return nil, fmt.Errorf("invalid fixed APC coordinate")
+			}
+		}
+		id := c[i].Value
+		i += 4
+		if id <= 0 || index >= 64 || len(out) >= 255 || i >= len(c) || c[i].Type != 6 {
+			return nil, fmt.Errorf("invalid fixed APC identity/team")
+		}
+		var team uint32
+		switch c[i].Text {
+		case "[character]":
+			team = 0
+		case "[monster]":
+			team = 100
+		case "[neutral]":
+			team = 200
+		default:
+			return nil, fmt.Errorf("unresolved fixed APC team %q", c[i].Text)
+		}
+		i++
+		if i < len(c) && c[i].Type == 6 && c[i].Text == "[NPC]" {
+			i++
+			if i >= len(c) || c[i].Type != 0 {
+				return nil, fmt.Errorf("short APC NPC option")
+			}
+			i++
+		}
+		if i < len(c) && c[i].Type == 6 && c[i].Text == "[cinematic]" {
+			i++
+		}
+		if i >= len(c) || c[i].Type != 6 {
+			return nil, fmt.Errorf("missing APC rank")
+		}
+		var rank byte
+		switch c[i].Text {
+		case "[normal]":
+			rank = 5
+		case "[champion]":
+			rank = 6
+		case "[super champion]":
+			rank = 7
+		case "[boss]":
+			rank = 8
+		default:
+			return nil, fmt.Errorf("unresolved APC rank %q", c[i].Text)
+		}
+		i++
+		if rank == 6 || rank == 7 {
+			if i >= len(c) || c[i].Type != 0 || c[i].Value != 0 {
+				return nil, fmt.Errorf("unresolved APC champion abilities")
+			}
+			i++
+		}
+		if i+2 > len(c) || c[i].Type != 0 || c[i+1].Type != 0 || c[i].Value < 0 || c[i].Value > 255 || c[i+1].Value < 0 || c[i+1].Value > 255 {
+			return nil, fmt.Errorf("invalid APC tail")
+		}
+		out = append(out, protocol.DungeonMonster{Entity: uint16(4096 + len(out)), SourceIndex: index, Template: uint32(id), Rank: rank, Team: team, APC: true, NonCombat: team != 100, SourceTail: [2]int32{c[i].Value, c[i+1].Value}})
+		index++
+		i += 2
+	}
+	return out, nil
+}

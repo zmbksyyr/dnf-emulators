@@ -1,0 +1,7 @@
+{
+    "version":  "1.8.9",
+    "exe_url":  "DFO-115US单机一键启动器.exe",
+    "exe_size": 65673728,
+    "exe_sha256": "a9275935faea9e150dc8af18af74eb1870c6c4d0ae007d8a548a7314cf17f27d",
+    "notes": "v1.8.9：启动器与整合包不再预装任何 mod。① 本机已安装的全部 17 个 mod 已卸载并还原客户端原版（Script.pvf / sk.dat / dstr.dat / dinput8.dll / DFO.exe / ImagePacks2 五个替换 NPK 还原，21 个新增 NPK、全部客户端 DLL 与字体删除）；② mod 库清空：示例目录移入 .examples（启动器 MOD 工具按约定跳过点目录），mods/ 下无任何可安装 mod；③ 服务端已装 mod（giveaway.random-equipment）移除、mod 加载器 zz_mods_gen.go 恢复仓库要求的干净形态，全新 clone 直接编得过；④ 客户端 mod 痕迹（.115us-mods、modkit 工作区残留、审计日志）一并清理。版本号 1.8.8 → 1.8.9。验证：go build / go vet 通过；发布清单按新 exe 现算现写。 以下为上一版（1.8.8）说明：v1.8.8：MOD加载性能优化。① 超大MOD列表加载速度显著提升：文件大小计算从递归遍历所有文件改为快速估算（只统计顶层文件和一层子目录），对于包含数万个文件的资源包/材质包，计算时间从几十秒降低到几毫秒。② 预留缓存扩展机制：在写操作（导入/删除/安装/卸载）后自动清除缓存，为未来实现更智能的缓存策略预留接口。③ 启动日志不再逐份刷「已存在且与内置版本不同，保持现有文件」，改成一行汇总：内置快照与服务端配置有 N 处不同、一律以盘上那份为准（绝不覆盖你的配置）；逐份名单看 --selfcheck 的「内置资源与本地」那一项。验证：go build / go vet 两项 exit 0；go test -count=1 ./cmd/... ./internal/... 全包 ok、0 失败。"
+}

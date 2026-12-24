@@ -1,0 +1,75 @@
+{
+  "_professions": "professions.json",
+  "4": {
+    "character_job_name_6_02": "黑夜术士",
+    "avatar_ability_string_34": "每分钟恢复%.f点生命值",
+    "avatar_ability_string_35": "每分钟恢复%.f点魔法值",
+    "chn_mileage_achievement_text_108": "你就是老大？",
+    "chn_mileage_achievement_text_110": "什么都可以捡",
+    "chn_mileage_achievement_text_112": "无色支配者",
+    "chn_mileage_achievement_text_116": "永不放弃",
+    "chn_mileage_achievement_text_201": "你的爆肝值是？",
+    "chn_mileage_achievement_text_203": "阿拉德原住民",
+    "chn_mileage_achievement_text_205": "键盘统帅",
+    "chn_mileage_achievement_text_207": "向风暴航路进发",
+    "chn_mileage_achievement_text_300": "冒险讨伐队长",
+    "chn_mileage_achievement_text_302": "朱蒂·灵伍德的常客",
+    "chn_mileage_achievement_text_303": "攻坚战讨伐之王",
+    "chn_mileage_achievement_text_304": "欢迎来到艾尔丁纪念馆",
+    "chn_mileage_achievement_text_305": "夏特利的合成家",
+    "game_server_msg_342": "额外奖励",
+    "online_quest_05": "德莉拉订购的制品已完成。"
+  },
+  "7": {
+    "Mahnarval_25": "总伤害增加25%，持续%d秒。"
+  },
+  "9": {
+    "Bakal_FeverTime_01": "火墙装置",
+    "Bakal_FeverTime_02": "狂热时间管理者",
+    "Eclair_Raid_00": "肉",
+    "Hugme_Buff_1_Value_1": "技能冷却时间减少%d%，持续%d秒。",
+    "Hugme_Buff_2_Value_1": "生命值与魔法值恢复速度增加%d%，持续%d秒。",
+    "Hugme_Buff_3_Value_0": "总伤害增加%d%，持续%d秒。",
+    "Hugme_Buff_4_Value": "所有速度增加%d%，持续%d秒。"
+  },
+  "16": {
+    "blue_dragon_skill_0002": "尚未实装",
+    "green_dragon_skill_0002": "尚未实装",
+    "blue_rudolph_skill_0004": "挑衅周围怪物15秒，并使所有队员的魔法暴击率增加%d%%%%、移动速度增加%d%%%%。",
+    "raum_skill_0004": "向前方施放轻微地震，有100%%%%的几率使周围怪物进入减速状态20秒，移动速度降低%d%%%%，攻击速度降低%d%%%%。（目标等级高于%d级时，效果减弱。）"
+  },
+  "20": {
+    "character_job_explain_grow_00": "以剑术与鬼神之力作战的近战职业。\\n可转职为剑魂、鬼泣、狂战士、阿修罗或剑影。",
+    "CeraShopRenew_Result_Desc_2": "领取所有商品时累积的积分：0点",
+    "event_760_mission_daily": "寻找迪格明1次",
+    "hc_ExpUpLimitConfirm_15": "使用此胶囊后，角色等级将提升至110级。",
+    "hc_Main_167": "升级挑战"
+  },
+  "23": {
+    "105_Rental_0_belt_explain_105": "技能攻击力增加12%%",
+    "105_Rental_0_pants_explain_105": "技能攻击力增加12%%",
+    "105_Rental_0_shoes_explain_105": "技能攻击力增加29%%",
+    "105_Rental_0_shoulder_explain_105": "技能攻击力增加34%%",
+    "105_Rental_0_jacket_explain_105": "技能攻击力增加12%%\\n本装备的属性等级总和每达到40级，技能攻击力增加3%%。\\n装备神话装备时此属性不生效。\\n上衣、手镯和耳环中仅适用最高数值。",
+    "105_Rental_1_jacket_explain_105": "技能攻击力增加12%%\\n本装备的属性等级总和每达到40级，技能攻击力增加3%%。\\n装备神话装备时此属性不生效。\\n上衣、手镯和耳环中仅适用最高数值。\\n\\n<辅助职业专属属性>\\n增益量1010\\n30级增益技能等级+1\\n50级主动技能等级+1",
+    "105_Rental_earring_explain_105": "技能攻击力增加12%%\\n本装备的属性等级总和每达到40级，技能攻击力增加3%%。\\n装备神话装备时此属性不生效。\\n上衣、手镯和耳环中仅适用最高数值。\\n\\n<辅助职业专属属性>\\n增益量1010\\n30级增益技能等级+1\\n50级主动技能等级+1",
+    "105_Rental_wrist_explain_105": "技能攻击力增加12%%\\n本装备的属性等级总和每达到40级，技能攻击力增加3%%。\\n装备神话装备时此属性不生效。\\n上衣、手镯和耳环中仅适用最高数值。\\n\\n<辅助职业专属属性>\\n增益量295\\n30级增益技能等级+1\\n50级主动技能等级+1",
+    "105_Rental_amulet_explain_105": "技能攻击力增加12%%\\n\\n<辅助职业专属属性>\\n增益量295\\n30级增益技能等级+1\\n50级主动技能等级+1",
+    "105_Rental_ring_explain_105": "技能攻击力增加12%%\\n\\n<辅助职业专属属性>\\n增益量295\\n30级增益技能等级+1\\n50级主动技能等级+1",
+    "105_Rental_sub_explain_105": "技能攻击力增加12%%\\n\\n<辅助职业专属属性>\\n增益量1875\\n30级增益技能等级+1\\n50级主动技能等级+1",
+    "DUD_ability_equ_basic_explain_500090080": "25、30、35、40、45级技能的冷却恢复速度增加100%。\\n施放技能时，有50%的几率随机使一个1至45级技能的冷却时间减少1秒。",
+    "event_quiz_a1_A1618": "使生命值减少99%，并限制使用99%生命值的装备是魔力抑制手镯。",
+    "event_quiz_a1_Q1618": "使生命值减少99%，并限制使用99%生命值的装备是黑星。"
+  },
+  "dstr": {
+    "1051": "%d级可用(%d-%d)",
+    "27131": "黑夜术士",
+    "400002548": "隐夜·黑夜术士",
+    "60651": "释放光环，使%d像素范围内队员的物理背击暴击率增加%.1f%s。",
+    "60653": "释放光环，使%d像素范围内队员的魔法背击暴击率增加%.1f%s。",
+    "100087448": "攻击速度提升%.1f%%%%#。\\n实际生效上限：%.1f%%%%。",
+    "100087449": "施放速度提升%.1f%%%%#。\\n实际生效上限：%.1f%%%%。",
+    "100087469": "移动速度提升%.1f%%%%#。\\n实际生效上限：%.1f%%%%。",
+    "101032973": "%d（经验值：%.2f%%%%）"
+  }
+}

@@ -1,0 +1,7 @@
+{
+    "version":  "1.8.9",
+    "exe_url":  "DFO-115US单机一键启动器.exe",
+    "exe_size":  65673728,
+    "exe_sha256":  "a9275935faea9e150dc8af18af74eb1870c6c4d0ae007d8a548a7314cf17f27d",
+    "notes":  "v1.8.9：整合包与启动器清空全部预装 mod。① 客户端已安装的 17 个 mod 全部卸载、原版文件还原（Script.pvf / sk.dat / dstr.dat / dinput8.dll / DFO.exe / ImagePacks2 替换 NPK，新增 NPK 与客户端 DLL 删除）；② mod 库清空：示例目录移入 .examples（启动器 MOD 工具按约定跳过点目录），mods/ 下无任何可安装 mod；③ 服务端已装 mod（giveaway.random-equipment）移除、mod 加载器 zz_mods_gen.go 恢复仓库要求的干净形态，全新 clone 直接编得过；④ 客户端 mod 痕迹一并清理。发布启动器同步升级 1.8.9。"
+}
