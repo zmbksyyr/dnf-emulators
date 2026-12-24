@@ -1,36 +1,11 @@
-# 115us-公开
+# 115US · Source snapshot and engineering notes
 
-#### Description
-115us 公开下载仓库
+[中文首页](README.md) · [Engineering notes](reference/README.md) · [Scope and omissions](docs/scope.md) · [Platform comparison](docs/platforms.md)
 
-#### Software Architecture
-Software architecture description
+The December 24, 2026 snapshot covers the [Windows server](windows/server), [Linux server](linux/server), [player launcher](windows/launcher), [desktop GM and bridge](windows/launcher/gm), [web administration](windows/server/cmd/gmtool) and [Windows workbench](tools/cloud-manager). The launcher under [linux](linux/launcher) is a Windows client paired with the Linux server branch.
 
-#### Installation
+This source release is intended for code review and comparison. A full build requires additional source and embedded resources. No compilation, automated tests, service startup or gameplay verification were performed for this publication. The repository excludes game binaries, live configuration, database files, credentials and player logs.
 
-1.  xxxx
-2.  xxxx
-3.  xxxx
+The server, launcher and nested GM modules declare Go 1.26.0. The desktop workbench targets .NET 10 Windows Forms. Read the module manifests and the scope document before using any original build scripts. Historical notes are in Chinese. They distinguish design proposals, candidate changes and confirmed observations.
 
-#### Instructions
-
-1.  xxxx
-2.  xxxx
-3.  xxxx
-
-#### Contribution
-
-1.  Fork the repository
-2.  Create Feat_xxx branch
-3.  Commit your code
-4.  Create Pull Request
-
-
-#### Gitee Feature
-
-1.  You can use Readme\_XXX.md to support different languages, such as Readme\_en.md, Readme\_zh.md
-2.  Gitee blog [blog.gitee.com](https://blog.gitee.com)
-3.  Explore open source project [https://gitee.com/explore](https://gitee.com/explore)
-4.  The most valuable open source project [GVP](https://gitee.com/gvp)
-5.  The manual of Gitee [https://gitee.com/help](https://gitee.com/help)
-6.  The most popular members  [https://gitee.com/gitee-stars/](https://gitee.com/gitee-stars/)
+The repository retains its original [root license](LICENSE) and the server project's [GPLv3 text](windows/LICENSE). Check each component's own notices and upstream terms. The root license does not relicense third-party material. See the [Chinese README](README.md) for attribution and a directory-by-directory guide.
