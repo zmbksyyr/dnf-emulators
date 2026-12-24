@@ -115,9 +115,16 @@ public static class LocalActorProjection
         {
             var bonuses=account.MarriageBonuses;
             var skinSnap=recipient.Client110Bridge?subject.Get<Client110SkinStorageSnapshot>():null;
-            uint partyFrame=skinSnap is not null&&skinSnap.CharacterId==character.Id&&skinSnap.Character.PartyFrame!=Client110SkinStorageRules.DefaultPartyFrame
+            bool hasSkin=skinSnap is not null&&skinSnap.CharacterId==character.Id;
+            uint partyFrame=hasSkin&&skinSnap!.Character.PartyFrame!=Client110SkinStorageRules.DefaultPartyFrame
                 ?skinSnap.Character.PartyFrame:character.PartyFrameId;
-            uint weaponSkin=skinSnap is not null&&skinSnap.CharacterId==character.Id&&skinSnap.Character.WeaponSkin!=0
+            uint partyRequestFrame=hasSkin&&skinSnap!.Character.PartyRequestFrame!=Client110SkinStorageRules.DefaultRequestFrame
+                ?skinSnap.Character.PartyRequestFrame:character.PartyRequestFrameId;
+            uint characterInfoBg=hasSkin&&skinSnap!.Character.CharacterInfoBg!=Client110SkinStorageRules.DefaultCharacterInfoBg
+                ?skinSnap.Character.CharacterInfoBg:character.CharacterInfoBgId;
+            uint partyListFrame=hasSkin&&skinSnap!.Character.PartyListFrame!=Client110SkinStorageRules.DefaultPartyListFrame
+                ?skinSnap.Character.PartyListFrame:character.PartyListFrameId;
+            uint weaponSkin=hasSkin&&skinSnap!.Character.WeaponSkin!=0
                 ?skinSnap.Character.WeaponSkin:character.WeaponSkinId;
             character=character with {AdventureName=account.Adventure.Name,
                 MarriageBonuses=bonuses==null?null:new(bonuses.RingLevel,bonuses.RoomScore),
@@ -125,6 +132,9 @@ public static class LocalActorProjection
                     ?ResolveClient110Fame(account,account.Selected,subject.Get<LocalAssetsSnapshot>())
                     :character.Fame,
                 PartyFrameId=partyFrame,
+                PartyRequestFrameId=partyRequestFrame,
+                CharacterInfoBgId=characterInfoBg,
+                PartyListFrameId=partyListFrame,
                 WeaponSkinId=weaponSkin,
                 BlackDiamond=ResolveClient110BlackDiamond(recipient,subject,account,character)};
         }
@@ -172,9 +182,16 @@ public static class LocalActorProjection
         {
             var bonuses=account.MarriageBonuses;
             var skinSnap=subject.Get<Client110SkinStorageSnapshot>();
-            uint partyFrame=skinSnap is not null&&skinSnap.CharacterId==character.Id&&skinSnap.Character.PartyFrame!=Client110SkinStorageRules.DefaultPartyFrame
+            bool hasSkin=skinSnap is not null&&skinSnap.CharacterId==character.Id;
+            uint partyFrame=hasSkin&&skinSnap!.Character.PartyFrame!=Client110SkinStorageRules.DefaultPartyFrame
                 ?skinSnap.Character.PartyFrame:character.PartyFrameId;
-            uint weaponSkin=skinSnap is not null&&skinSnap.CharacterId==character.Id&&skinSnap.Character.WeaponSkin!=0
+            uint partyRequestFrame=hasSkin&&skinSnap!.Character.PartyRequestFrame!=Client110SkinStorageRules.DefaultRequestFrame
+                ?skinSnap.Character.PartyRequestFrame:character.PartyRequestFrameId;
+            uint characterInfoBg=hasSkin&&skinSnap!.Character.CharacterInfoBg!=Client110SkinStorageRules.DefaultCharacterInfoBg
+                ?skinSnap.Character.CharacterInfoBg:character.CharacterInfoBgId;
+            uint partyListFrame=hasSkin&&skinSnap!.Character.PartyListFrame!=Client110SkinStorageRules.DefaultPartyListFrame
+                ?skinSnap.Character.PartyListFrame:character.PartyListFrameId;
+            uint weaponSkin=hasSkin&&skinSnap!.Character.WeaponSkin!=0
                 ?skinSnap.Character.WeaponSkin:character.WeaponSkinId;
             character=character with
             {
@@ -184,6 +201,9 @@ public static class LocalActorProjection
                     ?ResolveClient110Fame(account,account.Selected,subject.Get<LocalAssetsSnapshot>())
                     :character.Fame,
                 PartyFrameId=partyFrame,
+                PartyRequestFrameId=partyRequestFrame,
+                CharacterInfoBgId=characterInfoBg,
+                PartyListFrameId=partyListFrame,
                 WeaponSkinId=weaponSkin,
                 BlackDiamond=ResolveClient110BlackDiamond(recipient,subject,account,character)
             };
