@@ -333,7 +333,16 @@ public sealed partial class GameServer
 		return 0;
 	}
 
-	private void MarkTutorialFinished(GameSession s)
+	private TutorialCatalog.Route? BladeIntroExit(GameSession s)
+    {
+        if (s.Selected==null || !CharStore.IsTutorialFinished(s.Selected)
+            || !s.AcceptedQuests.Contains(12450u) || !BladeSongRestricted(s)
+            || BladeDestination(s)!=130) return null;
+        var route=TutorialCatalog.For(s.Selected);
+        return route.EventOnly && route.Town[0]==130 ? route : null;
+    }
+
+    private void MarkTutorialFinished(GameSession s)
 	{
 		if ((object)s.Selected == null || s.Account == null || CharStore.IsTutorialFinished(s.Selected))
 		{
@@ -406,6 +415,23 @@ public sealed partial class GameServer
 		int tpValue = tp ?? AvailableTp(s);
 		return town ? Packets.SkillInfoTown(spValue, SkillList(s), tpValue) : Packets.SkillInfo(spValue, SkillList(s), tpValue);
 	}
+
+    private void CommitConfirmedAdventureName(GameSession s,string stage)
+    {
+        var pending=s.PendingAdventureName;
+        s.PendingAdventureName=null;
+        if(!s.Authed || string.IsNullOrEmpty(s.Account) ||
+           pending is not { Confirmed:true } confirmed || confirmed.Account!=s.Account)return;
+        var existing=_store.GetAdventureGroup(s.Account);
+        if(!string.IsNullOrEmpty(existing))
+        {
+            s.AdventureGroup=existing;
+            return;
+        }
+        _store.SetAdventureGroup(s.Account,confirmed.Name);
+        s.AdventureGroup=confirmed.Name;
+        _log.Write($"adventure-group account={s.Account} confirmed on {stage}");
+    }
 
 	private async Task SendRosterAsync(Stream stream, GameSession s)
 	{
@@ -996,6 +1022,7 @@ public sealed partial class GameServer
 		uint action = Wire.ReadU32(body, ref off);
 		uint zero2 = Wire.ReadU32(body, ref off);
 		uint zero3 = Wire.ReadU32(body, ref off);
+        if(await TryArtifactCloneAsync(stream,s,slot,zero0,zero1,action,zero2,zero3))return;
 		// 110CN 皮肤仓库券：action 200/203（[add skin storage]）与 264（[use emotion expression]）。
 		if (SkinStorageCatalog.IsVoucherAction(action))
 		{
@@ -3287,7 +3314,9 @@ public sealed partial class GameServer
 				await SendAsync(stream, s, 1, 5, Packets.Fail(20), "fail-create");
 				break;
 			}
-			// Creating a normal character never consumes the account registration.
+			// The post-create roster must already contain the confirmed name in N1363.
+            CommitConfirmedAdventureName(s,"creation");
+            // Creating a normal character never consumes the account registration.
             s.NewBladeCandidateId = BladeSongOpen() && IsBladeSongChar(charRow2) ? charRow2.Id : 0;
             List<byte> list11 = new List<byte> { 1 };
 			Wire.PutU16(list11, (ushort)charRow2.Id);
@@ -3386,15 +3415,7 @@ public sealed partial class GameServer
             }
 			UnregisterOnline(s);
             RegisterOnline(s);
-            var pendingName = s.PendingAdventureName;
-            s.PendingAdventureName = null;
-            if (pendingName is { Confirmed: true } confirmed && confirmed.Account == s.Account &&
-                string.IsNullOrEmpty(_store.GetAdventureGroup(s.Account)))
-            {
-                _store.SetAdventureGroup(s.Account, confirmed.Name);
-                s.AdventureGroup = confirmed.Name;
-                _log.Write($"adventure-group account={s.Account} confirmed on selection");
-            }
+            CommitConfirmedAdventureName(s,"selection");
 			if ((object)s.Selected != null && s.Account != null)
 			{
                 await RecoverCompassAsync(s,Guid.Empty);
@@ -4131,16 +4152,17 @@ public sealed partial class GameServer
 			s.PreDungeonDir = s.Dir;
 			if (TutorialCatalog.IsTutorial(s.DungeonId) && (object)s.Selected != null && CharStore.IsTutorialFinished(s.Selected))
 			{
-				s.Town = 38u;
-				s.Area = 1u;
-				s.X = 450;
-				s.Y = 234;
+				var introRoute = BladeIntroExit(s);
+                s.Town = (uint)(introRoute?.Town[0] ?? 38);
+                s.Area = (uint)(introRoute?.Town[1] ?? 1);
+                s.X = introRoute?.Position[0] ?? 450;
+                s.Y = introRoute?.Position[1] ?? 234;
 				s.Dir = 5;
 				s.Phase = "Town";
 				List<byte> list4 = new List<byte> { 1, 3 };
 				Wire.PutU16(list4, (ushort)s.Selected.Id);
 				await SendAsync(stream, s, 1, 16, list4.ToArray(), "ack-select-dungeon16");
-				_log.Write($"DIAG op16 tutorial-finished redirect id={s.Selected.Id} -> town 38 seria-room area1 (450,234)");
+				_log.Write($"DIAG op16 tutorial-finished redirect id={s.Selected.Id} -> town={s.Town}/{s.Area} xy={s.X},{s.Y}");
 				await TownBurstAsync(stream, s);
 				break;
 			}
@@ -5077,9 +5099,10 @@ public sealed partial class GameServer
 			int exitX;
 			int exitY;
 			byte exitDir;
-			if (s.DungeonId!=7115 && TutorialCatalog.IsTutorial(s.DungeonId))
+			var bladeExit = TutorialCatalog.IsTutorial(s.DungeonId) ? BladeIntroExit(s) : null;
+            if (bladeExit!=null || (s.DungeonId!=7115 && TutorialCatalog.IsTutorial(s.DungeonId)))
             {
-                var route=TutorialCatalog.Routes.Single(r=>r.Dungeon==s.DungeonId);
+                var route=bladeExit ?? TutorialCatalog.Routes.Single(r=>r.Dungeon==s.DungeonId);
                 exitTown=(uint)route.Town[0];exitArea=(uint)route.Town[1];exitX=route.Position[0];exitY=route.Position[1];exitDir=5;
             }
             else if (s.DungeonId == 7115)

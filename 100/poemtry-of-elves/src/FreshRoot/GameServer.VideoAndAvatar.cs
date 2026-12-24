@@ -25,12 +25,9 @@ public sealed partial class CharStore
         {
             var a=items.FirstOrDefault(x=>x.Slot==r.Slot);
             if (r.Slot is <0 or >65535 || r.Count!=1 || a.Count!=1 || a.ItemId!=r.TemplateId ||
-                !UniqueAvatars.Parts.ContainsKey(a.ItemId)) return null;
-            if (root["avatar_looks"] is JsonObject looks &&
-                looks.Any(pair=>pair.Value is JsonArray {Count:5} v &&
-                    v[2]!.GetValue<long>()==a.ItemId && v[3]!.GetValue<int>()==a.Period &&
-                    v[4]!.GetValue<long>()==a.PurchasedAt)) return null;
-            var raw=bag.FirstOrDefault(x=>x is JsonArray {Count:6} y && y[0]!.GetValue<int>()==r.Slot);
+                (!UniqueAvatars.Parts.ContainsKey(a.ItemId) && a.ItemId!=112520005) ||
+                ProtectedOutfit(row,root,r.Slot,a.ItemId,a.Period,a.PurchasedAt)) return null;
+            var raw=bag.FirstOrDefault(x=>x is JsonArray {Count:6 or 7} y && y[0]!.GetValue<int>()==r.Slot);
             if (raw==null) return null;
             remove.Add(raw);
         }
