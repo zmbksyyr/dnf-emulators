@@ -19,10 +19,11 @@ public sealed record LocalDungeonDeathCommand(uint ActorKey,ushort ReportedOwner
 {
     // Only Game's authorized GM wrapper may synthesize this separate event source.
     internal bool GmAuthorized { get; init; }
+    public LocalRaidTitleOfficers? TitleOfficers {get;init;}
 }
 public sealed record LocalDungeonPendingCleanup(byte X,byte Y,uint MapId,ImmutableArray<byte> CompleteBody);
-public sealed record LocalSirocoDrainCommand(Guid RunId):SessionCommand;
-public sealed record LocalDungeonDrainCleanupCommand(Guid RunId,ushort Actor) : SessionCommand;
+public sealed record LocalSirocoDrainCommand(Guid RunId,LocalRaidTitleOfficers? TitleOfficers=null):SessionCommand;
+public sealed record LocalDungeonDrainCleanupCommand(Guid RunId,ushort Actor,LocalRaidTitleOfficers? TitleOfficers=null) : SessionCommand;
 public sealed record LocalDungeonDeathReceiptInput(string Source,string Version,string Account,Guid OwnerGuid,long Epoch,
     ushort Character,Guid RunId,uint Dungeon,byte MazeIndex,byte RoomX,byte RoomY,uint MapId,ImmutableArray<uint> Maps,
     ushort Actor,uint Code,byte Level,byte Type,bool BlocksRoom,string ResourceHash,decimal ExperienceMultiplier,
@@ -804,7 +805,7 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
         {
             if(coffin.RunId!=run.RunId||run.Gate!=LocalSirocoRun.Gate||run.SirocoDamage!=LocalSirocoDamage.Lethal
                 ||run.PendingSirocoDeath is not {} death)return Result(LocalDungeonCombatStatus.Rejected,reason:"Obsolete coffin death");
-            report=death;
+            report=death with {TitleOfficers=coffin.TitleOfficers};
         }
         else if(command is LocalDungeonDrainCleanupCommand drain)
         {
@@ -813,7 +814,8 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
             if(drain.RunId!=run.RunId||run.Room is null||LocalWisdomStory.Room(run) is not {} current||!run.PendingBossCleanup.TryGetValue(drain.Actor,out var pending)
                 ||pending.X!=current.X||pending.Y!=current.Y||pending.MapId!=current.MapId||pending.CompleteBody.Length<6)
                 return Result(LocalDungeonCombatStatus.Rejected,drain.Actor,"Deferred cleanup no longer belongs to the current run and room");
-            report=new(drain.Actor,BinaryPrimitives.ReadUInt16LittleEndian(pending.CompleteBody.AsSpan()[4..]),pending.CompleteBody);
+            report=new(drain.Actor,BinaryPrimitives.ReadUInt16LittleEndian(pending.CompleteBody.AsSpan()[4..]),pending.CompleteBody)
+                {TitleOfficers=drain.TitleOfficers};
         }
         else report=(LocalDungeonDeathCommand)command;
         // 过场脚本移除（actor0 + ownerFFFF）不携带任何真实生成物/奖励，客户端只希望
@@ -1224,6 +1226,7 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
         }
         catch(InvalidDataException error){return Result(LocalDungeonCombatStatus.Rejected,actor,error.Message);}
         var nextRun=run with {DeadActors=run.DeadActors.Add(actor),PendingSirocoDeath=null,PendingBossCleanup=run.PendingBossCleanup.Remove(actor),
+            TitleGmKill=run.TitleGmKill||report.GmAuthorized,
             NativeSummon=summoned is null?run.NativeSummon:new(summoned.AuthorizationKey,summoned.Actor),
             GroundDrops=run.GroundDrops.AddRange(ground.Select(d=>new KeyValuePair<uint,LocalDungeonGroundDrop>(d.ObjectKey,d))),
             NextGroundSlot=checked(run.NextGroundSlot+ground.Length)};
@@ -1293,6 +1296,8 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
             if(clear&&run.Definition.Abaddon)nextAssets=LocalAbaddonRules.AttachRoom(nextAssets,nextRun,key);
             if(clear&&run.Definition.Abaddon)
                 (nextCharacter,nextAssets,abaddonMailId)=LocalAbaddonMailRules.Floor(nextCharacter,nextAssets,nextRun,key,_time.GetUtcNow());
+            if(dungeonClear)nextCharacter=LocalTitleDungeon.Cleared(nextCharacter,nextRun,nextAssets,
+                context.Snapshot.Get<LocalTitleConsumable>()?.Run==run.RunId);
             nextAssets=LocalOculusBossDropRules.Attach(nextAssets,key,bossDrop?.Proof);
             if(exileDrop is not null)nextAssets=nextAssets with {Receipts=nextAssets.Receipts.Add(exileDrop.Receipt.Key,exileDrop.Receipt)};
             nextAssets=LocalDungeonFirstHuntRules.Attach(nextAssets,key,firstHunt);
@@ -1302,6 +1307,12 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
             if(dungeonClear&&run.Gate==LocalOzmaGuide.Gate)
                 (ozma,nextCharacter,nextAssets,ozmaMailId)=LocalOzmaRun.Complete(context.Snapshot.Get<LocalRaidState>(),
                     nextRun,nextCharacter,nextAssets,key,_time);
+            if(ozma is not null&&!assets.Receipts.ContainsKey(LocalRaid.ClearKey(nextRun)))
+            {
+                // 同一局的名册及 GM 标志随攻坚结算转发，其他小队和重连补记都沿用这一份。
+                ozma=ozma with {TitleOfficers=report.TitleOfficers,TitleGmClear=ozma.TitleGmClear||nextRun.TitleGmKill};
+                nextCharacter=LocalTitleDungeon.RaidCleared(nextCharacter,ozma,run.Definition.Id);
+            }
         }
         catch(InvalidDataException error){return Result(LocalDungeonCombatStatus.Rejected,actor,error.Message);}
         IPreparedLocalAssetsWrite write;

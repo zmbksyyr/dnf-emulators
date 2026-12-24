@@ -213,6 +213,7 @@ public static partial class LocalGiftBoxRules
                 throw new InvalidDataException(reward.UnavailableReason??"Gift box reward requires unsupported instance details");
         }
         var nextCharacter=character with {Gameplay=specials.Count==0?usage.Profile:LocalSpecialAssetsRules.PlanGrant(usage.Profile,specials.ToImmutable())};
+        if(definition.Usage?.ConsumeSource!=false)nextCharacter=LocalTitleItemEvents.Used(nextCharacter,source.Template.TemplateId,openCount);
         var assets=LocalAssetMutations.PlanChange(account,before,debits,grants.ToImmutable(),wallet,nextCharacter:nextCharacter);
         return new(nextCharacter,assets,rewards){Debits=debits};
     }

@@ -9,6 +9,9 @@ public sealed record LocalRaidCommand(LocalRaidAction Action,byte Group,byte Cha
 public sealed record LocalRaidState(uint Key,LocalRaidOptions? Options) : IModuleState
 {
     public Guid Instance {get;init;}
+    public LocalRaidTitleOfficers? TitleOpening {get;init;}
+    public LocalRaidTitleOfficers? TitleOfficers {get;init;}
+    public bool TitleGmClear {get;init;}
     public LocalRaidTimer? Timer {get;init;}
     public LocalOzmaRun Guide {get;init;}=new();
     public uint Sanity {get;init;}=100;

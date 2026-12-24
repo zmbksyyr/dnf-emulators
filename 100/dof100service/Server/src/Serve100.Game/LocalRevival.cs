@@ -291,6 +291,11 @@ public sealed class LocalRevivalExecutor(ILocalAssetsStore store,ICommandExecuto
                 // refused/replayed revive, or an unproved town/floor event.
                 PotionCooldowns=status==LocalRevivalStatus.Revived
                     ?LocalExperienceItemRules.RevivalCooldowns(character.Gameplay):character.Gameplay.PotionCooldowns}};
+        if(status==LocalRevivalStatus.Returned&&run.Phase==LocalDungeonPhase.Ready)
+            nextCharacter=LocalTitleQuestRules.ReturnToTown(nextCharacter);
+        if(status==LocalRevivalStatus.Dead||status==LocalRevivalStatus.Revived&&nextAssets.Coin<assets.Coin)
+            nextCharacter=LocalTitleDungeon.RaidFailure(nextCharacter,context.Snapshot.Get<LocalRaidState>(),run,
+                spentCoin:status==LocalRevivalStatus.Revived);
         bool sirocoReturn=status==LocalRevivalStatus.Returned&&run.Gate==LocalSirocoChallenge.Gate&&run.DungeonCleared
             &&run.Definition?.Id==LocalSirocoChallenge.Last;
         if(sirocoReturn)nextCharacter=nextCharacter with {Town=40,Area=3,X=925,Y=158};

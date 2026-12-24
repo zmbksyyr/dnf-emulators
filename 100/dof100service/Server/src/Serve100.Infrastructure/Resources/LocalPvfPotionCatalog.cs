@@ -9,8 +9,17 @@ public sealed partial class LocalPvfPotionCatalog : ILocalPotionCatalog
 {
     private readonly Lazy<LocalWisdomPotionCatalog>? _wisdom;
     public LocalPvfPotionCatalog(){}
-    internal LocalPvfPotionCatalog(CommerceResourceTexts resources)
+    private readonly Lazy<ImmutableHashSet<int>>? _dolls;
+    private readonly PvfResourceProvider? _provider;
+    internal LocalPvfPotionCatalog(CommerceResourceTexts resources,PvfResourceProvider? provider=null)
     {
+        _provider=provider;
+        if(provider is not null)_dolls=new(()=>
+        {
+            var quests=provider.ReadIndex("quest",1024*1024).Entries;
+            return new[]{6543,6544}.SelectMany(id=>LocalGameplayResourceText.Integers(LocalGameplayResourceText.Section(
+                provider.ReadText(quests[id],1024*1024),"int data")).Where((_,i)=>i%2==1)).ToImmutableHashSet();
+        });
         _wisdom=new(()=>LocalWisdomPotionCatalog.From(resources));
         _limits=new(()=>ReadLimits(resources.OptionalText("etc/stackabledungeonlimit.etc")));
     }
@@ -59,6 +68,12 @@ public sealed partial class LocalPvfPotionCatalog : ILocalPotionCatalog
             }
         }
         catch(InvalidDataException){return false;}
+        if(parsed.NativeApcSummon is {} doll&&template.TemplateId!=8008)
+        {
+            if(_provider is null||!_dolls!.Value.Contains((int)template.TemplateId)
+                ||!_provider.ReadIndex("aicharacter",1024*1024).Entries.TryGetValue(doll.ActorCode,out var path)
+                ||string.IsNullOrWhiteSpace(_provider.ReadText(path,1024*1024)))return false;
+        }
         if(_limits is not null)_=_limits.Value;
         if(_definitions.TryGetValue(template.TemplateId,out var old)&&old!=parsed)
             throw new InvalidDataException("Prepared potion resource changed during catalog preparation");
@@ -183,14 +198,16 @@ public sealed partial class LocalPvfPotionCatalog : ILocalPotionCatalog
             // Parser052ED3C9 writes five I32s at resource+C64..C74; constructor
             // 03B09802 copies them into instance+920. Ordinary use03B106F9
             // dispatches that complete structure to the native summon callback.
-            if(script.Section("summon apc")!="5409 60 60 900000 1"
+            var doll=LocalPotionNativeApcSummon.Source(template.TemplateId);
+            if(doll.Actor==0||template.MinimumLevel!=doll.Minimum
+                ||script.Section("summon apc")!=$"{doll.Actor} {doll.Level} {doll.Level} 900000 1"
                 ||script.Section("stackable type")!="`[waste]` 0"
                 ||script.Section("expert type")!="`[doll_controller]`"||script.Section("sub type")!="2"
                 ||script.Section("usable expired item").Length!=0
                 ||template.ResourceExpiration is not null||template.RelativeLifetimeSeconds!=0||template.DailyDeletion||template.WeeklyDeletionDay is not null
                 ||Number("cool time",0,int.MaxValue)!=900000||Number("cooltime group",uint.MaxValue)!=100)
-                throw new InvalidDataException("APC summon resource is outside the qualified No.28 native contract");
-            summon=new(5409,60,900000,1);
+                throw new InvalidDataException("APC summon resource does not match its item, actor, level or duration");
+            summon=new(doll.Actor,doll.Level,900000,1);
         }
         else if(script.Fields.Any(f=>f.Name is "expert type" or "sub type" or "usable expired item"))
             throw new InvalidDataException("Potion has unsupported profession or expiry-use rules");

@@ -71,12 +71,26 @@ public static partial class LocalRaidModule
         public volatile (RouteContext Context,ushort Actor)[] View=[];
         public volatile byte[] RosterBody=[];
         public volatile byte[] DirectoryBody=[];
+        public volatile LocalRaidTitleOfficers? Officers;
+        public LocalRaidTitleOfficers CaptureOfficers()=>TitleOfficers(State.Instance,
+            Leader.Online is {Live:true}?Leader.Actor.Actor:(ushort)0,
+            Seats.Where(s=>s.Online is {Live:true}).Select(s=>(s.Actor.Actor,s.Squad)));
         public void Refresh()
         {
             View=Active.Select(p=>(p.Context,p.Id)).ToArray();
+            Officers=State.TitleOpening?.Retained(CaptureOfficers());
             RosterBody=Members(Key,Rows());DirectoryBody=Records([Listing()]);
         }
     }
+    // 与 Rows 和 SyncRaidSquadsAsync 使用同一座位顺序，只承认仍有同伴的已分配小队。
+    internal static LocalRaidTitleOfficers TitleOfficers(Guid instance,ushort commander,IEnumerable<(ushort Actor,byte Squad)> seats)
+    {
+        var officers=new ushort[5];
+        foreach(var squad in seats.Where(s=>s.Squad is >=1 and <=4).GroupBy(s=>s.Squad))
+            if(squad.Count()>=2)officers[squad.Key]=squad.First().Actor;
+        return new(instance,commander,officers[1],officers[2],officers[3],officers[4]);
+    }
+    internal static LocalRaidTitleOfficers? CurrentOfficers(RouteContext context)=>Shared(context)?.Officers;
     private static LocalRaidCreateRequest Request(LocalRaidState raid)
     {
         var o=raid.Options!;return new(o.Raid,o.Title,o.Option0,o.Option1,o.Option2,o.Filter);

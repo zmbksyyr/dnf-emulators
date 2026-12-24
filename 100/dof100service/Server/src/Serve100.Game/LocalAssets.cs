@@ -372,8 +372,9 @@ public sealed class LocalAssetsExecutor(ILocalAssetsStore store,ICommandExecutor
             if(command is LocalMegaphoneCommand horn)
             {
                 var (after,delivery)=await LocalMegaphone.PlanAsync(store,context,account,before,horn,token);
-                var spend=await store.PrepareGameplayChangeAsync(account,before,account.Selected!,after,token);
-                try{return new("LocalAssets",Prepared:new ImportPrepared(spend,account,before,account.Selected!,after,megaphone:delivery));}
+                var sender=LocalTitleItemEvents.Used(account.Selected!,before.Items.Single(row=>row.InstanceId==horn.InstanceId).Template.TemplateId);
+                var spend=await store.PrepareGameplayChangeAsync(account,before,sender,after,token);
+                try{return new("LocalAssets",Prepared:new ImportPrepared(spend,account,before,sender,after,megaphone:delivery));}
                 catch{spend.Dispose();throw;}
             }
             if(command is LocalInventoryExpiryCommand)

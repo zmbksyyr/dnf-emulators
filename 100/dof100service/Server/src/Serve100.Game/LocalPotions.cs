@@ -20,10 +20,32 @@ public enum LocalPotionNativeAbnormalStatus : byte
 {Freeze=1,Poison=2,Stun=3,Blind=5,Stone=7,Sleep=8,Burn=9,Bleeding=11,Confuse=15}
 public sealed record LocalPotionSpecificStatusRecovery(LocalPotionNativeAbnormalStatus Status,uint MaximumLevel);
 // The matched ordinary-item callback consumes all five native summon fields.
-// Only the observed fixed-level No.28 contract is currently qualified.
+// 任务 6543/6544 中的普通人偶与活动 8008 分开核对。2600154 是 NPC，不能代替战斗 APC。
 public sealed record LocalPotionNativeApcSummon(uint ActorCode,byte Level,uint DurationMilliseconds,int NativeFlag)
 {
-    public bool Supported=>ActorCode==5409&&Level==60&&DurationMilliseconds==900000&&NativeFlag==1;
+    // 存档收据在没有 PVF 的重读路径也要验证原道具与 APC 的对应关系。
+    private static readonly Dictionary<uint,(uint Actor,byte Level,byte Minimum)> Dolls=new()
+    {
+        [8008]=(5409,60,1), [2600029]=(5405,25,25), [2600030]=(10407,25,25),
+        [2600031]=(15407,25,25), [2600032]=(20413,25,25), [2600033]=(20414,30,30),
+        [2600034]=(415,30,30), [2600035]=(416,30,30), [2600036]=(10406,30,30),
+        [2600037]=(15408,35,35), [2600038]=(20409,35,35), [2600039]=(413,35,35),
+        [2600040]=(414,35,35), [2600041]=(10405,40,40), [2600042]=(20410,40,40),
+        [2600043]=(20411,40,40), [2600044]=(5401,40,40), [2600045]=(5404,55,55),
+        [2600046]=(10408,45,45), [2600047]=(15405,45,45), [2600048]=(15406,50,50),
+        [2600049]=(5403,50,50), [2600050]=(5402,50,50), [2600051]=(418,55,55),
+        [2600052]=(20412,45,45), [2600053]=(417,55,55), [2600258]=(15409,70,60),
+        [2600259]=(15410,70,60), [2600260]=(20417,70,60), [2600261]=(5409,70,60),
+        [2600262]=(5311,70,35), [2600263]=(5410,70,35), [2600264]=(25301,70,35),
+        [2600265]=(424,70,35), [2600578]=(10415,70,70), [2600579]=(30411,65,65),
+        [2600580]=(36405,60,60), [2600581]=(20901,50,50), [2600582]=(40900,50,50),
+        [10015717]=(1303,85,80), [10015719]=(56300,75,70), [10015720]=(11303,80,75),
+        [10015721]=(26302,80,75),
+    };
+    public static (uint Actor,byte Level,byte Minimum) Source(uint template)=>Dolls.GetValueOrDefault(template);
+    public bool Supported=>DurationMilliseconds==900000&&NativeFlag==1&&Dolls.Values.Any(d=>d.Actor==ActorCode&&d.Level==Level);
+    public bool Matches(uint template)=>Dolls.TryGetValue(template,out var d)&&d.Actor==ActorCode&&d.Level==Level
+        &&DurationMilliseconds==900000&&NativeFlag==1;
 }
 // These names identify verified PVF properties, not protocol enum values or
 // server stat units. The native effect63 keeps the raw signed amount itself.
@@ -89,6 +111,7 @@ public sealed record LocalPotionOutcome(LocalPotionStatus Result,LocalAccountSna
     public bool PetFed {get;init;}
     public LocalDungeonState? SummonRun {get;init;}
     public LocalDungeonPotionUses? DungeonUses {get;init;}
+    public LocalTitleConsumable? TitleUse {get;init;}
     public ImmutableArray<IModuleState> StateChanges
     {
         get
@@ -96,6 +119,7 @@ public sealed record LocalPotionOutcome(LocalPotionStatus Result,LocalAccountSna
             if(!Apply||Assets is null||Replay is null)return [];
             ImmutableArray<IModuleState> states=[Account,Assets,Replay];
             if(SummonRun is not null)states=states.Add(SummonRun);
+            if(TitleUse is not null)states=states.Add(TitleUse);
             return DungeonUses is null?states:states.Add(DungeonUses);
         }
     }
@@ -159,7 +183,9 @@ public static class LocalPotionRules
         if(now<=0||use.List!=0||use.Reserved!=0||use.NativeReference==0||use.TemplateId!=definition.TemplateId
             ||!townEffect&&!definition.ClientEffect&&definition.Hp is null&&definition.Mp is null&&definition.NativeSelfStats is null&&definition.NativeAnyStatusRecoveryLevel is null
                 &&definition.NativeSelfStatusRecovery is null&&definition.NativeSelfStatChanges is null&&definition.NativeApcSummon is null&&definition.NativeRaidAttack is null
-            ||definition.NativeApcSummon is {} summon&&(!summon.Supported||definition.Hp is not null||definition.Mp is not null
+            ||definition.NativeApcSummon is {} summon&&(!summon.Matches(definition.TemplateId)
+                ||LocalPotionNativeApcSummon.Source(definition.TemplateId).Minimum!=definition.MinimumLevel
+                ||definition.CooldownGroup!=100||definition.CooldownMilliseconds!=900000||definition.Hp is not null||definition.Mp is not null
                 ||definition.NativeAnyStatusRecoveryLevel is not null||definition.NativeSelfStatusRecovery is not null||definition.NativeSelfStatChanges is not null||definition.NativeSelfStats is not null)
             ||definition.NativeSelfStatChanges is {} ordinaryStats&&!ValidNativeSelfStats(ordinaryStats)
             ||definition.NativeAnyStatusRecoveryLevel is >int.MaxValue
@@ -215,7 +241,7 @@ public static class LocalPotionRules
         var profile=character.Gameplay with {Progression=progression with {Hp=hp,Mp=mp},PotionCooldowns=cooldowns};
         if(definition.Wisdom is {} wisdom)profile=LocalWisdomPotionRules.Activate(profile,wisdom,now);
         if(definition.Upgrade is {} upgrade)profile=upgrade.Activate(profile,definition,now,guildMember);
-        var next=character with {Gameplay=profile};
+        var next=LocalTitleItemEvents.Used(character with {Gameplay=profile},source.Template.TemplateId);
         // This is an inventory decrement, not a one-time reward. Quantity and
         // cooldown are the durable facts; do not grow a permanent reward ledger
         // on every potion use or pretend the native reference is a business ID.
@@ -310,7 +336,7 @@ public sealed class LocalPotionExecutor(ILocalAssetsStore store,ILocalPotionCata
                 var next=write.ProposedAccount;var items=write.ProposedAssets;
                 var saved=new LocalPotionReplay(scene,use,items.Revision,items.AccountRevision);
                 var success=new CommandEffect("LocalPotion",new LocalPotionOutcome(LocalPotionStatus.Used,next,items,Apply:true,Replay:saved)
-                    {SummonRun=summonRun,DungeonUses=dungeonUses});
+                    {SummonRun=summonRun,DungeonUses=dungeonUses,TitleUse=LocalTitleConsumable.Used(run,assets,use.Slot)});
                 return new("LocalPotion",Prepared:new LocalDungeonPreparedEffect(write,success,Reject(LocalPotionStatus.PersistenceFailure,"Commit rolled back")));
             }
             catch{write.Dispose();throw;}

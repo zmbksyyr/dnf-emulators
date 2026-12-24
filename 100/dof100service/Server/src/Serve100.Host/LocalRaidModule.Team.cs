@@ -64,6 +64,7 @@ public static partial class LocalRaidModule
             }
             foreach(var seat in team.Seats.Where(s=>s.Squad==0))
                 seat.Squad=(byte)Enumerable.Range(1,team.Capacity/4).First(id=>team.Seats.Count(s=>s.Squad==id)<4);
+            team.State=team.State with {TitleOpening=team.CaptureOfficers()};
             await Cancel(i=>i.Team==team);
             await Publish(team);
             await leader.Send(StartOpcode,StartAccepted(),sequence,1);
@@ -143,7 +144,8 @@ public static partial class LocalRaidModule
                 bool reward=raid.Finished||previous.Siroco?.Phase!=raid.Siroco?.Phase||previous.Guide.Phase!=raid.Guide.Phase;
                 LocalRaidRewards? grant=reward?map.SirocoRewards??map.OzmaRewards:null;
                 int elapsed=previous.Timer!.Elapsed(time);
-                team.State=raid;
+                // 首次入场时各会话先完成扣票，正式分队随后才发布。目录保存开团名册供续团复核。
+                team.State=raid with {TitleOpening=previous.TitleOpening};
                 await Positions(team,cleared:winner);
                 var screens=new List<(Peer Member,long Mail)>();
                 foreach(var seat in team.Seats.Where(s=>s.Online!=winner))

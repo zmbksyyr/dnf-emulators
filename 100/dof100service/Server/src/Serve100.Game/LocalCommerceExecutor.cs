@@ -468,6 +468,7 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                     next=LocalAssetMutations.PlanChange(account,before,debits.ToImmutable(),[],new(Gold:credit));status=LocalCommerceStatus.Sold;break;
                 case LocalDisassembleCommand dis:
                     disassembly=LocalEquipmentDisassemblyRules.Plan(account,before,dis,catalog,templates,RandomNumberGenerator.GetInt32(int.MaxValue));
+                    nextCharacter=LocalTitleItemEvents.Disassembled(character,before,disassembly);
                     next=disassembly.Assets;status=LocalCommerceStatus.Disassembled;break;
                 case LocalMailClaimCommand claim:
                     var transferPlan=LocalMailboxRules.ClaimIntoInventory(account,before,claim.Ids);var claimPlan=transferPlan.Claim;

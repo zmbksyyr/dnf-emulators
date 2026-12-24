@@ -58,9 +58,9 @@ public sealed partial class LocalPartyWorld
             var broadcast=LocalMegaphonePackets.Notice(mode,actor.Id,peer.Channel,peer.Group,actor.Name,text,delivery.Team,links);
             ushort notice=links.Length==0?(ushort)118:LocalMegaphonePackets.LinkedNotice;
             ushort ack=links.Length==0?LocalPartyWorldPackets.ChatOpcode:LocalMegaphonePackets.LinkedRequest;
-            var remaining=after.Items.SingleOrDefault(r=>r.InstanceId==item.InstanceId);
-            var delta=remaining is null?LocalAssetsPackets.OrdinaryBagDelta(null,[],[slot])
-                :LocalAssetsPackets.OrdinaryBagUpdate(null,[LocalAssetsModule.ItemView(remaining)]);
+            var remaining=after.Items.Where(r=>r.Location==0&&delivery.SpentSlots.Contains(r.Slot)).ToArray();
+            var delta=LocalAssetsPackets.OrdinaryBagDelta(null,[..remaining.Select(row=>LocalAssetsModule.ItemView(row))],
+                [..delivery.SpentSlots.Except(remaining.Select(row=>row.Slot))]);
             // Both N118 and N358 can decrement the sender's local stack. Follow with the committed count.
             await SendFramesAsync(peer,sequence,[(0,notice,broadcast),(0,14,delta),(1,ack,LocalMegaphonePackets.Accepted())],token);
             foreach(var target in _peers.Values.Concat(_megaphonePeers.Values))
