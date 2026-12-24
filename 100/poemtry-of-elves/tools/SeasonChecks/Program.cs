@@ -1001,7 +1001,7 @@ await Leave();
 {
     // Exercise the entry transaction used by C16, including rejected and party entries.
     var charge=typeof(CharStore).GetMethods(BindingFlags.Instance|BindingFlags.NonPublic)
-        .Single(m=>m.Name=="ChargeGuide" && m.GetParameters().Length==6);
+        .Single(m=>m.Name=="ChargeGuide" && m.GetParameters().Length==6 && m.GetParameters()[5].ParameterType==typeof(bool).MakeByRefType());
     (CharRow Row,int Ring,bool Boosted) TryCharge(CharRow row,bool solo){
         object[] values=[row,100000151u,true,solo,0,false];
         var saved=(CharRow)charge.Invoke(db,values);
