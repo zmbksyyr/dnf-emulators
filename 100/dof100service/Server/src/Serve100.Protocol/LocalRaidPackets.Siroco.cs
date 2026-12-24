@@ -85,6 +85,7 @@ public static partial class LocalRaidPackets
             state[1]=phase;
             notices.Add((StateOpcode,state));
         }
+        if(opening&&single)notices.Add((1615,CurrentGuideBinding(true,leader.Name)));
         if(opening||status)notices.Add((1330,GuideStatus(actor)));
         return notices;
 

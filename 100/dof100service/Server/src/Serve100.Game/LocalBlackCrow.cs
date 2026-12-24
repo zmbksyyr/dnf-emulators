@@ -288,7 +288,10 @@ public sealed class LocalBlackCrowExecutor(LocalBlackCrowRules? catalog,ICommand
                 if(state.Rewarded)return Done("Rewarded",state);
                 return await Reward(state,rules.Maze(state.MazeIndex));
             case LocalBlackCrowResetSkillsCommand:
-                if(!alive||rules.Linear||state!.SkillResets!=0||dungeon.Room is not {X:10,Y:1}||!dungeon.ClearedRooms.Contains((10,1)))return Reject("NoReset");
+                // 成品服 20261222-002751 单人波西亚房：S1853 成功早于本房第一条 C39。
+                // 普通队仍按参考服要求清房；PVF [reset skill cool time] 仅模式 0/6 各一次。
+                if(!alive||rules.Linear||state!.SkillResets!=0||dungeon.Room is not {X:10,Y:1}
+                    ||rules.Mode!=LocalBlackCrowRules.SingleMode&&!dungeon.ClearedRooms.Contains((10,1)))return Reject("NoReset");
                 return Done("SkillsReset",state with {SkillResets=1});
             case LocalBlackCrowUseApcCommand:
                 if(!alive)return Reject("NotRunning");

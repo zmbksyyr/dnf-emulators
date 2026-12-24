@@ -71,7 +71,7 @@ public static partial class LocalRaidModule
         {
             if(context.ChannelId is 67 or 76&&Connected.TryGetValue(context.Session,out var peer)
                 &&(packet.Opcode is not (10 or 11)||packet.Body.Length>=3&&packet.Body[2]==10))
-                return await directory.Request(peer,packet,token);
+                return await directory.Request(peer,packet,inner,token);
             return inner!=null?await inner.HandleAsync(packet,context,token):new("LocalRaidUnavailable");
         }
     }
@@ -102,7 +102,7 @@ public static partial class LocalRaidModule
         private static ValueTask Profile(Peer recipient,Peer source)=>Notify(recipient,2,LocalActorProjection.Mode0(
             source.Context,LocalEntryModule.View(source.Context.Session.Snapshot.Get<LocalAccountSnapshot>()!.Selected!)));
 
-        public async ValueTask<RouteResult> Request(Peer p,WirePacket packet,CancellationToken token)
+        public async ValueTask<RouteResult> Request(Peer p,WirePacket packet,IFrameHandler? inner,CancellationToken token)
         {
             ushort op=packet.Opcode;
             async ValueTask<RouteResult> Reply(byte[] body)
@@ -119,6 +119,12 @@ public static partial class LocalRaidModule
                 var body=packet.Body;
                 var team=p.Team;
                 bool leader=team!=null&&team.Leader.Online==p;
+                // 67 频道也允许单人引导。引导不进公开招募目录，后续操作沿用单人团处理。
+                if(team==null&&inner!=null&&(op==QueryOpcode||
+                    op is CreateOpcode or LeaveOpcode or StartOpcode or InspectOpcode or SearchOpcode
+                    &&p.Context.Session.Snapshot.Get<LocalRaidState>() is {ValidSiroco:true,Siroco.Single:true}
+                        or {ValidOzma:true,ResumedGuide:true,Guide.Normal:false}))
+                    return await inner.HandleAsync(packet,p.Context,token);
                 switch(op)
                 {
                     case MapOrderRequest:
@@ -134,7 +140,20 @@ public static partial class LocalRaidModule
                     case CreateOpcode:
                     {
                         var req=ReadRecruitmentCreate(body);
-                        if(req.Raid!=p.Type||!p.Free&&!leader||p.Offer!=0)return await No();
+                        if(req.Raid!=p.Type)return await No();
+                        if(p.Offer!=0||team!=null&&(!leader||team.State.Timer!=null||LocalRaidModule.Request(team.State)!=req))
+                            return await Reply(Rejected(41));
+                        if(!p.Free&&!leader)return await No();
+                        if(p.Channel==67&&req.Option0==1&&inner!=null)
+                        {
+                            var solo=await inner.HandleAsync(packet,p.Context,token);
+                            if(solo.Outcome=="LocalRaidCreated")
+                            {
+                                await Cancel(i=>i.From==p||i.To==p);
+                                await WaitingFor(p,false);
+                            }
+                            return solo;
+                        }
                         var result=await p.Context.Session.SubmitAsync(new LocalRaidCommand(LocalRaidAction.Create,
                             LocalChannelInformationPackets.ServerGroup,(byte)p.Channel,Options:new(req.Raid,req.Title,
                                 req.Option0,req.Option1,req.Option2,req.Filter),AllocateNumber:NextNumber),token);
@@ -282,7 +301,10 @@ public static partial class LocalRaidModule
                         team.State=next;await Publish(team);return await Reply([1]);
                     }
                     case QueryOpcode when team!=null:
-                        ReadQuery(body);var queried=await Reply([1]);await Costs(team);return queried;
+                        ReadQuery(body);
+                        await Costs(team);
+                        foreach(var row in QueryStatusNotifications())await Notify(p,row.Opcode,row.Body);
+                        return await Reply(QueryAccepted());
                     case StartOpcode when leader:
                         ReadStart(body);return await Start(team!,p,packet.Sequence,token);
                     case LeaveOpcode when team!=null:
@@ -323,6 +345,7 @@ public static partial class LocalRaidModule
                 }
             }
             catch(ProtocolException) when(op==MapOrderRequest){return new("LocalRaidMapOrderIgnored");}
+            catch(ProtocolException) when(op==QueryOpcode){return await Reply(Rejected(2));}
             catch(ProtocolException){return await No();}
             finally{gate.Release();}
         }

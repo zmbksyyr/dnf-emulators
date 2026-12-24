@@ -58,7 +58,9 @@ internal static partial class LocalEntryTests
         var owner=f.GameSessions.Last();
         byte[] search=new byte[21];search[5]=5;search[8]=1;search[9]=7;
         await Send(client,825,search,25);Check.Bytes(new byte[12],(await ReadExpected(client,0,743,25)).Body);
-        byte[] target=BitConverter.GetBytes(LocalOzmaGuide.Entrance);
+        bool alternate=catalog.OzmaGuideDungeon(400001553)!=null;
+        uint entrance=alternate?400001553u:400001551u;
+        byte[] target=BitConverter.GetBytes(entrance);
         await Send(client,15,target,5);Check.Equal((byte)0,(await ReadExpected(client,1,15,5)).Body[0]);
         await Send(client,656,[7,7,0,0,0,.."GUIDE12"u8.ToArray(),1,0,0,7],6);
         var roster=(await ReadExpected(client,0,578,6)).Body;
@@ -69,6 +71,8 @@ internal static partial class LocalEntryTests
         var account=snapshot.Get<LocalAccountSnapshot>()!;
         var channel=snapshot.Get<LocalChannelState>()!;
         var raid=snapshot.Get<LocalRaidState>()!;
+        Check.Equal(entrance,raid.Guide.Entrance);
+        Check.True(raid.Guide.Available(0).SequenceEqual(new[]{entrance}));
         var allowed=new LocalOzmaGuide(catalog,new LocalGmPolicy(["local"]));
         Check.True(allowed.Ready(account,channel,raid));
         Check.True(!new LocalOzmaGuide(catalog,new LocalGmPolicy([])).Ready(account,channel,raid));
@@ -96,10 +100,14 @@ internal static partial class LocalEntryTests
         Check.Bytes([7,2,0],listing[27..30]);
         await Send(client,15,BitConverter.GetBytes(400001554u),12);Check.Equal((byte)0,(await ReadExpected(client,1,15,12)).Body[0]);
         await Send(client,15,new byte[4],13);Check.Equal((byte)1,(await ReadExpected(client,1,15,13)).Body[0]);
-        Check.Bytes(LocalDungeonPackets.Permissions([LocalOzmaGuide.Entrance]),(await ReadExpected(client,0,5,13)).Body);
+        Check.Bytes(LocalDungeonPackets.Permissions([entrance]),(await ReadExpected(client,0,5,13)).Body);
         await Notices(13,27);
         await Send(client,15,target,13);Check.Equal((byte)1,(await ReadExpected(client,1,15,13)).Body[0]);
         byte[] enter=new byte[21];target.CopyTo(enter,0);enter[9]=enter[10]=255;
+        // 0424：同图难度 2 被拒，不能消耗选择权，难度 0 随后成功。
+        enter[4]=2;
+        await Send(client,16,enter,41);Check.Bytes([0,4,0,0],(await ReadExpected(client,1,16,41)).Body);
+        enter[4]=0;
         await Send(client,16,enter,14);Check.Equal((byte)1,(await ReadExpected(client,1,16,14)).Body[0]);
         await Notices(14,5,2,2,28,29,36,120,571,583,572,584,2066,1330);
         await Send(client,37,new byte[16],15);await ReadExpected(client,1,37,15);
@@ -107,7 +115,7 @@ internal static partial class LocalEntryTests
         await Send(client,45,[1,..new byte[99]],16);Check.Equal((byte)1,(await ReadExpected(client,1,45,16)).Body[0]);
         await Notices(16,29,36,583,572,584,2066);
         var after=owner.Snapshot.Get<LocalAccountSnapshot>()!.Selected!;
-        Check.Equal(400004343u,owner.Snapshot.Get<LocalDungeonState>()!.Room!.MapId);
+        Check.Equal(alternate?400004356u:400004343u,owner.Snapshot.Get<LocalDungeonState>()!.Room!.MapId);
         Check.Equal(account.Selected.Gameplay.Progression.Fatigue,after.Gameplay.Progression.Fatigue);
         Check.Equal(account.Selected.Town,after.Town);
 

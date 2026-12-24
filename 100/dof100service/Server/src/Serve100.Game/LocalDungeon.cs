@@ -566,7 +566,7 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                     &&(timer.Elapsed(TimeProvider.System)>=raid.Limit||raid.Guide.RetryPending(DateTimeOffset.UtcNow))
                 ||!LocalRaid.Eligible(channel.Kind,character)
                 ||LocalRaid.EntryFlags(character).GetValueOrDefault(siroco?(ushort)12312:(ushort)12422)==0
-                ||!siroco&&!normalOzma&&catalog.OzmaGuideEntrance is not {Id:LocalOzmaGuide.Entrance}
+                ||!siroco&&!normalOzma&&catalog.OzmaGuideDungeon(raid.Guide.Entrance)?.Id!=raid.Guide.Entrance
                 ||command is LocalDungeonFollowCommand f&&(f.Leader.Gate!=raid.Gate||f.Leader.Definition is not {} followMap
                     ||!raid.Available(timer.Elapsed(TimeProvider.System)).Contains(followMap.Id))
                 ||command is LocalDungeonEnterCommand e&&(!e.NormalOptions||!raid.Available(timer.Elapsed(TimeProvider.System)).Contains(e.Dungeon)
@@ -661,8 +661,9 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                     // match both this grant and the live board at the time of admission.
                     var raid=context.Snapshot.Get<LocalRaidState>()!;
                     int elapsed=raid.Timer!.Elapsed(TimeProvider.System);
+                    // CH78 引导点选首图时 N5 还列出已解锁的塔；C16 后只发实际入场图。
                     permissions=raid.Available(elapsed)
-                        .Where(id=>(select.Target==0||select.Target==id)&&RaidMap(id) is not null
+                        .Where(id=>(select.Target==0||select.Target==id||raid is {ValidOzma:true,Guide.Normal:false})&&RaidMap(id) is not null
                             &&(!loading||raid.Guide.CanSwitch(run,id,elapsed)))
                         .ToImmutableArray();
                     if(permissions.IsEmpty)return Result(LocalDungeonStatus.Rejected,run,reason:"No open raid map");

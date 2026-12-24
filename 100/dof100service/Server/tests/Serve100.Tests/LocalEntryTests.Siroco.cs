@@ -10,10 +10,11 @@ internal static partial class LocalEntryTests
 {
     public static IEnumerable<(string Name,Func<Task> Run)> SirocoCases()
     {
-        yield return("Siroco CH68 TCP guide enters the real Gate of Destruction and returns after 20 seconds dead",SirocoGuideTcp);
+        foreach(byte channel in new byte[]{67,68})
+            yield return($"Siroco CH{channel} TCP guide enters the real Gate of Destruction and returns after 20 seconds dead",()=>SirocoGuideTcp(channel));
     }
 
-    private static async Task SirocoGuideTcp()
+    private static async Task SirocoGuideTcp(byte channel)
     {
         using var resources=new PvfResourceProvider(Path.Combine(Program.Root,"Data","Pvf","Script.pvf"),
             Path.Combine(Program.Root,"Data","Pvf","Client100Profile.json"));
@@ -39,7 +40,7 @@ internal static partial class LocalEntryTests
             update.Parameters.AddWithValue("$profile",JsonSerializer.Serialize(profile));
             Check.Equal(1,update.ExecuteNonQuery());
         }
-        using var client=await Client(f.Server.GameChannelPort(68));
+        using var client=await Client(f.Server.GameChannelPort(channel));
         async Task Notices(ushort seq,params ushort[] ops)
         {
             foreach(ushort op in ops)await ReadExpected(client,0,op,seq);
@@ -57,7 +58,7 @@ internal static partial class LocalEntryTests
         await Notices(6,578);
         var created=(await ReadExpected(client,1,656,6)).Body;
         Check.Equal((byte)1,created[0]);
-        Check.Equal((byte)68,created[3]);
+        Check.Equal(channel,created[3]);
         await Notices(6,23,24,1434);
         var raid=owner.Snapshot.Get<LocalRaidState>()!;
         Check.True(raid is {ValidSiroco:true,Siroco.Single:true,Timer:null});
@@ -69,13 +70,22 @@ internal static partial class LocalEntryTests
             ushort seq=(ushort)(8+mode);
             await Send(client,650,[mode],seq);
             Check.Bytes([1,0,0,0,..BitConverter.GetBytes(original.Id),1,1,0],(await ReadExpected(client,0,585,seq)).Body);
-            await Notices(seq,1434,1448,1449,1615);await ReadExpected(client,1,650,seq);
+            await Notices(seq,1434,1448,1449);
+            Check.Bytes([0,0],(await ReadExpected(client,0,1615,seq)).Body);
+            await ReadExpected(client,1,650,seq);
         }
         await Send(client,658,[],10);Check.Equal((byte)1,(await ReadExpected(client,1,658,10)).Body[0]);
         await Notices(10,581,574);
         await Send(client,658,[],11);Check.Bytes([0,2,0],(await ReadExpected(client,1,658,11)).Body);
-        await Notices(0,23,24,2,578,570,572,584,574,1330);
+        await Notices(0,23,24,2,578,570,572,584,574);
+        byte[] bound=[1,0,6,0,0,0,1,0,6,0,0,0,.."SIROCO"u8.ToArray(),0,0,0,0];
+        Check.Bytes(bound,(await ReadExpected(client,0,1615,0)).Body);
+        await Notices(0,1330);
         Check.True(owner.Snapshot.Get<LocalRaidState>()!.Timer!.Running);
+        await Send(client,650,[1],31);
+        await Notices(31,585,1434,1448,1449);
+        Check.Bytes(bound,(await ReadExpected(client,0,1615,31)).Body);
+        await ReadExpected(client,1,650,31);
 
         // 引导首层只允许中央破坏之门，旁边三个已清标记不授予进入权限。
         await Send(client,15,BitConverter.GetBytes(gate+1),12);Check.Equal((byte)0,(await ReadExpected(client,1,15,12)).Body[0]);

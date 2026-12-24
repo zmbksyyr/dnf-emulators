@@ -116,7 +116,7 @@ public static partial class LocalRaidModule
 
     private static LocalRaidMember Member(LocalCharacter c)=>new(c.Id,c.Name,c.Job,c.Gameplay.Progression.GrowType,c.Level);
     internal static async ValueTask BoardAsync(RouteContext context,ushort sequence,CancellationToken token,
-        bool opening=false,bool entered=false,bool status=false,bool changed=false)
+        bool opening=false,bool entered=false,bool status=false,bool changed=false,bool resuming=false)
     {
         var snapshot=context.Session.Snapshot;
         if(snapshot.Get<LocalRaidState>() is not {Timer:{Running:true} timer,GuideFailed:false} raid
@@ -131,7 +131,7 @@ public static partial class LocalRaidModule
             await PositionsAsync(context);
             entered=false;
         }
-        var progress=new LocalOzmaProgress(raid.Guide.Phase,raid.Guide.Cleared,raid.Guide.AuxiliaryReset,raid.Sanity);
+        var progress=OzmaProgress(raid);
         var clock=new LocalRaidClock(timer.StartedAt,Math.Max(timer.Reported,progress.AuxiliaryReset),inside&&!opening?run!.Definition!.Id:0u);
         var open=raid.Available(clock.ElapsedSeconds).ToHashSet();
         // Another squad may advance the floor while this member finishes the old map.
@@ -141,11 +141,14 @@ public static partial class LocalRaidModule
                 siroco.Single,siroco.Finished,opening,entered,status,changed)
             :raid.Guide.Normal
             ?NormalOzmaNotices(clock,Member(leader),progress,open,opening,entered,status,changed)
-            :OzmaNotices(clock,Member(leader),progress,opening,entered,status,changed);
+            :OzmaNotices(clock,Member(leader),progress,opening,entered,status,changed,resuming:resuming);
         foreach(var row in notices)
         {
             if(!ReferenceEquals(context.Session.Snapshot.Get<LocalRaidState>(),raid))return;
             await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,row.Opcode,sequence,row.Body),token);
         }
     }
+
+    internal static LocalOzmaProgress OzmaProgress(LocalRaidState raid)
+        =>new(raid.Guide.Phase,raid.Guide.Cleared,raid.Guide.AuxiliaryReset,raid.Sanity,raid.Guide.Alternate);
 }

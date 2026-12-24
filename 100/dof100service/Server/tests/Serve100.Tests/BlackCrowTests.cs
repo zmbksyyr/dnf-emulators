@@ -13,6 +13,7 @@ internal static class BlackCrowTests
         yield return("BlackCrow N2002 matches the captured clear and resume frames byte for byte",ProgressVector);
         yield return("BlackCrow N2003/N2004/N2005 and S1853 match the captured bodies",FixedVectors);
         yield return("BlackCrow guide C40 confirms only a committed death before N32 and the board",GuideDeath);
+        yield return("BlackCrow active single rejects duplicate creation, start and unrescued APC with 23",ActiveSingleRejections);
         yield return("BlackCrow run parks on leave, resumes the same room and settles after the movie",Flow);
         yield return("BlackCrow party mode follows the leader but keeps each member's own revivals",Members);
         yield return("BlackCrow coin revivals stop at the resource limit and only count committed ones",Coins);
@@ -108,6 +109,43 @@ internal static class BlackCrowTests
         await session.SubmitAsync(new EvildomWarTests.SeedCommand(f.State with {Mode=LocalBlackCrowRules.SingleMode}));
         await Report(LocalRevivalStatus.Dead);
         Check.Equal("32",string.Join(',',frames.Select(p=>p.Opcode)));
+    }
+
+    private static async Task ActiveSingleRejections()
+    {
+        var now=DateTimeOffset.UtcNow;
+        await using var session=new GameSession(8,new EvildomWarTests.Seed(new LocalBlackCrowExecutor(Rules,new FoundationExecutor(),()=>now)));
+        var f=new Fixture {Now=now};
+        var account=(LocalAccountSnapshot)f.Modules[typeof(LocalAccountSnapshot)];
+        await session.SubmitAsync(new EvildomWarTests.SeedCommand(account with {OwnerGuid=session.Id}));
+        await session.SubmitAsync(new EvildomWarTests.SeedCommand(f.Modules[typeof(LocalChannelState)]));
+        await session.SubmitAsync(new LocalBlackCrowCreateCommand(LocalBlackCrowRules.SingleMode));
+        await session.SubmitAsync(new LocalBlackCrowStartCommand());
+        var state=session.Snapshot.Get<LocalBlackCrowState>()!;
+        var run=session.Snapshot.Get<LocalDungeonState>()!;
+        var frames=new List<WirePacket>();
+        var context=new RouteContext(session,(raw,_)=>{
+            frames.Add(PacketCodec.Decode(raw,TransportKind.Game,PacketDirection.ServerToClient));return ValueTask.CompletedTask;
+        },(_,_)=>ValueTask.CompletedTask){ChannelId=LocalBlackCrowModule.ChannelId};
+        var route=new RouteKey(TransportKind.Game,PacketDirection.ClientToServer,1,12);
+        var registry=new RouteRegistry(LocalBlackCrowModule.Routes([new(route,new Other())],()=>Rules));
+        async Task Reject(ushort opcode,byte[] body)
+        {
+            frames.Clear();
+            var raw=PacketCodec.EncodeGame(PacketDirection.ClientToServer,1,opcode,88,body);
+            var packet=PacketCodec.Decode(raw,TransportKind.Game,PacketDirection.ClientToServer);
+            Check.True(registry.TryGet(packet.Key,out var handler));
+            await handler.HandleAsync(packet,context,default);
+            var reply=frames.Single();
+            Check.True(reply.Class==1&&reply.Opcode==opcode&&reply.Sequence==88);
+            Check.Bytes([0,23,0],reply.Body);
+            Check.Equal(state,session.Snapshot.Get<LocalBlackCrowState>()!);
+            Check.Equal(run.RunId,session.Snapshot.Get<LocalDungeonState>()!.RunId);
+        }
+        await Reject(12,Convert.FromHexString("000101000000000500000008060007"));
+        await Reject(1851,[]);
+        await session.SubmitAsync(new EvildomWarTests.SeedCommand(run with {Phase=LocalDungeonPhase.Ready}));
+        await Reject(1852,[]);
     }
 
     private sealed class Fixture
@@ -338,6 +376,13 @@ internal static class BlackCrowTests
         await f.Started();
         Check.Equal("NoReset",(await f.Crow(new LocalBlackCrowResetSkillsCommand())).Reason!);
         var room=new LocalDungeonRoom(10,1,55,[]);
+        var early=new Fixture();
+        await early.Started();
+        early.Set(early.Run with {Room=room with {Monsters=Rules.Dungeon.Start.Monsters}});
+        Check.True(early.Run.ClearedRooms.IsEmpty&&!early.Run.Room!.Monsters.IsEmpty);
+        Check.Equal("SkillsReset",(await early.Crow(new LocalBlackCrowResetSkillsCommand())).Status);
+        early.Set(early.Run with {ClearedRooms=[(10,1)]});
+        Check.Equal("NoReset",(await early.Crow(new LocalBlackCrowResetSkillsCommand())).Reason!);
         f.Set(f.Run with {Room=room,ClearedRooms=[(8,2),(10,1)]});
         Check.Equal("SkillsReset",(await f.Crow(new LocalBlackCrowResetSkillsCommand())).Status);
         Check.Equal("NoReset",(await f.Crow(new LocalBlackCrowResetSkillsCommand())).Reason!);

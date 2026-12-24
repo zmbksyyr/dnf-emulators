@@ -793,6 +793,7 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
             ValueTask ClearWorld()
             {
                 if(context.ChannelId is 67 or 76)return LeaveRaidWorld();
+                if(context.ChannelId==78)return module.LeaveRaidAsync(context.Session,false);
                 if(module._world==null||!LocalPartyWorld.PartyChannel(context.ChannelId))return ValueTask.CompletedTask;
                 return module._world.ClearCharacterAsync(context.Session,token);
             }

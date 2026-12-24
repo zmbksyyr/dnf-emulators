@@ -4,7 +4,11 @@ namespace Serve100.Game;
 public sealed class LocalOzmaGuide(ILocalDungeonCatalog catalog,LocalGmPolicy policy,TimeProvider? clock=null)
 {
     public const int Gate=196;
-    public const uint Entrance=400001551;
+    public const uint Entrance=LocalOzmaRun.Fork;
+    // 0325 / 0424：新团优先采用已核实的 TYPE 0；资源不全时沿用 TYPE 1。建团后固定路线。
+    internal bool HasAlternateEntrance=>catalog.OzmaGuideDungeon(LocalOzmaRun.AlternateFork) is
+        {Id:LocalOzmaRun.AlternateFork,Difficulty:0,EntryFatigueCost:0,RoomFatigueCost:0,
+            DisableExperience:true,DisableDrops:true,DisableClearReward:true,UsesOrdinaryRewards:false};
     public const uint Ticket=490021188;
     public const uint GuideTicket=490021190;
     internal ILocalRaidAuctionCatalog? AuctionCatalog=>catalog as ILocalRaidAuctionCatalog;
@@ -34,8 +38,8 @@ public sealed class LocalOzmaGuide(ILocalDungeonCatalog catalog,LocalGmPolicy po
         &&LocalRaid.EntryFlags(character).GetValueOrDefault((ushort)12422)!=0
         &&channel is {Ready:true,Kind:LocalChannelKind.Ozma,Position:{Town:98,Area:2}}
         &&raid is {ValidOzma:true,Guide.Normal:false}&&(raid.Key&0xffff) is >0 and <65535
-        &&catalog.OzmaGuideEntrance is {Id:Entrance,EntryFatigueCost:0,RoomFatigueCost:0,
-            DisableExperience:true,DisableDrops:true,DisableClearReward:true,UsesOrdinaryRewards:false};
+        &&(raid.Guide.Alternate?HasAlternateEntrance:catalog.OzmaGuideEntrance is {Id:Entrance,EntryFatigueCost:0,RoomFatigueCost:0,
+            DisableExperience:true,DisableDrops:true,DisableClearReward:true,UsesOrdinaryRewards:false});
 }
 
 public sealed record LocalRaidTimer(long Origin,uint StartedAt,int Reported)

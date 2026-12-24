@@ -261,8 +261,19 @@ public static class LocalBlackCrowModule
         private ValueTask<RouteResult> Inner(WirePacket packet,RouteContext context,CancellationToken token)
             =>inner?.HandleAsync(packet,context,token)??ValueTask.FromResult(new RouteResult("LocalBlackCrowNoInner"));
 
+        // 20261224-0430：N9 为模式 6，N28 为单人地下城，N2002 已在 state2；
+        // 此时重复创建和开始均回 23。停放在等候区的挑战仍走原有流程。
+        private static bool InActiveSingle(RouteContext context)
+            =>Current(context) is {Mode:LocalBlackCrowRules.SingleMode,Phase:LocalBlackCrowPhase.Running} state
+                &&InDungeon(context,state);
+
         private async ValueTask<RouteResult> CreateAsync(WirePacket packet,RouteContext context,LocalPartyCreateRequest create,CancellationToken token)
         {
+            if(create.SemiRaidMode==LocalBlackCrowRules.SingleMode&&InActiveSingle(context))
+            {
+                await Reply(context,packet,12,LocalBlackCrowPackets.Rejected(23),token);
+                return new("LocalBlackCrowCreateRejected","ChallengeActive");
+            }
             if(create.SemiRaidMode!=LocalBlackCrowRules.PartyMode&&create.Capacity!=1
                 ||!await LocalSemiRaidParty.CanCreateAsync(world,context,create,token))
             {
@@ -297,6 +308,11 @@ public static class LocalBlackCrowModule
 
         private async ValueTask<RouteResult> StartAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
+            if(InActiveSingle(context))
+            {
+                await Reply(context,packet,packet.Opcode,LocalBlackCrowPackets.Rejected(23),token);
+                return new("LocalBlackCrowRejected","ChallengeActive");
+            }
             if(await ReadyMatesAsync(packet,context,Current(context),token) is not {} mates)
             {
                 await Reply(context,packet,packet.Opcode,LocalBlackCrowPackets.Rejected(20),token);
@@ -427,7 +443,9 @@ public static class LocalBlackCrowModule
             var outcome=await Submit(context,new LocalBlackCrowUseApcCommand(),token);
             var used=outcome is {Accepted:true,State:{} state}&&source()?.For(state.Mode)?.Maze(state.MazeIndex) is {} rules
                 ?state.Board(rules,context.Session.Snapshot.Get<LocalDungeonState>()).Rescued.SingleOrDefault():null;
-            await Reply(context,packet,packet.Opcode,used is null?LocalBlackCrowPackets.Rejected(8)
+            // 单人尚未营救时 N2005 为空，S1852 回 23；不套用到次数耗尽、冷却或目标错误。
+            bool notRescued=outcome is {Reason:"NoApc",State:{Mode:LocalBlackCrowRules.SingleMode,ApcUses.IsEmpty:true}};
+            await Reply(context,packet,packet.Opcode,used is null?LocalBlackCrowPackets.Rejected(notRescued?(ushort)23:(ushort)8)
                 :LocalBlackCrowPackets.ApcUsed(used.Code,used.Used),token);
             return new("LocalBlackCrowApc"+outcome.Status,outcome.Reason);
         }
