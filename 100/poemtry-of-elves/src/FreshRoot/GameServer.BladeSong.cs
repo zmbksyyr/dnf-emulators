@@ -134,23 +134,21 @@ public sealed partial class GameServer
     {
         if (!CurrentPlayer(s) || PrimaryLevelupActivity(s) != LevelupActivity.BladeSong) return;
         var state = _store.GetBladeSong(s.Account);
-        if (s.Selected.Id == state.CharId && state.CharId != 0)
+        if (!IsBladeSongChar(s.Selected) || state.CharId == 0 || s.Selected.Id != state.CharId) return;
+        if (!BladeSongRestrictions.IsBladeSongChar(s.Selected) && _store.MarkBladeSongChar(s.Selected) is {} marked)
+            ApplyTicketRow(s,marked);
+        RefreshBladeSongProgress(state, s.Selected);
+        if(Blade2021.Enabled) await JournalChapters(stream,s,state);
+        if (state.InfoFirstPending)
         {
-            if (!BladeSongRestrictions.IsBladeSongChar(s.Selected) && _store.MarkBladeSongChar(s.Selected) is {} marked)
-                ApplyTicketRow(s,marked);
-            RefreshBladeSongProgress(state, s.Selected);
-            if(Blade2021.Enabled) await JournalChapters(stream,s,state);
-            if (state.InfoFirstPending)
-            {
-                // 首次标志在本次下发里用掉（字节 4=0），发完清掉并存。
-                await SendBladeSongInfoAsync(stream, s, state);
-                state.InfoFirstPending = false;
-                if (!_store.SaveBladeSong(state))
-                    _log.Write($"DIAG blade-song publish-save-failed account={s.Account} char={s.Selected.Id}");
-                return;
-            }
-            _store.SaveBladeSong(state);
+            // 首次标志在本次下发里用掉（字节 4=0），发完清掉并存。
+            await SendBladeSongInfoAsync(stream, s, state);
+            state.InfoFirstPending = false;
+            if (!_store.SaveBladeSong(state))
+                _log.Write($"DIAG blade-song publish-save-failed account={s.Account} char={s.Selected.Id}");
+            return;
         }
+        _store.SaveBladeSong(state);
         await SendBladeSongInfoAsync(stream, s, state);
     }
 

@@ -8484,6 +8484,7 @@ public sealed partial class GameServer
         await _auctionLock.WaitAsync();
         CharRow? after = null;
         bool titleBookChanged = false;
+        bool trainingChanged = false;
         var claimed = new List<(ulong MailId, ulong ClaimId)>();
         bool changed = false;
         bool CreditMail(AuctionMail mail)
@@ -8513,7 +8514,7 @@ public sealed partial class GameServer
                     foreach (var it in m.Items)
                     {
                         if (it.Claimed) continue;
-                        var add = ClaimAuctionItem(account, charId, it);
+                        var add = ClaimAuctionItem(account, charId, it, m, m.Items.IndexOf(it));
                         if (add.Row == null)
                         {
                             _log.Write($"DIAG mailbox-extract-no-slot char={charId} mail={m.Id} item={it.ItemId}");
@@ -8523,6 +8524,7 @@ public sealed partial class GameServer
                         after = add.Row;
                         changed = true;
                         titleBookChanged |= add.TitleBookChanged;
+                        trainingChanged |= it.ItemId == GrowthCapsules.TrainingItem;
                         it.Claimed = true;
                     }
                     if (!okAll || !CreditMail(m)) continue;
@@ -8534,7 +8536,7 @@ public sealed partial class GameServer
                 // 按件认领：只领该附件；首个未领附件同时领金币/点券（金币挂第一条摘要）。
                 var item = m.Items[idx];
                 if (item.Claimed || m.Claimed) continue;
-                var addOne = ClaimAuctionItem(account, charId, item);
+                var addOne = ClaimAuctionItem(account, charId, item, m, idx);
                 if (addOne.Row == null)
                 {
                     _log.Write($"DIAG mailbox-extract-no-slot char={charId} mail={m.Id} item={item.ItemId} idx={idx}");
@@ -8542,6 +8544,7 @@ public sealed partial class GameServer
                 }
                 after = addOne.Row;
                 titleBookChanged |= addOne.TitleBookChanged;
+                trainingChanged |= item.ItemId == GrowthCapsules.TrainingItem;
                 bool firstPending = m.Items.FindIndex(x => !x.Claimed) == idx;
                 item.Claimed = true;
                 changed = true;
@@ -8586,6 +8589,7 @@ public sealed partial class GameServer
             await SendItemMain13Async(stream, s);
             await SendJadesAsync(stream,s);
             await SendCompassesAsync(stream,s);
+            if (trainingChanged) await RefreshTrainingBalancesAsync(stream,s);
             if (titleBookChanged) await SendTitleBookAsync(stream, s, "mail-titlebook358");
             _log.Write($"DIAG fix3b-mail-refresh char={charId} claimed={claimed.Count} titlebook={titleBookChanged}");
         }

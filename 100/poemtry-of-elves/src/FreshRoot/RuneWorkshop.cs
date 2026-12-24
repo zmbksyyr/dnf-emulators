@@ -111,6 +111,7 @@ public sealed partial class GameServer
             if(op==1766){Wire.PutU32(ack,result.Item);Wire.PutU32(ack,(uint)result.Slot);Wire.PutU32(ack,0);}
             if(op is 1819 or 1820){Wire.PutU16(ack,(ushort)result.Slot);Wire.PutU32(ack,result.Item);}
         }
+        if(op==1652)await RefreshRuneSkillsAsync(stream,s);
         await SendAsync(stream,s,1,op,ack.ToArray(),"rune-edit-ok");
     }
 }

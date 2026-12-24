@@ -69,6 +69,7 @@ foreach(long m in materials){
     inventory.Add(new JsonArray(at,m,m==10317419?300:m==10312876?100:m==490014022?2:1));
 }
 json["inventory"]=inventory;
+json["worn_talisman"]=JsonSerializer.SerializeToNode(new CharStore.TalismanItem[]{new(34,100400003,[1,2,3])});
 json["talisman_inventory"]=JsonSerializer.SerializeToNode(new CharStore.TalismanItem[]{
     new(2,100400002,[1,2,3]),new(80,10605128,[]),new(320,10605128,[])});
 main=main with{StateJson=json.ToJsonString()};
@@ -110,6 +111,7 @@ await Op(a,1652,U(320));
 Check(Item(81)==10605128 && CharStore.GetTalismanItems(a.Selected).Count==3,"unplug");
 await Op(a,1651,[..U(320),..U(81),..I(10605128)]);
 Check(Item(320)==10605128,"native rune equip");
+Check(PacketsFor(a,2).Count==2 && PacketsFor(a,19).Count==2,"actor and skills refreshed on rune removal and equip");
 byte[] header=new byte[13];
 await Op(a,1766,[..header,..I(slots[490014022]),..I(2)]);
 Check(Quantity(490014022)==0 && CharStore.GetTalismanItems(a.Selected).Single(x=>x.Slot==2).Sockets.Distinct().Count()==3,"reforge");

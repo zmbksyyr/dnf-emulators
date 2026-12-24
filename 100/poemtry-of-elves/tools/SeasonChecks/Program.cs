@@ -92,6 +92,8 @@ void Pass(string message) => Console.WriteLine($"PASS {tests} {message}");
     }
     Check(new ushort[]{368,851,4171}.All(id => ids.Count(x=>x==id)==1)
         && ids.All(id=>id<62000), "V34 native events and deduplication");
+    var ordinary=bell.VisibilityPacket(rows[0],false,false);
+    Check(!Enumerable.Range(0,ToUInt16(ordinary,0)).Any(i=>ToUInt16(ordinary,2+i*15) is 368 or 851 or 485),"ordinary town excludes Blade portal events");
     ushort[] buttons = [2500,2622,2585,143,4170,2598,374,2603];
     Check(buttons.All(id=>ids.Count(x=>x==id)==1), "All eight V34 bell entries");
     foreach(var entry in entries) Check(bell.Active(entry.Id), $"Gameplay still active {entry.Name}");
@@ -1394,6 +1396,8 @@ Pass("six sirocco patterns, replay, 12 raid facts, parent delivery");
     init.Counts["d/other-clears"]=3;
     init.Counts["w/fest/road"]=10;
     init.Counts["fest/road-ready/1"]=1;
+    var roadPanel=Packets.RoadPanel(init);
+    Check(ToInt32(roadPanel,8)==1 && ToInt32(roadPanel,12)==10 && ToInt32(roadPanel,16)==0,"one unclaimed weekly stage");
     init.Counts["d/fest/watcher"]=5;
     init.Counts["d/watch-ready/1"]=1;
     init.Counts["fest/xp"]=20;
@@ -1404,7 +1408,7 @@ Pass("six sirocco patterns, replay, 12 raid facts, parent delivery");
         (680,Words(374,1,0),490023680),(680,Words(374,2),490023684),
         (1949,[..new byte[13],..Words(1),0,0],490025195),
         (1913,new byte[21],490023014),(1710,[..new byte[13],..Words(0)],490025075),
-        (680,Words(2598,1,1),490023773),(680,Words(2598,2),490023770)})
+        (680,Words(2598,1,1),490023770),(680,Words(2598,2),490023773)})
     {
         long beforeItem=Count(reward);
         await Op(opcode,data);await Op(opcode,data);

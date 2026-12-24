@@ -159,7 +159,8 @@ public sealed partial class GameServer
         if (!CurrentPlayer(s) || PrimaryLevelupActivity(s) != LevelupActivity.GrowthBooster) return;
         var state = _store.GetGrowthBooster(s.Account);
         bool participating = s.Selected != null && state.CharId != 0 && s.Selected.Id == state.CharId;
-        if (participating && !state.FirstLoginRewardSent)
+        if (!participating) return;
+        if (!state.FirstLoginRewardSent)
         {
             await _growthBoosterClaimGate.WaitAsync();
             try

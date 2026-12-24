@@ -44,9 +44,17 @@ public sealed partial class CharStore
         lock(_gate)return _file.BattlePass.TryGetValue(account,out var state)?CopyPass(state):new(){AccountId=account};
     }
     // Progress/claims and every awarded item share the same durable commit.
-    public CharRow SaveBattlePass(CharRow expected,BattlePassState state,IReadOnlyList<(int Item,int Count)> grants=null,int consumeSlot=-1,int ceraCost=0){
+    public CharRow SaveBattlePass(CharRow expected,BattlePassState state,IReadOnlyList<(int Item,int Count)> grants=null,int consumeSlot=-1,int ceraCost=0)
+        => SavePassTransaction(expected,state,grants,consumeSlot,ceraCost,false);
+
+    internal CharRow? SaveBattlePassCapsule(CharRow expected,BattlePassState state,int slot)
+        => SavePassTransaction(expected,state,null,slot,0,true);
+
+    private CharRow? SavePassTransaction(CharRow expected,BattlePassState state,IReadOnlyList<(int Item,int Count)> grants,int consumeSlot,int ceraCost,bool capsule){
         if(expected==null||state.AccountId!=expected.AccountId||state.Level is <1 or >100||state.Experience<0||state.Claimed.Length!=28||ceraCost<0||GetCera(expected)<ceraCost)return null;
-        var inventory=GetInventory(expected);if(consumeSlot>=0){int at=inventory.FindIndex(i=>i.Slot==consumeSlot&&i.Count>0&&(i.ItemId==BattlePassCatalog.Value.Certificate||i.ItemId==BattlePassCatalog.Value.Package));if(at<0)return null;var old=inventory[at];if(old.Count==1)inventory.RemoveAt(at);else inventory[at]=(old.Slot,old.ItemId,old.Count-1);}
+        var inventory=GetInventory(expected);
+        if(capsule && !CanSpendCapsule(expected,consumeSlot,GrowthCapsules.PassItem))return null;
+        if(consumeSlot>=0){int at=inventory.FindIndex(i=>i.Slot==consumeSlot&&i.Count>0&&(capsule ? i.ItemId==GrowthCapsules.PassItem : i.ItemId==BattlePassCatalog.Value.Certificate||i.ItemId==BattlePassCatalog.Value.Package));if(at<0)return null;var old=inventory[at];if(old.Count==1)inventory.RemoveAt(at);else inventory[at]=(old.Slot,old.ItemId,old.Count-1);}
         foreach(var grant in grants??Array.Empty<(int,int)>()){
             if(grant.Item<=0||grant.Count<=0)return null;bool gear=IsKnownEquipment(grant.Item);int at=gear?-1:inventory.FindIndex(i=>i.ItemId==grant.Item);
             if(at>=0){var old=inventory[at];long total=checked(old.Count+grant.Count);if(total>int.MaxValue)return null;inventory[at]=(old.Slot,old.ItemId,total);}

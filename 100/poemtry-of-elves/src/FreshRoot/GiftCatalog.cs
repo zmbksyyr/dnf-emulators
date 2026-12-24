@@ -64,6 +64,8 @@ public static partial class GiftCatalog
         // 占格且无法使用，按 110 参考实现直接记入复活币货币（1 个 42 = 1 个复活币）。
         if(id is 1 or 42)return "coin";
         // 护石/符文不在装备列表内（或误落在装备目录），必须优先识别，才能进入护石栏发放分支。
+        // Platinum selection boxes list avatar emblems under [equipment].
+        if(CharStore.IsEmblemItem(id))return "emblem";
         if(CharStore.IsTalisman(id))return "talisman";
         if(CharStore.IsRune(id))return "rune";
         if(AvatarSlot(id)>=0)return "avatar";
@@ -301,7 +303,8 @@ public static partial class GiftCatalog
                         if(!part.Options.Contains(ability))throw new InvalidDataException("Invalid unique avatar option");
                     }
                     avatars.Add((free,reward.Item,3,now,1,ability));added.Add(free);
-                    var socketHex=AvatarInitialSocketHex(reward);
+                    // The first beast set box lists permanent artifacts as model 3. Use their native socket layout.
+                    var socketHex=AvatarInitialSocketHex(source.ItemId==490708162 && reward.Model==3 ? reward with { Model=4 } : reward);
                     if(socketHex.Length>0)initialSockets[free]=socketHex;
                 }
             }
@@ -310,7 +313,7 @@ public static partial class GiftCatalog
                 if(reward.Kind is not ("etc" or "stackable" or "equipment" or "emblem" or "booster"))
                     throw new InvalidDataException("Unsupported gift reward kind: "+reward.Kind);
                 bool equipment=reward.Kind=="equipment";
-                int existing=equipment?-1:inventory.FindIndex(i=>i.ItemId==reward.Item);
+                int existing=equipment?-1:inventory.FindIndex(i=>i.ItemId==reward.Item && (reward.Kind!="emblem" || i.Slot is >=289 and <=360));
                 if(existing>=0)
                 {
                     var old=inventory[existing];long count=checked(old.Count+reward.Count);
@@ -321,7 +324,7 @@ public static partial class GiftCatalog
                 {
                     for(long n=0;n<(equipment?reward.Count:1);n++)
                     {
-                        var range=equipment?(Start:9,End:64):reward.Kind=="emblem"?(Start:289,End:344):CharStore.CategoryRange(reward.Item);
+                        var range=equipment?(Start:9,End:64):reward.Kind=="emblem"?(Start:289,End:360):CharStore.CategoryRange(reward.Item);
                         if(CharStore.IsRune(reward.Item)||CharStore.IsTalisman(reward.Item))throw new InvalidDataException("Unsupported gift reward container");
                         var used=inventory.Select(i=>i.Slot).ToHashSet();
                         int last=largePack||IsJar(source.ItemId)
