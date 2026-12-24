@@ -27,6 +27,11 @@ internal sealed class AdventureCampaign
         return index>(region-1)*Size && index<=region*Size && index<=(difficulty==0?Normal:Hard)+1;
     }
 
+    // Region 01..08 [limit] sections in aradadventure/region/*.rgn.
+    internal bool BladeDaily(int region,int dungeon,int difficulty) =>
+        difficulty==2 && dungeon is >=20001 and <=20032 &&
+        region==(dungeon-20001)/4+1 && Normal>=(region-1)*Size;
+
     internal bool Advance(AdventureRun run)
     {
         if(!Allows(run.Region,run.Dungeon,run.Difficulty))return false;
@@ -65,12 +70,13 @@ internal sealed record AdventureRun(string Account,int Actor,int Region,int Dung
 
 public sealed partial class CharStore
 {
-    internal AdventureRun BeginAdventure(CharRow actor,byte[] request)
+    internal AdventureRun BeginAdventure(CharRow actor,byte[] request,bool allowBladeDaily=false)
     {
         if(request.Length!=68)return null;
         int region=ToInt32(request,0),dungeon=ToInt32(request,4),difficulty=ToInt32(request,12);
         var data=AdventureSnapshot(actor.AccountId);
-        if(!data.Campaign.Allows(region,dungeon,difficulty))return null;
+        if(!data.Campaign.Allows(region,dungeon,difficulty) &&
+            !(allowBladeDaily && data.Campaign.BladeDaily(region,dungeon,difficulty)))return null;
         var owned=ListCharacters(actor.AccountId).Where(c=>c.AccountId==actor.AccountId && ConquestBook.CanList(c))
             .Select(c=>c.Id).ToHashSet();
         if(!AdventureRun.Team(request,data,owned))return null;
@@ -95,6 +101,16 @@ public sealed partial class CharStore
 
 public sealed partial class GameServer
 {
+    private bool BladeDailyEligible(GameSession s,int dungeon,out CharStore.BladeSongState state)
+    {
+        state=null;
+        if(dungeon is <20001 or >20032 || s.Selected?.Level!=100 || !BladeTownGuideEnabled(s) || !BladeTraveller(s))return false;
+        state=_store.GetBladeSong(s.Account);
+        var j=state.Journal;
+        return state.CharId==s.Selected.Id && (j.AdventureDay!=CharStore.FatigueDay(DateTimeOffset.UtcNow) ||
+              (j.AdventureDailyClears & (1u<<(dungeon-20001)))==0);
+    }
+
     private async Task HandleAdventureBattleAsync(Stream stream,GameSession s,ushort op,byte[] body)
     {
         var actor=s.Selected;
@@ -106,7 +122,9 @@ public sealed partial class GameServer
             if(string.IsNullOrEmpty(_store.GetAdventureGroup(s.Account))){await Reject("group");return;}
             if(op==1793){
                 if(s.Phase!="Town" || s.AdventureBattle!=null){await Reject("busy");return;}
-                var battle=_store.BeginAdventure(actor,body);
+                bool daily=id is >=20001 and <=20032;
+                if(daily && !BladeDailyEligible(s,id,out _)){await Reject("daily");return;}
+                var battle=_store.BeginAdventure(actor,body,daily);
                 if(battle==null){
                     _log.Write($"adventure-start invalid char={actor.Id} fields={Convert.ToHexString(body.AsSpan(0,Math.Min(68,body.Length)))}");
                     await Reject("stage-or-team");return;
@@ -124,6 +142,24 @@ public sealed partial class GameServer
                 return;
             }
             if(run==null){await Reject("no-start");return;}
+            if(run.Dungeon is >=20001 and <=20032)
+            {
+                s.AdventureBattle=null;
+                if(value is <0 or >2 || run.Actor!=actor.Id || run.Account!=s.Account || s.Phase!="Town"
+                   || !BladeDailyEligible(s,run.Dungeon,out var state)){await Reject("daily-result");return;}
+                if(value==1){
+                    var j=state.Journal;
+                    string day=CharStore.FatigueDay(DateTimeOffset.UtcNow);
+                    if(j.AdventureDay!=day){j.AdventureDay=day;j.AdventureDailyClears=0;}
+                    j.AdventureDailyClears|=1u<<(run.Dungeon-20001);
+                    Blade2021.Road(j,1);
+                    RefreshBladeSongProgress(state,actor);
+                    if(!_store.SaveBladeSong(state)){await Reject("daily-conflict");return;}
+                }
+                await SendAsync(stream,s,1,op,run.Summary(0,value==1),"blade-daily-result");
+                if(value==1)await SendBladeSongInfoAsync(stream,s,state,refreshRoad:true);
+                return;
+            }
             var result=_store.FinishAdventure(actor,run,value);
             if(result.Ledger==null){await Reject("result");return;}
             s.AdventureBattle=null;

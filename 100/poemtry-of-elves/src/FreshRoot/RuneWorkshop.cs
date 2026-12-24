@@ -103,8 +103,7 @@ public sealed partial class GameServer
         {
             ushort socket=BitConverter.ToUInt16(body,0);
             Wire.PutU16(ack,socket);
-            var equipped=CharStore.GetWornTalismans(saved).FirstOrDefault(x=>x.Slot==34+(socket-320)/3);
-            if(equipped!=null)await SendAsync(stream,s,0,14,TalismanWorn14(equipped),"rune-remove14");
+            await SendAsync(stream,s,0,14,TalismanWorn14All(saved),"rune-remove14");
         }
         else
         {

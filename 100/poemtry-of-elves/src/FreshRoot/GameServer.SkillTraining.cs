@@ -27,7 +27,7 @@ public sealed partial class GameServer
         if((tree!=0&&tree!=1&&tree!=255)||count<1||(body.Length!=3+4*count&&body.Length!=7+4*count)){await Fail("tree/length");return;}
         if(!IsDuelChannel(s)&&CharStore.IsSkillTreeExpanded(row)&&tree!=CharStore.GetActiveSkillTree(row)){await Fail("tree/stale");return;}
         int mode=body[2+4*count];if(mode!=0&&mode!=1&&mode!=3){await Fail("mode");return;}
-        bool duel=IsDuelChannel(s);var skills=duel?CharStore.GetDuelSkills(row):CharStore.GetSkills(row);var planned=new Dictionary<int,(int Level,int Slot)>(skills);
+        bool duel=IsDuelChannel(s);int nonDuelLearningLevel=duel?0:_store.SkillLearningLevel(row,DateTimeOffset.UtcNow.ToUnixTimeSeconds());var skills=duel?CharStore.GetDuelSkills(row):CharStore.GetSkills(row);var planned=new Dictionary<int,(int Level,int Slot)>(skills);
         bool autoAllocation=mode==1&&body.Length==7+4*count;
         var changed=new List<(int Slot,int Skill,int Level)>();var used=skills.Values.Select(v=>v.Slot).ToHashSet();
         long spDelta=0;int tpDelta=0;var seen=new HashSet<int>();
@@ -35,9 +35,9 @@ public sealed partial class GameServer
         byte grow = CharStore.GetGrowType(row);
         int formOverride = duel ? DuelSkillRules.FormOverrideSkill(row.Job, grow) : 0;
         var floors=SkillBranches.Initial(grow,row.Level,row.Job,duel).ToDictionary(v=>v[0],v=>v[1]);
-        if (!duel) foreach (var floor in AwakeningFreeSkills.Floors(row)) floors[floor.Key] = Math.Max(floors.GetValueOrDefault(floor.Key), floor.Value);
+        if (!duel) foreach (var floor in AwakeningFreeSkills.Floors(row, nonDuelLearningLevel)) floors[floor.Key] = Math.Max(floors.GetValueOrDefault(floor.Key), floor.Value);
         var legacyFreeRanks = duel ? CharStore.DuelLegacyFreeRanks(row, skills) : null;
-        int? learningLevel = duel ? DuelSkillRules.LearningLevel : null;
+        int? learningLevel = duel ? DuelSkillRules.LearningLevel : nonDuelLearningLevel;
         bool questDiscount = CharStore.GetCompletedQuests(row).Contains(SkillQuestDiscounts.QuestId);
         for(int i=0;i<count;i++) {
             int at=2+4*i,id=body[at]|body[at+1]<<8,refund=body[at+2],n=body[at+3];

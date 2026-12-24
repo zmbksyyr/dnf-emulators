@@ -22,7 +22,8 @@ public sealed partial class CharStore
         490706432 => 10,
         490706433 => 30,
         490025830 => 30, // 成长加速作战 抗疲劳秘药 (30点)
-        490709073 => 50,
+        490709073 or 490709305 => 50,
+        490709304 => 30,
         _ => 0
     };
 
@@ -40,6 +41,11 @@ public sealed partial class CharStore
         int fatigue = GetFatigue(row);
         // PVF 要求当前疲劳严格低于 146 / 126 / 106，且不能超出角色上限。
         if (fatigue + amount >= 156 || fatigue + amount > GetFatigueLimit(row)) return null;
+        if(itemId is 490709304 or 490709305){
+            var st=GetSeason(row.AccountId);st.Reset(DateTimeOffset.UtcNow);
+            if(!st.Take($"d/pass21/potion/{row.Id}/{itemId}"))return null;
+            return CommitSeasonState(row,st,row with{StateJson=WithFatigue(state,fatigue+amount)},0);
+        }
         return CommitCharacterState(row, WithFatigue(state, fatigue + amount));
     }
 }

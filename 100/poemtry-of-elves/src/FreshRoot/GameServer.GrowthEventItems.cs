@@ -68,6 +68,8 @@ public sealed partial class GameServer
     private async Task ProjectLevelUpTicketAsync(Stream stream, GameSession s)
     {
         if (s.Selected == null) return;
+        var autoRow = _store.RestoreAutomaticAwakening(s.Selected, DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+        if (autoRow != null && !ReferenceEquals(autoRow, s.Selected)) ApplyTicketRow(s, autoRow);
         int level = s.Selected.Level;
         await SendAsync(stream, s, 0, 37, Packets.ExpBody((byte)level, CharStore.GetExp(s.Selected), (ushort)AvailableSp(s, level), (ushort)AvailableTp(s)), "use507-level-exp37");
         await SendAsync(stream, s, 0, 2, UserInfo637For(s, 2), "use507-level-state2");

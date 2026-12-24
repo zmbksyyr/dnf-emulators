@@ -12,7 +12,7 @@ namespace FreshRoot;
 internal static class MythConversion
 {
     internal const uint Box=490023507, Ticket=490023508, TreeTicket=490025670;
-    internal static bool Supports(long item) => item is Ticket or TreeTicket;
+    internal static bool Supports(long item) => item is Ticket or TreeTicket or 490022807;
     private static readonly uint[] Cloth =
     [
         100050897,100050898,100050899,100050912,100050900,100050901,

@@ -6,6 +6,8 @@ using System.Text.Json.Nodes;
 using static System.BitConverter;
 using System.Text;
 Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+if(args.Contains("--blade21"))
+    AppContext.SetData("FreshRoot.Blade2021Rules",Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,"../../../../../src/FreshRoot/blade2021.json")));
 var root = Directory.CreateTempSubdirectory("SeasonChecks-").FullName;
 Console.WriteLine("Sandbox " + root);
 var channel = Path.GetFullPath("channel_info.etc");
@@ -42,6 +44,7 @@ CharRow[] rows = [
  new(24,"towerE",0,"测塔戊",100,11,Init(11,100,53)),
  new(7,"retired",0,"历史残留",100,11,Init(11,100,53))
 ];
+if(args.Contains("--blade21")) rows[1]=new(2,"elite",1,"剑帝重登",100,11,Init(11,100,52,6413,12313,6420,6421,6422,6423,8891));
 var historical=JsonNode.Parse(rows[^1].StateJson);
 historical["accepted_quests"]=new JsonArray(8746,20501,8885);
 rows[^1]=rows[^1] with{StateJson=historical.ToJsonString()};
@@ -65,7 +68,7 @@ void Pass(string message) => Console.WriteLine($"PASS {tests} {message}");
     var bell = new ActivityControl(Path.Combine(root, "bell"));
     ushort[] Visible()
     {
-        var packet = bell.VisibilityPacket();
+        var packet = bell.VisibilityPacket(rows[0]);
         int count = ToUInt16(packet, 0);
         Check(packet.Length == 3 + count * 15 && packet[^1] == 0, "N108 row layout");
         return Enumerable.Range(0, count).Select(i => ToUInt16(packet, 2 + i * 15)).ToArray();
@@ -78,7 +81,15 @@ void Pass(string message) => Console.WriteLine($"PASS {tests} {message}");
         new(4171,"命运抉择",true), new(62003,"黎明之光",true)
     };
     bell.Update(0,true,entries);
-    var ids = Visible();
+    var ids = Visible(); Check(ids.Contains((ushort)2631),"neo native event");
+    foreach(var (who,eligible) in new (CharRow,bool)[]{
+        (null,false),(rows[0] with {Level=1},false),(rows[0] with {Level=94},false),
+        (rows[0] with {Level=95},true),(rows[0],true),(rows[2],false),
+        (rows[0] with {StateJson=Init(11,100,4)},false)}){
+        var actual=bell.VisibilityPacket(who);
+        var native=Enumerable.Range(0,ToUInt16(actual,0)).Select(i=>ToUInt16(actual,2+i*15));
+        Check(native.SequenceEqual(ids.Where(x=>eligible||x!=2603)),"login popup eligibility without affecting growth");
+    }
     Check(new ushort[]{368,851,4171}.All(id => ids.Count(x=>x==id)==1)
         && ids.All(id=>id<62000), "V34 native events and deduplication");
     ushort[] buttons = [2500,2622,2585,143,4170,2598,374,2603];
@@ -86,12 +97,12 @@ void Pass(string message) => Console.WriteLine($"PASS {tests} {message}");
     foreach(var entry in entries) Check(bell.Active(entry.Id), $"Gameplay still active {entry.Name}");
     bell.Update(1,true,[entries[0] with {Enabled=false},entries[1] with {EndUtc=DateTimeOffset.UtcNow.AddDays(-1)},
         entries[2] with {StartUtc=DateTimeOffset.UtcNow.AddDays(1)}]);
-    Check(Visible().SequenceEqual(ids.Where(id=>id is not (2500 or 2585 or 2622))) && !bell.Active(62005) && !bell.Active(62006)
+    Check(Visible().SequenceEqual(ids.Where(id=>id is not (2500 or 2631 or 2585 or 2622))) && !bell.Active(62005) && !bell.Active(62006)
         && !bell.Active(62007) && bell.Active(62010), "V34 bell schedule");
     for(int i=0;i<buttons.Length;i++)
     {
         bell.Update(bell.Read().Revision,true,entries.Select((entry,k)=>entry with {Enabled=k!=i}).ToArray());
-        Check(Visible().SequenceEqual(ids.Where(id=>id!=buttons[i])), $"Independent bell switch {entries[i].Name}");
+        Check(Visible().SequenceEqual(ids.Where(id=>id!=buttons[i] && !(i==0 && id==2631))), $"Independent bell switch {entries[i].Name}");
     }
     bell.Update(bell.Read().Revision,false,entries);
     Check(Visible().SequenceEqual(baseline), "V34 bell master switch preserves permanent events");
@@ -118,6 +129,105 @@ void Give(long id, int count)
     var row = db.AddInventoryItem(s.Account, s.Selected.Id, id, count).Row;
     Check(row != null, "grant " + id); s.Selected = row;
 }
+if(args.Contains("--summer21")){
+ var timed=activities.Read();
+ activities.Update(timed.Revision,true,[..timed.Events,new(426,"希曼",true),new(802,"通行券",true)]);
+ s=Player(1);s.Town=39;s.Area=0;
+ await Op(681,Words(802,1,0));
+ Check(db.GetSeason(s.Account).BladePass.Character==1,"bind");
+ await Op(681,Words(802,1,1));
+ Check(db.GetSeason(s.Account).BladePass.Character==1,"no rebind");
+ var st=db.GetSeason(s.Account);var pass21=st.BladePass;
+ Check(pass21.Packet(0,s.Selected).Length==357,"status");
+ Check(!pass21.Matches(rows[1]),"wrong char");
+ var utc=DateTimeOffset.UtcNow;
+ pass21.Record(s.Selected,utc,BladePass2021.Fact.RankS,2);
+ pass21.Record(s.Selected,utc,BladePass2021.Fact.GoldCard,3);
+ pass21.Record(s.Selected,utc,BladePass2021.Fact.Fatigue,10);
+ Check(pass21.Experience==1000,"daily weekly");
+ foreach(var act in new[]{BladePass2021.Fact.RankS,BladePass2021.Fact.GoldCard,BladePass2021.Fact.Fatigue})await (Task)typeof(GameServer).GetMethod("Pass21Fact",flags).Invoke(server,[s.Stream,s,act,10,false]);
+ s.Selected=db.FindCharacter(1);
+ await Op(680,Words(802,0,0));Check(db.GetSeason("elite").BladePass.Outbox.Count==0&&db.GetSeason("elite").BladePass.Receipts.SetEquals(["bladepass21/free/1"]),"free mail only");
+ await Op(680,Words(802,0,0));Check(db.GetSeason("elite").BladePass.Receipts.Count==1,"no duplicate");
+ Give(Stella21.Note,300);
+ await Op(21,[..Words(490022824,1,100000390,100000827),0]);
+ Check(Count(Stella21.Note)==100&&Count(490022824)==1,"shop debit");
+ async Task Unpack21(int id){
+ var index=CharStore.GetInventory(s.Selected).First(x=>x.ItemId==id).Slot;
+ await Op(160,[..GetBytes((ushort)index),..Words(1)]);}
+ await Unpack21(490022824);Check(Count(Stella21.Gold)==120&&Count(Stella21.Note)==100,"no double cost");
+ Give(Stella21.Note,300);
+ await Op(21,[..Words(490022824,1,100000390,100000827),0]);
+ Check(Count(Stella21.Note)==400,"weekly cap");
+ Give(Stella21.Box,1);await Unpack21(Stella21.Box);Check(Count(Stella21.Note)==500,"100 notes");
+ await Op(21,[..Words(490022822,4,100000390,100000827),0]);
+ Check(Count(Stella21.Note)==500,"daily cap");
+ await Op(21,[..Words(490022822,3,100000390,100000827),0]);
+ Check(Count(Stella21.Note)==470,"daily buy");
+ Check(!Stella21.Eligible(rows[0] with{Level=16},100000151)&&Stella21.Eligible(rows[0],100000151),"gate");
+ var next21=db.GetSeason(s.Account);next21.BladePass.Experience=24000;next21.BladePass.Premium=true;
+ Check(next21.BladePass.Claim(s.Selected,0,0,next21)==39&&next21.BladePass.Claim(s.Selected,1,0,next21)==40&&next21.BladePass.Claim(s.Selected,0,0,next21)==0,"all 80");
+ Check(new CharStore(cfg,log,root).GetSeason("elite").BladePass.Receipts.Count==1,"durable");
+ await Op(707,Words(100000827));
+ Check(db.GetSeason("elite").Counts.ContainsKey("d/stella21/buff/1"),"buff");
+ Check(db.GetNpcShopPurchaseCounts(s.Selected,100000827,utc).Count==2,"shop count");
+ await Op(681,Words(426,0));
+ Check(db.GetSeason("elite").Counts["d/stella21/buff/1"]==1,"buff repeat");
+ Give(BladePass2021.PremiumVoucher,2);
+ ushort voucherSlot=(ushort)CharStore.GetInventory(s.Selected).First(x=>x.ItemId==BladePass2021.PremiumVoucher).Slot;
+ await Op(44,[..GetBytes(voucherSlot),0,0,0,0,0,..Words(BladePass2021.PremiumVoucher,0)]);
+ Check(db.GetSeason("elite").BladePass.Premium&&Count(BladePass2021.PremiumVoucher)==1,"premium voucher");
+ await Op(680,Words(802,1,1));Check(db.GetSeason("elite").BladePass.Receipts.Count==2,"premium claim");
+ await Op(44,[..GetBytes(voucherSlot),0,0,0,0,0,..Words(BladePass2021.PremiumVoucher,0)]);
+ Check(Count(BladePass2021.PremiumVoucher)==1,"no double spend");
+ foreach(var (hour,duration) in new[]{(9,10),(13,10),(19,30),(21,30)}){
+   var start=new DateTimeOffset(2026,12,24,hour,0,0,TimeSpan.FromHours(8));
+   Check(SummerNative.Show(start.AddSeconds(-1))==0&&SummerNative.Show(start.ToUniversalTime())==hour,"show start");
+   Check(SummerNative.Show(start.AddMinutes(duration).AddSeconds(-1))==hour&&SummerNative.Show(start.AddMinutes(duration))==0,"show stop");
+ }
+ var visibility=activities.VisibilityPacket(s.Selected);
+ var shown=Enumerable.Range(0,ToUInt16(visibility,0)).Select(i=>ToUInt16(visibility,2+15*i)).ToArray();
+ Check(new ushort[]{157,426,802}.All(i=>shown.Count(v=>v==i)==1),"show and shop enabled");
+ s.Phase="Dungeon";s.DungeonId=100000151;s.DungeonEnteredAt=utc;s.SettlementPublished=true;
+ Check(SummerNative.Encounter(s.Selected,s.DungeonId,499)&&!SummerNative.Encounter(s.Selected,s.DungeonId,500),"encounter rate");
+ async Task Encounter21(int roll)=>await (Task)typeof(GameServer).GetMethod("StellaResultAsync",flags).Invoke(server,[s.Stream,s,roll]);
+ await Encounter21(10);await Op(297,[1]);
+ var notes=Count(Stella21.Note);
+ await Op(296,Words(SummerNative.Goods,2));Check(Count(Stella21.Note)==notes,"secret batch rejected");
+ await Op(296,Words(SummerNative.Goods,1));Check(Count(Stella21.Note)==notes-10&&Count(SummerNative.Goods)==1,"secret purchase");
+ await Op(21,[..Words(SummerNative.Goods,1,SummerNative.Shop,SummerNative.Npc),0]);
+ Check(Count(Stella21.Note)==notes-10&&Count(SummerNative.Goods)==1,"secret duplicate");
+ s.Phase="Town";s.SettlementPublished=false;s.DungeonId=0;await Unpack21(SummerNative.Goods);
+ Check(Count(Stella21.Gold)==140,"20 gold");
+ s.Phase="Dungeon";s.DungeonId=100000151;s.SettlementPublished=true;
+ await Encounter21(0);
+ s.DungeonEnteredAt=utc.AddSeconds(1);
+ await Op(21,[..Words(SummerNative.Goods,1,SummerNative.Shop,SummerNative.Npc),0]);
+ Check(Count(Stella21.Note)==notes-10,"stale shop rejected");
+ await Encounter21(0);
+ await Op(21,[..Words(SummerNative.Goods,1,SummerNative.Shop,SummerNative.Npc),0]);
+ Check(Count(Stella21.Note)==notes-20&&Count(SummerNative.Goods)==1,"native npc buy");
+ await Op(296,Words(SummerNative.Goods,1));
+ Check(Count(Stella21.Note)==notes-20&&Count(SummerNative.Goods)==1,"no duplicate after npc buy");
+ s.Phase="Town";s.SettlementPublished=false;s.DungeonId=0;
+ s=Player(8);
+ byte[] order21=[0,0,1,0,0,0,0,..GetBytes(SummerNative.Product),0,0,0,0,0,0,0,0];
+ s.Selected=db.SetCera(s.Account,8,25000);
+ await Op(64,order21);Check(db.GetCera(s.Selected)==25000,"cannot buy unbound");
+ await Op(681,Words(802,1,0));Check(db.GetSeason("watcher").BladePass.Character==8,"bind test buyer");
+ s.Selected=db.SetCera(s.Account,8,9899);await Op(64,order21);
+ Check(!db.GetSeason(s.Account).BladePass.Premium&&db.GetCera(s.Selected)==9899,"insufficient points");
+ s.Selected=db.SetCera(s.Account,8,25000);
+ await Op(64,[0,0,2,0,..order21.Skip(4),..order21.Skip(4)]);
+ Check(!db.GetSeason(s.Account).BladePass.Premium&&db.GetCera(s.Selected)==25000,"cannot buy two");
+ await Op(64,order21);Check(db.GetSeason(s.Account).BladePass.Premium&&db.GetCera(s.Selected)==15100,"9900 once");
+ await Op(64,order21);Check(db.GetCera(s.Selected)==15100,"cannot rebuy");
+ var restored=new CharStore(cfg,log,root);
+ Check(restored.GetCera(restored.FindCharacter(8))==15100&&restored.GetSeason(s.Account).BladePass.Premium,"reload point balance and premium");
+ Pass("summer21");return;
+}
+
+
 async Task Enter(uint id, bool expected = true)
 {
     var b = new byte[25]; GetBytes(id).CopyTo(b, 0);
@@ -137,6 +247,24 @@ async Task KillAll()
 {
     var mobs = s.Season?.Monsters ?? Packets.BaseRoomMonsters(s.MapId);
     foreach (var m in mobs) await Op(39, Words(m.Item1, 0, 0, 0));
+}
+bool route21=args.Contains("--blade21");
+void Spawn21()
+{
+    s.GamePort=ChannelTable.Load(channel,log).DirectoryEndpoints.First(e=>e.Def.Type==22).Port;
+    typeof(GameServer).GetMethod("SetChannelEntryTown",flags)!.Invoke(server,[s]);
+    Check(s.Town==38 && s.Area==1 && s.X==450 && s.Y==234,"normal login");
+}
+async Task Move21(uint town,byte area)
+{
+    await Op(36,[..GetBytes(town),area,..GetBytes((ushort)(town==131?805:370)),..GetBytes((ushort)(town==131?190:155)),5]);
+    Check(s.Town==town && s.Area==area,$"target {town}/{area} got {s.Town}/{s.Area}");
+}
+async Task Exit21(uint town)
+{
+    Spawn21();
+    await Op(36,[..GetBytes(133u),0,..GetBytes((ushort)370),..GetBytes((ushort)155),5,..new byte[11]]);
+    Check(s.Town==town && s.Area==0,"warp menu destination "+town);
 }
 async Task Leave()
 {
@@ -170,6 +298,15 @@ async Task BladeClear(uint id)
                 if (r.Id != start.Id) { await Op(45, [r.X, r.Y, .. new byte[62]]); await Op(37, []); }
                 Check(s.MapId == r.Id, "blade move " + id);
                 await KillAll();
+                if(args.Contains("--blade21") && BladeSongDungeons.IsActivityDungeon(id)){
+                    foreach(var drop in s.GroundDrops.Values.Where(d=>!d.Picked&&d.Map==s.MapId).ToArray()){
+                        Check(CharStore.IsKnownEquipment(drop.Item),"activity equipment "+drop.Item);
+                        if(db.GetBladeSong(s.Account).Journal.Counts.GetValueOrDefault(5)==0){
+                            await Op(43,Words((int)drop.Key));await Op(43,Words((int)drop.Key));
+                            Check(db.GetBladeSong(s.Account).Journal.Counts[5]==1,"pickup counted once");
+                        }
+                    }
+                }
             }
             await Clear(); return;
         }
@@ -229,6 +366,12 @@ async Task Finish(uint id)
 
 if(args.Contains("--objectives")){await CheckObjectives();return;}
 foreach (var d in SeasonCatalog.Data.Dungeons) Check(Route(d).Count > 0, "layout " + d.Id);
+// 回归：所有非活动教程路由的副本都必须可进入（7115 曾因房间 53129/53130 未注册而恒被拒）。
+foreach (var route in TutorialCatalog.Routes.Where(r => !r.EventOnly))
+    Check(Packets.IsDungeonSupported(route.Dungeon), "tutorial dungeon " + route.Dungeon + " job " + route.Job);
+foreach (var room in TutorialCatalog.Find(7115)!.Rooms)
+    Check(Packets.IsMapDataReady(room.Id), "tutorial 7115 room " + room.Id);
+Pass("all tutorial dungeons enterable");
 foreach (var d in BladeSongDungeons.Layouts.Value)
 {
     foreach (var r in d.Rooms) Check(Packets.RoomAt(d.Id, r.X, r.Y).MapId == r.Id, "coord " + d.Id + " " + r.Id);
@@ -237,6 +380,30 @@ foreach (var d in BladeSongDungeons.Layouts.Value)
 Pass("163 blade layouts and 53 event mazes");
 var name = Encoding.GetEncoding(54936).GetBytes("刃影模拟");
 db.EnsureAccount("blade");
+if(args.Contains("--group-name")){
+    byte[] Wrapped(string n){
+        var bytes=Encoding.GetEncoding(54936).GetBytes(n);
+        return [..GetBytes(bytes.Length),..bytes];
+    }
+    await Op(684,Wrapped("云栖"));
+    Check(string.IsNullOrEmpty(db.GetAdventureGroup("blade")) && string.IsNullOrEmpty(s.AdventureGroup),"no group from C684");
+    await Op(1436,Wrapped("测试团"));await Op(1430,Wrapped("测试团"));
+    await Op(684,Wrapped("云栖"));
+    Check(s.PendingAdventureName is { Confirmed:true, Name:"测试团" },"C684 preserves pending group");
+    await Op(5,[11,..Wrapped("云栖"),0,0,255,0,5,0,0,0]);
+    Check(s.Roster.Count==1,"created first");
+    await Op(4,[0,0,0,0]);
+    Check(db.GetAdventureGroup("blade")=="测试团","first group confirmed on selection");
+    s=new GameSession{Account="blade",Phase="CharacterList",GamePort=20012,Authed=true,Stream=new MemoryStream(),Roster=db.ListCharacters("blade")};
+    foreach(string n in new[]{"对照","关羽","云栖","abc"}){
+        await Op(684,Wrapped(n));
+        Check(db.GetAdventureGroup("blade")=="测试团" && s.AdventureGroup!=n,"existing group "+n);
+    }
+    await Op(684,[1,0]);await Op(684,[255,255,255,255]);
+    await Op(5,[11,..Wrapped("对照"),0,0,255,0,5,0,0,0]);
+    Check(s.Roster.Count==2 && db.GetAdventureGroup("blade")=="测试团","second creation preserves group");
+    Pass("C684 / C5 / C1436 / C1430 / C4 group isolation");return;
+}
 await Op(5, [11, .. GetBytes(name.Length), .. name, 0, 0, 255, 0, 5, 0, 0, 0]);
 Check(s.Roster.Count == 1 && s.NewBladeCandidateId == s.Roster[0].Id && s.Roster[0].Level == 1, "create");
 await Op(681, Words(368, 1, s.NewBladeCandidateId, 0));
@@ -244,22 +411,172 @@ Check(db.GetBladeSong("blade").CharId == s.NewBladeCandidateId, "create acknowle
 await Op(681, Words(368, 1, 0, 0));
 var chosen = db.GetBladeSong("blade");
 Check(chosen.CharId > 0 && chosen.InitialLevel == 1, "register");
-s = Player(chosen.CharId); Check(TutorialCatalog.For(s.Selected).Dungeon == 100002457, "tutorial route"); await Enter(100002457); await Leave();
+if(route21 && args.Contains("--rooms")){
+    var rosterMethod=typeof(GameServer).GetMethod("BladeSongRosterBody",flags)!;
+    var packet=(byte[])rosterMethod.Invoke(server,[s])!;
+    Check(packet[1]==1&&ToUInt16(packet,6)==1,"level one binding");
+    s=Player(1);await Op(681,Words(368,1,0,0));await Op(681,Words(851,0,16));
+    Spawn21();
+    async Task DoorMove(uint t,byte area,ushort x,ushort y){
+        await Op(36,[..GetBytes(t),area,..GetBytes(x),..GetBytes(y),5,..new byte[11]]);
+        Check((s.Town,s.Area)==(t,area),"door landing");
+    }
+    await DoorMove(39,0,582,177);await DoorMove(38,1,433,311);
+    async Task RepeatGate(){
+        await DoorMove(133,0,370,155);
+        await DoorMove(38,1,433,311);
+        var before=new FileInfo(log.Path).Length;
+        await Op(1418,[]);
+        using var file=File.Open(log.Path,FileMode.Open,FileAccess.Read,FileShare.ReadWrite);
+        file.Position=before;
+        Check(new StreamReader(file).ReadToEnd().Contains("village=39"),"bottom must preserve previous village");
+        await DoorMove(39,0,582,177);await DoorMove(38,1,433,311);
+    }
+    for(int visit=0;visit<10;visit++)await RepeatGate();
+    Pass("10 right portal visits to 133, bottom exits to 39, same session");
+    // Separate explicit room access from the native return gate.
+    await DoorMove(133,0,370,155);
+        await DoorMove(133,1,433,311);
+        await Op(1418,[]);
+        Check((s.Town,s.Area,s.X,s.Y)==(133u,0u,370,155),"private room bottom to Nameless Town");
+        await DoorMove(133,1,433,311);
+        await Op(36,[..GetBytes(132u),0,..GetBytes((ushort)370),..GetBytes((ushort)155),5,..new byte[11]]);
+        Check((s.Town,s.Area)==(133,0),"shared room local exit");
+        await RoomCmd("/普通房间");
+        Check((s.Town,s.Area)==(38,1),"return to normal room");
+    async Task RoomCmd(string cmd){
+        var b=Encoding.GetEncoding(54936).GetBytes(cmd);
+        await Op(17,[3,0,0,0,0,0,0,..GetBytes(b.Length),..b]);
+    }
+    Spawn21();
+    var journalBefore=JsonSerializer.Serialize(db.GetBladeSong("elite").Journal);
+    for(int i=0;i<3;i++){
+        await RoomCmd("/刃影房间");Check(s.Town==132&&s.Area==1,"enter room");
+        if(i==1){await Op(1418,[]);Check(s.Town==133&&s.Area==0,"town via room");}
+        await RoomCmd("/普通房间");Check(s.Town==38&&s.Area==1,"leave room");
+    }
+    var normalStart=new FileInfo(log.Path).Length;
+    await Op(1418,[]);
+    using(var logFile=File.Open(log.Path,FileMode.Open,FileAccess.Read,FileShare.ReadWrite)){
+        logFile.Position=normalStart;
+        Check(new StreamReader(logFile).ReadToEnd().Contains("village=39"),"explicit normal exit");
+    }
+    await DoorMove(39,0,582,177);await DoorMove(38,1,433,311);await RepeatGate();
+    Check(journalBefore==JsonSerializer.Serialize(db.GetBladeSong("elite").Journal),"travel preserved journal");
+    var replay=db.GetBladeSong("elite");replay.Journal.Experiences=1;replay.Journal.ExperienceStarted=2;
+    Check(db.SaveBladeSong(replay),"prepare completed card");
+    await Op(681,Words(368,3,0,1));
+    Check(s.Town==132&&s.Area==1&&db.GetBladeSong("elite").Journal.ExperienceStarted==2,"revisit completed card");
+    await RoomCmd("/普通房间");s.PartyId=11;await RoomCmd("/刃影房间");Check(s.Town==38,"party denied");
+    s=Player(2);Spawn21();await RoomCmd("/刃影房间");Check(s.Town==38,"unbound denied");
+    await Op(36,[..GetBytes(133u),0,..GetBytes((ushort)370),..GetBytes((ushort)155),5,..new byte[11]]);
+    Check((s.Town,s.Area)==(38,1),"unbound portal denied");
+    var reconcile=typeof(GameServer).GetMethod("ReconcileBladeIntro",flags)!;
+    List<uint> introCheck=[3145,649];
+    reconcile.Invoke(server,[s,introCheck]);Check(introCheck.SequenceEqual(new uint[]{3145,649}),"ordinary");
+    s=Player(1);reconcile.Invoke(server,[s,introCheck]);Check(introCheck.Contains(3145u),"cap");
+    s=Player(chosen.CharId);s.Selected=db.SetTutorialFinished(s.Account,s.Selected.Id);
+    reconcile.Invoke(server,[s,introCheck]);reconcile.Invoke(server,[s,introCheck]);
+    Check(introCheck.SequenceEqual(new uint[]{649,12450}),"bound intro once");
+    introCheck=[12451];reconcile.Invoke(server,[s,introCheck]);Check(introCheck.SequenceEqual(new uint[]{12451}),"later quest");
+    Spawn21();await Op(1418,[]);Check(s.Town==38 && s.Area==0,"new blade normal bottom fallback");
+    await Exit21(130);
+    Pass("room travel, eligibility, completed card and new blade registration");return;
+}
+if(route21){
+    s=Player(5);Spawn21();await Op(1418,[]);Check(s.Town==38 && s.Area==0,"unbound exit");
+    s.Town=130;await Move21(130,2);await Enter(100002458);await Leave();
+    Check(s.Town==130 && s.Area==2,"ordinary class story");
+    await Enter(400001401,false);
+    s=Player(2);Spawn21();await Op(1418,[]);Check(s.Town==38,"ordinary exit");
+    await Op(36,[130,0,0,0,0,1,0,1,0,5]);Check(s.Town==38,"unbound");
+}
+s = Player(chosen.CharId); if(route21)Spawn21(); Check(TutorialCatalog.For(s.Selected).Dungeon == 100002457, "tutorial route"); await Enter(100002457); await Leave();
+if(route21){
+    Check((s.Town,s.Area,s.X,s.Y)==(130u,0u,1234,316),$"tutorial {s.Town}/{s.Area} {s.X}/{s.Y}");
+    await Exit21(130);
+    await Move21(130,2);
+    Check(s.AcceptedQuests.Remove(12450u),"intro assigned on tutorial exit");
+    await Enter(100002458,false);
+    s.AcceptedQuests.Add(12450u);
+    await Move21(130,0);
+    await Op(36,[132,0,0,0,0,1,0,1,0,5]);Check(s.Town==130,"early move");
+}
 Check(BladeSongRestrictions.IsRestricted(s.Selected), "marked");
 await Op(681, Words(851, 0, 16));
+if(args.Contains("--blade21")){
+    var sword21=Player(2);
+    var relog21=typeof(GameServer).GetMethod("ReconcileTicketProjectionAsync",flags)!;
+    Check(CharStore.GetGrowType(sword21.Selected)==52,"sword fixture");
+    for(int repeat21=0;repeat21<2;repeat21++){
+        sword21=Player(2);
+        await (Task)relog21.Invoke(server,[sword21.Stream,sword21,(ushort)1715])!;
+        Check(sword21.TicketProjectionCharacter==2&&CharStore.GetGrowType(sword21.Selected)==52,"relog state");
+    }
+    Check((bool)typeof(CharStore).GetMethod("HasNeo",flags)!.Invoke(db,[sword21.Selected])!,"completed quest 8891");
+    Console.WriteLine("PASS sword replay x2");
+    var ct21=ChannelTable.Load(channel,log);
+    var neo21=ct21.DirectoryEndpoints.Single(v=>v.Def.Type==79);
+    Check(ct21.GroupOrder.Contains(neo21.Def.Group)&&ct21.ScriptText.Contains("100000739")&&ct21.ScriptText.Contains("[neo_dimension]"),"neo listed");
+    var probe21=new GameSession{ GamePort=neo21.Port };
+    typeof(GameServer).GetMethod("SetChannelEntryTown",flags)!.Invoke(server,[probe21]);
+    Check(probe21.Town==138&&probe21.Area==0,"neo spawn");
+    var tiger21=new CharStore.SeasonState();
+    var jf=new BladeJournal();
+    var fest=typeof(GameServer).Assembly.GetType("FreshRoot.Festival")!;
+    int TP(int i)=>(int)fest.GetMethod("TigerProgress",BindingFlags.Static|BindingFlags.NonPublic)!.Invoke(null,[tiger21,i])!;
+    foreach(var key21 in new[]{"disjoint","event-clears","upgrades"})tiger21.Counts["fest/"+key21]=200;
+    Check(TP(2)==0&&TP(5)==0&&TP(8)==0,"unrelated progress");
+    jf.Counts[20]=15;jf.Counts[2]=160;jf.Level=7;
+    fest.GetMethod("SyncTigerBlade",BindingFlags.Static|BindingFlags.NonPublic)!.Invoke(null,[tiger21,jf]);
+    Check(TP(2)==15&&TP(5)==160&&TP(8)==1,"blade stamp targets");
+    Console.WriteLine($"PASS Neo group={neo21.Def.Group} port={neo21.Port} town=138 and Tiger 15/160/7");
+    var log21=db.GetBladeSong("blade");
+    Check(log21.Journal.Counts[1]==1,"new login");
+    await Op(680,Words(851,1));
+    Check(Count(490022512)==0,"first chapter needs three logins");
+    log21.Journal.Counts[1]=3;
+    Check(db.SaveBladeSong(log21),"third login fixture");
+    await Op(680,Words(851,1));
+    Check(Count(490022512)==80,"first chapter plus half-level milestone");
+    await Op(681,Words(851,0,16));
+    Check(Count(490022512)==80,"no duplicate");
+    await Op(680,Words(851,33));Check(Count(490022753)==0,"early myth denied");
+    await Op(680,Words(851,7));await Op(680,Words(851,7));
+    Check(Count(490022512)==80,"half reward once");
+    Check(!log21.Mission(1).Claimed,"legacy isolated");
+}else{
 Check(db.GetBladeSong("blade").Mission(1).Progress == 1, "login");
 await Op(680, Words(851, 1)); await Op(680, Words(851, 1));
 Check(db.GetBladeSong("blade").Mission(1).Claimed, "daily reward");
+}
 await Enter(400001401, false);
 Pass("create branch 5, register, login and duplicate claim");
 for (uint quest = 12450; quest <= 12461; quest++)
 {
+    if(route21){
+        if(quest==12455){s=Player(s.Selected.Id);await Exit21(131);}
+        await Move21(quest<12455?130u:131u,(byte)(quest==12451?0:2));
+    }
     await Accept(quest);
     await Op(34, Quest(34, quest));
     Check(!CharStore.GetCompletedQuests(s.Selected).Contains(quest), "premature quest");
+    if(route21 && quest==12454){
+        await Enter(100002461);await Leave();Check(s.Town==130 && s.Area==2,"abandon scenario");
+    }
     if (quest == 12451) await Op(33, Quest(33, quest));
     else await BladeClear(quest == 12450 ? 100002458 : 100002459 + quest - 12452);
     await Finish(quest);
+    if(route21 && quest==12454)Check(s.Town==131&&s.Area==2,"story 131");
+    if(route21 && quest==12461)Check(s.Town==132&&s.Area==1,"story 132");
+}
+if(route21){
+    await Op(1418,[]);Check(s.Town==132&&s.Area==0,"local exit");
+    s=Player(s.Selected.Id);await Exit21(132);
+    await Move21(132,2);
+    int f21=CharStore.GetFatigue(s.Selected);
+    await Enter(400001451,false);
+    Check(CharStore.GetFatigue(s.Selected)==f21,"wrong gate");
 }
 Check(s.Selected.Level >= 17, "level 17");
 await Op(680, Words(368, 1)); await Op(680, Words(368, 1));
@@ -268,8 +585,116 @@ for (uint quest = 12443; quest <= 12446; quest++)
 {
     await Accept(quest);
     if (quest == 12446) await Op(33, Quest(33, quest));
-    else await BladeClear(400001401 + (quest - 12443) * 50);
+    else {if(route21)await Move21(132,(byte)(quest-12443+2));await BladeClear(400001401 + (quest - 12443) * 50);}
     await Finish(quest);
+}
+if(args.Contains("--blade21")){
+    var j21=db.GetBladeSong("blade");
+    Console.WriteLine(JsonSerializer.Serialize(j21.Journal));
+    Check(j21.Journal.Counts.GetValueOrDefault(2)==3,"three regional clears");
+    Check(j21.Journal.Counts.GetValueOrDefault(4)>0,"kill counters");
+    Check(j21.Journal.Counts.GetValueOrDefault(3)>=3,"boss counters");
+    Check(j21.Journal.Counts[1]==3,"same day does not advance the three-login fixture");
+    Check(j21.Journal.Counts.GetValueOrDefault(5)==1,"gear exists");
+    var gear21=CharStore.GetInventory(s.Selected).First(g=>j21.Journal.Equipment.ContainsKey(g.ItemId));
+    activities.Update(activities.Read().Revision,true,[new ActivityControl.Entry(62006,"虎虎新春",true)]);
+    int bladeChar=s.Selected.Id;
+    (int idx,int item,string key)[] special=[(2,490024928,"fest/tiger-gear-paid"),(5,490024929,"fest/tiger-road-paid"),(8,490024930,"fest/tiger-upgrade-paid")];
+    byte[] Stamp21(int i)=>[..new byte[13],..Words(1),(byte)(i/4),(byte)(i%4)];
+    j21.Journal.Counts[20]=14;j21.Journal.Counts[2]=159;
+    j21.Journal.Level=6;
+    Check(db.SaveBladeSong(j21),"near threshold");
+    foreach(var (idx21,item21,key21) in special){
+        await Op(1949,Stamp21(idx21));
+        Check(!db.GetSeason(s.Account).Counts.ContainsKey(key21)&&Count(item21)==0,"early tiger "+idx21);
+    }
+    var beforeBreak=Count(490022512);
+    await Op(26,[0,255,255,0,0,0,0,1,..GetBytes((ushort)gear21.Slot)]);
+    Check(Count(490022512)==beforeBreak+1 && db.GetBladeSong("blade").Journal.Counts.GetValueOrDefault(20)==15,"gear disassembly");
+    j21=db.GetBladeSong("blade");
+    Check(!j21.Mission(1).Claimed,"legacy still unmodified");
+    await Move21(132,2);
+    await BladeClear(400001401);
+    j21=db.GetBladeSong("blade");
+    Check(j21.Journal.Counts[2]==160,"clear 160");
+    j21.Journal.Counts[1]=29;j21.Journal.Counts[3]=1950;j21.Journal.Counts[4]=24300;
+    Check(db.SaveBladeSong(j21),"before level 7");
+    await Op(681,Words(851,0,16));
+    j21=db.GetBladeSong("blade");
+    Check(j21.Journal.Level==6,"actual level 6");
+    await Op(1949,Stamp21(8));
+    Check(!db.GetSeason(s.Account).Counts.ContainsKey(special[2].key),"reject level 6");
+    j21.Journal.LastDay="20000101";
+    Check(db.SaveBladeSong(j21),"threshold trial");
+    await Op(681,Words(851,0,16));
+    Check(db.GetBladeSong("blade").Journal.Level==7,"train qualified");
+    foreach(var (idx21,item21,key21) in special){
+        await Op(1949,Stamp21(idx21));
+        var earned21=db.GetSeason(s.Account);
+        Check(earned21.Counts.ContainsKey(key21)&&Count(item21)==1,"paid tiger "+idx21);
+        var panel21=Packets.TigerPanel(earned21);
+        Check(panel21[13+idx21*5+idx21/4]==1,"tiger flag "+idx21);
+        s=Player(bladeChar);
+        await Op(1949,Stamp21(idx21));
+        Check(db.GetSeason(s.Account).Revision==earned21.Revision&&Count(item21)==1,"tiger replay "+idx21);
+        Console.WriteLine($"PASS tiger submit {idx21} reward {item21} once");
+    }
+    j21=db.GetBladeSong("blade");
+    for(int k=1;k<=71;k++)j21.Journal.Counts[k]=40500;
+    Check(db.SaveBladeSong(j21),"fixture saved");
+    await Op(681,Words(851,0,16));
+    foreach(int id in new[]{33,38,43,48,33,38,43,48})await Op(680,Words(851,id));
+    Check(Count(490022753)==1&&Count(490022758)==1&&Count(490022754)==6,"7/8/9/10 training prizes, no replay");
+    Check(db.GetBladeSong("blade").Journal.Level==10,"training cap");
+    await Op(680,Words(851,40));Check(!BladeSongRestrictions.Parse(s.Selected).Claimed.Contains("blade21/40/1"),"premature point shop");
+    Check(!BladeSongRestrictions.Parse(s.Selected).Claimed.Contains("blade21/1/1"),"manual chapter not yet sent");
+    for(int chapter=2;chapter<=9;chapter++)await Op(680,Words(851,1));
+    var amount=Count(490022512);
+    await Op(680,Words(851,1));await Op(680,Words(851,1));
+    Check(Count(490022512)==amount+50,"final login reward once");
+    s=Player(1);await Op(681,Words(368,1,0,0));await Op(681,Words(851,0,16));
+    await Op(680,Words(368,1));await Op(680,Words(368,1));
+    Check(BladeSongShopCatalog.LevelRewards.All(r=>Count(r.Items[0].Item)==0),"existing Lv100 participants cannot claim new-character growth boxes");
+    var cap21=db.GetBladeSong("elite");
+    Check(cap21.Journal.Exp==0,"no retroactive level XP");
+    var refresh21=typeof(GameServer).GetMethod("RefreshBladeSongProgress",BindingFlags.Static|BindingFlags.NonPublic);
+    for(int n=0;n<2;n++)refresh21.Invoke(null,[cap21,s.Selected,null,400001401u,0,0]);
+    Check(cap21.Journal.Points==215,"first and repeat points");
+    Check(db.SaveBladeSong(cap21),"road");
+    var ctr=Count(490022737);
+    var scrolls=Count(490022735);
+    foreach(int node in new[]{0,0,1,2})await Op(680,Words(368,3,node));
+    Check(Count(490022737)==ctr+1&&Count(490022735)==scrolls+20,"points prevent overdraw");
+    await Op(681,Words(851,0,16));
+    cap21=db.GetBladeSong("elite");
+    Check(cap21.Journal.Points==15,"persistent balance");
+    for(int k=1;k<=71;k++)cap21.Journal.Counts[k]=40500;
+    Check(db.SaveBladeSong(cap21),"cap goals");await Op(681,Words(851,0,16));await Op(681,Words(851,0,16));
+    Check(Count(400330381)==1&&Count(400330382)==1&&Count(400330383)==1,"three titles once");
+    Check(db.GetBladeSong("elite").Journal.Level==10,"training cap accessible to existing characters");
+    s.GamePort=ChannelTable.Load(channel,log).DirectoryEndpoints.Single(e=>e.Def.Type==79).Port;
+    typeof(GameServer).GetMethod("SetChannelEntryTown",flags)!.Invoke(server,[s]);
+    Check(s.Town==138&&s.Area==0,"bound special spawn");
+    await Enter(400001401,false);
+    Spawn21();await Move21(133,0);
+    await Move21(133,1);
+    await Op(36,[132,0,0,0,0,1,0,1,0,5]);Check(s.Town==133&&s.Area==0,"shared room");
+    if(args.Contains("--all-blade-gates")){
+        int visited=0;var day21=DateTimeOffset.UtcNow;
+        foreach(var l in BladeSongDungeons.Layouts.Value.Where(l=>l.Kind=="activity")){
+            byte gate=(byte)(l.Area+2);
+            await Move21(133,gate);
+            if(CharStore.GetFatigue(s.Selected)<12)
+                s.Selected=db.RefreshDailyFatigue(s.Selected,day21=day21.AddDays(1));
+            await BladeClear(l.Id);
+            Check(s.Town==133&&s.Area==gate,"return "+l.Id);
+            await Move21(133,0);visited++;
+        }
+        Check(visited==150,"150 layouts "+visited);
+        Pass("150 gates, boss clears and returns");
+    }
+    await Move21(38,1);await Move21(133,0);
+    Pass("2021 sandbox: story / area / equipment / chapter / exp / 7-10 prizes / replay / points / titles");return;
 }
 Pass("12 scenario acts and 4 guides, level " + s.Selected.Level);
 s = Player(3); await Enter(400001401, false);
@@ -555,7 +980,7 @@ if (!args.Contains("--fast"))
 
 
 var visitor = typeof(SeasonRun).GetMethod("Visitor", BindingFlags.Static | BindingFlags.NonPublic);
-uint Visit(uint id, int ring, int value) => (uint)visitor.Invoke(null, [id, ring, value]);
+uint Visit(uint id, int ring, int value, bool prionBoosted = false, bool prionPerfect = false) => (uint)visitor.Invoke(null, [id, ring, value, prionBoosted, prionPerfect]);
 Check(Visit(100002511, 0, 165000) == 0 && Visit(100002511, 21, 165000) == 109013261, "good fortune");
 Check(Visit(100002512, 0, 90000) == 0 && Visit(100002512, 31, 90000) != 0, "fortune");
 long Fixed(long bound) => bound == 100000 ? 50000 : bound * 6 / 100;
@@ -576,7 +1001,7 @@ await Leave();
 {
     // Exercise the entry transaction used by C16, including rejected and party entries.
     var charge=typeof(CharStore).GetMethods(BindingFlags.Instance|BindingFlags.NonPublic)
-        .Single(m=>m.Name=="ChargeGuide" && m.GetParameters().Length==6);
+        .Single(m=>m.Name=="ChargeGuide" && m.GetParameters().Length==6 && m.GetParameters()[5].ParameterType==typeof(bool).MakeByRefType());
     (CharRow Row,int Ring,bool Boosted) TryCharge(CharRow row,bool solo){
         object[] values=[row,100000151u,true,solo,0,false];
         var saved=(CharRow)charge.Invoke(db,values);
@@ -876,6 +1301,12 @@ Pass("six sirocco patterns, replay, 12 raid facts, parent delivery");
     int start=File.ReadLines(log.Path).Count();
     await (Task)publish.Invoke(server,[s.Stream,s]);
     var panelLog=File.ReadLines(log.Path).Skip(start).ToArray();
+    var eligibleRow=s.Selected;
+    s.Selected=eligibleRow with {Level=1};
+    int lowStart=File.ReadLines(log.Path).Count();
+    await (Task)publish.Invoke(server,[s.Stream,s]);
+    Check(!File.ReadLines(log.Path).Skip(lowStart).Any(line=>line.Contains("blade-login2093")),"no login panel for low level blade");
+    s.Selected=eligibleRow;
     foreach(var (op,len) in new[]{(1616,26),(2152,89),(2093,1),(1748,40),(2035,373),(1981,950),(2123,25),(538,41)})
         Check(panelLog.Count(x=>x.Contains($"opcode={op} body={len} "))==1,"panel dispatch "+op);
     long revision=db.GetSeason(s.Account).Revision;

@@ -174,13 +174,19 @@ internal static class Festival
         "fest/tiger-rank-paid","fest/tiger-road-paid","fest/tiger-checkin-paid","fest/tiger-weekly-reward",
         "fest/tiger-upgrade-paid","fest/stamp/3","fest/stamp/4","fest/tiger-coin-paid",
         "fest/stamp/5","fest/tiger-extra/1","fest/tiger-extra/2"];
+    internal static void SyncTigerBlade(CharStore.SeasonState st, BladeJournal journal)
+    {
+        st.Counts["fest/tiger-blade-disjoint"]=journal.Counts.GetValueOrDefault(20);
+        st.Counts["fest/tiger-blade-clears"]=journal.Counts.GetValueOrDefault(2);
+        st.Counts["fest/tiger-blade-level"]=journal.Level;
+    }
     internal static int TigerProgress(CharStore.SeasonState st,int i){
         int N(string key)=>st.Counts.GetValueOrDefault("fest/"+key);
         if(st.Counts.ContainsKey(TigerPaid[i]))return TigerGoals[i];
         int n=i switch {
-            0=>N("ready-stamp/0"),1=>N("daily"),2=>N("disjoint"),3=>N("other-weeks"),
-            4=>N("dimension-level")>=21?1:0,5=>N("event-clears"),6=>N("tiger-logins"),7=>N("tiger-weekly"),
-            8=>N("upgrades")>=7?1:0,9=>N("dimension-days"),10=>Level(N("xp"))>=30?1:0,11=>N("tiger-coins"),
+            0=>N("ready-stamp/0"),1=>N("daily"),2=>N(Blade2021.Enabled?"tiger-blade-disjoint":"disjoint"),3=>N("other-weeks"),
+            4=>N("dimension-level")>=21?1:0,5=>N(Blade2021.Enabled?"tiger-blade-clears":"event-clears"),6=>N("tiger-logins"),7=>N("tiger-weekly"),
+            8=>N(Blade2021.Enabled?"tiger-blade-level":"upgrades")>=7?1:0,9=>N("dimension-days"),10=>Level(N("xp"))>=30?1:0,11=>N("tiger-coins"),
             12=>N("proper"),13=>N("tiger-raid"),14=>N("tiger-logins"),_=>0
         };
         return Math.Clamp(n,0,TigerGoals[i]);

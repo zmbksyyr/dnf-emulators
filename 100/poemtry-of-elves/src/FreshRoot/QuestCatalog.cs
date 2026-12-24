@@ -69,10 +69,21 @@ public static partial class QuestCatalog
         }
         if (row != null && row.Level >= 100)
         {
-            if (!list.Contains(12312u)) list.Add(12312u);
-            if (!list.Contains(12422u)) list.Add(12422u);
+            // 12422 完成时客户端会执行 [npc visibility] [clear][hide]，隐藏夏特利/切斯特废墟等地的剧情 NPC
+            // （100000601 欧贝斯等）。正在推进该主线时不能虚拟补完成，否则任务 NPC 消失、任务无法交付。
+            bool story = InExileMainStory(row, list);
+            if (!list.Contains(12312u) && !story) list.Add(12312u);
+            if (!list.Contains(12422u) && !story) list.Add(12422u);
         }
         return list;
+    }
+
+    // 夏特利/流放者山脉/奥兹玛主线(12350-12430)进行中：字符已真正完成 12422 前不虚拟补 12312/12422。
+    private static bool InExileMainStory(CharRow row, List<uint> completed)
+    {
+        if (completed.Contains(12422u)) return false;
+        if (CharStore.GetAcceptedQuests(row).Any(id => id >= 12350u && id <= 12430u)) return true;
+        return completed.Any(id => id is 12353u or 12363u or 12421u);
     }
 
     // Effective accepted quest ids for SENDING to the client.
@@ -184,7 +195,7 @@ public static partial class QuestCatalog
     // Event quests actually implemented by a server system. Every other PVF
     // event quest is an old unopened activity; its client-side reward panel is
     // empty, so keep it out of the quest manual until an event is implemented.
-    private static readonly HashSet<uint> ActiveEventQuests = [8891u,8892u,8893u,SeriaDailyQuest.QuestId, 9758u, 9759u];
+    private static readonly HashSet<uint> ActiveEventQuests = [8884u,8885u,8886u,8891u,8892u,8893u,8895u,8896u,SeriaDailyQuest.QuestId, 9758u, 9759u]; // 8895/8896：成长支援教官/司令部任务（解锁活动NPC进入）
     private static bool IsUnopenedEventQuest(uint id, bool eventPath, bool eventTag, HashSet<uint> accepted)
         => (eventPath || eventTag) && !ActiveEventQuests.Contains(id) && !accepted.Contains(id);
     private static bool IsUnopenedEventQuest(uint id)

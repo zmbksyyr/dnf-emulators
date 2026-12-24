@@ -24,6 +24,10 @@ public sealed partial class GameServer
             await SendAsync(stream,s,1,opcode,Packets.CeraPackageFailed510(4),"gift-open-rejected");
             return;
         }
+        if((plan.Source==Stella21.Box||plan.Source==490022823||Stella21.Items.Any(x=>x.Id==plan.Source))&&
+            (!CurrentPlayer(s)||!Activities.Active(426)||s.Phase!="Town"||plan.Source==490023182&&(!BladeSongOpen()||_store.GetBladeSong(s.Account).CharId!=s.Selected.Id))){
+            await SendAsync(stream,s,1,opcode,Packets.CeraPackageFailed510(4),"stella-box-denied");return;
+        }
         bool fragmentBox=EpicPieceCN.SelectBox(plan.Source);
         if((fragmentBox || GiftCatalog.RestrictedChoiceBox(plan.Source)) && (!CurrentPlayer(s) || s.Phase!="Town" || IsDuelChannel(s) ||
             EpicReplay(s,opcode,s.EpicSequence)))

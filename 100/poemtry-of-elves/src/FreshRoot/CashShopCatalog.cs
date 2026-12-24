@@ -35,6 +35,7 @@ public static class CashShopCatalog
         { 104831u, new Offer(490702508L, 1L, 18888L) },
         { 102401u, new Offer(2683401L, 1L, 14888L) },
         { 102463u, new Offer(2683401L, 1L, 32740L) },
+        { SummerNative.Product, new Offer(BladePass2021.PremiumVoucher,1,SummerNative.Price) },
         { 1999001u, new Offer(490710946L, 1L, 300L) },
         { 1999002u, new Offer(490710947L, 1L, 1500L) },
         // 节日礼包（客户端 Script.pvf etc/(r)cerashop.etc 同步上架，价格以 PVF 为准）

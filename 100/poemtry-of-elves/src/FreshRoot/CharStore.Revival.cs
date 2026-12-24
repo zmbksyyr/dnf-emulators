@@ -1,4 +1,5 @@
-﻿using System.Linq;
+﻿using System.Collections.Generic;
+using System.Linq;
 namespace FreshRoot;
 public sealed partial class CharStore {
  // 旧存档/旧礼包把道具 1（复活币）放进了普通背包槽；统一合并回 slot 1 的复活币货币行，
@@ -41,6 +42,19 @@ public sealed partial class CharStore {
   490706639,490706640,490707008,490708185,490709084,490709114,490709463,490709797,490710167,490710429
  };
  public static bool IsWisdomStone(long itemId)=>WisdomStoneIds.Contains(itemId);
+ // 按“期限优先、永久10312874最后”的顺序消耗任意时间引导石变体，数量不足时不修改背包。
+ internal static bool ConsumeWisdomStones(List<(int Slot,long ItemId,long Count)> inv,int amount){
+  if(amount<=0)return true;
+  long left=amount;
+  foreach(var item in inv.Where(i=>WisdomStoneIds.Contains(i.ItemId)&&i.Count>0).OrderBy(i=>i.ItemId==10312874?1:0).ThenBy(i=>i.Slot).ToArray()){
+   int at=inv.FindIndex(i=>i.Slot==item.Slot&&i.ItemId==item.ItemId);
+   if(at<0)continue;
+   var live=inv[at];long take=System.Math.Min(left,live.Count);
+   if(live.Count>take)inv[at]=(live.Slot,live.ItemId,live.Count-take);else inv.RemoveAt(at);
+   left-=take;if(left==0)return true;
+  }
+  return left==0;
+ }
  public static long WisdomStoneCount(CharRow row)=>GetInventory(row).Where(i=>WisdomStoneIds.Contains(i.ItemId)).Sum(i=>i.Count);
  public CharRow SpendWisdomStones(CharRow expected){
   var inv=GetInventory(expected);if(inv.Where(i=>WisdomStoneIds.Contains(i.ItemId)).Sum(i=>i.Count)<18)return null;

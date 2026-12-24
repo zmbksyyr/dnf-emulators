@@ -56,9 +56,11 @@ public sealed partial class CharStore
     public static bool IsOculusDungeon(uint dungeonId)
         => dungeonId is 100000007u or 400000389u or 100000213u or 100002669u;
 
+    // Only the four real Fiend War entry modes (normal/hard/guide/1p); scenario maps 5430-5435
+    // and challenge maps 100000225-230 are story/separate content and must not consume weekly entry counts.
     public static bool IsFiendWarDungeon(uint dungeonId)
-        => dungeonId is >= 5416u and <= 5441u
-            or >= 100000225u and <= 100000230u
+        => dungeonId is >= 5416u and <= 5427u
+            or >= 5436u and <= 5441u
             or >= 100002670u and <= 100002675u;
 
     public static bool IsPreyDungeon(uint dungeonId) => PreyRun.IsPreyDungeon(dungeonId);

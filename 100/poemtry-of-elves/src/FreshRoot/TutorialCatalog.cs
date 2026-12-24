@@ -18,5 +18,8 @@ public static class TutorialCatalog {
  public static void ApplyInfo(byte[] info,uint dungeon){var l=Find(dungeon);if(l==null)return;info[7]=l.Maze;info[8]=l.BossX;info[9]=l.BossY;}
 }
 public static partial class Packets {
- private static void LoadTutorialRooms(){foreach(var r in TutorialCatalog.Rooms){if(r.Id>=53127&&r.Id<=53130)continue;StartMapRooms[r.Id]=(r.X,r.Y,r.Monsters.Select(m=>((ushort)m[0],(uint)m[1],(byte)m[2],(byte)m[3],m[5]==255?(byte)0:(byte)m[4],(byte)m[5])).ToArray());}}
+ // 教程房间全部注入 StartMapRooms。53127/53128 在 Packets 的初始表里已有手写条目，
+ // 53129/53130（男鬼剑 7115 的后续房间和 Boss 房）一直缺失，导致 IsDungeonSupported(7115)
+ // 恒为 false，男鬼剑新建角色一进图就弹"该副本暂不支持进入"。现在统一按教程数据注册。
+ private static void LoadTutorialRooms(){foreach(var r in TutorialCatalog.Rooms){StartMapRooms[r.Id]=(r.X,r.Y,r.Monsters.Select(m=>((ushort)m[0],(uint)m[1],(byte)m[2],(byte)m[3],m[5]==255?(byte)0:(byte)m[4],(byte)m[5])).ToArray());}}
 }

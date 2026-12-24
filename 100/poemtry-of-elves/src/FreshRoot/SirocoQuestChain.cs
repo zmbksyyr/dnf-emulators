@@ -106,7 +106,7 @@ public static class SirocoQuestChain {
   var boss=layout.Rooms.First(r=>r.Id==layout.Boss);
   packet[8]=boss.X;packet[9]=boss.Y;
  }
- public static int[] ExileRange(uint q)=>q switch{12112=>new[]{9,0,0,0,1300,500},12121=>new[]{6,3,0,0,1000,500},12142=>new[]{80,0,0,0,1300,500},12151=>new[]{38,2,11,152,1000,200},12350=>new[]{39,1,192,194,520,155},12354 or 12383=>new[]{92,0,11,176,2000,230},12385=>new[]{80,0,1000,180,400,200},12388=>new[]{80,3,160,110,400,230},12392 or 12395 or 12399=>new[]{80,0,11,176,2000,230},12363=>new[]{39,0,725,155,1000,300},12364=>new[]{92,0,7,137,2000,400},_=>EpicQuests.Range(q)};
+ public static int[] ExileRange(uint q)=>q switch{12112=>new[]{9,0,0,0,1300,500},12121=>new[]{6,3,0,0,1000,500},12142=>new[]{80,0,0,0,1300,500},12151=>new[]{38,2,11,152,1000,200},12350=>new[]{39,1,192,194,520,155},12354 or 12383=>new[]{92,0,11,176,2000,230},12385=>new[]{80,0,1000,180,400,200},12388=>new[]{80,3,160,110,400,230},12392 or 12395 or 12399=>new[]{80,0,11,176,2000,230},12363=>new[]{39,0,725,155,1000,300},12364=>new[]{92,0,7,137,2000,400},12217=>new[]{77,0,0,0,2000,2000},8662=>new[]{39,0,698,66,280,180},_=>EpicQuests.Range(q)};
  public static bool RangeReached(GameSession s,uint quest){
   if(!s.Authed||s.Selected==null||s.Account!=s.Selected.AccountId||s.Phase!="Town"||!s.AcceptedQuests.Contains(quest)||!QuestCatalog.CharacterEligible(s.Selected,quest))return false;
   var r=ExileRange(quest);if(r!=null)return s.Town==r[0]&&s.Area==r[1]&&s.X>=r[2]&&s.X<=r[2]+r[4]&&s.Y>=r[3]&&s.Y<=r[3]+r[5];

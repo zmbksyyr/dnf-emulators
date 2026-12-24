@@ -104,14 +104,19 @@ public sealed partial class SeasonRun
     public bool InNode;
     private ushort _actor = 402;
     private readonly uint _visitor;
-    internal static uint Visitor(uint dungeon, int ring, int roll)
+    internal static uint Visitor(uint dungeon, int ring, int roll, bool prionBoosted = false, bool prionPerfect = false)
     {
         // One roll per admission. Re-entering a cleared room never rerolls a visitor.
         if (dungeon == 100002511)
         {
+            // 完美的普利昂追击药水：本次进入 100% 出现普利昂。
+            if (prionPerfect) return 109013261;
             int bonus = ring == 21 ? 30000 : 0;
-            if (roll < 150000 + bonus) return 109013261;
-            if (roll < 155500 + 2 * bonus) return 109013271;
+            // 普利昂追击药水：普利昂(109013261)出现率 15% -> 30%（+150000），不改变 Sponger 区间宽度。
+            int prion = prionBoosted ? 150000 : 0;
+            int prionEnd = 150000 + bonus + prion;
+            if (roll < prionEnd) return 109013261;
+            if (roll < prionEnd + 5500 + bonus) return 109013271;
         }
         if (dungeon == 100002512)
         {
@@ -122,10 +127,10 @@ public sealed partial class SeasonRun
         }
         return 0;
     }
-    public SeasonRun(SeasonCatalog.Dungeon dungeon, int ring = 0)
+    public SeasonRun(SeasonCatalog.Dungeon dungeon, int ring = 0, bool prionBoosted = false, bool prionPerfect = false)
     {
         Dungeon = dungeon;
-        _visitor = Visitor(dungeon.Id, ring, Random.Shared.Next(1000000));
+        _visitor = Visitor(dungeon.Id, ring, Random.Shared.Next(1000000), prionBoosted, prionPerfect);
         Enter(dungeon.At(dungeon.First));
     }
     public void Enter(SeasonCatalog.Room next)

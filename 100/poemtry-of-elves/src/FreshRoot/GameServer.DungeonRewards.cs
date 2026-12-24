@@ -8,6 +8,14 @@ public static partial class Packets {
  public static byte[] GroundPicked(DungeonGroundDrop d,ushort owner,int slot){var b=new List<byte>();Wire.PutU32(b,d.Key);Wire.PutU16(b,owner);b.AddRange(new byte[8]);Wire.PutU16(b,owner);Wire.PutU16(b,(ushort)slot);b.Add(0);return b.ToArray();}
 }
 public sealed partial class GameServer {
+ private static DungeonGroundDrop AddWatcherGround(GameSession s,long item,long count)
+ {
+     ushort scene=500;
+     while(s.GroundDrops.ContainsKey(10000u+scene))scene++;
+     var drop=new DungeonGroundDrop(10000u+scene,scene,item,count,s.MapId);
+     s.GroundDrops.Add(drop.Key,drop);
+     return drop;
+ }
  private async Task<bool> SendWatcherDropsAsync(Stream stream,GameSession s,ushort actor)
  {
      // Called after validating the death, before its actor is added to KilledByMap.
@@ -15,21 +23,28 @@ public sealed partial class GameServer {
         run.Dungeon.Boss!=s.MapId || s.SettlementStarted || s.WisdomLootGranted || s.PlayerDead ||
         !CurrentPlayer(s) || run.Expired(DateTimeOffset.UtcNow)) return false;
      var mobs=run.Monsters;
+     var mob=mobs.FirstOrDefault(m=>m.Item1==actor);
+     if(mob.Item1!=actor)return false;
      s.KilledByMap.TryGetValue(s.MapId,out var dead);
-     if(!mobs.Any(m=>m.Item1==actor) || mobs.Any(m=>m.Item1!=actor && dead?.Contains(m.Item1)!=true))return false;
+     bool cleared=mobs.All(m=>m.Item1==actor || dead?.Contains(m.Item1)==true);
+     // 普利昂(109013261)：击杀瞬间单独掉落 1 个时间引导石，不再等 Boss 房清完才和其他掉落混在一起发。
+     if(mob.Item2==109013261 && !cleared)
+     {
+         var prionDrop=AddWatcherGround(s,10312874,1);
+         s.WatcherPrionDropped=true;
+         await SendAsync(stream,s,0,38,Packets.GroundDeath(actor,0,[prionDrop]),"watcher-prion-ground38");
+         _log.Write($"DIAG watcher-prion-ground char={s.Selected.Id} maze={run.Dungeon.Maze} actor={actor} item={prionDrop.Item} count={prionDrop.Count} key={prionDrop.Key}");
+         return true;
+     }
+     if(!cleared)return false;
      var plan=s.WisdomRewardPlan??=DungeonRewards.PrepareWisdom(s.DungeonDifficulty,watcher:true);
      var loot=plan.Rewards.ToList();
      foreach(var m in mobs)
-         if(m.Item2 is 109013261 or 109013271)loot.Add((10312874,m.Item2==109013271?3:1));
+         if(m.Item2==109013271)loot.Add((10312874,3));
+         else if(m.Item2==109013261 && !s.WatcherPrionDropped)loot.Add((10312874,1));
      var drops=new List<DungeonGroundDrop>();
-     ushort scene=500;
-     foreach(var item in loot)
-     {
-         while(s.GroundDrops.ContainsKey(10000u+scene))scene++;
-         var drop=new DungeonGroundDrop(10000u+scene,scene,item.Item,item.Count,s.MapId);
-         s.GroundDrops.Add(drop.Key,drop);drops.Add(drop);scene++;
-     }
-     s.WisdomLootGranted=true;s.WisdomLootPlan=loot;
+     foreach(var item in loot)drops.Add(AddWatcherGround(s,item.Item,item.Count));
+     s.WisdomLootGranted=true;s.WisdomLootPlan=loot;s.WatcherPrionDropped=true;
      await SendAsync(stream,s,0,38,Packets.GroundDeath(actor,0,drops),"watcher-ground38");
      _log.Write($"DIAG watcher-ground char={s.Selected.Id} maze={run.Dungeon.Maze} actor={actor} drops={drops.Count}");
      return true;
@@ -105,6 +120,11 @@ public sealed partial class GameServer {
     }else{var next=CharStore.GetInventory(row).First(i=>i.ItemId==drop.Item&&!before.Contains(i));drop=drop with{Picked=true,Slot=next.Slot};await SendAsync(stream,s,0,14,Packets.UpdateItem14(next.Slot,next.ItemId,next.Count,CharStore.GetUnsealed(row),CharStore.GetDurability(row)),"ground-item14");}
    }
    s.GroundDrops[drop.Key]=drop;
+   if(Blade2021.Enabled && BladeSongDungeons.IsActivityDungeon(s.DungeonId) && Blade2021.Gear(drop.Item))
+       await JournalFact(stream,s,b=>{
+          Blade2021.Bump(b,5);
+          b.Equipment[drop.Item]=b.Equipment.GetValueOrDefault(drop.Item)+1;
+       },false);
    if(Activities.Active(Festival.Explore) && DungeonRewards.IsDropGear(drop.Item)){
     var progress=_store.GetSeason(s.Account);progress.Reset(DateTimeOffset.UtcNow);
     Festival.Milestone(progress,"gear",1,1);

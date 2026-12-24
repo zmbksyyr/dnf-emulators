@@ -20,6 +20,32 @@ public static partial class SkillBranches
 
     public static int Warmup() => Data.Value.Sum(x => x.Value.Count);
 
+    // 读技能脚本 [awakening] 值（2=二觉主动，3=三觉主动），按职业懒加载并缓存。
+    private static readonly object AwakeningGate = new();
+    private static readonly Dictionary<int, Dictionary<int, int>> AwakeningStages = new();
+    public static int AwakeningStage(int job, int skillId)
+    {
+        if (job < 0 || job >= JobSkillLists.Length || skillId <= 0) return 0;
+        lock (AwakeningGate)
+        {
+            if (!AwakeningStages.TryGetValue(job, out var map))
+            {
+                map = new Dictionary<int, int>();
+                if (PvfResources.TryRead("skill/" + JobSkillLists[job], out string listText) && !string.IsNullOrWhiteSpace(listText))
+                    foreach (Match m in Regex.Matches(listText, @"(\d+)\s+`([^`]+)`"))
+                        if (int.TryParse(m.Groups[1].Value, out int id))
+                        {
+                            string path = "skill/" + m.Groups[2].Value.Replace('\\', '/').TrimStart('/');
+                            if (!PvfResources.TryRead(path, out string skillText) || string.IsNullOrWhiteSpace(skillText)) continue;
+                            var hit = Regex.Match(skillText, @"(?m)^\[awakening\]\s*\r?\n\s*(\d+)");
+                            if (hit.Success && int.TryParse(hit.Groups[1].Value, out int stage) && stage > 0) map[id] = stage;
+                        }
+                AwakeningStages[job] = map;
+            }
+            return map.TryGetValue(skillId, out int result) ? result : 0;
+        }
+    }
+
     private static Dictionary<int, Dictionary<int, Metadata>>? BuildSkillsFromPvf()
     {
         if (!PvfResources.Available) return null;
