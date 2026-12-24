@@ -156,6 +156,13 @@ public sealed partial class GameServer
                 await RejectAsync(20, commodity, "unknown", "unknown");
                 return;
             }
+            if(commodity==SummerNative.Product){
+                if(lineCount!=1||avatarFlag!=0||couponTemplate!=0||body[3]!=0||
+                   !CurrentPlayer(s)||s.Phase!="Town"||!Activities.Active(802)){
+                    await RejectAsync(20,commodity,"pass21","invalid-pass-cart");return;
+                }
+                await PurchasePass21Async(stream,s);return;
+            }
             // V34: the reroll ticket expired with the 2022 promotion.
             // The key requires the notebook event to be enabled explicitly.
             if (commodity == 106191 || (commodity == 106202 && !Activities.Active(2636)))

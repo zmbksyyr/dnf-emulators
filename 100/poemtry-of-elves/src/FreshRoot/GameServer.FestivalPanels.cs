@@ -164,12 +164,16 @@ public static partial class Packets
 
 public sealed partial class GameServer
 {
+    internal static bool BladeLoginEligible(CharRow? row) =>
+        row is { Level: >= 95 } && IsBladeSongChar(row);
+
     private async Task PublishFestivalPanelsAsync(Stream stream,GameSession s,CharStore.SeasonState st,ushort only=0)
     {
         bool Show(ushort key)=>(only==0||only==key)&&Activities.Active(key);
         if(Show(Festival.Strong))await SendAsync(stream,s,0,1616,Packets.StrongPanel(st),"strong1616");
+        if(Show(Festival.Tiger) && Blade2021.Enabled)Festival.SyncTigerBlade(st,_store.GetBladeSong(s.Account!).Journal);
         if(Show(Festival.Tiger))await SendAsync(stream,s,0,2152,Packets.TigerPanel(st),"tiger2152");
-        if(Show(Festival.Blade))await SendAsync(stream,s,0,2093,
+        if(Show(Festival.Blade) && BladeLoginEligible(s.Selected))await SendAsync(stream,s,0,2093,
             [(byte)(st.Counts.ContainsKey("fest/blade")?1:0)],"blade-login2093");
         if(Show(Festival.Road))await SendAsync(stream,s,0,2123,Packets.RoadPanel(st),"road2123");
         if(Show(Festival.Other))await SendAsync(stream,s,0,1748,Packets.OtherPanel(st),"other1748");
@@ -189,6 +193,7 @@ public sealed partial class GameServer
         bool enabled=Activities.Active(key);
         var now=DateTimeOffset.UtcNow;
         var st=_store.GetSeason(s.Account);st.Reset(now);
+        if(op==1949 && Blade2021.Enabled)Festival.SyncTigerBlade(st,_store.GetBladeSong(s.Account).Journal);
         int Count(string name)=>st.Counts.GetValueOrDefault(name);
         // Only the automatic exploration status query can follow tutorial entry outside town.
         bool ok=enabled && op==1873 && body.Length==25 && I(13)==4 && I(17)==0 && I(21)==0 &&
@@ -238,7 +243,7 @@ public sealed partial class GameServer
                     ok=await FestivalMineActionAsync(stream,s,st,body,now);
                     break;
                 case 1913 when body.Length==21:
-                    if(IsBladeSongChar(s.Selected)&&s.Selected.Level>=95&&st.Counts.Remove("fest/blade-ready")&&st.Take("fest/blade"))
+                    if(BladeLoginEligible(s.Selected)&&st.Counts.Remove("fest/blade-ready")&&st.Take("fest/blade"))
                     {
                         st.Grant(490023014);
                         ok=await CommitSeasonAsync(stream,s,st);

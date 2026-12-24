@@ -40,7 +40,7 @@ public sealed class ChannelTable
 
 	public IReadOnlyList<ChanEndpoint> DirectoryEndpoints { get; private set; }
 
-	public IReadOnlyList<uint> GroupOrder => DirectoryGroupOrder.Concat(DirectoryEndpoints.Where(e=>e.Def.Dungeon=="[ilrustrea]").Select(e=>e.Def.Group)).Distinct().Where(g => DirectoryEndpoints.Any(e => e.Def.Group == g)).ToArray();
+	public IReadOnlyList<uint> GroupOrder => DirectoryGroupOrder.Concat(DirectoryEndpoints.Where(e=>e.Def.Dungeon=="[ilrustrea]" || e.Def.Type==NeoDimensionCN.Channel).Select(e=>e.Def.Group)).Distinct().Where(g => DirectoryEndpoints.Any(e => e.Def.Group == g)).ToArray();
 
 	internal void SetBoundGamePorts(IEnumerable<int> ports)
 	{
@@ -67,7 +67,13 @@ public sealed class ChannelTable
 			}
 			text=text.TrimEnd()+"\n\n[server]\n117\n1 `永恒大陆` 75 `[ilrustrea]` 0 0 0 0 0 0 0 0 0 0 0 `Lv.100~100`\n[/server]\n";
 		}
-		ScriptText = BuildScriptText(text);
+		if (!Regex.IsMatch(text,@"(?m)^\s*\d+\s+`[^`]+`\s+79\s+"))
+        {
+            if (Regex.IsMatch(text,@"\[server\]\s*116\s*\r?\n")) throw new InvalidDataException("Channel group 116 already used");
+            text=text.TrimEnd()+"\n\n[dungeon]\n`[neo_dimension]` `魂·异界 - 彼方次元` 100000734 100000735 100000736 100000737 100000738 100000739\n[/dungeon]\n"
+                +"\n[server]\n116\n1 `魂·异界 - 彼方次元` 79 `[neo_dimension]` 0 0 0 0 0 0 0 0 0 0 0 `Lv.100~100`\n[/server]\n";
+        }
+        ScriptText = BuildScriptText(text);
 		List<ChanDef> list = new List<ChanDef>();
 		foreach (Match item in Regex.Matches(text, "\\[server\\](.*?)\\[/server\\]", RegexOptions.IgnoreCase | RegexOptions.Singleline))
 		{
@@ -119,7 +125,7 @@ public sealed class ChannelTable
 		{
 			list2.Add(new ChanEndpoint(item3, Assign(item3)));
 		}
-		foreach (ChanDef item4 in source.Where((ChanDef d) => SpecialTypes.Contains(d.Type) || d.Group == 111).OrderBy(d=>d.Dungeon=="[ilrustrea]"))
+		foreach (ChanDef item4 in source.Where((ChanDef d) => SpecialTypes.Contains(d.Type) || d.Group == 111 || d.Type==NeoDimensionCN.Channel).OrderBy(d=>d.Type==NeoDimensionCN.Channel ? 2 : d.Dungeon=="[ilrustrea]" ? 1 : 0))
 		{
 			list2.Add(new ChanEndpoint(item4, Assign(item4)));
 		}

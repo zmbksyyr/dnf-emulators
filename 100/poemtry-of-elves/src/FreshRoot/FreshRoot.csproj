@@ -42,6 +42,9 @@
   <ItemGroup><EmbeddedResource Include="season-events.json;destiny-grids.json" /></ItemGroup>
   <ItemGroup><EmbeddedResource Include="skin-catalog.json.gz" /></ItemGroup>
   <ItemGroup><EmbeddedResource Include="rune-upgrades.json.gz" /></ItemGroup>
+  <Target Name="StageBlade2021" AfterTargets="Build">
+    <Copy SourceFiles="$(MSBuildProjectDirectory)/blade2021.json" DestinationFolder="$(TargetDir)" SkipUnchangedFiles="true" />
+  </Target>
 </Project>
 
 

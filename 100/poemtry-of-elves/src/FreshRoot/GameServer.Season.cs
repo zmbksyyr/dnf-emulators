@@ -12,6 +12,12 @@ public sealed partial class GameServer
     {
         if (!IsBladeSongChar(s.Selected) || !BladeSongOpen() || !CurrentPlayer(s) ||
            !BladeSongRestrictions.IsBladeSongChar(s.Selected)) return;
+        if(Blade2021.Enabled){
+            if(raid is 6 or 7 or 9 && s.Selected.Level>=100)
+                await JournalFact(stream,s,b=>Blade2021.Road(b,raid==6?14:raid==7?15:13));
+            else if(dungeon!=0)await JournalClear(stream,s);
+            return;
+        }
         for (int retry = 0; retry < 2; retry++)
         {
             var state = _store.GetBladeSong(s.Account);
@@ -59,6 +65,7 @@ public sealed partial class GameServer
             await BladeFactAsync(s.Stream, s, raid: s.SpecialRunKind == 10 ? 6 : 7);
             await GrowthBoosterFactAsync(s.Stream, s, raid: s.SpecialRunKind == 10 ? 6 : 7);
         }
+        if(Blade2021.Enabled && s.SpecialRunKind==9)await BladeFactAsync(s.Stream,s,raid:9);
         bool tree = Activities.Active(4182), explore = Activities.Active(Festival.Explore);
         bool tiger=Activities.Active(Festival.Tiger);
         if (!tree && !explore && !tiger) return;

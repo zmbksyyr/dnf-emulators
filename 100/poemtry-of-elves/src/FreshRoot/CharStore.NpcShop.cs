@@ -90,6 +90,27 @@ public sealed partial class CharStore
     {
         var rows = new Dictionary<(byte Group, long Product), int>();
         if (row == null) return new();
+        if(npc is 100000827 or 100000828 or 100000830 or 100000388 or 100000389 or 100000390){
+            var state=GetSeason(row.AccountId);state.Reset(now);
+            return Stella21.Items.Where(o=>o.Limit>0&&state.Counts.GetValueOrDefault(o.Key)>0)
+                .Select(o=>((byte)0,(long)o.Id,state.Counts[o.Key])).ToList();
+        }
+        // C707 reads the same counters as the Blade badge transaction, across all three merchants.
+        if(npc is 100000381 or 100000382 or 100000383 or 100000824 or 100000819 or 100000820 &&
+           JsonNode.Parse(row.StateJson)?["blade_song"]?["shop"] is JsonObject bladeShop)
+        {
+            string week=DungeonCountsWeek(now)+":";
+            foreach(var offer in BladeSongShopCatalog.Offers.Where(o=>o.Enabled && o.PriceVerified && o.LimitCount>0 && Blade2021.FoshaItem(o.Item)))
+            {
+                string key=offer.Item.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                int used=0;
+                if(offer.LimitKind=="weekly"){
+                    string stamp=bladeShop["weekly"]?[key]?.GetValue<string>()??"";
+                    if(stamp.StartsWith(week,StringComparison.Ordinal))int.TryParse(stamp.AsSpan(week.Length),out used);
+                }else if(offer.LimitKind=="accumulate")used=bladeShop["counts"]?[key]?.GetValue<int>()??0;
+                if(used>0)rows[(0,offer.Item)]=used;
+            }
+        }
         foreach (var (shop, item, offer) in NpcShopCatalog.Current.OffersForNpc(npc))
         {
             foreach (var lim in offer.Limits)

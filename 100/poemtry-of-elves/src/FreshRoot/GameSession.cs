@@ -9,6 +9,10 @@ namespace FreshRoot;
 public sealed class GameSession
 {
     internal (int Character,string Stamp)? TowerPage;
+    internal bool StellaEncounter;
+    internal int StellaOwner,StellaViewer,StellaShow=-1;
+    internal uint StellaDungeon;
+    internal DateTimeOffset StellaRun;
     internal int[] CompassBalances;
     internal long NextHorn;
     internal PrivilegePass PrivilegeView;
@@ -124,7 +128,8 @@ public sealed class GameSession
 	// DIAG fix-boss-clear: noti 31 already sent for this dungeon run.
 	public bool SettlementStarted = false;
 
-	public bool SettlementPublished = false;
+	public bool Blade21Settled;
+    public bool SettlementPublished = false;
 	internal SiroccoDraw? RaidDraw;
     internal string? RaidFinalKey;
     internal uint RaidFinalGold;

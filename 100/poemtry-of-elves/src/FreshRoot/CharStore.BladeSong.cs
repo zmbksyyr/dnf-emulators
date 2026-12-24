@@ -67,6 +67,7 @@ public sealed partial class CharStore
         public List<BladeSongMissionRow> Missions { get; set; } = new();
         // 修炼等级/经验。修炼表数值原文没查到（成长通行证是 2111 线，
         // 无字节证据），这里只留字段，当前不增减。
+        public BladeJournal Journal { get; set; } = new();
         public int TrainLevel { get; set; }
         public long TrainExp { get; set; }
         public List<BladeSongBadgeExchange> BadgeExchanges { get; set; } = new();

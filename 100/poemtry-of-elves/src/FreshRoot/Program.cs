@@ -64,6 +64,7 @@ public static class Program
 			switch (text)
 			{
 			case "run":
+				fileLog.Write("DIAG blade2021 enabled=" + Blade2021.Enabled);
 				return await RunAsync(root, appConfig, fileLog);
 			case "start":
 				return Start(root, fileLog);

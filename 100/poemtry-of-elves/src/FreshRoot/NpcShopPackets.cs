@@ -15,7 +15,7 @@ public static partial class Packets
         var items = row == null
             ? new List<(int Slot, long ItemId, long Count)>()
             : CharStore.GetInventory(row)
-                .Where(i => NpcShopCatalog.Current.IsAccountCommon(i.ItemId) || CharStore.IsPvfAccountCommon(i.ItemId))
+                .Where(i => i.ItemId is Stella21.Note or Stella21.Gold || NpcShopCatalog.Current.IsAccountCommon(i.ItemId) || CharStore.IsPvfAccountCommon(i.ItemId))
                 .OrderBy(i => i.ItemId).ThenBy(i => i.Slot)
                 .ToList();
         if(balances is {Length:4})

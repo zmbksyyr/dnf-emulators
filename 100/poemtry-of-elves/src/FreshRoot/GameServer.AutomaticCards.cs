@@ -93,6 +93,7 @@ public sealed partial class GameServer {
   var row=_store.GrantDungeonLoot(s.Selected,$"paid-card:{s.DungeonEnteredAt.UtcTicks}",new List<(long,long)>{(reward,1)},goldCost:SettlementCardRound.PaidCost);
   if(row==null)return false;
   ApplyTicketRow(s,row);s.PaidCardIndex=card;s.PaidCardRevealed=true;s.CardRound.PaidOwners[card]=slot;
+  await Pass21Fact(stream,s,BladePass2021.Fact.GoldCard);
   var item=CharStore.GetInventory(row).First(i=>i.ItemId==reward&&!before.Contains(i));
   await SendAsync(stream,s,0,14,Packets.UpdateItem14(item.Slot,item.ItemId,item.Count,CharStore.GetUnsealed(row),CharStore.GetDurability(row)),"settle-paid-reward14");
   await SendAsync(stream,s,0,14,Packets.GoldWallet14((uint)CharStore.GetGold(row)),"settle-paid-cost14");

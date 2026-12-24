@@ -15,6 +15,7 @@ public sealed partial class CharStore
         public long Revision { get; set; }
         public string Day { get; set; } = "";
         public string Week { get; set; } = "";
+        public BladePass2021 BladePass {get;set;} = new();
         public int ForestStage { get; set; }
         public int ForestRewards { get; set; }
         public int TreePoints { get; set; }

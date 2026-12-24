@@ -87,9 +87,10 @@ public sealed class ActivityControl
     private static IEnumerable<ushort> ClientEvents(ushort id) => id switch
     {
         2107 => [368, 851],
+        426 => [426,157], // secret shop + native busking
         // Some V34 tooltips are stale. Match the popup and its event script.
         Festival.Road => [2598],    // epic road support window, dungeons 400002062/63
-        Festival.Other => [2500],   // 魂·异界冲锋
+        Festival.Other => [2500, 2631],   // 魂·异界冲锋
         Festival.Tiger => [2622],   // 虎虎新春集图章
         Festival.Explore => [2585], // 机智的畅玩探索
         Festival.Mining => [4170],  // AioliteMining
@@ -101,7 +102,7 @@ public sealed class ActivityControl
     };
 
     // Same N108 row layout as the existing four-event packet; one extras tail after all rows.
-    public byte[] VisibilityPacket()
+    public byte[] VisibilityPacket(CharRow? character = null, bool bladeTownGuide = false)
     {
         var snapshot=Read();var now=DateTimeOffset.UtcNow;
         var activeEvents=snapshot.MasterEnabled?snapshot.Events.Where(e=>e.Enabled && (e.StartUtc==null || now>=e.StartUtc.Value) && (e.EndUtc==null || now<e.EndUtc.Value)).Select(e=>e.Id):Array.Empty<ushort>();
@@ -110,18 +111,27 @@ public sealed class ActivityControl
         // 2107 is the PVF control-panel name, retained as the GM/storage key.
         // N1588 (12ACBC0) resolves 368 before updating the character selection UI.
         activeEvents=activeEvents.SelectMany(ClientEvents);
+        // V34 14E0910 / 14E0D30: only the Blade 11/5 route to town 132 needs this native panel.
+        if(bladeTownGuide && character is {Job:11,Level:>=17 and <=100} && (CharStore.GetGrowType(character)&15)==5
+           && snapshot.MasterEnabled && activeEvents.Contains((ushort)851) && activeEvents.Contains((ushort)368))
+            activeEvents=activeEvents.Append((ushort)485);
+        // Do not initialize the login reward popup before selecting an eligible character.
+        // The separate growth event (368/851) must remain available at character creation.
+        if (!GameServer.BladeLoginEligible(character)) activeEvents=activeEvents.Where(id=>id!=2603);
         var active=activeEvents.Concat(PermanentRaidEventIds).Append(WorldTreeStory.PortalEvent).Distinct().OrderBy(id=>id).ToArray();
         var bytes=new List<byte>();Wire.PutU16(bytes,(ushort)active.Length);
         foreach(var id in active) {Wire.PutU16(bytes,id);bytes.Add(1);Wire.PutU32(bytes,0);Wire.PutU32(bytes,0);Wire.PutU32(bytes,0);}
         // Current client33B7750 reads U8 extras, then U16 id and twelve I32s.
         // Event2520 routes the first absolute Unix timestamp to DE3900.
         // An unset end stays unlimited in storage; 2038 is only the signed-I32 display horizon.
-        if(active.Contains((ushort)2520)) {
-            var pass=snapshot.Events.Single(e=>e.Id==2520);
+        var passes=active.Where(x=>x is 2520 or 802).ToArray();
+        bytes.Add((byte)passes.Length);
+        foreach(var passId in passes) {
+            var pass=snapshot.Events.Single(e=>e.Id==passId);
             long ends=pass.EndUtc?.ToUnixTimeSeconds()??int.MaxValue;
-            bytes.Add(1);Wire.PutU16(bytes,2520);Wire.PutU32(bytes,(uint)Math.Clamp(ends,0L,int.MaxValue));
+            Wire.PutU16(bytes,passId);Wire.PutU32(bytes,(uint)Math.Clamp(ends,0L,int.MaxValue));
             bytes.AddRange(new byte[44]);
-        } else bytes.Add(0);
+        }
         return bytes.ToArray();
     }
 }

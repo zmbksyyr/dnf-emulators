@@ -120,6 +120,11 @@ public sealed partial class GameServer {
     }else{var next=CharStore.GetInventory(row).First(i=>i.ItemId==drop.Item&&!before.Contains(i));drop=drop with{Picked=true,Slot=next.Slot};await SendAsync(stream,s,0,14,Packets.UpdateItem14(next.Slot,next.ItemId,next.Count,CharStore.GetUnsealed(row),CharStore.GetDurability(row)),"ground-item14");}
    }
    s.GroundDrops[drop.Key]=drop;
+   if(Blade2021.Enabled && BladeSongDungeons.IsActivityDungeon(s.DungeonId) && Blade2021.Gear(drop.Item))
+       await JournalFact(stream,s,b=>{
+          Blade2021.Bump(b,5);
+          b.Equipment[drop.Item]=b.Equipment.GetValueOrDefault(drop.Item)+1;
+       },false);
    if(Activities.Active(Festival.Explore) && DungeonRewards.IsDropGear(drop.Item)){
     var progress=_store.GetSeason(s.Account);progress.Reset(DateTimeOffset.UtcNow);
     Festival.Milestone(progress,"gear",1,1);
