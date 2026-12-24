@@ -8,6 +8,21 @@ namespace FreshRoot;
 
 public sealed partial class GameServer
 {
+    // Worn avatars use the same variable socket and dye blocks as bag avatars.
+    // The worn list uses actor slots, while saved sockets and tints use internal slots.
+    internal static byte[] WornAvatarDelta(CharRow row, int slot, long itemId)
+    {
+        var a = CharStore.GetWornAvatars(row).FirstOrDefault(x => x.Slot == slot && x.ItemId == itemId);
+        int actor = CharStore.ActorSlotForEquipSlot(slot);
+        if (a.ItemId <= 0) return Packets.WornUpdate14(actor, slot, itemId);
+        var packet = Packets.UpdateAvatar14(actor, a.ItemId, a.Period, a.PurchasedAt, a.Ability,
+            DateTimeOffset.UtcNow.ToUnixTimeSeconds(), CharStore.GetWornAvatarSockets(row).GetValueOrDefault(slot));
+        if (CharStore.AvatarTints(row).TryGetValue(CharStore.WornTint + slot, out var tint))
+            packet = AvatarTintRows.Bag(packet, new Dictionary<int, CharStore.AvatarTint> { [actor] = tint });
+        packet[0] = 3;
+        return packet;
+    }
+
     private static bool ValidEmblemTail(byte[] body, int offset)
     {
         if (offset == body.Length) return true;
@@ -51,11 +66,28 @@ public sealed partial class GameServer
             return;
         }
         ApplyTicketRow(s, row);
-        // 成功时先刷新时装背包再 ACK，ACK 后校正主背包（徽章被消耗）；穿戴目标再刷新角色包。
-        await SendAvatarInventoryAsync(stream, s);
+        // Preserve the active emblem tab. A stacked costume may split into a second slot.
         await SendAsync(stream, s, 1, 201, EmblemAccepted(remaining), "avatar-emblem-ok201");
-        await SendItemMain13Async(stream, s);
-        if (space == 3) await SendSelfActorAsync(stream, s, TownUserInfo549For(s), "avatar-emblem-actor2");
+        if (space == 1)
+        {
+            var oldSlots = CharStore.GetAvatarInventory(before).Select(x => x.Slot).ToHashSet();
+            var locks = CharStore.GetAvatarSortLocks(row);
+            var tints = CharStore.AvatarTints(row);
+            long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            foreach (var a in CharStore.GetAvatarInventory(row).Where(x => x.Slot == targetSlot || !oldSlots.Contains(x.Slot)))
+            {
+                var packet = Packets.UpdateAvatar14(a.Slot, a.ItemId, a.Period, a.PurchasedAt, a.Ability,
+                    now, CharStore.GetAvatarBagSocket(row, a.Slot), locks.Contains(a.Slot));
+                await SendAsync(stream, s, 0, 14, AvatarTintRows.Bag(packet, tints), "avatar-emblem-target14");
+            }
+        }
+        await SendItemDelta14Async(stream, s, before);
+        if (space == 3)
+        {
+            await SendSelfActorAsync(stream, s, TownUserInfo549For(s), "avatar-emblem-actor2");
+            var worn = CharStore.GetWornAvatars(row).Single(x => x.Slot == targetSlot);
+            await SendAsync(stream, s, 0, 14, WornAvatarDelta(row, targetSlot, worn.ItemId), "avatar-emblem-worn14");
+        }
         _log.Write($"DIAG emblem-avatar-ok char={row.Id} space={space} target={targetSlot} rows={rows.Count}");
     }
 
@@ -226,9 +258,13 @@ public sealed partial class GameServer
             return;
         }
         ApplyTicketRow(s, row);
-        await SendItemMain13Async(stream, s);
+        // A full inventory reload resets the active emblem tab. The target changes
+        // sockets without changing count, so include it separately from stack deltas.
         await SendAsync(stream, s, 1, 907, EmblemAccepted(remaining), "equipment-emblem-ok907");
-        await SendItemMain13Async(stream, s);
+        var target = CharStore.GetInventory(row).Single(i => i.Slot == targetSlot);
+        await SendAsync(stream, s, 0, 14, Packets.UpdateItem14(targetSlot, target.ItemId, target.Count,
+            CharStore.GetUnsealed(row), CharStore.GetDurability(row), CharStore.GetItemEnchant(row)), "equipment-emblem-target14");
+        await SendItemDelta14Async(stream, s, before);
         _log.Write($"DIAG emblem-equipment-ok char={row.Id} target={targetSlot} rows={rows.Count}");
     }
 

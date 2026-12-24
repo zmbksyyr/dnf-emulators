@@ -307,7 +307,7 @@ internal static class Festival
             if(n is 10 or 20 or 30)
             {
                 st.Take("fest/road-ready/"+n/10);
-                if(Bump(st,"fest/road")==6)st.Take("fest/road-final-ready");
+                if(n==30 && Bump(st,"fest/road")==6)st.Take("fest/road-final-ready");
             }
             if(IsRoad(id))
             {

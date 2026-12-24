@@ -302,8 +302,13 @@ public sealed partial class GameServer
             await SendAsync(stream, session, 0, 13, JadeInventory.CompassBag(session.Selected), "compass-list48");
     }
 
-    private (CharRow? Row, int Slot, long NewCount, bool IsNew, bool TitleBookChanged) ClaimAuctionItem(string account, int id, AuctionMailItem item)
+    private (CharRow? Row, int Slot, long NewCount, bool IsNew, bool TitleBookChanged) ClaimAuctionItem(string account, int id, AuctionMailItem item, AuctionMail mail, int index)
     {
+        if (item.ItemId == GrowthCapsules.TrainingItem)
+        {
+            var saved = _store.ClaimTrainingMail(account,id,item.Count,mail.Id,index,mail.CreatedAt);
+            return (saved,-1,0,false,false);
+        }
         if (JadeInventory.IsJade(item.ItemId))
         {
             if (item.Count != 1) return (null, -1, 0, false, false);

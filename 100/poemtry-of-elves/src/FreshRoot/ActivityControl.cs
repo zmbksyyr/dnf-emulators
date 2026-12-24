@@ -102,7 +102,7 @@ public sealed class ActivityControl
     };
 
     // Same N108 row layout as the existing four-event packet; one extras tail after all rows.
-    public byte[] VisibilityPacket(CharRow? character = null, bool bladeTownGuide = false)
+    public byte[] VisibilityPacket(CharRow? character = null, bool bladeTownGuide = false, bool showLevelup = true)
     {
         var snapshot=Read();var now=DateTimeOffset.UtcNow;
         var activeEvents=snapshot.MasterEnabled?snapshot.Events.Where(e=>e.Enabled && (e.StartUtc==null || now>=e.StartUtc.Value) && (e.EndUtc==null || now<e.EndUtc.Value)).Select(e=>e.Id):Array.Empty<ushort>();
@@ -111,6 +111,9 @@ public sealed class ActivityControl
         // 2107 is the PVF control-panel name, retained as the GM/storage key.
         // N1588 (12ACBC0) resolves 368 before updating the character selection UI.
         activeEvents=activeEvents.SelectMany(ClientEvents);
+        // Town 133 checks native event 368. Filter after expanding aliases, never on the roster.
+        if (character != null && !showLevelup)
+            activeEvents=activeEvents.Where(id=>id is not (368 or 851 or 485));
         // V34 14E0910 / 14E0D30: only the Blade 11/5 route to town 132 needs this native panel.
         if(bladeTownGuide && character is {Job:11,Level:>=17 and <=100} && (CharStore.GetGrowType(character)&15)==5
            && snapshot.MasterEnabled && activeEvents.Contains((ushort)851) && activeEvents.Contains((ushort)368))

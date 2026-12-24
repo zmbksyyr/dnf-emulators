@@ -817,7 +817,7 @@ public sealed partial class GameServer
         await RefreshDailyFatigueAsync(stream,s);
 		// Client clears EventMgr+0x38 (0x0325B78B -> 0x033B3C30) on channel switch and skips op8,
 		// so re-publish Noti 108 on every op4 to keep raid channels (414/462/482/2449) & events active.
-		await SendAsync(stream, s, 0, 108, Wire.ZlibCompress(Activities.VisibilityPacket(s.Selected,BladeTownGuideEnabled(s))), "select-activities108", compressed: true);
+		await SendAsync(stream, s, 0, 108, Wire.ZlibCompress(SelectedActivityPacket(s)), "select-activities108", compressed: true);
 		s.ListedTownParties.Clear();
         s.LastMenuApplyTick=0;
         var menu = s.SelectedMenu = LoadMenu(s);
@@ -1026,6 +1026,11 @@ public sealed partial class GameServer
 		uint action = Wire.ReadU32(body, ref off);
 		uint zero2 = Wire.ReadU32(body, ref off);
 		uint zero3 = Wire.ReadU32(body, ref off);
+        if(s.Selected != null)
+        {
+            var source = CharStore.GetInventory(s.Selected).FirstOrDefault(i => i.Slot == slot);
+            if (await TryUseCapsuleAsync(stream,s,507,body,slot,action,source.ItemId)) return;
+        }
         if(await TryArtifactCloneAsync(stream,s,slot,zero0,zero1,action,zero2,zero3))return;
 		// 110CN 皮肤仓库券：action 200/203（[add skin storage]）与 264（[use emotion expression]）。
 		if (SkinStorageCatalog.IsVoucherAction(action))
@@ -1374,11 +1379,13 @@ public sealed partial class GameServer
 			return;
 		}
 		bool fatiguePotion = CharStore.FatiguePotionAmount(item.ItemId)>0;
-		bool capsule = GrowthCapsules.IsCapsule(item.ItemId);
+		// A changed slot must never fall back to a generic decrement.
+        if (GrowthCapsules.IsCapsule(item.ItemId) || AeternaCN.Capsule(item.ItemId)>0 || item.ItemId is 10317076 or 490014596)
+        { await SendTicket507FailAsync(stream,s,slot,action); return; }
 		// 普通消耗品（如成长加速恢复药剂 490025813 等药水）：客户端走 op507 action=193，
 		// 扣 1 个并回 ACK/op14，回血回蓝等效果由客户端本地结算（与旧 op44 通用消耗品行为一致）。
-		bool ordinary = action == 193 && !fatiguePotion && !capsule;
-        if (action==58 ? !fatiguePotion : (!capsule && !ordinary))
+		bool ordinary = action == 193 && !fatiguePotion;
+        if (action==58 ? !fatiguePotion : !ordinary)
 		{
 			_log.Write($"DIAG use507-notutility char={row.Id} slot={slot} item={item.ItemId} action={action}");
 			await SendTicket507FailAsync(stream, s, slot, action);
@@ -1388,7 +1395,6 @@ public sealed partial class GameServer
         long remaining = item.Count - 1;
         CharRow? saved;
         if (fatiguePotion) saved = _store.UseFatiguePotion(row,slot,item.ItemId);
-        else if (capsule) saved = _store.UseGrowthCapsule(row,slot,item.ItemId,GrowthCapsules.TargetLevel(item.ItemId));
         else
         {
             inv.RemoveAt(idx);
@@ -1405,7 +1411,6 @@ public sealed partial class GameServer
 		await SendAsync(stream, s, 0, 14, Packets.UpdateItem14(slot, remaining > 0 ? item.ItemId : uint.MaxValue, remaining, CharStore.GetUnsealed(saved), CharStore.GetDurability(saved)), "use507-item14");
 		_log.Write($"DIAG use507-ok id={row.Id} slot={slot} item={item.ItemId} remaining={remaining}");
 		if(fatiguePotion) await ProjectFatiguePotionAsync(stream,s,item.ItemId);
-        else if(GrowthCapsules.IsCapsule(item.ItemId)) await ProjectGrowthCapsuleAsync(stream,s,item.ItemId);
 	}
 
 	private async Task SendTicket507FailAsync(Stream stream, GameSession s, ushort slot, uint action)
@@ -1901,7 +1906,9 @@ public sealed partial class GameServer
 				int wornActorSlot = IsWorn(srcList) ? srcSlot : outcome.DstSlot;
 				int wornEquipSlot = CharStore.InternalSlotForActorSlot(wornActorSlot);
 				var wornEq = CharStore.GetEquipment(s.Selected).FirstOrDefault(e => e.EquipSlot == wornEquipSlot);
-				byte[] worn14 = (wornEq.ItemId > 0)
+				byte[] worn14 = wornEq.ItemId > 0 && GiftCatalog.AvatarSlot(wornEq.ItemId) >= 0
+                    ? WornAvatarDelta(s.Selected, wornEquipSlot, wornEq.ItemId)
+                    : (wornEq.ItemId > 0)
 					? Packets.WornUpdate14(wornActorSlot, wornEquipSlot, wornEq.ItemId, CharStore.GetUnsealed(s.Selected), CharStore.GetDurability(s.Selected), CharStore.GetCraftState(s.Selected))
 					: Packets.WornUpdate14(wornActorSlot, wornEquipSlot, 0, null);
 				await SendAsync(stream, s, 0, 14, worn14, "op19-worn14");
@@ -1923,6 +1930,7 @@ public sealed partial class GameServer
 			{
 				await SendAsync(stream, s, 0, 14, TalismanWorn14All(s.Selected), "op19-talisman-worn14");
 				int talismanWornSlot = (srcListOrig == 46) ? outcome.DstSlot : srcSlotOrig;
+                if (!outcome.WornChanged) await RefreshRuneSkillsAsync(stream,s);
 				_log.Write($"DIAG op19-talisman-refresh id={s.Selected.Id} wornSlot={talismanWornSlot}");
 			}
 		}
@@ -1965,7 +1973,8 @@ public sealed partial class GameServer
 			return;
 		}
 		var item = inv[idx];
-		if(item.ItemId==BladePass2021.PremiumVoucher||Stella21.Contents(item.ItemId).Id!=0){await UseSummer21(stream,s,body,slot,item.ItemId,itemCode);return;}
+		if(await TryUseCapsuleAsync(stream,s,44,body,slot,0,item.ItemId))return;
+        if(item.ItemId==BladePass2021.PremiumVoucher||Stella21.Contents(item.ItemId).Id!=0){await UseSummer21(stream,s,body,slot,item.ItemId,itemCode);return;}
         if(item.ItemId==AttendanceStoneCN.Item)
         {
             if(!CanOpenStone(s) || (itemCode!=0 && itemCode!=item.ItemId))
@@ -2043,10 +2052,8 @@ public sealed partial class GameServer
         if(GiftCatalog.Contains(item.ItemId)){
             await SendAsync(stream,s,1,44,Packets.Fail(20),"gift-requires-open");return;
         }
-        bool capsule=GrowthCapsules.IsCapsule(item.ItemId);
         bool fatiguePotion=CharStore.FatiguePotionAmount(item.ItemId)>0;
-        bool utility=capsule || fatiguePotion;
-        if (utility && (!CurrentPlayer(s) || s.Phase!="Town" || s.Selected.AccountId!=s.Account || (itemCode!=0 && itemCode!=item.ItemId)))
+        if (fatiguePotion && (!CurrentPlayer(s) || s.Phase!="Town" || s.Selected.AccountId!=s.Account || (itemCode!=0 && itemCode!=item.ItemId)))
         {
             await SendAsync(stream,s,1,44,Packets.Fail(20),"use-utility-reject44");
             return;
@@ -2068,7 +2075,6 @@ public sealed partial class GameServer
 		var saved = summon ? _store.UseDoll(s.Selected,slot,template,now)
             : recipe ? _store.ProfessionAction(s.Selected,"learn",template,sourceSlot:slot)
             : fatiguePotion ? _store.UseFatiguePotion(s.Selected,slot,item.ItemId)
-            : capsule ? _store.UseGrowthCapsule(s.Selected,slot,item.ItemId,GrowthCapsules.TargetLevel(item.ItemId))
             : adjustment ? s.Selected : _store.ApplyItemMove(s.Account, s.Selected.Id, null, inv, null, null);
 		if (saved == null)
 		{
@@ -2091,7 +2097,6 @@ public sealed partial class GameServer
 		await SendAsync(stream, s, 0, 14, Packets.UpdateItem14(slot, remaining > 0 ? item.ItemId : uint.MaxValue, remaining, CharStore.GetUnsealed(saved), CharStore.GetDurability(saved)), "use-stackable-update14");
 		_log.Write($"DIAG op44-use id={s.Selected.Id} slot={slot} item={item.ItemId} remaining={remaining}");
 		if(fatiguePotion) await ProjectFatiguePotionAsync(stream,s,item.ItemId);
-        else if(GrowthCapsules.IsCapsule(item.ItemId)) await ProjectGrowthCapsuleAsync(stream,s,item.ItemId);
 	}
 
 	internal static bool EquipmentMoveMatches(GameSession s, ushort bag, uint reportedBag, ushort actor, uint reportedWorn)
@@ -2560,7 +2565,10 @@ public sealed partial class GameServer
         if(s.Selected!=null){ApplyTicketRow(s,_store.DeliverPendingBoxItems(s.Selected));ApplyTicketRow(s,_store.NormalizeJadeSlots(s.Selected));ApplyTicketRow(s,_store.NormalizeRevivalCoins(s.Selected));ApplyTicketRow(s,_store.NormalizeSeriaDailyQuest(s.Selected));ApplyTicketRow(s,_store.NormalizeDenseOre(s.Selected));ApplyTicketRow(s,_store.MigrateMedals(s.Selected));ApplyTicketRow(s,_store.MigrateSaintCoins(_store.SyncWorldTreeAccount(s.Selected)));ApplyTicketRow(s,_store.NormalizeAccountCommonSlots(s.Selected));ApplyTicketRow(s,_store.NormalizeEmblemSlots(s.Selected));ApplyTicketRow(s,_store.NormalizeMaterialSlots(s.Selected));}
 		byte[] array = Packets.UserArea((uint)(s.Selected?.Id ?? 0), s.Town, s.Area, s.X, s.Y, s.Dir);
 		_log.Write($"DIAG op23-layout id={s.Selected?.Id} town={s.Town} area={s.Area} x={s.X} y={s.Y} bytes={BitConverter.ToString(array)}");
+		var recovered = s.Selected == null ? null : _store.RecoverTrainingCapsules(s.Selected);
+		if (recovered != null) ApplyTicketRow(s,recovered);
 		await SendTownInventoryBeforeAreaAsync(stream, s, "town-before-area");
+		if (recovered != null) await RefreshTrainingBalancesAsync(stream,s);
 		await SendAsync(stream, s, 0, 23, array, "town-area23");
 		// op24 会按已完成任务重建目标城镇场景（城镇阶段/码头开放等门控）。
 		// 必须在 op24 之前重发 op342 完成表，否则切到西海岸后场景按旧状态构建，之后再补发也不生效。

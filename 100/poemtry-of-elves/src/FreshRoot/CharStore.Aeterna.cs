@@ -72,7 +72,7 @@ public sealed partial class CharStore
             if(!progress.Valid) return null;
             if(progress.Level==AeternaCN.MaxLevel) { reason="探险等级已满"; return null; }
             reason="请检查胶囊所在位置、数量和锁定状态";
-            if(!AllowedBagPosition(row,item,slot)) return null;
+            if(!CanSpendCapsule(row,slot,item)) return null;
             var root=PrepareBagRemoval(row,[(0u,slot,item,1L)],out var inventory);
             if(root==null) return null;
             reason="保存失败，请稍后重试";

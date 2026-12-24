@@ -34,6 +34,20 @@ public sealed partial class GameServer
             active.Add(12450u);
     }
 
+    private byte[] SelectedActivityPacket(GameSession s)
+    {
+        var row = s.Selected;
+        bool showLevelup = PrimaryLevelupActivity(s) switch
+        {
+            LevelupActivity.BladeSong => row != null && row.AccountId == s.Account &&
+                IsBladeSongChar(row) && _store.GetBladeSong(s.Account).CharId == row.Id,
+            LevelupActivity.GrowthBooster => row != null && row.AccountId == s.Account &&
+                _store.GetGrowthBooster(s.Account).CharId == row.Id,
+            _ => false
+        };
+        return Activities.VisibilityPacket(row, showLevelup && BladeTownGuideEnabled(s), showLevelup);
+    }
+
     private bool BladeTownGuideEnabled(GameSession s)
     {
         var row=s.Selected;

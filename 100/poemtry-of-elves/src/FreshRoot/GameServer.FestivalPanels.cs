@@ -57,14 +57,19 @@ public static partial class Packets
         int clear=Math.Clamp(st.Counts.GetValueOrDefault("w/fest/road"),0,30);
         int weeks=Math.Clamp(st.Counts.GetValueOrDefault("fest/road-weeks"),0,4);
         int total=Math.Max(0,st.Counts.GetValueOrDefault("fest/road"));
-        PutPanel(b,0,clear);
-        int weekly=((1<<(clear/10))-1)<<1, attendance=((1<<weeks)-1)<<1;
-        for(int i=1;i<=3;i++)if(st.Counts.ContainsKey("fest/road-ready/"+i))weekly&=~(1<<i);
-        for(int i=1;i<=4;i++)if(st.Counts.ContainsKey("fest/road-attend/"+i))attendance&=~(1<<i);
-        PutPanel(b,4,weekly);
-        PutPanel(b,8,weeks);
-        PutPanel(b,12,attendance);
-        PutPanel(b,16,(int)System.Numerics.BitOperations.PopCount((uint)attendance));
+        // N2123: attendance unlocked + one-based claimed bits, then weekly
+        // completed stages, runs and number of rewards already collected.
+        int attendance=0;
+        for(int i=1;i<=weeks;i++)
+            if(!st.Counts.ContainsKey("fest/road-attend/"+i))attendance|=1<<i;
+        int stages=clear/10, claimed=0;
+        for(int i=1;i<=stages;i++)
+            if(!st.Counts.ContainsKey("fest/road-ready/"+i))claimed++;
+        PutPanel(b,0,weeks);
+        PutPanel(b,4,attendance);
+        PutPanel(b,8,stages);
+        PutPanel(b,12,clear);
+        PutPanel(b,16,claimed);
         b[20]=(byte)(total>=6&&!st.Counts.ContainsKey("fest/road-final-ready")?1:0);
         PutPanel(b,21,total);
         return b;
@@ -225,14 +230,21 @@ public sealed partial class GameServer
                     break;
                 case 680 when key==Festival.Road:
                     if(s.Selected.Level<100)break;
-                    if(body.Length==12 && I(4)==1 && I(8) is >=1 and <=3 && Count("w/fest/road")>=I(8)*10
-                        && st.Counts.Remove("fest/road-ready/"+I(8)))st.Grant(490023773);
-                    else if(body.Length==8 && I(4)==2 && Count("fest/road-weeks") is >=1 and <=4)
+                    if(body.Length==12 && I(4)==1 && I(8) is >=1 and <=4 && I(8)<=Count("fest/road-weeks"))
                     {
-                        int week=Enumerable.Range(1,Count("fest/road-weeks")).FirstOrDefault(i=>st.Counts.ContainsKey("fest/road-attend/"+i));
-                        if(week==0)break;
-                        st.Counts.Remove("fest/road-attend/"+week);
-                        st.Grant(week==1?490023770:490023772);
+                        // C680 action 1 names the clicked attendance batch.
+                        int batch=I(8);
+                        if(!st.Counts.Remove("fest/road-attend/"+batch))break;
+                        st.Grant(batch==1?490023770:490023772);
+                    }
+                    else if(body.Length==8 && I(4)==2)
+                    {
+                        // Action 2 has no index. Grant only the next earned weekly stage.
+                        int stages=Math.Clamp(Count("w/fest/road")/10,0,3);
+                        int next=Enumerable.Range(1,stages).FirstOrDefault(i=>st.Counts.ContainsKey("fest/road-ready/"+i));
+                        if(next==0)break;
+                        st.Counts.Remove("fest/road-ready/"+next);
+                        st.Grant(490023773);
                     }
                     else if(body.Length==8 && I(4)==3 && Count("fest/road")>=6 && st.Counts.Remove("fest/road-final-ready"))
                         st.Grant(490024387);

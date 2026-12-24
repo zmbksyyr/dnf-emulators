@@ -1,4 +1,4 @@
-﻿using System;using System.IO;using System.Collections.Generic;using System.Linq;using System.Threading.Tasks;
+using System;using System.IO;using System.Collections.Generic;using System.Linq;using System.Threading.Tasks;
 namespace FreshRoot;
 public sealed partial class GameServer {
  private static byte[] TalismanRow(CharStore.TalismanItem item,bool locked=false){var row=new byte[153];BitConverter.GetBytes((ushort)item.Slot).CopyTo(row,0);BitConverter.GetBytes(item.Item).CopyTo(row,2);BitConverter.GetBytes(CharStore.IsTalisman(item.Item)?999999998u:1u).CopyTo(row,6);if(item.Sockets!=null)item.Sockets.AsSpan(0,Math.Min(item.Sockets.Length,5)).CopyTo(row.AsSpan(114));if(locked)row[96]=1;return row;}
@@ -194,7 +194,14 @@ public sealed partial class GameServer {
   await SendAsync(stream,s,0,14,TalismanWorn14All(saved),"rune-equip-worn14");
   var ack=new List<byte>{1};Wire.PutU16(ack,targetSlot);Wire.PutU32(ack,0);
   await SendAsync(stream,s,1,1651,ack.ToArray(),"rune-equip-ok1651");
+  await RefreshRuneSkillsAsync(stream,s);
   _log.Write($"DIAG rune-equip-ok id={s.Selected.Id} from={bagSlot} to={targetSlot} item={src.Item} body={Convert.ToHexString(body)}");
+ }
+ private async Task RefreshRuneSkillsAsync(Stream stream,GameSession s){
+  if(s.Selected==null || s.Phase!="Town")return;
+  // List 46 and worn rows omit the actor's skill modifiers. Send the updated socket order before skills.
+  await SendSelfActorAsync(stream,s,TownUserInfo549For(s),"rune-actor2");
+  await RefreshTownSkillsAsync(stream,s);
  }
  private static bool IsTalismanMove(byte srcList,ushort srcSlot,byte dstList,ushort dstSlot){
   // DIAG talisman-move: 穿戴 46 → 3/17，槽位 34–36（dstSlot==65535 为自动穿戴，取第一个空护石栏）；卸下 3/17 → 46，槽位 34–36。
