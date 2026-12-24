@@ -1,0 +1,53 @@
+﻿<Project Sdk="Microsoft.NET.Sdk.WindowsDesktop">
+  <!--
+    外网登录器本体（自更新 1.0 起）：账号密码登录云服 HTTP /api/login 换令牌 → 本机 127.0.0.2 开频道转发 →
+    精简启动器带令牌启动游戏。
+    目标框架与下载器一致：.NET Framework 4.8，Win7 SP1 可运行；64 位进程才能给 64 位 DNF.exe 打内存补丁。
+    不再自带 .NET 运行时，输出单个 DNF100登录器.exe。
+    独立自更新专案：源码全部在本资料夹内（MiniLauncher 也自带一份），不依赖 S9A1。
+    发布：源码\BUILD-登录器.bat → ..\成品\DNF100登录器.exe
+    发新版：改大 <Version>，然后运行 源码\Publisher。
+  -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net48</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>DNF100登录器</AssemblyName>
+    <RootNamespace>DnfLogin</RootNamespace>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <PlatformTarget>x64</PlatformTarget>
+    <Prefer32Bit>false</Prefer32Bit>
+    <DebugType>none</DebugType>
+    <ApplicationIcon>Resources\app.ico</ApplicationIcon>
+    <!-- 只輸出一個 exe；.NET Framework 4.8 已安裝時不需要 sidecar .exe.config，更新器才真的只換本體。 -->
+    <GenerateSupportedRuntime>false</GenerateSupportedRuntime>
+    <Version>1.7.1</Version>
+    <!-- 自更新协议从 1.0.0 起冻结：以后版本号只能递增，更新引导文件地址和内嵌公钥不能改。 -->
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- DataContractJsonSerializer：读登录回复和签名引导檔，不引第三方 JSON 库。 -->
+    <Reference Include="System.Runtime.Serialization" />
+    <!-- 记住密码用 DPAPI（当前 Windows 用户）加密后存盘，不保存明文。 -->
+    <Reference Include="System.Security" />
+    <!-- 导出诊断包用 ZipArchive（.NET Framework 4.5+ 自带，不是第三方依赖）。 -->
+    <Reference Include="System.IO.Compression" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- 外观素材全部内嵌：底图（资源目录\1600.jpg）和 exe 图标，成品仍是单个 exe。 -->
+    <EmbeddedResource Include="Resources\bg.jpg" LogicalName="DnfLogin.Resources.bg.jpg" />
+    <Content Include="Resources\app.ico" CopyToOutputDirectory="Never" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- 精简启动器源码随本专案自带一份（改自 Console\src\MiniLauncher，含 net48 兼容层），不再引用 S9A1。 -->
+    <Compile Include="..\MiniLauncher\Program.cs" Link="MiniLauncher\Program.cs" />
+    <Compile Include="..\MiniLauncher\NpkIndexCache.cs" Link="MiniLauncher\NpkIndexCache.cs" />
+    <Compile Include="..\MiniLauncher\Compat.cs" Link="MiniLauncher\Compat.cs" />
+    <Compile Include="..\MiniLauncher\NativeNotify.cs" Link="MiniLauncher\NativeNotify.cs" />
+    <Compile Include="..\MiniLauncher\NativeNotifyPayload.cs" Link="MiniLauncher\NativeNotifyPayload.cs" />
+    <EmbeddedResource Include="..\MiniLauncher\native-notify-blocks.bin" Link="MiniLauncher\native-notify-blocks.bin" LogicalName="MiniLauncher.NativeNotify.Blocks.bin" />
+  </ItemGroup>
+</Project>
