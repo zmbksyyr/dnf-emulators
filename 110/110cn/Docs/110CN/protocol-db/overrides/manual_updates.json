@@ -5316,6 +5316,26 @@
         "0xc1bb0",
         "0x61e7700"
       ]
+    },
+    {
+      "flow_id": "client110_forge430_modes_and_ack13",
+      "domain": "entry_assets",
+      "title": "110CN C430 锻造模式(固定锻造券Mode=0/单条随机券Mode=2/便携锻造炉Mode=1..2)与ACK430统一13B",
+      "sequence_summary": "DNF.exe 0x144687690(SendC430, r8b=mode)有4处调用：固定锻造券(0x142e920f2)传Mode=0、随机锻造券/便携炉(0x1430c00cc)传Mode=2、常规炉/便携炉(0x1444daf52/0x1444daf0a)传g_forgeMode(0/1)。ACK430消费者(0x1444d7a60)对所有Mode统一消费相同13B：U8(1)+U16(matSlot)+U32(remaining)+U8(prev)+U8(result)+U8(new)+U8(list)+U16(slot)。",
+      "pitfalls": "1) 100CN固定锻造券发Mode=1而110CN发Mode=0，服务端若沿用Mode!=1会拒绝全部44张固定锻造券；2) 单条[enchant random]锻造券(2683788)因RandomValues为空也会被拒Mode=2；3) Forge430Handler在Mode=0跨级(+0->+7)时不可调要求+1步进的Forged()，须改走ForgedRandomTicket()。",
+      "verified_source": "DNF.exe 110CN 反汇编 0x144687690/0x142e920f2/0x1430c00cc/0x1444dae63..0x1444daf52/0x1444d7a60 + 抓包 frames.jsonl 2026-12-24T16:20:12..16:21:53",
+      "related_opcodes": [
+        "C430",
+        "ACK430"
+      ],
+      "related_rvas": [
+        "0x4687690",
+        "0x2e920f2",
+        "0x30c00cc",
+        "0x44daf0a",
+        "0x44daf52",
+        "0x44d7a60"
+      ]
     }
   ]
 }

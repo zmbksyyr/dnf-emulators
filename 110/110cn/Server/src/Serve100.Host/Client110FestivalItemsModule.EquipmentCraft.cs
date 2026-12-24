@@ -266,7 +266,10 @@ public static partial class Client110FestivalItemsModule
 
             var command = new LocalEquipmentCraftCommand(
                 packet.Sequence, LocalEquipmentCraftMethod.Forge, req.List, req.Slot, req.TemplateId,
-                req.MaterialSlot, DisplayName: req.DisplayName, Mode: req.Mode);
+                req.MaterialSlot, DisplayName: req.DisplayName, Mode: req.Mode)
+            {
+                AllowClient110ForgeModes = true
+            };
             var effect = await context.Session.SubmitAsync(command, token);
             var outcome = effect.Outcome as LocalEquipmentCraftOutcome
                 ?? throw new ProtocolException("Forge owner omitted its result");
@@ -280,9 +283,12 @@ public static partial class Client110FestivalItemsModule
                 return new("Client110ForgeRejected", outcome.Reason);
             }
 
-            byte[] ack = req.Mode is 1 or 2
-                ? Client110FestivalItemsPackets.ForgedRandomTicket(req.List, req.Slot, craftResult.MaterialSlot, craftResult.MaterialRemaining, craftResult.PreviousLevel, craftResult.NewLevel, craftResult.Succeeded)
-                : LocalEquipmentCraftPackets.Forged(req.List, req.Slot, craftResult.MaterialSlot, craftResult.MaterialRemaining, craftResult.PreviousLevel, craftResult.Succeeded, craftResult.NewLevel);
+            // 110CN DNF.exe 0x1444d7a60 (ACK430) 对 Mode=0/1/2 统一消费相同的 13B 布局；
+            // 固定锻造券(0x142e920f2)在 110CN 发 Mode=0 且可跨级(+0->+7)，不可走要求 +1 步进的 Forged()。
+            bool isStepForge = req.Mode == 0 && craftResult.NewLevel == (craftResult.Succeeded ? craftResult.PreviousLevel + 1 : craftResult.PreviousLevel);
+            byte[] ack = isStepForge
+                ? LocalEquipmentCraftPackets.Forged(req.List, req.Slot, craftResult.MaterialSlot, craftResult.MaterialRemaining, craftResult.PreviousLevel, craftResult.Succeeded, craftResult.NewLevel)
+                : Client110FestivalItemsPackets.ForgedRandomTicket(req.List, req.Slot, craftResult.MaterialSlot, craftResult.MaterialRemaining, craftResult.PreviousLevel, craftResult.NewLevel, craftResult.Succeeded);
 
             await SendCraftAckAndDelta188Async(context, Client110FestivalItemsPackets.ForgeOpcode, packet.Sequence, command, outcome, ack, token);
             return new("Client110ForgeCrafted");
