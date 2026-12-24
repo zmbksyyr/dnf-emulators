@@ -97,7 +97,12 @@ partial class Glass
     void Auction()
     {
         var c = Card(body); Head(c, "拍卖行管理", "停服后允许上架和撤回 GM 挂单。玩家挂单及已有出价的挂单受到保护。");
+        var lookup = Stack(c, true);
+        var keyword = Input(lookup, "物品名称或 ID", "", 218);
+        var choices = Pick(lookup, "匹配物品 · 选择后自动填入 ID", 425);
+        var hint = T(c, "输入部分名称即可搜索，也可以在下方直接填物品 ID。", 13, muted, false, 10);
         var row = Stack(c, true); var id = Input(row, "物品 ID", "", 150); var count = Input(row, "数量", "1", 84); var price = Input(row, "单价", "", 130); var hours = Input(row, "时长（小时）", "24", 112);
+        var selected = WireSearch(keyword, choices, id, hint);
         var row2 = Stack(c, true); var lv = Input(row2, "等级", "100", 110); var rare = Input(row2, "稀有度", "2", 110);
         const string file = "state/auction.json";
         Btn(row2, "上架物品", async () =>
@@ -105,7 +110,7 @@ partial class Glass
             int item = Number(id), n = Number(count), unit = Number(price), duration = Number(hours, 1, 720), level = Number(lv, 1, 100), rarity = Number(rare, 0, 10);
             if (item is 400410174 or 400410181 or 400410194 or 400410198 && n != 1) throw new Exception("辟邪玉只能单个上架。");
             int total = checked(n * unit);
-            if (!Yes($"上架物品 {item} × {n}，总价 {total:N0} 金币，持续 {duration} 小时？")) return;
+            if (!Yes($"上架 {selected()}（ID {item}） × {n}，总价 {total:N0} 金币，持续 {duration} 小时？")) return;
             await EditState(file, doc =>
             {
                 long next = (long)doc["NextId"], now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();

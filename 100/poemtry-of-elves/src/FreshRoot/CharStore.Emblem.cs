@@ -377,6 +377,8 @@ public sealed partial class CharStore
         var target = GetAvatarInventory(expected).FirstOrDefault(a => a.Slot == slot && a.ItemId == template);
         if (target.ItemId != template || target.Count <= 0) { reason = "avatar disassembly target missing"; return null; }
         if (target.Period != 3) { reason = "only permanent avatars can be disassembled"; return null; }
+        if(template==112520005 && ProtectedOutfit(expected,JsonNode.Parse(expected.StateJson)!.AsObject(),slot,template,target.Period,target.PurchasedAt))
+        {reason="chest locked or registered";return null;}
         var def = cat.GetAvatar(template);
         if (def == null) { reason = "avatar rules unavailable"; return null; }
         int points = cat.AvatarPoint(def.Grade);
@@ -410,7 +412,11 @@ public sealed partial class CharStore
             var row = FindAvatarRow(root, "avatar_inventory", slot);
             if (bag == null || row == null) throw new InvalidOperationException("avatar row missing");
             int count = row[4]!.GetValue<int>();
-            if (count > 1) row[4] = count - 1; else bag.Remove(row);
+            if (count > 1) row[4] = count - 1;
+            else {
+                bag.Remove(row);
+                if (root["avatar_dyes"] is JsonObject dyes) dyes.Remove(slot.ToString());
+            }
         });
         var saved = CommitCharacterState(expected, state);
         if (saved == null) { reason = "persist failed"; return null; }

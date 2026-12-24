@@ -7296,6 +7296,7 @@ public sealed partial class GameServer
                 ? _store.DiscardAvatarRows(row0, rows) : null;
             if (changed == null)
             {
+                _log.Write($"DIAG avatar-delete-rejected char={charId} phase={s.Phase} slots={string.Join(",",rows.Select(r=>r.Slot))} items={string.Join(",",rows.Select(r=>r.TemplateId))}");
                 await SendAsync(stream,s,1,18,BuildDeleteItemFail(container),"avatar-delete-rejected");
                 return;
             }

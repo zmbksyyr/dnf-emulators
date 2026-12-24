@@ -387,21 +387,44 @@ if(args.Contains("--group-name")){
     }
     await Op(684,Wrapped("云栖"));
     Check(string.IsNullOrEmpty(db.GetAdventureGroup("blade")) && string.IsNullOrEmpty(s.AdventureGroup),"no group from C684");
-    await Op(1436,Wrapped("测试团"));await Op(1430,Wrapped("测试团"));
+    await Op(1436,Wrapped("测试团"));await Op(1430,Wrapped("不匹配"));
+    Check(s.PendingAdventureName==null && string.IsNullOrEmpty(db.GetAdventureGroup("blade")),"mismatched confirmation ignored");
+    await Op(1436,Wrapped("就叫冒险团吧"));await Op(1430,Wrapped("就叫冒险团吧"));
+    await Op(5,[11]);
+    Check(string.IsNullOrEmpty(db.GetAdventureGroup("blade")),"failed creation does not save group");
     await Op(684,Wrapped("云栖"));
-    Check(s.PendingAdventureName is { Confirmed:true, Name:"测试团" },"C684 preserves pending group");
+    Check(s.PendingAdventureName is { Confirmed:true, Name:"就叫冒险团吧" },"C684 preserves pending group");
     await Op(5,[11,..Wrapped("云栖"),0,0,255,0,5,0,0,0]);
     Check(s.Roster.Count==1,"created first");
+    var frames=((MemoryStream)s.Stream).ToArray();
+    int namesSent=0;
+    for(int pos=0;pos<frames.Length;){
+        int size=ToInt32(frames,pos+3);
+        Check(size>=16 && pos+size<=frames.Length,"valid frame");
+        if(ToUInt16(frames,pos+1)==1363){
+            namesSent++;
+            byte[] expected=[..Wrapped("就叫冒险团吧"),1];
+            Check(frames.AsSpan(pos+16,size-16).SequenceEqual(expected),"creation roster must contain confirmed group");
+        }
+        pos+=size;
+    }
+    Check(namesSent==1 && s.PendingAdventureName==null && s.AdventureGroup=="就叫冒险团吧","group active before selection");
+    Check(new CharStore(cfg,log,root).GetAdventureGroup("blade")=="就叫冒险团吧","survives disconnect before C4");
+    await Op(1436,Wrapped("就叫i冒险团吧"));await Op(1430,Wrapped("就叫i冒险团吧"));
     await Op(4,[0,0,0,0]);
-    Check(db.GetAdventureGroup("blade")=="测试团","first group confirmed on selection");
+    Check(db.GetAdventureGroup("blade")=="就叫冒险团吧","selection cannot overwrite first group");
     s=new GameSession{Account="blade",Phase="CharacterList",GamePort=20012,Authed=true,Stream=new MemoryStream(),Roster=db.ListCharacters("blade")};
     foreach(string n in new[]{"对照","关羽","云栖","abc"}){
         await Op(684,Wrapped(n));
-        Check(db.GetAdventureGroup("blade")=="测试团" && s.AdventureGroup!=n,"existing group "+n);
+        Check(db.GetAdventureGroup("blade")=="就叫冒险团吧" && s.AdventureGroup!=n,"existing group "+n);
     }
     await Op(684,[1,0]);await Op(684,[255,255,255,255]);
     await Op(5,[11,..Wrapped("对照"),0,0,255,0,5,0,0,0]);
-    Check(s.Roster.Count==2 && db.GetAdventureGroup("blade")=="测试团","second creation preserves group");
+    Check(s.Roster.Count==2 && db.GetAdventureGroup("blade")=="就叫冒险团吧","second creation preserves group");
+    s=new GameSession{Account="other",Phase="CharacterList",GamePort=20012,Authed=true,Stream=new MemoryStream(),Roster=db.ListCharacters("other")};
+    await Op(1436,Wrapped("已有角色团"));await Op(1430,Wrapped("已有角色团"));
+    await Op(4,[0,0,0,0]);
+    Check(db.GetAdventureGroup("other")=="已有角色团","existing unnamed account selection fallback");
     Pass("C684 / C5 / C1436 / C1430 / C4 group isolation");return;
 }
 await Op(5, [11, .. GetBytes(name.Length), .. name, 0, 0, 255, 0, 5, 0, 0, 0]);
@@ -411,6 +434,39 @@ Check(db.GetBladeSong("blade").CharId == s.NewBladeCandidateId, "create acknowle
 await Op(681, Words(368, 1, 0, 0));
 var chosen = db.GetBladeSong("blade");
 Check(chosen.CharId > 0 && chosen.InitialLevel == 1, "register");
+if(route21 && args.Contains("--blade-tutorial")){
+    Spawn21();await Op(4,[0,0,0,0]);
+    Check(s.Selected?.Id==chosen.CharId && !CharStore.IsTutorialFinished(s.Selected) && s.Town==38,"tutorial preserved");
+    if(args.Contains("--alternate"))await Enter(7118);
+    else{
+        await Op(120,[]);
+        Check(s.DungeonId==100002457 && s.Phase=="DungeonSelect","native tutorial start");
+        await Op(37,[]);
+    }
+    if(args.Contains("--complete")){
+        foreach(var room in TutorialCatalog.Find(s.DungeonId).Rooms.OrderBy(r=>r.X)){
+            if(room.X!=0){await Op(45,[room.X,room.Y,..new byte[62]]);await Op(37,[]);}
+            Check(s.MapId==room.Id,"tutorial room "+room.Id);
+            await KillAll();
+        }
+        Check(s.Op31Sent && CharStore.IsTutorialFinished(s.Selected),"tutorial boss");
+        await Op(46,new byte[12]);
+    }else Check(!CharStore.IsTutorialFinished(s.Selected),"no early completion");
+    await Leave();
+    Check((s.Town,s.Area,s.X,s.Y)==(130u,0u,1234,316),"direct nameless town");
+    await Op(120,[]);
+    Check(s.Phase=="Town" && s.Town==130,"no second bootstrap");
+    await Enter(100002457,false);
+    Check(s.Town==130 && s.Area==0,"late tutorial request must not send back to Seria");
+    var saved=new CharStore(cfg,log,root).ListCharacters("blade").Single();
+    Check(CharStore.IsTutorialFinished(saved) && CharStore.GetAcceptedQuests(saved).Count(id=>id==12450u)==1 && !CharStore.GetAcceptedQuests(saved).Contains(3145u),"saved intro");
+    await Move21(130,2);await BladeClear(100002458);await Finish(12450);await Move21(130,0);await Accept(12451);
+    online.TryRemove(chosen.CharId,out _);
+    s=new GameSession{Account="blade",Phase="CharacterList",GamePort=20012,Authed=true,Stream=new MemoryStream(),Roster=db.ListCharacters("blade")};
+    Spawn21();await Op(4,[0,0,0,0]);await Op(120,[]);
+    Check(s.Town==38 && !s.AcceptedQuests.Contains(12450u) && s.AcceptedQuests.Contains(12451u),"keep later progress");
+    Pass("new bound Blade direct town, story and relog");return;
+}
 if(route21 && args.Contains("--rooms")){
     var rosterMethod=typeof(GameServer).GetMethod("BladeSongRosterBody",flags)!;
     var packet=(byte[])rosterMethod.Invoke(server,[s])!;

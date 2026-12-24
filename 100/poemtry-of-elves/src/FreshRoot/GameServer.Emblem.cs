@@ -63,7 +63,10 @@ public sealed partial class GameServer
     private async Task HandleAvatarDisassemblyAsync(Stream stream, GameSession s, byte[] body)
     {
         if (!CurrentPlayer(s) || s.Phase != "Town" || body.Length != 6)
-        { await SendAsync(stream, s, 1, 202, new byte[] { 0, 0, 0 }, "avatar-disassembly-bad202"); return; }
+        {
+            _log.Write($"DIAG avatar-disassembly-bad202 char={s.Selected?.Id} phase={s.Phase} length={body.Length}");
+            await SendAsync(stream, s, 1, 202, new byte[] { 0, 0, 0 }, "avatar-disassembly-bad202"); return;
+        }
         int slot = BitConverter.ToUInt16(body, 0);
         long template = BitConverter.ToUInt32(body, 2);
         var before = s.Selected;
