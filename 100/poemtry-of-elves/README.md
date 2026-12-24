@@ -51,7 +51,7 @@ python tools/probe_creation.py src/FreshRoot/bin/Release/net10.0/FreshRoot.dll
 | --- | --- |
 | `src/FreshRoot` | 服务端源码（频道服、游戏服、存档、发包、协议）和数据 JSON |
 | `GmWeb` | 网页版 GM 工具源码 |
-| `ServerManager` | 服务端管理器源码（Flutter，开服停服、拍卖行、GM） |
+| `ServerManager` | 服务端管理器源码（WPF，开服停服、拍卖行、GM） |
 | `tools` | 测试探针与资源读取工具 |
 | `channel_info.etc` 等 | 频道列表数据 |
 | `config.json` | 服务端配置 |
@@ -71,7 +71,7 @@ python tools/probe_creation.py src/FreshRoot/bin/Release/net10.0/FreshRoot.dll
 
 ## 管理模块一键编译
 
-Windows 下双击 `一键编译服务端管理.bat` 或 `一键编译GM.bat`；对应模块目录也各有 `一键编译.bat`。服务端管理需要 Flutter 与 Visual Studio C++ 桌面工具，GM 需要 .NET 10 SDK。脚本自动恢复依赖、显示输出位置，错误记录在各模块的 `build.log`。发布时复制整个输出目录；GM 成长活动切换还需保留仓库根目录的 `成长活动保留` 目录。
+Windows 下双击 `一键编译服务端管理.bat` 或 `一键编译GM.bat`；对应模块目录也各有 `一键编译.bat`。两者均使用 .NET 10 SDK。管理器编译后双击根目录的「启动服务端管理器.cmd」。脚本自动恢复依赖、显示输出位置，错误记录在各模块的 `build.log`。发布时复制整个输出目录；GM 成长活动切换还需保留仓库根目录的 `成长活动保留` 目录。
 
 ## 2026-12-15 更新与迁移
 
