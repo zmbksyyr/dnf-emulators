@@ -71,6 +71,10 @@ public sealed partial class GameServer {
    _log.Write($"DIAG talisman-box-reject27 id={s.Selected?.Id} slot={sourceSlot} reason=shape phase={s.Phase} len={body.Length}");
    await SendAsync(stream,s,1,27,Packets.Fail(1),"talisman-box-rejected27");return;
   }
+  var item=CharStore.GetInventory(s.Selected).FirstOrDefault(i=>i.Slot==sourceSlot&&i.Count>0).ItemId;
+  if(GiftCatalog.IsJar(item)){
+   await UseConsumableBoxAsync(stream,s,27,sourceSlot,item);return;
+  }
   var result=_store.OpenGuideTalismanBox(s.Selected,sourceSlot);
   if(result.Row==null){
    long srcItem=0;try{srcItem=CharStore.GetInventory(s.Selected).FirstOrDefault(i=>i.Slot==sourceSlot).ItemId;}catch{}

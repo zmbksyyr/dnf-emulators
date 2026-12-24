@@ -116,6 +116,8 @@ public sealed partial class GameServer
                     ApplyTicketRow(s,next);
                     await SendAsync(stream,s,0,36,FatiguePacketFor(s),"shonan-fatigue");
                 }
+                // CurrentCode advances with Score. Credit the defeated opponent exactly once.
+                if(!await CreditTrialEnemyAsync(stream,s,match.CurrentCode)){await Fail();return true;}
                 match.Score(id,match.ExperienceForWin(),match.Wins==3?SoulTournament.DrawJades():0);
             }
             else match.Defeat(id);
@@ -152,6 +154,7 @@ public sealed partial class GameServer
         }
         s.SettlementStarted=s.SettlementPublished=s.FreeCardClaimed=true;
         await SendObjectiveAsync(stream,s,saved);
+        await SeriesFactAsync(stream,s,"clear",s.DungeonId);
         if(s.Tournament is {} tour)await SendAsync(stream,s,0,374,tour.Result(),"tournament374");
         else
         {
@@ -162,7 +165,7 @@ public sealed partial class GameServer
         await SendAsync(stream,s,0,261,[1],"trial261");
     }
 
-    private async Task<bool> CreditAltarEnemyAsync(Stream stream,GameSession s,uint code)
+    private async Task<bool> CreditTrialEnemyAsync(Stream stream,GameSession s,uint code)
     {
         var drops=_store.GrantQuestCollections(s.Selected,s.DungeonId,s.DungeonDifficulty,code);
         if(drops.Row==null)return false;
@@ -193,7 +196,7 @@ public sealed partial class GameServer
             foreach (var enemy in slain)
             {
                 if (!run.Current(s) || !run.Active.ContainsKey(enemy.Actor)) return;
-                if (!await CreditAltarEnemyAsync(stream,s,enemy.Code))
+                if (!await CreditTrialEnemyAsync(stream,s,enemy.Code))
                 {
                     await ActivityFeedbackAsync(stream,s,"本次任务材料未保存，请检查任务栏空间。");
                     return;

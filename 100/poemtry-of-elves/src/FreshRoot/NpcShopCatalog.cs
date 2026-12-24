@@ -18,6 +18,10 @@ public sealed partial class NpcShopCatalog
     private readonly Dictionary<(uint Npc, uint Shop, long Item), Offer> _offers = new();
     private readonly HashSet<long> _commonItems;
     private readonly HashSet<long> _shopGoods = new();
+    // Only the same item and entire nonempty price qualify. Keys for other gifts remain payable.
+    private readonly Dictionary<long,List<long[]>> _materialPrices=new();
+    internal bool MatchesMaterialPrice(long item,long[] price) =>
+        price.Length>0 && _materialPrices.TryGetValue(item,out var prices) && prices.Any(p=>p.SequenceEqual(price));
 
     public static Lazy<NpcShopCatalog> Instance = new(() => new NpcShopCatalog());
     public static NpcShopCatalog Current => Instance.Value;
@@ -39,6 +43,10 @@ public sealed partial class NpcShopCatalog
                 Limits = value.Limits ?? Array.Empty<Limit>()
             };
             _shopGoods.Add(item);
+            if(value.Stackable && value.Materials is {Length:>0} price){
+                if(!_materialPrices.TryGetValue(item,out var prices))_materialPrices[item]=prices=new();
+                prices.Add(price);
+            }
         }
     }
 
@@ -50,6 +58,6 @@ public sealed partial class NpcShopCatalog
         => _offers.Where(kv => kv.Key.Npc == npc).Select(kv => (kv.Key.Shop, kv.Key.Item, kv.Value));
     // 商店 [show account common inventory item on itemshop] 声明的大区共享材料。
     public bool IsAccountCommon(long item) => _commonItems.Contains(item);
-    // 是否为 NPC 商店在售商品：这些商品脚本的 [need material] 是购买价格，开盒时不能再扣一次。
+    // 商品是否在售。校验开盒材料时使用 MatchesMaterialPrice 核实已支付的完整价格。
     public bool IsShopGood(long item) => _shopGoods.Contains(item);
 }

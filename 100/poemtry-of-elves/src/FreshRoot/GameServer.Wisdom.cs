@@ -39,6 +39,10 @@ public sealed partial class GameServer {
   uint grantedExp=await GrantQuestRewardsAsync(stream,s,quest,rewardChoice,skipItems:quest==12483);
   if(quest==2674)await SendAsync(stream,s,0,19,Packets.SkillInfoTown(AvailableSp(s,s.Selected.Level),SkillList(s),AvailableTp(s)),"practice-tp19");
   await OfferNextEpicAsync(stream,s,quest);
+  if(ClassQuestRules.Stage(quest)!=0) {
+   await ProjectCompletionTicketsAsync(stream,s,[],finishedQuest:(ushort)quest,earnedExp:grantedExp);
+   return;
+  }
   var latest=s.Selected??row;
   var ack=new List<byte>{1};Wire.PutU16(ack,(ushort)quest);ack.Add(0);Wire.PutU32(ack,grantedExp);ack.AddRange(new byte[3]);
   if(quest==12461 && BladeTownGuideEnabled(s))

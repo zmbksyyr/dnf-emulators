@@ -106,6 +106,7 @@ public static class EpicQuests
     {
         if (row == null || !HuntMap.Value.TryGetValue(quest, out var def)) return Array.Empty<int>();
         var counts = new int[def.Targets.Length];
+        if(quest==5154 && CharStore.GhostHuntReady(row)){counts[0]=1;return counts;}
         try
         {
             var arr = JsonNode.Parse(row.StateJson)?["epic_hunt_counts"]?[quest.ToString()] as JsonArray;
