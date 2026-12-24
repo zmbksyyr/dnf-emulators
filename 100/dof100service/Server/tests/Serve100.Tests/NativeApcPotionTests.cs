@@ -96,7 +96,7 @@ internal static partial class NativeApcPotionTests
         using(var prepared=last.Prepared!){Check.True(prepared is not null);used=(LocalPotionOutcome)(prepared!.Commit()??prepared.Success).Outcome!;}
         Check.True(!LocalItemRules.All(used.Assets!).Any(i=>i.InstanceId==source.InstanceId));
     }
-    private static Task Actual()
+    private static async Task Actual()
     {
         using var config=EffectiveConfiguration.Load(Program.Root);using var provider=new PvfResourceProvider(config.PvfPath,config.ClientProfilePath);
         var items=new LocalPvfItemTemplates(provider);items.Prepare([8008]);
@@ -106,6 +106,61 @@ internal static partial class NativeApcPotionTests
         Check.True(definition.AcquisitionTemplate!.ResourceExpiration is null);
         var aics=provider.ReadIndex("aicharacter",1024*1024);Check.True(aics.Entries.ContainsKey(5409));
         Check.True(provider.ReadText(aics.Entries[5409],1024*1024).Length>0);
-        return Task.CompletedTask;
+        var rules=LocalTitleBookCatalog.Load(provider);
+        using var scope=LocalTitleQuestRules.UseCatalog(rules);
+        var dolls=rules.Where(r=>r.Quest is 6543 or 6544).SelectMany(r=>r.Data.Where((_,i)=>i%2==1)).Select(i=>(uint)i).ToArray();
+        Check.Equal(43,dolls.Length);
+        items.Prepare([..dolls,LocalMegaphone.MaterialHorn,LocalMegaphone.Material]);
+        Check.True(items.GetPotion(2600154)?.NativeApcSummon is null);
+        foreach(uint id in dolls.Where(id=>id!=2600154))
+        {
+            var potion=items.GetPotion(id);
+            Check.True(potion?.NativeApcSummon is {} summon&&summon.Matches(id)&&!summon.Matches(8008)
+                &&potion.CooldownMilliseconds==900000&&potion.CooldownGroup==100,$"Doll {id} was not registered");
+        }
+        var f=await QuestCinematicTests.Fixture.Create("actual-title-doll");
+        await f.Save(f.Account.Selected! with {Level=70});
+        var granted=LocalAssetsRules.PlanGrant(f.Account,f.Assets,[
+            new(items.Get(2600261)!,1,new(0,0)),new(items.Get(2600265)!,1,new(0,0)),
+            new(items.Get(LocalMegaphone.MaterialHorn)!,2,new(0,0)),new(items.Get(LocalMegaphone.Material)!,5,new(0,0))]);
+        using(var write=await f.Store.PrepareGameplayChangeAsync(f.Account,f.Assets,f.Account.Selected!,granted,default))
+        {write.Commit();f.Account=write.ProposedAccount;f.Assets=write.ProposedAssets;}
+        var room=new LocalDungeonRoom(0,0,91311,[]);
+        var run=new LocalDungeonState(f.Account.OwnerGuid,f.Account.Epoch,f.Account.Selected!.Id,LocalDungeonPhase.Ready,11,[],new(31,1,0,0,0,room))
+            {RunId=Guid.NewGuid(),Room=room,InitializedRooms=System.Collections.Immutable.ImmutableHashSet.Create(((byte)0,(byte)0))};
+        long now=1_000_000;
+        var executor=new LocalPotionExecutor(f.Store,items,new FoundationExecutor(),()=>now,true);
+        foreach(var (id,quest) in new[]{(2600261u,6543u),(2600265u,6544u)})
+        {
+            var context=f.Context();
+            var slot=f.Assets.Items.Single(x=>x.Template.TemplateId==id).Slot;
+            var effect=await executor.ExecuteAsync(new LocalPotionUseCommand((ushort)quest,slot,0,1234,id),
+                context with {Snapshot=context.Snapshot with {Modules=context.Snapshot.Modules!.SetItem(typeof(LocalDungeonState),run)}},default);
+            using var prepared=effect.Prepared;
+            var used=(LocalPotionOutcome)(prepared is null?effect:prepared.Commit()??prepared.Success).Outcome!;
+            Check.True(used.Result==LocalPotionStatus.Used&&used.SummonRun?.NativeSummon is not null,used.Reason??"Missing doll receipt");
+            f.Account=used.Account;f.Assets=used.Assets!;run=used.SummonRun!;
+            Check.Equal((ushort)99,f.Account.Selected!.Gameplay.TitleQuestRemaining![quest]);
+            Check.True(!f.Assets.Items.Any(row=>row.Template.TemplateId==id));
+            now+=900000;
+        }
+        var assets=new LocalAssetsExecutor(f.Store,new FoundationExecutor());
+        var horn=f.Assets.Items.Single(row=>row.Template.TemplateId==LocalMegaphone.MaterialHorn);
+        var send=new LocalMegaphoneCommand(f.Account.Selected!.Id,horn.Slot,horn.InstanceId,11,61);
+        var action=await assets.ExecuteAsync(send,f.Context(),default);
+        using(var write=action.Prepared)
+        {
+            var outcome=(LocalAssetsOutcome)(write is null?action:write.Commit()??write.Success).Outcome!;
+            Check.True(outcome.Megaphone?.SpentSlots.Length==2,outcome.Reason??"Missing horn receipt");
+            f.Account=outcome.Account;f.Assets=outcome.Assets!;
+        }
+        var saved=f.Facts();
+        var rejected=await assets.ExecuteAsync(send with {Sequence=12},f.Context(),default);
+        Check.True(rejected.Prepared is null&&rejected.Outcome is LocalAssetsOutcome {Result:LocalAssetsStatus.Rejected});
+        Check.Equal(saved,f.Facts());
+        await f.Reconnect(Guid.NewGuid());
+        Check.Equal((ushort)99,f.Account.Selected!.Gameplay.TitleQuestRemaining![6598u]);
+        Check.Equal(1u,f.Assets.Items.Single(row=>row.Template.TemplateId==LocalMegaphone.Material).Count);
+        Check.Equal(1u,f.Assets.Items.Single(row=>row.Template.TemplateId==LocalMegaphone.MaterialHorn).Count);
     }
 }

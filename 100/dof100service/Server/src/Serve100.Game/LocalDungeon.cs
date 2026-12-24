@@ -210,6 +210,8 @@ public sealed record LocalDungeonState(Guid Owner, long Epoch, ushort CharacterI
     public LocalPlayPolicy Policy {get;init;}=LocalPlayPolicy.Current;
     public uint RequestedDungeon {get;init;}
     public uint SirocoDamage {get;init;}
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
+    public bool TitleGmKill {get;init;}
     public LocalDungeonDeathCommand? PendingSirocoDeath {get;init;}
     public LocalDungeonSummonState? NativeSummon { get; init; }
     public ImmutableArray<LocalGmApcSpawn> GmApcs {get;init;}=[];
@@ -940,7 +942,7 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                 var started=run with {Policy=LocalPlayPolicy.Current,Phase=LocalDungeonPhase.Loading,Definition=definition,RunId=nextRunId,ActorFirst=allocation.First,
                     RewardLevel=character.Level,StartedAtTimestamp=Stopwatch.GetTimestamp(),DeadActors=ImmutableHashSet<ushort>.Empty,
                     DeadPassiveObjects=ImmutableHashSet<(byte,byte,uint)>.Empty,
-                    ClearedRooms=ImmutableHashSet<(byte,byte)>.Empty,DungeonCleared=false,TutorialScene=null,ClearElapsedMilliseconds=0,MonsterExperienceTotals=[0,0,0,0],ProficiencyKills=null,
+                    ClearedRooms=ImmutableHashSet<(byte,byte)>.Empty,DungeonCleared=false,TitleGmKill=false,TutorialScene=null,ClearElapsedMilliseconds=0,MonsterExperienceTotals=[0,0,0,0],ProficiencyKills=null,
                     Room=definition.Start,Visited=ImmutableHashSet.Create((definition.Start.X,definition.Start.Y)),InitializedRooms=ImmutableHashSet<(byte,byte)>.Empty,
                     InCinematicLayer=false,TransitionMode=0,LastLayerSequence=null,PendingWisdomLayer=null,InitializedLayers=ImmutableHashSet<(byte,byte)>.Empty,
                     Seed=seed,RequestedDungeon=enter.Dungeon,HopePeriod=null,RubyEntry=null,AbaddonEntry=null,GriefEntry=null,GraveEntry=null,AbaddonClock=null,AbaddonSymbols=0,
@@ -1026,6 +1028,7 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                         }
                         catch(InvalidDataException error){return Result(LocalDungeonStatus.Rejected,run,reason:error.Message);}
                     }
+                    if(team is not null)next=LocalTitleDungeon.EnterRaid(next,team,started);
                     var write=await assetsStore.PrepareGameplayChangeAsync(account,assets,next,nextAssets,token);
                     try{LocalPreparedGameplayProof.Validate(write,account,assets,next,nextAssets);return new("LocalDungeon",Prepared:new EntryPrepared(write,started,LocalDungeonStatus.EntryStarted,account,assets,sourceRun,allocation.Next));}catch{write.Dispose();throw;}
                 }
@@ -1091,6 +1094,7 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                         if(rejection!=LocalDungeonRejection.None)
                             return Result(LocalDungeonStatus.Rejected,run,reason:rejection.ToString(),rejection:rejection);
                     }
+                    if(team is not null)followNext=LocalTitleDungeon.EnterRaid(followNext,team,followed);
                     var followWrite=await assetsStore.PrepareGameplayChangeAsync(account,followAssets,followNext,paid,token);
                     try
                     {

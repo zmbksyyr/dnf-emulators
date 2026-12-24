@@ -93,6 +93,7 @@ internal static class SkillMaterialConsumptionTests
         f.Sql("CREATE TRIGGER fail_skill_material BEFORE UPDATE ON local_account_battle_pass BEGIN SELECT RAISE(ABORT,'skill material rollback'); END");
         await Send(Body(),90);Check.Bytes(LocalInventoryDiscardPackets.Rejected(),frames.Single().Body);
         Check.Equal(facts,f.Facts());Check.True(LocalItemRules.SameAssets(before,await f.Store.ReadAssetsAsync(f.Account,default)));Check.Equal(0,Progress());
+        Check.True(f.Account.Selected!.Gameplay.TitleQuestRemaining is null);
         f.Sql("DROP TRIGGER fail_skill_material");
         await Send(Body(),91);
         Check.Bytes(Convert.FromHexString("010D0000000800120708EF02100218021800"),frames[0].Body);
@@ -100,6 +101,7 @@ internal static class SkillMaterialConsumptionTests
         Check.Bytes(LocalAssetsPackets.OrdinaryBagDelta(null,[LocalAssetsModule.ItemView(f.Assets.Items.Single())],[]),frames[1].Body);
         Check.Equal(3u,LocalItemRules.All(f.Assets).Single().Count);Check.Equal(1,Progress());
         var accepted=f.Assets;await Send(Body(),91);Check.True(LocalItemRules.SameAssets(accepted,f.Assets));Check.Equal(1,Progress());
+        Check.Equal((ushort)9998,f.Account.Selected!.Gameplay.TitleQuestRemaining![6532]);
         foreach(var invalid in new[]{Body(9),Body(0),Body()[..^1].Append((byte)0).ToArray(),
             Convert.FromHexString("1000000010021A0A080210EF0218DD172002200001"),
             Convert.FromHexString("1000000010001A0A080210EE0218DD172002200001")})
@@ -113,6 +115,7 @@ internal static class SkillMaterialConsumptionTests
         var empty=f.Assets;await Send(Body(3),94);Check.True(LocalItemRules.SameAssets(empty,f.Assets));Check.Equal(2,Progress());
         Check.Equal(before.Gold,f.Assets.Gold);Check.Equal(before.Cera,f.Assets.Cera);
         var old=f.Account;await f.Reconnect(Guid.NewGuid());Check.Equal(0,LocalItemRules.All(f.Assets).Length);Check.Equal(2,Progress());
+        Check.Equal((ushort)9995,f.Account.Selected!.Gameplay.TitleQuestRemaining![6532]);
         var stale=await executor.Inner.ExecuteAsync(new LocalSkillMaterialConsumeCommand(95,0,0,1,[new(2,367,3037,1)]),
             new(old.OwnerGuid,new(true,0,null,ImmutableDictionary<Type,IModuleState>.Empty.Add(typeof(LocalAccountSnapshot),old).Add(typeof(LocalAssetsSnapshot),empty).Add(typeof(LocalDungeonState),run))),default);
         Check.Equal(LocalCommerceStatus.LeaseLost,((LocalCommerceOutcome)stale.Outcome!).Result);

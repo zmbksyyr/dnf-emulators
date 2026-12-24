@@ -198,7 +198,7 @@ public static class LocalDungeonCombatModule
                 LocalRaidPackets.SirocoDamage(report.symbol,report.damage)),token);
             if(run.SirocoDamage==LocalSirocoDamage.Lethal&&run.PendingSirocoDeath is not null)
             {
-                var commit=await context.Session.SubmitAsync(new LocalSirocoDrainCommand(run.RunId),token);
+                var commit=await context.Session.SubmitAsync(new LocalSirocoDrainCommand(run.RunId,LocalRaidModule.CurrentOfficers(context)),token);
                 if(commit.Outcome is LocalDungeonCombatOutcome kill)await ProjectDeathAsync(kill,quests,context,packet.Sequence,token);
             }
             return new("SirocoDamageAccepted");
@@ -209,7 +209,8 @@ public static class LocalDungeonCombatModule
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
             var report=LocalDungeonPackets.ReadDeathReport(packet.Body);
-            var result=await context.Session.SubmitAsync(new LocalDungeonDeathCommand(report.ActorKey,report.ReportedOwnerKey,report.CompleteBody),token);
+            var result=await context.Session.SubmitAsync(new LocalDungeonDeathCommand(report.ActorKey,report.ReportedOwnerKey,report.CompleteBody)
+                {TitleOfficers=LocalRaidModule.CurrentOfficers(context)},token);
             var outcome=result.Outcome as LocalDungeonCombatOutcome??throw new ProtocolException("Unexpected delegated combat owner result");
             await context.RecordResultAsync("LocalDungeonCombat"+outcome.Result,System.Text.Json.JsonSerializer.Serialize(new
                 {Source=LocalDungeonCombatRules.Source,Version=outcome.ProvenanceVersion,outcome.Run.RunId,outcome.Actor,outcome.PassiveObjectCode,
@@ -328,7 +329,7 @@ public static class LocalDungeonCombatModule
                 if(drainPending&&context.Session.Snapshot.Get<LocalDungeonState>() is {} queued&&queued.RunId==outcome.Run.RunId)
                     foreach(ushort actor in queued.PendingBossCleanup.Keys.Order().ToArray())
                     {
-                        var drained=await context.Session.SubmitAsync(new LocalDungeonDrainCleanupCommand(queued.RunId,actor),token);
+                        var drained=await context.Session.SubmitAsync(new LocalDungeonDrainCleanupCommand(queued.RunId,actor,LocalRaidModule.CurrentOfficers(context)),token);
                         var cleanup=drained.Outcome as LocalDungeonCombatOutcome??throw new ProtocolException("Unexpected deferred cleanup result");
                         await context.RecordResultAsync("LocalDungeonDeferredCleanup"+cleanup.Result,
                             $"run={cleanup.Run.RunId}; actor={actor}; reason={cleanup.Reason}; UI=NOT_OBSERVED");

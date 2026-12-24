@@ -444,7 +444,9 @@ internal static class NativePaddedRequestTests
                 .Single(p=>p.Key.Opcode==8).Value;
             foreach(bool saved in new[]{false,true})
             {
-                await using var session=new GameSession(8,new LocalEntryExecutor(f.Store,new LocalEntryTests.SyntheticTemplates()));
+                // C8 在发送角色列表前后都会查询冒险团名称。
+                await using var session=new GameSession(8,new LocalAdventureExecutor(f.Store,null,
+                    new LocalEntryExecutor(f.Store,new LocalEntryTests.SyntheticTemplates())));
                 await session.SubmitAsync(new LocalLoginCommand());
                 var frames=new List<WirePacket>();
                 var context=new RouteContext(session,(bytes,_)=>{

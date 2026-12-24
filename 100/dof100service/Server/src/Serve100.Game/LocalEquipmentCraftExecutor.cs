@@ -75,7 +75,7 @@ public sealed class LocalEquipmentCraftExecutor(ILocalAssetsStore store,ILocalEq
             }
             var plan=LocalEquipmentCraftRules.Plan(account,before,craft,catalog,templates,draw?.Invoke()??RandomNumberGenerator.GetInt32(100000),RandomNumberGenerator.GetInt32(int.MaxValue));
             var write=await store.PrepareEquipmentCraftAsync(account,before,plan.Assets,catalog,templates,token);
-            try{return new("LocalEquipmentCraft",Prepared:new Prepared(write,account,before,plan,request,scene));}
+            try{return new("LocalEquipmentCraft",Prepared:new Prepared(write,account,before,plan,request,scene,catalog));}
             catch{write.Dispose();throw;}
         }
         catch(LocalEntryLeaseException){return Reject("Equipment craft owner is retired",true);}
@@ -88,11 +88,12 @@ public sealed class LocalEquipmentCraftExecutor(ILocalAssetsStore store,ILocalEq
         private readonly IPreparedLocalAssetsWrite _write;private readonly CommandEffect _failure;private int _disposed;
         public CommandEffect Success {get;}
         public Prepared(IPreparedLocalAssetsWrite write,LocalAccountSnapshot account,LocalAssetsSnapshot before,
-            LocalEquipmentCraftPlan plan,string request,string scene)
+            LocalEquipmentCraftPlan plan,string request,string scene,ILocalEquipmentCraftCatalog catalog)
         {
             _write=write;
-            var planned=LocalBattlePassGameplayProgress.Normalize(write,account,before,account.Selected!,plan.Assets);
-            LocalCommerceExecutor.ValidatePrepared(account,before,account.Selected!,planned,write.ProposedAccount,write.ProposedAssets);
+            var character=LocalTitleItemEvents.Crafted(account.Selected!,before,plan.Assets,catalog);
+            var planned=LocalBattlePassGameplayProgress.Normalize(write,account,before,character,plan.Assets);
+            LocalCommerceExecutor.ValidatePrepared(account,before,character,planned,write.ProposedAccount,write.ProposedAssets);
             var outcome=new LocalEquipmentCraftOutcome(write.ProposedAccount,write.ProposedAssets,plan.Result,Apply:true){BeforeAssets=before};
             var replay=new LocalEquipmentCraftReplay(request,write.ProposedAssets.Revision,write.ProposedAssets.AccountRevision,scene,outcome);
             Success=new("LocalEquipmentCraft",outcome with {Replay=replay});

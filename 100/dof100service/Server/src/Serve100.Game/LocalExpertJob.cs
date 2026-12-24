@@ -368,6 +368,7 @@ public sealed class LocalExpertJobExecutor(ILocalAssetsStore store,ILocalExpertJ
                 if(self)progress=progress with {Grade=grade,Endurance=progress.Endurance-request.Slots.Length};
                 var next=With(progress,practice:self);
                 var assets=Change(next,debits.ToImmutable(),rewards.Select(x=>Grant(x.Key,x.Value)).ToImmutableArray());
+                if(self)next=LocalTitleItemEvents.Disassembled(next,before,assets);
                 var projected=rewards.Select(x=>(LocalItemRules.All(assets).Where(r=>r.Location==0&&r.Template.TemplateId==x.Key)
                     .OrderByDescending(r=>r.Slot).First().Slot,x.Key,x.Value)).ToImmutableArray();
                 return (next,assets,new(Experience:progress.Experience-state.Experience){Rewards=projected});

@@ -125,7 +125,14 @@ internal static class PotionTests
                 Check.Throws<InvalidDataException>(()=>LocalPvfPotionCatalog.Parse(template,bad));
                 Check.Throws<InvalidDataException>(()=>LocalPvfGiftItemTemplates.Parse(row.Id,false,bad,Hash));
             }
-            Check.Throws<InvalidDataException>(()=>LocalPvfGiftItemTemplates.Parse(900,false,text,Hash));
+            // 普通 waste 1 可以原样入包。取得相同外观的道具并不授予六种专用药效。
+            var ordinary=LocalPvfGiftItemTemplates.Parse(900,false,text,Hash);
+            Check.Equal(900u,ordinary.TemplateId);
+            Check.True(ordinary.PvfGiftItem&&ordinary.Kind==LocalItemKind.Stackable&&ordinary.WeeklyDeletionDay==4);
+            Check.Throws<InvalidDataException>(()=>LocalPvfPotionCatalog.Parse(ordinary,text));
+            var generic=new LocalPvfPotionCatalog();
+            if(generic.Prepare(ordinary,text))
+                Check.True(generic.GetPotion(900) is {ClientEffect:true,NativeSelfStats:null});
             Check.Throws<InvalidDataException>(()=>LocalPvfPotionCatalog.Parse(template with {TemplateId=900},text));
         }
         return Task.CompletedTask;

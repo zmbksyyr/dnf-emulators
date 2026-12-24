@@ -121,7 +121,7 @@ public sealed record LocalEquipmentCraftPlan(LocalAssetsSnapshot Assets,LocalEqu
 public static partial class LocalEquipmentCraftRules
 {
     private const string Prefix="equipment-craft:";
-    private static string Key(LocalAssetsSnapshot assets)=>$"{Prefix}{assets.CharacterId}:{checked(assets.Revision+1)}";
+    internal static string Key(LocalAssetsSnapshot assets)=>$"{Prefix}{assets.CharacterId}:{checked(assets.Revision+1)}";
     public static void RequireTown(LocalAccountSnapshot account)
     {
         if(account.Phase!=LocalEntryPhase.TownReady || account.Selected is not {} c || !c.Gameplay.Initialized

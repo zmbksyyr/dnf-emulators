@@ -29,7 +29,9 @@ public sealed record LocalExperienceItemOutcome(LocalExperienceItemStatus Result
 {
     public uint? SourceTemplateId {get;init;}=Replay?.Request.TemplateId;
     public string Status=>Result.ToString();
-    public ImmutableArray<IModuleState> StateChanges=>Apply&&Assets is not null&&Replay is not null?[Account,Assets,Replay]:[];
+    public LocalTitleConsumable? TitleUse {get;init;}
+    public ImmutableArray<IModuleState> StateChanges=>!Apply||Assets is null||Replay is null?[]
+        :TitleUse is null?[Account,Assets,Replay]:[Account,Assets,Replay,TitleUse];
 }
 public sealed record LocalExperienceItemPlan(LocalCharacter Character,LocalAssetsSnapshot Assets,uint ExperienceAward);
 
@@ -267,7 +269,7 @@ public sealed class LocalExperienceItemExecutor(ILocalAssetsStore store,ILocalEx
                 var next=write.ProposedAccount;var items=write.ProposedAssets;
                 var saved=new LocalExperienceItemReplay(scene,use,items.Revision,items.AccountRevision);
                 var success=new CommandEffect("LocalExperienceItem",new LocalExperienceItemOutcome(LocalExperienceItemStatus.Used,
-                    next,items,Apply:true,Replay:saved,ExperienceAward:plan.ExperienceAward,InDungeon:inDungeon));
+                    next,items,Apply:true,Replay:saved,ExperienceAward:plan.ExperienceAward,InDungeon:inDungeon){TitleUse=LocalTitleConsumable.Used(run,assets,use.Slot)});
                 return new("LocalExperienceItem",Prepared:new LocalDungeonPreparedEffect(write,success,Reject(LocalExperienceItemStatus.PersistenceFailure,"Commit rolled back")));
             }
             catch{write.Dispose();throw;}

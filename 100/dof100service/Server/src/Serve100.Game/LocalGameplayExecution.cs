@@ -213,6 +213,7 @@ public sealed class LocalSkillsExecutor(ILocalAssetsStore store,ILocalSkillCatal
             }
             if(duel && !initialize)profile=LocalSkillBuilds.SaveDuel(original,profile);
             var character=selected with {Gameplay=profile};
+            if(!duel&&status==LocalGameplayStatus.SkillsReset)character=LocalTitleItemEvents.SkillReset(character);
             ushort trainingQuest=0;
             if(trainingLobby&&command is LocalSkillTrainCommand {Request.Mode:1} automaticTrain
                 &&context.Snapshot.Get<LocalDuelAutoAllocation>() is {} pending
