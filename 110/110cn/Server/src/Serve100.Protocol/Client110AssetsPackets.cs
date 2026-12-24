@@ -137,6 +137,11 @@ public static class Client110AssetsPackets
         return writer.Bytes();
     }
 
+    // 110CN etc/accountcargo.etc 最高阶段为 240 格（金币上限 800,000,000），无 256 阶段；
+    // 客户端点击账号仓库“存入”按钮时在 0x55fef8d 调用 0x15b9800 精确查找容量，返回 NULL 后
+    // 在 0x55fef92 直接解引用 [rax+4] 导致闪退。对存量 >240 的账号下发时钳制到 240。
+    public const ushort MaxAccountCargoCapacity = 240;
+
     // Native N13 cargo containers (0x143fdda00):
     // - list=2 (personal): U8(2) + U16(cap) + U16(cnt) + cnt*188B + U8(0) [0x143fde556 -> 0x1443013d0]
     // - list=0x31 (extended personal): U8(0x31) + U16(cap) + U16(cnt) + cnt*188B
@@ -154,7 +159,12 @@ public static class Client110AssetsPackets
             || items.Select(x => x.Slot).Distinct().Count() != items.Count)
             throw new ProtocolException("110CN cargo capacity or slot mismatch");
 
-        var writer = new PacketWriter(9 + items.Count * ItemRowBytes).U8(list).U16(capacity);
+        ushort wireCapacity = list == 12 && capacity > MaxAccountCargoCapacity
+            && items.All(x => x.Slot < MaxAccountCargoCapacity)
+            ? MaxAccountCargoCapacity
+            : capacity;
+
+        var writer = new PacketWriter(9 + items.Count * ItemRowBytes).U8(list).U16(wireCapacity);
         if (list == 12) writer.U32(gold);
         writer.U16(checked((ushort)items.Count));
         foreach (var item in items.OrderBy(x => x.Slot))

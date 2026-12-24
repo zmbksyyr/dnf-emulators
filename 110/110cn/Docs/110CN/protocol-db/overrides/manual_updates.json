@@ -3426,6 +3426,30 @@
       "related_opcodes": [
         "C39"
       ]
+    },
+    {
+      "rva": "0x15b9800",
+      "name": "AccountCargoTable::FindStageByCapacity",
+      "domain": "inventory_assets",
+      "summary_cn": "在etc/accountcargo.etc红黑树map中精确查找capacity对应的阶段结构体(首字段+4为GoldLimit); 若capacity不在表中(如256超出表上限240)返回NULL(0x15b983d)",
+      "verified_source": "DNF.exe 静态反汇编 0x15b9800..0x15b983f (2026-12-24)",
+      "related_opcodes": [
+        "N13",
+        "C307",
+        "C308"
+      ]
+    },
+    {
+      "rva": "0x659d620",
+      "name": "AccountCargoTable::FindNextUpgradeStage",
+      "domain": "inventory_assets",
+      "summary_cn": "在etc/accountcargo.etc红黑树map中查找capacity对应节点并返回下一升级阶段结构体; 最高阶段240或不在表中时返回NULL",
+      "verified_source": "DNF.exe 静态反汇编 0x659d620..0x659d6ab (2026-12-24)",
+      "related_opcodes": [
+        "N13",
+        "C305",
+        "C306"
+      ]
     }
   ],
   "flows": [
@@ -5315,6 +5339,29 @@
         "0x523eb60",
         "0xc1bb0",
         "0x61e7700"
+      ]
+    },
+    {
+      "flow_id": "account_cargo_deposit_capacity_240_limit_110cn",
+      "domain": "inventory_assets",
+      "title": "110CN账号仓库点击存入金币按钮时N13 list=12容量不可超过etc/accountcargo.etc上限240",
+      "sequence_summary": "客户端打开账号仓库点击存入金币弹窗时在0x55fef86取全局AccountCargoMgr(0xb498ed8)并调用0x15b9800精确查找当前AccountCargoCapacity，随后在0x55fef92直接读取[rax+4](金币上限)并与当前金币求差计算最大可存入金额。",
+      "pitfalls": "1) etc/accountcargo.etc最高阶段为240(金币上限800000000)，无256阶段；2) 0x55fef92对0x15b9800返回值未判空，若服务端下发N13 list=12 capacity=256，点击存入按钮在发C307前即空指针(0xC0000005)闪退；3) 服务端GM拉满上限应为240，且Client110AssetsPackets.Cargo应对存量>240且无240+槽位物品的账号下发钳制为240。",
+      "verified_source": "DNF.exe 静态反汇编 + Script.pvf etc/accountcargo.etc + frames.jsonl(d5117841) (2026-12-24)",
+      "related_opcodes": [
+        "N13",
+        "C307",
+        "ACK307",
+        "C308",
+        "ACK308"
+      ],
+      "related_rvas": [
+        "0x15b9800",
+        "0x659d620",
+        "0x55fef86",
+        "0x55fef92",
+        "0x55fc055",
+        "0x55fc179"
       ]
     }
   ]
