@@ -5,7 +5,7 @@
 ```
 dist\
   DNF控制台.exe   控制台，单文件，自带 .NET 运行库
-  Console\        控制台设置与启动器日志（运行时生成）
+  Console\        控制台设置与启动器日志（运行时生成）、登录器模板\DNF100登录器.exe
   Server\
     bin\          Serve100.Host.exe 及其依赖（自包含 win-x64）
     config\       server.json（随源码）、local.example.json、local.json（首次生成后归用户）
@@ -22,9 +22,9 @@ dist\
 ## 行为
 
 - 编译后若 PVF 或服务端程序集变了（按指纹 `Server\runtime\cache\warm-stamp.txt` 判断），先在后台把服务端跑一次建好 PVF 缓存（约 2 分钟），成品第一次启动就只要约 25 秒。
-- 版本号为 `日期_当天第几次编译`（例如 `20261216_3`），计数记在 `Work/build-number.txt`，写进控制台标题。
+- 版本号为 `日期_当天第几次编译`（例如 `20261216_3`），计数记在 `Work/build-number.txt`，写进诊断包。加 `-Package` 会另外打一个控制台更新包，见 [Console/README.md](../Console/README.md#自动更新)。
 - 服务端不做单文件发布：`SqliteWindowsLoader` 按 provider 程序集位置加载 `e_sqlite3.dll`，启动时还会计算自身程序集哈希，单文件下 `Assembly.Location` 为空，所以完整放在 `Server\bin`。
-- 重新编译用 robocopy 镜像程序和资源，保留 `Server\runtime`、`Server\config\local.json`、`Server\Data\Pvf\Script.pvf`（PVF 只在大小或时间变化时重新复制）。`dist\Console` 不动。
+- 重新编译用 robocopy 镜像程序和资源，保留 `Server\runtime`、`Server\config\local.json`、`Server\Data\Pvf\Script.pvf`（PVF 只在大小或时间变化时重新复制）。`dist\Console` 只更新登录器模板。
 - 成品正在运行（`Server\bin\Serve100.Host.exe` 或 `DNF控制台.exe`）时拒绝覆盖，先在控制台停服并关闭控制台。
 - 仓库没有 `Server/Data/Pvf/Script.pvf` 也能编译；成品控制台第一次启动服务端时从客户端文件夹复制。
 - `dist/` 在 `.gitignore` 中，不进仓库。
