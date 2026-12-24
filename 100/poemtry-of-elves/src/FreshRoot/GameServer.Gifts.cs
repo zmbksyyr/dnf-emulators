@@ -24,6 +24,12 @@ public sealed partial class GameServer
         catch(Exception ex) when(ex is InvalidDataException or ArgumentException or OverflowException or FormatException or InvalidOperationException)
         {
             _log.Write($"DIAG gift-open-rejected op={opcode} account={s.Account} char={s.Selected?.Id} slot={(body.Length>=2?System.BitConverter.ToUInt16(body,0):-1)} length={body.Length} payload={System.Convert.ToHexString(body)} reason={ex.Message}");
+            if (ex is GiftCatalog.MissingMaterial missing)
+            {
+                await SendAsync(stream,s,1,opcode,Packets.Fail(20),"gift-missing-material");
+                await ActivityFeedbackAsync(stream,s,missing.Hint);
+                return;
+            }
             await SendAsync(stream,s,1,opcode,opcode is 27 or 44?Packets.Fail(20):Packets.CeraPackageFailed510(4),"gift-open-rejected");
             return;
         }

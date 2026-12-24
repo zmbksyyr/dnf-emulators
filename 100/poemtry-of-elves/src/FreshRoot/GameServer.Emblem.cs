@@ -8,6 +8,21 @@ namespace FreshRoot;
 
 public sealed partial class GameServer
 {
+    // Worn avatars use the same variable socket and dye blocks as bag avatars.
+    // The worn list uses actor slots, while saved sockets and tints use internal slots.
+    internal static byte[] WornAvatarDelta(CharRow row, int slot, long itemId)
+    {
+        var a = CharStore.GetWornAvatars(row).FirstOrDefault(x => x.Slot == slot && x.ItemId == itemId);
+        int actor = CharStore.ActorSlotForEquipSlot(slot);
+        if (a.ItemId <= 0) return Packets.WornUpdate14(actor, slot, itemId);
+        var packet = Packets.UpdateAvatar14(actor, a.ItemId, a.Period, a.PurchasedAt, a.Ability,
+            DateTimeOffset.UtcNow.ToUnixTimeSeconds(), CharStore.GetWornAvatarSockets(row).GetValueOrDefault(slot));
+        if (CharStore.AvatarTints(row).TryGetValue(CharStore.WornTint + slot, out var tint))
+            packet = AvatarTintRows.Bag(packet, new Dictionary<int, CharStore.AvatarTint> { [actor] = tint });
+        packet[0] = 3;
+        return packet;
+    }
+
     private static bool ValidEmblemTail(byte[] body, int offset)
     {
         if (offset == body.Length) return true;
@@ -67,7 +82,12 @@ public sealed partial class GameServer
             }
         }
         await SendItemDelta14Async(stream, s, before);
-        if (space == 3) await SendSelfActorAsync(stream, s, TownUserInfo549For(s), "avatar-emblem-actor2");
+        if (space == 3)
+        {
+            await SendSelfActorAsync(stream, s, TownUserInfo549For(s), "avatar-emblem-actor2");
+            var worn = CharStore.GetWornAvatars(row).Single(x => x.Slot == targetSlot);
+            await SendAsync(stream, s, 0, 14, WornAvatarDelta(row, targetSlot, worn.ItemId), "avatar-emblem-worn14");
+        }
         _log.Write($"DIAG emblem-avatar-ok char={row.Id} space={space} target={targetSlot} rows={rows.Count}");
     }
 

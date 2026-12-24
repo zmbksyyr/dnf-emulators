@@ -1906,7 +1906,9 @@ public sealed partial class GameServer
 				int wornActorSlot = IsWorn(srcList) ? srcSlot : outcome.DstSlot;
 				int wornEquipSlot = CharStore.InternalSlotForActorSlot(wornActorSlot);
 				var wornEq = CharStore.GetEquipment(s.Selected).FirstOrDefault(e => e.EquipSlot == wornEquipSlot);
-				byte[] worn14 = (wornEq.ItemId > 0)
+				byte[] worn14 = wornEq.ItemId > 0 && GiftCatalog.AvatarSlot(wornEq.ItemId) >= 0
+                    ? WornAvatarDelta(s.Selected, wornEquipSlot, wornEq.ItemId)
+                    : (wornEq.ItemId > 0)
 					? Packets.WornUpdate14(wornActorSlot, wornEquipSlot, wornEq.ItemId, CharStore.GetUnsealed(s.Selected), CharStore.GetDurability(s.Selected), CharStore.GetCraftState(s.Selected))
 					: Packets.WornUpdate14(wornActorSlot, wornEquipSlot, 0, null);
 				await SendAsync(stream, s, 0, 14, worn14, "op19-worn14");
