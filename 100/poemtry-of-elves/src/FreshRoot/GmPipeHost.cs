@@ -215,7 +215,9 @@ public sealed class GmPipeHost
 		try
 		{
 			object? data = await _app.Dispatch(gmRequest.Operation, gmRequest.Payload.Clone());
-			_log.Write("gm " + gmRequest.Operation + " ok");
+			// Keep polling quiet without suppressing errors or successful changes.
+			if (gmRequest.Operation is not ("status" or "characters" or "events-status"))
+				_log.Write("gm " + gmRequest.Operation + " ok");
 			value = new GmReply(Success: true, data, null);
 		}
 		catch (Exception ex)
