@@ -148,28 +148,67 @@ public sealed partial class CharStore
 
 	private bool SaveRosterLayout(IReadOnlyList<CharRow> before, IReadOnlyList<CharRow> after)
 	{
-		try
+		if (PostgresUp)
 		{
-			using var conn = new NpgsqlConnection(_cfg.ConnectionString);
-			conn.Open();
-			using var tx = conn.BeginTransaction();
+			try
+			{
+				using var conn = new NpgsqlConnection(_cfg.ConnectionString);
+				conn.Open();
+				using var tx = conn.BeginTransaction();
+				for (int i = 0; i < before.Count; i++)
+				{
+					if (before[i].StateJson == after[i].StateJson) continue;
+					using var cmd = new NpgsqlCommand("UPDATE characters SET state_json=@n, revision=revision+1 WHERE id=@id AND account_id=@a AND state_json=@old", conn, tx);
+					cmd.Parameters.AddWithValue("n", after[i].StateJson);
+					cmd.Parameters.AddWithValue("id", after[i].Id);
+					cmd.Parameters.AddWithValue("a", after[i].AccountId);
+					cmd.Parameters.AddWithValue("old", before[i].StateJson);
+					if (cmd.ExecuteNonQuery() != 1) { tx.Rollback(); return false; }
+				}
+				tx.Commit();
+				return true;
+			}
+			catch (Exception ex)
+			{
+				_log.Write($"DIAG roster-layout-save-failed {ex.Message}");
+				return false;
+			}
+		}
+		lock (_gate)
+		{
+			var indices = new int[before.Count];
 			for (int i = 0; i < before.Count; i++)
 			{
-				if (before[i].StateJson == after[i].StateJson) continue;
-				using var cmd = new NpgsqlCommand("UPDATE characters SET state_json=@n, revision=revision+1 WHERE id=@id AND account_id=@a AND state_json=@old", conn, tx);
-				cmd.Parameters.AddWithValue("n", after[i].StateJson);
-				cmd.Parameters.AddWithValue("id", after[i].Id);
-				cmd.Parameters.AddWithValue("a", after[i].AccountId);
-				cmd.Parameters.AddWithValue("old", before[i].StateJson);
-				if (cmd.ExecuteNonQuery() != 1) { tx.Rollback(); return false; }
+				if (before[i].StateJson == after[i].StateJson) { indices[i] = -1; continue; }
+				indices[i] = _file.Characters.FindIndex(c => c.Id == before[i].Id && c.AccountId == before[i].AccountId && c.StateJson == before[i].StateJson);
+				if (indices[i] < 0) return false;
 			}
-			tx.Commit();
-			return true;
-		}
-		catch (Exception ex)
-		{
-			_log.Write($"DIAG roster-layout-save-failed {ex.Message}");
-			return false;
+			int anchor = Array.FindIndex(indices, i => i >= 0);
+			if (anchor < 0) return true;
+			var originals = new CharRow[before.Count];
+			for (int i = 0; i < before.Count; i++)
+				if (indices[i] >= 0) originals[i] = _file.Characters[indices[i]];
+			bool saved = false;
+			try
+			{
+				for (int i = 0; i < before.Count; i++)
+					if (indices[i] >= 0 && i != anchor)
+						_file.Characters[indices[i]] = originals[i] with { StateJson = after[i].StateJson };
+				// CommitCharacterState 原子落盘整个文件，锚点行由它写入并持久化。
+				saved = CommitCharacterState(before[anchor], after[anchor].StateJson) != null;
+				return saved;
+			}
+			catch (Exception ex)
+			{
+				_log.Write($"DIAG roster-layout-save-failed {ex.Message}");
+				return false;
+			}
+			finally
+			{
+				if (!saved)
+					for (int i = 0; i < before.Count; i++)
+						if (indices[i] >= 0) _file.Characters[indices[i]] = originals[i];
+			}
 		}
 	}
 }

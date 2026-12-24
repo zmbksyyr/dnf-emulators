@@ -2754,7 +2754,7 @@ using (var lkDb=new TestDatabase("inventory_lock"))
     var ufStore=ufDb.Open();
     var ufStateDir=Path.Combine(ufDb.Root,"state");
     var ufAct=new ActivityControl(ufStateDir);
-    ufAct.OnUnlimitedFatigueChanged=on=>ufStore.UnlimitedFatigue=on;
+    ufAct.OnUnlimitedFatigueChanged=on=>ufStore.SetUnlimitedFatigue(on);
     Check(!ufStore.UnlimitedFatigue&&!ufAct.Read().UnlimitedFatigue,"infinite fatigue defaults off");
     ufStore.SetFatigue(ufHero.AccountId,ufHero.Id,100);
     var ufRow=ufStore.FindCharacter(ufHero.Id)!;
