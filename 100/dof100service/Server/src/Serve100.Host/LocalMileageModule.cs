@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Collections.Immutable;
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
@@ -13,7 +14,7 @@ namespace Serve100.Host;
 /// 积分商店目录：PVF etc/mileageshop.etc，国服限定商店在 etc/mileageshop_chn.etc。
 /// [item] 每行14项：SKU 道具 数量 0 积分价 0 0 0 `名称` 分类 0 -1 `` -1；[avatar] 等每行13项：SKU 道具 数量 0 积分价 0 0 0 0 0 -1 -1 ``。
 /// 国服文件 [item]/[item second] 每行9项：SKU 道具 数量 0 积分价 0 `名称` 分类 0。
-/// 魔改：不执行 [purchasing limit] 限购。积分魔袋数值取物品 [action type] `[add mileage]` N。
+/// 限购两种都按账号：[buy restrict item] 每行5项 限制编号 SKU 周期 次数 范围；[purchasing limit] 每行6项 SKU 次数 0 0 0 0，不重置。积分魔袋数值取物品 [action type] `[add mileage]` N。
 /// </summary>
 public sealed class LocalMileageCatalog : ILocalMileageCatalog
 {
@@ -34,6 +35,7 @@ public sealed class LocalMileageCatalog : ILocalMileageCatalog
         string text;
         try{text=_resources.ReadText(path,1024*1024);}
         catch(Exception ex) when(ex is FileNotFoundException or InvalidDataException){return;}
+        var limits=Limits(text);
         foreach(var (section,width) in new[]{("item",itemWidth),("item second",itemWidth),("item event",itemWidth),("avatar",13),("premium",13),("creature",13),("package",13)})
         {
             var block=Regex.Match(text,@"\["+Regex.Escape(section)+@"\](.*?)\[/"+Regex.Escape(section)+@"\]",RegexOptions.Singleline);
@@ -49,9 +51,22 @@ public sealed class LocalMileageCatalog : ILocalMileageCatalog
                     ||sku==0||id==0||count==0)continue;
                 // 本版 PVF 里不存在的道具（17 件）准备失败就不上架。
                 try{prepare(id);}catch(Exception ex) when(ex is InvalidDataException or KeyNotFoundException or FileNotFoundException or OverflowException){continue;}
-                _offers.TryAdd(sku,new(sku,id,count,price));
+                _offers.TryAdd(sku,new(sku,id,count,price){Limits=limits.Where(row=>row.Sku==sku).Select(row=>row.Limit).ToImmutableArray()});
             }
         }
+    }
+    internal static ImmutableArray<(uint Sku,LocalMileageLimit Limit)> Limits(string text)
+    {
+        uint[] Row(string section)=>Regex.Match(text,@"\["+Regex.Escape(section)+@"\]([\s\d]*)\[/"+Regex.Escape(section)+@"\]") is {Success:true} block
+            ?Regex.Matches(block.Groups[1].Value,@"\d+").Select(m=>uint.Parse(m.Value,CultureInfo.InvariantCulture)).ToArray():[];
+        var rows=ImmutableArray.CreateBuilder<(uint,LocalMileageLimit)>();
+        foreach(var row in Row("buy restrict item").Chunk(5))
+            if(row is [>0 and var key,>0 and var sku,var period,>0 and var count,1]&&Enum.IsDefined((LocalCashPurchasePeriod)period))
+                rows.Add((sku,new(key,(LocalCashPurchasePeriod)period,count)));
+        foreach(var row in Row("purchasing limit").Chunk(6))
+            if(row is [var sku,>0 and var count,..]&&LocalMileageRules.IsProductKey(sku))
+                rows.Add((sku,new(sku,LocalCashPurchasePeriod.Lifetime,count)));
+        return rows.ToImmutable();
     }
     public LocalMileageOffer? Find(uint sku)=>_offers.GetValueOrDefault(sku);
     public uint BagAmount(uint templateId)=>_bags.GetOrAdd(templateId,id=>

@@ -1,0 +1,112 @@
+#content .cargo-manager>.mail-manager-heading {align-items:center;gap:8px;margin-bottom:8px}
+#content .cargo-manager>.mail-manager-heading .sim-switch {flex:none}
+#content .cargo-manager>.mail-manager-heading>input {flex:1 1 195px}
+#content .vault-window:not(.vault-sim) {display:contents}
+#content .vault-window:not(.vault-sim)>:not(.cargo-columns),
+#content .vault-sim [hidden],#content .vault-sim .cargo-space>header,
+#content .vault-sim .cargo-tool:not(.vault-open),
+#content .vault-sim .cargo-tools:not(:has(.vault-open)) {display:none!important}
+#content .cargo-manager.gm-sim {container-type:inline-size}
+#content .vault-sim {
+    --slot:28px; --gold:#d9b166;
+    position:relative; isolation:isolate; box-sizing:border-box;
+    width:270px; margin:16px auto 24px; padding:0 9px 9px;
+    color-scheme:dark; color:var(--gold); font:12px/1.25 SimSun,serif;
+    background:linear-gradient(90deg,#111011f7,#191612f7 47%,#171514f7);
+    box-shadow:inset 0 0 0 1px #090909,inset 0 0 0 2px #4c4333,0 6px 16px #0005;
+}
+#content .vault-sim * {box-sizing:border-box}
+#content .vault-sim button:where(:not(.sim-slot)) {
+    margin:0;padding:0;min-height:0;min-width:0;box-shadow:none;border:0;border-radius:1px;
+    background:none;color:inherit;font:inherit;white-space:nowrap;text-shadow:1px 1px #000;
+}
+#content .vault-sim button:enabled:hover {color:#ffeb98;filter:brightness(1.34)}
+#content .vault-sim button:disabled {opacity:.51;filter:grayscale(.8)}
+#content .vault-sim .vault-title {
+    margin:0 -16px;width:284px;height:34px;padding-top:7px;position:relative;
+    display:grid;place-items:center;color:#ffe076;font-size:13px;text-shadow:0 1px 1px #000,1px 0 #000;
+    background:var(--dnf-cargo-title,linear-gradient(#415fa1,#141f45)) center bottom/284px 39px no-repeat;
+}
+#content .vault-sim .vault-close {
+    position:absolute;right:12px;bottom:6px;width:18px;height:18px;color:#f4be53;
+    font:bold 17px/18px Arial;
+}
+#content .vault-sim .vault-tabs {display:flex;align-items:end;height:24px;border-bottom:1px solid #4e4333}
+#content .vault-sim .vault-tab {
+    width:64px;height:19px;color:#ad8f58;background:var(--dnf-tab,linear-gradient(#292721,#090808)) center/100% 100% no-repeat;
+}
+#content .vault-sim .vault-tab[aria-pressed=true] {
+    height:21px;color:#ffe299;background-image:var(--dnf-active,linear-gradient(#58462c,#191612));
+}
+#content .vault-sim .vault-count {flex:auto;text-align:right;padding:0 10px 2px 0;color:#b98f43}
+#content .vault-sim .cargo-columns,#content .vault-sim .cargo-space {display:block;margin:0;border:0;background:none;padding:0}
+#content .vault-sim .cargo-space .inventory-grid.sim-grid {
+    display:grid;grid-template-columns:repeat(8,var(--slot));grid-auto-rows:var(--slot);gap:2px;
+    padding:2px 2px 2px 1px;justify-content:start;align-content:start;
+    width:252px;height:362px;max-height:362px;margin:0;overflow:auto;overscroll-behavior:contain;
+    border:0;border-radius:0;background:transparent;scrollbar-width:thin;scrollbar-color:#57482f #14110e;
+}
+#content .vault-sim .sim-grid :is(.sim-slot,.is-locked) {
+    display:grid;place-items:center;grid-template:1fr/1fr;position:relative;margin:0;
+    width:28px;height:28px;min-height:0;min-width:0;padding:0;gap:0;
+    background:#050506c9;border:1px solid #2a2825;border-radius:1px;box-shadow:none;overflow:hidden;
+}
+#content .vault-sim .sim-grid .is-locked {
+    background:#050505bd var(--dnf-cargo-lock,none) center no-repeat;
+}
+#content .vault-sim .sim-slot:is(:focus-visible,:hover,[aria-pressed=true]):not(.is-locked) {
+    border-color:#9cdbff;box-shadow:inset 0 0 6px 2px #0484ff,0 0 2px #70ffff;
+}
+#content .vault-sim .sim-slot[aria-pressed=true] {outline:1px solid #fbd371;outline-offset:0}
+#content .vault-sim .sim-slot :is(.inventory-name,.inventory-slot) {display:none}
+#content .vault-sim .sim-slot .inventory-visual,
+#content .vault-sim .sim-slot .gm-item-icon {
+    grid-area:1/1;display:grid;place-items:center;position:relative;margin:0;width:100%;height:100%;
+    padding:0;background:none;border:0;border-radius:0;color:#abb5c8;
+}
+#content .vault-sim .gm-item-icon img {max-width:26px;max-height:26px}
+#content .vault-sim .inventory-quantity {
+    position:absolute;right:0;bottom:0;color:#fff;background:#0008;padding:0;font:10px/11px Consolas,monospace;
+    text-shadow:1px 1px #000;white-space:nowrap;transform:scaleX(var(--cargo-count-scale,1));transform-origin:right bottom;
+}
+#content .vault-sim .sim-grid .vault-expand {
+    position:relative;color:#f3ca4b;background:linear-gradient(#38332e,#191712);box-shadow:inset 0 0 0 1px #635845,0 0 0 1px #000;
+}
+#content .vault-sim .vault-expand::before {content:"";position:absolute;left:17px;inset-block:2px;width:22px;background:var(--dnf-cargo-expand,none) center no-repeat}
+#content .vault-sim .item-no-match {grid-column:1/-1;position:sticky;bottom:0;background:#191612;color:#ffdc99;margin:0;padding:5px}
+#content .vault-sim :is(.vault-coins,.vault-meter,.vault-footer) {display:flex;align-items:center;gap:3px;width:252px}
+#content .vault-sim .vault-coins {height:27px}
+#content .vault-sim .vault-balance {flex:auto;text-align:right;padding-right:7px;background:var(--dnf-cargo-gold,none) left center no-repeat}
+#content .vault-sim .vault-meter {height:29px;margin:1px 0 12px;padding:0 4px 0 10px;background:var(--dnf-cargo-meter,linear-gradient(#141414,#090909)) center/contain no-repeat}
+#content .vault-sim:has(.vault-coins[hidden]) .vault-meter {margin-top:28px}
+#content .vault-sim .vault-meter i {width:125px;height:10px;margin:0 auto;background:var(--dnf-cargo-weight,linear-gradient(transparent 34%,#0cb9cc 35% 65%,transparent 66%)) center no-repeat}
+#content .vault-sim .vault-icon {width:22px;height:22px;overflow:hidden;text-indent:-100px;background:var(--glyph) center/contain no-repeat}
+#content .vault-sim .vault-search {--glyph:var(--dnf-search)}
+#content .vault-sim .vault-list {--glyph:var(--dnf-list)}
+#content .vault-sim .vault-options {--glyph:var(--dnf-settings)}
+#content .vault-sim .vault-footer {height:24px;justify-content:space-between;padding:0 1px}
+#content .vault-sim .vault-btn {
+    width:55px;height:23px;color:#d6e4e8;
+    background:var(--dnf-cargo-button,linear-gradient(#154373,#041e34)) center/100% 100% no-repeat;
+}
+#content .vault-sim .vault-footer .vault-btn:nth-child(2) {width:70px}
+#content .vault-sim .vault-btn:hover {background-image:var(--dnf-cargo-button-hover)}
+#content .vault-sim .vault-status {position:absolute;top:100%;left:-16px;width:302px;text-align:center;padding:4px 0;color:var(--text);font:12px/16px system-ui;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#content .vault-sim .cargo-tools {position:absolute;top:53px;left:calc(100% + 12px);width:245px;margin:0}
+#content .vault-sim .cargo-tool {display:flex;flex-wrap:wrap;gap:8px;padding:12px;background:#15171d;border:1px solid #716148;border-radius:4px;font:13px/1.55 system-ui;color:#e2d4bb}
+#content .vault-sim .cargo-tool .hint {color:#bec8da}
+#content .vault-sim .cargo-tool .cargo-tool-title {flex:1 1 100%}
+#content .vault-sim .cargo-tool :is(input,select) {width:116px;background:#0b0c11;color:#ffe8ba;border:1px solid #675d49;padding:4px}
+#content .vault-sim .cargo-tool button {padding:6px 10px;border:1px solid #8a7348;background:#143655;color:#e6d5b5}
+#content .vault-sim .cargo-tool .vault-emphasis {border-color:#f2c662;color:#fff}
+.vault-picker section {display:grid;max-height:48vh;overflow:auto;gap:4px;margin:8px 0}
+.vault-picker .vault-pick {display:flex;gap:8px;align-items:center;text-align:left;background:var(--surface);color:var(--text);border:1px solid var(--border)}
+.vault-picker .vault-pick[hidden] {display:none}
+.vault-picker .vault-pick[aria-pressed=true] {border-color:var(--accent);background:var(--surface-selected)}
+.vault-picker .vault-pick small {margin-left:auto}
+@container (max-width:804px) {
+    #content .vault-sim .cargo-tools {position:static;width:252px;margin:6px 0}
+}
+@media(min-height:880px) and (min-width:1250px) {
+    #content .vault-sim {zoom:1.16}
+}

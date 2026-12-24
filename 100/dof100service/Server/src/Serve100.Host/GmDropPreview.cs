@@ -17,9 +17,9 @@ internal static class GmDropPreview
         return reader.Read()?(reader.GetInt32(0),reader.GetInt32(1)):(100,100);
     }
 
-    internal static object Catalog(SqliteConnection db,SqliteTransaction tx)
+    internal static object Catalog(SqliteConnection db,SqliteTransaction tx,JsonElement? pvf=null)
     {
-        var info=GmNativeCatalog.Get("drop-catalog")??throw new InvalidDataException("未加载本版掉落目录。");
+        var info=pvf??GmNativeCatalog.Get("drop-catalog")??throw new InvalidDataException("未加载本版掉落目录。");
         var rates=Rates(db,tx);
         // 目录与并发预览共用缓存。只替换响应中的设置，避免改写缓存。
         var output=info.EnumerateObject().ToDictionary(p=>p.Name,p=>(object)p.Value);

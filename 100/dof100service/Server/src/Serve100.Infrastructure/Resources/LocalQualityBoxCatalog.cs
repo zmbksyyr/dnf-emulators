@@ -16,7 +16,37 @@ public sealed class LocalQualityBoxCatalog:ILocalQualityBoxCatalog
     private LocalItemTemplate? _mythologySource;
     public LocalQualityBoxCatalog(PvfResourceProvider resources)=>_resources=new(resources);
     internal LocalQualityBoxCatalog(CommerceResourceTexts resources)=>_resources=resources;
-    public LocalItemTemplate? Source(uint id)=>_sources.GetValueOrDefault(id);
+    private readonly ConcurrentDictionary<uint,LocalQualityBoxScope?> _scopes=new();
+    public LocalItemTemplate? Source(uint id)
+    {
+        if(_sources.TryGetValue(id,out var known))return known;
+        if(_targets is not {} targets||Scope(id) is null)return null;
+        targets.Items.PrepareGm(id);
+        return targets.Items.GetGm(id);
+    }
+    public LocalQualityBoxScope? Scope(uint id)=>_sources.ContainsKey(id)?null:_scopes.GetOrAdd(id,key=>
+        _resources.TryResolve("stackable",key) is {} path?ParseScope(_resources.Text(path)):null);
+    /// <summary>从 PVF 字段识别调整箱；不是调整箱返回 null。</summary>
+    public static LocalQualityBoxScope? ParseScope(string text)
+    {
+        if(!text.Contains("kaleido",StringComparison.Ordinal))return null;
+        var script=new GiftResourceScript(text);
+        string action=script.Section("action type");
+        bool gold=script.Section("stackable type").StartsWith("`[gold kaleido]`",StringComparison.Ordinal)
+            ||action.StartsWith("`[fixed probability kaleido]`",StringComparison.Ordinal)||action.StartsWith("`[gold kaleido box]`",StringComparison.Ordinal);
+        if(!gold&&!action.StartsWith("`[kaleido]`",StringComparison.Ordinal))return null;
+        var slots=ImmutableHashSet.CreateBuilder<ushort>();
+        foreach(string label in script.Section("usable equip type").Split('`',StringSplitOptions.RemoveEmptyEntries|StringSplitOptions.TrimEntries))
+            slots.Add(label switch {"[weapon]"=>12,"[title]" or "[title name]"=>13,"[coat]"=>14,"[shoulder]"=>15,"[pants]"=>16,"[shoes]"=>17,"[waist]"=>18,
+                "[amulet]"=>19,"[wrist]"=>20,"[ring]"=>21,"[support]"=>22,"[magic stone]"=>23,"[earring]"=>25,
+                _=>throw new InvalidDataException("Unknown quality box equipment type: "+label)});
+        byte[] Bytes(string value)=>value.Split((char[]?)null,StringSplitOptions.RemoveEmptyEntries)
+            .Select(word=>byte.Parse(word,System.Globalization.CultureInfo.InvariantCulture)).ToArray();
+        byte minimum=1,maximum=byte.MaxValue;
+        if(Bytes(script.Section("check usable itemlevel")) is [var low,var high]){minimum=low;maximum=high;}
+        else if(action.StartsWith("`[gold kaleido box]`",StringComparison.Ordinal)&&Bytes(action["`[gold kaleido box]`".Length..]) is [var top])maximum=top;
+        return new(slots.ToImmutable(),minimum,maximum,Bytes(script.Section("unused rarity")).ToImmutableHashSet(),gold);
+    }
     public LocalItemTemplate? Target(uint id)=>ResolveTarget(_targets,id)?.Template;
     public LocalQualityBoxTargetFacts? TargetFacts(uint id)=>ResolveTarget(_targets,id)?.Facts;
     private TargetEntry? ResolveTarget(TargetDirectory? directory,uint id)

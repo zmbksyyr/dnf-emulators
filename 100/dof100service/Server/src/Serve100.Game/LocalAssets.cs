@@ -126,6 +126,9 @@ public interface ILocalAssetsStore
     ValueTask<IPreparedLocalAssetsWrite> PrepareBattlePassClaimAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,
         LocalBattlePassPlan plan,ILocalItemTemplates templates,CancellationToken token)
         =>throw new NotSupportedException("Battle Pass requires its complete account and reward proof");
+    ValueTask<IPreparedLocalAssetsWrite> PreparePrivilegeAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,
+        LocalPrivilegePlan plan,ILocalItemTemplates templates,CancellationToken token)
+        =>throw new NotSupportedException("Privilege service requires its complete account and reward proof");
     ValueTask<IPreparedLocalAssetsWrite> PreparePremiumCartAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,
         LocalCharacter character,LocalAssetsSnapshot next,LocalPremiumPurchase purchase,ILocalCommerceCatalog catalog,
         ILocalItemTemplates templates,ILocalCashAvatarCatalog? avatars,CancellationToken token)

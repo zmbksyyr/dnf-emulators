@@ -33,6 +33,7 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
         public ImmutableDictionary<uint,LocalDungeonDefinition> Training {get;init;}=ImmutableDictionary<uint,LocalDungeonDefinition>.Empty;
         public ImmutableArray<LocalDungeonDefinition> Wisdom {get;init;}=[];
         public ImmutableArray<LocalDungeonDefinition> StormLane {get;init;}=[];
+        public ImmutableArray<LocalDungeonDefinition> Hope {get;init;}=[];
         public ImmutableArray<LocalDungeonDefinition> Ruby {get;init;}=[];
         public ImmutableArray<LocalDungeonDefinition> Abaddon {get;init;}=[];
         public ImmutableArray<LocalDungeonDefinition> ValleyTower {get;init;}=[];
@@ -95,7 +96,7 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
         return snapshot.Gran.Values.SelectMany(rows=>rows).Concat(snapshot.Sky.Values.Select(row=>row.Dungeon))
             .Concat(snapshot.PassOrdinary.Values).Concat(snapshot.Advancement.Select(row=>row.Dungeon)).Concat(snapshot.Mainline?.Definitions??[])
             .Concat(snapshot.Farming.Select(row=>row.Dungeon)).Concat(snapshot.Training.Values).Concat(snapshot.LegacyRaids.Values)
-            .Concat(snapshot.Wisdom).Concat(snapshot.StormLane).Concat(snapshot.Ruby).Concat(snapshot.Abaddon).Concat(snapshot.ValleyTower)
+            .Concat(snapshot.Wisdom).Concat(snapshot.StormLane).Concat(snapshot.Hope).Concat(snapshot.Ruby).Concat(snapshot.Abaddon).Concat(snapshot.ValleyTower)
             .Concat(snapshot.SpiritHeaven).Concat(snapshot.Grief).Concat(snapshot.Grave).Concat(snapshot.Entrances.Definitions).ToImmutableArray();
     }
     public ImmutableArray<LocalDungeonResourceIssue> UnavailableMainlineMazes=>Current().Mainline?.Issues??[];
@@ -115,6 +116,8 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
     public byte? MinimumEntryLevel(int gate,uint id,LocalCharacter character)
     {
         var snapshot=Current();
+        if(gate==LocalOperationHope.Gate&&LocalOperationHope.Supported(id)&&!snapshot.Hope.IsEmpty)
+            return LocalOperationHope.MinimumLevel;
         if(gate==185 && snapshot.PassOrdinary.TryGetValue(id,out var pass))
             return character.Gameplay.Initialized && character.Gameplay.Quests.Cleared.GetValueOrDefault((ushort)3167)!=0
                 ?pass.MinimumLevel:null;
@@ -146,6 +149,7 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
             ids.AddRange(snapshot.LegacyRaids.Values.Where(row=>LegacyRaidGate(row.Id)==gate&&character.Level>=row.MinimumLevel).Select(row=>row.Id));
         if(gate==LocalWisdomRules.Gate&&!snapshot.Wisdom.IsEmpty&&WisdomAllowed(character))ids.Add(LocalWisdomRules.Dungeon);
         if(gate==LocalStormLaneRules.Gate&&LocalStormLaneRules.Allowed(character))ids.AddRange(snapshot.StormLane.Select(row=>row.Id));
+        if(gate==LocalOperationHope.Gate&&!snapshot.Hope.IsEmpty&&LocalOperationHope.Allowed(character))ids.Add(LocalOperationHope.Dungeon);
         if(gate==LocalRubyCurse.Gate&&LocalRubyCurse.Allowed(character))ids.AddRange(snapshot.Ruby.Select(row=>row.Id));
         if(gate==LocalAbaddonRules.Gate)ids.AddRange(snapshot.Abaddon.Where(row=>LocalAbaddonRules.Allowed(character,row.Id)).Select(row=>row.Id));
         if(gate==LocalValleyTowerRules.Gate)ids.AddRange(snapshot.ValleyTower.Where(row=>LocalValleyTowerRules.Allowed(character,row.Id)
@@ -165,8 +169,8 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
     public LocalDungeonDefinition? GetForCharacter(int gate,uint id,LocalCharacter character,uint questHint,ImmutableArray<ushort> eligibleQuests,byte difficulty,uint seed,ushort challengeStage)
         =>GetForCharacter(gate,id,character,questHint,eligibleQuests,difficulty,seed,challengeStage,false);
     public LocalDungeonDefinition? GetForCharacter(int gate,uint id,LocalCharacter character,uint questHint,ImmutableArray<ushort> eligibleQuests,byte difficulty,uint seed,ushort challengeStage,bool doubleEpic)
-        =>GetForCharacter(gate,id,character,questHint,eligibleQuests,difficulty,seed,challengeStage,doubleEpic,0);
-    public LocalDungeonDefinition? GetForCharacter(int gate,uint id,LocalCharacter character,uint questHint,ImmutableArray<ushort> eligibleQuests,byte difficulty,uint seed,ushort challengeStage,bool doubleEpic,int epicSet)
+        =>GetForCharacter(gate,id,character,questHint,eligibleQuests,difficulty,seed,challengeStage,doubleEpic,default(LocalWisdomBuff));
+    public LocalDungeonDefinition? GetForCharacter(int gate,uint id,LocalCharacter character,uint questHint,ImmutableArray<ushort> eligibleQuests,byte difficulty,uint seed,ushort challengeStage,bool doubleEpic,LocalWisdomBuff buff)
     {
         if(gate==TrainingGate)
             return id==5000&&difficulty==0&&challengeStage==0?Get(gate,id,character.Level):null;
@@ -211,10 +215,14 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
         if(LocalStormLaneRules.Supported(id))
             return gate==LocalStormLaneRules.Gate&&LocalStormLaneRules.Allowed(character)&&difficulty==4
                 ?Current().StormLane.SingleOrDefault(row=>row.Id==id):null;
+        if(LocalOperationHope.Supported(id))
+            return gate==LocalOperationHope.Gate&&difficulty==LocalOperationHope.Difficulty&&challengeStage==0&&questHint==0
+                &&LocalOperationHope.Allowed(character)&&Current().Hope is {Length:5} hope
+                ?hope[LocalOperationHope.MazeIndex(seed)]:null;
         if(id==LocalWisdomRules.Dungeon&&gate==LocalWisdomRules.Gate)
         {
             if(!WisdomAllowed(character)||challengeStage!=0||difficulty>1||Current().Wisdom.IsEmpty||wisdomEquipment is null)return null;
-            var reward=wisdomEquipment.Plan(seed,doubleEpic,epicSet,LocalPlayPolicy.Current.Epic,LocalPlayPolicy.Current.Mythic);LocalWisdomRules.Validate(reward);
+            var reward=wisdomEquipment.Plan(seed,doubleEpic,buff,LocalPlayPolicy.Current.Epic,LocalPlayPolicy.Current.Mythic);LocalWisdomRules.Validate(reward);
             var variants=Current().Wisdom.Where(row=>row.Rooms.SelectMany(room=>room.Monsters)
                 .Any(monster=>monster.HellPhase==3&&monster.Code==(reward.Pool==3?109010633U:109010632U))).ToArray();
             return variants[seed%(uint)variants.Length] with {Difficulty=difficulty,WisdomReward=reward};
@@ -351,6 +359,7 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
             var legacy=result.Keys.Concat(sky.Values.Select(row=>row.Dungeon.Id)).Concat(ordinary.Keys).Concat(legacyRaids.Keys)
                 .Concat(advancement.Select(row=>row.Dungeon.Id)).Concat(FarmingIds).Concat(training.Keys)
                 .Concat(LocalStormLaneRules.NormalIds).Concat(Enumerable.Range(100000139,12).Select(id=>(uint)id))
+                .Append(LocalOperationHope.Dungeon)
                 .Concat(LocalRubyCurse.Ids).Concat(Enumerable.Range(100000640,11).Select(id=>(uint)id))
                 .Concat(LocalAbaddonRules.Ids)
                 .Concat(new uint[]{LocalSpiritHeavenRules.Dungeon})
@@ -390,6 +399,12 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
                     id=>resources.ReadText(dungeons.Entries[id],Budget),id=>resources.ReadDungeonMapText(maps.Entries[id],Budget),code=>monsters.Entries.ContainsKey(code),
                     map=>{string path=maps.Entries[map];return resources.ReadText(path[..(path.LastIndexOf('/')+1)]+"Action/Dummy_Boss_Kill.act",Budget);},
                     path=>resources.ReadText(path,Budget));
+            var hope=quests is null?ImmutableArray<LocalDungeonDefinition>.Empty:
+                BuildOperationHope(resources.ReadText(worlds.Entries[LocalOperationHope.Gate],Budget),
+                    resources.ReadText(dungeons.Entries[LocalOperationHope.Dungeon],Budget),
+                    resources.ReadText("etc/dungeonetc/operationhopedungeoninfo.etc",Budget),
+                    resources.ReadText("etc/dungeonetc/dungeonincountinfo.etc",Budget),
+                    id=>resources.ReadDungeonMapText(maps.Entries[id],Budget),code=>monsters.Entries.ContainsKey(code));
             string rubyParameters=quests is null?"":resources.ReadText("etc/curseofbloodyfruit/curseofbloodyfruitparameter.etc",Budget);
             var rubyRules=quests is null?null:ParseRubyRules(rubyParameters);
             var ruby=quests is null?ImmutableArray<LocalDungeonDefinition>.Empty:resources.Cached("ruby-dungeon-catalog","all",()=>new PreparedRuby(
@@ -420,7 +435,7 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
                 id=>resources.ReadDungeonMapText(maps.Entries[id],Budget),maps.Entries,code=>monsters.Entries.ContainsKey(code),
                 code=>farmingAics!.Entries.ContainsKey(code));
             var directory=new Snapshot(result.ToImmutable(),sky){PassOrdinary=ordinary.ToImmutable(),Mainline=mainline,Advancement=advancement,Farming=farming,
-                Training=training.ToImmutable(),LegacyRaids=legacyRaids,Wisdom=wisdom,StormLane=storm,Ruby=ruby,Abaddon=abaddon,
+                Training=training.ToImmutable(),LegacyRaids=legacyRaids,Wisdom=wisdom,StormLane=storm,Hope=hope,Ruby=ruby,Abaddon=abaddon,
                 ValleyTower=valleyTower,ValleyDirectory=valleyDirectory,SpiritHeaven=spiritHeaven,Grief=grief,Grave=grave,
                 Siroco=PrepareSiroco(worlds,dungeons,maps,monsters),
                 NormalOzma=PrepareNormalOzma(worlds,dungeons,maps,monsters),
@@ -653,6 +668,19 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
             if(gate is <'A' or >'P'||stride==2&&grid[at+1]!=gate)throw new InvalidDataException("Unsupported ordinary maze gate shape");
             var aliases=specs.Where(row=>row.Kind=="layered"&&row.X==x&&row.Y==y).Select(row=>row.Map).ToImmutableHashSet();
             LocalDungeonRoom? cinematic=null;
+            if(mainline&&id==100000196&&maze==0&&map==100000487&&x==1&&y==0)
+            {
+                // 12171 的中间房切到独立战斗层，五只 1088 不能复用基础层 210 的死亡收据。
+                string layerText=readMap(100000488);
+                if(!aliases.SetEquals([100000488])||!knownMonster(1088)
+                    ||!Regex.IsMatch(Block(layerText,"monster"),@"\A(?:\s*1088\s+1\s+0\s+-?\d+\s+-?\d+\s+-?\d+\s+1\s+1\s+`\[fixed\]`\s+`\[normal\]`){5}\s*\z")
+                    ||!string.IsNullOrWhiteSpace(Block(layerText,"ai character",optional:true)))
+                    throw new InvalidDataException("Storm Lane introduction combat layer changed");
+                hash.AppendData(BitConverter.GetBytes(100000488U));hash.AppendData(SHA256.HashData(Encoding.UTF8.GetBytes(layerText)));
+                cinematic=new(1,0,100000488,[..Enumerable.Repeat(new LocalDungeonMonster(1088,Width(basis),0),5)],0)
+                    {PassiveObjectCodes=PassiveObjects(layerText,allowZero:true),NpcTemplates=UnconditionalNpcs(layerText)};
+                aliases=aliases.Remove(100000488);
+            }
             if(mainline&&id==100000197&&maze==0&&map==100000485&&x==2&&y==0)
             {
                 if(!aliases.SetEquals([100000656])||actors.Count!=1||actors[0] is not {Code:109011083,Level:135,Type:0,Dummy:false})
@@ -925,10 +953,11 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
                 throw new InvalidDataException("Entry-only dungeon fatigue cost is invalid");
             entryFatigue=(ushort)costs[0];roomFatigue=0;
         }
+        var connections=QuestConnections(selected,mainline&&id==100000196&&maze==0);
         var definition=new LocalDungeonDefinition(id,Width(Scalar(text,"minimum required level",1)),(byte)maze,Width(boss[0]),Width(boss[1]),first)
-            {Rooms=rooms.ToImmutable(),ExperienceMultiplier=multiplier,ResourceHash=Convert.ToHexString(hash.GetHashAndReset()),QuestConnections=QuestConnections(selected),
+            {Rooms=rooms.ToImmutable(),ExperienceMultiplier=multiplier,ResourceHash=Convert.ToHexString(hash.GetHashAndReset()),QuestConnections=connections,
                 BasisLevel=Width(basis),Difficulty=Width(Scalar(text,"designate dungeon difficulty",0)),SelectableDifficulties=selectableDifficulties,
-                StoryExperience=ParseStoryExperience(text,QuestConnections(selected)),
+                StoryExperience=ParseStoryExperience(text,connections),
                 NamedMonsterCodes=ParseNamedMonsters(text,knownMonster),
                 DisableDrops=Match(text,@"^\[disable drop item\]").Success,
                 DisableClearReward=Match(text,@"^\[disable clear reward\]").Success,
@@ -1096,11 +1125,16 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
                 ||Enumerable.Range(2,3).Any(group=>!int.TryParse(row.Groups[group].Value,NumberStyles.AllowLeadingSign,CultureInfo.InvariantCulture,out _))).Any())
             throw new InvalidDataException("Sky AIC rows must match the confirmed unconditional normal templates and script order");
     }
-    private static ImmutableHashSet<ushort> QuestConnections(string maze)
+    private static ImmutableHashSet<ushort> QuestConnections(string maze,bool stormIntroduction=false)
     {
         string section=Section(maze,"quest connection",optional:true);
         if(string.IsNullOrWhiteSpace(section))return ImmutableHashSet<ushort>.Empty;
         long[] values=Numbers(section);
+        if(stormIntroduction)
+        {
+            if(values is not [0,12171,0])throw new InvalidDataException("Storm Lane introduction requires its first quest objective");
+            return [12171];
+        }
         if(values.Length<3||values[0]!=0||(values.Length-1)%2!=0
             ||values.Skip(1).Chunk(2).Any(row=>row[0] is <=0 or >=30000||row[1]!=-1))
             throw new InvalidDataException("Unsupported quest-maze connection qualification");

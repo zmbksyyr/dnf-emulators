@@ -73,19 +73,33 @@ public static partial class LocalGiftBoxRules
             throw new InvalidDataException("Gift box source, expiry or character is unavailable");
     }
     internal static ImmutableArray<LocalWeiyangCompass> DrawCompasses(LocalCharacter character,LocalAssetsSnapshot before,
-        LocalItemAsset box,LocalGiftBoxDefinition definition,DateTimeOffset now,uint count,ImmutableArray<ushort> slots)
+        LocalItemAsset box,LocalGiftBoxDefinition definition,DateTimeOffset now,uint count,ImmutableArray<ushort> slots,
+        LocalWeiyangData? data=null)
     {
         ValidateSource(character,before,box,definition,now);
-        if(!LocalWeiyangCompass.IsGiftBox(box.Template.TemplateId)||!definition.RandomUse||definition.Usage is not null
-            ||!definition.Materials.IsEmpty||definition.RandomPools is not [{DrawCount:1,Entries.Length:4,
-                MinimumLevel:1,MaximumLevel:255,UsableJobs:ushort.MaxValue,GrowType:null,UnavailableReason:null} pool]
-            ||pool.Entries.Any(e=>e.Weight!=25000||e.Reward is not {Count:1,AttachType:5,UnavailableReason:null}
-                ||!LocalWeiyangCompass.IsBoundFirstFloor(e.Reward.TemplateId))
-            ||pool.Entries.Select(e=>e.Reward.TemplateId).Distinct().Count()!=4)
-            throw new InvalidDataException("Unsupported first-floor compass pool");
-        if(count==0||count>box.Count||count>slots.Length)throw new InvalidDataException("Insufficient boxes or compass slots");
-        return slots.Take((int)count).Select(slot=>LocalWeiyangCompass.Create(
-            pool.Entries[RandomNumberGenerator.GetInt32(4)].Reward.TemplateId,slot,Guid.NewGuid())).ToImmutableArray();
+        if(!LocalWeiyangCompass.IsGiftBox(definition)||definition.Usage is not null||!definition.Materials.IsEmpty)
+            throw new InvalidDataException("Unsupported compass pool");
+        if(count==0||count>box.Count)throw new InvalidDataException("Insufficient compass boxes");
+        var tickets=ImmutableArray.CreateBuilder<LocalWeiyangCompass>();
+        foreach(var pool in EligiblePools(character,definition.RandomPools))
+        {
+            ulong total=0;foreach(var entry in pool.Entries)total=checked(total+entry.Weight);
+            if(total==0)throw new InvalidDataException("Compass pool weight sum is zero");
+            for(long draw=0;draw<(long)pool.DrawCount*count;draw++)
+            {
+                ulong pick=RandomBelow(total);int at=0;
+                while(pick>=pool.Entries[at].Weight)pick-=pool.Entries[at++].Weight;
+                var reward=pool.Entries[at].Reward;
+                for(uint n=0;n<reward.Count;n++)
+                {
+                    if(tickets.Count>=slots.Length)throw new InvalidDataException("Compass inventory is full");
+                    ushort slot=slots[tickets.Count];
+                    tickets.Add(data is null?LocalWeiyangCompass.Create(reward.TemplateId,slot,Guid.NewGuid())
+                        :LocalWeiyangCompass.Create(reward.TemplateId,slot,Guid.NewGuid(),data.CreateCompass(reward.TemplateId,Random.Shared)));
+                }
+            }
+        }
+        return tickets.ToImmutable();
     }
 
     public static LocalGiftBoxPlan Plan(LocalAccountSnapshot account,LocalAssetsSnapshot before,ushort slot,

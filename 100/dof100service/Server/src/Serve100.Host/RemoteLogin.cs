@@ -45,6 +45,30 @@ public sealed class RemoteAccounts
 
     public enum Result {Ok,BadInput,Exists,NotFound,WrongPassword}
 
+    internal static (byte[] Salt,byte[] Hash,int Rounds) NewCredentials(string account,string password)
+    {
+        if(!LocalAccountContext.ValidName(account)||account==LocalAccountSnapshot.LocalAccount||!ValidPassword(password))
+            throw new InvalidDataException("仅限注册账号：账号用 2～16 位小写字母、数字、下划线，密码 4～64 位。单机 local 不使用密码。");
+        byte[] salt=RandomNumberGenerator.GetBytes(16);
+        return (salt,Hash(password,salt,Iterations),Iterations);
+    }
+
+    internal void ResetPassword(string account,string password)
+    {
+        var credential=NewCredentials(account,password);
+        using var db=Open();using var c=db.CreateCommand();
+        c.CommandText="UPDATE remote_accounts SET salt=$s,hash=$h,iterations=$i WHERE account=$a";
+        c.Parameters.AddWithValue("$s",credential.Salt);c.Parameters.AddWithValue("$h",credential.Hash);
+        c.Parameters.AddWithValue("$i",credential.Rounds);c.Parameters.AddWithValue("$a",account);
+        if(c.ExecuteNonQuery()!=1)throw new InvalidDataException("该角色所属账号未注册登录密码。");
+        RevokeTickets(account);
+    }
+    internal void RevokeTickets(string account)
+    {
+        foreach(var entry in _tickets)
+            if(entry.Value.Account==account)_tickets.TryRemove(entry.Key,out _);
+    }
+
     public Result Register(string account,string password)
     {
         if(!LocalAccountContext.ValidName(account)||account==LocalAccountSnapshot.LocalAccount||!ValidPassword(password))return Result.BadInput;
@@ -71,6 +95,17 @@ public sealed class RemoteAccounts
             if(!autoRegister)return (Result.NotFound,null,default);
             var registered=Register(account,password);
             if(registered!=Result.Ok)return Login(account,password,address,autoRegister:false);
+        }
+        else if(iterations==0)
+        {
+            // A21 迁移来的账号存的是原来的 MD5；第一次登录成功后换成新格式。
+            if(hash.Length!=16||!CryptographicOperations.FixedTimeEquals(hash,MD5.HashData(Encoding.UTF8.GetBytes(password))))
+                return (Result.WrongPassword,null,default);
+            byte[] fresh=RandomNumberGenerator.GetBytes(16);
+            using var db=Open();using var c=db.CreateCommand();
+            c.CommandText="UPDATE remote_accounts SET salt=$s,hash=$h,iterations=$i WHERE account=$a AND iterations=0";
+            c.Parameters.AddWithValue("$s",fresh);c.Parameters.AddWithValue("$h",Hash(password,fresh,Iterations));
+            c.Parameters.AddWithValue("$i",Iterations);c.Parameters.AddWithValue("$a",account);c.ExecuteNonQuery();
         }
         else if(!CryptographicOperations.FixedTimeEquals(hash,Hash(password,salt!,iterations)))return (Result.WrongPassword,null,default);
         using(var db=Open())using(var c=db.CreateCommand())

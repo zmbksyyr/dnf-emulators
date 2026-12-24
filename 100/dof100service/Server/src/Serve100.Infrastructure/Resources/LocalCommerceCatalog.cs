@@ -192,6 +192,11 @@ public sealed partial class LocalCommerceCatalog : ILocalCommerceCatalog
             limits[offer.AccountRestriction]=offer.AccountLimit;
             policies[offer.AccountRestriction]=new(offer.AccountLimit,offer.AccountPeriod);
         }
+        // 积分商城与点券商城共用限制编号，客户端按同一张 N851 显示剩余次数。
+        if(_resources.OptionalText("etc/mileageshop_chn.etc") is {} mileage)
+            foreach(var row in CommerceResourceTexts.Numbers(CommerceResourceTexts.Block(mileage,"buy restrict item")).Chunk(5))
+                if(row is [>0,>0,1 or 101 or 102,>0 and <=byte.MaxValue,1]&&!AccountPurchaseCodes.Contains((uint)row[0])&&limits.TryAdd((uint)row[0],(uint)row[3]))
+                    policies.Add((uint)row[0],new((uint)row[3],(LocalCashPurchasePeriod)row[2]));
         if(AccountPurchaseCodes.Overlaps(limits.Keys))throw new InvalidDataException("Cash buy code collides with a periodic restriction");
         CashPurchaseLimits=limits.ToImmutable();
         CashPurchasePolicies=policies.ToImmutable();
@@ -222,7 +227,7 @@ public sealed partial class LocalCommerceCatalog : ILocalCommerceCatalog
     public void PreheatItem(uint id)
     {
         if(_preheatedItems.Contains(id))return;
-        var item=_resources.Cached("commerce-item",id.ToString(CultureInfo.InvariantCulture),()=>ParseItemPreheat(id));
+        var item=_resources.Cached("commerce-item-sale-price",id.ToString(CultureInfo.InvariantCulture),()=>ParseItemPreheat(id));
         if(item.SalePrice is {} price)_sale.Add(id,price);
         if(item.Disassembly is {} recipe)_disassembly.Add(id,recipe);
         if(item.Repair is {} repair)_repairItems.Add(id,repair);
@@ -249,14 +254,10 @@ public sealed partial class LocalCommerceCatalog : ILocalCommerceCatalog
         double raw=CommerceResourceTexts.ItemValue(text);
         if(raw<0 || raw>uint.MaxValue || raw!=Math.Truncate(raw) || CommerceResourceTexts.Number(text,"not for sale")!=0 || CommerceResourceTexts.Number(text,"cannot sell")!=0)
             return new(null,null,repair);
-        long value=(long)raw;
-        var rates=CommerceResourceTexts.Numbers(CommerceResourceTexts.Section(_resources.Text("equipment/pricetable.tbl"),"rate"));
-        if(rates.Length==0 || rates[0] is <=0 or >1000 || rates[0]!=Math.Truncate(rates[0]))
-            throw new InvalidDataException("Equipment sell rate invalid");
-        uint price=(uint)Math.Max(1,checked(value*(long)rates[0])/1000);
+        uint price=CommerceResourceTexts.EquipmentSalePrice(raw,_resources.Text("equipment/pricetable.tbl"));
         try
         {
-            var recipe=LocalDisassemblyRecipe.Parse(id,text,_resources.Text("etc/disjoint.etc"));
+            var recipe=LocalDisassemblyRecipe.Parse(id,text,_resources.Text("etc/disjoint.etc"),price);
             foreach(uint reward in recipe.Additional.Append(recipe.Cube).Append(recipe.Expanded).Where(x=>x!=0))
                 if(_resources.TryResolve("equipment",reward)!=null || _resources.TryResolve("stackable",reward)==null)
                     throw new InvalidDataException("Disassembly reward is not stackable");

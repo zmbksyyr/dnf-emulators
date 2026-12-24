@@ -52,7 +52,12 @@ public sealed class LocalTeleportCatalog : ILocalTeleportCatalog
     public void Prepare(LocalItemTemplate template,string text)
     {
         if(_destinations.IsDefaultOrEmpty||!text.Contains("[teleport potion]",StringComparison.Ordinal))return;
-        try{_definitions=_definitions.SetItem(template.TemplateId,Parse(template,text,_destinations,_destinationHash));}
+        try
+        {
+            // Ordinary and GM preparation hold different locks, so publish atomically.
+            var parsed=Parse(template,text,_destinations,_destinationHash);
+            ImmutableInterlocked.AddOrUpdate(ref _definitions,template.TemplateId,parsed,(_,_)=>parsed);
+        }
         catch(InvalidDataException){/* Acquiring an item does not authorize an unsupported use action. */}
     }
     public static LocalTeleportDefinition Parse(LocalItemTemplate template,string text,ImmutableArray<LocalTownPoint> destinations,string hash)

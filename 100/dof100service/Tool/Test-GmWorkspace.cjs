@@ -8,7 +8,7 @@ const {chromium} = require('playwright');
 async function check(browser) {
     const root = path.resolve(__dirname, '../Server/GmWeb');
     const page = await browser.newPage({viewport:{width:1536, height:920}, serviceWorkers:'block'});
-    const errors = [], writes = [], replies = [];
+    const errors = [], writes = [], replies = [], reads = [];
     const shot = async name => {
         if (process.env.GM_SHOTS) await page.screenshot({path:path.join(process.env.GM_SHOTS, name+'.png'), animations:'disabled'});
     };
@@ -26,7 +26,15 @@ async function check(browser) {
         setup:{configured:true, launcherManaged:true},
         status:{configured:true, serverRunning:true, databaseAvailable:true, gmApi:'ready',
             nativeEditing:true, onlineAdminReady:true, onlineMailReady:true},
-        capabilities:{items:[]}, characters, accounts:[account, other],
+        capabilities:{items:[{key:'dungeon.difficulty-catalog',implemented:true},{key:'dungeon.unlock',implemented:true}]},
+        characters, accounts:[account, other],
+        'dungeon-difficulty/catalog':{prepared:true,total:1,enterable:1,difficulties:['普通','冒险','勇士','王者','地狱'],
+            dungeons:[{id:41,name:'战斗迷宫',category:'ordinary',prepared:true,enterable:true,declared:[],monsters:5,supported:[0,1]}]},
+        'dungeon-difficulty/details':{prepared:true,details:[{id:41,prepared:true,mazes:[{index:0,ordinary:true,questIds:[55],maps:9}],
+            worldmaps:[12],namedMonsters:[210]}]},
+        'characters/7/dungeon-difficulty':{dungeonId:41,name:'战斗迷宫',rule:'prepared',ruleNote:'依据本服迷宫',
+            supported:[0,1],cleared:[0],clears:[{difficulty:0,count:1,last:1700000000}],unlockable:[],editable:false,
+            difficulties:['普通','冒险','勇士','王者','地狱']},
         'stackable-types':[{type:'etc',count:1200}, {type:'waste',count:312},{type:'booster',count:55}],
         'resource-progress':{state:'idle'}, 'item-labels':{}, equipment:{items:[],total:0}
     };
@@ -40,9 +48,11 @@ async function check(browser) {
             return status === 'abort' ? route.abort() : route.fulfill({json:{status,queued:status==='Queued'}});
         }
         if (url.pathname.startsWith('/api/')) {
+            reads.push(key);
             let json = repliesByPath[key];
+            if (key === 'roster') json = {accounts:repliesByPath.accounts,characters:repliesByPath.characters};
             if (key.endsWith('/progress')) json = {level:90,revision:'12'};
-            if (key.endsWith('/mail') || key.endsWith('/inventory')) json = [];
+            if (key.endsWith('/mail') || key.endsWith('/inventory')) json ??= [];
             if (key === 'stackables') {
                 const offset = Number(url.searchParams.get('offset'));
                 json = {total:1200, items:Array.from({length:30},(_,i)=>({id:offset+i+1,type:'etc',name:'冒险家成长礼盒 '+(offset+i+1)}))};
@@ -64,6 +74,51 @@ async function check(browser) {
     const currentId = () => page.evaluate(() => DNF100GMContext.getCharacter()?.id);
     await page.goto('http://127.0.0.1/');
     await loaded();
+    assert.equal(await loc('#gm-log').isVisible(),false);
+    assert.equal(await loc('.gm-target-account .gm-target-no').last().textContent(),'2');
+    assert.equal(await loc('.gm-target-role .gm-target-no').last().textContent(),'3');
+    await loc('.gm-target-account').first().click({button:'right'});
+    await loc('#gm-target-menu').getByText('复制账号 UID',{exact:true}).waitFor();
+    await page.keyboard.press('Escape');
+    await loc('.gm-target-role').last().click({button:'right'});
+    await loc('#gm-target-menu').getByText('邮件记录',{exact:true}).click();
+    assert.equal(await currentId(),9);
+    assert.equal(await loc('[data-panel=mail]').isVisible(),true);
+    await loc('.gm-target-role').first().click();
+    await click('[aria-controls=gm-accounts]');
+    assert.equal(await loc('#gm-accounts').isVisible(),false);
+    await click('[aria-controls=gm-accounts]');
+    const firstHeight = await loc('#gm-accounts').evaluate(node=>node.parentElement.offsetHeight);
+    await loc('#gm-target-divider').press('ArrowDown');
+    assert((await loc('#gm-accounts').evaluate(node=>node.parentElement.offsetHeight)) > firstHeight);
+    await loc('#gm-target-divider').dblclick();
+    assert(!reads.includes('characters/8/progress'), 'do not load a progress report for unselected characters');
+    repliesByPath['characters/7/mail']=Array.from({length:100},(_,i)=>({id:String(100-i), known:true, itemName:'物品-'+(100-i),itemId:i+1,count:1,createdAt:1700000000}));
+    repliesByPath.characters=characters.map(row=>row.id===7?{...row,revision:'13',gold:995}:row);
+    await page.waitForFunction(()=>document.querySelector('#mail-total-count').textContent==='100');
+    await page.waitForFunction(()=>document.querySelector('#mail-page-input').max>1);
+    assert.equal(await page.evaluate(()=>DNF100GMContext.getCharacter().gold),995);
+    const visible = await loc('#mail-records tr').count();
+    assert(visible>0 && visible<100);
+    await click('#mail-next');
+    assert.equal(await loc('#mail-records .mail-ordinal').first().textContent(),String(visible+1));
+    await loc('#mail-page-input').fill('3');
+    await loc('#mail-page-input').press('Enter');
+    assert.equal(await loc('#mail-records .mail-ordinal').first().textContent(),String(visible*2+1));
+    await loc('#mail-query').fill('物品-100');
+    assert.equal(await loc('#mail-records tr').count(),1);
+    assert.equal(await loc('#mail-page-input').inputValue(),'1');
+    await loc('#mail-query').fill('');
+    await shot('mail');
+    assert(await loc('.mail-table-wrap').evaluate(el=>el.scrollHeight<=el.clientHeight+1));
+    await click('[aria-controls=gm-links-dungeon]');
+    await click('[data-tab=dungeon-rules]');
+    await loc('.dungeon-rows button').getByText('细节',{exact:true}).click();
+    await page.waitForFunction(()=>document.querySelector('.dungeon-detail')?.textContent.includes('关联任务 55'));
+    await loc('.dungeon-rows button').getByText('难度记录',{exact:true}).click();
+    await page.waitForFunction(()=>document.querySelector('#dungeon-unlock-rows').textContent.includes('1 条'));
+    assert.equal(await loc('#dungeon-unlock-submit').isVisible(),false);
+    await page.keyboard.press('Escape');
     await click('[data-tab=stackables]');
     await loc('#stack-results .gm-add-item').first().waitFor();
     await shot('catalog');
@@ -171,17 +226,23 @@ async function check(browser) {
     assert(writes.every(w=>w.header==='1' && w.key==='characters/7/stackable-mail'));
     assert(await loc('#batch-send').isDisabled());
     await click('#batch-close');
+    await click('#gm-log-toggle');
     assert.equal(await loc('#gm-log-rows li').count(),10);
     await page.evaluate(()=>document.documentElement.dataset.theme='light');
     await shot('log');
+    assert.equal(await loc('#gm-log').isVisible(), true);
+    await click('#gm-log-hide');
     assert.equal(await loc('#gm-log').isVisible(), false);
     await click('#gm-log-toggle');
     assert.equal(await loc('#gm-log-rows').isVisible(), true);
-    await click('#gm-log button');
+    await click('#gm-log-clear');
+    assert.equal(await loc('#gm-log-rows li[data-state]').count(),0);
+    await click('#gm-log-hide');
     assert.equal(await loc('#gm-log').isVisible(), false);
     await click('#gm-target-collapse');
     assert.equal(await loc('#workspace > #gm-targets').count(),0);
     await page.getByText('展开账号栏',{exact:true}).click();
+    await click('[aria-controls=gm-links-server]');
     await click('[data-tab=event-center]');
     assert.equal(await loc('#workspace > #gm-targets').count(),0);
     await click('[data-tab=stackables]');

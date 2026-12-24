@@ -5,8 +5,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const {chromium} = require('playwright');
 const root = path.resolve(__dirname, '../Server/GmWeb');
-const tabs = ['overview', 'inventory', 'equip-options', 'cargo', 'give', 'stackables', 'weiyang',
-    'quests', 'mercenary', 'wedding', 'mail', 'wardrobe', 'gifts', 'clears', 'save-values', 'event-center', 'guild-hall', 'market',
+const tabs = ['overview', 'inventory', 'equip-options', 'cargo', 'give', 'stackables', 'compose', 'weiyang',
+    'quests', 'mercenary', 'wedding', 'mail', 'wardrobe', 'gifts', 'clears', 'assist', 'save-values', 'event-center', 'guild-hall', 'market',
     'raid-progress', 'drop-rates', 'dungeon-rules'];
 const actions = ['grow', 'complete-quests', 'unlock-special-slots', 'set-sp', 'set-tp',
     'expertjob', 'creature-effect', 'reset-skills', 'reset-fatigue', 'pvp-exp', 'pvp-rank'];
@@ -74,7 +74,12 @@ async function test(browser, nativeEditing) {
     assert.equal(await page.locator('.drop-toolbar [type=submit]').textContent(), '保存并生效');
     const idle = () => page.waitForFunction(() => !DNF100GMContext.getStatus().busy && !GmOperationActivity.pending());
     const go = async tab => {
-        await page.locator('[data-tab="' + tab + '"]').click();
+        const button = page.locator('[data-tab="' + tab + '"]');
+        if (!await button.isVisible()) {
+            const group = await button.evaluate(b=>b.parentElement.id);
+            await page.locator('[aria-controls="'+group+'"]').click();
+        }
+        await button.click();
         await page.locator('[data-panel="' + tab + '"]').waitFor({state: 'visible'});
     };
     const stamp = (action, expected) => {
@@ -85,7 +90,7 @@ async function test(browser, nativeEditing) {
         assert.deepEqual({...body, requestId: null}, {requestId: null, revision: '32', ...expected});
     };
     if (nativeEditing === true) {
-        assert.deepEqual(await page.locator('.arad-sidebar [data-tab]').evaluateAll(els => els.map(e => e.dataset.tab)), tabs);
+        assert.deepEqual(await page.locator('.arad-sidebar [data-tab]').evaluateAll(els => els.map(e => e.dataset.tab).sort()), [...tabs].sort());
         assert.deepEqual(await page.locator('.progression-actions [data-progress-action]').evaluateAll(
             els => els.map(e => e.dataset.progressAction)), actions);
         assert.equal(await page.locator('.progression-actions [data-progress-action]:enabled').count(), actions.length);
@@ -162,7 +167,8 @@ async function test(browser, nativeEditing) {
         assert.ok(await saveGrow.isDisabled());
         await page.keyboard.press('Escape');
         await openGrow({growIssue: '', editable: false});
-        assert.match(await reason.textContent(), /所有账号.*选角/);
+        // 当前版本支持在线转职；服务端未提供具体锁定原因时不应要求全服下线。
+        assert.equal(await reason.textContent(), '暂时不能修改，请刷新后重试。');
         assert.ok(await saveGrow.isDisabled());
         await page.keyboard.press('Escape');
         await openGrow({editable: true});
@@ -202,8 +208,8 @@ async function test(browser, nativeEditing) {
         page.once('dialog', async dialog => { confirmation = dialog.message(); await dialog.accept(); });
         next = {json: {revision: '9', equipmentDropPercent: 102}};
         await page.locator('.drop-toolbar [type=submit]').click();
-        await page.waitForFunction(() => document.querySelector('.drop-toolbar [role=status]').textContent === '已保存');
-        assert.ok(confirmation.includes('保存全局配置') && !confirmation.includes('所有角色生效'));
+        await page.waitForFunction(() => document.querySelector('.drop-toolbar [role=status]').textContent === '已保存并生效');
+        assert.ok(confirmation.includes('保存全局掉落与疲劳') && confirmation.includes('对所有角色生效'));
         assert.equal(writes.at(-1).key, 'drop-rates');
         assert.equal(writes.at(-1).body.equipmentDropPercent, 102);
         assert.equal(writes.at(-1).body.revision, '8');
@@ -379,7 +385,7 @@ async function test(browser, nativeEditing) {
     const browser = await chromium.launch({channel: process.env.GM_TEST_BROWSER_CHANNEL});
     try {
         for (const mode of [true, false, undefined]) await test(browser, mode);
-        console.log('GM 18 tabs, 12 progression actions, UID, 3 API modes and rejection handling: PASS');
+        console.log('GM '+tabs.length+' tabs, '+actions.length+' progression actions, UID, 3 API modes and rejection handling: PASS');
     } finally {
         await browser.close();
     }

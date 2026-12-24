@@ -57,10 +57,15 @@ public static class LocalInventoryDiscardPackets
         return AcceptedRows(rows);
     }
     // IRDCharacter::useSkill uses the same RETURN consumer with operation2.
+    // Equipment effects (operation3, or5 for the crystal contract) echo their own
+    // operation and may debit any of the six fixed shared crystal slots.
     // Keep ordinary discard's whitelist independent of this committed cost path.
     public static byte[] SkillMaterialAccepted(IReadOnlyList<LocalDiscardRow> rows)
     {
-        if(rows.Count!=1||rows[0] is not {Action:2,Slot:367,Template:3037,Count:>0 and <=int.MaxValue})
+        if(rows.Count!=1||rows[0] is not {Count:>0 and <=int.MaxValue} row
+            ||row is not {Action:2,Slot:367,Template:3037}
+                &&(row.Action is not (3 or 5)||(row.Slot,row.Template) is not
+                    ((363,3033) or (364,3034) or (365,3035) or (366,3036) or (367,3037) or (368,3262))))
             throw new ProtocolException("Invalid committed colorless skill cost projection");
         return AcceptedRows(rows);
     }

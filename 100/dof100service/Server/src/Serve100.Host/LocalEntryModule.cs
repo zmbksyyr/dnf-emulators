@@ -283,7 +283,7 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
             {
                 switch(packet.Opcode)
                 {
-                    case 8: LocalEntryPackets.ReadListRequest(body);break;
+                    case 8: if(!LocalEntryPackets.IsListRequest(body))LocalEntryPackets.ReadUserInfoRequest(body);break;
                     case 679: LocalEntryPackets.ReadEmptyRosterProbeRequest(body);break;
                     case 692 or NativeNameOpcode: LocalEntryPackets.ReadNameRequest(body);break;
                     case 5:
@@ -329,6 +329,20 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                 var deferred=module.TakeDeferred(context.Session);
                 foreach(var raw in deferred)await context.SendAsync(raw,token);
                 return new("NativeLogin",$"released={deferred.Count}");
+            }
+            if(packet.Opcode==8&&!LocalEntryPackets.IsListRequest(packet.Body)&&context.Session.Snapshot.Get<LocalAccountSnapshot>()?.Selected is {} viewer)
+            {
+                var (actor,mode)=LocalEntryPackets.ReadUserInfoRequest(packet.Body);
+                // 其他模式的回包还没有依据，只记录，不断线也不乱发。
+                if(mode!=3){await context.RecordResultAsync("CharacterInformationPending",$"actor={actor} mode={mode}");return new("CharacterInformationPending");}
+                var target=actor==viewer.Id?context.Session:module._world is null?null:await module._world.ViewableAsync(context.Session,actor,token);
+                if(target?.Snapshot.Get<LocalAccountSnapshot>()?.Selected is not {} shown||shown.Id!=actor)
+                {
+                    await Notice(LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement("对方已离开当前频道，无法查看信息。"));
+                    return new("CharacterInformationUnavailable",$"actor={actor}");
+                }
+                await Notice(2,LocalActorProjection.Mode3(context with {Session=target},View(shown)));
+                return new("CharacterInformation",$"actor={actor}");
             }
             int partySize=1;
             LocalPartyView? worldParty=null;
@@ -530,6 +544,10 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
             if(packet.Opcode==35&&outcome.Status==LocalEntryStatus.InvalidPhase&&Serve100.Protocol.Native.NativeGameCodec.Enabled
                 &&context.Session.Snapshot.Get<LocalAccountSnapshot>() is {Phase:LocalEntryPhase.TownLoading})
                 return new("LocalEntryPositionDuringTownLoadingIgnored");
+            // 位置和移动上报没有失败回包。落点不在可走区域时只丢弃这一次、保留原坐标；
+            // 断开连接会让客户端带旧密钥重连，1928 连续校验失败，十几秒内进不来。
+            if(outcome.Status==LocalEntryStatus.Invalid&&(command is LocalPositionCommand||command is LocalMotionCommand move&&LocalTownRules.ValidMotion(move)))
+                return new("LocalEntryPositionIgnored",outcome.Status.ToString());
             if(outcome.Status is LocalEntryStatus.LeaseLost or LocalEntryStatus.InvalidPhase or LocalEntryStatus.TownRouteUnavailable)
                 throw new ProtocolException("Local entry session/phase rejected: "+outcome.Status);
             if(outcome.Status is LocalEntryStatus.Invalid or LocalEntryStatus.NameTaken or LocalEntryStatus.CapacityReached
@@ -545,6 +563,15 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
             switch(outcome.Status)
             {
                 case LocalEntryStatus.List: await Roster();break;
+                case LocalEntryStatus.OptionsSaved:
+                    if(packet.Opcode!=LocalGameOptionPackets.SaveOpcode||!Serve100.Protocol.Native.NativeGameCodec.Enabled||state.Selected is not {} dressed)break;
+                    byte display=LocalGameOptionPackets.DisplayFlags(state.GameOptions.AsSpan());
+                    if(before is null||display==LocalGameOptionPackets.DisplayFlags(before.GameOptions.AsSpan()))break;
+                    var displayNotice=LocalGameOptionPackets.Display(dressed.Id,display);
+                    await Notice(LocalGameOptionPackets.DisplayOpcode,displayNotice);
+                    if(module._world!=null)
+                        await module._world.DisplayChangedAsync(context.Session,dressed.Id,LocalActorProjection.Mode0(context,View(dressed)),displayNotice,token);
+                    break;
                 case LocalEntryStatus.EmptyRosterProbeRejected: await Reply(679,LocalEntryPackets.Failure(0));break;
                 case LocalEntryStatus.NameAvailable: await Reply(packet.Opcode,LocalEntryPackets.Ack());break;
                 case LocalEntryStatus.Created:
@@ -572,6 +599,7 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                         activeQuests:state.Selected!.Gameplay.Quests.Active.OrderBy(q=>q.Key)
                             .Select(q=>(q.Key,q.Value.Remaining.IsDefaultOrEmpty?0u:q.Value.Remaining[0])).ToArray(),
                         wulingChannel:context.ChannelId==LocalChannelCatalog.WulingId));
+                    foreach(var titles in LocalTitleBookPackets.Build(state.Selected!.Id))await Notice(LocalTitleBookPackets.NotificationOpcode,titles);
                     // 首登模式选角后不发 0/1378；再登模式发 0/1378=等级U32。
                     if(!Serve100.Protocol.Native.NativeGameCodec.Enabled||!NativeFinishedModule.FirstLoginMode)await Notice(1378,LocalEntryPackets.Level(selected));
                     await ClearWorld();break;

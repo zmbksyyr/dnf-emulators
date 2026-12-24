@@ -28,6 +28,11 @@ public static class LocalSpecialReceiptRules
         }
         catch(InvalidDataException){return false;}
     }
+    // 入包即解封：回执里的新实例已是未封装，更早的回执仍可能保留封装标记。
+    // 封装是可变状态，不是另一件物品，两边统一解封后再核对其余全部字段。
+    public static bool MatchesAcquisition(LocalSpecialAsset pending,ImmutableArray<LocalSpecialAsset> actual)
+        =>!actual.IsDefault&&Matches([LocalBindingOnWearRules.Unseal(pending)],
+            actual.Select(LocalBindingOnWearRules.Unseal).ToImmutableArray());
     public static ImmutableArray<LocalSpecialAsset> Materialize(ImmutableArray<LocalSpecialAsset> pending,
         LocalGameplayProfile planned,LocalGameplayProfile actual)
     {

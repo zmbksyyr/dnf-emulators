@@ -653,6 +653,8 @@ public static partial class LocalDungeonCombatRules
         {
             if(run.Definition?.Id==LocalWisdomRules.Dungeon)LocalWisdomRules.RequireEntry(assets,run);
             if(LocalStormLaneRules.Supported(run.Definition!.Id))LocalStormLaneRules.RequireEntry(assets,run);
+            if(run.Definition.Hope is not null&&!LocalHopeAdmission.HasEntry(assets,run))
+                throw new InvalidDataException("Operation Hope admission is absent");
             if(LocalRubyCurse.Supported(run.Definition!.Id))LocalRubyCurse.RequireEntry(assets,run);
             if(run.Definition.Abaddon)LocalAbaddonRules.RequireEntry(assets,run);
             var input=JsonSerializer.Deserialize<LocalDungeonDeathReceiptInput>(receipt.Input)??throw new InvalidDataException("Death input is absent");
@@ -762,6 +764,7 @@ public static partial class LocalDungeonCombatRules
                 ||(run.Definition.DisableDrops||room.Monsters[index].AiScriptIndex is not null&&ordinary.ApcIndependentPolicy is null)&&(!ordinary.Drops.IsEmpty||ordinary.DropRuleHash.Length!=0))
                 throw new InvalidDataException("Committed death violates the dungeon reward restrictions");
             LocalDungeonDropRules.ValidateDrops(run,room,actor,account.Selected!.Id,result.Drops);
+            LocalWisdomRules.RequirePillarDeathRewards(account,assets,run,room,input,result,receipt.Revision);
             RequireActorRewardShape(input,result);
             LocalDungeonFirstHuntRules.ValidateCommitted(assets,input,result,receipt);
             LocalAwakeningMaterialDropRules.ValidateCommitted(run,room.Monsters[index],input,ordinary);
@@ -858,11 +861,17 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
                 nativeDropOnly?false:enableServerQuestDropRolls,objectDrops);
         if(report.ActorKey>=ushort.MaxValue)return Result(LocalDungeonCombatStatus.Rejected,reason:"Generated actor exceeds its native identity range");
         ushort actor=checked((ushort)report.ActorKey);
-        if(run.InCinematicLayer&&actor!=LocalDungeonNavigation.ActorBase(run with {Room=room}))
+        if(run.InCinematicLayer&&actor!=LocalDungeonNavigation.ActorBase(run with {Room=room})
+            &&!(run.Room is {} sourceRoom&&LocalWisdomStory.StormLayer(run.Definition,sourceRoom)))
             return Result(LocalDungeonCombatStatus.Rejected,actor,"Only the shared script terminal belongs to this layer");
         if(run.Definition?.Id==LocalWisdomRules.Dungeon)
         {
             int wisdomIndex=actor-LocalDungeonNavigation.ActorBase(run);
+            // 先清房间里的普通怪，才轮得到柱子的任何阶段；柱子末阶段的自动移除上报也一样。
+            if(wisdomIndex>=0&&wisdomIndex<room.Monsters.Length&&room.Monsters[wisdomIndex].HellPhase!=0
+                &&room.Monsters.Where((other,index)=>other.HellPhase==0&&other.BlocksRoom
+                    &&!run.DeadActors.Contains(checked((ushort)(LocalDungeonNavigation.ActorBase(run)+index)))).Any())
+                return Result(LocalDungeonCombatStatus.Rejected,actor,"Wisdom pillar still has living ordinary monsters");
             if(wisdomIndex>=0&&wisdomIndex<room.Monsters.Length&&room.Monsters[wisdomIndex].HellPhase>1
                 &&!(room.Monsters[wisdomIndex].HellPhase==8&&LocalDungeonCombatRules.IsBossCleanupReport(report,room.Monsters[wisdomIndex])))
             {
@@ -1075,6 +1084,13 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
                     Apply:true,Reason:"Waiting for committed boss death"));
             }
         }
+        // 智慧的引导：柱子被打掉时客户端按无归属移除上报，但装备、碎片和引导石就在这一步出。
+        bool pillar=LocalWisdomRules.IsPillarRewardActor(run,monster)&&(cleanup||!removal);
+        if(pillar&&!assets!.Receipts.ContainsKey(key))
+        {
+            try{LocalWisdomRules.RequirePillarPrerequisites(account,assets,run,room);}
+            catch(InvalidDataException error){return Result(LocalDungeonCombatStatus.Rejected,actor,error.Message);}
+        }
         uint basis=removal||run.Definition.DisableExperience||monster.AiScriptIndex is not null||monster.HellPhase==8?0:experience.Reward(run.Definition,monster,run.RewardLevel);
         uint award=LocalPremiumRules.GrowthExperience(account.Premium,basis,_time.GetUtcNow());
         string input=LocalDungeonCombatRules.Input(account,run,room,actor,monster,report,experience.Hash,award,cleanupBoss,scriptProof,unattributed,summoned,stormProof);
@@ -1128,7 +1144,9 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
                 monster.AiScriptIndex is null?(byte)1:(byte)2,quests,questItems);}
         catch(InvalidDataException error){return Result(LocalDungeonCombatStatus.Rejected,actor,error.Message);}
         bool apcIndependent=!removal&&drops is ILocalDungeonApcDropCatalog apcSource&&apcSource.SupportsApcIndependent(run,monster);
-        bool noDrops=removal||run.Definition.DedicatedDropsOnly||!run.Definition.AllowsOrdinaryMonsterDrops||monster.AiScriptIndex is not null&&!apcIndependent||monster.HellPhase==8;
+        if(run.Definition.Hope is not null&&!LocalHopeAdmission.HasEntry(assets,run))
+            return Result(LocalDungeonCombatStatus.Rejected,actor,"Operation Hope admission is absent");
+        bool noDrops=!pillar&&(removal||run.Definition.DedicatedDropsOnly&&run.Definition.Hope is null||!run.Definition.AllowsOrdinaryMonsterDrops||monster.AiScriptIndex is not null&&!apcIndependent||monster.HellPhase==8);
         string dropHash=noDrops?"":drops?.Hash??"";
         if(!noDrops&&drops is not null&&(dropHash.Length!=64||!dropHash.All(Uri.IsHexDigit)))
             return Result(LocalDungeonCombatStatus.Rejected,actor,"Prepared ground reward provenance is unavailable");
@@ -1202,7 +1220,7 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
                 rewards=table.Roll(run,room,actor,monster,assets);
                 dropHash=rewards.IsEmpty?"":table.Hash;
             }
-            ground=removal?ImmutableArray<LocalDungeonGroundDrop>.Empty:LocalDungeonDropRules.Freeze(run,room,actor,character.Id,rewards,_time.GetUtcNow());
+            ground=removal&&!pillar?ImmutableArray<LocalDungeonGroundDrop>.Empty:LocalDungeonDropRules.Freeze(run,room,actor,character.Id,rewards,_time.GetUtcNow());
         }
         catch(InvalidDataException error){return Result(LocalDungeonCombatStatus.Rejected,actor,error.Message);}
         var nextRun=run with {DeadActors=run.DeadActors.Add(actor),PendingSirocoDeath=null,PendingBossCleanup=run.PendingBossCleanup.Remove(actor),
@@ -1222,9 +1240,11 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
             &&(LocalWisdomStory.Loaded(run)?!run.DungeonCleared:!run.ClearedRooms.Contains((room.X,room.Y)))
             &&(!pendingKill||questTargetRemoval||!removal&&LocalQuestsRules.CompletesPendingMonsterKillInRoom(character,quests,run,room,monster.Code));
         if(clear)nextRun=nextRun with {ClearedRooms=nextRun.ClearedRooms.Add((room.X,room.Y))};
-        bool dungeonClear=!run.DungeonCleared&&clear&&room.X==run.Definition.BossX&&room.Y==run.Definition.BossY
+        bool dungeonClear=!run.DungeonCleared&&clear&&run.Definition.IsBossRoom(room)
             &&(run.Definition.Tournament is not null?LocalTournamentRules.Completed(nextRun)
                 :LocalDungeonCombatRules.DungeonClearEvidence(nextRun,room,cinematic));
+        if(dungeonClear&&run.Definition.Hope is not null&&!LocalHopeAdmission.CanClear(assets,nextRun))
+            return Result(LocalDungeonCombatStatus.Rejected,actor,"Operation Hope requires four paid areas and eight cleared rooms");
         if(dungeonClear)nextRun=nextRun with {DungeonCleared=true,ClearElapsedMilliseconds=Elapsed(run.StartedAtTimestamp)};
         nextRun=LocalAbaddonMechanicsRules.Killed(run,nextRun,monster,clear,_time.GetTimestamp(),_time.TimestampFrequency);
         var change=removal?new LocalProgressionChange(character.Level,character.Stats,character.Gameplay.Progression)

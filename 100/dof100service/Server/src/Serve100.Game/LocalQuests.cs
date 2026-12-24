@@ -7,7 +7,7 @@ using System.Text.Json.Serialization;
 
 namespace Serve100.Game;
 
-public enum LocalQuestKind { MeetNpc,ClearMap,HuntEnemy,HuntMonster,Seeking,SeekAndMeetNpc,QuestClear,ReachRange,ClearCondition,Unsupported,Cinematic,Question,UseItemAndMeetNpc,DuelTraining,FateDungeon,ExpertPractice }
+public enum LocalQuestKind { MeetNpc,ClearMap,HuntEnemy,HuntMonster,Seeking,SeekAndMeetNpc,QuestClear,ReachRange,ClearCondition,Unsupported,Cinematic,Question,UseItemAndMeetNpc,DuelTraining,FateDungeon,ExpertPractice,StormLaneNavigation }
 public enum LocalQuestDungeonEventKind { MonsterKilled,RoomCleared,DungeonCleared }
 public sealed record LocalQuestDungeonEvent(string Key,int Dungeon,LocalQuestDungeonEventKind Kind,int MonsterCode=0,int MonsterKind=1,uint MapId=0,int Difficulty=0);
 public sealed record LocalQuestTarget(int Job,int Grow,int Awakening)
@@ -154,7 +154,7 @@ public static class LocalQuestsRules
     {
         var state=InitialActive(quest);
         if(quest.Kind is LocalQuestKind.DuelTraining or LocalQuestKind.Question or LocalQuestKind.UseItemAndMeetNpc
-            or LocalQuestKind.SeekAndMeetNpc or LocalQuestKind.Cinematic)
+            or LocalQuestKind.SeekAndMeetNpc or LocalQuestKind.Cinematic or LocalQuestKind.StormLaneNavigation)
             throw new InvalidDataException("The quest requires additional progress evidence");
         int count=state.Remaining.Length;
         if(count is <1 or >3 || packed>>(9*count)!=0)
@@ -233,6 +233,16 @@ public static class LocalQuestsRules
     public static LocalCharacter Trigger(LocalCharacter c,LocalAssetsSnapshot assets,LocalQuestDefinition q,byte trigger,byte increment,ILocalQuestCatalog catalog,LocalDungeonState? run=null,LocalAccountSnapshot? account=null,bool hasExplicitTrigger=false,ILocalTownRoutes? towns=null)
     {
         if(increment!=0)throw new InvalidDataException("Client increments cannot create quest progress");
+        // 比拉谢尔上的航线选择只推进当前角色已接的导航目标；交付、经验与后续任务仍走通用流程。
+        if(q.Kind==LocalQuestKind.StormLaneNavigation)
+        {
+            if(q.Id!=12196||run is not null||c is not {Town:76,Area:0}||trigger!=0
+                ||!c.Gameplay.Quests.Active.TryGetValue(q.Id,out var navigation)||AcceptanceIssue(c,q,catalog) is not null)
+                throw new InvalidDataException("Storm Lane navigation requires the active quest aboard the ship");
+            ValidateActive(q,navigation);
+            if(navigation.Remaining[0]==0)return c;
+            return Set(c,q.Id,navigation with {Remaining=[0],Receipts=navigation.Receipts.Add("storm-lane:navigation")});
+        }
         if(q.Kind==LocalQuestKind.UseItemAndMeetNpc)
         {
             if(!hasExplicitTrigger)throw new InvalidDataException("Communicator callback requires its explicit native trigger");
@@ -827,7 +837,8 @@ public static class LocalQuestsRules
             {
                 if(!allowCleanup||!LocalDungeonCombatRules.IsBossCleanupReport(report,new(input.Code,input.Level,input.Type,input.BlocksRoom)
                     {Dummy=input.Dummy,AiScriptIndex=input.AiScriptIndex})
-                    ||input.ExperienceAward!=0||result.ExperienceAward!=0||!result.Drops.IsEmpty||result.DropRuleHash.Length!=0
+                    ||input.ExperienceAward!=0||result.ExperienceAward!=0
+                    ||(!result.Drops.IsEmpty||result.DropRuleHash.Length!=0)&&input is not {Dungeon:LocalWisdomRules.Dungeon,Code:LocalWisdomRules.PillarMarker}
                     ||input.CleanupBossActor==input.Actor||!assets.Receipts.TryGetValue($"dungeon-death:{run:N}:{maze}:{x}:{y}:{input.CleanupBossActor}",out var boss)
                     ||boss.Revision>=receipt.Revision)throw new InvalidDataException("Town terminal cleanup lacks its earlier boss death");
                 var proof=HistoricalDeath(boss.Key,boss,assets,account,c,terminal,run,maze,x,y,map,false);
@@ -1093,6 +1104,9 @@ public static class LocalQuestsRules
         if(q.Kind==LocalQuestKind.DuelTraining){LocalQuestDuelTraining.ValidateActive(q,active);return;}
         if(q.Kind==LocalQuestKind.UseItemAndMeetNpc){LocalCommunicatorRules.ValidateActive(q,active);return;}
         if(q.Kind==LocalQuestKind.Question){LocalQuestQuestions.ValidateActive(q,active);return;}
+        if(q.Kind==LocalQuestKind.StormLaneNavigation&&(active.Remaining[0]>1
+            ||(active.Remaining[0]==0)!=active.Receipts.Contains("storm-lane:navigation")))
+            throw new InvalidDataException("Storm Lane navigation progress lacks its ship callback");
         if(q.Kind==LocalQuestKind.Cinematic&&q.DungeonCinematicTarget is not null)
         {LocalQuestCinematic.ValidateActive(q,active);return;}
         if(q.Kind==LocalQuestKind.Cinematic&&(!SupportedCinematic(q)

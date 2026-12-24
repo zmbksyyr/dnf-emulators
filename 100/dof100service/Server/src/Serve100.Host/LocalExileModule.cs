@@ -50,7 +50,7 @@ public static class LocalExileModule
     // 按场次核对连接时钟，避免上场的超时事件结束新挑战。
     public static async ValueTask PulseAsync(RouteContext context,Guid challenge,CancellationToken token)
     {
-        await LocalRevivalModule.ProjectionGate.WaitAsync(token);
+        await LocalRevivalModule.ProjectionGate(context.Session).WaitAsync(token);
         try
         {
             if(Current(context) is not {Phase:LocalExilePhase.Countdown or LocalExilePhase.Running} prior||prior.Challenge!=challenge)return;
@@ -66,7 +66,7 @@ public static class LocalExileModule
                     await LocalRevivalModule.SendAsync(returned,context,0,42,token);
             }
         }
-        finally{LocalRevivalModule.ProjectionGate.Release();}
+        finally{LocalRevivalModule.ProjectionGate(context.Session).Release();}
     }
 
     public static byte[] Snapshot(LocalExileState state,DateTimeOffset now)

@@ -78,6 +78,9 @@ public static partial class LocalRaidModule
 
     private sealed partial class Directory
     {
+        private static ValueTask Explain(Peer p,string? reason)=>reason is null?ValueTask.CompletedTask:
+            Notify(p,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(reason));
+
         public async ValueTask AfterLeave(Peer p,long left)
         {
             await gate.WaitAsync();
@@ -135,7 +138,12 @@ public static partial class LocalRaidModule
                         var result=await p.Context.Session.SubmitAsync(new LocalRaidCommand(LocalRaidAction.Create,
                             LocalChannelInformationPackets.ServerGroup,(byte)p.Channel,Options:new(req.Raid,req.Title,
                                 req.Option0,req.Option1,req.Option2,req.Filter),AllocateNumber:NextNumber),token);
-                        if(result.Outcome is not LocalRaidOutcome {Status:"Created" or "Replayed"} made)return await No();
+                        if(result.Outcome is not LocalRaidOutcome {Status:"Created" or "Replayed"} made)
+                        {
+                            var refused=await No();
+                            await Explain(p,(result.Outcome as LocalRaidOutcome)?.Refusal);
+                            return refused;
+                        }
                         if(made.Next is {} state)
                         {
                             await Cancel(i=>i.From==p||i.To==p);

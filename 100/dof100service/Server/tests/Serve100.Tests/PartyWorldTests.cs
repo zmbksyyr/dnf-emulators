@@ -473,6 +473,12 @@ internal static partial class PartyWorldTests
         Check.Equal((ushort)460,BinaryPrimitives.ReadUInt16LittleEndian(moved.Body.AsSpan(2)));
         Check.Equal((ushort)234,BinaryPrimitives.ReadUInt16LittleEndian(moved.Body.AsSpan(4)));
         Check.Equal((byte)5,moved.Body[6]);
+        // 装扮显示开关只通知同场景的其他人，换编号的旧请求不生效。
+        a.Clear();int quiet=b.Frames().Count;
+        await world.DisplayChangedAsync(b.Session,9,b.Profile(),[9,0,0x18],CancellationToken.None);Check.Equal(0,a.Frames().Count);
+        await world.DisplayChangedAsync(b.Session,2,b.Profile(),[2,0,0x18],CancellationToken.None);
+        var display=a.Frames().Single();Check.Equal((ushort)343,display.Opcode);Check.Equal("020018",Convert.ToHexString(display.Body));
+        Check.Equal(quiet,b.Frames().Count);
         // A third player in another area sees nobody and is not seen.
         await Enter(world,c);
         Check.Equal(1,BeforeEmptyDirectory(c).Count);Check.Equal(1,a.Frames().Count);Check.Equal(4,BeforeEmptyDirectory(b).Count);

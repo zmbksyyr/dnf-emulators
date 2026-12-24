@@ -4,8 +4,8 @@
     "use strict";
     const main = document.querySelector(".arad-main");
     const page = document.getElementById("tool-page");
-    const globalPages = new Set(["event-center", "drop-rates", "dungeon-rules", "guild-hall", "gifts", "clears"]);
-    const wideEditors = new Set(["wardrobe", "inventory", "equip-options", "cargo", "weiyang", "save-values"]);
+    const globalPages = new Set(["event-center", "drop-rates", "dungeon-rules", "guild-hall", "gifts", "clears", "assist"]);
+    const wideEditors = new Set(["wardrobe", "equip-options", "cargo", "weiyang", "save-values"]);
     const pref = (key, fallback = "") => {
         try { return localStorage.getItem("gm-layout-" + key) ?? fallback; } catch { return fallback; }
     };
@@ -25,10 +25,48 @@
     document.querySelector(".arad-character-open").after(expand);
     let collapsed = pref("targets") === "closed";
     let wasPinned;
+    // 右边缘可拖动，双击回到自适应宽度。窄窗口仍复用同一份角色列表。
+    const gripX = document.createElement("div");
+    gripX.id = "gm-role-width";
+    gripX.tabIndex = 0;
+    gripX.setAttribute("role", "separator");
+    gripX.setAttribute("aria-orientation", "vertical");
+    gripX.setAttribute("aria-label", "调整账号栏宽度");
+    gripX.title = "拖动调整宽度，双击恢复默认";
+    document.getElementById("gm-targets").append(gripX);
+    let preferredWidth = Number(pref("roleWidth")) || 0;
+    const setWidth = () => {
+        const max = Math.max(224, Math.min(420, main.clientWidth - (wideEditors.has(page.value) ? 850 : 664)));
+        const width = Math.min(max, Math.max(224, preferredWidth || Math.min(320, Math.round(innerWidth * .18))));
+        main.style.setProperty("--gm-role-width", width + "px");
+        gripX.setAttribute("aria-valuemin", 224);
+        gripX.setAttribute("aria-valuemax", max);
+        gripX.setAttribute("aria-valuenow", width);
+    };
+    gripX.onpointerdown = event => { if (event.button === 0) gripX.setPointerCapture(event.pointerId); };
+    gripX.onpointermove = event => {
+        if (!gripX.hasPointerCapture(event.pointerId)) return;
+        preferredWidth = event.clientX - main.getBoundingClientRect().left;
+        setWidth();
+    };
+    function saveWidth() {
+        preferredWidth = Number(gripX.getAttribute("aria-valuenow"));
+        remember("roleWidth", preferredWidth);
+    }
+    gripX.onlostpointercapture = saveWidth;
+    gripX.ondblclick = () => { preferredWidth = 0; remember("roleWidth", ""); setWidth(); };
+    gripX.onkeydown = event => {
+        if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return;
+        event.preventDefault();
+        preferredWidth = Number(gripX.getAttribute("aria-valuenow")) + (event.key === "ArrowRight" ? 16 : -16);
+        setWidth();
+        saveWidth();
+    };
     function fit() {
         const allowed = !globalPages.has(page.value) && innerHeight >= 540 &&
-            innerWidth >= (wideEditors.has(page.value) ? 1430 : 1210);
+            innerWidth >= (wideEditors.has(page.value) ? 1280 : 1080);
         const pinned = allowed && !collapsed;
+        if (pinned) setWidth();
         expand.hidden = !allowed || pinned;
         if (pinned !== wasPinned) {
             document.documentElement.classList.toggle("gm-targets-on", pinned);
@@ -60,7 +98,12 @@
     log.innerHTML = `
         <div class="gm-log-drag" role="separator" tabindex="0" aria-orientation="horizontal"
             aria-label="调整日志高度" title="拖动或用上下键调整日志高度"></div>
-        <div class="gm-log-head"><strong>操作日志</strong><button type="button" class="secondary">收起</button></div>
+        <div class="gm-log-head">
+            <strong>操作日志</strong>
+            <button type="button" class="secondary" id="gm-log-copy">复制</button>
+            <button type="button" class="secondary" id="gm-log-clear">清空</button>
+            <button type="button" class="secondary" id="gm-log-hide">隐藏</button>
+        </div>
         <ol id="gm-log-rows" role="log" aria-live="polite"></ol>`;
     const toggle = document.createElement("button");
     toggle.type = "button";
@@ -77,8 +120,15 @@
     function render() {
         const entries = window.GmOperationActivity.history();
         const last = entries[0];
+        log.querySelector("#gm-log-copy").disabled = !last;
+        log.querySelector("#gm-log-clear").disabled = !entries.some(entry => entry.state !== "pending");
         toggle.dataset.state = last?.state || "";
         toggle.title = last ? "最近一次：" + [time(last), last.target, last.title, labels[last.state], last.message].join(" · ") : "还没有操作记录";
+        if (closed) {
+            rows.replaceChildren();
+            resize();
+            return;
+        }
         const list = document.createDocumentFragment();
         for (const entry of entries) {
             const row = document.createElement("li");
@@ -95,9 +145,9 @@
         rows.replaceChildren(list);
         resize();
     }
-    // 默认完全收起，点顶栏“操作日志”在页面底部展开。
+    // 空日志不挤占表格；保留用户之前显式展开或关闭的偏好。
     let closed = pref("showLog") !== "1";
-    let height = Number(pref("logHeight")) || 190;
+    let height = Number(pref("logHeight")) || Math.min(155, Math.round(innerHeight * .17));
     const limit = () => Math.max(76, Math.floor(innerHeight * 0.45));
     function resize() {
         const size = Math.max(76, Math.min(height, limit()));
@@ -108,10 +158,14 @@
         log.hidden = closed;
         toggle.setAttribute("aria-expanded", String(!closed));
     }
-    toggle.onclick = log.querySelector("button").onclick = () => {
+    log.querySelector("#gm-log-copy").onclick = () => window.GmTargets.copy(
+        window.GmOperationActivity.history().map(entry =>
+            [time(entry), labels[entry.state], entry.target, entry.title, entry.message].join("\t")).join("\n"), "操作日志");
+    log.querySelector("#gm-log-clear").onclick = () => window.GmOperationActivity.clear();
+    toggle.onclick = log.querySelector("#gm-log-hide").onclick = () => {
         closed = !closed;
         remember("showLog", closed ? "0" : "1");
-        resize();
+        render();
     };
     let start;
     grip.onpointerdown = event => {
@@ -136,3 +190,11 @@
     document.addEventListener("dnf100:history-updated", render);
     render();
 })();
+
+// 点列表里的任意一行就高亮它，方便看清正在操作哪一件。邮件列表自己管理勾选。
+document.addEventListener("click", event => {
+    const row = event.target.closest?.("#content :is(.gm-list-table,.catalog-table,.qm-table) tbody tr");
+    if (!row || row.querySelector("td[colspan]")) return;
+    for (const old of row.closest("table").querySelectorAll(".gm-row-active")) old.classList.remove("gm-row-active");
+    row.classList.add("gm-row-active");
+}, true);

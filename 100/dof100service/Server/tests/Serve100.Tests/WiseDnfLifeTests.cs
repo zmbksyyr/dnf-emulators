@@ -117,11 +117,24 @@ internal static class WiseDnfLifeTests
         // 客户端按编号 31–62 选套装；增益有次数时才生效，用一次扣一次，扣完自动取消。
         Check.Equal((14009,14606,14616),(LocalWiseDnfLifeRules.SetCode(31),LocalWiseDnfLifeRules.SetCode(37),LocalWiseDnfLifeRules.SetCode(62)));
         var chosen=LocalWiseDnfLifePlan.Create(state,new(LocalWiseDnfLifeAction.SelectSet,38,0)).After;
-        Check.Equal((38,0),(chosen.SelectedSet,LocalWiseDnfLifeRules.EpicSet(chosen)));
+        Check.Equal((38,default(LocalWisdomBuff)),(chosen.SelectedSet,LocalWiseDnfLifeRules.EntryBuff(chosen,0)));
         chosen=LocalWiseDnfLifePlan.Create(chosen with {BuffCounts=[0,0,0,0,0,1,0]},new(LocalWiseDnfLifeAction.SelectBuff,5,0)).After;
-        Check.Equal(38,LocalWiseDnfLifeRules.EpicSet(chosen));
-        chosen=LocalWiseDnfLifeRules.Apply(chosen,[new(LocalActivityFacts.EpicSetUsed)]);
-        Check.Equal((0,0,38,0),((int)chosen.BuffCounts[5],(int)chosen.ActiveBuff,chosen.SelectedSet,LocalWiseDnfLifeRules.EpicSet(chosen)));
+        Check.Equal(new LocalWisdomBuff(5,38),LocalWiseDnfLifeRules.EntryBuff(chosen,0));
+        chosen=LocalWiseDnfLifeRules.Apply(chosen,[new(LocalActivityFacts.ExplorationBuffUsed,5)]);
+        Check.Equal((0,0,38,default(LocalWisdomBuff)),((int)chosen.BuffCounts[5],(int)chosen.ActiveBuff,chosen.SelectedSet,LocalWiseDnfLifeRules.EntryBuff(chosen,0)));
+        // 其余增益：武器记职业，神话记持有次数；每种只扣自己，还有剩余就保持选中。
+        var stocked=state with {BuffCounts=[0,2,1,1,1,0,3]};
+        foreach(var (kind,value) in new (byte,int)[]{(1,0),(2,0),(3,7),(4,0),(6,3)})
+        {
+            var active=LocalWiseDnfLifePlan.Create(stocked,new(LocalWiseDnfLifeAction.SelectBuff,kind,0)).After;
+            var buff=LocalWiseDnfLifeRules.EntryBuff(active,7);
+            Check.Equal(new LocalWisdomBuff(kind,value),buff);Check.Equal(kind!=6,buff.Consumed);
+            var used=LocalWiseDnfLifeRules.Apply(active,[new(LocalActivityFacts.ExplorationBuffUsed,kind)]);
+            Check.Equal(stocked.BuffCounts[kind]-1,(int)used.BuffCounts[kind]);
+            Check.Equal(stocked.BuffCounts[kind]>1?kind:(byte)0,used.ActiveBuff);
+            Check.Equal(stocked.BuffCounts.Sum(count=>count)-1,used.BuffCounts.Sum(count=>count));
+        }
+        Check.True(LocalWiseDnfLifeRules.BuffLevels(5).SequenceEqual([6,16,27,35,45]));
         // 周四 06:00 同时换日换周；跨点在线只有之后的 60 秒计入新一期，赛季任务全部计入。
         var next=LocalWiseDnfLifeRules.Visit(state,At(24,6,1),3600);
         Check.Equal((20261224L,20261224L,0),(next.Day,next.Week,next.WeeklyExperience));
@@ -157,7 +170,9 @@ internal static class WiseDnfLifeTests
         Check.True(Collect(With(("siroco:clear:v1:a",new{Dungeon=100000411u},new{Finished=true}))).SequenceEqual([new(20),new(21,17)]));
         Check.True(Collect(With(("siroco:clear:v1:a",new{Dungeon=100000410u},new{Finished=false}))).Length==0);
         Check.True(Collect(With(("ozma-guide:clear:v1:a",new{Dungeon=1u},new{Finished=true}))).SequenceEqual([new(20),new(21,25)]));
-        Check.True(Collect(With(("wisdom-entry:a",new{Reward=new{EpicSet=38}},new{}))).SequenceEqual([new(LocalActivityFacts.EpicSetUsed)]));
+        Check.True(Collect(With(("wisdom-entry:a",new{Reward=new{EpicSet=38}},new{}))).SequenceEqual([new(LocalActivityFacts.ExplorationBuffUsed,5)]));
+        Check.True(Collect(With(("wisdom-entry:a",new{Reward=new{BuffKind=3,BuffValue=7}},new{}))).SequenceEqual([new(LocalActivityFacts.ExplorationBuffUsed,3)]));
+        Check.Equal(0,Collect(With(("wisdom-entry:a",new{Reward=new{BuffKind=6,BuffValue=2}},new{}))).Length);
         Check.Equal(0,Collect(With(("wisdom-entry:a",new{Reward=new{Pool=0}},new{}))).Length);
         Check.True(Collect(With(("dungeon-special:a",new{},new{}))).SequenceEqual([new(7)]));
         // 解析不了的收据只是不计进度。

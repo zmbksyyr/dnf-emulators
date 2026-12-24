@@ -39,6 +39,9 @@ public sealed class TcpServer : IAsyncDisposable
     public int ActiveConnections => _connections.Count;
     internal RouteContext? GameRoute(GameSession session)
         =>_connections.Values.FirstOrDefault(c=>ReferenceEquals(c.Session,session)&&c.Game&&!c.IsClosing)?.Context();
+    /// <summary>内辅拾取复用正常拾取的完整处理链（投影锁、频道包装）。</summary>
+    internal IFrameHandler? GameHandler(ushort opcode)
+        =>_routes.TryGet(new(TransportKind.Game,PacketDirection.ClientToServer,1,opcode),out var handler)?handler:null;
     public int ClosingConnections => _connections.Values.Count(c=>c.IsClosing);
     public int WaitingForConnectionSlot => Volatile.Read(ref _waitingForSlot);
     public int AvailableConnectionSlots => _slots.CurrentCount;
@@ -589,6 +592,7 @@ public sealed class TcpServer : IAsyncDisposable
                 if(_frames.BufferedBytes!=0) await Trace(_frames.PendingBytes,"IncompleteFrameOnClose","Partial TCP frame was not dispatched");
             }
         }
+        private readonly IgnoredRequestBudget _ignored=new();
         private async Task DispatchAsync()
         {
             try
@@ -597,6 +601,7 @@ public sealed class TcpServer : IAsyncDisposable
                 {
                     byte[] raw=frame.Raw;
                     FramePayload? payload=null;
+                    SessionSnapshot? untouched=null;
                     try
                     {
                         _dispatchRaw=raw;
@@ -643,6 +648,7 @@ public sealed class TcpServer : IAsyncDisposable
                         while(true)
                         {
                             var before=_session.Snapshot;
+                            untouched=before;
                             try
                             {
                                 result=await handler.HandleAsync(packet,Context((outcome,detail)=>Trace(raw,outcome,detail,payload:payload)),_closed.Token);
@@ -663,7 +669,13 @@ public sealed class TcpServer : IAsyncDisposable
                     {
                         payload=payload is {} decoded ? decoded with {ParseError=ex.Message} : null;
                         await Trace(raw,"RejectedProtocol",ex.Message,payload:payload,exception:ex);
-                        await DispatchCompleted(raw,"RejectedProtocol",ex.Message,payload);Cancel();return;
+                        await DispatchCompleted(raw,"RejectedProtocol",ex.Message,payload);
+                        // 已登录玩家点到我们看不懂的功能时只忽略这一个请求，不踢下线。封包本身已正确解码，
+                        // 且没有回过包、会话状态没变，才算没有副作用；短时间内反复出错仍然断开。
+                        if(untouched is not null&&_native?.Ready==true&&Volatile.Read(ref _dispatchQueuedPackets)==0
+                            &&ReferenceEquals(untouched,_session.Snapshot)&&untouched.Get<Serve100.Game.LocalAccountSnapshot>() is not null
+                            &&IgnoredRequestBudget.Recoverable(ex.Message)&&_ignored.Allow())continue;
+                        Cancel();return;
                     }
                     catch(OperationCanceledException ex)
                     {await Trace(raw,"CanceledDuringDispatch",payload:payload,exception:ex);await DispatchCompleted(raw,"Canceled",ex.Message,payload);throw;}

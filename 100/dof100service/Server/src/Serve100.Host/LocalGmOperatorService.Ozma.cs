@@ -26,7 +26,7 @@ public sealed partial class LocalGmOperatorService
         var key=snapshot.Get<LocalRaidState>()?.Key??0;
         if(start&&key==0)return Reject("请先在 CH.78 创建奥兹玛单人引导队。");
         var options=new LocalRaidOptions(7,"Guide78",1,0,0,7);
-        await LocalRevivalModule.ProjectionGate.WaitAsync(token);
+        await LocalRevivalModule.ProjectionGate(owner).WaitAsync(token);
         try
         {
             byte group=LocalChannelInformationPackets.ServerGroup;
@@ -66,6 +66,6 @@ public sealed partial class LocalGmOperatorService
             return sent?new(outcome.Status,Guid.Empty):Reject(start?"攻坚倒计时已开始，通知未完成，请检查游戏界面。"
                 :"队伍已创建，通知未完成。请在原频道再次点击同步。");
         }
-        finally{LocalRevivalModule.ProjectionGate.Release();}
+        finally{LocalRevivalModule.ProjectionGate(owner).Release();}
     }
 }

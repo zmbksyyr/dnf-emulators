@@ -42,6 +42,8 @@ public static class LocalEntryQuotas
             rows.Add(new("raid:"+raid.Id,"raid",raid.Name,Cycle,Count($"{raid.Prefix}day:{p.Day}"),1,
                 Enumerable.Range(1,2).Count(n=>assets.Receipts.ContainsKey($"{raid.Prefix}week:{p.Week}:{n}")),2,ProtectedNote:"按通关计次；重置后可再次通关并领取奖励。"));
         var war=LocalEvildomWarAdmission.Used(assets,p);
+        var hope=LocalHopeAdmission.Used(assets,p);
+        rows.Add(new("weekly:hope","weekly","代号：希望",Cycle,hope.Daily,LocalOperationHope.DailyLimit,hope.Weekly,LocalOperationHope.WeeklyLimit));
         rows.Add(new("weekly:evildomwar","weekly","魔界大战",Cycle,war.Daily,1,war.Weekly,1));
         var crow=LocalBlackCrowCounts.Used(assets,p);
         rows.Add(new("weekly:black1","weekly","黑鸦之境",Cycle,crow.Daily,LocalBlackCrowCounts.DailyLimit,crow.Weekly,
@@ -84,6 +86,7 @@ public static class LocalEntryQuotas
             }
             else if(key.StartsWith("daily:",StringComparison.Ordinal))Remove($"dungeon-special:{id}:{day}:",$"dungeon-special-credit:{id}:{day}:");
             else if(id=="rift")Remove($"rift-entry:v1:{Rift}:{day}:");
+            else if(id=="hope")Remove(LocalHopeAdmission.WeekPrefix(p.Week));
             else if(id=="evildomwar")
                 foreach(string entry in LocalEvildomWarAdmission.Restores(current,p))Add(entry,"gm","restored");
             else if(id=="black1")
@@ -111,7 +114,8 @@ public static class LocalEntryQuotas
 
     /// <summary>正在打的那一局依赖入场凭证，结束前不能重置。</summary>
     public static string? Busy(SessionSnapshot snapshot)
-        =>snapshot.Get<LocalEvildomWarState>()?.Phase is LocalEvildomWarPhase.Countdown or LocalEvildomWarPhase.Running
+        =>snapshot.Get<LocalDungeonState>() is {Definition.Hope:not null,Phase:LocalDungeonPhase.Loading or LocalDungeonPhase.Ready}
+            ||snapshot.Get<LocalEvildomWarState>()?.Phase is LocalEvildomWarPhase.Countdown or LocalEvildomWarPhase.Running
             ||snapshot.Get<LocalBlackCrowState>()?.Phase is LocalBlackCrowPhase.Running
             ||snapshot.Get<LocalExileState>()?.Phase is LocalExilePhase.Countdown or LocalExilePhase.Running
             ||snapshot.Get<LocalRaidState>()?.Timer is {Running:true}

@@ -166,6 +166,10 @@
 .arad-app .gm-rule .white { color: var(--success); }
 .arad-app .gm-rule .black { color: var(--danger); }
 
+/* 内辅管理 */
+.gm-assist { max-width: 620px; }
+.gm-assist .hint { margin: 0; }
+
 @media (max-width: 1080px) {
     #content > .gm-page:not([hidden]), .gm-drop-browser:not([hidden]) { grid-template-columns: minmax(0, 1fr) !important; height: auto !important; }
     .gm-column:has(> .gm-paged-rows) { height: 420px; }

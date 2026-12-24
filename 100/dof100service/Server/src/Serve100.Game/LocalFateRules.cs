@@ -200,7 +200,7 @@ public static class LocalFateRules
             var oldRun=account.Selected!.Gameplay.Fate.Run;
             var run=character.Gameplay.Fate.Run;
             if(oldRun is null || run is null || run.RunId!=oldRun.RunId || run.ResourceHash!=oldRun.ResourceHash
-                || oldRun.EventId!=4171 || oldRun.DungeonId==0 || oldRun.Dead || oldRun.Settled
+                || oldRun.EventId!=4171 || oldRun.DungeonId==0 || oldRun.Dead
                 || !run.Collection.SequenceEqual(oldRun.Collection) || !run.PhaseRewards.SequenceEqual(oldRun.PhaseRewards)
                 || !run.ShopNodes.SetEquals(oldRun.ShopNodes) || !run.ShopProducts.SetEquals(oldRun.ShopProducts)
                 || row.InstanceId!=Guid.Empty || row.Count!=1 || !row.Template.FateCollection

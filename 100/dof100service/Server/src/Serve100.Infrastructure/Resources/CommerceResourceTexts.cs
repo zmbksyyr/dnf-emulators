@@ -9,12 +9,12 @@ internal sealed partial class CommerceResourceTexts
 {
     private readonly PvfResourceProvider? _provider;
     private readonly Dictionary<string,string> _syntheticTexts=new(StringComparer.OrdinalIgnoreCase);
-    private readonly ResourceReadCache<string,string> _texts=new(8*1024*1024,4096,1,static text=>text.Length,2*1024*1024,StringComparer.OrdinalIgnoreCase);
-    private readonly Dictionary<string,IReadOnlyDictionary<long,string>> _indices=new(StringComparer.OrdinalIgnoreCase);
+    private readonly ResourceReadCache<string,string> _texts=new(8*1024*1024,4096,8,static text=>text.Length,2*1024*1024,StringComparer.OrdinalIgnoreCase);
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string,IReadOnlyDictionary<long,string>> _indices=new(StringComparer.OrdinalIgnoreCase);
     public CommerceResourceTexts(PvfResourceProvider provider)=>_provider=provider;
     internal ResourceReadCacheInfo TextCacheInfo=>_texts.Info;
     public CommerceResourceTexts(IReadOnlyDictionary<string,string> texts,IReadOnlyDictionary<string,IReadOnlyDictionary<long,string>> indices)
-    {foreach(var row in texts)_syntheticTexts.Add(row.Key,row.Value.Replace("\r",""));foreach(var row in indices)_indices.Add(row.Key,row.Value);}
+    {foreach(var row in texts)_syntheticTexts.Add(row.Key,row.Value.Replace("\r",""));foreach(var row in indices)_indices[row.Key]=row.Value;}
     public IReadOnlyDictionary<long,string> Index(string category)
     {
         if(_indices.TryGetValue(category,out var rows))return rows;
@@ -127,6 +127,14 @@ internal sealed partial class CommerceResourceTexts
         return values.ToArray();
     }
     public static double Number(string text,string tag,double fallback=0)=>Numbers(Section(text,tag)).FirstOrDefault(fallback);
+    /// <summary>装备出售价：原价 × pricetable.tbl 的 [rate] / 1000；分解数量也以它为基数。</summary>
+    public static uint EquipmentSalePrice(double value,string priceTable)
+    {
+        var rates=Numbers(Section(priceTable,"rate"));
+        if(rates.Length==0 || rates[0] is <=0 or >1000 || rates[0]!=Math.Truncate(rates[0]))
+            throw new InvalidDataException("Equipment sell rate invalid");
+        return (uint)Math.Max(1,checked((long)value*(long)rates[0])/1000);
+    }
     // Equipment skill containers have their own [value] (for example, skill levels).
     // They are not the item's monetary value. Keep duplicate monetary fields invalid.
     public static double ItemValue(string text)

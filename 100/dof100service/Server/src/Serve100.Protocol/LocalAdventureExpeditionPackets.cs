@@ -32,7 +32,7 @@ public static class LocalAdventureExpeditionPackets
     {
         if(attributes.Count!=AreaCount||attributes.Any(row=>row.Length is 0 or >255)||candidates.Count>MaximumCandidates)
             throw new ProtocolException("Invalid expedition state");
-        var writer=new PacketWriter(256).U8(1).U8(AreaCount+1).U8(0).Raw(new byte[9]).U8(0).U16((ushort)candidates.Count);
+        var writer=new PacketWriter(8192).U8(1).U8(AreaCount+1).U8(0).Raw(new byte[9]).U8(0).U16((ushort)candidates.Count);
         int length=15;
         foreach(var row in candidates)
         {

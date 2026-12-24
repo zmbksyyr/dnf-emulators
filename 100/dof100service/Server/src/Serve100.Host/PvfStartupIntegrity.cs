@@ -15,14 +15,18 @@ public static class PvfStartupIntegrity
         if(expected is not null && (expected.Length!=64 || !expected.All(Uri.IsHexDigit)))
             throw new InvalidDataException("Resources:PvfSha256 must be a complete SHA256, or omitted for a custom matching PVF");
         using var server=Open(serverPvf);
-        var identity=await ReadAsync(server,token);
+        using var client=string.IsNullOrWhiteSpace(clientDirectory)?null:Open(Path.Combine(clientDirectory,"Script.pvf"));
+        // Two independent files: hash them together.
+        var serverRead=Task.Run(()=>ReadAsync(server,token),token);
+        var clientRead=client is null?null:Task.Run(()=>ReadAsync(client,token),token);
+        await Task.WhenAll(clientRead is null?[serverRead]:[serverRead,clientRead]);
+        var identity=await serverRead;
         if(expected is not null && !string.Equals(identity.Sha256,expected,StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("Server PVF SHA256 differs from Resources:PvfSha256; restore the intended resource or explicitly update the local expected hash");
         PvfFileIdentity? clientIdentity=null;
-        if(!string.IsNullOrWhiteSpace(clientDirectory))
+        if(clientRead is not null)
         {
-            using var client=Open(Path.Combine(clientDirectory,"Script.pvf"));
-            clientIdentity=await ReadAsync(client,token);
+            clientIdentity=await clientRead;
             if(clientIdentity!=identity)
                 throw new InvalidDataException("Client and server Script.pvf size/SHA256 differ; synchronize the intended PVF and restart both before using resource-dependent items");
         }

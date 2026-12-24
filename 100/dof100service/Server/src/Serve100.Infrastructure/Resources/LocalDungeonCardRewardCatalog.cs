@@ -39,6 +39,7 @@ public sealed partial class LocalDungeonCardRewardCatalog : ILocalDungeonCardRew
         public RankParameters? Rank {get;init;}
         public LocalDungeonEquipmentGenerationParameters? EquipmentGeneration {get;init;}
         public LocalDungeonSpecificCardSource? SpecificItems {get;init;}
+        public LocalOperationHopeCards? Hope {get;init;}
         public string GuideHash {get;init;}="";
         public bool AllowZeroGold {get;init;}
         public ImmutableArray<ProbabilityRow> Probabilities {get;init;}=[];
@@ -116,6 +117,8 @@ public sealed partial class LocalDungeonCardRewardCatalog : ILocalDungeonCardRew
             var kind=native&&clear.Contains("[drop kind prob]",StringComparison.Ordinal)?ParseUnsigned(clear,"drop kind prob",2):[];
             var specific=!kind.IsEmpty&&kind[0]<10000?LocalDungeonSpecificCardSource.Prepare(_resources,_items!):null;
             var snapshot=Create(common,clear,commonHash,clearHash,equipment,native,rank,generation,specific);
+            if(_items is not null&&clear.Contains("10307917",StringComparison.Ordinal))
+                snapshot=snapshot with {Hope=LocalOperationHopeCards.Prepare(_resources,clear,clearHash,_items)};
             Volatile.Write(ref _snapshot,snapshot);
             return snapshot.Levels.Count;
         }
@@ -231,7 +234,9 @@ public sealed partial class LocalDungeonCardRewardCatalog : ILocalDungeonCardRew
     public LocalDungeonCardRewardPlan Plan(LocalDungeonState run,uint weightedKills,byte rankPoint)=>PlanCore(run,weightedKills,rankPoint,null,null);
     public LocalDungeonCardRewardPlan Plan(LocalDungeonState run,uint weightedKills,byte rankPoint,LocalCharacter character,ILocalDungeonLuckPolicy? luck)
         =>PlanCore(run,weightedKills,rankPoint,character,luck);
-    private LocalDungeonCardRewardPlan PlanCore(LocalDungeonState run,uint weightedKills,byte rankPoint,LocalCharacter? character,ILocalDungeonLuckPolicy? luck)
+    public LocalDungeonCardRewardPlan Plan(LocalDungeonState run,uint weightedKills,byte rankPoint,LocalCharacter character,ILocalDungeonLuckPolicy? luck,bool hopePrivilege)
+        =>PlanCore(run,weightedKills,rankPoint,character,luck,hopePrivilege);
+    private LocalDungeonCardRewardPlan PlanCore(LocalDungeonState run,uint weightedKills,byte rankPoint,LocalCharacter? character,ILocalDungeonLuckPolicy? luck,bool hopePrivilege=false)
     {
         var snapshot=Current;
         // The older clear caller uses the dungeon standard level for gold and
@@ -267,6 +272,15 @@ public sealed partial class LocalDungeonCardRewardCatalog : ILocalDungeonCardRew
             // positive plans and their draw domains remain byte-for-byte stable.
             bool zeroGold=gold==0;
             if(zeroGold)hash=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(hash+"\n"+LocalDungeonSettlementRules.ZeroGoldFreePolicy)));
+            if(run.Definition.Id==LocalOperationHope.Dungeon)
+            {
+                if(snapshot.Hope is not {} hope||!LocalOperationHope.Won(run)||run.Death is not null
+                    ||character is not null&&character.Id!=run.CharacterId)
+                    throw new InvalidDataException("Operation Hope reward requires a cleared four-area story route");
+                hash=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(hash+"\n"+hope.Hash)));
+                uint roll=(uint)(Sample(run,weightedKills,hash,0)%10000);
+                return new(zeroGold?LocalDungeonSettlementRules.ZeroGoldFreePolicy:"OperationHopeFree/v1",hash,(uint)gold,hope.Items(roll,hopePrivilege));
+            }
             // gold-card blank items belong to an event-gated paid-card
             // branch in the reference caller, not normal free-card misses.
             int? multiplier=character is not null&&luck is not null?luck.LookupMultiplier(character.Gameplay.Progression.LuckPoints):null;

@@ -33,68 +33,149 @@ public sealed partial class GmWebService
         return result;
     }
 
-    private static string? InstanceIssue(SqliteConnection db,SqliteTransaction tx,long cid,int list,int slot,long template,Instance? row)
-    {
-        if(row==null||row.Template!=template)return "该格物品已变化或属于共享栏，请刷新后重试。";
-        if(row.Attributes.Locked||row.Attributes.ExpiresAt is {} end&&end<=DateTimeOffset.UtcNow.ToUnixTimeSeconds())
-            return "物品已锁定或已过期。";
-        return SqliteStateStore.NativeGmItemIssue(db,tx,cid,list,slot,template);
-    }
-
     private void AttachEquipmentInstances(SqliteConnection db,SqliteTransaction tx,long local,Identity who,JsonObject body)
     {
         var issue=operators.WebItemIssue(who.Account,checked((ushort)local),who.Active);
         body["online"]=operators.IsCharacterOnline(who.Account,(ushort)local);
-        body["editable"]=issue==null;
-        body["refusal"]=issue;
+        bool missing=(bool?)body["catalogMissing"]==true;
+        body["editable"]=!missing&&issue==null;
+        if(!missing)body["refusal"]=issue;
         var rows=ReadInstances(db,tx,local);
-        foreach(var value in body["items"]!.AsArray())
+        var guards=SqliteStateStore.NativeGmSlots(db,tx,who.Cid);
+        var entries=body["items"]!.AsArray();
+        for(int i=entries.Count-1;i>=0;i--)
         {
-            var item=value!.AsObject();
+            var item=entries[i]!.AsObject();
             int list=(int)item["list"]!,slot=(int)item["slot"]!;
             var row=rows.GetValueOrDefault((list,slot));
+            bool hasSaved=missing||item["savedOptions"]!=null;
+            if(hasSaved&&row?.Kind is not (LocalItemKind.Equipment or LocalItemKind.Weapon))
+            {
+                entries.RemoveAt(i);
+                continue;
+            }
             item["instanceId"]=row?.Id;
-            if(InstanceIssue(db,tx,who.Cid,list,slot,(long)item["itemId"]!,row)!=null)item["locked"]=true;
+            long template=(long)item["itemId"]!;
+            if(row==null||row.Template!=template||!guards.TryGetValue((list,slot,template),out var guard)
+                ||guard!=null||row.Attributes.Locked||row.Attributes.ExpiresAt is {} end&&end<=DateTimeOffset.UtcNow.ToUnixTimeSeconds())
+                item["locked"]=true;
+            if(hasSaved&&row!=null)
+            {
+                var saved=item["savedOptions"]!;
+                saved["amplificationValue"]=row.Attributes.AmplificationValue;
+                saved["forge"]=row.Attributes.Forge;
+                saved["enchant"]=row.Attributes.Enchantment;
+                saved["durability"]=row.Attributes.Durability;
+                var categories=new JsonArray();
+                if(row.Attributes.Mythology is {} myth)
+                {
+                    saved["mythology"]=JsonSerializer.SerializeToNode(myth.Bytes().Take(myth.Count).Select(n=>(int)n));
+                    categories.Add("神话词条");
+                }
+                if(row.Attributes.MagicSeal is {} seal)saved["seal"]=JsonSerializer.SerializeToNode(seal.Options,Json);
+                if((long)saved["option"]!>0||(long)saved["pending"]!>0)categories.Add("圣者遴选");
+                if((long)saved["material"]!>0)categories.Add("残香词条");
+                item["categories"]=categories;
+            }
         }
     }
 
-    private object[] NativeInventory(CharacterRow row,List<object> list)
+    // Load the whole view with one native-protection join rather than issuing 1 SELECT per slot.
+    private object[] NativeInventory(CharacterRow row)
     {
         using var db=Open();using var tx=db.BeginTransaction(deferred:true);
         var who=Identify(db,tx,row.Id);
-        var state=who.Revision!=row.Revision?"背包已变化，请刷新。":operators.WebItemIssue(who.Account,(ushort)row.Id,who.Active);
-        var rows=ReadInstances(db,tx,row.Id);
-        return list.Select(v=>{
-            var obj=ObjectOf(v);
-            int location=(int)obj["listType"]!,slot=(int)obj["slot"]!;
-            long template=(long)obj["itemId"]!;
-            if(location is 0 or 3&&template!=0)
+        var state=who.Revision!=row.Revision||who.Account!=row.Account?"背包已变化，请刷新。"
+            :operators.WebItemIssue(who.Account,(ushort)row.Id,who.Active);
+        using var account=Command(db,tx,"SELECT asset_revision FROM s9a1_local_entry_accounts WHERE account=@p0",who.Account);
+        string accountRevision=Convert.ToString(account.ExecuteScalar(),CultureInfo.InvariantCulture)!;
+        string revision=row.Revision.ToString(CultureInfo.InvariantCulture);
+        var locks=new HashSet<(int List,int Slot,long Template)>();
+        var guards=SqliteStateStore.NativeGmSlots(db,tx,who.Cid,locks);
+        using var profile=JsonDocument.Parse(row.Gameplay);
+        var assets=TryGet(profile.RootElement,"SpecialAssets",out var special)?special.Deserialize<LocalSpecialAssetsState>():null;
+        var bagCapacity=32+Convert.ToInt32(Scalar(db,tx,"SELECT bag_expansion FROM s9a1_local_entry_characters WHERE id=@p0",row.Id),CultureInfo.InvariantCulture);
+        var avatarCapacity=120+(assets?.AvatarExpansion??0);
+        var result=new List<object>
+        {
+            new {itemId=0L,name="金币",listType=0,slot=0L,count=row.Gold,category="金币",quality=0,durability=0,
+                instance="",revision,accountRevision,bagCapacity,avatarCapacity,wornManagement=true,equipment=false,deletable=false,manageable=false,refusal=state}
+        };
+        void Add(string instance,long itemId,int listType,int slot,long count,string kind,string category,
+            LocalItemAttributes a,long maxDurability,long stackLimit,bool sealedTemplate,LocalSpecialAsset? special=null,
+            long? firstBagSlot=null)
+        {
+            string? issue=state;
+            bool shared=listType is 12 or 44 or 45||listType==0&&slot is >=363 and <=374;
+            if(listType==44)issue="请通过活动管理收集栏。";
+            if(issue==null&&special==null&&!shared)
+                issue=guards.TryGetValue((listType,slot,itemId),out var value)?value:"存档格位已变化，请刷新。";
+            bool locked=a.Locked||!shared&&special==null&&locks.Contains((listType,slot,itemId));
+            bool expired=a.ExpiresAt is {} end&&end<=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            if(locked&&special!=null)issue??="专用物品锁定中。";
+            bool ordinaryGear=kind is "Equipment" or "Weapon";
+            bool editable=issue==null;
+            result.Add(new
             {
-                var instance=rows.GetValueOrDefault((location,slot));
-                var problem=state??InstanceIssue(db,tx,who.Cid,location,slot,template,instance);
-                if(instance?.Id!=obj["instance"]?.ToString())problem="物品实例已变化，请刷新。";
-                obj["instanceId"]=instance?.Id;
-                obj["onlineEditable"]=problem==null;
-                obj["deletable"]=problem==null&&location==0;
-                obj["refusal"]=problem??(location==3?"请先卸下装备再删除。":null);
-                if(instance is {Kind:LocalItemKind.Weapon or LocalItemKind.Equipment})
+                itemId,name="",listType,slot,count,category,firstBagSlot,quality=0,a.Durability,instance,instanceId=instance,kind,
+                revision,accountRevision,shared,manageable=editable,onlineEditable=editable,
+                equipment=listType==3,deletable=editable&&!locked&&!expired&&listType==0&&!shared,refusal=issue,
+                upgradeLevel=a.Reinforcement,forgingLevel=a.Forge,canForge=kind=="Weapon",
+                upgradeEditable=editable&&!locked&&!expired&&ordinaryGear&&listType is 0 or 3&&!a.InitialAmplification&&a.AmplificationType==0,
+                a.QualitySeed,maxDurability,stackLimit,a.AmplificationType,a.AmplificationValue,a.Enchantment,a.Binding,a.ExpiresAt,
+                canSeal=sealedTemplate&&listType!=3,locked,expired,unlockable=editable&&locked&&special==null,
+                growth=new {upgrade=a.Reinforcement,forge=a.Forge,amplifyType=a.AmplificationType,
+                    amplifyValue=a.AmplificationValue,enchant=a.Enchantment},
+                petName=special?.Pet?.Name,satiety=special?.Pet?.Satiety,petLevel=special?.Pet?.Level,
+                wornSlot=special?.Template.WornSlot
+            });
+        }
+        using(var cmd=Command(db,tx,"""
+            SELECT instance_id,location,slot,count,template_json,attributes_json,0,0,0,0,NULL
+              FROM s9a1_local_item_assets WHERE account=@p0 AND (character_id=@p1 OR location IN (12,44,45))
+            UNION ALL
+            SELECT instance_id,location,slot,1,NULL,attributes_json,template_id,quality_seed,durability,maximum_durability,raw119
+              FROM s9a1_local_weapon_assets WHERE account=@p0 AND (character_id=@p1 OR location=12)
+            UNION ALL
+            SELECT instance_id,0,slot,count,template_json,attributes_json,0,0,0,0,NULL
+              FROM s9a1_local_shared_material_assets WHERE account=@p0
+            ORDER BY 2,3
+            """,who.Account,row.Id))
+        using(var r=cmd.ExecuteReader())
+        {
+            while(r.Read())
+            {
+                int list=r.GetInt32(1),slot=r.GetInt32(2);
+                var attributes=JsonSerializer.Deserialize<LocalItemAttributes>(r.GetString(5));
+                if(!r.IsDBNull(4))
                 {
-                    var a=instance.Attributes;
-                    obj["upgradeLevel"]=a.Reinforcement;
-                    obj["forgingLevel"]=a.Forge;
-                    obj["canForge"]=instance.Kind==LocalItemKind.Weapon;
-                    obj["upgradeEditable"]=problem==null&&a.AmplificationType==0&&a.AmplificationValue==0&&!a.InitialAmplification;
+                    using var saved=JsonDocument.Parse(r.GetString(4));
+                    var t=saved.RootElement;
+                    int kind=(int)Number(t,"Kind",1);
+                    long firstBagSlot=Number(t,"FirstBagSlot");
+                    Add(r.GetString(0),Number(t,"TemplateId"),list,slot,r.GetInt64(3),((LocalItemKind)kind).ToString(),
+                        Category(list,kind,firstBagSlot),attributes??new(0,0),Number(t,"MaximumDurability"),Number(t,"StackLimit",1),
+                        TryGet(t,"InitialSealed",out var seal)&&seal.ValueKind==JsonValueKind.True,firstBagSlot:firstBagSlot);
+                }
+                else
+                {
+                    if(attributes==null&&r[10] is byte[] {Length:119} raw)
+                        attributes=new((uint)r.GetInt64(7),(ushort)r.GetInt32(8),raw[10],raw[0x57],raw[19],
+                            System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(raw.AsSpan(20)),Binding:raw[13]);
+                    using var saved=JsonDocument.Parse(r.GetString(5));
+                    bool canSeal=TryGet(saved.RootElement,"FrozenWeaponTemplate",out var t)
+                        &&TryGet(t,"InitialSealed",out var seal)&&seal.ValueKind==JsonValueKind.True;
+                    Add(r.GetString(0),r.GetInt64(6),list,slot,1,"Weapon",Category(list,0),attributes??new(0,0),
+                        r.GetInt32(9),1,canSeal);
                 }
             }
-            else
-            {
-                var issue=GmNativeItems.DeleteIssue(db,tx,who.Cid,location,slot,template);
-                issue??=state;
-                obj["deletable"]=issue==null;
-                obj["refusal"]=issue;
-            }
-            return (object)obj;
-        }).ToArray();
+        }
+        if(assets!=null)
+            foreach(var item in assets.Items.OrderBy(x=>x.Location).ThenBy(x=>x.Slot))
+                Add(item.InstanceId.ToString("N"),item.Template.TemplateId,item.Location,item.Slot,1,item.Template.Kind.ToString(),
+                    item.Location==3?"穿戴":item.Avatar!=null?"时装":"宠物",item.Attributes,item.Template.MaximumDurability,
+                    1,item.Template.InitialSealed,item);
+        return result.ToArray();
     }
 
     private async Task<IResult> EditWebItems(long local,string route,JsonElement input,CancellationToken token)
@@ -127,8 +208,13 @@ public sealed partial class GmWebService
         bool upgrade=action==LocalGmItemAction.Upgrade;
         long level=upgrade?Number(input,"upgradeLevel",-1):0,forge=upgrade?Number(input,"forgingLevel",-1):0;
         if(level is <0 or >31||forge is <0 or >8)return Error("强化范围为 0–31，武器锻造范围为 0–8。");
+        string? backup=null;
         var op=new LocalGmItemCommand(row.Account,checked((ushort)local),request,revision,action,[..targets],
-            (byte)level,(byte)forge,options?GmNativeItems.ParseOptions(input):null);
+            (byte)level,(byte)forge,options?GmNativeItems.ParseOptions(input):null)
+        {
+            SavePrevious=action is LocalGmItemAction.Delete or LocalGmItemAction.Clear
+                ?(db,tx)=>backup=SaveItemRestorePoint((SqliteConnection)db,(SqliteTransaction)tx,local,false):null
+        };
         var (first,read)=await operators.RunWebItemsAsync(op,token);
         if(first.Result==LocalGmStatus.Unchanged)return JsonResult(new {success=true,message="物品属性没有变化。"});
         if(first.Result is not (LocalGmStatus.Granted or LocalGmStatus.Replay))
@@ -148,6 +234,7 @@ public sealed partial class GmWebService
             LocalGmItemAction.Upgrade=>"装备属性已保存。",
             _=>$"已删除所选的 {targets.Length} 格物品。"
         };
+        if(backup!=null)message+=" 恢复点：runtime/gm-restore/"+backup;
         if(read?.Assets==null)message+="未能回读，请刷新核对，勿重复提交。";
         if(!replay&&first.Apply&&first.Assets is {} assets)
         {

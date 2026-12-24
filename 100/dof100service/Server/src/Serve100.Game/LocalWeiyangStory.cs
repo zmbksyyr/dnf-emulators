@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Collections.Immutable;
 
 namespace Serve100.Game;
 
@@ -27,6 +28,15 @@ public static class LocalWeiyangStory
             &&BinaryPrimitives.ReadUInt16LittleEndian(row[2..])==player
             &&BinaryPrimitives.ReadUInt64LittleEndian(row[4..])>0
             &&BinaryPrimitives.ReadUInt16LittleEndian(row[12..])>0&&report.CompleteBody[82]==0;
+    }
+
+    /// <summary>首领死亡入库后服务端自己提交的 39 字节确认；客户端不一定会发 C117。</summary>
+    public static ImmutableArray<byte> Confirmation(ushort player,ushort actor)
+    {
+        var body=new byte[39];
+        BinaryPrimitives.WriteUInt16LittleEndian(body,player);
+        BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(2),actor);
+        return body.ToImmutableArray();
     }
 
     public static bool Active(LocalCharacter character,ILocalQuestCatalog quests)

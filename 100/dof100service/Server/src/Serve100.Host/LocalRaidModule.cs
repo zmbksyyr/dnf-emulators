@@ -88,8 +88,8 @@ public static partial class LocalRaidModule
                     await Ack(StartAccepted());
                     await Notice(581,StartNotice());
                     await Notice(StateOpcode,StartingState());break;
-                case "AdmissionUnavailable":await Ack(StartRejected());break;
-                default:if(packet.Opcode is not (SearchOpcode or SanityReportOpcode))await Ack(Rejected());break;
+                case "AdmissionUnavailable":await Ack(StartRejected());await Explain();break;
+                default:if(packet.Opcode is not (SearchOpcode or SanityReportOpcode))await Ack(Rejected());await Explain();break;
             }
             return new("LocalRaid"+outcome.Status);
 
@@ -97,6 +97,9 @@ public static partial class LocalRaidModule
                 1,packet.Opcode,packet.Sequence,body),token);
             ValueTask Notice(ushort op,byte[] body)=>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,
                 0,op,packet.Sequence,body),token);
+            // 原生拒绝只有“当前状态下无法入场”，随后把具体原因写进同一个公告窗口。
+            ValueTask Explain()=>outcome.Refusal is {} reason
+                ?Notice(LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(reason)):ValueTask.CompletedTask;
             async ValueTask Area()
             {
                 var point=outcome.Channel!.Position!;

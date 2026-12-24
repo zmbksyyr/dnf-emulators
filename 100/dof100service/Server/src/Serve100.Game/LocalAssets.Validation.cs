@@ -69,7 +69,8 @@ public static partial class LocalAssetsRules
         if(before.CashPurchases.Any(p=>!next.CashPurchases.TryGetValue(p.Key,out var current) || current.PeriodStart<p.Value.PeriodStart
                 || current.PeriodStart==p.Value.PeriodStart && current.Count<p.Value.Count)
             || next.CashPurchases.Any(p=>p.Key==0 || p.Value.Count==0 || p.Value.PeriodStart<0)
-            || !LocalItemRules.SameCashPurchases(before,next) && next.Cera>=before.Cera && freePurchase is null && seriaPurchase is null && npcPurchase is null)
+            || !LocalItemRules.SameCashPurchases(before,next) && next.Cera>=before.Cera && freePurchase is null && seriaPurchase is null && npcPurchase is null
+                && !LocalMileageRules.Purchased(before,next))
             throw new InvalidDataException("Account cash purchase history must advance with the same committed payment");
         foreach(var pair in next.Receipts.Where(p=>!before.Receipts.ContainsKey(p.Key)))
         {
@@ -122,8 +123,9 @@ public static partial class LocalAssetsRules
                 || oldReserved.Any(x=>x.InstanceId==row.InstanceId) && row.Count!=old.Count && !transferred.Contains(row.InstanceId))
                 throw new InvalidDataException("Gameplay mutation forges an identity or changes a frozen asset");
         }
+        var discarded=LocalMailboxRules.Discarded(previous.Gameplay.Mailbox,character.Gameplay.Mailbox);
         foreach(var old in oldReserved)
-            if(!reserved.Any(x=>LocalItemRules.Same(old,x))
+            if(!reserved.Any(x=>LocalItemRules.Same(old,x)) && !discarded.Contains(old.InstanceId)
                 && !inventory.Any(x=>x.InstanceId==old.InstanceId && Frozen(old,x) && x.Count==old.Count)
                 && !transferred.Contains(old.InstanceId))
                 throw new InvalidDataException("An unclaimed reserved asset must remain saved or transfer in full to inventory");

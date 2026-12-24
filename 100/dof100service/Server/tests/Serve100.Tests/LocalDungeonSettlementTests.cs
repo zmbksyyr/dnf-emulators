@@ -70,6 +70,8 @@ internal static partial class LocalDungeonSettlementTests
         yield return("Wisdom story deferred layer rollback stale request and room return",()=>WisdomStorySynthetic(true));
         yield return("Wisdom story layer drains a deferred cleanup against the layer room",WisdomStoryLayerDrain);
         yield return("Wisdom story early layer TCP waits for committed death and preserves sequence",WisdomStoryDeferredTcp);
+        yield return("Weiyang story 8720 boss kill settles over TCP without waiting for C117",()=>WeiyangSettlementTcp(false));
+        yield return("Weiyang story 8720 early C117 settles once and later reports only replay",()=>WeiyangSettlementTcp(true));
     }
     private static Task Wire()
     {

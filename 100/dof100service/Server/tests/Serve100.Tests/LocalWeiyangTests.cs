@@ -147,6 +147,17 @@ internal static partial class LocalWeiyangTests
             Check.True(entries.Select(x=>x.Reward.TemplateId).SequenceEqual(new uint[]{490015177,490015182,490015187,490015192}));
             Check.True(entries.All(x=>x is {Weight:25000,Reward:{Count:1,AttachType:5,UnavailableReason:null,Template:null}}));
         }
+        // 礼盒奖池含 6~9 阶以及不同权重的司南时，同样直接进专用栏。
+        var data=LocalWeiyangCatalog.Load(resources)!.Data;
+        foreach(var (id,lowest,highest) in new[]{(490017308u,490015177u,490015272u),(490022647u,490015277u,490015392u)})
+        {
+            var high=catalog.EnsureGiftBox(id)??throw new InvalidDataException($"Missing {id}: {catalog.GiftBoxUnavailableReasons.GetValueOrDefault(id)}");
+            Check.True(LocalWeiyangCompass.IsGiftBox(high));
+            var rewards=high.RandomPools.SelectMany(p=>p.Entries).Select(e=>e.Reward.TemplateId).ToArray();
+            Check.Equal(lowest,rewards.First());Check.Equal(highest,rewards.Last());
+            foreach(uint reward in rewards)
+                Check.Equal(reward,LocalWeiyangCompass.Create(reward,0,Guid.NewGuid(),data.CreateCompass(reward,Random.Shared)).Template);
+        }
         var old=await LocalGmGameTests.New("compass-gift");
         var path=Path.Combine(Program.Work,"compass-gift-"+Guid.NewGuid().ToString("N"),"players.sqlite3");
         await SqliteStateStore.CreatePlayersAsync(path,old.Path,null,default);

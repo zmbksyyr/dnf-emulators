@@ -34,7 +34,7 @@ internal static class NativeStatPotionTests
         Check.Equal(template,parsed.AcquisitionTemplate!);Check.Equal(62u,parsed.CooldownGroup!.Value);
         var catalog=new LocalPvfPotionCatalog();Check.True(catalog.Prepare(template,Text()));
         Check.True(catalog.Prepare(template,Text()));Check.Equal(parsed,catalog.GetPotion(template.TemplateId)!);
-        Check.True(!catalog.Prepare(template,Text().Replace("300000 `myself`","300000 `party`",StringComparison.Ordinal)));
+        Check.Throws<InvalidDataException>(()=>catalog.Prepare(template,Text().Replace("300000 `myself`","300000 `party`",StringComparison.Ordinal)));
         Check.Equal(parsed,catalog.GetPotion(template.TemplateId)!);
         Check.Throws<InvalidDataException>(()=>catalog.Prepare(template,Text(duration:"200000 `myself`")));
         var resistance=LocalPvfPotionCatalog.Parse(template,Text("`+` 1000 `all activestatus resistance`","10000 `myself`",
@@ -65,7 +65,9 @@ internal static class NativeStatPotionTests
             PotionTests.Text("[stat change duration]\n300000 `myself`\n"),
             PotionTests.Text("[/stat change]\n")})
             Check.Throws<InvalidDataException>(()=>LocalPvfPotionCatalog.Parse(template,malformed));
-        foreach(int subtype in new[]{1,3,4,5,6})
+        Check.True(LocalPvfPotionCatalog.Parse(template,Text().Replace("`[waste]` 0","`[waste]` 1",StringComparison.Ordinal))
+            .NativeSelfStatChanges is {Changes.Length:5});
+        foreach(int subtype in new[]{3,4,5,6})
             Check.Throws<InvalidDataException>(()=>LocalPvfPotionCatalog.Parse(template,
                 Text().Replace("`[waste]` 0","`[waste]` "+subtype,StringComparison.Ordinal)));
         Check.Throws<InvalidDataException>(()=>LocalPvfPotionCatalog.Parse(PotionTests.Template(8),Text()));
@@ -237,6 +239,15 @@ internal static class NativeStatPotionTests
             if(source.PvfGiftItem)items.RegisterGiftTemplates([source]);else items.Prepare([id]);
             Check.Equal(definition,items.GetPotion(id)!);
         }
+        // 重启后只剩存档里的物品、没有经过 GM 发放登记，也必须能直接取得药效。
+        var restarted=new LocalPvfItemTemplates(provider);
+        foreach(var (id,duration,count) in new[]{(10007483u,30000u,4),(10007482u,30000u,3)})
+        {
+            var late=restarted.GetPotion(id);Check.True(late is {Hp.Percent:true,Mp.Percent:true},$"Saved potion not prepared: {id}");
+            Check.Equal(duration,late!.NativeSelfStatChanges!.DurationMilliseconds);Check.Equal(count,late.NativeSelfStatChanges.Changes.Length);
+            Check.Equal(1000u,late.CooldownMilliseconds);Check.True(late.AcquisitionTemplate is {PvfGiftItem:true,FirstBagSlot:65});
+        }
+        Check.True(restarted.GetPotion(3037) is null);
         Check.Equal(93,NativeFamily.Length);Check.Equal(93,NativeFamily.Distinct().Count());
         foreach(uint id in new uint[]{2680376,2680383,2680385,2680452,2680751,2749001,2749003,2749367})
         {

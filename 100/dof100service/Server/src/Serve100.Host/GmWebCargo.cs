@@ -14,6 +14,8 @@ public sealed partial class GmWebService
 
     private void MapCargo(WebApplication web)
     {
+        web.MapPost("/api/characters/{id:long}/manage-items",
+            (long id,HttpContext context,CancellationToken token)=>ManageItems(id,context,token));
         foreach(var action in Enum.GetValues<LocalGmCargoAction>())
             web.MapPost("/api/characters/{id:long}/cargo/"+action.ToString().ToLowerInvariant(),
                 (long id,HttpContext context,CancellationToken token)=>EditCargo(id,action,context,token));

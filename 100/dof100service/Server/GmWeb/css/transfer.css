@@ -1,0 +1,44 @@
+#gm-transfer {
+    width: min(760px,96vw); max-height: 94dvh; margin: auto; padding: 0;
+    background: var(--surface); color: var(--text); border: 1px solid var(--border);
+    border-radius: 14px; box-shadow: 0 20px 60px #0006;
+}
+#gm-transfer::backdrop { background: #1014269e; }
+#gm-transfer form { display: flex; flex-direction: column; max-height: 92dvh; padding: 14px 20px; gap: 8px; }
+#gm-transfer :is(header,nav,footer,.tr-line) { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+#gm-transfer header h2 { font-size: 18px; margin: 0 auto 0 0; }
+#gm-transfer form header { min-height: 0; padding: 0; background: none; box-shadow: none; border: 0; }
+#gm-transfer header button { padding: 0 9px; font-size: 18px; }
+#transfer-target { color: var(--accent); font-weight: 600; overflow-wrap: anywhere; }
+#gm-transfer button { min-height: 31px; padding: 4px 11px; white-space: nowrap; }
+#gm-transfer nav button[aria-pressed=true] { color: var(--accent); border-color: var(--accent-border); background: var(--surface-selected); }
+#gm-transfer main {
+    display: block; margin: 0; width: 100%; min-height: 0; overflow: auto; padding: 0 4px 0 0;
+    scrollbar-width: thin; font-size: 14px;
+}
+#gm-transfer :is(section,main) { height: auto; border: none; background: none; }
+#gm-transfer main section { padding: 0; margin: 0; box-shadow: none; }
+#gm-transfer .tr-field { display: grid; grid-template-columns: 78px minmax(0,1fr); align-items: center; gap: 6px; margin: 6px 0; }
+#gm-transfer .tr-field :is(input,select) { min-width: 0; width: 100%; min-height: 33px; padding: 5px 8px; }
+#gm-transfer .tr-line { margin: 10px 0 6px; }
+#gm-transfer .tr-line strong { margin-right: auto; }
+#gm-transfer .tr-line button { font-size: 13px; padding: 2px 9px; min-height: 26px; }
+#gm-transfer .tr-line small { color: var(--notice-text); }
+#gm-transfer .tr-groups { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 6px; }
+#gm-transfer .tr-groups label {
+    display: flex; align-items: center; gap: 6px; min-height: 33px; padding: 5px 9px;
+    margin: 0; border: 1px solid var(--border); border-radius: 6px; cursor: pointer; color: var(--text);
+}
+#gm-transfer .tr-groups label:has(:checked) { background: var(--surface-selected); border-color: var(--accent-border); }
+#gm-transfer .tr-groups label:has(:disabled) { opacity: .45; cursor: not-allowed; }
+#gm-transfer .tr-groups input { width: 15px; height: 15px; margin: 0; padding: 0; accent-color: var(--accent); }
+#gm-transfer .hint { line-height: 1.5; margin: 7px 0 0; font-size: 13px; }
+#gm-transfer footer { padding-top: 10px; border-top: 1px solid var(--border); }
+#gm-transfer progress { flex: 1 0 100%; height: 5px; accent-color: var(--accent); }
+#transfer-result { flex: 1; min-width: 95px; line-height: 1.5; color: var(--text-muted); font-size: 13px; overflow-wrap: anywhere; }
+#transfer-result.tr-error { color: var(--danger); }
+@media(max-width:590px) {
+    #gm-transfer .tr-groups { grid-template-columns: repeat(2,minmax(0,1fr)); }
+    #gm-transfer form { padding: 12px; }
+    #gm-transfer nav button { padding: 3px 5px; }
+}

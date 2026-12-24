@@ -93,6 +93,8 @@ public sealed partial class GmWebService
         if(!post&&path is ("dungeon-difficulty/catalog" or "dungeon-difficulty/details"
             or "weiyang/catalog" or "creature-effects" or "skin-cards")&&GmNativeCatalog.Get(path) is {} catalog)
             return JsonResult(catalog);
+        if(!post&&path is ("dungeon-difficulty/catalog" or "dungeon-difficulty/details"))
+            return Guard(()=>PreparedDungeonDirectory(path));
         var parts=path.Split('/',3);
         string route=path;
         long local=0,account=0;
@@ -114,7 +116,9 @@ public sealed partial class GmWebService
                 {
                     var identity=Identify(db,tx,local);
                     var action=route=="dungeon-difficulty"?route+context.Request.QueryString.Value:route;
-                    value=route=="dungeon-quotas"?ReadQuotas(db,tx,local):route=="market"?ReadMarket(db,tx,identity.Cid,identity.Uid,query):GmNativeCharacter.Handle(db,tx,identity.Cid,identity.Uid,action,null)
+                    value=route=="dungeon-difficulty"&&GmNativeCatalog.Get("dungeon-difficulty/catalog")==null
+                        ?PreparedDungeonStatus(db,tx,identity,action)
+                        :route=="dungeon-quotas"?ReadQuotas(db,tx,local):route=="market"?ReadMarket(db,tx,identity.Cid,identity.Uid,query):GmNativeCharacter.Handle(db,tx,identity.Cid,identity.Uid,action,null)
                         ??GmNativeItems.Handle(db,tx,identity.Cid,identity.Uid,route,null,items);
                     if(value!=null)
                     {
@@ -126,7 +130,7 @@ public sealed partial class GmWebService
                         value=body;
                     }
                 }
-                else if(route=="drop-catalog")value=GmDropPreview.Catalog(db,tx);
+                else if(route=="drop-catalog")value=ReadDropCatalog(db,tx);
                 else if(route=="drop-preview"&&int.TryParse(query["dungeonId"],out var dungeon)&&int.TryParse(query["difficulty"],out var difficulty))
                     value=GmDropPreview.Read(db,tx,dungeon,difficulty);
                 else value=GmNativeGlobal.Handle(db,tx,account,route,null,query);

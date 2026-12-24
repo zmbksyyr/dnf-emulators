@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Serve100.Game;
 using Serve100.Protocol;
 
@@ -7,7 +8,10 @@ public static class LocalRevivalModule
 {
     // Serializes native projection with the idle death clock. Business state
     // remains owned by GameSession; this gate owns no character or asset data.
-    internal static SemaphoreSlim ProjectionGate { get; }=new(1,1);
+    // One gate per session: the wait covers storage and sends, so a shared gate let one stalled client stop everyone.
+    // Never take another session's gate while holding one.
+    private static readonly ConditionalWeakTable<GameSession,SemaphoreSlim> Gates=new();
+    internal static SemaphoreSlim ProjectionGate(GameSession session)=>Gates.GetValue(session,static _=>new(1,1));
     public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> inner,ILocalQuestCatalog? quests=null,ILocalOculusCatalog? oculus=null)
     {
         var registered=new HashSet<RouteKey>();
@@ -31,7 +35,7 @@ public static class LocalRevivalModule
     private sealed class SerializedHandler(IFrameHandler handler) : IFrameHandler
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
-        {await ProjectionGate.WaitAsync(token);try{return await handler.HandleAsync(packet,context,token);}finally{ProjectionGate.Release();}}
+        {var gate=ProjectionGate(context.Session);await gate.WaitAsync(token);try{return await handler.HandleAsync(packet,context,token);}finally{gate.Release();}}
     }
     private sealed class RecoveryHandler(IFrameHandler inner,ILocalQuestCatalog? quests) : IFrameHandler
     {

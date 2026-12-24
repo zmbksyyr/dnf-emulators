@@ -2,7 +2,7 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 
 /// <summary>
-/// 可选的本地调试插件（客户端目录 DnfDebug\DnfDebug.dll）。文件存在才加载，不存在直接跳过。
+/// 可选插件（客户端目录 DnfDebug）：DnfAssist.dll 是内辅，DnfDebug.dll 是秒杀等调试功能。有哪个就加载哪个，没有就跳过。
 /// 加载方式与 QuickTestLoader 相同：只对游戏主窗口线程挂一次 WH_GETMESSAGE 线程钩子，
 /// 由游戏自己的消息线程装入 DLL；DLL 在 DllMain 中把自己钉住并启动，随后立即取消钩子。
 /// 不创建远程线程，不写游戏内存。
@@ -10,21 +10,23 @@ using System.Runtime.InteropServices;
 internal static class DebugPlugin
 {
     internal const string FolderName = "DnfDebug";
-    internal const string DllName = "DnfDebug.dll";
     private const string HookExport = "DnfDebugGetMsgHook";
     private const int WhGetMessage = 3;
 
     internal static void TryLoad(int pid, string clientDirectory, Action<string> log)
     {
-        string dll = Path.Combine(clientDirectory, FolderName, DllName);
-        if (!File.Exists(dll)) return;
-        try { Load(pid, dll, log); }
-        catch (Exception error) { log("DnfDebug: 加载失败（不影响游戏）：" + error.Message); }
+        foreach (var (name, file) in new[] { ("内辅", "DnfAssist.dll"), ("秒杀", "DnfDebug.dll") })
+        {
+            string dll = Path.Combine(clientDirectory, FolderName, file);
+            if (!File.Exists(dll)) continue;
+            try { Load(pid, dll, name, log); }
+            catch (Exception error) { log($"{name}: 加载失败（不影响游戏）：" + error.Message); }
+        }
     }
 
-    private static void Load(int pid, string dll, Action<string> log)
+    private static void Load(int pid, string dll, string name, Action<string> log)
     {
-        string ready = Path.Combine(Path.GetDirectoryName(dll)!, $"dnfdebug-{pid}.log");
+        string ready = Path.Combine(Path.GetDirectoryName(dll)!, $"{Path.GetFileNameWithoutExtension(dll).ToLowerInvariant()}-{pid}.log");
         IntPtr window = IntPtr.Zero;
         var clock = Stopwatch.StartNew();
         while (clock.Elapsed < TimeSpan.FromSeconds(15))
@@ -35,9 +37,9 @@ internal static class DebugPlugin
             if (window != IntPtr.Zero) break;
             Thread.Sleep(200);
         }
-        if (window == IntPtr.Zero) { log("DnfDebug: 未找到游戏主窗口，跳过加载。"); return; }
+        if (window == IntPtr.Zero) { log(name + ": 未找到游戏主窗口，跳过加载。"); return; }
         uint thread = GetWindowThreadProcessId(window, out uint owner);
-        if (thread == 0 || owner != (uint)pid) { log("DnfDebug: 游戏主窗口线程无效，跳过加载。"); return; }
+        if (thread == 0 || owner != (uint)pid) { log(name + ": 游戏主窗口线程无效，跳过加载。"); return; }
 
         // 本进程装入只为取得钩子过程地址；DllMain 发现宿主不是 DNF.exe 时什么也不做。
         IntPtr module = LoadLibraryW(dll);
@@ -56,8 +58,8 @@ internal static class DebugPlugin
                 Thread.Sleep(100);
             }
             log(File.Exists(ready)
-                ? $"DnfDebug: 调试插件已加载到 PID {pid}（{dll}），面板右上角，所有功能默认关闭。"
-                : "DnfDebug: 10 秒内未确认加载，可重启游戏再试。");
+                ? $"{name}: 已加载到 PID {pid}（{dll}），点游戏左上角的按钮打开。"
+                : name + ": 10 秒内未确认加载，可重启游戏再试。");
         }
         finally
         {

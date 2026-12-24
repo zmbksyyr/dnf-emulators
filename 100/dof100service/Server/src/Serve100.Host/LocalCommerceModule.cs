@@ -43,7 +43,7 @@ public static class LocalCommerceModule
                     CharacterCashPurchasePolicies=catalog.CharacterCashPurchasePolicies},token);
             if(reportUnknown && context.Session.Snapshot.Get<LocalAssetsSnapshot>() is {} assets)
             {
-                uint[] unknown=assets.CashPurchases.Keys.Where(id=>!LocalNpcPurchaseRules.IsCounter(id)&&!limits.ContainsKey(id)&&!catalog.AccountPurchaseCodes.Contains(id)).Order().ToArray();
+                uint[] unknown=assets.CashPurchases.Keys.Where(id=>!LocalNpcPurchaseRules.IsCounter(id)&&!LocalMileageRules.IsProductKey(id)&&!limits.ContainsKey(id)&&!catalog.AccountPurchaseCodes.Contains(id)).Order().ToArray();
                 if(unknown.Length!=0)await context.RecordResultAsync("LocalCashPurchaseLimitsUnrecognized",
                     System.Text.Json.JsonSerializer.Serialize(new{Restrictions=unknown,Policy="History retained; unsupported products unavailable; snapshot contains qualified limits"}));
             }
@@ -168,6 +168,8 @@ public static class LocalCommerceModule
                     await Notice(53,LocalEntryPackets.AccountWallet(previous.Cera));
                     await CashLimits(previous);
                 }
+                if(command is LocalMailClaimCommand&&(outcome.Error==0||outcome.Result==LocalCommerceStatus.PersistenceFailure))
+                    await Notice(LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(MailClaimFailure(outcome)));
                 if(command is LocalInventoryDiscardCommand or LocalSellCommand or LocalDisassembleCommand
                     ||command is LocalNpcBuyCommand&&outcome.Error!=4)
                     await Notice(LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(InventoryFailure(command,outcome)));
@@ -424,6 +426,17 @@ public static class LocalCommerceModule
             }
             ValueTask Mail(bool opening=false)=>ProjectMailboxAsync(context,packet.Sequence,outcome.Account,token,opening);
         }
+        internal static string MailClaimFailure(LocalCommerceOutcome outcome)
+            =>"领取失败："+(outcome.Result==LocalCommerceStatus.PersistenceFailure?"物品保存失败，请稍后重试。":outcome.Reason switch
+            {
+                "Carried inventory weight would exceed the character limit"=>"负重已满，请先整理背包。",
+                "Carried gold would exceed the prepared level limit"=>"角色携带金币已达到上限，请先存入金库。",
+                "Mail transfer requires an exact unlocked, unexpired committed escrow instance"=>"邮件里的物品已过期。",
+                "Mail claim is outside the published mailbox page" or "Mail claim is absent, deleted or already claimed"
+                    or "Mail assets are already claimed"=>"邮件已领取或已删除，请重新打开邮箱。",
+                "Saved ordinary asset has no authoritative weight metadata"=>"客户端资源里没有这件物品。",
+                _=>"服务端校验没有通过，不是背包空间问题，请联系管理员查看日志。"
+            });
         private static string InventoryFailure(LocalCommerceCommand command,LocalCommerceOutcome outcome)
         {
             string action=command switch
@@ -463,7 +476,7 @@ public static class LocalCommerceModule
                 case 18:
                     var discard=LocalInventoryDiscardPackets.Read(packet.Body);
                     var rows=discard.Rows.Select(r=>new LocalInventoryDiscardLine(r.Action,r.Slot,r.Template,r.Count)).ToImmutableArray();
-                    return rows.All(r=>r.Action==2)
+                    return rows.All(r=>LocalSkillMaterialConsumeRules.IsMaterialOperation(r.Action))
                         ?new LocalSkillMaterialConsumeCommand(packet.Sequence,discard.List,discard.Context,discard.State,rows)
                         :new LocalInventoryDiscardCommand(packet.Sequence,discard.List,discard.Context,discard.State,rows);
                 case 23:var repair=LocalEquipmentRepairPackets.Read(packet.Body);return new LocalEquipmentRepairCommand(packet.Sequence,repair.List,repair.Slot,repair.Npc,repair.Mode,repair.Quick);
@@ -506,7 +519,7 @@ public static class LocalCommerceModule
         if(limits.Any(row=>row.Key is 0 or >int.MaxValue || row.Value is 0 or >byte.MaxValue))
             throw new ProtocolException("Cash purchase limit definition is invalid");
         if(policies is not null && policies.Any(row=>row.Value is null || !limits.TryGetValue(row.Key,out uint limit)
-            || limit!=row.Value.Limit || row.Value.Period is not (LocalCashPurchasePeriod.Weekly or LocalCashPurchasePeriod.Monthly)))
+            || limit!=row.Value.Limit || row.Value.Period is not (LocalCashPurchasePeriod.Daily or LocalCashPurchasePeriod.Weekly or LocalCashPurchasePeriod.Monthly)))
             throw new ProtocolException("Account cash purchase period disagrees with the frozen catalog");
         var instant=now??DateTimeOffset.UtcNow;
         var rows=limits.Select(row=>

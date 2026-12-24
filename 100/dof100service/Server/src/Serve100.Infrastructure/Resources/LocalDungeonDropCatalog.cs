@@ -109,6 +109,7 @@ public sealed partial class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,I
         internal LocalDungeonPvFRewardCatalog? PvfRewards {get;init;}
         internal LocalAreaMonsterCardGroupingCatalog? AreaMonsterCards {get;init;}
         internal LocalIndependentCardDropCatalog? IndependentCards {get;init;}
+        internal LocalOperationHopeDrops? Hope {get;init;}
         internal LocalDungeonSecondaryDropSource? Secondary {get;init;}
         internal LocalDungeonLuckParameters? LuckParameters {get;init;}
         internal ILocalDungeonFirstHuntPolicy? FirstHunts {get;init;}
@@ -154,7 +155,7 @@ public sealed partial class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,I
     private Snapshot Current=>_snapshot??throw new InvalidOperationException("Dungeon drops must be prepared before listening");
 
     public LocalDungeonCompletionRewardPlan? Plan(LocalDungeonState run,uint rewardWeight)
-        =>Current.PvfRewards?.Plan(run,rewardWeight);
+        =>run.Definition?.Id==LocalOperationHope.Dungeon?null:Current.PvfRewards?.Plan(run,rewardWeight);
 
     public int Prepare(IEnumerable<LocalDungeonDefinition> definitions)
     {
@@ -242,7 +243,7 @@ public sealed partial class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,I
             // reward identities for each normal/challenge variant. Attach its
             // validated secret-shop weighted pools to the formal snapshot;
             // this remains a ground object and is not written by settlement.
-            var ordinaryRewards=frozen.Where(definition=>definition.Id!=LocalWisdomRules.Dungeon).ToArray();
+            var ordinaryRewards=frozen.Where(definition=>definition.Id is not (LocalWisdomRules.Dungeon or LocalOperationHope.Dungeon)).ToArray();
             try{if(ordinaryRewards.Length!=0)snapshot=WithPvfRewards(snapshot,LocalDungeonPvFRewardCatalog.Prepare(_resources,_items,ordinaryRewards));}
             catch(FileNotFoundException)
             {
@@ -256,6 +257,11 @@ public sealed partial class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,I
             catch(FileNotFoundException)
             {
                 // Synthetic resource fixtures can predate independent cards.
+            }
+            if(sourceDefinitions.Any(d=>d.Id==LocalOperationHope.Dungeon))
+            {
+                var hope=LocalOperationHopeDrops.Prepare(_resources,_items,snapshot.IndependentDrops,snapshot.IndependentCards);
+                snapshot=snapshot with {Hope=hope,Hash=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(snapshot.Hash+"\n"+hope.Hash)))};
             }
             // The five secondary resources are frozen together. Their native
             // selectors remain separate: extra monster rows augment an
@@ -823,6 +829,9 @@ public sealed partial class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,I
             ??throw new InvalidDataException("First-hunt source is absent"),run,monster,firstHunt);
         uint firstMultiplier=firstHunt?.Multiplier??1;
         if(run.CharacterId!=character.Id)throw new InvalidDataException("Luck owner differs from the dungeon character");
+        if(run.Definition?.Id==LocalOperationHope.Dungeon)
+            return new((Current.Hope??throw new InvalidDataException("Operation Hope drops are not prepared"))
+                .Roll(run,actor,monster,character,Current.EquipmentGeneration));
         if(RestrictsItems(monster)||Current.LuckParameters is not {} policy||Current.Native is null||run.PartyMemberCount!=1
             ||!monster.BlocksRoom||monster.Dummy||monster.AiScriptIndex is not null||monster.HellPhase!=0)
             return new(Roll(run,actor,monster,null,firstMultiplier));
@@ -849,18 +858,15 @@ public sealed partial class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,I
     }
     private ImmutableArray<LocalDungeonDropReward> Roll(LocalDungeonState run,ushort actor,LocalDungeonMonster monster,LuckDraw? luck,uint firstMultiplier=1)
     {
+        // The pillar marker is not a monster kill: it releases only the frozen entry plan.
+        if(LocalWisdomRules.IsPillarRewardActor(run,monster))return WisdomRewards(run,monster);
+        if(run.Definition?.Id==LocalOperationHope.Dungeon)return []; // Plan requires the character's job and branch.
         var ordinary=RollOrdinary(run,actor,monster,luck,firstMultiplier);
         if(RestrictsItems(monster))return ordinary;
         if(monster.AiScriptIndex is not null)
             return SupportsApcIndependent(run,monster)?Current.IndependentDrops!.Roll(run,actor,monster,Current.EquipmentGeneration):[];
-        if(run.Definition is {Id:LocalWisdomRules.Dungeon,WisdomReward:{} reward}&&monster.HellPhase==3)
-        {
-            if(run.PartyMemberCount!=1)throw new InvalidDataException("Wisdom direct material source is prepared for solo entry");
-            LocalWisdomRules.Validate(reward);
-            if(_wisdom is null||!LocalWisdomRules.Same(_wisdom.Plan(run.Seed,reward.DoubleEpic,reward.EpicSet,reward.EpicPercent??100,reward.MythicPercent??100),reward))throw new InvalidDataException("Wisdom outcome differs from its frozen entry seed");
-            if(reward.Reward is {} equipment)ordinary=ordinary.Add(equipment);
-            ordinary=ordinary.AddRange(run.Definition.Difficulty==0?reward.NormalMaterials:reward.AdventureMaterials);
-        }
+        if(run.Definition is {Id:LocalWisdomRules.Dungeon,WisdomReward:not null}&&monster.HellPhase==3)
+            ordinary=ordinary.AddRange(WisdomRewards(run,monster));
         // Native ordinary sampling handles the extra table first and keeps
         // its selection flag even when the local item instance is unsupported.
         // Only legacy synthetic fixtures retain their separate append path.
@@ -879,6 +885,14 @@ public sealed partial class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,I
             &&Current.FarmingBosses is {} bosses&&bosses.Covers(run,actor,monster))
             ordinary=ordinary.AddRange(bosses.Roll(run,actor,monster));
         return Current.PvfRewards is {} rewards?ordinary.AddRange(rewards.Roll(run,actor,monster)):ordinary;
+    }
+    private ImmutableArray<LocalDungeonDropReward> WisdomRewards(LocalDungeonState run,LocalDungeonMonster monster)
+    {
+        var reward=run.Definition!.WisdomReward!;
+        if(run.PartyMemberCount!=1)throw new InvalidDataException("Wisdom direct material source is prepared for solo entry");
+        LocalWisdomRules.Validate(reward);
+        if(_wisdom is null||!LocalWisdomRules.Same(_wisdom.Plan(run.Seed,reward.DoubleEpic,reward.Buff,reward.EpicPercent??100,reward.MythicPercent??100),reward))throw new InvalidDataException("Wisdom outcome differs from its frozen entry seed");
+        return LocalWisdomRules.PhaseRewards(reward,run.Definition.Difficulty,monster.HellPhase);
     }
     public bool SupportsObject(LocalDungeonState run,LocalDungeonRoom room,uint objectCode)
     {

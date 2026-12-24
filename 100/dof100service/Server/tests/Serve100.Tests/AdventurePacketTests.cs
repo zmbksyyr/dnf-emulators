@@ -176,6 +176,8 @@ internal static class AdventurePacketTests
         Check.Bytes(one136[15..37],two[15..37]);
         Check.Bytes([1,0,2,0,0,0,(byte)'a',(byte)'b',100,0,0,0,13,1,3],two[37..52]);
         Check.Bytes(base112[15..111],two[52..148]);
+        // 角色多的账号不能因为回包变长而断线。
+        Check.Equal((111+100*43+7)/8*8,LocalAdventureExpeditionPackets.Info(attributes,Enumerable.Repeat(candidate with {Name=new string('月',15)},100).ToArray()).Length);
         // 15 个汉字正好是 30 字节上限。
         Check.True(LocalAdventureExpeditionPackets.CanName(new string('月',15)));
         foreach(var name in new[]{"A",new string('A',31),new string('月',16),"A\0B","A\tB","\uD800",""})

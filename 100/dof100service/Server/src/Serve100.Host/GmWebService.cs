@@ -126,7 +126,11 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
             });
             web.UseDefaultFiles();
             web.UseStaticFiles();
-            if(NativeEditing)GmNativeCatalog.Load(root);
+            if(NativeEditing)
+            {
+                GmNativeCatalog.Load(root,WardrobeResources);
+                GmPvfEquipmentOptions.Bind(WardrobeResources);
+            }
             Map(web);
             await web.StartAsync(cancellationToken);
             app=web;
@@ -168,18 +172,39 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
         {
             name="DNF100CN GM",version="1.0",configured=true,launcherManaged=true,gmApi="ready",
             message=!authorized?AuthorizationMessage:!databaseAvailable?"玩家数据库尚未就绪。":"",
-            serverRunning=true,databaseAvailable,onlineMailReady=ready,onlineAdminReady=ready,nativeEditing
+            serverRunning=true,databaseAvailable,onlineMailReady=ready,onlineAdminReady=ready,nativeEditing,
+            offlineProgression=nativeEditing&&ready
         });
     }
 
     private void Map(WebApplication web)
     {
+        var inventorySkin = new Lazy<string>(() => GmInventorySkin.Build(icons));
+        web.MapGet("/client-inventory.css",()=>Results.Text(inventorySkin.Value,"text/css"));
+        web.MapGet("/api/local-assets/skin",()=>JsonResult(GmInventorySkin.Frames));
+        web.MapGet("/api/local-assets",(HttpContext context,CancellationToken _)=>LocalAssetIcons(context));
         web.MapGet("/api/status",()=>WebStatus(File.Exists(database),operators.LocalGmEnabled,NativeEditing));
         web.MapGet("/api/setup",()=>JsonResult(new {configured=true,launcherManaged=true}));
         web.MapPost("/api/setup",()=>Error("GM 连接由 S9A1 启动器管理。",409));
         web.MapGet("/api/capabilities",()=>JsonResult(Capabilities()));
         web.MapGet("/api/accounts",()=>JsonResult(LoadAccounts()));
         web.MapGet("/api/characters",()=>JsonResult(LoadCharacters()));
+        web.MapGet("/api/roster",()=>
+        {
+            using var db=Open();
+            using var tx=db.BeginTransaction(deferred:true);
+            var branches=new Dictionary<byte,Dictionary<int,string>>();
+            string Profession(byte job,int branch)
+            {
+                if(branch<=0||skillCatalog==null)return "";
+                if(!branches.TryGetValue(job,out var names))
+                    branches[job]=names=skillCatalog.AdvancementBranches(job).ToDictionary(b=>(int)b.Id,b=>b.Name);
+                return names.GetValueOrDefault(branch,"");
+            }
+            return JsonResult(new {accounts=ReadAccounts(db,tx),characters=ReadCharacters(db,operators.IsCharacterOnline,Profession,tx)});
+        });
+        MapTransfers(web);
+        MapWardrobe(web);
         web.MapGet("/api/characters/{id:long}/progress",(long id)=>BuildProgress(id) is { } value?JsonResult(value):NotFound());
         web.MapGet("/api/characters/{id:long}/inventory",(long id)=>BuildInventory(id) is { } value?JsonResult(value):NotFound());
         web.MapGet("/api/characters/{id:long}/mail",(long id)=>BuildSafeMail(id) is { } value?JsonResult(value):NotFound());
@@ -485,22 +510,24 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
 
     // A shared players.sqlite3 keeps native_* unchanged. Resolve the local namespace
     // from this connection, including when a standalone legacy file was renamed.
-    internal static string LocalTablePrefix(SqliteConnection connection)
+    internal static string LocalTablePrefix(SqliteConnection connection,SqliteTransaction? tx=null)
     {
         using var command=connection.CreateCommand();
+        command.Transaction=tx;
         command.CommandText="SELECT 1 FROM sqlite_schema WHERE type='table' AND name='s9a1_local_entry_characters'";
         return command.ExecuteScalar() is 1L?"s9a1_":"";
     }
 
     // Keep the legacy grouping number only in standalone saves. Native identities
     // cross the JSON boundary as decimal strings, including values above 2^53.
-    private static (string Sql,bool HasRoster) AccountSource(SqliteConnection connection,string prefix)
+    private static (string Sql,bool HasRoster) AccountSource(SqliteConnection connection,string prefix,SqliteTransaction? tx=null)
     {
         if(prefix.Length==0)return ("""
             SELECT account,cera,asset_revision,row_number() OVER (ORDER BY account) AS account_id,NULL AS uid
             FROM local_entry_accounts
             """,false);
         using var command=connection.CreateCommand();
+        command.Transaction=tx;
         command.CommandText="""
             SELECT name FROM sqlite_schema WHERE type='table' AND name IN ('s9a1_accounts','s9a1_roster','character')
             """;
@@ -522,10 +549,11 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
         return ReadAccounts(connection);
     }
 
-    internal static object[] ReadAccounts(SqliteConnection connection)
+    internal static object[] ReadAccounts(SqliteConnection connection,SqliteTransaction? tx=null)
     {
-        var source=AccountSource(connection,LocalTablePrefix(connection));
+        var source=AccountSource(connection,LocalTablePrefix(connection,tx),tx);
         using var command=connection.CreateCommand();
+        command.Transaction=tx;
         command.CommandText=$"SELECT account,cera,asset_revision,account_id,uid FROM ({source.Sql}) ORDER BY account";
         using var reader=command.ExecuteReader();
         var result=new List<object>();
@@ -541,10 +569,11 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
         return ReadCharacters(connection,operators.IsCharacterOnline);
     }
 
-    internal static object[] ReadCharacters(SqliteConnection connection,Func<string,ushort,bool> isCharacterOnline)
+    internal static object[] ReadCharacters(SqliteConnection connection,Func<string,ushort,bool> isCharacterOnline,
+        Func<byte,int,string>? profession=null,SqliteTransaction? tx=null)
     {
-        string prefix=LocalTablePrefix(connection);
-        var source=AccountSource(connection,prefix);
+        string prefix=LocalTablePrefix(connection,tx);
+        var source=AccountSource(connection,prefix,tx);
         // A stale roster entry must not attribute another owner's CID to this character.
         string cid=source.HasRoster?"CAST(n.id AS TEXT)":"NULL";
         string roster=source.HasRoster?"""
@@ -552,9 +581,12 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
             LEFT JOIN character n ON n.id=r.native_id AND n.creation_id=r.creation_id AND n.account_id=a.uid
             """:"";
         using var command=connection.CreateCommand();
+        command.Transaction=tx;
         command.CommandText=$"""
-            SELECT c.id,c.account,c.name,c.job,c.level,c.gold,c.coin,c.revision,c.gameplay_json,a.cera,
-                   a.account_id,a.uid,{cid}
+            SELECT c.id,c.account,c.name,c.job,c.level,c.gold,c.coin,c.revision,
+                   CASE WHEN json_valid(c.gameplay_json) THEN IFNULL(json_extract(c.gameplay_json,'$.Progression.Experience'),0) ELSE 0 END,a.cera,
+                   a.account_id,a.uid,{cid},
+                   CASE WHEN json_valid(c.gameplay_json) THEN IFNULL(json_extract(c.gameplay_json,'$.Progression.GrowType'),0)&15 ELSE 0 END
             FROM {prefix}local_entry_characters c JOIN ({source.Sql}) a ON a.account=c.account
             {roster}
             ORDER BY c.id
@@ -565,12 +597,12 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
         {
             long id=reader.GetInt64(0);
             string account=reader.GetString(1);
-            string gameplay=reader.GetString(8);
             bool online=isCharacterOnline(account,checked((ushort)id));
             result.Add(new
             {
                 id,name=reader.GetString(2),classId=reader.GetInt32(3),level=reader.GetInt32(4),gold=reader.GetInt64(5),
-                coin=reader.GetInt64(6),experience=Experience(gameplay),
+                coin=reader.GetInt64(6),experience=reader.GetInt64(8),
+                professionName=profession?.Invoke(reader.GetByte(3),reader.GetInt32(13))??"",
                 accountId=reader.GetValue(10),accountName=account,uid=reader.IsDBNull(11)?null:reader.GetString(11),
                 cid=reader.IsDBNull(12)?null:reader.GetString(12),
                 online,revision=reader.GetInt64(7).ToString(CultureInfo.InvariantCulture),cera=reader.GetInt64(9)
@@ -650,6 +682,7 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
     {
         var row=ReadCharacter(id);
         if(row is null)return null;
+        if(NativeEditing)return NativeInventory(row);
         string revision=row.Revision.ToString(CultureInfo.InvariantCulture);
         var result=new List<object>
         {
@@ -672,12 +705,14 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
             {
                 string template=reader.GetString(1);
                 int kind=1;
+                long firstBagSlot=0;
                 long templateId=0;
                 try
                 {
                     using var document=JsonDocument.Parse(template);
                     templateId=Number(document.RootElement,"TemplateId");
                     kind=checked((int)Number(document.RootElement,"Kind",1));
+                    firstBagSlot=Number(document.RootElement,"FirstBagSlot");
                 }
                 catch(JsonException) { continue; }
                 if(templateId<=0)continue;
@@ -686,7 +721,7 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
                 result.Add(new
                 {
                     itemId=templateId,name="",listType=location,slot=reader.GetInt32(4),count=reader.GetInt64(2),
-                    category=Category(location,kind),quality=0,durability=Durability(reader.GetString(5)),instance=reader.GetString(0),
+                    category=Category(location,kind,firstBagSlot),firstBagSlot,quality=0,durability=Durability(reader.GetString(5)),instance=reader.GetString(0),
                     revision,equipment=worn&&kind!=2,deletable=false
                 });
             }
@@ -737,14 +772,20 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
                 });
             }
         }
-        return NativeEditing?NativeInventory(row,result):result.ToArray();
+        return result.ToArray();
     }
 
-    private static string Category(int location,int kind)
+    // Kind=Stackable 只说明可堆叠。使用与游戏背包整理相同的模板起始格，
+    // 不能用快捷栏、个人仓库或金库内的格号推断物品类型。
+    internal static string Category(int location,int kind,long firstBagSlot=0)
         =>location switch
         {
-            3=>"穿戴",2 or 12=>"仓库",44 or 45=>"材料",7=>"宠物",38=>"装备",
-            _=>kind==2?"材料":"装备"
+            1=>"时装",3=>"穿戴",7=>"宠物",38=>"勋章栏",44=>"活动收藏",45=>"账号共用",46=>"护石",
+            _ when kind is (int)LocalItemKind.Weapon or (int)LocalItemKind.Equipment=>"装备",
+            _=>firstBagSlot switch
+            {
+                65=>"消耗品",121=>"材料",177=>"任务",233=>"副职业材料",289=>"徽章",_=>"其他"
+            }
         };
     private static int Durability(string attributes)
     {
@@ -1066,12 +1107,15 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
     {
         context.Response.Headers.CacheControl="private, max-age=600";
         var rows=new Dictionary<string,object>();
+        // Lists only need the catalog. Preserve descriptions for existing callers;
+        // hovering an item fetches the full description through ItemResource.
+        bool summary=context.Request.Query["summary"].FirstOrDefault()=="1";
         foreach(string text in (context.Request.Query["ids"].FirstOrDefault()??"").Split(',').Take(200))
         {
             if(!uint.TryParse(text,out uint id)||rows.ContainsKey(text))continue;
             var item=await CatalogItemAsync(id);
             string description="";
-            if(item is not null)
+            if(!summary && item is not null)
                 try{description=items.GmItemDescription(item.Path);}
                 catch(Exception ex) when(ex is IOException or InvalidDataException or OverflowException)
                 {log.LogDebug(ex,"GmWebDescriptionUnavailable {Item}",id);}
@@ -1344,9 +1388,15 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
                     ProgressionOperation(request,"level"),"网页 GM 调整等级"),token);
                 return LevelResult(reply);
             }
-            ulong target=checked((ulong)desired);
-            var experienceReply=await operators.GrantExperienceAsync(row.Account,(ushort)id,target,
-                ProgressionOperation(request,"exp"),"网页 GM 调整经验",token);
+            if(desired>9_007_199_254_740_991L)return Error("目标经验超过网页可精确表示的整数范围。");
+            var experience=new LocalGmExperienceGrantCommand(row.Account,checked((ushort)id),(ulong)desired,
+                ProgressionOperation(request,"exp"),"网页 GM 调整经验");
+            var experienceReply=NativeEditing&&!operators.IsCharacterOnline(row.Account,experience.Character)
+                ?await operators.GrantOfflineExperienceAsync(experience,token)
+                :await operators.GrantExperienceAsync(row.Account,experience.Character,experience.Experience,
+                    experience.OperationId,experience.Reason,token);
+            if(experienceReply.Reason=="Experience target is below the current level minimum")
+                return Error("目标经验低于当前等级所需的最低累计经验。若要降级，请使用调整等级。",409);
             return ProgressionResult(experienceReply,"角色经验",$"角色经验已调整为 {experienceReply.Experience}（Lv.{experienceReply.Level}）。");
         }
         catch(Exception error) when(error is InvalidDataException or IOException or OverflowException or InvalidOperationException)
@@ -1446,7 +1496,10 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
         {
             if(Text(body.Value,"revision")!=row.Revision.ToString(CultureInfo.InvariantCulture))
                 return Error("角色数据已变化，请关闭弹窗并重新查看当前技能页。",409);
-            var reply=await operators.ResetSkillsAsync(row.Account,(ushort)id,row.Revision,token);
+            ushort character=checked((ushort)id);
+            var reply=NativeEditing&&!operators.IsCharacterOnline(row.Account,character)
+                ?await operators.ResetOfflineSkillsAsync(new(row.Account,character,row.Revision),token)
+                :await operators.ResetSkillsAsync(row.Account,character,row.Revision,token);
             if(reply.Status=="Unchanged")return JsonResult(new {message="当前技能页没有可返还的点数，技能未变化。"});
             if(reply.Status=="SkillsReset")
                 return JsonResult(new {message="当前启用技能页已重置，返还对应 SP/TP；另一技能页保留。"});

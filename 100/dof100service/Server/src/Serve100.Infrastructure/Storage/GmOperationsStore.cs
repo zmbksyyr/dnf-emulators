@@ -44,6 +44,7 @@ public sealed class GmOperationsStore(string database)
     private readonly object gate=new();
     private GmGiftCampaign[]? campaigns;
     private GmClearSettings? settings;
+    private bool? assist;
     private bool prepared;
 
     private SqliteConnection Open()
@@ -66,6 +67,7 @@ public sealed class GmOperationsStore(string database)
                   elapsed_ms INTEGER NOT NULL,members TEXT NOT NULL,broadcast INTEGER NOT NULL);
                 CREATE INDEX IF NOT EXISTS s9a1_clear_records_time ON s9a1_clear_records(cleared);
                 CREATE TABLE IF NOT EXISTS s9a1_clear_settings(id INTEGER PRIMARY KEY CHECK(id=1),value TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS s9a1_assist_settings(id INTEGER PRIMARY KEY CHECK(id=1),enabled INTEGER NOT NULL);
                 """);
             using(var column=Command(db,"SELECT 1 FROM pragma_table_info('s9a1_clear_records') WHERE name='abandoned'"))
                 if(column.ExecuteScalar() is null)Execute(db,"ALTER TABLE s9a1_clear_records ADD COLUMN abandoned INTEGER NOT NULL DEFAULT 0");
@@ -167,6 +169,21 @@ public sealed class GmOperationsStore(string database)
         using var db=Open();
         Execute(db,"INSERT INTO s9a1_clear_settings VALUES(1,@p0) ON CONFLICT(id) DO UPDATE SET value=excluded.value",JsonSerializer.Serialize(value,Json));
         lock(gate)settings=value;
+    }
+    /// <summary>内辅总开关，默认打开。</summary>
+    public bool AssistEnabled()
+    {
+        lock(gate)if(assist is {} known)return known;
+        using var db=Open();using var command=Command(db,"SELECT enabled FROM s9a1_assist_settings WHERE id=1");
+        bool value=command.ExecuteScalar() is not 0L;
+        // 读取期间可能刚好保存了新设置，以保存的为准。
+        lock(gate)return assist??=value;
+    }
+    public void SaveAssistEnabled(bool value)
+    {
+        using var db=Open();
+        Execute(db,"INSERT INTO s9a1_assist_settings VALUES(1,@p0) ON CONFLICT(id) DO UPDATE SET enabled=excluded.enabled",value?1:0);
+        lock(gate)assist=value;
     }
     public void AddClear(GmClearRecord row)
     {

@@ -8,8 +8,6 @@ namespace Serve100.Infrastructure.Resources;
 /// <summary>Preparation alone reads resources. All owner and writer checks use frozen metadata.</summary>
 public sealed class LocalPlayerMailPolicy : ILocalPlayerMailPolicy
 {
-    // Includes crafting, gift and stored-item unions, not only the original merchant catalog.
-    private const int MaximumPreparedTemplates=32768;
     private readonly CommerceResourceTexts _resources;private readonly ILocalItemTemplates _templates;
     private readonly object _prepareGate=new();
     private ImmutableDictionary<byte,long> _gold=ImmutableDictionary<byte,long>.Empty;
@@ -17,6 +15,7 @@ public sealed class LocalPlayerMailPolicy : ILocalPlayerMailPolicy
     private ImmutableDictionary<uint,LocalPlayerMailAttachmentPolicy> _attachments=ImmutableDictionary<uint,LocalPlayerMailAttachmentPolicy>.Empty;
     private sealed record MailItemWeight(long Value);
     private sealed record MailItemMetadata(long Weight,string ResourceHash,LocalMailAttachmentRule Rule,bool LifetimeRestricted);
+    public ImmutableHashSet<uint> Mismatched {get;private set;}=[];
     public LocalPlayerMailPolicy(PvfResourceProvider resources,ILocalItemTemplates templates)
         :this(new CommerceResourceTexts(resources),templates) { }
     private LocalPlayerMailPolicy(CommerceResourceTexts resources,ILocalItemTemplates templates)
@@ -47,9 +46,9 @@ public sealed class LocalPlayerMailPolicy : ILocalPlayerMailPolicy
                 continue;
             }
             var metadata=_resources.Cached("mail-attachment",path,()=>ReadItemMetadata(path));
-            if(metadata.ResourceHash!=template.ResourceHash)
-                throw new InvalidDataException("Mail attachment and ordinary template resource identities differ");
             weights[id]=metadata.Weight;
+            // 模板与资源对不上的物品只关掉它自己的邮寄，不影响其余物品。
+            if(metadata.ResourceHash!=template.ResourceHash){Mismatched=Mismatched.Add(id);continue;}
             attachments[id]=new(id,metadata.ResourceHash,metadata.Rule,metadata.LifetimeRestricted);
         }
         _weight=weights.ToImmutable();_attachments=attachments.ToImmutable();return _weight.Count;
@@ -85,7 +84,9 @@ public sealed class LocalPlayerMailPolicy : ILocalPlayerMailPolicy
         lock(_prepareGate)
         {
             if(_weight.TryGetValue(templateId,out value))return value;
-            if(templateId==0||_weight.Count>=MaximumPreparedTemplates)
+            // No count quota here either: the PVF index already bounds the table, and a full
+            // quota rejected every item outside the startup snapshot.
+            if(templateId==0)
                 throw new InvalidDataException("Asset weight metadata was not prepared");
             string? path=_resources.TryResolve("equipment",templateId)??_resources.TryResolve("stackable",templateId);
             if(path is null)throw new InvalidDataException("Saved ordinary asset has no authoritative weight metadata");

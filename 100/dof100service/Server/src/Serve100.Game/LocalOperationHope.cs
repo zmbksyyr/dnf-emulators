@@ -1,0 +1,73 @@
+using System.Collections.Immutable;
+
+namespace Serve100.Game;
+
+// 守住实际房间之间的有向边。普通小地图的连通格会绕过扣疲房，(8,1) 只是客户端 Boss 标记。
+public sealed record LocalOperationHopeCell(byte Area,ushort Mission,bool Paid,bool Terminal,ImmutableArray<uint> Exits);
+public sealed record LocalOperationHopeMaze(ImmutableDictionary<uint,LocalOperationHopeCell> Cells);
+
+public static partial class LocalOperationHope
+{
+    public const int Gate=77;
+    public const uint Dungeon=8523;
+    public const byte Difficulty=2,MinimumLevel=95,DailyLimit=6,WeeklyLimit=30;
+    public const ushort Quest=6170,Fatigue=4;
+    public const int HiddenRate=26;
+    public static bool Supported(uint id)=>id==Dungeon;
+    public static bool Allowed(LocalCharacter character)=>character.Gameplay.Initialized&&character.Level>=MinimumLevel
+        &&character.Gameplay.Quests.Cleared.GetValueOrDefault(Quest)!=0;
+
+    // PVF [hidden boss appear rate] 26 100；四个隐藏布局未单列权重，按同一局的服务端种子均分。
+    public static byte MazeIndex(uint seed)=>seed%100<HiddenRate?(byte)(1+seed/100%4):(byte)0;
+
+    private static LocalOperationHopeCell Cell(LocalDungeonDefinition d,LocalDungeonRoom room)
+        =>d is {Id:Dungeon,Hope:{} maze}&&maze.Cells.TryGetValue(room.MapId,out var cell)?cell
+            :throw new InvalidDataException("Not a playable Operation Hope map");
+    public static byte Area(LocalDungeonDefinition d,LocalDungeonRoom room)=>Cell(d,room).Area;
+    public static ushort Mission(LocalDungeonDefinition d,LocalDungeonRoom room)=>Cell(d,room).Mission;
+    public static bool Paid(LocalDungeonDefinition d,LocalDungeonRoom room)=>Cell(d,room).Paid;
+    public static bool Terminal(LocalDungeonDefinition d,LocalDungeonRoom room)
+        =>d is {Id:Dungeon,Hope:{} maze}&&maze.Cells.TryGetValue(room.MapId,out var cell)&&cell.Terminal;
+
+    public static LocalDungeonRoom Destination(LocalDungeonState run,byte x,byte y)
+    {
+        if(run.Gate!=Gate||run.Definition is not {Id:Dungeon,Difficulty:Difficulty,Hope:not null} d||run.Room is not {} from
+            ||run.Visited.Count>=8||run.Visited.Contains((x,y))||!run.Visited.Contains((from.X,from.Y))
+            ||!run.ClearedRooms.Contains((from.X,from.Y))||run.DungeonCleared)
+            throw new InvalidDataException("Operation Hope requires a cleared room and an unvisited destination");
+        var to=d.Rooms.SingleOrDefault(r=>r.X==x&&r.Y==y);
+        if(to is null||!Cell(d,from).Exits.Contains(to.MapId))
+            throw new InvalidDataException("No Operation Hope exit to that room");
+        return to;
+    }
+
+    // 每一步都从当前房出发。用已提交的 Visited/ClearedRooms 复验唯一的四区八房路径，
+    // 不另存一份可能与副本事务、复活或回滚脱节的路线。
+    public static bool Won(LocalDungeonState run)
+    {
+        if(run.Gate!=Gate||run.Definition is not {Id:Dungeon,Difficulty:Difficulty,Hope:not null} d
+            ||run.Room is not {} end||!Terminal(d,end)||run.Visited.Count!=8||!run.Visited.SetEquals(run.ClearedRooms))
+            return false;
+        var left=d.Rooms.Where(r=>run.Visited.Contains((r.X,r.Y))).ToDictionary(r=>r.MapId);
+        var room=d.Start;
+        int paid=0;
+        for(int step=0;step<8;step++)
+        {
+            if(!left.Remove(room.MapId))return false;
+            var cell=Cell(d,room);
+            if(cell.Paid)paid|=1<<cell.Area;
+            if(step==7)return room.MapId==end.MapId&&room.X==end.X&&room.Y==end.Y&&left.Count==0
+                &&System.Numerics.BitOperations.PopCount((uint)paid)==4;
+            LocalDungeonRoom? next=null;
+            foreach(uint id in cell.Exits)
+                if(left.TryGetValue(id,out var target))
+                {
+                    if(next is not null)return false;
+                    next=target;
+                }
+            if(next is null)return false;
+            room=next;
+        }
+        return false;
+    }
+}

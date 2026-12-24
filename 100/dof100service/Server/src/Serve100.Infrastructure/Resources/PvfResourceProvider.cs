@@ -17,7 +17,7 @@ public sealed partial class PvfResourceProvider : IResourceProvider
     // Bump only when a cached resource shape or parser semantic changes. Ordinary
     // server code edits must keep the prepared-resource cache reusable; binding it
     // to the rebuilt assembly MVID made every small fix re-read the whole PVF.
-    public const string PreparationFormat="pvf-prepared-20261222-2";
+    public const string PreparationFormat="pvf-prepared-20261223-2";
     private readonly object _gate = new();
     private readonly string _path;
     private readonly string? _clientProfilePath;
@@ -102,26 +102,26 @@ public sealed partial class PvfResourceProvider : IResourceProvider
         {
             double archiveMs=0,parsedMs=0,textMs=0;
             static double Measure(Action work){var timer=System.Diagnostics.Stopwatch.StartNew();work();return timer.Elapsed.TotalMilliseconds;}
-            // All three jobs have one provider owner and finish before publication.
+            // This handle denies writes from before hashing until the archive holds its own handle,
+            // so the hashed bytes are the opened bytes even though both run together.
+            bool verify=_stableSource&&!string.IsNullOrWhiteSpace(_sourceSha256);string? actualSha256=null;
+            using var source=verify?new FileStream(_path,FileMode.Open,FileAccess.Read,FileShare.Read,128*1024,FileOptions.SequentialScan):null;
+            // All four jobs have one provider owner and finish before publication.
             // Parallel.Invoke joins every job on success or failure; nothing outlives opening.
             try
             {
-                Parallel.Invoke(new ParallelOptions {MaxDegreeOfParallelism=3},
+                Parallel.Invoke(new ParallelOptions {MaxDegreeOfParallelism=4},
                     ()=>archiveMs=Measure(()=>archive.Load(_path,_clientProfilePath)),
                     ()=>parsedMs=Measure(()=>_preparationCache?.WarmUp()),
-                    ()=>textMs=Measure(()=>_textDiskCache?.WarmUp()));
+                    ()=>textMs=Measure(()=>_textDiskCache?.WarmUp()),
+                    ()=>{if(source is not null)actualSha256=Convert.ToHexString(SHA256.HashData(source));});
             }
             catch(AggregateException error) when(error.InnerExceptions.Count==1)
             {System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(error.InnerExceptions[0]).Throw();throw;}
             StartupMilliseconds=(archiveMs,parsedMs,textMs);
-            if(_stableSource&&!string.IsNullOrWhiteSpace(_sourceSha256))
-            {
-                // Bind cached facts to the bytes protected by the read-only handle,
-                // including a change between preflight hashing and archive opening.
-                using var input=File.OpenRead(_path);
-                if(!Convert.ToHexString(SHA256.HashData(input)).Equals(_sourceSha256,StringComparison.OrdinalIgnoreCase))
-                    throw new IOException("PVF changed between integrity check and archive opening");
-            }
+            // Bind cached facts to the opened bytes, including a change after preflight hashing.
+            if(verify&&!string.Equals(actualSha256,_sourceSha256,StringComparison.OrdinalIgnoreCase))
+                throw new IOException("PVF changed between integrity check and archive opening");
             lock (_gate) _archive = archive;
             return archive;
         }

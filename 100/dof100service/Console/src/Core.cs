@@ -4,6 +4,7 @@ using System.Net;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using System.Text.Json.Nodes;
 
 namespace DnfConsole;
@@ -147,8 +148,15 @@ internal sealed class Core(AppPaths paths, Settings settings)
     {
         if (Interlocked.Exchange(ref _startingServer, 1) == 1) { Emit("服务端正在启动中，进度见日志。", LogKind.Info); return false; }
         bool ok;
-        try { ok = await StartServerCore(); } finally { Volatile.Write(ref _startingServer, 0); }
-        if (ok && allowAutoGame && S.AutoLaunchGame)
+        _earlyGame = null;
+        try { ok = await StartServerCore(EarlyGameClient(allowAutoGame)); } finally { Volatile.Write(ref _startingServer, 0); }
+        if (_earlyGame is { } early)
+        {
+            _earlyGame = null;
+            if (!ok) Emit("游戏已提前拉起，但服务端没有就绪，会连不上：先点“停止游戏进程”，处理好服务端再进。", LogKind.Warn);
+            await early;
+        }
+        else if (ok && allowAutoGame && S.AutoLaunchGame)
         {
             Emit("已勾选“启动后自动进游戏”。", LogKind.Info);
             await LaunchGame();
@@ -156,7 +164,31 @@ internal sealed class Core(AppPaths paths, Settings settings)
         return ok;
     }
 
-    async Task<bool> StartServerCore()
+    // 客户端从拉起到第一次连频道约 15 秒，不必干等服务端就绪；服务端确定很快就好时提前拉起，两边同时加载。
+    // 解析缓存是冷的（资源包刚换）或服务端这次明显偏慢时不提前，免得客户端先连、连不上。
+    static readonly TimeSpan EarlyGameServerLimit = TimeSpan.FromSeconds(6);
+    Task<bool>? _earlyGame;
+    volatile bool _serverCacheWarm, _serverNearReady;
+
+    /// <summary>能提前拉起时返回客户端目录：勾选了自动进游戏、本机 local 方式、客户端已设好且没有游戏在跑。</summary>
+    string? EarlyGameClient(bool allowAutoGame) =>
+        allowAutoGame && S.AutoLaunchGame && !S.AccountMode && !S.OpenServer && !GameRunning() ? ClientDir() : null;
+
+    static bool GameRunning()
+    {
+        var list = Process.GetProcessesByName("DNF");
+        foreach (var p in list) p.Dispose();
+        return list.Length > 0;
+    }
+
+    async Task<bool> LaunchGameEarly(string client)
+    {
+        try { return await RunLauncher(client, null, null); }
+        catch (Exception e) { return Fail("提前拉起游戏失败：" + e.Message); }
+        finally { Volatile.Write(ref _launchingGame, 0); }
+    }
+
+    async Task<bool> StartServerCore(string? earlyGameClient)
     {
         if (ServerProcess() is { } running) { Emit($"服务端已经在运行 (PID {running.Id})。", LogKind.Info); return true; }
         if (!File.Exists(P.HostExe)) return Fail($"找不到服务端程序 {P.HostExe}。请在仓库里运行 BUILD.bat 重新生成。");
@@ -195,7 +227,7 @@ internal sealed class Core(AppPaths paths, Settings settings)
         Directory.CreateDirectory(P.LogDir);
         File.AppendAllText(P.ServerOut, $"\r\n===== 控制台启动 {DateTime.Now:yyyy-MM-dd HH:mm:ss} =====\r\n");
         _logOffset = new FileInfo(P.ServerOut).Length;
-        _readySeen = false; _hiddenWarnings = 0;
+        _readySeen = false; _serverCacheWarm = false; _serverNearReady = false; _hiddenWarnings = 0;
 
         // cmd 自己把输出重定向到文件：关掉控制台后服务端继续跑。
         var psi = new ProcessStartInfo("cmd.exe", $"/c \"\"{P.HostExe}\" --root \"{P.ServerRoot}\" --gm-web >> \"{P.ServerOut}\" 2>&1\"")
@@ -207,6 +239,7 @@ internal sealed class Core(AppPaths paths, Settings settings)
 
         var sw = Stopwatch.StartNew();
         bool modeWritten = false;
+        TimeSpan? warmAt = null;
         while (sw.Elapsed < TimeSpan.FromMinutes(5))
         {
             await Task.Delay(500);
@@ -218,6 +251,14 @@ internal sealed class Core(AppPaths paths, Settings settings)
                 modeWritten = true;
             }
             if (sw.Elapsed > TimeSpan.FromSeconds(10) && p == null) return Fail("服务端进程退出了，看上面的日志。");
+            if (_serverCacheWarm) warmAt ??= sw.Elapsed;
+            if (earlyGameClient != null && p != null && warmAt is { } at && (at <= EarlyGameServerLimit || _serverNearReady)
+                && Interlocked.Exchange(ref _launchingGame, 1) == 0)
+            {
+                Emit("已勾选“启动后自动进游戏”，服务端加载的同时先拉起游戏。", LogKind.Info);
+                _earlyGame = LaunchGameEarly(earlyGameClient);
+                earlyGameClient = null;
+            }
             var o = ListenerOwners();
             if (p != null && _readySeen && o.TryGetValue(ChannelPort, out var a) && a == p.Id && o.ContainsKey(GamePort))
                 return Ok($"服务端就绪（{sw.Elapsed.TotalSeconds:0} 秒）。");
@@ -430,6 +471,8 @@ internal sealed class Core(AppPaths paths, Settings settings)
                 if (msg.Contains(" RejectedProtocol ") || level is "Error" or "Critical") Emit(FrameSummary(line, msg), LogKind.Error);
                 continue;
             }
+            if (msg.StartsWith("StartupResourceOpen") && Regex.IsMatch(msg, @"\bPreparedEntries=[1-9]")) _serverCacheWarm = true;
+            else if (msg.StartsWith("StartupPhase Phase=Commerce ")) _serverNearReady = true;
             if (msg.StartsWith("FoundationReady"))
             {
                 _readySeen = true;

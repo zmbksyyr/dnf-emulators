@@ -36,7 +36,7 @@ public sealed partial class LocalGmOperatorService
         if(candidates.Length!=1)return null;
         var owner=candidates[0];
         if(route(owner) is not {} connection||!ReferenceEquals(connection.Session,owner))return null;
-        await LocalRevivalModule.ProjectionGate.WaitAsync(token);
+        await LocalRevivalModule.ProjectionGate(owner).WaitAsync(token);
         try
         {
             var snapshot=owner.Snapshot;
@@ -79,6 +79,6 @@ public sealed partial class LocalGmOperatorService
             }
             return new {action,killed,planned=plan.KillActors.Length};
         }
-        finally{LocalRevivalModule.ProjectionGate.Release();}
+        finally{LocalRevivalModule.ProjectionGate(owner).Release();}
     }
 }

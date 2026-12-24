@@ -50,34 +50,40 @@ public sealed partial class LocalEquipmentCraftCatalog
     {
         EnchantRequire(id is >0 and <=int.MaxValue && EnchantHash(beadHash) && EnchantHash(cardHash),"resource identity");
         EnchantRequire(CommerceResourceTexts.Section(bead,"stackable type").Trim()=="`[enchant waste]` 0","bead family");
-        // Other level/job policies and additional use actions need their own confirmed command contract.
-        EnchantRequire(CommerceResourceTexts.Section(bead,"minimum level").Trim() is "" or "1"
-            && CommerceResourceTexts.Section(bead,"maximum level").Trim().Length==0
-            && CommerceResourceTexts.Section(bead,"usable job").Trim()=="`[all]`","bead use qualification");
-        var allowedFields=new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-        {
-            "name","explain","flavor text","grade","rarity","usable job","/usable job","minimum level",
-            "weight","price","sell price","cool time","icon","field image","stackable type","item group name",
-            "move wav","monster card id","/monster card id","enchant index","/enchant index","trade limit",
-            "attach type","stack limit","expert type","target item id","/target item id",
-            "bead limited usable item","/bead limited usable item","expiration date"
-        };
+        // 默认放行。拍卖起拍价、角标、使用地点等说明字段不影响附魔，不得因为“没见过”就拒绝。
+        // 只有会改变附魔结果、而服务端执行不了的内容才拦。
+        EnchantRequire(CommerceResourceTexts.Section(bead,"usable job").Trim() is "" or "`[all]`","bead use qualification");
         foreach(Match field in Regex.Matches(bead,@"(?m)^\[([^\]\r\n]+)\]",RegexOptions.CultureInvariant,TimeSpan.FromSeconds(1)))
-            EnchantRequire(allowedFields.Contains(field.Groups[1].Value),"unsupported bead action or restriction");
+            EnchantRequire(field.Groups[1].Value.ToLowerInvariant() is not ("action type" or "variable need material"),"bead action has no server owner");
+        var (minimumLevel,maximumLevel)=(EnchantNumbers(bead,"minimum level"),EnchantNumbers(bead,"maximum level"));
+        var itemLevels=EnchantNumbers(bead,"check usable itemlevel");
+        var materials=EnchantNumbers(bead,"need material");
+        EnchantRequire(minimumLevel.Length<=1&&maximumLevel.Length<=1&&itemLevels.Length is 0 or 2&&materials.Length%2==0,"bead level or material grammar");
+        var cost=ImmutableDictionary.CreateBuilder<uint,uint>();
+        for(int i=0;i<materials.Length;i+=2)
+        {
+            EnchantRequire(materials[i]!=0&&materials[i]<=int.MaxValue&&materials[i+1]!=0&&!cost.ContainsKey(materials[i]),"bead material cost");
+            cost.Add(materials[i],materials[i+1]);
+        }
         uint cardId=EnchantCardIdentity(bead);
         EnchantRequire(CommerceResourceTexts.Section(card,"stackable type").Trim()=="`[material expert job]` 1","card family");
-        string[] category=EnchantStrings(CommerceResourceTexts.Section(card,"item category"));
-        EnchantRequire(category.Length==1 && (category[0].Equals("monster card",StringComparison.OrdinalIgnoreCase)
-            || category[0].StartsWith("monster card ",StringComparison.OrdinalIgnoreCase)),"card category");
         string[] strings=EnchantStrings(CommerceResourceTexts.Section(card,"string data"));
         EnchantRequire(strings.Length>=2 && strings[0].Length>0,"card equipment types absent");
-        string[] types=strings.Skip(1).Select(x=>x.ToLowerInvariant()).ToArray();
+        string[] types=strings.Skip(1).Select(x=>x.ToLowerInvariant()).Distinct().ToArray();
         string[] supported=["[weapon]","[title name]","[coat]","[shoulder]","[pants]","[waist]","[shoes]",
             "[amulet]","[wrist]","[ring]","[support]","[magic stone]","[earring]"];
-        EnchantRequire(types.Distinct(StringComparer.OrdinalIgnoreCase).Count()==types.Length
-            && types.All(x=>supported.Contains(x,StringComparer.OrdinalIgnoreCase)),"card equipment types unsupported");
+        // 同一张卡片可以同时支持宠物等其他部位，保留装备部位即可；只有宠物专用卡没有可附魔的装备。
+        types=types.Where(x=>supported.Contains(x,StringComparer.OrdinalIgnoreCase)).ToArray();
+        EnchantRequire(types.Length!=0,"card equipment types unsupported");
         return new(id,cardId,EnchantLevels(card),types.ToImmutableArray(),
-            EnchantItemIds(bead,"target item id"),EnchantItemIds(bead,"bead limited usable item"),beadHash,cardHash);
+            EnchantItemIds(bead,"target item id"),EnchantItemIds(bead,"bead limited usable item"),beadHash,cardHash)
+        {
+            MinimumLevel=minimumLevel.Length==0?1:(int)Math.Min(minimumLevel[0],int.MaxValue),
+            MaximumLevel=maximumLevel.Length==0?int.MaxValue:(int)Math.Min(maximumLevel[0],int.MaxValue),
+            MinimumItemLevel=itemLevels.Length==0?0:(int)Math.Min(itemLevels[0],int.MaxValue),
+            MaximumItemLevel=itemLevels.Length==0?int.MaxValue:(int)Math.Min(itemLevels[1],int.MaxValue),
+            Materials=cost.ToImmutable()
+        };
     }
 
     private static uint EnchantCardIdentity(string bead)
@@ -90,6 +96,11 @@ public sealed partial class LocalEquipmentCraftCatalog
         EnchantRequire(uint.TryParse(source,NumberStyles.None,CultureInfo.InvariantCulture,out uint id)
             && id is >0 and <=int.MaxValue,"single bead card identity absent");return id;
     }
+    private static uint[] EnchantNumbers(string text,string tag)
+        =>CommerceResourceTexts.Section(text,tag).Split((char[]?)null,StringSplitOptions.RemoveEmptyEntries).Select(x=>
+        {
+            EnchantRequire(uint.TryParse(x,NumberStyles.None,CultureInfo.InvariantCulture,out uint value),"invalid bead number: "+tag);return value;
+        }).ToArray();
     private static ImmutableArray<uint> EnchantItemIds(string text,string tag)
     {
         string section=CommerceResourceTexts.Section(text,tag);
@@ -98,8 +109,8 @@ public sealed partial class LocalEquipmentCraftCatalog
         {
             EnchantRequire(uint.TryParse(x,NumberStyles.None,CultureInfo.InvariantCulture,out uint id)
                 && id is >0 and <=int.MaxValue,"invalid bead target identity");return id;
-        }).ToImmutableArray();
-        EnchantRequire(ids.Distinct().Count()==ids.Length,"duplicate bead target identity");return ids;
+        }).Distinct().ToImmutableArray();
+        return ids;
     }
     private static ImmutableArray<byte> EnchantLevels(string card)
     {

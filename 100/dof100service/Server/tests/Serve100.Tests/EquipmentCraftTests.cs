@@ -157,6 +157,13 @@ internal static partial class EquipmentCraftTests
         foreach(var restricted in new[]{catalog.Enchant with {EquipmentTypes=["[coat]"]},catalog.Enchant with {TargetTemplateIds=[Armor]},
             catalog.Enchant with {LimitedTemplateIds=[Armor]},catalog.Enchant with {ResourceHash=OtherHash}})
             Check.Throws<InvalidDataException>(()=>LocalEquipmentCraftRules.Plan(f.Account,before,enchantCommand,new Catalog{Enchant=restricted},templates,0));
+        // 附带材料：够则与宝珠一起扣，不够则拒绝；等级限制按角色和目标装备判断。
+        var costly=catalog.Enchant with {Materials=ImmutableDictionary<uint,uint>.Empty.Add(Material,3)};
+        var paid=LocalEquipmentCraftRules.Plan(f.Account,before,enchantCommand,new Catalog{Enchant=costly},templates,0);
+        Check.Equal(Item(before,Material).Count-3,Item(paid.Assets,Material).Count);Check.Equal(Item(before,Bead).Count-1,Item(paid.Assets,Bead).Count);
+        foreach(var restricted in new[]{costly with {Materials=costly.Materials.SetItem(Material,9999)},catalog.Enchant with {MinimumLevel=f.Account.Selected!.Level+1},
+            catalog.Enchant with {MaximumLevel=f.Account.Selected.Level-1},catalog.Enchant with {MinimumItemLevel=100},catalog.Enchant with {MaximumItemLevel=1}})
+            Check.Throws<InvalidDataException>(()=>LocalEquipmentCraftRules.Plan(f.Account,before,enchantCommand,new Catalog{Enchant=restricted},templates,0));
     }
     private static async Task Portable()
     {

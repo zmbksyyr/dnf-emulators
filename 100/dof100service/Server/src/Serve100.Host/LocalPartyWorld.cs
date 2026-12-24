@@ -1100,6 +1100,18 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
         }
     }
 
+    /// <summary>查看信息：同频道里仍在线的目标玩家会话；找不到返回 null。</summary>
+    public async ValueTask<GameSession?> ViewableAsync(GameSession viewer,ushort actor,CancellationToken token)
+    {
+        await _gate.WaitAsync(token);
+        try
+        {
+            return _peers.TryGetValue(viewer.Id,out var source)&&FindActor(actor) is {} target
+                &&Usable(target)&&target.ChannelId==source.ChannelId?target.Session:null;
+        }
+        finally{_gate.Release();}
+    }
+
     /// <summary>C1396 寻找队伍：向请求者发送当前目录快照。</summary>
     public async ValueTask SendDirectoryAsync(GameSession session,CancellationToken token)
     {

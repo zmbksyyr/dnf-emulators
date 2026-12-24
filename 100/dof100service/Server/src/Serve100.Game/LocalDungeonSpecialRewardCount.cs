@@ -17,6 +17,7 @@ public sealed record LocalDungeonSpecialRewardCountOutcome(long Day,byte Used,by
     public ImmutableArray<LocalDungeonSpecialRewardCountRow> ExileRows {get;init;}=[];
     public ImmutableArray<LocalDungeonSpecialRewardCountRow> BlackCrowRows {get;init;}=[];
     public LocalOculusEntryCounts? OculusEntryCounts {get;init;}
+    public (byte Daily,byte Weekly)? HopeRemaining {get;init;}
     public byte Remaining=>checked((byte)Math.Max(0,Limit-Used));
     public string Status=>"Current";
     public ImmutableArray<IModuleState> StateChanges=>[];
@@ -38,7 +39,8 @@ public sealed class LocalDungeonSpecialRewardCountExecutor(ILocalAssetsStore sto
         bool oculus=context.Snapshot.Get<LocalChannelState>()?.Kind==LocalChannelKind.Oculus;
         var weekly=oculus?oculusRewards?.Prepared??[]:[];
         var finals=exile?.Modes.Values.Where(mode=>mode.Rewards is not null).OrderBy(mode=>mode.Nodes[4].Id).ToArray()??[];
-        if(limits.IsEmpty&&weekly.IsEmpty&&!oculus&&finals.Length==0&&blackCrow is null)return new("LocalDungeonSpecialRewardCount",new LocalDungeonSpecialRewardCountOutcome(0,0,0));
+        bool hope=LocalOperationHope.Allowed(account.Selected);
+        if(limits.IsEmpty&&weekly.IsEmpty&&!oculus&&finals.Length==0&&blackCrow is null&&!hope)return new("LocalDungeonSpecialRewardCount",new LocalDungeonSpecialRewardCountOutcome(0,0,0));
         if(limits.Length>LocalDungeonSpecialRewardRules.MaximumCounterDungeons||limits.Select(row=>row.Dungeon).Distinct().Count()!=limits.Length
             ||limits.Any(row=>!LocalDungeonSpecialRewardRules.Supported(row.Dungeon)
                 ||LocalDungeonSpecialRewardRules.CounterDungeon(row.Dungeon)!=row.Dungeon||row.Limit is 0 or >32))
@@ -62,6 +64,7 @@ public sealed class LocalDungeonSpecialRewardCountExecutor(ILocalAssetsStore sto
                 LocalExileRewardRules.CardUsed(assets,now),mode.Rewards!.CardLimit)).ToImmutableArray(),
              BlackCrowRows=blackCrow is null?[]:LocalBlackCrowCounts.Dungeons.Select(id=>
                 new LocalDungeonSpecialRewardCountRow(id,crowUsed,LocalBlackCrowCounts.RewardLimit)).ToImmutableArray(),
+             HopeRemaining=hope?LocalHopeAdmission.Remaining(assets,now):null,
              Rows=rows,OculusRows=oculusRows,OculusEntryCounts=oculus?LocalOculusEntryRules.Read(assets,now):null});
     }
 }

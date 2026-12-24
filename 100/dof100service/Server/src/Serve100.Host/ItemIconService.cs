@@ -6,9 +6,7 @@ namespace Serve100.Host;
 
 /// <summary>
 /// Reads item icons directly from the installed client's ImagePacks2 NPK/IMG
-/// files. The index is built lazily on the first icon request, so server start
-/// does not pay for the ~10k archive headers. Only the icon frame is decoded;
-/// avatar, aura and other production-GM lookups are intentionally not included.
+/// files. The lazy index and bounded frame cache also serve the fitting room.
 /// </summary>
 internal sealed class ItemIconService
 {
@@ -58,6 +56,13 @@ internal sealed class ItemIconService
         png=[];
         if(!Available||!NormalizePath(iconPath,out string path)||iconIndex is <0 or >100000)return false;
         return Decode(new IconKey(path,iconIndex,0,0,0,0,0,false),out png);
+    }
+
+    internal bool TryLayer(string path,int frame,int palette,out byte[] png)
+    {
+        png=[];
+        if(!Available||!NormalizePath(path,out string name)||frame is <0 or >500||palette is <0 or >99)return false;
+        return Decode(new IconKey(name,frame,palette,0,0,0,0,false),out png);
     }
 
     private static bool NormalizePath(string? value,out string path)

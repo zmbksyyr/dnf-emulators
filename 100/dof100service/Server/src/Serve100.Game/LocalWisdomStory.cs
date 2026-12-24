@@ -10,8 +10,14 @@ public static class LocalWisdomStory
             &&room.Monsters[0] is {Code:109011083,Level:135,Type:0,Dummy:false,BlocksRoom:true}
             &&room.CinematicLayer is {MapId:100000656,X:2,Y:0,Monsters.Length:1,Companions.Length:0} scene
             &&scene.Monsters[0] is {Code:107002770,Level:135,Type:3,Dummy:true,BlocksRoom:true};
+    public static bool StormLayer(LocalDungeonDefinition? definition,LocalDungeonRoom room)
+        =>definition is {Id:100000196,MazeIndex:0}&&definition.QuestConnections.SetEquals([12171])
+            &&room is {MapId:100000487,X:1,Y:0,Monsters.Length:5,MapAliases.Count:0}
+            &&room.Monsters.All(m=>m is {Code:210,Level:135,Type:0,Dummy:false,BlocksRoom:true})
+            &&room.CinematicLayer is {MapId:100000488,X:1,Y:0,Monsters.Length:5,Companions.Length:0} layer
+            &&layer.Monsters.All(m=>m is {Code:1088,Level:135,Type:0,Dummy:false,BlocksRoom:true});
     public static bool CombatLayer(LocalDungeonDefinition? definition,LocalDungeonRoom room)
-        =>Layer(definition,room)||LocalWeiyangStory.Layer(definition,room);
+        =>Layer(definition,room)||LocalWeiyangStory.Layer(definition,room)||StormLayer(definition,room);
     public static bool Loaded(LocalDungeonState run)=>run.InCinematicLayer&&run.Room is {} room
         &&CombatLayer(run.Definition,room)&&run.InitializedLayers.Contains((room.X,room.Y));
     /// <summary>12176 剧情层的终点死亡就是通关：客户端播完演出不会再发 C117，由服务端主动给通关通知。</summary>

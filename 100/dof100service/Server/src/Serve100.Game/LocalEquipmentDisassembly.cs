@@ -13,7 +13,7 @@ public static class LocalEquipmentDisassemblyRules
         LocalDisassembleCommand request,ILocalCommerceCatalog catalog,ILocalItemTemplates templates,int seed)
     {
         if(!before.Current(account)||account.Selected is not {} character)throw new LocalEntryLeaseException();
-        catalog.RequireDisassembly(character,request.Npc);
+        if(request.Shortcut==Guid.Empty)catalog.RequireDisassembly(character,request.Npc);
         if(request.List!=0||request.Tool!=ushort.MaxValue||request.Slots.IsDefault||request.Slots.Length is <1 or >56
             ||request.Slots.Distinct().Count()!=request.Slots.Length)
             throw new InvalidDataException("Unsupported NPC disassembly list/tool/source");
@@ -24,10 +24,9 @@ public static class LocalEquipmentDisassemblyRules
         {
             var row=items.SingleOrDefault(a=>a.Location==0&&a.Slot==slot)??throw new InvalidDataException("Disassembly source is absent");
             if(row.Attributes.DisjointRestricted)throw new InvalidDataException("Acquired equipment forbids disassembly");
-            if(slot is <9 or >64||row.Count!=1||row.Template.Kind==LocalItemKind.Stackable||row.Attributes.Reinforcement>31||row.Attributes.Forge!=0
-                ||row.Attributes.AmplificationType!=0||row.Attributes.AmplificationValue!=0||row.Raw119[10]!=row.Attributes.Reinforcement
-                ||row.Raw119[19]!=0||row.Raw119[20]!=0||row.Raw119[21]!=0||row.Raw119[0x57]!=0)
-                throw new InvalidDataException("Disassembly requires ordinary unmodified equipment");
+            // 强化、增幅、锻造过的装备一样可以分解，附加的数值随装备一起消失。
+            if(slot is <9 or >64||row.Count!=1||row.Template.Kind==LocalItemKind.Stackable)
+                throw new InvalidDataException("Disassembly requires equipment from the bag");
             consumes.Add(new(row.InstanceId,1,row));
             foreach(var reward in catalog.DisassemblyRewards(row.Template.TemplateId,random))
                 rewards[reward.Key]=checked(rewards.GetValueOrDefault(reward.Key)+reward.Value);

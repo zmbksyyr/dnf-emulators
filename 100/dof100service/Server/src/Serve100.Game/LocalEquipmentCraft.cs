@@ -55,7 +55,15 @@ public sealed record LocalEquipmentCraftQuote(long Gold,uint MaterialId,uint Mat
 }
 public sealed record LocalEquipmentEnchantDefinition(uint BeadTemplateId,uint CardTemplateId,ImmutableArray<byte> UpgradeLevels,
     ImmutableArray<string> EquipmentTypes,ImmutableArray<uint> TargetTemplateIds,ImmutableArray<uint> LimitedTemplateIds,
-    string ResourceHash,string CardResourceHash);
+    string ResourceHash,string CardResourceHash)
+{
+    public int MinimumLevel {get;init;}=1;
+    public int MaximumLevel {get;init;}=int.MaxValue;
+    public int MinimumItemLevel {get;init;}
+    public int MaximumItemLevel {get;init;}=int.MaxValue;
+    // [need material]：每次附魔除宝珠外还要扣的材料。
+    public ImmutableDictionary<uint,uint> Materials {get;init;}=ImmutableDictionary<uint,uint>.Empty;
+}
 public interface ILocalEquipmentCraftCatalog
 {
     LocalEquipmentCraftEquipmentDefinition? FindEquipment(uint template);
@@ -215,6 +223,9 @@ public static partial class LocalEquipmentCraftRules
                 || !enchant.TargetTemplateIds.IsEmpty && !enchant.TargetTemplateIds.Contains(definition.TemplateId)
                 || !enchant.LimitedTemplateIds.IsEmpty && !enchant.LimitedTemplateIds.Contains(definition.TemplateId))
                 throw new InvalidDataException("Bead identity, upgrade or target equipment is not eligible");
+            if(account.Selected!.Level<enchant.MinimumLevel || account.Selected.Level>enchant.MaximumLevel
+                || definition.MinimumLevel<enchant.MinimumItemLevel || definition.MinimumLevel>enchant.MaximumItemLevel)
+                throw new InvalidDataException("Bead character level or target equipment level is not eligible");
             quote=new(0,bead.Template.TemplateId,1,0,1,0,ImmutableDictionary<uint,uint>.Empty){ResourceHash=enchant.ResourceHash};
         }
         else
@@ -278,7 +289,19 @@ public static partial class LocalEquipmentCraftRules
         if(command.Method==LocalEquipmentCraftMethod.Remodel)RemodelPenaltyLoss(quote.RemodelPenalties,0);
         if(before.Gold<quote.Gold)throw new InvalidDataException("Insufficient gold for equipment crafting");
         var debits=ImmutableArray.CreateBuilder<LocalAssetDebit>();
-        if(bead is not null)debits.Add(new(bead.InstanceId,1,bead));
+        if(bead is not null)
+        {
+            debits.Add(new(bead.InstanceId,1,bead));
+            foreach(var cost in enchant!.Materials.OrderBy(pair=>pair.Key))
+            {
+                uint left=cost.Value;
+                foreach(var row in inventory.Where(row=>row.Location==0 && row.Template.Kind==LocalItemKind.Stackable
+                    && row.Template.TemplateId==cost.Key && row.InstanceId!=bead.InstanceId && !row.Attributes.Locked
+                    && (row.Attributes.ExpiresAt is not {} end || end>DateTimeOffset.UtcNow.ToUnixTimeSeconds())).OrderBy(row=>row.Slot))
+                {uint take=Math.Min(left,row.Count);if(take>0)debits.Add(new(row.InstanceId,take,row));left-=take;if(left==0)break;}
+                if(left!=0)throw new InvalidDataException("Insufficient enchanting materials");
+            }
+        }
         else if(consumable is not null)debits.Add(new(materialRow!.InstanceId,1,materialRow));
         else
         {

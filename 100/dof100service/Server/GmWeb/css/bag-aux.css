@@ -1,0 +1,63 @@
+/* 右侧专用格与主背包同步缩放，晶块和灵魂共用一列，各自保留固定格号。 */
+#content .gm-sim .bag-window:has(.bag-materials) { margin-right:48px; }
+#content .gm-sim .bag-window .bag-materials {
+    position:absolute; left:255px; top:213px; width:48px; height:268px; box-sizing:border-box;
+    padding:16px 9px 0; display:flex; flex-direction:column; align-items:center; gap:0;
+    background:var(--dnf-cube-panel,none) top left no-repeat #100e0d; image-rendering:pixelated;
+}
+#content .gm-sim .bag-window .bag-materials.is-souls {
+    height:205px; padding-top:17px; background-image:var(--dnf-soul-panel,none);
+}
+#content .gm-sim .bag-materials button:is(.bag-swap,.bag-contract) {
+    position:absolute; inset:-24px 0 auto; width:48px; height:24px; min-height:0; min-width:0;
+    padding:0; margin:0; border:0; border-radius:0; box-shadow:none; transform:none;
+    background:var(--dnf-show-souls,none) center no-repeat #080608;
+}
+#content .gm-sim .bag-materials.is-souls .bag-swap { background-image:var(--dnf-show-cubes,none); }
+#content .gm-sim .bag-materials button.bag-contract {
+    inset:auto 0 0; height:22px; background:var(--dnf-contract,none) center no-repeat;
+}
+#content .gm-sim .bag-materials button:is(.bag-swap,.bag-contract):hover { filter:brightness(1.6); }
+#content .gm-sim .bag-contract-state { margin-top:5px; line-height:14px; font:12px/14px SimSun,"宋体",serif; color:#dbb872; white-space:nowrap; }
+#content .gm-sim .bag-contract-state.no-contract::after {
+    content:"×"; display:block; color:#eb5836; font:24px/28px Arial; text-align:center;
+}
+#content .gm-sim .bag-materials .sim-slot { flex:none; }
+#content .gm-sim .bag-materials .bag-zero .gm-item-icon { opacity:.64; }
+#content .gm-sim .bag-materials .bag-zero:hover .gm-item-icon { opacity:1; }
+#content .gm-sim .bag-materials .sim-slot .inventory-quantity {
+    top:0; bottom:auto; right:0; color:#fff; background:none; white-space:nowrap;
+    transform:scaleX(min(1,calc(5 / var(--digits,1)))); transform-origin:right;
+}
+#content .gm-sim .bag-window:not([data-page="0"]) .sim-stage ~ .sim-sections button { flex:0 0 48px; }
+#content .gm-sim .bag-window:is([data-page="1"],[data-page="3"],[data-page="4"]) .sim-capacity { top:502px; z-index:1; width:auto; left:auto; right:6px; }
+#content .gm-sim .bag-window:is([data-page="1"],[data-page="3"],[data-page="4"]) :is(.bag-cap,.bag-meter,.sim-money span:nth-child(2)) { display:none; }
+#content .gm-sim .bag-window:is([data-page="1"],[data-page="3"],[data-page="4"]) .bag-search { margin-left:auto; }
+#content .gm-sim .bag-window:is([data-page="1"],[data-page="3"],[data-page="4"]) .sim-money {
+    background:linear-gradient(#060400,#060400) right 2px top 2px / 120px 20px no-repeat,var(--dnf-wallet,none) center no-repeat;
+}
+#content .gm-sim .bag-window:is([data-page="1"],[data-page="3"],[data-page="4"]) .sim-money span:nth-child(n+3) { grid-row:2; }
+#content .gm-sim .bag-window[data-page="1"] .sim-scroll { height:240px; }
+#content .gm-sim .bag-window[data-page="3"] .sim-stage { height:299px; background:var(--dnf-sockets,none) 1px 29px no-repeat,var(--dnf-talisman,none) top center no-repeat #08090a; }
+#content .gm-sim .bag-window[data-page="3"] .sim-stage ~ .sim-sections { top:354px; }
+#content .gm-sim .bag-window[data-page="3"] .sim-scroll { top:381px; height:120px; }
+#content .gm-sim .bag-window .bag-runes .rune-help { --art:var(--dnf-help); position:absolute; top:0; right:0; }
+#content .gm-sim .bag-window .sim-stage:is(.bag-runes,.bag-medal) .sim-slot { position:absolute; }
+#content .gm-sim .bag-window .sim-stage:is(.bag-runes,.bag-medal) .sim-slot.is-empty {
+    color:transparent; background:transparent; box-shadow:none; border:none;
+}
+#content .gm-sim .bag-window[data-page="4"] .sim-stage {
+    height:209px; background:var(--dnf-medal-empty,none) 100px 84px no-repeat,var(--dnf-medal,none) center no-repeat #100b09;
+}
+#content .gm-sim .bag-window[data-page="4"] .sim-stage ~ .sim-sections { top:263px; }
+#content .gm-sim .bag-window[data-page="4"] .sim-scroll { top:290px; height:210px; }
+#content .gm-sim .bag-window .medal-gem { position:absolute; width:40px; height:40px; background:var(--dnf-medal-gem,none) center no-repeat; }
+#content .gm-sim .bag-window .medal-craft {
+    position:absolute; bottom:11px; left:51px; width:56px; height:23px; min-height:0; padding:0; border:0;
+    background:var(--dnf-blue,none) center/100% 100% no-repeat; color:#c1a572; opacity:1; font:12px SimSun,"宋体",serif;
+}
+#content .gm-sim .bag-window .medal-craft+.medal-craft { left:122px; width:74px; }
+#content .gm-sim .bag-window .bag-unavailable { text-align:center; padding:36px 4px; color:#c5a469; }
+@container (max-width:645px) {
+    #content .gm-sim .bag-window:has(.bag-materials) { zoom:min(var(--bag-scale),tan(atan2(100cqi,304px))); }
+}

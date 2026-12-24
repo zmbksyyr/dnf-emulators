@@ -35,6 +35,31 @@ public static partial class LocalMailboxRules
             mails.Select(mail=>mail.MailId).ToImmutableHashSet());
     }
 
+    /// <summary>GM 删除：没领的附件和金币随邮件一起作废，不进背包。</summary>
+    public static LocalMailboxState Discard(LocalMailboxState before,ImmutableArray<long> ids)
+    {
+        Batch(ids);
+        var next=before.Mails.ToArray();
+        foreach(long id in ids)
+        {
+            int index=Array.FindIndex(next,mail=>mail.MailId==id);
+            if(index<0||next[index].Deleted||next[index].Saved)throw new InvalidDataException("Mail is absent, deleted or saved");
+            next[index]=next[index] with {Deleted=true,Read=true,GoldClaimed=next[index].GoldClaimed||next[index].Gold>0,
+                Attachments=next[index].Attachments.Select(a=>a.Claimed?a:a with {Claimed=true}).ToImmutableArray()};
+        }
+        return before with {Mails=next.ToImmutableArray()};
+    }
+    // 领取会留下转移记录且不会同时删信；只有 GM 丢弃会让附件在删信的同一次提交里直接作废。
+    internal static HashSet<Guid> Discarded(LocalMailboxState previous,LocalMailboxState next)
+    {
+        var ids=new HashSet<Guid>();
+        foreach(var old in previous.Mails.Where(mail=>!mail.Deleted))
+            if(next.Mails.FirstOrDefault(mail=>mail.MailId==old.MailId) is {Deleted:true})
+                foreach(var attachment in old.Attachments.Where(a=>!a.Claimed&&!next.ClaimTransfers.ContainsKey(a.ClaimId)))
+                    ids.Add(attachment.Asset.InstanceId);
+        return ids;
+    }
+
     public static LocalMailboxState ChangeVisible(LocalMailboxState before,ImmutableArray<long> ids,ushort state)
     {
         Batch(ids);

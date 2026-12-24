@@ -126,9 +126,9 @@ public static class LocalBlackCrowModule
         {
             if(Current(context) is {} pending&&pending.Expired(DateTimeOffset.UtcNow))
             {
-                await LocalRevivalModule.ProjectionGate.WaitAsync(token);
+                await LocalRevivalModule.ProjectionGate(context.Session).WaitAsync(token);
                 try{await PulseAsync(context,pending.ActiveRun,source(),token);}
-                finally{LocalRevivalModule.ProjectionGate.Release();}
+                finally{LocalRevivalModule.ProjectionGate(context.Session).Release();}
                 if(packet.Opcode!=12)return new("LocalBlackCrowExpired");
             }
             if(packet.Opcode==507&&packet.Body.Length==19
@@ -167,6 +167,17 @@ public static class LocalBlackCrowModule
                     return await SelectAsync(packet,context,token);
                 case 16 when state.Parked is not null&&Target(()=>RequestParser.Enter(packet.Body).Dungeon):
                     return await ResumeAsync(packet,context,rules,token);
+                case 40 when inside&&state.Mode==LocalBlackCrowRules.GuideMode&&state.Phase==LocalBlackCrowPhase.Running:
+                {
+                    // 引导 20261224-015539 #980–986：S40 成功在战况之前。等死亡提交后再确认，
+                    // 保留通用死亡通知 N32；重复、过期或拒绝的报告不产生新的确认或战况。
+                    var frames=new List<byte[]>();
+                    var result=await Inner(packet,context with{SendAsync=(f,_)=>{frames.Add(f);return ValueTask.CompletedTask;}},token);
+                    bool died=result.Outcome=="LocalRevivalDead";
+                    if(died)await Reply(context,packet,40,LocalBlackCrowPackets.Accepted(),token);
+                    foreach(var frame in frames)await context.SendAsync(frame,token);
+                    return died?await Push(result,false):result;
+                }
                 case 37 or 39 or 41 when inside:
                 {
                     var result=await Inner(packet,context,token);

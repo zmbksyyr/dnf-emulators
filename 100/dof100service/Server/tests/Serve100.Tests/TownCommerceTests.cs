@@ -45,25 +45,26 @@ internal static class TownCommerceTests
         var catalog=Fixture();var c=Character(10,11,12);
         catalog.RequireSale(c,1,2);Check.Equal(5u,catalog.ResolveNpc(c,1,2,10).UnitPrice);catalog.RequireDisassembly(c,1);
         Check.Equal(2,catalog.TownCount);Check.Equal(2,catalog.AreaCount);Check.Equal(3,catalog.ShopCount);
-        foreach(var invalid in new[]{c with {Town=39},c with {Area=3},c with {Level=19},Character(10,12),Character(10,11),Character(10,11,12,14),
+        foreach(var invalid in new[]{c with {Town=39},c with {Area=3}})Check.Throws<InvalidDataException>(()=>catalog.RequireSale(invalid,1,2));
+        // 服务端的剧情记录与客户端不同步时，区域内任一阶段出现的商人仍可交易。
+        foreach(var behind in new[]{c with {Level=19},Character(10,12),Character(10,11),Character(10,11,12,14),
             c with {Gameplay=c.Gameplay with {Quests=c.Gameplay.Quests with {Cleared=c.Gameplay.Quests.Cleared.SetItem(10,0)}}}})
-            Check.Throws<InvalidDataException>(()=>catalog.RequireSale(invalid,1,2));
+            foreach(var (npc,shop) in new[]{(1u,2u),(2u,3u),(3u,4u)})catalog.RequireSale(behind,npc,shop);
         catalog.RequireSale(Character(10,11,13),1,2);
         var shared=Fixture((t,_)=>t["itemshop/local.shp"]=t["itemshop/local.shp"].Replace("[NPC]\n1","[NPC]\n2"));
         shared.RequireSale(c,2,2);Check.Equal(5u,shared.ResolveNpc(c,2,2,10).UnitPrice);Check.Equal(1,shared.SharedShopPlacementCount);
         Check.Throws<InvalidDataException>(()=>shared.RequireSale(c,1,2));
-        Check.Throws<InvalidDataException>(()=>shared.RequireSale(Character(10,11,12,200),2,2));
-        Check.Throws<InvalidDataException>(()=>catalog.RequireSale(c,1,3));Check.Throws<InvalidDataException>(()=>catalog.RequireSale(c,2,3));
+        shared.RequireSale(Character(10,11,12,200),2,2);
+        Check.Throws<InvalidDataException>(()=>catalog.RequireSale(c,1,3));catalog.RequireSale(c,2,3);
         catalog.RequireSale(Character(10,11,12,100),3,4);
         catalog.RequireSale(Character(10,11,12,100,200),2,3);
-        Check.Throws<InvalidDataException>(()=>catalog.RequireSale(Character(10,11,12,100,200),3,4));
         Check.Throws<InvalidDataException>(()=>catalog.RequireDisassembly(Character(10,11,12,200),2));
         var eventCatalog=Fixture((t,_)=>t["town/region.twn"]+=Phase(1,0,"depend townarea event"));eventCatalog.RequireSale(c,1,2);
         var unknownEvent=Fixture((t,_)=>t["town/region.twn"]+=Phase(0,0,"by event"));
-        Check.Throws<InvalidDataException>(()=>unknownEvent.RequireSale(c,1,2));unknownEvent.RequireSale(Character(10,11,12,200),2,3);
-        Check.Throws<InvalidDataException>(()=>Fixture((t,_)=>t["town/region.twn"]+=Phase(1,0,"recent clear dungeon")).RequireSale(c,1,2));
+        unknownEvent.RequireSale(c,1,2);unknownEvent.RequireSale(Character(10,11,12,200),2,3);
+        Fixture((t,_)=>t["town/region.twn"]+=Phase(1,0,"recent clear dungeon")).RequireSale(c,1,2);
         Check.Throws<InvalidDataException>(()=>Fixture((t,_)=>t.Remove("map/first.map")).RequireSale(Character(10,11,12,200),2,3));
-        Check.Throws<InvalidDataException>(()=>Fixture((t,_)=>t["town/region.twn"]=t["town/region.twn"].Replace("[except quest]","[unknown quest]").Replace("[/except quest]","[/unknown quest]")).RequireSale(c,1,2));
+        Fixture((t,_)=>t["town/region.twn"]=t["town/region.twn"].Replace("[except quest]","[unknown quest]").Replace("[/except quest]","[/unknown quest]")).RequireSale(c,1,2);
         Check.Throws<InvalidDataException>(()=>Fixture((t,_)=>t["map/base.map"]="[NPC]\n1 `[left]` 1 1 0 [condition] 9\n[/NPC]\n").RequireSale(c,1,2));
         Check.Throws<InvalidDataException>(()=>Fixture((t,_)=>t["itemshop/local.shp"]=t["itemshop/local.shp"].Replace("[NPC]\n1","[NPC]\n2")).RequireSale(c,1,2));
     }
@@ -79,7 +80,7 @@ internal static class TownCommerceTests
             texts["npc/n2.npc"]="[role]\n`[item shop]` 400001221\n[/role]\n";
         });
         Check.Throws<InvalidDataException>(()=>indexed.RequireSale(c,1,400001221));
-        Check.Throws<InvalidDataException>(()=>indexed.RequireSale(c,2,400001221));
+        indexed.RequireSale(c,2,400001221);
         indexed.RequireSale(Character(10,11,12,200),2,400001221);
         var disassembler=Fixture((texts,_)=>texts["npc/local.npc"]="[role]\n`[disjoint item]` 0\n[/role]\n");
         disassembler.RequireDisassembly(c,1);
@@ -90,7 +91,7 @@ internal static class TownCommerceTests
     {
         var c=Character(10,11,12);
         string Row(int id,string x,string y)=>$"{id} `[left]` {x} {y} 0";
-        LocalCommerceCatalog Parse(string body)=>Fixture((t,_)=>t["map/base.map"]="[NPC]\n"+body+"\n[/NPC]\n");
+        LocalCommerceCatalog Parse(string body)=>Fixture((t,_)=>{t["map/base.map"]="[NPC]\n"+body+"\n[/NPC]\n";t["map/first.map"]="";});
         foreach(string body in new[]{Row(2,"-156","89")+"\n"+Row(1,"473","105"),
             Row(1,"473","105")+"\n"+Row(2,"2","-1"),Row(1,"+473","+105")+"\n"+Row(2,"-32768","0")})
         {
@@ -184,7 +185,8 @@ internal static class TownCommerceTests
         catalog.RequireSale(c with {Area=3},30,33);Check.Equal(10000u,catalog.ResolveNpc(c with {Area=3},30,33,2500000).UnitPrice);
         Check.Throws<InvalidDataException>(()=>catalog.RequireSale(c,317,95));Check.Throws<InvalidDataException>(()=>catalog.RequireSale(c,11,95));
         var storm=c with {Area=7,Gameplay=c.Gameplay with {Quests=c.Gameplay.Quests with {Cleared=c.Gameplay.Quests.Cleared.Add(6352,1)}}};
-        catalog.RequireSale(storm,100000425,400000106);Check.Throws<InvalidDataException>(()=>catalog.RequireSale(storm,317,95));
+        catalog.RequireSale(storm,100000425,400000106);catalog.RequireSale(storm,317,95);
+        catalog.RequireSale(c with {Area=0},30,33); // 达芙妮：未记录联军营地剧情时也能在西海岸交易
         byte jelva=checked((byte)provider.ReadIndex("town",1048576).Entries.Single(row=>row.Value.Equals("Town/Jelva.twn",StringComparison.OrdinalIgnoreCase)).Key);
         var shared=TownRouteCatalogTests.Character(100,3779) with {Town=jelva,Area=2};
         catalog.RequireNpc(shared,354);catalog.RequireSale(shared,317,95);

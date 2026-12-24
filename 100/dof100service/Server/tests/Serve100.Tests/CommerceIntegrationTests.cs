@@ -55,6 +55,7 @@ internal static partial class CommerceIntegrationTests
         yield return("Mail pure capacity identity content conflicts and forbidden asset deletion",Rules);
         yield return("Commerce ordinary equipment disassembly preserves full batch on reward SQL failure",()=>Disassembly());
         yield return("Commerce reinforced sealed equipment disassembly retains atomic rewards and exact replay",()=>Disassembly(2));
+        foreach(var test in ShortcutCases())yield return test;
         foreach(var test in CashCartCases())yield return test;
         foreach(var test in AvatarBoxCases())yield return test;
         foreach(var test in CashAvatarCases())yield return test;
@@ -132,7 +133,7 @@ internal static partial class CommerceIntegrationTests
             using var db=new SqliteConnection(new SqliteConnectionStringBuilder{DataSource=path,Pooling=false}.ToString());db.Open();
             using var read=db.CreateCommand();read.CommandText="SELECT raw119,attributes_json FROM local_weapon_assets";
             byte[] raw;string attributes;using(var rows=read.ExecuteReader()){Check.True(rows.Read());raw=(byte[])rows.GetValue(0);attributes=rows.GetString(1);}
-            raw[10]=reinforcement;var json=System.Text.Json.Nodes.JsonNode.Parse(attributes)!;json["Reinforcement"]=reinforcement;
+            raw[10]=reinforcement;raw[0x57]=8;var json=System.Text.Json.Nodes.JsonNode.Parse(attributes)!;json["Reinforcement"]=reinforcement;json["Forge"]=8;
             using var update=db.CreateCommand();update.CommandText="UPDATE local_weapon_assets SET raw119=$raw,attributes_json=$attributes";
             update.Parameters.AddWithValue("$raw",raw);update.Parameters.AddWithValue("$attributes",json.ToJsonString());update.ExecuteNonQuery();
         }
@@ -143,7 +144,7 @@ internal static partial class CommerceIntegrationTests
         var rejected=await Run(owner,new LocalDisassembleCommand(61,0,ushort.MaxValue,1,[9]));Check.Equal(LocalCommerceStatus.PersistenceFailure,rejected.Result);
         var restored=await store.ReadAssetsAsync(Account(owner),default);Check.Equal(input.Weapon.InstanceId,restored.Weapons.Single().Weapon.InstanceId);Check.Equal(0,restored.Items.Length);Check.Equal(400L,restored.Gold);
         Sql(path,"DROP TRIGGER reject_disassembly_reward");var result=await Run(owner,new LocalDisassembleCommand(61,0,ushort.MaxValue,1,[9]));Check.Equal(LocalCommerceStatus.Disassembled,result.Result);
-        Check.Equal(0,result.Assets!.Weapons.Length);Check.Equal(2u,result.Assets.Items.Single(x=>x.Template.TemplateId==10).Count);Check.Equal(400L,result.Assets.Gold);
+        Check.Equal(0,result.Assets!.Weapons.Length);Check.Equal(1u,result.Assets.Items.Single(x=>x.Template.TemplateId==10).Count);Check.Equal(400L,result.Assets.Gold);
         var crystal=result.Assets.Items.Single(x=>x.Template.TemplateId==3166);Check.Equal(1u,crystal.Count);Check.Equal((ushort)121,crystal.Slot);
         Check.True(LocalItemRules.SameAssets(result.Assets,await store.ReadAssetsAsync(Account(owner),default)));
         Check.Equal(LocalCommerceStatus.Replayed,(await Run(owner,new LocalDisassembleCommand(61,0,ushort.MaxValue,1,[9]))).Result);
@@ -242,7 +243,7 @@ internal static partial class CommerceIntegrationTests
         // ACK134 is the whole reply to the automatic delete; the next frame is the answer to a new open.
         await Send(socket,96,[],53);Check.Bytes([1,0,0],(await Expected(socket,1,96,53)).Body);
         Check.Bytes(new byte[6],(await Expected(socket,0,97,53)).Body);
-        await Send(socket,95,new PacketWriter().U32(1).I64(claimId).Bytes(),54);Check.Bytes([0,4,0],(await Expected(socket,1,95,54)).Body);
+        await Send(socket,95,new PacketWriter().U32(1).I64(claimId).Bytes(),54);Check.Bytes([0,0,0],(await Expected(socket,1,95,54)).Body);await Expected(socket,0,LocalServerNoticePackets.Opcode,54);
     }
     private static async Task QuestProjectionTcp()
     {
