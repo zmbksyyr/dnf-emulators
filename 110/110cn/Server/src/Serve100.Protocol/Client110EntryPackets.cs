@@ -638,7 +638,7 @@ public static class Client110EntryPackets
             writer.U32(0).U32(0).U8(0);
         writer
             .U8(0)                                                // 0x4306812 -> 0x4303cd0 (U8)
-            .U8(0).U32(0);                                        // 0x4306826..6840
+            .U8(character.BlackDiamond ? (byte)1 : (byte)0).U32(0); // 0x4306826..6840 (U8: userInfo+0x400 == 1 -> #FADC64 yellow name + black diamond badge)
 
         // 0x4306853 -> 0x4301db0 (Guild: DSTR + U32 + U16)
         if (character.Guild is { } guild)
