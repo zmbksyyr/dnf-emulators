@@ -1310,13 +1310,18 @@ public sealed partial class GameServer
     private async Task HandleGuildChatAsync(Stream stream, GameSession s, byte[] body)
     {
         if (s.Selected == null || s.Account == null) return;
-        if (body.Length < 7) return;
+        if (body.Length < 11) return;
         byte kind = body[0];
         if (kind is not (3 or 6)) return;
         uint textLen = BitConverter.ToUInt32(body, 7);
         if (textLen >= 4096 || 11 + textLen > body.Length) return;
         string text;
         try { text = GuildChatEncoding.GetString(body, 11, (int)textLen); } catch { return; }
+        if (kind == 3 && text.Trim() is "/刃影房间" or "/普通房间")
+        {
+            await BladeRoomCommandAsync(stream,s,text.Trim()=="/刃影房间");
+            return;
+        }
         if (kind == 3 || text.StartsWith("/公会捐献", StringComparison.Ordinal) || text.StartsWith("/公会扩容", StringComparison.Ordinal))
         {
             bool donate = text.StartsWith("/公会捐献", StringComparison.Ordinal);

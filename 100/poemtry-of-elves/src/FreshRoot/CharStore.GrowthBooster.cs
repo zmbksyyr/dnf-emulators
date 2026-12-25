@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Data.Common;
 using System.Linq;
 using System.Text.Json;
@@ -29,6 +30,17 @@ public sealed partial class CharStore
         public int ClaimedLevelReward { get; set; }
         // [first login reward] 首登礼盒是否已发。
         public bool FirstLoginRewardSent { get; set; }
+        // 活动 851 训练任务（沿用 songofbladespeceventscript.evt 的 57 条任务目录），100 行与 2085 对齐。
+        public string Day { get; set; } = "";
+        public string Week { get; set; } = "";
+        public List<BladeSongMissionRow> Missions { get; set; } = new();
+
+        public BladeSongMissionRow Mission(int id)
+        {
+            if (Missions == null || Missions.Count != BladeSongMissionRows || id < 0 || id >= Missions.Count || Missions[id]?.Id != id)
+                NormalizeGrowthBooster(this);
+            return Missions[id];
+        }
     }
 
     private static void NormalizeGrowthBooster(GrowthBoosterState state)
@@ -37,6 +49,19 @@ public sealed partial class CharStore
         state.InitialLevel = Math.Clamp(state.InitialLevel, 0, 100);
         state.SupportMode = state.SupportMode is 0 or 1 ? state.SupportMode : 0;
         state.ClaimedLevelReward = Math.Clamp(state.ClaimedLevelReward, 0, 100);
+        state.Day ??= "";
+        state.Week ??= "";
+        state.Missions ??= new List<BladeSongMissionRow>();
+        var byId = new Dictionary<int, BladeSongMissionRow>();
+        foreach (var row in state.Missions)
+        {
+            if (row == null || row.Id < 0 || row.Id >= BladeSongMissionRows) continue;
+            row.Progress = Math.Max(0, row.Progress);
+            if (!byId.TryGetValue(row.Id, out var old) || row.Progress > old.Progress || row.Claimed)
+                byId[row.Id] = row;
+        }
+        state.Missions = Enumerable.Range(0, BladeSongMissionRows)
+            .Select(id => byId.TryGetValue(id, out var row) ? row : new BladeSongMissionRow { Id = id }).ToList();
         if (state.CharId == 0) state.RosterIndex = -1;
     }
 

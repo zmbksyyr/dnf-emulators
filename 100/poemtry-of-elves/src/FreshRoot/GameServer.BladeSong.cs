@@ -67,24 +67,51 @@ public sealed partial class GameServer
 
     // ---- noti1589 进城（43B）+ noti2085 任务（808B）成对发 ----
     // 1589：U8 当前角色是否参加 + U16 已领等级奖励等级（不参加=0）
-    // + U8 0 + U8 非首次=1/刚指定后首次=0 + 5B 0 + U8 引导偏好 + 32B 0。
-    // 2085：U32 0 + U32 0 + 100×(U32 进度 + U8 已领 + 3B 0)，
-    // 不参加时 100 行全 0。
-    private async Task SendBladeSongInfoAsync(Stream stream, GameSession s, CharStore.BladeSongState state)
+    // V34 callback 12accc0. Keep both variable sections empty on the town path.
+    // Window 0x29F reads +448 and +450 through 7C3DA0 and 12ADD60.
+    public static byte[] BladeInfo1589(bool participating, int claimed, bool hideGuide,
+        int value=0, IReadOnlyDictionary<ushort,int>? records=null, int? chapters=null,int started=0)
+    {
+        int count=records?.Count??0;
+        if(count>255)throw new ArgumentOutOfRangeException(nameof(records));
+        using var buffer=new MemoryStream(43+6*count);
+        using var w=new BinaryWriter(buffer);
+        w.Write(participating);
+        w.Write((ushort)(participating?Math.Clamp(claimed,0,100):0));
+        w.Write((byte)0); // no five-byte records
+        w.Write((byte)1); // suppress automatic popup 0x84e
+        w.Write(value);
+        w.Write((byte)count);
+        if(records!=null)foreach(var pair in records){w.Write(pair.Key);w.Write(pair.Value);}
+        w.Write(hideGuide);
+        for(int i=0;i<16;i++){
+            int mask=chapters.GetValueOrDefault();
+            int prior=(1<<i)-1;
+            byte status=!participating || !chapters.HasValue ? (byte)0 :
+                (mask&(1<<i))!=0 ? (byte)2 : started==i+1 && (mask&prior)==prior ? (byte)1 : (byte)0;
+            w.Write(status);
+            w.Write((byte)(status==2?1:0));
+        }
+        return buffer.ToArray();
+    }
+
+    private async Task SendBladeSongInfoAsync(Stream stream, GameSession s, CharStore.BladeSongState state, bool refreshRoad=false)
     {
         bool participating = s.Selected != null && state.CharId != 0 && s.Selected.Id == state.CharId;
-        var info = new byte[43];
-        info[0] = (byte)(participating ? 1 : 0);
-        BitConverter.GetBytes((ushort)(participating ? state.ClaimedLevelReward : 0)).CopyTo(info, 1);
-        // V34 uses zero to open the Growth Booster login window, even for Blade Song.
-        info[4] = 1;
-        info[10] = (byte)(state.GuidePreference ? 1 : 0);
+        bool road=participating && Blade2021.Enabled && s.Selected.Level>=100
+            && (refreshRoad || s.Phase=="Town");
+        var info=BladeInfo1589(participating,state.ClaimedLevelReward,state.GuidePreference,
+            road?state.Journal.Points:0,road?Blade2021.RoadCounts(s.Selected):null,road?state.Journal.Experiences:null,road?state.Journal.ExperienceStarted:0);
         await SendAsync(stream, s, 0, 1589, info, "blade-song-info1589");
+#if BLADE_OFFLINE_TRACE
+        if(road)Console.WriteLine("REPLAY1589 "+Convert.ToHexString(info));
+#endif
 
         var missions = new byte[808];
         if (participating)
         {
-            foreach (var row in state.Missions)
+            if(Blade2021.Enabled) Blade2021.Packet(missions,state,s.Selected);
+            else foreach (var row in state.Missions)
             {
                 int at = 8 + row.Id * 8;
                 BitConverter.GetBytes((uint)Math.Max(0, row.Progress)).CopyTo(missions, at);
@@ -92,6 +119,12 @@ public sealed partial class GameServer
             }
         }
         await SendAsync(stream, s, 0, 2085, missions, "blade-song-missions2085");
+        if(participating && Blade2021.Enabled && Activities.Active(Festival.Tiger) && s.Phase=="Town"){
+            var stampState=_store.GetSeason(s.Account);
+            stampState.Reset(DateTimeOffset.UtcNow);
+            Festival.SyncTigerBlade(stampState,state.Journal);
+            await SendAsync(stream,s,0,2152,Packets.TigerPanel(stampState),"blade-tiger2152");
+        }
         _log.Write($"DIAG blade-song publish1589-2085 account={s.Account} char={s.Selected?.Id} participating={participating} first={info[4] == 0} claimedLevel={(participating ? state.ClaimedLevelReward : 0)} guide={state.GuidePreference}");
     }
 
@@ -101,22 +134,21 @@ public sealed partial class GameServer
     {
         if (!CurrentPlayer(s) || PrimaryLevelupActivity(s) != LevelupActivity.BladeSong) return;
         var state = _store.GetBladeSong(s.Account);
-        if (s.Selected.Id == state.CharId && state.CharId != 0)
+        if (!IsBladeSongChar(s.Selected) || state.CharId == 0 || s.Selected.Id != state.CharId) return;
+        if (!BladeSongRestrictions.IsBladeSongChar(s.Selected) && _store.MarkBladeSongChar(s.Selected) is {} marked)
+            ApplyTicketRow(s,marked);
+        RefreshBladeSongProgress(state, s.Selected);
+        if(Blade2021.Enabled) await JournalChapters(stream,s,state);
+        if (state.InfoFirstPending)
         {
-            if (!BladeSongRestrictions.IsBladeSongChar(s.Selected) && _store.MarkBladeSongChar(s.Selected) is {} marked)
-                ApplyTicketRow(s,marked);
-            RefreshBladeSongProgress(state, s.Selected);
-            if (state.InfoFirstPending)
-            {
-                // 首次标志在本次下发里用掉（字节 4=0），发完清掉并存。
-                await SendBladeSongInfoAsync(stream, s, state);
-                state.InfoFirstPending = false;
-                if (!_store.SaveBladeSong(state))
-                    _log.Write($"DIAG blade-song publish-save-failed account={s.Account} char={s.Selected.Id}");
-                return;
-            }
-            _store.SaveBladeSong(state);
+            // 首次标志在本次下发里用掉（字节 4=0），发完清掉并存。
+            await SendBladeSongInfoAsync(stream, s, state);
+            state.InfoFirstPending = false;
+            if (!_store.SaveBladeSong(state))
+                _log.Write($"DIAG blade-song publish-save-failed account={s.Account} char={s.Selected.Id}");
+            return;
         }
+        _store.SaveBladeSong(state);
         await SendBladeSongInfoAsync(stream, s, state);
     }
 
@@ -124,6 +156,7 @@ public sealed partial class GameServer
         DateTimeOffset? clock=null, uint dungeon=0, int raid=0, int cast=0)
     {
         if (row==null || row.Id!=state.CharId || row.AccountId!=state.AccountId || !IsBladeSongChar(row)) return;
+        if(Blade2021.Enabled){UpdateJournal(state,row,dungeon,raid,clock);return;}
         var now=clock??DateTimeOffset.UtcNow;
         var day=CharStore.FatigueDay(now);
         var week=CharStore.DungeonCountsWeek(now);
@@ -170,6 +203,15 @@ public sealed partial class GameServer
         }
     }
 
+    private async Task SendBladeRoadArrivalAsync(Stream stream, GameSession s)
+    {
+        var state=_store.GetBladeSong(s.Account);
+        if(state.CharId!=s.Selected.Id || state.GuidePreference || s.Selected.Level!=100)return;
+        var j=state.Journal;
+        var info=BladeInfo1589(true,state.ClaimedLevelReward,false,j.Points,Blade2021.RoadCounts(s.Selected),j.Experiences,j.ExperienceStarted);
+        await SendAsync(stream,s,0,1589,info,"blade-guide-arrival1589");
+    }
+
     // ---- cmd680/681 应答 ----
     // 成功 45B：U8 1 + U32 活动号 + U32（偏好动作=1 否则 0）
     // + U32 偏好值 + 32B 0。
@@ -202,6 +244,31 @@ public sealed partial class GameServer
         var fields = new uint[body.Length / 4];
         for (int i = 0; i < fields.Length; i++) fields[i] = BitConverter.ToUInt32(body, i * 4);
         return fields;
+    }
+
+    private bool CanSwitchBladeRoom(GameSession s) =>
+        s.Phase=="Town" && s.PartyId==0 && s.DisassemblyShop==null && s.VisitingMachine==null
+        && (s.Town,s.Area) is (38,1) or (132,1) or (133,0) or (133,1)
+        && BladeTownGuideEnabled(s) && BladeTraveller(s) && s.Selected.Level==100;
+
+    private async Task SwitchBladeRoomAsync(Stream stream,GameSession s,bool blade)
+    {
+        s.ChannelEntryAreaPending=false;
+        s.Town=blade?132u:38u; s.Area=1; s.X=450; s.Y=blade?255:234; s.Dir=5;
+        await SendTownAreaAsync(stream,s);
+        _log.Write($"DIAG blade-room char={s.Selected.Id} location={s.Town}/{s.Area}");
+    }
+
+    private async Task BladeRoomCommandAsync(Stream stream,GameSession s,bool blade)
+    {
+        bool ok=CanSwitchBladeRoom(s);
+        await SendAsync(stream,s,1,17,ok?GuildClientPackets.Accepted():GuildClientPackets.Rejected(0),"blade-room17");
+        if(!ok)
+        {
+            await SendAsync(stream,s,0,488,CrystalNotice488("请使用满级活动刃影，在普通频道单人进入赛丽亚房间或无名镇后再试。"),"blade-room488");
+            return;
+        }
+        await SwitchBladeRoomAsync(stream,s,blade);
     }
 
     // ---- cmd681 EVENT_REQUEST ----
@@ -263,6 +330,35 @@ public sealed partial class GameServer
             return;
         }
 
+        // Native experience card 986B50 -> 12AEC20. Accept only the first unfinished
+        // task. A click never credits a clear, grants points or runs claim handlers.
+        if (body.Length == 16 && f[0] == 368 && f[1] == 3 && f[2] < 16 && f[3] == 1)
+        {
+            int step=(int)f[2];
+            var state=_store.GetBladeSong(s.Account);
+            int mask=state.Journal.Experiences;
+            bool valid=s.Phase=="Town" && s.Selected is {Level:100} && s.Selected.Id==state.CharId
+                && BladeTownGuideEnabled(s) && BladeTraveller(s)
+                && (mask & ((2 << step)-1)) == (1 << step)-1;
+            // A completed card is navigation only. Preserve the current task and rewards.
+            bool revisit=step==0 && (mask&1)!=0 && CanSwitchBladeRoom(s);
+            if(valid && state.Journal.ExperienceStarted!=step+1)
+            {
+                state.Journal.ExperienceStarted=step+1;
+                valid=_store.SaveBladeSong(state);
+            }
+            valid |= revisit;
+            await SendBladeSongReplyAsync(stream,s,681,valid,eventId:368);
+            if(valid)
+            {
+                await SendBladeSongInfoAsync(stream,s,state,refreshRoad:true);
+                if(step==0 && s.Town!=132 && CanSwitchBladeRoom(s))
+                    await SwitchBladeRoomAsync(stream,s,true);
+            }
+            _log.Write($"DIAG blade-guide681 step={step} accepted={valid} mask={mask} location={s.Town}/{s.Area}");
+            return;
+        }
+
         if (body.Length == 12 && f[1] == 2 && f[2] <= 1)
         {
             var state = _store.GetBladeSong(s.Account);
@@ -279,9 +375,9 @@ public sealed partial class GameServer
             if (s.Selected != null && s.Selected.Id == state.CharId && state.CharId != 0)
             {
                 RefreshBladeSongProgress(state, s.Selected);
-                _store.SaveBladeSong(state);
+                if(_store.SaveBladeSong(state) && Blade2021.Enabled && s.Phase=="Town")await JournalChapters(stream,s,state);
             }
-            await SendBladeSongInfoAsync(stream, s, state);
+            await SendBladeSongInfoAsync(stream, s, state, refreshRoad:true);
             await SendBladeSongReplyAsync(stream, s, 681, true, eventId: replyEvent);
             return;
         }
@@ -296,21 +392,26 @@ public sealed partial class GameServer
         var f=BladeSongFields(body);
         if (f.Length==0 || f[0] is not (368 or 851 or BladeSongActivityId)) return;
         uint channel=f[0]==368 ? 368u : 851u;
-        if (!BladeSongOpen() || body.Length!=8 || !CurrentPlayer(s) || s.Selected.AccountId!=s.Account)
+        bool road=Blade2021.Enabled && channel==368 && body.Length==12 && f[1]==3 && f[2]<31;
+        if (!BladeSongOpen() || (!road && body.Length!=8) || !CurrentPlayer(s) || s.Selected.AccountId!=s.Account)
         {
             await SendBladeSongReplyAsync(stream,s,680,false,eventId:channel);
+            return;
+        }
+        if(road){
+            await JournalClaim(stream,s,Blade2021.RoadBase+(int)f[2],true);
             return;
         }
         if (channel==368)
         {
             var state=_store.GetBladeSong(s.Account);
             bool ok=false;
-            if (f[1]==1 && state.CharId==s.Selected.Id && IsBladeSongChar(s.Selected))
+            if (f[1]==1 && (!Blade2021.Enabled || state.InitialLevel==1) && state.CharId==s.Selected.Id && IsBladeSongChar(s.Selected))
             {
                 var claimed=BladeSongRestrictions.Parse(s.Selected).Claimed.ToHashSet();
                 foreach(var reward in BladeSongShopCatalog.LevelRewards.OrderBy(r=>r.RequiredLevel))
                 {
-                    // A character registered at cap earns its current milestone only.
+                    // The growth track is exclusive to newly created Blade participants.
                     if (reward.RequiredLevel < state.InitialLevel) continue;
                     if (!reward.Verified || reward.RequiredLevel>s.Selected.Level || reward.RequiredLevel<=state.ClaimedLevelReward) continue;
                     if (!claimed.Contains(reward.ClaimId) &&
@@ -331,6 +432,11 @@ public sealed partial class GameServer
         }
 
         int missionId = f[1] <= int.MaxValue ? (int)f[1] : -1;
+        if(Blade2021.Enabled){
+            if(Blade2021.IsNode(missionId))await SendBladeSongReplyAsync(stream,s,680,false,eventId:channel);
+            else await JournalClaim(stream,s,missionId);
+            return;
+        }
         var mission = BladeSongCatalog.MissionById(missionId);
         if (mission == null)
         {

@@ -7296,6 +7296,7 @@ public sealed partial class GameServer
                 ? _store.DiscardAvatarRows(row0, rows) : null;
             if (changed == null)
             {
+                _log.Write($"DIAG avatar-delete-rejected char={charId} phase={s.Phase} slots={string.Join(",",rows.Select(r=>r.Slot))} items={string.Join(",",rows.Select(r=>r.TemplateId))}");
                 await SendAsync(stream,s,1,18,BuildDeleteItemFail(container),"avatar-delete-rejected");
                 return;
             }
@@ -7426,6 +7427,9 @@ public sealed partial class GameServer
         if (row0 == null || row0.AccountId!=account || personal && row0.StateJson!=s.Selected.StateJson) { await SendAsync(stream, s, 1, op, Packets.Fail(20), "disjoint-nochar"); return; }
         var inv=CharStore.GetInventory(row0);var planned=new List<(uint ItemId,uint Qty)>();
         foreach(ushort slot in slots){var item=inv.FirstOrDefault(i=>i.Slot==slot);if(item.ItemId<=0||item.Count!=1||personal && CharStore.CategoryRange(item.ItemId).Start!=9){await SendAsync(stream,s,1,op,Packets.Fail(20),"disjoint-not-equip");return;}
+         if(Blade2021.Gear(item.ItemId)&&BladeSongOpen()&&BladeSongRestrictions.IsBladeSongChar(row0)){
+             planned.Add((490022512u,1u));continue;
+         }
          planned.AddRange(DisassemblyRewards((uint)item.ItemId,Random.Shared,out bool known));if(!known)_log.Write($"DIAG disjoint-no-table char={charId} item={item.ItemId}");}
         if(personal)planned=planned.GroupBy(x=>x.ItemId).Select(g=>(g.Key,(uint)g.Sum(x=>(long)x.Qty))).ToList();
         var provider=vendor?.Selected;
@@ -7433,6 +7437,15 @@ public sealed partial class GameServer
             await SendAsync(stream,s,1,op,Packets.Fail(20),"shop-closed235");return;
         }
         var committed=_store.CommitDisassembly(row0,slots,planned,personal,provider,guest?visit.Fee:0);if(committed.Row==null){await SendAsync(stream,s,1,op,Packets.Fail(20),"disjoint-transaction-rejected");return;}ApplyTicketRow(s,committed.Row);var rewards=committed.Rewards;
+        if(Blade2021.Enabled && account==s.Account && charId==s.Selected.Id && IsBladeSongChar(s.Selected))
+            await JournalFact(stream,s,b=>{
+                foreach(var gear in inv.Where(e=>slots.Contains((ushort)e.Slot))){
+                    int held=b.Equipment.GetValueOrDefault(gear.ItemId);
+                    if(held<1 && !Blade2021.Gear(gear.ItemId))continue;
+                    if(held<=1)b.Equipment.Remove(gear.ItemId);else b.Equipment[gear.ItemId]=held-1;
+                    Blade2021.Bump(b,20);
+                }
+            });
         if(Activities.Active(Festival.Explore)||Activities.Active(Festival.Tiger)){
             var progress=_store.GetSeason(s.Account);progress.Reset(DateTimeOffset.UtcNow);
             if(Activities.Active(Festival.Explore))Festival.Milestone(progress,"disjoint",slots.Count,1);
@@ -8471,6 +8484,7 @@ public sealed partial class GameServer
         await _auctionLock.WaitAsync();
         CharRow? after = null;
         bool titleBookChanged = false;
+        bool trainingChanged = false;
         var claimed = new List<(ulong MailId, ulong ClaimId)>();
         bool changed = false;
         bool CreditMail(AuctionMail mail)
@@ -8500,7 +8514,7 @@ public sealed partial class GameServer
                     foreach (var it in m.Items)
                     {
                         if (it.Claimed) continue;
-                        var add = ClaimAuctionItem(account, charId, it);
+                        var add = ClaimAuctionItem(account, charId, it, m, m.Items.IndexOf(it));
                         if (add.Row == null)
                         {
                             _log.Write($"DIAG mailbox-extract-no-slot char={charId} mail={m.Id} item={it.ItemId}");
@@ -8510,6 +8524,7 @@ public sealed partial class GameServer
                         after = add.Row;
                         changed = true;
                         titleBookChanged |= add.TitleBookChanged;
+                        trainingChanged |= it.ItemId == GrowthCapsules.TrainingItem;
                         it.Claimed = true;
                     }
                     if (!okAll || !CreditMail(m)) continue;
@@ -8521,7 +8536,7 @@ public sealed partial class GameServer
                 // 按件认领：只领该附件；首个未领附件同时领金币/点券（金币挂第一条摘要）。
                 var item = m.Items[idx];
                 if (item.Claimed || m.Claimed) continue;
-                var addOne = ClaimAuctionItem(account, charId, item);
+                var addOne = ClaimAuctionItem(account, charId, item, m, idx);
                 if (addOne.Row == null)
                 {
                     _log.Write($"DIAG mailbox-extract-no-slot char={charId} mail={m.Id} item={item.ItemId} idx={idx}");
@@ -8529,6 +8544,7 @@ public sealed partial class GameServer
                 }
                 after = addOne.Row;
                 titleBookChanged |= addOne.TitleBookChanged;
+                trainingChanged |= item.ItemId == GrowthCapsules.TrainingItem;
                 bool firstPending = m.Items.FindIndex(x => !x.Claimed) == idx;
                 item.Claimed = true;
                 changed = true;
@@ -8573,6 +8589,7 @@ public sealed partial class GameServer
             await SendItemMain13Async(stream, s);
             await SendJadesAsync(stream,s);
             await SendCompassesAsync(stream,s);
+            if (trainingChanged) await RefreshTrainingBalancesAsync(stream,s);
             if (titleBookChanged) await SendTitleBookAsync(stream, s, "mail-titlebook358");
             _log.Write($"DIAG fix3b-mail-refresh char={charId} claimed={claimed.Count} titlebook={titleBookChanged}");
         }

@@ -1,4 +1,4 @@
-﻿using System;using System.IO;using System.Collections.Generic;using System.Linq;using System.Threading.Tasks;
+using System;using System.IO;using System.Collections.Generic;using System.Linq;using System.Threading.Tasks;
 namespace FreshRoot;
 public sealed partial class GameServer {
  private static byte[] TalismanRow(CharStore.TalismanItem item,bool locked=false){var row=new byte[153];BitConverter.GetBytes((ushort)item.Slot).CopyTo(row,0);BitConverter.GetBytes(item.Item).CopyTo(row,2);BitConverter.GetBytes(CharStore.IsTalisman(item.Item)?999999998u:1u).CopyTo(row,6);if(item.Sockets!=null)item.Sockets.AsSpan(0,Math.Min(item.Sockets.Length,5)).CopyTo(row.AsSpan(114));if(locked)row[96]=1;return row;}
@@ -71,6 +71,10 @@ public sealed partial class GameServer {
    _log.Write($"DIAG talisman-box-reject27 id={s.Selected?.Id} slot={sourceSlot} reason=shape phase={s.Phase} len={body.Length}");
    await SendAsync(stream,s,1,27,Packets.Fail(1),"talisman-box-rejected27");return;
   }
+  var item=CharStore.GetInventory(s.Selected).FirstOrDefault(i=>i.Slot==sourceSlot&&i.Count>0).ItemId;
+  if(GiftCatalog.IsJar(item)){
+   await UseConsumableBoxAsync(stream,s,27,sourceSlot,item);return;
+  }
   var result=_store.OpenGuideTalismanBox(s.Selected,sourceSlot);
   if(result.Row==null){
    long srcItem=0;try{srcItem=CharStore.GetInventory(s.Selected).FirstOrDefault(i=>i.Slot==sourceSlot).ItemId;}catch{}
@@ -100,12 +104,13 @@ public sealed partial class GameServer {
   var res=_store.CompoundRuneOrTalisman(s.Selected,mode,slots.ToArray());
   if(res.Row==null||res.Reward==null){await SendAsync(stream,s,1,1650,Packets.Fail(20),"rune-compound-fail1650");return;}
   ApplyTicketRow(s,res.Row);
+  await SendAsync(stream,s,0,13,TalismanInventory(res.Row),"rune-compound-inv46");
+  await SendAsync(stream,s,0,14,TalismanWorn14All(res.Row),"rune-compound-worn14");
   var ack=new List<byte>{1};
   Wire.PutU16(ack,(ushort)res.Reward.Slot);
   Wire.PutU32(ack,res.Reward.Item);
   ack.Add(res.Upgraded?(byte)1:(byte)0);
   await SendAsync(stream,s,1,1650,ack.ToArray(),"rune-compound-ok1650");
-  await SendAsync(stream,s,0,13,TalismanInventory(res.Row),"rune-compound-inv46");
   _log.Write($"DIAG rune-compound-ok id={s.Selected.Id} mode={mode} in=[{string.Join(",",slots)}] out={res.Reward.Slot}:{res.Reward.Item} upgraded={res.Upgraded}");
  }
  // C2S op1817 (AUTOMATIC_COMPOUND_RUNE, 20 字节): 自动合成符文/护石.
@@ -119,6 +124,8 @@ public sealed partial class GameServer {
   var res=_store.AutomaticCompoundRunes(s.Selected,family,mode,rarity);
   if(res.Row==null||res.Awards.Count==0){await SendAsync(stream,s,1,1817,Packets.Fail(20),"rune-auto-fail1817");return;}
   ApplyTicketRow(s,res.Row);
+  await SendAsync(stream,s,0,13,TalismanInventory(res.Row),"rune-auto-inv46");
+  await SendAsync(stream,s,0,14,TalismanWorn14All(res.Row),"rune-auto-worn14");
   var ack=new List<byte>{1,(byte)Math.Min(res.Awards.Count,255)};
   foreach(var a in res.Awards.Take(255)){
    Wire.PutU16(ack,a.Slot);
@@ -127,48 +134,104 @@ public sealed partial class GameServer {
    ack.Add(0);
   }
   await SendAsync(stream,s,1,1817,ack.ToArray(),"rune-auto-ok1817");
-  await SendAsync(stream,s,0,13,TalismanInventory(res.Row),"rune-auto-inv46");
   _log.Write($"DIAG rune-auto-ok id={s.Selected.Id} family={family} mode={mode} rarity={rarity} awards={res.Awards.Count}");
  }
  // C2S op1651 (EQUIP_RUNE, 8 字节): 镶嵌符文到护石孔位.
- // 线格式: [0..1] U16 bagSlot, [2..3] U16 equipSlot (320..328).
+ // 客户端字段顺序/目标槽存在版本差异：支持 [bagSlot, 320..328]/[320..328, bagSlot]、
+ // [bagSlot, wornSlot(34..36), socketIndex(0..2)]、[bagSlot, socketIndex(0..8)]。
  private async Task HandleEquipRuneAsync(Stream stream,GameSession s,byte[] body){
   if(!CurrentPlayer(s)||s.Phase!="Town"||body.Length<4){await SendAsync(stream,s,1,1651,Packets.Fail(20),"rune-equip-invalid1651");return;}
   bool native=body.Length==8 && BitConverter.ToUInt16(body,0) is >=320 and <=328;
-  ushort bagSlot=BitConverter.ToUInt16(body,native?2:0);
-  ushort targetSlot=BitConverter.ToUInt16(body,native?0:2);
   var bag=CharStore.GetTalismanItems(s.Selected);
+  ushort bagSlot=0;
+  ushort targetSlot=0;
+  if(native){
+   targetSlot=BitConverter.ToUInt16(body,0);
+   bagSlot=BitConverter.ToUInt16(body,2);
+  }else{
+   var vals=new List<ushort>();
+   for(int i=0;i+1<body.Length&&vals.Count<4;i+=2)vals.Add(BitConverter.ToUInt16(body,i));
+   bool hasSrc=false;
+   var candidates=vals.Distinct().Where(v=>bag.Any(b=>b.Slot==v&&CharStore.IsRune(b.Item))).ToArray();
+   // 优先取普通符文栏位 80..319 作为来源，避免目标槽 320..328 已有符文时把目标误当来源。
+   if(candidates.Length>0){bagSlot=candidates.FirstOrDefault(v=>v>=80&&v<320);if(bagSlot==0)bagSlot=candidates[0];hasSrc=true;}
+   if(hasSrc){
+    var rest=vals.Where(v=>v!=bagSlot).ToArray();
+    foreach(ushort v in rest)if(v>=320&&v<=328){targetSlot=v;break;}
+    if(targetSlot==0){
+     int wornSlot=rest.FirstOrDefault(v=>v>=34&&v<=36);
+     if(wornSlot!=0){
+      int sock=rest.FirstOrDefault(v=>v<=2);
+      targetSlot=(ushort)(320+(wornSlot-34)*3+sock);
+     }else{
+      foreach(ushort v in rest)if(v<=8){targetSlot=(ushort)(320+v);break;}
+     }
+    }
+   }
+  }
   var src=bag.FirstOrDefault(b=>b.Slot==bagSlot);
   var locked=CharStore.GetTalismanSortLocks(s.Selected);
+  var worn=CharStore.GetWornTalismans(s.Selected);
+  int targetWornSlot=targetSlot>=320&&targetSlot<=328?34+(targetSlot-320)/3:0;
+  var wornTal=worn.FirstOrDefault(t=>t.Slot==targetWornSlot&&t.Item>0);
+  int socketIndex=targetSlot>=320&&targetSlot<=328?(targetSlot-320)%3:-1;
   if(src==null || locked.Contains(bagSlot) || locked.Contains(targetSlot) || bagSlot is <80 or >=320 || !CharStore.IsRune(src.Item) ||
      (native && BitConverter.ToUInt32(body,4)!=src.Item) ||
-     bag.GroupBy(t=>t.Slot).Any(x=>x.Count()!=1) ||targetSlot<320||targetSlot>328){await SendAsync(stream,s,1,1651,Packets.Fail(23),"rune-equip-fail1651");return;}
+     bag.GroupBy(t=>t.Slot).Any(x=>x.Count()!=1) ||targetSlot<320||targetSlot>328 ||
+     targetWornSlot==0||wornTal==null||wornTal.Sockets==null||socketIndex<0||socketIndex>=wornTal.Sockets.Length){
+   _log.Write($"DIAG rune-equip-invalid1651 id={s.Selected.Id} body={Convert.ToHexString(body)} bagSlot={bagSlot} target={targetSlot}");
+   await SendAsync(stream,s,1,1651,Packets.Fail(23),"rune-equip-fail1651");return;
+  }
   var existing=bag.FirstOrDefault(b=>b.Slot==targetSlot);
   bag.Remove(src);
-  if(existing!=null){bag.Remove(existing);bag.Add(new CharStore.TalismanItem(bagSlot,existing.Item,existing.Sockets));}
+  if(existing!=null&&existing.Slot!=bagSlot){bag.Remove(existing);bag.Add(new CharStore.TalismanItem(bagSlot,existing.Item,existing.Sockets));}
   bag.Add(new CharStore.TalismanItem(targetSlot,src.Item,src.Sockets));
-  var saved=_store.CommitTalismanMove(s.Selected,bag,CharStore.GetWornTalismans(s.Selected));
+  var saved=_store.CommitTalismanMove(s.Selected,bag,worn);
   if(saved==null){await SendAsync(stream,s,1,1651,Packets.Fail(1),"rune-equip-savefail1651");return;}
   ApplyTicketRow(s,saved);
-  var ack=new List<byte>{1};Wire.PutU16(ack,targetSlot);Wire.PutU32(ack,src.Item);
-  await SendAsync(stream,s,1,1651,ack.ToArray(),"rune-equip-ok1651");
+  // 先 N13(list=46) 重建符文/护石背包，再 N14(list=3,34..36) 重建穿戴护石符文关联，客户端处理 ACK1651 时才刷新 UI。
   await SendAsync(stream,s,0,13,TalismanInventory(saved),"rune-equip-inv46");
-  int wornTalismanSlot=34+(targetSlot-320)/3;
-  var wornTal=CharStore.GetWornTalismans(saved).FirstOrDefault(t=>t.Slot==wornTalismanSlot);
-  if(wornTal!=null)await SendAsync(stream,s,0,14,TalismanWorn14(wornTal),"rune-equip-worn14");
-  _log.Write($"DIAG rune-equip-ok id={s.Selected.Id} from={bagSlot} to={targetSlot} item={src.Item}");
+  await SendAsync(stream,s,0,14,TalismanWorn14All(saved),"rune-equip-worn14");
+  var ack=new List<byte>{1};Wire.PutU16(ack,targetSlot);Wire.PutU32(ack,0);
+  await SendAsync(stream,s,1,1651,ack.ToArray(),"rune-equip-ok1651");
+  await RefreshRuneSkillsAsync(stream,s);
+  _log.Write($"DIAG rune-equip-ok id={s.Selected.Id} from={bagSlot} to={targetSlot} item={src.Item} body={Convert.ToHexString(body)}");
+ }
+ private async Task RefreshRuneSkillsAsync(Stream stream,GameSession s){
+  if(s.Selected==null || s.Phase!="Town")return;
+  // List 46 and worn rows omit the actor's skill modifiers. Send the updated socket order before skills.
+  await SendSelfActorAsync(stream,s,TownUserInfo549For(s),"rune-actor2");
+  await RefreshTownSkillsAsync(stream,s);
  }
  private static bool IsTalismanMove(byte srcList,ushort srcSlot,byte dstList,ushort dstSlot){
   // DIAG talisman-move: 穿戴 46 → 3/17，槽位 34–36（dstSlot==65535 为自动穿戴，取第一个空护石栏）；卸下 3/17 → 46，槽位 34–36。
   if(srcList==46&&(dstList==3||dstList==17)&&(dstSlot==ushort.MaxValue||(dstSlot>=34&&dstSlot<=36)))return true;
   if(dstList==46&&(srcList==3||srcList==17)&&srcSlot>=34&&srcSlot<=36)return true;
+  // 46 列表内整理/交换：护石 0..79、符文 80..319（320..328 是已镶嵌孔位，走 1651/1652）。
+  if(srcList==46&&dstList==46&&srcSlot!=dstSlot&&srcSlot<320&&dstSlot<320&&(srcSlot<80)==(dstSlot<80))return true;
   return false;
  }
  private static byte[] TalismanWorn14(CharStore.TalismanItem worn){var data=new List<byte>{3};Wire.PutU16(data,1);data.AddRange(TalismanRow(worn));return data.ToArray();}
- private static byte[] TalismanWorn14Empty(int wornSlot){var data=new List<byte>{3};Wire.PutU16(data,1);var row=new byte[153];BitConverter.GetBytes((ushort)wornSlot).CopyTo(row,0);BitConverter.GetBytes(0xFFFFFFFFu).CopyTo(row,2);BitConverter.GetBytes(0u).CopyTo(row,6);data.AddRange(row);return data.ToArray();}
+ private static byte[] TalismanWorn14Empty(int wornSlot){var data=new List<byte>{3};Wire.PutU16(data,1);data.AddRange(TalismanEmptyRow(wornSlot));return data.ToArray();}
+ private static byte[] TalismanEmptyRow(int wornSlot){var row=new byte[153];BitConverter.GetBytes((ushort)wornSlot).CopyTo(row,0);BitConverter.GetBytes(0xFFFFFFFFu).CopyTo(row,2);BitConverter.GetBytes(0u).CopyTo(row,6);return row;}
+ private static byte[] TalismanWorn14All(CharRow row){var worn=CharStore.GetWornTalismans(row);var data=new List<byte>{3};Wire.PutU16(data,3);for(int slot=34;slot<=36;slot++){var t=worn.FirstOrDefault(x=>x.Slot==slot&&x.Item>0);data.AddRange(t!=null?TalismanRow(t):TalismanEmptyRow(slot));}return data.ToArray();}
  private MoveOutcome MoveTalisman(GameSession s,byte srcList,ushort srcSlot,byte dstList,ushort dstSlot,uint moveCount){
   var selected=s.Selected;
   if(moveCount>1)return MoveFail("talisman move count > 1");
+  if(srcList==46&&dstList==46){
+   var inner=CharStore.GetTalismanItems(selected);
+   var moved=inner.FirstOrDefault(t=>t.Slot==srcSlot);
+   if(moved==null)return MoveFail("talisman bag source empty");
+   var swapped=inner.FirstOrDefault(t=>t.Slot==dstSlot);
+   inner.Remove(moved);
+   if(swapped!=null)inner.Remove(swapped);
+   inner.Add(new CharStore.TalismanItem(dstSlot,moved.Item,moved.Sockets));
+   if(swapped!=null)inner.Add(new CharStore.TalismanItem(srcSlot,swapped.Item,swapped.Sockets));
+   var innerSaved=_store.CommitTalismanMove(selected,inner,CharStore.GetWornTalismans(selected));
+   if(innerSaved==null)return MoveFail("persist failed");
+   _log.Write($"DIAG op19-talisman-inner id={selected.Id} from={srcSlot} to={dstSlot} item={moved.Item} swapped={(swapped!=null?swapped.Item.ToString():"0")}");
+   return new MoveOutcome(Ok:true,"",moved.Item,1u,dstSlot,MainBagChanged:false,WornChanged:false,new List<int>());
+  }
   bool isUnequip=(srcList==3||srcList==17);
   int wornSlot=isUnequip?srcSlot:dstSlot;
   int bagSlot=isUnequip?dstSlot:srcSlot;

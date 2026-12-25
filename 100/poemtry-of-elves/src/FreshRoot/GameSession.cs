@@ -9,6 +9,10 @@ namespace FreshRoot;
 public sealed class GameSession
 {
     internal (int Character,string Stamp)? TowerPage;
+    internal bool StellaEncounter;
+    internal int StellaOwner,StellaViewer,StellaShow=-1;
+    internal uint StellaDungeon;
+    internal DateTimeOffset StellaRun;
     internal int[] CompassBalances;
     internal long NextHorn;
     internal PrivilegePass PrivilegeView;
@@ -124,7 +128,8 @@ public sealed class GameSession
 	// DIAG fix-boss-clear: noti 31 already sent for this dungeon run.
 	public bool SettlementStarted = false;
 
-	public bool SettlementPublished = false;
+	public bool Blade21Settled;
+    public bool SettlementPublished = false;
 	internal SiroccoDraw? RaidDraw;
     internal string? RaidFinalKey;
     internal uint RaidFinalGold;
@@ -154,6 +159,8 @@ public sealed class GameSession
     public long DollExpires;
     public DateTimeOffset DungeonEnteredAt;
     public SeasonRun Season;
+    // 成长活动地下城通关随机掉落结果（SeasonClearAsync 发放，op46 结算 N35 展示同一份）。
+    public List<(uint Item, uint Count)> GrowthClearRewards;
     internal long NextRuneChange;
     public (int Character, DateTimeOffset Until, byte[] Presets)? DestinyEntry;
     public long JewelExpUntil;
@@ -207,8 +214,9 @@ public sealed class GameSession
     public HashSet<int> ThroneVisibleActors = new();
     // Dungeon actor lifetime spans multiple independently loaded rooms.
     public HashSet<int> ThroneInitializedActors = new();
-	public uint SpecialPeerReadyMap, SpecialPeerPublishedMap; public bool PlayerDead; public Dictionary<uint,DungeonGroundDrop> GroundDrops=new(); public int GroundDropCounter; public uint CardEquipment; public bool WisdomLootGranted; public DungeonRewards.WisdomPlan? WisdomRewardPlan; public bool WisdomPillarInitialized; public List<(long Item,long Count)>? WisdomLootPlan; public uint WisdomBossMap; public uint MapId;
+	public uint SpecialPeerReadyMap, SpecialPeerPublishedMap; public bool PlayerDead; public Dictionary<uint,DungeonGroundDrop> GroundDrops=new(); public int GroundDropCounter; public uint CardEquipment; public bool WisdomLootGranted; public bool WatcherPrionDropped; public DungeonRewards.WisdomPlan? WisdomRewardPlan; public bool WisdomPillarInitialized; public List<(long Item,long Count)>? WisdomLootPlan; public uint WisdomBossMap; public uint MapId;
 	public int WisdomBuffShown=-1; // 最近一次已同步给客户端的智慧的引导增益剩余次数（-1=未同步）
+	public int PrionBuffShown=-1; // 最近一次已同步给客户端的普利昂追击药水剩余次数（-1=未同步）
 
 	public int Kills;
 

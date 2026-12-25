@@ -13,7 +13,7 @@ public sealed partial class GameServer {
   await DispatchAsync(stream,s,"tutorial-bootstrap",16,request);
  }
  private async Task CompleteNativeTutorialRoomAsync(Stream stream,GameSession s){
-  if(s.Selected==null||s.DungeonId==7115||!TutorialCatalog.IsTutorial(s.DungeonId)||!TutorialCatalog.IsBoss(s.MapId)||s.Op31Sent)return;
+  if(s.Selected==null||!TutorialCatalog.IsTutorial(s.DungeonId)||!TutorialCatalog.IsBoss(s.MapId)||s.Op31Sent)return;
   var room=TutorialCatalog.Map(s.MapId);if(room==null)return;
   bool allEnemiesDead=room.Enemies.All(a=>s.RoomKills.Contains((uint)a));
   var bossActors=room.Monsters.Where(m=>m.Length>3&&(m[3]==3||m[3]==8)).Select(m=>(uint)m[0]).ToArray();

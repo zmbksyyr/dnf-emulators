@@ -14,14 +14,15 @@ namespace FreshRoot;
 // PVF 不可用且库无缓存时回退旧的嵌入 JSON 快照。
 public static class EquipmentCatalog
 {
-    public const int CacheSchemaVersion = 1;
+    public const int CacheSchemaVersion = 2;
 
     public sealed record Payload(
         Dictionary<int, int[]> Meta,
         Dictionary<long, int[]> Wear,
         Dictionary<long, string> Kinds,
         Dictionary<int, int> Price,
-        Dictionary<int, int[]> Repair);
+        Dictionary<int, int[]> Repair,
+        Dictionary<long, string>? Categories = null);
 
     private static readonly Dictionary<string, int> SlotByKind = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -63,6 +64,13 @@ public static class EquipmentCatalog
     public static Dictionary<int, int> Price => Data.Value.Price;
     public static Dictionary<int, int[]> Repair => Data.Value.Repair;
 
+    // PVF 的 [item category] 含 `clear avatar` 即为克隆装扮（普通/稀有/神器同一规则）。
+    // 只按资源标签判断，不按名称或固定编号；PVF 不可用（嵌入兜底快照无该列）时返回 false，
+    // 克隆外观功能随之关闭，其它装备数据不受影响。
+    public static bool IsCloneAvatar(long id) =>
+        Data.Value.Categories is { } map && map.TryGetValue(id, out var category) &&
+        category.Contains("clear avatar", StringComparison.OrdinalIgnoreCase);
+
     public static string BuildReport => string.IsNullOrEmpty(_lastBuildReport) ? "pvf unavailable" : _lastBuildReport;
 
     public static string Warmup()
@@ -87,6 +95,7 @@ public static class EquipmentCatalog
         public bool HasDur, HasValue, HasPrice;
         public string Kind = "";
         public string ImportPath = "";
+        public string Category = "";
     }
 
     private static Payload? BuildFromPvf()
@@ -113,6 +122,7 @@ public static class EquipmentCatalog
         var wear = new Dictionary<long, int[]>(82000);
         var price = new Dictionary<int, int>(70000);
         var repair = new Dictionary<int, int[]>(60000);
+        var clones = new Dictionary<long, string>(256);
         var importSlotCache = new ConcurrentDictionary<string, int>(StringComparer.OrdinalIgnoreCase);
 
         foreach (var row in rows)
@@ -120,6 +130,8 @@ public static class EquipmentCatalog
             if (row == null) continue;
             meta[row.Id] = new[] { row.Rarity, row.MinLv, row.Dur };
             if (row.Kind.Length > 0) kinds[row.Id] = row.Kind;
+            // 只保留克隆装扮的类别，避免把全部道具类别都塞进缓存。
+            if (row.Category.Contains("clear avatar", StringComparison.OrdinalIgnoreCase)) clones[row.Id] = row.Category;
             int slot = -1;
             if (row.Kind.Length > 0)
             {
@@ -141,8 +153,8 @@ public static class EquipmentCatalog
         }
 
         foreach (var kv in CustomAvatarKinds) kinds.TryAdd(kv.Key, kv.Value);
-        _lastBuildReport = $"items={meta.Count} wear={wear.Count} kinds={kinds.Count} price={price.Count} repair={repair.Count}";
-        return new Payload(meta, wear, kinds, price, repair);
+        _lastBuildReport = $"items={meta.Count} wear={wear.Count} kinds={kinds.Count} price={price.Count} repair={repair.Count} clones={clones.Count}";
+        return new Payload(meta, wear, kinds, price, repair, clones);
     }
 
     private static int ResolveImportedSlot(string importPath, ConcurrentDictionary<string, int> cache, int depth)
@@ -210,7 +222,7 @@ public static class EquipmentCatalog
             string tag = line.Substring(1, close - 1).Trim().ToLowerInvariant();
             if (tag != "rarity" && tag != "minimum level" && tag != "durability" && tag != "price"
                 && tag != "value" && tag != "repair price" && tag != "grade"
-                && tag != "equipment type" && tag != "import script") continue;
+                && tag != "equipment type" && tag != "item category" && tag != "import script") continue;
             if (!seen.Add(tag)) continue;
             string value = NextValue(lines, i);
             switch (tag)
@@ -223,6 +235,7 @@ public static class EquipmentCatalog
                 case "repair price": row.RepairPrice = FirstInt(value, 0); break;
                 case "grade": row.Grade = FirstInt(value, 0); break;
                 case "equipment type": row.Kind = Backtick(value); break;
+                case "item category": row.Category = Backtick(value); break;
                 case "import script":
                     string p = Backtick(value);
                     if (p.Length > 0)
@@ -283,6 +296,6 @@ public static class EquipmentCatalog
         var price = ReadGz<Dictionary<int, int>>(asm, "equipment-price.json.gz");
         using var repRaw = asm.GetManifestResourceStream("FreshRoot.equipment-repair.json")!;
         var repair = JsonSerializer.Deserialize<Dictionary<int, int[]>>(repRaw)!;
-        return new Payload(meta, wear, kinds, price, repair);
+        return new Payload(meta, wear, kinds, price, repair, new Dictionary<long, string>());
     }
 }

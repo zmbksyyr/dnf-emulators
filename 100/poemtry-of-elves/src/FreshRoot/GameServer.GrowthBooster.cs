@@ -73,8 +73,85 @@ public sealed partial class GameServer
         info[10] = (byte)(state.SupportMode == 1 ? 1 : 0);
         await SendAsync(stream, s, 0, 1589, info, "growth-booster-info1589");
         var missions = new byte[808];
+        if (participating)
+        {
+            foreach (var row in state.Missions)
+            {
+                int at = 8 + row.Id * 8;
+                BitConverter.GetBytes((uint)Math.Max(0, row.Progress)).CopyTo(missions, at);
+                missions[at + 4] = (byte)(row.Claimed ? 1 : 0);
+            }
+        }
         await SendAsync(stream, s, 0, 2085, missions, "growth-booster-missions2085");
         _log.Write($"DIAG growth-booster publish1589-2085 account={s.Account} char={s.Selected?.Id} participating={participating} first={info[4] == 0} mode={state.SupportMode} claimedLevel={(participating ? state.ClaimedLevelReward : 0)}");
+    }
+
+    // 活动 851 训练任务进度（任务目录与刃影之歌共用 songofbladespeceventscript.evt）：
+    // 每日/周常按 FatigueDay/DungeonCountsWeek 重置，其余按角色状态派生；聚合作务在子任务之后重算。
+    internal static void RefreshGrowthBoosterProgress(CharStore.GrowthBoosterState state, CharRow row,
+        DateTimeOffset? clock = null, uint dungeon = 0, int raid = 0, int cast = 0)
+    {
+        if (row == null || row.Id != state.CharId || row.AccountId != state.AccountId) return;
+        var now = clock ?? DateTimeOffset.UtcNow;
+        var day = CharStore.FatigueDay(now);
+        var week = CharStore.DungeonCountsWeek(now);
+        int stage = CharStore.GetGrowType(row) >> 4;
+        var completed = CharStore.GetCompletedQuests(row).ToHashSet();
+        foreach (var mission in BladeSongCatalog.Missions)
+        {
+            var stored = state.Mission(mission.Id);
+            if ((mission.ResetType == 1 && state.Day.Length != 0 && state.Day != day) ||
+                (mission.ResetType == 2 && state.Week.Length != 0 && state.Week != week))
+            {
+                stored.Claimed = false;
+                stored.Progress = 0;
+            }
+            int derived = mission.Type switch
+            {
+                "daily login" => 1,
+                "character levelup" => row.Level,
+                "character awakening" when mission.Conditions.Length > 0 && stage >= mission.Conditions[0] => 1,
+                "clear quest" when mission.Conditions.Any(c => completed.Contains((uint)c)) => 1,
+                "equip item" when mission.Conditions.Length > 0 && CharStore.GetEquipment(row).Any(i => i.EquipSlot == mission.Conditions[0] && i.ItemId > 0) => 1,
+                "set switching skill" when CharStore.ProjectSkillSwitch(row).Skill > 0 => 1,
+                "use awakening skill" when mission.Conditions.Length > 0 && cast != 0 && SkillBranches.AwakeningStage(row.Job, cast) == mission.Conditions[0] => 1,
+                "dungeon clear" when dungeon != 0 && mission.Conditions.Contains((int)dungeon) => stored.Progress + 1,
+                "clear proper dungeon" when Packets.SeasonRecommended(row, dungeon) => stored.Progress + 1,
+                "clear raid" when raid != 0 && mission.Conditions.Contains(raid) => stored.Progress + 1,
+                _ => stored.Progress,
+            };
+            stored.Progress = Math.Clamp(Math.Max(stored.Progress, derived), 0, mission.Target);
+        }
+        state.Day = day;
+        state.Week = week;
+        foreach (var mission in BladeSongCatalog.Missions.Where(m => m.Type == "clear mission"))
+        {
+            var stored = state.Mission(mission.Id);
+            int derived = mission.Conditions.Count(id =>
+            {
+                var sub = BladeSongCatalog.MissionById(id);
+                return sub != null && state.Mission(id).Progress >= sub.Target;
+            });
+            if (derived > stored.Progress) stored.Progress = derived;
+        }
+    }
+
+    private async Task GrowthBoosterFactAsync(Stream stream, GameSession s, uint dungeon = 0, int raid = 0, int cast = 0)
+    {
+        if (s.Selected == null || !CurrentPlayer(s) || !GrowthBoosterOpen() ||
+            PrimaryLevelupActivity(s) != LevelupActivity.GrowthBooster) return;
+        for (int retry = 0; retry < 2; retry++)
+        {
+            var state = _store.GetGrowthBooster(s.Account);
+            if (state.CharId == 0 || state.CharId != s.Selected.Id) return;
+            var before = state.Missions.Select(r => (r.Progress, r.Claimed)).ToArray();
+            RefreshGrowthBoosterProgress(state, s.Selected, dungeon: dungeon, raid: raid, cast: cast);
+            if (before.SequenceEqual(state.Missions.Select(r => (r.Progress, r.Claimed)))) return;
+            if (!_store.SaveGrowthBooster(state)) continue;
+            await SendGrowthBoosterInfoAsync(stream, s, state);
+            return;
+        }
+        _log.Write($"DIAG growth-booster progress conflict char={s.Selected.Id} dungeon={dungeon} raid={raid}");
     }
 
     private async Task PublishGrowthBoosterAsync(Stream stream, GameSession s)
@@ -82,7 +159,8 @@ public sealed partial class GameServer
         if (!CurrentPlayer(s) || PrimaryLevelupActivity(s) != LevelupActivity.GrowthBooster) return;
         var state = _store.GetGrowthBooster(s.Account);
         bool participating = s.Selected != null && state.CharId != 0 && s.Selected.Id == state.CharId;
-        if (participating && !state.FirstLoginRewardSent)
+        if (!participating) return;
+        if (!state.FirstLoginRewardSent)
         {
             await _growthBoosterClaimGate.WaitAsync();
             try
@@ -109,6 +187,13 @@ public sealed partial class GameServer
                 }
             }
             finally { _growthBoosterClaimGate.Release(); }
+        }
+        if (state.CharId != 0 && s.Selected != null && s.Selected.Id == state.CharId)
+        {
+            var before = state.Missions.Select(r => (r.Progress, r.Claimed)).ToArray();
+            RefreshGrowthBoosterProgress(state, s.Selected);
+            if (!before.SequenceEqual(state.Missions.Select(r => (r.Progress, r.Claimed))))
+                _store.SaveGrowthBooster(state);
         }
         await SendGrowthBoosterInfoAsync(stream, s, state);
         if (state.InfoFirstPending)
@@ -145,17 +230,18 @@ public sealed partial class GameServer
     private async Task<bool> TryHandleGrowthBoosterRewardAsync(Stream stream, GameSession s, byte[] body)
     {
         var f = BladeSongFields(body);
-        if (f.Length == 0 || f[0] != GrowthBoosterActivityId || PrimaryLevelupActivity(s) == LevelupActivity.BladeSong) return false;
+        if (f.Length == 0 || (f[0] != 368u && f[0] != 851u) || PrimaryLevelupActivity(s) == LevelupActivity.BladeSong) return false;
+        uint replyEvent = f[0] == 368u ? 368u : 851u;
         _log.Write($"DIAG growth-booster cmd680 account={s.Account ?? "-"} phase={s.Phase} len={body.Length} fields=[{string.Join(",", f)}] hex={Convert.ToHexString(body)}");
         if (!GrowthBoosterOpen())
         {
             _log.Write($"DIAG growth-booster cmd680-closed account={s.Account ?? "-"} phase={s.Phase}");
-            await SendBladeSongReplyAsync(stream, s, 680, false, eventId: GrowthBoosterActivityId);
+            await SendBladeSongReplyAsync(stream, s, 680, false, eventId: replyEvent);
             return true;
         }
-        if (body.Length != 8 || !CurrentPlayer(s) || string.IsNullOrEmpty(s.Account) || f[1] != 1)
+        if (body.Length != 8 || !CurrentPlayer(s) || string.IsNullOrEmpty(s.Account) || (f[0] == 368u && f[1] != 1))
         {
-            await SendBladeSongReplyAsync(stream, s, 680, false, eventId: GrowthBoosterActivityId);
+            await SendBladeSongReplyAsync(stream, s, 680, false, eventId: replyEvent);
             return true;
         }
 
@@ -164,17 +250,52 @@ public sealed partial class GameServer
         {
             var state = _store.GetGrowthBooster(s.Account);
             bool participating = state.CharId != 0 && s.Selected != null && s.Selected.Id == state.CharId;
+            if (replyEvent == 851u)
+            {
+                int missionId = f[1] <= int.MaxValue ? (int)f[1] : -1;
+                var mission = BladeSongCatalog.MissionById(missionId);
+                if (mission == null)
+                {
+                    await SendBladeSongReplyAsync(stream, s, 680, false, eventId: replyEvent);
+                    return true;
+                }
+                if (participating) RefreshGrowthBoosterProgress(state, s.Selected!);
+                var row = state.Mission(missionId);
+                bool prerequisiteOk = mission.EnableMissionReward < 0
+                    || (BladeSongCatalog.MissionById(mission.EnableMissionReward) is { } pre && state.Mission(pre.Id).Claimed);
+                bool ok = participating && !row.Claimed && row.Progress >= mission.Target
+                    && mission.RewardItem > 0 && mission.RewardCount > 0 && prerequisiteOk;
+                _log.Write($"DIAG growth-booster claim-mission account={s.Account} char={s.Selected?.Id} mission={missionId} participating={participating} progress={row.Progress}/{mission.Target} claimed={row.Claimed} prerequisite={mission.EnableMissionReward}/{prerequisiteOk} item={mission.RewardItem}x{mission.RewardCount} ok={ok}");
+                if (!ok)
+                {
+                    if (participating) _store.SaveGrowthBooster(state);
+                    await SendBladeSongReplyAsync(stream, s, 680, false, eventId: replyEvent);
+                    return true;
+                }
+                string period = mission.ResetType switch { 1 => state.Day, 2 => state.Week, _ => "" };
+                string title = $"升级加速作战任务奖励（任务{missionId}）{period}";
+                string bodyText = $"恭喜完成升级加速作战任务「{(string.IsNullOrEmpty(mission.Text) ? missionId.ToString() : mission.Text)}」，奖励已通过邮件发放，请在邮箱领取。";
+                await GrantGrowthBoosterMailAsync(s, s.Selected!.Id, title, bodyText, mission.RewardItem, mission.RewardCount);
+                row.Claimed = true;
+                bool saved = _store.SaveGrowthBooster(state);
+                if (!saved) _log.Write($"DIAG growth-booster claim-mark-failed account={s.Account} char={s.Selected.Id} mission={missionId}");
+                await AlarmMailboxAsync(s.Selected.Id);
+                await SendGrowthBoosterInfoAsync(stream, s, saved ? state : _store.GetGrowthBooster(s.Account));
+                await SendBladeSongReplyAsync(stream, s, 680, saved, eventId: replyEvent);
+                return true;
+            }
+
             int charLevel = s.Selected?.Level ?? 0;
             var eligible = GrowthBoosterCatalog.Current.LevelRewards
                 .Where(r => r.Level > state.ClaimedLevelReward && r.Level <= charLevel && r.Item > 0 && r.Count > 0)
                 .OrderBy(r => r.Level)
                 .ToArray();
-            bool ok = participating && eligible.Length > 0;
+            bool levelOk = participating && eligible.Length > 0;
             var reward = eligible.LastOrDefault();
-            _log.Write($"DIAG growth-booster claim-level account={s.Account} char={s.Selected?.Id} level={charLevel} participating={participating} claimed={state.ClaimedLevelReward} eligible={eligible.Length} upto={(reward == null ? -1 : reward.Level)} ok={ok}");
-            if (!ok)
+            _log.Write($"DIAG growth-booster claim-level account={s.Account} char={s.Selected?.Id} level={charLevel} participating={participating} claimed={state.ClaimedLevelReward} eligible={eligible.Length} upto={(reward == null ? -1 : reward.Level)} ok={levelOk}");
+            if (!levelOk)
             {
-                await SendBladeSongReplyAsync(stream, s, 680, false, eventId: GrowthBoosterActivityId);
+                await SendBladeSongReplyAsync(stream, s, 680, false, eventId: replyEvent);
                 return true;
             }
 
@@ -185,11 +306,12 @@ public sealed partial class GameServer
                 await GrantGrowthBoosterMailAsync(s, s.Selected!.Id, title, bodyText, item.Item, item.Count);
             }
             state.ClaimedLevelReward = reward!.Level;
+            if (participating) RefreshGrowthBoosterProgress(state, s.Selected!);
             if (!_store.SaveGrowthBooster(state))
                 _log.Write($"DIAG growth-booster claim-mark-failed account={s.Account} char={s.Selected.Id} level={reward.Level}");
             await AlarmMailboxAsync(s.Selected.Id);
             await SendGrowthBoosterInfoAsync(stream, s, state);
-            await SendBladeSongReplyAsync(stream, s, 680, true, eventId: GrowthBoosterActivityId);
+            await SendBladeSongReplyAsync(stream, s, 680, true, eventId: replyEvent);
             return true;
         }
         finally { _growthBoosterClaimGate.Release(); }
@@ -200,23 +322,24 @@ public sealed partial class GameServer
     private async Task<bool> TryHandleGrowthBoosterRequestAsync(Stream stream, GameSession s, byte[] body)
     {
         var f = BladeSongFields(body);
-        if (f.Length == 0 || f[0] != GrowthBoosterActivityId || PrimaryLevelupActivity(s) == LevelupActivity.BladeSong) return false;
+        if (f.Length == 0 || (f[0] != 368u && f[0] != 851u) || PrimaryLevelupActivity(s) == LevelupActivity.BladeSong) return false;
+        uint replyEvent = f[0] == 368u ? 368u : 851u;
         if (s.Authed && !string.IsNullOrEmpty(s.Account) && body.Length==16 && f[1]==1 && f[3]==0 && BladeSongOpen() && f[2]<s.Roster.Count
             && IsBladeSongChar(s.Roster[(int)f[2]]) && _store.GetGrowthBooster(s.Account).CharId==0) return false;
         _log.Write($"DIAG growth-booster cmd681 account={s.Account ?? "-"} phase={s.Phase} len={body.Length} fields=[{string.Join(",", f)}] hex={Convert.ToHexString(body)}");
         if (!GrowthBoosterOpen())
         {
             _log.Write($"DIAG growth-booster closed account={s.Account ?? "-"} phase={s.Phase}");
-            await SendBladeSongReplyAsync(stream, s, 681, false, eventId: GrowthBoosterActivityId);
+            await SendBladeSongReplyAsync(stream, s, 681, false, eventId: replyEvent);
             return true;
         }
         if (!s.Authed || string.IsNullOrEmpty(s.Account))
         {
-            await SendBladeSongReplyAsync(stream, s, 681, false, eventId: GrowthBoosterActivityId);
+            await SendBladeSongReplyAsync(stream, s, 681, false, eventId: replyEvent);
             return true;
         }
 
-        if (body.Length == 16 && f[1] == 1 && f[3] == 0)
+        if (f[0] == 368u && body.Length == 16 && f[1] == 1 && f[3] == 0)
         {
             // 指定活动角色：每账号 1 个；已有指定只允许重复指定同一角色（幂等）。
             if (s.Roster.Count == 0) s.Roster = _store.ListCharacters(s.Account);
@@ -242,7 +365,7 @@ public sealed partial class GameServer
             _log.Write($"DIAG growth-booster register account={s.Account} raw={raw} index={index} char={target?.Id} level={target?.Level} existing={state.CharId} ok={ok}");
             if (ok)
                 await SendAsync(stream, s, 0, 1588, GrowthBoosterRosterBody(s), "growth-booster-register1588");
-            await SendBladeSongReplyAsync(stream, s, 681, ok, eventId: GrowthBoosterActivityId);
+            await SendBladeSongReplyAsync(stream, s, 681, ok, eventId: replyEvent);
             return true;
         }
 
@@ -253,20 +376,27 @@ public sealed partial class GameServer
             state.SupportMode = (int)f[2];
             bool ok = _store.SaveGrowthBooster(state);
             _log.Write($"DIAG growth-booster mode account={s.Account} value={f[2]} ok={ok}");
-            await SendBladeSongReplyAsync(stream, s, 681, ok, preferenceAction: true, preferenceValue: f[2], eventId: GrowthBoosterActivityId);
+            await SendBladeSongReplyAsync(stream, s, 681, ok, preferenceAction: true, preferenceValue: f[2], eventId: replyEvent);
             return true;
         }
 
         if (body.Length == 12 && f[1] == 0 && f[2] == 16)
         {
             var state = _store.GetGrowthBooster(s.Account);
+            if (state.CharId != 0 && s.Selected != null && s.Selected.Id == state.CharId)
+            {
+                var before = state.Missions.Select(r => (r.Progress, r.Claimed)).ToArray();
+                RefreshGrowthBoosterProgress(state, s.Selected);
+                if (!before.SequenceEqual(state.Missions.Select(r => (r.Progress, r.Claimed))))
+                    _store.SaveGrowthBooster(state);
+            }
             await SendGrowthBoosterInfoAsync(stream, s, state);
-            await SendBladeSongReplyAsync(stream, s, 681, true, eventId: GrowthBoosterActivityId);
+            await SendBladeSongReplyAsync(stream, s, 681, true, eventId: replyEvent);
             return true;
         }
 
         _log.Write($"DIAG growth-booster cmd681-unmatched account={s.Account} len={body.Length} fields=[{string.Join(",", f)}]");
-        await SendBladeSongReplyAsync(stream, s, 681, false, eventId: GrowthBoosterActivityId);
+        await SendBladeSongReplyAsync(stream, s, 681, false, eventId: replyEvent);
         return true;
     }
 }

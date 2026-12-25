@@ -146,7 +146,7 @@ public sealed partial class CharStore
             int internalSlot = InternalSlotForActorSlot(target);
             var eq = GetEquipment(expected).FirstOrDefault(e => e.EquipSlot == internalSlot);
             if (eq.ItemId <= 0) { reason = $"worn slot actor={target} (internal={internalSlot}) empty"; return null; }
-            if (WornSlotForEquipment(eq.ItemId) != internalSlot)
+            if (internalSlot == OffHandSlot ? target != 24 || !CanUseOffHand(expected, eq.ItemId) : WornSlotForEquipment(eq.ItemId) != internalSlot)
             { reason = $"worn item {eq.ItemId} at internal={internalSlot} does not match actor slot {target}"; return null; }
             targetItem = eq.ItemId;
             key = 65536 + internalSlot;

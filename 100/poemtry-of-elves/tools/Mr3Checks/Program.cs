@@ -90,6 +90,15 @@ foreach(var box in new[]{490016720,490021603})
 // 490711078 是赛丽亚商店商品（[need material] 490708133x1 是购买价），开盒不再二次扣材料。
 Check(Open(490711078).Rewards.Count>0,"shop gift opens without charging need material again");
 Check(Open(490711078,false,2).Inventory.Single(i=>i.ItemId==490708133).Count==2,"shop gift keeps owned material on open");
+// 梦想白金徽章礼盒 490710903 是森中仙灵商店商品（[need material] 490710872×8 是兑换价），开盒不得二次要求/扣除世界树果实。
+Check(NpcShopCatalog.Current.IsShopGood(490710903),"dream emblem box is shop good");
+{
+    var box=Row(3,0) with{StateJson=JsonSerializer.Serialize(new{inventory=new List<long[]>{new long[]{200,490710903,1},new long[]{201,490710872,2}}})};
+    byte[] req=[0xC8,0,1,0,0,0,6,1,..BitConverter.GetBytes(10095355u),0,0];
+    var dream=GiftCatalog.Build(box,req,511,0);
+    Check(dream.Rewards.Count==1 && dream.Rewards[0].Item==10095355,"dream emblem box opens without material");
+    Check(dream.Inventory.Single(x=>x.ItemId==490710872).Count==2,"dream emblem box keeps world tree fruit");
+}
 foreach(var (box,cost,output) in new[]{(490711078,490708133,490711013),(490711079,490708134,490711014),(490711080,490708135,490711015)})
 {
     var buyer=store.FindCharacter(2)!;

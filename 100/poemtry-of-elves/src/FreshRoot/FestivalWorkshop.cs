@@ -52,7 +52,7 @@ public sealed partial class CharStore
             if(!st.Take("d/fest/free",10))return null;
         }
         else if(id!=400002063 || (!inv.Any(i=>i.ItemId==490023771 && i.Count>0)
-            && !BladeSongConsume(inv,10312874,27,new())))return null;
+            && !ConsumeWisdomStones(inv,27)))return null;
         return SaveSeason(row,st,inv);
     }
 

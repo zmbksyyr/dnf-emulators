@@ -175,3 +175,15 @@ Console.WriteLine("PASS female second set 1786 summon/transform/revert/dismiss")
     Console.WriteLine("PASS swap, reload, actor packets and clear "+target);
     }
 }
+
+{
+    // 克隆装扮识别只看 PVF 的 [item category] 是否含 clear avatar token，不按名称或固定编号。
+    var staticFlags=System.Reflection.BindingFlags.Static|System.Reflection.BindingFlags.NonPublic;
+    var parse=typeof(EquipmentCatalog).GetMethod("ParseRow",staticFlags)!;
+    object Row(string text)=>parse.Invoke(null,new object[]{123456,text})!;
+    string Category(object row)=>row.GetType().GetField("Category")!.GetValue(row) as string ?? "";
+    Check(Category(Row("[equipment type]\n`[coat avatar]` 0\n[item category]\n`clear avatar`\n[/item category]\n"))=="clear avatar","clone category parsed");
+    Check(Category(Row("[equipment type]\n`[coat avatar]` 0\n[item category]\n`avatar`\n[/item category]\n"))=="avatar","normal category parsed");
+    Check(Category(Row("[equipment type]\n`[coat avatar]` 0\n"))=="","missing category stays empty");
+    Console.WriteLine("PASS clone avatar category parsing");
+}

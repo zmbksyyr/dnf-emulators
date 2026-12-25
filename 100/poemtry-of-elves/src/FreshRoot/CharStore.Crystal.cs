@@ -59,6 +59,26 @@ public sealed partial class CharStore
         return CommitCharacterState(expected, WithInventory(expected.StateJson, inv));
     }
 
+    // 技能可学习等级：拥有有效达人契约（type 27）时角色等级 +5，与 C29 学习校验一致。
+    public int SkillLearningLevel(CharRow row, long nowUnix)
+    {
+        if (row == null) return 0;
+        return row.Level + (PremiumExpirations(row.AccountId).TryGetValue(PremiumContracts.SkillMasterType, out long deadline) && deadline > nowUnix ? 5 : 0);
+    }
+
+    // 任务折扣已生效的二觉主动技能由服务器自动补足到当前可学习最高等级（含达人契约 +5），
+    // 客户端技能窗口不会手动加点这些零费技能；旧存档只补级不扣 SP、不降已学等级。
+    public CharRow? RestoreAutomaticAwakening(CharRow expected, long nowUnix)
+    {
+        if (expected == null) return null;
+        int learningLevel = SkillLearningLevel(expected, nowUnix);
+        if (!AwakeningFreeSkills.Floors(expected, learningLevel).Any()) return expected;
+        var stored = GetStoredSkills(expected);
+        var skills = AwakeningFreeSkills.Apply(expected, new Dictionary<int, (int Level, int Slot)>(stored), learningLevel);
+        if (skills.All(kv => stored.TryGetValue(kv.Key, out var old) && old.Level >= kv.Value.Level)) return expected;
+        return CommitCharacterState(expected, WithSkillsAndSpSpent(expected.StateJson, skills, GetSpSpent(expected)));
+    }
+
     // 达人契约（type 27）过期回收：把超出无契约等级上限（及前置被降后不成立的）技能等级压回，
     // 按各 rank 实际 SP 花费（含任务 6413 折扣）退回 sp_spent；TP 技能不存花费，AvailableTp 自动恢复。
     // 对应 110 LocalSkillMasterRules.Expire（登录时处理）。

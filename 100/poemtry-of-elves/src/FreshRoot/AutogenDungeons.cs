@@ -69,7 +69,7 @@ public static class AutogenDungeons
 
     private static Lazy<BuiltData> Data = new(Build, true);
     private static string _lastBuildReport = "";
-    public const int CacheSchemaVersion = 1;
+    public const int CacheSchemaVersion = 2;
 
     public static string BuildReport => Data.Value.Report;
     public static string Warmup() => Data.Value.Report;
@@ -130,7 +130,12 @@ public static class AutogenDungeons
     {
         CachePayload? payload = PvfModuleCache.LoadOrBuild<CachePayload>("dungeon-autogen", CacheSchemaVersion, BuildFromPvf);
         if (payload == null)
-            return new BuiltData { Report = string.IsNullOrEmpty(_lastBuildReport) ? "pvf unavailable" : _lastBuildReport };
+        {
+            // Only quest destinations absent from the packaged room tables.
+            using var raw=typeof(AutogenDungeons).Assembly.GetManifestResourceStream("FreshRoot.quest-dungeons.json.gz")!;
+            using var gz=new System.IO.Compression.GZipStream(raw,System.IO.Compression.CompressionMode.Decompress);
+            payload=System.Text.Json.JsonSerializer.Deserialize<CachePayload>(gz)!;
+        }
         return Rehydrate(payload);
     }
 
@@ -211,6 +216,11 @@ public static class AutogenDungeons
                     mz.StartMap = Nums(Section(block, "start map"));
                     mz.BossMap = Nums(Section(block, "boss map"));
                     string specText = Section(block, "map specification");
+                    // Forgotten Land defines the witch manor in a second block of
+                    // the same maze. Its rooms use separate grid positions.
+                    if(id==4000)
+                        specText=string.Join(" ",Regex.Matches(block,@"(?is)\[map specification\](.*?)\[/map specification\]")
+                            .Select(match=>match.Groups[1].Value));
                     var tags = Regex.Matches(specText, "`(map|boss)`");
                     for (int ti = 0; ti < tags.Count; ti++)
                     {

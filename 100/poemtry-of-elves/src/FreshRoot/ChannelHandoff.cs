@@ -105,6 +105,48 @@ public sealed class ChannelHandoff
 		}
 	}
 
+	public bool TryTakeByRemoteIp(string remoteIp, out string account, out string mac)
+	{
+		lock (_gate)
+		{
+			account = "";
+			mac = "";
+			string ip = IpOf(remoteIp);
+			if (ip.Length == 0)
+			{
+				return false;
+			}
+			DateTimeOffset now = DateTimeOffset.UtcNow;
+			foreach (string key in new List<string>(_tickets.Keys))
+			{
+				List<(string Account, string RemoteIp, DateTimeOffset Expires)> value = _tickets[key];
+				value.RemoveAll(((string Account, string RemoteIp, DateTimeOffset Expires) p) => p.Expires <= now);
+				if (value.Count == 0)
+				{
+					_tickets.Remove(key);
+					continue;
+				}
+				for (int i = 0; i < value.Count; i++)
+				{
+					(string Account, string RemoteIp, DateTimeOffset Expires) ticket = value[i];
+					if (!string.IsNullOrEmpty(ticket.RemoteIp) && !string.Equals(ticket.RemoteIp, ip, StringComparison.Ordinal))
+					{
+						continue;
+					}
+					value.RemoveAt(i);
+					if (value.Count == 0)
+					{
+						_tickets.Remove(key);
+					}
+					account = ticket.Account;
+					mac = key;
+					return true;
+				}
+			}
+			return false;
+		}
+	}
+
 	private void Prune(DateTimeOffset now)
 	{
 		foreach (string item in new List<string>(_tickets.Keys))

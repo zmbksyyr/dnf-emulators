@@ -56,17 +56,23 @@ public sealed partial class GameServer {
  // C707 商店限购次数查询：打开 NPC 商店/重选角色后客户端查询，回 4 张限购表（0/1角色 2/3账号）。
  private async Task HandleShopPurchaseCountAsync(Stream stream,GameSession s,byte[] body){
   if(s.Selected==null||body.Length is not (4 or 8)||(body.Length==8&&BitConverter.ToUInt32(body,4)!=0)){await SendAsync(stream,s,1,707,new byte[]{0,0,0},"shop-count-bad707");return;}
-  uint npc=BitConverter.ToUInt32(body,0);var counts=_store.GetNpcShopPurchaseCounts(s.Selected,npc,DateTimeOffset.UtcNow);
+  uint npc=BitConverter.ToUInt32(body,0);if(npc is 100000827 or 100000390)await StellaBuff(stream,s,true);var now=DateTimeOffset.UtcNow;
+  var counts=_store.GetShopPurchaseCounts(s.Selected,npc,now);
   await SendAsync(stream,s,1,707,Packets.ShopPurchaseCounts707(counts),"shop-count-ok707");
   _log.Write($"DIAG shop-count707 char={s.Selected.Id} npc={npc} rows=[{string.Join(",",counts.Select(c=>$"{c.Group}:{c.Product}={c.Purchased}"))}]");
  }
- private Task SendShopUsageAsync(Stream stream,GameSession s,uint shop) =>
-    SendAsync(stream,s,1,707,_store.MiangPurchaseCounts(s.Selected,DateTimeOffset.UtcNow),$"shop-usage707 shop={shop}");
- private async Task HandleDaphneBuyAsync(Stream stream,GameSession s,byte[] body){
+ private async Task HandleDaphneBuyAsync(Stream stream,GameSession s,byte[] body,ushort responseOp=21){
   var before=s.Selected;CharStore.NpcBuyResult? result=null;
-  if(CurrentPlayer(s)&&s.Phase=="Town"&&body.Length==17&&body[16]==0){
+  if(CurrentPlayer(s)&&(s.Phase=="Town"||s.Phase=="Dungeon"&&s.SettlementPublished&&s.StellaEncounter&&body.Length==17&&BitConverter.ToUInt32(body,12)==1601)&&body.Length==17&&body[16]==0){
    uint item=BitConverter.ToUInt32(body,0),qty=BitConverter.ToUInt32(body,4),shop=BitConverter.ToUInt32(body,8),npc=BitConverter.ToUInt32(body,12);
-   if(NeoDimensionCN.Shop(shop,npc))
+   if(npc is 1601 or 100000827 or 100000828 or 100000830 || shop is >=100000387 and <=100000390){
+       bool encounter=npc==1601&&shop==100000387&&StellaShopAvailable(s);
+       if(Activities.Active(426)&&(encounter||s.Phase=="Town"&&Stella21.Shop(shop,npc,(int)s.Town,(int)s.Area))&&!EpicReplay(s,21,s.EpicSequence)){
+           result=_store.BuyStella21(before,item,qty,encounter,DateTimeOffset.UtcNow);
+           if(result!=null){RememberEpic(s,21,s.EpicSequence);if(encounter)s.StellaEncounter=false;}
+       }
+   }
+   else if(NeoDimensionCN.Shop(shop,npc))
    {
        if(s.Town is 38 or 138 && s.Area==1 && DimensionOpen(s) && !EpicReplay(s,21,s.EpicSequence) && _store.Dimension(before)!=null)
        {
@@ -82,14 +88,24 @@ public sealed partial class GameServer {
    {
        if(Activities.Active(offer.Activity))result=_store.BuySeason(before,npc,shop,item,qty,DateTimeOffset.UtcNow);
    }
-   else if(npc is 100000775 or 100000819 or 100000820 && qty is >0 and <=65535 &&
+   else if(npc is 100000824 or 100000819 or 100000820 or 100000775)
+   {
+       bool matching=(npc,shop) switch {
+           (100000824,100000381)=>s.Town==132 && s.Area==0,
+           (100000819,100000382)=>s.Town==133 && s.Area==0,
+           (100000820,100000383)=>s.Area==1 && s.Town is 38 or 138 or 133,
+           (100000775,0)=>!Blade2021.Enabled,
+           _=>false
+       };
+       if(matching && qty is >0 and <=65535 &&
        BladeSongOpen() && _store.GetBladeSong(s.Account).CharId==before.Id &&
        BladeSongShopCatalog.FindOffer(item) is {PriceVerified:true} blade &&
-       item is not (490022718 or 490022738 or 490022733))
+       Blade2021.FoshaItem(item))
    {
        var tx=_store.BladeSongExchangeTx(before,item,(int)qty,blade.Price,blade.LimitKind,blade.LimitCount,
             Guid.NewGuid().ToString("N"),DateTimeOffset.UtcNow);
-       if(tx.Result==CharStore.BladeSongTxResult.Ok)result=new(tx.Row,tx.Updates.Last().Slot,item,qty);
+       if(tx.Result==CharStore.BladeSongTxResult.Ok)result=new(tx.Row,tx.Updates.Last().Slot,item,tx.Updates.Last().Count);
+   }
    }
    else if(item is >=490017338 and <=490017341)
    {
@@ -104,13 +120,17 @@ public sealed partial class GameServer {
    if(result==null)_log.Write($"DIAG npc-buy-rejected npc={npc} shop={shop} item={item} qty={qty}");
    else _log.Write($"DIAG npc-buy-ok npc={npc} shop={shop} item={item} qty={qty} grant={result.Item} slot={result.Slot}");
   }
-  if(result==null){await SendAsync(stream,s,1,21,new byte[]{0,4,0},"npc-buy-rejected21");return;}
+  if(result==null){await SendAsync(stream,s,1,responseOp,new byte[]{0,4,0},"npc-buy-rejected21");return;}
   ApplyTicketRow(s,result.Row);
   var ack=new List<byte>{1};Wire.PutU32(ack,(uint)CharStore.GetGold(result.Row));Wire.PutU32(ack,0);Wire.PutU32(ack,0);Wire.PutU32(ack,(uint)_store.GetCera(result.Row));
   long rowCount=MedalDaphne.IsMedal(result.Item)?999999998L:result.Count;
   ack.AddRange(Packets.UpdateItem14(result.Slot,result.Item,rowCount).AsSpan(3).ToArray());ack.Add(0);
-  await SendAsync(stream,s,1,21,ack.ToArray(),"daphne-buy21");
+  await SendAsync(stream,s,1,responseOp,ack.ToArray(),"daphne-buy21");
   await SendCraftChangesAsync(stream,s,before);
+  if(result.Item==SummerNative.Goods){
+      await SendAsync(stream,s,0,1720,[0,1,0,1],"stella-bought1720");
+      await SendAsync(stream,s,0,1721,BitConverter.GetBytes(-1),"stella-reset1721");
+  }
   if(JadeInventory.IsCompass(result.Item))await SendCompassesAsync(stream,s);else if(JadeInventory.IsJade(result.Item))await SendJadesAsync(stream,s);
   await SendAsync(stream,s,0,14,Packets.GoldWallet14((uint)CharStore.GetGold(result.Row)),"daphne-gold14");
   if(MedalDaphne.Dedicated(result.Item))await SendAsync(stream,s,0,13,MedalInventory(result.Row),"daphne-medal13");

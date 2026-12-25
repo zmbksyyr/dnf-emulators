@@ -108,7 +108,7 @@ public sealed partial class CharStore
         string json=WithInventory(expected.StateJson,inv);
         if(solo)json=ApplyWisdomPotion(expected,json,nowUnix,out boosted);
         int remaining=WisdomBuffRemaining(expected,nowUnix)-(boosted?1:0);
-        json = WithFatigue(json, Math.Max(0, fatigue - 8));
+        json = WithFatigue(json, ApplyFatigueCost(fatigue, 8));
         var saved = CommitCharacterState(expected, json);
         return (saved, boosted && saved != null, saved == null ? 0 : remaining);
     }

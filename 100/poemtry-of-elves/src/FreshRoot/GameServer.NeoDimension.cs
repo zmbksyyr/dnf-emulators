@@ -49,7 +49,7 @@ internal sealed partial class AdventureLedger
 public sealed partial class CharStore
 {
     internal static int DimensionDay()=>AdventureLedger.Day(DateTimeOffset.UtcNow);
-    internal bool HasNeo(CharRow row)=>row.Level>=100 && ListCharacters(row.AccountId).Any(x=>GetCompletedQuests(x).Contains(8891u));
+    internal bool HasNeo(CharRow row)=>row.Level>=100 && (GetGrowType(row)>>4)>=2 && ListCharacters(row.AccountId).Any(x=>GetCompletedQuests(x).Contains(8891u));
     internal NeoDimensionCN.Book? Dimension(CharRow row)
     {
         lock(_gate)

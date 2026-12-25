@@ -15,7 +15,12 @@ internal static class QuestSeries
     private static Dictionary<uint,Rule> Load()
     {
         using var stream = typeof(QuestSeries).Assembly.GetManifestResourceStream("FreshRoot.quest-series.json");
-        return JsonSerializer.Deserialize<Dictionary<uint,Rule>>(stream)!;
+        var rules=JsonSerializer.Deserialize<Dictionary<uint,Rule>>(stream)!;
+        ClassQuestRules.AddTo(rules);
+        // Ekon asks for three regular clears and a trial clear. 53764 is a
+        // passive object, not an enemy actor. Count only confirmed settlements.
+        rules[2942]=rules[2942] with {Mode="repeat", Targets=[[5097,0,3,-1],[5098,0,1,-1]]};
+        return rules;
     }
 
     public static bool Trigger(uint id) => Catalog.GetValueOrDefault(id)?.Mode is "range" or "play";

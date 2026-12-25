@@ -63,8 +63,8 @@ public sealed partial class GameServer
         if(list is not (0 or 7) || s.Selected is not {} row)return false;
         long id=list==7 ? PetInventory.Read(row).FirstOrDefault(p=>p.Slot==slot)?.Item??0 :
             CharStore.GetInventory(row).FirstOrDefault(i=>i.Slot==slot && i.Count>0).ItemId;
-        bool tool=id==25 || (list==0 && (AvatarChangeCN.Tool(id)!=0 || IsPortableForge(id) || OpensConversion(id)));
-        if(!tool && code!=25 && AvatarChangeCN.Tool(code)==0 && !IsPortableForge(code) && !OpensConversion(code))return false;
+        bool tool=id==25 || (list==0 && (ArtifactCloneCN.Ticket(id) || AvatarChangeCN.Tool(id)!=0 || IsPortableForge(id) || OpensConversion(id)));
+        if(!tool && !ArtifactCloneCN.Ticket(code) && code!=25 && AvatarChangeCN.Tool(code)==0 && !IsPortableForge(code) && !OpensConversion(code))return false;
         if(!tool || !StandardEquipmentTown(s) || (code!=0 && code!=id) ||
            (list==0 && !PortableEquipmentReady(s,id,slot)) ||
            (id==25 && !CharStore.CanOpenRename(row,list,slot)))
