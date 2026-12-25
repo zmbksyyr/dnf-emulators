@@ -658,6 +658,8 @@ public sealed record LocalDungeonSyncClearedRoomsCommand(ImmutableArray<(byte X,
 // write. Ordinary executors retain their connection-owned random identities.
 public sealed record LocalDungeonPlanningIdentity(Guid RunId,uint Seed,int ActorFirst,long StartedAtTimestamp)
 {
+    // Normal (zero) can be the party's final choice as well as the original request.
+    internal bool PartyDifficultyResolved {get;init;}
     public byte? GuildMonsterLevel {get;init;}
     public DateTimeOffset? AdmissionTime {get;init;}
     public uint? StormLaneRoute {get;init;}
@@ -1416,6 +1418,7 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                 byte effectiveDifficulty=enter.Difficulty;
                 bool inheritedDifficultyApplied=false;
                 bool inheritNextTaskDifficulty=enter.Difficulty==0
+                    &&effectiveIdentity?.PartyDifficultyResolved!=true
                     &&enter.ChallengeStage==0
                     &&run.Phase==LocalDungeonPhase.Selecting
                     &&run.NextTaskPreferredDifficulty is >0
