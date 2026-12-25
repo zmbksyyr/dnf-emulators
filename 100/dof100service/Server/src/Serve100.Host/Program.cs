@@ -356,7 +356,8 @@ public static class Program
                 nativePartyNotices:gameplay.LocalAccountEnabled&&gameplay.NativePartyNotices,nativeChannelInformation:gameplay.LocalAccountEnabled,
                 petNames:gameplay.LocalAccountEnabled?sp.GetRequiredService<LocalPetNameCatalog>():null,
                 proficiency:gameplay.LocalAccountEnabled?sp.GetRequiredService<LocalProgressionCatalog>():null,
-                nativeTownProfile140:gameplay.NativeTownProfile140,relayDirectory:sp.GetService<LocalPartyWorld>()?.RelayDirectory));
+                nativeTownProfile140:gameplay.NativeTownProfile140,relayDirectory:sp.GetService<LocalPartyWorld>()?.RelayDirectory)
+                {Guilds=sp.GetService<LocalGuildService>()});
             builder.Services.AddSingleton<IHostedService>(sp=>new FoundationService(sp.GetRequiredService<TcpServer>(),sp.GetRequiredService<IStateStore>(),
                 sp.GetRequiredService<IResourceProvider>(),sp.GetRequiredService<IHostApplicationLifetime>(),sp.GetRequiredService<ILogger<FoundationService>>(),probe,stop,
                 testModules.CounterEnabled ? sp.GetRequiredService<ICounterStore>() : null,
@@ -413,7 +414,7 @@ public static class Program
                     sp.GetRequiredService<ILogger<GmWebService>>(),sp.GetRequiredService<SqliteStateStore>(),
                     sp.GetRequiredService<LocalSkillCatalog>(),sp.GetRequiredService<ILocalProgressionCatalog>(),
                     string.IsNullOrWhiteSpace(gameplay.ClientDirectory)?null:Path.GetFullPath(gameplay.ClientDirectory,root),
-                    sp.GetService<ILocalFateCatalog>()){RequireAccessPassword=true,LoginAccounts=sp.GetService<RemoteAccounts>(),Guilds=sp.GetService<LocalGuildService>(),AdventureRules=sp.GetRequiredService<AdventureResources>().Rules,
+                    sp.GetService<ILocalFateCatalog>()){LoginAccounts=sp.GetService<RemoteAccounts>(),Guilds=sp.GetService<LocalGuildService>(),AdventureRules=sp.GetRequiredService<AdventureResources>().Rules,
                         SinglePlayerProfiles=!options.RemoteAccess&&options.Address=="127.0.0.1",
                         Dungeons=(LocalDungeonCatalog)sp.GetRequiredService<ILocalDungeonCatalog>(),Drops=sp.GetService<LocalDungeonDropCatalog>(),
                         SpecialLimit=dungeon=>sp.GetService<ILocalDungeonSpecialRewardCatalog>()?.DailyLimit(dungeon)??0,

@@ -13,6 +13,7 @@ public sealed record RouteContext(GameSession Session, Func<byte[], Cancellation
     public bool NativePartyNotices { get; init; }
     public bool NativeChannelInformation { get; init; }
     public bool NativeTownProfile140 {get;init;}
+    internal LocalGuildService? Guilds {get;init;}
     public ILocalPetNameCatalog? PetNames { get; init; }
     public ILocalProficiencyCatalog? Proficiency { get; init; }
     public IReadOnlyDictionary<uint,uint>? CashPurchaseLimits { get; init; }

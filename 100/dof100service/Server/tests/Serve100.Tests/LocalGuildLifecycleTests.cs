@@ -36,6 +36,7 @@ internal static class LocalGuildLifecycleTests
         yield return("Guild attendance follows the server day and a pending invite cannot be redirected",Attendance);
         yield return("Guild window binds members to the scene region and receives hall and hongbao state",Window);
         yield return("Guild GM edit unlocks the guardian upgrade, reaches online members and rejects stale pages",GmHall);
+        yield return("Guild GM edits facilities, contributions and trainer slots without overwriting newer changes",GmExtras);
         yield return("Guild ranking sends float scores at the client offsets, follows GM edits and settles monthly",Ranking);
         yield return("Guild gains experience once per attendance day, per clear and never past the maximum",Experience);
         yield return("Guild clears add contribution and points and feed the monthly ranking",Contribution);
@@ -49,6 +50,7 @@ internal static class LocalGuildLifecycleTests
         yield return("Guild cargo opens, swaps and moves complete items for authorized viewers only",Cargo);
         yield return("Guild small groups create, join by password, chat, invite, kick and dissolve with their leader",SmallGroups);
         yield return("Guild hall upgrades and contract options follow the captured native packets",HallFacilities);
+        yield return("Guild hall trainer exposes purchasable levels and retains owned buffs on renewal",TrainerLevels);
     }
 
     private sealed record Seed(LocalAccountSnapshot Account,LocalChannelState Channel):SessionCommand;
@@ -534,7 +536,7 @@ internal static class LocalGuildLifecycleTests
             success:P.SmallGroupInfo(new(group.Id,100,true,"夜班","晚上见","Tom",1)));
         Check.Equal(96,P.SmallGroupInfo(null).Length);
         await Act(f.Master,10,Group(10,group.Id,target:3));
-        await Act(f.Master,8,Group(8,group.Id),1); // 组长不能直接退出
+        await Act(f.Master,8,Group(8,group.Id),1); // 还有组员时组长不能直接退出
         await Act(f.Master,3,Group(3,group.Id,target:2),1); // 只能委任副会长以上
         await f.Send(f.Master,126,[..To("Joe"),2],success:P.GradeChanged(0,"Joe",2));
         await Act(f.Master,3,Group(3,group.Id,target:2));
@@ -551,6 +553,29 @@ internal static class LocalGuildLifecycleTests
         await Act(f.Target,7,Group(7,guild.SmallGroups.Single().Id));
         await f.Send(f.Target,153,To(""),success:P.Left(1,"Eve",guild.Name));
         Check.Equal(1,guild.SmallGroups.Single().Members.Count);
+        // 单人组长从“退出小组”确认框发的是动作 8。不能误退公会，也不能留下空小组。
+        uint lastId=guild.SmallGroups.Single().Id;
+        await Act(f.Master,8,Group(8,group.Id),1); // 已解散的旧组
+        f.Received.Clear();
+        await Act(f.Master,8,Group(8,lastId));
+        Check.Equal(0,f.Store.Data.Guilds.Single().SmallGroups.Count);
+        Check.Equal((ushort)1,guild.Master!.Id);
+        foreach(ushort actor in new ushort[]{1,2})
+        {
+            var removed=f.Notice(actor,1908);
+            Check.Equal(2,removed[0]);Check.Equal(lastId,BinaryPrimitives.ReadUInt32LittleEndian(removed.AsSpan(4)));
+            Check.Bytes(P.SmallGroupList([]),f.Notice(actor,1912));
+            Check.Bytes(P.SmallGroupMembers([]),f.Notice(actor,1914));
+        }
+        await Act(f.Master,1,Group(1,name:"私密",secret:true),8);
+        var open=Group(1,name:"重建");
+        open[0x11]=1;open[0x12]=9; // 实机公开创建，无密码
+        await Act(f.Master,1,open);
+        var rebuilt=guild.SmallGroups.Single();
+        Check.True(rebuilt.Id!=lastId&&!rebuilt.Private);
+        await Act(f.Creator,7,Group(7,rebuilt.Id));
+        await Act(f.Creator,8,Group(8,rebuilt.Id));
+        Check.Equal((ushort)1,rebuilt.Members.Single());
     }
 
     private static async Task GmHall()
@@ -572,6 +597,40 @@ internal static class LocalGuildLifecycleTests
         Check.Equal(0u,guild.PublicFunds);Check.Equal(0u,guild.GuildCrystal);
         await f.Service.GmHurryAsync(guild.Id,0,0,default);
         Check.Equal((byte)2,guild.GuardianLevel);Check.Equal(0u,guild.Facility(stone).UpgradeEndsAt);
+    }
+
+    private static async Task GmExtras()
+    {
+        await using var f=new Fixture();await f.Start();
+        f.Clock.Seconds=1_800_000_000;
+        var guild=f.Store.Data.Guilds.Single();var member=guild.Member(1)!;
+        const uint trainer=LocalGuildHallRules.TrainerNpcId;
+        var service=f.Service;
+        int[] empty=new int[16],slots=new int[16];slots[0]=2;slots[2]=3;
+        await Check.ThrowsAsync<InvalidDataException>(()=>service.GmSetTrainerAsync(guild.Id,1,slots,empty,default));
+        await service.GmSetFacilityAsync(guild.Id,trainer,3,7,1,0,default);
+        uint expiry=(uint)(f.Clock.Seconds+7*86400);
+        Check.Equal(expiry,guild.Facility(trainer).ContractEndsAt);
+        Check.Bytes([1,1,1,0,1,1,1,0,1,1,1,0,1,1,1,0],f.Notice(1,1822));
+        await Check.ThrowsAsync<InvalidDataException>(()=>service.GmSetFacilityAsync(guild.Id,trainer,4,7,3,0,default));
+        await Check.ThrowsAsync<InvalidDataException>(()=>service.GmSetFacilityAsync(guild.Id,trainer,4,91,3,expiry,default));
+        slots[3]=2;
+        await Check.ThrowsAsync<InvalidDataException>(()=>service.GmSetTrainerAsync(guild.Id,1,slots,empty,default));
+        slots[3]=0;
+        await service.GmSetTrainerAsync(guild.Id,1,slots,empty,default);
+        Check.Bytes([2,1,3,0,1,1,1,0,1,1,1,0,1,1,1,0],f.Notice(1,1822));
+        await Check.ThrowsAsync<InvalidDataException>(()=>service.GmSetTrainerAsync(guild.Id,1,empty,empty,default));
+        await service.GmSetFacilityAsync(guild.Id,trainer,4,null,3,expiry,default);
+        Check.Equal(expiry,guild.Facility(trainer).ContractEndsAt);
+        await Check.ThrowsAsync<InvalidDataException>(()=>service.GmSetTrainerAsync(guild.Id,1,Enumerable.Repeat(3,16).ToArray(),slots,default));
+        await service.GmSetFacilityAsync(guild.Id,trainer,4,0,4,expiry,default);
+        Check.Bytes(P.EmptyTrainerBuffInfo(),f.Notice(1,1822));Check.Equal((byte)3,member.TrainerBuffStates[2]);
+        await service.GmSetContributionAsync(guild.Id,1,500,30,120,0,0,0,default);
+        Check.Equal(120u,LocalGuildRankingRules.Actual(guild,LocalGuildScore.Contribution,f.Clock.GetUtcNow()));
+        await Check.ThrowsAsync<InvalidDataException>(()=>service.GmSetContributionAsync(guild.Id,1,500,40,130,500,20,120,default));
+        await Check.ThrowsAsync<InvalidDataException>(()=>service.GmSetContributionAsync(guild.Id,2,500,30,120,0,0,0,default));
+        member.Contribute(10,f.Clock.GetUtcNow());
+        Check.Equal(510u,member.Contribution);Check.Equal(40u,member.WeeklyContribution);Check.Equal(130u,member.MonthlyContribution);
     }
 
     private static async Task Ranking()
@@ -1227,6 +1286,32 @@ internal static class LocalGuildLifecycleTests
         for(int i=0;i<Math.Min(ids.Length,12);i++)BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(21+i*4),ids[i]);
         return body;
     }
+    private static async Task TrainerLevels()
+    {
+        await using var f=new Fixture();await f.Start();
+        f.Clock.Seconds=1_800_000_000;
+        var guild=f.Store.Data.Guilds.Single();
+        var trainer=guild.Facility(LocalGuildHallRules.TrainerNpcId);
+        trainer.Level=3;guild.PublicFunds=100_000;
+        Executor.Coins=600;Executor.Gold=800_000;
+        await f.Send(f.Master,1762,HallBody(2,trainer.NpcId,0),success:P.HallAction(2));
+        byte[] slots=[1,1,1,0, 1,1,1,0, 1,1,1,0, 1,1,1,0];
+        Check.Bytes(slots,f.Notice(1,P.TrainerBuffNoticeOpcode));
+        Check.Bytes(new byte[16],guild.Member(1)!.TrainerBuffStates);
+        await f.Send(f.Master,1762,HallBody(3,trainer.NpcId,5016),success:P.HallAction(3,(uint)LocalGuildError.InvalidBenefit));
+        await f.Send(f.Master,1762,HallBody(3,trainer.NpcId,5015),success:P.HallAction(3));
+        Check.Equal(0u,Executor.Coins);Check.Equal(0u,Executor.Gold);
+        slots[14]=2;Check.Bytes(slots,f.Notice(1,P.TrainerBuffNoticeOpcode));
+        await f.Send(f.Master,1762,HallTrainerBody(5015),success:P.HallAction(6));
+        slots[14]=3;Check.Bytes(slots,f.Notice(1,P.TrainerBuffNoticeOpcode));
+        f.Clock.Seconds=trainer.ContractEndsAt;
+        await f.Send(f.Master,339,[]);
+        Check.Bytes(P.EmptyTrainerBuffInfo(),f.Notice(1,P.TrainerBuffNoticeOpcode));
+        await f.Send(f.Master,1762,HallBody(3,trainer.NpcId,5001),success:P.HallAction(3,(uint)LocalGuildError.InvalidBenefit));
+        await f.Send(f.Master,1762,HallTrainerBody(),success:P.HallAction(6,(uint)LocalGuildError.InvalidHallAction));
+        await f.Send(f.Master,1762,HallBody(2,trainer.NpcId,0),success:P.HallAction(2));
+        Check.Bytes(slots,f.Notice(1,P.TrainerBuffNoticeOpcode));
+    }
     private static async Task HallFacilities()
     {
         await using var f=new Fixture();await f.Start();
@@ -1323,10 +1408,10 @@ internal static class LocalGuildLifecycleTests
             success:P.HallAction(3,(ushort)LocalGuildError.InvalidBenefit));
         await f.Send(f.Master,1762,HallBody(3,LocalGuildHallRules.TrainerNpcId,5001),success:P.HallAction(3));
         Check.Equal((byte)2,member.TrainerBuffStates[0]);Check.Equal(600u,Executor.Coins);Check.Equal(0u,Executor.Gold);
-        Check.Bytes(new byte[]{2,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0},f.Notice(1,P.TrainerBuffNoticeOpcode));
+        Check.Bytes([2,0,0,0, 1,0,0,0, 1,0,0,0, 1,0,0,0],f.Notice(1,P.TrainerBuffNoticeOpcode));
         await f.Send(f.Master,1762,HallTrainerBody(5001),success:P.HallAction(6));
         Check.Equal((byte)3,member.TrainerBuffStates[0]);
-        Check.Bytes(new byte[]{3,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0},f.Notice(1,P.TrainerBuffNoticeOpcode));
+        Check.Bytes([3,0,0,0, 1,0,0,0, 1,0,0,0, 1,0,0,0],f.Notice(1,P.TrainerBuffNoticeOpcode));
         await f.Send(f.Master,1762,HallTrainerBody(5002),
             success:P.HallAction(6,(ushort)LocalGuildError.InvalidHallAction));
         var file=new LocalGuildFileStore(Path.Combine(Program.Work,"guild-hall-roundtrip"));

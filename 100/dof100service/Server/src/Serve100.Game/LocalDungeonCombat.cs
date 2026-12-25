@@ -845,7 +845,10 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
             // 智慧剧情(12176, dungeon 100000197)：层未加载/未准备好前必须拒绝，等客户端在
             // 层内提交终端击杀，不能按本地过场 no-op 接受（上游 PR#166 语义）。
             // 带召唤 APC 伤害统计的击杀必须在有效房间核对消耗收据，不能按过场移除应答。
+            // 航路占位怪必须等房间加载后再清理，提前确认会让客户端停止重报。
             if(run.Definition is {Id:100000197 or LocalWeiyangStory.Dungeon}
+                ||run.Phase==LocalDungeonPhase.Loading&&run.Room?.StormCleanup is {} dummy
+                    &&report.ActorKey==LocalDungeonNavigation.ActorBase(run)+dummy.Index
                 ||report.ReportedOwnerKey==ushort.MaxValue&&LocalDungeonCombatRules.BodyMatches(report)
                     &&report.CompleteBody[30]>0&&BinaryPrimitives.ReadUInt16LittleEndian(report.CompleteBody.AsSpan()[31..])==0xF111)
                 return Result(LocalDungeonCombatStatus.Rejected,reason:"No living player in a current loaded run");
@@ -1179,6 +1182,18 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
         if(dropPlan.Luck is {} luckProof&&(luckProof.Before!=character.Gameplay.Progression.LuckPoints||luckProof.CharacterLevel!=character.Level))
             return Result(LocalDungeonCombatStatus.Rejected,actor,"Luck plan differs from the current character");
         ImmutableArray<LocalDungeonDropReward> rewards=dropPlan.Rewards;
+        if(!nativeDropOnly&&!noDrops&&!itemsRestricted&&!report.GmAuthorized&&companion==0
+            &&report.ReportedOwnerKey==character.Id&&LocalStormLaneRules.Supported(run.Definition.Id)&&questItems is not null)
+        {
+            // 单独掷点，不改变普通掉落序列；同一局同一只怪在回滚重试时仍得到同一个结果。
+            int roll=new Random(unchecked((int)run.Seed^actor)).Next(10000);
+            uint item=LocalStormLaneRules.Material(run.Definition,room,monster,roll);
+            if(item!=0&&!rewards.Any(r=>r.Template?.TemplateId==item)&&questItems(item) is {} template)
+            {
+                rewards=rewards.Add(new(0,template){StackCount=1,PvfDungeonReward=template.PvfGiftItem});
+                dropHash=LocalAwakeningMaterialDropRules.CombineHash(dropHash,LocalStormLaneRules.MaterialHash);
+            }
+        }
         // 两个半团本互斥。终图的专项掉落并进普通前缀，后面的材料段证明按合并后的哈希冻结。
         var exileDrop=removal||companion!=0?null:LocalExileRewardRules.PlanDrop(exile,context.Snapshot.Get<LocalExileState>(),account,
             context.Snapshot.Get<LocalChannelState>(),assets,run,room,monster,rewards.Length,questItems??(_=>null),

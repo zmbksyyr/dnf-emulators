@@ -52,7 +52,7 @@ public sealed partial class GmWebService
             if(action=="play-profile")
             {
                 // GmWebAccess 已验证管理凭据；网页登录 Cookie 不用于控制台登录。
-                if(!SinglePlayerProfiles||!RequireAccessPassword||LoginAccounts==null||!context.Request.Headers.ContainsKey("X-GM-Password"))
+                if(!SinglePlayerProfiles||LoginAccounts==null||!context.Items.ContainsKey(GmWebAccess.VerifiedConsole))
                     return Error("仅限本机控制台在单机模式下选择账号。",403);
                 using var db=Open();using var tx=db.BeginTransaction(deferred:true);
                 if(Scalar(db,tx,"SELECT 1 FROM s9a1_accounts WHERE local_key=@p0 AND foreign_only=0",account)==null)

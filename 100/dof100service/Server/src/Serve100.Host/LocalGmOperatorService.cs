@@ -48,7 +48,7 @@ public sealed partial class LocalGmOperatorService(string root,LocalGmPolicy pol
     internal async Task<(int Success,string? Error,bool Notified)> EditWebQuestsAsync(string account,ushort character,
         LocalGmWebQuestAction action,IEnumerable<(ushort QuestId,Guid OperationId)> requests,ILocalQuestCatalog quests,CancellationToken token)
     {
-        if(!policy.CanUse(account))return (0,"当前账号未获 GM 权限。",false);
+        if(!LocalGmEnabled)return (0,"本机账号未获 GM 权限。",false);
         var candidates=_sessions.Values.Select(owner=>(Owner:owner,Snapshot:owner.Snapshot))
             .Where(pair=>pair.Snapshot.Active&&pair.Snapshot.Get<LocalAccountSnapshot>() is {} current
                 &&LocalEntryRules.Owns(current,pair.Owner.Id,account)&&current.Selected?.Id==character).ToArray();

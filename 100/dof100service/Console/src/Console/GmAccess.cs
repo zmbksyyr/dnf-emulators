@@ -27,18 +27,19 @@ internal static class GmAccess
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException) { return ""; }
     }
 
-    /// <summary>开服前调用：没设过密码就放一个只给控制台用的随机密码，旧版加密密码转成明文。</summary>
+    // 未设置网页密码时，控制台选账号仍用独立的随机凭据。
+    static Profile LocalOnly() => new(Convert.ToHexString(RandomNumberGenerator.GetBytes(32)), true);
+
+    /// <summary>开服前准备控制台凭据，旧版加密密码转成明文。</summary>
     public static void Ensure(AppPaths paths)
     {
-        Profile? saved = null;
-        try { saved = Read(paths); } catch (JsonException) { }
-        Write(paths, saved ?? new(Convert.ToHexString(RandomNumberGenerator.GetBytes(32)), true));
+        Write(paths, Read(paths) ?? LocalOnly());
     }
 
     public static void Change(AppPaths paths, string password)
     {
-        if (string.IsNullOrWhiteSpace(password) || password.Length > 64) throw new InvalidOperationException("请输入密码，最多 64 位。");
-        Write(paths, new(password));
+        if (password.Length > 64) throw new InvalidOperationException("密码最多 64 位。");
+        Write(paths, string.IsNullOrWhiteSpace(password) ? LocalOnly() : new(password));
     }
 
     static void Write(AppPaths paths, Profile profile)

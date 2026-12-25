@@ -50,7 +50,12 @@ public sealed partial class LocalGuildService
         }
         Commit();
         await Ack(context,packet,P.SmallGroupResult(r.Action),token);
-        if(r.Action==P.GroupDisband){QueueGroups(after,guild,before,token);return $"small group {r.Id} disbanded";}
+        // 主动解散和最后一人退出都要清掉客户端的小组行和成员映射。
+        if(guild.SmallGroups.Count<before.Length)
+        {
+            QueueGroups(after,guild,before,token);
+            return $"small group {r.Id} disbanded action={r.Action}";
+        }
         uint id=created?.Id??r.Id;
         var row=GroupRow(guild,guild.SmallGroups.Single(g=>g.Id==id));
         List<(ushort,byte[])> notices=[];

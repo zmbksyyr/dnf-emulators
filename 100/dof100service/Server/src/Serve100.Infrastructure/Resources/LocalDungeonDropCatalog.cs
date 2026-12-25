@@ -165,6 +165,8 @@ public sealed partial class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,I
             if(_resources is null || _items is null)throw new InvalidOperationException("Synthetic drop snapshot is already prepared");
             var sourceDefinitions=FirstHuntDefinitions(definitions);
             var frozen=Definitions(sourceDefinitions.Where(definition=>definition.AllowsOrdinaryMonsterDrops));
+            if(frozen.Any(d=>LocalStormLaneRules.Supported(d.Id)))
+                _items.Prepare([LocalAmalgamation.Iolite,LocalDungeonCompletionRewardRules.TimeGuideStone]);
             var levels=Levels(frozen); // Reject unsupported expansion before resource I/O.
             string common=_resources.ReadText("etc/itemdropinfo_common.etc",Budget);
             string ground=_resources.ReadText("etc/itemdropinfo_monseter.etc",Budget); // Resource spelling is intentional.

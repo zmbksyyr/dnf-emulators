@@ -31,10 +31,10 @@ internal sealed partial class ConsoleWindow
         if (_note.Length > 0) Label(_note, InX + 94, CardY + 231, 206, 26, 14, Ink.Mute, align: ContentAlignment.MiddleRight);
         Rule(InX, CardY + 274, InW);
         Label("密码和端口", InX, CardY + 292, 152, 28, 16, bold: true);
-        Link(set ? "修改" : "设置", InX + InW, CardY + 293, () => GmSetup(false), right: true, color: Ink.Gold);
-        Label("密码  " + (set ? password : "未设置"), InX, CardY + 329, InW, 24, 15);
+        Link(set ? "修改" : "设置", InX + InW, CardY + 293, GmSetup, right: true, color: Ink.Gold);
+        Label("密码  " + (set ? password : "未设置（本机免密）"), InX, CardY + 329, InW, 24, 15);
         Label("端口  " + _core.S.GmPort, InX, CardY + 356, InW, 24, 15);
-        CardMain("打开网页 GM", () => { if (!set) GmSetup(true); else OpenGmAddress(); });
+        CardMain("打开网页 GM", OpenGmAddress);
         if (File.Exists(_core.P.GmStudio))
             CardSecond("打开完整版", () => { try { Process.Start(new ProcessStartInfo(_core.P.GmStudio) { UseShellExecute = true, WorkingDirectory = Path.GetDirectoryName(_core.P.GmStudio) }); } catch (Exception e) { TellTrouble("打开失败", e); } });
         else Para("127.0.0.1 仅指本机。编辑地址不会更改服务器监听范围。", InX, CardY + 478, InW, line: 22);
@@ -47,7 +47,7 @@ internal sealed partial class ConsoleWindow
         catch (Exception ex) { Tell("无法打开网页 GM", ex is InvalidOperationException ? ex.Message : "请复制访问地址，用可用的浏览器打开。"); }
     }
 
-    void GmSetup(bool open)
+    void GmSetup()
     {
         string error = "";
         void Clear() => ForgetInput("gmPassword", "gmPort");
@@ -55,7 +55,7 @@ internal sealed partial class ConsoleWindow
         void Body()
         {
             var at = DialogFrame(560, 362, "网页 GM 设置");
-            Label("密码保存后立即生效，端口在重启服务器后生效。", at.X, at.Y - 4, 488, 24, 14, Ink.Mute);
+            Label("密码留空即本机免密，保存后立即生效。端口重启服务器后生效。", at.X, at.Y - 4, 488, 24, 14, Ink.Mute);
             Input("gmPassword", "密码", at.X, at.Y + 32, 488, initial: GmAccess.Password(_core.P));
             Input("gmPort", "端口", at.X, at.Y + 104, 488, initial: _core.S.GmPort.ToString());
             Label(error, at.X, at.Y + 170, 488, 24, 14, Ink.Red);
@@ -71,7 +71,6 @@ internal sealed partial class ConsoleWindow
                 GmAccess.Change(_core.P, password);
                 _note = before != _core.S.GmPort && _status.ServerPid != null ? "已保存，重启服务器后换端口" : "已保存";
                 CloseDialog();
-                if (open && Value("gmAddress").Length > 0) OpenGmAddress();
             }
             catch (Exception e) { error = e.Message; Rebuild(); }
         }

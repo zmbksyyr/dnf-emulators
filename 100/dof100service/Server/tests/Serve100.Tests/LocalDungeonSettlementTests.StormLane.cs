@@ -130,6 +130,16 @@ internal static partial class LocalDungeonSettlementTests
         BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(43),1);
         return new(actor,player,body.ToImmutableArray());
     }
+    private static LocalDungeonDeathCommand StormMixedDeath(ushort actor,ushort player)
+    {
+        byte[] body=Death(actor,player,rows:2).CompleteBody.ToArray();
+        BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(31),0x0211);
+        BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(33),actor);
+        BinaryPrimitives.WriteUInt64LittleEndian(body.AsSpan(35),3);
+        BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(43),1);
+        StormAttributedDeath(actor,player).CompleteBody.AsSpan(31,14).CopyTo(body.AsSpan(45));
+        return new(actor,player,body.ToImmutableArray());
+    }
     internal static async Task StormLaneAttributedCleanup()
     {
         var f=await StormFixture("storm-attributed-cleanup");
@@ -139,6 +149,17 @@ internal static partial class LocalDungeonSettlementTests
         ushort player=f.Account.Selected!.Id;var report=StormAttributedDeath(404,player);
         Check.Equal(LocalDungeonCombatStatus.Rejected,((LocalDungeonCombatOutcome)f.Apply(await Combat(f,report)).Outcome!).Result);
         await StormExecute(f,new LocalDungeonLoadedCommand());
+        var mixed=StormMixedDeath(404,player);
+        Check.True(LocalStormLaneRules.MatchesCleanup(mixed,player));
+        foreach(int offset in new[]{31,33,35,43,45,47,49,57,96})
+        {
+            byte[] bad=mixed.CompleteBody.ToArray();bad[offset]^=1;
+            if(offset is 35 or 49)bad[offset]=0;
+            Check.True(!LocalStormLaneRules.MatchesCleanup(mixed with {CompleteBody=bad.ToImmutableArray()},player));
+        }
+        var selfOnly=report.CompleteBody.ToArray();
+        mixed.CompleteBody.AsSpan(31,14).CopyTo(selfOnly.AsSpan(31));
+        Check.True(!LocalStormLaneRules.MatchesCleanup(report with {CompleteBody=selfOnly.ToImmutableArray()},player));
         foreach(var invalid in new[]{Death(404,player),StormAttributedDeath(404,checked((ushort)(player+1))),
             report with {ReportedOwnerKey=ushort.MaxValue}})
             Check.Equal(LocalDungeonCombatStatus.Rejected,((LocalDungeonCombatOutcome)f.Apply(await Combat(f,invalid)).Outcome!).Result);
@@ -200,7 +221,7 @@ internal static partial class LocalDungeonSettlementTests
             Check.Bytes([1,0,148,1],(await LocalEntryTests.ReadExpected(client,0,115,sequence++)).Body);
             await LocalEntryTests.Send(client,120,[],sequence);await LocalEntryTests.ReadExpected(client,1,120,sequence++);
             Check.True(owner.Snapshot.Get<LocalDungeonSettlementState>() is null);
-            await LocalEntryTests.Send(client,39,StormAttributedDeath(404,f.Account.Selected!.Id).CompleteBody.ToArray(),sequence);
+            await LocalEntryTests.Send(client,39,StormMixedDeath(404,f.Account.Selected!.Id).CompleteBody.ToArray(),sequence);
             await LocalEntryTests.Send(client,120,[],++sequence);await LocalEntryTests.ReadExpected(client,1,120,sequence++);
             Check.True(owner.Snapshot.Get<LocalDungeonState>()!.PendingBossCleanup.ContainsKey(404));
             await LocalEntryTests.Send(client,39,Death(403,f.Account.Selected!.Id).CompleteBody.ToArray(),sequence);

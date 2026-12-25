@@ -101,11 +101,14 @@ public static class LocalGuildPackets
             {
                 RequireZeroTail(body,118);
                 r.Raw(13);uint id=r.U32();r.U8();
-                bool secret=r.U8()!=0;r.Raw(4);
+                byte privacy=r.U8();r.Raw(4);
                 string name=Fixed(r.Raw(30)),text=Fixed(r.Raw(51)),password=Fixed(r.Raw(5));
                 uint target=r.U32();r.U8();
                 if(target>ushort.MaxValue)throw new ProtocolException("Guild small group target is not a character ID");
-                return new(opcode,0,0,"","",0,Group:new(id,secret,name,text,password,(ushort)target,r.U32()));
+                uint action=r.U32();
+                // 公开创建且密码为空时，实机 +0x12 可为 00 或 09，不能将任意非零值认作私密。
+                bool secret=action==GroupCreate&&password.Length==0?privacy==1:privacy!=0;
+                return new(opcode,0,0,"","",0,Group:new(id,secret,name,text,password,(ushort)target,action));
             }
             case HongbaoGiveOpcode: // C1297 0x1F48450：13B 栈头 + U32 红包道具 + U8 份数
             {

@@ -35,7 +35,6 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
     // explicit local override for tests or conflict recovery.
     public const int DefaultPort=5700;
     public const string DefaultUrl="http://127.0.0.1:5700/";
-    internal bool RequireAccessPassword {get;init;}
     private bool NativeEditing=>store!=null&&Path.GetFileName(database).Equals("players.sqlite3",StringComparison.OrdinalIgnoreCase);
     private bool CanChangeAdvancement=>NativeEditing&&skillCatalog!=null&&growthCatalog!=null;
     private static readonly JsonSerializerOptions Json=new(JsonSerializerDefaults.Web);
@@ -92,7 +91,7 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
             bool publicDebug=Environment.GetEnvironmentVariable("SERVE100_GM_WEB_PUBLIC")=="1";
             builder.WebHost.UseUrls(gmUrl);
             var web=builder.Build();
-            var access=new GmWebAccess(Path.Combine(root,"runtime","gm-access.json"),RequireAccessPassword);
+            var access=new GmWebAccess(Path.Combine(root,"runtime","gm-access.json"));
             web.Use(async (context,next)=>
             {
                 string host=context.Request.Host.Value??"";
@@ -124,7 +123,7 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
                         ?"private,max-age=600":"no-store";
                 context.Response.Headers["X-Content-Type-Options"]="nosniff";
                 context.Response.Headers["Referrer-Policy"]="no-referrer";
-                if(!await access.AuthorizeAsync(context))return;
+                if(!await access.AuthorizeAsync(context,loopback&&expectedHost))return;
                 await next();
             });
             web.UseDefaultFiles();
@@ -1560,6 +1559,7 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
 
     private async Task<IResult> EditQuests(long id,HttpContext context,CancellationToken token)
     {
+        if(!operators.LocalGmEnabled)return Error(AuthorizationMessage,403);
         if(id is <=0 or >ushort.MaxValue)return Error("角色编号无效。");
         var body=await ReadJsonAsync(context,token);
         if(body is null)return Error("请求正文无效。");

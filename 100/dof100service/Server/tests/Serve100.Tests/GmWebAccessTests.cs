@@ -11,7 +11,7 @@ internal static class GmWebAccessTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
-        yield return("GM web requires access for pages, static files and APIs, and revokes sessions on password change",Access);
+        yield return("GM web optional local password protects pages, static files and APIs when configured",Access);
     }
 
     private static async Task Access()
@@ -26,8 +26,7 @@ internal static class GmWebAccessTests
         using var resources=new PvfResourceProvider(pvf);
         using var operators=new LocalGmOperatorService(root,new(["local"]),NullLogger<LocalGmOperatorService>.Instance);
         var web=new GmWebService(root,pvf,null,Path.Combine(runtime,"unused.db"),operators,new LocalPvfItemTemplates(resources),
-            new LocalGameplayRulesTests.QuestCatalog(),new CashAccountCargoTests.Catalog(),NullLogger<GmWebService>.Instance)
-            {RequireAccessPassword=true};
+            new LocalGameplayRulesTests.QuestCatalog(),new CashAccountCargoTests.Catalog(),NullLogger<GmWebService>.Instance);
         string? url=Environment.GetEnvironmentVariable("SERVE100_GM_WEB_URL");
         string? exposed=Environment.GetEnvironmentVariable("SERVE100_GM_WEB_PUBLIC");
         string Change(bool pending=false)
@@ -67,8 +66,20 @@ internal static class GmWebAccessTests
                 }
             }
             const string status="/api/status",login="/api/gm/login";
-            await Expect(status,HttpStatusCode.ServiceUnavailable);
+            await Expect(status,HttpStatusCode.OK);
+            Check.Equal("GM-PRIVATE",await http.GetStringAsync("/",timeout.Token));
+            await Expect("/api/setup",HttpStatusCode.Forbidden,origin:false);
+            File.WriteAllText(file,"{\"password\":\"\"}");
+            await Expect(status,HttpStatusCode.OK);
+            await Expect(status,HttpStatusCode.Unauthorized,"invalid");
             string pending=Change(true);
+            await Expect(status,HttpStatusCode.OK);
+            await Expect("/app.js",HttpStatusCode.OK);
+            var remote=new Microsoft.AspNetCore.Http.DefaultHttpContext();
+            remote.Request.Path=status;
+            Check.True(!await new GmWebAccess(file).AuthorizeAsync(remote,local:false));
+            Check.Equal(403,remote.Response.StatusCode);
+            await Expect(status,HttpStatusCode.Unauthorized,"invalid");
             await Expect(status,HttpStatusCode.OK,pending);
             await Expect(login,HttpStatusCode.Unauthorized,pending);
             string password=Change();
@@ -93,6 +104,10 @@ internal static class GmWebAccessTests
             await Expect(login,HttpStatusCode.NoContent,next);
             await Expect("/api/gm/logout",HttpStatusCode.NoContent);
             await Expect(status,HttpStatusCode.Unauthorized);
+            Change(true);
+            Check.Equal("GM-PRIVATE",await http.GetStringAsync("/",timeout.Token));
+            await Expect(status,HttpStatusCode.OK);
+            await Expect(status,HttpStatusCode.Unauthorized,next);
             File.WriteAllText(file,"{}");
             await Expect(status,HttpStatusCode.ServiceUnavailable);
         }

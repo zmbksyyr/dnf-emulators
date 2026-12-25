@@ -258,7 +258,9 @@ public static partial class LocalAssetsRules
             && (run is null || run.Phase is LocalDungeonPhase.Idle or LocalDungeonPhase.Selecting
                 || run.Owner!=account.OwnerGuid || run.Epoch!=account.Epoch || run.CharacterId!=account.Selected.Id))
             return true;
-        return equipmentExchange && CanExchangeInDungeon(account,run,recovery);
+        // C19 拖到空格时客户端也可能把空格放在前端；由容器规划按两端的实际物品处理。
+        bool withinBag=move.SourceList==0 && move.DestinationList==0;
+        return (equipmentExchange || withinBag) && CanExchangeInDungeon(account,run,recovery);
     }
     // Ordinary and special equipment share the room checks. Each move planner
     // still owns its allowed endpoints, wearer, locks and capacity.
@@ -437,7 +439,7 @@ public sealed class LocalAssetsExecutor(ILocalAssetsStore store,ICommandExecutor
             }
             var request=((LocalAssetsMoveCommand)command).Move;
             if(!duelLobby&&!LocalAssetsRules.CanMoveEquipment(account,context.Snapshot.Get<LocalDungeonState>(),request,context.Snapshot.Get<LocalTownRecovery>()))
-                return Result(LocalAssetsStatus.Rejected,"Moves require a ready town or equipment exchange in a loaded dungeon room");
+                return Result(LocalAssetsStatus.Rejected,"Moves require a ready town or a bag move or equipment exchange in a loaded dungeon room");
             // This module's bounded immediate retransmission policy: same sequence,
             // exact body and unchanged post-commit revision only. New sequences are new moves.
             if(before.LastMove is {} receipt && receipt.Request==request && receipt.Revision==before.Revision)

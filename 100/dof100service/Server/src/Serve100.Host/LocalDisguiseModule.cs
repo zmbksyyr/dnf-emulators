@@ -58,6 +58,9 @@ public static class LocalDisguiseModule
                     await Send(0,2,LocalActorProjection.Mode0(context,view));
                     // 成品服抓包 20261217-145343 @738/@811/@1735：C211 后 0/2 紧跟 0/1330。
                     if(Serve100.Protocol.Native.NativeGameCodec.Enabled)await Send(0,1330,Convert.FromHexString("01010000000000000000000000000000"));
+                    // Mode0 已携带公会和小组编号，N283 同步公会名。
+                    if(context.Guilds?.GuildLabelOf(view.Id) is {} label)
+                        await Send(0,LocalGuildPackets.ActorGuildNoticeOpcode,label);
                 }
             }
             await context.RecordResultAsync("LocalDisguise"+outcome.Result,System.Text.Json.JsonSerializer.Serialize(new
