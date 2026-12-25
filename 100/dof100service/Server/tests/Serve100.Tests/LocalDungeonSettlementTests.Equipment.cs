@@ -18,6 +18,26 @@ internal static partial class LocalDungeonSettlementTests
     {
         var f=await Seed("equipment-gates");var move=ClearedEquipMove();
         Check.True(!f.Run.DungeonCleared && f.Run.ClearedRooms.IsEmpty && f.Run.DeadActors.IsEmpty);
+        // 神殿外围 C19：客户端将空格 44 放在前面，数量 0 表示两格整体交换。
+        var drag=new LocalAssetMove(2,0,44,0,0,0,42,116030220,0,uint.MaxValue,0,0);
+        // 实抓 N13 扩展 24 格；仅在独立夹具中还原容量，新角色的装备栏只到第 40 格。
+        Sql(f.Path,"UPDATE local_entry_characters SET bag_expansion=24");
+        f.Assets=await f.Store.ReadAssetsAsync(f.Account,default);
+        Check.True(LocalAssetsRules.CanMoveEquipment(f.Account,f.Run,drag));
+        Check.True(!LocalAssetsRules.CanMoveEquipment(f.Account,f.Run with {Phase=LocalDungeonPhase.Loading},drag));
+        var gear=new LocalItemTemplate(116030220,LocalItemKind.Equipment,9,64,21,1,45,1,1,new string('A',64))
+            {WornSlotIsNative=true,WeaponQualification=LocalWeaponQualification.None};
+        await SaveAssets(f,LocalAssetsRules.PlanGrant(f.Account,f.Assets,new LocalAssetGrant(gear,1,new(123,45)),new LocalAssetGrant(gear,1,new(456,44))));
+        var first=LocalItemRules.All(f.Assets).Single(x=>x.Slot==9);
+        var second=LocalItemRules.All(f.Assets).Single(x=>x.Slot==10);
+        await SaveAssets(f,LocalAssetsRules.PlanContainerMove(f.Account,f.Assets,drag with {Sequence=1,SourceSlot=42,DestinationSlot=9}).Next);
+        await SaveAssets(f,LocalAssetsRules.PlanContainerMove(f.Account,f.Assets,drag).Next);
+        Check.True(LocalItemRules.Same(first with {Slot=44},LocalItemRules.All(f.Assets).Single(x=>x.Slot==44)));
+        var swap=drag with {Sequence=3,SourceTemplate=gear.TemplateId,DestinationSlot=10};
+        Check.True(LocalAssetsRules.CanMoveEquipment(f.Account,f.Run,swap));
+        var bag=LocalAssetsRules.PlanContainerMove(f.Account,f.Assets,swap).Next;
+        Check.True(LocalItemRules.Same(first with {Slot=10},LocalItemRules.All(bag).Single(x=>x.Slot==10)));
+        Check.True(LocalItemRules.Same(second with {Slot=44},LocalItemRules.All(bag).Single(x=>x.Slot==44)));
         Check.True(LocalAssetsRules.CanMoveEquipment(f.Account,f.Run,move));
         Check.True(LocalAssetsRules.CanMoveEquipment(f.Account,f.Run,move with {SourceList=3,DestinationList=0}));
         await Kill(f,402);await Kill(f,403);
@@ -41,10 +61,10 @@ internal static partial class LocalDungeonSettlementTests
         var recovery=new LocalTownRecovery(f.Account.OwnerGuid,f.Account.Epoch,f.Account.Selected!.Id,f.Run.RunId);
         Check.True(!LocalAssetsRules.CanMoveEquipment(f.Account,f.Run,move,recovery));
         Check.True(!LocalAssetsRules.CanMoveEquipment(f.Account,f.Run,move,recovery with {SelectorOnly=true}));
-        foreach(byte list in new byte[]{0,2,12,44,45})
+        foreach(byte list in new byte[]{2,12,44,45})
         {
             Check.True(!LocalAssetsRules.CanMoveEquipment(f.Account,f.Run,move with {DestinationList=list}));
-            if(list!=0)Check.True(!LocalAssetsRules.CanMoveEquipment(f.Account,f.Run,move with {SourceList=list}));
+            Check.True(!LocalAssetsRules.CanMoveEquipment(f.Account,f.Run,move with {SourceList=list}));
         }
         Check.True(LocalAssetsRules.CanMoveEquipment(f.Account,LocalDungeonState.Empty,move));
         // New-character starter auto-equip arrives before the client reports the town ready.
