@@ -18,6 +18,9 @@ internal sealed class GameRun
     public GameRun(string client, string? ticket, int? channelPort, Action<string> log)
     {
         var args = new List<string> { "--launcher", client };
+        // 以 dotnet xxx.dll 运行时程序路径是 dotnet.exe，要把入口 dll 带上。
+        if (Path.GetFileNameWithoutExtension(UpdateFeed.ExecutablePath).Equals("dotnet", StringComparison.OrdinalIgnoreCase))
+            args.Insert(0, Path.GetFullPath(Environment.GetCommandLineArgs()[0]));
         if (ticket != null) { args.Add("--ticket"); args.Add(ticket); }
         if (channelPort is { } port) { args.Add("--channel-port"); args.Add(port.ToString()); }
         Exit = Task.Run(async () =>
