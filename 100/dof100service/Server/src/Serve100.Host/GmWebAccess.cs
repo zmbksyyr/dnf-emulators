@@ -7,15 +7,16 @@ using Microsoft.AspNetCore.Http;
 namespace Serve100.Host;
 
 /// <summary>密码只防别人随手打开，明文存放。放在静态文件和路由之前。每次读取控制台原子替换的小配置，改密立即使旧会话失效。</summary>
-internal sealed class GmWebAccess(string file,bool required)
+internal sealed class GmWebAccess(string file)
 {
+    internal static readonly object VerifiedConsole=new();
     private sealed record Profile(string Password,bool Pending=false);
     private sealed record Session(string Host,string Password,DateTimeOffset Until);
     private static readonly JsonSerializerOptions Json=new(JsonSerializerDefaults.Web);
     private readonly RemoteLoginLimiter limiter=new(TimeProvider.System);
     private readonly Dictionary<string,Session> sessions=new(StringComparer.Ordinal);
 
-    public async Task<bool> AuthorizeAsync(HttpContext context)
+    public async Task<bool> AuthorizeAsync(HttpContext context,bool local)
     {
         var request=context.Request;
         var response=context.Response;
@@ -46,11 +47,10 @@ internal sealed class GmWebAccess(string file,bool required)
             using var stream=new FileStream(file,FileMode.Open,FileAccess.Read,FileShare.Read|FileShare.Delete);
             profile=stream.Length<=4096?JsonSerializer.Deserialize<Profile>(stream,Json):null;
         }
-        // 无配置仅兼容直接构造的旧测试夹具，正式宿主始终要求配置。
-        catch(FileNotFoundException) when(!required){return true;}
+        catch(FileNotFoundException){profile=new("");}
         catch(Exception ex) when(ex is IOException or UnauthorizedAccessException or JsonException){profile=null;}
-        if(profile is not {Password.Length:>0 and <=64})
-            return await Deny(503,"请在 DNF100 控制台设置网页 GM 访问密码。");
+        if(profile is not {Password.Length:<=64})
+            return await Deny(503,"网页 GM 访问配置无效，请在控制台重新保存。");
 
         string cookie="DNF100_GM_"+context.Connection.LocalPort;
         var options=new CookieOptions {HttpOnly=true,SameSite=SameSiteMode.Strict,Secure=request.IsHttps,Path="/"};
@@ -65,15 +65,20 @@ internal sealed class GmWebAccess(string file,bool required)
         string host=request.Host.Value??"";
         var now=DateTimeOffset.UtcNow;
         bool supplied=request.Headers.TryGetValue("X-GM-Password",out var value);
+        // pending 保存的是控制台自动生成的管理凭据，不是用户设置的网页密码。
+        if(profile.Pending||profile.Password.Length==0)
+        {
+            if(!local)return await Deny(403,"免密访问仅限本机。");
+            if(login)return await Deny(401,"未设置网页密码，请直接打开本机网页 GM。");
+            if(!supplied)return true;
+            if(profile.Password.Length==0)return await Deny(401,"控制台管理凭据尚未初始化。");
+        }
         if(!login&&!supplied&&!profile.Pending&&id is {Length:64})
         {
             lock(sessions)
                 if(sessions.TryGetValue(id,out var session)&&session.Host==host&&session.Until>now
                     &&session.Password==profile.Password)return true;
         }
-        // pending 期间只有本机控制台可用独立管理密码调用 API，不能换取浏览器会话。
-        if(profile.Pending&&(login||!supplied))
-            return await Deny(401,"请先在 DNF100 控制台设置网页 GM 访问密码。");
         if(!supplied)return await Deny(401,"请先登录网页 GM。",true);
         var ip=context.Connection.RemoteIpAddress;
         if(ip==null||!IPAddress.IsLoopback(ip))return await Deny(403,"仅支持本机验证。");
@@ -82,7 +87,11 @@ internal sealed class GmWebAccess(string file,bool required)
         bool accepted=value.Count==1&&Verify(profile,value[0]);
         limiter.Record(ip,key,accepted);
         if(!accepted)return await Deny(401,"访问密码错误。",true);
-        if(!login)return true;
+        if(!login)
+        {
+            context.Items[VerifiedConsole]=true;
+            return true;
+        }
 
         string token=Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
         lock(sessions)
