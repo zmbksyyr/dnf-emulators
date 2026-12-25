@@ -1,5 +1,7 @@
+using System.Buffers.Binary;
 using System.Collections.Immutable;
 using System.Net;
+using System.Security.Cryptography;
 using Microsoft.Extensions.Logging.Abstractions;
 using Serve100.Game;
 using Serve100.Host;
@@ -33,6 +35,7 @@ internal static class LocalGuildLifecycleTests
         yield return("Guild transfer, expulsion, departure and disband clear the correct clients",Departures);
         yield return("Guild attendance follows the server day and a pending invite cannot be redirected",Attendance);
         yield return("Guild cargo opens, swaps and moves complete items for authorized viewers only",Cargo);
+        yield return("Guild hall upgrades and contract options follow the captured native packets",HallFacilities);
     }
 
     private sealed record Seed(LocalAccountSnapshot Account,LocalChannelState Channel):SessionCommand;
@@ -299,8 +302,11 @@ internal static class LocalGuildLifecycleTests
         var saved=file.Load().Guilds.Single();
         Check.Equal("职员",saved.GradeName(4));
         Check.Equal(0xC12u,saved.PermissionsFor(4));
-        Check.Equal((byte)1,f.Notice(1,70)[Text("First").Length]);
-        Check.Equal((byte)0,f.Notice(2,70)[Text("First").Length]);
+        var masterPanel=f.Notice(1,70);var memberPanel=f.Notice(2,70);
+        Check.Equal((byte)1,masterPanel[Text("First").Length]);
+        Check.Equal((byte)1,memberPanel[Text("First").Length]);
+        Check.Equal((byte)1,masterPanel[Text("First").Length+9]);
+        Check.Equal((byte)0,memberPanel[Text("First").Length+9]);
         byte[] gradeSlot=[18,12,0,0,..P.Encode("职员"),0];
         Check.True(f.Notice(2,70).AsSpan().IndexOf(gradeSlot)>=0);
         await f.Send(f.Creator,154,Text("周末活动"));
@@ -661,5 +667,131 @@ internal static class LocalGuildLifecycleTests
         f.Creator.Cancel();
         await f.Send(f.Target,734,[1],P.ErrorState);
         Check.Equal(0,f.Store.Saves);
+    }
+    private static byte[] HallBody(uint action,uint npc,uint arg=0)
+    {
+        var body=new byte[69];
+        BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(13),action);
+        BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(17),npc);
+        BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(21),arg);
+        return body;
+    }
+    private static byte[] HallTrainerBody(params uint[] ids)
+    {
+        var body=new byte[69];
+        BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(13),6);
+        for(int i=0;i<Math.Min(ids.Length,12);i++)BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(21+i*4),ids[i]);
+        return body;
+    }
+    private static async Task HallFacilities()
+    {
+        await using var f=new Fixture();await f.Start();
+        f.Clock.Seconds=1_800_000_000;
+        var guild=f.Store.Data.Guilds.Single();
+        const uint stone=LocalGuildHallRules.GuardianStoneNpcId,trainer=LocalGuildHallRules.TrainerNpcId;
+        Check.Equal(8,guild.Facilities.Count);
+        Check.Equal((byte)0,guild.GuildClass);Check.Equal((byte)1,guild.Level);
+        await f.Send(f.Master,1762,HallBody(1,stone),success:P.HallAction(1,(ushort)LocalGuildError.HallLevel));
+        Check.Equal(0u,guild.Facility(stone).UpgradeEndsAt);
+        guild.Experience=1_600_000;guild.PublicFunds=1_000_000;guild.GuildCrystal=100;
+        Check.Equal((byte)10,guild.Level);
+        f.Received.Clear();
+        await f.Send(f.Master,1762,HallBody(1,stone),success:P.HallAction(1));
+        var facility=guild.Facility(stone);
+        Check.Equal((byte)1,facility.Level);
+        Check.Equal((uint)(f.Clock.Seconds+5*86400),facility.UpgradeEndsAt);
+        Check.Equal(900_000u,guild.PublicFunds);Check.Equal(99u,guild.GuildCrystal);
+        Check.Bytes(P.NpcInfo(new(stone,1,facility.UpgradeEndsAt,0)),f.Notice(1,P.NpcInfoNoticeOpcode));
+        Check.Bytes(P.NpcInfoAll(guild.Facilities.Select(x=>new P.HallNpcRow(x.NpcId,x.Level,x.UpgradeEndsAt,x.ContractEndsAt)).ToArray()),
+            f.Notice(1,P.NpcInfoAllNoticeOpcode));
+        Check.Bytes(P.EmptyBenefitInfoAll(),f.Notice(1,P.BenefitInfoAllNoticeOpcode));
+        Check.Bytes(P.EmptyTrainerBuffInfo(),f.Notice(1,P.TrainerBuffNoticeOpcode));
+        await f.Send(f.Master,1762,HallBody(1,stone),success:P.HallAction(1,(ushort)LocalGuildError.HallBusy));
+        await f.Send(f.Target,1762,HallBody(1,stone),success:P.HallAction(1,(ushort)LocalGuildError.InvalidHallAction));
+        f.Clock.Seconds+=5*86400;
+        await f.Send(f.Master,1761,[]);
+        Check.Equal((byte)2,guild.GuardianLevel);Check.Equal((byte)1,guild.GuildClass);Check.Equal((byte)1,guild.Level);
+        Check.Equal(0u,facility.UpgradeEndsAt);
+        var panel=f.Notice(1,P.ManagementNoticeOpcode);
+        Check.Equal((byte)11,panel[Text("First").Length]);
+        Check.Equal((byte)1,panel[Text("First").Length+9]);
+        Check.Equal(guild.PublicFunds,BinaryPrimitives.ReadUInt32LittleEndian(panel.AsSpan(panel.Length-9)));
+        Check.Equal(guild.GuildCrystal,BinaryPrimitives.ReadUInt32LittleEndian(panel.AsSpan(panel.Length-5)));
+        Check.Equal(0u,panel[^1]);
+        var npcAll=f.Notice(1,P.NpcInfoAllNoticeOpcode);
+        Check.Equal(2u,BinaryPrimitives.ReadUInt32LittleEndian(npcAll.AsSpan(4)));
+        Check.Equal(0u,BinaryPrimitives.ReadUInt32LittleEndian(npcAll.AsSpan(8)));
+        f.Received.Clear();
+        await f.Send(f.Creator,1762,HallBody(2,trainer,2),success:P.HallAction(2,(ushort)LocalGuildError.InvalidHallAction));
+        await f.Send(f.Master,1762,HallBody(2,trainer,4),success:P.HallAction(2,(ushort)LocalGuildError.InvalidHallAction));
+        uint funds=guild.PublicFunds;
+        await f.Send(f.Master,1762,HallBody(2,trainer,2),success:P.HallAction(2));
+        var contract=guild.Facility(trainer);
+        Check.Equal((uint)(f.Clock.Seconds+7*86400),contract.ContractEndsAt);
+        Check.Equal(funds-21000,guild.PublicFunds);
+        Check.Bytes(P.NpcInfo(new(trainer,1,0,contract.ContractEndsAt)),f.Notice(1,P.NpcInfoNoticeOpcode));
+        var previous=contract.ContractEndsAt;
+        await f.Send(f.Master,1762,HallBody(2,trainer,0),success:P.HallAction(2));
+        Check.Equal(previous+86400,contract.ContractEndsAt);
+        previous=contract.ContractEndsAt;
+        await f.Send(f.Master,1762,HallBody(2,trainer,7),success:P.HallAction(2));
+        Check.Equal(previous+7*86400,contract.ContractEndsAt);
+        Check.Equal(funds-21000-3000-21000,guild.PublicFunds);
+        contract.ContractEndsAt=(uint)(f.Clock.Seconds+89*86400);
+        guild.PublicFunds=1_000_000;
+        await f.Send(f.Master,1762,HallBody(2,trainer,1),success:P.HallAction(2));
+        Check.Equal((uint)(f.Clock.Seconds+90*86400),contract.ContractEndsAt);
+        await f.Send(f.Master,1762,HallBody(2,trainer,1),success:P.HallAction(2,(ushort)LocalGuildError.HallContractLimit));
+        Check.Equal((uint)(f.Clock.Seconds+90*86400),contract.ContractEndsAt);
+        await f.Send(f.Master,P.GuildRankingOpcode,[1,0],success:P.GuildRanking(1,1,1));
+        await f.Send(f.Master,P.GuildRankingSearchOpcode,[1,0,1,0],
+            success:P.GuildRankingSearch(1,0,[new P.RankingRow(1,1,100,"First","Tom",1,1)]));
+        Check.Equal("678C56578477F1B8FE7C0434E67424ABA81CE241A4FA910184B15D46E503375F",
+            Convert.ToHexString(SHA256.HashData(P.GuildRanking(1,2,1))));
+        Check.Equal("21F8368A7FD7A34BE9A6ADAFE3DA8A53FBB09E0F0B19CA8BC7BA91D79BC7D176",
+            Convert.ToHexString(SHA256.HashData(P.GuildRankingSearch(1,0,
+                [new P.RankingRow(1,1,100,"123123123","123123123",2,1)]))));
+        uint beforeBenefit=guild.PublicFunds;
+        await f.Send(f.Master,1762,HallBody(3,LocalGuildHallRules.UpgradeMachineNpcId,3001),success:P.HallAction(3));
+        var common=guild.CommonBenefits.Single();
+        Check.Equal(3001u,common.BenefitId);Check.Equal((short)1,common.CountOrValue);
+        Check.Equal((uint)(f.Clock.Seconds+180*60),common.ExpireAt);
+        Check.Equal(beforeBenefit-30_000,guild.PublicFunds);
+        Check.Bytes(P.BenefitInfo(new(common.BenefitId,common.CountOrValue,common.ExpireAt)),f.Notice(1,P.BenefitInfoNoticeOpcode));
+        Check.Bytes(P.BenefitInfoAll([new(common.BenefitId,common.CountOrValue,common.ExpireAt)],[]),f.Notice(1,P.BenefitInfoAllNoticeOpcode));
+        var benefitPanel=f.Notice(1,P.ManagementNoticeOpcode);
+        Check.Equal(guild.PublicFunds,BinaryPrimitives.ReadUInt32LittleEndian(benefitPanel.AsSpan(benefitPanel.Length-9)));
+        var member=guild.Member(1)!;member.GuildCoin=1000;
+        await f.Send(f.Master,1762,HallBody(3,LocalGuildHallRules.UpgradeMachineNpcId,3002),success:P.HallAction(3));
+        var individual=member.Benefits.Single();
+        Check.Equal(3002u,individual.BenefitId);Check.Equal((byte)0,member.TrainerBuffStates[0]);
+        Check.Equal(800u,member.GuildCoin);Check.Equal(beforeBenefit-30_000,guild.PublicFunds);
+        var benefitAll=f.Notice(1,P.BenefitInfoAllNoticeOpcode);
+        Check.Equal(1080,benefitAll.Length);
+        Check.Bytes(P.BenefitInfo(new(individual.BenefitId,individual.CountOrValue,individual.ExpireAt)),
+            benefitAll.AsSpan(480,12).ToArray());
+        await f.Send(f.Master,1762,HallBody(3,LocalGuildHallRules.UpgradeMachineNpcId,1004),
+            success:P.HallAction(3,(ushort)LocalGuildError.InvalidBenefit));
+        await f.Send(f.Master,1762,HallBody(3,LocalGuildHallRules.TrainerNpcId,5001),success:P.HallAction(3));
+        Check.Equal((byte)2,member.TrainerBuffStates[0]);Check.Equal(600u,member.GuildCoin);
+        Check.Bytes(new byte[]{2,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0},f.Notice(1,P.TrainerBuffNoticeOpcode));
+        await f.Send(f.Master,1762,HallTrainerBody(5001),success:P.HallAction(6));
+        Check.Equal((byte)3,member.TrainerBuffStates[0]);
+        Check.Bytes(new byte[]{3,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0},f.Notice(1,P.TrainerBuffNoticeOpcode));
+        await f.Send(f.Master,1762,HallTrainerBody(5002),
+            success:P.HallAction(6,(ushort)LocalGuildError.InvalidHallAction));
+        var file=new LocalGuildFileStore(Path.Combine(Program.Work,"guild-hall-roundtrip"));
+        file.Save(f.Store.Data);
+        var loaded=file.Load().Guilds.Single();
+        Check.Equal((byte)2,loaded.GuardianLevel);Check.Equal((byte)1,loaded.Level);
+        Check.Equal(contract.ContractEndsAt,loaded.Facility(trainer).ContractEndsAt);
+        Check.Equal(8,loaded.Facilities.Count);
+        var captured=P.ManagementState(new("123123123",2,1,"祝您游戏愉快 ^^123123",1,1600000,"123123123","12312312123123",
+            [(0,""),(2097151,""),(445746,""),(32770,""),(32768,""),(0,"")],100,0,0,true,
+            GuildClass:1,GuildPoints:1000000,TodayExperience:5000,PublicFunds:994000,GuildCrystal:100,
+            CreatedAt:1798192011,CurrentChannel:31));
+        Check.Equal(328,captured.Length);
+        Check.Equal("B8B1F07C63EA04D6B39D51F3D69E73ABF2CD8AD50BDFB88261A45C6D38FB75B1",
+            Convert.ToHexString(SHA256.HashData(captured)));
     }
 }

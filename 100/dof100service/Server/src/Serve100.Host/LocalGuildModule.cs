@@ -138,6 +138,21 @@ public sealed class LocalGuildService
         try{request=P.Read(packet.Opcode,packet.Body);}
         catch(ProtocolException e)
         {
+            // 1/1499 也被 NativeFinishedModule 用于非公会排行形状的登录查询：保持它原本的
+            // “非空请求回显、空请求或未选角回 2”行为，只在自己接管的 4B 排行查询形状上发榜单。
+            if(packet.Opcode==P.GuildRankingSearchOpcode)
+            {
+                var account=context.Session.Snapshot.Get<LocalAccountSnapshot>();
+                bool selected=account is {} state&&LocalEntryRules.CanTownSync(state)&&LocalEntryRules.Owns(state,context.Session.Id);
+                if(packet.Body.Length>0&&selected)
+                {
+                    await Ack(context,packet,packet.Body.ToArray(),token);
+                    return new("NativeLoginQueryAccepted","guild ranking nonstandard body echoed");
+                }
+                await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,packet.Opcode,packet.Sequence,
+                    [0,2,0,0,0,0,0,0]),token);
+                return new("NativeLoginQueryRejected","op=1499");
+            }
             await Ack(context,packet,P.Fail(P.ErrorGeneric),token);
             await context.RecordResultAsync("LocalGuildRejected",$"op={packet.Opcode}; body={Convert.ToHexString(packet.Body)}; {e.Message}");
             return new("LocalGuildRejected",e.Message);
@@ -171,6 +186,7 @@ public sealed class LocalGuildService
     private async ValueTask<string> DispatchAsync(P.Request r,WirePacket packet,RouteContext context,LocalGuildCharacter self,
         List<Func<ValueTask>> after,CancellationToken token)
     {
+        if(_registry.AdvanceFacilities(Now))Commit();
         if(Current(context.Session,self.Id) is not {} selection)
         {await Ack(context,packet,P.Fail(P.ErrorState),token);return "selection changed";}
         switch(r.Opcode)
@@ -214,6 +230,22 @@ public sealed class LocalGuildService
                 await Ack(context,packet,P.AccountIndex(guilds.Select(Row).ToArray(),mappings),token);
                 return $"account guilds={guilds.Count}";
             }
+            case P.GuildRankingOpcode:
+            {
+                var ranked=_registry.Guilds.OrderByDescending(g=>g.Members.Count).ThenBy(g=>g.Id).ToArray();
+                var guild=_registry.Of(self.Id);
+                uint rank=guild is null?0:(uint)(Array.IndexOf(ranked,guild)+1);
+                await Ack(context,packet,P.GuildRanking(rank,(ushort)(guild?.Members.Count??0),guild?.GuildClass??0),token);
+                return $"guild ranking rank={rank}";
+            }
+            case P.GuildRankingSearchOpcode:
+            {
+                // 每次登录都会查询；回包按行定长，只发前 100 名，避免公会多时超出发包上限。
+                var rows=_registry.Guilds.OrderByDescending(g=>g.Members.Count).ThenBy(g=>g.Id).Take(100)
+                    .Select((g,i)=>new P.RankingRow(g.Id,(uint)(i+1),100,g.Name,g.Master?.Name??"",(ushort)g.Members.Count,g.GuildClass)).ToArray();
+                await Ack(context,packet,P.GuildRankingSearch(r.Byte0,0,rows),token);
+                return $"guild ranking search mode={r.Byte0} category={r.Byte1} page={r.Value} rows={rows.Length}";
+            }
             case P.JoinInfoOpcode:
             {
                 await Notice(context,P.MembershipNoticeOpcode,PendingState(self.Id),token);
@@ -226,6 +258,8 @@ public sealed class LocalGuildService
                 await SendStateAsync(ToContext(context),state,token);
                 return $"refresh guild={guild?.Id}";
             }
+            case P.HallActionOpcode:
+                return await HallActionAsync(r,packet,context,self,token);
             case P.MemberGradesOpcode:
             {
                 if(_registry.Of(self.Id) is not {} guild)
@@ -555,6 +589,70 @@ public sealed class LocalGuildService
         throw new ProtocolException("Unregistered guild opcode");
     }
 
+    private async ValueTask<string> HallActionAsync(P.Request r,WirePacket packet,RouteContext context,LocalGuildCharacter self,CancellationToken token)
+    {
+        if(r.Value==3)
+        {
+            LocalGuild? guild;LocalGuildMember? member;LocalGuildBenefitSpec? spec;LocalGuildBenefitEntry? entry;
+            LocalGuildError error=_registry.PurchaseBenefit(self.Id,r.NpcId,r.Arg0,Now,out guild,out member,out spec,out entry);
+            if(error!=LocalGuildError.None||guild is null||member is null||spec is null)
+            {
+                await Ack(context,packet,P.HallAction(3,(uint)error),token);
+                return $"hall benefit id={r.Arg0} npc={r.NpcId} rejected {error}";
+            }
+            Commit();
+            await Ack(context,packet,P.HallAction(3),token);
+            if(LocalGuildHallRules.IsTrainerBenefit(spec.BenefitId))
+                await Notice(context,P.TrainerBuffNoticeOpcode,P.TrainerBuffInfo(member.TrainerBuffStates),token);
+            else
+            {
+                var row=new P.BenefitRow(entry!.BenefitId,entry.CountOrValue,entry.ExpireAt);
+                await Notice(context,P.BenefitInfoNoticeOpcode,P.BenefitInfo(row),token);
+                await Notice(context,P.BenefitInfoAllNoticeOpcode,HallBenefits(guild,member),token);
+                if(spec.IsCommon)
+                {
+                    var state=StatePackets(self.Id,guild,await OnlineMapAsync(token));
+                    if(state.Management is not null)await Notice(context,P.ManagementNoticeOpcode,state.Management,token);
+                }
+            }
+            return $"hall benefit id={spec.BenefitId} npc={r.NpcId} kind={spec.Kind} common={spec.IsCommon}";
+        }
+        if(r.Value==6)
+        {
+            var error=_registry.SaveTrainerSlots(self.Id,r.Args??[],Now,out var guild,out var member);
+            if(error!=LocalGuildError.None||guild is null||member is null)
+            {
+                await Ack(context,packet,P.HallAction(6,(uint)error),token);
+                return $"hall trainer slots rejected {error}";
+            }
+            Commit();
+            await Ack(context,packet,P.HallAction(6),token);
+            await Notice(context,P.TrainerBuffNoticeOpcode,P.TrainerBuffInfo(member.TrainerBuffStates),token);
+            return "hall trainer slots saved";
+        }
+        LocalGuild? actionGuild=null;LocalGuildFacility? changed=null;
+        LocalGuildError failure=r.Value switch
+        {
+            1=>_registry.UpgradeFacility(self.Id,r.NpcId,Now,out actionGuild,out changed),
+            2=>_registry.ContractFacility(self.Id,r.NpcId,r.Arg0,Now,out actionGuild,out changed),
+            _=>LocalGuildError.InvalidHallAction
+        };
+        if(failure!=LocalGuildError.None||actionGuild is null||changed is null)
+        {
+            await Ack(context,packet,P.HallAction(r.Value,(uint)failure),token);
+            return $"hall action={r.Value} npc={r.NpcId} rejected {failure}";
+        }
+        Commit();
+        await Ack(context,packet,P.HallAction(r.Value),token);
+        await Notice(context,P.NpcInfoNoticeOpcode,P.NpcInfo(HallRow(changed)),token);
+        var updated=StatePackets(self.Id,actionGuild,await OnlineMapAsync(token));
+        if(updated.Management is not null)await Notice(context,P.ManagementNoticeOpcode,updated.Management,token);
+        await Notice(context,P.NpcInfoAllNoticeOpcode,updated.NpcAll!,token);
+        await Notice(context,P.BenefitInfoAllNoticeOpcode,updated.Benefits!,token);
+        await Notice(context,P.TrainerBuffNoticeOpcode,updated.TrainerBuff!,token);
+        return $"hall action={r.Value} npc={r.NpcId} arg={r.Arg0}";
+    }
+
     private async ValueTask<string> CreatePermitAsync(P.Request r,WirePacket packet,RouteContext context,LocalGuildCharacter self,Selection selection,
         List<Func<ValueTask>> after,CancellationToken token)
     {
@@ -654,11 +752,26 @@ public sealed class LocalGuildService
                 on?0u:(uint)Math.Clamp(now-Math.Max(m.LastSeen,m.JoinedAt),1,uint.MaxValue));
         }).ToArray();
     }
-    private static P.Management ManagementOf(LocalGuild g,int online)
+    private static byte OnlineChannel(LocalGuild guild,Dictionary<ushort,LocalPartyWorld.OnlinePeer> online)
+    {
+        foreach(var member in guild.Members)
+            if(online.TryGetValue(member.Id,out var peer))return peer.Channel;
+        return 0;
+    }
+    private static P.Management ManagementOf(LocalGuild g,int online,byte channel=0)
         =>new(g.Name,(ushort)g.Members.Count,(ushort)online,g.Notice,g.Level,g.Experience,g.Master?.Name??"",g.Promotion,
             Enumerable.Range(0,6).Select(i=>(g.PermissionsFor(i),g.GradeName(i))).ToArray(),
-            LocalGuildRules.MemberLimit,g.JoinMode,g.Tags);
+            LocalGuildRules.MemberLimit,g.JoinMode,g.Tags,IsMaster:true,GuildClass:g.GuildClass,
+            GuildPoints:g.GuildPoints,TodayExperience:g.TodayExperience,PublicFunds:g.PublicFunds,GuildCrystal:g.GuildCrystal,
+            CreatedAt:(uint)Math.Clamp(g.CreatedAt,0,uint.MaxValue),HallUpgrading:g.Facilities.Any(f=>f.UpgradeEndsAt>0),
+            CurrentChannel:channel);
 
+    private static P.HallNpcRow HallRow(LocalGuildFacility f)=>new(f.NpcId,f.Level,f.UpgradeEndsAt,f.ContractEndsAt);
+    private static P.HallNpcRow[] HallRows(LocalGuild guild)
+        =>guild.Facilities.OrderBy(f=>Array.IndexOf(LocalGuildHallRules.FacilityIds,f.NpcId)).Select(HallRow).ToArray();
+    private static P.BenefitRow BenefitRow(LocalGuildBenefitEntry e)=>new(e.BenefitId,e.CountOrValue,e.ExpireAt);
+    private static byte[] HallBenefits(LocalGuild guild,LocalGuildMember? member)
+        =>P.BenefitInfoAll(guild.CommonBenefits.Select(BenefitRow).ToArray(),member?.Benefits.Select(BenefitRow).ToArray()??[]);
     private static P.ApplicantRow[] Applicants(LocalGuild guild)
         =>guild.Applications.Select(a=>new P.ApplicantRow(a.Id,a.Name,a.Job,a.Grow,a.Level,a.Message)).ToArray();
     private static byte[] CargoSnapshot(LocalGuild guild)
@@ -713,14 +826,18 @@ public sealed class LocalGuildService
     }
 
     // 在锁内快照，在线投递时不再枚举可变的公会名单。
-    private sealed record GuildStatePackets(byte[] Label,byte[]? Management,byte[] Grade,byte[] Pending);
+    private sealed record GuildStatePackets(byte[] Label,byte[]? Management,byte[] Grade,byte[] Pending,
+        byte[]? NpcAll,byte[]? Benefits,byte[]? TrainerBuff);
     private GuildStatePackets StatePackets(ushort actor,LocalGuild? guild,Dictionary<ushort,LocalPartyWorld.OnlinePeer> online)
     {
         var member=guild?.Member(actor);
-        var management=guild is null?null:ManagementOf(guild,guild.Members.Count(m=>online.ContainsKey(m.Id)));
+        var management=guild is null?null:ManagementOf(guild,guild.Members.Count(m=>online.ContainsKey(m.Id)),OnlineChannel(guild,online));
         return new(P.ActorGuild(actor,guild?.Id??0,guild?.Name??""),
             management is null?null:P.ManagementState(management with {IsMaster=member?.Grade==LocalGuildRules.MasterGrade}),
-            P.Grade(member?.Grade??100),PendingState(actor));
+            P.Grade(member?.Grade??100),PendingState(actor),
+            guild is null?null:P.NpcInfoAll(HallRows(guild)),
+            guild is null?null:HallBenefits(guild,member),
+            guild is null?null:P.TrainerBuffInfo(member?.TrainerBuffStates??new byte[16]));
     }
     private delegate ValueTask Sender(byte cls,ushort opcode,byte[] body,CancellationToken token);
     private static Sender ToContext(RouteContext context)
@@ -732,6 +849,12 @@ public sealed class LocalGuildService
         if(state.Management is not null)await send(0,P.ManagementNoticeOpcode,state.Management,token);
         await send(0,P.GradeNoticeOpcode,state.Grade,token);
         await send(0,P.MembershipNoticeOpcode,state.Pending,token);
+        if(state.NpcAll is not null)
+        {
+            await send(0,P.NpcInfoAllNoticeOpcode,state.NpcAll,token);
+            await send(0,P.BenefitInfoAllNoticeOpcode,state.Benefits!,token);
+            await send(0,P.TrainerBuffNoticeOpcode,state.TrainerBuff!,token);
+        }
     }
 
     private void QueueJoin(List<Func<ValueTask>> after,LocalGuild guild,ushort actor,string name,CancellationToken token,RouteContext? context=null)
@@ -783,7 +906,7 @@ public sealed class LocalGuildService
             if(_registry.Find(guildId) is not {} guild)return;
             summary=Row(guild);
             rows=Rows(guild,online);
-            var model=ManagementOf(guild,rows.Count(m=>m.Online));
+            var model=ManagementOf(guild,rows.Count(m=>m.Online),rows.FirstOrDefault(m=>m.Online)?.Channel??0);
             masterManagement=P.ManagementState(model);
             management=P.ManagementState(model with {IsMaster=false});
             if(appointed!=0||editedGrade!=0)
