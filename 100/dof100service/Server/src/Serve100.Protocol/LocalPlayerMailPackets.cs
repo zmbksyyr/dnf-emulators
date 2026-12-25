@@ -40,6 +40,13 @@ public static class LocalPlayerMailPackets
         return new(name,gold,attachments.ToImmutable(),text,special,mode);
     }
     public static byte[] Accepted()=>[1];
+    // S136 的回调是礼物窗口 1371。与 S324 不同，名字后直接读 U16 等级，再读六个 U8。
+    public static byte[] GiftRecipientAccepted(string name,ushort level,byte job,byte growType)
+    {
+        byte[] bytes=Encode(name,19);
+        if(bytes.Length==0)throw new ProtocolException("Gift recipient name is empty");
+        return new PacketWriter().U8(1).Block(bytes).U16(level).U8(job).U8(growType).Raw([1,0,0,0]).Bytes();
+    }
     public static byte[] RecipientAccepted(string name,byte group,ushort level,byte job,byte growType)
     {
         byte[] bytes=Encode(name,19);if(bytes.Length==0)throw new ProtocolException("Recipient name is empty");

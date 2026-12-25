@@ -23,8 +23,8 @@ public static class LocalTradePackets
     public sealed record Answer(ushort Source,uint Cookie,bool Refused);
     public static Answer ReadAnswer(ReadOnlySpan<byte> body)
     {
-        if(body.Length<7 || body[2]!=Kind)throw new ProtocolException("Trade answer body is not the native kind1 form");
-        ushort code=body.Length>=9?BinaryPrimitives.ReadUInt16LittleEndian(body[7..]):(ushort)0;
+        if(body.Length is not (7 or 9) || body[2]!=Kind)throw new ProtocolException("Trade answer body is not the native kind1 form");
+        ushort code=body.Length==9?BinaryPrimitives.ReadUInt16LittleEndian(body[7..]):(ushort)0;
         return new(BinaryPrimitives.ReadUInt16LittleEndian(body),BinaryPrimitives.ReadUInt32LittleEndian(body[3..]),code!=0);
     }
     /// <summary>C24：U8 交易状态（0 解锁、1 锁定、2 取消、3/5 确认成交、4 双方解锁），其后为块填充。</summary>

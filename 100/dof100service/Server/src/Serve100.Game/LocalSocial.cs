@@ -14,7 +14,7 @@ public sealed record LocalBlockedAccount(LocalSocialCharacter Character,string A
 /// <summary>Row 为空表示没有改动，Status 是原因。</summary>
 public sealed record LocalBlacklistResult(string Status,LocalBlockedAccount? Row=null);
 
-public enum LocalSocialAddOutcome { Added, AlreadyPresent, Full }
+public enum LocalSocialAddOutcome { Added, AlreadyPresent, Full, Unavailable }
 
 /// <summary>
 /// 好友/黑名单持久化。关系是单向的：A 加 B 只进入 A 的名单（同 A21 UnitedFriendSystem
@@ -22,7 +22,8 @@ public enum LocalSocialAddOutcome { Added, AlreadyPresent, Full }
 /// </summary>
 public interface ILocalSocialStore
 {
-    public const int MaximumFriends=50;
+    // 100 客户端 sub_1440250A0 在 64 个角色好友时停止发送 C290。
+    public const int MaximumFriends=64;
     Task<LocalSocialCharacter?> FindCharacterByNameAsync(string name,CancellationToken token);
     Task<LocalSocialCharacter?> FindCharacterAsync(ushort id,CancellationToken token);
     Task<IReadOnlyList<LocalSocialCharacter>> ListAsync(ushort owner,LocalSocialKind kind,CancellationToken token);
@@ -36,4 +37,6 @@ public interface ILocalSocialStore
     Task<LocalBlacklistResult> NoteBlockedAsync(ushort owner,string group,string note,CancellationToken token);
     /// <summary>屏蔽了 <paramref name="speaker"/> 所在账号的全部角色：这些角色不接收他的聊天和邀请。</summary>
     Task<IReadOnlyList<ushort>> BlockedByAsync(ushort speaker,CancellationToken token);
+    Task<LocalAccountFriendView?> ReadAccountFriendsAsync(ushort actor,bool leaving,CancellationToken token);
+    Task<LocalAccountFriendResult> EditAccountFriendsAsync(LocalAccountSnapshot owner,LocalAccountFriendEdit edit,CancellationToken token);
 }

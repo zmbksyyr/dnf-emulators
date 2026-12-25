@@ -287,7 +287,8 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
         LocalMiningState? mining=null,LocalDungeonState? sirocoReturn=null,LocalWeiyangChange? weiyangChange=null,
         LocalTalismanChange? talismanChange=null,Guid expertEnchanted=default,
         LocalEquipmentDisassemblyPlan? disassembly=null,LocalWiseDnfLifePlan? wise=null,LocalFissureWatcherPlan? fissure=null,
-        LocalWeeklyMissionPlan? weekly=null,LocalPrivilegePlan? privilege=null,ILocalItemTemplates? privilegeTemplates=null)
+        LocalWeeklyMissionPlan? weekly=null,LocalPrivilegePlan? privilege=null,ILocalItemTemplates? privilegeTemplates=null,
+        Action<NativeSaveExport.Database>? onWrite=null,IReadOnlyList<LocalMail>? inbox=null)
     {
         LocalAssetsRules.Validate(before,expected);
         if(disassembly is not null)LocalEquipmentDisassemblyRules.ValidatePlan(expected,before,disassembly);
@@ -412,7 +413,7 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
         if(equipmentEmblem is not null)socketedItems=LocalEquipmentEmblemRules.SocketedItems(equipmentEmblem);
         if(equipmentSocket is not null)socketedItems=(socketedItems??ImmutableHashSet<Guid>.Empty).Union(LocalEquipmentSocketRules.SocketedItems(equipmentSocket));
         LocalAssetsRules.ValidateGameplayPlan(expected,before,verifiedCharacter,verifiedAssets,repairCatalog,craftCatalog,craftTemplates,freePurchase,freeCatalog,freeTemplates,seriaPurchase,seriaCatalog,npcPurchase,npcCatalog,
-            emblem is null?null:LocalEmblemRules.SocketedAvatars(emblem),socketedItems,contractGrant,expertEnchanted);
+            emblem is null?null:LocalEmblemRules.SocketedAvatars(emblem),socketedItems,contractGrant,expertEnchanted,inbox);
         if(craftCatalog is not null)nextCharacter=LocalTitleItemEvents.Crafted(nextCharacter,before,next,craftCatalog);
         LocalAssetCarryingRules.ValidateTransition(expected,before,next,nextCharacter);
         if(playerMail is not null)LocalPlayerMailValidation.ValidatePlan(expected,before,playerMail);
@@ -465,7 +466,7 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
             if(repairCatalog is not null)_=LocalEquipmentRepairRules.ValidateTransition(current,actual,current.Selected!,next,repairCatalog);
             if(craftCatalog is not null)_=LocalEquipmentCraftRules.ValidateTransition(current,actual,current.Selected!,next,craftCatalog,craftTemplates);
             LocalAssetCarryingRules.ValidateTransition(current,actual,next,nextCharacter);
-            if(playerMail is not null)RevalidatePlayerMail(current,actual,playerMail);
+            if(playerMail is not null)await RevalidatePlayerMail(db,transaction,current,actual,playerMail,token);
             if(skillMaterial is not null)LocalSkillMaterialConsumeRules.ValidatePlan(current,actual,skillMaterial,skillMaterialTemplates!);
             if(communicator is not null)LocalCommunicatorRules.ValidatePlan(current,actual,communicator);
             if(automaticRepair is not null)LocalAutomaticRepairRules.ValidatePlan(current,actual,automaticRepair);
@@ -628,7 +629,9 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
                 update.Parameters.AddWithValue("$epoch",source.Epoch);update.Parameters.AddWithValue("$phase",(int)source.Phase);
                 if(await update.ExecuteNonQueryAsync(token)!=1)throw new LocalEntryLeaseException();
             }
-            if(mailRecipient is not null)
+            if(mailRecipient is not null&&playerMail!.ExternalRecipient is not null)
+                QueuePlayerMail(db,transaction,mailRecipient,playerMail.MailId);
+            else if(mailRecipient is not null)
                 await SavePlayerMailRecipient(db,transaction,expected,playerMail!.Recipient.Revision,mailRecipient,token);
             if(shared)
             {
@@ -659,6 +662,8 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
             await SaveAssetRows(db,transaction,before,materialized,token);
             await SavePremium(db,transaction,before,materialized,token);
             await AppendFateExchange(db,transaction,before,next,materialized,token);
+            onWrite?.Invoke(new(db,transaction,db is NativeStorageSql.PlayersConnection));
+            if(inbox is not null)CompleteInbox(new(db,transaction),character.Id,inbox);
             if(itemProtection is not null)SaveItemProtection(db,transaction,current,actual,itemProtection);
             // Kills are the most frequent write. The full state was checked above under the writer lock, every row update
             // reports its count, and the next save compares the durable rows again before it changes anything.

@@ -29,12 +29,12 @@ public sealed partial class LocalPartyWorld
         });
     }
 
-    public async ValueTask<IReadOnlyList<OnlinePeer>> OnlinePeersAsync(CancellationToken token)
+    public async ValueTask<IReadOnlyList<OnlinePeer>> OnlinePeersAsync(CancellationToken token,bool includeDungeon=false)
     {
         await _gate.WaitAsync(token);
         try
         {
-            return _peers.Values.Where(p=>p.Current&&p.Located&&SessionCurrent(p))
+            return _peers.Values.Where(p=>Online(p)&&(includeDungeon||p.Located))
                 .Select(p=>new OnlinePeer(p.Actor,p.Name,p.Account,p.Channel,p.Session)).ToArray();
         }
         finally{_gate.Release();}
@@ -94,6 +94,8 @@ public sealed partial class LocalPartyWorld
 {
     /// <summary>公会成员角色ID解析（由公会模块提供，不得回调本类加锁方法）。</summary>
     public Func<ushort,IReadOnlyCollection<ushort>>? GuildMembersOf { get; set; }
+    // 切区、回城和新建队友对象时，外观包之后立即恢复该角色的公会名。
+    internal Func<ushort,byte[]?>? GuildLabelOf { get; set; }
     private Peer[] GuildChatPeers(Peer speaker)
     {
         var members=GuildMembersOf?.Invoke(speaker.Actor);

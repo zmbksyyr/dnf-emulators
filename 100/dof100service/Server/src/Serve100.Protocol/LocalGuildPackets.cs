@@ -14,23 +14,25 @@ public static class LocalGuildPackets
     // C2S class1
     public const ushort MemberListOpcode=67, CreateCommitOpcode=68, GradeOpcode=126, MemberListNextOpcode=139,
         MemberListAllOpcode=140, MemberListAllNextOpcode=141, InviteOpcode=151, InviteReplyOpcode=152,
-        LeaveOpcode=153, NoticeOpcode=154, DelegateOpcode=155, NameCheckOpcode=156, DisbandOpcode=303,
-        JoinCheckOpcode=347, ApplyOpcode=348, CancelApplyOpcode=349, ApproveOpcode=350, DenyOpcode=351,
-        ApplyListOpcode=352, JoinInfoOpcode=365, PromotionCheckOpcode=731, CreatePermitOpcode=733,
+        LeaveOpcode=153, NoticeOpcode=154, DelegateOpcode=155, NameCheckOpcode=156, MemoOpcode=224,
+        CargoMoveOpcode=249, CargoOpcode=261, DisbandOpcode=303,
+        RefreshOpcode=339, JoinCheckOpcode=347, ApplyOpcode=348, CancelApplyOpcode=349, ApproveOpcode=350, DenyOpcode=351,
+        ApplyListOpcode=352, JoinInfoOpcode=365, PromotionCheckOpcode=731, RecruitmentOpcode=732, CreatePermitOpcode=733,
         CreatePermitReplyOpcode=734, CreateCancelOpcode=735, MyCharactersOpcode=736, DetailOpcode=737,
-        BoardOpcode=1445, AccountIndexOpcode=1446;
-    // S2C：class1 75 = 公会邀请推送（ACK75 消费者 0x33A6CC0 打开窗口 0x52A）
-    public const ushort InvitePushOpcode=75;
+        AttendanceOpcode=738, PermissionsOpcode=740, GradeNameOpcode=741, BoardOpcode=1445, AccountIndexOpcode=1446,
+        MemberGradesOpcode=1447, HallRefreshOpcode=1761;
     // S2C class0
-    public const ushort ManagementNoticeOpcode=70, GradeNoticeOpcode=127, MessageNoticeOpcode=141,
-        ActorGuildNoticeOpcode=283, MembershipNoticeOpcode=308, CreateInviteNoticeOpcode=672,
+    public const ushort JoinedNoticeOpcode=58, LeftNoticeOpcode=59, ManagementNoticeOpcode=70, CreatedNoticeOpcode=71,
+        GradeNoticeOpcode=127, AppointmentNoticeOpcode=140, MessageNoticeOpcode=141,
+        InvitePushOpcode=147, InviteResultOpcode=148, MasterNoticeOpcode=149, ResetNoticeOpcode=151, MemoNoticeOpcode=197,
+        CargoNoticeOpcode=237, ActorGuildNoticeOpcode=283, MembershipNoticeOpcode=308, CreateInviteNoticeOpcode=672,
         CreateAuthNoticeOpcode=673, CreateCancelNoticeOpcode=674;
 
     public static readonly ushort[] RequestOpcodes=[MemberListOpcode,CreateCommitOpcode,GradeOpcode,MemberListNextOpcode,
         MemberListAllOpcode,MemberListAllNextOpcode,InviteOpcode,InviteReplyOpcode,LeaveOpcode,NoticeOpcode,DelegateOpcode,
-        NameCheckOpcode,DisbandOpcode,JoinCheckOpcode,ApplyOpcode,CancelApplyOpcode,ApproveOpcode,DenyOpcode,ApplyListOpcode,
-        JoinInfoOpcode,PromotionCheckOpcode,CreatePermitOpcode,CreatePermitReplyOpcode,CreateCancelOpcode,MyCharactersOpcode,
-        DetailOpcode,BoardOpcode,AccountIndexOpcode];
+        NameCheckOpcode,MemoOpcode,CargoMoveOpcode,CargoOpcode,DisbandOpcode,JoinCheckOpcode,ApplyOpcode,CancelApplyOpcode,ApproveOpcode,DenyOpcode,ApplyListOpcode,
+        JoinInfoOpcode,PromotionCheckOpcode,RecruitmentOpcode,CreatePermitOpcode,CreatePermitReplyOpcode,CreateCancelOpcode,MyCharactersOpcode,
+        DetailOpcode,AttendanceOpcode,PermissionsOpcode,GradeNameOpcode,BoardOpcode,AccountIndexOpcode,MemberGradesOpcode,RefreshOpcode,HallRefreshOpcode];
 
     public const ushort ErrorGeneric=34, ErrorAlreadyMember=33, ErrorGold=31, ErrorState=104, ErrorInvalidName=106,
         ErrorDuplicateName=107, ErrorPromoterMissing=108;
@@ -46,7 +48,8 @@ public static class LocalGuildPackets
     public static string Decode(ReadOnlySpan<byte> bytes)=>NameEncoding.GetString(bytes).TrimEnd('\0').Trim();
 
     // ---------- C2S 解析（尾部 0 填充一律容忍；字段不齐时抛出，供长度探测选正确长度） ----------
-    public sealed record Request(ushort Opcode,byte Byte0,uint Value,string Text,string Text2,byte Byte1);
+    public sealed record CargoMove(ushort From,uint SourceId,ushort To,uint DestinationId);
+    public sealed record Request(ushort Opcode,byte Byte0,uint Value,string Text,string Text2,byte Byte1,uint Tags=0,CargoMove? Move=null);
 
     public static Request Read(ushort opcode,ReadOnlySpan<byte> body)
     {
@@ -55,9 +58,13 @@ public static class LocalGuildPackets
         {
             // 空正文（客户端补块后可能带若干 0）
             case MemberListNextOpcode: case MemberListAllNextOpcode: case ApplyListOpcode: case CreateCancelOpcode:
+            case RefreshOpcode: case HallRefreshOpcode: case MemberGradesOpcode: case DisbandOpcode: case AttendanceOpcode: case CargoOpcode:
                 RequireZeroTail(body,0);
                 return new(opcode,0,0,"","",0);
-            case MemberListOpcode: case DisbandOpcode:
+            case CargoMoveOpcode: // 0x3B48A4E
+                RequireZeroTail(body,12);
+                return new(opcode,0,0,"","",0,Move:new(r.U16(),r.U32(),r.U16(),r.U32()));
+            case MemberListOpcode:
             case JoinInfoOpcode: case MyCharactersOpcode: case AccountIndexOpcode:
             case JoinCheckOpcode:
                 return new(opcode,0,0,"","",0);
@@ -65,20 +72,54 @@ public static class LocalGuildPackets
                 RequireZeroTail(body,4);
                 return new(opcode,0,r.U32(),"","",0);
             case CreateCommitOpcode: // 0x4B9405F：U32 1
+                RequireZeroTail(body,4);
                 return new(opcode,0,r.U32(),"","",0);
             case NameCheckOpcode: case PromotionCheckOpcode: case NoticeOpcode: // 单个 STR
                 return new(opcode,0,0,Str(ref r,256),"",0);
+            case MemoOpcode:
+            {
+                string memo=Str(ref r,20);
+                RequireZeroTail(body,body.Length-r.Remaining);
+                return new(opcode,0,0,memo,"",0);
+            }
+            case PermissionsOpcode: // 0xE14559
+                RequireZeroTail(body,5);
+                return new(opcode,r.U8(),r.U32(),"","",0);
+            case GradeNameOpcode: // 0x4B90287，N70 每个职位名占固定 24 字节，末字节留作 NUL。
+            {
+                byte grade=r.U8();
+                string name=Str(ref r,23);
+                RequireZeroTail(body,body.Length-r.Remaining);
+                return new(opcode,grade,0,name,"",0);
+            }
+            case RecruitmentOpcode:
+            {
+                if(body.Length<14)throw new ProtocolException("Guild recruitment request is truncated");
+                uint mask=r.U32();
+                string promotion=Str(ref r,255);
+                RequireZeroTail(body,body.Length-r.Remaining+6);
+                byte web=r.U8();uint tags=r.U32();byte mode=r.U8();
+                return new(opcode,web,mask,promotion,"",mode,tags);
+            }
             case InviteOpcode: case LeaveOpcode: case DelegateOpcode: // U8 region + STR name
-            {byte region=r.U8();return new(opcode,region,0,Str(ref r,64),"",0);}
-            case GradeOpcode: // 0x3FCA4FF：U8 region + STR name + U8 grade
-            {byte region=r.U8();string name=Str(ref r,64);return new(opcode,region,0,name,"",r.U8());}
             case CreatePermitOpcode: // 0x4B94E77：U8 channel + STR 发起人角色名
-            {byte channel=r.U8();return new(opcode,channel,0,Str(ref r,64),"",0);}
+            {
+                byte region=r.U8();string name=Str(ref r,64);
+                RequireZeroTail(body,body.Length-r.Remaining);
+                return new(opcode,region,0,name,"",0);
+            }
+            case GradeOpcode: // 0x3FCA4FF：U8 region + STR name + U8 grade
+            {
+                byte region=r.U8();string name=Str(ref r,64);
+                RequireZeroTail(body,body.Length-r.Remaining+1);
+                return new(opcode,region,0,name,"",r.U8());
+            }
             case CreatePermitReplyOpcode: case InviteReplyOpcode: // U8 同意(1)/拒绝(0)
                 return new(opcode,r.U8(),0,"","",0);
             case ApplyOpcode: // 0xE147AD：STR 公会名 + STR 申请留言
             {string guild=Str(ref r,64);return new(opcode,0,0,guild,Str(ref r,512),0);}
             case CancelApplyOpcode: // 0xDDB55A：U32 公会ID
+                RequireZeroTail(body,4);
                 return new(opcode,0,r.U32(),"","",0);
             case ApproveOpcode: // 0x4BEEF47：U32 角色ID + U8 region
             {RequireZeroTail(body,5);uint id=r.U32();return new(opcode,r.U8(),id,"","",0);}
@@ -95,7 +136,7 @@ public static class LocalGuildPackets
                 RequireZeroTail(body,body.Length-r.Remaining+4);
                 return new(opcode,0,r.U32(),name,"",0);
             }
-            case BoardOpcode: // 0xDE46F4：U8 mode(2=列表) + U32 页 + U8 分类；其他 mode 为 STR 搜索词
+            case BoardOpcode: // U8 mode(2=列表) + U32 标签掩码 + U8 页；0/1 为公会名/会长名搜索
             {
                 if(body.Length<5)throw new ProtocolException("Truncated guild board request");
                 byte mode=r.U8();
@@ -124,12 +165,29 @@ public static class LocalGuildPackets
         var w=new PacketWriter(1+(payload?.Length??0)).U8(1);if(payload is not null)w.Raw(payload);return w.Bytes();
     }
     public static byte[] Fail(ushort error)=>new PacketWriter(3).U8(0).U16(error).Bytes();
+    public static byte[] CargoMoved(CargoMove move)=>new PacketWriter(5).U8(1).U16(move.From).U16(move.To).Bytes();
+
+    // S261 和 N237 在 0x33CA1EF、0x34461C7 均以固定 0x99 字节读取一行。
+    public static byte[] Cargo(ushort capacity,IReadOnlyList<LocalBagItemView> items)
+    {
+        var writer=new PacketWriter(6+items.Count*ItemCore.Native).U32(capacity).U16(checked((ushort)items.Count));
+        foreach(var item in items.OrderBy(x=>x.Slot))
+        {
+            var row=LocalAssetsPackets.ItemRow(item);
+            if(row.Length!=ItemCore.Native)Array.Resize(ref row,ItemCore.Native);
+            writer.Raw(row);
+        }
+        return writer.Bytes();
+    }
     private static PacketWriter S(this PacketWriter w,string text,int maxBytes=256)
     {
-        var bytes=Encode(text);if(bytes.Length>maxBytes)bytes=bytes[..maxBytes];return w.Block(bytes);
+        var bytes=Encode(text);
+        if(bytes.Length<=maxBytes)return w.Block(bytes);
+        NameEncoding.GetEncoder().Convert(text.AsSpan(),bytes.AsSpan(0,maxBytes),true,out _,out int used,out _);
+        return w.Block(bytes.AsSpan(0,used));
     }
 
-    public sealed record GuildRow(uint Id,string Name,string Master,string Promotion,byte JoinMode,ushort Members,byte Level);
+    public sealed record GuildRow(uint Id,string Name,string Master,string Promotion,byte JoinMode,ushort Members,byte Level,uint Tags=0,uint CreatedAt=0);
     public sealed record MemberRow(ushort Id,string Name,string Memo,byte Level,byte Job,byte Grow,byte Grade,bool Online,byte Channel,uint OfflineSeconds);
     public sealed record ApplicantRow(ushort Id,string Name,byte Job,byte Grow,byte Level,string Message);
 
@@ -143,7 +201,7 @@ public static class LocalGuildPackets
             RichHead(w,g).S(g.Name,64).S(g.Master,64).S(g.Promotion,256).U32(0).U8(0).U8(0);
         return w.Bytes();
     }
-    private static PacketWriter RichHead(PacketWriter w,GuildRow g)=>w.U32(g.Id).U8(g.JoinMode).U32(0).U16(g.Members).U32(g.Level);
+    private static PacketWriter RichHead(PacketWriter w,GuildRow g)=>w.U32(g.Id).U8(g.JoinMode).U32(g.Tags).U16(g.Members).U32(g.Level);
 
     // ACK1446 消费者 0xDDF050：U8 公会行数（行同1445但 STR 后只有 U8,U8），U8 映射数 {U32 公会ID, U8 区域, STR 角色名}
     public static byte[] AccountIndex(IReadOnlyList<GuildRow> guilds,IReadOnlyList<(uint GuildId,string Character)> mappings)
@@ -151,7 +209,7 @@ public static class LocalGuildPackets
         var w=new PacketWriter(8192).U8(1).U8((byte)Math.Min(guilds.Count,255));
         foreach(var g in guilds.Take(255))RichHead(w,g).S(g.Name,64).S(g.Master,64).S(g.Promotion,256).U8(0).U8(0);
         w.U8((byte)Math.Min(mappings.Count,255));
-        foreach(var m in mappings.Take(255))w.U32(m.GuildId).U8(0).S(m.Character,64);
+        foreach(var m in mappings.Take(255))w.U32(m.GuildId).U8(MemberRegion).S(m.Character,64);
         return w.Bytes();
     }
 
@@ -163,10 +221,14 @@ public static class LocalGuildPackets
         return w.Bytes();
     }
 
-    // ACK737 消费者 0x33DAA90：U32 id、STR 名、U16 人数、STR 会长、U32 等级、U8 倾向数+字节、STR 宣传语、U8 加入方式、U32 上限、U32、U32
+    // ACK737 消费者 0x1433DAA90：加入方式后仍有 5 个 U32 和 2 个 U8。
     public static byte[] Detail(GuildRow g,int limit)
-        =>new PacketWriter(2048).U8(1).U32(g.Id).S(g.Name,64).U16(g.Members).S(g.Master,64).U32(g.Level).U8(0)
-            .S(g.Promotion,256).U8(g.JoinMode).U32((uint)limit).U32(0).U32(0).Bytes();
+    {
+        var tags=Enumerable.Range(0,7).Where(bit=>(g.Tags&(1u<<bit))!=0).Select(bit=>(byte)bit).ToArray();
+        return new PacketWriter(2048).U8(1).U32(g.Id).S(g.Name,64).U16(g.Members).S(g.Master,64).U32(g.Level)
+            .U8((byte)tags.Length).Raw(tags).S(g.Promotion,255).U8(g.JoinMode)
+            .U32(g.Tags).U32(0).U32(g.CreatedAt).U32((uint)limit).U32(0).U8(0).U8(MemberRegion).Bytes();
+    }
 
     // ACK347 消费者 0x33BCF20：STR 名、STR 会长、U32 人数、U32 上限、U8 加入方式
     public static byte[] JoinCheck(GuildRow? g,int limit)
@@ -190,8 +252,31 @@ public static class LocalGuildPackets
         return w.Bytes();
     }
 
-    // ACK153 消费者 0x33DA810：U8 种类(1退出/2开除)、STR 被移除者、U8、STR 公会名
-    public static byte[] Left(byte kind,string member,string guild)=>new PacketWriter(256).U8(1).U8(kind).S(member,48).U8(0).S(guild,48).Bytes();
+    // ACK153 0x33DA810：U8 种类(1退出/2开除)、STR 公会名、U8 region、STR 被移除者
+    public static byte[] Left(byte kind,string member,string guild)=>new PacketWriter(256).U8(1).U8(kind).S(guild,49).U8(MemberRegion).S(member,49).Bytes();
+
+    public static byte[] Created(uint guildId,string guild)=>new PacketWriter(64).U32(guildId).S(guild,49).Bytes();
+    public static byte[] Joined(uint guildId,string guild,ushort actor,string name)
+        =>new PacketWriter(80).U32(guildId).U32(actor).S(guild,30).S(name,30).Bytes();
+    public static byte[] Departed(uint guildId,string guild,ushort actor,string name,byte kind)
+        =>new PacketWriter(80).U32(guildId).U32(actor).U8(kind).S(guild,30).S(name,30).U8(MemberRegion).Bytes();
+    public static byte[] MasterChanged(string name)=>new PacketWriter(64).S(name,49).Bytes();
+
+    // ACK738 0x33AAD90，今日出勤详情窗口 280。
+    public static byte[] Attendance(IReadOnlyList<string> names)
+    {
+        var w=new PacketWriter(16384).U8(1).U16((ushort)names.Count);
+        foreach(string name in names)w.S(name,127);
+        return w.Bytes();
+    }
+
+    // ACK1447 0x33C9820：本服人数上限 100，首包即可下发全量。
+    public static byte[] MemberGrades(uint guildId,IReadOnlyList<(string Name,byte Grade)> rows)
+    {
+        var w=new PacketWriter(8192).U8(1).U32(guildId).U16((ushort)rows.Count).U16((ushort)rows.Count);
+        foreach(var row in rows)w.U8(MemberRegion).S(row.Name,49).U8(row.Grade).U8(0).U8(0);
+        return w.Bytes();
+    }
 
     // ACK126 消费者 0x33DEA00：U8 0、U8 region、STR 名、U8 职位
     public static byte[] GradeChanged(byte region,string name,byte grade)=>new PacketWriter(128).U8(1).U8(0).U8(region).S(name,64).U8(grade).Bytes();
@@ -219,9 +304,15 @@ public static class LocalGuildPackets
         return w.Bytes();
     }
 
-    // class1 75 公会邀请推送：01、U16 邀请人 actor、U32 公会ID、STR 邀请人名（0x33A6CC0）
-    public static byte[] InvitePush(ushort inviterActor,uint guildId,string inviter)
-        =>new PacketWriter(64).U8(1).U16(inviterActor).U32(guildId).S(inviter,30).Bytes();
+    // N147 0x14343FCC0：原生邀请窗口 302。按名字投递，无需邀请人在接收者的当前场景。
+    public static byte[] InvitePush(GuildRow guild,string inviter)
+        =>new PacketWriter(512).S(guild.Name,49).S(inviter,30).S(guild.Promotion,255)
+            .U32(0).U16(guild.Members).U8(0).U32(guild.Id).S(guild.Master,47)
+            .U32(0).U32(0).U32(0).U32(0).U8(0).U8(0).Bytes();
+    // N148 0x14344BD80：同意或拒绝时均带受邀角色名。
+    public static byte[] InviteResult(bool accepted,string name)
+        =>new PacketWriter(64).U8(accepted?(byte)1:(byte)0).S(name,49).Bytes();
+    public static byte[] Memo(string member,string memo)=>new PacketWriter(64).S(member,30).S(memo,20).Bytes();
 
     // class0 283（0x3422E20）：U16 actor、U32 公会ID、STR 公会名 —— 写 actor 信息+0x3F0 公会ID
     public static byte[] ActorGuild(ushort actor,uint guildId,string guildName)
@@ -230,7 +321,7 @@ public static class LocalGuildPackets
     // class0 308（0x3448130）：U8 有无、U32 id、STR 名、STR 会长、U32、U32 人数、U8 加入方式、STR 宣传语
     public static byte[] Membership(GuildRow? g)
         =>g is null?new byte[16]:new PacketWriter(512).U8(1).U32(g.Id).S(g.Name,64).S(g.Master,64).U32(0).U32(g.Members)
-            .U8(g.JoinMode).S(g.Promotion,256).Bytes();
+            .U8(g.JoinMode).S(g.Promotion,255).Bytes();
 
     // class0 127（0x34477E0）：U8 本人职位，非成员 100
     public static byte[] Grade(byte grade)=>[grade];
@@ -244,23 +335,24 @@ public static class LocalGuildPackets
 
     // class0 70（0x34469A0）公会管理状态。
     public sealed record Management(string Name,ushort Members,ushort Online,string Notice,byte Level,uint Experience,
-        string Master,string Promotion,IReadOnlyList<(uint Permissions,string Name)> Grades,int MemberLimit,byte JoinMode);
+        string Master,string Promotion,IReadOnlyList<(uint Permissions,string Name)> Grades,int MemberLimit,byte JoinMode,uint Tags=0,bool IsMaster=true);
     public static byte[] ManagementState(Management m)
     {
-        var w=new PacketWriter(4096).S(m.Name,48).U8(1).U8(0).U16(m.Members).U8(0).S(m.Notice,255)
-            .U8(m.Level).U8(0).U8(0).U32(m.Experience).U32(0).S(m.Master,64).S(m.Master,30).U16(m.Online).S(m.Promotion,255);
+        var w=new PacketWriter(4096).S(m.Name,48).U8(m.IsMaster?(byte)1:(byte)0).U8(0).U16(m.Members).U8(0).S(m.Notice,255)
+            .U8(m.Level).U8(0).U8(0).U32(m.Experience).U32(0).S(m.Master,64).S(m.Master,16).U16(m.Online).S(m.Promotion,255);
         for(int grade=0;grade<6;grade++)
         {
             (uint Permissions,string Name) row=grade<m.Grades.Count?m.Grades[grade]:(0u,"");
-            byte[] name=new byte[24];var encoded=Encode(row.Name);encoded.AsSpan(0,Math.Min(encoded.Length,23)).CopyTo(name);
+            byte[] name=new byte[24];
+            NameEncoding.GetEncoder().Convert(row.Name.AsSpan(),name.AsSpan(0,23),true,out _,out _,out _);
             w.U32(row.Permissions).Raw(name);
         }
         // 福利行：6=人数上限
         w.U8(1).U8(6).U32(0).U8(0).U32((uint)m.MemberLimit);
         // mileage、U8、U32、U8、推荐区域、推荐频道、光环标记、光环框、U16、U8 联盟招募、U8、U32 倾向、U8 加入方式
-        w.U32(0).U8(0).U32(0).U8(0).U32(0).U32(0).U32(0).U32(0).U16(0).U8(0).U8(0).U32(0).U8(m.JoinMode);
+        w.U32(0).U8(0).U32(0).U8(0).U32(0).U32(0).U32(0).U32(0).U16(0).U8(0).U8(0).U32(m.Tags).U8(m.JoinMode);
         // 本版新增尾：U32 时间、U32、U32、8B、U32、U32、U32、U8
-        w.U32(0).U32(0).U32(0).Raw(new byte[8]).U32(0).U32(0).U32(0).U8(0);
+        w.U32(0).U32(0).U32(m.Level).U32(m.Experience).U32(0).U32(0).U32(0).U32(0).U8(0);
         return w.Bytes();
     }
 }

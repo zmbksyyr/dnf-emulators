@@ -40,9 +40,9 @@ public static class LocalMegaphonePackets
         slot=(ushort)source;text=message.ToArray();return true;
     }
 
-    private static bool LinkedText(ReadOnlySpan<byte> text,ReadOnlySpan<byte> links)
+    public static bool LinkedText(ReadOnlySpan<byte> text,ReadOnlySpan<byte> links)
     {
-        if(links.IsEmpty||links[0]==0||links.Length!=1+links[0]*LinkSize||text[0]!=0x7f)return false;
+        if(text.Length is <1 or >256||links.IsEmpty||links[0]==0||links.Length!=1+links[0]*LinkSize||text[0]!=0x7f)return false;
         // Initial marker, then pairs of markers around [item names]. Names
         // themselves can contain brackets, for example the [活动] suffix.
         var rest=text[1..];

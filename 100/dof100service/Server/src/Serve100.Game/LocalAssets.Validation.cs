@@ -8,7 +8,7 @@ public static partial class LocalAssetsRules
         ILocalCommerceCatalog? repairCatalog=null,ILocalEquipmentCraftCatalog? craftCatalog=null,ILocalItemTemplates? craftTemplates=null,
         LocalCashFreePurchaseProof? freePurchase=null,ILocalCommerceCatalog? freeCatalog=null,ILocalItemTemplates? freeTemplates=null,LocalSeriaExchangeProof? seriaPurchase=null,ILocalCommerceCatalog? seriaCatalog=null,LocalNpcPurchaseProof? npcPurchase=null,ILocalCommerceCatalog? npcCatalog=null,
         ImmutableHashSet<Guid>? socketedAvatars=null,ImmutableHashSet<Guid>? socketedItems=null,LocalContractGrantProof? contractGrant=null,
-        Guid expertEnchanted=default)
+        Guid expertEnchanted=default,IReadOnlyList<LocalMail>? inbox=null)
     {
         LocalNpcPurchaseRules.RequireUnchanged(account,before,character,next,npcPurchase,seriaPurchase);
         if(npcPurchase is not null)LocalNpcPurchaseRules.Validate(account,before,character,next,npcPurchase,
@@ -80,6 +80,10 @@ public static partial class LocalAssetsRules
             LocalSpecialReceiptRules.ValidatePending(pair.Value.SpecialGrants);
         }
         var oldItems=LocalItemRules.All(before);var oldReserved=previous.Gameplay.ReservedAssets();
+        // 已在发件人的事务里扣除并托管的附件是现有实例，收件时保留其身份。
+        // 只有存储层从收件队列读出的原件能参与核对，提交时还要逐封匹配并移出队列。
+        if(inbox is not null)
+            oldReserved=oldReserved.AddRange(inbox.SelectMany(m=>m.Attachments).Select(a=>a.Asset));
         ValidateMailHistory(previous.Gameplay.Mailbox,character.Gameplay.Mailbox);
         var transferred=ValidateMailTransfers(previous.Gameplay.Mailbox,character.Gameplay.Mailbox,before,next);
         var original=oldItems.Concat(oldReserved).ToDictionary(x=>x.InstanceId);

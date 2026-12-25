@@ -30,6 +30,13 @@ public sealed partial class LocalPartyWorld
 
     private static bool Online(Peer p)=>p.Current&&SessionCurrent(p)&&p.Name.Length>0;
 
+    internal async ValueTask<ushort?> OnlineSocialActorAsync(string account,CancellationToken token)
+    {
+        await _gate.WaitAsync(token);
+        try{return _peers.Values.FirstOrDefault(p=>Online(p)&&p.Session.Account==account)?.Actor;}
+        finally{_gate.Release();}
+    }
+
     // Must be called under _gate.
     private void QueuePresence(ushort actor,string name,bool online)
     {
@@ -72,41 +79,70 @@ public sealed partial class LocalPartyWorld
 
     // 定向发送 SendToActorAsync 见 LocalPartyWorld.Guild.cs（锁外发送，在线判定同 Online）。
 
-    /// <summary>
-    /// C17 模式 1 悄悄话：按目标名在全服在线角色中查找。找到则给对方发 0/65(模式 1，状态 0，名字=发送者)，
-    /// 给发送者回显 0/65(模式 <see cref="WhisperEchoMode"/>，名字=对方)；找不到/不在线时给发送者
-    /// 0/65(模式 1，状态 0x15，名字=输入的目标名)，客户端显示“不在线”类提示。
-    /// </summary>
-    public async ValueTask WhisperAsync(GameSession session,LocalFriendPackets.WhisperRequest request,CancellationToken token)
+    // 物品展示不扣喇叭。仅允许本次选角的真实背包/穿戴实例，沿用喇叭的模板与装备属性校验。
+    private static bool OwnsChatLinks(GameSession session,ReadOnlySpan<byte> links)
+    {
+        if(links.IsEmpty)return true;
+        var snapshot=session.Snapshot;
+        if(snapshot.Get<LocalAccountSnapshot>() is not {} account||!LocalEntryRules.Owns(account,session.Id,session.Account)
+            ||snapshot.Get<LocalAssetsSnapshot>() is not {} inventory||!inventory.Current(account))return false;
+        var owned=LocalItemRules.All(inventory);
+        for(int i=0;i<links[0];i++)
+        {
+            var row=LocalMegaphonePackets.ReadLink(links,i);
+            var link=new LocalMegaphoneLink(row.Template,row.Quality,row.Reinforcement,row.Durability);
+            if(!owned.Any(link.Matches))return false;
+        }
+        return true;
+    }
+
+    /// <summary>按角色名跨频道投递。普通悄悄话用 1/7，对话窗用 38，离线和屏蔽只给发件人回状态。</summary>
+    public async ValueTask WhisperAsync(GameSession session,LocalFriendPackets.WhisperRequest request,CancellationToken token,ushort sequence=0)
     {
         var blockers=await BlockersAsync(session,token);
         await _gate.WaitAsync(token);
         try
         {
             if(!_peers.TryGetValue(session.Id,out var me)||!Online(me))return;
-            string targetName;
-            try{targetName=NameEncoding.GetString(request.TargetName).Trim();}catch{targetName="";}
-            var target=_peers.Values.FirstOrDefault(p=>p!=me&&Online(p)&&string.Equals(p.Name,targetName,StringComparison.OrdinalIgnoreCase));
-            if(target is null)
+            bool linked=request.Links.Length>0;
+            ushort command=linked?LocalMegaphonePackets.LinkedRequest:LocalPartyWorldPackets.ChatOpcode;
+            ushort notice=linked?LocalFriendPackets.LinkedWhisperNoticeOpcode:LocalFriendPackets.WhisperNoticeOpcode;
+            if(!OwnsChatLinks(session,request.Links))
             {
-                await SendFramesAsync(me,0,[(0,LocalFriendPackets.WhisperNoticeOpcode,LocalFriendPackets.Whisper(LocalFriendPackets.WhisperMode,
-                    LocalFriendPackets.WhisperOffline,request.TargetName,0,request.Text))],token);
-                _log.LogInformation("WhisperTargetOffline Actor={Actor} Target={Target}",me.Actor,targetName);
+                await ReplyAsync(me,command,sequence,LocalPartyWorldPackets.ChatUnavailable(),token);
                 return;
             }
-            if(blockers.Contains(target.Actor))
+            string targetName;
+            try{targetName=NameEncoding.GetString(request.TargetName).Trim();}catch{targetName="";}
+            // 无跨区时客户端使用服务器目录中的 0 或默认值 1。其它区不可投递给本地同名角色。
+            var target=request.Region is 0 or 1
+                ?_peers.Values.FirstOrDefault(p=>p!=me&&Online(p)&&string.Equals(p.Name,targetName,StringComparison.OrdinalIgnoreCase)):null;
+            byte incoming=request.Conversation?LocalFriendPackets.ConversationMode:LocalFriendPackets.WhisperMode;
+            async ValueTask Failure(byte status)
             {
-                await SendFramesAsync(me,0,[(0,LocalFriendPackets.WhisperNoticeOpcode,LocalFriendPackets.Whisper(LocalFriendPackets.WhisperMode,
-                    LocalFriendPackets.WhisperBlocked,request.TargetName,0,request.Text))],token);
+                // 命令应答释放聊天输入框，实际投递结果由 N65 的状态字段表达。
+                await SendFramesAsync(me,sequence,[(1,command,LocalPartyWorldPackets.CommandAccepted()),
+                    (0,LocalFriendPackets.WhisperNoticeOpcode,LocalFriendPackets.Whisper(incoming,status,
+                        request.TargetName,me.Group,linked?[]:request.Text))],token);
+            }
+            if(target is null||blockers.Contains(target.Actor))
+            {
+                await Failure(target is null?LocalFriendPackets.WhisperOffline:LocalFriendPackets.WhisperBlocked);
                 return;
             }
             byte[] myName=EncodeName(me.Name),peerName=EncodeName(target.Name);
-            if(myName.Length is <1 or >LocalFriendPackets.NameMaximumBytes||peerName.Length is <1 or >LocalFriendPackets.NameMaximumBytes)return;
-            await SendFramesAsync(target,0,[(0,LocalFriendPackets.WhisperNoticeOpcode,
-                LocalFriendPackets.Whisper(LocalFriendPackets.WhisperMode,0,myName,0,request.Text))],token);
-            if(WhisperEchoMode!=0)
-                await SendFramesAsync(me,0,[(0,LocalFriendPackets.WhisperNoticeOpcode,
-                    LocalFriendPackets.Whisper(WhisperEchoMode,0,peerName,0,request.Text))],token);
+            if(myName.Length is <1 or >LocalFriendPackets.NameMaximumBytes||peerName.Length is <1 or >LocalFriendPackets.NameMaximumBytes
+                ||!await SendFramesAsync(target,0,[(0,notice,LocalFriendPackets.Whisper(incoming,0,myName,me.Group,
+                    request.Text,myName,request.Links))],token))
+            {
+                await Failure(LocalFriendPackets.WhisperOffline);
+                return;
+            }
+            await ReplyAsync(me,command,sequence,LocalPartyWorldPackets.CommandAccepted(),token);
+            if(request.Conversation||WhisperEchoMode!=0)
+                await SendFramesAsync(me,sequence,[(0,notice,LocalFriendPackets.Whisper(
+                    request.Conversation?LocalFriendPackets.ConversationMode:WhisperEchoMode,0,
+                    request.Conversation?myName:peerName,target.Group,request.Text,peerName,request.Links))],token);
             _log.LogInformation("WhisperDelivered From={From} To={To} Bytes={Bytes}",me.Actor,target.Actor,request.Text.Length);
         }
         finally{_gate.Release();}

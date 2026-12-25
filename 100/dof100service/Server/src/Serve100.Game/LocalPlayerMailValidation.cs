@@ -6,7 +6,7 @@ public static class LocalPlayerMailValidation
 {
     public static void ValidatePlan(LocalAccountSnapshot account,LocalAssetsSnapshot before,LocalPlayerMailPlan plan)
     {
-        var sender=account.Selected!;var recipient=account.Characters.SingleOrDefault(c=>c.Id==plan.Recipient.Id);
+        var sender=account.Selected!;var recipient=plan.ExternalRecipient??account.Characters.SingleOrDefault(c=>c.Id==plan.Recipient.Id);
         if(recipient is null || recipient.Id==sender.Id || plan.Sender.Id!=sender.Id || plan.Sender.Revision!=sender.Revision
             || plan.Recipient.Revision!=recipient.Revision || plan.MailId<=0 || plan.Operation==Guid.Empty
             || plan.Assets.Owner!=before.Owner || plan.Assets.Epoch!=before.Epoch || plan.Assets.CharacterId!=before.CharacterId)
@@ -56,6 +56,13 @@ public static class LocalPlayerMailValidation
         ValidatePlan(beforeAccount,before,plan);
         if(!LocalAssetsRules.MatchesMaterialization(before,plan.Assets,assets))
             throw new InvalidDataException("Prepared player mail inventory, wallets or revisions differ from plan");
+        if(plan.ExternalRecipient is not null)
+        {
+            if(!LocalAssetsRules.SameAccountFacts(LocalAssetsRules.ProposedGameplayAccount(beforeAccount,before,plan.Sender,assets),account))
+                throw new InvalidDataException("Queued mail changed unrelated sender facts");
+            LocalAssetsRules.Validate(assets,account);
+            return;
+        }
         var actualRecipient=account.Characters.SingleOrDefault(c=>c.Id==plan.Recipient.Id)
             ??throw new InvalidDataException("Prepared player mail omitted its recipient");
         var actualSender=account.Selected??throw new InvalidDataException("Prepared player mail omitted its sender");
