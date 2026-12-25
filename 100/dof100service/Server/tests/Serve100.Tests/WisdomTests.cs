@@ -56,12 +56,15 @@ internal static partial class WisdomTests
         var maps=provider.ReadIndex("map",1048576);var mobs=provider.ReadIndex("monster",1048576);
         var definitions=LocalDungeonCatalog.BuildWisdom(provider.ReadText("worldmap/airship_public.wdm",1048576),
             provider.ReadText("dungeon/kcontents3/hell/hell.dgn",1048576),provider.ReadText("etc/hellparty.etc",1048576),
-            id=>provider.ReadDungeonMapText(maps.Entries[id],1048576),id=>mobs.Entries.ContainsKey(id),equipment.Hash,provider.ReadText("etc/freepassitem.etc",1048576));
+            id=>provider.ReadDungeonMapText(maps.Entries[id],1048576),id=>mobs.Entries.ContainsKey(id),equipment.Hash,provider.ReadText("etc/freepassitem.etc",1048576),
+            provider.ReadText("etc/detectionstone.etc",1048576));
         Check.Equal(32,definitions.Length);Check.Equal(4,definitions.Select(d=>d.Rooms.Single(r=>r.X==1).MapId).Distinct().Count());
         foreach(var definition in definitions)
         {
             Check.Equal((uint)18,definition.EntryTicketCount);Check.True(definition.DisableClearReward);
             Check.Equal(1,definition.WisdomPasses.Count(pass=>pass.Item==490014522));
+            Check.True(definition.WisdomStones.Contains(490022159U)&&definition.WisdomStones.Contains(LocalWisdomRules.Ticket)
+                &&!definition.WisdomStones.Contains(10312873U));
             Check.Equal((ushort)8,definition.EntryFatigueCost);Check.Equal((ushort)0,definition.RoomFatigueCost);
             var actors=definition.Rooms.Single(room=>room.X==1).Monsters;
             Check.Equal(7,actors.Count(m=>m.HellPhase!=0));Check.Equal(1,actors.Count(m=>m.Type==3));

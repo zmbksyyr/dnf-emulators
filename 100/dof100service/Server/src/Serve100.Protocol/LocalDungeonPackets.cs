@@ -7,6 +7,7 @@ public sealed record LocalDungeonWireMonster(uint Code,byte Level,byte Type)
     public byte? AiScriptIndex {get;init;}
     public uint? NativeSpawnIndex {get;init;}
     public ushort HellPhase {get;init;}
+    public bool FriendlyFollower {get;init;}
 }
 public sealed record LocalDungeonWireCompanion(uint Code,byte Level,byte Type,byte ScriptIndex);
 public sealed record LocalDungeonWireRun(uint Dungeon,byte Maze,byte BossX,byte BossY,byte X,byte Y,uint Map,uint Seed,
@@ -162,7 +163,7 @@ public static class LocalDungeonPackets
         if(count>byte.MaxValue || count>0&&(run.ActorBase<402 || (uint)run.ActorBase+count>ushort.MaxValue))
             throw new ProtocolException("Dungeon actors exceed their reserved native identity range");
         // 原生客户端没有 AbsentFlag255 桩：每行在 hellflag 后多一个真实 U8(255)，行宽 22。
-        // 原生每只普通怪后面的 U32 都是 100。
+        // 普通敌人 team 100；剧情友方随行演员为 team 0，并携带跟随标志。
         bool native=Native.NativeGameCodec.Enabled;
         var w=new PacketWriter(23+count*22).U8(run.X).U8(run.Y).U8(run.TransitionMode).U32(run.Seed)
             .U8(2).U8(0).U32(1).U8(run.CreateRoom?(byte)1:(byte)0).U32(run.Map).U8((byte)count);
@@ -174,7 +175,8 @@ public static class LocalDungeonPackets
             // AbsentFlag255 stub supplies255 without consuming wire bytes.
             w.U16(m.HellPhase).U32(m.AiScriptIndex is {} script?(uint)script:m.NativeSpawnIndex??(uint)i).U16(checked((ushort)(run.ActorBase+i))).U32(m.Code).U8(m.Level)
                 .U8(m.HellPhase!=0?(byte)0:m.AiScriptIndex is null?m.Type:m.Type==3?(byte)8:(byte)5).U8(0).U8(m.HellPhase!=0?(byte)1:(byte)0);
-            if(native)w.U8(255).U32(100).U8(0);else w.U32(m.HellPhase!=0?100U:0U).U8(0);
+            if(native)w.U8(255).U32(m.FriendlyFollower?0U:100U).U8(m.FriendlyFollower?(byte)1:(byte)0);
+            else w.U32(m.HellPhase!=0?100U:0U).U8(0);
         }
         for(int i=0;run.CreateRoom&&i<run.Companions.Count;i++)
         {

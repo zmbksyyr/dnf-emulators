@@ -179,6 +179,9 @@ public interface ILocalAssetsStore
         =>throw new NotSupportedException("CargoStageGift requires its dedicated atomic implementation");
     ValueTask<IPreparedLocalAssetsWrite> PrepareQualityBoxAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,LocalQualityBoxPlan plan,CancellationToken token)
         =>throw new NotSupportedException("Quality box requires its dedicated atomic implementation");
+    ValueTask<IPreparedLocalAssetsWrite> PrepareAutumnTitleUpgradeAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,
+        LocalAutumnTitleUpgradePlan plan,ILocalItemTemplates templates,CancellationToken token)
+        =>throw new NotSupportedException("Title upgrade requires its dedicated atomic implementation");
     ValueTask<IPreparedLocalAssetsWrite> PrepareTeleportAsync(LocalAccountSnapshot expected,
         LocalAssetsSnapshot before,LocalTeleportPlan plan,CancellationToken token)
         =>throw new NotSupportedException("This store does not support the teleport transaction");

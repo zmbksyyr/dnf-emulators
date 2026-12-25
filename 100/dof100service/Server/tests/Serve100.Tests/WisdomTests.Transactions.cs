@@ -46,17 +46,18 @@ internal static partial class WisdomTests
         {write.Commit();account=write.Proposed;}
         var assets=await store.ReadAssetsAsync(account,default);
         var stone=new LocalItemTemplate(LocalWisdomRules.Ticket,LocalItemKind.Stackable,121,176,ushort.MaxValue,999999,0,1,ushort.MaxValue,new('C',64));
-        var funded=LocalAssetMutations.PlanChange(account,assets,[],[new(stone,36,new(0,0))],new());
+        var limited=stone with {TemplateId=490022159};
+        var funded=LocalAssetMutations.PlanChange(account,assets,[],[new(stone,23,new(0,0)),new(limited,13,new(0,0))],new());
         using(var write=await store.PrepareGameplayChangeAsync(account,assets,account.Selected!,funded,default))
         {write.Commit();account=write.ProposedAccount;assets=write.ProposedAssets;}
-        Guid stoneUid=LocalItemRules.All(assets).Single().InstanceId;
+        var ordinary=LocalItemRules.All(assets).Single(i=>i.Template.TemplateId==LocalWisdomRules.Ticket);
+        Guid stoneUid=ordinary.InstanceId;
         var pass=new LocalItemAsset(Guid.NewGuid(),new(490014522,LocalItemKind.Stackable,65,120,ushort.MaxValue,9999,0,1,ushort.MaxValue,new('F',64)),
             1,0,65,new(0,0),new byte[119].ToImmutableArray(),[]);
         var withPass=LocalItemRules.WithItems(assets,LocalItemRules.All(assets).Append(pass));
         Check.Equal(pass.InstanceId,LocalWisdomRules.EntryDebits(withPass,18,[new(490014522,1)]).Single().InstanceId);
         var lockedPass=LocalItemRules.WithItems(assets,LocalItemRules.All(assets).Append(pass with {Attributes=pass.Attributes with {Locked=true}}));
         Check.Equal(stoneUid,LocalWisdomRules.EntryDebits(lockedPass,18,[new(490014522,1)]).Single().InstanceId);
-        var ordinary=LocalItemRules.All(assets).Single();
         var locked=ordinary with {Attributes=ordinary.Attributes with {Locked=true}};
         var expired=ordinary with {InstanceId=Guid.NewGuid(),Slot=122,Attributes=ordinary.Attributes with {ExpiresAt=1}};
         var current=ordinary with {InstanceId=Guid.NewGuid(),Slot=123};
@@ -64,8 +65,18 @@ internal static partial class WisdomTests
         Check.Equal(current.InstanceId,LocalWisdomRules.EntryDebits(LocalItemRules.WithItems(assets,[locked,expired,current]),18).Single().InstanceId);
         var room=new LocalDungeonRoom(0,0,100,[new(1,5,0){HellPhase=1},new(2,5,3){HellPhase=3},new(109010702,5,0){HellPhase=8}]);
         var definition=new LocalDungeonDefinition(LocalWisdomRules.Dungeon,1,0,0,0,room)
-            {Rooms=[room],EntryTicketCount=18,EntryFatigueCost=8,RoomFatigueCost=0,ResourceHash=new('A',64),DisableClearReward=true,
+            {Rooms=[room],EntryTicketCount=18,WisdomStones=[490022159,LocalWisdomRules.Ticket],EntryFatigueCost=8,RoomFatigueCost=0,ResourceHash=new('A',64),DisableClearReward=true,
                 SelectableDifficulties=[0,1],WisdomReward=new(LocalWisdomRules.Policy,new('D',64),999999,0,null)};
+        var eventStone=LocalItemRules.All(assets).Single(i=>i.Template.TemplateId==limited.TemplateId);
+        var five=ordinary with {Count=5};
+        var picture=LocalItemRules.WithItems(assets,[five,eventStone with {Count=200,Attributes=eventStone.Attributes with {ExpiresAt=2147483647}}]);
+        Check.True(LocalWisdomRules.CanRetry(account,picture,definition,DateTimeOffset.UtcNow));
+        Check.True(LocalWisdomRules.TryEntryDebits(picture,definition,out var debit));
+        Check.Equal(eventStone.InstanceId,debit.Single().InstanceId);Check.Equal(18U,debit.Single().Count);
+        foreach(var invalid in new[]{eventStone with {Attributes=eventStone.Attributes with {Locked=true}},
+            eventStone with {Attributes=eventStone.Attributes with {ExpiresAt=1}},eventStone with {Location=1},
+            eventStone with {Template=limited with {TemplateId=10312873}},eventStone with {Count=12}})
+            Check.True(!LocalWisdomRules.TryEntryDebits(LocalItemRules.WithItems(assets,[five,invalid]),definition,out var refused)&&refused.IsEmpty);
         var run=new LocalDungeonState(account.OwnerGuid,account.Epoch,account.Selected!.Id,LocalDungeonPhase.Selecting,182,[LocalWisdomRules.Dungeon]);
         LocalDungeonSettlementState settlementState=LocalDungeonSettlementState.Empty;
         CommandContext Context()=>new(account.OwnerGuid,new(true,0,null,ImmutableDictionary<Type,IModuleState>.Empty
@@ -97,7 +108,7 @@ internal static partial class WisdomTests
         try{Check.Equal(LocalDungeonStatus.Rejected,((LocalDungeonOutcome)await Commit(entry,enter)).Result);}
         catch(LocalEntryPersistenceException){}
         var cold=await store.ReadLocalEntryAsync(account.OwnerGuid,account.Epoch,default);
-        Check.Equal(account.Selected!.Revision,cold.Selected!.Revision);Check.Equal((uint)36,LocalItemRules.All(await store.ReadAssetsAsync(cold,default)).Single().Count);
+        Check.Equal(account.Selected!.Revision,cold.Selected!.Revision);Check.Equal(36L,LocalItemRules.All(await store.ReadAssetsAsync(cold,default)).Sum(i=>(long)i.Count));
         Check.Equal(LocalDungeonPhase.Selecting,run.Phase);Sql("DROP TRIGGER abort_wisdom");
         Check.Equal(LocalDungeonStatus.EntryStarted,((LocalDungeonOutcome)await Commit(entry,enter)).Result);
         Check.Equal((ushort)148,account.Selected!.Gameplay.Progression.Fatigue);Check.Equal((uint)18,LocalItemRules.All(assets).Single().Count);

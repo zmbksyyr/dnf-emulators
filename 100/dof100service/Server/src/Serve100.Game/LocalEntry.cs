@@ -13,7 +13,7 @@ public enum LocalEntryStatus
     OculusSelectionUnavailable, OculusLoading, OculusReady, OculusMovementObserved, OculusAreaChanged, TutorialReturnEcho, RaidSelectionUnavailable, RaidMovementObserved, RaidAreaChanged,
     Deleted, DeleteRejected
 }
-public enum LocalChannelKind { Town, FreeDuel, RankedDuel, Oculus, Siroco, Ozma }
+public enum LocalChannelKind { Town, FreeDuel, RankedDuel, Oculus, Siroco, Ozma, Fiendwar, Prey }
 public sealed record LocalChannelState(LocalChannelKind Kind,bool Ready=false,LocalTownPoint? Position=null,
     LocalSceneTransition? LastTransition=null) : IModuleState
 {

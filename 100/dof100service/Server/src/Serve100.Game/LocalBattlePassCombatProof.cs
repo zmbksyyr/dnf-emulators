@@ -55,14 +55,16 @@ public sealed record LocalBattlePassCombatProof(LocalDungeonState BeforeRun,Loca
         var body=Convert.FromBase64String(input.Body).ToImmutableArray();
         var report=new LocalDungeonDeathCommand(Actor,body.Length>=6?BinaryPrimitives.ReadUInt16LittleEndian(body.AsSpan()[4..]):(ushort)0,body);
         if(!LocalDungeonCombatRules.BodyMatches(report)||report.ReportedOwnerKey!=account.Selected!.Id
-            ||BeforeRun.InCinematicLayer&&!LocalWeiyangStory.PlayerKill(report,account.Selected.Id)
+            ||BeforeRun.InCinematicLayer&&BeforeRun.Definition!.Id==LocalWeiyangStory.Dungeon&&!LocalWeiyangStory.PlayerKill(report,account.Selected.Id)
             ||LocalDungeonCombatRules.Input(account,BeforeRun,Room,Actor,monster,report,input.ExperienceHash,input.ExperienceAward)!=receipt.Input
             ||JsonSerializer.Serialize(result)!=receipt.Result||result.Actor!=Actor||result.ExperienceAward>input.ExperienceAward
             ||result.Maps.IsDefault||!result.Maps.SequenceEqual(LocalDungeonCombatRules.RoomMaps(Room))
             ||result.Totals.IsDefault||!result.Totals.SequenceEqual(NextRun.MonsterExperienceTotals)
             ||result.ClearElapsedMilliseconds!=NextRun.ClearElapsedMilliseconds)
             throw new InvalidDataException("Battle Pass combat input differs from its frozen player spawn");
-        bool roomClear=LocalDungeonCombatRules.RoomCleared(NextRun,Room)&&!BeforeRun.ClearedRooms.Contains((Room.X,Room.Y));
+        // 12171 的两次战斗共用 (1,0)，基础层已经清房；和战斗提交一样按当前层的独立演员判定。
+        bool roomClear=LocalDungeonCombatRules.RoomCleared(NextRun,Room)
+            &&(LocalWisdomStory.Loaded(BeforeRun)?!BeforeRun.DungeonCleared:!BeforeRun.ClearedRooms.Contains((Room.X,Room.Y)));
         var definition=BeforeRun.Definition!;
         bool dungeonClear=!BeforeRun.DungeonCleared&&roomClear&&definition.IsBossRoom(Room)
             &&(definition.Hope is null||LocalHopeAdmission.CanClear(before,NextRun))
@@ -86,16 +88,25 @@ public sealed record LocalBattlePassCombatProof(LocalDungeonState BeforeRun,Loca
             ||NextRun.Definition!=BeforeRun.Definition||NextRun.Scene!=Room||NextRun.ActorFirst!=BeforeRun.ActorFirst
             ||BeforeRun.DeadActors.Contains(Actor)||!NextRun.DeadActors.SetEquals(BeforeRun.DeadActors.Add(Actor)))
             throw new InvalidDataException("Battle Pass combat proof lacks a current first player death transition");
-        // 8720's base room is empty. Only its loaded single-boss layer can
-        // supply a player kill; a cinematic DESTROY is not a player receipt.
-        if(BeforeRun.InCinematicLayer&&
-            (BeforeRun.Room is not {} stage||!LocalWeiyangStory.Layer(BeforeRun.Definition,stage)
-             ||stage.CinematicLayer!=Room||!BeforeRun.InitializedLayers.Contains((Room.X,Room.Y))
-             ||!NextRun.InCinematicLayer||NextRun.Room!=stage||!NextRun.InitializedLayers.Contains((Room.X,Room.Y))
-             ||BeforeRun.DungeonCleared||!NextRun.DungeonCleared||!NextRun.ClearedRooms.Contains((Room.X,Room.Y))
-             ||!account.Selected.Gameplay.Quests.Active.TryGetValue(LocalWeiyangStory.Quest,out var active)
-             ||!ResourcePins.Matches(active.ObjectiveHash,LocalWeiyangStory.QuestHash,"quest#8720")||active.Remaining is not [1]))
-            throw new InvalidDataException("Battle Pass combat proof is not the loaded Weiyang story boss");
+        if(BeforeRun.InCinematicLayer)
+        {
+            if(BeforeRun.Room is not {} stage||stage.CinematicLayer!=Room||!LocalWisdomStory.Loaded(BeforeRun)
+                ||NextRun.Room!=stage||!LocalWisdomStory.Loaded(NextRun)||BeforeRun.DungeonCleared)
+                throw new InvalidDataException("Battle Pass combat proof requires a loaded story combat layer");
+            var quests=account.Selected.Gameplay.Quests.Active;
+            if(LocalWisdomStory.StormLayer(BeforeRun.Definition,stage))
+            {
+                // 13406 仅移除随行友军，五只 1088 是普通敌人，末只清房但不能直接通关。
+                if(BeforeRun.Gate!=LocalStormLaneRules.Gate||NextRun.DungeonCleared
+                    ||!quests.TryGetValue(12171,out var storm)||storm.Remaining is not [1])
+                    throw new InvalidDataException("Battle Pass combat proof is not the active Storm Lane story layer");
+            }
+            else if(!LocalWeiyangStory.Layer(BeforeRun.Definition,stage)||!NextRun.DungeonCleared
+                ||!NextRun.ClearedRooms.Contains((Room.X,Room.Y))
+                ||!quests.TryGetValue(LocalWeiyangStory.Quest,out var active)
+                ||!ResourcePins.Matches(active.ObjectiveHash,LocalWeiyangStory.QuestHash,"quest#8720")||active.Remaining is not [1])
+                throw new InvalidDataException("Battle Pass combat proof is not the loaded Weiyang story boss");
+        }
         ushort first=LocalDungeonNavigation.SceneActorBase(BeforeRun);int index=Actor-first;
         if(index<0||index>=Room.Monsters.Length||Room.Monsters[index].Dummy||Room.Monsters[index].AiScriptIndex is not null)
             throw new InvalidDataException("Battle Pass combat actor is not an ordinary generated monster");

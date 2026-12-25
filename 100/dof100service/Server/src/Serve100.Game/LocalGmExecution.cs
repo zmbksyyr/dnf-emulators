@@ -29,6 +29,7 @@ public sealed class LocalGmExecutor(ILocalAssetsStore store,ILocalQuestCatalog q
     Func<uint,LocalGmApcDefinition?>? apcs=null,bool delegatedCombat=false,Func<DateTimeOffset>? clock=null,
     ILocalProgressionCatalog? progression=null,ILocalSkillCatalog? skills=null) : ICommandExecutor
 {
+    public ILocalSelfLoopStore? SelfLoop {get;init;}
     public const string Source="GameMaster",Version="AuthorizedLocalGm/v1";
     public async ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
     {
@@ -66,6 +67,9 @@ public sealed class LocalGmExecutor(ILocalAssetsStore store,ILocalQuestCatalog q
             // Resolve the active ordinary page once, in the same owner turn as the reset.
             return await inner.ExecuteAsync(new LocalSkillResetCommand(target.Gameplay.SkillStyles?.Active??0,0),context,token);
         }
+        // 自循环商店是玩家功能，不看 GM 权限；价格和限购由它自己的库决定。
+        if(command is LocalSelfLoopCommand exchange)
+            return await LocalSelfLoopExecution.ExecuteAsync(store,SelfLoop,items,specialItems,exchange,context,token);
         if(command is LocalGmLiveEditCommand live)
             return await LocalGmLiveEdits.ExecuteAsync(policy,live,context,token);
         if(command is LocalGmItemCommand edit)

@@ -5,6 +5,12 @@ namespace Serve100.Host;
 
 internal static class LocalDungeonFlow
 {
+    internal static LocalDungeonWireMonster[] WireMonsters(LocalDungeonDefinition dungeon,LocalDungeonRoom room)
+    {
+        int escort=LocalWisdomStory.StormEscortIndex(dungeon,room);
+        return room.Monsters.Select((m,i)=>new LocalDungeonWireMonster(m.Code,m.Level,m.Type)
+            {AiScriptIndex=m.AiScriptIndex,NativeSpawnIndex=m.NativeSpawnIndex,HellPhase=m.HellPhase,FriendlyFollower=i==escort}).ToArray();
+    }
     private static byte WisdomDropType(LocalDungeonDefinition definition)=>definition.WisdomReward?.Pool switch
     {3=>6,2=>3,0 or 1=>0,_=>throw new ProtocolException("Wisdom presentation has no frozen reward")};
     public static async ValueTask<RouteResult> SendAsync(WirePacket packet,LocalDungeonOutcome outcome,RouteContext context,CancellationToken token)
@@ -144,7 +150,7 @@ internal static class LocalDungeonFlow
         if(dungeon.Id==LocalWisdomRules.Dungeon&&outcome.Run.CreateCurrentRoom)
             await Notice(1774,LocalDungeonPackets.WisdomPreparedDrop(WisdomDropType(dungeon)));
         await Notice(29,LocalDungeonPackets.Start(new(dungeon.Id,dungeon.MazeIndex,dungeon.BossX,dungeon.BossY,next.X,next.Y,next.MapId,outcome.Run.Seed,
-            next.Monsters.Select(m=>new LocalDungeonWireMonster(m.Code,m.Level,m.Type){AiScriptIndex=m.AiScriptIndex,NativeSpawnIndex=m.NativeSpawnIndex,HellPhase=m.HellPhase}).ToArray(),LocalDungeonNavigation.SceneActorBase(outcome.Run),outcome.Run.CreateCurrentRoom)
+            WireMonsters(dungeon,next),LocalDungeonNavigation.SceneActorBase(outcome.Run),outcome.Run.CreateCurrentRoom)
             {Companions=next.Companions.Select(c=>new LocalDungeonWireCompanion(c.Code,c.Level,c.Type,c.ScriptIndex)).ToArray(),TransitionMode=outcome.Run.TransitionMode}));
         if(outcome.Run.Gate!=LocalSirocoRun.Gate)await Notice(36,LocalEntryPackets.Fatigue(actor));
         if(LocalRaid.IsGate(outcome.Run.Gate))await LocalRaidModule.BoardAsync(context,sequence,token);
@@ -207,7 +213,7 @@ internal static class LocalDungeonFlow
         var actor=LocalEntryModule.View(selected);var definition=outcome.Run.Definition!;
         var room=outcome.Run.Room??definition.Start;
         var run=new LocalDungeonWireRun(definition.Id,definition.MazeIndex,definition.BossX,definition.BossY,
-            room.X,room.Y,room.MapId,outcome.Run.Seed,room.Monsters.Select(m=>new LocalDungeonWireMonster(m.Code,m.Level,m.Type){AiScriptIndex=m.AiScriptIndex,NativeSpawnIndex=m.NativeSpawnIndex,HellPhase=m.HellPhase}).ToArray(),LocalDungeonNavigation.ActorBase(outcome.Run))
+            room.X,room.Y,room.MapId,outcome.Run.Seed,WireMonsters(definition,room),LocalDungeonNavigation.ActorBase(outcome.Run))
             {Companions=room.Companions.Select(c=>new LocalDungeonWireCompanion(c.Code,c.Level,c.Type,c.ScriptIndex)).ToArray(),
                 Difficulty=definition.Difficulty,ChallengeStage=definition.ChallengeStage,
                 Wisdom=definition.Id==LocalWisdomRules.Dungeon,HellType=definition.WisdomReward?.Pool switch {3=>6,2=>3,_=>(byte)0}};

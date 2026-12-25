@@ -62,6 +62,8 @@ public sealed record LocalCharacterView(ushort Id, string Name, byte Job, byte L
     public byte EquipmentSlotMask { get; init; }
     public bool RenamePending {get;init;}
     public bool PurchasedRename {get;init;}
+    public bool FiendwarEntry {get;init;}
+    public bool PreyEntry {get;init;}
     public bool SirocoEntry {get;init;}
     public bool OzmaEntry {get;init;}
     public byte ServerGroup { get; init; }
@@ -382,7 +384,7 @@ public static class LocalEntryPackets
         if(routingKey==0)throw new ProtocolException("Native login routing key must be nonzero");
         // fae ScenePackets.Login: native local login state and loopback endpoint;
         // no user-supplied account/password request exists in this profile.
-        if(channelType is not (1 or 8 or 13 or 22 or 54 or 56 or 63 or 67 or 68 or 69 or 76 or 78))throw new ProtocolException("Unsupported local channel type");
+        if(channelType is not (1 or 8 or 13 or 22 or 45 or 50 or 54 or 56 or 63 or 67 or 68 or 69 or 76 or 78))throw new ProtocolException("Unsupported local channel type");
         // Native ACK1 third payload byte after result is game+1148's channel type.
         return new PacketWriter(64).Raw([1,1,1,channelType,1]).U32(routingKey)
             .Block(Encoding.ASCII.GetBytes(ChannelDirectoryPackets.AdvertisedAddress)).U32(gamePort).U32(0).Raw(new byte[2]).Raw([1,1]).Raw(new byte[20]).Bytes();
@@ -424,7 +426,9 @@ public static class LocalEntryPackets
             if(Native.NativeGameCodec.Enabled)
             {
                 // The selector reads this before C4, long before the N342 quest list.
-                // 100CN roster flags start at +49. Use the shared raid indices 6/9.
+                // 100CN roster flags start at +49. Project each prerequisite separately.
+                tail[49+2]=character.FiendwarEntry?(byte)1:(byte)0;
+                tail[49+3]=character.PreyEntry?(byte)1:(byte)0;
                 tail[49+6]=character.SirocoEntry?(byte)1:(byte)0;
                 tail[49+9]=character.OzmaEntry?(byte)1:(byte)0;
                 tail[65]=character.FavoriteSlot;

@@ -11,6 +11,7 @@ namespace Serve100.Host;
 public sealed partial class GmWebService
 {
     internal RemoteAccounts? LoginAccounts {get;init;}
+    internal bool SinglePlayerProfiles {get;init;}
     internal LocalGuildService? Guilds {get;init;}
     private string RestoreDirectory=>Path.Combine(root,"runtime","gm-restore");
     private string SaveItemRestorePoint(SqliteConnection db,SqliteTransaction tx,long local,bool includeShared)
@@ -43,24 +44,57 @@ public sealed partial class GmWebService
             long local=Number(input,"local");
             var groups=TryGet(input,"groups",out var g)?g.Deserialize<string[]>()??[]:Array.Empty<string>();
             string loginFile=Path.Combine(Path.GetDirectoryName(database)!,"accounts.db");
+            if(action=="provision-accounts")
+            {
+                await store!.ProvisionRegisteredAccountsAsync(loginFile,token);
+                return JsonResult(new {message="已同步注册账号的存档身份。"});
+            }
+            if(action=="play-profile")
+            {
+                // GmWebAccess 已验证管理凭据；网页登录 Cookie 不用于控制台登录。
+                if(!SinglePlayerProfiles||!RequireAccessPassword||LoginAccounts==null||!context.Request.Headers.ContainsKey("X-GM-Password"))
+                    return Error("仅限本机控制台在单机模式下选择账号。",403);
+                using var db=Open();using var tx=db.BeginTransaction(deferred:true);
+                if(Scalar(db,tx,"SELECT 1 FROM s9a1_accounts WHERE local_key=@p0 AND foreign_only=0",account)==null)
+                    return Error("请选择本服已注册的单机账号。",404);
+                if(operators.Sessions.Any(s=>s.Snapshot.Active&&s.Snapshot.Get<LocalAccountSnapshot>() is {} a&&LocalEntryRules.Owns(a,s.Id,account)))
+                    return Error("该账号已在游戏中，请选择另一个账号。",409);
+                var ticket=LoginAccounts.OpenSinglePlayerProfile(account);
+                log.LogInformation("SinglePlayerProfileOpened {Account}",account);
+                return JsonResult(new {ok=true,ticket});
+            }
             if(action=="password")
             {
                 using var db=Open();using var tx=db.BeginTransaction(deferred:true);
-                if(Scalar(db,tx,"SELECT 1 FROM s9a1_accounts WHERE local_key=@p0 AND foreign_only=0",account)==null)
+                // 新注册的账号可能尚未创建存档。ResetPassword 只更新已有的注册行，且会撤销登录票据。
+                if(account==LocalAccountSnapshot.LocalAccount||
+                    Scalar(db,tx,"SELECT 1 FROM s9a1_accounts WHERE local_key=@p0 AND foreign_only<>0",account)!=null)
                     return Error("仅能改本服已注册账号的密码。");
                 (LoginAccounts??new RemoteAccounts(loginFile,TimeSpan.FromHours(1))).ResetPassword(account,Text(input,"password")??"");
                 return JsonResult(new {message="新密码已保存，原登录票据已失效。"});
             }
-            if(action=="rename")
+            if(action is "rename" or "bind-legacy")
             {
+                bool bindLegacy=action=="bind-legacy";
                 string renamed=Text(input,"target")??"";
-                if(account==LocalAccountSnapshot.LocalAccount)return Error("local 是单机固定账号，不能改名。可以用“克隆账号”复制成新账号。");
+                if(bindLegacy!=(account==LocalAccountSnapshot.LocalAccount))
+                    return Error(bindLegacy?"仅可绑定旧版单机存档。":"旧版单机账号不能直接改名。",409);
                 if(!LocalAccountContext.ValidName(renamed)||renamed==LocalAccountSnapshot.LocalAccount||renamed==account)
                     return Error("请输入新的账号名：2～16 位小写字母、数字或下划线。");
                 var logins=LoginAccounts??new RemoteAccounts(loginFile,TimeSpan.FromHours(1));
-                await store!.RenamePlayersAccountAsync(account,renamed,loginFile,token);
+                if(bindLegacy)
+                {
+                    await store!.BindLegacyPlayersAccountAsync(Number(input,"legacyUid"),renamed,loginFile,token);
+                    logins.RevokeTickets(renamed);
+                }
+                else await store!.RenamePlayersAccountAsync(account,renamed,loginFile,token);
                 logins.RevokeTickets(account);
                 if(Guilds!=null)await Guilds.RenameAccountAsync(account,renamed);
+                if(bindLegacy)
+                {
+                    log.LogInformation("GmLegacyAccountBound {Target}",renamed);
+                    return JsonResult(new {message=$"旧版单机角色已绑定到注册账号「{renamed}」。"});
+                }
                 log.LogInformation("GmAccountRenamed {Account} {Target}",account,renamed);
                 return JsonResult(new {message=$"账号「{account}」已改为「{renamed}」，密码不变，请用新账号登录。"});
             }

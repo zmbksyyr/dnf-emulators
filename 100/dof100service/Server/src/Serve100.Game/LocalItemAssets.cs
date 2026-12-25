@@ -110,8 +110,9 @@ public static class LocalItemRules
 {
     public const byte PetConsumableLocation=7;
     public const ushort FirstPetConsumableSlot=216,LastPetConsumableSlot=271;
-    public static byte BagLocation(LocalItemTemplate template)=>LocalMedalInventory.IsMedal(template)?LocalMedalInventory.Location:template.PetConsumable?PetConsumableLocation:(byte)0;
-    public static ushort BagFirstSlot(LocalItemTemplate template)=>LocalMedalInventory.IsMedal(template)?LocalMedalInventory.FirstSlot:template.FirstBagSlot;
+    public static byte BagLocation(LocalItemTemplate template)=>LocalMedalInventory.Dedicated(template)?LocalMedalInventory.Location:template.PetConsumable?PetConsumableLocation:(byte)0;
+    public static ushort BagFirstSlot(LocalItemTemplate template)=>LocalMedalInventory.IsMedal(template)?LocalMedalInventory.FirstSlot:
+        LocalMedalInventory.IsGem(template)?LocalMedalInventory.FirstGemSlot:template.FirstBagSlot;
     public const byte CommonInventoryLocation=45;
     public const ushort CommonInventorySlotCount=50;
     public const uint CommonInventoryMaximumCount=int.MaxValue;
@@ -119,7 +120,8 @@ public static class LocalItemRules
     public static uint StackCapacity(LocalItemTemplate template)=>template.AccountCommonInventory
         ?Math.Min(template.StackLimit,CommonInventoryMaximumCount):template.StackLimit;
     public static ushort BagLastSlot(LocalItemTemplate template,LocalAssetsSnapshot assets)
-        =>LocalMedalInventory.IsMedal(template)?LocalMedalInventory.LastSlot:template.PetConsumable?LastPetConsumableSlot:LocalEmblemRules.IsEmblem(template)?(ushort)360:checked((ushort)Math.Min(template.LastBagSlot,template.FirstBagSlot+31+assets.BagExpansion));
+        =>LocalMedalInventory.IsMedal(template)?LocalMedalInventory.LastSlot:LocalMedalInventory.IsGem(template)?LocalMedalInventory.LastGemSlot:
+            template.PetConsumable?LastPetConsumableSlot:LocalEmblemRules.IsEmblem(template)?(ushort)360:checked((ushort)Math.Min(template.LastBagSlot,template.FirstBagSlot+31+assets.BagExpansion));
     public static ushort BagLastSlot(LocalItemAsset row,LocalAssetsSnapshot assets)=>LocalSharedMaterialRules.IsShared(row)?row.Slot:BagLastSlot(row.Template,assets);
     public static readonly ImmutableArray<ushort> OrdinaryWearSlots=[12,13,14,15,16,17,18,19,20,21,22,23,25,32];
     public static bool WearSlot(LocalItemAsset item)=>item.Template.Kind==LocalItemKind.Weapon
@@ -163,7 +165,7 @@ public static class LocalItemRules
         2=>item.Slot<assets.PersonalCargoCapacity,
         12=>item.Slot<assets.AccountCargoCapacity,
         3=>WearSlot(item),
-        LocalMedalInventory.Location=>LocalMedalInventory.IsMedal(item.Template)&&LocalMedalInventory.Slot(item.Slot),
+        LocalMedalInventory.Location=>LocalMedalInventory.Slot(item.Template,item.Slot),
         _=>false
     };
     // Old stackable JSON predates weapon-only qualification metadata. Match
@@ -477,7 +479,7 @@ public static class LocalAssetMutations
                 // change the slot carried by the native pickup result packet.  Medal
                 // templates also use a synthetic template first slot, so always use
                 // their actual medal range here.
-                bool useQuickSlots=preferQuickSlots&&!LocalMedalInventory.IsMedal(grant.Template);
+                bool useQuickSlots=preferQuickSlots&&!LocalMedalInventory.Dedicated(grant.Template);
                 int slot=shared?(items.Any(x=>x.Location==destination&&x.Slot==sharedSlot)?-1:sharedSlot):
                     (grant.Template.AccountCommonInventory||!useQuickSlots?Enumerable.Range(first,last-first+1):LocalItemQuickSlots.AcquisitionSlots(grant.Template,before))
                     .FirstOrDefault(n=>items.All(x=>x.Location!=destination || x.Slot!=n),-1);

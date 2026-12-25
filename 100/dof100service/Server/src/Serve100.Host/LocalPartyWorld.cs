@@ -74,6 +74,8 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
         public uint PathMtu {get;set;}=512;
         public ushort ReportedUdpPort {get;set;}
         public ushort? PartyId {get;set;}
+        public byte[]? LastPartySearch {get;set;}
+        public long LastPartySearchAt {get;set;}
         public DuelRoom? Duel {get;set;}
         public string DirectoryKeyword {get;set;}="";
         public Dictionary<Guid,ushort> Known {get;}=[];
@@ -113,6 +115,7 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
     }
 
     private readonly LocalPartyOptions _options;
+    private readonly TimeProvider _clock;
     private readonly ILogger _log;
     private readonly SemaphoreSlim _gate=new(1,1);
     private readonly Dictionary<Guid,Peer> _peers=[];
@@ -134,8 +137,9 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
     public int ProbeFirstPort=>_probe?.Ports.FirstOrDefault()??0;
     public int ProbeSecondPort=>_probe?.Ports.Skip(1).FirstOrDefault()??0;
 
-    public LocalPartyWorld(LocalPartyOptions options,ServerOptions server,ILogger log,LocalChannelCatalog? channels=null)
+    public LocalPartyWorld(LocalPartyOptions options,ServerOptions server,ILogger log,LocalChannelCatalog? channels=null,TimeProvider? clock=null)
     {
+        _clock=clock??TimeProvider.System;
         if(channels!=null)
             foreach(var entry in channels.Entries)
                 if(entry.Type==22)_townChannels.Add(entry.Id);
@@ -353,6 +357,7 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
                     await RemoveFromSceneCoreAsync(stale,token);
                 }
             }
+            peer.LastPartySearch=null;
             if(actorChanged)peer.DirectoryKeyword="";
             peer.Actor=view.Id;peer.View=view;peer.Profile=profile;peer.Name=NameOf(profile,view);
             peer.Binding=binding is {Length:>=40}&&BinaryPrimitives.ReadUInt16LittleEndian(binding.AsSpan(26))==view.Id?binding:null;
@@ -1243,17 +1248,25 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
         finally{_gate.Release();}
     }
 
-    /// <summary>C1396 寻找队伍：向请求者发送当前目录快照。</summary>
-    public async ValueTask SendDirectoryAsync(GameSession session,CancellationToken token,string keyword="")
+    /// <summary>C1396 寻找队伍：按关键词向请求者发送当前目录快照。推荐队伍收到 N9 后还会立即追发相同的类型 1，
+    /// 传入 search 时只合并该连接的连续相同查询，不影响队伍实际变更时的广播、不同筛选条件及稍后手动刷新。</summary>
+    public async ValueTask<bool> SendDirectoryAsync(GameSession session,CancellationToken token,string keyword="",byte[]? search=null)
     {
         await _gate.WaitAsync(token);
         try
         {
-            if(_peers.TryGetValue(session.Id,out var peer)&&DirectoryReceiver(peer))
+            if(!_peers.TryGetValue(session.Id,out var peer)||!DirectoryReceiver(peer))return false;
+            peer.DirectoryKeyword=keyword;
+            if(search is not null)
             {
-                peer.DirectoryKeyword=keyword;
-                await BroadcastDirectoryAsync(peer,token);
+                long now=_clock.GetTimestamp();
+                bool repeated=peer.LastPartySearch is {} previous&&previous.AsSpan().SequenceEqual(search)
+                    &&_clock.GetElapsedTime(peer.LastPartySearchAt,now)<TimeSpan.FromSeconds(1);
+                peer.LastPartySearchAt=now;
+                if(repeated)return false;
+                peer.LastPartySearch=search.ToArray();
             }
+            return await SendFramesAsync(peer,0,[(0,LocalPartyWorldPackets.RosterOpcode,DirectorySnapshot(peer.ChannelId,keyword))],token);
         }
         finally{_gate.Release();}
     }

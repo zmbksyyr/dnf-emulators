@@ -35,6 +35,7 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
     // explicit local override for tests or conflict recovery.
     public const int DefaultPort=5700;
     public const string DefaultUrl="http://127.0.0.1:5700/";
+    internal bool RequireAccessPassword {get;init;}
     private bool NativeEditing=>store!=null&&Path.GetFileName(database).Equals("players.sqlite3",StringComparison.OrdinalIgnoreCase);
     private bool CanChangeAdvancement=>NativeEditing&&skillCatalog!=null&&growthCatalog!=null;
     private static readonly JsonSerializerOptions Json=new(JsonSerializerDefaults.Web);
@@ -91,6 +92,7 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
             bool publicDebug=Environment.GetEnvironmentVariable("SERVE100_GM_WEB_PUBLIC")=="1";
             builder.WebHost.UseUrls(gmUrl);
             var web=builder.Build();
+            var access=new GmWebAccess(Path.Combine(root,"runtime","gm-access.json"),RequireAccessPassword);
             web.Use(async (context,next)=>
             {
                 string host=context.Request.Host.Value??"";
@@ -122,6 +124,7 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
                         ?"private,max-age=600":"no-store";
                 context.Response.Headers["X-Content-Type-Options"]="nosniff";
                 context.Response.Headers["Referrer-Policy"]="no-referrer";
+                if(!await access.AuthorizeAsync(context))return;
                 await next();
             });
             web.UseDefaultFiles();
@@ -204,6 +207,7 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
             return JsonResult(new {accounts=ReadAccounts(db,tx),characters=ReadCharacters(db,operators.IsCharacterOnline,Profession,tx)});
         });
         MapTransfers(web);
+        MapCdks(web);
         MapWardrobe(web);
         web.MapGet("/api/characters/{id:long}/progress",(long id)=>BuildProgress(id) is { } value?JsonResult(value):NotFound());
         web.MapGet("/api/characters/{id:long}/inventory",(long id)=>BuildInventory(id) is { } value?JsonResult(value):NotFound());
@@ -418,11 +422,14 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
             var names=await NamesAsync();
             var catalogItem=await CatalogItemAsync(id);
             bool openable=true;
+            // 专栏实例不使用普通背包模板；预览沿用实际开盒路径的目录判定。
+            bool compass=LocalWeiyangCompass.IsGiftBox(definition)&&definition.Usage is null&&definition.Materials.IsEmpty;
             string? Refusal(LocalGiftBoxReward reward,string? category)
-                =>reward.UnavailableReason??category??(reward.Template is null?"开箱目录没有可发放模板":null);
-            object Member(LocalGiftBoxReward reward,string? category)
+                =>reward.UnavailableReason??category??(reward.Template is null&&!compass?"开箱目录没有可发放模板":null);
+            object Member(LocalGiftBoxReward reward,LocalGiftBoxCategory category)
             {
-                string? refusal=Refusal(reward,category);
+                bool stigma=id==LocalTalismanRules.StigmaSelectionBox&&items.Talismans.Rules.SelectionEntry(definition,category,reward.TemplateId)!=null;
+                string? refusal=stigma?null:Refusal(reward,category.UnavailableReason);
                 if(refusal is not null)openable=false;
                 return new
                 {
@@ -454,7 +461,7 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
             bool fixedBox=definition.SelectionCount<0;
             foreach(var category in definition.Categories)
             {
-                var members=category.Rewards.Select(reward=>Member(reward,category.UnavailableReason)).ToArray();
+                var members=category.Rewards.Select(reward=>Member(reward,category)).ToArray();
                 groups.Add(new
                 {
                     source=fixedBox?"fixed":"selection",index=category.Index,
@@ -814,23 +821,29 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
         catch(JsonException) { }
         if(NativeEditing&&GmNativeCatalog.Get("quests") is {} listing)
             return QuestCatalog(row,result,listing);
+        // 没有独立 GM 导出时，存档只包含已接和已完成任务。用启动时已解析的 PVF
+        // 补上可搜索的未接取目录；这里只展示，接取资格仍由在线角色的任务规则判断。
+        var recorded=result.Select(x=>x.Id).ToHashSet();
+        foreach(var q in quests.All)
+            if(q is {UnsupportedReason:null,Parent:0,Kind:not LocalQuestKind.Unsupported,Name.Length:>0}&&!recorded.Contains(q.Id))
+                result.Add((q.Id,QuestRow(q.Id,q,"available")));
         return new {revision=row.Revision.ToString(CultureInfo.InvariantCulture),
-            canEdit=operators.IsCharacterOnline(row.Account,(ushort)id),
+            canEdit=operators.IsCharacterOnline(row.Account,(ushort)id),total=result.Count,
             quests=result.OrderBy(value=>value.Id).Select(value=>value.Row).ToArray()};
     }
+    private static object QuestRow(ushort questId,LocalQuestDefinition? definition,string status)=>new
+    {
+        questId,name=definition?.Name??"",level=definition?.MinimumLevel??0,grade=definition?.Grade??"normal",status,
+        account=false,accountRecorded=false,trigger="",description="",
+        prerequisites=definition?.Required.SelectMany(row=>row).Distinct().ToArray()??Array.Empty<ushort>()
+    };
     private void AddQuests(JsonElement state,string name,string status,List<(int Id,object Row)> result)
     {
         if(!TryGet(state,name,out var values)||values.ValueKind!=JsonValueKind.Object)return;
         foreach(var property in values.EnumerateObject())
         {
             if(!ushort.TryParse(property.Name,NumberStyles.None,CultureInfo.InvariantCulture,out ushort questId))continue;
-            var definition=quests.Get(questId);
-            ushort[] required=definition is null?[]:definition.Required.SelectMany(row=>row).Distinct().ToArray();
-            result.Add((questId,new
-            {
-                questId,name="",level=definition?.MinimumLevel??0,grade=definition?.Grade??"normal",status,
-                account=false,accountRecorded=false,trigger="",description="",prerequisites=required
-            }));
+            result.Add((questId,QuestRow(questId,quests.Get(questId),status)));
         }
     }
 

@@ -19,6 +19,15 @@ public sealed partial class LocalPvfItemTemplates : ILocalGrantedQuestTickets
     internal void BindUses(LocalCommerceCatalog catalog)=>_useCatalog=catalog;
     public LocalItemTemplate? GetGm(uint id)=>_gmItems.GetValueOrDefault(id)??Get(id);
 
+    /// <summary>物品显示名，读不到时返回空。</summary>
+    public string? GmItemName(uint id)
+    {
+        if((_resources.TryResolve("stackable",id)??_resources.TryResolve("equipment",id)) is not {} path||_resources.OptionalText(path) is not {} text)return null;
+        var match=Regex.Match(text,@"\[name\]\s*`([^`]*)`",RegexOptions.IgnoreCase);
+        string name=match.Success?_resources.LocalizedText(match.Groups[1].Value).Trim():"";
+        return name.Length==0||Regex.IsMatch(name,@"^<\d+::[^>]+>$")?null:name;
+    }
+
     // Display-only. Read the catalog path, not the acquisition/template preparation path.
     public string GmItemDescription(string path)
     {
@@ -123,6 +132,7 @@ public sealed partial class LocalPvfItemTemplates : ILocalGrantedQuestTickets
         {
             "material" or "material instant item"=>"material",
             "material expert job"=>"material expert job",
+            "flag gem" when type=="`[flag gem]` 0"=>"flag gem",
             "quest"=>"quest",
             _=>"waste"
         };

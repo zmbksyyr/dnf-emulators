@@ -190,6 +190,16 @@ public static partial class LocalEquipmentCraftRules
         if(consumable is null)catalog.RequireAccess(account.Selected!,command);
         var source=inventory.SingleOrDefault(row=>row.Location==command.List && row.Slot==command.Slot)
             ??throw new InvalidDataException("Crafting equipment slot is empty");
+        // 旧迁移档从 native_item_growth 读了附魔属性，却没填核心 14..18。
+        // 仅在重附魔时兼容全空的旧镜像；非零冲突、锁定和其余未知字段仍照常拒绝。
+        if(command.Method==LocalEquipmentCraftMethod.Enchant&&source.Attributes.Enchantment!=0&&source.Raw119.Length==119
+            &&source.Raw119.AsSpan(14,5).IndexOfAnyExcept((byte)0)<0)
+        {
+            var raw=source.Raw119.ToArray();
+            BinaryPrimitives.WriteUInt32LittleEndian(raw.AsSpan(14),source.Attributes.Enchantment);
+            raw[18]=source.Attributes.EnchantUpgradeCount;
+            source=source with {Raw119=raw.ToImmutableArray()};
+        }
         if(!(command.Method==LocalEquipmentCraftMethod.Remodel?Remodelable(source):Craftable(source,true))
             || source.Location==0 && source.Slot>LocalItemRules.BagLastSlot(source,before)
             || command.TemplateId!=0 && command.TemplateId!=source.Template.TemplateId

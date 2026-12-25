@@ -105,9 +105,8 @@ public static class LocalSocialModule
                     // ACK1396 成功分支客户端不读尾部；列表本身由 0/9 目录快照提供（同台服 SendPartyList）。
                     await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,
                         LocalSocialPackets.PartySearchOpcode,packet.Sequence,[1]),token);
-                    if(directory&&world is not null)await world.SendDirectoryAsync(context.Session,token,keyword);
-                    await context.RecordResultAsync("LocalPartySearch",directory?"ACK1396 + 0/9 party directory snapshot":"ACK1396");
-                    return new("LocalPartySearch","Party directory sent");
+                    bool sent=directory&&world is not null&&await world.SendDirectoryAsync(context.Session,token,keyword,packet.Body);
+                    return new("LocalPartySearch",sent?"ACK1396 + 0/9 party directory snapshot":"ACK1396");
                 case LocalSocialPackets.GuildBoardRequestOpcode:
                     LocalSocialPackets.ReadGuildBoardRequest(packet.Body);
                     await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,

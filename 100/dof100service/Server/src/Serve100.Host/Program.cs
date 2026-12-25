@@ -165,6 +165,8 @@ public static class Program
             if(gameplay.LocalAccountEnabled)
             {
                 builder.Services.AddSingleton(new LocalGmPolicy(gameplay.GmAccounts));
+                // 自循环商店单独一个库文件，跟玩家存档放在同一目录，但互不掺杂。
+                builder.Services.AddSingleton(new SelfLoopStore(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(database))!,"self-loop.db"),database));
                 builder.Services.AddSingleton(sp=>new LocalGmOperatorService(root,sp.GetRequiredService<LocalGmPolicy>(),
                     sp.GetRequiredService<ILogger<LocalGmOperatorService>>(),sp.GetRequiredService<LocalPvfItemTemplates>(),
                     webExecutor:gmWeb?()=>GmExecutor(sp,new FoundationExecutor(),gameplay.ClientDelegatedCombatEnabled):null,
@@ -307,7 +309,11 @@ public static class Program
                     if(!options.NativeGameCodec)throw new InvalidOperationException("Server:HttpPort (multi-account login) requires Server:NativeGameCodec=true");
                     var remoteAccounts=new RemoteAccounts(Path.Combine(root,"runtime","data","accounts.db"),TimeSpan.FromHours(options.TicketLifetimeHours));
                     builder.Services.AddSingleton(remoteAccounts);
-                    builder.Services.AddSingleton<IHostedService>(sp=>new RemoteLoginHttpService(options,remoteAccounts,sp.GetRequiredService<ILoggerFactory>().CreateLogger<RemoteLoginHttpService>()));
+                    // 只给单机服用；控制台看到这一行才会提前打开游戏。
+                    if(!options.RemoteAccess&&remoteAccounts.AcceptPreissued(Environment.GetEnvironmentVariable("SERVE100_PREISSUED_LOGIN")))
+                        Console.WriteLine("PreissuedLoginAccepted");
+                    builder.Services.AddSingleton<IHostedService>(sp=>new RemoteLoginHttpService(options,remoteAccounts,sp.GetRequiredService<ILoggerFactory>().CreateLogger<RemoteLoginHttpService>())
+                        {CdkOperators=sp.GetService<LocalGmOperatorService>()});
                 }
                 if(options.NativeGameCodec)
                     builder.Services.AddSingleton(sp=>new LocalDuelLobby(root,sp.GetRequiredService<PvfResourceProvider>(),sp.GetRequiredService<LocalCharacterTemplates>()));
@@ -405,11 +411,12 @@ public static class Program
                     sp.GetRequiredService<ILogger<GmWebService>>(),sp.GetRequiredService<SqliteStateStore>(),
                     sp.GetRequiredService<LocalSkillCatalog>(),sp.GetRequiredService<ILocalProgressionCatalog>(),
                     string.IsNullOrWhiteSpace(gameplay.ClientDirectory)?null:Path.GetFullPath(gameplay.ClientDirectory,root),
-                    sp.GetService<ILocalFateCatalog>()){LoginAccounts=sp.GetService<RemoteAccounts>(),Guilds=sp.GetService<LocalGuildService>(),AdventureRules=sp.GetRequiredService<AdventureResources>().Rules,
+                    sp.GetService<ILocalFateCatalog>()){RequireAccessPassword=true,LoginAccounts=sp.GetService<RemoteAccounts>(),Guilds=sp.GetService<LocalGuildService>(),AdventureRules=sp.GetRequiredService<AdventureResources>().Rules,
+                        SinglePlayerProfiles=!options.RemoteAccess&&options.Address=="127.0.0.1",
                         Dungeons=(LocalDungeonCatalog)sp.GetRequiredService<ILocalDungeonCatalog>(),Drops=sp.GetService<LocalDungeonDropCatalog>(),
                         SpecialLimit=dungeon=>sp.GetService<ILocalDungeonSpecialRewardCatalog>()?.DailyLimit(dungeon)??0,
                         WardrobeResources=sp.GetRequiredService<PvfResourceProvider>(),
-                        WorldDrops=sp.GetService<LocalAwakeningMaterialDropCatalog>()});
+                        WorldDrops=sp.GetService<LocalAwakeningMaterialDropCatalog>(),SelfLoop=sp.GetService<SelfLoopStore>()});
             var host=builder.Build();Exception? primaryFailure=null;
             try
             {
@@ -509,6 +516,7 @@ public static class Program
         routes=LocalAvatarDyeModule.Routes(routes);
         routes=routes.Concat(LocalContainerCouponModule.Routes());
         routes=LocalQualityBoxModule.Routes(routes);
+        routes=LocalAutumnTitleUpgradeModule.Routes(routes);
         routes=LocalAvatarAbilityChangeModule.Routes(routes,ids=>services.GetRequiredService<LocalCommerceCatalog>().AvatarAbilityChanges.Prepare(ids));
         routes=LocalEquipmentDurabilityModule.Routes(routes);
         routes=routes.Concat(LocalAuraSkinModule.Routes(services.GetRequiredService<LocalAuraSkinCatalog>().Prepare,services.GetRequiredService<LocalAuraSkinCatalog>().PreparePet));
@@ -536,17 +544,22 @@ public static class Program
             routes=LocalWeiyangModule.Routes(routes);
             routes=routes.Concat(LocalMythConversionModule.Routes());
             var talismans=services.GetRequiredService<LocalPvfItemTemplates>().Talismans;
-            routes=LocalTalismanModule.Routes(routes,id=>talismans.Box(id) is not null);
+            routes=LocalTalismanModule.Routes(routes,id=>talismans.Box(id) is not null,services.GetRequiredService<LocalCommerceCatalog>().EnsureGiftBox);
+            routes=LocalCollectBoxModule.Routes(routes);
             routes=LocalExpertJobModule.Routes(routes,services.GetRequiredService<LocalPvfItemTemplates>().ExpertJobs,quests);
         }
         if(delegatedCombat)routes=LocalAbaddonModule.Routes(routes);
         if(delegatedCombat)routes=LocalLostLandModule.Routes(routes,quests,services.GetService<LocalPartyWorld>());
         routes=routes.Concat(LocalRaidModule.Routes()).Concat(LocalRaidCardsModule.Routes()).Concat(LocalRaidAuctionModule.Routes());
-        routes=LocalRevivalModule.Routes(routes,quests,services.GetRequiredService<ILocalOculusCatalog>()).Concat(new LocalGmModule(services.GetRequiredService<LocalGmPolicy>(),
+        var gmItems=new LocalGmModule(services.GetRequiredService<LocalGmPolicy>(),
             quests,services.GetRequiredService<LocalPvfItemTemplates>(),services.GetRequiredService<LocalPlayerMailPolicy>(),
             services.GetRequiredService<LocalCommerceCatalog>(),services.GetRequiredService<LocalCashAvatarCatalog>(),services.GetRequiredService<LocalGmApcCatalog>(),
-            services.GetRequiredService<LocalEquipmentCraftCatalog>()).Routes());
+            services.GetRequiredService<LocalEquipmentCraftCatalog>());
+        routes=LocalRevivalModule.Routes(routes,quests,services.GetRequiredService<ILocalOculusCatalog>()).Concat(gmItems.Routes());
         routes=routes.Concat(LocalRandomBoxModule.Routes());
+        routes=routes.Concat(LocalSelfLoopModule.Routes(()=>services.GetRequiredService<LocalGmOperatorService>().Operations?.AssistEnabled()??true,
+            services.GetService<SelfLoopStore>(),gmItems.PrepareItem,
+            services.GetRequiredService<LocalGmPolicy>(),services.GetRequiredService<LocalPvfItemTemplates>().GmItemName));
         routes=LocalAncientHeroLuckyBoxModule.Routes(routes);
         routes=LocalFissureWatcherModule.Routes(routes);
         routes=routes.Concat(LocalAdventureModule.Routes(services.GetRequiredService<AdventureResources>().Rules));
@@ -585,7 +598,8 @@ public static class Program
         =>new(services.GetRequiredService<ILocalAssetsStore>(),services.GetRequiredService<ILocalQuestCatalog>(),
             services.GetRequiredService<LocalPvfItemTemplates>().GetGm,services.GetRequiredService<LocalGmPolicy>(),inner,
             services.GetRequiredService<LocalCommerceCatalog>().FindGmSpecialItem,services.GetRequiredService<LocalGmApcCatalog>().Get,
-            delegatedCombat,progression:services.GetRequiredService<ILocalProgressionCatalog>(),skills:services.GetRequiredService<ILocalSkillCatalog>());
+            delegatedCombat,progression:services.GetRequiredService<ILocalProgressionCatalog>(),skills:services.GetRequiredService<ILocalSkillCatalog>())
+            {SelfLoop=services.GetService<SelfLoopStore>()};
     private static ICommandExecutor GameplayExecutor(IServiceProvider services,bool delegatedCombat)
     {
         var assets=services.GetRequiredService<ILocalAssetsStore>();
@@ -608,6 +622,8 @@ public static class Program
                 services.GetRequiredService<LocalOculusBossEquipmentCatalog>()),executor);
             executor=new LocalTalismanExecutor(services.GetRequiredService<SqliteStateStore>(),
                 services.GetRequiredService<LocalPvfItemTemplates>().Talismans,executor);
+            executor=new LocalCollectBoxExecutor(services.GetRequiredService<SqliteStateStore>(),
+                new(()=>LocalCollectBoxCatalog.Load(services.GetRequiredService<PvfResourceProvider>())),executor);
             var expertTemplates=services.GetRequiredService<LocalPvfItemTemplates>();
             executor=new LocalExpertJobExecutor(assets,expertTemplates.ExpertJobs,services.GetRequiredService<LocalEquipmentCraftCatalog>(),
                 id=>{expertTemplates.PrepareGm(id);return expertTemplates.GetGm(id);},services.GetRequiredService<LocalCommerceCatalog>().RequireDisassembly,executor);
@@ -632,6 +648,7 @@ public static class Program
         executor=new LocalAssetsExecutor(assets,executor,services.GetRequiredService<ILocalItemTemplates>(),services.GetRequiredService<LocalInventorySortCatalog>());
         executor=new LocalLotteryExecutor(assets,services.GetRequiredService<LocalCommerceCatalog>(),executor,towns:services.GetRequiredService<ILocalTownRoutes>());
         executor=new LocalQualityBoxExecutor(assets,services.GetRequiredService<LocalCommerceCatalog>().QualityBoxes,executor);
+        executor=new LocalAutumnTitleUpgradeExecutor(assets,services.GetRequiredService<ILocalItemTemplates>(),executor);
         executor=new LocalAvatarAbilityChangeExecutor(assets,new LocalAvatarAbilityChangeSkillCatalog(
             services.GetRequiredService<LocalCommerceCatalog>().AvatarAbilityChanges,services.GetRequiredService<ILocalSkillCatalog>()),executor);
         executor=new LocalEquipmentDurabilityExecutor(assets,executor);
@@ -1026,6 +1043,13 @@ internal sealed class FoundationService(TcpServer server,IStateStore store,IReso
             foreach(uint id in LocalFissureWatcherRules.RewardTemplates)items.PrepareGm(id);
             // 活动 2615 奖励箱同样按 PVF 礼包物品创建。
             foreach(uint id in LocalWeeklyMissionRules.RewardTemplates)items.PrepareGm(id);
+            // 金秋称号升阶器的目标不一定已入包，启动时一并准备四组来源与结果模板。
+            items.PrepareGm(LocalAutumnTitleUpgrade.Cube);
+            for(uint source=400330397;source<=400330400;source++)
+            {
+                items.PrepareGm(source);
+                items.PrepareGm(LocalAutumnTitleUpgrade.ResultId(source));
+            }
             int lotteries=commerce.PrepareLottery(commerce.TemplateIds.Concat(commerce.GiftTemplateIds).Concat(existingIds),items);
             log.LogInformation("LocalLotteryReady Sources={Sources} Unavailable={Unavailable} ClientUI=NOT_OBSERVED",lotteries,commerce.LotteryUnavailable.Count);
             Phase("ItemPricesAndLottery");

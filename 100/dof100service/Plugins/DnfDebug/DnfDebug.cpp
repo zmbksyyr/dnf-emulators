@@ -50,11 +50,12 @@
 #include <math.h>
 #include <tlhelp32.h>
 #include <string>
+#include <vector>
 #include <algorithm>
 #include "dnf100_plugin_api.h"
 
-#define DNFDEBUG_VERSION "v21"
-#define DNFDEBUG_VERSION_W L"v21"
+#define DNFDEBUG_VERSION "v23"
+#define DNFDEBUG_VERSION_W L"v23"
 // 同一份源码编两个 DLL：DnfAssist.dll（DNF_ASSIST，内辅：拾取/出售/分解/顺图，人人可用）和
 // DnfDebug.dll（秒杀等调试功能，客户端里有这个文件就加载）。各有自己的按钮、面板、ini 和日志。
 #ifdef DNF_ASSIST
@@ -764,11 +765,16 @@ static void ghost_game_tick(uint64_t player) {
     if (!call_ghost(player, 1)) { log_line("ghost refresh failed; disabled"); InterlockedExchange(&g_ghost_enabled, 0); }
 }
 
+#include "GameLink.h"
+static void show_tip(const wchar_t* text, bool warn);
+#include "ShopWindow.h"
+
 // ---- game-thread tick dispatch -----------------------------------------------------
 static void game_tick(void) {
     InterlockedExchange(&g_tick_pending, 0);
     uint64_t player = read_player();
     ghost_game_tick(player);
+    shop_game_tick();
     if ((g_kill_enabled || g_knife_enabled) && player) kill_tick(player);
 }
 static LRESULT CALLBACK tick_hook(int code, WPARAM wp, LPARAM lp) {
@@ -1207,7 +1213,8 @@ static DWORD start_internal(const Dnf100PluginHost* host) {
     swprintf_s(g_ini_path, L"%ls\\" APP_FILE L".ini", g_dir);
     swprintf_s(g_stats_flag, L"%ls\\dnfdebug-stats.flag", g_dir);
     swprintf_s(g_attrdump_flag, L"%ls\\dnfdebug-attrdump.flag", g_dir);
-    g_tick_msg = RegisterWindowMessageW(L"DnfDebug.GameTick.v13");
+    // 两个 DLL 会同时加载，消息名必须不同，否则先收到的一方会吞掉另一方的消息。
+    g_tick_msg = RegisterWindowMessageW(L"DnfDebug.GameTick." APP_FILE);
     log_line("loaded " DNFDEBUG_VERSION " into pid=%lu (%s)", (unsigned long)GetCurrentProcessId(), to_utf8(g_dir));
 
     g_sc_event = CreateEventW(nullptr, FALSE, FALSE, nullptr);

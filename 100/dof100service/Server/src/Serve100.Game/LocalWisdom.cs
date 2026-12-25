@@ -128,8 +128,10 @@ public static partial class LocalWisdomRules
             throw new InvalidDataException("Wisdom admission differs from its retained run and ticket cost");
         if(input.Free)return;
         uint itemId=input.Debits[0].Expected!.Template.TemplateId;
-        uint count=itemId==Ticket?input.TicketCount:definition.WisdomPasses.SingleOrDefault(pass=>pass.Item==itemId)?.Count??0;
-        if(count==0||input.Debits.Any(row=>row.Expected!.Template.TemplateId!=itemId)||input.Debits.Sum(row=>(long)row.Count)!=count)
+        bool stones=IsStone(itemId,definition.WisdomStones);
+        uint count=stones?input.TicketCount:definition.WisdomPasses.SingleOrDefault(pass=>pass.Item==itemId)?.Count??0;
+        if(count==0||input.Debits.Any(row=>stones?!IsStone(row.Expected!.Template.TemplateId,definition.WisdomStones):row.Expected!.Template.TemplateId!=itemId)
+            ||input.Debits.Sum(row=>(long)row.Count)!=count)
             throw new InvalidDataException("Wisdom admission has an unsupported stone or native pass debit");
     }
     public static void Validate(LocalWisdomReward reward)
@@ -161,8 +163,12 @@ public static partial class LocalWisdomRules
     /// <summary>结算后能否直接再打一局：有疲劳，且门票或通行证够付同一难度。</summary>
     public static bool CanRetry(LocalAccountSnapshot account,LocalAssetsSnapshot assets,LocalDungeonDefinition definition,DateTimeOffset now)
         =>definition.EntryTicketCount>0&&(LocalPlayPolicy.Current.Fatigue==0||LocalProgressionRules.RefreshFatigue(account.Selected!.Gameplay.Progression,now).Fatigue!=0)
-            &&TryEntryDebits(assets,definition.EntryTicketCount,definition.WisdomPasses,out _);
-    public static bool TryEntryDebits(LocalAssetsSnapshot assets,uint count,ImmutableArray<LocalWisdomPass> passes,out ImmutableArray<LocalAssetDebit> debits)
+            &&TryEntryDebits(assets,definition,out _);
+    private static bool IsStone(uint id,ImmutableArray<uint> stones)=>id==Ticket||(!stones.IsDefaultOrEmpty&&stones.Contains(id));
+    public static bool TryEntryDebits(LocalAssetsSnapshot assets,LocalDungeonDefinition definition,out ImmutableArray<LocalAssetDebit> debits)
+        =>TryEntryDebits(assets,definition.EntryTicketCount,definition.WisdomPasses,out debits,definition.WisdomStones);
+    public static bool TryEntryDebits(LocalAssetsSnapshot assets,uint count,ImmutableArray<LocalWisdomPass> passes,out ImmutableArray<LocalAssetDebit> debits,
+        ImmutableArray<uint> stones=default)
     {
         if(count==0)throw new InvalidDataException("Wisdom ticket cost is absent");
         if(LocalPlayPolicy.Current.FreeMaterials){debits=[];return true;}
@@ -176,10 +182,13 @@ public static partial class LocalWisdomRules
                 if(source is not null){debits=[new(source.InstanceId,pass.Count,source)];return true;}
             }
         var result=ImmutableArray.CreateBuilder<LocalAssetDebit>();uint remaining=count;
-        foreach(var item in usable.Where(item=>item.Template.TemplateId==Ticket))
+        // 客户端显示整组引导石的合计。按期限优先消耗，可跨模板凑足同一笔费用。
+        foreach(var item in usable.Where(item=>IsStone(item.Template.TemplateId,stones))
+            .OrderBy(item=>item.Attributes.ExpiresAt??long.MaxValue).ThenBy(item=>item.Template.TemplateId==Ticket))
         {
-            uint take=Math.Min(remaining,item.Count);if(take==0)break;
+            uint take=Math.Min(remaining,item.Count);if(take==0)continue;
             result.Add(new(item.InstanceId,take,item));remaining-=take;
+            if(remaining==0)break;
         }
         debits=remaining==0?result.ToImmutable():[];
         return remaining==0;

@@ -91,9 +91,9 @@ public static partial class LocalAssetsRules
         if(inventory.Any(row=>row.Location==12&&row.Template.TemplateId==LocalWeaponSkinRules.CharacterSkin
             &&!oldItems.Any(old=>old.Location==12&&old.InstanceId==row.InstanceId)))
             throw new InvalidDataException("Character-bound weapon skins cannot enter account cargo");
-        foreach(var row in inventory.Where(row=>row.Location==0&&LocalMedalInventory.IsMedal(row.Template)))
+        foreach(var row in inventory.Where(row=>row.Location==0&&LocalMedalInventory.Dedicated(row.Template)))
             if(!oldItems.Any(old=>LocalItemRules.Same(old,row)))
-                throw new InvalidDataException("A medal grant or move must use its native inventory38");
+                throw new InvalidDataException("A medal or gem grant or move must use its native inventory38");
         var previouslyWornWeapons=oldItems.Where(row=>row.Location==3&&row.Template.Kind==LocalItemKind.Weapon)
             .Select(row=>row.InstanceId).ToHashSet();
         foreach(var row in inventory.Where(row=>row.Location==3&&row.Template.Kind==LocalItemKind.Weapon

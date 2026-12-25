@@ -72,6 +72,10 @@ public sealed partial class SqliteStateStore
             var template=PrepareNativeItem(items,(uint)N(2));
             byte location=(byte)N(0);
             ushort slot=(ushort)N(1);
+            // An older native save can still have a gem in the last consumable
+            // slots (112..120). Validate its source before the UID-preserving move.
+            if(location==0&&LocalMedalInventory.IsGem(template))
+                template=template with {FirstBagSlot=65,LastBagSlot=120};
             uint data=(uint)N(3);
             bool stack=template.Kind==LocalItemKind.Stackable;
             long? expires=row.FieldCount>13&&!row.IsDBNull(13)?N(13):null;
@@ -80,6 +84,8 @@ public sealed partial class SqliteStateStore
                 (ushort)N(8),(uint)N(9),(byte)N(12),ExpiresAt:expires,Locked:N(11)!=0){EnchantUpgradeCount=(byte)N(10)};
             byte[] bytes=new byte[119];
             bytes[10]=attributes.Reinforcement;bytes[13]=attributes.Binding;bytes[19]=attributes.AmplificationType;
+            BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(14),attributes.Enchantment);
+            bytes[18]=attributes.EnchantUpgradeCount;
             BinaryPrimitives.WriteUInt16LittleEndian(bytes.AsSpan(20),attributes.AmplificationValue);
             // native_item_daily 保存绝对 Unix 秒。重建库存核心时沿用原期限，不按当前时间续期。
             if(expires is >0 and <=int.MaxValue)

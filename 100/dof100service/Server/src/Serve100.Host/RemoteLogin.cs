@@ -116,14 +116,36 @@ public sealed class RemoteAccounts
             c.Parameters.AddWithValue("$i",Iterations);c.Parameters.AddWithValue("$a",account);c.ExecuteNonQuery();
         }
         else if(!CryptographicOperations.FixedTimeEquals(hash,Hash(password,salt!,iterations)))return (Result.WrongPassword,null,default);
+        return IssueTicket(account,address);
+    }
+
+    // 仅供单机控制台已通过管理认证的本机存档选择。不注册账号，不读取或变更玩家密码。
+    internal string OpenSinglePlayerProfile(string account)
+    {
+        if(!LocalAccountContext.ValidName(account)||account==LocalAccountSnapshot.LocalAccount)
+            throw new InvalidDataException("请选择已注册的单机账号。");
+        return IssueTicket(account,IPAddress.Loopback.ToString()).Ticket??throw new InvalidDataException("该账号已不存在。");
+    }
+
+    /// <summary>本机控制台启动服务端时带来的“账号 令牌”：账号已由控制台验证，先登记，游戏可以和服务端同时启动。</summary>
+    internal bool AcceptPreissued(string? login)
+    {
+        if(login?.Split(' ') is not [var account,{Length:TicketHexLength} ticket]||!ticket.All(Uri.IsHexDigit)||
+            !LocalAccountContext.ValidName(account)||account==LocalAccountSnapshot.LocalAccount)return false;
+        return IssueTicket(account,IPAddress.Loopback.ToString(),ticket.ToLowerInvariant()).Result==Result.Ok;
+    }
+
+    private (Result Result,string? Ticket,DateTimeOffset Expires) IssueTicket(string account,string? address,string? preissued=null)
+    {
         using(var db=Open())using(var c=db.CreateCommand())
         {
             c.CommandText="UPDATE remote_accounts SET last_login=$t,last_address=$ip WHERE account=$a";
             c.Parameters.AddWithValue("$t",DateTimeOffset.UtcNow.ToUnixTimeSeconds());c.Parameters.AddWithValue("$ip",(object?)address??DBNull.Value);
-            c.Parameters.AddWithValue("$a",account);c.ExecuteNonQuery();
+            c.Parameters.AddWithValue("$a",account);
+            if(c.ExecuteNonQuery()!=1)return (Result.NotFound,null,default);
         }
         Purge();
-        string ticket=Convert.ToHexString(RandomNumberGenerator.GetBytes(TicketHexLength/2)).ToLowerInvariant();
+        string ticket=preissued??Convert.ToHexString(RandomNumberGenerator.GetBytes(TicketHexLength/2)).ToLowerInvariant();
         var expires=DateTimeOffset.UtcNow+TicketLifetime;
         _tickets[ticket]=(account,expires);
         return (Result.Ok,ticket,expires);
@@ -157,7 +179,7 @@ public sealed class RemoteAccounts
 }
 
 /// <summary>登录器访问的 HTTP 接口（/api/register、/api/login、/api/change-password）。监听 Server:Address:Server:HttpPort，并受来源白名单约束。</summary>
-public sealed class RemoteLoginHttpService(ServerOptions options,RemoteAccounts accounts,ILogger<RemoteLoginHttpService> log) : IHostedService
+public sealed partial class RemoteLoginHttpService(ServerOptions options,RemoteAccounts accounts,ILogger<RemoteLoginHttpService> log) : IHostedService
 {
     private WebApplication? _app;
     private readonly RemoteLoginLimiter _limiter=new(TimeProvider.System);
@@ -183,6 +205,7 @@ public sealed class RemoteLoginHttpService(ServerOptions options,RemoteAccounts 
             }
             await next(context);
         });
+        MapPlayerCdks(app);
         app.MapGet("/api/health",()=>Results.Json(new {ok=true,channelPort=options.ChannelPort,advertise=options.AdvertisedAddress,accounts=accounts.Count()}));
         app.MapPost("/api/register",async (HttpContext context)=>
         {

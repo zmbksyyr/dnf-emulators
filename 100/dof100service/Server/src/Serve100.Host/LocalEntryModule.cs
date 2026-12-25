@@ -91,6 +91,8 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                 =>(LocalChannelKind.Town,(byte)73),
             LocalChannelCatalog.FreeDuelId when row is {Type:13}=>(LocalChannelKind.FreeDuel,(byte)13),
             LocalChannelCatalog.RankedDuelId when row is {Type:8}=>(LocalChannelKind.RankedDuel,(byte)8),
+            LocalChannelCatalog.FiendwarId when row is {Type:45}=>(LocalChannelKind.Fiendwar,(byte)45),
+            LocalChannelCatalog.PreyId when row is {Type:50}=>(LocalChannelKind.Prey,(byte)50),
             LocalChannelCatalog.SirocoGuideId when row is {Type:68}=>(LocalChannelKind.Siroco,(byte)68),
             LocalChannelCatalog.OzmaGroupId when row is {Type:76}=>(LocalChannelKind.Ozma,(byte)76),
             LocalChannelCatalog.SirocoId when row is {Type:67}=>(LocalChannelKind.Siroco,(byte)67),
@@ -260,6 +262,8 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
             return view with
             {
                 FavoriteSlot=character.FavoriteSlot,
+                FiendwarEntry=LocalRaid.Eligible(LocalChannelKind.Fiendwar,character),
+                PreyEntry=LocalRaid.Eligible(LocalChannelKind.Prey,character),
                 SirocoEntry=LocalRaid.Eligible(LocalChannelKind.Siroco,character)&&quests.GetValueOrDefault((ushort)12312)!=0,
                 OzmaEntry=LocalRaid.Eligible(LocalChannelKind.Ozma,character)&&quests.GetValueOrDefault((ushort)12422)!=0
             };
@@ -600,7 +604,7 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                     var selectedChannel=context.Session.Snapshot.Get<LocalChannelState>();
                     uint initialTown=selectedChannel?.Kind switch
                     {LocalChannelKind.FreeDuel or LocalChannelKind.RankedDuel=>10U,LocalChannelKind.Oculus=>81U,
-                        LocalChannelKind.Siroco=>83U,LocalChannelKind.Ozma=>98U,_=>0U};
+                        {} kind when LocalRaid.IsLobby(kind)=>LocalRaid.Town(kind),_=>0U};
                     await Reply(4,LocalEntryPackets.Select(selected,initialTown,
                         initialTown==10?0:LocalPremiumRules.Remaining(state.Premium,DateTimeOffset.UtcNow),
                         initialTown==10?0:LocalPremiumRules.Remaining(state.Premium,LocalPremiumRules.SkillMaster,DateTimeOffset.UtcNow),

@@ -295,7 +295,7 @@ public sealed class LocalQuestsModule(ILocalQuestCatalog quests,
             await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,packet.Opcode,sequence,packet.Body,compressed:packet.Opcode==356),token);
     }
     public static byte[] NativeCleared(LocalCharacter character)
-        =>LocalQuestsPackets.ClearedNative(LocalRaid.EntryFlags(character));
+        =>LocalQuestsPackets.ClearedNative(LocalRaid.EntryFlags(character,forQuestBook:true));
     public static (ushort Opcode,byte[] Body)[] ProjectionPackets(LocalCharacter character,LocalAssetsSnapshot assets,ILocalQuestCatalog quests,bool inDungeon=false)
     {
         var active=character.Gameplay.Quests.Active.Keys.Order().Select(id=>new LocalActiveQuestWire(id,LocalQuestsRules.Remaining(character,assets,

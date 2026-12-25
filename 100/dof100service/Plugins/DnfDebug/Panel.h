@@ -34,7 +34,7 @@ static volatile LONG g_mask_sell, g_mask_disjoint; // 位号 = 装备品质编�
 static volatile LONG g_recording = -1;
 static DWORD g_gui_thread;
 static HANDLE g_sc_event;
-static volatile LONG g_sc_action = -1;
+static volatile LONG g_sc_action = -1, g_shop_open;
 enum { UM_OPEN = WM_APP + 81, UM_TIP, UM_CONFIG };
 
 static std::wstring key_name(int vk) {
@@ -162,9 +162,23 @@ static bool shortcut_call(const char* request, std::string& reply) {
     CloseHandle(pipe);
     return reply.find('\n') != std::string::npos;
 }
+// 打开自循环商店：先核对界面函数，再请游戏线程向服务端要货架，货架到了才开窗口。最多等 3 秒。
+static void open_shop(void) {
+    if (!shop_locate()) { show_tip(L"这个客户端版本不支持自循环商店，已停用。", true); return; }
+    if (!ensure_tick_hook()) { show_tip(L"没有找到游戏窗口。", true); return; }
+    InterlockedExchange(&g_shop_result, 0);
+    InterlockedExchange(&g_shop_req, 1);
+    if (!InterlockedExchange(&g_tick_pending, 1)) PostMessageW(g_game_hwnd, g_tick_msg, 0, 0);
+    for (int i = 0; i < 150 && !g_shop_result; ++i) Sleep(20);
+    LONG r = g_shop_result;
+    if (InterlockedExchange(&g_shop_req, 0)) { InterlockedExchange(&g_tick_pending, 0); r = 4; } // 消息丢了也能再试
+    if (r == 1) return;
+    show_tip(r == 2 ? L"还没有连上游戏服务端。" : r == 3 ? L"商店窗口出错，已停用，请重启游戏。" : r == 4 ? L"游戏没有响应，请再试一次。" : L"商店没有打开，原因请看聊天栏。", true);
+}
 static DWORD WINAPI shortcut_worker(void*) {
     while (!g_stop) {
         WaitForSingleObject(g_sc_event, INFINITE);
+        if (InterlockedExchange(&g_shop_open, 0)) open_shop();
         int a = g_sc_action; if (a < 0) continue;
         char request[48];
         int mask = a == A_SELL ? (int)g_mask_sell : a == A_DISJOINT ? (int)g_mask_disjoint : 0;
@@ -197,7 +211,7 @@ static const Grade grades[8] = { { 0, L"普通", RGB(255, 255, 255) }, { 1, L"�
 static const wchar_t* const notes[8] = { nullptr, L"血量直接归零，适合普通副本", L"团本用，压到1血补一刀", nullptr,
     L"怪物打不到你", L"攻速/施放/移动，倍率见下", L"冷却、MP等限制都跳过", L"力量/智力/体力/精神" };
 enum Page { P_DEBUG = 1, P_KEYS, P_SELL, P_DISJOINT };
-enum Id { NONE, CLOSE, TAB = 10, FEATURE = 20, STEP = 40, KEYCELL = 60, KEYSW = 80, GRADE = 100, ALL = 110, CLEAR, RESET };
+enum Id { NONE, CLOSE, TAB = 10, FEATURE = 20, STEP = 40, KEYCELL = 60, KEYSW = 80, GRADE = 100, ALL = 110, CLEAR, RESET, SHOP };
 static const int FIRST = ASSIST ? P_KEYS : P_DEBUG, LAST = ASSIST ? P_DISJOINT : P_KEYS;
 static int page = FIRST, hot, pressed, dpi = 96;
 static HFONT f_text;
@@ -221,12 +235,13 @@ static RECT area(int id) {
     if (id == ALL) return box(262, 56, 56, 24);
     if (id == CLEAR) return box(324, 56, 64, 24);
     if (id == RESET) return box(292, 420, 96, 24);
+    if (id == SHOP) return box(122, 330, 156, 28);
     return {};
 }
 template <class F> static void each_control(F f) {
     f(CLOSE); for (int i = FIRST; i <= LAST; ++i) f(TAB + i);
     if (page == P_DEBUG) { for (int i = 1; i <= 7; ++i) f(FEATURE + i); for (int i = 0; i < 8; ++i) f(STEP + i); }
-    else if (page == P_KEYS) { for (int i = 0; i < A_COUNT; ++i) if (has_action(i)) { f(KEYCELL + i); if (i != A_PANEL) f(KEYSW + i); } f(RESET); }
+    else if (page == P_KEYS) { for (int i = 0; i < A_COUNT; ++i) if (has_action(i)) { f(KEYCELL + i); if (i != A_PANEL) f(KEYSW + i); } f(RESET); if (ASSIST) f(SHOP); }
     else { for (int i = 0; i < 8; ++i) f(GRADE + i); f(ALL); f(CLEAR); }
 }
 static int hit(POINT p) { int found = NONE; each_control([&](int id) { RECT r = area(id); if (PtInRect(&r, p)) found = id; }); return found; }
@@ -318,6 +333,7 @@ static void paint(HDC dc) {
         art(dc, on ? 31 : h ? 30 : 29, area(TAB + i), { 5, 5, 5, 3 }, on ? RGB(90, 72, 36) : RGB(40, 40, 42)); text(dc, area(TAB + i), tabs[i - 1], on ? GOLD : h ? INK : MUTED, DT_CENTER);
     }
     if (page == P_DEBUG) draw_debug(dc); else if (page == P_KEYS) draw_keys(dc); else draw_quality(dc);
+    if (page == P_KEYS && ASSIST) button(dc, SHOP, L"打开自循环商店");
     if (page == P_KEYS) button(dc, RESET, L"恢复默认键位");
     else text(dc, box(270, 422, 116, 20), std::wstring(read_player() ? L"角色已就绪 " : L"等待进入角色 ") + DNFDEBUG_VERSION_W, DIM, DT_RIGHT);
     Hotkey k; AcquireSRWLockShared(&g_keys_lock); k = g_keys[A_PANEL]; ReleaseSRWLockShared(&g_keys_lock);
@@ -454,6 +470,7 @@ static void click(int id) {
         say(save_hotkey(i, k) ? L"已保存。" : L"保存失败，请检查 dnfdebug.ini 是否只读。", GOOD); return;
     }
     if (id >= GRADE && id < GRADE + 8) { set_mask((int)(page == P_DISJOINT ? g_mask_disjoint : g_mask_sell) ^ (1 << grades[id - GRADE].bit)); return; }
+    if (id == SHOP) { InterlockedExchange(&g_shop_open, 1); SetEvent(g_sc_event); close_panel(); return; }
     if (id == ALL) set_mask(255); else if (id == CLEAR) set_mask(0);
     else if (id == RESET) { stop_recording(); bool ok = true; for (int i = 0; i < A_COUNT; ++i) if (has_action(i)) ok &= save_hotkey(i, g_actions[i].def); say(ok ? L"已恢复默认键位。" : L"保存失败，请检查 dnfdebug.ini 是否只读。", ok ? GOOD : AMBER); }
 }

@@ -856,8 +856,22 @@ public sealed partial class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,I
         }
         public LocalDungeonLuckProof Proof()=>new(LocalDungeonLuckRules.Version,policy.Hash,level,_before,_points,_debits.ToImmutable());
     }
+    internal static LocalDungeonState DropScene(LocalDungeonState run)
+    {
+        // 12171 的洞穴仍以森林为导航房间。掉落各子表都按 Room 和 ActorBase 校验，
+        // 必须在同一个已加载的战斗场景中计算，不能用森林的 210 校验洞穴的 1088。
+        if(run.InCinematicLayer&&run.Room is {} origin&&LocalWisdomStory.StormLayer(run.Definition,origin))
+        {
+            if(!LocalWisdomStory.Loaded(run)||run.Phase!=LocalDungeonPhase.Ready||run.Gate!=LocalStormLaneRules.Gate
+                ||!run.InitializedRooms.Contains((origin.X,origin.Y)))
+                throw new InvalidDataException("Storm Lane drops require a loaded combat layer");
+            return run with {Room=origin.CinematicLayer!,InCinematicLayer=false};
+        }
+        return run;
+    }
     private ImmutableArray<LocalDungeonDropReward> Roll(LocalDungeonState run,ushort actor,LocalDungeonMonster monster,LuckDraw? luck,uint firstMultiplier=1)
     {
+        run=DropScene(run);
         // The pillar marker is not a monster kill: it releases only the frozen entry plan.
         if(LocalWisdomRules.IsPillarRewardActor(run,monster))return WisdomRewards(run,monster);
         if(run.Definition?.Id==LocalOperationHope.Dungeon)return []; // Plan requires the character's job and branch.

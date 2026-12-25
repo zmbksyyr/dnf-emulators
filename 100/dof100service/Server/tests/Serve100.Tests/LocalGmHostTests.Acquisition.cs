@@ -19,7 +19,7 @@ internal static partial class LocalGmHostTests
         Check.True(restoredItems.Teleports.Get(490701707) is {} restoredTeleport
             &&LocalItemRules.SameBoxSourceTemplate(teleport.Item,restoredTeleport.Item),"Owned item startup preparation must retain teleport eligibility");
         await using var h=await Harness.New("pvf-acquisition",new LocalGmPolicy(["local"]),resources:resources,specialResources:true,weight:1000000000);
-        using var socket=await h.Connect();ushort sequence=110;bool hasFood=false;
+        using var socket=await h.Connect();ushort sequence=110;bool hasFood=false,hasGem=false;
         foreach(var (id,count,special) in new (uint,uint,bool)[]{(490701707,111,false),(607,2,false),(3600,1,false),
             (10600191,2,false),(90000,2,false),(2050,2,false),(26001,1,false),(33900,1,false),(24,7,false),
             (106530427,1,true),(412580025,1,true),(53180,1,true),(100330962,1,true),(400960001,1,true),(39113,1,true)})
@@ -33,6 +33,10 @@ internal static partial class LocalGmHostTests
             if(hasFood)
             {var pets=await LocalEntryTests.ReadExpected(socket,0,13,sequence);Check.Equal((byte)7,pets.Body[0]);}
             await LocalEntryTests.ReadExpected(socket,0,13,sequence);
+            // 守护珠放在勋章栏，持有后每次完整同步都在仓库列表后带上勋章列表。
+            hasGem|=id==90000;
+            if(hasGem)
+            {var medals=await LocalEntryTests.ReadExpected(socket,0,13,sequence);Check.Equal(LocalMedalInventory.Location,medals.Body[0]);}
             if(special)foreach(ushort opcode in new ushort[]{13,13,105,14,14,14})await LocalEntryTests.ReadExpected(socket,0,opcode,sequence);
             var assets=h.Owner.Snapshot.Get<LocalAssetsSnapshot>()!;
             var account=h.Owner.Snapshot.Get<LocalAccountSnapshot>()!;

@@ -62,8 +62,42 @@ internal static class NpcPurchaseTests
     }
     public static IEnumerable<(string,Func<Task>)> FullCases()
     {
+        yield return("Daphne actual avatar shop accepts skipped-story characters and debits crystal fragments once",Daphne);
         yield return("NPC actual regional PVF material costs and period quotas retain complete templates",Actual);
         yield return("NPC trading system C21 Pumpkin Ball validates scene price and daily account quota",Trading);
+    }
+    private static Task Daphne()
+    {
+        using var config=EffectiveConfiguration.Load(Program.Root);
+        using var provider=new PvfResourceProvider(config.PvfPath,config.ClientProfilePath);
+        var catalog=new LocalCommerceCatalog(provider);bool strict=ResourcePins.Strict;
+        try{ResourcePins.Strict=config.Settings.GetValue("Resources:StrictContentPins",true);catalog.Prepare();}
+        finally{ResourcePins.Strict=strict;}
+        var buyer=TownRouteCatalogTests.Character(100) with {Town=40,Area=3};
+        var account=new LocalAccountSnapshot("daphne",Guid.NewGuid(),1,LocalEntryPhase.TownReady,[buyer],buyer);
+        var empty=new LocalAssetsSnapshot(account.OwnerGuid,1,buyer.Id,0,[]);
+        var items=new LocalPvfItemTemplates(provider);
+        foreach(var (product,currency,cost) in new (uint,uint,uint)[]{
+            (490706388,490706389,20),(490706392,490706389,200),(490706389,490016826,100)})
+        {
+            var offer=catalog.ResolveNpc(buyer,30,33,product);
+            Check.Equal(0u,offer.UnitPrice);
+            var payment=offer.Purchase!.Payments.Single();
+            Check.Equal(currency,payment.Template.TemplateId);Check.Equal(cost,payment.Count);
+            items.PrepareGm(currency);
+            var paid=LocalAssetsRules.PlanGrant(account,empty,LocalGiftBoxRules.Grant(items.GetGm(currency)!,cost,Now));
+            // Model the identity assigned on persistence, not a still-pending grant.
+            paid=paid with {Items=[paid.Items.Single() with {InstanceId=Guid.NewGuid()}]};
+            var proof=new LocalNpcPurchaseProof(new(1,product,1,30,33),Now,0);
+            var plan=LocalNpcPurchaseRules.Plan(account,paid,proof,catalog);
+            var award=plan.Assets.Items.Single();
+            Check.Equal(product,award.Template.TemplateId);Check.Equal(1u,award.Count);
+            Check.Equal(0L,plan.Assets.Gold);
+            if(product==490706389)Check.Equal(1u,plan.Assets.CashPurchases[LocalNpcPurchaseRules.Counter(product)].Count);
+            Check.Throws<InvalidDataException>(()=>LocalNpcPurchaseRules.Plan(account,empty,proof,catalog));
+            Check.Throws<InvalidDataException>(()=>catalog.ResolveNpc(buyer with {Town=38,Area=0},30,33,product));
+        }
+        return Task.CompletedTask;
     }
     private static async Task Trading()
     {

@@ -185,7 +185,10 @@ public sealed partial class SqliteStateStore
             sql.Execute("INSERT INTO s9a1_accounts(local_key,native_id,native_name,foreign_only) VALUES(@p0,@p1,@p2,@p3)",
                 key,uid,name,primary?0:1);
         }
-        if(sql.Value("SELECT native_id FROM s9a1_accounts WHERE local_key='local'")==null)
+        // 已把旧单机 UID 绑定给注册账号的存档，重启时不再分配一个空的 local。
+        if(sql.Value("SELECT native_id FROM s9a1_accounts WHERE local_key='local'")==null
+            &&(sql.Value("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='s9a1_legacy_binding'")==null
+                ||sql.Value("SELECT 1 FROM s9a1_legacy_binding WHERE id=1")==null))
             AddPlayersAccount(sql,"local");
         var local=new Db(db,tx,local:true);
         if(pending)RemoveDeletedPlayers(sql,local);

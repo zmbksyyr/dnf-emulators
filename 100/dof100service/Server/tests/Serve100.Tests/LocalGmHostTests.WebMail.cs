@@ -83,7 +83,8 @@ internal static partial class LocalGmHostTests
         using var socket=new Socket(AddressFamily.InterNetwork,SocketType.Stream,ProtocolType.Tcp);
         await socket.ConnectAsync(IPAddress.Loopback,server.GamePort);
         await Check.Eventually(()=>sink.Count("Connected")>0);
-        using var service=new LocalGmOperatorService(root,policy,NullLogger<LocalGmOperatorService>.Instance,items,route:server.GameRoute);
+        using var service=new LocalGmOperatorService(root,policy,NullLogger<LocalGmOperatorService>.Instance,items,route:server.GameRoute)
+            {Operations=new GmOperationsStore(fixture.Path)};
         var stack=new LocalGmMailGrantCommand(owner.Account,fixture.Account.Selected!.Id,110,3,Guid.NewGuid(),"网页 GM 发放");
         Check.Equal("Forbidden",(await service.GrantMailAsync(stack,default)).Status);
         Check.Equal("Queued",(await service.GrantWebMailAsync(stack,default)).Status);
@@ -118,6 +119,22 @@ internal static partial class LocalGmHostTests
             using(var denied=await http.PostAsJsonAsync(endpoint,intent))Check.Equal(HttpStatusCode.Forbidden,denied.StatusCode);
             http.DefaultRequestHeaders.Add("Origin",uri.GetLeftPart(UriPartial.Authority));
             http.DefaultRequestHeaders.Add("X-GM-Request","1");
+            // 控制台生成并查询单次码。制码不是发信，不能给在线玩家推送邮件。
+            using(var oversized=await http.PostAsJsonAsync("/api/cdk/create",new {itemId=110,count=201}))
+                Check.Equal(HttpStatusCode.BadRequest,oversized.StatusCode);
+            using(var created=await http.PostAsJsonAsync("/api/cdk/create",new {itemId=110,count=7}))
+            {
+                string body=await created.Content.ReadAsStringAsync();
+                Check.True(created.IsSuccessStatusCode,body);
+                string code=JsonSerializer.Deserialize<JsonElement>(body).GetProperty("code").GetString()!;
+                Check.Equal(24,code.Length);
+                var result=await http.GetFromJsonAsync<JsonElement>("/api/cdk/list");
+                var entry=result.GetProperty("items").EnumerateArray().Single();
+                Check.Equal(code,entry.GetProperty("code").GetString());
+                Check.Equal("unused",entry.GetProperty("state").GetString());
+                Check.Equal(7,entry.GetProperty("count").GetInt32());
+                Check.Equal(110,entry.GetProperty("itemId").GetInt32());
+            }
             await EditOnlineGear(http,socket,owner,weapon.Character);
             foreach(string status in new[]{"Granted","Replay"})
             {

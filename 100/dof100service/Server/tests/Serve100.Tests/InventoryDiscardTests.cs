@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using Microsoft.Extensions.Configuration;
 using Serve100.Game;
 using Serve100.Host;
 using Serve100.Infrastructure.Resources;
@@ -22,7 +23,86 @@ internal static class InventoryDiscardTests
         yield return("Inventory discard real TCP18 Fate wrapper replay rejection SQL rollback and reconnect",CommerceIntegrationTests.InventoryDiscardTcp);
     }
     public static IEnumerable<(string,Func<Task>)> FullCases()
-    {yield return("Inventory discard actual PVF gift-registered weapon binder coupons and zero sale values",Actual);}
+    {
+        yield return("Inventory discard actual cold consumables separate trade restrictions from protected deletion",ColdConsumables);
+        yield return("Inventory discard actual diamond amplification coupon and quest experience potion",ActualConsumables);
+        yield return("Inventory discard actual PVF gift-registered weapon binder coupons and zero sale values",Actual);
+    }
+    private static Task ColdConsumables()
+    {
+        using var config=EffectiveConfiguration.Load(Program.Root);
+        using var provider=new PvfResourceProvider(config.PvfPath,config.ClientProfilePath);
+        var cold=new LocalPvfItemTemplates(provider);
+        var index=provider.ReadCommerceIndex("stackable").Entries;
+        LocalItemTemplate Acquire(uint id)
+        {
+            string path=index[id];
+            return LocalPvfItemTemplates.ParseGm(id,false,provider.ReadCommerceText(path),provider.Probe(path).Sha256)!;
+        }
+        var buyer=TownRouteCatalogTests.Character(100);
+        var account=new LocalAccountSnapshot("discard",Guid.NewGuid(),1,LocalEntryPhase.TownReady,[buyer],buyer);
+        var empty=new LocalAssetsSnapshot(account.OwnerGuid,1,buyer.Id,0,[]);
+        // Skills, tickets, choice/random boxes, single-trade boxes, point gift,
+        // returning player reward and timed consumables with no prepared parent.
+        foreach(uint id in new uint[]{1031,7273,8236,10159809,10160379,10164634,10164636,490003263,
+            490017645,490708599,490017646,6500,619,10147656,490709102,490705195})
+        {
+            var template=Acquire(id);
+            if(id==10147656)
+            {
+                // Ordinary preparation has no daily reset, the granted copy does.
+                cold.Prepare([id]);
+                Check.True(cold.Get(id) is {DailyDeletion:false} && template.DailyDeletion);
+            }
+            var original=cold.Get(id);
+            var seeded=LocalAssetsRules.PlanGrant(account,empty,LocalGiftBoxRules.Grant(template,1,DateTimeOffset.UtcNow));
+            var row=seeded.Items.Single() with {InstanceId=Guid.NewGuid()};
+            seeded=seeded with {Items=[row]};
+            var request=new LocalInventoryDiscardCommand(1,0,0,0,[new(1,row.Slot,id,1)]);
+            Check.True(cold.ResolveDiscard(template).Permission!=null,$"Expected cold discard permission for {id}");
+            Check.True(LocalInventoryDiscardRules.Plan(account,seeded,request,cold).Items.IsEmpty);
+            Check.True(ReferenceEquals(original,cold.Get(id)),"Discard changed the acquisition template");
+            Check.True(cold.ResolveDiscard(template with {ResourceHash=new('0',64)}).Permission is null);
+            Check.True(cold.ResolveDiscard(template with {StackLimit=template.StackLimit==1?2u:1u}).Permission is null);
+            var expired=seeded with {Items=[row with {Attributes=row.Attributes with {ExpiresAt=1}}]};
+            Check.Throws<InvalidDataException>(()=>LocalInventoryDiscardRules.Plan(account,expired,request,cold));
+        }
+        // LocalItemTemplate normalizes historical PVF dates to the native maximum.
+        // C18 still checks the actual instance deadline, not the original event date.
+        var device=Acquire(490709102);
+        Check.Equal((long?)int.MaxValue,device.ResourceExpiration);
+        Check.Throws<InvalidDataException>(()=>LocalGiftBoxRules.Grant(device,1,DateTimeOffset.FromUnixTimeSeconds(int.MaxValue)));
+        Check.True(cold.ResolveDiscard(Acquire(2681543)).Permission is null); // [trade delete]
+        return Task.CompletedTask;
+    }
+    private static Task ActualConsumables()
+    {
+        using var config=EffectiveConfiguration.Load(Program.Root);
+        using var provider=new PvfResourceProvider(config.PvfPath,config.ClientProfilePath);
+        var items=new LocalPvfItemTemplates(provider);
+        var buyer=TownRouteCatalogTests.Character(100);
+        var account=new LocalAccountSnapshot("discard",Guid.NewGuid(),1,LocalEntryPhase.TownReady,[buyer],buyer);
+        var empty=new LocalAssetsSnapshot(account.OwnerGuid,1,buyer.Id,0,[]);
+        foreach(uint id in new uint[]{490708599,490017646})
+        {
+            items.PrepareGm(id);var template=items.GetGm(id)!;
+            var text=provider.ReadCommerceText(provider.ReadCommerceIndex("stackable").Entries[id]);
+            Check.True(LocalPvfInventoryDiscard.Parse(template,text+"\n[cant delete]\n1") is null);
+            if(id==490708599)
+            {
+                Check.True(template.AccountAfterFirstTrade);
+                Check.True(LocalPvfInventoryDiscard.Parse(template with {AccountAfterFirstTrade=false},text) is null);
+            }
+            var seeded=LocalAssetsRules.PlanGrant(account,empty,LocalGiftBoxRules.Grant(template,1,DateTimeOffset.UtcNow));
+            seeded=seeded with {Items=[seeded.Items.Single() with {InstanceId=Guid.NewGuid()}]};
+            var row=seeded.Items.Single();
+            var request=new LocalInventoryDiscardCommand(1,0,0,0,[new(1,row.Slot,id,1)]);
+            var next=LocalInventoryDiscardRules.Plan(account,seeded,request,items);
+            Check.True(next.Items.IsEmpty);
+            Check.Throws<InvalidDataException>(()=>LocalInventoryDiscardRules.Plan(account,next,request,items));
+        }
+        return Task.CompletedTask;
+    }
     private static Task Wire()
     {
         byte[] body=Convert.FromHexString("1200000010001A0C0801102B18CFD5E9BE012001200000");
@@ -55,6 +135,15 @@ internal static class InventoryDiscardTests
         foreach(string restriction in new[]{"[cant delete]\n1","[drop permission]\n0","[quest]\n1","[lock]\n1","[usable period]\n1"})
             Check.True(LocalPvfInventoryDiscard.Parse(template,plain+restriction) is null);
         Check.True(LocalPvfInventoryDiscard.Parse(template,"[attach type]\n`[sealing]`\n") is null);
+        const string ticket="[attach type]\n`[trade]`\n[stackable type]\n`[etc]` 1\n";
+        var consumable=new Items().Get(10)!;
+        Check.True(LocalPvfInventoryDiscard.Parse(consumable,ticket)!=null);
+        foreach(string restriction in new[]{"[cant delete]\n1","[drop permission]\n0","[lock]\n1","[quest]\n1",
+            "[trade limit max]\n1","[attach type]\n`[trade]`","[daily delete item]\n1"})
+            Check.True(LocalPvfInventoryDiscard.Parse(consumable,ticket+restriction) is null);
+        Check.True(LocalPvfInventoryDiscard.Parse(template,ticket) is null);
+        Check.True(LocalPvfInventoryDiscard.Parse(consumable,ticket.Replace("[trade]","[trade delete]")) is null);
+        Check.True(LocalPvfInventoryDiscard.Parse(consumable,ticket.Replace("[trade]","[trade limit]")) is null);
         Check.True(LocalPvfInventoryDiscard.Parse(template with {PvfGiftItem=true},plain) is not null);
         Check.True(LocalPvfInventoryDiscard.Parse(template with {RelativeLifetimeSeconds=60},plain+"[usable period]\n1") is not null);
         Check.True(LocalPvfInventoryDiscard.Parse(template with {ResourceExpiration=1922997600},"[attach type]\n`[account]`\n[expiration date]\n`2030-12-09 06:00:00`") is not null);
@@ -117,6 +206,11 @@ internal static class InventoryDiscardTests
         var moved=LocalItemRules.WithItems(before,LocalItemRules.All(before).Select(r=>r.InstanceId==weapon.InstanceId?r with {Location=3,Slot=12}:r));
         Check.Throws<InvalidDataException>(()=>LocalInventoryDiscardRules.Plan(f.Account,moved,command,items));
         var executor=new LocalCommerceExecutor(f.Store,CommerceTests.FixtureCatalog(),items,new FoundationExecutor());
+        var badBatch=Request(command.Rows[0],new(1,64,20,1));
+        var rejected=await executor.ExecuteAsync(badBatch,f.Context(),default);
+        Check.True(rejected.Prepared is null && rejected.Outcome is LocalCommerceOutcome {Result:LocalCommerceStatus.Rejected} outcome
+            && outcome.FailedDiscard==badBatch.Rows[1] && outcome.Reason=="Inventory discard source is absent");
+        Check.True(LocalItemRules.SameAssets(before,await f.Store.ReadAssetsAsync(f.Account,default)));
         var abandoned=await executor.ExecuteAsync(command,f.Context(),default);using(abandoned.Prepared){}
         Check.True(LocalItemRules.SameAssets(before,await f.Store.ReadAssetsAsync(f.Account,default)));
         using(var db=CommerceOpen(f.File))
@@ -145,7 +239,9 @@ internal static class InventoryDiscardTests
         // populated Get(), causing Prepare() to skip the deletion permission.
         var gifts=new LocalPvfItemTemplates(provider);
         gifts.RegisterGiftTemplates([items.Get(101040192)!]);
-        var commerce=new LocalCommerceCatalog(provider);commerce.Prepare();
+        var commerce=new LocalCommerceCatalog(provider);bool strict=ResourcePins.Strict;
+        try{ResourcePins.Strict=effective.Settings.GetValue("Resources:StrictContentPins",true);commerce.Prepare();}
+        finally{ResourcePins.Strict=strict;}
         foreach(uint id in new uint[]{21,490709569,490709586,490706390,490709585})
         {
             string path=provider.ReadCommerceIndex("stackable").Entries[id];

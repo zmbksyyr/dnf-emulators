@@ -147,8 +147,10 @@ public static class LocalCommerceModule
             }
             long mileageBefore=context.Session.Snapshot.Get<LocalAssetsSnapshot>()?.Mileage??-1;
             var result=await context.Session.SubmitAsync(command,token);var outcome=result.Outcome as LocalCommerceOutcome??throw new ProtocolException("Commerce owner omitted its result");
+            string? diagnostic=outcome.FailedDiscard is {} failed
+                ?$"{outcome.Reason} item={failed.Template} slot={failed.Slot} count={failed.Count}":outcome.Reason;
             await context.RecordResultAsync("LocalCommerce"+outcome.Result,System.Text.Json.JsonSerializer.Serialize(new
-            {Opcode=opcode,outcome.Reason,Character=outcome.Account.Selected?.Id,Revision=outcome.Account.Selected?.Revision,ClientUI="NOT_OBSERVED"}));
+            {Opcode=opcode,Reason=diagnostic,Character=outcome.Account.Selected?.Id,Revision=outcome.Account.Selected?.Revision,ClientUI="NOT_OBSERVED"}));
             if(outcome.Result==LocalCommerceStatus.LeaseLost)throw new ProtocolException("Commerce account owner is retired");
             if(opcode is 307 or 308 && outcome.Result==LocalCommerceStatus.PersistenceFailure)
             {await Ack(LocalCommercePackets.Rejected(10));return new("LocalCommercePersistenceFailure",outcome.Reason);}
@@ -170,10 +172,14 @@ public static class LocalCommerceModule
                 }
                 if(command is LocalMailClaimCommand&&(outcome.Error==0||outcome.Result==LocalCommerceStatus.PersistenceFailure))
                     await Notice(LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(MailClaimFailure(outcome)));
+                if(command is LocalCashBuyCommand {Lines:[{Commodity:LocalSkillStyles.Commodity,Ordinary:true}]}
+                    &&outcome is {Result:LocalCommerceStatus.Rejected,Error:20,Reason:LocalSkillStyles.AlreadyPurchasedReason,
+                        Account.Selected.Gameplay.SkillStyles:not null})
+                    await Notice(LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement("当前角色已开通技能类型2，请在技能窗口切换，无需重复购买。"));
                 if(command is LocalInventoryDiscardCommand or LocalSellCommand or LocalDisassembleCommand
                     ||command is LocalNpcBuyCommand&&outcome.Error!=4)
                     await Notice(LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(InventoryFailure(command,outcome)));
-                return new("LocalCommerce"+outcome.Result,outcome.Reason);}
+                return new("LocalCommerce"+outcome.Result,diagnostic);}
             var assets=outcome.Assets??throw new ProtocolException("Commerce result omitted its committed assets");
             switch(command)
             {
@@ -446,13 +452,19 @@ public static class LocalCommerceModule
             };
             string reason=outcome.Result==LocalCommerceStatus.PersistenceFailure?"物品保存失败，请稍后重试。":outcome.Reason switch
             {
-                "Disassembly requires ordinary unmodified equipment"=>"装备状态暂不支持分解，请检查锻造、增幅等属性。",
+                "Disassembly requires equipment from the bag"=>"请从装备背包选择要分解的装备。",
                 "Acquired equipment forbids disassembly"=>"该装备禁止分解。",
                 "PVF prohibits equipment disassembly"=>"该装备的资源规则禁止分解。",
                 "Asset destination category is full"=>"分解材料所在物品栏已满，请整理对应栏位。",
                 "Carried gold would exceed the prepared level limit"=>"角色携带金币已达到上限，请先存入金库或减少携带金币。",
                 "Sale product is unavailable or requires unsupported rules"=>"该物品不允许出售或出售规则尚未接入。",
-                "Inventory discard source template, quantity or resource permission changed"=>"该物品不允许丢弃，或物品状态已发生变化。",
+                "Inventory discard source changed"=>"物品位置或数量已变化，请重新打开背包。",
+                "Inventory discard protected category"=>"特殊物品不能从普通背包丢弃。",
+                "Inventory discard locked"=>"物品已锁定，请先解锁。",
+                "Inventory discard expired"=>"物品已到期，不能手动丢弃。",
+                "Inventory discard resource unavailable"=>"无法核对当前物品资源，请向管理员反馈物品ID。",
+                "Inventory discard template changed"=>"物品属性与当前资源不符，请向管理员反馈物品ID。",
+                "Inventory discard not permitted"=>"当前物品规则不允许丢弃。",
                 "Asset source quantity, lock, expiry or identity changed"=>"物品已锁定、已到期或数量发生变化，请检查后重试。",
                 "Sale source is absent" or "Inventory discard source is absent"=>"该位置已没有物品，请重新打开背包。",
                 "Shop wire NPC has no visible qualified placement in the current area/story phase"=>"当前商店不可用，请重新打开可交易的NPC商店。",
@@ -463,7 +475,7 @@ public static class LocalCommerceModule
                 {} text when text.StartsWith("Insufficient eligible NPC purchase material",StringComparison.Ordinal)=>"可用兑换材料不足，请检查数量、锁定和使用期限。",
                 _=>"当前物品状态不满足操作条件，请重新确认物品数量及所在位置。"
             };
-            return action+"失败："+reason;
+            return action+"失败："+reason+(outcome.FailedDiscard is {} row?$"（物品ID：{row.Template}，格位：{row.Slot}）":"");
         }
         private LocalCommerceCommand Parse(WirePacket packet)
         {
@@ -482,8 +494,7 @@ public static class LocalCommerceModule
                 case 23:var repair=LocalEquipmentRepairPackets.Read(packet.Body);return new LocalEquipmentRepairCommand(packet.Sequence,repair.List,repair.Slot,repair.Npc,repair.Mode,repair.Quick);
                 // 本版客户端修理机/一键修理入口发送217（body 3字节，实测 01 27 00）。
                 // 该入口语义为全部修理：沿用同一修理事务、目录资格与耐久/金币校验，
-                // NPC 资格仍由 LocalEquipmentRepairRules.Plan 的 RequireRepair 从可视
-                // 修理NPC目录判定，因此所有具备修理功能的NPC/场所共用这一条入口。
+                // RequireRepair 按当前区域的商店放置判定，不依赖具体交易 NPC 的剧情阶段。
                 case 217:LocalEquipmentRepairPackets.ReadAll(packet.Body);return new LocalEquipmentRepairCommand(packet.Sequence,0,ushort.MaxValue,ushort.MaxValue,0,0);
                 case 393:var unseal=LocalMagicSealPackets.ReadUnseal(packet.Body);return new LocalMagicSealCommand(packet.Sequence,unseal.EquipmentSlot,unseal.ScrollSlot);
                 case 429:var modify=LocalMagicSealPackets.ReadModify(packet.Body);return new LocalMagicSealModifyCommand(packet.Sequence,modify.EquipmentSlot,modify.Index);

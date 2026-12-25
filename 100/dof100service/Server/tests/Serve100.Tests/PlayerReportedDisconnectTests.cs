@@ -76,6 +76,12 @@ internal static class PlayerReportedDisconnectTests
     {
         public ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)=>throw new ProtocolException("not understood");
     }
+    private sealed class SearchClock:TimeProvider
+    {
+        public long Milliseconds;
+        public override long TimestampFrequency=>1000;
+        public override long GetTimestamp()=>Milliseconds;
+    }
     private static async Task Tcp()
     {
         bool previous=NativeGameCodec.Enabled;NativeGameCodec.Enabled=true;
@@ -85,8 +91,9 @@ internal static class PlayerReportedDisconnectTests
             var (store,viewer)=await EpicWishTests.Ready(path+"-a.sqlite",1);var (_,other)=await EpicWishTests.Ready(path+"-b.sqlite",2);
             await using var viewerSession=viewer;await using var otherSession=other;
             ushort self=Selected(viewer).Id,target=Selected(other).Id;Check.True(self!=target);
+            var clock=new SearchClock();
             await using var world=new LocalPartyWorld(new(){Enabled=true,EnableUdp=false,RelayBindAddress="127.0.0.1",RelayAdvertisedAddress="127.0.0.1"},
-                new(){Address="127.0.0.1",AdvertisedAddress="127.0.0.1"},NullLogger.Instance);
+                new(){Address="127.0.0.1",AdvertisedAddress="127.0.0.1"},NullLogger.Instance,clock:clock);
             var pushed=new System.Collections.Concurrent.ConcurrentQueue<byte[]>();
             foreach(var (session,name,key) in new[]{(viewer,"a",101u),(other,"b",102u)})
             {
@@ -113,6 +120,26 @@ internal static class PlayerReportedDisconnectTests
             // 收到目录后客户端自动追发的类型 2，只应答，不再回目录。
             await client.SendAsync(1396,search[..2].Concat(new byte[]{2}).Concat(new byte[19]).ToArray());
             var second=await client.ReadAsync();Check.Equal(((byte)1,(ushort)1396),(second.Class,second.Opcode));Check.Equal(1,Directories());
+
+            // CH19 “推荐队伍”：一次点击连续收到 816 个相同类型 1；N9 会让窗口再次查询。
+            byte[] recommended=new byte[62];
+            Convert.FromHexString("0100010000000000000000FFFFFFFF0000130001000D0000010000010007").CopyTo(recommended,0);
+            pushed.Clear();
+            for(int i=0;i<816;i++)
+            {
+                clock.Milliseconds=i*470/816;
+                await client.SendAsync(1396,recommended);
+                var ack=await client.ReadAsync();
+                Check.Equal(((byte)1,(ushort)1396,(byte)1),(ack.Class,ack.Opcode,ack.Body[0]));
+            }
+            // 第二个玩家不共享抑制窗口；同一玩家稍后可正常刷新。
+            Check.True(await world.SendDirectoryAsync(other,default,search:recommended));
+            Check.Equal(1,Directories());
+            clock.Milliseconds+=1000;
+            await client.SendAsync(1396,recommended);await client.ExpectAsync(1,1396);
+            await Check.Eventually(()=>Directories()==2);
+            await client.SendAsync(1396,search);await client.ExpectAsync(1,1396);
+            await Check.Eventually(()=>Directories()==3);
 
             // 查看别人和自己。
             foreach(ushort actor in new[]{target,self})

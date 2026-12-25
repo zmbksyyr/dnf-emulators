@@ -32,6 +32,7 @@ public sealed record LocalQuestDefinition(ushort Id,LocalQuestKind Kind,int Subt
     ImmutableArray<ushort> Children,ImmutableArray<LocalQuestItemRequirement> Materials,ImmutableArray<LocalQuestItemRequirement> Rewards,
     LocalQuestAwakening? AwakeningAward,string? UnsupportedReason=null)
 {
+    public string Name {get;init;}="";
     public LocalCommunicatorTarget? CommunicatorTarget {get;init;}
     public byte QuestionChoices {get;init;}
     public LocalQuestChildRangeBinding? ChildRangeBinding {get;init;}

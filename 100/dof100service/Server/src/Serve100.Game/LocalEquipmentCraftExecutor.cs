@@ -12,6 +12,7 @@ public sealed record LocalEquipmentCraftOutcome(LocalAccountSnapshot Account,Loc
 {
     // Exact immutable transaction input for post-commit deltas and their immediate replay.
     public LocalAssetsSnapshot? BeforeAssets {get;init;}
+    public bool Replayed {get;init;}
     public LocalEquipmentBookLevel? BookLevelError {get;init;}
     public string Status=>LeaseLost?"LeaseLost":Result is null?"Rejected":"Crafted";
     public ImmutableArray<IModuleState> StateChanges=>!Apply || Assets is null?[]:Replay is null?[Account,Assets]:[Account,Assets,Replay];
@@ -42,7 +43,7 @@ public sealed class LocalEquipmentCraftExecutor(ILocalAssetsStore store,ILocalEq
             var before=await store.ReadAssetsAsync(account,token);token.ThrowIfCancellationRequested();LocalAssetsRules.Validate(before,account);
             if(context.Snapshot.Get<LocalEquipmentCraftReplay>() is {} replay && replay.Request==request && replay.Scene==scene
                 && replay.Revision==before.Revision && replay.AccountRevision==before.AccountRevision)
-                return new("LocalEquipmentCraft",replay.Outcome with {Account=account,Assets=before,Replay=replay});
+                return new("LocalEquipmentCraft",replay.Outcome with {Account=account,Assets=before,Replay=replay,Replayed=true});
             // Mail and operator grants can add previously unseen templates after startup.
             // Resolve only actual inventory IDs, before planning and outside the SQLite writer.
             var rows=LocalItemRules.All(before);

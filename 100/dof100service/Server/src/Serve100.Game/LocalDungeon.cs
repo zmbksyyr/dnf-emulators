@@ -78,6 +78,7 @@ public sealed record LocalDungeonDefinition(uint Id, byte MinimumLevel, byte Maz
     [JsonIgnore] public LocalRaidRewards? SirocoRewards {get;init;}
     [JsonIgnore] public LocalOzmaRewards? OzmaRewards {get;init;}
     public ImmutableArray<LocalWisdomPass> WisdomPasses {get;init;}=[];
+    public ImmutableArray<uint> WisdomStones {get;init;}=[];
     // Local reward-owner scope for completion, card and quest reward pools,
     // independent of the PVF monster ground-drop qualification below.
     public bool UsesOrdinaryRewards { get; init; }=true;
@@ -509,9 +510,6 @@ public static class LocalDungeonNavigation
     public static ushort SceneActorBase(LocalDungeonState run)
     {
         var room=run.Room??run.Definition!.Start;
-        // 剧情战斗舞台层（天空之城下层颠倒的世界）在 Loaded 后会把 Room 换成舞台层；
-        // 客户端生成怪物时用的 actor 键必须与换层后的 ActorBase 一致。
-        if(run.InCinematicLayer&&run.Definition!.Id==100000326&&room.CinematicLayer?.MapId==100001178U)return ActorBase(run);
         return checked((ushort)(ActorBase(run)
             +(run.InCinematicLayer&&!LocalDungeonScriptTerminal.SharedAwakeningLayer(run.Definition,room)
                 &&!LocalNoireCinematic.SharedLayer(run.Definition,room)
@@ -603,7 +601,7 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                 if(preview is {EntryTicketCount:>0})
                 {
                     var selectorAssets=await assetsStore.ReadAssetsAsync(account,token);
-                    if(!LocalWisdomRules.TryEntryDebits(selectorAssets,preview.EntryTicketCount,preview.WisdomPasses,out _))
+                    if(!LocalWisdomRules.TryEntryDebits(selectorAssets,preview,out _))
                         required=preview.EntryTicketCount;
                 }
             }
@@ -724,8 +722,9 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                 }
                 if(!current || (!enter.NormalOptions&&!enter.TrainingOptions) || !run.Permissions.Contains(enter.Dungeon))
                     return Unavailable(enter.Dungeon,"Unsupported options or no current selector permission");
+                int collectionFame=context.Snapshot.Get<LocalCollectBoxState>()?.FameFor(account)??0;
                 if(LocalFarmingDungeonRules.Challenge(enter.Dungeon)
-                    && !LocalFarmingDungeonRules.ChallengeFameEligible(character))
+                    && LocalFarmingDungeonRules.Fame(character)+collectionFame<LocalFarmingDungeonRules.ChallengeFameRequirement)
                     return Result(LocalDungeonStatus.Rejected,run,
                         reason:$"Challenge requires fame {LocalFarmingDungeonRules.ChallengeFameRequirement}",
                         rejection:LocalDungeonRejection.ChallengeFameUnavailable);
@@ -816,7 +815,7 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                     if(assetsStore is null||run.Gate!=LocalSirocoChallenge.Gate||!enter.NormalOptions
                         ||enter.PartySize!=1||enter.Difficulty!=2||enter.ChallengeStage!=0||enter.QuestHint!=0)
                         return Result(LocalDungeonStatus.Rejected,run,reason:"Siroco challenge requires solo fixed-difficulty admission");
-                    if(LocalFarmingDungeonRules.Fame(character)<LocalSirocoChallenge.Fame)
+                    if(LocalFarmingDungeonRules.Fame(character)+collectionFame<LocalSirocoChallenge.Fame)
                         return Result(LocalDungeonStatus.Rejected,run,reason:"Siroco challenge requires fame 13284",
                             rejection:LocalDungeonRejection.ChallengeFameUnavailable);
                     sirocoAssets=await assetsStore.ReadAssetsAsync(account,token);
@@ -1015,7 +1014,7 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                             LocalWisdomRules.Validate(definition.WisdomReward??throw new InvalidDataException("Wisdom outcome is absent"));
                             if(definition.WisdomReward.DoubleEpic!=doubleEpic||definition.WisdomReward.Buff!=buff)
                                 throw new InvalidDataException("Wisdom roll differs from the admitted potion state");
-                            if(!LocalWisdomRules.TryEntryDebits(assets,definition.EntryTicketCount,definition.WisdomPasses,out var debits))
+                            if(!LocalWisdomRules.TryEntryDebits(assets,definition,out var debits))
                                 return new("LocalDungeon",new LocalDungeonOutcome(LocalDungeonStatus.Rejected,account,run,
                                     Reason:"Not enough time guide stones for Wisdom entry")
                                     {Rejection=LocalDungeonRejection.WisdomTicketUnavailable,RequiredEntryTickets=definition.EntryTicketCount});
@@ -1212,12 +1211,14 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                 if(run.InCinematicLayer)
                 {
                     if(run.Phase==LocalDungeonPhase.Ready)return Result(LocalDungeonStatus.LoadReplay,run);
-                    if(run.Definition!.Id==100000326&&loadedRoom.CinematicLayer is {} combatLayer&&combatLayer.MapId==100001178U)
+                    if(LocalWisdomStory.SkyCastleStage(run.Definition,loadedRoom)&&loadedRoom.CinematicLayer is {} combatLayer)
                     {
                         // 颠倒的世界等剧情战斗舞台层：Loaded 后把 Room 换成舞台层，按普通房间战斗；
                         // 舞台层地图 100001178 同时是任务12308 的 [clear map] 目标。
                         var swapped=run with {Phase=LocalDungeonPhase.Ready,Room=combatLayer,
                             InCinematicLayer=false,TransitionMode=0,
+                            // 同坐标的开场清房不代表战斗已结束。保留所有已提交击杀及其独立编号。
+                            ClearedRooms=run.ClearedRooms.Remove((combatLayer.X,combatLayer.Y)),
                             InitializedRooms=run.InitializedRooms.Add((combatLayer.X,combatLayer.Y))};
                         return Result(LocalDungeonStatus.Loaded,swapped,true);
                     }

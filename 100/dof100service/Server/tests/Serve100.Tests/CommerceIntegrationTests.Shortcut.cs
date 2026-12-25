@@ -14,6 +14,31 @@ internal static partial class CommerceIntegrationTests
     private static IEnumerable<(string,Func<Task>)> ShortcutCases()
     {
         yield return("Shortcut gear sells and disassembles only selected untouched equipment without an NPC",ShortcutGear);
+        yield return("Self-loop ping answers the owning session over the game connection without touching the save",SelfLoopPing);
+    }
+    private static async Task SelfLoopPing()
+    {
+        string path=Path.Combine(Program.Work,"self-loop-ping.db");await Seed(path);
+        var store=new SqliteStateStore(path);var catalog=CommerceTests.FixtureCatalog();
+        await using var owner=new GameSession(8,new LocalCommerceExecutor(store,catalog,new Items(),new LocalAssetsExecutor(store,new LocalEntryExecutor(store,new Characters()),new Items())));
+        bool enabled=true;var sent=new List<byte[]>();
+        var context=new RouteContext(owner,(raw,_)=>{sent.Add(raw);return ValueTask.CompletedTask;},(_,_)=>ValueTask.CompletedTask);
+        var route=LocalSelfLoopModule.Routes(()=>enabled).Single();
+        Check.Equal((ushort)0x7F44,route.Key.Opcode);
+        static WirePacket Packet(byte[] body)=>new(TransportKind.Game,PacketDirection.ClientToServer,1,LocalSelfLoopPackets.Opcode,7,false,body,body);
+        byte[] ping=new PacketWriter(8).U32(LocalSelfLoopPackets.PingMagic).U32(1).Bytes();
+        Check.Equal("SelfLoopPingIgnored",(await route.Value.HandleAsync(Packet(ping),context,default)).Outcome);Check.Equal(0,sent.Count);
+        await Enter(owner);
+        var before=owner.Snapshot;
+        Check.Equal("SelfLoopPing",(await route.Value.HandleAsync(Packet(ping),context,default)).Outcome);
+        Check.Equal(1,sent.Count);Check.Equal(LocalServerNoticePackets.Opcode,BitConverter.ToUInt16(sent[0],1));Check.True(ReferenceEquals(before,owner.Snapshot));
+        enabled=false;await route.Value.HandleAsync(Packet(ping),context,default);Check.Equal(2,sent.Count);Check.True(!sent[0].SequenceEqual(sent[1]));
+        // 客户端补零到加密块长后，必须仍能挑出 8 字节的真实包体。
+        byte[] padded=PacketCodec.EncodeGame(PacketDirection.ClientToServer,1,LocalSelfLoopPackets.Opcode,7,ping.Concat(new byte[8]).ToArray());
+        var probe=BodyProbes.For(LocalSelfLoopPackets.Opcode)!;
+        var picked=Serve100.Protocol.Native.NativeGameCodec.LengthCandidates(padded).Select(raw=>PacketCodec.Decode(raw,TransportKind.Game,PacketDirection.ClientToServer)).First(probe.Accepts);
+        Check.True(picked.Body.ToArray().SequenceEqual(ping));
+        foreach(byte[] bad in new[]{Array.Empty<byte>(),ping[..7],ping.Append((byte)0).ToArray(),new byte[8]})Check.True(!probe.Accepts(Packet(bad)));
     }
     private static async Task ShortcutGear()
     {

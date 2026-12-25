@@ -3,7 +3,10 @@ using System.Buffers.Binary;
 using Serve100.Infrastructure.Resources.NativePvf100;
 using System.Text.Json;
 using Serve100.Game;
+using Serve100.Host;
 using Serve100.Infrastructure.Resources;
+using Serve100.Protocol;
+using Serve100.Protocol.Native;
 
 namespace Serve100.Tests;
 
@@ -66,9 +69,45 @@ internal static partial class MainlineDungeonResourceTests
         yield return ("Actual Ghent emergency 6371 selects only world 12 maze 0 and advances at room 35916",GhentEmergency);
         yield return ("Actual Wisdom introduction episode prepares native route experience rewards and target room progress",WisdomIntroductionResources);
         yield return ("Actual Storm Lane introduction 12171 requires an active story and advances only at Prion",StormLaneIntroduction);
+        yield return ("Actual Sky Castle 12308 uses the swapped battle map at gate 185",SkyCastleSwappedStage);
         yield return ("Actual Wisdom series validates all five quests story layer settlement and repeatable dungeon unlock",WisdomSeriesResources);
         yield return("Actual farming special rewards Ghent Memory Land daily pools epic branches premium materials and frozen replay",GhentSpecialSource);
         yield return ("Actual mainline resources prepare all qualified gates mazes and level100 rewards with explicit coverage gaps",Actual);
+    }
+    private static Task SkyCastleSwappedStage()
+    {
+        using var resources=new PvfResourceProvider(Path.Combine(Program.Root,"Data/Pvf/Script.pvf"),Path.Combine(Program.Root,"Data/Pvf/Client100Profile.json"));
+        var quests=new LocalQuestCatalog(resources);quests.Prepare();
+        var catalog=new LocalDungeonCatalog(resources,quests);
+        var quest=quests.Get(12308)!;
+        var actor=TownRouteCatalogTests.Character(100,3161,12167,12301,12302,12303,12304,12305,12306,12307) with {Job=12};
+        actor=actor with {Gameplay=actor.Gameplay with {Initialized=true}};
+        var assets=new LocalAssetsSnapshot(Guid.NewGuid(),1,actor.Id,actor.Revision,[]);
+        actor=LocalQuestsRules.Accept(actor,assets,quest,quests);
+        var dungeon=catalog.GetForCharacter(185,100000326,actor,12308,[12308],0);
+        Check.True(dungeon is {MazeIndex:5},string.Join(";",catalog.UnavailableMainlineMazes.Where(r=>r.Dungeon==100000326).Select(r=>r.Reason)));
+        var parent=dungeon!.Rooms.Single(r=>r.MapId==100001177);
+        Check.True(parent.CinematicLayer is {MapId:100001178} stage&&stage.Monsters.Any(m=>m.BlocksRoom));
+        var run=new LocalDungeonState(assets.Owner,1,actor.Id,LocalDungeonPhase.Ready,185,[100000326],dungeon)
+            {Room=parent,RunId=Guid.NewGuid(),InCinematicLayer=true};
+        LocalQuestsRules.RequireDungeonObjective(quest,run,quests);
+        var swapped=run with {Room=parent.CinematicLayer,InCinematicLayer=false};
+        Check.Equal(LocalDungeonNavigation.SceneActorBase(run),LocalDungeonNavigation.ActorBase(swapped));
+        var actors=new HashSet<int>();
+        foreach(var room in LocalWisdomStory.CombatRooms(dungeon))
+        {
+            int first=LocalDungeonNavigation.ActorBase(run with {Room=room});
+            for(int i=0;i<room.Monsters.Length+room.Companions.Length;i++)
+                Check.True(actors.Add(first+i),$"Duplicate actor {first+i} in {room.MapId}");
+        }
+        Check.Equal(9,parent.CinematicLayer!.Monsters.Length);
+        Check.Equal((ushort)419,LocalDungeonNavigation.ActorBase(swapped));
+        Check.Equal((ushort)428,LocalDungeonNavigation.ActorBase(run with {Room=dungeon.Rooms.Single(r=>r.MapId==100001173)}));
+        var before=LocalDungeonCombatRules.AdvanceRoom(actor,assets,run,parent,quests);
+        Check.Equal(1U,LocalQuestsRules.Remaining(before,assets,quest,quests));
+        var after=LocalDungeonCombatRules.AdvanceRoom(before,assets,swapped,swapped.Room!,quests);
+        Check.Equal(0U,LocalQuestsRules.Remaining(after,assets,quest,quests));
+        return Task.CompletedTask;
     }
     private static Task StormLaneIntroduction()
     {
@@ -92,9 +131,37 @@ internal static partial class MainlineDungeonResourceTests
             var middle=dungeon.Rooms.Single(r=>r.X==1);
             var boss=dungeon.Rooms.Single(r=>r.MapId==100000548);
             Check.True(LocalWisdomStory.StormLayer(dungeon,middle));
+            var spawns=LocalDungeonFlow.WireMonsters(dungeon,dungeon.Start);
+            Check.True(spawns.Length==8&&spawns.Take(7).All(m=>!m.FriendlyFollower)
+                &&spawns[7] is {Code:107001260,FriendlyFollower:true});
+            Check.True(LocalDungeonFlow.WireMonsters(dungeon,middle).All(m=>!m.FriendlyFollower));
+            bool native=NativeGameCodec.Enabled;
+            try
+            {
+                NativeGameCodec.Enabled=true;
+                var packet=LocalDungeonPackets.Start(new(dungeon.Id,0,2,0,0,0,dungeon.Start.MapId,1,spawns));
+                for(int i=0;i<8;i++)
+                {
+                    int team=19+i*22+17;
+                    Check.Equal(i==7?0U:100U,BinaryPrimitives.ReadUInt32LittleEndian(packet.AsSpan(team)));
+                    Check.Equal((byte)(i==7?1:0),packet[team+4]);
+                }
+            }
+            finally{NativeGameCodec.Enabled=native;}
             var run=new LocalDungeonState(assets.Owner,1,actor.Id,LocalDungeonPhase.Ready,182,[100000196],dungeon){Room=middle,RunId=Guid.NewGuid()};
             var layered=run with {InCinematicLayer=true,InitializedLayers=run.InitializedLayers.Add((1,0))};
             Check.Equal(100000488U,LocalWisdomStory.Room(layered).MapId);
+            var loaded=layered with {InitializedRooms=layered.InitializedRooms.Add((0,0)).Add((1,0))};
+            StormLayerDeathProof(actor,assets,loaded);
+            uint escort=(uint)LocalDungeonNavigation.ActorBase(run with {Room=dungeon.Start})+7;
+            var body=new byte[74];BinaryPrimitives.WriteUInt32LittleEndian(body,escort);
+            BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(4),ushort.MaxValue);body[68]=7;
+            var removed=new LocalDungeonDeathCommand(escort,ushort.MaxValue,[..body]);
+            Check.True(LocalDungeonCombatRules.IsStoryCompanionRemoval(loaded,middle.CinematicLayer!,removed));
+            Check.True(!LocalDungeonCombatRules.IsStoryCompanionRemoval(layered,middle.CinematicLayer!,removed));
+            Check.True(!LocalDungeonCombatRules.IsStoryCompanionRemoval(loaded,middle,removed));
+            BinaryPrimitives.WriteUInt32LittleEndian(body,escort-1);
+            Check.True(!LocalDungeonCombatRules.IsStoryCompanionRemoval(loaded,middle.CinematicLayer!,new(escort-1,ushort.MaxValue,[..body])));
             Check.True(LocalDungeonNavigation.ActorBase(run)<LocalDungeonNavigation.SceneActorBase(layered)
                 &&LocalDungeonNavigation.SceneActorBase(layered)<LocalDungeonNavigation.ActorBase(run with {Room=boss}));
             var first=LocalDungeonNavigation.SceneActorBase(layered);
@@ -112,6 +179,42 @@ internal static partial class MainlineDungeonResourceTests
             Check.True(!LocalStormLaneRules.Allowed(done));
         }
         return Task.CompletedTask;
+    }
+    private static void StormLayerDeathProof(LocalCharacter player,LocalAssetsSnapshot before,LocalDungeonState loaded)
+    {
+        player=player with {Gameplay=player.Gameplay with {Progression=player.Gameplay.Progression with {Hp=100}}};
+        var account=new LocalAccountSnapshot("storm",before.Owner,before.Epoch,LocalEntryPhase.TownReady,[player],player);
+        var run=loaded with {ClearedRooms=loaded.ClearedRooms.Add((0,0)).Add((1,0)),RewardLevel=player.Level};
+        var room=run.Scene!;
+        ushort first=LocalDungeonNavigation.SceneActorBase(run);
+        for(int i=0;i<5;i++)
+        {
+            ushort actor=(ushort)(first+i);
+            var raw=new byte[74];
+            BinaryPrimitives.WriteUInt32LittleEndian(raw,actor);
+            BinaryPrimitives.WriteUInt16LittleEndian(raw.AsSpan(4),player.Id);
+            var report=new LocalDungeonDeathCommand(actor,player.Id,[..raw]);
+            var nextRun=run with {DeadActors=run.DeadActors.Add(actor)};
+            string key=LocalDungeonCombatRules.DeathKey(run,room,actor);
+            string input=LocalDungeonCombatRules.Input(account,run,room,actor,room.Monsters[i],report,new string('B',64),0);
+            string result=JsonSerializer.Serialize(new LocalDungeonDeathReceiptResult(actor,0,i==4,false,[100000488],0,[0,0,0,0]));
+            var receipt=new LocalRewardReceipt(key,input,result);
+            var pending=before with {Receipts=before.Receipts.Add(key,receipt)};
+            var proof=new LocalBattlePassCombatProof(run,nextRun,room,actor);
+            Check.True(proof.Events(account,before,pending).SequenceEqual([new(1)]));
+            if(i==0)
+            {
+                Check.Throws<InvalidDataException>(()=>(proof with {BeforeRun=run with {InitializedLayers=run.InitializedLayers.Clear()}}).Events(account,before,pending));
+                Check.Throws<InvalidDataException>(()=>(proof with {NextRun=nextRun with {DungeonCleared=true}}).Events(account,before,pending));
+            }
+            long revision=before.Revision+1;
+            var saved=pending with {Revision=revision,Receipts=pending.Receipts.SetItem(key,receipt with {Revision=revision})};
+            proof.ValidateMaterialized(account,before,saved);
+            Check.Throws<InvalidDataException>(()=>proof.Events(account,saved,pending));
+            before=saved;
+            run=nextRun;
+        }
+        Check.Equal(100000548U,LocalDungeonNavigation.Destination(run,2,0).MapId);
     }
     private static Task DarkDimensionEpisode()
     {

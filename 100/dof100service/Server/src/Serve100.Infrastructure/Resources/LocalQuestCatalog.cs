@@ -49,7 +49,7 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
         // The full directory depends only on this provider's immutable resources.
         // Explicit subsets still read just their own rows and title rewards.
         var prepared=selected is null
-            ?resources.Cached("quest-catalog","all-storm-hope-v3",()=>new CachedRows(PrepareRows(index,null))).Value
+            ?resources.Cached("quest-catalog","all-raid-entrance-names-v4",()=>new CachedRows(PrepareRows(index,null))).Value
             :PrepareRows(index,selected);
         _quests=prepared.Quests;_experience=prepared.Experience;PastQuests=prepared.Past;TicketQuests=prepared.Tickets;
         return _quests.Count;
@@ -216,7 +216,12 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
                     &&data.SequenceEqual(new[]{611})&&Scalar("npc index",0)==607&&Scalar("complete npc index",0)==611
                     &&Data("pre required quest").SequenceEqual(new[]{6045})&&Data("level").SequenceEqual(new[]{95,10000})
                     &&Tag("reward type")=="item"&&Data("reward int data").SequenceEqual(new[]{0,0});
-                if(subtype!=-1&&!scroll&&!oculusIntroduction&&!hopeIntroduction||data.Length!=1||data[0]<=0)throw new InvalidDataException("Invalid meet-NPC objective");
+                // 奔赴前线：从 28 接取，交给假面骑士；与普通超时空之战任务无关。
+                bool fiendWarIntroduction=id==8672&&subtype==1&&grade=="side"&&data is [618]
+                    &&Scalar("npc index",0)==28&&Scalar("complete npc index",0)==618
+                    &&Data("pre required quest").IsEmpty&&Data("level") is [95,10000]
+                    &&Tag("reward type")=="item"&&Data("reward int data") is [0,0];
+                if(subtype!=-1&&!scroll&&!oculusIntroduction&&!hopeIntroduction&&!fiendWarIntroduction||data.Length!=1||data[0]<=0)throw new InvalidDataException("Invalid meet-NPC objective");
                 break;
             case LocalQuestKind.ClearMap: if(subtype!=-1||data[0]<=0||!(data.Length==1||data.Length==2&&data[1]==-1))throw new InvalidDataException("Invalid clear-map objective");break;
             case LocalQuestKind.HuntEnemy: case LocalQuestKind.HuntMonster:
@@ -368,7 +373,12 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
                 &&LocalGameplayResourceText.Integers(rewardText).SequenceEqual(new[]{(int)expert.Job})){ }
             else if(reward=="item")
             {
-                if((fateIntroduction||WeiyangIntroduction(id,text)) && LocalGameplayResourceText.Integers(rewardText).SequenceEqual(new[]{0,100}))goldAward=100;
+                // 亚瑟的两次对话：6211 → 决战准备 → 前往夜之摩天楼。0 100 是金币，不是物品 0。
+                bool isysIntroduction=(id==8925&&grade=="mission"&&required is [[6211]]
+                        ||id==8935&&grade=="side"&&required is [[8925]])
+                    &&kind==LocalQuestKind.MeetNpc&&subtype==-1&&data is [8001]&&levels is [95,10000]
+                    &&Scalar("npc index",0)==8001&&Scalar("complete npc index",0)==-1;
+                if((fateIntroduction||WeiyangIntroduction(id,text)||isysIntroduction) && LocalGameplayResourceText.Integers(rewardText) is [0,100])goldAward=100;
                 else (rewards,rewardRows)=ItemRewards(rewardText);
             }
             else if(reward=="tp"&&id==2674&&kind==LocalQuestKind.DuelTraining&&rewardText.Length==0
@@ -407,7 +417,8 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
             if(selectionRows.IsEmpty||selectionRows.Length>ushort.MaxValue)throw new InvalidDataException("Selectable quest reward rows are empty or exceed the wire index");
         }
         return new(id,kind,subtype,data,Hash(text),(byte)low,(byte)high,job,grow,awakening,grade,(ushort)parent,required,answers.ToImmutable(),collisions,targets,nonTargets,children,materials,rewards,award)
-            {FateIntroduction=fateIntroduction,FateDungeon=fateDungeon,GoldAward=goldAward,GoldRequirement=goldRequirement,TpAward=tpAward,QuestionChoices=questionChoices,CanAbandon=Scalar("cant giveup",0)==0,RewardRows=rewardRows,DestinationDungeons=destinationDungeons,DestinationRequirements=destinationRequirements,AdvancementChain=chain,TownCinematicTarget=cinematicTarget,DropRules=LocalMainlineQuestDrops.Parse(id,grade,kind,materials,destinationDungeons,text),
+            {Name=LocalGameplayResourceText.Blocks(text,"name").FirstOrDefault()?.Trim('`').Trim()??"",
+                FateIntroduction=fateIntroduction,FateDungeon=fateDungeon,GoldAward=goldAward,GoldRequirement=goldRequirement,TpAward=tpAward,QuestionChoices=questionChoices,CanAbandon=Scalar("cant giveup",0)==0,RewardRows=rewardRows,DestinationDungeons=destinationDungeons,DestinationRequirements=destinationRequirements,AdvancementChain=chain,TownCinematicTarget=cinematicTarget,DropRules=LocalMainlineQuestDrops.Parse(id,grade,kind,materials,destinationDungeons,text),
                 LegacyUpperAwakening=legacyUpper,AcceptItems=ParseAcceptanceItems(text,kind,materials),SelectionRewardRows=selectionRows,CascadeClear=Data("casecade clear").Select(IdValue).Distinct().ToImmutableArray(),SkillEffects=SkillEffects(text)};
     }
     // MiangDevilPalace_01..04.qst. Pin the exact NPCs, prerequisites, side

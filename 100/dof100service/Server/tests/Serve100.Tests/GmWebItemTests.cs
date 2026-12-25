@@ -444,5 +444,41 @@ internal static class GmWebItemTests
         Check.True(login.Resolve(started.Ticket)==null);
         Check.Equal(RemoteAccounts.Result.WrongPassword,login.Login(target,password,null,false).Result);
         Check.Equal(RemoteAccounts.Result.Ok,login.Login(target,changed,null,false).Result);
+
+        // 旧单机号只允许绑定到从未入档的新注册号，绑定必须保留 UID、全部角色 ID 和物品实例。
+        const string fresh="legacyowner";
+        Check.Equal(RemoteAccounts.Result.Ok,login.Register(fresh,password));
+        var beforePassword=login.Login(fresh,password,null,false);
+        Check.Equal(RemoteAccounts.Result.Ok,beforePassword.Result);
+        await Post("password",new {account=fresh,password=changed});
+        Check.True(login.Resolve(beforePassword.Ticket)==null);
+        var beforeBind=login.Login(fresh,changed,null,false);
+        Check.Equal(RemoteAccounts.Result.Ok,beforeBind.Result);
+        long legacyUid=(long)Sql("SELECT native_id FROM s9a1_accounts WHERE local_key='local'")!;
+        string Ids()=>(string)Sql($"""
+            SELECT group_concat(pair) FROM (
+                SELECT r.local_id||':'||r.native_id AS pair FROM s9a1_roster r JOIN character c ON c.id=r.native_id
+                WHERE c.account_id={legacyUid} ORDER BY r.local_id)
+            """)!;
+        string ids=Ids(),items=Inventory();
+        await Post("rename",new {account,target=fresh},true);
+        await Post("bind-legacy",new {account=target,target=fresh,legacyUid},true);
+        await Post("bind-legacy",new {account,target,legacyUid},true);
+        await Post("bind-legacy",new {account,target="unregistered",legacyUid},true);
+        await Post("bind-legacy",new {account,target=fresh,legacyUid=legacyUid+1},true);
+        Check.Equal(fresh,login.Resolve(beforeBind.Ticket)!);
+        await Post("bind-legacy",new {account,target=fresh,legacyUid});
+        Check.True(login.Resolve(beforeBind.Ticket)==null);
+        Check.Equal(RemoteAccounts.Result.Ok,login.Login(fresh,changed,null,false).Result);
+        await SqliteStateStore.OpenPlayers(path,root).InitializeLocalEntryAsync(token);
+        Check.True(Sql("SELECT 1 FROM s9a1_accounts WHERE local_key='local'")==null);
+        Check.Equal(legacyUid,(long)Sql("SELECT native_id FROM s9a1_accounts WHERE local_key='legacyowner'")!);
+        Check.Equal(2L,(long)Sql("SELECT count(*) FROM s9a1_local_entry_characters WHERE account='legacyowner'")!);
+        Check.Equal(ids,Ids());
+        Check.Equal(items,Inventory());
+        Check.Equal(RemoteAccounts.Result.Ok,login.Register("nextowner",password));
+        await Post("bind-legacy",new {account,target="nextowner",legacyUid},true);
+        await Post("provision-accounts",new {});
+        Check.True(Sql("SELECT 1 FROM s9a1_accounts WHERE local_key='nextowner'")!=null);
     }
 }

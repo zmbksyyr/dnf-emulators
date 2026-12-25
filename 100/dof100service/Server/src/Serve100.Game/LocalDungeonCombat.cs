@@ -436,10 +436,16 @@ public static partial class LocalDungeonCombatRules
     // 不阻塞房间也不参与掉落，直接接受为空操作（不发 N38）。
     public static bool IsStoryCompanionRemoval(LocalDungeonState run,LocalDungeonRoom room,LocalDungeonDeathCommand report)
     {
-        if(run.Definition is not {} definition||definition.Id is not (>=291100420 and <=291100424))return false;
+        if(run.Definition is not {} definition||definition.Id is not (100000196 or >=291100420 and <=291100424))return false;
         if(!BodyMatches(report)||report.ReportedOwnerKey!=ushort.MaxValue)return false;
         var body=report.CompleteBody;
         if(body.Length!=74||body[30]!=0||body[68]!=7)return false;
+        if(definition.Id==100000196)
+        {
+            int escort=LocalWisdomStory.StormEscortIndex(definition,definition.Start);
+            return escort>=0&&run.InitializedRooms.Contains((0,0))&&LocalWisdomStory.Loaded(run)
+                &&room.MapId==100000488&&report.ActorKey==LocalDungeonNavigation.ActorBase(run with {Room=definition.Start})+escort;
+        }
         int first=LocalDungeonNavigation.ActorBase(run with {Room=room});
         long index=report.ActorKey-(long)first;
         return index>=room.Monsters.Length&&index<room.Monsters.Length+room.Companions.Length;

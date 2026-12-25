@@ -1,6 +1,8 @@
 using System.Net;
+using System.Net.Http.Json;
 using System.Net.Sockets;
 using System.Text;
+using System.Text.Json;
 using Microsoft.Extensions.Logging.Abstractions;
 using Serve100.Game;
 using Serve100.Host;
@@ -12,10 +14,52 @@ namespace Serve100.Tests;
 
 internal static partial class LocalGmHostTests
 {
-    /// <summary>真实 TCP 会话：老角色收一次谢礼，通关后收到播报并写入记录，黑名单只记录不播报。</summary>
-    private static async Task GiftsAndClears()
+    private static async Task CdkHttp(string root,LocalGmOperatorService service,string account,LocalCharacter selected)
     {
-        string root=Path.Combine(Program.Work,"gm-operations");
+        using var port=new TcpListener(IPAddress.Loopback,0);port.Start();
+        var options=new ServerOptions{HttpPort=((IPEndPoint)port.LocalEndpoint).Port,AutoRegister=false};
+        port.Stop();
+        var logins=new RemoteAccounts(Path.Combine(root,"accounts.db"),TimeSpan.FromMinutes(2));
+        var api=new RemoteLoginHttpService(options,logins,NullLogger<RemoteLoginHttpService>.Instance){CdkOperators=service};
+        using var http=new HttpClient(new HttpClientHandler{UseProxy=false,AllowAutoRedirect=false})
+            {BaseAddress=new Uri($"http://127.0.0.1:{options.HttpPort}/api/"),Timeout=TimeSpan.FromSeconds(10)};
+        async Task<JsonElement> Post(string path,object body,HttpStatusCode expected=HttpStatusCode.OK)
+        {
+            using var response=await http.PostAsJsonAsync(path,body);
+            Check.Equal(expected,response.StatusCode);
+            var data=await response.Content.ReadFromJsonAsync<JsonElement>();
+            Check.Equal(response.IsSuccessStatusCode,data.GetProperty("ok").GetBoolean());
+            return data;
+        }
+        await api.StartAsync(default);
+        try
+        {
+            string password=Guid.NewGuid().ToString("N");
+            await Post("register",new {account,password});
+            string ticket=(await Post("login",new {account,password})).GetProperty("ticket").GetString()!;
+            var role=(await Post("cdk/roles",new {ticket})).GetProperty("roles").EnumerateArray().Single();
+            ushort characterId=role.GetProperty("id").GetUInt16();
+            Check.Equal(selected.Id,characterId);
+            Check.Equal(selected.Name,role.GetProperty("name").GetString()!);
+            string code=service.Operations!.CreateCdk(110,7,"测试材料");
+            await Post("cdk/redeem",new {ticket,characterId=ushort.MaxValue,code},HttpStatusCode.Conflict);
+            Check.Equal("unused",service.Operations.ListCdks().Single().State);
+            var response=await Post("cdk/redeem",new {ticket,characterId,code});
+            Check.Equal(110,response.GetProperty("itemId").GetInt32());
+            Check.Equal(7,response.GetProperty("count").GetInt32());
+            await Post("cdk/redeem",new {ticket,characterId,code});
+            Check.Equal("used",service.Operations.ListCdks().Single().State);
+            logins.RevokeTickets(account);
+            await Post("cdk/roles",new {ticket},HttpStatusCode.Unauthorized);
+            await Post("cdk/redeem",new {ticket,characterId,code},HttpStatusCode.Unauthorized);
+        }
+        finally{await api.StopAsync(default);}
+    }
+
+    /// <summary>真实 TCP 会话：老角色收一次谢礼，通关后收到播报并写入记录，黑名单只记录不播报。</summary>
+    private static async Task GiftsAndClears(bool cdkHttp=false)
+    {
+        string root=Path.Combine(Program.Work,cdkHttp?"gm-cdk-http":"gm-operations");
         string pvf=ResourceCacheTests.Write("gm-operations-resource",
             ("list/equipment.lst",Encoding.ASCII.GetBytes("120 `equipment/sword.equ`"),0),
             ("list/stackable.lst",Encoding.ASCII.GetBytes("110 `stackable/material.stk`"),0),
@@ -54,6 +98,16 @@ internal static partial class LocalGmHostTests
             {Operations=store,DungeonName=_=>"幽暗密林"};
         service.Register(owner);
         var selected=fixture.Account.Selected!;
+        if(cdkHttp)
+        {
+            await CdkHttp(root,service,owner.Account,selected);
+            using var scope=LocalAccountContext.Use(owner.Account);
+            var saved=await fixture.Store.ReadLocalEntryAsync(owner.Id,owner.Snapshot.Get<LocalAccountSnapshot>()!.Epoch,default);
+            var attachment=saved.Selected!.Gameplay.Mailbox.Mails.Single().Attachments.Single().Asset;
+            Check.Equal(110u,attachment.Template.TemplateId);
+            Check.Equal(7u,attachment.Count);
+            return;
+        }
 
         var starts=DateTimeOffset.FromUnixTimeSeconds(selected.Created+60);
         var fresh=new GmGiftMail(true,"欢迎","欢迎加入",0,[]);
@@ -85,6 +139,36 @@ internal static partial class LocalGmHostTests
             Check.Equal(500u,gift.Gold);
             Check.True(gift.Attachments.Any(row=>row.Asset.Template.TemplateId==110&&row.Asset.Count==3)&&gift.Attachments.Any(row=>row.Asset.Template.TemplateId==120));
         }
+
+        // 离线预留、并发重试和回城投递共用一份领取记录。其后的通关播报也检查这里没有第二次公告。
+        Check.Equal(selected.Id,store.CdkRoles(owner.Account).Single().Id);
+        Check.Equal(0,store.CdkRoles("other01").Length);
+        string code=store.CreateCdk(110,7,"测试材料");
+        Check.Throws<InvalidDataException>(()=>store.ReserveCdk("other01",selected.Id,code));
+        Check.Throws<InvalidDataException>(()=>store.ReserveCdk(owner.Account,ushort.MaxValue,code));
+        Check.Equal("unused",store.ListCdks().Single().State);
+        using(var offline=new LocalGmOperatorService(root,policy,NullLogger<LocalGmOperatorService>.Instance,items){Operations=store})
+            await offline.RedeemCdkAsync(owner.Account,selected.Id,code,default);
+        Check.Equal("pending",store.ListCdks().Single().State);
+        await Task.WhenAll(service.DeliverPendingCdksAsync(default),service.RedeemCdkAsync(owner.Account,selected.Id,code,default),
+            service.RedeemCdkAsync(owner.Account,selected.Id,code,default));
+        var used=new GmOperationsStore(fixture.Path).ListCdks().Single();
+        Check.Equal("used",used.State);
+        Check.True(used.UsedAt!=null&&used.CharacterId==selected.Id);
+        Check.Equal(0,store.PendingCdks().Length);
+        using(LocalAccountContext.Use(owner.Account))
+        {
+            var mails=(await fixture.Store.ReadLocalEntryAsync(owner.Id,owner.Snapshot.Get<LocalAccountSnapshot>()!.Epoch,default)).Selected!.Gameplay.Mailbox.Mails;
+            Check.Equal(3,mails.Length);
+            var reward=mails.Single(m=>m.Attachments.Length==1).Attachments.Single().Asset;
+            Check.Equal(110u,reward.Template.TemplateId);Check.Equal(7u,reward.Count);
+        }
+        WirePacket redemption;
+        do redemption=await LocalEntryTests.Read(socket);while(redemption.Opcode!=LocalMegaphonePackets.PlainNotice);
+        Check.Bytes(LocalMegaphonePackets.System($"{selected.Name} 兑换了 测试材料 ×7",LocalPartyWorld.TownChannelId),redemption.Body);
+        string invalid=store.CreateCdk(110,201,"超量附件");
+        await Check.ThrowsAsync<InvalidDataException>(async()=>{await service.RedeemCdkAsync(owner.Account,selected.Id,invalid,default);});
+        Check.Equal("unused",store.ListCdks().Single(k=>k.Code==invalid).State);
 
         int published=0;
         owner.Published=(before,after)=>{published++;watch(before,after);};

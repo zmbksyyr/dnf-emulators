@@ -71,6 +71,7 @@ public sealed record LocalCommerceOutcome(LocalCommerceStatus Result,LocalAccoun
     public bool RefreshNameTag { get; init; }
     public bool PremiumChanged { get; init; }
     public uint OpenedBoxTemplate { get; init; }
+    public LocalInventoryDiscardLine? FailedDiscard { get; init; }
     // Retain the committed debit shape on replay. Additional material costs require full projection.
     public ushort? SingleGiftSourceSlot { get; init; }
     public ImmutableDictionary<uint,byte> GiftRewardAttachTypes { get; init; }=ImmutableDictionary<uint,byte>.Empty;
@@ -519,6 +520,8 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
             commerce is LocalCashBuyCommand?(ushort)20:ex.Code);}
         catch(InvalidDataException ex)
         {
+            if(commerce is LocalInventoryDiscardCommand && ex.Data[nameof(LocalInventoryDiscardLine)] is LocalInventoryDiscardLine failed)
+                return new("LocalCommerce",new LocalCommerceOutcome(LocalCommerceStatus.Rejected,account,published,Reason:ex.Message){FailedDiscard=failed});
             bool capacity=ex.Message.Contains("full",StringComparison.OrdinalIgnoreCase) || ex.Data.Contains(nameof(LocalAssetLimitKind));
             ushort error=ex.Data["CashError"] is ushort cashError?cashError:(ushort)(commerce switch {LocalEquipmentRepairCommand=>0,LocalDisassembleCommand when !capacity=>0,LocalCashPackageOpenCommand when capacity=>22,LocalCashBuyCommand when capacity=>4,LocalCashBuyCommand=>20,_=>4});
             // Native BUY21 error 4 specifically means the destination is full.

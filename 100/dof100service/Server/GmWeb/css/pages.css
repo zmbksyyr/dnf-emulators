@@ -170,6 +170,23 @@
 .gm-assist { max-width: 620px; }
 .gm-assist .hint { margin: 0; }
 
+/* 自循环商店 */
+#content > [data-panel=self-loop]:not([hidden]) { grid-template-columns: 270px minmax(0, 1fr) 360px; }
+.gm-loop-line { display: grid; grid-template-columns: 110px minmax(0, 1fr); gap: 8px; }
+.gm-loop-top { display: flex; flex-wrap: wrap; align-items: end; gap: 10px; }
+.gm-loop-top > .gm-field { width: 150px; }
+.gm-loop-top > .gm-field[hidden], .gm-gift-picker[hidden], .gm-gift-item[hidden] { display: none; }
+.gm-loop-alerts { display: grid; gap: 5px; max-height: 40%; overflow: auto; }
+.gm-loop-alerts:empty { display: none; }
+.gm-loop-alert { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 0 8px; padding: 5px 8px; border: 1px solid var(--danger); border-radius: 6px; }
+.gm-loop-alert > button { grid-area: 1 / 2 / 3; }
+.gm-loop-alert > small { grid-row: 2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-muted); }
+.gm-loop-staff { flex: none; padding-top: 6px; border-top: 1px solid var(--border); }
+.gm-loop-staff > .gm-loop-line { grid-template-columns: minmax(0, 1fr) auto; }
+.gm-loop-manager { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 5px; }
+.gm-loop-warning { margin: 0; color: var(--danger); font-size: 14px; }
+.gm-row-side[data-state="2"] { color: var(--text-muted); }
+
 @media (max-width: 1080px) {
     #content > .gm-page:not([hidden]), .gm-drop-browser:not([hidden]) { grid-template-columns: minmax(0, 1fr) !important; height: auto !important; }
     .gm-column:has(> .gm-paged-rows) { height: 420px; }

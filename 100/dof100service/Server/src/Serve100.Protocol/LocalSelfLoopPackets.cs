@@ -1,0 +1,75 @@
+using System.Buffers.Binary;
+
+namespace Serve100.Protocol;
+
+public readonly record struct LocalSelfLoopRequest(Guid Id,uint Offer,uint Version,uint Times);
+public readonly record struct LocalSelfLoopPick(uint Key,uint Version,uint Times);
+/// <summary>原版商店窗口里的一格。Manage 为真时点“购买”是管理操作，不是兑换。Name 为空就用物品自己的名字。</summary>
+public sealed record LocalSelfLoopRow(bool Manage,uint Key,uint Version,uint Item,string Name="",uint Gold=0,uint Material=0,uint MaterialCount=0);
+
+/// <summary>内辅“自循环”用的本服扩展包，借客户端原生发包函数发出，不是原版协议。C2S class1/opcode 0x7F44。</summary>
+public static class LocalSelfLoopPackets
+{
+    public const ushort Opcode=0x7F44;
+    public const uint PingMagic=0x31504C53; // "SLP1"
+    public const int PingLength=8;
+    public const uint ExchangeMagic=0x31584C53; // "SLX1"
+    public const int ExchangeLength=32;
+    public const uint OpenMagic=0x314F4C53; // "SLO1"
+    public const int OpenLength=8;
+    public const uint PickMagic=0x314D4C53; // "SLM1"
+    public const int PickLength=16;
+    public const uint ShelfMagic=0x31534C53; // "SLS1"
+    /// <summary>借 N488 送货架用的私有类型，原版客户端不认识会直接忽略。</summary>
+    public const byte ShelfMode=0xE1;
+    public const int MaximumRows=400,MaximumName=60,MaximumTitle=7;
+    /// <summary>连接测试：U32 标识、U32 编号。编号由插件自增，只用来对上回话。</summary>
+    public static uint ReadPing(ReadOnlySpan<byte> body)
+    {
+        if(body.Length!=PingLength||BinaryPrimitives.ReadUInt32LittleEndian(body)!=PingMagic)
+            throw new ProtocolException("Invalid self-loop ping");
+        return BinaryPrimitives.ReadUInt32LittleEndian(body[4..]);
+    }
+    /// <summary>兑换：U32 标识、U32 商品、U32 货架版本、U32 次数、16 字节唯一编号。不带价格，也不带任何身份。</summary>
+    public static LocalSelfLoopRequest ReadExchange(ReadOnlySpan<byte> body)
+    {
+        if(body.Length!=ExchangeLength||!IsExchange(body))throw new ProtocolException("Invalid self-loop exchange");
+        return new(new(body[16..]),BinaryPrimitives.ReadUInt32LittleEndian(body[4..]),BinaryPrimitives.ReadUInt32LittleEndian(body[8..]),
+            BinaryPrimitives.ReadUInt32LittleEndian(body[12..]));
+    }
+    public static bool IsExchange(ReadOnlySpan<byte> body)=>Is(body,ExchangeMagic);
+    private static bool Is(ReadOnlySpan<byte> body,uint magic)=>body.Length>=4&&BinaryPrimitives.ReadUInt32LittleEndian(body)==magic;
+    /// <summary>打开商店：U32 标识、U32 保留。</summary>
+    public static bool IsOpen(ReadOnlySpan<byte> body)=>Is(body,OpenMagic);
+    /// <summary>管理操作：U32 标识、U32 行号、U32 页面编号、U32 数量。</summary>
+    public static bool IsPick(ReadOnlySpan<byte> body)=>Is(body,PickMagic);
+    public static LocalSelfLoopPick ReadPick(ReadOnlySpan<byte> body)
+    {
+        if(body.Length!=PickLength||!IsPick(body))throw new ProtocolException("Invalid self-loop pick");
+        return new(BinaryPrimitives.ReadUInt32LittleEndian(body[4..]),BinaryPrimitives.ReadUInt32LittleEndian(body[8..]),BinaryPrimitives.ReadUInt32LittleEndian(body[12..]));
+    }
+    public static void Validate(ReadOnlySpan<byte> body)
+    {
+        if(IsExchange(body))ReadExchange(body);
+        else if(IsPick(body))ReadPick(body);
+        else if(!IsOpen(body))ReadPing(body);
+        else if(body.Length!=OpenLength)throw new ProtocolException("Invalid self-loop open");
+    }
+    /// <summary>货架：U8 类型、U32 标识、U32 后面的字节数、标题、U16 行数，每行 U8 管理、6 个 U32、名字。文字是 U8 字数加 UTF-16。</summary>
+    public static byte[] Shelf(string title,IReadOnlyCollection<LocalSelfLoopRow> rows)
+    {
+        static void Text(PacketWriter to,string text,int maximum)
+        {
+            if(text.Length>maximum)text=text[..maximum];
+            to.U8((byte)text.Length);foreach(char c in text)to.U16(c);
+        }
+        var body=new PacketWriter();Text(body,title,MaximumTitle);
+        body.U16((ushort)Math.Min(rows.Count,MaximumRows));
+        foreach(var row in rows.Take(MaximumRows))
+        {
+            body.U8(row.Manage?(byte)1:(byte)0).U32(row.Key).U32(row.Version).U32(row.Item).U32(row.Gold).U32(row.Material).U32(row.MaterialCount);
+            Text(body,row.Name,MaximumName);
+        }
+        return new PacketWriter().U8(ShelfMode).U32(ShelfMagic).Block(body.Bytes()).Bytes();
+    }
+}

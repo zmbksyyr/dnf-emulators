@@ -10,6 +10,7 @@ internal static class BoundedLogRetentionTests
     {
         yield return ("Runtime log pools share exactly 100 MiB and cannot enlarge production quotas", PoolContract);
         yield return ("Runtime log rotation preserves complete latest records and bounds current plus history", Rotation);
+        yield return ("Runtime log rotation keeps a reader-pinned generation charged and resumes after release", PinnedGeneration);
         yield return ("Runtime event quota spans old run records, identity and fatal evidence only", HistoricalEvents);
         yield return ("Runtime full event pool frees older runs in bulk instead of rotating every append", FullPoolHeadroom);
         yield return ("Runtime metadata replacement reserves temporary bytes and protects active receipts", MetadataReplacement);
@@ -71,6 +72,33 @@ internal static class BoundedLogRetentionTests
         {output.AppendRecord(Record(16));output.Flush();}
         Check.Equal(16,Ids([interrupted]).Single());
         Check.Bytes(partial,File.ReadAllBytes(Series(interrupted).Single(file=>file!=interrupted)));
+        return Task.CompletedTask;
+    }
+    private static Task PinnedGeneration()
+    {
+        if(!OperatingSystem.IsWindows())return Task.CompletedTask;
+        string root=Folder("pinned"),path=Path.Combine(root,"runtime/logs/frames.jsonl");const long quota=256;
+        using var output=new BoundedLogFile(root,path,"frames",quota);
+        output.AppendRecord(Record(1,60));output.AppendRecord(Record(2,60));output.Flush();
+        string archive=Series(path).Single(file=>file!=path);
+        using(var reader=new FileStream(archive,FileMode.Open,FileAccess.Read,FileShare.ReadWrite))
+        {
+            // First hit the half-pool rotation, then hit the full-pool headroom prune as well.
+            for(int id=3;id<=7;id++)
+            {
+                output.AppendRecord(Record(id,id==3?60:100));output.Flush();
+                Check.True(Series(path).SequenceEqual([archive,path]));
+                Check.True(Ids(Series(path)).SequenceEqual([1,id]));
+                Check.Equal(Size(Series(path)),output.RetainedBytes);Check.True(output.RetainedBytes<=quota);
+            }
+            // A single large record and the pinned file cannot fit even with an empty current file.
+            Check.Throws<IOException>(()=>output.AppendRecord(Record(8,170)));
+            Check.Bytes(Record(1,60),ReadActive(archive));Check.True(Size(Series(path))<=quota);
+            output.AppendRecord(Record(9,100));output.Flush();
+        }
+        output.AppendRecord(Record(10,60));output.Flush();
+        Check.True(!File.Exists(archive));Check.True(Ids(Series(path)).SequenceEqual([9,10]));
+        Check.Equal(Size(Series(path)),output.RetainedBytes);Check.True(output.RetainedBytes<=quota);
         return Task.CompletedTask;
     }
     private static Task HistoricalEvents()

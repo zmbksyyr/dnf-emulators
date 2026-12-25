@@ -33,7 +33,8 @@ public static class LocalSocialPackets
 
     // 100 版 C1396：类型 1 在 0x14217EE7E、0x14221DDEF、0x1425A9882 都发 22+40 字节，
     // 其中最后 32 字节是搜索框文本。0x143FB5067 的类型 2 和 0x143FBB197 的短请求只发 22 字节。
-    // 角色编号因人而异，不固定成抓包里的 1。类型 2 是 N9 后的自动追发，不能再推一次 N9。
+    // 角色编号因人而异，不固定成抓包里的 1。类型 2 是 N9 后的自动追发，不能再推一次 N9；
+    // 推荐队伍追发的相同类型 1 由城镇世界按当前连接最近一次查询合并。
     public static bool ReadPartySearch(ReadOnlySpan<byte> body)=>ReadPartySearch(body,out _);
     public static bool ReadPartySearch(ReadOnlySpan<byte> body,out string keyword)
     {

@@ -43,6 +43,7 @@ public sealed partial class GmWebService
         web.MapPost("/api/clears/settings",(HttpContext context,CancellationToken token)=>GuardAsync(()=>SaveClearSettings(context,token)));
         web.MapGet("/api/assist",()=>Guard(()=>JsonResult(new {enabled=Operations.AssistEnabled()})));
         web.MapPost("/api/assist",(HttpContext context,CancellationToken token)=>GuardAsync(()=>SaveAssist(context,token)));
+        MapSelfLoop(web);
         web.MapPost("/api/clears/delete",(HttpContext context,CancellationToken token)=>GuardAsync(()=>DeleteClears(context,token)));
     }
     private async Task<IResult> SaveAssist(HttpContext context,CancellationToken token)

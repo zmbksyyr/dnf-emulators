@@ -96,7 +96,7 @@ public sealed partial class LocalGmOperatorService
     {
         using var timer=new PeriodicTimer(TimeSpan.FromSeconds(2));
         while(await timer.WaitForNextTickAsync(token))
-            try{await DeliverGiftsAsync(token);}
+            try{await DeliverGiftsAsync(token);await DeliverPendingCdksAsync(token);}
             catch(Exception error) when(!token.IsCancellationRequested){log.LogWarning(error,"GiftDeliveryRetry");}
     }
     internal async Task DeliverGiftsAsync(CancellationToken token)
