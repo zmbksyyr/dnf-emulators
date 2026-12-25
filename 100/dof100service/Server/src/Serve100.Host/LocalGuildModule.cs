@@ -13,7 +13,7 @@ namespace Serve100.Host;
 /// 公会状态只由本服务持有（单锁串行，变更后立即保存）；在线状态与跨角色发包复用 LocalPartyWorld。
 /// 协议依据见 Docs/Protocols/Guild.md，规则见 Docs/Modules/Guild.md。
 /// </summary>
-public sealed class LocalGuildService
+public sealed partial class LocalGuildService
 {
     private readonly ILocalGuildStore _store;
     private LocalGuildRegistry _registry;

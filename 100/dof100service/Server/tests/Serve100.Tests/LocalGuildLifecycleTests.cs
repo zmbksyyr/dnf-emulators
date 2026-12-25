@@ -35,6 +35,7 @@ internal static class LocalGuildLifecycleTests
         yield return("Guild transfer, expulsion, departure and disband clear the correct clients",Departures);
         yield return("Guild attendance follows the server day and a pending invite cannot be redirected",Attendance);
         yield return("Guild window binds members to the scene region and receives hall and hongbao state",Window);
+        yield return("Guild GM edit unlocks the guardian upgrade, reaches online members and rejects stale pages",GmHall);
         yield return("Guild cargo opens, swaps and moves complete items for authorized viewers only",Cargo);
         yield return("Guild hall upgrades and contract options follow the captured native packets",HallFacilities);
     }
@@ -126,6 +127,7 @@ internal static class LocalGuildLifecycleTests
             Check.Bytes(error==0?success??P.Ok():P.Fail(error),ack.Body);
             if(error!=0)Check.Equal(1,frames.Count);
         }
+        public LocalGuildService Service=>_service;
         public byte[] Notice(ushort actor,ushort opcode)=>Received.Last(x=>x.Actor==actor&&x.Frame.Class==0&&x.Frame.Opcode==opcode).Frame.Body;
         public async Task Draft()
         {
@@ -459,6 +461,24 @@ internal static class LocalGuildLifecycleTests
         await f.Send(f.Master,1294,[],success:[1,1,0,0,0,0,0,0,0,0,0,0,0,0,0]);
         Check.Bytes([0,34,0,0,0,0,0],P.HongbaoFail(P.ErrorGeneric));
         Check.Equal(0,f.Store.Saves);
+    }
+
+    private static async Task GmHall()
+    {
+        await using var f=new Fixture();await f.Start();
+        var guild=f.Store.Data.Guilds.Single();const uint stone=LocalGuildHallRules.GuardianStoneNpcId;
+        await f.Send(f.Master,1762,HallBody(1,stone),success:P.HallAction(1,(ushort)LocalGuildError.HallLevel));
+        f.Received.Clear();
+        await f.Service.GmEditHallAsync(new(guild.Id,1555274,100000,1,7,0,0,0),default);
+        Check.Equal((byte)10,guild.Level);Check.Equal(7u,guild.GuildPoints);Check.Equal(1,f.Store.Saves);
+        Check.True(f.Received.Any(x=>x.Actor==1&&x.Frame.Opcode==70)&&f.Received.All(x=>x.Actor==1));
+        await Check.ThrowsAsync<InvalidDataException>(()=>f.Service.GmEditHallAsync(new(guild.Id,0,0,0,0,0,0,0),default));
+        await Check.ThrowsAsync<InvalidDataException>(()=>f.Service.GmFinishUpgradesAsync(99,default));
+        Check.Equal(100000u,guild.PublicFunds);Check.Equal(1,f.Store.Saves);
+        await f.Send(f.Master,1762,HallBody(1,stone),success:P.HallAction(1));
+        Check.Equal(0u,guild.PublicFunds);Check.Equal(0u,guild.GuildCrystal);
+        await f.Service.GmFinishUpgradesAsync(guild.Id,default);
+        Check.Equal((byte)2,guild.GuardianLevel);Check.Equal(0u,guild.Facility(stone).UpgradeEndsAt);
     }
 
     private static async Task Decisions()
