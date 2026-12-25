@@ -223,16 +223,22 @@ public static class Client110EntryPackets
         ArgumentNullException.ThrowIfNull(writer);
         ArgumentNullException.ThrowIfNull(row);
         LocalEquipmentPackets.Validate(row);
+        // 0x4301710 -> 0x3FDBA50: weapon appearance in town/roster/profile renders from summary templateId.
+        // For fused weapons (slot 12 with FusionSource), send the fusion source template here while keeping
+        // the base template in Mode1/N13/N14 188B item rows for stats, options, and tooltips.
+        bool fusedWeapon = row.Slot == 12 && row.FusionSource != 0;
+        uint appearanceTemplateId = fusedWeapon ? row.FusionSource : row.TemplateId;
+        uint linkedTemplateId = fusedWeapon ? 0u : row.LinkedTemplateId;
         writer.U8(row.Slot)
-            .U32(row.TemplateId)
+            .U32(appearanceTemplateId)
             .Block(row.AvatarColors)
             .U8(EncodeMode0ReinforcementFlags(row))
             .U8(0)
             .U8(0)
             .Raw(new byte[10])
-            .U32(row.LinkedTemplateId)
+            .U32(linkedTemplateId)
             .U32(0);
-        if (row.LinkedTemplateId > 0 && row.Slot == 9)
+        if (linkedTemplateId > 0 && row.Slot == 9)
             writer.Block(row.LinkedRaw);
         writer.U32(0).U8(0);
     }
