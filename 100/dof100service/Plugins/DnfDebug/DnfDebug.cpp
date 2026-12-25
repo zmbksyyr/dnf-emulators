@@ -53,8 +53,8 @@
 #include <algorithm>
 #include "dnf100_plugin_api.h"
 
-#define DNFDEBUG_VERSION "v24"
-#define DNFDEBUG_VERSION_W L"v24"
+#define DNFDEBUG_VERSION "v25"
+#define DNFDEBUG_VERSION_W L"v25"
 // 同一份源码编两个 DLL：DnfAssist.dll（DNF_ASSIST，内辅：拾取/出售/分解/顺图，人人可用）和
 // DnfDebug.dll（秒杀等调试功能，客户端里有这个文件就加载）。各有自己的按钮、面板、ini 和日志。
 #ifdef DNF_ASSIST

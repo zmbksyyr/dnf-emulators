@@ -11,7 +11,7 @@ static const uint8_t SHELF_MODE = 0xE1;
 
 struct ShopVec { void* proxy; void** begin; void** end; void** cap; };
 struct ShopMaterial { uint32_t id, count; };
-struct ShopItem { uint32_t id; uint8_t* object; wchar_t* own_name; wchar_t name[64]; ShopMaterial cost; bool used; };
+struct ShopItem { uint32_t id; uint8_t* object; wchar_t* own_name; wchar_t name[64]; ShopMaterial cost; bool used; uint32_t weight, weight_key, level; };
 struct ShopRow { uint8_t manage; uint32_t key, version, item, gold, material, material_count; wchar_t name[64]; ShopItem* goods; };
 
 static struct {
@@ -21,6 +21,7 @@ static struct {
     void** ui;                 // 界面管理器
     uint32_t shown;            // 窗口里最近装的是哪家商店
     uint8_t** cursor;          // 收包读指针
+    uint8_t** keys;            // 游戏里混淆数值的密钥表
     void** notice;             // 488 的处理函数所在位置
     int64_t (__fastcall *open)(void*, uint32_t, void*, int);
     int64_t (__fastcall *close)(void*, uint32_t, int);
@@ -54,6 +55,7 @@ static const ShopPattern SHOP_USE = { "BA01000000488D4C24??E8????????9041B101450
 static const ShopPattern SHOP_REFRESH = { "40574883EC5048C7442430FEFFFFFF48895C246048896C24684889742470488BF9E8????????BE42", 0x2FFAB50 };
 static const ShopPattern SHOP_NPC_FIND = { "4057B880310000E8????????482BE048C7442428FEFFFFFF48899C24983100004889AC24A03100004889B424A8310000", 0x3F56D60 };
 static const ShopPattern SHOP_READ8 = { "488B15????????0FB60248FFC28801B901000000488915????????E9", 0x5097F00 };
+static const ShopPattern SHOP_NUMBER = { "40534883EC208B01488BD9448BC8440FB7D0488B05????????49C1E9104E8B4CC838478B9C911C210000410FB7C3448BC841C1E110440BC844330A418BC1458908C1E810664103C1664133C341C1EB1066443BD8", 0x508F350 };
 static const uint8_t NOTICE_HEAD[15] = { 0x40,0x55,0x48,0x8D,0xAC,0x24,0x00,0xE7,0xFF,0xFF,0xB8,0x00,0x1A,0x00,0x00 };
 static const uint8_t TABLE_HEAD[13] = { 0x48,0x83,0xEC,0x38,0x48,0xC7,0x44,0x24,0x20,0xFE,0xFF,0xFF,0xFF };
 static const char TABLE_USER[] = "40534883EC20488BD9E8????????488BCBE8????????488BCB4883C4205BE9";
@@ -132,8 +134,9 @@ static bool shop_locate(void) {
     if (!(grid = shop_unique(SHOP_GRID, "grid")) || !(window = shop_unique(SHOP_WINDOW, "window")) || !(g_shop.confirm = shop_unique(SHOP_CONFIRM, "confirm"))
         || !(g_shop.sender = shop_unique(SHOP_SENDER, "sender")) || !(use = shop_unique(SHOP_USE, "item use"))
         || !(read = shop_unique(SHOP_READ8, "reader"))) return false;
-    uint8_t* create = shop_unique(SHOP_CREATE, "create"), *refresh = shop_unique(SHOP_REFRESH, "refresh"), *npc = shop_unique(SHOP_NPC_FIND, "npc");
-    if (!create || !refresh || !npc) return false;
+    uint8_t* create = shop_unique(SHOP_CREATE, "create"), *refresh = shop_unique(SHOP_REFRESH, "refresh"), *npc = shop_unique(SHOP_NPC_FIND, "npc"), *number = shop_unique(SHOP_NUMBER, "number");
+    if (!create || !refresh || !npc || !number) return false;
+    g_shop.keys = (uint8_t**)shop_rip(number + 0x12, 3);
     g_shop.grid = grid;
     *(uint8_t**)&g_shop.fill = shop_call(grid + 0x57); *(uint8_t**)&g_shop.push = shop_call(grid + 0x12A);
     *(uint8_t**)&g_shop.open = shop_call(window + 0x249); *(uint8_t**)&g_shop.find = shop_call(g_shop.confirm + 0xD3);
@@ -171,12 +174,20 @@ static uint8_t* shop_create(uint32_t id) {
         return object;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return nullptr; }
 }
+// 重量是混淆存的：对象里放“表项编号 + 密文”，密钥和校验在表里，每个对象各用一项。
+static uint32_t* shop_weight_key(uint8_t* info) {
+    uint32_t at = *(uint32_t*)(info + 0xEC);
+    return *(uint32_t**)(*g_shop.keys + (at >> 16) * 8 + 0x38) + (at & 0xFFFF) + 0x211C / 4;
+}
+static bool shop_gear(const uint8_t* object) { return *(const uint32_t*)(object + 8) == 2; }
 static ShopItem* shop_item(uint32_t id) {
     for (ShopItem* item : g_shop_items) if (item->id == id && !item->used) { item->used = true; return item; }
     uint8_t* object = shop_create(id);
     if (!object) return nullptr;
     ShopItem* item = new ShopItem{};
     item->id = id; item->object = object; item->own_name = *(wchar_t**)(object + 0x38); item->used = true;
+    item->weight = *(uint32_t*)(object + 0x10 + 0xF0); item->weight_key = *shop_weight_key(object + 0x10);
+    if (shop_gear(object)) item->level = *(uint32_t*)(object + 0x948 + 0x5AC);
     g_shop_items.push_back(item);
     return item;
 }
@@ -185,6 +196,10 @@ static void shop_dress(ShopRow& row) { // 物品资料从对象 +0x10 开始
     *(uint32_t*)(info + 0x9C) = row.gold;
     for (int other : { 0xA0, 0xA8, 0xB0, 0x39C, 0x3A4, 0x3A8 }) *(uint32_t*)(info + other) = 0; // 其它货币
     *(int32_t*)(info + 0x124) = -1; *(uint32_t*)(info + 0x128) = 0;                              // 决斗段位限制
+    // 回收和管理格里的物品不会进背包，原版的负重和等级限制不该拦。密文和密钥都是 0 就是重量 0。
+    bool shown = row.manage || row.key >> 31;
+    *(uint32_t*)(info + 0xF0) = shown ? 0 : item->weight; *shop_weight_key(info) = shown ? 0 : item->weight_key;
+    if (shop_gear(item->object)) *(uint32_t*)(item->object + 0x948 + 0x5AC) = shown ? 0 : item->level;
     item->cost = { row.material, row.material_count };
     ShopVec* material = (ShopVec*)(info + 0x348); // 只读的一小段，指到我们自己的内存
     material->begin = (void**)&item->cost; material->end = material->cap = (void**)(&item->cost + (row.material_count ? 1 : 0));
@@ -216,9 +231,11 @@ static void shop_title(const wchar_t* title) {
 }
 static LONG shop_show(bool open) {
     __try {
-        if (shop_active()) { g_shop.refresh(g_shop.find(*g_shop.ui, g_shop.window)); return 1; }
-        if (!open) return 1; // 玩家已经关掉，不再弹出来
-        if (g_shop.is_open(*g_shop.ui, g_shop.window)) g_shop.close(*g_shop.ui, g_shop.window, -1); // 正开着别的商店
+        if (!open) { // 只换内容；玩家已经关掉就不再弹出来
+            if (shop_active()) g_shop.refresh(g_shop.find(*g_shop.ui, g_shop.window));
+            return 1;
+        }
+        if (g_shop.is_open(*g_shop.ui, g_shop.window)) g_shop.close(*g_shop.ui, g_shop.window, -1); // 正开着别的商店，或者在商店和回收之间切换，重开才会换标题
         static uint32_t arg[2];
         arg[0] = SHOP_FILE; arg[1] = 2;
         g_shop.open(*g_shop.ui, g_shop.window, arg, 0);
@@ -347,19 +364,19 @@ static bool shop_attach(void) {
     log_line("shop window attached");
     return true;
 }
-static LONG shop_request(void) {
+static LONG shop_request(LONG page) { // 1 商店 2 回收
     __try {
         void* m = g_link.manager();
         if (!m || g_link.begin(m, LINK_OPCODE) != 1) return 2;
-        g_link.u32(m, SHOP_OPEN); g_link.u32(m, 0);
+        g_link.u32(m, SHOP_OPEN); g_link.u32(m, (uint32_t)page - 1);
         g_link.send();
         return 1;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return 3; }
 }
 static void shop_game_tick(void) {
     if (g_shop.state <= 0 || GetCurrentThreadId() != g_game_thread) return;
-    if (InterlockedExchange(&g_shop_req, 0)) {
-        LONG r = shop_attach() ? shop_request() : 3;
+    if (LONG page = InterlockedExchange(&g_shop_req, 0)) {
+        LONG r = shop_attach() ? shop_request(page) : 3;
         if (r == 1) g_shop_opening = true; else InterlockedExchange(&g_shop_result, r);
         log_line("shop open request result=%ld", r);
     }

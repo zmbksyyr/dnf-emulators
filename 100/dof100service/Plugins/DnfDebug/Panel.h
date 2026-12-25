@@ -224,11 +224,11 @@ static bool shortcut_call(const char* request, std::string& reply) {
     CloseHandle(pipe);
     return reply.find('\n') != std::string::npos;
 }
-static void open_shop(void) {
+static void open_shop(LONG page) { // 1 商店 2 回收
     if (!shop_locate()) { show_tip(L"这个客户端版本不支持自循环商店，已停用。", true); return; }
     if (!ensure_tick_hook()) { show_tip(L"没有找到游戏窗口。", true); return; }
     InterlockedExchange(&g_shop_result, 0);
-    InterlockedExchange(&g_shop_req, 1);
+    InterlockedExchange(&g_shop_req, page);
     if (!InterlockedExchange(&g_tick_pending, 1)) PostMessageW(g_game_hwnd, g_tick_msg, 0, 0);
     for (int i = 0; i < 150 && !g_shop_result; ++i) Sleep(20);
     LONG r = g_shop_result;
@@ -239,7 +239,7 @@ static void open_shop(void) {
 static DWORD WINAPI shortcut_worker(void*) {
     while (!g_stop) {
         WaitForSingleObject(g_sc_event, INFINITE);
-        if (InterlockedExchange(&g_shop_open, 0)) open_shop();
+        if (LONG page = InterlockedExchange(&g_shop_open, 0)) open_shop(page);
         int a = g_sc_action; if (a < 0) continue;
         char request[48];
         int mask = a == A_SELL ? (int)g_mask_sell : a == A_DISJOINT ? (int)g_mask_disjoint : 0;
@@ -277,14 +277,20 @@ static const wchar_t* const notes[8] = { nullptr, L"血量直接归零，适合�
     L"怪物打不到你", L"攻速/施放/移动，倍率见下", L"冷却、MP等限制都跳过", L"力量/智力/体力/精神" };
 enum Page { P_DEBUG = 1, P_KEYS, P_SELL, P_DISJOINT, P_RAPID };
 enum Id { NONE, CLOSE, TAB = 10, FEATURE = 20, STEP = 40, KEYCELL = 60, KEYSW = 80, GRADE = 100, ALL = 110, CLEAR, RESET,
-    RAPID_OPEN = 170, SHOP = 180 };
+    RAPID_OPEN = 170 };
 static const int FIRST = ASSIST ? P_KEYS : P_DEBUG, LAST = ASSIST ? P_RAPID : P_KEYS;
 static int page = FIRST, hot, pressed, dpi = 96;
 static HFONT f_text, f_key;
 static std::wstring note; static COLORREF note_color = MUTED;
 static uint64_t last_state = ~0ull;
 static bool opened; // 用户是否打开了面板；切出游戏时只是暂时藏起来
-static HWND g_btn; static int btn_x = ASSIST ? 10 : 66, btn_y = 10, btn_state; // 左上角按钮，位置按 600 线高的游戏画面算
+// 左上角按钮，各自能拖动，位置按 600 线高的游戏画面算。state：1 悬停 2 按下 4 已拖动
+struct FloatButton { const wchar_t *text, *key; int x, y, shop; HWND h; int state; };
+static FloatButton g_buttons[] = { { APP_NAME, L"Button", ASSIST ? 10 : 66, 10, 0 },
+#ifdef DNF_ASSIST
+    { L"商店", L"Shop", 0, 0, 1 }, { L"回收", L"Recycle", 0, 0, 2 }, // 没拖动过就排在“内辅”下面
+#endif
+};
 static RECT game_at; // 游戏画面在屏幕上的位置
 
 static int px(int n) { return MulDiv(n, dpi, 96); }
@@ -302,13 +308,12 @@ static RECT area(int id) {
     if (id == CLEAR) return box(324, 56, 64, 24);
     if (id == RESET) return box(292, 420, 96, 24);
     if (id == RAPID_OPEN) return box(130, 196, 140, 30);
-    if (id == SHOP) return box(122, 330, 156, 28);
     return {};
 }
 template <class F> static void each_control(F f) {
     f(CLOSE); for (int i = FIRST; i <= LAST; ++i) f(TAB + i);
     if (page == P_DEBUG) { for (int i = 1; i <= 7; ++i) f(FEATURE + i); for (int i = 0; i < 8; ++i) f(STEP + i); }
-    else if (page == P_KEYS) { for (int i = 0; i < A_COUNT; ++i) if (has_action(i)) { f(KEYCELL + i); if (i != A_PANEL) f(KEYSW + i); } f(RESET); if (ASSIST) f(SHOP); }
+    else if (page == P_KEYS) { for (int i = 0; i < A_COUNT; ++i) if (has_action(i)) { f(KEYCELL + i); if (i != A_PANEL) f(KEYSW + i); } f(RESET); }
     else if (page == P_RAPID) { f(RAPID_OPEN); }
     else { for (int i = 0; i < 8; ++i) f(GRADE + i); f(ALL); f(CLEAR); }
 }
@@ -420,7 +425,6 @@ static void paint(HDC dc) {
         art(dc, on ? 31 : h ? 30 : 29, area(TAB + i), { 5, 5, 5, 3 }, on ? RGB(90, 72, 36) : RGB(40, 40, 42)); text(dc, area(TAB + i), tabs[i - 1], on ? GOLD : h ? INK : MUTED, DT_CENTER);
     }
     if (page == P_DEBUG) draw_debug(dc); else if (page == P_KEYS) draw_keys(dc); else if (page == P_RAPID) draw_rapid(dc); else draw_quality(dc);
-    if (page == P_KEYS && ASSIST) button(dc, SHOP, L"打开自循环商店");
     if (page == P_KEYS) button(dc, RESET, L"恢复默认键位");
     else if (page != P_RAPID) text(dc, box(270, 422, 116, 20), std::wstring(read_player() ? L"角色已就绪 " : L"等待进入角色 ") + DNFDEBUG_VERSION_W, DIM, DT_RIGHT);
     Hotkey k; AcquireSRWLockShared(&g_keys_lock); k = g_keys[A_PANEL]; ReleaseSRWLockShared(&g_keys_lock);
@@ -468,7 +472,7 @@ static void follow(bool live) {
     RECT c{}; POINT o{}; HWND game = live ? game_window() : nullptr;
     if (!game || IsIconic(game) || !GetClientRect(game, &c) || c.bottom < 200) live = false;
     if (!live) {
-        if (IsWindowVisible(g_btn)) ShowWindow(g_btn, SW_HIDE);
+        for (FloatButton& b : g_buttons) if (IsWindowVisible(b.h)) ShowWindow(b.h, SW_HIDE);
         if (IsWindowVisible(g_gui_hwnd)) ShowWindow(g_gui_hwnd, SW_HIDE);
         if (g_tip_hwnd && IsWindowVisible(g_tip_hwnd)) ShowWindow(g_tip_hwnd, SW_HIDE);
         rapid_aux_follow(false, nullptr, c, o);
@@ -483,47 +487,51 @@ static void follow(bool live) {
     game_at = now;
     rapid_aux_follow(true, game, c, o);
     if (opened && !IsWindowVisible(g_gui_hwnd)) SetWindowPos(g_gui_hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
-    if (btn_state & 2) return; // 正在拖动按钮
-    if (moved || !IsWindowVisible(g_btn)) {
+    for (FloatButton& b : g_buttons) {
+        if (b.state & 2 || !(moved || !IsWindowVisible(b.h))) continue; // 正在拖动的不动
         int d = c.bottom * 96 / 600, w = MulDiv(52, d, 96), h = MulDiv(24, d, 96);
-        int x = max(0, min(MulDiv(btn_x, d, 96), (int)c.right - w)), y = max(0, min(MulDiv(btn_y, d, 96), (int)c.bottom - h));
-        SetWindowPos(g_btn, HWND_TOPMOST, o.x + x, o.y + y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        int x = max(0, min(MulDiv(b.x, d, 96), (int)c.right - w)), y = max(0, min(MulDiv(b.y, d, 96), (int)c.bottom - h));
+        SetWindowPos(b.h, HWND_TOPMOST, o.x + x, o.y + y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
     }
 }
-static LRESULT CALLBACK button_proc(HWND h, UINT m, WPARAM w, LPARAM l) { // btn_state: 1 悬停 2 按下 4 已拖动
+static LRESULT CALLBACK button_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     static POINT grab;
+    FloatButton* b = (FloatButton*)GetWindowLongPtrW(h, GWLP_USERDATA);
+    if (!b) return DefWindowProcW(h, m, w, l);
     switch (m) {
     case WM_ERASEBKGND: return 1;
     case WM_MOUSEACTIVATE: return MA_NOACTIVATE;
     case WM_PAINT: {
         PAINTSTRUCT ps; HDC dc = BeginPaint(h, &ps); RECT r; GetClientRect(h, &r); int d = max(48, (int)r.bottom * 96 / 24);
         fill(dc, r, BODY);
-        if (!skin::draw(dc, btn_state & 2 ? 14 : btn_state & 1 ? 13 : 12, r, { 5, 5, 5, 5 }, d)) fill(dc, r, RGB(12, 44, 84));
+        if (!skin::draw(dc, b->state & 2 ? 14 : b->state & 1 ? 13 : 12, r, { 5, 5, 5, 5 }, d)) fill(dc, r, RGB(12, 44, 84));
         HFONT f = CreateFontW(-MulDiv(12, d, 96), 0, 0, 0, FW_NORMAL, 0, 0, 0, GB2312_CHARSET, 0, 0, d == 96 ? NONANTIALIASED_QUALITY : CLEARTYPE_QUALITY, DEFAULT_PITCH, L"SimSun");
-        HGDIOBJ old = SelectObject(dc, f); SetBkMode(dc, TRANSPARENT); SetTextColor(dc, btn_state & 1 ? INK : GOLD);
-        DrawTextW(dc, APP_NAME, 2, &r, DT_CENTER | DT_VCENTER | DT_SINGLELINE); SelectObject(dc, old); DeleteObject(f); EndPaint(h, &ps); return 0;
+        HGDIOBJ old = SelectObject(dc, f); SetBkMode(dc, TRANSPARENT); SetTextColor(dc, b->state & 1 ? INK : GOLD);
+        DrawTextW(dc, b->text, 2, &r, DT_CENTER | DT_VCENTER | DT_SINGLELINE); SelectObject(dc, old); DeleteObject(f); EndPaint(h, &ps); return 0;
     }
-    case WM_LBUTTONDOWN: btn_state = 3; GetCursorPos(&grab); SetCapture(h); InvalidateRect(h, nullptr, FALSE); return 0;
+    case WM_LBUTTONDOWN: b->state = 3; GetCursorPos(&grab); SetCapture(h); InvalidateRect(h, nullptr, FALSE); return 0;
     case WM_MOUSEMOVE: {
-        if (!(btn_state & 1)) { btn_state |= 1; TRACKMOUSEEVENT t{ sizeof(t), TME_LEAVE, h, 0 }; TrackMouseEvent(&t); InvalidateRect(h, nullptr, FALSE); }
-        if (!(btn_state & 2)) return 0;
+        if (!(b->state & 1)) { b->state |= 1; TRACKMOUSEEVENT t{ sizeof(t), TME_LEAVE, h, 0 }; TrackMouseEvent(&t); InvalidateRect(h, nullptr, FALSE); }
+        if (!(b->state & 2)) return 0;
         POINT p; GetCursorPos(&p);
-        if (!(btn_state & 4) && abs(p.x - grab.x) < 5 && abs(p.y - grab.y) < 5) return 0;
-        btn_state |= 4; RECT r; GetWindowRect(h, &r);
+        if (!(b->state & 4) && abs(p.x - grab.x) < 5 && abs(p.y - grab.y) < 5) return 0;
+        b->state |= 4; RECT r; GetWindowRect(h, &r);
         int x = max(game_at.left, min(r.left + p.x - grab.x, game_at.right - (r.right - r.left))), y = max(game_at.top, min(r.top + p.y - grab.y, game_at.bottom - (r.bottom - r.top)));
         SetWindowPos(h, nullptr, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE); grab = p; return 0;
     }
     case WM_LBUTTONUP: {
-        int was = btn_state; btn_state &= 1; ReleaseCapture(); InvalidateRect(h, nullptr, FALSE);
+        int was = b->state; b->state &= 1; ReleaseCapture(); InvalidateRect(h, nullptr, FALSE);
         if (was & 4) {
             RECT r; GetWindowRect(h, &r); int d = max(1L, (game_at.bottom - game_at.top) * 96 / 600);
-            btn_x = MulDiv(r.left - game_at.left, 96, d); btn_y = MulDiv(r.top - game_at.top, 96, d);
-            ini_write(L"Panel", L"ButtonX", std::to_wstring(btn_x)); ini_write(L"Panel", L"ButtonY", std::to_wstring(btn_y));
-        } else if (was & 2) open_panel(0);
+            b->x = MulDiv(r.left - game_at.left, 96, d); b->y = MulDiv(r.top - game_at.top, 96, d);
+            ini_write(L"Panel", (std::wstring(b->key) + L"X").c_str(), std::to_wstring(b->x)); ini_write(L"Panel", (std::wstring(b->key) + L"Y").c_str(), std::to_wstring(b->y));
+        } else if (!(was & 2)) return 0;
+        else if (b->shop) { InterlockedExchange(&g_shop_open, b->shop); SetEvent(g_sc_event); }
+        else open_panel(0);
         return 0;
     }
-    case WM_CAPTURECHANGED: btn_state &= 1; return 0;
-    case WM_MOUSELEAVE: btn_state &= ~1; InvalidateRect(h, nullptr, FALSE); return 0;
+    case WM_CAPTURECHANGED: b->state &= 1; return 0;
+    case WM_MOUSELEAVE: b->state &= ~1; InvalidateRect(h, nullptr, FALSE); return 0;
     }
     return DefWindowProcW(h, m, w, l);
 }
@@ -562,7 +570,6 @@ static void click(int id) {
         say(save_hotkey(i, k) ? L"已保存。" : L"保存失败，请检查 dnfdebug.ini 是否只读。", GOOD); return;
     }
     if (id == RAPID_OPEN) { close_panel(); open_rapid_window(); return; }
-    if (id == SHOP) { InterlockedExchange(&g_shop_open, 1); SetEvent(g_sc_event); close_panel(); return; }
     if (id >= GRADE && id < GRADE + 8) { set_mask((int)(page == P_DISJOINT ? g_mask_disjoint : g_mask_sell) ^ (1 << grades[id - GRADE].bit)); return; }
     if (id == ALL) set_mask(255); else if (id == CLEAR) set_mask(0);
     else if (id == RESET) { stop_recording(); bool ok = true; for (int i = 0; i < A_COUNT; ++i) if (has_action(i)) ok &= save_hotkey(i, g_actions[i].def); say(ok ? L"已恢复默认键位。" : L"保存失败，请检查 dnfdebug.ini 是否只读。", ok ? GOOD : AMBER); }
@@ -621,8 +628,13 @@ static DWORD WINAPI gui_worker(void*) {
     HWND h = CreateWindowExW(ex, wc.lpszClassName, APP_NAME, WS_POPUP, 0, 0, ui::W, ui::H, g_ui_owner, nullptr, wc.hInstance, nullptr);
     if (!h) { log_line("panel CreateWindow failed err=%lu", (unsigned long)GetLastError()); return 0; }
     WNDCLASSW bc{}; bc.lpfnWndProc = ui::button_proc; bc.hInstance = wc.hInstance; bc.hCursor = wc.hCursor; bc.lpszClassName = L"DnfAssistButton"; RegisterClassW(&bc);
-    ui::btn_x = GetPrivateProfileIntW(L"Panel", L"ButtonX", ui::btn_x, g_ini_path); ui::btn_y = GetPrivateProfileIntW(L"Panel", L"ButtonY", 10, g_ini_path);
-    ui::g_btn = CreateWindowExW(ex, bc.lpszClassName, APP_NAME L"按钮", WS_POPUP, 0, 0, 1, 1, g_ui_owner, nullptr, bc.hInstance, nullptr);
+    for (ui::FloatButton& b : ui::g_buttons) {
+        const ui::FloatButton& top = ui::g_buttons[0]; int below = (int)(&b - &top) * 28;
+        b.x = GetPrivateProfileIntW(L"Panel", (std::wstring(b.key) + L"X").c_str(), below ? top.x : b.x, g_ini_path);
+        b.y = GetPrivateProfileIntW(L"Panel", (std::wstring(b.key) + L"Y").c_str(), below ? top.y + below : b.y, g_ini_path);
+        b.h = CreateWindowExW(ex, bc.lpszClassName, b.text, WS_POPUP, 0, 0, 1, 1, g_ui_owner, nullptr, bc.hInstance, nullptr);
+        SetWindowLongPtrW(b.h, GWLP_USERDATA, (LONG_PTR)&b);
+    }
     g_gui_hwnd = h; SetTimer(h, 2, 100, nullptr);
     if (ASSIST) rapid_install_helper();
     if (ASSIST) ui::init_rapid_windows(wc.hInstance, g_ui_owner);
