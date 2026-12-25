@@ -321,12 +321,13 @@ public sealed partial class LocalPartyDungeonCoordinator(LocalPartyWorld world,I
                 {
                     plans.Clear();
                     var alignedEnter=inheritedEnter with {Difficulty=minPartyDifficulty};
+                    var alignedIdentity=fixedIdentity! with {PartyDifficultyResolved=true};
                     foreach(var participant in participants)
                     {
                         var capture=new LocalPartyDungeonPlanningStore(assetsStore,guildStore);
                         var executor=new LocalDungeonExecutor(entryStore,towns,catalog,new FoundationExecutor(),capture,quests,
                             clientDelegatedCombat:previous?.Run.Gate==LocalOperationHopeAdmission.Gate&&guildEventPlannerFactory is not null,
-                            luck:preparedLuck,planningIdentity:fixedIdentity,
+                            luck:preparedLuck,planningIdentity:alignedIdentity,
                             guildStore:guildStore is null?null:capture,guildCatalog:guildCatalog,client110Fame:client110Fame);
                         CommandEffect effect;
                         try {effect=await executor.ExecuteAsync(alignedEnter,new(participant.Member.Identity.Session.Id,participant.Snapshot),token);}

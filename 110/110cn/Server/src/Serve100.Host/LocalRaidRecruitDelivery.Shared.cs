@@ -636,6 +636,14 @@ public sealed partial class LocalRaidRecruitDelivery
                     await SendAsync(identity,opcode,body,0,Guard,token);
                     target.SentSettlementFrames++;
                 }
+                if(client110 && _weeklyMissions is not null && completion is { RaidType: 6, Mode: LocalRaidMode.Hard }
+                    && stage == runtime!.Reservation.Program.Stages.Max(row => row.WireIndex)
+                    && account.Selected is { } selected && completion.Members.Any(m => m.Member.Uid == selected.Id && m.Eligible)
+                    && await _weeklyMissions.ReadClient110ChnWeeklyMissionAsync(account,token) is { } weekly
+                    && weekly.WeeklyCycleId == Client110ChnWeeklyMissionRules.ComputeWeeklyCycleId(completion.CompletedAt)
+                    && weekly.FindCharacter(selected.Id) is not null)
+                    await SendAsync(identity,Client110ChnWeeklyMissionPackets.NoticeOpcode,
+                        Client110ChnWeeklyMissionModule.BuildNotice1956(weekly,selected.Id),0,Guard,token);
                 target.DeliveredSettledPhases.Add(stage);
                 target.PendingSettlementPhase=null;
             }

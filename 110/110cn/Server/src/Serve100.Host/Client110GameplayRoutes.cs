@@ -1,6 +1,7 @@
 ﻿using Microsoft.Extensions.DependencyInjection;
 using Serve100.Game;
 using Serve100.Infrastructure.Resources;
+using Serve100.Infrastructure.Storage;
 using Serve100.Protocol;
 
 namespace Serve100.Host;
@@ -114,6 +115,10 @@ internal static class Client110GameplayRoutes
         var nightmareCloisterCatalog110 = services.GetService<Client110NightmareCloisterSupport>()?.Catalog;
         var nightmareCloisterRuns110 = services.GetService<Client110NightmareCloisterRunRegistry>();
         var chnWeeklyMissionCatalog110 = services.GetService<Client110ChnWeeklyMissionSupport>()?.Catalog;
+        var activeEvents = festival110.GetActiveEventIds();
+        services.GetService<MySqlStateStore>()?.BindClient110PartyEvents(
+            activeEvents.Contains(Client110AttendanceEventPackets.WeeklyAttendanceEventId) ? attendanceCatalog110 : null,
+            activeEvents.Contains(Client110GrowthSupportPackets.SongOfBladeEventId) ? growthSupportCatalog110 : null);
         var festivalCommands = Client110FestivalItemsModule.BuildCommandHandlers(
             festival110, collectBoxes110, clock110, battlePass110, commerce110, quests110, unlockSpecialChannelQuests110,
             experienceItems: pvf110,
@@ -310,6 +315,7 @@ internal static class Client110GameplayRoutes
                 prepareItems: pvf110 is null ? null : ids => _ = pvf110.Prepare(ids),
                 extraOpenEventIds: festival110?.GetActiveEventIds(),
                 parties: parties110,
+                partyDungeons: services.GetService<LocalPartyDungeonCoordinator>(),
                 preBakalStartCountdownMs: 6000,
                 battlePass: battlePass110,
                 onContentCleared: onGrowthContentCleared110, dumplings: restaurantStore),

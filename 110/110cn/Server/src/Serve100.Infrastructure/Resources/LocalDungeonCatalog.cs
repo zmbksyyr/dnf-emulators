@@ -315,7 +315,17 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
             throw new InvalidDataException("Quest maze selection has no current server-qualified quest");
         var candidates=(questHint==0?eligibleQuests:eligibleQuests.Prepend((ushort)questHint)).Distinct();
         foreach(ushort quest in candidates)
-        {var branch=rows.FirstOrDefault(d=>d.QuestConnections.Contains(quest));if(branch is not null)return character.Level>=branch.MinimumLevel?branch:null;}
+        {
+            var branch=rows.FirstOrDefault(d=>d.QuestConnections.Contains(quest));
+            if(branch is null)continue;
+            // A stale selector or hint alone must not open an adventure branch.
+            if(id==3 && quest is 7939 or 7940 &&
+                (!character.Gameplay.Quests.Active.ContainsKey(quest)
+                 || character.Gameplay.Quests.Cleared.GetValueOrDefault(quest)!=0
+                 || quests is not null && (quests.Get(quest) is not {} current
+                     || !LocalQuestsRules.IsCurrentDungeonCandidate(character,current,quests))))continue;
+            return character.Level>=branch.MinimumLevel?branch:null;
+        }
         return Get(gate,id,character.Level);
     }
     private bool PassAllowed(Snapshot snapshot,uint id,LocalCharacter character)=>snapshot.PassOrdinary.TryGetValue(id,out var ordinary)

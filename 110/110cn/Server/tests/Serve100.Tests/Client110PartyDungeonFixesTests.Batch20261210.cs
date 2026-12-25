@@ -247,6 +247,9 @@ internal static partial class Client110PartyDungeonFixesTests
                 var beforeAssets = store.Accounts[players[idx].Account.Account].Assets;
                 var nextAssets = LocalAssetMutations.PlanGrant(players[idx].Account, beforeAssets,
                     new LocalAssetGrant(enhancedTemplate, 5, new LocalItemAttributes(0, 0)));
+                nextAssets = LocalItemRules.WithItems(nextAssets, LocalItemRules.All(nextAssets)
+                    .Select(item => item.InstanceId == Guid.Empty ? item with { InstanceId = Guid.NewGuid() } : item))
+                    with { Revision = beforeAssets.Revision + 1 };
                 var nextAcc = LocalAssetsRules.ProposedGameplayAccount(players[idx].Account, beforeAssets, ch, nextAssets);
                 store.Accounts[nextAcc.Account] = new(nextAcc, nextAssets);
                 await players[idx].Publish(nextAcc, nextAssets);
@@ -281,7 +284,9 @@ internal static partial class Client110PartyDungeonFixesTests
                 new ushort[] { 12, 13, 14, 15, 16, 35, 36, 39, 42, 45, 46, 72, 117, 120, 143 }
                     .Select(op => new KeyValuePair<RouteKey, IFrameHandler>(new(TransportKind.Game, PacketDirection.ClientToServer, 1, op), innerPass)),
                 clock: () => new DateTimeOffset(2026, 12, 10, 12, 0, 0, TimeSpan.Zero),
-                parties: world).ToDictionary(r => r.Key, r => r.Value);
+                parties: world, partyDungeons: new LocalPartyDungeonCoordinator(world, store, store, store,
+                    new LocalPartyDungeonCoordinatorTests.Towns(), new LocalPartyDungeonCoordinatorTests.DungeonCatalog()))
+                .ToDictionary(r => r.Key, r => r.Value);
 
             // 1) 队伍 A 队长 p0 发起机械七战神 Start (C1986, 消耗强化券) -> 再发起 2 人 C1991 投票 (p0 已赞成，p1 未投)
             await advRoutes[new(TransportKind.Game, PacketDirection.ClientToServer, 1, 1986)]

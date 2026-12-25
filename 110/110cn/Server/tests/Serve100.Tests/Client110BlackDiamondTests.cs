@@ -358,8 +358,11 @@ internal static class Client110BlackDiamondTests
 
     private static Task CandidatePvfCatalogAndCashPurchaseAsync()
     {
-        string candidatePvf = Path.GetFullPath(Path.Combine(Program.Root, "..", "artifacts", "PvfPatch-20261209-BlackDiamond", "Script.pvf"));
-        string profile = @"C:\Games\110CN\analysis-20261123\startup-recovery\resource-material-scan-20261123-192026\Client110Profile.json";
+        // The candidate is an explicit input. Do not silently test an unrelated default game archive.
+        string candidatePvf = Environment.GetEnvironmentVariable("DNF110_BLACK_DIAMOND_PVF_PATH")
+            ?? Path.GetFullPath(Path.Combine(Program.Root, "..", "artifacts", "PvfPatch-20261209-BlackDiamond", "Script.pvf"));
+        string profile = Environment.GetEnvironmentVariable("DNF110_PROFILE_PATH")
+            ?? Path.Combine(Program.Root, "Data", "Client110Profile.json");
         if (!File.Exists(candidatePvf) || !File.Exists(profile))
             throw new InvalidOperationException($"Missing black diamond candidate PVF or profile: {candidatePvf}");
 
