@@ -28,6 +28,7 @@ internal static class LocalCharacterRenameTests
         yield return("Character rename135 501 exact native bodies encoding and roster qualification",Wire);
         yield return("Character rename purchase and bag source proofs reject forged state and roll back",Grant);
         yield return("Character rename selector atomic rename global collision old-name reservation and reconnect",Complete);
+        yield return("Character rename lets import-prefixed names change without a card and keeps other names gated",Imported);
         yield return("Character rename owner replay exact purchase and bag rejection preserve unrelated goods",Owner);
         yield return("Character rename501 and135 native handlers commit before replies and survive send failure replay",Handler);
     }
@@ -138,6 +139,26 @@ internal static class LocalCharacterRenameTests
         await Check.ThrowsAsync<LocalEntryLeaseException>(async()=>await f.Store.IsLocalNameAvailableAsync(old,"Fresh",default));
         Check.True(!await f.Store.IsLocalNameAvailableAsync(f.Account,original.Name,default));
         f.Sql("UPDATE local_name_reservations SET expires_at=1");Check.True(await f.Store.IsLocalNameAvailableAsync(f.Account,original.Name,default));
+    }
+    private static async Task Imported()
+    {
+        foreach(string name in new[]{"1_12312312","65535_ab"})Check.True(LocalCharacterRenameRules.HasImportPrefix(name));
+        foreach(string name in new[]{"12312312","_ab","a1_b"})Check.True(!LocalCharacterRenameRules.HasImportPrefix(name));
+        var(f,_)=await Create("imported");long now=Now;await ToList(f);
+        string plain=f.Account.Characters[0].Name;
+        await Check.ThrowsAsync<InvalidDataException>(async()=>{using var writer=await f.Store.PrepareCharacterRenameAsync(f.Account,new(70,0,plain,"Fresh",1),now,default);});
+        f.Sql("UPDATE local_entry_characters SET name='1_12312312',name_key='1_12312312'");
+        f.Account=await f.Store.ReadLocalEntryAsync(f.Account.OwnerGuid,f.Account.Epoch,default);
+        // 旧存档带来的改名冷却不能挡住强制改名，也不能被它清掉。
+        var held=f.Account.Characters[0];
+        var cooling=f.Account with {Characters=[held with {Gameplay=held.Gameplay with {CharacterRename=new(0,0,now+1000,now-1000)}}]};
+        Check.Equal(now+1000,LocalCharacterRenameRules.State(LocalCharacterRenameRules.Complete(cooling,new(71,0,"1_12312312","Fresh",1),now)).NextAllowedAt);
+        await Check.ThrowsAsync<InvalidDataException>(async()=>{using var writer=await f.Store.PrepareCharacterRenameAsync(f.Account,new(71,0,"wrong","Fresh",1),now,default);});
+        using(var writer=await f.Store.PrepareCharacterRenameAsync(f.Account,new(71,0,"1_12312312","3212312",1),now,default))
+        {writer.Commit();f.Account=writer.Proposed;}
+        var renamed=f.Account.Characters[0];Check.Equal("3212312",renamed.Name);
+        Check.True(!LocalCharacterRenameRules.State(renamed).Pending);
+        await Check.ThrowsAsync<InvalidDataException>(async()=>{using var writer=await f.Store.PrepareCharacterRenameAsync(f.Account,new(72,0,"3212312","Again",1),now,default);});
     }
     private static async Task Owner()
     {

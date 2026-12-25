@@ -134,6 +134,13 @@ if($consoleWasRunning){
     Move-Item -LiteralPath $consoleExe -Destination ($consoleExe+'.old'+(Get-Date -Format 'HHmmss')) -Force
 }
 Copy-Item -LiteralPath (Join-Path $consoleStage 'DnfConsole.exe') -Destination $consoleExe -Force
+# 有的沙箱工具会给源码目录加“低完整性”标签，编译出的 exe 继承后以低权限运行：控制台一启动就崩、存档转换失败、游戏弹 TP 540。
+# 只在带这个标签时改：控制台要高级别（管理员运行时进程级别不会超过文件的级别），服务端普通级别即可。
+foreach($item in @(@($consoleExe,'H'),@($serverExe,'M'))){
+    if(!((& icacls $item[0]) -match 'Low Mandatory Level|S-1-16-4096')){ continue }
+    & icacls $item[0] /setintegritylevel $item[1] | Out-Null
+    if($LASTEXITCODE -ne 0){ Write-Warning "没能设置完整性级别：$($item[0])。如果打不开，请用管理员身份重新编译。" }
+}
 # 控制台「制作登录器」用的模板
 $template=Join-Path $dist 'Console\登录器模板'
 New-Item -ItemType Directory -Force -Path $template | Out-Null
