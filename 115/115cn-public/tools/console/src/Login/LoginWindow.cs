@@ -78,7 +78,7 @@ internal sealed class LoginWindow : Stage
     Session? _opening;
     int _slow;
 
-    public LoginWindow(string home, LoginPack? test = null) : base("DNF115 登录器")
+    public LoginWindow(string home, LoginPack? test = null) : base("DOF 115 台改登录器")
     {
         _home = home;
         _settingsPath = Path.Combine(home, "dnf115login.local.json");
@@ -100,14 +100,14 @@ internal sealed class LoginWindow : Stage
         _tick.Start();
     }
 
-    string Title => _pack is { Name.Length: > 0 } ? _pack.Name : "DNF115";
+    string Title => _pack is { Name.Length: > 0 } ? _pack.Name : "DOF 115 台改";
 
     void Save() { if (_pack == null) return; try { File.WriteAllBytes(_settingsPath, Json.Write(_s)); } catch (Exception e) { Say("保存设置失败：" + e.Message); } }
     void Say(string text) { lock (_log) { _log.Add(DateTime.Now.ToString("HH:mm:ss.fff ") + text); if (_log.Count > 5000) _log.RemoveRange(0, 1000); } }
 
     protected override void Compose()
     {
-        Label("DNF115", 36, 18, 300, 30, 18, bold: true);
+        Label("DOF 115 台改", 36, 18, 300, 30, 18, bold: true);
         if (_pack is { Gm: true } gm) Link("网页 GM", W - 220, 19, () => Process.Start(new ProcessStartInfo($"http://{gm.Server}:{gm.HttpPort}/gm") { UseShellExecute = true }), right: true, color: Ink.Gold);
         Link("导出诊断包", W - 194, 19, ExportDiagnostics);
         WindowButtons();
@@ -139,7 +139,7 @@ internal sealed class LoginWindow : Stage
                 CardSecond("登录其他账号", _busy ? null : () => { _error = ""; Go(Page.Login); });
                 break;
             default:
-                Card(Title, _games.Count > 0 ? "运行中 · " + string.Join("、", _games.Select(g => g.Account)) : _pack?.Subtitle ?? "115 级版本");
+                Card(Title, _games.Count > 0 ? "运行中 · " + string.Join("、", _games.Select(g => g.Account)) : _pack?.Subtitle ?? "DOF 115 台改");
                 if (_pack == null)
                 {
                     Para(_packError.Length > 0 ? _packError : "这个登录器里没有服务器信息，请向服主索取他制作的登录器。", InX, CardY + 146, InW, 16, 28, Ink.Text);
@@ -302,11 +302,11 @@ internal sealed class LoginWindow : Stage
             var info = new Dictionary<string, string>
             {
                 ["登录阶段"] = _page.ToString(), ["最后状态"] = _error.Length > 0 ? _error : _note, ["登录服务器"] = _pack == null ? "没有" : _pack.Server + ":" + _pack.HttpPort, ["账号"] = masked,
-                ["客户端目录"] = _home, ["DNF 进程"] = GameRun.Running() ? "运行中" : "未运行",
+                ["客户端目录"] = _home, ["客户端进程"] = GameRun.Running() ? "运行中" : "未运行",
             };
             string runtime; lock (_log) runtime = string.Join("\r\n", _log);
-            string path = Path.Combine(_home, $"DNF115登录器诊断包_{DateTime.Now:yyyyMMdd_HHmm}.zip");
-            DiagnosticsPack.Create(path, "DNF115 登录器", AppInfo.CurrentText, runtime, info,
+            string path = Path.Combine(_home, $"DOF115台改登录器诊断包_{DateTime.Now:yyyyMMdd_HHmm}.zip");
+            DiagnosticsPack.Create(path, "DOF 115 台改登录器", AppInfo.CurrentText, runtime, info,
                 Tail.Read(new[] { CrashLog.FilePath(_home) }), new[] { Value("password"), _s.SavedPassword, account }.Concat(_games.Select(g => g.Account)).ToArray());
             Process.Start("explorer.exe", $"/select,\"{path}\"");
             _note = "诊断包已导出，请发给服主"; Rebuild();

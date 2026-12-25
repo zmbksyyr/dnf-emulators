@@ -242,7 +242,7 @@ public sealed class Cn115SelectCharacterHandler : IGameMessageHandler
 				.ToArray();
 			if (array3.Length > 101)
 			{
-				throw new InvalidDataException("115CN selection supports at most 101 tutorial flags");
+				throw new InvalidDataException("DOF 115 台改 selection supports at most 101 tutorial flags");
 			}
 			byte[][] privileges = (from row in (_premiums?.SelectionPrivileges(accountId2) ?? Array.Empty<byte[]>()).Concat(BlackDiamond?.SelectionPrivileges(accountId2) ?? Array.Empty<byte[]>())
 				group row by row[0] into @group

@@ -15,7 +15,7 @@ public sealed class Cn115WisdomOptions
 		}
 	};
 
-	public string Source { get; set; } = "非官方本地智慧规则：史诗10%、神话0.05%互斥，已出史诗后按可调25%条件率选择有效祈愿，参照110US；池内权重取当前115CN PVF。2026-10-07用户确认每局智慧结晶碎片8～12个、时间引导石1～3个，数量等概率，逐件落地。";
+	public string Source { get; set; } = "非官方本地智慧规则：史诗10%、神话0.05%互斥，已出史诗后按可调25%条件率选择有效祈愿，参照110US；池内权重取当前DOF 115 台改 PVF。2026-10-07用户确认每局智慧结晶碎片8～12个、时间引导石1～3个，数量等概率，逐件落地。";
 
 	public string PreviewReservedHex { get; set; } = new string('0', 22);
 

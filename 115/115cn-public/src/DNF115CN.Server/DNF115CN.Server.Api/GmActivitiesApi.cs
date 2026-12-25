@@ -24,7 +24,7 @@ public static class GmActivitiesApi
 		}));
 		Cn115Activities Store()
 		{
-			return c.Activities ?? throw new InvalidOperationException("服务端未启用活动下发（需要 115CN 游戏协议与客户端 PVF）。");
+			return c.Activities ?? throw new InvalidOperationException("服务端未启用活动下发（需要 DOF 115 台改 游戏协议与客户端 PVF）。");
 		}
 	}
 }

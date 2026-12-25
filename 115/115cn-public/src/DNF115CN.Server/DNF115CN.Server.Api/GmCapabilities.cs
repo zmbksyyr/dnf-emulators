@@ -5,14 +5,14 @@ namespace DNF115CN.Server.Api;
 
 public static class GmCapabilities
 {
-	public const string NotImplementedReason = "115CN 服务端尚未实现该用例";
+	public const string NotImplementedReason = "DOF 115 台改 服务端尚未实现该用例";
 
 	public static readonly IReadOnlyList<GmCapability> All = new _003C_003Ez__ReadOnlyArray<GmCapability>(new GmCapability[46]
 	{
 		new GmCapability("account.list", "账号", "账号列表", "GET", "/accounts", Implemented: true, "只读"),
 		new GmCapability("account.cash", "账号", "点券充值", "POST", "/accounts/{id}/cash", Implemented: true, "复用带凭据的一次性入账用例，同一请求 ID 重发不会重复到账；**只充值，不提供任意覆写余额**"),
 		new GmCapability("account.material", "账号", "晶块 / 灵魂覆写", "POST", "/accounts/{id}/material", Implemented: true, "已确认 17 类共享余额的绝对赋值；写入前先归并背包里的遗留同类物品"),
-		new GmCapability("account.progress", "账号", "荣誉等级 / 能量胶囊", "POST", "/accounts/{id}/progress", Implemented: false, "115CN 未实现荣誉等级与能量胶囊系统"),
+		new GmCapability("account.progress", "账号", "荣誉等级 / 能量胶囊", "POST", "/accounts/{id}/progress", Implemented: false, "DOF 115 台改 未实现荣誉等级与能量胶囊系统"),
 		new GmCapability("account.cargo", "账号", "个人 / 账号金库", "GET", "/accounts/{id}/cargo", Implemented: true, "完整实例存取与重登恢复；GM容量、排序、转移和金币存取要求账号所有角色离线、GUID防重与版本校验"),
 		new GmCapability("storage.capacity", "仓库", "容量管理", "POST", "/accounts/{id}/cargo/capacity", Implemented: true, "管理赋值，非购买扩容；CN档位校验，缩容不丢物品，账号金币上限按当前PVF"),
 		new GmCapability("storage.move", "仓库", "仓库物品转移", "POST", "/accounts/{id}/cargo/move", Implemented: true, "复用游戏内C19事务、绑定与堆叠规则"),
@@ -22,10 +22,10 @@ public static class GmCapabilities
 		new GmCapability("character.rename", "角色", "角色改名", "POST", "/characters/{id}/name", Implemented: false, "存档只有创建期的重名校验，没有改名用例"),
 		new GmCapability("character.level", "角色", "等级 / 经验", "POST", "/characters/{id}/level", Implemented: true, "按同版本 character/exptable.tbl 换算成该等级的最低经验后绝对赋值；不发任何奖励"),
 		new GmCapability("character.growtype", "角色", "转职 / 觉醒", "POST", "/characters/{id}/growtype", Implemented: true, "按当前PVF分支/觉醒阶段与等级校验；实际变化时原子清理两页技能，重入按PVF初始化"),
-		new GmCapability("character.unlock", "角色", "解锁特殊装备槽", "POST", "/characters/{id}/unlock-special-slots", Implemented: true, "按115CN已确认的辅助装备、魔法石、耳环位标志解锁，保留其他位"),
-		new GmCapability("character.customization", "角色", "增加技能定制点", "POST", "/characters/{id}/add-customization", Implemented: true, "按115CN五槽上限与当前解锁等级校验，持久化且GUID防重"),
-		new GmCapability("character.expertjob", "角色", "副职业", "POST", "/characters/{id}/expertjob", Implemented: false, "115CN 未实现副职业"),
-		new GmCapability("character.sptp", "角色", "SP / 技能定制点", "POST", "/characters/{id}/add-sp", Implemented: true, "持久化额外SP与115CN技能定制点；GUID防重，定制点不是旧版本TP"),
+		new GmCapability("character.unlock", "角色", "解锁特殊装备槽", "POST", "/characters/{id}/unlock-special-slots", Implemented: true, "按DOF 115 台改已确认的辅助装备、魔法石、耳环位标志解锁，保留其他位"),
+		new GmCapability("character.customization", "角色", "增加技能定制点", "POST", "/characters/{id}/add-customization", Implemented: true, "按DOF 115 台改五槽上限与当前解锁等级校验，持久化且GUID防重"),
+		new GmCapability("character.expertjob", "角色", "副职业", "POST", "/characters/{id}/expertjob", Implemented: false, "DOF 115 台改 未实现副职业"),
+		new GmCapability("character.sptp", "角色", "SP / 技能定制点", "POST", "/characters/{id}/add-sp", Implemented: true, "持久化额外SP与DOF 115 台改技能定制点；GUID防重，定制点不是旧版本TP"),
 		new GmCapability("character.stats", "角色", "基础属性表", "GET", "/characters/{id}/stats", Implemented: true, "逐职业、分支、等级按当前PVF计算，不包含装备与被动加成"),
 		new GmCapability("inventory.view", "背包", "背包查看", "GET", "/characters/{id}/inventory", Implemented: true, "只读，含共享材料与金币"),
 		new GmCapability("inventory.delete", "背包", "单件删除", "POST", "/characters/{id}/inventory-delete", Implemented: true, "离线、完整存档版本校验、同事务删除实例和外观关系并保留操作凭据"),
@@ -52,9 +52,9 @@ public static class GmCapabilities
 		new GmCapability("quest.ready", "任务", "标记可交", "POST", "/characters/{id}/quests/{quest}/ready", Implemented: true, "清零目标计数，玩家回城正常交付即可拿到真实奖励"),
 		new GmCapability("quest.complete", "任务", "完成当前主线任务", "POST", "/characters/{id}/complete-quest", Implemented: true, "按PVF校验当前等级及以下的主线与真实前置、职业和冲突；仅完成标记，不发奖励"),
 		new GmCapability("quest.chain", "任务", "完成当前及低等级主线", "POST", "/characters/{id}/complete-main-quests", Implemented: true, "复用任务手册规划：重复扫描至不动点，不越过职业、前置或冲突，不发奖励"),
-		new GmCapability("titlebook.list", "成就", "称号簿", "GET", "/characters/{id}/titlebook", Implemented: false, "115CN 未实现称号簿"),
-		new GmCapability("achievement.list", "成就", "成就", "GET", "/characters/{id}/achievements", Implemented: false, "115CN 未实现成就"),
-		new GmCapability("wardrobe.lab", "时装", "试衣间与分层预览", "GET", "/wardrobe", Implemented: false, "图层命名已能从 [variation]+[layer variation] 推出（如 393 + cap_a → sm_cap39300a.img），但合成一个人物还缺：图层 z 序语义、_mask 与调色板规则、ANI 帧表、各职业基础体型图层。这些没有 115CN 依据，合出来极可能是错的，因此不做——宁可没有预览，也不给一张错的")
+		new GmCapability("titlebook.list", "成就", "称号簿", "GET", "/characters/{id}/titlebook", Implemented: false, "DOF 115 台改 未实现称号簿"),
+		new GmCapability("achievement.list", "成就", "成就", "GET", "/characters/{id}/achievements", Implemented: false, "DOF 115 台改 未实现成就"),
+		new GmCapability("wardrobe.lab", "时装", "试衣间与分层预览", "GET", "/wardrobe", Implemented: false, "图层命名已能从 [variation]+[layer variation] 推出（如 393 + cap_a → sm_cap39300a.img），但合成一个人物还缺：图层 z 序语义、_mask 与调色板规则、ANI 帧表、各职业基础体型图层。这些没有 DOF 115 台改 依据，合出来极可能是错的，因此不做——宁可没有预览，也不给一张错的")
 	});
 
 	public static IEnumerable<GmCapability> Unimplemented => All.Where((GmCapability c) => !c.Implemented);

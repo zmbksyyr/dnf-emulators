@@ -31,7 +31,7 @@ public class Program
 		Console.OutputEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
 		if (args.Contains("--help", StringComparer.OrdinalIgnoreCase) || args.Contains("-h", StringComparer.OrdinalIgnoreCase))
 		{
-			Console.WriteLine("用法: DNF115CN.Server --client-directory <115CN客户端目录> [--config <server.json>] [--check]");
+			Console.WriteLine("用法: DNF115CN.Server --client-directory <DOF 115 台改客户端目录> [--config <server.json>] [--check]");
 			Console.WriteLine("  --check   只做配置与环境预检，不监听端口");
 			Console.WriteLine("  --credit-cash <account> --amount <positive integer> --receipt <unique key>   Local-only credit with backup; no listeners");
 			Console.WriteLine("  --build-pvf-cache   预先建立当前客户端的 PVF 缓存（含物品索引），逐行输出进度；不监听端口、不碰存档");
@@ -116,7 +116,7 @@ public class Program
 				ServerLog log = composition.Log;
 				DateTimeOffset now = DateTimeOffset.Now;
 				log.Write(DNF115CN.Server.Diagnostics.LogLevel.Info, "BOOT", "配置 " + text);
-				log.Write(DNF115CN.Server.Diagnostics.LogLevel.Info, "PROFILE", $"client={config.ClientProfile} capture={log.Capture?.RunId ?? "disabled"}；协议布局仍是参考实现，待 115CN 实机请求验证");
+				log.Write(DNF115CN.Server.Diagnostics.LogLevel.Info, "PROFILE", $"client={config.ClientProfile} capture={log.Capture?.RunId ?? "disabled"}；协议布局仍是参考实现，待 DOF 115 台改 实机请求验证");
 				log.Write(DNF115CN.Server.Diagnostics.LogLevel.Info, "BOOT", $"bind={config.BindAddress} advertise={composition.AdvertiseAddress} channelPort={config.ChannelPort} httpPort={config.HttpPort}");
 				log.Write(DNF115CN.Server.Diagnostics.LogLevel.Info, "BOOT", $"频道密钥后缀={config.Channel.KeySuffix} 回包头={config.Channel.ReplyDialect} msg1布局={config.Channel.ListLayoutForMsg1} msg17布局={config.Channel.ListLayoutForMsg17} msg17回包号={config.Channel.AckMsgNoForMsg17} msg17补发脚本={config.Channel.SendScriptWithMsg17} batchRepliesPerRead={config.Channel.BatchRepliesPerRead} writeGapMs={config.Channel.WriteGapMs}");
 				if (config.Channel.ListLayoutForMsg17 == ChannelListLayout.Probe)

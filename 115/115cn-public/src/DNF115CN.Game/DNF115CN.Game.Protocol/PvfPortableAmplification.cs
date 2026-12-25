@@ -26,7 +26,7 @@ public sealed class PvfPortableAmplification
 		int num2 = Array.FindIndex(array, (JsonElement t) => t[0].GetInt32() == 3 && t[1].GetString() == "[/table]");
 		if (num < 0 || num2 <= num + 2 || array[num + 1][1].GetString() != "amplify" || (num2 - num - 2) % 24 != 0)
 		{
-			throw new InvalidDataException("Unsupported 115CN amplification table shape");
+			throw new InvalidDataException("Unsupported DOF 115 台改 amplification table shape");
 		}
 		steps = new Step[(num2 - num - 2) / 24];
 		for (int num3 = 0; num3 < steps.Length; num3++)

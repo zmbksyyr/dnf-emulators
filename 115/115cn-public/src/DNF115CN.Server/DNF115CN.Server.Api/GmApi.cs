@@ -277,7 +277,7 @@ public static class GmApi
 				Key = entry.Key,
 				Label = entry.Label,
 				implemented = false,
-				error = "115CN 服务端尚未实现该用例：" + entry.Label,
+				error = "DOF 115 台改 服务端尚未实现该用例：" + entry.Label,
 				Note = entry.Note
 			}, (JsonSerializerOptions?)null, (string?)null, (int?)501)));
 		}

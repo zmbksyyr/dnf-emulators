@@ -100,7 +100,7 @@ internal sealed class GameRun
     {
         string exe = Path.Combine(folder ?? "", "DNF.exe");
         if (string.IsNullOrEmpty(folder) || !File.Exists(exe)) return "所选文件夹里没有 DNF.exe，请重新选择。";
-        if (!Is115(exe)) return "这不是 115 级客户端，请重新选择。";
+        if (!Is115(exe)) return "这不是 DOF 115 台改客户端，请重新选择。";
         return File.Exists(Path.Combine(folder!, "Script.pvf")) && File.Exists(Path.Combine(folder!, "sk.dat")) ? null : "客户端不完整，缺少 Script.pvf 或 sk.dat。";
     }
 

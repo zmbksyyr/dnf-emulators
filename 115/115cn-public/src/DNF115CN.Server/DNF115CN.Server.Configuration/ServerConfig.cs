@@ -77,7 +77,7 @@ public sealed class ServerConfig
 		string text = ClientDirectory.Trim();
 		if (text.Length == 0)
 		{
-			throw new ConfigException("必须通过 --client-directory 指定当前115CN客户端目录（Script.pvf、DNF.exe、sk.dat）");
+			throw new ConfigException("必须通过 --client-directory 指定当前DOF 115 台改客户端目录（Script.pvf、DNF.exe、sk.dat）");
 		}
 		string text2 = ResolvePath(text);
 		string[] array = new string[3] { "Script.pvf", "DNF.exe", "sk.dat" };

@@ -2747,7 +2747,7 @@ public sealed class ServerComposition : IAsyncDisposable
 			log.Write(LogLevel.Info, "BOOT", "频道脚本来自 " + text);
 			return ChannelScriptText.Encode(text2);
 		}
-		log.Write(LogLevel.Warn, "BOOT", "频道脚本文件不存在 " + text + "，使用内置最小脚本（US 110 形状，115CN 很可能不认）");
+		log.Write(LogLevel.Warn, "BOOT", "频道脚本文件不存在 " + text + "，使用内置最小脚本（US 110 形状，DOF 115 台改 很可能不认）");
 		List<string> list = new List<string>();
 		foreach (ServerEntryConfig server in config.Servers)
 		{

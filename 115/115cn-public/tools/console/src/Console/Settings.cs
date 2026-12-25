@@ -26,8 +26,8 @@ internal sealed class Settings
     public string LanAddress { get; set; } = "";
     public string PublicAddress { get; set; } = "";
     /// <summary>玩家登录器上的字。</summary>
-    public string ServerName { get; set; } = "我的 DNF115";
-    public string Subtitle { get; set; } = "115 级版本";
+    public string ServerName { get; set; } = "我的 DOF 115 台改";
+    public string Subtitle { get; set; } = "DOF 115 台改";
     public string[] Notices { get; set; } = ["欢迎来玩"];
 
     /// <summary>底图：空 = 每页用默认的，custom = 自己选的图片，其余是内置底图的名字。</summary>

@@ -14,7 +14,7 @@ public static class FatigueNotificationCn115
 	{
 		if (body.Length != 10)
 		{
-			throw new InvalidDataException("115CN fatigue fields require five UInt16 values");
+			throw new InvalidDataException("DOF 115 台改 fatigue fields require five UInt16 values");
 		}
 		return new Fields(BinaryPrimitives.ReadUInt16LittleEndian(body), BinaryPrimitives.ReadUInt16LittleEndian(body.Slice(2)), BinaryPrimitives.ReadUInt16LittleEndian(body.Slice(4)), BinaryPrimitives.ReadUInt16LittleEndian(body.Slice(6)), BinaryPrimitives.ReadUInt16LittleEndian(body.Slice(8)));
 	}

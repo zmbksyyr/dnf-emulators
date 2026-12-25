@@ -165,7 +165,7 @@ public static class GmNativeRuntime
 				text2 = "GM 运行模块正在核对当前客户端代码。";
 				break;
 			case 3u:
-				text2 = "客户端代码与已验证的 115CN 运行模块不匹配，未安装调整。";
+				text2 = "客户端代码与已验证的 DOF 115 台改 运行模块不匹配，未安装调整。";
 				break;
 			case 4u:
 				text2 = "GM 运行模块安装未完成，请检查本次启动记录。";

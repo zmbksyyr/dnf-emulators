@@ -666,7 +666,7 @@ public sealed class Cn115GmAdministration(SqliteCharacterStore characters, Sqlit
 				}
 				if (flag)
 				{
-					throw new ArgumentException("请选择当前115CN共享材料与合法数量。");
+					throw new ArgumentException("请选择当前DOF 115 台改共享材料与合法数量。");
 				}
 				uint? material = r.ExpectedItemId;
 				uint? materialCount = (uint)r.Value;
@@ -748,7 +748,7 @@ public sealed class Cn115GmAdministration(SqliteCharacterStore characters, Sqlit
 				HashSet<ushort> hashSet = r.QuestIds.Select((int q) => (ushort)q).ToHashSet();
 				if (hashSet.Any((ushort q) => !catalog.ContainsKey(q)))
 				{
-					throw new ArgumentException("任务不在当前115CN目录中。");
+					throw new ArgumentException("任务不在当前DOF 115 台改目录中。");
 				}
 				if (r.Action == "complete-chain")
 				{

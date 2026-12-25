@@ -256,7 +256,7 @@ internal sealed partial class Core(AppPaths paths, Settings settings)
         Emit($"{port} 端口被占用：{name}（PID {pid}）", LogKind.Error);
         return name switch
         {
-            "Serve100.Host" => new("100 级服务器正在运行", "100 级和 115 级用同样的端口，不能同时开。请先在 DNF100 控制台里停止服务器。", "重试"),
+            "Serve100.Host" => new("100 级服务器正在运行", "100 级和 DOF 115 台改用同样的端口，不能同时开。请先停止 100 级服务器。", "重试"),
             Name => new("另一个 115 服务器正在运行", "请先在打开它的程序里停止，再重试。", "重试"),
             _ => new("端口被占用", $"「{(name.Length > 0 ? name : "PID " + pid)}」占用了 {port} 端口。请关闭后重试。", "重试"),
         };
@@ -343,7 +343,7 @@ internal sealed partial class Core(AppPaths paths, Settings settings)
     /// <summary>服务器没开就先开单机服；create 为真时账号不存在就先注册。</summary>
     public async Task Play(string account, string password, bool create, CancellationToken cancel)
     {
-        string client = ClientDir() ?? throw new Trouble("游戏位置不可用", "请重试，选择完整的 115 级游戏文件夹。", "重试");
+        string client = ClientDir() ?? throw new Trouble("游戏位置不可用", "请重试，选择完整的 DOF 115 台改游戏文件夹。", "重试");
         var now = await ReadyForGame(account, cancel);
         Percent = 100; Step = "正在登录";
         if (create && Accounts.Verify(account, password) == null) await Register(account, password);
@@ -385,7 +385,7 @@ internal sealed partial class Core(AppPaths paths, Settings settings)
         return target;
     }
 
-    const string FirewallRule = "DNF115 服务器";
+    const string FirewallRule = "DOF 115 台改服务器";
     /// <summary>在 Windows 防火墙里只放行服务端这一个程序。</summary>
     public async Task<bool> AllowFirewall()
     {

@@ -29,7 +29,7 @@ internal sealed partial class ConsoleWindow : Stage
     List<AccountStore.Character> _roles = [];
     Settings S => _core.S;
 
-    public ConsoleWindow(Core core, bool playDefault = false) : base("DNF115 控制台")
+    public ConsoleWindow(Core core, bool playDefault = false) : base("DOF 115 台改控制台")
     {
         _core = core;
         _core.Ask = Ask;
@@ -78,7 +78,7 @@ internal sealed partial class ConsoleWindow : Stage
     void Side()
     {
         Add(R(0, 0, 216, H), (p, _) => p.Glass(R(0, 0, 216, H), Color.FromArgb(0xB3, 0x12, 0x16, 0x1D), 0));
-        Label("DNF115 控制台", 28, 26, 180, 28, 19, bold: true);
+        Label("DOF 115 台改", 28, 26, 180, 28, 19, bold: true);
         var (text, color) = _job != null && !_status.Ready || _status.Starting ? ("正在启动", Ink.Gold) : _trouble != null && !_status.Ready ? ("服务器异常", Ink.Bad)
             : _status.Ready ? ("服务器运行中", Ink.Green) : _status.ServerPid != null ? ("服务器无响应", Ink.Gold) : ("服务器未启动", Color.FromArgb(0xAE, 0xB5, 0xC0));
         Add(R(28, 60, 180, 24), (p, _) => { p.Fill(R(28, 68, 8, 8), color, 2); p.Text(text, R(44, 60, 160, 24), 14, Ink.Mute, false); });
@@ -126,7 +126,7 @@ internal sealed partial class ConsoleWindow : Stage
         if (_searching)
         {
             Card("正在查找游戏", "");
-            Para("正在扫描硬盘里的 115 级客户端。", InX, CardY + 146, InW);
+            Para("正在扫描硬盘里的 DOF 115 台改客户端。", InX, CardY + 146, InW);
             CardSecond("手动选择", PickClient);
         }
         else if (_found.Length > 0)
@@ -140,7 +140,7 @@ internal sealed partial class ConsoleWindow : Stage
         else
         {
             Card("选择游戏位置", "仅本机登录游戏需要");
-            Para("请选择完整的 115 级游戏文件夹，也就是 DNF.exe 所在的位置。", InX, CardY + 140, InW, 16, 28, Ink.Text);
+            Para("请选择完整的 DOF 115 台改游戏文件夹，也就是 DNF.exe 所在的位置。", InX, CardY + 140, InW, 16, 28, Ink.Text);
             Rule(InX, CardY + 214, InW);
             Para("只开服不用选游戏位置。\n返回后点「仅启动服务器」即可。", InX, CardY + 234, InW);
             if (_note.Length > 0) Para(_note, InX, CardY + 312, InW, color: Ink.Red);
@@ -412,7 +412,7 @@ internal sealed partial class ConsoleWindow : Stage
         {
             Label($"玩家登录器", InX, CardY + 248, 220, 28, 17, bold: true);
             Link("编辑登录器", InX + InW, CardY + 250, TextDialog, right: true);
-            Para(_note.Length > 0 ? _note : $"把登录器发给{who}，放进 115 级游戏文件夹，双击就能玩。", InX, CardY + 280, InW);
+            Para(_note.Length > 0 ? _note : $"把登录器发给{who}，放进 DOF 115 台改游戏文件夹，双击就能玩。", InX, CardY + 280, InW);
             CardMain("制作登录器", () => MakeLogin(mode, ip));
             CardSecond("停止服务器", StopServer);
             return;
@@ -897,7 +897,7 @@ internal sealed partial class ConsoleWindow : Stage
     // ───────── 诊断包 ─────────
     async void ExportDiagnostics()
     {
-        string path = Path.Combine(_core.P.Root, $"DNF115诊断包_{DateTime.Now:yyyyMMdd_HHmm}.zip");
+        string path = Path.Combine(_core.P.Root, $"DOF115台改诊断包_{DateTime.Now:yyyyMMdd_HHmm}.zip");
         var accounts = Safe(_core.Accounts.List).Select(a => a.Account).ToList();
         var secrets = accounts.Append(Value("password")).Append(S.Password).Where(s => s.Length >= 3).ToList();
         var st = _status;
@@ -912,7 +912,7 @@ internal sealed partial class ConsoleWindow : Stage
         {
             var files = Tail.Read([_core.P.ServerOut], 4 << 20);
             files.AddRange(Tail.Read([CrashLog.FilePath(_core.P.ConsoleDir)]));
-            DiagnosticsPack.Create(path, "DNF115 控制台", AppInfo.CurrentText, log, info, files, secrets);
+            DiagnosticsPack.Create(path, "DOF 115 台改控制台", AppInfo.CurrentText, log, info, files, secrets);
         }))) return;
         Reveal(path);
         ShowDialogBody(() =>

@@ -33,7 +33,7 @@ public sealed record Cn115DazzlementGmRewards(DropPercentages Rates, Dictionary<
 			where r.ItemId != rules.Material && r.ChancePercent > 0m
 			select r.ItemId).Distinct().Count() + ((!(Rates.Equipment == (decimal?)0m) && allowed.Any((int id) => !(Rates.Quality(rules.EquipmentRarities[id]) == (decimal?)0m) && (EquipmentItems == null || EquipmentItems.GetValueOrDefault(id) > 0m))) ? pool.Count : 0) > 3)
 		{
-			throw new ArgumentException("115CN眩惑每层保管最多3条物品；自定义额外材料与可能生成的装备合计不能超过3条。原生基本材料单独累计。");
+			throw new ArgumentException("DOF 115 台改眩惑每层保管最多3条物品；自定义额外材料与可能生成的装备合计不能超过3条。原生基本材料单独累计。");
 		}
 		return new Cn115DazzlementGmRewards(Rates, (EquipmentItems == null) ? null : new Dictionary<int, decimal>(EquipmentItems), cn115GmMaterialRules);
 	}

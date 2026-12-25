@@ -14,7 +14,7 @@ public static class ExitGameCn115
 	{
 		if (body.Length != 16 || body[0] > 1 || body.Slice(1).IndexOfAnyExcept((byte)0) >= 0)
 		{
-			throw new InvalidDataException("Invalid 115CN exit destination or padding");
+			throw new InvalidDataException("Invalid DOF 115 台改 exit destination or padding");
 		}
 		return body[0];
 	}

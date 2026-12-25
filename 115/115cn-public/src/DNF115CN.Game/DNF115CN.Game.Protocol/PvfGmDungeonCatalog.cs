@@ -56,7 +56,7 @@ public sealed class PvfGmDungeonCatalog
 				where m.QuestConnected
 				select m.Index).ToArray(), epicQuestIds, dictionary.GetValueOrDefault(num2) ?? Array.Empty<int>(), new string[2]
 			{
-				"当前115CN PVF：" + text2,
+				"当前DOF 115 台改 PVF：" + text2,
 				$"{array.Length}个maze info；dungeon type={text3 ?? "未声明"}。分类仅供展示，不代表入口已开放或已实机验收。"
 			}, array));
 			int? Number(string tag)

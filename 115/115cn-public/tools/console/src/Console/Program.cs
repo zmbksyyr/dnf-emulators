@@ -31,7 +31,7 @@ internal static class Program
         try { mine = single.WaitOne(0); } catch (AbandonedMutexException) { mine = true; }
         if (!mine)
         {
-            MessageBox.Show("控制台已在运行。", "DNF115 控制台", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            MessageBox.Show("控制台已在运行。", "DOF 115 台改控制台", MessageBoxButtons.OK, MessageBoxIcon.Information);
             return 0;
         }
         Directory.CreateDirectory(paths.ConsoleDir);

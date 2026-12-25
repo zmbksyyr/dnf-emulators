@@ -52,7 +52,7 @@ internal static class CrashLog
             {
                 MessageBox.Show("程序遇到一个未处理的错误：\n" + e.Exception.Message +
                     "\n\n错误详情已写入 dnflogin-error.log。\n点「确定」后可以继续使用；如果反复出现，请点「导出诊断包」，把压缩包发给开发者。",
-                    "DNF115", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    "DOF 115 台改", MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
             catch { }
         };

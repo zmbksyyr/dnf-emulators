@@ -54,7 +54,7 @@ public sealed class Cn115CashShopCatalog
 	{
 		if (!source.GetProperty("scripts").TryGetProperty("etc/chn_cerashop_multibonus.etc", out var value))
 		{
-			throw new InvalidDataException("Missing 115CN shop bonus script");
+			throw new InvalidDataException("Missing DOF 115 台改 shop bonus script");
 		}
 		BonusSourceSha256 = value.GetProperty("sha256").GetString() ?? throw new InvalidDataException("Missing shop bonus source hash");
 		Bonuses = new PvfCashShopBonusCatalog(value.GetProperty("tokens"));

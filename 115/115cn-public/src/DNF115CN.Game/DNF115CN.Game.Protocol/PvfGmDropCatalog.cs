@@ -346,7 +346,7 @@ public sealed class PvfGmDropCatalog(PvfGameContent content, PvfAdventureCatalog
 			ArbitratorRewardRates arbitrator = p.Arbitrator;
 			if ((object)arbitrator != null && new byte[4] { arbitrator.EnergyType, arbitrator.SafetyTwoType, arbitrator.SafetyThreeType, arbitrator.SafetyFourType }.Any((byte v) => !content.GetArbitrator().Presentation.Values.Contains(v)))
 			{
-				throw new ArgumentException("表现档位不属于当前115CN PVF。");
+				throw new ArgumentException("表现档位不属于当前DOF 115 台改 PVF。");
 			}
 			difficulty = p.Difficulty;
 			object obj;
@@ -399,7 +399,7 @@ public sealed class PvfGmDropCatalog(PvfGameContent content, PvfAdventureCatalog
 						PvfContentRecord? pvfContentRecord = content.Items.FindEquipment((uint)i[0]);
 						return (object)pvfContentRecord != null && pvfContentRecord.Sections.GetProperty("[rarity]")[0][0].GetInt32() == r;
 					}).Sum((Func<long[], decimal>)((long[] i) => i[1])) * 100m / total) : 0m).ToArray(),
-				source = "当前115CN深渊的PVF追加装备池；配置在原生追加槽命中后生效，基础奖励和誓约进度保持当前版本规则。自定义数值为非官方本地规则。",
+				source = "当前DOF 115 台改深渊的PVF追加装备池；配置在原生追加槽命中后生效，基础奖励和誓约进度保持当前版本规则。自定义数值为非官方本地规则。",
 				dungeonId = abyss.Value.Dungeon
 			};
 		}
@@ -655,7 +655,7 @@ public sealed class PvfGmDropCatalog(PvfGameContent content, PvfAdventureCatalog
 			cardPercentages = cardPercentages,
 			paidCardPercentages = paidCardPercentages,
 			monsters = monsters,
-			source = "当前115CN PVF；自定义数值为本地测试规则，非官方概率",
+			source = "当前DOF 115 台改 PVF；自定义数值为本地测试规则，非官方概率",
 			basisLevel = basisLevel,
 			groundTriggers = groundTriggers,
 			freeCardTrigger = freeCardTrigger,
@@ -768,7 +768,7 @@ public sealed class PvfGmDropCatalog(PvfGameContent content, PvfAdventureCatalog
 			percentages = Array.Empty<decimal>(),
 			cardPercentages = Array.Empty<decimal>(),
 			paidCardPercentages = Array.Empty<decimal>(),
-			source = "115CN书库当前PVF奖励池",
+			source = "DOF 115 台改书库当前PVF奖励池",
 			specialSource = "自然装备触发替换本服外层概率，类别比例保持本服配置；品阶与白名单只作用于命中的类别池。材料列表替换自然材料，材料触发再作外层判定。记录兑换和太初保底保持独立。自定义及本服默认概率均非官方。",
 			dedicated = true,
 			cardsDisabled = true,
@@ -1032,7 +1032,7 @@ public sealed class PvfGmDropCatalog(PvfGameContent content, PvfAdventureCatalog
 			percentages = Array.Empty<decimal>(),
 			cardPercentages = Array.Empty<decimal>(),
 			paidCardPercentages = Array.Empty<decimal>(),
-			source = "当前115CN逐怪掉落槽及结算配方",
+			source = "当前DOF 115 台改逐怪掉落槽及结算配方",
 			specialSource = "装备和材料在当前原生槽内抽取，保留数量及成长信息。配置只影响后续首次冻结的奖励。" + special.Note,
 			specialCards = (array.Length != 0),
 			cardsDisabled = (array.Length == 0),
@@ -1280,7 +1280,7 @@ public sealed class PvfGmDropCatalog(PvfGameContent content, PvfAdventureCatalog
 			groundDisabled = true,
 			clearMaterialsDisabled = false,
 			basisLevel = profile.BasisLevel,
-			source = "当前115CN任务武斗大会PVF材料牌",
+			source = "当前DOF 115 台改任务武斗大会PVF材料牌",
 			specialSource = "自定义材料在入场时冻结，每张材料牌最多一种材料；空表生成空牌。金币牌、四轮比赛、任务进度和手动选牌保持原规则。自定义概率为非官方本地规则。",
 			itemGroups = WhenIncluded(request.IncludeItems, () => new[]
 			{
@@ -1510,7 +1510,7 @@ public sealed class PvfGmDropCatalog(PvfGameContent content, PvfAdventureCatalog
 			groundDisabled = true,
 			clearMaterialsDisabled = false,
 			basisLevel = mode.Basis,
-			source = "当前115CN塔类材料奖励",
+			source = "当前DOF 115 台改塔类材料奖励",
 			specialSource = text + "配置在创建挑战时冻结，改动影响下一次入场。自定义概率为非官方本地规则。",
 			itemGroups = groups
 		};
@@ -1562,7 +1562,7 @@ public sealed class PvfGmDropCatalog(PvfGameContent content, PvfAdventureCatalog
 			WisdomMaterialRule[]? specialClearMaterials = profile.SpecialClearMaterials;
 			if (specialClearMaterials != null && specialClearMaterials.Select((WisdomMaterialRule r) => r.ItemId).Distinct().Count() > 3)
 			{
-				throw new ArgumentException("115CN冥灵之塔每层最多展示3种奖励，结算材料最多配置3种。");
+				throw new ArgumentException("DOF 115 台改冥灵之塔每层最多展示3种奖励，结算材料最多配置3种。");
 			}
 		}
 	}
@@ -1593,7 +1593,7 @@ public sealed class PvfGmDropCatalog(PvfGameContent content, PvfAdventureCatalog
 			percentages = Array.Empty<decimal>(),
 			cardPercentages = Array.Empty<decimal>(),
 			paidCardPercentages = Array.Empty<decimal>(),
-			source = "当前115CN裂缝首领及乱入专属池",
+			source = "当前DOF 115 台改裂缝首领及乱入专属池",
 			specialSource = "显式自定义时首领史诗/神话与空结果按配置互斥抽取，取代原保证地图的首领保底；乱入奖励、能量扣除和原生怪物材料独立。概率及材料配置在入场付款前冻结，途中更改仅影响下次入场，所有自定义概率均非官方。",
 			dedicated = true,
 			cardsDisabled = true,
@@ -1671,7 +1671,7 @@ public sealed class PvfGmDropCatalog(PvfGameContent content, PvfAdventureCatalog
 			percentages = Array.Empty<decimal>(),
 			cardPercentages = Array.Empty<decimal>(),
 			paidCardPercentages = Array.Empty<decimal>(),
-			source = "当前115CN智慧的引导专属池",
+			source = "当前DOF 115 台改智慧的引导专属池",
 			specialSource = "入场时固定奖励和柱子品级；最终目标击破后落地，材料逐件落地、拾取合堆。途中修改仅影响下一局。外层概率和材料数量为非官方本地规则。",
 			dedicated = true,
 			cardsDisabled = true,

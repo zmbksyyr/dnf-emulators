@@ -130,7 +130,7 @@ internal static class DiagnosticsPack
         sb.Append('\n').Append("--- 关键项 ---\n");
         string[] prefixes =
         {
-            "登录阶段", "最后状态", "服务器", "登录服务器", "启动器退出码", "DNF 进程",
+            "登录阶段", "最后状态", "服务器", "登录服务器", "启动器退出码", "客户端进程",
             "最近更新检查", "资源快照", "客户端目录", "附加日志",
         };
         foreach (var kv in info)

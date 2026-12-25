@@ -114,7 +114,7 @@ public sealed class PvfSkillCatalog
 
 	public Profession For(byte job)
 	{
-		return document.Professions.SingleOrDefault((Profession p) => p.Job == job) ?? throw new InvalidDataException("Profession is absent from the current 115CN skill catalog");
+		return document.Professions.SingleOrDefault((Profession p) => p.Job == job) ?? throw new InvalidDataException("Profession is absent from the current DOF 115 台改 skill catalog");
 	}
 
 	public int TotalSp(int level)
@@ -139,7 +139,7 @@ public sealed class PvfSkillCatalog
 		}) ?? throw new InvalidDataException("Missing skill catalog");
 		if (document.Schema != 2 || document.Professions.Length != 18 || !((IEnumerable<Profession>)document.Professions).Select((Func<Profession, int>)((Profession p) => p.Job)).Order().SequenceEqual(Enumerable.Range(0, 18)) || document.SpTotals.Length < 2 || document.SpTotals.Any((int v) => v < 0 || v > 65535) || document.SpTotals.Zip(document.SpTotals.Skip(1)).Any(((int First, int Second) v) => v.Second < v.First))
 		{
-			throw new InvalidDataException("Skill catalog does not match the verified 115CN profession/SP tables");
+			throw new InvalidDataException("Skill catalog does not match the verified DOF 115 台改 profession/SP tables");
 		}
 		Profession[] professions = document.Professions;
 		foreach (Profession profession in professions)

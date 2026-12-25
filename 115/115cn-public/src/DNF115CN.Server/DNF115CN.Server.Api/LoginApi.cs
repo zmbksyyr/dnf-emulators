@@ -19,11 +19,11 @@ public static class LoginApi
 		AccountService accounts = composition.Accounts;
 		ServerLog log = composition.Log;
 		string advertise = composition.AdvertiseAddress;
-		app.MapGet("/", (Func<IResult>)(() => Results.Text("DNF115CN server. GET /api/status, POST /api/login, POST /api/register, POST /api/launch-report", "text/plain; charset=utf-8")));
+		app.MapGet("/", (Func<IResult>)(() => Results.Text("DOF 115 台改 server. GET /api/status, POST /api/login, POST /api/register, POST /api/launch-report", "text/plain; charset=utf-8")));
 		app.MapGet("/api/status", (Func<IResult>)(() => Results.Json(new
 		{
 			ok = true,
-			name = "DNF115CN.Server",
+			name = "DOF 115 台改 服务端",
 			clientProfile = config.ClientProfile,
 			captureRunId = log.Capture?.RunId,
 			startedAt = startedAt,
