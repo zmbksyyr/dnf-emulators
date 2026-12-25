@@ -135,13 +135,24 @@ internal static class LocalTradeTests
         Check.Equal(10u,Assets(seller).Items.Single().Count);Check.True(Assets(buyer).Items.IsEmpty);
         await Open();
         await Send(seller,19,Offer(121,110,4,3));
-        await State(seller,1);
+        await State(seller,5);
         await Send(seller,19,Offer(121,110,1,4));Check.Bytes(LocalAssetsPackets.MoveRejected(0,4),Received(seller,1,19));
         await Send(buyer,19,Offer(0,0,250,0));Check.Bytes(LocalTradePackets.Gold(250),Received(seller,0,15));
-        // 改报价会解除双方的锁定。不能沿用对方之前的一次确认。
-        await State(buyer,1);await Send(seller,24,[5]);Check.Bytes([0,7,0],Received(seller,1,24));
-        await State(seller,1);await State(seller,5);Check.Equal(1000L,Assets(seller).Gold);
+        bool Notice(GameSession who,ushort op,byte[] body)=>frames.Any(f=>f.Target==who&&f.Packet.Class==0&&f.Packet.Opcode==op
+            &&f.Packet.Body.AsSpan(0,body.Length).SequenceEqual(body));
+        // 改报价会解除双方的准备；只有一侧准备时不能揭示物品，也不能点“交易”。
         await State(buyer,5);
+        Check.True(Notice(seller,17,LocalTradePackets.State(b.Id,5))&&!Notice(seller,642,[])&&!Notice(buyer,642,[]));
+        await State(buyer,5);Check.True(!Notice(buyer,642,[]));
+        await Send(buyer,24,[1]);Check.Bytes([0,7,0],Received(buyer,1,24));
+        await State(seller,5);Check.True(Notice(seller,642,[])&&Notice(buyer,642,[]));
+        // 重复准备不算确认；一侧点“交易”后仍未成交，解锁会让对方退回准备。
+        await State(seller,5);await State(seller,1);
+        Check.True(Notice(buyer,17,LocalTradePackets.State(a.Id,1)));Check.Equal(1000L,Assets(seller).Gold);
+        await State(buyer,0);Check.True(Notice(seller,17,LocalTradePackets.State(a.Id,5)));
+        await State(buyer,5);Check.True(Notice(buyer,642,[]));
+        await State(buyer,1);Check.True(await world.InTradeAsync(seller,default));Check.Equal(1000L,Assets(seller).Gold);
+        await State(seller,1);
         foreach(var side in new[]{seller,buyer})
         {
             Check.True(!await world.InTradeAsync(side,default));

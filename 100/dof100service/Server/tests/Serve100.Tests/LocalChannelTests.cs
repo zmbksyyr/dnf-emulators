@@ -134,7 +134,7 @@ internal static partial class LocalChannelTests
         Check.True(text.Contains("\n251 `自由练习场` 13 `[none]` 0 0 0 0 0 50 100 0 0 0 0 ``\n",StringComparison.Ordinal));
         Check.Bytes(catalog.ChannelScript,LocalChannelCatalog.Parse(text,publishAll:true).ChannelScript);
         byte[] directory=catalog.Directory(id=>10000+id);
-        Check.Equal(12+50*48,directory.Length);
+        Check.Equal(12+50*48+8,directory.Length);
         Check.Equal(50u,BinaryPrimitives.ReadUInt32LittleEndian(directory.AsSpan(8)));
         for(int index=0;index<50;index++)
         {
@@ -313,12 +313,13 @@ internal static partial class LocalChannelTests
 
     private static Task DirectoryBytes()
     {
-        // Independent synthetic plaintext: one server0, three rows, Fixed20 name,
+        // Independent synthetic plaintext: server0 with three rows plus empty selectable region1, Fixed20 name,
         // capacity/load U32, Fixed16 loopback, actual-port U32. No production builder for the expected bytes.
-        byte[] expected=Convert.FromHexString("010000000000000003000000"+
+        byte[] expected=Convert.FromHexString("020000000000000003000000"+
             "2363682e3139000000000000000000000000000058020000000000003132372e302e302e310000000000000023270000"+
             "2363682e3235310000000000000000000000000058020000000000003132372e302e302e310000000000000005290000"+
-            "2363682e3235320000000000000000000000000058020000000000003132372e302e302e31000000000000000c280000");
+            "2363682e3235320000000000000000000000000058020000000000003132372e302e302e31000000000000000c280000"+
+            "0100000000000000");
         var catalog=LocalChannelCatalog.Parse(Script);
         Check.Bytes(expected,catalog.Directory(id=>id switch {19=>10019,251=>10501,252=>10252,_=>throw new InvalidOperationException()}));
         Check.Throws<ProtocolException>(()=>catalog.Directory(_=>0));

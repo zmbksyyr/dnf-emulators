@@ -13,6 +13,8 @@ public static class LocalTradePackets
     public const ushort StateOpcode=24;
     public const ushort InviteNoticeOpcode=7, AcceptNoticeOpcode=8, ItemNoticeOpcode=15, CancelNoticeOpcode=16,
         StateNoticeOpcode=17, FinishNoticeOpcode=18;
+    /// <summary>0/642（处理器 0x3448120，空正文）：双方都准备后揭示对方物品并允许点“交易”。</summary>
+    public const ushort RevealNoticeOpcode=642;
     public const ushort GoldSlot=0, FirstItemSlot=3, LastItemSlot=0x1A;
     // ACK10/11 错误（客户端按种类 1 选交易文案）：3 对方不在，0x12 对方正在交易，0x13 无法交易，0x85 对方拒绝。
     public const ushort ErrorGone=3, ErrorBusy=0x12, ErrorUnavailable=0x13, ErrorRefused=0x85;
@@ -27,7 +29,7 @@ public static class LocalTradePackets
         ushort code=body.Length==9?BinaryPrimitives.ReadUInt16LittleEndian(body[7..]):(ushort)0;
         return new(BinaryPrimitives.ReadUInt16LittleEndian(body),BinaryPrimitives.ReadUInt32LittleEndian(body[3..]),code!=0);
     }
-    /// <summary>C24：U8 交易状态（0 解锁、1 锁定、2 取消、3/5 确认成交、4 双方解锁），其后为块填充。</summary>
+    /// <summary>C24：U8 交易状态（0 解锁、1 点“交易”、2 取消、3 最终确认、4 双方解锁、5 准备），其后为块填充。</summary>
     public static byte ReadState(ReadOnlySpan<byte> body)
     {
         if(body.Length<1)throw new ProtocolException("Trade state body is empty");

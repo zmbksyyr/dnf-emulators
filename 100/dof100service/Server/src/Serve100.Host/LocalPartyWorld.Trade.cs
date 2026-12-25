@@ -21,7 +21,8 @@ public sealed partial class LocalPartyWorld
         public int SideOf(Peer peer)=>Side[0]==peer?0:1;
         public LocalTradeOffer Offer(int side)=>new([..Offers[side].Values],Gold[side]);
     }
-    private const byte TradeUnlocked=0,TradeLocked=1,TradeCancel=2,TradeConfirmed=3,TradeUnlockBoth=4,TradeNativeConfirm=5;
+    // 37.9.13 客户端顺序：第一个按钮发 5（准备）→ 双方准备后服务端发 0/642 → “交易”按钮发 1 → 双方都为 1 即成交。3 按最终确认接受。
+    private const byte TradeUnlocked=0,TradeConfirmed=1,TradeCancel=2,TradeFinalConfirm=3,TradeUnlockBoth=4,TradeReady=5;
     private readonly Dictionary<Guid,Trade> _trades=[];
     private readonly Dictionary<(Guid Source,Guid Target),(uint Cookie,long Created)> _tradeInvites=[];
 
@@ -213,30 +214,35 @@ public sealed partial class LocalPartyWorld
                 case TradeUnlocked:
                 case TradeUnlockBoth:
                     if(state==TradeUnlockBoth)trade.State[0]=trade.State[1]=TradeUnlocked;else trade.State[me]=TradeUnlocked;
-                    // 一侧解锁后，对方已按下的确认退回锁定。
-                    if(trade.State[1-me]>TradeLocked)trade.State[1-me]=TradeLocked;
+                    // 一侧解锁后，对方已按下的“交易”退回准备。
+                    if(trade.State[1-me]==TradeConfirmed)trade.State[1-me]=TradeReady;
                     await Reply(LocalTradePackets.StateAccepted());
                     await BroadcastTradeStateAsync(trade,token);
                     return;
-                case TradeLocked:
-                    if(trade.State[me]!=TradeUnlocked){await Reply(LocalTradePackets.StateRejected(LocalTradePackets.StateErrorBadState));return;}
+                case TradeReady:
+                    // 重复按下视为已准备，不能当成最终确认。
+                    if(trade.State[me]!=TradeUnlocked){await Reply(LocalTradePackets.StateAccepted());return;}
                     if(TradeDryRun(trade) is {} error)
                     {
                         await Reply(LocalTradePackets.StateRejected(error));
                         _log.LogInformation("TradeLockRejected Actor={Actor} Error={Error}",peer.Actor,error);
                         return;
                     }
-                    trade.State[me]=TradeLocked;
+                    trade.State[me]=TradeReady;
                     await Reply(LocalTradePackets.StateAccepted());
                     await BroadcastTradeStateAsync(trade,token);
+                    // 双方都准备好才揭示对方物品并点亮“交易”按钮。
+                    if(trade.State[1-me]!=TradeUnlocked)
+                        foreach(var side in trade.Side.Where(p=>!p.Closed))
+                            await SendFramesAsync(side,0,[(0,LocalTradePackets.RevealNoticeOpcode,Array.Empty<byte>())],token);
                     return;
                 case TradeConfirmed:
-                case TradeNativeConfirm:
-                    if(trade.State[0]<TradeLocked||trade.State[1]<TradeLocked)
+                case TradeFinalConfirm:
+                    if(trade.State[0]==TradeUnlocked||trade.State[1]==TradeUnlocked)
                     {await Reply(LocalTradePackets.StateRejected(LocalTradePackets.StateErrorBadState));return;}
                     trade.State[me]=TradeConfirmed;
                     await Reply(LocalTradePackets.StateAccepted());
-                    if(trade.State[1-me]!=TradeConfirmed)return;
+                    if(trade.State[1-me]!=TradeConfirmed){await BroadcastTradeStateAsync(trade,token);return;}
                     trade.Committing=true;commit=trade;
                     break;
                 default:
@@ -321,7 +327,7 @@ public sealed partial class LocalPartyWorld
     private async ValueTask BroadcastTradeStateAsync(Trade trade,CancellationToken token)
     {
         var frames=trade.Side.Select((p,i)=>((byte)0,LocalTradePackets.StateNoticeOpcode,
-            LocalTradePackets.State(p.Actor,trade.State[i]==TradeConfirmed?TradeLocked:trade.State[i]))).ToArray();
+            LocalTradePackets.State(p.Actor,trade.State[i]))).ToArray();
         foreach(var peer in trade.Side.Where(p=>!p.Closed))await SendFramesAsync(peer,0,frames,token);
     }
 
