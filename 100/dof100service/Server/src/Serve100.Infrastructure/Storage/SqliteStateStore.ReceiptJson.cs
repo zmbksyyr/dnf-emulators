@@ -88,6 +88,8 @@ public sealed partial class SqliteStateStore
     {
         var values=JsonSerializer.Deserialize<ImmutableDictionary<string,LocalRewardReceipt>>(text,StoredReceiptConverter.Options)
             ??throw new InvalidDataException("Saved reward receipts are absent");
+        // 超出强引用上限的旧明文历史不缓存：下一次写入整份压缩，再按压缩后的大小缓存。
+        if(values.Values.Any(StoredReceiptConverter.Uncompressed)&&ReceiptPayloadBytes(values.Values)>StrongReceiptPayloadLimit)return(values,null);
         byte[] utf8=Encoding.UTF8.GetBytes(text);
         var memo=RememberReceiptJson(character,new([utf8],utf8.Length,Array.LastIndexOf(utf8,(byte)'}'),utf8.Length,values));return(values,memo);
     }

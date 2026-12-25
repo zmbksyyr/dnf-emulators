@@ -28,7 +28,6 @@ internal static partial class AdventureStoreTests
         yield return("Adventure native first hero capsule uses the owned max-level character and its creation",NativeFirstHero);
         yield return("Adventure shop C1406 spends valor and coins, grants items and keeps the expedition document",ShopPurchase);
         yield return("Adventure Gabriel C1803 buys the open offer once, grants its box and C1804 closes",GabrielPurchase);
-        yield return("Adventure growth capsule C1491 claims units, adds character exp and spends native capsule",GrowthCapsule);
         yield return("Adventure legacy mercenary document folds into adventure_arad once and squads survive relogin",FoldLegacy);
         yield return("Adventure login observation counts days, valor and the daily rotation without touching other fields",Observe);
         yield return("Raid squad kinds persist per account with the saving character frame",RaidSquads);
@@ -358,6 +357,11 @@ internal static partial class AdventureStoreTests
         var after=await reopened.Read();
         Check.Equal(430,after.Tokens);
         Check.True(after.Gabriel is {Open:false,Purchased:0});
+    }
+
+    internal static IEnumerable<(string,Func<Task>)> FullCases()
+    {
+        yield return("Adventure growth capsule C1491 claims units, adds character exp and spends native capsule",GrowthCapsule);
     }
 
     private static async Task GrowthCapsule()

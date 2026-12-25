@@ -18,6 +18,8 @@ internal sealed class StoredReceiptConverter : JsonConverter<LocalRewardReceipt>
         ||key.StartsWith("oculus-",StringComparison.Ordinal)||key.StartsWith("tournament-",StringComparison.Ordinal)
         ||key.StartsWith("abaddon-",StringComparison.Ordinal)||key.StartsWith("ruby-",StringComparison.Ordinal);
 
+    internal static bool Uncompressed(LocalRewardReceipt row)=>row.Packed is null&&row.RetainedBytes>=1024&&RunHistory(row.Key);
+
     public override LocalRewardReceipt Read(ref Utf8JsonReader reader,Type type,JsonSerializerOptions options)
     {
         if(reader.TokenType==JsonTokenType.StartObject)

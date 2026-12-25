@@ -360,21 +360,25 @@ internal static class GmWebItemTests
         }
     }
 
-    // 公会排名点数：留空按实际数据，超过客户端标尺上限时拒绝，保存后写进公会存档。
+    // 公会排名点数：留空按实际数据，超过客户端标尺上限或页面数据已过期时拒绝，保存后写进公会存档。
     private static async Task GuildRankingHttp(HttpClient http,LocalGuildFileStore guilds,CancellationToken token)
     {
-        async Task<HttpStatusCode> Post(int contribution,int lastDuel)
+        async Task<JsonElement> Ranking()=>(await http.GetFromJsonAsync<JsonElement>("api/guild-hall?guildId=1",token)).GetProperty("selected").GetProperty("ranking");
+        async Task<HttpStatusCode> Post(int contribution,int lastDuel,JsonElement expected)
         {
-            using var response=await http.PostAsJsonAsync("api/guild-hall/ranking",new Dictionary<string,int?>
+            using var response=await http.PostAsJsonAsync("api/guild-hall/ranking",new Dictionary<string,object?>
             {
+                ["expected"]=expected,
                 ["guildId"]=1,["previousRank"]=3,["current0"]=null,["current1"]=null,["current2"]=contribution,["current3"]=0,["current4"]=null,["current5"]=null,
                 ["last0"]=10,["last1"]=0,["last2"]=0,["last3"]=0,["last4"]=0,["last5"]=lastDuel
             },token);
             return response.StatusCode;
         }
-        Check.Equal(HttpStatusCode.OK,await Post(500,7000));
-        Check.Equal(HttpStatusCode.BadRequest,await Post(1001,1));
-        var ranking=(await http.GetFromJsonAsync<JsonElement>("api/guild-hall?guildId=1",token)).GetProperty("selected").GetProperty("ranking");
+        var opened=await Ranking();
+        Check.Equal(HttpStatusCode.OK,await Post(500,7000,opened));
+        Check.Equal(HttpStatusCode.Conflict,await Post(400,1,opened));
+        var ranking=await Ranking();
+        Check.Equal(HttpStatusCode.BadRequest,await Post(1001,1,ranking));
         Check.Equal(501L,ranking.GetProperty("currentTotal").GetInt64());Check.Equal(7010L,ranking.GetProperty("lastTotal").GetInt64());
         Check.Equal(1u,ranking.GetProperty("lastRank").GetUInt32());Check.Equal(3u,ranking.GetProperty("previousRank").GetUInt32());
         var items=ranking.GetProperty("items");

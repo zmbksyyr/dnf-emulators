@@ -184,12 +184,10 @@ internal static partial class LocalEntryTests
         await Send(client,15,target,21);Check.Equal((byte)0,(await ReadExpected(client,1,15,21)).Body[0]);
 
         var log=NullLogger<LocalGmOperatorService>.Instance;
-        using var gm=new LocalGmOperatorService(Program.Work,new(["local"]),log,route:f.Server.GameRoute);
-        using var disabled=new LocalGmOperatorService(Program.Work,new([]),log,route:f.Server.GameRoute);
+        using var gm=new LocalGmOperatorService(Program.Work,new([]),log,route:f.Server.GameRoute);
         using var wrongChannel=new LocalGmOperatorService(Program.Work,new(["local"]),log,route:s=>f.Server.GameRoute(s)! with {ChannelId=76});
-        gm.Register(owner);disabled.Register(owner);wrongChannel.Register(owner);
+        gm.Register(owner);wrongChannel.Register(owner);
         Check.Equal("Rejected",(await gm.CreateOzmaGuideAsync((ushort)(after.Id+1),default)).Status);
-        Check.Equal("Rejected",(await disabled.CreateOzmaGuideAsync(after.Id,default)).Status);
         Check.Equal("Rejected",(await wrongChannel.CreateOzmaGuideAsync(after.Id,default)).Status);
         Check.Equal(0u,owner.Snapshot.Get<LocalRaidState>()!.Key);
         Check.Equal("Rejected",(await gm.StartOzmaGuideAsync(after.Id,default)).Status);
@@ -204,7 +202,6 @@ internal static partial class LocalEntryTests
             Check.True(owner.Snapshot.Get<LocalRaidState>() is {Key:>0,Timer:null,Options.Title:"Guide78"});
             Check.Equal(2,owner.Snapshot.Get<LocalChannelState>()!.Position!.Area);
         }
-        Check.Equal("Rejected",(await disabled.StartOzmaGuideAsync(after.Id,default)).Status);
         Check.Equal("Rejected",(await wrongChannel.StartOzmaGuideAsync(after.Id,default)).Status);
         Check.Equal("Rejected",(await gm.StartOzmaGuideAsync((ushort)(after.Id+1),default)).Status);
         var before=owner.Snapshot;

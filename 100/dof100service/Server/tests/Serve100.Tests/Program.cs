@@ -409,6 +409,7 @@ internal static class Program
                 .Concat(Group(nameof(MercenaryTests),MercenaryTests.Cases()))
                 .Concat(suite=="full"?Group(nameof(MercenaryTests),MercenaryTests.FullCases()):[])
                 .Concat(Group(nameof(AdventureStoreTests),AdventureStoreTests.Cases()))
+                .Concat(suite=="full"?Group(nameof(AdventureStoreTests),AdventureStoreTests.FullCases()):[])
                 .Concat(Group(nameof(AdventurePacketTests),AdventurePacketTests.Cases()))
                 .Concat(Group(nameof(RaidPacketTests),RaidPacketTests.Cases()))
                 .Concat(Group(nameof(RaidMultiplayerPacketTests),RaidMultiplayerPacketTests.Cases()))
