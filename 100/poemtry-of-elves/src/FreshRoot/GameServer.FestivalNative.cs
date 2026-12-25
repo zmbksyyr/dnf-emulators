@@ -51,8 +51,8 @@ public sealed partial class GameServer
         var mine=st.Mines;int zone=Math.Clamp(N("fest/zone"),0,Math.Max(0,mine.Zones.Count-1));
         string info="采矿尚未启动";
         if(mine.Zones.Count>0){
-            var z=mine.Zones[zone];long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();z.Produce(now);
-            info=$"矿区 {zone+1}/{mine.Zones.Count}  晶炭 {mine.Coal}  工厂 Lv.{z.Factory}\n存量 {z.Stored}/{z.Capacity}  每分钟 {z.Rate*(z.BoostUntil>now?2:1)}  最低追击者 Lv.{z.Units.Min()}\n今日熔炼 {N("d/mine/forge")}/{(mine.Zones.Count>=6?10:5)}";
+            var z=mine.Zones[zone];long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();mine.Advance(st,now,s.MineLoginMs);
+            info=$"矿区 {zone+1}/{mine.Zones.Count}  晶炭 {mine.Coal}  工厂 Lv.{z.Factory}\n存量 {z.Stored}/{z.Capacity}  每小时 {z.Hourly(zone,now)}  最低追击者 Lv.{z.Units.Min()}\n今日熔炼 {N("d/mine/forge")}/{(mine.Zones.Count>=6?10:5)}";
         }
         string msg=$"畅玩探索 Lv.{Festival.Level(N("fest/xp"))}  虎虎新春 {Festival.TigerPaid.Take(12).Count(st.Counts.ContainsKey)}/12\n本周推荐图 {N("w/strong/clear")}/3  达标 {N("fest/strong")} 周\n今日裂缝 {N("d/fest/watcher")}/10  本周 {N("w/fest/watcher")}/50\n本周史诗之路 {N("w/fest/road")}/30  今日免费剩 {10-N("d/fest/free")}\n魂·异界次元等级 {Math.Max(1,N("fest/dimension-level"))}  阶段 {N("fest/dimension-tier")}/13  累计 {N("fest/other")}  金秋已购 {N("fest/buy/1999006")} 套\n"+info;
         var auction=await EnsureAuctionStateAsync();
@@ -89,8 +89,11 @@ public sealed partial class GameServer
             if(mine.Zones.Count==0&&action!=5){await Reject();return;}
             if(action==11)st.Counts["fest/zone"]=(area+1)%mine.Zones.Count;
             else{
-                int unit=action==7?mine.Zones[area].Units.IndexOf(mine.Zones[area].Units.Min()):0;
-                try{mine.Run(st,new[]{"mine-collect","mine-up","mine-unit","mine-unlock","mine-buff","mine-smelt"}[action-5],area,unit,now.ToUnixTimeSeconds());}
+                int unit=action==7?mine.Zones[area].Units.IndexOf(mine.Zones[area].Units.Min()):action==9?2:0;
+                try{
+                    if(action==5)mine.Run(st,"mine-start",area,unit,now.ToUnixTimeSeconds(),s.MineLoginMs);
+                    mine.Run(st,new[]{"mine-all","mine-up","mine-unit","mine-unlock","mine-buff","mine-smelt"}[action-5],area,unit,now.ToUnixTimeSeconds(),s.MineLoginMs);
+                }
                 catch(InvalidDataException){await Reject();return;}
                 if(action==8)st.Counts["fest/zone"]=mine.Zones.Count-1;
             }
