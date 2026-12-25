@@ -99,6 +99,16 @@ public sealed record LocalDungeonDefinition(uint Id, byte MinimumLevel, byte Maz
     public LocalWatcherReward? WatcherReward {get;init;}
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
     public LocalMaterialEntryCost? MaterialEntryCost {get;init;}
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public LocalHarlemHellConfig? HarlemHell {get;init;}
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public byte? HellRoomX {get;init;}
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public byte? HellRoomY {get;init;}
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
+    public byte HellRoomType {get;init;}
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
+    public byte ActiveHarlemHellMode {get;init;}
     // Local reward-owner scope for completion, card and quest reward pools,
     // independent of the PVF monster ground-drop qualification below.
     public bool UsesOrdinaryRewards { get; init; }=true;
@@ -184,6 +194,7 @@ public sealed record LocalDungeonDefinition(uint Id, byte MinimumLevel, byte Maz
             &&(candidate with {BossX=BossX,BossY=BossY})==this
         ||LocalGuildDungeonRules.MatchesPrepared(this,candidate)
         ||Watcher is not null&&LocalWatcherRules.MatchesPrepared(this,candidate)
+        ||HarlemHell is not null&&LocalHarlemHellRules.MatchesPrepared(this,candidate)
         ||SelectableDifficulties.Contains(candidate.Difficulty)
             &&(ChallengeStages.IsEmpty?candidate.ChallengeStage==ChallengeStage:ChallengeStages.Contains(candidate.ChallengeStage))
             &&candidate.StoryExperience==(this with {Difficulty=candidate.Difficulty}).ScopeStoryExperience().StoryExperience
@@ -404,8 +415,8 @@ public sealed record LocalMaterialEntryCost(
     uint MaterialCount,
     string MaterialName,
     string DungeonName,
-    ImmutableArray<uint> FreePassItemIds,
-    ImmutableArray<uint> AlternateMaterialItemIds = default)
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] ImmutableArray<uint> FreePassItemIds,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] ImmutableArray<uint> AlternateMaterialItemIds = default)
 {
     /// <summary>无限制通行证（如风暴逆鳞 flag=0 的无限制通行证 10338767/10338768），持有即可免扣材料且不消耗道具数量。</summary>
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
@@ -419,8 +430,20 @@ public sealed record LocalMaterialEntryCost(
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
     public ImmutableArray<uint> FallbackMaterialItemIds { get; init; } = default;
 
+    /// <summary>第二必需材料（如星空裂缝/超·星空裂缝除深渊派对邀请函外同时需要消耗的星空深渊灵石 10305821）。</summary>
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
+    public uint SecondaryMaterialItemId { get; init; }
+
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
+    public uint SecondaryMaterialCount { get; init; }
+
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
+    public string SecondaryMaterialName { get; init; } = "";
+
     public string ShortageMessage()
-        => $"入场材料不足。进入{DungeonName}需要{MaterialCount}个{MaterialName}或有效入场券。";
+        => SecondaryMaterialItemId != 0 && SecondaryMaterialCount != 0
+            ? $"入场材料不足。进入{DungeonName}需要{MaterialCount}个{MaterialName}和{SecondaryMaterialCount}个{SecondaryMaterialName}。"
+            : $"入场材料不足。进入{DungeonName}需要{MaterialCount}个{MaterialName}或有效入场券。";
 
     public bool TryPlanDebits(LocalAssetsSnapshot assets, DateTimeOffset now, out ImmutableArray<LocalAssetDebit> debits)
         => TryPlanAdmission(assets, now, fatigueAvailable: true, out debits, out _, out _);
@@ -561,6 +584,27 @@ public sealed record LocalMaterialEntryCost(
         }
         if (remaining > 0)
             return false;
+        if (SecondaryMaterialItemId != 0 && SecondaryMaterialCount != 0)
+        {
+            ulong secondaryRemaining = SecondaryMaterialCount;
+            var secondaryMaterials = bagRows
+                .Where(r => r.Template.TemplateId == SecondaryMaterialItemId && UsableSource(r))
+                .OrderBy(r => LocalFixedExpirationPolicy.EffectiveDeadline(r) ?? long.MaxValue)
+                .ThenBy(r => r.Slot);
+            foreach (var row in secondaryMaterials)
+            {
+                uint take = (uint)Math.Min(secondaryRemaining, row.Count);
+                if (take > 0)
+                {
+                    builder.Add(new LocalAssetDebit(row.InstanceId, take, row));
+                    secondaryRemaining -= take;
+                    if (secondaryRemaining == 0)
+                        break;
+                }
+            }
+            if (secondaryRemaining > 0)
+                return false;
+        }
         debits = builder.ToImmutable();
         return true;
     }
@@ -624,6 +668,7 @@ public sealed record LocalDungeonEnterCommand(uint Dungeon, bool NormalOptions, 
     public short DuskyOperation { get; init; }
     public byte Difficulty { get; init; }
     public ushort ChallengeStage { get; init; }
+    public byte HellMode { get; init; }
     public bool DirectMoveReplaceActive { get; init; }
     [JsonIgnore] public LocalDungeonState? ExpectedPriorRun { get; init; }
     public (byte X, byte Y)? StartRoomOverride { get; init; }
@@ -781,7 +826,8 @@ public static class LocalDungeonNavigation
             throw new InvalidDataException("Cinematic layer must be a distinct noncombat scene in the same room");
         if(rooms.Length>256 || scenes.Any(r=>r.Monsters.Length+r.Companions.Length>byte.MaxValue
                 ||r.Monsters.Any(m=>m.HellPhase!=0&&(!(definition.Id==LocalWisdomRules.Dungeon&&m.HellPhase is 1 or 2 or 3 or 8
-                    ||definition.Id==LocalDungeonCombatRules.ArbitratorDungeonId&&m.HellPhase is 1 or 2)
+                    ||definition.Id==LocalDungeonCombatRules.ArbitratorDungeonId&&m.HellPhase is 1 or 2
+                    ||LocalHarlemHellRules.IsSupportedDungeon(definition.Id)&&m.HellPhase is 1 or 2)
                     ||m.AiScriptIndex is not null||m.NativeSpawnIndex is not null))
                 ||r.Companions.Any(c=>c.Code==0||c.Level==0||c.Type!=5||c.ScriptIndex>=64)
                 ||r.Monsters.Any(m=>m.AiScriptIndex is {} index&&(index>=64||m.Code==0||m.Level==0||m.Type is not (0 or 3)||!m.BlocksRoom))
@@ -1482,6 +1528,8 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                 if(definition.SelectEnterDifficulty(hint,effectiveDifficulty) is not {} difficultyDefinition)
                     return Result(LocalDungeonStatus.Rejected,run,reason:"Requested difficulty differs from the frozen PVF dungeon");
                 definition=difficultyDefinition;
+                if(definition.HarlemHell is not null)
+                    definition=LocalHarlemHellRules.ApplyEntry(definition,enter.HellMode,seed);
                 if(!LocalDungeonDifficultyRules.CanEnterDifficulty(character,definition.Id,definition.Difficulty,out string? difficultyLockReason))
                     return new("LocalDungeon",new LocalDungeonOutcome(LocalDungeonStatus.Rejected,account,run,
                         Reason:difficultyLockReason)
@@ -1717,7 +1765,7 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                                 next=next with {Gameplay=next.Gameplay with {WatcherGauge=gauge.After}};
                             }
                             if(!LocalWatcherTicketRules.TrySelect(assets,watcher.Tickets,admitted,out var selectedTickets))
-                                return Result(LocalDungeonStatus.Rejected,run,reason:"裂缝注视者需要27个时间引导石或有效通行证。",
+                                return Result(LocalDungeonStatus.Rejected,run,reason:$"{(watcher.EndGuide?"终末的引导":"裂缝注视者")}需要{watcher.Tickets.Count}个时间引导石或有效通行证。",
                                     rejection:LocalDungeonRejection.WatcherTicketUnavailable);
                             var input=new LocalWatcherEntryInput(watcher.EndGuide?LocalWatcherRules.EndGuidePolicy:LocalWatcherRules.Policy,account.OwnerGuid,account.Epoch,character.Id,
                                 started.RunId,definition.Id,definition.ResourceHash,watcher.Hash,definition.MazeIndex,started.Seed,

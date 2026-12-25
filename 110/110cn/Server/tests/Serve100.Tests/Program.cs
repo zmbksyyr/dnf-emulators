@@ -116,6 +116,7 @@ internal static class Program
                 .Concat(Group(nameof(Client110BattlePassAndAttendanceTests),Client110BattlePassAndAttendanceTests.Cases()))
                 .Concat(Group(nameof(Client110Feedback20261209Tests),Client110Feedback20261209Tests.Cases()))
                 .Concat(Group(nameof(Client110GrowthSupportTests),Client110GrowthSupportTests.Cases()))
+                .Concat(Group(nameof(LocalHarlemHellTests),LocalHarlemHellTests.Cases()))
                 .Concat(Group(nameof(Client110DumplingHouseProtocolTests),Client110DumplingHouseProtocolTests.Cases()))
                 .Concat(Group(nameof(Client110DumplingHousePlayTests),Client110DumplingHousePlayTests.Cases()))
                 .Concat(Group(nameof(Client110DumplingHouseHostTests),Client110DumplingHouseHostTests.Cases()))

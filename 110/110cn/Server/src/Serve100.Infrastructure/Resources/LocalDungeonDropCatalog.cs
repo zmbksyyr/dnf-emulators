@@ -127,6 +127,7 @@ public sealed partial class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,I
         internal ILocalDungeonFirstHuntPolicy? FirstHunts {get;init;}
         internal LocalDungeonEquipmentGenerationParameters? EquipmentGeneration {get;init;}
         internal LocalClient110EpicDropCatalog? Client110Epics {get;init;}
+        internal LocalHarlemHellDropCatalog? HarlemHellDrops {get;init;}
         internal ImmutableArray<LocalDungeonDropCandidate> AllCandidates {get;init;}=[];
         internal ImmutableDictionary<(LocalDungeonSecondaryDropSource.SourceKind Kind,byte Level,int Rarity,int Channel),
             ImmutableArray<LocalDungeonDropCandidate>> SecondaryPools {get;init;}=
@@ -240,6 +241,7 @@ public sealed partial class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,I
             LocalDungeonEquipmentGenerationParameters? equipmentGen=null;
             LocalStormLaneMaterialDropCatalog? stormMaterials=null;
             LocalClient110EpicDropCatalog? client110Epics=null;
+            LocalHarlemHellDropCatalog? harlemHellDrops=null;
             var ordinaryRewards=frozen.Where(definition=>definition.Id!=LocalWisdomRules.Dungeon).ToArray();
             Parallel.Invoke(new ParallelOptions { MaxDegreeOfParallelism=4, CancellationToken=cancellationToken },
                 ()=>
@@ -283,6 +285,8 @@ public sealed partial class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,I
                     {
                         try{client110Epics=LocalClient110EpicDropCatalog.Prepare(_resources,_items,cancellationToken);}
                         catch(InvalidDataException){}
+                        try{harlemHellDrops=LocalHarlemHellDropCatalog.Prepare(_resources,_items);}
+                        catch(InvalidDataException){}
                     }
                 });
             if(areaCards is not null)snapshot=WithAreaMonsterCards(snapshot,areaCards);
@@ -295,6 +299,7 @@ public sealed partial class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,I
             if(equipmentGen is not null)snapshot=WithEquipmentGeneration(snapshot,equipmentGen);
             if(stormMaterials is not null)snapshot=WithStormMaterials(snapshot,stormMaterials);
             if(client110Epics is not null)snapshot=WithClient110Epics(snapshot,client110Epics);
+            if(harlemHellDrops is not null)snapshot=WithHarlemHellDrops(snapshot,harlemHellDrops);
             cancellationToken.ThrowIfCancellationRequested();
             _snapshot=WithFirstHunts(snapshot,sourceDefinitions);
             return _snapshot.Candidates;
@@ -328,6 +333,9 @@ public sealed partial class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,I
     private static Snapshot WithClient110Epics(Snapshot snapshot,LocalClient110EpicDropCatalog? epics)
         =>epics is null?snapshot:snapshot with {Client110Epics=epics,
             Hash=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(snapshot.Hash+"\n"+epics.Hash)))};
+    private static Snapshot WithHarlemHellDrops(Snapshot snapshot,LocalHarlemHellDropCatalog? harlem)
+        =>harlem is null?snapshot:snapshot with {HarlemHellDrops=harlem,
+            Hash=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(snapshot.Hash+"\n"+harlem.Hash)))};
     private static Snapshot WithStormMaterials(Snapshot snapshot,LocalStormLaneMaterialDropCatalog? material)
         =>material is null?snapshot:snapshot with {StormMaterials=material,
             Hash=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(snapshot.Hash+"\n"+material.Hash)))};
@@ -1002,6 +1010,17 @@ public sealed partial class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,I
         {
             bool isNamed=Current.MonsterTemplates?.IsNamed(monster.Code)==true||LocalDungeonFirstHuntRules.LegacyNamed(monster.Code);
             ordinary=ordinary.AddRange(client110Epics.Roll(run,actor,monster,isNamed,Current.EquipmentGeneration,arbitratorPity));
+        }
+        if(Current.HarlemHellDrops is {} harlemHellDrops)
+        {
+            ordinary=ordinary.AddRange(harlemHellDrops.Roll(run,actor,monster,Current.EquipmentGeneration));
+            if(harlemHellDrops.RollLevelingInvitationDrop(run,actor,monster) is {} levelingInv)
+            {
+                ordinary=ordinary
+                    .Where(r=>r.Template?.TemplateId!=LocalHarlemHellRules.InvitationItemId)
+                    .ToImmutableArray()
+                    .Add(levelingInv);
+            }
         }
         return ordinary.Length<=LocalDungeonDropRules.MaximumDropsPerDeath
             ?ordinary

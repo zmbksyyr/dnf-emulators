@@ -217,7 +217,14 @@ public static class Client110DungeonPackets
     public static byte[] DungeonStateN28(LocalDungeonWireRun run, ushort consumableLimit = DefaultConsumableUseLimit)
     {
         ArgumentNullException.ThrowIfNull(run);
-        bool hellDungeon = run.Wisdom || run.Dungeon == 100003305u;
+        bool legacyHellDungeon = run.Wisdom || run.Dungeon == 100003305u;
+        bool explicitHell = run.HellX != 0xFF && run.HellY != 0xFF;
+        byte hellX = explicitHell ? run.HellX : (legacyHellDungeon ? run.BossX : (byte)0xFF);
+        byte hellY = explicitHell ? run.HellY : (legacyHellDungeon ? run.BossY : (byte)0xFF);
+        // 110CN DNF.exe N28 +12 写入 [Stage+0x690]：1 表示练习模式 (<练习>)，会导致客户端跳过通关结算(ResultUI)与 C69 翻牌。
+        byte rawHellType = explicitHell || legacyHellDungeon ? run.HellType : (byte)0;
+        byte hellType = rawHellType == 1 ? (byte)0 : rawHellType;
+        byte mode = run.Difficulty < 5 ? run.Difficulty : (byte)0;
         return DungeonStateN28(
             run.Dungeon,
             run.Difficulty,
@@ -225,9 +232,10 @@ public static class Client110DungeonPackets
             run.Maze,
             run.BossX,
             run.BossY,
-            hellDungeon ? run.BossX : (byte)0xFF,
-            hellDungeon ? run.BossY : (byte)0xFF,
-            hellDungeon ? run.HellType : (byte)0,
+            hellX,
+            hellY,
+            hellType,
+            mode: mode,
             consumableLimit: consumableLimit, rule12Limit: consumableLimit);
     }
 
@@ -313,7 +321,8 @@ public static class Client110DungeonPackets
         {
             if (monster is null
                 || monster.HellPhase != 0 && (!(run.Dungeon == 100000151 && monster.HellPhase is 1 or 2 or 3 or 8
-                    || run.Dungeon == 100003305u && monster.HellPhase is 1 or 2)
+                    || run.Dungeon == 100003305u && monster.HellPhase is 1 or 2
+                    || run.Dungeon is 7191u or 291100268u or 291100293u or 291100308u or 291100309u or 291100317u or 291100319u && monster.HellPhase is 1 or 2)
                     || monster.AiScriptIndex is not null || monster.NativeSpawnIndex is not null)
                 || (monster.AiScriptIndex is { } index
                     ? index >= 64 || monster.Code == 0 || monster.Level == 0 || monster.Type is not (0 or 3)
@@ -411,7 +420,7 @@ public static class Client110DungeonPackets
             writer.U8(extra.ObjectIndex).U32(extra.ObjectKey).U32(extra.ItemId).U32(extra.StackCount)
                 .U16(0).U8(0).U16(0).U16(0).U8(0);
         return writer
-            .U8(0)                  // specialFlag
+            .U8(run.HellPartyFlag ? (byte)1 : (byte)0) // specialFlag (DNF.exe 0x3fc032c -> 0x14b4992e4 isHellParty & 0x14bd79660 HellGate activation)
             .U8(0)                  // groupCount
             .U8(recipientSlot)      // recipientSlot (0xFF solo, 0..3 shared)
             .Bytes();

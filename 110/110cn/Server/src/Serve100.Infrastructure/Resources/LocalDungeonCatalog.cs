@@ -857,9 +857,24 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
         // A layered placement lists every alias after X/Y. Map/boss alternatives
         // retain the existing deterministic first-map policy.
         string? lostLandMaps=isClient110&&id==4000&&maze==0?Client110LostLandMaps(text,selected):null;
-        var specs=Matches(lostLandMaps??NonEmptyBlock(selected,"map specification"),"`(map|boss|layered)`\\s+(\\d+)\\s+(\\d+)\\s+(\\d+(?:\\s+\\d+)*)")
+        string mapSpecBlock=lostLandMaps??NonEmptyBlock(selected,"map specification");
+        var specs=Matches(mapSpecBlock,"`(map|boss|layered)`\\s+(\\d+)\\s+(\\d+)\\s+(\\d+(?:\\s+\\d+)*)")
             .SelectMany(m=>Numbers(m.Groups[4].Value).Take(m.Groups[1].Value=="layered"?int.MaxValue:1)
                 .Select(map=>(Kind:m.Groups[1].Value,X:Number(m.Groups[2].Value),Y:Number(m.Groups[3].Value),Map:checked((uint)map)))).ToArray();
+        var probBossCandidates=new List<(long X,long Y,uint Map,uint Weight)>();
+        foreach(Match pm in Matches(mapSpecBlock,"`boss_selection_probability`\\s+(\\d+)\\s+(\\d+)\\s+(\\d+(?:\\s+\\d+)*)"))
+        {
+            long px=Number(pm.Groups[1].Value),py=Number(pm.Groups[2].Value);
+            long[] pairs=Numbers(pm.Groups[3].Value);
+            for(int pi=0;pi+1<pairs.Length;pi+=2)
+            {
+                uint candidateMap=checked((uint)pairs[pi]);
+                uint weight=checked((uint)Math.Max(1,pairs[pi+1]));
+                probBossCandidates.Add((px,py,candidateMap,weight));
+            }
+            if(pairs.Length>=2&&!specs.Any(row=>row.Kind!="layered"&&row.X==px&&row.Y==py))
+                specs=[..specs,("boss",px,py,checked((uint)pairs[0]))];
+        }
         if(mainline&&id==219&&maze==0&&start.Length>=2&&start[0]==0&&start[1]==1
             &&!specs.Any(row=>row.Kind!="layered"&&row.X==0&&row.Y==1))
         {
@@ -1532,8 +1547,12 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
             // but cannot grant a shared admission.
             maximumParty=limits is [>=1 and <=4]?(byte)limits[0]:(byte)0;
         }
+        var immutableRooms=rooms.ToImmutable();
+        var harlemHell=LocalHarlemHellRules.IsSupportedDungeon(id)&&questConnections.IsEmpty
+            ?ParseHarlemHellConfig(id,text,selected,basis,immutableRooms,probBossCandidates,readMap,knownMonster,objectTypes,hash)
+            :null;
         var definition=new LocalDungeonDefinition(id,Width(Scalar(text,"minimum required level",1)),(byte)maze,Width(boss[0]),Width(boss[1]),first)
-            {Rooms=rooms.ToImmutable(),ExperienceMultiplier=multiplier,ResourceHash=Convert.ToHexString(hash.GetHashAndReset()),QuestConnections=questConnections,
+            {Rooms=immutableRooms,ExperienceMultiplier=multiplier,ResourceHash=Convert.ToHexString(hash.GetHashAndReset()),QuestConnections=questConnections,
                 BasisLevel=Width(basis),Difficulty=Width(Scalar(text,"designate dungeon difficulty",0)),SelectableDifficulties=selectableDifficulties,
                 StoryExperience=ParseStoryExperience(text,questConnections,isClient110),
                 NamedMonsterCodes=ParseNamedMonsters(text,knownMonster),
@@ -1550,6 +1569,7 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
                 Warps=isClient110?ParseMazeWarpsOrGlobal(selected,text,width,height):[],
                 AllowMoveWithLivingMonsters=isClient110&&Match(selected,@"^\[move map even enemy\]\s*1").Success,
                 IndividualMapMovement=isClient110&&Match(selected,@"^\[individual map movement\]\s*[12]").Success,
+                HarlemHell=harlemHell,
                 Client110RelaxedStory=isClient110&&(mainline||!questConnections.IsEmpty||id==400000186),
                 LostLandItemTables=lostLandTables,
                 LostLandDropHash=lostLandTables.IsDefaultOrEmpty?"":LostLandDropHash(text)};
@@ -1562,6 +1582,109 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
             definition=definition with {QuestConnections=ImmutableHashSet.Create((ushort)8720)};
         }
         LocalDungeonNavigation.OrderedRooms(definition);return LocalEvildomChallengeCatalog.Bind(definition,text);
+    }
+    private static LocalHarlemHellConfig? ParseHarlemHellConfig(
+        uint id,
+        string text,
+        string selected,
+        int basis,
+        ImmutableArray<LocalDungeonRoom> rooms,
+        List<(long X,long Y,uint Map,uint Weight)> probBossCandidates,
+        Func<uint,string> readMap,
+        Func<uint,bool> knownMonster,
+        Func<uint,string?>? objectTypes,
+        IncrementalHash hash)
+    {
+        bool isCosmo=LocalHarlemHellRules.IsSuperCelestialRift(id)||Match(text,@"(?im)^\[cosmo dungeon\]").Success;
+        long[] sealPos=Numbers(Section(selected,"seal door pos",optional:true));
+        if(sealPos.Length<2)sealPos=Numbers(Section(text,"seal door pos",optional:true));
+        byte sealX=sealPos.Length>=2&&sealPos[0] is >=0 and <=254?(byte)sealPos[0]:(byte)0xFF;
+        byte sealY=sealPos.Length>=2&&sealPos[1] is >=0 and <=254?(byte)sealPos[1]:(byte)0xFF;
+
+        long[] ordinaryMapNums=Numbers(Section(selected,"seal door map index",optional:true));
+        if(ordinaryMapNums.Length==0)ordinaryMapNums=Numbers(Section(text,"seal door map index",optional:true));
+        uint ordinaryMapId=ordinaryMapNums.Length>0&&ordinaryMapNums[0] is >0 and <=uint.MaxValue?(uint)ordinaryMapNums[0]:0u;
+
+        long[] legendMapNums=Numbers(Section(selected,"seal door legend map index",optional:true));
+        if(legendMapNums.Length==0)legendMapNums=Numbers(Section(text,"seal door legend map index",optional:true));
+        uint legendMapId=legendMapNums.Length>0&&legendMapNums[0] is >0 and <=uint.MaxValue?(uint)legendMapNums[0]:0u;
+
+        long[] reqInvNums=Numbers(Section(text,"hell party required item count",optional:true));
+        uint reqInv=reqInvNums.Length>0&&reqInvNums[0] is >0 and <=uint.MaxValue?(uint)reqInvNums[0]:(isCosmo?40u:30u);
+
+        uint reqStone=0u;
+        if(isCosmo)
+        {
+            long[] addNums=Numbers(Section(text,"hell party required item count add",optional:true));
+            reqStone=addNums.Length>=2&&addNums[1] is >0 and <=uint.MaxValue?(uint)addNums[1]:4u;
+        }
+        else
+        {
+            long[] legendReqNums=Numbers(Section(text,"hell legend party required item count",optional:true));
+            reqStone=legendReqNums.Length>0&&legendReqNums[0] is >0 and <=uint.MaxValue?(uint)legendReqNums[0]:2u;
+        }
+
+        LocalDungeonRoom? ParseHarlemMapRoom(uint mapId,byte x,byte y,byte gates)
+        {
+            if(mapId==0)return null;
+            string mapText;
+            try{mapText=readMap(mapId);}
+            catch(InvalidDataException){return null;}
+            catch(FileNotFoundException){return null;}
+            hash.AppendData(BitConverter.GetBytes(mapId));
+            hash.AppendData(SHA256.HashData(Encoding.UTF8.GetBytes(mapText)));
+            var parsedActors=TryParseCombatLayerActors(mapText,knownMonster,objectTypes,basis);
+            return new LocalDungeonRoom(x,y,mapId,parsedActors,gates)
+            {
+                PassiveObjectCodes=PassiveObjects(mapText,allowZero:true),
+                NpcTemplates=UnconditionalNpcs(mapText)
+            };
+        }
+
+        LocalDungeonRoom? ordinaryRoom=null;
+        LocalDungeonRoom? legendRoom=null;
+        if(!isCosmo&&sealX!=0xFF&&sealY!=0xFF)
+        {
+            byte gates=rooms.FirstOrDefault(r=>r.X==sealX&&r.Y==sealY)?.Gates??0;
+            ordinaryRoom=ParseHarlemMapRoom(ordinaryMapId,sealX,sealY,gates);
+            legendRoom=ParseHarlemMapRoom(legendMapId,sealX,sealY,gates);
+        }
+
+        var bossPool=ImmutableArray.CreateBuilder<LocalDungeonRoom>();
+        var bossWeights=ImmutableArray.CreateBuilder<uint>();
+        foreach(var (px,py,candidateMap,weight) in probBossCandidates)
+        {
+            byte bx=Width(px),by=Width(py);
+            byte gates=rooms.FirstOrDefault(r=>r.X==bx&&r.Y==by)?.Gates??0;
+            if(rooms.FirstOrDefault(r=>r.X==bx&&r.Y==by&&r.MapId==candidateMap) is {} existing)
+            {
+                bossPool.Add(existing);
+                bossWeights.Add(weight);
+            }
+            else if(ParseHarlemMapRoom(candidateMap,bx,by,gates) is {} parsedBoss)
+            {
+                bossPool.Add(parsedBoss);
+                bossWeights.Add(weight);
+            }
+        }
+
+        if(!isCosmo&&ordinaryRoom is null&&legendRoom is null&&bossPool.Count==0)
+            return null;
+
+        return new LocalHarlemHellConfig
+        {
+            SealDoorX=sealX,
+            SealDoorY=sealY,
+            OrdinaryMapId=ordinaryMapId,
+            LegendMapId=legendMapId,
+            RequiredInvitationCount=reqInv,
+            RequiredStoneCount=reqStone,
+            IsCosmoDungeon=isCosmo,
+            OrdinaryHellRoom=ordinaryRoom,
+            LegendHellRoom=legendRoom,
+            BossPool=bossPool.ToImmutable(),
+            BossPoolWeights=bossWeights.ToImmutable()
+        };
     }
     private static bool HellDungeonFlag(string text)
     {
