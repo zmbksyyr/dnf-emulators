@@ -1522,8 +1522,13 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
             // but cannot grant a shared admission.
             maximumParty=limits is [>=1 and <=4]?(byte)limits[0]:(byte)0;
         }
+        var immutableRooms=rooms.ToImmutable();
+        bool nativeInferno=isClient110&&Match(text,@"^\[inferno dungeon\]").Success;
+        var infernoTickets=nativeInferno?Numbers(Section(text,"hell party required item count",optional:true)):[];
+        if(nativeInferno&&infernoTickets is not [>0 and <=uint.MaxValue])
+            throw new InvalidDataException("Native Inferno requires an explicit PVF invitation count");
         var definition=new LocalDungeonDefinition(id,Width(Scalar(text,"minimum required level",1)),(byte)maze,Width(boss[0]),Width(boss[1]),first)
-            {Rooms=rooms.ToImmutable(),ExperienceMultiplier=multiplier,ResourceHash=Convert.ToHexString(hash.GetHashAndReset()),QuestConnections=questConnections,
+            {Rooms=immutableRooms,ExperienceMultiplier=multiplier,ResourceHash=Convert.ToHexString(hash.GetHashAndReset()),QuestConnections=questConnections,
                 BasisLevel=Width(basis),Difficulty=Width(Scalar(text,"designate dungeon difficulty",0)),SelectableDifficulties=selectableDifficulties,
                 StoryExperience=ParseStoryExperience(text,questConnections,isClient110),
                 NamedMonsterCodes=ParseNamedMonsters(text,knownMonster),
@@ -1540,6 +1545,8 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
                 Warps=isClient110?ParseMazeWarpsOrGlobal(selected,text,width,height):[],
                 AllowMoveWithLivingMonsters=isClient110&&Match(selected,@"^\[move map even enemy\]\s*1").Success,
                 IndividualMapMovement=isClient110&&Match(selected,@"^\[individual map movement\]\s*[12]").Success,
+                NativeInferno=nativeInferno,
+                MaterialEntryCost=nativeInferno?new LocalMaterialEntryCost(3330,(uint)infernoTickets[0],"深渊派对邀请函","时空裂缝",[]):null,
                 Client110RelaxedStory=isClient110&&(mainline||!questConnections.IsEmpty||id==400000186),
                 LostLandItemTables=lostLandTables,
                 LostLandDropHash=lostLandTables.IsDefaultOrEmpty?"":LostLandDropHash(text)};

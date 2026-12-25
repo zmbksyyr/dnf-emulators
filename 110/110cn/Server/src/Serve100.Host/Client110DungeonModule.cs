@@ -158,10 +158,10 @@ public static partial class Client110DungeonModule
                 AiScriptIndex = m.AiScriptIndex,
                 NativeSpawnIndex = m.NativeSpawnIndex,
                 SpecialPassiveObjectIndex = m.SpecialPassiveObjectIndex,
-                HellPhase = m.HellPhase
+                HellPhase = m.HellPhase, ClassicHellApc = m.ClassicHellApc
             }).ToArray();
 
-    private static LocalDungeonWireRun BuildEntryWireRun(LocalDungeonState run, LocalCharacter? selected = null)
+    internal static LocalDungeonWireRun BuildEntryWireRun(LocalDungeonState run, LocalCharacter? selected = null)
     {
         var definition = run.Definition ?? throw new ProtocolException("110CN dungeon entry lacks a committed definition");
         var room = run.Room ?? definition.Start;
@@ -184,9 +184,11 @@ public static partial class Client110DungeonModule
             Difficulty = definition.Difficulty,
             ChallengeStage = definition.ChallengeStage,
             Wisdom = definition.Id == LocalWisdomRules.Dungeon,
+            ClassicHellX = definition.ClassicHell?.X,
+            ClassicHellY = definition.ClassicHell?.Y,
             HellType = definition.Id == LocalDungeonCombatRules.ArbitratorDungeonId
                 ? ArbitratorHellGrade(run.Seed, arbitratorPity)
-                : WisdomHellType(definition)
+                : definition.ClassicHell?.HellType ?? WisdomHellType(definition)
         };
     }
 
@@ -210,7 +212,10 @@ public static partial class Client110DungeonModule
         {
             ExtraItems = createRoom ? LostLandExtraItems(run, next.X, next.Y) : [],
             Companions = next.Companions.Select(c => new LocalDungeonWireCompanion(c.Code, c.Level, c.Type, c.ScriptIndex)).ToArray(),
-            TransitionMode = run.TransitionMode
+            TransitionMode = run.TransitionMode,
+            ClassicHellX = definition.ClassicHell?.X,
+            ClassicHellY = definition.ClassicHell?.Y,
+            HellType = definition.ClassicHell?.HellType ?? 0
         };
     }
 

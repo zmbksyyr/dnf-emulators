@@ -8,6 +8,7 @@ public sealed record LocalDungeonWireMonster(uint Code,byte Level,byte Type)
     public uint? NativeSpawnIndex {get;init;}
     public byte? SpecialPassiveObjectIndex {get;init;}
     public ushort HellPhase {get;init;}
+    public bool ClassicHellApc {get;init;}
 }
 public sealed record LocalDungeonWireCompanion(uint Code,byte Level,byte Type,byte ScriptIndex);
 public readonly record struct LocalDungeonWireExtraItem(byte ObjectIndex,uint ObjectKey,uint ItemId,uint StackCount);
@@ -20,6 +21,8 @@ public sealed record LocalDungeonWireRun(uint Dungeon,byte Maze,byte BossX,byte 
     public ushort ChallengeStage {get;init;}
     public byte TransitionMode { get; init; }
     public bool Wisdom {get;init;}
+    public byte? ClassicHellX {get;init;}
+    public byte? ClassicHellY {get;init;}
     public byte HellType {get;init;}
 }
 public sealed record LocalDungeonDeathEntry(ushort Field0,ushort Field2,ulong Field4,ushort Field12);
