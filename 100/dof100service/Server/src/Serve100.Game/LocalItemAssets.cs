@@ -101,8 +101,13 @@ public sealed record LocalAssetGrant(LocalItemTemplate Template,uint Count,Local
 public sealed record LocalAssetDebit(Guid InstanceId,uint Count,LocalItemAsset? Expected=null);
 public sealed record LocalWalletChange(long Gold=0,long Coin=0,long Cera=0);
 // Each business supplies its own stable source identity and full input/result, never a frame sequence.
-public sealed record LocalRewardReceipt(string Key,string Input,string Result,long Revision=0)
+public sealed partial record LocalRewardReceipt(string Key,string Input,string Result,long Revision=0)
 {
+    // Declared in this order because the order is part of the stored JSON.
+    public string Key {get;init;}=Key;
+    public string Input {get=>Text.Input;init=>_text=new PlainText(value,Text.Result);}
+    public string Result {get=>Text.Result;init=>_text=new PlainText(Text.Input,value);}
+    public long Revision {get;init;}=Revision;
     public ImmutableArray<LocalAssetGrantResult> Grants { get; init; } = [];
     // Metadata receipts attest to an already persisted fact. They must never
     // inherit the asset grants of the gameplay receipt committed alongside
@@ -274,8 +279,8 @@ public static class LocalItemRules
     }
     public static bool SameCashPurchases(LocalAssetsSnapshot a,LocalAssetsSnapshot b)=>a.CashPurchases.Count==b.CashPurchases.Count
         && a.CashPurchases.All(pair=>b.CashPurchases.TryGetValue(pair.Key,out var count)&&count==pair.Value);
-    public static bool SameReceipt(LocalRewardReceipt a,LocalRewardReceipt b)=>ReferenceEquals(a,b) || a.Key==b.Key && a.Input==b.Input
-        && a.Result==b.Result && a.Revision==b.Revision && a.Grants.SequenceEqual(b.Grants)
+    public static bool SameReceipt(LocalRewardReceipt a,LocalRewardReceipt b)=>ReferenceEquals(a,b) || a.Key==b.Key && a.SameText(b)
+        && a.Revision==b.Revision && a.Grants.SequenceEqual(b.Grants)
         && LocalSpecialReceiptRules.Same(a.SpecialGrants,b.SpecialGrants);
     // Null when a field needs serializer settings that only the whole-profile comparison applies.
     private static readonly JsonPropertyInfo[]? ProfileFields=ReadProfileFields();

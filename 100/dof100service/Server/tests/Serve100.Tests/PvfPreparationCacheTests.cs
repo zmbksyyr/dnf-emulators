@@ -12,6 +12,7 @@ internal static class PvfPreparationCacheTests
         yield return ("PVF prepared cache reopens exact typed results and invalidates identity and corrupt snapshots",Roundtrip);
         yield return ("PVF prepared cache holds source leases through parsing and rejects changed and closed owners",Lease);
         yield return ("PVF prepared cache bounds admission, preserves failures and does not publish unfinished snapshots",Boundaries);
+        yield return ("PVF prepared cache release frees rows, keeps the published file and prepares later values directly",Release);
     }
     private static Task Roundtrip()
     {
@@ -61,6 +62,25 @@ internal static class PvfPreparationCacheTests
         changed.Cached("value","1",()=>new Value("valid",1));
         File.SetLastWriteTimeUtc(source,File.GetLastWriteTimeUtc(source).AddSeconds(2));
         Check.Throws<IOException>(()=>changed.Cached("value","1",()=>new Value("bad",1)));
+    }
+    private static Task Release()
+    {
+        string root=Path.Combine(Program.Work,"prepared-release"),path=Path.Combine(root,"pvf-prepared-v1.bin");int calls=0;
+        Value Make(){calls++;return new Value("v",1);}
+        using(var cache=new PvfPreparationCache(root,"identity"))
+        {
+            cache.Cached("value","1",Make);cache.Flush();
+            byte[] published=File.ReadAllBytes(path);
+            cache.Release();
+            Check.Equal(0,cache.Info.Entries);Check.Equal(0L,cache.Info.Bytes);
+            Check.Equal("v",cache.Cached("value","1",Make).Name);
+            cache.Cached("value","2",Make);cache.Flush();
+            Check.Equal(3,calls);Check.Equal(0,cache.Info.Entries);
+            Check.True(File.ReadAllBytes(path).AsSpan().SequenceEqual(published));
+        }
+        using var reopened=new PvfPreparationCache(root,"identity");
+        reopened.Cached("value","1",Make);Check.Equal(3,calls);
+        return Task.CompletedTask;
     }
     private static Task Boundaries()
     {
