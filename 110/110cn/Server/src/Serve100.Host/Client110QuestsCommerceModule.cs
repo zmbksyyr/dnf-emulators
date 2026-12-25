@@ -240,6 +240,42 @@ public static class Client110QuestsCommerceModule
             .ToArray();
     }
 
+    internal static async ValueTask AdvanceClientActionQuestsAsync(
+        RouteContext context,
+        ushort sequence,
+        ILocalQuestCatalog? quests,
+        Func<LocalQuestDefinition, bool> predicate,
+        CancellationToken token,
+        bool unlockSpecialChannelQuests = false)
+    {
+        if (quests is null)
+            return;
+        var account = context.Session.Snapshot.Get<LocalAccountSnapshot>();
+        if (account?.Selected is not { Gameplay.Initialized: true } character || !LocalEntryRules.Owns(account, context.Session.Id))
+            return;
+        bool changed = false;
+        foreach (var pair in character.Gameplay.Quests.Active)
+        {
+            var quest = quests.Get(pair.Key);
+            if (quest is null || !predicate(quest))
+                continue;
+            if (pair.Value.Remaining.IsDefaultOrEmpty || pair.Value.Remaining[0] == 0)
+                continue;
+            var effect = await context.Session.SubmitAsync(new LocalQuestTriggerCommand(quest.Id, 0, 0), token);
+            if (effect.Outcome is LocalGameplayOutcome
+                {
+                    Result: LocalGameplayStatus.Progressed or LocalGameplayStatus.Unchanged,
+                    Account.Selected: { } updated
+                })
+            {
+                character = updated;
+                changed = true;
+            }
+        }
+        if (changed)
+            await ProjectQuestsInternalAsync(context, sequence, character, quests, null, token, unlockSpecialChannelQuests);
+    }
+
     internal static async ValueTask ProjectQuestsInternalAsync(
         RouteContext context,
         ushort sequence,

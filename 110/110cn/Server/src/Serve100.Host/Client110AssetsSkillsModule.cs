@@ -60,7 +60,7 @@ public static class Client110AssetsSkillsModule
         yield return Route(Client110ItemLockPackets.ItemUnlockOpcode, itemLock);
         yield return Route(Client110ItemLockPackets.ItemUnlockCancelOpcode, itemLock);
         yield return Route(Client110ItemLockPackets.UseLimitCubeOpcode, new UseLimitCube338Handler());
-        var runeSocketHandler = new RuneSocketHandler110();
+        var runeSocketHandler = new RuneSocketHandler110(quests, unlockSpecialChannelQuests);
         yield return Route(1651, runeSocketHandler);
         yield return Route(1652, runeSocketHandler);
 
@@ -358,7 +358,7 @@ public static class Client110AssetsSkillsModule
             };
 
             if (LocalSpecialMoveRules.IsSpecialRoute(command))
-                return await HandleSpecialMoveAsync(packet, context, dto, command, prepareClones, token);
+                return await HandleSpecialMoveAsync(packet, context, dto, command, prepareClones, quests, unlockSpecialChannelQuests, token);
 
             var beforeAssets = context.Session.Snapshot.Get<LocalAssetsSnapshot>();
             var result = await context.Session.SubmitAsync(new LocalAssetsMoveCommand(command), token);
@@ -657,6 +657,8 @@ public static class Client110AssetsSkillsModule
             EquipmentMoveRequest dto,
             LocalAssetMove request,
             Action<IEnumerable<uint>>? prepareClones,
+            ILocalQuestCatalog? quests,
+            bool unlockSpecialChannelQuests,
             CancellationToken token)
         {
             if (prepareClones is not null)
@@ -773,11 +775,20 @@ public static class Client110AssetsSkillsModule
             if (avatar && request.Client110WearMove)
                 await SyncMoveLocksAsync(context, packet.Sequence, move,
                     state.Items.Select(i => (i.Location, i.Slot, i.Attributes)), token);
+            if (rune && LocalQuestsRules.HasWornTalisman(c))
+            {
+                await Client110QuestsCommerceModule.AdvanceClientActionQuestsAsync(
+                    context, packet.Sequence, quests,
+                    static q => LocalQuestsRules.IsClient110EquippedItemIndexQuest(q) && q.Subtype == 2 && q.Id != 21343,
+                    token, unlockSpecialChannelQuests);
+            }
             return new("Client110SpecialAssets" + result.Result);
         }
     }
 
-    private sealed class RuneSocketHandler110 : IFrameHandler
+    private sealed class RuneSocketHandler110(
+        ILocalQuestCatalog? quests = null,
+        bool unlockSpecialChannelQuests = false) : IFrameHandler
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet, RouteContext context, CancellationToken token)
         {
@@ -837,6 +848,13 @@ public static class Client110AssetsSkillsModule
                 uint runeFame = LocalActorProjection.ResolveClient110Fame(outcome.Account, committedRuneOwner, currentAssets);
                 await NoticeAsync(context, packet.Sequence, Client110EntryPackets.FameUpdateNoticeOpcode,
                     Client110EntryPackets.FameUpdate(committedRuneOwner.Id, runeFame), token);
+                if (accepted && packet.Opcode == 1651 && LocalQuestsRules.HasSocketedRune(committedRuneOwner))
+                {
+                    await Client110QuestsCommerceModule.AdvanceClientActionQuestsAsync(
+                        context, packet.Sequence, quests,
+                        static q => LocalQuestsRules.IsClient110EquippedItemIndexQuest(q) && q.Subtype == 2 && q.Id == 21343,
+                        token, unlockSpecialChannelQuests);
+                }
             }
             return new("Client110RuneSocket" + outcome.Result, outcome.Reason);
         }

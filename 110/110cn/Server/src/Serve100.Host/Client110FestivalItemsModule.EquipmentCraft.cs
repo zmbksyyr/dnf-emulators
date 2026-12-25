@@ -70,7 +70,10 @@ public static partial class Client110FestivalItemsModule
 
     // ======================== C272 春节宝珠/装备/宠物附魔 ========================
 
-    private sealed class BeadEnchantHandler(Action<IEnumerable<uint>>? prepareCraft = null) : IFrameHandler
+    private sealed class BeadEnchantHandler(
+        Action<IEnumerable<uint>>? prepareCraft = null,
+        ILocalQuestCatalog? quests = null,
+        bool unlockSpecialChannelQuests = false) : IFrameHandler
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet, RouteContext context, CancellationToken token)
         {
@@ -126,6 +129,9 @@ public static partial class Client110FestivalItemsModule
 
                 await SendAckAsync(context, Client110FestivalItemsPackets.BeadEnchantOpcode, packet.Sequence,
                     LocalEquipmentCraftPackets.BeadSucceeded(bead.TargetList, bead.TargetSlot), token);
+                if (petOutcome.Result == LocalPetEnchantStatus.Used)
+                    await Client110QuestsCommerceModule.AdvanceClientActionQuestsAsync(
+                        context, packet.Sequence, quests, LocalQuestsRules.IsClient110EnchantQuest, token, unlockSpecialChannelQuests);
                 return new("Client110PetEnchant" + petOutcome.Status);
             }
 
@@ -154,6 +160,9 @@ public static partial class Client110FestivalItemsModule
 
             await SendAckAsync(context, Client110FestivalItemsPackets.BeadEnchantOpcode, packet.Sequence,
                 LocalEquipmentCraftPackets.BeadSucceeded(bead.TargetList, bead.TargetSlot), token);
+            if (!outcome.Replayed)
+                await Client110QuestsCommerceModule.AdvanceClientActionQuestsAsync(
+                    context, packet.Sequence, quests, LocalQuestsRules.IsClient110EnchantQuest, token, unlockSpecialChannelQuests);
             return new("Client110BeadEnchantCrafted");
         }
     }
@@ -237,7 +246,10 @@ public static partial class Client110FestivalItemsModule
 
     // ======================== C430 装备锻造 ========================
 
-    private sealed class Forge430Handler(Action<IEnumerable<uint>>? prepareCraft = null) : IFrameHandler
+    private sealed class Forge430Handler(
+        Action<IEnumerable<uint>>? prepareCraft = null,
+        ILocalQuestCatalog? quests = null,
+        bool unlockSpecialChannelQuests = false) : IFrameHandler
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet, RouteContext context, CancellationToken token)
         {
@@ -285,6 +297,8 @@ public static partial class Client110FestivalItemsModule
                 : LocalEquipmentCraftPackets.Forged(req.List, req.Slot, craftResult.MaterialSlot, craftResult.MaterialRemaining, craftResult.PreviousLevel, craftResult.Succeeded, craftResult.NewLevel);
 
             await SendCraftAckAndDelta188Async(context, Client110FestivalItemsPackets.ForgeOpcode, packet.Sequence, command, outcome, ack, token);
+            await Client110QuestsCommerceModule.AdvanceClientActionQuestsAsync(
+                context, packet.Sequence, quests, LocalQuestsRules.IsClient110UpgradeItemSeparateQuest, token, unlockSpecialChannelQuests);
             return new("Client110ForgeCrafted");
         }
     }
@@ -296,7 +310,10 @@ public static partial class Client110FestivalItemsModule
     private const uint SafeAmplifyMaterialId = 10327282u;          // 协调结晶体
     private const uint SafeAmplifyReplaceMaterialId = 10327285u;   // 闪耀的协调结晶体
 
-    private sealed class Upgrade80Handler(Action<IEnumerable<uint>>? prepareCraft = null) : IFrameHandler
+    private sealed class Upgrade80Handler(
+        Action<IEnumerable<uint>>? prepareCraft = null,
+        ILocalQuestCatalog? quests = null,
+        bool unlockSpecialChannelQuests = false) : IFrameHandler
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet, RouteContext context, CancellationToken token)
         {
@@ -401,6 +418,11 @@ public static partial class Client110FestivalItemsModule
 
             byte[] ack37 = Client110FestivalItemsPackets.UpgradeAccepted37(view);
             await SendCraftAckAndDelta188Async(context, Client110FestivalItemsPackets.UpgradeOpcode, packet.Sequence, command, outcome, ack37, token);
+            if (command.Method is LocalEquipmentCraftMethod.Reinforce or LocalEquipmentCraftMethod.Ticket)
+            {
+                await Client110QuestsCommerceModule.AdvanceClientActionQuestsAsync(
+                    context, packet.Sequence, quests, LocalQuestsRules.IsClient110UpgradeItemQuest, token, unlockSpecialChannelQuests);
+            }
             return new("Client110UpgradeCrafted");
         }
     }
@@ -801,7 +823,10 @@ public static partial class Client110FestivalItemsModule
 
     // ======================== C1538 装备材质转换 (20B -> 1B/3B ACK1538) ========================
 
-    private sealed class Texture1538Handler(Action<IEnumerable<uint>>? prepareCraft = null) : IFrameHandler
+    private sealed class Texture1538Handler(
+        Action<IEnumerable<uint>>? prepareCraft = null,
+        ILocalQuestCatalog? quests = null,
+        bool unlockSpecialChannelQuests = false) : IFrameHandler
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet, RouteContext context, CancellationToken token)
         {
@@ -865,13 +890,18 @@ public static partial class Client110FestivalItemsModule
             bodies.Add((1, Client110FestivalItemsPackets.TextureChangeOpcode, LocalEquipmentCraftPackets.TextureSucceeded()));
 
             await SendAllAsync(context, packet.Sequence, bodies, token);
+            await Client110QuestsCommerceModule.AdvanceClientActionQuestsAsync(
+                context, packet.Sequence, quests, LocalQuestsRules.IsClient110ChangeEquipmentTextureQuest, token, unlockSpecialChannelQuests);
             return new("Client110TextureCrafted");
         }
     }
 
     // ======================== C1722 装备继承 (23B -> 15B ACK1722) ========================
 
-    private sealed class Inheritance1722Handler(Action<IEnumerable<uint>>? prepareCraft = null) : IFrameHandler
+    private sealed class Inheritance1722Handler(
+        Action<IEnumerable<uint>>? prepareCraft = null,
+        ILocalQuestCatalog? quests = null,
+        bool unlockSpecialChannelQuests = false) : IFrameHandler
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet, RouteContext context, CancellationToken token)
         {
@@ -968,6 +998,8 @@ public static partial class Client110FestivalItemsModule
 
             await SendAllAsync(context, packet.Sequence, bodies, token);
             await Client110AssetsSkillsModule.ProjectCommonInventoryChange110Async(context, packet.Sequence, before, assets, token);
+            await Client110QuestsCommerceModule.AdvanceClientActionQuestsAsync(
+                context, packet.Sequence, quests, static q => LocalQuestsRules.IsClient110EquipmentSystemQuest(q, 7), token, unlockSpecialChannelQuests);
             return new("Client110InheritanceCompleted");
         }
     }
