@@ -1,0 +1,106 @@
+using System.Reflection;
+using System.Security.Cryptography;
+using System.Text;
+
+namespace Dnf115;
+
+internal static class Program
+{
+    /// <summary>控制台的编译版本。</summary>
+    public static string Build { get; } =
+        (typeof(Program).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "dev").Split('+')[0];
+
+    [STAThread]
+    static int Main(string[] args)
+    {
+        Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+        var paths = AppPaths.Locate();
+        if (args is ["--host-server", var root, var config, var client]) return ServerHost.Run(root, config, client);
+        if (args is ["--make-login", var address, var folder, ..])
+        {
+            // 给不在这台电脑上的服务器做登录器，例如云服务器。它的登录密钥要和本机的一致。加 --gm 显示网页 GM 入口。
+            new Core(paths, Settings.Load(paths.SettingsPath)).MakeLogin(Path.GetFullPath(folder), address, null, args.Contains("--gm"));
+            return 0;
+        }
+
+
+        // 同一个成品目录只开一个控制台；更新后重开时等旧的退完。
+        string key = Convert.ToHexString(SHA1.HashData(Encoding.UTF8.GetBytes(paths.Root.ToUpperInvariant())));
+        using var single = new Mutex(false, "DnfConsole.Single." + key);
+        bool mine;
+        try { mine = single.WaitOne(0); } catch (AbandonedMutexException) { mine = true; }
+        if (!mine)
+        {
+            MessageBox.Show("控制台已在运行。", "DNF115 控制台", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return 0;
+        }
+        Directory.CreateDirectory(paths.ConsoleDir);
+        CrashLog.Install(paths.ConsoleDir);
+        ApplicationConfiguration.Initialize();
+        Application.Run(new ConsoleWindow(new Core(paths, Settings.Load(paths.SettingsPath)), args.Contains("--play-default")));
+        single.ReleaseMutex();
+        return 0;
+    }
+}
+
+/// <summary>
+/// 成品目录（scripts/build-console.ps1 生成在 runtime\rebuilt）：
+///   DNF115控制台.exe
+///   Console\  控制台设置、日志、登录器模板
+///   Server\   服务端（程序、config、data 存档、logs）
+/// </summary>
+internal sealed class AppPaths
+{
+    public required string Root { get; init; }
+    public string ConsoleDir => Path.Combine(TestData ?? Root, "Console");
+    public string ServerRoot => Path.Combine(Root, "Server");
+    // 仅作服务端的 PVF 数据源，不能拿它当成可玩的游戏目录。
+    public string? ServerDataSource { get; init; }
+    public string ServerClient => ServerDataSource ?? Path.Combine(ServerRoot, "ClientData");
+    public string HostExe => Path.Combine(ServerRoot, "DNF115CN.Server.exe");
+    public string ServerConfig => Path.Combine(ServerRoot, "config", "server.json");
+    /// <summary>每次开服重新生成。要和 server.json 同目录，里面的相对路径才对。</summary>
+    public string DerivedConfig => Path.Combine(ServerRoot, "config", TestData == null ? "server.console.json" : "server.console-test.json");
+    public string SettingsPath => Path.Combine(ConsoleDir, "console.json");
+    public string DataDir => TestData ?? Path.Combine(ServerRoot, "data");
+    public string Database => Path.Combine(DataDir, "dnf115cn.db");
+    public string PvfCache => Path.Combine(ServerRoot, "data", "pvf-cache");
+    /// <summary>没有解析好的游戏数据时，这次启动会很慢。</summary>
+    public bool HasPvfCache => Directory.Exists(PvfCache) && Directory.EnumerateFiles(PvfCache, "*.db").Any();
+    public string LogDir => TestData == null ? Path.Combine(ServerRoot, "logs") : Path.Combine(TestData, "logs");
+    public string ServerOut => Path.Combine(LogDir, "console-server.out");
+    public string ServerModePath => Path.Combine(ConsoleDir, "server-mode.json");
+    public string LoginTemplate => Path.Combine(Root, "Console", "登录器模板", "DNF115登录器.exe");
+    public string LoginOutput => Path.Combine(TestData ?? Root, "登录器");
+    public string BackupDir => Path.Combine(TestData ?? Root, "存档备份");
+    public string CustomBackground => Path.Combine(ConsoleDir, "wallpaper.img");
+    public string CustomLoginBackground => Path.Combine(ConsoleDir, "wallpaper-login.img");
+#if DEBUG
+    /// <summary>开发测试用的独立存档目录，不碰正式存档。</summary>
+    public string? TestData { get; } = Environment.GetEnvironmentVariable("DNF115_TEST_DATA");
+#else
+    public string? TestData => null;
+#endif
+
+    /// <summary>正常就是 exe 所在目录；开发时从 bin 直接运行，往上找仓库的 runtime\rebuilt。</summary>
+    public static AppPaths Locate()
+    {
+        string here = AppContext.BaseDirectory.TrimEnd('\\');
+#if DEBUG
+        static bool Has(string root) => File.Exists(Path.Combine(root, "Server", "DNF115CN.Server.exe"));
+        if (Has(here)) return ForRoot(here);
+        for (var d = new DirectoryInfo(here); d != null; d = d.Parent)
+            if (Has(Path.Combine(d.FullName, "runtime", "rebuilt"))) return ForRoot(Path.Combine(d.FullName, "runtime", "rebuilt"));
+#endif
+        return ForRoot(here);
+
+        // 开发副本已有独立的 runtime/client 三件套；独立成品不查找相邻的游戏目录。
+        static AppPaths ForRoot(string root) => new()
+        {
+            Root = root,
+            ServerDataSource = root.EndsWith(@"\runtime\rebuilt", StringComparison.OrdinalIgnoreCase) &&
+                !Directory.Exists(Path.Combine(root, "Server", "ClientData"))
+                ? Path.GetFullPath(Path.Combine(root, "..", "client")) : null
+        };
+    }
+}
