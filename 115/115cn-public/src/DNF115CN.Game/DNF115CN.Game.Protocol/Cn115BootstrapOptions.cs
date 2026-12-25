@@ -383,6 +383,8 @@ public sealed class Cn115BootstrapOptions
 
 	public bool SceneEntryEnabled { get; set; }
 
+	public bool GapProtocolEnabled { get; set; }
+
 	public bool LoadingReplyEnabled { get; set; }
 
 	public bool MonsterDeathEnabled { get; set; }

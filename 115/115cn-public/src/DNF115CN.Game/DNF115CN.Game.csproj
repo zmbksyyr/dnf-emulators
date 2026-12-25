@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AssemblyName>DNF115CN.Game</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\DNF115CN.Protocol\DNF115CN.Protocol.csproj" />
+    <ProjectReference Include="..\DNF115CN.Persistence\DNF115CN.Persistence.csproj" />
+    <PackageReference Include="BouncyCastle.Cryptography" Version="2.7.0" />
+  </ItemGroup>
+</Project>

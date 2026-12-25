@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>DNF115CN.Server</AssemblyName>
+    <PlatformTarget>x64</PlatformTarget>
+    <StartupObject>Program</StartupObject>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\DNF115CN.Game\DNF115CN.Game.csproj" />
+    <ProjectReference Include="..\DNF115CN.Persistence\DNF115CN.Persistence.csproj" />
+    <ProjectReference Include="..\DNF115CN.Protocol\DNF115CN.Protocol.csproj" />
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+</Project>

@@ -480,6 +480,13 @@ public sealed class ServerComposition : IAsyncDisposable
 					}
 				} : null);
 				handlers = new List<IGameMessageHandler>();
+				if (config.Game.Bootstrap.GapProtocolEnabled)
+				{
+					foreach (IGameMessageHandler gapHandler in Cn115GapReplyHandler.CreateAll(log))
+					{
+						handlers.Add(gapHandler);
+					}
+				}
 				if (config.Game.FirstPacket == FirstPacketMode.Cn115 && inventory != null && live != null)
 				{
 					PvfWeiyangCatalog catalog = new PvfWeiyangCatalog(live.Weiyang);

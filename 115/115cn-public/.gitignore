@@ -1,0 +1,9 @@
+[Bb]in/
+[Oo]bj/
+.vs/
+out/
+logs/
+runtime/
+recordings/
+node_modules/
+artifacts/

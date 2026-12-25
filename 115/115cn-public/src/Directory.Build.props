@@ -1,0 +1,15 @@
+<Project>
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <LangVersion>preview</LangVersion>
+    <!-- The checked-in decompiled sources use nullable annotations without expecting
+         the newer reference assemblies' flow-analysis warnings. -->
+    <Nullable>annotations</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <!-- The original compiler invocation did not run SDK analyzers. -->
+    <RunAnalyzers>false</RunAnalyzers>
+    <!-- The source tree already carries assembly attributes from the original build. -->
+    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+  </PropertyGroup>
+</Project>

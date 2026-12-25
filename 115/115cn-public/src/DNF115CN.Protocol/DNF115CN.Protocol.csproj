@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AssemblyName>DNF115CN.Protocol</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="embedded\DNF115CN.KhazadTables" LogicalName="DNF115CN.KhazadTables" />
+    <EmbeddedResource Include="embedded\DNF115CN.algo06_misty1_s7.bin" LogicalName="DNF115CN.algo06_misty1_s7.bin" />
+    <EmbeddedResource Include="embedded\DNF115CN.algo06_misty1_s9.bin" LogicalName="DNF115CN.algo06_misty1_s9.bin" />
+    <EmbeddedResource Include="embedded\DNF115CN.algo07_blowfish_sboxes.bin" LogicalName="DNF115CN.algo07_blowfish_sboxes.bin" />
+  </ItemGroup>
+</Project>
