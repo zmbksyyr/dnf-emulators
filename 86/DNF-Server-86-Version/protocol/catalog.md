@@ -719,7 +719,7 @@ A21 保留[旧基地升级协议](game/client-to-server/0x00E7.md)。公会改�
 
 「显示未在线用户」空白首行由全离线账号缺少代表角色触发。两种名单都已返回每账号一个默认代表，用户确认修复版界面正常。[实机模型与回包](game/client-to-server/0x0043.md)
 
-[#455](https://github.com/Gloria-GK-406/DNF-JP-86-Server/issues/455) 的[代表角色设置及退会交接](game/client-to-server/0x0329.md)已通过 A21 实机，切换、回选读回及交接均符合预期。[会长设置成员称呼](game/client-to-server/0x007D.md)已定位动作、构包及应答，尚缺成功刷新后称呼所在字段的线证。
+[#455](https://github.com/Gloria-GK-406/DNF-JP-86-Server/issues/455) 的[代表角色设置及退会交接](game/client-to-server/0x0329.md)已通过 A21 实机，切换、回选读回及交接均符合预期。[#84](https://github.com/Gloria-GK-406/DNF-Server-86-Version/issues/84) 续查[会长设置成员称呼](game/client-to-server/0x007D.md)，已按原版菜单不可达收尾。[取证契约](../Document/tasks/a21-issue-84/TaskContract.md)
 
 [公会成员上下线通知](game/server-to-client/NOTI-0x0040.md) 已接入选角入场和会话离场。A21 用户确认提示和名单原地更新符合预期。
 
@@ -743,7 +743,7 @@ A21 实机互赠并确认日期显示，库内两家各扣 200 GM。领取走主
 
 A21 [成员任命](game/client-to-server/0x007E.md)及[目标职级更新](game/server-to-client/NOTI-0x008C.md)已接入。查找页支持[账号角色公会](game/client-to-server/0x02E7.md)、[按名称查看](game/client-to-server/0x02E8.md)和[推荐列表](game/client-to-server/0x02F9.md)。用户已确认基础查找界面。公开详情补齐周活跃人数和已激活内容，已通过双公会线路验证，待 A21 实机复测。
 
-A21 已捕获[申请提交](game/client-to-server/0x015C.md)、[查询个人待审状态](game/client-to-server/0x016D.md)和[查询公会申请列表](game/client-to-server/0x0160.md)。本次新增接线并通过隔离双端线路，覆盖重复提交、审批权限、[撤回](game/client-to-server/0x015D.md)、[拒绝](game/client-to-server/0x015F.md)、[同意](game/client-to-server/0x015E.md)、[待审通知](game/server-to-client/NOTI-0x0134.md)和入会后的身份与名单刷新。用户在 A21 确认可申请、查看列表及同意。[实机记录](../Document/tasks/guild-system/a21-guild-applications.md)。
+A21 已捕获[申请提交](game/client-to-server/0x015C.md)、[查询个人待审状态](game/client-to-server/0x016D.md)和[查询公会申请列表](game/client-to-server/0x0160.md)。本次新增接线并通过隔离双端线路，覆盖重复提交、审批权限、[撤回](game/client-to-server/0x015D.md)、[拒绝](game/client-to-server/0x015F.md)、[同意](game/client-to-server/0x015E.md)、[待审通知](game/server-to-client/NOTI-0x0134.md)和入会后的身份与名单刷新。用户在 A21 确认可申请、查看列表及同意。[实机记录](../Document/tasks/guild-system/a21-guild-applications.md)。#145 候选补齐申请/撤回/审批/拒绝/权限变更/成员页刷新的 `0x0160` 实时同步、无权限空列表清缓存、会长权限兜底、`0x015C`/`0x015E` 失败码对齐、在线获批 `0x0002` 先于 `0x007F` 及同账号默认代表优先会长，隔离回归通过。2026-12-24 用户在隔离服 `Test145`（0.4.2 PVF、A21 `Client-145A`/`Client-145B`）实测跨账号（`Join145`）与同账号早创建小号（`Alt145`）向会长 `Boss145` 申请并获批入会「都符合预期」（只读核库均已为普通成员、待审 0）；未逐项实测的撤回、拒绝、副会长、切换代表及失败弹窗边界保持 `ClientStatic`/`WireTest` 覆盖。[任务记录](../Document/tasks/bug-043-145/Activity.md#2026-12-24-用户实机确认)。
 
 [金币捐赠](game/client-to-server/0x015A.md) 已接入。当前 PVF 每 1,000 金币兑换 1 点 GM。隔离线路核对捐赠回执、随身金币与公会详情刷新、不同查看者的累计贡献和重登恢复。A21 实机记录了 50,000 金币换 50 GM。
 
@@ -828,8 +828,8 @@ A21 在环境 24 发出第 0 页的 [加点 CMD001D](game/client-to-server/0x001
 | `0x01` CMD | `0x0264` | `EnchanterStoreReply` | CurrentImplementation，待 A21 实机 | [0x0264](game/client-to-server/0x0264.md) |
 | `0x00` NOTI | `0x00CB` | `DisjointMachineOwnerChanged` | CurrentImplementation，待 A21 实机 | [0x00CB](game/server-to-client/NOTI-0x00CB.md) |
 | `0x00` NOTI | `0x0216` | `EnchanterStoreOwnerChanged` | CurrentImplementation，待 A21 实机 | [0x0216](game/server-to-client/NOTI-0x0216.md) |
-| `0x00` NOTI | `0x021B` | `ExpertStoreOpenedMessage` | CurrentImplementation，待 A21 实机 | [0x021B](game/server-to-client/NOTI-0x021B.md) |
-| `0x00` NOTI | `0x021C` | `ExpertStoreClosedMessage` | CurrentImplementation，复用关摊通知，尾部待 A21 实机 | [0x021C](game/server-to-client/NOTI-0x021C.md) |
+| `0x00` NOTI | `0x021B` | `ExpertStoreOpenedMessage` | CurrentImplementation，选角进公共区域后补发可见摊位，待实机 | [0x021B](game/server-to-client/NOTI-0x021B.md) |
+| `0x00` NOTI | `0x021C` | `ExpertStoreClosedMessage` | ClientStatic，直接读取一个 u16，关摊表现待实机 | [0x021C](game/server-to-client/NOTI-0x021C.md) |
 
 [四职业工作区契约](../Document/tasks/expert-jobs/TaskContract.md)。
 
@@ -1233,6 +1233,10 @@ CurrentImplementation / ClientStatic / 70Reference：入口4／10、0392–039A�
 | `0x00` NOTI | `0x0360` | GuardianAltar notification | 自动编码验证 | [0x0360](game/server-to-client/NOTI-0x0360.md) |
 | `0x00` NOTI | `0x0361` | GuardianAltar notification | 自动编码验证 | [0x0361](game/server-to-client/NOTI-0x0361.md) |
 | `0x00` NOTI | `0x0362` | GuardianAltar notification | 自动编码验证 | [0x0362](game/server-to-client/NOTI-0x0362.md) |
+## 遗忘之地动态刷怪（2026-12-24）
+
+[CMD 0x0211](game/client-to-server/0x0211.md#遗忘之地实机观察) 已观察到周期刷新，留怪补刷条件与完整收发帧仍待核实。
+
 ## 遗忘之地退出与入口静态取证
 
 | Command 族 | Type | 当前编码实现 | 证明边界 | 协议记录 |
