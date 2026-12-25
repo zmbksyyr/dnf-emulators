@@ -15,11 +15,12 @@ internal sealed class GameRun
     public string LastError { get; private set; } = "";
     Process? _process;
 
-    public GameRun(string client, string? ticket, int? channelPort, Action<string> log)
+    public GameRun(string client, string? ticket, int? channelPort, Action<string> log, bool multi = false)
     {
         var args = new List<string> { "--launcher", client };
         if (ticket != null) { args.Add("--ticket"); args.Add(ticket); }
         if (channelPort is { } port) { args.Add("--channel-port"); args.Add(port.ToString()); }
+        if (multi) args.Add("--multi");
         Exit = Task.Run(async () =>
         {
             try

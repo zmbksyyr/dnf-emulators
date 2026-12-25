@@ -12,6 +12,8 @@ internal sealed class Settings
     public string ClientFolder { get; set; } = "";
     /// <summary>局域网 / 公网开好服以后，自动用单机页的账号进游戏。</summary>
     public bool AutoLaunchGame { get; set; }
+    /// <summary>允许多开：同时运行多个 DNF.exe。启动器会给新进程打掉客户端的两道单实例闸门。</summary>
+    public bool MultiOpen { get; set; }
     /// <summary>“进入游戏”用的账号。local = 本机账号，不用密码。</summary>
     public string DefaultAccount { get; set; } = AccountStore.LocalAccount;
     /// <summary>默认账号的密码，用当前 Windows 用户加密。老版本存的是明文，下次保存时换成加密的。</summary>

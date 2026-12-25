@@ -336,7 +336,7 @@ internal sealed class Core(AppPaths paths, Settings settings)
     public async Task Play(string account, string password, CancellationToken cancel)
     {
         string client = ClientDir() ?? throw new Trouble("未设置游戏位置", "请在「设置」里选择游戏文件夹。");
-        if (GameRun.Running()) throw new Trouble("游戏已在运行", "需要先关闭当前游戏。", "关闭并重新进入", async () => { await Task.Run(GameRun.KillGame); return true; });
+        if (GameRun.Running() && !S.MultiOpen) throw new Trouble("游戏已在运行", "需要先关闭当前游戏，或到「设置」打开「允许多开」后再进。", "关闭并重新进入", async () => { await Task.Run(GameRun.KillGame); return true; });
         bool local = account == AccountStore.LocalAccount;
         if (!local && !Accounts.Verify(account, password)) throw new Trouble("账号或密码错误", "请返回单机页重新输入。");
 
@@ -350,7 +350,7 @@ internal sealed class Core(AppPaths paths, Settings settings)
             now = now with { Ready = false };
         }
         if (!now.Ready)
-            await StartServer(Mode.Single, !local, cancel, local ? () => Game = new GameRun(client, null, null, Muted) : null);
+            await StartServer(Mode.Single, !local, cancel, local ? () => Game = new GameRun(client, null, null, Muted, S.MultiOpen) : null);
         Percent = 100; Step = "正在登录";
         cancel.ThrowIfCancellationRequested();
         if (Game == null)
@@ -363,7 +363,7 @@ internal sealed class Core(AppPaths paths, Settings settings)
                 ticket = reply.Ticket;
             }
             cancel.ThrowIfCancellationRequested();
-            Game = new GameRun(client, ticket, null, Muted);
+            Game = new GameRun(client, ticket, null, Muted, S.MultiOpen);
         }
         var run = Game;
         var window = run.WaitWindow();

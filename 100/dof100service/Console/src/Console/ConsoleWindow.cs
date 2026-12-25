@@ -187,7 +187,7 @@ internal sealed class ConsoleWindow : Stage
 
     void SinglePage()
     {
-        if (_status.Game)
+        if (_status.Game && !S.MultiOpen)
         {
             Card("游戏运行中", "");
             Label("当前账号", InX, CardY + 146, InW, 24, 14, Ink.Mute);
@@ -196,7 +196,9 @@ internal sealed class ConsoleWindow : Stage
             SingleServerActions();
             return;
         }
-        Card("单机", _note.Length > 0 ? _note : _status.Ready ? "服务器运行中" : "一键启动服务器并进入游戏");
+        bool running = _status.Game;
+        Card(running ? "游戏运行中" : "单机", running ? _note.Length > 0 ? _note : "多开已开启 · 可继续登录其他账号" : _note.Length > 0 ? _note : _status.Ready ? "服务器运行中" : "一键启动服务器并进入游戏");
+        if (running) Link("关闭全部游戏", InX + InW, CardY + 108, async () => { await Work(() => Task.Run(GameRun.KillGame)); }, right: true);
         float y = CardY + 146;
         var box = Input("account", "账号", InX, y, InW, initial: _account, tail: 40);
         if (box.Tag == null) { box.Tag = this; box.TextChanged += (_, _) => AccountTyped(box.Text); }
@@ -627,6 +629,7 @@ internal sealed class ConsoleWindow : Stage
         ButtonLeft("更改", right, SetRow("游戏位置", _client.Length > 0 ? _client : "未设置"), 44, PickClient);
         ButtonLeft("更换", right, SetRow("背景图", "控制台和登录器的背景"), 44, () => Go(Page.Background));
         Check("", right - 18, SetRow("开服后自动进入游戏", S.DefaultAccount == AccountStore.LocalAccount || S.Password.Length == 0 ? "用于局域网和公网，需先在单机页登录过并记住密码" : $"用于局域网和公网，当前账号 {S.DefaultAccount}") + 10, S.AutoLaunchGame, () => { S.AutoLaunchGame = !S.AutoLaunchGame; S.Save(); Rebuild(); });
+        Check("", right - 18, SetRow("允许多开", "同时运行多个客户端；单机页可继续登录其他账号（不同角色/账号）") + 10, S.MultiOpen, () => { S.MultiOpen = !S.MultiOpen; S.Save(); Rebuild(); });
         ButtonLeft("备份", right, SetRow("备份存档", "服务器运行时也可以备份"), 44, async () =>
         {
             string folder = "";

@@ -71,6 +71,19 @@ internal static partial class MiniLauncherHost
     // 窗口出现后约 2 秒才开始读音效表，过了这个时限就不再等，不影响进游戏。
     private const int AudioPatchGraceMilliseconds = 1000;
 
+    // ───────── 多开：脱壳 DNF.exe（37.9.13.0，F8AAF5…）的两道单实例闸门 ─────────
+    // WinMain 开头：
+    //   0x145028D74 call FindWindowW(窗口类 "地下城与勇士", 0)；找到同名窗口就 SetForegroundWindow 后 return 0。
+    //   0x144FBF6A7 call CreateMutexW(0, 1, "dbefeuate_ccen_khxfor_lcar_blr")；GetLastError()==183 时返回 0。
+    // 只改新进程的内核映像：第一处 74(je) → EB(jmp)，第二处把 jz 整条 6 字节 NOP 掉，
+    // 两个分支就都走“没找到旧窗口 / 新建互斥体成功”的路径。原文件、旧游戏进程都不动。
+    private const int MultiWindowGateRva = 0x5028D7A;
+    private static readonly byte[] MultiWindowGateOriginal = FromHex("4885C07410");
+    private static readonly byte[] MultiWindowGatePatched = FromHex("4885C0EB10");
+    private const int MultiMutexGateRva = 0x4FBF6B6;
+    private static readonly byte[] MultiMutexGateOriginal = FromHex("3DB70000000F84B1000000");
+    private static readonly byte[] MultiMutexGatePatched = FromHex("3DB7000000909090909090");
+
     // TCLS stubs from S9A1 ClientTools/Launcher/Stubs.cs, with the FetchTail length
     // adjusted to 4 characters to match the finished ClientHost's observed code.
     private const string LoginStubHex =
@@ -284,6 +297,20 @@ internal static partial class MiniLauncherHost
                         targets[pid] = state;
                     }
 
+                    if (allowMulti && !state.MultiOpenPatched)
+                    {
+                        if (TryPatchMultiOpen(pid, dnfPath, state, out string multiReason))
+                        {
+                            state.MultiError = null;
+                            Log($"Multi-instance: client single-instance gates bypassed in PID {pid} (window check skipped, existing mutex allowed)");
+                        }
+                        else if (state.MultiError != multiReason)
+                        {
+                            state.MultiError = multiReason;
+                            Log($"Waiting for multi-instance gates in PID {pid}: {multiReason}");
+                        }
+                    }
+
                     if (!state.TclsPatched)
                     {
                         if (TryPatchTcls(pid, dnfPath, out string reason))
@@ -350,7 +377,8 @@ internal static partial class MiniLauncherHost
                     ? "no matching process yet"
                     : string.Join("; ", targets.Select(pair =>
                         $"PID {pair.Key}: TCLS={(pair.Value.TclsPatched ? "ok" : pair.Value.TclsError ?? "waiting")}, " +
-                        $"loopback={(pair.Value.LoopbackPatched ? "ok" : pair.Value.LoopbackError ?? "waiting")}"));
+                        $"loopback={(pair.Value.LoopbackPatched ? "ok" : pair.Value.LoopbackError ?? "waiting")}" +
+                        (allowMulti ? $", multi={(pair.Value.MultiOpenPatched ? "ok" : pair.Value.MultiError ?? "waiting")}" : "")));
                 Log($"Still waiting after {clock.Elapsed.TotalSeconds:F0}s ({waiting})");
             }
 
@@ -376,6 +404,7 @@ internal static partial class MiniLauncherHost
                 .Select(pair => pair.Key));
 
             Log($"Waiting for a patched DNF process to connect to game port {GamePort}...");
+            if (!_remote) Log("Local server: a connection to a game channel port in 10001-10501 also counts.");
             int connectedPid = WaitForGameConnection(
                 candidatePids, GamePort, TimeSpan.FromSeconds(NativeConnectionTimeoutSeconds), _remote);
             if (connectedPid == 0)
@@ -542,6 +571,68 @@ internal static partial class MiniLauncherHost
         {
             CloseHandle(handle);
         }
+    }
+
+    /// <summary>
+    /// --multi 专用：新 DNF 的子进程一解开 .text 就打掉两道单实例闸门。父进程（壳）读不到签名会一直跳过；
+    /// 只有字节与脱壳产物 37.9.13.0 完全一致、且尚未执行过闸门时才写。两处各自就绪就各自写。
+    /// </summary>
+    private static bool TryPatchMultiOpen(int pid, string expectedImagePath, TargetState state, out string message)
+    {
+        message = "";
+        IntPtr handle = OpenProcess(0x1C38, false, pid);
+        if (handle == IntPtr.Zero)
+        {
+            message = "OpenProcess failed (Win32 " + Marshal.GetLastWin32Error() + ")";
+            return false;
+        }
+        try
+        {
+            if (!PathEquals(GetImagePath(handle), expectedImagePath))
+            {
+                message = "not the target client image";
+                return false;
+            }
+            long imageBase = GetMainModuleBase(handle, pid);
+            if (imageBase != 0x140000000L)
+            {
+                message = $"unexpected DNF image base 0x{imageBase:X}";
+                return false;
+            }
+
+            byte[]? window = ReadBytes(handle, imageBase + MultiWindowGateRva, MultiWindowGateOriginal.Length);
+            if (window is null) { message = "window gate is not readable yet"; return false; }
+            if (!window.SequenceEqual(MultiWindowGatePatched))
+            {
+                if (!window.SequenceEqual(MultiWindowGateOriginal))
+                {
+                    message = "window gate is not unpacked yet: " + ToHex(window);
+                    return false;
+                }
+                WriteCode(handle, imageBase + MultiWindowGateRva, MultiWindowGatePatched);
+            }
+
+            byte[]? mutex = ReadBytes(handle, imageBase + MultiMutexGateRva, MultiMutexGateOriginal.Length);
+            if (mutex is null) { message = "mutex gate is not readable yet"; return false; }
+            if (!mutex.SequenceEqual(MultiMutexGatePatched))
+            {
+                if (!mutex.SequenceEqual(MultiMutexGateOriginal))
+                {
+                    message = "mutex gate is not unpacked yet: " + ToHex(mutex);
+                    return false;
+                }
+                WriteCode(handle, imageBase + MultiMutexGateRva, MultiMutexGatePatched);
+            }
+
+            state.MultiOpenPatched = true;
+            return true;
+        }
+        catch (Exception error)
+        {
+            message = error.Message;
+            return false;
+        }
+        finally { CloseHandle(handle); }
     }
 
     private static bool TryPatchLoopback(int pid, string expectedImagePath, out string message)
@@ -1316,7 +1407,7 @@ internal static partial class MiniLauncherHost
         Console.WriteLine("Usage: dotnet MiniLauncher.dll [client-directory] [options]");
         Console.WriteLine("  --client <dir>        WeGame client directory (default: " + DefaultClientDirectory + ")");
         Console.WriteLine("  --skip-native-notify  diagnostic only; town/area transitions will not work");
-        Console.WriteLine("  --multi               allow a second client; already-running DNF processes are left untouched");
+        Console.WriteLine("  --multi               allow more clients; bypass the new process's single-instance window/mutex gates");
         Console.WriteLine("  -h, --help            show this help");
         Console.WriteLine();
         Console.WriteLine("Native-notify patches are embedded in this launcher; no external kernel DLL is loaded.");
@@ -1373,9 +1464,13 @@ internal static partial class MiniLauncherHost
             {
                 string[] fields = line.Trim().Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
                 // 连别人的服务器时游戏端口由对方下发，不一定是 10019：等 DNF 连上任意一个非回环远端，只连本机频道口不算。
+                // 连本机服务端时，账号模式会在选角前就切到某个频道游戏口（10001-10500，例如 10034），不一定还停在 10019。
+                // 这才是“已经接入本机游戏服”的信号，用来装 native-notify；不把频道/中继端口算进去。
                 if (fields.Length >= 5 &&
                     fields[3].Equals("ESTABLISHED", StringComparison.OrdinalIgnoreCase) &&
-                    (fields[2].EndsWith(":" + port, StringComparison.Ordinal) || anyRemoteConnection && !IsLoopbackEndpoint(fields[2])) &&
+                    (fields[2].EndsWith(":" + port, StringComparison.Ordinal) ||
+                     anyRemoteConnection && !IsLoopbackEndpoint(fields[2]) ||
+                     port == GamePort && IsLocalGameChannelEndpoint(fields[2])) &&
                     int.TryParse(fields[4], out int pid))
                 {
                     result.Add(pid);
@@ -1396,6 +1491,15 @@ internal static partial class MiniLauncherHost
             (IPAddress.IsLoopback(address) || address.Equals(IPAddress.Any) || address.Equals(IPAddress.IPv6Any));
     }
 
+    /// <summary>本机服务端的频道游戏口：与 10019 同在 10001-10501 段，由 ServerOptions.ConfigureLocalGameChannels 分配。</summary>
+    private static bool IsLocalGameChannelEndpoint(string endpoint)
+    {
+        if (!IsLoopbackEndpoint(endpoint)) return false;
+        int colon = endpoint.LastIndexOf(':');
+        return colon > 0 && int.TryParse(endpoint.Substring(colon + 1), out int remotePort) &&
+            remotePort is >= 10001 and <= 10501;
+    }
+
     private static bool IsProcessAlive(int pid)
     {
         try
@@ -1413,8 +1517,10 @@ internal static partial class MiniLauncherHost
     {
         public bool TclsPatched;
         public bool LoopbackPatched;
+        public bool MultiOpenPatched;
         public string? TclsError;
         public string? LoopbackError;
+        public string? MultiError;
         public bool AudioPatched;
         public string? AudioError;
     }
