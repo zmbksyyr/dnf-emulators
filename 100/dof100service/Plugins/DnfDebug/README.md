@@ -79,7 +79,7 @@ Type=int
 
 日志：`DnfDebug\dnfdebug-<PID>.log`。标志文件（放进 `DnfDebug` 文件夹，读取后自动删除）：`dnfdebug-toggle.flag`（全怪秒杀）、`dnfdebug-knife.flag`、`dnfdebug-dmg.flag`、`dnfdebug-ghost.flag`、`dnfdebug-speed.flag`、`dnfdebug-nocd.flag`、`dnfdebug-stats.flag`、`dnfdebug-attrdump.flag`、`dnfdebug-reload.flag`。
 
-## 按键连发（v24）
+## 按键连发（v25）
 
 - 入口：内辅面板 →“按键连发”页 →“打开按键连发设置”按钮。
 - 设置窗口：完整键盘布局，点击键位切换连发，亮起（黄色）为启用，再点一次关闭；灰键为系统控制键，不可启用。窗口下方显示“已启用 N 个键”，未保存会标出“有修改未保存”：
@@ -94,7 +94,7 @@ Type=int
   - 输入框激活：拍卖行搜索栏、聊天框、邮箱、数量框等任何文本输入框聚焦时（读取游戏键盘对象的文本框标志，偏移 `+0xE37`，与 90 版 `+0x1310` 对应）；
   - 输入法组合（打拼音/候选）期间；
   - 按 Enter 打开聊天（再按 Enter 或 Esc 恢复）；
-  - 游戏内出现非 HUD 窗口（商店、上架拍卖品弹窗等）。
+  - 打开已知输入界面（商店/数量框 325、拍卖行 722、拍卖/搜索临时弹窗 1377/1787/1864 等）；城镇和副本的常驻 HUD 窗口不影响连发。
 - Esc：内辅面板打开时按 Esc 关闭面板，连发设置窗口打开时按 Esc 关闭设置窗口；同时吞掉这次 Esc，不会顺带弹出游戏系统菜单。
 - 日志：`DnfDebug\dnfassist-<PID>.log`，多开时每个客户端一份。
 
