@@ -10,8 +10,8 @@
 | **客户端函数 (`functions`)** | **495** | 含 Ghidra 符号、精标函数及关键反序列化原语 |
 | **关键流程/避坑 (`flows`)** | **202** | 跨包顺序、13B基类头、dl_flag 极性等核心规则 |
 | **DNF.exe 二进制直扫** | C2S 1297 / ACK 1147 / NOTI 1708 | 附官方枚举名表 CMD 2163 + NOTI 2475 |
-| **C2S 服务端对接状态** | implemented 340 / silent 25 / missing 952 | 自动解析 `GameplayRoutes.CreateClient110BridgeRoutes` 与 `Client110BridgeModule` |
-| **协议验证层级** | curated 837 / index_asset 0 / auto_binary 3334 / auto_server 6 | 合并优先级：`overrides/*.json` > `index-110cn` > 二进制/源码自动扫描 |
+| **C2S 服务端对接状态** | implemented 341 / silent 25 / missing 951 | 自动解析 `GameplayRoutes.CreateClient110BridgeRoutes` 与 `Client110BridgeModule` |
+| **协议验证层级** | curated 839 / index_asset 0 / auto_binary 3332 / auto_server 6 | 合并优先级：`overrides/*.json` > `index-110cn` > 二进制/源码自动扫描 |
 
 ## 2. 常用秒查与增量回写命令
 
@@ -44,7 +44,7 @@ python build_knowledge_db.py --no-cache
 
 | 业务域 (`domain`) | 总协议数 | C2S | ACK | NOTI | C2S 已实现 | C2S 静默 | 精标 (`curated`) |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `uncategorized` | 1132 | 334 | 324 | 474 | 1 | 4 | 1 |
+| `uncategorized` | 1130 | 333 | 323 | 474 | 1 | 4 | 1 |
 | `dungeon_combat` | 733 | 224 | 160 | 349 | 38 | 5 | 102 |
 | `events_misc` | 360 | 70 | 75 | 215 | 10 | 2 | 23 |
 | `inventory_assets` | 280 | 99 | 100 | 81 | 23 | 0 | 53 |
@@ -74,6 +74,7 @@ python build_knowledge_db.py --no-cache
 | `pet` | 3 | 0 | 0 | 3 | 0 | 0 | 3 |
 | `weiyang` | 3 | 1 | 1 | 1 | 1 | 0 | 3 |
 | `mall_premium` | 2 | 0 | 0 | 2 | 0 | 0 | 2 |
+| `manual_updates` | 2 | 1 | 1 | 0 | 1 | 0 | 2 |
 | `quests_npc` | 2 | 1 | 1 | 0 | 1 | 0 | 2 |
 | `town` | 2 | 1 | 1 | 0 | 1 | 0 | 2 |
 | `activity` | 1 | 0 | 0 | 1 | 0 | 0 | 1 |

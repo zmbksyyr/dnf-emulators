@@ -65,7 +65,7 @@ internal static class Client110GameplayRoutes
         var expertJobs110 = services.GetService<ILocalExpertJobCatalog>();
         if (quests110 is not null)
         {
-            foreach (var kvp in Client110QuestsCommerceModule.BuildCommandHandlers(quests110, unlockSpecialChannelQuests110, expertJobs110, daphne, seria))
+            foreach (var kvp in Client110QuestsCommerceModule.BuildCommandHandlers(quests110, unlockSpecialChannelQuests110, expertJobs110, daphne, seria, commerce110))
             {
                 var key = RouteTableBuilder.GameKey(kvp.Key);
                 if (kvp.Key == LocalEntryPackets.QuestAcceptOpcode)
