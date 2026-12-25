@@ -21,7 +21,7 @@ public static class LocalGuildPackets
         ApplyListOpcode=352, JoinInfoOpcode=365, PromotionCheckOpcode=731, RecruitmentOpcode=732, CreatePermitOpcode=733,
         CreatePermitReplyOpcode=734, CreateCancelOpcode=735, MyCharactersOpcode=736, DetailOpcode=737,
         AttendanceOpcode=738, PermissionsOpcode=740, GradeNameOpcode=741, BoardOpcode=1445, AccountIndexOpcode=1446,
-        MemberGradesOpcode=1447, GuildRankingOpcode=1498, GuildRankingSearchOpcode=1499, HallRefreshOpcode=1761, HallActionOpcode=1762;
+        MemberGradesOpcode=1447, HongbaoListOpcode=1294, GuildRankingOpcode=1498, GuildRankingSearchOpcode=1499, HallRefreshOpcode=1761, HallActionOpcode=1762;
     // S2C class0
     public const ushort JoinedNoticeOpcode=58, LeftNoticeOpcode=59, ManagementNoticeOpcode=70, CreatedNoticeOpcode=71,
         GradeNoticeOpcode=127, AppointmentNoticeOpcode=140, MessageNoticeOpcode=141,
@@ -35,11 +35,16 @@ public static class LocalGuildPackets
         NameCheckOpcode,MemoOpcode,CargoMoveOpcode,CargoOpcode,DisbandOpcode,JoinCheckOpcode,ApplyOpcode,CancelApplyOpcode,ApproveOpcode,DenyOpcode,ApplyListOpcode,
         JoinInfoOpcode,PromotionCheckOpcode,RecruitmentOpcode,CreatePermitOpcode,CreatePermitReplyOpcode,CreateCancelOpcode,MyCharactersOpcode,
         DetailOpcode,AttendanceOpcode,PermissionsOpcode,GradeNameOpcode,BoardOpcode,AccountIndexOpcode,MemberGradesOpcode,RefreshOpcode,
-        HallRefreshOpcode,HallActionOpcode,GuildRankingOpcode,GuildRankingSearchOpcode];
+        HallRefreshOpcode,HallActionOpcode,HongbaoListOpcode,GuildRankingOpcode,GuildRankingSearchOpcode];
 
     public const ushort ErrorGeneric=34, ErrorAlreadyMember=33, ErrorGold=31, ErrorState=104, ErrorInvalidName=106,
         ErrorDuplicateName=107, ErrorPromoterMissing=108;
-    public const byte OfflineChannel=0xFF, MemberRegion=1;
+    public const byte OfflineChannel=0xFF;
+    /// <summary>成员的大区号。客户端按“大区+名字”把成员行绑定到场景人物（0x3FC97D0→0x3FAE070 比较人物+0x4EC），
+    /// 必须与 0/2、0/3 头部的大区一致；对不上时找不到本人，公会窗口左侧资料整块保留占位文字。</summary>
+    public static byte MemberRegion=>LocalChannelInformationPackets.ServerGroup;
+    // 成员行里的频道名查找键，与上面的人物大区不是同一字段。
+    private const byte ChannelNameKey=1;
 
     private static readonly Encoding NameEncoding=CreateEncoding();
     private static Encoding CreateEncoding()
@@ -62,7 +67,7 @@ public static class LocalGuildPackets
         {
             // 空正文（客户端补块后可能带若干 0）
             case MemberListNextOpcode: case MemberListAllNextOpcode: case ApplyListOpcode: case CreateCancelOpcode:
-            case RefreshOpcode: case HallRefreshOpcode: case MemberGradesOpcode: case DisbandOpcode: case AttendanceOpcode: case CargoOpcode:
+            case RefreshOpcode: case HallRefreshOpcode: case MemberGradesOpcode: case DisbandOpcode: case AttendanceOpcode: case CargoOpcode: case HongbaoListOpcode:
                 RequireZeroTail(body,0);
                 return new(opcode,0,0,"","",0);
             case CargoMoveOpcode: // 0x3B48A4E
@@ -278,6 +283,9 @@ public static class LocalGuildPackets
         }
         return writer.Bytes();
     }
+    // ACK1294 0x1D9F260：U16 人数、U32 发放累计、U32 领取累计、U32 行数（每行 0x2C）。失败体另有一个 U32。
+    public static byte[] HongbaoList(ushort members)=>new PacketWriter(15).U8(1).U16(members).U32(0).U32(0).U32(0).Bytes();
+    public static byte[] HongbaoFail(ushort error)=>new PacketWriter(7).U8(0).U16(error).U32(0).Bytes();
     private static PacketWriter S(this PacketWriter w,string text,int maxBytes=256)
     {
         var bytes=Encode(text);
@@ -395,7 +403,7 @@ public static class LocalGuildPackets
             byte listable=m.Online?(byte)0:(byte)1;
             // 行：U32 id、STR 名、STR 备注、U16 等级、U8 职业、U8 转职、U8 key1、U8 key2、U8 频道、U8、U8、U8 职位、
             // U32 离线秒、4B 名册键、U8 离线可列、STR、U8 离线可列2、U8 region、U8、U8、U32×3、U8、U8
-            w.U32(m.Id).S(m.Name,30).S(m.Memo,20).U16(m.Level).U8(m.Job).U8(m.Grow).U8(MemberRegion).U8(MemberRegion)
+            w.U32(m.Id).S(m.Name,30).S(m.Memo,20).U16(m.Level).U8(m.Job).U8(m.Grow).U8(ChannelNameKey).U8(ChannelNameKey)
                 .U8(m.Online?m.Channel:OfflineChannel).U8(0).U8(0).U8(m.Grade).U32(m.Online?0:Math.Max(1u,m.OfflineSeconds))
                 .U32(m.Id).U8(listable).Block([]).U8(listable).U8(MemberRegion).U8(0).U8(0).U32(0).U32(0).U32(0).U8(0).U8(0);
         }

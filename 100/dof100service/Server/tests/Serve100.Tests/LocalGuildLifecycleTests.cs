@@ -34,6 +34,7 @@ internal static class LocalGuildLifecycleTests
         yield return("Guild roles persist, control actions and refresh the member and management panels",Roles);
         yield return("Guild transfer, expulsion, departure and disband clear the correct clients",Departures);
         yield return("Guild attendance follows the server day and a pending invite cannot be redirected",Attendance);
+        yield return("Guild window binds members to the scene region and receives hall and hongbao state",Window);
         yield return("Guild cargo opens, swaps and moves complete items for authorized viewers only",Cargo);
         yield return("Guild hall upgrades and contract options follow the captured native packets",HallFacilities);
     }
@@ -140,7 +141,7 @@ internal static class LocalGuildLifecycleTests
         }
     }
     private static byte[] Text(string value)=>new PacketWriter().Block(P.Encode(value)).Bytes();
-    private static byte[] To(string name)=>[1,..Text(name)];
+    private static byte[] To(string name)=>[0,..Text(name)];
     private static byte[] Commit=>[1,0,0,0];
     private static byte[] Application(string guild)=>[..Text(guild),..Text("hello")];
     private static byte[] ExpectedApply(LocalGuild guild,ushort count)
@@ -202,7 +203,7 @@ internal static class LocalGuildLifecycleTests
         await f.Send(f.Creator,156,Text("Second"));
         await f.Send(f.Creator,731,Text(""));
         await f.Send(f.Creator,733,To("Tom"),P.ErrorAlreadyMember);
-        await f.Send(f.Creator,733,To("Eve"));
+        await f.Send(f.Creator,733,[1,..Text("Eve")]);
         Check.Bytes([..Text("Joe"),1,..Text("Second"),..Text("")],f.Notice(3,672));
         await f.Send(f.Creator,735,[]);
         Check.Bytes([],f.Notice(3,674));
@@ -265,15 +266,15 @@ internal static class LocalGuildLifecycleTests
         Check.Bytes(P.ApplyList([new(3,"Eve",0,0,100,"hello")]),f.Received.Last(x=>x.Actor==2&&x.Frame.Opcode==352).Frame.Body);
         await f.Send(f.Master,740,[4,0,128,0,0]);
         Check.Bytes([1,0,0,0,0],f.Received.Last(x=>x.Actor==2&&x.Frame.Opcode==352).Frame.Body);
-        await f.Send(f.Creator,350,[3,0,0,0,1],P.ErrorGeneric);
+        await f.Send(f.Creator,350,[3,0,0,0,0],P.ErrorGeneric);
         await f.Send(f.Target,349,[1,0,0,0]);
         Check.Bytes(new byte[16],f.Notice(3,308));
         Check.Bytes([1,0,0,0,0],f.Received.Last(x=>x.Actor==1&&x.Frame.Opcode==352).Frame.Body);
         await f.Send(f.Target,348,Application(guild.Name),success:ExpectedApply(guild,2));
-        await f.Send(f.Master,351,[3,0,0,0,1,0,0,0],success:P.Decided(3,1));
+        await f.Send(f.Master,351,[3,0,0,0,0,0,0,0],success:P.Decided(3,0));
         Check.Bytes(new byte[16],f.Notice(3,308));
         await f.Send(f.Target,348,Application(guild.Name),success:ExpectedApply(guild,2));
-        await f.Send(f.Master,350,[3,0,0,0,1],success:P.Decided(3,1));
+        await f.Send(f.Master,350,[3,0,0,0,0],success:P.Decided(3,0));
         foreach(ushort actor in new ushort[]{1,2,3})
             Check.Bytes([1,0,0,0,3,0,0,0,..Text("First"),..Text("Eve")],f.Notice(actor,58));
         Check.Bytes(new byte[16],f.Notice(3,308));
@@ -318,11 +319,11 @@ internal static class LocalGuildLifecycleTests
         await f.Send(f.Master,151,To("Eve"));await f.Send(f.Target,152,[1]);
         await f.Send(f.Creator,126,[..To("Eve"),5],P.ErrorGeneric);
         await f.Send(f.Creator,153,To("Eve"),P.ErrorGeneric);
-        await f.Send(f.Master,126,[..To("Eve"),5],success:[1,0,1,..Text("Eve"),5]);
+        await f.Send(f.Master,126,[..To("Eve"),5],success:[1,0,0,..Text("Eve"),5]);
         Check.Bytes([5],f.Notice(3,140));
         await f.Send(f.Creator,126,[..To("Eve"),4],P.ErrorGeneric);
-        await f.Send(f.Creator,1447,[],success:[1,1,0,0,0,3,0,3,0,1,..Text("Tom"),1,0,0,
-            1,..Text("Joe"),4,0,0,1,..Text("Eve"),5,0,0]);
+        await f.Send(f.Creator,1447,[],success:[1,1,0,0,0,3,0,3,0,0,..Text("Tom"),1,0,0,
+            0,..Text("Joe"),4,0,0,0,..Text("Eve"),5,0,0]);
         foreach(ushort op in new ushort[]{339,1761})
         {
             f.Received.Clear();await f.Send(f.Target,op,[0,0]);
@@ -348,12 +349,12 @@ internal static class LocalGuildLifecycleTests
         Check.Bytes([2],f.Notice(1,140));Check.Bytes([1],f.Notice(2,140));Check.Bytes(Text("Joe"),f.Notice(3,149));
         await f.Send(f.Master,303,[],P.ErrorGeneric);
         await f.Send(f.Creator,303,[1],P.ErrorGeneric);
-        await f.Send(f.Master,153,To("Eve"),success:[1,2,..Text("First"),1,..Text("Eve")]);
-        Check.Bytes([1,0,0,0,3,0,0,0,2,..Text("First"),..Text("Eve"),1],f.Notice(2,59));
+        await f.Send(f.Master,153,To("Eve"),success:[1,2,..Text("First"),0,..Text("Eve")]);
+        Check.Bytes([1,0,0,0,3,0,0,0,2,..Text("First"),..Text("Eve"),0],f.Notice(2,59));
         Check.Bytes([],f.Notice(3,151));Check.Bytes([100],f.Notice(3,127));
         Check.True(!f.World.GuildMembersOf!(1).Contains((ushort)3));
-        await f.Send(f.Master,153,[0,0,0,0,0],success:[1,1,..Text("First"),1,..Text("Tom")]);
-        Check.Bytes([1,0,0,0,1,0,0,0,1,..Text("First"),..Text("Tom"),1],f.Notice(2,59));
+        await f.Send(f.Master,153,[0,0,0,0,0],success:[1,1,..Text("First"),0,..Text("Tom")]);
+        Check.Bytes([1,0,0,0,1,0,0,0,1,..Text("First"),..Text("Tom"),0],f.Notice(2,59));
         Check.Bytes([],f.Notice(1,151));Check.Equal(1,guild.Members.Count);
         await f.Send(f.Creator,151,To("Tom"));await f.Send(f.Master,152,[1]);
         await f.Send(f.Target,348,Application(guild.Name),success:ExpectedApply(guild,2));
@@ -436,23 +437,47 @@ internal static class LocalGuildLifecycleTests
             f.Received.Single(x=>x.Actor==1&&x.Frame.Opcode==140).Frame.Body);
     }
 
+    // 窗口左侧资料要求成员行的大区等于人物头部的大区，否则客户端找不到本人而整块保留占位文字。
+    private static async Task Window()
+    {
+        await using var f=new Fixture();await f.Start();
+        var guild=f.Store.Data.Guilds.Single();
+        Check.Equal(LocalChannelInformationPackets.ServerGroup,P.MemberRegion);
+        var list=P.MemberList(140,guild.Id,guild.Name,[new(1,"Tom","",100,0,0,1,true,19,0)]);
+        // 大区之后：U8、U8、U32×3、U8、U8，再加 4 字节游标。
+        Check.Equal(LocalChannelInformationPackets.ServerGroup,list[^(4+16+1)]);
+        foreach(ushort op in new ushort[]{339,1761})
+        {
+            f.Received.Clear();await f.Send(f.Master,op,[]);
+            Check.Equal(128,f.Notice(1,1819).Length);
+            // 客户端先建立本公会，才处理设施状态。
+            var order=f.Received.Where(x=>x.Actor==1).Select(x=>(int)x.Frame.Opcode).ToArray();
+            Check.True(Array.IndexOf(order,283)<Array.IndexOf(order,70)&&Array.IndexOf(order,70)<Array.IndexOf(order,1819));
+            f.Received.Clear();await f.Send(f.Creator,op,[]);
+            Check.True(f.Received.All(x=>x.Frame.Opcode!=1819));
+        }
+        await f.Send(f.Master,1294,[],success:[1,1,0,0,0,0,0,0,0,0,0,0,0,0,0]);
+        Check.Bytes([0,34,0,0,0,0,0],P.HongbaoFail(P.ErrorGeneric));
+        Check.Equal(0,f.Store.Saves);
+    }
+
     private static async Task Decisions()
     {
         await using var f=new Fixture();await f.Start();
         var guild=f.Store.Data.Guilds.Single();
         await f.Send(f.Target,348,Application(guild.Name),success:ExpectedApply(guild,1));
-        await f.Send(f.Master,350,[3,0,1,0,1],P.ErrorGeneric);
-        await f.Send(f.Master,351,[3,0,1,0,1,0,0,0],P.ErrorGeneric);
+        await f.Send(f.Master,350,[3,0,1,0,0],P.ErrorGeneric);
+        await f.Send(f.Master,351,[3,0,1,0,0,0,0,0],P.ErrorGeneric);
         Check.Equal((ushort)3,guild.Applications.Single().Id);Check.True(guild.Member(3) is null);
-        await f.Send(f.Master,351,[3,0,0,0,1,0,0,0],success:P.Decided(3,1));
+        await f.Send(f.Master,351,[3,0,0,0,0,0,0,0],success:P.Decided(3,0));
         Check.Equal(0,guild.Applications.Count);Check.True(guild.Member(3) is null);
         await f.Send(f.Target,348,Application(guild.Name),success:ExpectedApply(guild,1));
         Fill(guild);
-        await f.Send(f.Master,350,[3,0,0,0,1],P.ErrorGeneric);
+        await f.Send(f.Master,350,[3,0,0,0,0],P.ErrorGeneric);
         Check.Equal(3,f.Store.Saves);Check.Equal((ushort)3,guild.Applications.Single().Id);
         Check.True(guild.Member(3) is null);
         guild.Members.RemoveAt(guild.Members.Count-1);
-        await f.Send(f.Master,350,[3,0,0,0,1],success:P.Decided(3,1));
+        await f.Send(f.Master,350,[3,0,0,0,0],success:P.Decided(3,0));
         Check.Equal(4,f.Store.Saves);
         Check.Equal(LocalGuildRules.MemberGrade,guild.Member(3)!.Grade);
         Check.Equal(0,guild.Applications.Count);
@@ -463,13 +488,13 @@ internal static class LocalGuildLifecycleTests
         await using var f=new Fixture();await f.Start();
         var guild=f.Store.Data.Guilds.Single();
         await f.Send(f.Target,348,Application(guild.Name),success:ExpectedApply(guild,1));
-        foreach(byte[] body in new byte[][]{[3,0,0,0,0],[3,0,0,0,2],[3,0,0,0,1,1]})
+        foreach(byte[] body in new byte[][]{[3,0,0,0,1],[3,0,0,0,2],[3,0,0,0,0,1]})
             await f.Send(f.Master,350,body,P.ErrorGeneric);
-        foreach(byte[] body in new byte[][]{[3,0,0,0,1],[3,0,0,0,2,0,0,0],[3,0,0,0,1,0,1,0],[3,0,0,0,1,0,0,0,1]})
+        foreach(byte[] body in new byte[][]{[3,0,0,0,0],[3,0,0,0,2,0,0,0],[3,0,0,0,0,0,1,0],[3,0,0,0,0,0,0,0,1]})
             await f.Send(f.Master,351,body,P.ErrorGeneric);
         Check.Equal(1,f.Store.Saves);Check.Equal((ushort)3,guild.Applications.Single().Id);
         Check.True(guild.Member(3) is null);
-        await f.Send(f.Master,351,[3,0,0,0,1,0,0,0,0,0],success:[1,3,0,0,0,1]);
+        await f.Send(f.Master,351,[3,0,0,0,0,0,0,0,0,0],success:[1,3,0,0,0,0]);
         Check.Equal(2,f.Store.Saves);Check.Equal(0,guild.Applications.Count);
         string message=new('申',LocalGuildRules.MessageMax);
         var registry=new LocalGuildRegistry(f.Store.Data);
@@ -478,7 +503,7 @@ internal static class LocalGuildLifecycleTests
         {
             var name="Name"+id;
             Check.Equal(LocalGuildError.None,registry.Apply(guild.Name,new(id,name,"account"+id,1,2,90),message,0,out _));
-            expected.U32(id).Block(P.Encode(name)).U8(1).U8(2).U8(90).U8(0).Block(P.Encode(message)).U32(0).U8(0).U8(1);
+            expected.U32(id).Block(P.Encode(name)).U8(1).U8(2).U8(90).U8(0).Block(P.Encode(message)).U32(0).U8(0).U8(0);
         }
         var all=expected.Bytes();Check.True(all.Length>8192);
         await f.Send(f.Master,352,[0,0],success:all);
@@ -533,7 +558,7 @@ internal static class LocalGuildLifecycleTests
         await f.Send(f.Target,1445,[2,2,0,0,0,0],success:P.BoardList(0,0,[]));
         await f.Send(f.Target,737,[..Text("First"),0,0,0,0],success:new PacketWriter()
             .U8(1).U32(guild.Id).Raw(Text("First")).U16(1).Raw(Text("Tom")).U32(1)
-            .U8(2).U8(0).U8(2).Raw(Text("欢迎")).U8(1).U32(5).U32(0).U32(1).U32(100).U32(0).U8(0).U8(1).Bytes());
+            .U8(2).U8(0).U8(2).Raw(Text("欢迎")).U8(1).U32(5).U32(0).U32(1).U32(100).U32(0).U8(0).U8(0).Bytes());
         await f.Send(f.Target,224,Text("outside"),P.ErrorGeneric);
         await f.Send(f.Target,348,Application(guild.Name),success:ExpectedApply(guild,2));
         await f.Send(f.Target,732,Settings(2,0,0),P.ErrorGeneric);

@@ -13,8 +13,8 @@ public static class ChannelDirectoryPackets
     public static int AddressWidth { get; set; } = 16;
     public static string AdvertisedAddress { get; set; } = "127.0.0.1";
     /// <summary>客户端大区下拉框（公会认证、加好友等）只列 1..249，0 号服务器不会出现；下拉为空时公会认证静默不发 C733。
-    /// 登录仍使用 0 号服务器，这里额外登记一个没有频道的 1 号大区供选择，与公会成员行的 region 相同。</summary>
-    public const uint SelectableRegion=LocalGuildPackets.MemberRegion;
+    /// 登录仍使用 0 号服务器，这里额外登记一个没有频道的 1 号大区供选择；它只用于下拉框，角色本身仍属 0 号大区。</summary>
+    public const uint SelectableRegion=1;
     public static byte[] Directory(IReadOnlyList<ChannelDirectoryView> channels)
     {
         if(channels.Count is <1 or >64)throw new ProtocolException("Invalid local channel directory count");

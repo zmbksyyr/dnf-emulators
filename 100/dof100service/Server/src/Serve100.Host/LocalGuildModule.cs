@@ -258,6 +258,13 @@ public sealed class LocalGuildService
                 await SendStateAsync(ToContext(context),state,token);
                 return $"refresh guild={guild?.Id}";
             }
+            case P.HongbaoListOpcode:
+            {
+                // 没有发放和领取流水，只能如实返回空列表。
+                var guild=_registry.Of(self.Id);
+                await Ack(context,packet,guild is null?P.HongbaoFail(P.ErrorGeneric):P.HongbaoList((ushort)guild.Members.Count),token);
+                return $"hongbao list guild={guild?.Id} rows=0";
+            }
             case P.HallActionOpcode:
                 return await HallActionAsync(r,packet,context,self,token);
             case P.MemberGradesOpcode:
