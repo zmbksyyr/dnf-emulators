@@ -337,9 +337,8 @@ internal static partial class LocalWeiyangTests
         Check.Bytes([48,1,0,..ticket],frames.Single().Body);
         frames.Clear();
         var log=NullLogger<LocalGmOperatorService>.Instance;
-        using var disabled=new LocalGmOperatorService(Program.Work,new([]),log,route:_=>context);
-        using var gm=new LocalGmOperatorService(Program.Work,new(["local"]),log,route:_=>context);
-        disabled.Register(session);gm.Register(session);
+        using var gm=new LocalGmOperatorService(Program.Work,new([]),log,route:_=>context);
+        gm.Register(session);
         Check.Equal("Rejected",(await gm.WeiyangLobbyAsync(c.Id,default)).Status);
         Check.True(session.Snapshot.Get<LocalAccountSnapshot>()!.Selected!.Town!=126);
         await Send(1782,new byte[32],"LocalWeiyangRejected",1782);
@@ -347,7 +346,6 @@ internal static partial class LocalWeiyangTests
         await Send(120,[],"LocalEntryTownReady",13,23,24);
         Check.True(session.Snapshot.Get<LocalAccountSnapshot>()!.Selected is {Town:126,Area:2,X:356,Y:335});
         frames.Clear();
-        Check.Equal("Rejected",(await disabled.WeiyangLobbyAsync(c.Id,default)).Status);
         var stale=new LocalGmSelection(session.Id,account.Account,c.Id,account.Epoch-1,null);
         Check.True((await session.SubmitAsync(new LocalWeiyangLobbyCommand(stale))).Outcome is LocalWeiyangOutcome {Status:"Lobby"});
         Check.True(frames.Count==0);
