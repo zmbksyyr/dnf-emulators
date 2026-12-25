@@ -11,6 +11,21 @@ public static class LocalActorProjection
     internal static Func<ILocalClient110GrowthCatalog?>? Client110GrowthCatalogResolver;
     internal static Func<ILocalPetHatchCatalog?>? Client110PetHatchCatalogResolver;
 
+    private static bool ResolveClient110BlackDiamond(
+        RouteContext recipient,
+        SessionSnapshot subject,
+        LocalAccountSnapshot account,
+        LocalCharacterView character)
+    {
+        if (!recipient.Client110Bridge)
+            return character.BlackDiamond;
+        bool duel = LocalSkillBuilds.IsDuel(subject.Get<LocalChannelState>());
+        if (duel)
+            return false;
+        return character.BlackDiamond
+            || LocalPremiumRules.IsBlackDiamondActive(account.Premium, DateTimeOffset.UtcNow);
+    }
+
     internal static (uint PocketGold, ushort AvatarCount, ushort CreatureCount) ComputeClient110PocketCounts(
         LocalAccountSnapshot? account,
         LocalCharacter character,
@@ -112,7 +127,8 @@ public static class LocalActorProjection
                     ?ResolveClient110Fame(account,account.Selected,subject.Get<LocalAssetsSnapshot>())
                     :character.Fame,
                 PartyFrameId=partyFrame,
-                WeaponSkinId=weaponSkin};
+                WeaponSkinId=weaponSkin,
+                BlackDiamond=ResolveClient110BlackDiamond(recipient,subject,account,character)};
         }
         var decorated = Bind(recipient, LocalUniqueAvatarActionModule.Decorate(recipient,subject,
             LocalDisguiseModule.Decorate(subject, character)));
@@ -170,7 +186,8 @@ public static class LocalActorProjection
                     ?ResolveClient110Fame(account,account.Selected,subject.Get<LocalAssetsSnapshot>())
                     :character.Fame,
                 PartyFrameId=partyFrame,
-                WeaponSkinId=weaponSkin
+                WeaponSkinId=weaponSkin,
+                BlackDiamond=ResolveClient110BlackDiamond(recipient,subject,account,character)
             };
         }
         var baseView=includeDetails?WithActorDetails(subject,owner,character):character;

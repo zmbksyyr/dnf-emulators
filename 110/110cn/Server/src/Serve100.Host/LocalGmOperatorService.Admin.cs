@@ -534,6 +534,18 @@ public sealed partial class LocalGmOperatorService
                                 client110Bridge,
                                 session.Snapshot.Get<LocalDungeonState>(),
                                 session.Snapshot.Get<LocalHpMpRecoveryReceipt>()));
+                            if (client110Bridge && intent.ContractType == LocalPremiumRules.BlackDiamond
+                                && onlineContext is not null && first.Account.Selected is { } bdChar)
+                            {
+                                var run = session.Snapshot.Get<LocalDungeonState>();
+                                bool inDungeon = run is not null && run.Owner == first.Account.OwnerGuid && run.Epoch == first.Account.Epoch
+                                    && run.CharacterId == bdChar.Id && run.Phase is LocalDungeonPhase.Loading or LocalDungeonPhase.Ready;
+                                if (!inDungeon)
+                                {
+                                    pushFrames.Add(PacketCodec.EncodeGame(PacketDirection.ServerToClient, 0, 2, 0,
+                                        LocalActorProjection.Mode0(onlineContext, session.Snapshot, LocalEntryModule.View(bdChar))));
+                                }
+                            }
                         }
                         pushFrames.Add(PacketCodec.EncodeGame(PacketDirection.ServerToClient, 0, LocalServerNoticePackets.Opcode, 0,
                             LocalServerNoticePackets.Announcement(intent.Kind == LocalGmMaintenanceKind.SetContract
