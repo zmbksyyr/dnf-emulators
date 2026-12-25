@@ -16,6 +16,7 @@ internal static class LocalHarlemHellTests
         yield return ("Harlem hell elevates compressed basis-level monsters to Lv95 in hell room only", () => { HarlemHell_ElevatesCompressedBasisLevelMonstersTo95_InHellRoomOnly(); return Task.CompletedTask; });
         yield return ("Harlem hell minimap N28 emits purple bull head and N29 allows hell phases", () => { Client110Packets_EmitHarlemHellMinimapAndAllowHellPhase(); return Task.CompletedTask; });
         yield return ("Harlem hell drop catalog parses area 54 and drops Super Rift boss loot", () => { HarlemHellDropCatalog_ParsesArea54AndDropsSuperRiftBossLoot(); return Task.CompletedTask; });
+        yield return ("Harlem hell drop catalog rolls Phase 2 leader once and prevents ticket/stone self-sustain loop", () => { HarlemHellDropCatalog_Phase2LeaderOnly_AndNoTicketSelfSustainLoop(); return Task.CompletedTask; });
         yield return ("Harlem hell drop catalog rolls Lv50-95 boss leveling invitation drop without throwing", () => { HarlemHellDropCatalog_RollsLevelingInvitationDrop_WithValidStableDrawHash(); return Task.CompletedTask; });
         yield return ("Harlem hell dual-material entry cost validates shortage and debits", () => { MaterialEntryCost_ValidatesDualMaterialShortageAndDebit(); return Task.CompletedTask; });
         yield return ("Harlem hell MatchesPreparedVariant accepts ordinary, celestial, and super rift entries", () => { HarlemHell_MatchesPreparedVariant_AcceptsAppliedEntries(); return Task.CompletedTask; });
@@ -635,5 +636,107 @@ internal static class LocalHarlemHellTests
                 Require(f.Store.Accounts[p.Account.Account].Assets.Items.Single(i => i.Template.TemplateId == invId).Count == 40u,
                     "Normal party run must not debit invitations");
         }
+    }
+
+    private static void HarlemHellDropCatalog_Phase2LeaderOnly_AndNoTicketSelfSustainLoop()
+    {
+        const string hellTable = """
+[drop area]
+54
+[drop epic item list]
+1 100060598 19297 100260565 19297
+[/drop epic item list]
+""";
+        string validHash = new string('B', 64);
+        LocalItemTemplate MakeEquip(uint id, LocalItemKind kind)
+            => new(id, kind, 9, 40, kind == LocalItemKind.Weapon ? (ushort)12 : (ushort)14, 1, 35, 95, 0xFFFF, validHash);
+        LocalItemTemplate MakeMat(uint id)
+            => new(id, LocalItemKind.Stackable, 65, 120, ushort.MaxValue, 9999, 0, 1, 0xFFFF, validHash);
+
+        var mats = new Dictionary<uint, LocalItemTemplate>
+        {
+            [100060598u] = MakeEquip(100060598u, LocalItemKind.Weapon),
+            [100260565u] = MakeEquip(100260565u, LocalItemKind.Equipment),
+            [LocalHarlemHellRules.AberrantFragmentItemId] = MakeMat(LocalHarlemHellRules.AberrantFragmentItemId),
+            [LocalHarlemHellRules.SkyWishItemId] = MakeMat(LocalHarlemHellRules.SkyWishItemId),
+            [LocalHarlemHellRules.SkyFragmentItemId] = MakeMat(LocalHarlemHellRules.SkyFragmentItemId),
+            [LocalHarlemHellRules.EpicSoulItemId] = MakeMat(LocalHarlemHellRules.EpicSoulItemId),
+            [LocalHarlemHellRules.SkyCardAlbumItemId] = MakeMat(LocalHarlemHellRules.SkyCardAlbumItemId),
+            [LocalHarlemHellRules.HarlemHellCrystalItemId] = MakeMat(LocalHarlemHellRules.HarlemHellCrystalItemId),
+            [LocalHarlemHellRules.CelestialStoneBoxItemId] = MakeMat(LocalHarlemHellRules.CelestialStoneBoxItemId),
+            [LocalHarlemHellRules.CelestialStoneItemId] = MakeMat(LocalHarlemHellRules.CelestialStoneItemId)
+        };
+
+        var catalog = LocalHarlemHellDropCatalog.Parse(hellTable, id => mats.GetValueOrDefault(id))!;
+
+        var phase2Add1 = new LocalDungeonMonster(107010514u, 95, Type: 0, BlocksRoom: true) { HellPhase = 2 };
+        var phase2Add2 = new LocalDungeonMonster(107010515u, 95, Type: 0, BlocksRoom: true) { HellPhase = 2 };
+        var phase2Leader = new LocalDungeonMonster(107010516u, 95, Type: 2, BlocksRoom: true) { HellPhase = 2 };
+        var riftLeader = new LocalDungeonMonster(107000276u, 95, Type: 2, BlocksRoom: true) { HellPhase = 2 };
+        var superBoss = new LocalDungeonMonster(LocalHarlemHellRules.SuperRiftBossCode1, 97, Type: 3, BlocksRoom: true);
+
+        var ordRoom = new LocalDungeonRoom(2, 1, 313164, [phase2Add1, phase2Add2, phase2Leader], 0);
+        var ordDef = new LocalDungeonDefinition(LocalHarlemHellRules.District9DungeonId, 95, 0, 2, 0, ordRoom)
+        {
+            Rooms = [ordRoom],
+            ActiveHarlemHellMode = LocalHarlemHellRules.ModeOrdinaryHell
+        };
+        var riftRoom = new LocalDungeonRoom(2, 1, 313170, [phase2Add1, phase2Add2, riftLeader], 0);
+        var riftDef = new LocalDungeonDefinition(LocalHarlemHellRules.District9DungeonId, 95, 0, 2, 0, riftRoom)
+        {
+            Rooms = [riftRoom],
+            ActiveHarlemHellMode = LocalHarlemHellRules.ModeCelestialRift
+        };
+        var superRoom = new LocalDungeonRoom(2, 0, 92689, [superBoss], 0);
+        var superDef = new LocalDungeonDefinition(LocalHarlemHellRules.SuperCelestialRiftDungeonId, 95, 0, 2, 0, superRoom)
+        {
+            Rooms = [superRoom],
+            ActiveHarlemHellMode = LocalHarlemHellRules.ModeSuperCelestialRift
+        };
+
+        const int runs = 2000;
+        int ordCrystals = 0, riftStoneBoxes = 0, superStoneBoxes = 0;
+        for (int i = 0; i < runs; i++)
+        {
+            var runId = new Guid(i + 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1);
+            var ordState = new LocalDungeonState(Guid.NewGuid(), 1, 1, LocalDungeonPhase.Ready, 100, [LocalHarlemHellRules.District9DungeonId])
+            {
+                Definition = ordDef,
+                Room = ordRoom,
+                RunId = runId,
+                Seed = (uint)(1000 + i)
+            };
+            // 非主怪 (Type == 0) 不得重复触发深渊奖励
+            Require(catalog.Roll(ordState, 401, phase2Add1).IsEmpty, "Ordinary hell Phase 2 non-leader must not roll hell drops");
+            Require(catalog.Roll(ordState, 402, phase2Add2).IsEmpty, "Ordinary hell Phase 2 non-leader must not roll hell drops");
+            var ordDrops = catalog.Roll(ordState, 403, phase2Leader);
+            Require(ordDrops.Any(d => d.Template?.TemplateId == LocalHarlemHellRules.AberrantFragmentItemId && d.StackCount is >= 4 and <= 8),
+                "Ordinary hell Phase 2 leader must drop 4..8 Aberrant Fragments");
+            if (ordDrops.Any(d => d.Template?.TemplateId == LocalHarlemHellRules.HarlemHellCrystalItemId))
+                ordCrystals++;
+
+            var riftState = ordState with { Definition = riftDef, Room = riftRoom };
+            Require(catalog.Roll(riftState, 401, phase2Add1).IsEmpty, "Celestial rift Phase 2 non-leader must not roll hell drops");
+            var riftDrops = catalog.Roll(riftState, 404, riftLeader);
+            if (riftDrops.Any(d => d.Template?.TemplateId == LocalHarlemHellRules.CelestialStoneBoxItemId))
+                riftStoneBoxes++;
+
+            var superState = ordState with { Definition = superDef, Room = superRoom };
+            var superDrops = catalog.Roll(superState, 405, superBoss);
+            if (superDrops.Any(d => d.Template?.TemplateId == LocalHarlemHellRules.CelestialStoneBoxItemId))
+                superStoneBoxes++;
+        }
+
+        // 哈林深渊晶石(500票)在普通深渊期望返还必须远低于单局15票消耗（0.4% => 2000把约8个，远低于30个即1.5%）
+        double ordExpectedTickets = (double)ordCrystals * 500.0 / runs;
+        Require(ordExpectedTickets < 7.5, $"Ordinary hell crystal expected tickets/run too high: {ordExpectedTickets:F2} ({ordCrystals}/{runs})");
+
+        // 星空深渊灵石礼袋(20灵石)在星空裂缝期望返还必须严格低于单局1灵石消耗（1.2% => 期望0.24）
+        double riftExpectedStones = (double)riftStoneBoxes * 20.0 / runs;
+        Require(riftExpectedStones < 0.6, $"Celestial rift stone box expected stones/run too high: {riftExpectedStones:F2} ({riftStoneBoxes}/{runs})");
+
+        // 超·星空裂缝(消耗2灵石)期望返还必须严格低于单局2灵石消耗（2.4% => 期望0.48）
+        double superExpectedStones = (double)superStoneBoxes * 20.0 / runs;
+        Require(superExpectedStones < 1.0, $"Super rift stone box expected stones/run too high: {superExpectedStones:F2} ({superStoneBoxes}/{runs})");
     }
 }
