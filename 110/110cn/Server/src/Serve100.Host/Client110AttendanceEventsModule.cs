@@ -57,7 +57,8 @@ public static class Client110AttendanceEventsModule
         Client110AttendanceEventCatalogData catalog,
         Client110FestivalCatalog festival,
         Func<DateTimeOffset> clock)
-        => new DungeonClearProgressHandler(inner, catalog, festival, clock);
+        => new Client110DungeonClearHandler(inner, (context, sequence, _, committed, token) =>
+            ProjectClearAsync(context, sequence, committed, catalog, festival, clock, token));
 
     internal static async ValueTask ProjectEntryAsync(
         RouteContext context,
@@ -710,42 +711,29 @@ public static class Client110AttendanceEventsModule
         }
     }
 
-    private sealed class DungeonClearProgressHandler(
-        IFrameHandler inner,
-        Client110AttendanceEventCatalogData catalog,
-        Client110FestivalCatalog festival,
-        Func<DateTimeOffset> clock) : IFrameHandler
+    private static async ValueTask ProjectClearAsync(RouteContext context, ushort sequence,
+        Client110PartyClearProgress? committed, Client110AttendanceEventCatalogData catalog, Client110FestivalCatalog festival,
+        Func<DateTimeOffset> clock, CancellationToken token)
     {
-        public async ValueTask<RouteResult> HandleAsync(WirePacket packet, RouteContext context, CancellationToken token)
-        {
-            bool wasCleared = context.Session.Snapshot.Get<LocalDungeonState>()?.DungeonCleared == true;
-            var result = await inner.HandleAsync(packet, context, token);
-            if (!context.Client110Bridge || catalog.Weekly2208 is not { } weeklyCfg)
-                return result;
+        if (catalog.Weekly2208 is not { } config ||
+            !festival.GetActiveEventIds().Contains(Client110AttendanceEventPackets.WeeklyAttendanceEventId))
+            return;
 
-            var run = context.Session.Snapshot.Get<LocalDungeonState>();
-            if (!wasCleared && run?.DungeonCleared == true
-                && festival.GetActiveEventIds().Contains(Client110AttendanceEventPackets.WeeklyAttendanceEventId))
+        var state = committed?.Attendance;
+        if (committed is null)
+        {
+            try
             {
-                try
-                {
-                    var effect = await context.Session.SubmitAsync(
-                        new Client110AttendanceEventsCommand(packet.Sequence, Client110AttendanceOperation.Weekly2208DungeonClear), token);
-                    if (effect.Outcome is Client110AttendanceEventsOutcome { Accepted: true } outcome)
-                    {
-                        await Client110FestivalItemsModule.SendNoticeAsync(
-                            context,
-                            Client110AttendanceEventPackets.WeeklyAttendanceNoticeOpcode,
-                            packet.Sequence,
-                            Client110AttendanceEventPackets.WeeklyAttendanceNotice1084(
-                                ToWeekly2208Notice(outcome.State, weeklyCfg, clock())),
-                            token);
-                    }
-                }
-                catch (NotSupportedException) { }
+                var effect = await context.Session.SubmitAsync(
+                    new Client110AttendanceEventsCommand(sequence, Client110AttendanceOperation.Weekly2208DungeonClear), token);
+                if (effect.Outcome is Client110AttendanceEventsOutcome { Accepted: true } outcome)
+                    state = outcome.State;
             }
-            return result;
+            catch (NotSupportedException) { return; }
         }
+        if (state is not null)
+            await Client110FestivalItemsModule.SendNoticeAsync(context, Client110AttendanceEventPackets.WeeklyAttendanceNoticeOpcode,
+                sequence, Client110AttendanceEventPackets.WeeklyAttendanceNotice1084(ToWeekly2208Notice(state, config, clock())), token);
     }
 
     public static Client110DailyAttendance2370Notice ToDaily2370Notice(

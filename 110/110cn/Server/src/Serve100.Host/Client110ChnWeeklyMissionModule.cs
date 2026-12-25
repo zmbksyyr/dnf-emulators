@@ -52,7 +52,8 @@ public static class Client110ChnWeeklyMissionModule
         IFrameHandler inner,
         Client110ChnWeeklyMissionCatalogData catalog,
         Func<DateTimeOffset> clock)
-        => new DungeonClearProgressHandler(inner, catalog, clock);
+        => new Client110DungeonClearHandler(inner, (context, sequence, run, committed, token) =>
+            ProjectClearAsync(context, sequence, run, committed, catalog, clock, token));
 
     internal static async ValueTask<RouteResult> HandleEventReward680Async(
         Client110EventRewardRequest request,
@@ -108,48 +109,25 @@ public static class Client110ChnWeeklyMissionModule
         return new(tag, outcome.Reason);
     }
 
-    internal static async ValueTask RecordDungeonClearAsync(
-        RouteContext context,
-        ushort sequence,
-        uint dungeonId,
-        bool isWeiyangDungeon,
-        bool isChallengeMode,
-        byte rubyFloor,
-        string? explicitDungeonType,
-        int raidModeKind,
-        Client110ChnWeeklyMissionCatalogData catalog,
-        Func<DateTimeOffset> clock,
+    private static async ValueTask ProjectClearAsync(RouteContext context, ushort sequence, LocalDungeonState run,
+        Client110PartyClearProgress? committed, Client110ChnWeeklyMissionCatalogData catalog, Func<DateTimeOffset> clock,
         CancellationToken token)
     {
-        if (!context.Client110Bridge || !catalog.IsEnabled)
+        if (!catalog.IsEnabled || run.Definition is not { Id: > 0 })
             return;
         var account = context.Session.Snapshot.Get<LocalAccountSnapshot>();
         if (account?.Selected is not { Gameplay.Initialized: true } selected || !LocalEntryRules.Owns(account, context.Session.Id))
             return;
-
-        var outcome = await SubmitAsync(
-            context,
-            new Client110ChnWeeklyMissionCommand(
-                sequence,
-                Client110ChnWeeklyMissionOperation.RecordDungeonClear,
-                DungeonId: dungeonId,
-                IsWeiyangDungeon: isWeiyangDungeon,
-                IsChallengeMode: isChallengeMode,
-                RubyFloor: rubyFloor,
-                ExplicitDungeonType: explicitDungeonType,
-                RaidModeKind: raidModeKind),
-            clock,
-            token);
-
-        if (outcome.Accepted && outcome.ProgressChanged)
+        var state = committed?.Weekly;
+        if (committed is null)
         {
-            await Client110FestivalItemsModule.SendNoticeAsync(
-                context,
-                Client110ChnWeeklyMissionPackets.NoticeOpcode,
-                sequence,
-                BuildNotice1956(outcome.State, selected.Id, catalog),
-                token);
+            var outcome = await SubmitAsync(context, Client110ChnWeeklyMissionRules.DungeonClear(sequence, run), clock, token);
+            if (outcome.Accepted && outcome.ProgressChanged)
+                state = outcome.State;
         }
+        if (state is not null)
+            await Client110FestivalItemsModule.SendNoticeAsync(context, Client110ChnWeeklyMissionPackets.NoticeOpcode,
+                sequence, BuildNotice1956(state, selected.Id, catalog), token);
     }
 
     internal static byte[] BuildNotice1956(Client110ChnWeeklyMissionState state, ushort characterId,
@@ -334,43 +312,6 @@ public static class Client110ChnWeeklyMissionModule
                     await SendReselectionMessageAsync(context, packet.Sequence, entry, catalog, token);
                 return result;
             });
-            return result;
-        }
-    }
-
-    private sealed class DungeonClearProgressHandler(
-        IFrameHandler inner,
-        Client110ChnWeeklyMissionCatalogData catalog,
-        Func<DateTimeOffset> clock) : IFrameHandler
-    {
-        public async ValueTask<RouteResult> HandleAsync(WirePacket packet, RouteContext context, CancellationToken token)
-        {
-            bool wasCleared = context.Session.Snapshot.Get<LocalDungeonState>()?.DungeonCleared == true;
-            var result = await inner.HandleAsync(packet, context, token);
-            if (!context.Client110Bridge || !catalog.IsEnabled)
-                return result;
-
-            var run = context.Session.Snapshot.Get<LocalDungeonState>();
-            uint dungeonId = run?.Definition?.Id ?? 0u;
-            if (!wasCleared && run?.DungeonCleared == true && dungeonId != 0u)
-            {
-                bool isWeiyang = run.WeiyangEntry is not null;
-                byte rubyFloor = run.RubyEntry?.Floor
-                    ?? (LocalRubyCurse.Supported(dungeonId) ? LocalRubyCurse.Floor(dungeonId) : (byte)0);
-                bool isChallenge = run.EvildomChallengeProof is not null;
-                await RecordDungeonClearAsync(
-                    context,
-                    packet.Sequence,
-                    dungeonId,
-                    isWeiyang,
-                    isChallenge,
-                    rubyFloor,
-                    explicitDungeonType: null,
-                    raidModeKind: 0,
-                    catalog,
-                    clock,
-                    token);
-            }
             return result;
         }
     }

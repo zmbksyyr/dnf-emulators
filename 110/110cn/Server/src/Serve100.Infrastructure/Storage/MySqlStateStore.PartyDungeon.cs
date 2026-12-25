@@ -58,6 +58,7 @@ internal sealed partial class MySqlStateStore : ILocalPartyDungeonStore
                 await LockLocalAccountAsync(write,name,token);
             foreach(var character in members.Select(member=>member.Character.Id).Order())
                 await LockAssetCharactersAsync(write,character,null,token);
+            var clearTime = _clock.GetUtcNow();
             var proposed=ImmutableArray.CreateBuilder<LocalPartyDungeonMemberResult>(members.Length);
             for(int index=0;index<members.Length;index++)
             {
@@ -71,7 +72,11 @@ internal sealed partial class MySqlStateStore : ILocalPartyDungeonStore
                 var prepared=await PrepareGameplayChangeCore(member.Expected,member.Before,member.Character,
                     member.Assets,null,token,sharedWrite:write,battlePassCombat:shared?.BattlePassCombat,petGrowth:shared?.PetGrowth,
                     weiyangProof:weiyangAdmission?.Invoke(index));
-                proposed.Add(new(prepared.ProposedAccount,prepared.ProposedAssets){BattlePassProgress=prepared.BattlePassProgress});
+                proposed.Add(new(prepared.ProposedAccount,prepared.ProposedAssets)
+                {
+                    BattlePassProgress=prepared.BattlePassProgress,
+                    ClearProgress=await PreparePartyClearAsync(write, shared, prepared, clearTime, token)
+                });
             }
             token.ThrowIfCancellationRequested();
             return new PartyDungeonWrite(write,proposed.MoveToImmutable());

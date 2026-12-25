@@ -424,6 +424,14 @@ public static class Client110ChnWeeklyMissionRules
         }
     }
 
+    public static Client110ChnWeeklyMissionCommand DungeonClear(ushort sequence, LocalDungeonState run)
+    {
+        uint id = run.Definition?.Id ?? 0;
+        return new(sequence, Client110ChnWeeklyMissionOperation.RecordDungeonClear, DungeonId: id,
+            IsWeiyangDungeon: run.WeiyangEntry is not null, IsChallengeMode: run.EvildomChallengeProof is not null,
+            RubyFloor: run.RubyEntry?.Floor ?? (LocalRubyCurse.Supported(id) ? LocalRubyCurse.Floor(id) : (byte)0));
+    }
+
     // Shared settlement has already validated and locked the account and the participant.
     // A late completion from an older week must never erase the new week's selections.
     public static Client110ChnWeeklyMissionState RecordClear(
