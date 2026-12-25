@@ -3,7 +3,11 @@
 # 由仓库根目录 BUILD.bat 调用（Windows PowerShell 5.1）。
 # 重新编译只替换程序文件；dist\Server\runtime（存档）、dist\Server\config\local.json、dist\Console 里的设置不动。
 [CmdletBinding()]
-param([string]$Root=(Split-Path -Parent $PSScriptRoot))
+param(
+    [string]$Root=(Split-Path -Parent $PSScriptRoot),
+    # 另外打一个控制台自动更新用的 zip：Work\release\DNF100Console-<版本>.zip（不含存档、本机配置和 Script.pvf）
+    [switch]$Package
+)
 $ErrorActionPreference='Stop'
 $Root=(Resolve-Path -LiteralPath $Root).Path
 $dist=Join-Path $Root 'dist'
@@ -71,8 +75,12 @@ foreach($rel in @('channel_info.etc','resource-manifest.json','README.md','Pvf\s
 # ── 5. 控制台 ──
 Step '编译控制台（单文件，自带运行库）'
 $consoleStage=Join-Path $stage 'console-publish'
-Invoke-Checked '控制台编译失败' { dotnet publish (Join-Path $Root 'Console\src\DnfConsole.csproj') -c Release --nologo -v q `
+Invoke-Checked '控制台编译失败' { dotnet publish (Join-Path $Root 'Console\src\Console\DnfConsole.csproj') -c Release --nologo -v q `
     "-p:InformationalVersion=$version" -p:DebugType=none -o $consoleStage }
+
+Step '编译玩家登录器（单个小 exe，Win7 可用）'
+$loginStage=Join-Path $stage 'login'
+Invoke-Checked '玩家登录器编译失败' { dotnet build (Join-Path $Root 'Console\src\Login\DnfLogin.csproj') -c Release --nologo -v q -o $loginStage }
 
 # 本机选装的 GM 组件与玩家库、服务端发布目录分离，不把个人存档打进程序。
 $studioStage=Join-Path $stage 'gm-studio'
@@ -126,6 +134,10 @@ if($consoleWasRunning){
     Move-Item -LiteralPath $consoleExe -Destination ($consoleExe+'.old'+(Get-Date -Format 'HHmmss')) -Force
 }
 Copy-Item -LiteralPath (Join-Path $consoleStage 'DnfConsole.exe') -Destination $consoleExe -Force
+# 控制台「制作登录器」用的模板
+$template=Join-Path $dist 'Console\登录器模板'
+New-Item -ItemType Directory -Force -Path $template | Out-Null
+Copy-Item -LiteralPath (Join-Path $loginStage 'DNF100登录器.exe') -Destination $template -Force
 Copy-Item -LiteralPath (Join-Path $Root 'Tool\GmStudy\SnapshotPlayers.cmd') -Destination (Join-Path $dist '存档快照.cmd') -Force
 if(Test-Path -LiteralPath $studioStage){
     & robocopy $studioStage (Join-Path $dist 'GM') /E /NFL /NDL /NJH /NJS /NP | Out-Null
@@ -185,6 +197,26 @@ if($stamp -and (!(Test-Path -LiteralPath $cacheFile) -or $oldStamp -ne $stamp)){
         if($ready){ [IO.File]::WriteAllText($stampFile,$stamp); Write-Host ("  缓存已建好（{0} 秒）" -f [int]$sw.Elapsed.TotalSeconds) -ForegroundColor Green }
         else{ Write-Host "  预热没完成（详见 $warmLog），成品第一次启动会自己建缓存。" -ForegroundColor Yellow }
     }
+}
+
+if($Package){
+    Step '打控制台更新包'
+    Add-Type -AssemblyName System.IO.Compression,System.IO.Compression.FileSystem
+    $number=([xml][IO.File]::ReadAllText((Join-Path $Root 'Console\Directory.Build.props'))).Project.PropertyGroup.Version
+    $release=Join-Path $Root 'Work\release'
+    New-Item -ItemType Directory -Force -Path $release | Out-Null
+    $zipPath=Join-Path $release "DNF100Console-$number.zip"
+    if(Test-Path -LiteralPath $zipPath){ Remove-Item -LiteralPath $zipPath -Force }
+    $zip=[IO.Compression.ZipFile]::Open($zipPath,'Create')
+    try{
+        $files=@(Get-Item -LiteralPath $consoleExe,(Join-Path $dist '存档快照.cmd'))+@(Get-ChildItem -LiteralPath $template,(Join-Path $dist 'Server') -Recurse -File)
+        foreach($f in $files){
+            $rel=$f.FullName.Substring($dist.Length+1)
+            if($rel -like 'Server\runtime\*' -or $rel -eq 'Server\config\local.json' -or $rel -eq 'Server\Data\Pvf\Script.pvf'){ continue }
+            [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip,$f.FullName,$rel.Replace('\','/'),'Optimal')
+        }
+    }finally{ $zip.Dispose() }
+    Write-Host "  $zipPath" -ForegroundColor Green
 }
 
 [IO.File]::WriteAllText($counter,$version)

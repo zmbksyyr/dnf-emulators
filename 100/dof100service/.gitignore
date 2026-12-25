@@ -70,3 +70,6 @@ Server/Data/*
 Server/Data/Pvf/*
 !Server/Data/Pvf/sk.dat
 !Server/Data/Pvf/Client100Profile.json
+
+# 更新服务器地址和公钥，只留在本机
+Console/update.local.props
