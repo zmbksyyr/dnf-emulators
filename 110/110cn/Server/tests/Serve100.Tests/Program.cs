@@ -103,6 +103,7 @@ internal static class Program
 .Concat(Group(nameof(Client110AdventureQuestMazeTests),Client110AdventureQuestMazeTests.Cases()))
 .Concat(Group(nameof(Client110AdventureQuestNpcRangeTests),Client110AdventureQuestNpcRangeTests.Cases()))
 .Concat(Group(nameof(Client110LostLandQuestTests),Client110LostLandQuestTests.Cases()))
+.Concat(Group(nameof(NativeSpecialMaterialTests),NativeSpecialMaterialTests.Cases()))
                 .Concat(Group(nameof(Client110ResourceCompatibilityTests),Client110ResourceCompatibilityTests.Cases()))
                 .Concat(Group(nameof(Client110StartupCacheTests),Client110StartupCacheTests.Cases()))
                 .Concat(Group(nameof(Client110HostGmTests),Client110HostGmTests.Cases()))

@@ -149,7 +149,10 @@ public sealed record LocalDungeonDefinition(uint Id, byte MinimumLevel, byte Maz
     public bool IndividualMapMovement {get;init;}
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
     public bool Client110RelaxedStory {get;init;}
-    // 仅副本 4000。[special passive object item] 的权重以 10000 为分母，不足部分为空。
+    // 4000 retains its previous box policy; general native map materials
+    // use the same resource shape, but a separate reserved ground identity.
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
+    public bool NativeSpecialObjectMaterials {get;init;}
     public ImmutableArray<LocalLostLandItemTable> LostLandItemTables {get;init;}=[];
     public string LostLandDropHash {get;init;}="";
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
@@ -1095,8 +1098,9 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                 {
                     if(LocalLostLandObjectDrops.IsBoxDrop(drop))
                     {
-                        if(stock.Receipts.ContainsKey(LocalDungeonDropRules.PickupKey(restored,
-                            restored.Definition!.Rooms.Prepend(restored.Definition.Start).First(r=>r.X==drop.RoomX&&r.Y==drop.RoomY),drop.ObjectKey)))
+                        var sourceRoom=restored.Definition!.Rooms.Prepend(restored.Definition.Start).First(r=>r.X==drop.RoomX&&r.Y==drop.RoomY);
+                        if(LocalNativeSpecialObjectDrops.IsDrop(drop))LocalNativeSpecialObjectDrops.ValidatePublished(restored,sourceRoom,drop);
+                        if(stock.Receipts.ContainsKey(LocalDungeonDropRules.PickupKey(restored,sourceRoom,drop.ObjectKey)))
                             throw new InvalidDataException("Recovered ground item differs from its unconsumed committed reward");
                         continue;
                     }

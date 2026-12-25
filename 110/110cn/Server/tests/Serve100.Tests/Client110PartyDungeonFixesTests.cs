@@ -959,7 +959,7 @@ internal static partial class Client110PartyDungeonFixesTests
         public static async Task<MultiPartyDungeonFixture> CreateAsync(
             int playerCount,
             bool withGuaranteedDrop,
-            Func<ICommandExecutor, ILocalAssetsStore, ICommandExecutor>? wrapPlanner = null)
+            Func<ICommandExecutor, ILocalAssetsStore, ICommandExecutor>? wrapPlanner = null, bool nativeMaterials=false)
         {
             var core = await LocalPartyDungeonCoordinatorTests.Fixture.Create(
                 playerCount,
@@ -983,6 +983,14 @@ internal static partial class Client110PartyDungeonFixesTests
                 .Select(r => r with { Monsters = r.Monsters.Select(m => m with { BlocksRoom = true }).ToImmutableArray() })
                 .ToImmutableArray();
             core.Catalog.Definition = core.Catalog.Definition with { ResourceHash = HashA, Start = rooms[0], Rooms = rooms };
+            Func<uint,LocalItemTemplate?>? materialItems=null;
+            if(nativeMaterials)
+            {
+                rooms=rooms.Select(r=>r with {LostLandObjectDrops=[new(68001,[0,0],0)]}).ToImmutableArray();
+                core.Catalog.Definition=core.Catalog.Definition with {Start=rooms[0],Rooms=rooms,NativeSpecialObjectMaterials=true,
+                    LostLandItemTables=[new(0,[new(3341,10000)])],LostLandDropHash=new('B',64)};
+                materialItems=id=>id==3341?NativeSpecialMaterialTests.Stone:null;
+            }
 
             var quests = new LocalGuildPartyDungeonTests.Quests();
             ILocalDungeonDropCatalog drops = withGuaranteedDrop
@@ -993,7 +1001,7 @@ internal static partial class Client110PartyDungeonFixesTests
             {
                 ICommandExecutor executor = new LocalDungeonExecutor(
                     core.Store, new LocalPartyDungeonCoordinatorTests.Towns(), core.Catalog,
-                    new FoundationExecutor(), assets, quests, clientDelegatedCombat: true);
+                    new FoundationExecutor(), assets, quests, clientDelegatedCombat: true,itemTemplates:materialItems);
                 executor = new LocalDungeonCombatExecutor(
                     assets, quests,
                     new LocalGuildPartyDungeonTests.Progression(),
@@ -1013,7 +1021,7 @@ internal static partial class Client110PartyDungeonFixesTests
                 new LocalPartyDungeonCoordinatorTests.Towns(), core.Catalog, quests,
                 peerReady: _ => true,
                 timeProvider: core.Clock,
-                guildEventPlannerFactory: Planner);
+                guildEventPlannerFactory: Planner,specialMaterialItems:materialItems);
 
             var f = new MultiPartyDungeonFixture(core, coordinator, playerCount);
             for (int i = 0; i < playerCount; i++)

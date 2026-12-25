@@ -910,6 +910,8 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
         if(mapSelection is not null)hash.AppendData(Encoding.UTF8.GetBytes(mapSelection.Identity));
         int selectedCells=0;
         var lostLandTables=id==4000&&isClient110?ParseLostLandItemTables(text):[];
+        var nativeMaterialTables=isClient110&&id!=4000&&!Match(text,@"^\[disable drop item\]").Success
+            ?NativeSpecialMaterialTables(text,selected):[];
         var rooms=ImmutableArray.CreateBuilder<LocalDungeonRoom>();
         foreach(var group in groups)
         {
@@ -1515,6 +1517,8 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
                     Companions=companions,CinematicLayer=cinematic,CinematicInterlude=cinematicInterlude,ExtraCinematicLayers=extraCinematicLayers};
             if(!lostLandTables.IsDefaultOrEmpty)
                 built=AttachLostLandObjects(built,mapText,lostLandTables);
+            else if(!nativeMaterialTables.IsDefaultOrEmpty)
+                built=AttachNativeSpecialMaterials(built,mapText,nativeMaterialTables);
             rooms.Add(built);
         }
         if(mapSelection is not null&&selectedCells!=1)throw new InvalidDataException("Guide selection did not materialize exactly one source cell");
@@ -1551,6 +1555,10 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
         var harlemHell=LocalHarlemHellRules.IsSupportedDungeon(id)&&questConnections.IsEmpty
             ?ParseHarlemHellConfig(id,text,selected,basis,immutableRooms,probBossCandidates,readMap,knownMonster,objectTypes,hash)
             :null;
+        bool nativeMaterials=!nativeMaterialTables.IsDefaultOrEmpty
+            &&immutableRooms.Any(room=>!room.LostLandObjectDrops.IsDefaultOrEmpty);
+        string nativeMaterialHash=nativeMaterials?NativeSpecialMaterialHash(nativeMaterialTables):"";
+        if(nativeMaterials)hash.AppendData(Encoding.UTF8.GetBytes(nativeMaterialHash));
         var definition=new LocalDungeonDefinition(id,Width(Scalar(text,"minimum required level",1)),(byte)maze,Width(boss[0]),Width(boss[1]),first)
             {Rooms=immutableRooms,ExperienceMultiplier=multiplier,ResourceHash=Convert.ToHexString(hash.GetHashAndReset()),QuestConnections=questConnections,
                 BasisLevel=Width(basis),Difficulty=Width(Scalar(text,"designate dungeon difficulty",0)),SelectableDifficulties=selectableDifficulties,
@@ -1571,8 +1579,9 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
                 IndividualMapMovement=isClient110&&Match(selected,@"^\[individual map movement\]\s*[12]").Success,
                 HarlemHell=harlemHell,
                 Client110RelaxedStory=isClient110&&(mainline||!questConnections.IsEmpty||id==400000186),
-                LostLandItemTables=lostLandTables,
-                LostLandDropHash=lostLandTables.IsDefaultOrEmpty?"":LostLandDropHash(text)};
+                NativeSpecialObjectMaterials=nativeMaterials,
+                LostLandItemTables=nativeMaterials?nativeMaterialTables:lostLandTables,
+                LostLandDropHash=nativeMaterials?nativeMaterialHash:lostLandTables.IsDefaultOrEmpty?"":LostLandDropHash(text)};
         // The native story selector carries this link; its DGN has no
         // [quest connection]. Mainline admission validates the matching
         // world246/quest8720 metadata before publishing this definition.
