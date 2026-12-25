@@ -58,6 +58,8 @@ public sealed record LocalWisdomReward(string Policy,string Hash,uint Outcome,by
 public interface ILocalWisdomEquipmentCatalog
 {
     string Hash {get;}
+    LocalWisdomReward PlanWatcher(uint seed,LocalWisdomBuff buff,int epicPercent,int mythicPercent,double epicMultiplier)
+        =>throw new InvalidDataException("This reward catalog does not support the Watcher of Crack");
     LocalWisdomReward Plan(uint seed);
     LocalWisdomReward Plan(uint seed,bool doubleEpic)=>doubleEpic
         ?throw new InvalidDataException("This reward catalog does not support Wisdom potions"):Plan(seed);
@@ -76,14 +78,15 @@ public sealed record LocalWisdomEntryInput(string Policy,Guid Owner,long Epoch,u
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public bool Free {get;init;}
 }
+/// <summary>Count 为 0 表示持有即可、进图不消失的无限通行证。</summary>
 public sealed record LocalWisdomPass(uint Item,uint Count);
 // A confirmed retry may go straight to C16. This session-only marker replaces
 // C15 for exactly the same choice and never supplies a run, fee or reward.
-internal sealed record LocalWisdomRetry(long Selection,ushort Town,ushort Area,byte Difficulty)
+internal sealed record LocalWisdomRetry(long Selection,ushort Town,ushort Area,byte Difficulty,uint Dungeon)
 {
     internal bool Matches(LocalChannelState? channel,LocalCharacter actor,LocalDungeonEnterCommand request)=>
         (channel is null||channel.Kind==LocalChannelKind.Town)&&(channel?.SelectionGeneration??0)==Selection
-        &&actor.Town==Town&&actor.Area==Area&&request.Dungeon==LocalWisdomRules.Dungeon
+        &&actor.Town==Town&&actor.Area==Area&&request.Dungeon==Dungeon
         &&request.NormalOptions&&!request.TrainingOptions&&request.ChallengeStage==0&&request.Difficulty==Difficulty;
 }
 public static partial class LocalWisdomRules
@@ -123,7 +126,7 @@ public static partial class LocalWisdomRules
         &&(a.WisdomRates is null?b.WisdomRates is null:a.WisdomRates.SequenceEqual(b.WisdomRates??[]))&&a.Pool==b.Pool&&a.Reward==b.Reward&&a.NormalMaterials.SequenceEqual(b.NormalMaterials)&&a.AdventureMaterials.SequenceEqual(b.AdventureMaterials);
     public static ushort RequireClear(LocalAccountSnapshot account,LocalAssetsSnapshot assets,LocalDungeonState run)
     {
-        if(!run.Current(account)||run.Definition?.Id!=Dungeon||run.Phase!=LocalDungeonPhase.Ready||!run.DungeonCleared||run.Death is not null
+        if(!run.Current(account)||!Supported(run.Definition?.Id)||run.Phase!=LocalDungeonPhase.Ready||!run.DungeonCleared||run.Death is not null
             ||run.Room is not {} room||!LocalDungeonCombatRules.RoomCleared(run,room))throw new InvalidDataException("Wisdom has no committed clear");
         RequireEntry(assets,run);
         ushort first=LocalDungeonNavigation.ActorBase(run),boss=0;bool clear=false;
@@ -132,19 +135,19 @@ public static partial class LocalWisdomRules
             if(!room.Monsters[i].BlocksRoom)continue;
             ushort actor=checked((ushort)(first+i));
             clear|=LocalDungeonCombatRules.ReadCommittedDeath(account,assets,run,room,actor).DungeonCleared;
-            if(room.Monsters[i].HellPhase==3)boss=actor;
+            if(room.Monsters[i].HellPhase==3||IsWatcherBoss(run.Definition,room.Monsters[i]))boss=actor;
         }
         if(!clear||boss==0)throw new InvalidDataException("Wisdom clear is absent from its retained pillar death receipts");
         return boss;
     }
     public static void RequireEntry(LocalAssetsSnapshot assets,LocalDungeonState run)
     {
-        if(run.Definition is not {Id:Dungeon,WisdomReward:{} reward} definition
+        if(run.Definition is not {WisdomReward:{} reward} definition||!Supported(definition.Id)
             ||!assets.Receipts.TryGetValue($"wisdom-entry:{run.RunId:N}",out var receipt)||receipt.Key!=$"wisdom-entry:{run.RunId:N}"||receipt.Result!="admitted"
             ||receipt.Revision<=0||receipt.Revision>assets.Revision)throw new InvalidDataException("Wisdom has no committed admission");
         var input=JsonSerializer.Deserialize<LocalWisdomEntryInput>(receipt.Input)??throw new InvalidDataException("Wisdom admission input is absent");
         if(input.Policy!=Policy||input.Owner!=run.Owner||input.Epoch!=run.Epoch||input.Character!=run.CharacterId||input.Run!=run.RunId
-            ||input.Dungeon!=Dungeon||input.ResourceHash!=definition.ResourceHash||input.Variant!=definition.ResourceVariant
+            ||input.Dungeon!=definition.Id||input.ResourceHash!=definition.ResourceHash||input.Variant!=definition.ResourceVariant
             ||input.Difficulty!=definition.Difficulty||input.TicketCount!=definition.EntryTicketCount||input.Seed!=run.Seed
             ||JsonSerializer.Serialize(input.Reward)!=JsonSerializer.Serialize(reward)||input.Debits.IsDefault||input.Debits.IsEmpty!=input.Free
             ||input.Debits.Any(row=>row.Count==0||row.Expected is not {} item||row.InstanceId==Guid.Empty||row.InstanceId!=item.InstanceId
@@ -203,6 +206,11 @@ public static partial class LocalWisdomRules
         if(!passes.IsDefault)
             foreach(var pass in passes)
             {
+                if(pass.Count==0)
+                {
+                    if(usable.Any(item=>item.Template.TemplateId==pass.Item)){debits=[];return true;}
+                    continue;
+                }
                 var source=usable.FirstOrDefault(item=>item.Template.TemplateId==pass.Item&&item.Count>=pass.Count);
                 if(source is not null){debits=[new(source.InstanceId,pass.Count,source)];return true;}
             }

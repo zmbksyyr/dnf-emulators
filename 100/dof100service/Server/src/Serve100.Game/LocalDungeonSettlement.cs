@@ -821,7 +821,7 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
             if(run.Definition?.GraveFloor>0)
                 return Fail(LocalDungeonSettlementStatus.Rejected,"Grave tower result board and rewards are not verified for this client");
             bool guide=LocalRaid.IsGate(run.Gate);
-            if(guide||run.Definition?.Id==LocalWisdomRules.Dungeon||LocalRubyCurse.Supported(run.Definition?.Id??0)
+            if(guide||LocalWisdomRules.Supported(run.Definition?.Id)||LocalRubyCurse.Supported(run.Definition?.Id??0)
                 ||run.Gate==LocalSirocoChallenge.Gate)
             {
                 if(tryPending)return Fail(LocalDungeonSettlementStatus.ConfirmationSkipped,"Special dungeon has no result-board confirmation queue");
@@ -884,14 +884,14 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
                     return new("LocalDungeonSettlement",new LocalDungeonSettlementOutcome(LocalDungeonSettlementStatus.NoResult,account,run,old,currentAssets)
                         {NoResultRankPoint=specialResult.RankPoint});
                 }
-                if(run.Definition?.Id==LocalWisdomRules.Dungeon&&old?.Current(account,run)==true&&old.ResultSent
+                if(LocalWisdomRules.Supported(run.Definition?.Id)&&old?.Current(account,run)==true&&old.ResultSent
                     &&command is LocalDungeonCardScrollCommand or LocalDungeonCardLayoutCommand)
                 {
                     var currentAssets=await assetsStore.ReadAssetsAsync(account,token);LocalWisdomRules.RequireClear(account,currentAssets,run);
                     return new("LocalDungeonSettlement",new LocalDungeonSettlementOutcome(
                         command is LocalDungeonCardScrollCommand?LocalDungeonSettlementStatus.Scroll:LocalDungeonSettlementStatus.Layout,
                         account,run,old,currentAssets)
-                        {RetryAvailable=command is LocalDungeonCardLayoutCommand?LocalWisdomRules.CanRetry(account,currentAssets,run.Definition,_time.GetUtcNow()):null});
+                        {RetryAvailable=command is LocalDungeonCardLayoutCommand?LocalWisdomRules.CanRetry(account,currentAssets,run.Definition!,_time.GetUtcNow()):null});
                 }
                 return Fail(LocalDungeonSettlementStatus.Rejected,"Special PVF disables the result board and reward cards");
             }
@@ -1371,7 +1371,7 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
         if(context.Snapshot.Get<LocalRaidState>() is {ValidSiroco:true,Timer.Running:true}
             &&(run.Gate==LocalSirocoRun.Gate&&run.DungeonCleared||run.Phase is LocalDungeonPhase.Idle or LocalDungeonPhase.Selecting))
             return new("LocalDungeonSettlement",new LocalDungeonSettlementOutcome(LocalDungeonSettlementStatus.SirocoExitAcknowledged,account,run,old));
-        if(run.Definition?.Id==LocalWisdomRules.Dungeon||LocalRubyCurse.Supported(run.Definition?.Id??0)
+        if(LocalWisdomRules.Supported(run.Definition?.Id)||LocalRubyCurse.Supported(run.Definition?.Id??0)
             ||run.Gate==LocalSirocoChallenge.Gate)
             return await ExitWisdomAsync(command,context,account,run,old,token);
         if(command.Action==2)
@@ -1445,16 +1445,16 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
             ?LocalRubyCurse.RequireClear(account,before,run):LocalWisdomRules.RequireClear(account,before,run);
         if(command.Option==0&&LocalProgressionRules.RefreshFatigue(account.Selected!.Gameplay.Progression,_time.GetUtcNow()).Fatigue==0)
             return Reject("No fatigue available for a special dungeon retry");
-        if(command.Option==0&&run.Definition!.Id==LocalWisdomRules.Dungeon&&!LocalWisdomRules.CanRetry(account,before,run.Definition,_time.GetUtcNow()))
+        if(command.Option==0&&LocalWisdomRules.Supported(run.Definition!.Id)&&!LocalWisdomRules.CanRetry(account,before,run.Definition,_time.GetUtcNow()))
             return Reject("Not enough time guide stones for a Wisdom retry");
         if(command.Action==2)return new("LocalDungeonSettlement",new LocalDungeonSettlementOutcome(
             LocalDungeonSettlementStatus.ChoicePreview,account,run,old,before));
         // This is an exit projection, never a fabricated result/card receipt.
         var state=new LocalDungeonSettlementState(run.Owner,run.Epoch,run.CharacterId,run.RunId,boss)
             {ExitOption=command.Option,ExitBody=Convert.ToBase64String(command.CompleteBody.AsSpan()),ExitDungeon=run.Definition!.Id,ExitGate=run.Gate};
-        if(command.Option==0&&run.Gate==LocalWisdomRules.Gate&&run.Definition.Id==LocalWisdomRules.Dungeon&&account.Selected is {} actor)
+        if(command.Option==0&&run.Gate==LocalWisdomRules.Gate&&LocalWisdomRules.Supported(run.Definition.Id)&&account.Selected is {} actor)
             state=state with {WisdomRetry=new(context.Snapshot.Get<LocalChannelState>()?.SelectionGeneration??0,
-                actor.Town,actor.Area,run.Definition.Difficulty)};
+                actor.Town,actor.Area,run.Definition.Difficulty,run.Definition.Id)};
         var inner=await next.ExecuteAsync(new LocalDungeonReturnCommand(),context,token);
         CommandEffect Project(CommandEffect effect)
         {

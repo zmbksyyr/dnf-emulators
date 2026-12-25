@@ -55,6 +55,8 @@ public static class LocalActivityFacts
                 if(Read<LocalDungeonDeathReceiptInput>(receipt.Input) is not {Dummy:false} death)continue;
                 if(Recommended(death.Dungeon))facts.Add(new(8));
                 if(Read<LocalDungeonDeathReceiptResult>(receipt.Result) is not {DungeonCleared:true})continue;
+                // 注视者无翻牌结算收据，快车道的通关进度取首次清房提交。
+                if(death.Dungeon==LocalWisdomRules.Watcher)facts.Add(new(18,1,death.Dungeon));
                 if(WeeklyFinals.Contains(death.Dungeon))facts.Add(new(24));
                 // 洞察之眼分场景推进，以结算为准。
                 if(!LocalOculusRewardRules.Supported(death.Dungeon))facts.Add(new(DungeonClear,1,death.Dungeon));

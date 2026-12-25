@@ -113,7 +113,7 @@ public sealed partial class LocalPartyWorld
                 ||party.Members.Count()<2||run.Definition is not {} definition)return;
             var previous=leader.Dungeon;
             LeaveDungeonCore(leader);
-            if(definition.Tournament is not null||definition.Abaddon||definition.Id==LocalWisdomRules.Dungeon
+            if(definition.Tournament is not null||definition.Abaddon||LocalWisdomRules.Supported(definition.Id)
                 ||LocalRubyCurse.Supported(definition.Id)||LocalStormLaneRules.Supported(definition.Id))
             {
                 _log.LogInformation("PartyDungeonSoloSpecial Leader={Actor} Dungeon={Dungeon}",leader.Actor,definition.Id);

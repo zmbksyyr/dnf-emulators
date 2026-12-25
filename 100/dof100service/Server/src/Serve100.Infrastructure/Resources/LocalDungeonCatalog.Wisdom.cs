@@ -10,6 +10,14 @@ public sealed partial class LocalDungeonCatalog
 {
     private static bool WisdomAllowed(LocalCharacter character)=>character.Gameplay.Initialized&&character.Level>=96
         &&character.Gameplay.Quests.Cleared.GetValueOrDefault((ushort)12177)!=0;
+    private static ImmutableArray<uint> GuidanceStones(string detectionStones,ImmutableArray<LocalWisdomPass> passes)
+    {
+        var stones=Numbers(Section(detectionStones,"guidance stone list")).Select(n=>checked((uint)n)).Distinct().ToImmutableArray();
+        if(Scalar(detectionStones,"default guidance stone index",0)!=LocalWisdomRules.Ticket
+            ||!stones.Contains(LocalWisdomRules.Ticket)||stones.Contains(0U)||passes.Any(p=>stones.Contains(p.Item)))
+            throw new InvalidDataException("Wisdom guidance stone list differs from its PVF source");
+        return stones;
+    }
     internal static ImmutableArray<LocalDungeonDefinition> BuildWisdom(string world,string dungeon,string hell,
         Func<uint,string> readMap,Func<uint,bool> knownMonster,string equipmentHash,string freePasses,string detectionStones)
     {
@@ -25,10 +33,7 @@ public sealed partial class LocalDungeonCatalog
             ||passRows.Chunk(2).Any(row=>row[0] is <=0 or >=uint.MaxValue||row[1]!=1))
             throw new InvalidDataException("Wisdom free-pass resource is incomplete");
         var passes=passRows.Chunk(2).Select(row=>new LocalWisdomPass((uint)row[0],(uint)row[1])).Distinct().ToImmutableArray();
-        var stones=Numbers(Section(detectionStones,"guidance stone list")).Select(n=>checked((uint)n)).Distinct().ToImmutableArray();
-        if(Scalar(detectionStones,"default guidance stone index",0)!=LocalWisdomRules.Ticket
-            ||!stones.Contains(LocalWisdomRules.Ticket)||stones.Contains(0U)||passes.Any(p=>stones.Contains(p.Item)))
-            throw new InvalidDataException("Wisdom guidance stone list differs from its PVF source");
+        var stones=GuidanceStones(detectionStones,passes);
         var groups=new Dictionary<int,uint[]>();
         foreach(Match block in Matches(hell,@"^\[group index\]\s*(\d+)\s*^\[group\]\s*`A`\s*(.*?)^\[/group\]"))
         {

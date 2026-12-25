@@ -843,7 +843,7 @@ public static class LocalQuestsRules
                     ||input.CleanupBossActor==input.Actor||!assets.Receipts.TryGetValue($"dungeon-death:{run:N}:{maze}:{x}:{y}:{input.CleanupBossActor}",out var boss)
                     ||boss.Revision>=receipt.Revision)throw new InvalidDataException("Town terminal cleanup lacks its earlier boss death");
                 var proof=HistoricalDeath(boss.Key,boss,assets,account,c,terminal,run,maze,x,y,map,false);
-                if(proof.Input.CleanupBossActor!=0||proof.Input.Type!=3||proof.Input.Dummy||proof.Input.ResourceHash!=input.ResourceHash
+                if(proof.Input.CleanupBossActor!=0||proof.Input.Type!=3&&proof.Input is not {Dungeon:LocalWisdomRules.Watcher,Code:109013263 or 109013264}||proof.Input.Dummy||proof.Input.ResourceHash!=input.ResourceHash
                     ||proof.Input.OwnerGuid!=input.OwnerGuid||proof.Input.Epoch!=input.Epoch)
                     throw new InvalidDataException("Town terminal cleanup differs from its boss dependency");
             }

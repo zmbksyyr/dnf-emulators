@@ -137,7 +137,7 @@ internal static class LocalDungeonFlow
         ValueTask Reply(ushort op,byte[] body)=>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,op,packet.Sequence,body),token);
         ValueTask Notice(ushort op,byte[] body)=>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,op,packet.Sequence,body),token);
         ValueTask MissingWisdomTickets()=>Notice(LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(
-            $"时间引导石不足，进入智慧的引导需要{outcome.RequiredEntryTickets}个，请补足材料或使用有效通行证。"));
+            $"时间引导石不足，进入{LocalWisdomRules.Name(outcome.RequiredEntryDungeon)}需要{outcome.RequiredEntryTickets}个，请补足材料或使用有效通行证。"));
     }
 
     internal static async ValueTask SendRoomAsync(LocalDungeonOutcome outcome,RouteContext context,ushort sequence,CancellationToken token)
@@ -224,7 +224,7 @@ internal static class LocalDungeonFlow
         if(acknowledgeEntry)await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,16,sequence,
             LocalDungeonPackets.EntryAccepted(actor.Id)),token);
         if(outcome.RaidDeathRecovered)await Notice(32,LocalRevivalPackets.State(actor.Id,true));
-        if((definition.Id==LocalWisdomRules.Dungeon||definition.EntryMaterialCount>0)&&outcome.Assets is {} assets)
+        if((LocalWisdomRules.Supported(definition.Id)||definition.EntryMaterialCount>0)&&outcome.Assets is {} assets)
             await Notice(13,LocalAssetsModule.BagPacket(assets));
         if(definition.Abaddon)await AbaddonAsync(context,sequence,token);
         await Notice(5,LocalDungeonPackets.Permissions([definition.Id]));

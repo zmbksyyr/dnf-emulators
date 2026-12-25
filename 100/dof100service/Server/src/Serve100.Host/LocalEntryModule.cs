@@ -53,7 +53,7 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
     // SERVE100_NATIVE_CODEC_PROBE=1：原生 codec 探针开关，默认关闭，原有行为不变。
     private static readonly bool NativeCodecProbe=Environment.GetEnvironmentVariable("SERVE100_NATIVE_CODEC_PROBE")=="1";
     // 组队副本只支持普通副本；带专属准入/资产事务的特殊副本仍需单人进入。
-    private static bool PartyUnsupported(uint dungeon)=>dungeon is LocalWisdomRules.Dungeon or 100000005||LocalRubyCurse.Supported(dungeon)
+    private static bool PartyUnsupported(uint dungeon)=>dungeon is LocalWisdomRules.Dungeon or LocalWisdomRules.Watcher or 100000005||LocalRubyCurse.Supported(dungeon)
         ||LocalSirocoChallenge.Supported(dungeon)
         ||LocalStormLaneRules.Supported(dungeon)||LocalAbaddonRules.Supported(dungeon)||LocalGriefRules.Supported(dungeon)
         ||LocalGraveRules.Supported(dungeon);

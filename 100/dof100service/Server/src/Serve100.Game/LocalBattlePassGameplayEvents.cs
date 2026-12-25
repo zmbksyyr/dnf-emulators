@@ -53,6 +53,16 @@ public static class LocalBattlePassGameplayEvents
                     &&nextCharacter.Gameplay.Quests.Cleared.GetValueOrDefault(result.QuestId)!=0)
                     events.Add(new(13));
             }
+            // 真领主先死、剩余小怪由脚本清理时，最后一条不是玩家击杀，不能重复发击杀事件。
+            else if(pair.Key.StartsWith("dungeon-death:",StringComparison.Ordinal)
+                &&Read<LocalDungeonDeathReceiptInput>(receipt.Input) is {Dungeon:LocalWisdomRules.Watcher,
+                    Version:LocalDungeonCombatRules.BossCleanupVersion,CleanupBossActor:>0} cleanup
+                &&Read<LocalDungeonDeathReceiptResult>(receipt.Result) is {DungeonCleared:true}
+                &&before.Receipts.TryGetValue($"dungeon-death:{cleanup.RunId:N}:{cleanup.MazeIndex}:{cleanup.RoomX}:{cleanup.RoomY}:{cleanup.CleanupBossActor}",out var boss)
+                &&Read<LocalDungeonDeathReceiptInput>(boss.Input) is {Source:LocalDungeonCombatRules.Source,
+                    Version:LocalDungeonCombatRules.Version,Dungeon:LocalWisdomRules.Watcher,Code:109013263 or 109013264} kill
+                &&System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(Convert.FromBase64String(kill.Body).AsSpan(4))==previous.Id)
+                events.Add(new(8,Parameter:95));
             else if(pair.Key.StartsWith("dungeon-empty-paid-card:v1:",StringComparison.Ordinal)
                 &&PaidCard(before,nextAssets,receipt))
                 events.Add(new(22,1,1));

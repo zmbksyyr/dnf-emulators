@@ -69,6 +69,7 @@ internal static partial class MainlineDungeonResourceTests
         yield return ("Actual Ghent emergency 6371 selects only world 12 maze 0 and advances at room 35916",GhentEmergency);
         yield return ("Actual Wisdom introduction episode prepares native route experience rewards and target room progress",WisdomIntroductionResources);
         yield return ("Actual Storm Lane introduction 12171 requires an active story and advances only at Prion",StormLaneIntroduction);
+        yield return ("Actual Watcher of Crack 12483 opens its story maze and completes on dungeon clear",WatcherIntroduction);
         yield return ("Actual Sky Castle 12308 uses the swapped battle map at gate 185",SkyCastleSwappedStage);
         yield return ("Actual Wisdom series validates all five quests story layer settlement and repeatable dungeon unlock",WisdomSeriesResources);
         yield return("Actual farming special rewards Ghent Memory Land daily pools epic branches premium materials and frozen replay",GhentSpecialSource);
@@ -107,6 +108,37 @@ internal static partial class MainlineDungeonResourceTests
         Check.Equal(1U,LocalQuestsRules.Remaining(before,assets,quest,quests));
         var after=LocalDungeonCombatRules.AdvanceRoom(before,assets,swapped,swapped.Room!,quests);
         Check.Equal(0U,LocalQuestsRules.Remaining(after,assets,quest,quests));
+        return Task.CompletedTask;
+    }
+    private static Task WatcherIntroduction()
+    {
+        using var resources=new PvfResourceProvider(Path.Combine(Program.Root,"Data/Pvf/Script.pvf"),Path.Combine(Program.Root,"Data/Pvf/Client100Profile.json"));
+        var quests=new LocalQuestCatalog(resources);quests.Prepare();var catalog=new LocalDungeonCatalog(resources,quests);
+        // 开放剧情本后，启动时的掉落和付费翻牌准备也会处理它，准备失败会让服务端起不来。
+        var story=catalog.PreparedDefinitions().Where(d=>d.Id==100002576).ToArray();Check.True(story.Length>0);
+        var items=new LocalPvfItemTemplates(resources);
+        new LocalDungeonDropCatalog(resources,items).Prepare(story);
+        new LocalDungeonPaidCardRewardCatalog(resources,items).Prepare(story);
+        var quest=quests.Get(12483)!;
+        Check.True(quest.UnsupportedReason is null,quest.UnsupportedReason??"");Check.Equal(LocalQuestKind.ClearCondition,quest.Kind);
+        var actor=TownRouteCatalogTests.Character(100,12196) with {Gameplay=LocalGameplayProfile.Empty with
+            {Initialized=true,Quests=LocalQuestState.Empty with {Cleared=ImmutableDictionary<ushort,byte>.Empty.Add(12196,1)}}};
+        var assets=new LocalAssetsSnapshot(Guid.NewGuid(),1,actor.Id,actor.Revision,[]);
+        Check.True(!catalog.AvailableForCharacter(182,actor).Contains(100002576));
+        actor=LocalQuestsRules.Accept(actor,assets,quest,quests);
+        Check.True(catalog.AvailableForCharacter(182,actor).Contains(100002576),
+            string.Join(";",catalog.UnavailableMainlineMazes.Where(r=>r.Dungeon==100002576).Select(r=>r.Reason)));
+        var dungeon=catalog.GetForCharacter(182,100002576,actor,12483,[12483],0)!;
+        Check.True(dungeon.QuestConnections.SetEquals([12483])&&dungeon.EntryTicketCount==0&&dungeon.Start.MapId==100003453);
+        var boss=dungeon.Rooms.Single(r=>r.X==dungeon.BossX&&r.Y==dungeon.BossY);
+        Check.True(boss.MapId==100003512&&boss.Monsters.Length==18&&boss.Monsters[17] is {Code:109013276,Type:3,BlocksRoom:true});
+        Check.True(boss.Monsters.All(m=>m.Level is >=3 and <=100));
+        var room=LocalQuestsRules.AdvanceDungeon(actor,assets,new("watcher:room",100002576,LocalQuestDungeonEventKind.RoomCleared,MapId:100003512),quests);
+        Check.Equal(1U,room.Gameplay.Quests.Active[12483].Remaining[0]);
+        var other=LocalQuestsRules.AdvanceDungeon(actor,assets,new("watcher:other",100000196,LocalQuestDungeonEventKind.DungeonCleared),quests);
+        Check.Equal(1U,other.Gameplay.Quests.Active[12483].Remaining[0]);
+        var cleared=LocalQuestsRules.AdvanceDungeon(actor,assets,new("watcher:clear",100002576,LocalQuestDungeonEventKind.DungeonCleared),quests);
+        Check.Equal(0U,cleared.Gameplay.Quests.Active[12483].Remaining[0]);
         return Task.CompletedTask;
     }
     private static Task StormLaneIntroduction()
