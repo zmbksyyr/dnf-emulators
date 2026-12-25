@@ -476,13 +476,13 @@ internal static class LocalAradRuntimeTests
         Check.Equal((ushort)0, nextOutcome.Error);
         Check.True(store.CommittedAccount.Adventure.Arad.Battle is { Dungeon: 2 });
 
-        // 活跃副本中：C1800/C1876 仍受大厅限制拒绝
+        // 活跃副本中：C1800/C1876 允许在地下城期间后台执行
         var openOutcome = (LocalAradRuntimeOutcome)(await session.SubmitAsync(new LocalAradRuntimeCommand(new(1800, 0), 12, true, now), default)).Outcome!;
-        Check.Equal((ushort)3, openOutcome.Error);
+        Check.Equal((ushort)0, openOutcome.Error);
         var watchOutcome = (LocalAradRuntimeOutcome)(await session.SubmitAsync(new LocalAradRuntimeCommand(new(1876, 2), 13, true, now), default)).Outcome!;
-        Check.Equal((ushort)3, watchOutcome.Error);
+        Check.Equal((ushort)0, watchOutcome.Error);
 
-        // 共享组队副本守卫：放行 C1794 / C1793 / 加百利触发，仍拦截 C1800
+        // 共享组队副本守卫：放行 C1794 / C1793 / C1800 / C1876 / C1805 每日领取 / 加百利触发
         var probe = new ProbeExecutor();
         var guard = new LocalPartyDungeonGuardExecutor(probe);
         await using var partySession = new GameSession(8, new SeedExecutor(guard));
@@ -500,11 +500,10 @@ internal static class LocalAradRuntimeTests
         await partySession.SubmitAsync(new LocalAradRuntimeCommand(new(1794, 1), 20, true, now), default);
         await partySession.SubmitAsync(new LocalAradRuntimeCommand(new(1793, Region: 1, Dungeon: 2, Mode: 2, Members: members), 21, true, now), default);
         await partySession.SubmitAsync(new LocalAradGabrielTriggerCommand(), default);
-        Check.Equal(3, probe.Passed.Count);
-
-        var partyOpen = (LocalAradRuntimeOutcome)(await partySession.SubmitAsync(new LocalAradRuntimeCommand(new(1800, 0), 22, true, now), default)).Outcome!;
-        Check.Equal((ushort)3, partyOpen.Error);
-        Check.Equal(3, probe.Passed.Count);
+        await partySession.SubmitAsync(new LocalAradRuntimeCommand(new(1800, 0), 22, true, now), default);
+        await partySession.SubmitAsync(new LocalAradRuntimeCommand(new(1876, 2), 23, true, now), default);
+        await partySession.SubmitAsync(new LocalAradDailyCommand(100, 24, true, now), default);
+        Check.Equal(6, probe.Passed.Count);
     }
 
     private static Task NonLimitedGradeAndZeroProgress()
