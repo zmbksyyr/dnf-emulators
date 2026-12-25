@@ -50,12 +50,11 @@
 #include <math.h>
 #include <tlhelp32.h>
 #include <string>
-#include <vector>
 #include <algorithm>
 #include "dnf100_plugin_api.h"
 
-#define DNFDEBUG_VERSION "v23"
-#define DNFDEBUG_VERSION_W L"v23"
+#define DNFDEBUG_VERSION "v24"
+#define DNFDEBUG_VERSION_W L"v24"
 // 同一份源码编两个 DLL：DnfAssist.dll（DNF_ASSIST，内辅：拾取/出售/分解/顺图，人人可用）和
 // DnfDebug.dll（秒杀等调试功能，客户端里有这个文件就加载）。各有自己的按钮、面板、ini 和日志。
 #ifdef DNF_ASSIST
@@ -765,6 +764,7 @@ static void ghost_game_tick(uint64_t player) {
     if (!call_ghost(player, 1)) { log_line("ghost refresh failed; disabled"); InterlockedExchange(&g_ghost_enabled, 0); }
 }
 
+#include <vector>
 #include "GameLink.h"
 static void show_tip(const wchar_t* text, bool warn);
 #include "ShopWindow.h"
@@ -777,9 +777,17 @@ static void game_tick(void) {
     shop_game_tick();
     if ((g_kill_enabled || g_knife_enabled) && player) kill_tick(player);
 }
+static void rapid_sniff_msg(UINT msg, WPARAM wp);
+static bool ui_esc_wanted(void);
+static volatile LONG g_esc_down_swallowed;
 static LRESULT CALLBACK tick_hook(int code, WPARAM wp, LPARAM lp) {
     if (code == HC_ACTION && wp == PM_REMOVE) {
         MSG* m = (MSG*)lp;
+        if (m && (m->message == WM_KEYDOWN || m->message == WM_SYSKEYDOWN) && m->wParam == VK_ESCAPE) {
+            if (ui_esc_wanted()) { InterlockedExchange(&g_esc_down_swallowed, 1); m->message = WM_NULL; } // 面板/连发设置开着时 Esc 只关自己的界面，不触发游戏菜单
+        } else if (m && (m->message == WM_KEYUP || m->message == WM_SYSKEYUP) && m->wParam == VK_ESCAPE) {
+            if (InterlockedExchange(&g_esc_down_swallowed, 0)) m->message = WM_NULL;
+        }
         if (m && m->message == g_tick_msg && g_tick_msg) { m->message = WM_NULL; game_tick(); }
     }
     return CallNextHookEx(nullptr, code, wp, lp);
@@ -1107,14 +1115,361 @@ static DWORD WINAPI speed_guard_worker(void*) {
 #include "Skin.h"
 #include "Tip.h"
 #include "Panel.h"
+static bool ui_esc_wanted(void) { return ui::opened || g_rapid_window_open; }
+
+// ---- 按键连发引擎：物理键由低级键盘钩子跟踪，合成事件带 LLKHF_INJECTED 被忽略 ----
+#ifndef GCS_COMPSTR
+#define GCS_COMPSTR 0x0008
+#endif
+typedef void* RapidHimc;
+typedef RapidHimc (WINAPI* RapidImmGetContext)(HWND);
+typedef LONG (WINAPI* RapidImmGetCompositionStringW)(RapidHimc, DWORD, LPVOID, DWORD);
+typedef BOOL (WINAPI* RapidImmReleaseContext)(HWND, RapidHimc);
+static RapidImmGetContext p_imm_get_context;
+static RapidImmGetCompositionStringW p_imm_get_comp;
+static RapidImmReleaseContext p_imm_release;
+struct SynthTok { DWORD tick; unsigned char vk; unsigned char down; };
+static SynthTok g_tok[128];
+static int g_tok_head, g_tok_tail;
+static SRWLOCK g_tok_lock = SRWLOCK_INIT;
+
+static bool rapid_is_synth_echo(unsigned vk, bool down) {
+    DWORD now = GetTickCount();
+    bool echo = false;
+    AcquireSRWLockExclusive(&g_tok_lock);
+    while (g_tok_head != g_tok_tail) {
+        const SynthTok& t = g_tok[g_tok_head & 127];
+        if ((DWORD)(now - t.tick) > 100) { ++g_tok_head; continue; }
+        if (t.vk == vk && t.down == (unsigned char)(down ? 1 : 0)) { ++g_tok_head; echo = true; }
+        break;
+    }
+    ReleaseSRWLockExclusive(&g_tok_lock);
+    return echo;
+}
+
+static void rapid_sniff_msg(UINT msg, WPARAM wp) {
+    if (msg != WM_KEYDOWN && msg != WM_SYSKEYDOWN && msg != WM_KEYUP && msg != WM_SYSKEYUP) return;
+    unsigned vk = (unsigned)wp;
+    if (vk >= 256) return;
+    bool down = (msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN);
+    if (rapid_is_synth_echo(vk, down)) return;
+    InterlockedExchange(&g_phys[vk], down ? 1 : 0);
+    if (down && g_game_hwnd && GetForegroundWindow() == g_game_hwnd) {
+        if (vk == VK_RETURN) InterlockedExchange(&g_chat_suspend, g_chat_suspend ? 0 : 1);
+        else if (vk == VK_ESCAPE) {
+            if (g_chat_suspend) InterlockedExchange(&g_chat_suspend, 0);
+        }
+    }
+}
+#pragma pack(push, 1)
+struct RapidShared {
+    volatile LONG magic;
+    volatile LONG seq;
+    volatile LONG heartbeat;
+    volatile LONG state[256];
+    volatile LONG events[256];
+};
+#pragma pack(pop)
+static const LONG RAPID_SHARED_MAGIC = 0x52494431;
+static RapidShared* g_rapid_shared;
+static HANDLE g_rapid_map;
+static LONG g_rapid_seq_seen;
+
+static void rapid_install_helper(void) {
+    static bool tried; if (tried) return; tried = true;
+    HANDLE map = OpenFileMappingW(FILE_MAP_READ, FALSE, L"Local\\DNF100RapidInputV1");
+    if (!map) {
+        wchar_t exe[MAX_PATH * 2];
+        swprintf_s(exe, L"%ls\\RapidInputHelper.exe", g_dir);
+        if (GetFileAttributesW(exe) != INVALID_FILE_ATTRIBUTES) {
+            wchar_t cmd[MAX_PATH * 2 + 64];
+            swprintf_s(cmd, L"\"%ls\" --parent %lu", exe, (unsigned long)GetCurrentProcessId());
+            STARTUPINFOW si{}; si.cb = sizeof(si);
+            PROCESS_INFORMATION pi{};
+            if (CreateProcessW(exe, cmd, nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, g_dir, &si, &pi)) {
+                CloseHandle(pi.hThread); CloseHandle(pi.hProcess);
+                log_line("rapid helper launched: %ls", exe);
+            } else {
+                log_line("rapid helper launch FAILED err=%lu", (unsigned long)GetLastError());
+            }
+        } else {
+            log_line("rapid helper missing: %ls", exe);
+        }
+        map = OpenFileMappingW(FILE_MAP_READ, FALSE, L"Local\\DNF100RapidInputV1");
+    }
+    if (map) {
+        g_rapid_map = map;
+        g_rapid_shared = (RapidShared*)MapViewOfFile(map, FILE_MAP_READ, 0, 0, sizeof(RapidShared));
+    }
+    log_line("rapid shared input %s", g_rapid_shared ? "mapped" : "not ready yet");
+}
+static void rapid_poll_shared(void) {
+    if (!g_rapid_shared) {
+        static DWORD last_try;
+        DWORD now = GetTickCount();
+        if (!last_try || now - last_try >= 500) {
+            last_try = now;
+            HANDLE map = OpenFileMappingW(FILE_MAP_READ, FALSE, L"Local\\DNF100RapidInputV1");
+            if (map) {
+                g_rapid_map = map;
+                g_rapid_shared = (RapidShared*)MapViewOfFile(map, FILE_MAP_READ, 0, 0, sizeof(RapidShared));
+            }
+        }
+        if (!g_rapid_shared) return;
+    }
+    if (g_rapid_shared->magic != RAPID_SHARED_MAGIC) return;
+    InterlockedExchange(&g_raw_ready, 1);
+    LONG cur = g_rapid_shared->seq;
+    if (g_rapid_seq_seen == 0) { g_rapid_seq_seen = cur; return; }
+    LONG n = cur - g_rapid_seq_seen;
+    if (n <= 0) return;
+    if (n > 256) n = 256;
+    for (LONG k = 0; k < n; ++k) {
+        LONG s = cur - n + k + 1;
+        LONG ev = g_rapid_shared->events[(s - 1) & 255];
+        unsigned vk = (unsigned)(ev & 0xff);
+        bool down = (ev & 0x100) != 0;
+        if (rapid_is_synth_echo(vk, down)) continue;
+        InterlockedExchange(&g_phys[vk], down ? 1 : 0);
+        if (down && g_game_hwnd && GetForegroundWindow() == g_game_hwnd) {
+            if (vk == VK_RETURN) InterlockedExchange(&g_chat_suspend, g_chat_suspend ? 0 : 1);
+            else if (vk == VK_ESCAPE) {
+                if (g_chat_suspend) InterlockedExchange(&g_chat_suspend, 0);
+                else if (g_rapid_window_open) PostMessageW(ui::g_rapid_hwnd, WM_CLOSE, 0, 0); // Esc 关闭连发设置窗口
+                else if (ui::opened) PostMessageW(g_gui_hwnd, WM_CLOSE, 0, 0);            // Esc 关闭内辅面板
+            }
+        }
+    }
+    g_rapid_seq_seen = cur;
+}
+static bool rapid_ext_key(int vk) {
+    switch (vk) {
+    case VK_LEFT: case VK_RIGHT: case VK_UP: case VK_DOWN: case VK_PRIOR: case VK_NEXT:
+    case VK_HOME: case VK_END: case VK_INSERT: case VK_DELETE: case VK_DIVIDE: case VK_NUMLOCK:
+        return true;
+    }
+    return false;
+}
+static void rapid_send_key(int vk, bool down) {
+    AcquireSRWLockExclusive(&g_tok_lock);
+    SynthTok& t = g_tok[g_tok_tail & 127];
+    t.tick = GetTickCount(); t.vk = (unsigned char)vk; t.down = down ? 1 : 0;
+    ++g_tok_tail;
+    ReleaseSRWLockExclusive(&g_tok_lock);
+    INPUT in{}; in.type = INPUT_KEYBOARD;
+    in.ki.wVk = (WORD)vk;
+    in.ki.wScan = (WORD)MapVirtualKeyW((UINT)vk, MAPVK_VK_TO_VSC);
+    DWORD f = down ? 0 : KEYEVENTF_KEYUP;
+    if (in.ki.wScan && rapid_ext_key(vk)) f |= KEYEVENTF_EXTENDEDKEY;
+    in.ki.dwFlags = f;
+    SendInput(1, &in, sizeof(in));
+}
+// ---- 游戏内界面：只要不是常驻 HUD 的窗口开着，就暂停连发（商店/数量框/拍卖行/搜索框/弹窗等）----
+static const uint32_t RAPID_UI_ALLOW_IDS[] = { 3, 800 };               // 始终常驻的 HUD 窗口，不拦截连发
+static const uint32_t RAPID_UI_FAST_IDS[] = { 325, 722, 1377, 1787, 1864 }; // 已知输入界面：每个 tick 立即检查
+static uint32_t g_rapid_scan_block;                                     // 100ms 全量扫描得到的新增窗口
+static bool rapid_ui_allowed(uint32_t id) { for (uint32_t a : RAPID_UI_ALLOW_IDS) if (a == id) return true; return false; }
+static uint32_t rapid_ui_fast(void) {
+    if (!g_shop.state) shop_locate();
+    if (g_shop.state <= 0 || !g_shop.ui || !g_shop.is_open) return 0;
+    __try {
+        void* ui = *g_shop.ui;
+        if (!ui) return 0;
+        for (uint32_t id : RAPID_UI_FAST_IDS) if (g_shop.is_open(ui, id)) return id;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {}
+    return 0;
+}
+// 兜底：每 100ms 枚举 1..6000 号窗口，只要出现非常驻 HUD 的窗口就暂停连发（商店/上架等已登记窗口）。
+static void rapid_ui_scan(void) {
+    if (!g_shop.state) shop_locate();
+    if (g_shop.state <= 0 || !g_shop.ui || !g_shop.is_open) return;
+    static DWORD next; DWORD now = GetTickCount();
+    if ((int)(now - next) < 0) return;
+    next = now + 100;
+    uint32_t block = 0;
+    __try {
+        void* ui = *g_shop.ui;
+        if (!ui) return;
+        for (uint32_t id = 1; id <= 6000; ++id) {
+            if (!g_shop.is_open(ui, id)) continue;
+            if (!block && !rapid_ui_allowed(id)) block = id;
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return; }
+    g_rapid_scan_block = block;
+}
+static volatile LONG g_rapid_ime_comp; // 输入法正在组合（文本框里打拼音/候选）时暂停连发
+struct KRange { uint64_t lo, hi; };
+static KRange g_kr[4096];
+static int g_krn;
+static bool k_range_ok(uint64_t v, uint64_t need) {
+    int lo = 0, hi = g_krn - 1;
+    while (lo <= hi) {
+        int mid = (lo + hi) >> 1;
+        if (v < g_kr[mid].lo) hi = mid - 1;
+        else if (v >= g_kr[mid].hi) lo = mid + 1;
+        else return v + need <= g_kr[mid].hi;
+    }
+    return false;
+}
+// ---- 文本框激活检测 ----
+// 在游戏数据区里找到键盘对象：对象 +0x115 起是 256 字节 DirectInput 按键表（0x00/0x80，按扫描码索引），
+// 对象 +0xE37 是“文本输入框激活”（exclusive text input）标志，相当于 90 版键盘对象的 +0x1310。
+// 搜索栏、聊天、邮箱、数量框聚焦时该字节为 1，退出输入框为 0。
+static uint64_t g_kbd_obj;
+static DWORD g_kbd_try_tick;
+static uint64_t rapid_locate_keyboard(void) {
+    if (g_kbd_obj) return g_kbd_obj;
+    DWORD now = GetTickCount();
+    if (g_kbd_try_tick && (int)(now - g_kbd_try_tick) < 800) return 0;
+    unsigned sc = 0;
+    for (int vk = 8; vk < 255; ++vk) if (g_phys[vk]) { sc = (unsigned)MapVirtualKeyW((UINT)vk, MAPVK_VK_TO_VSC); if (sc) break; }
+    if (!sc) return 0;
+    g_kbd_try_tick = now;
+    g_krn = 0;
+    uint64_t a = 0x10000;
+    while (a < 0x7FFFFFFF0000ull && g_krn < 4096) {
+        MEMORY_BASIC_INFORMATION m;
+        if (!VirtualQuery((void*)(uintptr_t)a, &m, sizeof(m))) break;
+        uint64_t b = (uint64_t)(uintptr_t)m.BaseAddress + m.RegionSize;
+        if (m.State == MEM_COMMIT && (m.Protect & (PAGE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE_READWRITE)) && !(m.Protect & PAGE_GUARD)) {
+            g_kr[g_krn].lo = (uint64_t)(uintptr_t)m.BaseAddress; g_kr[g_krn].hi = b; ++g_krn;
+        }
+        if (b <= a) break;
+        a = b;
+    }
+    static uint8_t buf[0xE40];
+    uint8_t* p = g_base; MEMORY_BASIC_INFORMATION m;
+    while (p < (uint8_t*)(uintptr_t)g_image_end && VirtualQuery(p, &m, sizeof(m))) {
+        uint8_t* next = (uint8_t*)m.BaseAddress + m.RegionSize;
+        bool writable = m.State == MEM_COMMIT && (m.Protect & (PAGE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE_READWRITE)) && !(m.Protect & PAGE_GUARD);
+        if (writable) {
+            uint64_t* q = (uint64_t*)m.BaseAddress;
+            uint64_t* qe = (uint64_t*)next;
+            for (; q < qe; ++q) {
+                uint64_t v;
+                __try { v = *q; } __except (EXCEPTION_EXECUTE_HANDLER) { break; }
+                if (!v || (v & 7) || v < 0x10000) continue;
+                if (!k_range_ok(v, sizeof(buf))) continue;
+                bool copied = false;
+                __try { memcpy(buf, (void*)(uintptr_t)v, sizeof(buf)); copied = true; } __except (EXCEPTION_EXECUTE_HANDLER) { copied = false; }
+                if (!copied) continue;
+                if (buf[0xE37] != 0) continue; // 城镇无输入框时该标志必须是 0，过滤掉长驻为 1 的对象
+                const uint8_t* arr = buf + 0x115;
+                int nz = 0; bool ok = true;
+                for (int i = 0; i < 256; ++i) {
+                    uint8_t b = arr[i];
+                    if (!b) continue;
+                    if (b != 0x80) { ok = false; break; }
+                    if (++nz > 12) { ok = false; break; }
+                }
+                if (!ok || nz < 1 || arr[sc] != 0x80) continue;
+                g_kbd_obj = v;
+                log_line("text-input watch ready: kbdobj=0x%llX ptr_rva=+0x%llX nz=%d sc=%u", (unsigned long long)v,
+                    (unsigned long long)((uint8_t*)q - g_base), nz, sc);
+                return v;
+            }
+        }
+        if (next <= p) break;
+        p = next;
+    }
+    return 0;
+}
+static bool rapid_text_input_focus(void) {
+    if (!g_kbd_obj) return false;
+    uint8_t f = 0;
+    __try { f = *(volatile uint8_t*)(g_kbd_obj + 0xE37); } __except (EXCEPTION_EXECUTE_HANDLER) { f = 0; }
+    return f != 0;
+}
+// 输入法组合状态（拼音候选）轻量监视：comp=1 时暂停连发。
+static void rapid_ime_watch(void) {
+    static DWORD next; DWORD now = GetTickCount();
+    if ((int)(now - next) < 0) return;
+    next = now + 100;
+    if (!p_imm_get_context) {
+        HMODULE imm = GetModuleHandleW(L"imm32.dll"); if (!imm) imm = LoadLibraryW(L"imm32.dll");
+        if (imm) {
+            p_imm_get_context = (RapidImmGetContext)GetProcAddress(imm, "ImmGetContext");
+            p_imm_get_comp = (RapidImmGetCompositionStringW)GetProcAddress(imm, "ImmGetCompositionStringW");
+            p_imm_release = (RapidImmReleaseContext)GetProcAddress(imm, "ImmReleaseContext");
+        }
+    }
+    int comp = 0;
+    if (g_game_hwnd && p_imm_get_context && p_imm_get_comp && p_imm_release) {
+        __try {
+            RapidHimc h = p_imm_get_context(g_game_hwnd);
+            if (h) { comp = p_imm_get_comp(h, GCS_COMPSTR, nullptr, 0) > 0 ? 1 : 0; p_imm_release(g_game_hwnd, h); }
+        } __except (EXCEPTION_EXECUTE_HANDLER) { comp = 0; }
+    }
+    if (comp != g_rapid_ime_comp) InterlockedExchange(&g_rapid_ime_comp, comp);
+}
+
+static void rapid_tick(void) {
+    unsigned char keys[256];
+    AcquireSRWLockShared(&g_rapid_lock); memcpy(keys, g_rapid, sizeof(keys)); ReleaseSRWLockShared(&g_rapid_lock);
+    rapid_poll_shared();
+    static DWORD next_at[256], release_at[256], hold_since[256];
+    static bool synth_down[256], seen_up[256], was_firing[256];
+    bool fg = game_foreground();
+    bool op = ui::opened != 0;
+    bool wo = g_rapid_window_open != 0;
+    bool cs = g_chat_suspend != 0;
+    bool ti = false;
+    bool in_game = read_player() != 0;
+    bool pause_ui = false;
+    if (in_game && fg) {
+        rapid_ime_watch();
+        if (!g_kbd_obj) rapid_locate_keyboard();
+        static int last_tf = -1;
+        bool tf = rapid_text_input_focus();
+        if ((int)tf != last_tf) { last_tf = (int)tf; log_line("text input focus=%d -> rapid %s", (int)tf, tf ? "paused" : "resumed"); }
+        rapid_ui_scan();
+        uint32_t fast = rapid_ui_fast();
+        uint32_t blocker = fast ? fast : g_rapid_scan_block;
+        pause_ui = blocker != 0 || tf;
+    }
+    bool live = fg && !op && !wo && !cs && in_game && !pause_ui && !g_rapid_ime_comp;
+    DWORD now = GetTickCount();
+    for (int vk = 8; vk < 255; ++vk) {
+        bool phys = g_raw_ready && (g_phys[vk] != 0);
+        if (!phys) seen_up[vk] = true;
+        bool firing = false;
+        if (!keys[vk]) {
+            if (synth_down[vk]) { rapid_send_key(vk, false); synth_down[vk] = false; }
+            next_at[vk] = 0; hold_since[vk] = 0;
+        } else if (!live || !phys) {
+            if (synth_down[vk]) { rapid_send_key(vk, false); synth_down[vk] = false; }
+            next_at[vk] = 0; hold_since[vk] = 0;
+        } else if (!seen_up[vk]) {
+            if (synth_down[vk]) { rapid_send_key(vk, false); synth_down[vk] = false; }
+            next_at[vk] = 0;
+        } else {
+            if (!hold_since[vk]) { hold_since[vk] = now ? now : 1; was_firing[vk] = false; }
+            if ((DWORD)(now - hold_since[vk]) > 60000 && !synth_down[vk]) {
+                seen_up[vk] = false; next_at[vk] = 0; hold_since[vk] = 0;
+            } else {
+                firing = true;
+                if (synth_down[vk]) {
+                    if ((LONG)(now - release_at[vk]) >= 0) { rapid_send_key(vk, false); synth_down[vk] = false; }
+                } else if (!next_at[vk]) {
+                    next_at[vk] = now + 40;
+                } else if ((LONG)(now - next_at[vk]) >= 0) {
+                    rapid_send_key(vk, true);
+                    synth_down[vk] = true; release_at[vk] = now + 20; next_at[vk] = now + 40;
+                }
+            }
+        }
+        was_firing[vk] = firing;
+    }
+}
 
 // ---- input + housekeeping worker ----------------------------------------------------
 static void request_ghost_toggle(void) { InterlockedExchange(&g_ghost_toggle_req, g_ghost_enabled ? 2 : 1); }
 static DWORD WINAPI assist_worker(void*) { // 内辅只管按键和 ini
     remember_cfg_timestamp();
     log_line("ready " DNFDEBUG_VERSION " assist pid=%lu", (unsigned long)GetCurrentProcessId());
-    for (uint64_t next = 0; !g_stop; Sleep(20)) {
+    for (uint64_t next = 0; !g_stop; Sleep(10)) {
         poll_hotkeys();
+        rapid_tick();
         if (GetTickCount64() < next) continue;
         next = GetTickCount64() + 500;
         if (cfg_timestamp_changed()) { remember_cfg_timestamp(); load_hotkeys(); if (g_gui_hwnd) PostMessageW(g_gui_hwnd, UM_CONFIG, 0, 0); }
@@ -1201,7 +1556,7 @@ static DWORD start_internal(const Dnf100PluginHost* host) {
     // Everything (ini, flags, logs) lives next to this DLL.
     GetModuleFileNameW(g_module, g_dir, (DWORD)(sizeof(g_dir) / sizeof(g_dir[0])));
     wchar_t* slash = wcsrchr(g_dir, L'\\'); if (slash) *slash = 0;
-    wchar_t logPath[MAX_PATH * 2]; swprintf_s(logPath, L"%ls\\" APP_FILE L"-%lu.log", g_dir, (unsigned long)GetCurrentProcessId());
+    wchar_t logPath[MAX_PATH * 2]; swprintf_s(logPath, L"%ls\\" APP_FILE L".log", g_dir);
     g_log = CreateFileW(logPath, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     swprintf_s(g_kill_flag, L"%ls\\dnfdebug-toggle.flag", g_dir);
     swprintf_s(g_knife_flag, L"%ls\\dnfdebug-knife.flag", g_dir);
@@ -1213,8 +1568,7 @@ static DWORD start_internal(const Dnf100PluginHost* host) {
     swprintf_s(g_ini_path, L"%ls\\" APP_FILE L".ini", g_dir);
     swprintf_s(g_stats_flag, L"%ls\\dnfdebug-stats.flag", g_dir);
     swprintf_s(g_attrdump_flag, L"%ls\\dnfdebug-attrdump.flag", g_dir);
-    // 两个 DLL 会同时加载，消息名必须不同，否则先收到的一方会吞掉另一方的消息。
-    g_tick_msg = RegisterWindowMessageW(L"DnfDebug.GameTick." APP_FILE);
+    g_tick_msg = RegisterWindowMessageW(L"DnfDebug.GameTick.v13");
     log_line("loaded " DNFDEBUG_VERSION " into pid=%lu (%s)", (unsigned long)GetCurrentProcessId(), to_utf8(g_dir));
 
     g_sc_event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
