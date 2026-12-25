@@ -133,7 +133,7 @@ internal sealed class LocalMainlineDungeonCatalog
         // Explicit quest subsets and legacy exclusions change the prepared gates
         // and maze graph even when the archive itself is the same.
         string key=Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(
-            new {Quests=questRows,Legacy=legacy.Order().ToArray(),WeiyangStory=1,RubyEpisode=1,SoldorosEpisode=1,GhentEmergency=1,AbaddonStory=1,DarkDimensionStory=1,OrdinaryVariants=1,StormLaneStory=1},SnapshotJson)));
+            new {Quests=questRows,Legacy=legacy.Order().ToArray(),WeiyangStory=1,RubyEpisode=1,SoldorosEpisode=1,GhentEmergency=1,AbaddonStory=1,DarkDimensionStory=1,OrdinaryVariants=1,StormLaneStory=1,WatcherStory=1},SnapshotJson)));
         return resources.Cached("mainline-dungeon-catalog",key,()=>new CachedMainline(PrepareCore(resources,quests,legacy,questRows)))
             .Value.Bind(quests);
     }
@@ -179,6 +179,13 @@ internal sealed class LocalMainlineDungeonCatalog
         {
             mainline.Add(100000196);
             mainlineQuests.Add(12171);
+        }
+        // 裂缝注视者剧情本：任务 12483 进行中从航线界面进入，与完成后的 100002511/100002512 分开。
+        if(quests.Get(WatcherQuest) is {UnsupportedReason:null,Grade:"episode",Kind:LocalQuestKind.ClearCondition,
+            Subtype:6,MinimumLevel:100,Data:[(int)WatcherStory,-1],Required:[[12196]]})
+        {
+            mainline.Add(WatcherStory);
+            mainlineQuests.Add(WatcherQuest);
         }
         IncludeRubyEpisode(quests,mainline,mainlineQuests);
         IncludeSoldorosEpisode(quests,mainline,mainlineQuests);
@@ -241,6 +248,8 @@ internal sealed class LocalMainlineDungeonCatalog
     // Erika's episode takes place in town75. The four single-room story mazes
     // use one selector ID and are outside the epic dependency closure.
     private const uint SoldorosTower=100000004;
+    private const uint WatcherStory=100002576;
+    private const ushort WatcherQuest=12483;
     private static void IncludeSoldorosEpisode(ILocalQuestCatalog quests,ISet<uint> destinations,ISet<ushort> connections)
     {
         for(ushort id=6062;id<=6065;id++)

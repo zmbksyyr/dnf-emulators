@@ -14,7 +14,8 @@ public sealed record LocalBattlePassCombatProof(LocalDungeonState BeforeRun,Loca
     {
         var (input,result)=ValidatePending(account,before,next);
         var events=ImmutableArray.CreateBuilder<LocalBattlePassMissionEvent>();events.Add(new(1));
-        if(input.Type==3)events.Add(new(2));
+        if(input.Type==3||LocalWisdomRules.IsWatcherBoss(BeforeRun.Definition,Room.Monsters[Actor-LocalDungeonNavigation.SceneActorBase(BeforeRun)]))
+            events.Add(new(2));
         if(result.DungeonCleared)
         {
             if(!before.Receipts.Keys.Any(key=>key.StartsWith($"revive:{BeforeRun.RunId:N}:",StringComparison.Ordinal)))

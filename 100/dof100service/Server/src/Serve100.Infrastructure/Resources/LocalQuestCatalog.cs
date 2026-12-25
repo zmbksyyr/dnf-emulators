@@ -184,6 +184,8 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
             "hunt enemy"=>LocalQuestKind.HuntEnemy,"hunt monster"=>LocalQuestKind.HuntMonster,"seeking"=>LocalQuestKind.Seeking,
             "seek n meet npc"=>LocalQuestKind.SeekAndMeetNpc,"quest clear"=>LocalQuestKind.QuestClear,"reach the range"=>LocalQuestKind.ReachRange,
             "condition under clear"=>LocalQuestKind.ClearCondition,"look cinematic"=>LocalQuestKind.Cinematic,"question"=>LocalQuestKind.Question,"custom quest" or "self disjoint item" when LocalExpertJobRules.Route(id)?.Final==id=>LocalQuestKind.ExpertPractice,"use item n meet npc"=>LocalQuestKind.UseItemAndMeetNpc,"custom multi condition" when LocalQuestDuelTraining.IsKnown(id)=>LocalQuestKind.DuelTraining,"clear a dungeon" when fateDungeon=>LocalQuestKind.FateDungeon,
+            // [裂缝注视者]被蚕食的裂缝：通关剧情本 100002576，目标行与 condition under clear 同形。
+            "clear a dungeon" when id==12483&&grade=="episode"&&subtype==6&&data is [100002576,-1]=>LocalQuestKind.ClearCondition,
             _=>throw new InvalidDataException("Quest objective has no migrated owner: "+type)};
         var materials=ImmutableArray<LocalQuestItemRequirement>.Empty;var children=ImmutableArray<ushort>.Empty;uint goldRequirement=0;
         LocalQuestTownCinematicTarget? cinematicTarget=null;byte questionChoices=0;

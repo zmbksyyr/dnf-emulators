@@ -14,10 +14,13 @@ internal static partial class WisdomTests
         yield return("Wisdom potion C44 actual 13 PVF editions solo admissions reset and cold state",Potion);
         yield return("Wisdom native entry TCP missing stones notice funding admission and replay",AdmissionFeedbackTcp);
         yield return("Wisdom pillar releases its rewards only after ordinary monsters and every earlier phase over TCP",()=>NativeEntryOptionsTcp(false));
-        yield return("Wisdom cleared TCP no-card result progresses once and all exit choices return",FinishFeedbackTcp);
+        yield return("Wisdom cleared TCP no-card result progresses once and all exit choices return",()=>FinishFeedbackTcp(false));
+        yield return("Watcher of Crack clears on its real boss ignores the marker and retries for 27 stones over TCP",()=>FinishFeedbackTcp(true));
+        yield return("Watcher of Crack shortage notice names the dungeon and unlimited passes stay in the bag",WatcherAdmission);
     }
     public static IEnumerable<(string,Func<Task>)> FullCases()
-    {yield return("Actual Wisdom prepares all native maps phases product epic mythology pools and fixed outcomes",Actual);}
+    {yield return("Actual Wisdom prepares all native maps phases product epic mythology pools and fixed outcomes",Actual);
+     yield return("Actual Watcher of Crack prepares four weighted mazes passes boss loot and level100 admission",ActualWatcher);}
     private static Task Intervals()
     {
         foreach(var (draw,pool) in new (uint,byte)[]{(0,3),(599,3),(600,2),(100599,2),(100600,1),(101599,1),(101600,0),(999999,0)})
@@ -147,6 +150,14 @@ internal static partial class WisdomTests
                 {RunId=Guid.NewGuid(),Room=room,Seed=seed,RewardLevel=100};
             var fallen=drops.Roll(run,checked((ushort)(LocalDungeonNavigation.ActorBase(run)+at)),room.Monsters[at]);
             Check.True(fallen.Contains(reward.Reward!)&&fallen.Contains(reward.ExtraEpic!));
+            // 领主和柱子复验必须使用进图时冻结的倍率和四项概率，不能按默认值重算。
+            foreach(double[]? rates in new double[]?[]{null,[100,0,0,0]})
+            {
+                var frozen=equipment.Plan(seed,false,default,100,100,3,rates);
+                var adjusted=run with {Definition=chosen with {WisdomReward=frozen}};
+                var loot=drops.Roll(adjusted,checked((ushort)(LocalDungeonNavigation.ActorBase(adjusted)+at)),room.Monsters[at]);
+                Check.True(frozen.Pool==2&&loot.Contains(frozen.Reward!));
+            }
         }
         foreach(var definition in definitions)
         {

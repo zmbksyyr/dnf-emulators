@@ -49,9 +49,10 @@ public static class LocalDungeonPackets
         &&NormalOptions(request with {Field8=0});
     public static bool SupportedOptions(EnterDungeonRequest request)
     {
+        // 裂缝注视者正式本与智慧同为 [guidance of wisdom]，用同一个选图发送器，只有难度 0。
         // The matched native Wisdom sender writes its mode at offset7.
         // Retain the existing (0,0)/(0,1) forms without accepting (1,1).
-        if(request.Dungeon==100000151&&request.Difficulty<=1&&request.Field5==0
+        if((request.Dungeon==100000151&&request.Difficulty<=1||request.Dungeon==100002511&&request.Difficulty==0)&&request.Field5==0
             &&(request.Field7,request.Field8) is (0,0) or (0,1) or (1,0))
             return NormalOptions(request with {Difficulty=0,Field7=0,Field8=0});
         if(request.Difficulty>4||request.Field5>5)return false;

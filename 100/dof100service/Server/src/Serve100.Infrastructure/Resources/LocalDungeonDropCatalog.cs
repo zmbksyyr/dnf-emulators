@@ -243,7 +243,7 @@ public sealed partial class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,I
             // reward identities for each normal/challenge variant. Attach its
             // validated secret-shop weighted pools to the formal snapshot;
             // this remains a ground object and is not written by settlement.
-            var ordinaryRewards=frozen.Where(definition=>definition.Id is not (LocalWisdomRules.Dungeon or LocalOperationHope.Dungeon)).ToArray();
+            var ordinaryRewards=frozen.Where(definition=>definition.Id is not (LocalWisdomRules.Dungeon or LocalWisdomRules.Watcher or LocalOperationHope.Dungeon)).ToArray();
             try{if(ordinaryRewards.Length!=0)snapshot=WithPvfRewards(snapshot,LocalDungeonPvFRewardCatalog.Prepare(_resources,_items,ordinaryRewards));}
             catch(FileNotFoundException)
             {
@@ -879,7 +879,8 @@ public sealed partial class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,I
         if(RestrictsItems(monster))return ordinary;
         if(monster.AiScriptIndex is not null)
             return SupportsApcIndependent(run,monster)?Current.IndependentDrops!.Roll(run,actor,monster,Current.EquipmentGeneration):[];
-        if(run.Definition is {Id:LocalWisdomRules.Dungeon,WisdomReward:not null}&&monster.HellPhase==3)
+        if(run.Definition is {Id:LocalWisdomRules.Dungeon,WisdomReward:not null}&&monster.HellPhase==3
+            ||run.Definition is {WisdomReward:not null}&&LocalWisdomRules.IsWatcherBoss(run.Definition,monster))
             ordinary=ordinary.AddRange(WisdomRewards(run,monster));
         // Native ordinary sampling handles the extra table first and keeps
         // its selection flag even when the local item instance is unsupported.
@@ -905,8 +906,12 @@ public sealed partial class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,I
         var reward=run.Definition!.WisdomReward!;
         if(run.PartyMemberCount!=1)throw new InvalidDataException("Wisdom direct material source is prepared for solo entry");
         LocalWisdomRules.Validate(reward);
-        if(_wisdom is null||!LocalWisdomRules.Same(_wisdom.Plan(run.Seed,reward.DoubleEpic,reward.Buff,reward.EpicPercent??100,reward.MythicPercent??100),reward))throw new InvalidDataException("Wisdom outcome differs from its frozen entry seed");
-        return LocalWisdomRules.PhaseRewards(reward,run.Definition.Difficulty,monster.HellPhase);
+        bool watcher=run.Definition.Id==LocalWisdomRules.Watcher;
+        if(_wisdom is null||!LocalWisdomRules.Same(watcher
+                ?_wisdom.PlanWatcher(run.Seed,reward.Buff,reward.EpicPercent??100,reward.MythicPercent??100,reward.EpicRateMultiplier??1)
+                :_wisdom.Plan(run.Seed,reward.DoubleEpic,reward.Buff,reward.EpicPercent??100,reward.MythicPercent??100,reward.EpicRateMultiplier??1,reward.WisdomRates),reward))
+            throw new InvalidDataException("Wisdom outcome differs from its frozen entry seed");
+        return watcher?LocalWisdomRules.WatcherRewards(reward):LocalWisdomRules.PhaseRewards(reward,run.Definition.Difficulty,monster.HellPhase);
     }
     public bool SupportsObject(LocalDungeonState run,LocalDungeonRoom room,uint objectCode)
     {

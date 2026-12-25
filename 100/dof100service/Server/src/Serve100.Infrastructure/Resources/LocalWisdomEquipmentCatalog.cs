@@ -16,6 +16,7 @@ public sealed class LocalWisdomEquipmentCatalog(PvfResourceProvider resources,Lo
     private ImmutableArray<(LocalItemTemplate Template,uint Weight)> _products;
     private string? _hash;
     private int _count;
+    private LocalItemTemplate? _watcherCrystal;
     private ImmutableDictionary<uint,LocalItemTemplate> _materials=ImmutableDictionary<uint,LocalItemTemplate>.Empty;
     internal static readonly ImmutableArray<uint> MaterialIds=[10313459,10312874,10158124,10313659,10313633,490020105];
     public string Hash=>_hash??throw new InvalidOperationException("Wisdom equipment is not prepared");
@@ -53,8 +54,8 @@ public sealed class LocalWisdomEquipmentCatalog(PvfResourceProvider resources,Lo
                 throw new InvalidDataException("Wisdom product cannot be acquired as a complete ordinary instance");
             return(template,row.Weight);
         }).ToImmutableArray();
-        items.Prepare(MaterialIds);
-        _materials=MaterialIds.ToImmutableDictionary(id=>id,id=>
+        items.Prepare([..MaterialIds,LocalWisdomRules.WatcherCrystal]);
+        LocalItemTemplate Material(uint id)
         {
             var template=items.Get(id);
             if(template is null||id==490020105)
@@ -65,12 +66,22 @@ public sealed class LocalWisdomEquipmentCatalog(PvfResourceProvider resources,Lo
             }
             if(template.Kind!=LocalItemKind.Stackable||!LocalItemRules.ValidTemplate(template))throw new InvalidDataException("Wisdom material template is unsupported");
             return template;
-        });
+        }
+        _materials=MaterialIds.ToImmutableDictionary(id=>id,Material);_watcherCrystal=Material(LocalWisdomRules.WatcherCrystal);
         _hash=Sha(LocalWisdomRules.Policy+"\n"+equipment.Hash+"\n"+Sha(table)+"\n"+Sha(independent)+"\n"+
             string.Join('\n',_products.Select(p=>$"{p.Template.TemplateId}:{p.Weight}:{p.Template.ResourceHash}"))+"\n"+
             string.Join('\n',_materials.OrderBy(p=>p.Key).Select(p=>$"{p.Key}:{p.Value.ResourceHash}"))+
             "\nReferenceMaterials:fragments=7,10;ticket=0,2+500000/1000000;soul=10000;remnant=1000;crystal=6000");
         return _count=prepared+_products.Length;
+    }
+    // 装备和材料概率沿用智慧冒险档；晶石换成本副本的，PVF 预览清单没有史诗灵魂，灵界之石由独立掉落表给。
+    public LocalWisdomReward PlanWatcher(uint seed,LocalWisdomBuff buff,int epicPercent,int mythicPercent,double epicMultiplier)
+    {
+        var plan=Plan(seed,null,false,buff,epicPercent,mythicPercent,epicMultiplier);
+        var materials=plan.AdventureMaterials.Where(row=>row.Template!.TemplateId is not (10158124 or 490020105))
+            .Select(row=>row.Template!.TemplateId==10313633?row with {Template=_watcherCrystal}:row).ToImmutableArray();
+        plan=plan with {PillarRewards=false,NormalMaterials=materials,AdventureMaterials=[]};
+        LocalWisdomRules.Validate(plan);return plan;
     }
     public LocalWisdomReward Plan(uint seed)=>Plan(seed,null);
     public LocalWisdomReward Plan(uint seed,bool doubleEpic)=>Plan(seed,null,doubleEpic);

@@ -238,6 +238,8 @@ public static partial class LocalDungeonCombatRules
         }
         ushort first=LocalDungeonNavigation.ActorBase(next with {Room=room});
         bool dead(int index)=>next.DeadActors.Contains(checked((ushort)(first+index)));
+        if(next.Definition?.Id==LocalWisdomRules.Watcher)
+            return room.Monsters.Select((m,i)=>(m,i)).Any(row=>LocalWisdomRules.IsWatcherBoss(next.Definition,row.m)&&dead(row.i));
         if(room.Monsters.Select((m,i)=>(m,i)).Any(row=>row.m.Type==3&&dead(row.i)))return true;
         if(ForgottenForestRoom(next.Definition,room))return room.Monsters.Select((m,i)=>(m,i)).All(row=>dead(row.i));
         if(cinematic&&room.Monsters.All(m=>m.Type!=3))return true;
@@ -624,7 +626,7 @@ public static partial class LocalDungeonCombatRules
         ushort first=LocalDungeonNavigation.ActorBase(run with {Room=room}),dependency=0;
         for(int i=0;i<room.Monsters.Length;i++)
         {
-            if(room.Monsters[i].Type!=3||room.Monsters[i].Dummy)continue;
+            if((room.Monsters[i].Type!=3||room.Monsters[i].Dummy)&&!LocalWisdomRules.IsWatcherBoss(definition,room.Monsters[i]))continue;
             ushort boss=checked((ushort)(first+i));
             // The uncredited object itself may be a boss removed by the ending
             // movie; every other non-dummy boss still needs an earlier receipt.
@@ -658,7 +660,7 @@ public static partial class LocalDungeonCombatRules
             throw new InvalidDataException("A committed spawn death receipt is missing");
         try
         {
-            if(run.Definition?.Id==LocalWisdomRules.Dungeon)LocalWisdomRules.RequireEntry(assets,run);
+            if(LocalWisdomRules.Supported(run.Definition?.Id))LocalWisdomRules.RequireEntry(assets,run);
             if(LocalStormLaneRules.Supported(run.Definition!.Id))LocalStormLaneRules.RequireEntry(assets,run);
             if(run.Definition.Hope is not null&&!LocalHopeAdmission.HasEntry(assets,run))
                 throw new InvalidDataException("Operation Hope admission is absent");
@@ -857,6 +859,7 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
             return Result(LocalDungeonCombatStatus.Rejected,reason:"Report identity or complete body is invalid");
         var room=LocalWisdomStory.Room(run);
         if(!run.InitializedRooms.Contains((room.X,room.Y)))return Result(LocalDungeonCombatStatus.Rejected,reason:"The current room was not confirmed loaded");
+        if(LocalWisdomRules.IsWatcherMarker(run,room,report.ActorKey))return Result(LocalDungeonCombatStatus.Accepted,0);
         if(context.Snapshot.Get<LocalDungeonSettlementState>() is {} settlement&&settlement.Current(account,run)
             &&(settlement.ExitOption is not null||!run.DungeonCleared||!LocalDungeonCombatRules.IsSettlementAltar(run,room,report.ActorKey)))
             return Result(LocalDungeonCombatStatus.Rejected,reason:"The run is already in settlement");
@@ -957,11 +960,13 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
             &&LocalDungeonCombatRules.IsCinematicBossCleanup(report,room,index,run.Definition!.Id);
         bool cleanup=!terminal&&!stormCleanup&&!unattributed
             &&(LocalDungeonCombatRules.IsBossCleanupReport(report,monster)||treantCleanup||cinematicBossCleanup);
+        if(cleanup&&LocalWisdomRules.IsWatcherBoss(run.Definition,monster))
+            return Result(LocalDungeonCombatStatus.Rejected,actor,"Watcher boss cannot be removed as an uncredited add");
         bool removal=terminal||stormCleanup||cleanup||unattributed;
         string key=LocalDungeonCombatRules.DeathKey(run,room,actor);
         if(removal || assets is null || !assets.Current(account) || assets.Receipts.ContainsKey(key))
             assets=await store.ReadAssetsAsync(account,token);
-        if(run.Definition?.Id==LocalWisdomRules.Dungeon)
+        if(LocalWisdomRules.Supported(run.Definition?.Id))
         {
             try{LocalWisdomRules.RequireEntry(assets,run);}
             catch(Exception error) when(error is InvalidDataException or JsonException)
@@ -1070,7 +1075,7 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
                     try
                     {
                         for(int n=0;n<room.Monsters.Length;n++)
-                            if(room.Monsters[n] is {Type:3,Dummy:false})
+                            if(room.Monsters[n] is {Type:3,Dummy:false}||LocalWisdomRules.IsWatcherBoss(run.Definition,room.Monsters[n]))
                             {
                                 ushort boss=checked((ushort)(first+n));
                                 if(run.DeadActors.Contains(boss))LocalDungeonCombatRules.ReadCommittedDeath(account,assets,run,room,boss);

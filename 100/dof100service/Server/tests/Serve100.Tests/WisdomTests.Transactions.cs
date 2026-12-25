@@ -20,8 +20,8 @@ internal static partial class WisdomTests
     }
     private sealed class WisdomDungeon(LocalDungeonDefinition definition):ILocalDungeonCatalog
     {
-        public ImmutableArray<uint> Available(int gate,byte level)=>gate==182?[LocalWisdomRules.Dungeon]:[];
-        public LocalDungeonDefinition? Get(int gate,uint id,byte level)=>gate==182&&id==LocalWisdomRules.Dungeon?definition:null;
+        public ImmutableArray<uint> Available(int gate,byte level)=>gate==182?[definition.Id]:[];
+        public LocalDungeonDefinition? Get(int gate,uint id,byte level)=>gate==182&&id==definition.Id?definition:null;
     }
     private sealed class WisdomExperience:ILocalDungeonExperienceCatalog
     {public string Hash=>new('E',64);public uint Reward(uint m,uint p,uint t,decimal f)=>1;}
