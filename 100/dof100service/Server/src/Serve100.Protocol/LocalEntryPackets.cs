@@ -147,7 +147,10 @@ public static class LocalEntryPackets
         uint previousTown=reader.U32();byte previousArea=reader.U8();
         // Fixed fae ClientRequests.NonnegativeInt32 rejects the upper signed
         // range. Town/coordinate/phase/door rules belong to the Game owner.
-        if(town>int.MaxValue || previousTown>int.MaxValue)
+        // 比拉谢尔号码头出口在 PVF 里写的是 -2/-2：目的地由玩家在码头窗口里选，走进出口时客户端先发
+        // 这条 -2/-2、坐标 0/0 的请求。它不是真实城镇，由 Game 按无此路线回绝，不能当成坏包断线。
+        bool dockExit=town==uint.MaxValue-1&&area==254&&x==0&&y==0;
+        if(town>int.MaxValue&&!dockExit || previousTown>int.MaxValue)
             throw new ProtocolException("Town request exceeds the fixed fae signed identifier boundary");
         // Retain the six bytes for ordinary sources. CanonicalSeriaWarpKind
         // separately recognizes the matched WarpGate producer's zero prefix.
