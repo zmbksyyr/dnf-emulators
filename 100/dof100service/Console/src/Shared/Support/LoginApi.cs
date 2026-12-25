@@ -29,6 +29,17 @@ internal static class Json
     [DataMember(Name = "password", EmitDefaultValue = false)] public string? Password { get; set; }
     [DataMember(Name = "oldPassword", EmitDefaultValue = false)] public string? OldPassword { get; set; }
     [DataMember(Name = "newPassword", EmitDefaultValue = false)] public string? NewPassword { get; set; }
+    [DataMember(Name = "ticket", EmitDefaultValue = false)] public string? Ticket { get; set; }
+    [DataMember(Name = "characterId", EmitDefaultValue = false)] public long CharacterId { get; set; }
+    [DataMember(Name = "code", EmitDefaultValue = false)] public string? Code { get; set; }
+}
+[DataContract] internal sealed class CdkRole
+{
+    [DataMember(Name = "id")] public long Id { get; set; }
+    [DataMember(Name = "cid")] public long Cid { get; set; }
+    [DataMember(Name = "name")] public string Name { get; set; } = "";
+    [DataMember(Name = "level")] public int Level { get; set; }
+    [DataMember(Name = "job")] public int Job { get; set; }
 }
 [DataContract] internal sealed class LoginReply
 {
@@ -36,6 +47,9 @@ internal static class Json
     [DataMember(Name = "message")] public string? Message { get; set; }
     [DataMember(Name = "ticket")] public string? Ticket { get; set; }
     [DataMember(Name = "channelPort")] public int ChannelPort { get; set; }
+    [DataMember(Name = "roles")] public CdkRole[] Roles { get; set; } = Array.Empty<CdkRole>();
+    [DataMember(Name = "itemId")] public long ItemId { get; set; }
+    [DataMember(Name = "count")] public long Count { get; set; }
     [IgnoreDataMember] public int Status { get; set; }
 }
 
@@ -43,7 +57,7 @@ internal static class Json
 internal static class LoginApi
 {
     // 直连游戏服务器：玩家电脑开着代理时，走代理会连不上局域网和本机
-    static readonly HttpClient Http = new(new HttpClientHandler { UseProxy = false }) { Timeout = TimeSpan.FromSeconds(10) };
+    static readonly HttpClient Http = new(new HttpClientHandler { UseProxy = false, AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(10) };
     static readonly Regex Name = new("^[a-z0-9_]{2,16}$");
 
     public static string? Check(string account, string password)
@@ -58,6 +72,11 @@ internal static class LoginApi
         Post(host, port, "login", new LoginRequest { Account = account, Password = password });
     public static Task<LoginReply> Register(string host, int port, string account, string password) =>
         Post(host, port, "register", new LoginRequest { Account = account, Password = password });
+
+    public static Task<LoginReply> CdkRoles(string host, int port, string ticket) =>
+        Post(host, port, "cdk/roles", new LoginRequest { Ticket = ticket });
+    public static Task<LoginReply> CdkRedeem(string host, int port, string ticket, long characterId, string code) =>
+        Post(host, port, "cdk/redeem", new LoginRequest { Ticket = ticket, CharacterId = characterId, Code = code.Trim() });
 
     /// <summary>改密码：先走登录端口；旧服务端把改密放在单独端口（7002），登录端口没有时再试它。</summary>
     public static async Task<LoginReply> ChangePassword(string host, int port, int oldPort, string account, string old, string next)
@@ -78,14 +97,18 @@ internal static class LoginApi
             using var response = await Http.PostAsync($"http://{host}:{port}/api/{action}", content).ConfigureAwait(false);
             var reply = Json.Read<LoginReply>(await response.Content.ReadAsByteArrayAsync().ConfigureAwait(false));
             int status = (int)response.StatusCode;
+            if (status == 404 && action.StartsWith("cdk/", StringComparison.Ordinal) && string.IsNullOrEmpty(reply?.Message))
+                return new LoginReply { Status = status, Message = "当前服务器未提供 CDK 兑换功能，请联系服主。" };
             if (reply == null) return new LoginReply { Status = status, Message = status == 404 ? null : status == 403 ? "你的 IP 不在服务器白名单内" : $"服务器响应异常（{status}）" };
             reply.Status = status;
+            reply.Roles ??= Array.Empty<CdkRole>();
+            if (!response.IsSuccessStatusCode) reply.Ok = false;
             if (reply.Ok && action == "login" && (string.IsNullOrEmpty(reply.Ticket) || reply.ChannelPort is < 1 or > 65535)) { reply.Ok = false; reply.Message = "服务器响应不完整"; }
             return reply;
         }
         catch (Exception e) when (e is HttpRequestException or TaskCanceledException or IOException)
         {
-            return new LoginReply { Message = "连接服务器失败，请检查网络或确认服务器已启动" };
+            return new LoginReply { Message = action == "cdk/redeem" ? "未收到兑换结果，请检查角色邮箱后再用同一角色重试。" : "连接服务器失败，请检查网络或确认服务器已启动" };
         }
     }
 }

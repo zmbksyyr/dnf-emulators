@@ -14,10 +14,14 @@ internal static partial class PartyWorldTests
     {
         yield return("TCP relay admits only issued keys and forwards discovery and data inside one party",TcpRelayScope);
         yield return("Party world keeps ordinary, semi-raid and raid channels apart",ChannelScope);
+        yield return("Party applications through a member reach the current leader and cross-area refusals resolve both actors",PartyApplications);
+        yield return("Party directory updates preserve each viewer's search until cleared or a new character enters",PartyDirectorySearch);
+        yield return("Concurrent invites survive first join and dungeon chat respects party, guild and block scope",SocialScope);
         yield return("Semi-raid party joins by invitation and leaves control to the leader",SemiRaidParty);
         yield return("Raid squad with two online members becomes one party and dissolves back to solo",RaidSquad);
         yield return("Blacklist packets keep the native add, remove, note and dated list bodies",BlacklistVectors);
         yield return("Blacklisted speaker reaches neither whisper, town chat nor party invitation",BlacklistDelivery);
+        yield return("C17 private conversations use N65 peer names and channel chat stays in scope",ConversationDelivery);
         yield return("Remote login limiter stops repeated failures and mass registration, then recovers",LoginLimits);
     }
 
@@ -97,6 +101,120 @@ internal static partial class PartyWorldTests
             Check.Equal((byte)0,source.Frames().Single(f=>f.Class==1&&f.Opcode==10).Body[0]);
             Check.Equal(0,target.Out.Count);
         }
+    }
+
+    private static async Task SocialScope()
+    {
+        await using var world=new LocalPartyWorld(Options(),Server(),NullLogger.Instance);
+        var a=await Join(world,1,19);var b=await Join(world,2,19);var c=await Join(world,3,19,38,2);
+        var visitor=await Join(world,4,55);var stranger=await Join(world,5,19);
+        await using var owner=a.Session;await using var second=b.Session;await using var third=c.Session;
+        await using var special=visitor.Session;await using var other=stranger.Session;
+        void Clear(){foreach(var p in new[]{a,b,c,visitor,stranger})p.Clear();}
+        await world.InviteAsync(owner,new(2,0,0,0,0),1,default);
+        await world.InviteAsync(owner,new(3,0,0,0,0),2,default);
+        await world.AnswerAsync(second,new(1,0,false),3,default);
+        await world.AnswerAsync(third,new(1,0,false),4,default);
+        Check.Equal(3,(await world.PartyOfAsync(owner,default))!.Members.Count);
+        foreach(var p in new[]{a,b,c})await world.SetInDungeonAsync(p.Session,true,default);
+        Check.True(await world.ViewableAsync(owner,2,default)==second);
+        Check.True(await world.ViewableAsync(other,2,default) is null);
+        Clear();
+        await world.ChatAsync(owner,2,"ok"u8.ToArray(),default);
+        Check.True(b.Frames().Any(f=>f.Opcode==12)&&c.Frames().Any(f=>f.Opcode==12));
+        Check.Equal(0,stranger.Out.Count+visitor.Out.Count);
+        Clear();
+        world.GuildMembersOf=id=>id is 1 or 2 or 4?[1,2,4]:[];
+        world.BlockedBy=(_,_)=>Task.FromResult<IReadOnlyList<ushort>>([2]);
+        await world.ChatAsync(owner,6,"ok"u8.ToArray(),default);
+        Check.Bytes([1],a.Frames().Single(f=>f.Opcode==17).Body);
+        Check.Bytes(Hex("06000000 02000000 5031 01 02000000 6F6B 00000000"),visitor.Frames().Single(f=>f.Opcode==65).Body);
+        Check.Equal(0,b.Out.Count+c.Out.Count+stranger.Out.Count);
+        Clear();
+        await world.ChatAsync(owner,3,"area"u8.ToArray(),default);
+        Check.Bytes(LocalPartyWorldPackets.ChatUnavailable(),a.Frames().Single(f=>f.Class==1&&f.Opcode==17).Body);
+        Check.Equal(0,stranger.Out.Count+visitor.Out.Count);
+        await world.WhisperAsync(special,new(ushort.MaxValue,"hi"u8.ToArray(),"P1"u8.ToArray()),default);
+        Check.True(a.Frames().Any(f=>f.Opcode==65));
+        await world.ClearCharacterAsync(special,default);
+        Check.Equal(0,(await world.OnlineChannelsAsync([4],default)).Count);
+    }
+
+    private static async Task PartyDirectorySearch()
+    {
+        await using var world=new LocalPartyWorld(Options(),Server(),NullLogger.Instance);
+        var one=await Join(world,1,19);var two=await Join(world,2,19);var viewer=await Join(world,3,19);
+        await using var a=one.Session;await using var b=two.Session;await using var c=viewer.Session;
+        byte[] Last(Peer p)=>p.Frames().Last(f=>f.Opcode==9).Body;
+        await world.ApplyOrdinaryCreateAsync(a,new(0,0,4,0,0,0){Title="Sky"},1,default);
+        await world.SendDirectoryAsync(c,default,"sky");
+        Check.Bytes(Hex("0100 0100 0100"),Last(viewer)[..6]);
+        await world.ApplyOrdinaryCreateAsync(b,new(0,0,4,0,0,0){Title="Forest"},2,default);
+        Check.Bytes(Hex("0100 0100 0100"),Last(viewer)[..6]);
+        Check.Bytes(Hex("0200 0100"),Last(one)[..4]);
+        await world.SendDirectoryAsync(c,default);
+        Check.Bytes(Hex("0200 0100"),Last(viewer)[..4]);
+        await world.SendDirectoryAsync(c,default,"p1");
+        Check.Bytes(Hex("0100 0100 0100"),Last(viewer)[..6]);
+        await world.ForgetSoloPartyAsync(a,default);
+        Check.Bytes(Hex("0000 0100"),Last(viewer));
+        await world.ClearCharacterAsync(c,default);
+        await c.SubmitAsync(new Select(4));
+        viewer.Clear();
+        await world.EnterTownAsync(c,viewer.View() with {Id=4,Name="P4"},MakeProfile(4,"P4"),default);
+        Check.Bytes(Hex("0100 0100 0200"),Last(viewer)[..6]);
+    }
+
+    private static async Task PartyApplications()
+    {
+        await using var world=new LocalPartyWorld(Options(),Server(),NullLogger.Instance);
+        var leader=await Join(world,1,19);
+        var member=await Join(world,2,19);
+        var applicant=await Join(world,3,19,38,2);
+        await using var first=leader.Session;await using var second=member.Session;await using var third=applicant.Session;
+        var handler=new LocalPartyWorldModule(world);
+        await world.ApplyOrdinaryCreateAsync(first,new(0,0,3,0,0,0){Title="Sky"},1,default);
+        await world.InviteAsync(first,new(2,0,0,0,0),1,default);
+        await world.AnswerAsync(second,new(1,0,false),2,default);
+        void Clear(){leader.Clear();member.Clear();applicant.Clear();}
+        Task Apply()=>Dispatch(handler,applicant,10,Hex("0200 00 0D000000 0000 00000000"));
+        Clear();
+        // The member who was clicked cannot act for the leader. A retry against the leader is the same application.
+        await Apply();
+        await world.InviteAsync(third,new(1,0,13,0,0),3,default);
+        Check.Equal(2,applicant.Frames().Count(f=>f is {Class:1,Opcode:10,Body:[1]}));
+        Check.Equal(0,member.Out.Count);
+        Check.True(leader.Frames().Select(f=>f.Opcode).SequenceEqual(new ushort[]{2,3,7}));
+        Check.Bytes(Hex("0300 00 0D000000"),leader.Frames().Last().Body[..7]);
+        await Dispatch(handler,member,11,Hex("0300 00 00000000"));
+        Check.Bytes([0,19,0,0],member.Frames().Single().Body);
+        Check.True(!await world.InPartyAsync(third,default));
+        Clear();
+        await Dispatch(handler,leader,11,Hex("0300 00 01000000"));
+        Check.True(applicant.Frames().Select(f=>f.Opcode).SequenceEqual(new ushort[]{2,3,8,6}));
+        Check.Bytes(Hex("0100 00 00000000"),applicant.Frames()[2].Body);
+        Check.Bytes(Hex("0100"),applicant.Frames()[3].Body);
+        Check.True(leader.Frames().Select(f=>f.Opcode).SequenceEqual(new ushort[]{11,6}));
+        Check.Bytes(Hex("0300"),leader.Frames()[1].Body);
+        Check.True(!await world.InPartyAsync(third,default));
+        Clear();
+        world.BlockedBy=(id,_)=>Task.FromResult<IReadOnlyList<ushort>>(id==3?[1]:[]);
+        await Apply();
+        Check.Bytes([0,19,0,0],applicant.Frames().Single().Body);
+        Check.Equal(0,leader.Out.Count+member.Out.Count);
+        world.BlockedBy=null;
+        await Apply();
+        await world.LeaderAsync(first,1,4,default);
+        Clear();
+        await world.AnswerAsync(first,new(3,0,false),5,default);
+        Check.Bytes([0,19,0,0],leader.Frames().Single().Body);
+        Check.True(!await world.InPartyAsync(third,default));
+        // Reapplying through the previous leader goes to slot 1 and joins the original party.
+        await world.InviteAsync(third,new(1,0,13,0,0),6,default);
+        Check.True(member.Frames().Single(f=>f.Opcode==7).Body is [3,0,0,..]);
+        await world.AnswerAsync(second,new(3,0,false),7,default);
+        var joined=(await world.PartyOfAsync(third,default))!;
+        Check.Equal((ushort)1,joined.Id);Check.Equal((ushort)2,joined.LeaderActor);Check.Equal(3,joined.Members.Count);
     }
 
     private static async Task SemiRaidParty()
@@ -194,7 +312,7 @@ internal static partial class PartyWorldTests
         await world.WhisperAsync(speaker.Session,new(1,"hi"u8.ToArray(),"P2"u8.ToArray()),default);
         Check.Equal(0,blocker.Out.Count);
         Check.Bytes(LocalFriendPackets.Whisper(LocalFriendPackets.WhisperMode,LocalFriendPackets.WhisperBlocked,"P2"u8.ToArray(),0,"hi"u8.ToArray()),
-            speaker.Frames().Single().Body);
+            speaker.Frames().Single(f=>f.Opcode==65).Body);
         Clear();
         await world.InviteAsync(speaker.Session,new(2,0,0,0,0),5,default);
         Check.Equal(0,blocker.Out.Count);Check.Equal((byte)0,speaker.Frames().Single(f=>f.Opcode==10).Body[0]);
@@ -203,6 +321,60 @@ internal static partial class PartyWorldTests
         await world.ChatAsync(blocker.Session,3,"yo"u8.ToArray(),default);
         await world.InviteAsync(blocker.Session,new(1,0,0,0,0),6,default);
         Check.Equal(1,speaker.Frames().Count(f=>f.Opcode==12));Check.Equal(1,speaker.Frames().Count(f=>f.Opcode==7));
+        // 已经发出的邀请不能绕过接收方刚增加的屏蔽。
+        Clear();
+        world.BlockedBy=(id,_)=>Task.FromResult<IReadOnlyList<ushort>>(id==2?[1]:[]);
+        await world.AnswerAsync(speaker.Session,new(2,0,false),7,default);
+        Check.True(speaker.Frames().Single(f=>f.Opcode==11).Body[0]==0);
+        Check.True(blocker.Frames().Any(f=>f.Opcode==8));
+        Check.True(await world.PartyOfAsync(s1,default) is null&&await world.PartyOfAsync(s2,default) is null);
+    }
+
+    private static async Task ConversationDelivery()
+    {
+        await using var world=new LocalPartyWorld(Options(),Server(),NullLogger.Instance);
+        var handler=new LocalPartyWorldModule(world);
+        var a=await Join(world,1,19);var b=await Join(world,2,19,38,2);var c=await Join(world,3,55);
+        await using var s1=a.Session;await using var s2=b.Session;await using var s3=c.Session;
+        void Clear(){a.Clear();b.Clear();c.Clear();}
+        byte[] Request(byte mode,byte region=1)=>new PacketWriter().U8(mode).U16(3).U32(0)
+            .Block("hi"u8).Block("P3"u8).U8(region).Bytes();
+        foreach(byte mode in new byte[]{1,38,42,43,68,70})
+        {
+            Clear();
+            await Dispatch(handler,a,17,Request(mode));
+            Check.True(a.Frames().Single(f=>f.Class==1) is {Opcode:17,Body:[1]});
+            bool window=mode is 38 or 42;
+            Check.Bytes(window?Hex("2600 02000000 5031 00 02000000 6869 00000000 02000000 5031"):
+                Hex("0100 02000000 5031 00 02000000 6869 00000000"),c.Frames().Single(f=>f.Opcode==65).Body);
+            Check.Bytes(window?Hex("2600 02000000 5031 00 02000000 6869 00000000 02000000 5033"):
+                Hex("0700 02000000 5033 00 02000000 6869 00000000"),a.Frames().Single(f=>f.Opcode==65).Body);
+            Check.Equal(0,b.Out.Count);
+        }
+        Clear();
+        await Dispatch(handler,a,17,Request(42,7));
+        Check.True(a.Frames().Single(f=>f.Opcode==65).Body is [38,0x15,..]);
+        Check.Equal(0,c.Out.Count);
+        Clear();
+        world.BlockedBy=(id,_)=>Task.FromResult<IReadOnlyList<ushort>>(id==1?[3]:[]);
+        await Dispatch(handler,a,17,Request(38));
+        Check.True(a.Frames().Single(f=>f.Opcode==65).Body is [38,0x4D,..]);
+        Check.Equal(0,c.Out.Count);
+        Clear();
+        await Dispatch(handler,a,17,[..Request(38),1]);
+        Check.True(a.Frames().Single() is {Class:1,Opcode:17,Body:[0,..]});
+        Check.Equal(0,b.Out.Count+c.Out.Count);
+        Clear();
+        world.BlockedBy=null;
+        await Dispatch(handler,a,17,Hex("050000 00000000 02000000 6869"));
+        Check.True(b.Frames().Single() is {Opcode:12,Body:[5,..]});
+        Check.Equal(0,c.Out.Count);
+        await world.InviteAsync(s1,new(2,0,0,0,0),1,default);
+        await world.AnswerAsync(s2,new(1,0,false),2,default);
+        Clear();
+        await Dispatch(handler,a,17,Hex("090000 00000000 02000000 6869"));
+        Check.True(b.Frames().Single() is {Opcode:12,Body:[9,..]});
+        Check.Equal(0,c.Out.Count);
     }
 
     private sealed class LimitClock:TimeProvider

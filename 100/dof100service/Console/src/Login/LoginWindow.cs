@@ -3,6 +3,12 @@ using System.Runtime.Serialization;
 
 namespace Dnf100;
 
+[DataContract] internal sealed class SavedLogin
+{
+    [DataMember] public string Account { get; set; } = "";
+    [DataMember] public string Password { get; set; } = "";
+}
+
 /// <summary>存在登录器旁边的 dnflogin.local.json。字段名沿用老版本，更新后账号和密码不用重填。</summary>
 [DataContract] internal sealed class LoginSettings
 {
@@ -16,9 +22,51 @@ namespace Dnf100;
     [DataMember] public bool LooseUpdate { get; set; }
     [DataMember] public string Account { get; set; } = "";
     [DataMember] public string ClientDir { get; set; } = "";
+    /// <summary>玩家自己选过游戏文件夹，不再用登录器旁边的那个。</summary>
+    [DataMember] public bool ClientPicked { get; set; }
+    [DataMember] public bool Widescreen { get; set; }
+    [DataMember] public string? ScreenBefore { get; set; }
     [DataMember] public bool RememberPassword { get; set; }
     [DataMember] public string SavedPassword { get; set; } = "";
+    /// <summary>登录成功过的账号，密码加密保存。Account / SavedPassword 是最近用的那个。</summary>
+    [DataMember] public List<SavedLogin>? Logins { get; set; }
     [DataMember] public long BootstrapIssued { get; set; }
+    [DataMember] public string? Realm { get; set; }
+
+    // 个人设置不落盘服务器地址、公告和背景。换服时不把上一个服记住的密码送到新地址。
+    public static string RealmId(string server, int port)
+    {
+        using var sha = System.Security.Cryptography.SHA256.Create();
+        return Convert.ToBase64String(sha.ComputeHash(System.Text.Encoding.UTF8.GetBytes(server.ToLowerInvariant() + ":" + port)));
+    }
+    public LoginSettings ForSave() => string.IsNullOrEmpty(Realm) ? this : new LoginSettings
+    {
+        Realm = Realm, Account = Account, SavedPassword = SavedPassword, RememberPassword = RememberPassword, Logins = Logins,
+        BootstrapIssued = BootstrapIssued, ClientDir = ClientDir, ClientPicked = ClientPicked, Widescreen = Widescreen, ScreenBefore = ScreenBefore
+    };
+
+    /// <summary>能直接登录的账号，最近用的排最前。</summary>
+    public (string Account, string Password)[] Saved() => !RememberPassword ? Array.Empty<(string, string)>()
+        : new[] { new SavedLogin { Account = Account, Password = SavedPassword } }.Concat(Logins ?? new List<SavedLogin>())
+            .Where(l => l.Account.Length > 0).GroupBy(l => l.Account)
+            .Select(g => (g.Key, Secret.Reveal(g.First().Password, plain: false))).Where(l => l.Item2.Length > 0).ToArray();
+
+    /// <summary>登录成功后调用：记下账号，并设为最近使用。</summary>
+    public void Remember(string account, string password)
+    {
+        var list = Logins ?? new List<SavedLogin>();
+        if (RememberPassword && SavedPassword.Length > 0 && Account != account && list.All(l => l.Account != Account))
+            list.Add(new SavedLogin { Account = Account, Password = SavedPassword });
+        list.RemoveAll(l => l.Account == account);
+        Account = account; SavedPassword = RememberPassword ? Secret.Protect(password) : "";
+        if (SavedPassword.Length > 0) list.Insert(0, new SavedLogin { Account = account, Password = SavedPassword });
+        Logins = RememberPassword && list.Count > 0 ? list : null;
+    }
+
+    /// <summary>换服务器时用：上一个服的账号密码不带过去。</summary>
+    public void ForgetLogin() { Account = ""; ForgetPasswords(); RememberPassword = false; }
+
+    public void ForgetPasswords() { SavedPassword = ""; Logins = null; }
 
     public static LoginSettings Load(string path)
     {
@@ -54,12 +102,17 @@ internal sealed class LoginWindow : Stage
     readonly System.Windows.Forms.Timer _tick = new() { Interval = 100 };
     enum Page { Login, Starting, Playing, Updating }
     Page _page;
-    string _error = "", _note = "";
+    string _error = "", _note = "", _configError = "";
     bool _busy, _checking, _updateBlocked, _closing;
     double _shown, _target; string _step = "";
     long _got, _size; string _newVersion = "";
-    ChannelGateway? _gateway;
-    GameRun? _run;
+    /// <summary>一个游戏窗口：账号、它自己的频道转发、启动过程。窗口关掉后才能停转发。</summary>
+    sealed class Session(string account, ChannelGateway gateway, GameRun run)
+    {
+        public readonly string Account = account; public readonly ChannelGateway Gateway = gateway; public readonly GameRun Run = run;
+    }
+    readonly List<Session> _games = new();
+    Session? _opening;
     string? _ticket;
     int _exit = int.MinValue, _slow;
 
@@ -69,22 +122,34 @@ internal sealed class LoginWindow : Stage
         _settingsPath = Path.Combine(home, "dnflogin.local.json");
         _s = LoginSettings.Load(_settingsPath);
         string picture = Path.Combine(home, "dnflogin.bg.jpg");
-        // 服主新做的登录器带着服务器地址、名字、公告和底图，比本机记的新就用它；自动更新换来的 exe 不带，沿用本机记的。
-        if (LoginPack.Load(UpdateFeed.ExecutablePath) is { } pack && pack.MadeAt > _s.MadeAt)
+        LoginPack? pack = null;
+        try { pack = LoginPack.Load(UpdateFeed.ExecutablePath); }
+        catch (InvalidDataException e) { _configError = e.Message; }
+        if (pack == null && !string.IsNullOrEmpty(_s.Realm) && _configError.Length == 0)
+            _configError = $"缺少 {LoginPack.ConfigFile}，请和登录器放在同一个文件夹。";
+        if (_configError.Length > 0) _s = new LoginSettings();
+        // 旁置配置每次都以当前文件为准，不依赖生成时间。旧版附加包继续沿用原有的更新顺序。
+        if (pack != null && (pack.External || pack.MadeAt > _s.MadeAt))
         {
-            if (!string.Equals(_s.Server, pack.Server, StringComparison.OrdinalIgnoreCase) && _s.Server.Length > 0) { _s.Account = ""; _s.SavedPassword = ""; }
+            string prior = _s.Realm ?? LoginSettings.RealmId(_s.Server, _s.HttpPort);
+            string current = LoginSettings.RealmId(pack.Server ?? "", pack.HttpPort);
+            if (prior != current) _s.ForgetLogin();
+            _s.Realm = pack.External ? current : null;
             _s.MadeAt = pack.MadeAt; _s.Server = pack.Server ?? ""; _s.HttpPort = pack.HttpPort; _s.ServerName = pack.Name ?? "";
             _s.Subtitle = pack.Subtitle ?? ""; _s.Notices = pack.Notices; _s.LooseUpdate = !pack.StrictUpdate;
-            try { if (pack.Background != null) File.WriteAllBytes(picture, pack.Background); else File.Delete(picture); } catch { }
+            if (!pack.External)
+                try { if (pack.Background != null) File.WriteAllBytes(picture, pack.Background); else File.Delete(picture); } catch { }
         }
         if (_s.ServerName.Length == 0) _s.ServerName = "DNF100";
         if (_s.Subtitle.Length == 0) _s.Subtitle = "100 级版本";
-        for (var (d, i) = (new DirectoryInfo(home), 0); d != null && i < 2; d = d.Parent, i++)
+        if (GameRun.FindClient(_s.ClientDir, 0) == null) _s.ClientPicked = false;
+        for (var (d, i) = (new DirectoryInfo(home), 0); d != null && i < 2 && !_s.ClientPicked; d = d.Parent, i++)
             if (File.Exists(Path.Combine(d.FullName, "DNF.exe"))) { _s.ClientDir = d.FullName; break; }
         GameRun.Client = _s.ClientDir;
         Save();
         Text = _s.ServerName + " 登录器";
-        SetBackground("bg", () => File.Exists(picture) ? Image.FromStream(new MemoryStream(File.ReadAllBytes(picture)))
+        SetBackground("bg", () => pack is { External: true, Background: { } image } ? Image.FromStream(new MemoryStream(image))
+            : pack?.External != true && _configError.Length == 0 && File.Exists(picture) ? Image.FromStream(new MemoryStream(File.ReadAllBytes(picture)))
             : Image.FromStream(typeof(LoginWindow).Assembly.GetManifestResourceStream("bg.jpg")!));
         _note = updated ? $"已更新到 {UpdateFeed.CurrentText}" : "游戏过程中请勿关闭登录器";
         _updateBlocked = UpdateFeed.Configured;
@@ -94,13 +159,16 @@ internal sealed class LoginWindow : Stage
         _tick.Start();
     }
 
-    void Save() { try { File.WriteAllBytes(_settingsPath, Json.Write(_s)); } catch (Exception e) { Say("保存设置失败：" + e.Message); } }
+    void Save() { if (_configError.Length > 0) return; try { File.WriteAllBytes(_settingsPath, Json.Write(_s.ForSave())); } catch (Exception e) { Say("保存设置失败：" + e.Message); } }
     void Say(string text) { lock (_log) { _log.Add(DateTime.Now.ToString("HH:mm:ss.fff ") + text); if (_log.Count > 5000) _log.RemoveRange(0, 1000); } }
 
     protected override void Compose()
     {
         Label("DNF100", 36, 18, 300, 30, 18, bold: true);
-        Label("兑换 CDK（预留）", W - 330, 18, 120, 24, 14, Ink.Dim, align: ContentAlignment.MiddleRight);
+        if (_page == Page.Login && !_busy && !_checking) Link("游戏设置", W - 310, 19, GameSettings, right: true);
+        if ((_page == Page.Playing || _page == Page.Login && !_busy) && !_updateBlocked && _s.Server.Length > 0)
+            Link("兑换 CDK", W - 220, 19, OpenCdk, right: true, color: Ink.Gold);
+        else Label("兑换 CDK", W - 340, 18, 120, 24, 14, Ink.Dim, align: ContentAlignment.MiddleRight);
         Link("导出诊断包", W - 194, 19, ExportDiagnostics);
         WindowButtons();
 
@@ -128,34 +196,43 @@ internal sealed class LoginWindow : Stage
             case Page.Playing:
                 Card("游戏运行中", _s.ServerName);
                 Label("当前账号", InX, CardY + 146, InW, 24, 14, Ink.Mute);
-                Label(_s.Account, InX, CardY + 170, InW, 44, 28, bold: true);
+                Label(string.Join("、", _games.Select(g => g.Account)), InX, CardY + 170, InW, 44, _games.Count > 1 ? 18 : 28, bold: true);
                 Rule(InX, CardY + 232, InW);
                 Para(_error.Length > 0 ? _error : "请勿关闭登录器，否则切换角色或频道时会断线。", InX, CardY + 250, InW, color: _error.Length > 0 ? Ink.Red : Ink.Mute);
-                CardMain("关闭游戏", async () => { if (await Ask("关闭游戏？", "游戏将立即关闭。", "关闭游戏")) await Task.Run(GameRun.KillGame); }, Look.Plain);
+                string close = _games.Count > 1 ? "关闭全部游戏" : "关闭游戏";
+                CardMain(close, async () => { if (await Ask(close + "？", _games.Count > 1 ? "只想关闭一个时，请在对应游戏窗口内退出。" : "游戏将立即关闭。", close)) await Task.Run(GameRun.KillGame); }, Look.Plain);
+                CardSecond("登录其他账号", _busy ? null : () => { _error = ""; Go(Page.Login); });
                 break;
             default:
-                Card(_s.ServerName, _s.Subtitle);
+                Card(_s.ServerName, _games.Count > 0 ? "运行中 · " + string.Join("、", _games.Select(g => g.Account)) : _s.Subtitle);
                 if (_s.Server.Length == 0)
                 {
-                    Para("登录器未配置服务器地址，请联系服主获取新的登录器。", InX, CardY + 146, InW, 16, 28, Ink.Text);
-                    CardMain("进入游戏", null);
+                    Para(_configError.Length > 0 ? _configError : $"请把服主提供的 {LoginPack.ConfigFile} 和登录器放在同一个文件夹。", InX, CardY + 146, InW, 16, 28, Ink.Text);
+                    CardMain("设置服务器", CanSetServer && !_checking ? GameSettings : null);
                     break;
                 }
-                Input("account", "账号", InX, CardY + 146, InW, initial: _s.Account);
+                var saved = _s.Saved();
+                Input("account", "账号", InX, CardY + 146, InW, initial: _s.Account, tail: saved.Length > 1 ? 40 : 0);
+                if (saved.Length > 1)
+                    DropArrow(InX, CardY + 146, InW, () => DropDown(InX, CardY + 206, InW, saved.Select(l => (l.Account, l.Account == Value("account"), (Action)(() =>
+                    {
+                        _error = ""; SetValue("account", l.Account); SetValue("password", l.Password); Rebuild();
+                    })))));
                 Input("password", "密码", InX, CardY + 218, InW, password: true, initial: _s.RememberPassword ? Secret.Reveal(_s.SavedPassword, plain: false) : "");
-                Check("记住密码", InX, CardY + 290, _s.RememberPassword, () => { _s.RememberPassword = !_s.RememberPassword; if (!_s.RememberPassword) _s.SavedPassword = ""; Save(); Rebuild(); });
+                Check("记住密码", InX, CardY + 290, _s.RememberPassword, () => { _s.RememberPassword = !_s.RememberPassword; if (!_s.RememberPassword) _s.ForgetPasswords(); Save(); Rebuild(); });
                 float w = Link("注册账号", InX + InW, CardY + 291, () => AccountDialog(true), right: true);
                 Link("改密码", InX + InW - w - 16, CardY + 291, () => AccountDialog(false), right: true);
                 if (_error.Length > 0) Para(_error, InX, CardY + 336, InW, color: Ink.Red);
                 CardMain(_checking && _updateBlocked ? "正在检查更新" : _busy ? "正在登录" : "进入游戏", _busy || _checking && _updateBlocked ? null : PlayGame);
-                Label(_note, InX - 16, CardY + 478, InW + 32, 24, 14, Ink.Mute, align: ContentAlignment.MiddleCenter);
+                if (_games.Count > 0) CardSecond("返回", _busy ? null : () => Go(Page.Playing));
+                else Label(_note, InX - 16, CardY + 478, InW + 32, 24, 14, Ink.Mute, align: ContentAlignment.MiddleCenter);
                 break;
         }
     }
 
     void Tick()
     {
-        if (_run != null && _page == Page.Starting) { _target = 40 + _run.Percent * 0.6; _step = _run.Step; }
+        if (_opening is { } opening && _page == Page.Starting) { _target = 40 + opening.Run.Percent * 0.6; _step = opening.Run.Step; }
         if (_page is Page.Starting or Page.Updating)
         {
             if (_shown < _target) _shown = Math.Min(_target, _shown + Math.Max(0.4, (_target - _shown) / 6));
@@ -163,14 +240,24 @@ internal sealed class LoginWindow : Stage
             TickProgress();
         }
         if (++_slow % 10 != 0) return;
-        if (_page == Page.Playing && !GameRun.Running())
+        if (_games.Count > 0)
         {
-            Say("游戏已经关闭"); _gateway?.Dispose(); _gateway = null; _run = null; _error = ""; Go(Page.Login);
-            _ = CheckUpdate();
+            var alive = GameRun.Pids();
+            var closed = _games.Where(g => g != _opening && !alive.Contains(g.Run.WindowPid)).ToList();
+            foreach (var g in closed) { Say("游戏已经关闭：" + g.Account); Drop(g); }
+            if (closed.Count > 0)
+            {
+                if (_games.Count > 0 || _page != Page.Playing) Rebuild();
+                else { _error = ""; Go(Page.Login); }
+                if (_games.Count == 0) _ = CheckUpdate();
+            }
         }
         // 更新没查成时每 15 秒再试
         if (_slow % 150 == 0 && _updateBlocked && !_busy && _page == Page.Login && !DialogOpen) _ = CheckUpdate();
     }
+
+    void OpenCdk() => ShowCdkDialog(_s.Server, _s.HttpPort, _s.Saved(), _page == Page.Login && Value("account").Length > 0 ? Value("account").Trim().ToLowerInvariant() : _s.Account,
+        (account, password) => { if (_page == Page.Login) { _s.Remember(account, password); Save(); } });
 
     void Go(Page page) { _page = page; Rebuild(); }
     void Fail(string text) { Say("出错：" + text); _error = text; Go(Page.Login); }
@@ -182,50 +269,158 @@ internal sealed class LoginWindow : Stage
         if (_updateBlocked) { await CheckUpdate(); if (_updateBlocked) return; }
         string account = Value("account").Trim().ToLowerInvariant(), password = Value("password");
         if (LoginApi.Check(account, password) is { } bad) { Fail(bad); FocusInput(account.Length == 0 ? "account" : "password"); return; }
-        if (GameRun.FindClient(_s.ClientDir, 0) == null && !PickClient()) return;
-        if (GameRun.Running()) { Fail("游戏已在运行，请先关闭。"); return; }
-        _busy = true; _error = ""; _shown = 0; _target = 12; _step = "正在登录"; _run = null;
+        if (GameRun.FindClient(_s.ClientDir, 0) == null && !PickClient()) { Fail("请选择游戏文件夹，或把登录器放进游戏文件夹。"); return; }
+        if (_games.Any(g => g.Account == account)) { Fail("该账号已在游戏中，请换一个账号。"); return; }
+        // 不是从这个登录器打开的游戏没有频道转发，不能一起管
+        if (GameRun.Pids().Length != _games.Count) { Fail("游戏已在运行，请先关闭。"); return; }
+        bool more = _games.Count > 0;
+        _busy = true; _error = ""; _shown = 0; _target = 12; _step = "正在登录"; _opening = null;
+        Session? mine = null;
         Go(Page.Starting);
         try
         {
             var reply = await LoginApi.Login(_s.Server, _s.HttpPort, account, password);
             if (_page != Page.Starting) return;
             if (!reply.Ok) { Fail(reply.Message ?? "登录失败，请重试。"); return; }
-            _s.Account = account; _s.SavedPassword = _s.RememberPassword ? Secret.Protect(password) : ""; Save();
+            _s.Remember(account, password); Save();
             _ticket = reply.Ticket; _target = 36; _step = "登录成功";
-            _gateway?.Dispose();
-            _gateway = new ChannelGateway(_s.Server, reply.ChannelPort, Say);
-            var run = _run = new GameRun(_s.ClientDir, reply.Ticket, _gateway.LocalPort, Say);
+            bool wide = _s.Widescreen && Widescreen.Installed(_s.ClientDir);
+            if (!more) ApplyWidescreen(wide);
+            var gateway = new ChannelGateway(_s.Server, reply.ChannelPort, Say);
+            var run = new GameRun(_s.ClientDir, reply.Ticket, gateway.LocalPort, Say, more, wide);
+            _games.Add(mine = _opening = new Session(account, gateway, run));
             bool opened = await run.WaitWindow();
-            if (_page != Page.Starting || _run != run) return;
-            if (!opened && !GameRun.Running()) { Fail(run.Explain()); return; }
+            if (_opening != mine) return; // 已取消
+            if (!opened || run.WindowPid == 0) { Drop(mine); Fail(run.Explain()); return; }
+            _opening = null;
             Go(Page.Playing);
             _exit = await run.Exit;
-            if (_exit != 0 && _page == Page.Playing && _run == run && GameRun.Running())
+            if (_exit != 0 && _page == Page.Playing && _games.Contains(mine))
             { _error = "部分补丁未生效，如遇卡顿请重新进入游戏。"; Rebuild(); }
         }
-        catch (Exception e) { Say(e.ToString()); Fail("进入游戏失败：" + e.Message); }
-        finally { _busy = false; if (_page == Page.Login) Rebuild(); }
+        catch (Exception e) { Say(e.ToString()); if (mine != null) Drop(mine); Fail("进入游戏失败：" + e.Message); }
+        finally { _busy = false; if (_page is Page.Login or Page.Playing) Rebuild(); }
     }
 
     async void Cancel()
     {
-        var run = _run; _run = null;
+        var game = _opening; _opening = null;
+        if (game != null) _games.Remove(game);
         Go(Page.Login);
-        if (run != null) await Task.Run(run.Cancel);
-        _gateway?.Dispose(); _gateway = null;
+        if (game == null) return;
+        await Task.Run(game.Run.Cancel);
+        game.Gateway.Dispose();
+    }
+
+    void Drop(Session game) { _games.Remove(game); if (_opening == game) _opening = null; game.Gateway.Dispose(); }
+
+    void ApplyWidescreen(bool on)
+    {
+        try
+        {
+            string before = _s.ScreenBefore ?? "", saved = Widescreen.Apply(_s.ClientDir, on, before);
+            if (saved != before) { _s.ScreenBefore = saved; Save(); }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Say("宽屏设置没有生效：" + e.Message); }
     }
 
     bool PickClient()
     {
-        using var d = new FolderBrowserDialog { Description = "选择游戏文件夹（DNF.exe 所在的文件夹）", ShowNewFolderButton = false };
+        using var d = new FolderBrowserDialog { Description = "选择游戏文件夹（DNF.exe 所在的文件夹）", ShowNewFolderButton = false, SelectedPath = _s.ClientDir };
         while (d.ShowDialog(this) == DialogResult.OK)
         {
-            if (GameRun.FindClient(d.SelectedPath) is { } found) { GameRun.Client = _s.ClientDir = found; Save(); return true; }
+            if (GameRun.FindClient(d.SelectedPath) is { } found) { GameRun.Client = _s.ClientDir = found; _s.ClientPicked = true; Save(); return true; }
             d.Description = "所选文件夹里没有 DNF.exe，请重新选择";
         }
-        Fail("请选择游戏文件夹，或把登录器放进游戏文件夹。");
         return false;
+    }
+
+    // ───────────────────────── 游戏设置 ─────────────────────────
+    /// <summary>服主给了配置文件就用配置里的地址；没有配置时才让玩家自己填。</summary>
+    bool CanSetServer => _configError.Length == 0 && _s.MadeAt == 0 && string.IsNullOrEmpty(_s.Realm);
+    bool _indexing;
+
+    void GameSettings()
+    {
+        string message = "";
+        ForgetInput("host", "port");
+        ShowDialogBody(Body);
+
+        void Body()
+        {
+            bool server = CanSetServer;
+            var at = DialogFrame(640, server ? 510 : 430, "游戏设置");
+            float x = at.X, y = at.Y, right = x + 568;
+            if (server)
+            {
+                Input("host", "服务器", x, y, 372, initial: _s.Server, hint: "IP 或域名");
+                Input("port", "端口", x + 384, y, 184, initial: _s.HttpPort.ToString());
+                y += 80;
+            }
+            Row("游戏文件夹", _s.ClientDir.Length > 0 ? _s.ClientDir : "未选择");
+            ButtonLeft("更改", right, y - 64, 44, _indexing ? null : () =>
+            {
+                if (GameRun.Running()) message = "请先关闭游戏。";
+                else if (PickClient()) message = "";
+                Rebuild();
+            });
+            Row("资源索引", "更换图片包或音效包后重建，可加快游戏启动");
+            ButtonLeft(_indexing ? "请稍候" : "重建", right, y - 64, 44, _indexing ? null : Reindex);
+            Row("真 16:9 宽屏", "视野更宽，菜单更清晰，下次进入游戏时生效");
+            Check("", right - 18, y - 54, _s.Widescreen, ToggleWide);
+            if (message.Length > 0) Label(message, x, y + 14, 440, 50, 14, Ink.Gold);
+            ButtonLeft("完成", right, y + 14, 50, _indexing ? null : Done, Look.Main, 17, 28);
+
+            void Row(string title, string text)
+            {
+                Label(title, x, y, 440, 28, 16, bold: true);
+                Label(text, x, y + 28, 450, 24, 14, Ink.Mute);
+                Rule(x, y + 66, 568);
+                y += 76;
+            }
+        }
+
+        async void ToggleWide()
+        {
+            if (_indexing) return;
+            string client = _s.ClientDir;
+            bool found = _s.Widescreen;
+            try { if (!found) found = await Task.Run(() => client.Length > 0 && Widescreen.Install(client)); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Say("复制增强模块：" + e.Message); }
+            if (found) { _s.Widescreen = !_s.Widescreen; Save(); message = ""; }
+            else message = $"游戏文件夹里缺少 {Widescreen.Folder}，请向服主索取。";
+            Rebuild();
+        }
+
+        async void Reindex()
+        {
+            string client = _s.ClientDir;
+            if (GameRun.FindClient(client, 0) == null) { message = "请先选择游戏文件夹。"; Rebuild(); return; }
+            if (GameRun.Running()) { message = "请先关闭游戏。"; Rebuild(); return; }
+            _indexing = true; message = "正在重建资源索引"; Rebuild();
+            int code = -1;
+            try { code = await Task.Run(() => NpkIndexCache.RunCommand(new[] { "--npk-index", "rebuild", client })); }
+            catch (Exception e) { Say("重建索引：" + e.Message); }
+            finally { _indexing = false; }
+            message = code == 0 ? "重建完成，下次启动游戏时生效。" : "重建失败，请导出诊断包反馈。";
+            Rebuild();
+        }
+
+        void Done()
+        {
+            if (CanSetServer && Value("host").Trim() is { Length: > 0 } host)
+            {
+                if (Uri.CheckHostName(host) is not (UriHostNameType.IPv4 or UriHostNameType.Dns)) { message = "服务器地址不正确。"; Rebuild(); FocusInput("host"); return; }
+                if (!int.TryParse(Value("port"), out int port) || port is < 1 or > 65535) { message = "端口应为 1 到 65535。"; Rebuild(); FocusInput("port"); return; }
+                if (!string.Equals(host, _s.Server, StringComparison.OrdinalIgnoreCase) || port != _s.HttpPort)
+                {
+                    if (_games.Count > 0) { message = "请先关闭游戏。"; Rebuild(); return; }
+                    if (_s.Server.Length > 0) { _s.ForgetLogin(); ForgetInput("account", "password"); }
+                    _s.Server = host; _s.HttpPort = port; _error = ""; Save();
+                }
+            }
+            CloseDialog();
+        }
     }
 
     // ───────────────────────── 注册、改密码 ─────────────────────────
@@ -265,6 +460,7 @@ internal sealed class LoginWindow : Stage
             if (!reply.Ok) { _dialogError = reply.Message ?? "操作失败，请重试"; ShowDialogBody(Body); return; }
             _error = ""; CloseDialog();
             SetValue("account", name); SetValue("password", next);
+            if (_page == Page.Login) { _s.Remember(name, next); Save(); }
             _note = register ? "注册成功" : "密码修改成功";
             Rebuild();
         }
@@ -272,7 +468,7 @@ internal sealed class LoginWindow : Stage
         FocusInput(account.Length == 0 ? "d1" : register ? "d2" : "d4");
     }
 
-    protected override void OnEscape() { if (DialogOpen) CloseDialog(); }
+    protected override void OnEscape() { if (DialogOpen && !_indexing) CloseDialog(); }
 
     Task<bool> Ask(string title, string text, string yes)
     {
@@ -290,7 +486,7 @@ internal sealed class LoginWindow : Stage
     // ───────────────────────── 更新 ─────────────────────────
     async Task CheckUpdate()
     {
-        if (!UpdateFeed.Configured || _checking || _busy || _page != Page.Login) return;
+        if (!UpdateFeed.Configured || _checking || _busy || _page != Page.Login || _configError.Length > 0 || DialogOpen) return;
         _checking = true; if (_updateBlocked) Rebuild();
         try
         {
@@ -347,7 +543,7 @@ internal sealed class LoginWindow : Stage
             string runtime; lock (_log) runtime = string.Join("\r\n", _log);
             string path = Path.Combine(_home, $"DNF100登录器诊断包_{DateTime.Now:yyyyMMdd_HHmm}.zip");
             DiagnosticsPack.Create(path, "DNF100 登录器", UpdateFeed.CurrentText, runtime, info,
-                Tail.Read(new[] { Path.Combine(_home, "minilauncher.log"), CrashLog.FilePath(_home) }), new[] { Value("password"), _s.SavedPassword, _ticket ?? "", account });
+                Tail.Read(new[] { Path.Combine(_home, "minilauncher.log"), CrashLog.FilePath(_home) }), new[] { Value("password"), _s.SavedPassword, _ticket ?? "", account }.Concat(_games.Select(g => g.Account)).ToArray());
             Process.Start("explorer.exe", $"/select,\"{path}\"");
             _note = "诊断包已导出，请发给服主"; Rebuild();
         }
@@ -356,12 +552,12 @@ internal sealed class LoginWindow : Stage
 
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
-        if (!_closing && e.CloseReason == CloseReason.UserClosing && _gateway != null && GameRun.Running())
+        if (!_closing && e.CloseReason == CloseReason.UserClosing && (_indexing || _games.Count > 0 && GameRun.Running()))
         {
             e.Cancel = true;
-            if (!DialogOpen) Confirm();
+            if (!DialogOpen && !_indexing) Confirm();
         }
-        else { _tick.Stop(); _gateway?.Dispose(); }
+        else { _tick.Stop(); foreach (var g in _games) g.Gateway.Dispose(); }
         base.OnFormClosing(e);
         async void Confirm() { if (await Ask("游戏正在运行", "关闭登录器后，切换角色或频道时会断线。", "仍要关闭")) { _closing = true; Close(); } }
     }

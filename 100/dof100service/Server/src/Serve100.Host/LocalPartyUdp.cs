@@ -18,9 +18,9 @@ public sealed class LocalPartyRelay : IDisposable
 {
     private const int PendingPacketLimit = 8, PendingByteLimit = 64 * 1024;
     private static readonly TimeSpan PendingLifetime = TimeSpan.FromSeconds(5);
-    private sealed class Leg(ushort room, LocalRelayMember owner, LocalRelayMember peer, Socket socket)
+    private sealed class Leg(int room, LocalRelayMember owner, LocalRelayMember peer, Socket socket)
     {
-        public readonly ushort Room = room;
+        public readonly int Room = room;
         public readonly LocalRelayMember Owner = owner, Peer = peer;
         public readonly Socket Socket = socket;
         public int Port => ((IPEndPoint)Socket.LocalEndPoint!).Port;
@@ -38,7 +38,7 @@ public sealed class LocalPartyRelay : IDisposable
     private readonly ILogger _log;
     private readonly UdpProbeObservations? _observations;
     private readonly object _sync = new();
-    private readonly Dictionary<(ushort Room, Guid Owner, Guid Peer), Leg> _legs = [];
+    private readonly Dictionary<(int Room, Guid Owner, Guid Peer), Leg> _legs = [];
     private readonly HashSet<int> _used = [];
     private readonly CancellationTokenSource _stop = new();
     private readonly List<Task> _workers = [];
@@ -58,7 +58,7 @@ public sealed class LocalPartyRelay : IDisposable
         _cursor = Random.Shared.Next(portCount);
     }
 
-    public void Sync(ushort room, IReadOnlyList<LocalRelayMember> members)
+    public void Sync(int room, IReadOnlyList<LocalRelayMember> members)
     {
         if (room == 0 || members.Count is < 2 or > 4 || members.Select(m => m.Session).Distinct().Count() != members.Count
             || members.Select(m => m.Actor).Distinct().Count() != members.Count
@@ -69,7 +69,7 @@ public sealed class LocalPartyRelay : IDisposable
             ObjectDisposedException.ThrowIf(_closed, this);
             var wanted = members.SelectMany(a => members.Where(b => b != a)
                 .Select(b => (Key: (room, a.Session, b.Session), Owner: a, Peer: b))).ToArray();
-            var created = new List<((ushort, Guid, Guid) Key, Leg Leg)>();
+            var created = new List<((int, Guid, Guid) Key, Leg Leg)>();
             try
             {
                 foreach (var row in wanted)
@@ -104,17 +104,17 @@ public sealed class LocalPartyRelay : IDisposable
         }
     }
 
-    public int Endpoint(ushort room, Guid owner, Guid peer)
+    public int Endpoint(int room, Guid owner, Guid peer)
     {
         lock (_sync) return _legs.TryGetValue((room, owner, peer), out var leg) ? leg.Port : 0;
     }
 
-    public void Remove(ushort room)
+    public void Remove(int room)
     {
         lock (_sync) foreach (var row in _legs.Where(r => r.Key.Room == room).ToArray()) Close(row.Key, row.Value);
     }
 
-    public bool SeedFromProbe(ushort room, Guid owner, ushort reportedPort)
+    public bool SeedFromProbe(int room, Guid owner, ushort reportedPort)
     {
         if (_observations is null || reportedPort == 0) return false;
         lock (_sync)
@@ -131,7 +131,7 @@ public sealed class LocalPartyRelay : IDisposable
         }
     }
 
-    private void Close((ushort Room, Guid Owner, Guid Peer) key, Leg leg)
+    private void Close((int Room, Guid Owner, Guid Peer) key, Leg leg)
     {
         int port = leg.Port; leg.Closed = true; _legs.Remove(key); _used.Remove(port);
         try { leg.Socket.Dispose(); } catch { }

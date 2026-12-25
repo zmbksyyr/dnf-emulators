@@ -24,7 +24,7 @@ public static partial class NativeSaveExport
         int Town,int Area,int X,int Y,int Direction,int? ReturnTown,int? ReturnArea,int? ReturnX,int? ReturnY,
         LocalGameplayProfile Profile,long Created,Origin? Source);
     private sealed record Item(long? Owner,int List,int Slot,uint Template,uint Data,LocalItemAttributes Attributes,
-        bool Stackable,bool ExtraDetail);
+        bool Stackable,bool ExtraDetail,byte OzmaGrade);
 
     internal sealed class Database(SqliteConnection connection,SqliteTransaction transaction,bool local=false)
     {
@@ -548,7 +548,8 @@ public static partial class NativeSaveExport
             if(attributes.QualitySeed!=data||attributes.Durability!=durability)
                 throw new InvalidDataException("武器属性与品质或耐久列冲突。");
         }
-        return new(r.IsDBNull(0)?null:r.GetInt64(0),r.GetInt32(1),r.GetInt32(2),template,data,attributes,stackable,r.GetInt32(10)!=0);
+        byte grade=LocalAmalgamation.Group(template)==4?((byte[])r[9])[114]:(byte)0;
+        return new(r.IsDBNull(0)?null:r.GetInt64(0),r.GetInt32(1),r.GetInt32(2),template,data,attributes,stackable,r.GetInt32(10)!=0,grade);
     }
 
     private static void WriteItems(Database input,Database db,Account account,long owner,
@@ -639,6 +640,17 @@ public static partial class NativeSaveExport
                 """,actor,item.List,item.Slot,item.Template,item.Data,a.Durability);
             SaveExpiry();
             // A pristine item has no growth row. An all-zero entry fails the native reader.
+            if(a.Amalgamation!=0||a.ChangeAbility!=0||a.PendingChangeAbility!=0||item.OzmaGrade!=0)
+                db.Execute("""
+                    INSERT INTO native_item_growth(character_id,list,slot,template,upgrade,amplify_type,amplify_value,
+                        enchant,enchant_level,change_ability,pending_change_ability,amalgamation,custom_ability_grades)
+                    VALUES(@p0,@p1,@p2,@p3,0,0,0,0,0,@p4,@p5,@p6,@p7)
+                    ON CONFLICT(character_id,list,slot) DO UPDATE SET change_ability=excluded.change_ability,
+                        pending_change_ability=excluded.pending_change_ability,amalgamation=excluded.amalgamation,
+                        custom_ability_grades=CASE WHEN excluded.amalgamation<>0 OR excluded.custom_ability_grades<>0
+                            THEN excluded.custom_ability_grades ELSE native_item_growth.custom_ability_grades END
+                    """,actor,item.List,item.Slot,item.Template,a.ChangeAbility,a.PendingChangeAbility,a.Amalgamation,
+                    a.Amalgamation!=0?checked((long)a.FusionGrades):item.OzmaGrade);
             if(a.Locked||a.Binding!=0||a.Reinforcement!=0||a.AmplificationType!=0||a.AmplificationValue!=0
                 ||a.Enchantment!=0||a.EnchantUpgradeCount!=0||a.Forge!=0)
                 db.Execute("""

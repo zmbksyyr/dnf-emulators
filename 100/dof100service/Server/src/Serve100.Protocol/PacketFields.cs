@@ -57,6 +57,7 @@ public sealed class PacketWriter(int maximum = WireRules.MaximumFrameBytes)
     public PacketWriter U16(ushort x) { Span<byte> b = stackalloc byte[2]; BinaryPrimitives.WriteUInt16LittleEndian(b,x); return Raw(b); }
     public PacketWriter U32(uint x) { Span<byte> b = stackalloc byte[4]; BinaryPrimitives.WriteUInt32LittleEndian(b,x); return Raw(b); }
     public PacketWriter U64(ulong x) { Span<byte> b = stackalloc byte[8]; BinaryPrimitives.WriteUInt64LittleEndian(b,x); return Raw(b); }
+    public PacketWriter F32(float x)=>U32(BitConverter.SingleToUInt32Bits(x));
     public PacketWriter I32(int x) { Span<byte> b = stackalloc byte[4]; BinaryPrimitives.WriteInt32LittleEndian(b,x); return Raw(b); }
     public PacketWriter I64(long x) { Span<byte> b = stackalloc byte[8]; BinaryPrimitives.WriteInt64LittleEndian(b,x); return Raw(b); }
     public PacketWriter Block(ReadOnlySpan<byte> x)

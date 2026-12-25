@@ -101,6 +101,8 @@ public static class LocalCashCartRules
                     throw new InvalidDataException("Account cash purchase limit is reached");
                 purchases=purchases.SetItem(cashOffer.AccountRestriction,new(window.Start,bought));
             }
+            if(LocalGuildHongbaoRules.IsItem(cashOffer.TemplateId))
+                characterPurchases=LocalGuildHongbaoRules.CountPurchase(characterPurchases,cashOffer.Cera,purchaseTime);
             if(cashOffer.CharacterSlot is not null)
             {premiumState=LocalCharacterSlots.Buy(premiumState,cashOffer);continue;}
             if(cashOffer.BattlePass is not null)

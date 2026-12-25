@@ -8,7 +8,7 @@ public static partial class LocalAssetsRules
         ILocalCommerceCatalog? repairCatalog=null,ILocalEquipmentCraftCatalog? craftCatalog=null,ILocalItemTemplates? craftTemplates=null,
         LocalCashFreePurchaseProof? freePurchase=null,ILocalCommerceCatalog? freeCatalog=null,ILocalItemTemplates? freeTemplates=null,LocalSeriaExchangeProof? seriaPurchase=null,ILocalCommerceCatalog? seriaCatalog=null,LocalNpcPurchaseProof? npcPurchase=null,ILocalCommerceCatalog? npcCatalog=null,
         ImmutableHashSet<Guid>? socketedAvatars=null,ImmutableHashSet<Guid>? socketedItems=null,LocalContractGrantProof? contractGrant=null,
-        Guid expertEnchanted=default)
+        Guid expertEnchanted=default,IReadOnlyList<LocalMail>? inbox=null)
     {
         LocalNpcPurchaseRules.RequireUnchanged(account,before,character,next,npcPurchase,seriaPurchase);
         if(npcPurchase is not null)LocalNpcPurchaseRules.Validate(account,before,character,next,npcPurchase,
@@ -80,6 +80,10 @@ public static partial class LocalAssetsRules
             LocalSpecialReceiptRules.ValidatePending(pair.Value.SpecialGrants);
         }
         var oldItems=LocalItemRules.All(before);var oldReserved=previous.Gameplay.ReservedAssets();
+        // 已在发件人的事务里扣除并托管的附件是现有实例，收件时保留其身份。
+        // 只有存储层从收件队列读出的原件能参与核对，提交时还要逐封匹配并移出队列。
+        if(inbox is not null)
+            oldReserved=oldReserved.AddRange(inbox.SelectMany(m=>m.Attachments).Select(a=>a.Asset));
         ValidateMailHistory(previous.Gameplay.Mailbox,character.Gameplay.Mailbox);
         var transferred=ValidateMailTransfers(previous.Gameplay.Mailbox,character.Gameplay.Mailbox,before,next);
         var original=oldItems.Concat(oldReserved).ToDictionary(x=>x.InstanceId);
@@ -87,9 +91,9 @@ public static partial class LocalAssetsRules
         if(inventory.Any(row=>row.Location==12&&row.Template.TemplateId==LocalWeaponSkinRules.CharacterSkin
             &&!oldItems.Any(old=>old.Location==12&&old.InstanceId==row.InstanceId)))
             throw new InvalidDataException("Character-bound weapon skins cannot enter account cargo");
-        foreach(var row in inventory.Where(row=>row.Location==0&&LocalMedalInventory.IsMedal(row.Template)))
+        foreach(var row in inventory.Where(row=>row.Location==0&&LocalMedalInventory.Dedicated(row.Template)))
             if(!oldItems.Any(old=>LocalItemRules.Same(old,row)))
-                throw new InvalidDataException("A medal grant or move must use its native inventory38");
+                throw new InvalidDataException("A medal or gem grant or move must use its native inventory38");
         var previouslyWornWeapons=oldItems.Where(row=>row.Location==3&&row.Template.Kind==LocalItemKind.Weapon)
             .Select(row=>row.InstanceId).ToHashSet();
         foreach(var row in inventory.Where(row=>row.Location==3&&row.Template.Kind==LocalItemKind.Weapon
@@ -111,7 +115,10 @@ public static partial class LocalAssetsRules
             if(row.InstanceId==Guid.Empty)
             {
                 bool split=oldItems.Any(old=>old.Template.Kind==LocalItemKind.Stackable && Frozen(old,row) && row.Count<=old.Count);
-                if(!LocalItemRules.SupportedNew(row)&&!split)throw new InvalidDataException("New asset has unsupported special attributes, opaque core or detail");
+                // 分离可能返还已强化的材料装备。仅接受上面按融合回执完整重算通过的原件。
+                if(!LocalItemRules.SupportedNew(row)&&!split&&!oldItems.Any(host=>crafted.Contains(host.InstanceId)
+                    &&LocalEquipmentCraftRules.ReturnedFusionSource(host,row)))
+                    throw new InvalidDataException("New asset has unsupported special attributes, opaque core or detail");
             }
             else if(!original.TryGetValue(row.InstanceId,out var old)
                 || (!Frozen(old,row) && !(socketedItems is {} socketed && socketed.Contains(row.InstanceId)

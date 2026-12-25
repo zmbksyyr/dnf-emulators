@@ -11,6 +11,7 @@ public sealed record LocalSkillStylePurchase(ImmutableArray<LocalCashBuySelectio
 public static class LocalSkillStyles
 {
     public const uint Commodity=100494,TemplateId=821,Cera=5800;
+    public const string AlreadyPurchasedReason="Skill style is already purchased";
     public const string SourceHash="AD89AC933FCCD2B9A780019D9E185D532F4F7594EA32A7676538DF65F6616FA1";
     public static byte NativeIndex(LocalGameplayProfile profile)=>profile.SkillStyles?.Active??255;
     public static LocalSkillBuild CapturePage(LocalGameplayProfile profile)=>new(profile.Skills,profile.Progression.Sp,profile.Progression.Tp);
@@ -73,8 +74,8 @@ public static class LocalSkillStyles
     public static LocalGameplayProfile Grant(LocalCharacter character,ILocalSkillCatalog catalog)
     {
         var profile=character.Gameplay;Validate(profile);
-        if(!profile.Initialized||profile.SkillStyles is not null)
-            throw new LocalSkillRuleException("Skill style is uninitialized or already purchased",19);
+        if(!profile.Initialized)throw new LocalSkillRuleException("Skill style is uninitialized",19);
+        if(profile.SkillStyles is not null)throw new LocalSkillRuleException(AlreadyPurchasedReason,19);
         foreach(var row in profile.Skills)
             if(catalog.Get(character.Job,row.Id) is null)
                 throw new LocalSkillRuleException("Skill point provenance is unavailable",21);

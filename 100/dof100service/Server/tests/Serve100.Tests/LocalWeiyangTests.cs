@@ -158,12 +158,20 @@ internal static partial class LocalWeiyangTests
             foreach(uint reward in rewards)
                 Check.Equal(reward,LocalWeiyangCompass.Create(reward,0,Guid.NewGuid(),data.CreateCompass(reward,Random.Shared)).Template);
         }
+        // 反馈截图：单人司南神秘礼盒 (11~17阶)，30 天、限交易一次、不可堆叠。
+        const uint highId=490708567;
+        var highBox=catalog.EnsureGiftBox(highId)??throw new InvalidDataException("Missing 11~17 compass box");
+        items.PrepareGm(highId);
+        Check.True(LocalWeiyangCompass.IsGiftBox(highBox)&&highBox.Template==items.GetGm(highId)
+            &&highBox.Template is {StackLimit:1,RelativeLifetimeSeconds:2592000,AccountAfterFirstTrade:true});
+        var pool=highBox.RandomPools.Single().Entries;
+        Check.True(pool.Select(x=>LocalWeiyangTicket.Find(x.Reward.TemplateId)!.Value.Floor).SequenceEqual(new byte[]{11,12,13,14,15,16,17}));
         var old=await LocalGmGameTests.New("compass-gift");
         var path=Path.Combine(Program.Work,"compass-gift-"+Guid.NewGuid().ToString("N"),"players.sqlite3");
         await SqliteStateStore.CreatePlayersAsync(path,old.Path,null,default);
         var store=SqliteStateStore.OpenPlayers(path,Path.GetDirectoryName(path)!);
         await store.InitializeLocalEntryAsync(default);
-        var executor=new LocalCommerceExecutor(store,catalog,items,new LocalWeiyangExecutor(store,null,new FoundationExecutor()));
+        var executor=new LocalCommerceExecutor(store,catalog,items,new LocalWeiyangExecutor(store,null,new FoundationExecutor())){WeiyangData=()=>data};
         await using var session=new GameSession(4,new Bootstrap(executor));
         LocalAccountSnapshot account;
         using(var login=await store.PrepareLoginAsync(session.Id,default)){login.Commit();account=login.Proposed;}
@@ -171,7 +179,8 @@ internal static partial class LocalWeiyangTests
             {Phase=LocalEntryPhase.TownReady,Selected=account.Characters.Single()},false,default))
         {select.Commit();account=select.Proposed;}
         var before=await store.ReadAssetsAsync(account,default);
-        var next=LocalAssetsRules.PlanGrant(account,before,sources.Select(g=>LocalGiftBoxRules.Grant(g.Template,10,DateTimeOffset.UtcNow)).ToArray());
+        var next=LocalAssetsRules.PlanGrant(account,before,sources.Select(g=>LocalGiftBoxRules.Grant(g.Template,10,DateTimeOffset.UtcNow))
+            .Append(LocalGiftBoxRules.Grant(highBox.Template,1,DateTimeOffset.UtcNow)).ToArray());
         using(var save=await store.PrepareGameplayChangeAsync(account,before,account.Selected!,next,default))
         {save.Commit();account=save.ProposedAccount;before=save.ProposedAssets;}
         await session.SubmitAsync(new Seed(account,before));
@@ -235,8 +244,14 @@ internal static partial class LocalWeiyangTests
         Check.True(projected.Count==7&&saved.Tickets.All(c=>projected.Any(c.Matches)));
         Check.True(saved.Assets!.Items.All(x=>!LocalWeiyangCompass.IsBoundFirstFloor(x.Template.TemplateId)));
         Check.True(saved.Assets.Items.Single(x=>x.Template.TemplateId==boxes[0]).Count==9);
+        await Send(highId,750,1,"LocalCommercePackageOpened");
+        await Send(highId,750,1,"LocalCommerceReplayed");
+        account=session.Snapshot.Get<LocalAccountSnapshot>()!;
+        saved=await store.ReadWeiyangAsync(account,true,default);
+        Check.True(saved.Tickets.Length==8&&saved.Tickets.Single(c=>c.Floor>1) is {Usable:true,Floor:>=11 and <=17,Info.Bound:true});
+        Check.True(!saved.Assets!.Items.Any(x=>x.Template.TemplateId==highId));
         Sql("""
-            WITH RECURSIVE slots(i) AS (VALUES(7) UNION ALL SELECT i+1 FROM slots WHERE i<99)
+            WITH RECURSIVE slots(i) AS (VALUES(8) UNION ALL SELECT i+1 FROM slots WHERE i<99)
             INSERT INTO native_weiyang_compass(character_id,slot,template,special,origin,created_utc)
             SELECT native_id,i,490015175,zeroblob(16),'GM','20261218' FROM s9a1_roster CROSS JOIN slots;
             """);

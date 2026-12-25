@@ -107,6 +107,9 @@ public sealed partial class GmWebService
         var query=Query(context);
         try
         {
+            // 游戏里的公会由运行中的公会服务持有，不在原生存档表里。
+            if(Guilds is {} guilds&&(route=="guild-hall"||post&&route is ("guild-hall/finish-upgrade" or "guild-hall/ranking")))
+                return JsonResult(await GuildHallAsync(guilds,context,route,token));
             if(!post)
             {
                 using var db=Open();

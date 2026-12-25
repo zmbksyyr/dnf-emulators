@@ -126,7 +126,7 @@ public static partial class LocalAssetsRules
             if(list==12&&row.Location!=12&&row.Template.TemplateId==LocalWeaponSkinRules.CharacterSkin)
                 throw new InvalidDataException("Character-bound weapon skins cannot enter account cargo");
             var moved=row with {Location=list,Slot=slot};
-            if(!LocalItemRules.Position(moved,before) || list==0&&LocalMedalInventory.IsMedal(row.Template)
+            if(!LocalItemRules.Position(moved,before) || list==0&&LocalMedalInventory.Dedicated(row.Template)
                 || list==0 && !LocalSharedMaterialRules.IsShared(moved) && slot>LocalItemRules.BagLastSlot(moved,before)
                 || list==3 && !WearerAllows(account,row,slot,now,allowPremium))
                 throw new InvalidDataException("Asset does not fit destination category, capacity or wearer");

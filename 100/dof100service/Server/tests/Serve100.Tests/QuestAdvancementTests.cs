@@ -12,6 +12,7 @@ internal static class QuestAdvancementTests
         yield return("Quest advancement native grow-number index and ordered stages preserve branch and reject skips",Stages);
         yield return("Quest advancement resource alternatives preserve exact targets and unsupported reward effects",Resources);
         yield return("Operation Hope 6170 accepts only the expected NPC hand-in after 6045 at level 95",HopeIntroduction);
+        yield return("Raid entrance NPC quests enforce level, prerequisites and exact gold rows",RaidEntrance);
     }
 
     private static string Resource(int chain,int stage,string target="")=>$"""
@@ -73,6 +74,44 @@ internal static class QuestAdvancementTests
         Check.Equal(0U,LocalQuestsRules.Remaining(met,assets,hope,catalog));
         var state=LocalQuestsRules.MarkCompleted(met,hope).Gameplay.Quests;
         Check.True(state.Cleared[6045]==1&&state.Cleared[6170]==1&&!state.Active.ContainsKey(6170));
+        return Task.CompletedTask;
+    }
+
+    private static Task RaidEntrance()
+    {
+        string Intro(string grade,int npc,int complete,int target,int subtype,int previous,int gold)=>
+            LocalGameplayRulesTests.MeetNpc.Replace("[normal]","["+grade+"]",StringComparison.Ordinal)
+                .Replace("[sub type]\n-1","[sub type]\n"+subtype,StringComparison.Ordinal)
+                .Replace("100\n[/int data]",target+"\n[/int data]",StringComparison.Ordinal)
+                .Replace("1 90","95 10000",StringComparison.Ordinal)
+                +$"[npc index]\n{npc}\n[complete npc index]\n{complete}\n"
+                +(previous==0?"":$"[pre required quest]\n{previous}\n[/pre required quest]\n")
+                +$"[reward type]\n`[item]`\n[reward int data]\n0 {gold}\n[/reward int data]\n";
+        var fiend=LocalQuestCatalog.Parse(8672,Intro("side",28,618,618,1,0,0)+"[name]\n`[超时空漩涡]奔赴前线`\n");
+        var prepare=LocalQuestCatalog.Parse(8925,Intro("mission",8001,-1,8001,-1,6211,100));
+        var isys=LocalQuestCatalog.Parse(8935,Intro("side",8001,-1,8001,-1,8925,100));
+        Check.True(fiend.Name=="[超时空漩涡]奔赴前线"&&fiend.GoldAward==0&&fiend.Required.IsEmpty);
+        Check.True(prepare.GoldAward==100&&isys.GoldAward==100&&prepare.Rewards.IsEmpty&&isys.Rewards.IsEmpty);
+        Check.Throws<InvalidDataException>(()=>LocalQuestCatalog.Parse(8672,Intro("side",28,619,619,1,0,0)));
+        Check.Throws<InvalidDataException>(()=>LocalQuestCatalog.Parse(8925,Intro("mission",8001,-1,8001,-1,6211,101)));
+        Check.Throws<InvalidDataException>(()=>LocalQuestCatalog.Parse(8935,Intro("side",8001,-1,8001,-1,6211,100)));
+        var prior=LocalQuestCatalog.Parse(6211,LocalGameplayRulesTests.MeetNpc);
+        var catalog=new LocalGameplayRulesTests.QuestCatalog(prior,fiend,prepare,isys);
+        var actor=Character(1) with {Level=95};
+        var assets=new LocalAssetsSnapshot(Guid.NewGuid(),1,1,0,[]);
+        Check.Throws<InvalidDataException>(()=>LocalQuestsRules.Accept(actor with {Level=94},assets,fiend,catalog));
+        Check.Throws<InvalidDataException>(()=>LocalQuestsRules.Accept(actor,assets,prepare,catalog));
+        actor=LocalQuestsRules.MarkCompleted(actor,prior);
+        Check.Throws<InvalidDataException>(()=>LocalQuestsRules.Accept(actor,assets,isys,catalog));
+        foreach(var gate in new[]{fiend,prepare,isys})
+        {
+            actor=LocalQuestsRules.Accept(actor,assets,gate,catalog);
+            Check.Equal(1u,LocalQuestsRules.Remaining(actor,assets,gate,catalog));
+            actor=LocalQuestsRules.Trigger(actor,assets,gate,0,0,catalog);
+            Check.Equal(0u,LocalQuestsRules.Remaining(actor,assets,gate,catalog));
+            actor=LocalQuestsRules.MarkCompleted(actor,gate);
+            Check.Throws<InvalidDataException>(()=>LocalQuestsRules.Accept(actor,assets,gate,catalog));
+        }
         return Task.CompletedTask;
     }
 

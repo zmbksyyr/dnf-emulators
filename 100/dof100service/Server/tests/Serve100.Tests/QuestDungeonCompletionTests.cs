@@ -27,6 +27,7 @@ internal static partial class QuestDungeonCompletionTests
         yield return("Quest dungeon completion enforces loaded living current owner and saved objective evidence",Eligibility);
         yield return("Dungeon NPC material hand-in admits only a connected parentless epic seek-and-meet goal and debits materials once",DungeonNpcHandIn);
         yield return("Quest completed dungeon callback is read-only and settlement permits exact permanent claim replay",ClaimAndReplay);
+        yield return("Quest12308 Sky Castle swapped combat layer requires committed stage death before dungeon hand-in",SkyCastleHandIn);
         yield return("Quest dungeon claim disposal SQL rollback capacity and reconnect preserve one complete reward",TransactionFailures);
         yield return("Real TCP quest reward capacity returns native visible error in town and dungeon without mutation",CapacityFeedbackTcp);
         yield return("Quest3212 spice acquisition validates resource and commits one reward with rollback and replay",SpiceReward);
@@ -193,6 +194,35 @@ internal static partial class QuestDungeonCompletionTests
         Check.Equal(f.Run.RunId,JsonSerializer.Deserialize<LocalQuestCompletionReceipt>(
             f.Assets.Receipts["quest:3634"].Result)!.DungeonRunId);
         var replay=await f.Execute(new LocalQuestCompleteCommand(3634));
+        Check.True(replay.Prepared is null);Check.Equal(LocalGameplayStatus.Completed,Outcome(replay).Result);
+    }
+    private static async Task SkyCastleHandIn()
+    {
+        var f=await Fixture.Create("sky");
+        var q=Objective with {Id=12308,Data=[100001178],DestinationDungeons=[100000326],Hash=new('E',64),Rewards=[],RewardRows=[]};
+        f.Catalog=new LocalGameplayRulesTests.QuestCatalog(f.Catalog.All.Add(q).ToArray());
+        var character=LocalQuestsRules.Accept(f.Account.Selected!,f.Assets,q,f.Catalog);
+        using(var write=await f.Store.PrepareGameplayChangeAsync(f.Account,f.Assets,character,f.Assets,default))
+        {write.Commit();f.Account=write.ProposedAccount;f.Assets=write.ProposedAssets;}
+        var stage=new LocalDungeonRoom(2,0,100001178,[new(1,1,3)]);
+        var parent=new LocalDungeonRoom(2,0,100001177,[]){CinematicLayer=stage};
+        var dungeon=f.Run.Definition! with {Id=100000326,MazeIndex=5,Start=parent,Rooms=[parent],BossX=2,BossY=0,
+            QuestConnections=ImmutableHashSet.Create(q.Id)};
+        f.Run=f.Run with {Definition=dungeon,Room=stage,InitializedRooms=ImmutableHashSet.Create(((byte)2,(byte)0))};
+        var beforeSwap=LocalDungeonCombatRules.AdvanceRoom(f.Account.Selected!,f.Assets,f.Run,parent,f.Catalog);
+        Check.Equal(1U,beforeSwap.Gameplay.Quests.Active[q.Id].Remaining[0]);
+        Rejected(await f.Execute(new LocalQuestCompleteCommand(q.Id)));
+        await f.Kill();
+        Check.Equal(0U,f.Account.Selected!.Gameplay.Quests.Active[q.Id].Remaining[0]);
+        var callback=await f.Execute(new LocalQuestTriggerCommand(q.Id,0,0));
+        Check.Equal(LocalGameplayStatus.Progressed,Outcome(callback).Result);
+        Rejected(await f.Executor().ExecuteAsync(new LocalQuestCompleteCommand(q.Id),f.Context(run:f.Run with {RunId=Guid.NewGuid()}),default));
+        string death=LocalDungeonCombatRules.DeathKey(f.Run,stage,LocalDungeonNavigation.ActorBase(f.Run));
+        Check.Throws<InvalidDataException>(()=>LocalQuestsRules.RequireCompletedDungeonObjective(f.Account.Selected!,
+            f.Assets with {Receipts=f.Assets.Receipts.Remove(death)},q,f.Catalog,f.Run,f.Account));
+        f.Adopt(Commit(await f.Execute(new LocalQuestCompleteCommand(q.Id))));
+        Check.Equal((byte)1,f.Account.Selected!.Gameplay.Quests.Cleared[q.Id]);
+        var replay=await f.Execute(new LocalQuestCompleteCommand(q.Id));
         Check.True(replay.Prepared is null);Check.Equal(LocalGameplayStatus.Completed,Outcome(replay).Result);
     }
     private static async Task ClaimAndReplay()

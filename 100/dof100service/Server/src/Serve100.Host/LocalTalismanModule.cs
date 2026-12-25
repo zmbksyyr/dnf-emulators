@@ -4,16 +4,17 @@ using Serve100.Protocol;
 
 namespace Serve100.Host;
 
-/// <summary>护石符文：专用栏位、礼盒、穿戴、镶嵌与工坊。共用 19/20/27/44 时只接管涉及列表 46 的请求。</summary>
+/// <summary>护石符文：专用栏位、礼盒、穿戴、镶嵌与工坊。共用 19/20/27/44/160 时只接管涉及列表 46 的请求。</summary>
 public static class LocalTalismanModule
 {
-    public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> inner,Func<uint,bool> box)
+    public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> inner,
+        Func<uint,bool> box,Func<uint,LocalGiftBoxDefinition?> gift)
     {
         foreach(var route in inner)
         {
             if(route.Key is not {Transport:TransportKind.Game,Direction:PacketDirection.ClientToServer,Class:1})yield return route;
             else if(route.Key.Opcode is 120 or 143)yield return new(route.Key,new Login(route.Value));
-            else if(route.Key.Opcode is 19 or 20 or 27 or 44)yield return new(route.Key,new Shared(route.Value,box));
+            else if(route.Key.Opcode is 19 or 20 or 27 or 44 or 160)yield return new(route.Key,new Shared(route.Value,box,gift));
             else if(route.Key.Opcode is LocalClassChangePackets.ReplacementOpcode or LocalClassChangePackets.TicketOpcode)
                 yield return new(route.Key,new ClassChange(route.Value));
             else yield return route;
@@ -94,7 +95,7 @@ public static class LocalTalismanModule
         }
     }
 
-    private sealed class Shared(IFrameHandler inner,Func<uint,bool> box):IFrameHandler
+    private sealed class Shared(IFrameHandler inner,Func<uint,bool> box,Func<uint,LocalGiftBoxDefinition?> gift):IFrameHandler
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
@@ -124,14 +125,28 @@ public static class LocalTalismanModule
                     if(use.List!=0||!box(use.TemplateId))break;
                     return await Open(packet,context,use.Slot,_=>LocalPotionPackets.Accepted(use),()=>LocalPotionPackets.Rejected(use),token);
                 }
+                case 160 when body.Length==14:
+                {
+                    ushort slot=System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(body);
+                    const uint id=LocalTalismanRules.StigmaSelectionBox;
+                    if(context.Session.Snapshot.Get<LocalAssetsSnapshot>()?.Items.Any(x=>x.Location==0&&x.Slot==slot&&x.Template.TemplateId==id)!=true
+                        ||gift(id) is not {} definition)break;
+                    LocalGiftBoxUseRequest use;
+                    try{use=LocalCommercePackets.ReadGiftBoxUse(body);}
+                    catch(ProtocolException){break;}
+                    if(use.Candidates is not [{Items:[var target],Attributes:[]}])break;
+                    return await Open(packet,context,slot,_=>LocalCommercePackets.SelectionBoxOpened(id,slot,[new(target,1,0)]),
+                        ()=>LocalCommercePackets.Rejected(4),token,new(LocalTalismanAction.Select)
+                        {Slots=[slot],Target=target,Selection=new(definition,use.Category,use.Subcategory)});
+                }
             }
             return await inner.HandleAsync(packet,context,token);
         }
 
         private static async ValueTask<RouteResult> Open(WirePacket packet,RouteContext context,ushort slot,Func<byte[],byte[]> accepted,
-            Func<byte[]> rejected,CancellationToken token)
+            Func<byte[]> rejected,CancellationToken token,LocalTalismanCommand? command=null)
         {
-            var outcome=await Submit(context,new(LocalTalismanAction.Open){Slots=[slot]},token);
+            var outcome=await Submit(context,command??new(LocalTalismanAction.Open){Slots=[slot]},token);
             if(outcome is {Status:"Applied",State:{} state,Assets:{} assets,Awards:[var award]})
             {
                 // 客户端回调会先扣一个来源礼盒，再插入产物；随后的完整列表使两边一致。

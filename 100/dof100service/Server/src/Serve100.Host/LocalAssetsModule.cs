@@ -150,7 +150,8 @@ public static class LocalAssetsModule
         row.Template.Kind==LocalItemKind.Stackable?row.Count:row.Attributes.QualitySeed,row.Attributes.Durability,ProjectedCore(row),
         row.Template.Kind!=LocalItemKind.Stackable,row.Attributes.Reinforcement,row.Attributes.Forge,row.Attributes.VisibleAmplificationType,
         row.Attributes.VisibleAmplificationValue,row.Attributes.Binding)
-        {Emblem=LocalEmblemRules.IsEmblem(row.Template)};
+        {Emblem=LocalEmblemRules.IsEmblem(row.Template),Amalgamation=row.Attributes.Amalgamation,
+            ChangeAbility=row.Attributes.ChangeAbility};
     public static byte[] BagPacket(LocalAssetsSnapshot assets)=>LocalAssetsPackets.OrdinaryBag(checked((uint)assets.Gold),checked((uint)assets.Coin),
         LocalItemRules.All(assets).Where(row=>row.Location==0).Select(ItemView).ToArray(),assets.BagExpansion);
     public static byte[] CargoPacket(LocalAssetsSnapshot assets,byte list)=>LocalAssetsPackets.Cargo(list,
@@ -163,7 +164,8 @@ public static class LocalAssetsModule
     public static LocalEquipmentView EquipmentView(LocalItemAsset row)=>new(checked((byte)row.Slot),row.Template.TemplateId,
         row.Attributes.QualitySeed,row.Attributes.Durability,ProjectedCore(row))
     {Reinforcement=row.Attributes.Reinforcement,Forge=row.Attributes.Forge,AmplificationType=row.Attributes.VisibleAmplificationType,
-        AmplificationValue=row.Attributes.VisibleAmplificationValue};
+        AmplificationValue=row.Attributes.VisibleAmplificationValue,Amalgamation=row.Attributes.Amalgamation,
+        ChangeAbility=row.Attributes.ChangeAbility};
     private static byte[] ProjectedCore(LocalItemAsset row)
     {
         var raw=row.Attributes.MagicSeal is {} state
@@ -171,6 +173,8 @@ public static class LocalAssetsModule
                 state.Modification is {} change?new LocalMagicSealModificationView(change.Index,change.Seed,
                     new(change.Option.Id,change.Option.FirstRatio,change.Option.SecondRatio)):null)
             :row.Raw119.ToArray();
+        if(row.Attributes.Amalgamation!=0)
+            for(int i=0;i<5;i++)raw[114+i]=(byte)(row.Attributes.FusionGrades>>(8*i));
         // 旧存档可能只恢复了 typed 期限。仅补齐未写入的装备核心，不改存档和已有字段。
         if(row.Template.Kind is LocalItemKind.Equipment or LocalItemKind.Weapon
             &&row.Attributes.ExpiresAt is >0 and <=int.MaxValue

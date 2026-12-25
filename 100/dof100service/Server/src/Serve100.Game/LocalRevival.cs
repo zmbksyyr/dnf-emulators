@@ -198,7 +198,7 @@ public sealed class LocalRevivalExecutor(ILocalAssetsStore store,ICommandExecuto
             catch(InvalidDataException ex){return Result(LocalRevivalStatus.Rejected,ex.Message);}
             return Result(LocalRevivalStatus.Ignored,"Late player death after committed settlement");
         }
-        if((run.Definition?.Id==LocalWisdomRules.Dungeon||LocalRubyCurse.Supported(run.Definition?.Id??0)
+        if((LocalWisdomRules.Supported(run.Definition?.Id)||LocalRubyCurse.Supported(run.Definition?.Id??0)
                 ||run.Gate==LocalSirocoChallenge.Gate)
             &&run.DungeonCleared&&command is LocalPlayerDeathCommand wisdomDeath)
         {

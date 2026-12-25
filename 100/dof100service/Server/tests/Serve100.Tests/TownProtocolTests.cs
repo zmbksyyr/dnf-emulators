@@ -58,6 +58,13 @@ internal static class TownProtocolTests
                 Check.Throws<ProtocolException>(()=>LocalEntryPackets.ReadTownChangeRequest(body));
             }
         }
+        // 2026-12-26 本机实录：比拉谢尔号码头出口的 24 字节补零正文，必须裁回 21 字节而不是断线。
+        byte[] dock=Convert.FromHexString("FEFFFFFFFE00000000054C00000000000000000000000000");
+        var cut=Serve100.Protocol.Native.NativeGameCodec.LengthCandidates(PacketCodec.EncodeGame(PacketDirection.ClientToServer,1,36,34950,dock))
+            .Select(raw=>PacketCodec.Decode(raw,TransportKind.Game,PacketDirection.ClientToServer).Body).First(body=>body.Length==21);
+        var exit=LocalEntryPackets.ReadTownChangeRequest(cut);
+        Check.Equal(uint.MaxValue-1,exit.Town);Check.Equal((byte)254,exit.Area);Check.Equal(76u,exit.PreviousTown);Check.Equal((byte)0,exit.PreviousArea);
+        Check.Bytes(Convert.FromHexString("000000FEFFFFFFFE"),LocalEntryPackets.TownChangeRejected(exit.Town,exit.Area));
         // Unknown bytes are preserved, never guessed or normalized. The DTO
         // owns its copy after the receive frame/buffer is reused.
         byte[] changed=(byte[])SourceTownChange.Clone();new byte[]{1,2,3,4,5,255}.CopyTo(changed,15);

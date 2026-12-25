@@ -6,8 +6,12 @@ public sealed record LocalInventoryDiscardLine(uint Action,ushort Slot,uint Temp
 public sealed record LocalInventoryDiscardCommand(ushort Seq,uint List,uint Context,byte State,
     ImmutableArray<LocalInventoryDiscardLine> Rows) : LocalCommerceCommand(Seq);
 public sealed record LocalInventoryDiscardDefinition(uint Template,string ResourceHash);
-public interface ILocalInventoryDiscardCatalog
-{LocalInventoryDiscardDefinition? GetDiscard(uint template);}
+public interface ILocalInventoryDiscardCatalog : ILocalItemTemplates
+{
+    LocalInventoryDiscardDefinition? GetDiscard(uint template);
+    (LocalItemTemplate? Template,LocalInventoryDiscardDefinition? Permission) ResolveDiscard(LocalItemTemplate saved)
+        =>(Get(saved.TemplateId),GetDiscard(saved.TemplateId));
+}
 
 public static class LocalInventoryDiscardRules
 {
@@ -22,16 +26,29 @@ public static class LocalInventoryDiscardRules
         var debits=ImmutableArray.CreateBuilder<LocalAssetDebit>();
         foreach(var line in request.Rows)
         {
+            InvalidDataException Reject(string reason)
+            {
+                var failure=new InvalidDataException(reason);
+                failure.Data[nameof(LocalInventoryDiscardLine)]=line;
+                return failure;
+            }
             var row=LocalItemRules.All(before).SingleOrDefault(r=>r.Location==0 && r.Slot==line.Slot)
-                ??throw new InvalidDataException("Inventory discard source is absent");
+                ??throw Reject("Inventory discard source is absent");
             if(row.Template.TemplateId!=line.Template || line.Count>row.Count || row.Template.Kind!=LocalItemKind.Stackable && line.Count!=1
-                || !LocalItemQuickSlots.OpenInventory(row,before)
-                || row.Template.FateCollection || row.Template.AccountCommonInventory
-                || !row.Detail.IsEmpty
-                || templates.Get(line.Template) is not {} current || !LocalItemRules.SameBoxSourceTemplate(row.Template,current)
-                || catalog.GetDiscard(line.Template) is not {} definition || definition.Template!=line.Template
-                || definition.ResourceHash!=row.Template.ResourceHash)
-                throw new InvalidDataException("Inventory discard source template, quantity or resource permission changed");
+                || !LocalItemQuickSlots.OpenInventory(row,before))
+                throw Reject("Inventory discard source changed");
+            if(row.Template.FateCollection || row.Template.AccountCommonInventory || row.Template.PetConsumable
+                || LocalMedalInventory.Dedicated(row.Template) || !row.Detail.IsEmpty)
+                throw Reject("Inventory discard protected category");
+            if(row.Attributes.Locked)throw Reject("Inventory discard locked");
+            if(row.Attributes.ExpiresAt is {} end && end<=DateTimeOffset.UtcNow.ToUnixTimeSeconds())
+                throw Reject("Inventory discard expired");
+            // Resolve only the verified server-side instance, never an arbitrary client ID.
+            var (current,definition)=catalog.ResolveDiscard(row.Template);
+            if(current is null)throw Reject("Inventory discard resource unavailable");
+            if(!LocalItemRules.SameBoxSourceTemplate(row.Template,current))throw Reject("Inventory discard template changed");
+            if(definition is null || definition.Template!=line.Template || definition.ResourceHash!=row.Template.ResourceHash)
+                throw Reject("Inventory discard not permitted");
             debits.Add(new(row.InstanceId,line.Count,row));
         }
         // Existing primitive rechecks exact UID, frozen fields, quantity and lock.

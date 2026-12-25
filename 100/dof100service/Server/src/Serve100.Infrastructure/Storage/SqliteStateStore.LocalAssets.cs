@@ -220,6 +220,25 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
         =>await PrepareGameplayChangeCore(expected,before,plan.Character,plan.Assets,null,token,cargoStageGift:plan);
     public async ValueTask<IPreparedLocalAssetsWrite> PrepareQualityBoxAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,LocalQualityBoxPlan plan,CancellationToken token)
         =>await PrepareGameplayChangeCore(expected,before,plan.Character,plan.Assets,null,token,qualityBox:plan);
+    public async ValueTask<IPreparedLocalAssetsWrite> PrepareAutumnTitleUpgradeAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,
+        LocalAutumnTitleUpgradePlan plan,ILocalItemTemplates templates,CancellationToken token)
+        =>await PrepareGameplayChangeCore(expected,before,expected.Selected!,plan.Assets,null,token,
+            autumnTitle:plan,autumnTemplates:templates);
+    private static LocalItemAsset VerifyAutumnTitle(LocalAccountSnapshot account,LocalAssetsSnapshot before,
+        LocalAutumnTitleUpgradePlan plan,ILocalItemTemplates templates)
+    {
+        LocalEquipmentCraftRules.RequireTown(account);
+        var original=before.Items.SingleOrDefault(i=>i.Location==0&&i.Slot==plan.Title.Slot)
+            ??throw new InvalidDataException("Title upgrade source is absent");
+        var expected=LocalAutumnTitleUpgrade.Plan(account,before,plan.CubeSlot,original.Slot,templates);
+        if(original.InstanceId!=plan.Title.InstanceId || expected.CubeSlot!=plan.CubeSlot || expected.Remaining!=plan.Remaining
+            || !LocalItemRules.Same(expected.Title,plan.Title) || !LocalItemRules.SameAssets(expected.Assets,plan.Assets)
+            || expected.Assets.Owner!=plan.Assets.Owner || expected.Assets.Epoch!=plan.Assets.Epoch
+            || expected.Assets.CharacterId!=plan.Assets.CharacterId || expected.Assets.Revision!=plan.Assets.Revision
+            || expected.Assets.LastMove!=plan.Assets.LastMove)
+            throw new InvalidDataException("Title upgrade differs from its verified item and payment");
+        return original;
+    }
     public async ValueTask<IPreparedLocalAssetsWrite> PrepareAvatarAbilityChangeAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,LocalAvatarAbilityChangePlan plan,CancellationToken token)
         =>await PrepareGameplayChangeCore(expected,before,plan.Character,plan.Assets,null,token,avatarAbility:plan);
     public async ValueTask<IPreparedLocalAssetsWrite> PrepareSkillStyleCartAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,
@@ -287,7 +306,10 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
         LocalMiningState? mining=null,LocalDungeonState? sirocoReturn=null,LocalWeiyangChange? weiyangChange=null,
         LocalTalismanChange? talismanChange=null,Guid expertEnchanted=default,
         LocalEquipmentDisassemblyPlan? disassembly=null,LocalWiseDnfLifePlan? wise=null,LocalFissureWatcherPlan? fissure=null,
-        LocalWeeklyMissionPlan? weekly=null,LocalPrivilegePlan? privilege=null,ILocalItemTemplates? privilegeTemplates=null)
+        LocalWeeklyMissionPlan? weekly=null,LocalPrivilegePlan? privilege=null,ILocalItemTemplates? privilegeTemplates=null,
+        LocalCollectBoxPlan? collectBox=null,LocalAutumnTitleUpgradePlan? autumnTitle=null,ILocalItemTemplates? autumnTemplates=null,
+        LocalGiftMailCommand? cdkMail=null,
+        Action<NativeSaveExport.Database>? onWrite=null,IReadOnlyList<LocalMail>? inbox=null)
     {
         LocalAssetsRules.Validate(before,expected);
         if(disassembly is not null)LocalEquipmentDisassemblyRules.ValidatePlan(expected,before,disassembly);
@@ -390,6 +412,13 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
         if(containerCoupon is not null)verifiedAssets=LocalContainerCouponRules.RestoreCapacity(before,verifiedAssets);
         if(cargoStageGift is not null)verifiedAssets=verifiedAssets with {PersonalCargoCapacity=before.PersonalCargoCapacity};
         if(qualityBox is not null)verifiedAssets=LocalQualityBoxRules.RestoreTarget(before,verifiedAssets,qualityBox);
+        if(autumnTitle is not null)
+        {
+            // Only this title's verified replacement is exempt from the normal
+            // immutable-equipment check. Keep the cube debit and receipt visible.
+            var source=VerifyAutumnTitle(expected,before,autumnTitle,autumnTemplates!);
+            verifiedAssets=verifiedAssets with {Items=verifiedAssets.Items.Select(i=>i.InstanceId==source.InstanceId?source:i).ToImmutableArray()};
+        }
         if(durability is not null)verifiedAssets=LocalEquipmentDurabilityRules.RestoreTarget(before,verifiedAssets,durability);
         if(accountCargoGold is not null)verifiedAssets=verifiedAssets with {AccountCargoGold=before.AccountCargoGold};
         if(accountCargoOpen is not null)verifiedAssets=verifiedAssets with {AccountCargoCapacity=before.AccountCargoCapacity};
@@ -412,7 +441,7 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
         if(equipmentEmblem is not null)socketedItems=LocalEquipmentEmblemRules.SocketedItems(equipmentEmblem);
         if(equipmentSocket is not null)socketedItems=(socketedItems??ImmutableHashSet<Guid>.Empty).Union(LocalEquipmentSocketRules.SocketedItems(equipmentSocket));
         LocalAssetsRules.ValidateGameplayPlan(expected,before,verifiedCharacter,verifiedAssets,repairCatalog,craftCatalog,craftTemplates,freePurchase,freeCatalog,freeTemplates,seriaPurchase,seriaCatalog,npcPurchase,npcCatalog,
-            emblem is null?null:LocalEmblemRules.SocketedAvatars(emblem),socketedItems,contractGrant,expertEnchanted);
+            emblem is null?null:LocalEmblemRules.SocketedAvatars(emblem),socketedItems,contractGrant,expertEnchanted,inbox);
         if(craftCatalog is not null)nextCharacter=LocalTitleItemEvents.Crafted(nextCharacter,before,next,craftCatalog);
         LocalAssetCarryingRules.ValidateTransition(expected,before,next,nextCharacter);
         if(playerMail is not null)LocalPlayerMailValidation.ValidatePlan(expected,before,playerMail);
@@ -433,7 +462,7 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
         try
         {
             db=await OpenAssetsDatabase(token);
-            bool readOnly=unchanged&&adventure is null&&mining is null&&weiyangChange is null&&talismanChange is null;
+            bool readOnly=unchanged&&adventure is null&&mining is null&&weiyangChange is null&&talismanChange is null&&collectBox is null;
             transaction=readOnly?db.BeginTransaction(deferred:true):await db.BeginWriteAsync(token);
             if(!readOnly)BeginPlayersWrite(db,transaction);
             var (source,identityIndex)=await ReadLocalSnapshotIndexed(db,transaction,token);
@@ -465,7 +494,7 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
             if(repairCatalog is not null)_=LocalEquipmentRepairRules.ValidateTransition(current,actual,current.Selected!,next,repairCatalog);
             if(craftCatalog is not null)_=LocalEquipmentCraftRules.ValidateTransition(current,actual,current.Selected!,next,craftCatalog,craftTemplates);
             LocalAssetCarryingRules.ValidateTransition(current,actual,next,nextCharacter);
-            if(playerMail is not null)RevalidatePlayerMail(current,actual,playerMail);
+            if(playerMail is not null)await RevalidatePlayerMail(db,transaction,current,actual,playerMail,token);
             if(skillMaterial is not null)LocalSkillMaterialConsumeRules.ValidatePlan(current,actual,skillMaterial,skillMaterialTemplates!);
             if(communicator is not null)LocalCommunicatorRules.ValidatePlan(current,actual,communicator);
             if(automaticRepair is not null)LocalAutomaticRepairRules.ValidatePlan(current,actual,automaticRepair);
@@ -474,6 +503,7 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
             if(containerCoupon is not null)LocalContainerCouponRules.ValidatePlan(current,actual,containerCoupon);
             if(cargoStageGift is not null)LocalCargoStageGiftRules.ValidatePlan(current,actual,cargoStageGift);
             if(qualityBox is not null)LocalQualityBoxRules.ValidatePlan(current,actual,qualityBox);
+            if(autumnTitle is not null)VerifyAutumnTitle(current,actual,autumnTitle,autumnTemplates!);
             if(teleport is not null)LocalTeleportRules.Validate(current,actual,teleport);
             if(avatarAbility is not null)LocalAvatarAbilityChangeRules.ValidatePlan(current,actual,avatarAbility);
             if(durability is not null)LocalEquipmentDurabilityRules.ValidatePlan(current,actual,durability);
@@ -523,6 +553,7 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
             if(mining is not null)SaveMining(db,transaction,current,mining);
             if(weiyangChange is not null)WriteWeiyangRows(db,transaction,current,weiyangChange);
             if(talismanChange is not null)WriteTalismanRows(db,transaction,current,talismanChange);
+            if(collectBox is not null)SaveCollectBox(db,transaction,current,collectBox);
             if(!compassImport.IsDefaultOrEmpty)InsertCompasses(db,transaction,current,compassImport);
             if(weiyang is not null)
             {
@@ -532,7 +563,7 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
             if(unchanged)
             {
                 token.ThrowIfCancellationRequested();
-                if(adventure is not null||mining is not null||weiyangChange is not null||talismanChange is not null)FlushPlayers(db,transaction,token);
+                if(adventure is not null||mining is not null||weiyangChange is not null||talismanChange is not null||collectBox is not null)FlushPlayers(db,transaction,token);
                 return new AssetsWrite(db,transaction,expected,before);
             }
             if(webTarget is not null)identityIndex=await ReadAccountAssetIdentities(db,transaction,current,token);
@@ -587,6 +618,7 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
             if(reserved.Any(x=>x.InstanceId==Guid.Empty)||reserved.Select(x=>x.InstanceId).Distinct().Count()!=reserved.Length
                 || reserved.Any(x=>LocalItemRules.All(materialized).Any(y=>y.InstanceId==x.InstanceId)))
                 throw new InvalidDataException("Reserved assets duplicate an inventory identity");
+            if(cdkMail is not null)GmOperationsStore.CommitCdk(db,transaction,cdkMail);
             SaveReceiptJson(db,transaction,character.Id,materialized.Receipts,receiptBefore,token);
             using(var update=db.StoreCommand())
             {
@@ -628,7 +660,9 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
                 update.Parameters.AddWithValue("$epoch",source.Epoch);update.Parameters.AddWithValue("$phase",(int)source.Phase);
                 if(await update.ExecuteNonQueryAsync(token)!=1)throw new LocalEntryLeaseException();
             }
-            if(mailRecipient is not null)
+            if(mailRecipient is not null&&playerMail!.ExternalRecipient is not null)
+                QueuePlayerMail(db,transaction,mailRecipient,playerMail.MailId);
+            else if(mailRecipient is not null)
                 await SavePlayerMailRecipient(db,transaction,expected,playerMail!.Recipient.Revision,mailRecipient,token);
             if(shared)
             {
@@ -659,6 +693,8 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
             await SaveAssetRows(db,transaction,before,materialized,token);
             await SavePremium(db,transaction,before,materialized,token);
             await AppendFateExchange(db,transaction,before,next,materialized,token);
+            onWrite?.Invoke(new(db,transaction,db is NativeStorageSql.PlayersConnection));
+            if(inbox is not null)CompleteInbox(new(db,transaction),character.Id,inbox);
             if(itemProtection is not null)SaveItemProtection(db,transaction,current,actual,itemProtection);
             // Kills are the most frequent write. The full state was checked above under the writer lock, every row update
             // reports its count, and the next save compares the durable rows again before it changes anything.

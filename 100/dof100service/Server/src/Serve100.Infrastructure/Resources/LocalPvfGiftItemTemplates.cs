@@ -114,7 +114,7 @@ public static class LocalPvfGiftItemTemplates
                 && !(monsterSource&&field.Name=="maintain socket stat")
                 && !(!equipment&&(shopProductSource||shopPaymentSource)&&field.Name=="maintain socket stat"
                     &&field.Value.Length==0&&stackableType is "`[recipe]` 1" or "`[etc]` 0" or "`[etc]` 1")
-                && !(shopProductSource&&!equipment&&field.Name=="packagable"&&field.Value=="0"&&stackableType=="`[flag gem]` 0")
+                && !(!equipment&&field.Name=="packagable"&&field.Value=="0"&&stackableType=="`[flag gem]` 0"&&LocalMedalInventory.GemId(id))
                 && !(shopProductSource&&!equipment&&field.Name=="action expiration info"
                     &&script.Section("action type").Length>0&&(field.Value=="`[unlimit]`"
                         ||field.Value.StartsWith("`[date]` ",StringComparison.Ordinal)&&Expiration(field.Value[9..])!=null))
@@ -220,7 +220,7 @@ public static class LocalPvfGiftItemTemplates
                 // Acquire the intact source in65..120; do not run its use effect.
                 "recipe" when match.Groups[2].Value=="1"||monsterTemplateSource&&match.Groups[2].Value=="0"||ordinaryBag=>"waste",
                 "throw" when throwable||shopProductSource&&match.Groups[2].Value=="0"=>"waste",
-                "flag gem" when shopProductSource&&match.Groups[2].Value=="0"=>"waste",
+                "flag gem" when match.Groups[2].Value=="0"&&LocalMedalInventory.GemId(id)=>"flag gem",
                 "legacy" when shopProductSource&&match.Groups[2].Value=="0"
                     &&script.Section("action type").StartsWith("`[rune random box]` ",StringComparison.Ordinal)=>"waste",
                 "unlimited waste" when shopProductSource&&match.Groups[2].Value=="0"=>"waste",

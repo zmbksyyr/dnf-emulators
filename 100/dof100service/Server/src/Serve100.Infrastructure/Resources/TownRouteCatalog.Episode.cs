@@ -20,7 +20,7 @@ internal sealed partial class TownRouteCatalog
             && (area.Permission with {Except=[]}).Allows(character.Level,character)
             && EffectiveMaps(snapshot,area,character).All(path=>snapshot.Maps.ContainsKey(path));
     }
-    private enum NpcWarpKind { EpisodeEntry,EpisodeReturn,MiangToObservatory }
+    private enum NpcWarpKind { EpisodeEntry,EpisodeReturn,MiangToObservatory,NormalRaid }
     private sealed record NpcWarp(AreaKey Source,AreaKey Target,TownNpcPlacements.Placement SourceNpc,
         TownNpcPlacements.Placement TargetNpc,LocalTownPoint Destination,NpcWarpKind Kind);
     private static ImmutableArray<NpcWarp> ReadEpisodeNpcWarps(IReadOnlyDictionary<AreaKey,Area> areas,
@@ -85,12 +85,19 @@ internal sealed partial class TownRouteCatalog
                 TargetNpc:{Id:100000257,X:524,Y:208}}
             && warp.Source==new AreaKey(22,4) && warp.Destination==new LocalTownPoint(75,0,524,238,5)
             && to==new LocalTownPoint(75,0,524,148,5);
-        if(warp is null || to!=warp.Destination && !nativeReturn && !ericaEntry || from.Direction>7 || from.X>short.MaxValue || from.Y>short.MaxValue
+        if(warp is null || (to!=warp.Destination && !nativeReturn && !ericaEntry && !IsNormalRaidReturn(warp,to))
+            || from.Direction>7 || from.X>short.MaxValue || from.Y>short.MaxValue
             || character.Town!=from.Town || character.Area!=from.Area
             || !Position(snapshot,warp.Target,character.Level,to.X,to.Y,character))return false;
         bool Cleared(ushort id)=>character.Gameplay.Quests.Cleared.GetValueOrDefault(id)>0;
         bool Started(ushort id)=>Cleared(id) || character.Gameplay.Quests.Active.ContainsKey(id);
-        if(warp.Kind==NpcWarpKind.MiangToObservatory)
+        if(warp.Kind==NpcWarpKind.NormalRaid)
+        {
+            // 天界支援兵由 8681 完成后显示。亚瑟的前置取自 118/0 的 need quest or。
+            if(!Position(snapshot,warp.Source,character.Level,from.X,from.Y,character)
+                ||warp.SourceNpc.Id==400000040&&!Cleared(8681))return false;
+        }
+        else if(warp.Kind==NpcWarpKind.MiangToObservatory)
         {
             if(!Position(snapshot,warp.Source,character.Level,from.X,from.Y,character)
                 || !Road(snapshot,warp.Source,warp.Target,character.Level,character))return false;

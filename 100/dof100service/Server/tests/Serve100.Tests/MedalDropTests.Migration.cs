@@ -15,6 +15,82 @@ internal static partial class MedalDropTests
         using var c=db.CreateCommand();c.CommandText="SELECT rowid,instance_id,template_json,count,location,slot,attributes_json,hex(raw119),hex(detail) FROM local_item_assets ORDER BY rowid";
         using var r=c.ExecuteReader();var rows=new List<object[]>();while(r.Read()){var row=new object[r.FieldCount];r.GetValues(row);rows.Add(row);}return JsonSerializer.Serialize(rows);
     }
+    private static async Task GemMigration()
+    {
+        // Seed an isolated players file and give it the previous release's exact
+        // catalog and frozen GM template. Retain a non-gem in the same numeric range.
+        var source=await LocalGmGameTests.New("legacy-gems");
+        LocalItemAsset Stack(uint id,ushort slot)=>new(Guid.Empty,
+            new(id,LocalItemKind.Stackable,65,120,ushort.MaxValue,1000,0,1,ushort.MaxValue,new('B',64)),
+            7,0,slot,new(0,0),[..new byte[119]],[]);
+        await source.Save(source.Account.Selected!,source.Assets with {Items=[Stack(90003,3),Stack(90010,66),Stack(90004,67)]});
+        var uid=source.Assets.Items.Single(i=>i.Slot==3).InstanceId.ToString("N");
+        string path=Path.Combine(Program.Work,"gem-migration-"+Guid.NewGuid().ToString("N"),"players.sqlite3");
+        await SqliteStateStore.CreatePlayersAsync(path,source.Path,null,default);
+        SqliteConnection Open()
+        {
+            var db=new SqliteConnection(new SqliteConnectionStringBuilder{DataSource=path,Pooling=false,ForeignKeys=true}.ToString());
+            db.Open();return db;
+        }
+        static object? Value(SqliteConnection db,string text){using var command=db.CreateCommand();command.CommandText=text;return command.ExecuteScalar();}
+        const string version="SELECT version FROM s9a1_next_schema_modules WHERE module='local-entry'";
+        const string definition="SELECT sql FROM sqlite_schema WHERE name='s9a1_local_item_assets'";
+        string ddl;
+        using(var old=new SqliteConnection("Data Source=:memory:;Pooling=False"))
+        using(var db=Open())
+        {
+            old.Open();
+            using(var tx=old.BeginTransaction())
+            {
+                foreach(var step in SqliteSchemaMigrations.Migrations(NextSchemaModule.LocalEntry).Take(39))
+                    await step.Apply(old,tx,default);
+                tx.Commit();
+            }
+            using var read=old.CreateCommand();read.CommandText="SELECT sql FROM sqlite_schema WHERE name='local_item_assets'";
+            ddl=NativeStorageSql.Rewrite((string)read.ExecuteScalar()!);
+            using var update=db.CreateCommand();
+            update.CommandText="""
+                UPDATE s9a1_local_item_assets SET template_json=json_set(template_json,'$.PvfGiftItem',json('true'));
+                INSERT INTO native_item_protection(character_id,list,slot,template,instance,state,unlock_at,sort_lock)
+                SELECT character_id,list,slot,template,'gem-3',1,0,0 FROM native_item WHERE list=0 AND slot=3;
+                UPDATE s9a1_next_schema_modules SET version=39 WHERE module='local-entry';
+                PRAGMA writable_schema=ON;
+                UPDATE sqlite_schema SET sql=$ddl WHERE name='s9a1_local_item_assets';
+                PRAGMA writable_schema=RESET;
+                """;
+            update.Parameters.AddWithValue("$ddl",ddl);update.ExecuteNonQuery();
+            Sql(db,"""
+                CREATE TRIGGER stop_gem_move AFTER UPDATE OF location ON s9a1_local_item_assets
+                WHEN NEW.location=38 AND NEW.slot=57 BEGIN SELECT RAISE(ABORT,'second gem'); END;
+                """);
+        }
+        // Fail after the first move; the catalog, local rows, native lock and version
+        // must still describe the old file before we retry it.
+        await Check.ThrowsAsync<SqliteException>(()=>SqliteStateStore.OpenPlayers(path,Path.GetDirectoryName(path)!).InitializeLocalEntryAsync(default));
+        using(var db=Open())
+        {
+            Check.Equal(39L,(long)Value(db,version)!);
+            Check.Equal(ddl,(string)Value(db,definition)!);
+            Check.Equal(uid,(string)Value(db,"SELECT instance_id FROM s9a1_local_item_assets WHERE location=0 AND slot=3")!);
+            Check.Equal(1L,(long)Value(db,"SELECT count(*) FROM native_item_protection WHERE list=0 AND slot=3 AND state=1")!);
+            Sql(db,"DROP TRIGGER stop_gem_move");
+        }
+        for(int run=0;run<2;run++)
+        {
+            await SqliteStateStore.OpenPlayers(path,Path.GetDirectoryName(path)!).InitializeLocalEntryAsync(default);
+            using var db=Open();
+            object? Scalar(string text)=>Value(db,text);
+            Check.Equal((long)SqliteSchemaMigrations.Migrations(NextSchemaModule.LocalEntry).Count,(long)Scalar(version)!);
+            Check.Equal("ok",(string)Scalar("PRAGMA quick_check")!);
+            Check.Equal(uid,(string)Scalar("SELECT instance_id FROM s9a1_local_item_assets WHERE location=38 AND slot=56 AND count=7")!);
+            Check.Equal(2L,(long)Scalar("SELECT count(*) FROM native_item WHERE list=38 AND slot IN (56,57) AND data=7")!);
+            Check.Equal(1L,(long)Scalar("SELECT count(*) FROM native_item_protection WHERE list=38 AND slot=56 AND state=1")!);
+            Check.Equal(90004L,(long)Scalar("SELECT template FROM native_item WHERE list=0 AND slot=67")!);
+            Check.Equal(0L,(long)Scalar("SELECT count(*) FROM s9a1_pending")!);
+            Check.Throws<SqliteException>(()=>Sql(db,"UPDATE s9a1_local_item_assets SET slot=55 WHERE location=38 AND slot=56"));
+            Check.Throws<SqliteException>(()=>Sql(db,"UPDATE s9a1_local_item_assets SET location=38,slot=58 WHERE location=0 AND slot=67"));
+        }
+    }
     private static async Task Migration()
     {
         foreach(string mode in new[]{"success","failure","foreignkey","metadata","trigger"})

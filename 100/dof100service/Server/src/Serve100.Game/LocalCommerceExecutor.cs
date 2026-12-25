@@ -71,6 +71,7 @@ public sealed record LocalCommerceOutcome(LocalCommerceStatus Result,LocalAccoun
     public bool RefreshNameTag { get; init; }
     public bool PremiumChanged { get; init; }
     public uint OpenedBoxTemplate { get; init; }
+    public LocalInventoryDiscardLine? FailedDiscard { get; init; }
     // Retain the committed debit shape on replay. Additional material costs require full projection.
     public ushort? SingleGiftSourceSlot { get; init; }
     public ImmutableDictionary<uint,byte> GiftRewardAttachTypes { get; init; }=ImmutableDictionary<uint,byte>.Empty;
@@ -451,8 +452,10 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                     if(next.Cera==before.Cera&&!LocalItemRules.SameCashPurchases(before,next))
                         freePurchase=new(cashLines,purchaseTime);
                     // 点券消费按实际扣除额 1% 返还积分，与扣点券同一事务提交（成品服 15900→+159）。
+                    // 公会红包在 (r)cerashop.etc 的 [specific product mileage] 里写明返还 0。
+                    long hongbao=cashOffers.Where(offer=>LocalGuildHongbaoRules.IsItem(offer.TemplateId)).Sum(offer=>(long)offer.Cera);
                     if(premiumPurchase is null&&skillStylePurchase is null&&freePurchase is null&&next.Cera<before.Cera)
-                        next=next with {Mileage=checked(before.Mileage+LocalMileageRules.Earn(before.Cera-next.Cera))};
+                        next=next with {Mileage=checked(before.Mileage+LocalMileageRules.Earn(before.Cera-next.Cera-hongbao))};
                     status=LocalCommerceStatus.CashBought;break;
                 case LocalSellCommand sale:
                     if(dungeonRoom is null&&sale.Shortcut==Guid.Empty)catalog.RequireSale(character,sale.Npc,sale.Shop);
@@ -463,7 +466,7 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                         if(line.List!=0 || line.Count==0)throw new InvalidDataException("Sale requires ordinary inventory");
                         var row=LocalItemRules.All(before).SingleOrDefault(a=>a.Location==0 && a.Slot==line.Slot)??throw new InvalidDataException("Sale source is absent");
                         if(line.Count>row.Count || row.Template.Kind!=LocalItemKind.Stackable && line.Count!=1)throw new InvalidDataException("Sale amount exceeds source quantity");
-                        credit=checked(credit+(long)catalog.SalePrice(row.Template.TemplateId)*line.Count);debits.Add(new(row.InstanceId,line.Count,row));
+                        credit=checked(credit+(long)catalog.SalePrice(row.Template.TemplateId,character.Id)*line.Count);debits.Add(new(row.InstanceId,line.Count,row));
                     }
                     next=LocalAssetMutations.PlanChange(account,before,debits.ToImmutable(),[],new(Gold:credit));status=LocalCommerceStatus.Sold;break;
                 case LocalDisassembleCommand dis:
@@ -519,6 +522,8 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
             commerce is LocalCashBuyCommand?(ushort)20:ex.Code);}
         catch(InvalidDataException ex)
         {
+            if(commerce is LocalInventoryDiscardCommand && ex.Data[nameof(LocalInventoryDiscardLine)] is LocalInventoryDiscardLine failed)
+                return new("LocalCommerce",new LocalCommerceOutcome(LocalCommerceStatus.Rejected,account,published,Reason:ex.Message){FailedDiscard=failed});
             bool capacity=ex.Message.Contains("full",StringComparison.OrdinalIgnoreCase) || ex.Data.Contains(nameof(LocalAssetLimitKind));
             ushort error=ex.Data["CashError"] is ushort cashError?cashError:(ushort)(commerce switch {LocalEquipmentRepairCommand=>0,LocalDisassembleCommand when !capacity=>0,LocalCashPackageOpenCommand when capacity=>22,LocalCashBuyCommand when capacity=>4,LocalCashBuyCommand=>20,_=>4});
             // Native BUY21 error 4 specifically means the destination is full.

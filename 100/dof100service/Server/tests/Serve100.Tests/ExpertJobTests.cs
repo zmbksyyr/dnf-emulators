@@ -86,7 +86,7 @@ internal static class ExpertJobTests
         var craft=new LocalEquipmentCraftCatalog(resources);craft.Prepare([]);
         var quests=new LocalQuestCatalog(resources);quests.Prepare(LocalExpertJobRules.Routes.SelectMany(x=>x.Quests));
         LocalItemTemplate Template(uint id){items.PrepareGm(id);return items.GetGm(id)??throw new InvalidOperationException("Missing template "+id);}
-        const uint sword=401040091,epic=100050921;
+        const uint sword=401040091,epic=100050921,mythic=100090536;
         var enchanter=catalog.Table(1);
         craft.PrepareUse(sword,enchanter.CardBeads.First().Value);
         string type=craft.FindEquipment(sword)!.EquipmentType;
@@ -114,9 +114,14 @@ internal static class ExpertJobTests
             {Phase=LocalEntryPhase.TownReady,Selected=account.Characters.Single()},false,default))
         {select.Commit();account=select.Proposed;}
         var before=await store.ReadAssetsAsync(account,default);
+        var amplified=LocalGiftBoxRules.Grant(Template(epic),1,DateTimeOffset.UtcNow,1005);
+        amplified=amplified with {Attributes=amplified.Attributes with {Reinforcement=12,InitialAmplification=true,AmplificationType=1,AmplificationValue=126},
+            Raw119=amplified.Raw119.SetItem(10,12).SetItem(19,1).SetItem(20,126)};
         var grants=supplies.Select(x=>new LocalAssetGrant(Template(x.Key),x.Value,new(0,0)))
             .Concat(Enumerable.Range(1,4).Select(i=>LocalGiftBoxRules.Grant(Template(sword),1,DateTimeOffset.UtcNow,(uint)(1000+i))))
-            .Append(LocalGiftBoxRules.Grant(Template(epic),1,DateTimeOffset.UtcNow,1005)).ToImmutableArray();
+            .Append(amplified)
+            .Concat(Enumerable.Range(1,7).Select(i=>LocalGiftBoxRules.Grant(Template(epic),1,DateTimeOffset.UtcNow,(uint)(1005+i))))
+            .Append(LocalGiftBoxRules.Grant(Template(mythic),1,DateTimeOffset.UtcNow,1013)).ToImmutableArray();
         var next=LocalAssetMutations.PlanChange(account,before,[],grants,new(Gold:5_000_000));
         var selected=account.Selected!;
         using(var save=await store.PrepareGameplayChangeAsync(account,before,selected with {Level=100,
@@ -233,9 +238,14 @@ internal static class ExpertJobTests
         await Run(235,new PacketWriter().U16(1).U8(0).U8(1).U16(spare).Bytes());
         Check.True(LocalItemRules.All(Assets()).All(x=>x.Location!=0||x.Slot!=spare)&&State().Endurance==299);
         // 外网实报：分解师用自己的分解机分解史诗只出无色。史诗必出史诗灵魂，与 NPC 分解一致。
-        long cubes=Count(3037),souls=Count(10158124);
-        await Run(235,new PacketWriter().U16(1).U8(0).U8(1).U16(Slot(epic)).Bytes());
-        Check.True(Count(3037)>cubes&&Count(10158124)==souls+1,$"Epic souls {Count(10158124)}");
+        long cubes=Count(3037),souls=Count(10158124),lights=Count(490023249);
+        var batch=LocalItemRules.All(Assets()).Where(x=>x.Location==0&&x.Template.TemplateId is epic or mythic).ToArray();
+        Check.True(batch.Length==9&&batch.Any(x=>x.Attributes is {Reinforcement:12,AmplificationValue:126}));
+        var request=new PacketWriter().U16(1).U8(0).U8(9);
+        foreach(var row in batch)request.U16(row.Slot);
+        await Run(235,request.Bytes());
+        Check.True(Count(3037)>cubes&&Count(10158124)>=souls+8&&Count(490023249)>lights&&State().Endurance==290);
+        Check.True(!LocalItemRules.All(Assets()).Any(x=>batch.Any(gear=>gear.InstanceId==x.InstanceId)));
         Check.Equal("Ordinary",(await Send(26,new PacketWriter().U8(0).U16(ushort.MaxValue).U32(0).U8(1).U16(target).Bytes())).Outcome);
 
         // 重新打开存档后副职业仍在，外部改动通过监视表并入。

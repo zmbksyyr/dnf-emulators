@@ -568,8 +568,11 @@ internal static class NativePaddedRequestTests
         var off=NativeEventListTemplate.WithoutEvent(projected,2520);
         foreach(var schedule in new[]{LocalBattlePassSchedule.Disabled,new LocalBattlePassSchedule(1,2),
             new LocalBattlePassSchedule(int.MaxValue-1,int.MaxValue)})
-            Check.Bytes(off,NativeFinishedModule.PushBody(push,null,schedule));
-        var live=NativeFinishedModule.PushBody(push,null,LocalBattlePassSchedule.Permanent);
+            Check.Bytes(NativeEventListTemplate.WithEvent(off,2378),NativeFinishedModule.PushBody(push,null,schedule));
+        var sent=NativeFinishedModule.PushBody(push,null,LocalBattlePassSchedule.Permanent);
+        // 公会红包页签的活动 2378 加在最前，其余行原样保留。
+        Check.Equal((ushort)20,new PacketReader(sent).U16());Check.Equal((ushort)2378,new PacketReader(sent.AsSpan(2)).U16());
+        var live=NativeEventListTemplate.WithoutEvent(sent,2378);
         Check.Bytes(off,NativeEventListTemplate.WithoutEvent(live,2520));
         Check.Equal(projected.Length,live.Length);
         var original=new PacketWriter().U32(1796508000).U32(1800568800).Bytes();

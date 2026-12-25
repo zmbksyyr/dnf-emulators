@@ -5,6 +5,29 @@ using Microsoft.Data.Sqlite;
 
 namespace Dnf100;
 
+/// <summary>查看账号和角色时不建库、不补表。新服可能还没有存档或映射。</summary>
+internal static class SaveReader
+{
+    public static SqliteConnection? Open(string path)
+    {
+        if (!File.Exists(path)) return null;
+        var db = new SqliteConnection(new SqliteConnectionStringBuilder
+        {
+            DataSource = path, Mode = SqliteOpenMode.ReadOnly, Pooling = false, DefaultTimeout = 3
+        }.ToString());
+        try { db.Open(); return db; }
+        catch { db.Dispose(); throw; }
+    }
+
+    public static bool HasTable(SqliteConnection db, string name)
+    {
+        using var c = db.CreateCommand();
+        c.CommandText = "SELECT 1 FROM sqlite_schema WHERE type='table' AND name=$name";
+        c.Parameters.AddWithValue("$name", name);
+        return c.ExecuteScalar() != null;
+    }
+}
+
 /// <summary>
 /// 直接读写服务端的账号库 Server\runtime\data\accounts.db（表结构、PBKDF2 参数与服务端 RemoteAccounts 完全一致），
 /// 所以服务端没开也能注册、改密码、删账号。删除只删账号，不删角色存档。
@@ -14,7 +37,8 @@ internal sealed partial class AccountStore(string databasePath)
     public const string LocalAccount = "local";
     const int Iterations = 100_000;
 
-    public sealed record Row(string Account, DateTimeOffset Created, DateTimeOffset? LastLogin);
+    public sealed record Row(string Account, DateTimeOffset Created, DateTimeOffset? LastLogin, long? Uid, bool Registered = true);
+    string PlayersPath => Path.Combine(Path.GetDirectoryName(Path.GetFullPath(databasePath))!, "players.sqlite3");
 
     [GeneratedRegex("^[a-z0-9_]{2,16}$")] private static partial Regex NamePattern();
 
@@ -42,16 +66,73 @@ internal sealed partial class AccountStore(string databasePath)
         return db;
     }
 
+    Dictionary<string, long> AccountIds()
+    {
+        var ids = new Dictionary<string, long>(StringComparer.Ordinal);
+        using var db = SaveReader.Open(PlayersPath);
+        if (db == null || !SaveReader.HasTable(db, "s9a1_accounts")) return ids;
+        using var c = db.CreateCommand();
+        c.CommandText = "SELECT local_key,native_id FROM s9a1_accounts WHERE foreign_only=0";
+        using var r = c.ExecuteReader();
+        while (r.Read()) ids.Add(r.GetString(0), r.GetInt64(1));
+        return ids;
+    }
+
+    /// <summary>只承认明确映射给 local 的旧存档，不根据账号数或角色名猜归属。</summary>
+    public (long Uid, int Count)? LegacySave()
+    {
+        using var db = SaveReader.Open(PlayersPath);
+        if (db == null || !SaveReader.HasTable(db, "s9a1_accounts") || !SaveReader.HasTable(db, "character")) return null;
+        using var c = db.CreateCommand();
+        c.CommandText = """
+            SELECT m.native_id, COUNT(*)
+            FROM s9a1_accounts m JOIN character c ON c.account_id=m.native_id
+            WHERE m.local_key=$local AND m.foreign_only=0
+            GROUP BY m.native_id
+            """;
+        c.Parameters.AddWithValue("$local", LocalAccount);
+        using var r = c.ExecuteReader();
+        return r.Read() ? (r.GetInt64(0), r.GetInt32(1)) : null;
+    }
+
     public List<Row> List()
     {
         var rows = new List<Row>();
-        if (!File.Exists(databasePath)) return rows;
-        using var db = Open(); using var c = db.CreateCommand();
+        using var db = SaveReader.Open(databasePath);
+        if (db == null || !SaveReader.HasTable(db, "remote_accounts")) return rows;
+        var ids = AccountIds();
+        using var c = db.CreateCommand();
         c.CommandText = "SELECT account,created,last_login FROM remote_accounts ORDER BY account";
         using var r = c.ExecuteReader();
         while (r.Read())
-            rows.Add(new Row(r.GetString(0), DateTimeOffset.FromUnixTimeSeconds(r.GetInt64(1)),
-                r.IsDBNull(2) ? null : DateTimeOffset.FromUnixTimeSeconds(r.GetInt64(2))));
+        {
+            string name = r.GetString(0);
+            rows.Add(new Row(name, DateTimeOffset.FromUnixTimeSeconds(r.GetInt64(1)),
+                r.IsDBNull(2) ? null : DateTimeOffset.FromUnixTimeSeconds(r.GetInt64(2)),
+                ids.TryGetValue(name, out long uid) ? uid : null));
+        }
+        return rows;
+    }
+
+    /// <summary>管理列表按 UID 合并登录库与全部存档。仅有存档的外来身份可看，不能靠同名登录接管。</summary>
+    public List<Row> Roster()
+    {
+        var rows = List();
+        var known = rows.Where(a => a.Uid.HasValue).Select(a => a.Uid!.Value).ToHashSet();
+        using var db = SaveReader.Open(PlayersPath);
+        if (db == null || !SaveReader.HasTable(db, "account")) return rows;
+        using var cmd = db.CreateCommand();
+        cmd.CommandText = SaveReader.HasTable(db, "s9a1_accounts") ? """
+            SELECT a.id, CASE WHEN m.foreign_only=0 THEN m.local_key ELSE a.name END
+            FROM account a LEFT JOIN s9a1_accounts m ON m.native_id=a.id ORDER BY a.id
+            """ : "SELECT id,name FROM account ORDER BY id";
+        using var r = cmd.ExecuteReader();
+        while (r.Read())
+        {
+            var id = r.GetInt64(0);
+            if (known.Add(id) && r.GetString(1) != LocalAccount)
+                rows.Add(new Row(r.GetString(1), default, null, id, false));
+        }
         return rows;
     }
 
@@ -107,7 +188,7 @@ internal sealed partial class AccountStore(string databasePath)
 /// <summary>只读角色存档 players.sqlite3。该文件不存在时回退旧库 next-local.db。</summary>
 internal sealed class CharacterStore(string databasePath)
 {
-    public sealed record Character(string Account, string Name, int Job, int Level, DateTimeOffset? Created);
+    public sealed record Character(string Account, string Name, int Job, int Level, DateTimeOffset? Created, long Id, long? Uid);
 
     static readonly string[] Jobs =
     [
@@ -124,12 +205,8 @@ internal sealed class CharacterStore(string databasePath)
         string path = databasePath;
         if (!File.Exists(path) && string.Equals(Path.GetFileName(path), "players.sqlite3", StringComparison.OrdinalIgnoreCase))
             path = Path.Combine(Path.GetDirectoryName(path)!, "next-local.db");
-        if (!File.Exists(path)) return rows;
-        using var db = new SqliteConnection(new SqliteConnectionStringBuilder
-        {
-            DataSource = path, Mode = SqliteOpenMode.ReadOnly, Pooling = false, DefaultTimeout = 3
-        }.ToString());
-        db.Open();
+        using var db = SaveReader.Open(path);
+        if (db == null) return rows;
         using var c = db.CreateCommand();
         c.CommandText = """
             SELECT name FROM sqlite_schema WHERE type='table' AND name IN
@@ -142,28 +219,26 @@ internal sealed class CharacterStore(string databasePath)
         {
             // 成品角色没有创建日期，不能把进度更新时间当作创建日期。
             bool mapped = tables.Contains("s9a1_accounts");
-            string owner = mapped ? "m.local_key" : "NULL";
+            string owner = mapped ? "COALESCE(m.local_key,a.name)" : "a.name";
             string mapping = mapped ? "LEFT JOIN s9a1_accounts m ON m.native_id=c.account_id" : "";
             c.CommandText = $"""
-                SELECT COALESCE({owner},CASE WHEN (SELECT COUNT(*) FROM account)=1 THEN $local ELSE a.name END) AS account_key,
-                       c.name,c.job,COALESCE(p.level,1),NULL
+                SELECT {owner} AS account_key,c.name,c.job,COALESCE(p.level,1),NULL,c.id,c.account_id
                 FROM character c JOIN account a ON a.id=c.account_id
                 LEFT JOIN native_progress p ON p.character_id=c.id
                 {mapping}
                 ORDER BY account_key,c.slot
                 """;
-            c.Parameters.AddWithValue("$local", AccountStore.LocalAccount);
         }
         else
         {
             string table = tables.Contains("s9a1_local_entry_characters") ? "s9a1_local_entry_characters" : "local_entry_characters";
             if (!tables.Contains(table)) return rows;
-            c.CommandText = $"SELECT account,name,job,level,created FROM {table} ORDER BY account,storage_slot";
+            c.CommandText = $"SELECT account,name,job,level,created,id,NULL FROM {table} ORDER BY account,storage_slot";
         }
         using var r = c.ExecuteReader();
         while (r.Read())
             rows.Add(new Character(r.GetString(0), r.GetString(1), r.GetInt32(2), r.GetInt32(3),
-                r.IsDBNull(4) ? null : DateTimeOffset.FromUnixTimeSeconds(r.GetInt64(4))));
+                r.IsDBNull(4) ? null : DateTimeOffset.FromUnixTimeSeconds(r.GetInt64(4)), r.GetInt64(5), r.IsDBNull(6) ? null : r.GetInt64(6)));
         return rows;
     }
 }

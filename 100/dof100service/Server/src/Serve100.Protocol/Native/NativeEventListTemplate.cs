@@ -54,6 +54,19 @@ public static class NativeEventListTemplate
         return result[..(cursor+(block-cursor%block)%block)];
     }
 
+    /// <summary>在活动行最前面加一个没有详情的活动。客户端按活动号建表，行的先后不影响判断。</summary>
+    public static byte[] WithEvent(ReadOnlySpan<byte> list,ushort id)
+    {
+        var reader=new PacketReader(list);
+        int count=reader.U16();
+        for(int i=0;i<count;i++){reader.U16();SkipFields(ref reader);}
+        reader.Raw(reader.U8()*(sizeof(ushort)+12*sizeof(uint)));
+        int end=list.Length-reader.Remaining,block=Cn115CipherDispatch.Slots[Cn115CipherDispatch.SelectAlgo(108)].BlockSize;
+        var w=new PacketWriter().U16(checked((ushort)(count+1))).U16(id).U32(0).Block([]).Block([]).U8(0).Raw(list[2..end]);
+        int length=end+15;
+        return w.Raw(new byte[(block-length%block)%block]).Bytes();
+    }
+
     private static int SkipFields(ref PacketReader reader)
     {
         reader.U32();

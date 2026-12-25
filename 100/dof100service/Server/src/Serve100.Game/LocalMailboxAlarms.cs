@@ -23,7 +23,10 @@ public static class LocalMailAlarmRules
         bool fresh=reset || previous is null || previous.Owner!=account.OwnerGuid || previous.Epoch!=account.Epoch || previous.CharacterId!=character.Id;
         bool positive=!fresh && previous!.Positive;int? count=null;
         if(page.Unread==0){if(fresh || positive)count=0;positive=false;}
-        else if(!suppressPositive && (fresh || page.UnreadIds.Except(previous!.ObservedUnread).Any())){count=page.Unread;positive=true;}
+        // 跨账号新信在入队时已向在线收件人推 N99。C96 首次合并邮件并成功显示
+        // 未读列表后，需要记住还有未读提醒待清零，但不能再弹一次正数 N99。
+        else if(suppressPositive)positive=true;
+        else if(fresh || page.UnreadIds.Except(previous!.ObservedUnread).Any()){count=page.Unread;positive=true;}
         return new(previous,new(account.OwnerGuid,account.Epoch,character.Id,page.UnreadIds,positive),character.Revision,page.UnreadStamp,count);
     }
 

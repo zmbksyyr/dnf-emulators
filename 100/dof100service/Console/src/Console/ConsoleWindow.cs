@@ -6,9 +6,9 @@ namespace Dnf100;
 /// 控制台窗口。左边选页，右边一张卡片一个黄按钮：单机、局域网、公网、账号角色、网页 GM、设置。
 /// 服务器给谁用由所在的页决定；出错时卡片变红，能自动处理的给一个「修好再开」。
 /// </summary>
-internal sealed class ConsoleWindow : Stage
+internal sealed partial class ConsoleWindow : Stage
 {
-    enum Page { First, Single, Lan, Public, Accounts, Gm, Settings, More, Background }
+    enum Page { First, Single, Lan, Public, Accounts, Gm, Cdk, Settings, More, Background }
     /// <summary>正在做的一件长事：开服或进游戏。</summary>
     sealed class Job(Page page, bool play) { public readonly Page Page = page; public readonly bool Play = play; public readonly CancellationTokenSource Stop = new(); public bool Cancelling; }
 
@@ -34,20 +34,25 @@ internal sealed class ConsoleWindow : Stage
 
     Settings S => _core.S;
 
-    public ConsoleWindow(Core core, bool updated) : base("DNF100 控制台")
+    long? _alsoUid;
+    public ConsoleWindow(Core core, bool updated, bool playDefault = false, long? alsoUid = null) : base("DNF100 控制台")
     {
         _core = core;
+        _alsoUid = alsoUid;
         _core.Ask = Ask;
-        _account = string.IsNullOrWhiteSpace(S.DefaultAccount) ? AccountStore.LocalAccount : S.DefaultAccount;
+        _account = S.DefaultAccount.Length > 0 ? S.DefaultAccount : Safe(_core.Accounts.List).FirstOrDefault()?.Account ?? "";
+        _profileSelected = _account.Length > 0;
         _client = GameRun.Client = _core.ClientDir() ?? "";
         _page = _client.Length > 0 ? Page.Single : Page.First;
         if (updated) _note = "已更新到 " + UpdateFeed.CurrentText;
         _tick.Tick += (_, _) => Tick();
         Shown += (_, _) =>
         {
+            if (!ShowInTaskbar) return; // --shots 不启动服务或修改用户设置
             _core.Emit($"控制台 {UpdateFeed.CurrentText}（{Program.Build}）打开");
             Task.Run(() => { new ConsoleUpdate(_core.P.Root).Settle(); UpdateFeed.CleanupStale(UpdateFeed.ExecutablePath); });
             if (_page == Page.First) Search();
+            else CheckUpgrade(playDefault);
             _ = CheckUpdate();
         };
         Rebuild();
@@ -67,6 +72,7 @@ internal sealed class ConsoleWindow : Stage
             case Page.Lan or Page.Public: ServerPage(_page == Page.Lan ? Mode.Lan : Mode.Public); break;
             case Page.Accounts: AccountsPage(); break;
             case Page.Gm: GmPage(); break;
+            case Page.Cdk: CdkPage(); break;
             case Page.Settings: SettingsPage(); break;
             case Page.More: MorePage(); break;
             case Page.Background: BackgroundPage(); break;
@@ -96,7 +102,7 @@ internal sealed class ConsoleWindow : Stage
         Nav("user", "单机", Page.Single, true); Nav("lan", "局域网", Page.Lan, true); Nav("globe", "公网", Page.Public, true);
         y += 20;
         Nav("users", "账号角色", Page.Accounts); Nav("web", "网页 GM", Page.Gm);
-        Item("ticket", "CDK 兑换", null, false, false, "预留");
+        Nav("ticket", "CDK 兑换", Page.Cdk);
         Nav("tune", "设置", Page.Settings);
         y = H - 20 - 92;
         Item("down", "导出诊断包", ExportDiagnostics, false, false);
@@ -127,6 +133,7 @@ internal sealed class ConsoleWindow : Stage
         SaveLimit();
         _page = page; _note = "";
         if (page == Page.Accounts) LoadAccounts();
+        if (page == Page.Cdk) RefreshCodes();
         if (page == Page.Public && _publicIp.Length == 0) FindPublicIp();
         Rebuild();
     }
@@ -170,6 +177,7 @@ internal sealed class ConsoleWindow : Stage
         S.ClientFolder = folder; S.Save();
         _client = GameRun.Client = _core.ClientDir() ?? "";
         Go(_page == Page.First ? Page.Single : _page);
+        CheckUpgrade(false);
     }
 
     void PickClient()
@@ -182,85 +190,161 @@ internal sealed class ConsoleWindow : Stage
     }
 
     // ───────── 单机 ─────────
-    bool Local => _account == AccountStore.LocalAccount;
-    string AccountName => S.DefaultAccount;
+    string _loginError = "";
+    bool _selecting, _profileSelected;
+    bool SingleProfile => _profileSelected && (_status.ServerPid == null || _status.Running?.Mode == Mode.Single);
+    void CheckUpgrade(bool playDefault)
+    {
+        try
+        {
+            if (!_core.NeedsUpgrade()) { if (playDefault) Play(); return; }
+            Start(Page.Single, false, _core.Upgrade, () => CheckUpgrade(playDefault), () =>
+            {
+                UseAccount(S.DefaultAccount);
+                _note = "旧存档已转换，可右键账号修改密码";
+                Rebuild();
+                if (playDefault) Play();
+            });
+        }
+        catch (Exception ex) { TellTrouble("无法检查旧版存档", ex); }
+    }
 
     void SinglePage()
     {
-        if (_status.Game)
-        {
-            Card("游戏运行中", "");
-            Label("当前账号", InX, CardY + 146, InW, 24, 14, Ink.Mute);
-            Label(AccountName, InX, CardY + 170, InW, 44, 28, bold: true);
-            CardMain("关闭游戏", async () => { await Work(() => Task.Run(GameRun.KillGame)); }, Look.Plain);
-            if (_status.ServerPid != null) CardSecond("停止服务器", StopServer);
-            return;
-        }
-        Card("单机", _note.Length > 0 ? _note : _status.Ready ? "服务器运行中" : "一键启动服务器并进入游戏");
-        float y = CardY + 146;
+        bool playing = _status.Game;
+        var active = _core.ActiveAccounts;
+        string sub = playing ? active.Length > 0 ? "运行中 · " + string.Join("、", active) : "已有游戏运行" :
+            _note.Length > 0 ? _note : _status.Ready ? "服务器运行中" : "登录时自动启动服务器";
+        Card("单机", sub);
+        GmLink();
+        float y = CardY + 130;
         var box = Input("account", "账号", InX, y, InW, initial: _account, tail: 40);
-        if (box.Tag == null) { box.Tag = this; box.TextChanged += (_, _) => AccountTyped(box.Text); }
-        var arrow = R(InX + InW - 52, y, 52, 58);
-        Add(arrow, (p, hover) =>
+        if (box.Tag == null)
         {
-            float cx = InX + InW - 24, cy = y + 28;
-            p.Lines(hover ? Ink.Gold : Ink.Text, 2, new PointF(cx - 6, cy - 2), new PointF(cx, cy + 4), new PointF(cx + 6, cy - 2));
-        }, () =>
+            box.Tag = this;
+            box.TextChanged += (_, _) =>
+            {
+                if (_selecting) return;
+                _profileSelected = false;
+                _account = box.Text.Trim().ToLowerInvariant();
+                _loginError = "";
+                SetValue("password", S.PasswordFor(_account));
+                Rebuild();
+            };
+        }
+        DropArrow(InX, y, InW, () =>
         {
-            var names = new[] { AccountStore.LocalAccount }.Concat(Safe(_core.Accounts.List).Select(a => a.Account)).ToList();
-            DropDown(InX, y + 60, InW, names.Take(12).Select(a => (a == AccountStore.LocalAccount ? "local（免密码）" : a, a == _account, (Action)(() => UseAccount(a)))));
+            var accounts = Safe(_core.Accounts.List);
+            if (accounts.Count == 0) { AccountDialog(null); return; }
+            DropDown(InX, y + 60, InW, accounts.OrderByDescending(a => a.Account == S.DefaultAccount)
+                .Select(a => (a.Account + (a.Account == S.DefaultAccount ? "  · 默认" : "") + (active.Contains(a.Account) ? "  · 运行中" : ""),
+                    a.Account == _account, (Action)(() => UseAccount(a.Account)))));
         });
-        if (Local) Input("nopass", "密码", InX, y + 72, InW, enabled: false, hint: "免密码");
-        else Input("password", "密码", InX, y + 72, InW, password: true, initial: S.RememberPassword ? S.Password : "");
-        if (!Local) Check("记住密码", InX, y + 144, S.RememberPassword, () => { S.RememberPassword = !S.RememberPassword; if (!S.RememberPassword) S.Password = ""; S.Save(); Rebuild(); });
-        Link("注册账号", InX + InW, y + 145, () => AccountDialog(null), right: true);
-        if (_loginError.Length > 0) Para(_loginError, InX, y + 188, InW, color: Ink.Red);
-        CardMain("进入游戏", Play);
-        if (_status.ServerPid != null) CardSecond("停止服务器", StopServer);
+        Input("password", "密码", InX, y + 72, InW, password: true, initial: S.PasswordFor(_account),
+            hint: SingleProfile ? "本机控制台自动登录" : "");
+        Check("记住密码", InX, y + 150, S.RememberPassword, () =>
+        {
+            S.RememberPassword = !S.RememberPassword;
+            if (!S.RememberPassword) S.ClearPasswords();
+            S.Save(); Rebuild();
+        });
+        Favorite(InX + 130, y + 162, _account);
+        Label(_account.Length > 0 && S.DefaultAccount == _account ? "默认" : "设默认", InX + 149, y + 150, 60, 24, 14, Ink.Mute);
+        Link("注册账号", InX + InW, y + 150, () => AccountDialog(null), right: true);
+        string? block = _core.LaunchBlock(_status, _account);
+        string hint = block ?? (playing ? "多开已开启，可用其他账号进入游戏。" : "");
+        if (_loginError.Length > 0) Para(_loginError, InX, y + 198, InW, color: Ink.Red);
+        else if (hint.Length > 0) Para(hint, InX, y + 198, InW, color: Ink.Mute);
+        CardMain("进入游戏", block == null ? Play : null);
+        if (playing)
+        {
+            Button(_status.GameCount > 1 ? "关闭全部游戏" : "关闭游戏", InX, CardY + 478, (InW - 12) / 2, 46, CloseGames);
+            Button("停止服务器", InX + (InW + 12) / 2, CardY + 478, (InW - 12) / 2, 46, _status.ServerPid == null ? null : StopServer);
+        }
+        else if (_status.ServerPid == null) CardSecond("仅启动服务器", OnlyServer);
+        else if (_status.Running is { Mode: not Mode.Single }) CardSecond("停止服务器", StopServer);
+        else
+        {
+            Button("重启服务器", InX, CardY + 478, (InW - 12) / 2, 46, OnlyServer);
+            Button("停止服务器", InX + (InW + 12) / 2, CardY + 478, (InW - 12) / 2, 46, StopServer);
+        }
     }
 
-    string _loginError = "";
-    /// <summary>手打账号：打成 local 或改掉 local 时，密码框要跟着变。</summary>
-    void AccountTyped(string text)
+    /// <summary>只开（或重启）单机服务器，不进游戏。用来开网页 GM。</summary>
+    void OnlyServer() => Start(Page.Single, false, async stop =>
     {
-        bool local = Local, wrong = _loginError.Length > 0;
-        _account = text.Trim().ToLowerInvariant();
-        _loginError = "";
-        if (_page == Page.Single && (local != Local || wrong)) Rebuild();
+        if (_status.ServerPid != null && !await _core.StopServer()) throw new OperationCanceledException();
+        stop.ThrowIfCancellationRequested();
+        await _core.StartServer(Mode.Single, stop);
+        await _core.SyncAccounts(stop);
+    }, OnlyServer);
+
+    void SetDefault(string account)
+    {
+        if (!Safe(_core.Accounts.List).Any(a => a.Account == account)) { Tell("请先选择账号", "请从列表选择已注册的账号。"); return; }
+        S.SetDefault(account);
+        if (_account == account && Value("password") is { Length: > 0 } pass && _core.Accounts.Verify(account, pass))
+            S.Remember(account, pass);
+        S.Save(); Rebuild();
     }
 
     void UseAccount(string account)
     {
-        if (account != _account || Value("account").Length == 0) SetValue("password", "");
-        if (account != S.DefaultAccount) { S.DefaultAccount = account; S.Password = ""; S.Save(); }
         _account = account; _loginError = "";
-        SetValue("account", account);
+        _profileSelected = account.Length != 0;
+        _selecting = true;
+        try { SetValue("account", account); SetValue("password", S.PasswordFor(account)); }
+        finally { _selecting = false; }
         Rebuild();
-        if (!Local) FocusInput("password");
+    }
+
+    void LaunchPicked(string account)
+    {
+        if (_busy || _job != null || account.Length == 0) return;
+        _picked = account;
+        _trouble = null;
+        Go(Page.Single);
+        // 输入框跨页面复用。即使点的是当前行，也重新填入该账号自己的登录信息。
+        UseAccount(account);
+        if (SingleProfile) Start(Page.Single, true, stop => _core.Play(account, null, stop), () => LaunchPicked(account));
+        else Play();
     }
 
     void Play()
     {
-        if (_job != null) return;
-        string password = Local ? "" : Value("password");
-        if (!Local)
+        if (_job != null || _busy) return;
+        string account = _account, password = Value("password");
+        bool profile = SingleProfile && password.Length == 0;
+        _loginError = account.Length == 0 ? "请选择或输入账号" : _core.LaunchBlock(_status, account) ?? "";
+        if (_loginError.Length == 0 && !profile)
+            _loginError = password.Length == 0 ? "请输入密码" : !_core.Accounts.Verify(account, password) ? "账号或密码错误" : "";
+        if (_loginError.Length > 0) { Rebuild(); FocusInput(account.Length == 0 ? "account" : "password"); return; }
+        if (!profile) S.Remember(account, password);
+        if (S.DefaultAccount.Length == 0) S.SetDefault(account);
+        S.Save();
+        var next = _alsoUid;
+        _alsoUid = null;
+        Start(Page.Single, true, stop => _core.Play(account, profile ? null : password, stop), Play, () =>
         {
-            var known = Safe(_core.Accounts.List);
-            string error = _account.Length == 0 ? "请输入账号" : known.All(a => a.Account != _account) ? "账号不存在，请先注册" : password.Length == 0 ? "请输入密码"
-                : !_core.Accounts.Verify(_account, password) ? "密码错误" : "";
-            if (error.Length > 0) { _loginError = error; Rebuild(); FocusInput(error.StartsWith("密码") || error.EndsWith("密码") ? "password" : "account"); return; }
-            S.Password = S.RememberPassword ? password : "";
-        }
-        S.DefaultAccount = _account; S.Save();
-        string account = _account;
-        Start(Page.Single, true, stop => _core.Play(account, password, stop), Play);
+            // 联调重开双窗口：等默认账号已连接，再走账号页同一个启动入口。
+            if (next is not { } uid || !S.MultiOpen || _status.Running?.Mode != Mode.Single) return;
+            var row = Safe(_core.Accounts.List).FirstOrDefault(a => a.Uid == uid && a.Account != account);
+            if (row != null) LaunchPicked(row.Account);
+        });
+    }
+
+    async void CloseGames()
+    {
+        if (_busy || _job != null) return;
+        if (_status.GameCount > 1 && !await Ask("关闭全部游戏？", "只想关闭一个时，请在对应游戏窗口内退出。", "全部关闭")) return;
+        await Work(() => Task.Run(GameRun.KillGame));
     }
 
     /// <summary>联机开好服后自动进游戏：进度和结果都留在开服那一页。</summary>
     void AutoPlay(Page page)
     {
         string account = S.DefaultAccount, password = S.Password;
-        if (!S.AutoLaunchGame || account == AccountStore.LocalAccount || password.Length == 0 || GameRun.Running()) return;
+        if (!S.AutoLaunchGame || account.Length == 0 || password.Length == 0 || GameRun.Running()) return;
         Start(page, true, stop => _core.Play(account, password, stop), () => AutoPlay(page));
     }
 
@@ -270,6 +354,7 @@ internal sealed class ConsoleWindow : Stage
         bool lan = mode == Mode.Lan, mine = _status.Ready && _status.Running?.Mode == mode;
         string who = lan ? "朋友" : "玩家", ip = mine && _status.Running!.Address.Length > 0 ? _status.Running.Address : lan ? _core.LanAddress() : _publicIp;
         Card(mine ? "服务器运行中" : lan ? "局域网" : "公网", mine ? lan ? "局域网" : "公网" : lan ? "同一局域网内联机" : "互联网联机");
+        GmLink();
         Label("服务器 IP", InX, CardY + 146, 160, 24, 14, Ink.Mute);
         if (!lan) Link("复制端口", InX + InW, CardY + 147, () => { Copy(Core.PortsText); Tell("已复制", "请在云服务器安全组或路由器端口转发中放行：\n" + Core.PortsText.Replace("\r\n", "\n")); }, right: true);
         else if (!mine && Core.LocalAddresses().Count > 1) Link("更换", InX + InW, CardY + 147, () =>
@@ -280,7 +365,7 @@ internal sealed class ConsoleWindow : Stage
         {
             Label($"玩家登录器", InX, CardY + 248, 220, 28, 17, bold: true);
             Link("编辑登录器", InX + InW, CardY + 250, TextDialog, right: true);
-            Para(_note.Length > 0 ? _note : $"生成后发给{who}，放进游戏文件夹打开即可。", InX, CardY + 280, InW);
+            Para(_note.Length > 0 ? _note : $"把登录器和加密配置一起发给{who}，放在游戏目录内。", InX, CardY + 280, InW);
             CardMain("制作登录器", () => MakeLogin(mode, ip));
             CardSecond("停止服务器", StopServer);
             return;
@@ -304,7 +389,8 @@ internal sealed class ConsoleWindow : Stage
                 if (!await _core.StopServer()) throw new OperationCanceledException();
             }
             if (!await _core.AllowFirewall()) _core.Emit("Windows 防火墙放行失败，玩家连不上时请检查防火墙设置。", LogKind.Warn);
-            await _core.StartServer(mode, true, stop);
+            await _core.StartServer(mode, stop);
+            await _core.SyncAccounts(stop);
         }, () => StartServer(mode), () => AutoPlay(mode == Mode.Lan ? Page.Lan : Page.Public));
     }
 
@@ -343,7 +429,7 @@ internal sealed class ConsoleWindow : Stage
                 : S.LoginBackground is { Length: > 0 } key && key != "kuangzhan" && Pictures.Any(p => p.Key == key) ? Bytes("login." + key) : null;
             string file = _core.MakeLogin(mode, ip, picture);
             Reveal(file);
-            _note = "已生成 DNF100登录器.exe，发给玩家放进游戏文件夹即可。";
+            _note = "已生成通用 EXE 和加密配置，请将两个文件一起发送。";
         }
         catch (Exception e) { TellTrouble("制作失败", e); }
         Rebuild();
@@ -356,7 +442,7 @@ internal sealed class ConsoleWindow : Stage
         void Body()
         {
             var at = DialogFrame(560, 480, "编辑登录器");
-            Label("保存后需重新制作登录器才会生效。", at.X, at.Y - 4, 488, 24, 14, Ink.Mute);
+            Label("保存后重新制作，只需分发新的加密配置文件。", at.X, at.Y - 4, 488, 24, 14, Ink.Mute);
             Label("服务器名", at.X, at.Y + 38, 96, 58, 15); Input("t1", "", at.X + 100, at.Y + 38, 388, initial: S.ServerName);
             Label("副标题", at.X, at.Y + 110, 96, 58, 15); Input("t2", "", at.X + 100, at.Y + 110, 388, initial: S.Subtitle);
             Label("公告", at.X, at.Y + 182, 96, 58, 15); Input("t3", "", at.X + 100, at.Y + 182, 388, 112, initial: string.Join("\r\n", S.Notices), lines: true, size: 16);
@@ -455,9 +541,10 @@ internal sealed class ConsoleWindow : Stage
 
     void LoadAccounts()
     {
-        _accounts = Safe(_core.Accounts.List);
+        _accounts = Safe(_core.Accounts.Roster).OrderByDescending(a => a.Registered && a.Account == S.DefaultAccount)
+            .ThenBy(a => a.Uid ?? long.MaxValue).ThenBy(a => a.Account).ToList();
         _roles = Safe(new CharacterStore(_core.P.CharactersDb).List);
-        if (_picked != AccountStore.LocalAccount && _accounts.All(a => a.Account != _picked)) _picked = S.DefaultAccount;
+        if (_accounts.All(a => KeyOf(a) != _picked)) _picked = _accounts.Count == 0 ? "" : KeyOf(_accounts[0]);
         _accountTop = _roleTop = 0;
     }
     List<T> Safe<T>(Func<List<T>> read)
@@ -465,26 +552,81 @@ internal sealed class ConsoleWindow : Stage
         try { return read(); } catch (Exception e) { _core.Emit("读取存档失败：" + e.Message, LogKind.Warn); return []; }
     }
 
+    static string KeyOf(AccountStore.Row row) => row.Registered ? row.Account : "#" + row.Uid;
+
+    void Favorite(float cx, float cy, string name)
+    {
+        bool on = name.Length != 0 && name == S.DefaultAccount;
+        Add(R(cx - 18, cy - 18, 36, 36), (p, hover) =>
+        {
+            if (hover) p.Fill(R(cx - 17, cy - 17, 34, 34), Color.FromArgb(26, 255, 255, 255), 5);
+            p.Icon(on ? "favorite" : "star", cx - 10, cy - 10, 20, on || hover ? Ink.Gold : Ink.Mute);
+        }, () =>
+        {
+            if (on) return;
+            SetDefault(name);
+            if (_page == Page.Accounts) { _picked = name; LoadAccounts(); Rebuild(); }
+        });
+    }
+
     void AccountsPage()
     {
         PageFrame("账号角色", "注册账号", () => AccountDialog(null), Look.Main);
-        float x = PageX + 36, y = CardY + 28;
-        var names = new[] { AccountStore.LocalAccount }.Concat(_accounts.Select(a => a.Account)).ToList();
-        Table(x, y, [("账号", 18), ("", 190)], 360, names.Select(a => new[] { a == AccountStore.LocalAccount ? "local（本机）" : a, _roles.Count(r => r.Account == a) + " 个角色" }).ToList(),
-            names.IndexOf(_picked), _accountTop, t => { _accountTop = t; Rebuild(); }, i => { _picked = names[i]; _roleTop = 0; Rebuild(); });
-        var roles = _roles.Where(r => r.Account == _picked).ToList();
-        string shown = _picked == AccountStore.LocalAccount ? "local" : _picked;
-        Table(x + 404, y, [(shown + " 的角色", 18), ("职业", 300), ("等级", 540)], PageW - 72 - 404, roles.Select(r => new[] { r.Name, CharacterStore.JobName(r.Job), r.Level.ToString() }).ToList(),
+        Label($"全服 {_accounts.Count} 个账号    ·    {_roles.Count} 个角色", PageX + 174, 75, 380, 42, 15, Ink.Mute);
+        float x = PageX + 24, y = CardY + 24;
+        var active = _core.ActiveAccounts;
+        bool Available(AccountStore.Row a) => a.Registered && _job == null && _core.LaunchBlock(_status, a.Account) == null;
+        void Select(int i) { _picked = KeyOf(_accounts[i]); _roleTop = 0; Rebuild(); }
+        void Menu(int i, float mx, float my)
+        {
+            Select(i);
+            var row = _accounts[i];
+            if (!row.Registered) return;
+            string name = row.Account;
+            List<(string, bool, Action)> items = [
+                ("设为默认", S.DefaultAccount == name, () => { SetDefault(name); LoadAccounts(); Rebuild(); }),
+                ("修改账号", false, () => RenameDialog(name)),
+                ("修改密码", false, () => AccountDialog(name))];
+            if (Available(row)) items.Insert(0, ("进入游戏", false, () => LaunchPicked(name)));
+            DropDown(mx, my, 200, items);
+        }
+        var groups = _roles.ToLookup(r => r.Uid);
+        List<CharacterStore.Character> Characters(AccountStore.Row a) => a.Uid.HasValue
+            ? groups[a.Uid].ToList() : groups[null].Where(r => r.Account == a.Account).ToList();
+        var rows = _accounts.Select((a, i) => new[] { (i+1).ToString(), a.Account, a.Uid?.ToString() ?? "待分配", Characters(a).Count.ToString(), "", "" }).ToList();
+        Table(x, y, [("序号", 12), ("账号", 60), ("UID", 221), ("角色", 305), ("默认", 359), ("启动", 439)], 506, rows,
+            _accounts.FindIndex(a => KeyOf(a) == _picked), _accountTop, t => { _accountTop = t; Rebuild(); }, Select, Menu,
+            (i, at) =>
+            {
+                var row = _accounts[i];
+                if (!row.Registered) { Label("仅存档", x + 405, at, 87, 54, 14, Ink.Mute); return; }
+                Favorite(x + 374, at + 27, row.Account);
+                bool available = Available(row);
+                Add(R(x + 406, at + 10, 92, 34), (p, hover) =>
+                {
+                    var area = R(x + 406, at + 10, 92, 34);
+                    p.Fill(area, available && hover ? Ink.Gold : Color.FromArgb(112, 16, 19, 26), 4);
+                    p.Stroke(area, available ? Color.FromArgb(110, Ink.Gold) : Ink.Edge, 4);
+                    var ink = !available ? Ink.Dim : hover ? Ink.OnGold : Ink.Gold;
+                    p.Icon("play", area.X + 6, at + 20, 14, ink);
+                    p.Text("进入游戏", R(area.X + 24, at, 66, 54), 14, ink, false);
+                }, available ? () => LaunchPicked(row.Account) : null);
+            });
+        var selected = _accounts.FirstOrDefault(a => KeyOf(a) == _picked);
+        List<CharacterStore.Character> roles = selected == null ? [] : Characters(selected);
+        Table(x + 534, y, [("序号", 8), ("角色 ID", 55), ("角色名", 136), ("职业", 324), ("等级", 495)], PageW - 48 - 534,
+            roles.Select((r, i) => new[] { (i+1).ToString(), r.Id.ToString(), r.Name, CharacterStore.JobName(r.Job), r.Level.ToString() }).ToList(),
             -1, _roleTop, t => { _roleTop = t; Rebuild(); }, null);
-        if (roles.Count == 0) Label("暂无角色", x + 404 + 18, y + 42, 500, 54, 15, Ink.Mute);
-
+        if (roles.Count == 0) Label("暂无角色", x + 542, y + 42, 260, 54, 15, Ink.Mute);
+        if (selected == null) { Label("请先注册账号", x + 14, y + 42, 300, 54, 15, Ink.Mute); return; }
         y = CardY + CardH - 28 - 44;
-        bool local = _picked == AccountStore.LocalAccount;
+        if (!selected.Registered) { Label("仅有存档映射，不支持登录或修改凭据。", x, y, 660, 44, 15, Ink.Mute); return; }
         float left = x;
-        Foot("用此账号登录", () => { UseAccount(_picked); Go(Page.Single); if (!Local) FocusInput("password"); });
-        Foot("改密码", local ? null : () => AccountDialog(_picked));
-        Foot("删除账号", local ? null : DeleteAccount, Look.Red);
-        Label(local ? "本机账号，免密码" : "删除账号不会删除角色", left + 8, y, 420, 44, 14, Ink.Mute);
+        Foot("进入游戏", Available(selected) ? () => LaunchPicked(_picked) : null, Look.Main);
+        Foot("修改账号", () => RenameDialog(_picked));
+        Foot("修改密码", () => AccountDialog(_picked));
+        Foot("删除账号", active.Contains(_picked) ? null : DeleteAccount, Look.Red);
+        Label(S.DefaultAccount.Length == 0 ? "点击星标设为默认账号" : "默认账号：" + S.DefaultAccount, left + 18, y, 365, 44, 14, Ink.Mute);
         void Foot(string text, Action? click, Look look = Look.Plain)
         {
             float w = (float)Math.Ceiling(Measure(text, 15, true)) + 40;
@@ -492,7 +634,7 @@ internal sealed class ConsoleWindow : Stage
         }
     }
 
-    void Table(float x, float y, (string Name, float At)[] columns, float w, List<string[]> rows, int on, int top, Action<int> scroll, Action<int>? pick)
+    void Table(float x, float y, (string Name, float At)[] columns, float w, List<string[]> rows, int on, int top, Action<int> scroll, Action<int>? pick, Action<int, float, float>? menu = null, Action<int, float>? controls = null)
     {
         const int visible = 7; const float line = 54;
         foreach (var c in columns) Label(c.Name, x + c.At, y, w - c.At, 42, 14, Ink.Mute);
@@ -507,7 +649,9 @@ internal sealed class ConsoleWindow : Stage
                 else if (hover) p.Fill(R(x, at, w, line), Color.FromArgb(0x10, 255, 255, 255));
                 for (int c = 0; c < columns.Length; c++)
                     p.Text(rows[index][c], R(x + columns[c].At, at, (c + 1 < columns.Length ? columns[c + 1].At : w - 12) - columns[c].At - 8, line), 15, Ink.Text, index == on);
-            }, pick == null ? null : () => pick(index));
+            }, pick == null ? null : () => pick(index),
+                rightClick: menu == null ? null : (mx, my) => menu(index, mx, my));
+            controls?.Invoke(index, at);
         }
         var area = R(x, y, w, 42 + visible * line);
         var node = Add(area, (p, _) =>
@@ -517,6 +661,39 @@ internal sealed class ConsoleWindow : Stage
             p.Fill(R(x + w - 5, y + 42 + (h - bar) * top / (rows.Count - visible), 4, bar), Color.FromArgb(0x60, 255, 255, 255), 2);
         });
         node.Wheel = d => { int next = Math.Max(0, Math.Min(top + d * 2, rows.Count - visible)); if (next != top) scroll(next); };
+    }
+
+    void RenameDialog(string account)
+    {
+        ForgetInput("rename");
+        string error = "";
+        void Body()
+        {
+            var at = DialogFrame(560, 302, "修改账号：" + account);
+            Label("保留 UID、角色 ID 和原密码，修改前请退出该账号。", at.X, at.Y, 488, 24, 14, Ink.Mute);
+            Input("rename", "新账号", at.X, at.Y + 36, 488, initial: account);
+            if (error.Length > 0) Label(error, at.X, at.Y + 104, 488, 24, 14, Ink.Red);
+            Actions(at.X + 488, at.Y + 144, ("保存", Submit), ("取消", CloseDialog));
+        }
+        async void Submit()
+        {
+            if (_busy) return;
+            string target = Value("rename").Trim().ToLowerInvariant();
+            _busy = true;
+            try
+            {
+                var status = await Task.Run(_core.Snap);
+                if (_core.ActiveAccounts.Contains(account)) throw new InvalidOperationException("请先退出这个账号。");
+                await AccountAdmin.Rename(_core.P, status, account, target);
+                S.Renamed(account, target); S.Save();
+                _picked = target;
+                if (_account == account) UseAccount(target);
+                LoadAccounts(); CloseDialog();
+            }
+            catch (Exception ex) { error = ex.Message; ShowDialogBody(Body); }
+            finally { _busy = false; }
+        }
+        ShowDialogBody(Body); FocusInput("rename");
     }
 
     /// <summary>注册（account 为空）或给 account 改密码。</summary>
@@ -535,23 +712,37 @@ internal sealed class ConsoleWindow : Stage
             if (error.Length > 0) Label(error, at.X, y, 488, 24, 14, Ink.Red);
             Actions(at.X + 488, y + 38, (account == null ? "注册" : "保存", Submit), ("取消", CloseDialog));
         }
-        void Submit()
+        async void Submit()
         {
+            if (_busy) return;
             string name = account ?? Value("a1").Trim().ToLowerInvariant(), pass = Value("a2");
             error = LoginApi.Check(name, pass) ?? (pass != Value("a3") ? "两次输入的密码不一致" : "");
-            if (error.Length == 0)
-                try { error = (account == null ? _core.Accounts.Register(name, pass) : _core.Accounts.SetPassword(name, pass)) ?? ""; }
-                catch (Exception e) { error = "保存失败：" + e.Message; }
             if (error.Length > 0) { ShowDialogBody(Body); return; }
-            _core.Emit(account == null ? "已注册账号 " + name : "已修改密码 " + name, LogKind.Ok);
-            CloseDialog();
-            LoadAccounts(); _picked = name;
-            if (_page == Page.Single || name == _account)
+            _busy = true;
+            try
             {
-                UseAccount(name);
-                SetValue("password", pass); S.Password = S.RememberPassword ? pass : ""; S.Save();
+                var status = await Task.Run(_core.Snap);
+                if (account == null)
+                {
+                    if (_core.Accounts.Register(name, pass) is { } problem) throw new InvalidOperationException(problem);
+                    if (S.DefaultAccount.Length == 0) S.SetDefault(name);
+                }
+                else await AccountAdmin.Password(_core.P, status, account, pass);
+                S.Remember(name, pass); S.Save();
+                _core.Emit(account == null ? "已注册账号 " + name : "已修改密码 " + name, LogKind.Ok);
+                if (account == null && status.GmUrl != null && !_core.NeedsUpgrade())
+                    try { await AccountAdmin.Provision(_core.P, status); }
+                    catch (Exception ex) { _core.Emit("UID 将在下次登录时分配：" + ex.Message, LogKind.Warn); }
+                _picked = name; LoadAccounts(); CloseDialog(); ForgetInput("a1", "a2", "a3");
+                if (_page == Page.Single || name == _account)
+                {
+                    UseAccount(name);
+                    SetValue("password", pass);
+                }
+                Rebuild();
             }
-            Rebuild();
+            catch (Exception ex) { error = ex.Message; ShowDialogBody(Body); }
+            finally { _busy = false; }
         }
         ShowDialogBody(Body); FocusInput(account == null ? "a1" : "a2");
     }
@@ -560,27 +751,12 @@ internal sealed class ConsoleWindow : Stage
     {
         string name = _picked;
         if (!await Ask($"删除账号 {name}？", "角色不会删除，重新注册同名账号即可恢复。", "删除账号")) return;
-        await Work(() => { _core.Accounts.Delete(name); return Task.CompletedTask; });
+        if (!await Work(() => { _core.Accounts.Delete(name); return Task.CompletedTask; })) return;
         _core.Emit("已删除账号 " + name, LogKind.Ok);
-        if (_account == name || S.DefaultAccount == name) UseAccount(AccountStore.LocalAccount);
-        LoadAccounts(); Rebuild();
-    }
-
-    // ───────── 网页 GM ─────────
-    void GmPage()
-    {
-        Card("网页 GM", "仅限本机访问");
-        Para("发放物品、发送邮件、修改角色、全服管理。", InX, CardY + 146, InW, 16, 28, Ink.Text);
-        bool full = File.Exists(_core.P.GmStudio);
-        if (full)
-        {
-            Rule(InX, CardY + 192, InW);
-            Label("GM 完整版", InX, CardY + 208, InW, 28, 17, bold: true);
-            Para("离线编辑存档副本，停服后写回。", InX, CardY + 240, InW);
-            CardSecond("打开完整版", () => { try { Process.Start(new ProcessStartInfo(_core.P.GmStudio) { UseShellExecute = true, WorkingDirectory = Path.GetDirectoryName(_core.P.GmStudio) }); } catch (Exception e) { TellTrouble("打开失败", e); } });
-        }
-        if (!_status.Ready) Para("请先启动服务器。", InX, CardY + 340, InW, color: Ink.Gold);
-        CardMain("打开网页 GM", _status.Ready ? async () => await Work(_core.OpenGm) : null);
+        S.Forget(name); S.Save();
+        LoadAccounts();
+        if (_account == name) UseAccount(_picked);
+        Rebuild();
     }
 
     // ───────── 设置 ─────────
@@ -602,7 +778,8 @@ internal sealed class ConsoleWindow : Stage
         _setY = CardY + 12;
         ButtonLeft("更改", right, SetRow("游戏位置", _client.Length > 0 ? _client : "未设置"), 44, PickClient);
         ButtonLeft("更换", right, SetRow("背景图", "控制台和登录器的背景"), 44, () => Go(Page.Background));
-        Check("", right - 18, SetRow("开服后自动进入游戏", S.DefaultAccount == AccountStore.LocalAccount || S.Password.Length == 0 ? "用于局域网和公网，需先在单机页登录过并记住密码" : $"用于局域网和公网，当前账号 {S.DefaultAccount}") + 10, S.AutoLaunchGame, () => { S.AutoLaunchGame = !S.AutoLaunchGame; S.Save(); Rebuild(); });
+        Check("", right - 18, SetRow("开服后自动进入游戏", S.DefaultAccount.Length == 0 || S.Password.Length == 0 ? "用于局域网和公网，需先在单机页登录过并记住密码" : $"用于局域网和公网，当前账号 {S.DefaultAccount}") + 10, S.AutoLaunchGame, () => { S.AutoLaunchGame = !S.AutoLaunchGame; S.Save(); Rebuild(); });
+        Check("", right - 18, SetRow("真 16:9 宽屏", "视野更宽，菜单更清晰，下次进入游戏时生效") + 10, S.Widescreen, ToggleWidescreen);
         ButtonLeft("备份", right, SetRow("备份存档", "服务器运行时也可以备份"), 44, async () =>
         {
             string folder = "";
@@ -612,11 +789,21 @@ internal sealed class ConsoleWindow : Stage
         Label("版本 " + UpdateFeed.CurrentText, right - 300, _setY + 26, 300, 24, 14, Ink.Mute, align: ContentAlignment.MiddleRight);
     }
 
+    async void ToggleWidescreen()
+    {
+        bool found = S.Widescreen;
+        if (!found && !await Work(() => Task.Run(() => found = Widescreen.Install(_client)))) return;
+        if (!found) { Tell("缺少增强模块", $"请把成品服里的 {Widescreen.Folder} 文件夹复制到游戏文件夹，再打开此项。"); return; }
+        S.Widescreen = !S.Widescreen; S.Save(); Rebuild();
+    }
+
     void MorePage()
     {
         PageFrame("更多设置", "返回", () => Go(Page.Settings));
         float right = PageX + PageW - 36;
         _setY = CardY + 12;
+        Check("", right - 18, SetRow("允许多开", "单机服可用不同账号同时进入游戏，关闭此项不影响已打开的窗口") + 10, S.MultiOpen, () => { S.MultiOpen = !S.MultiOpen; S.Save(); Rebuild(); });
+        Check("", right - 18, SetRow("屏蔽 TP 助手", "不启动 TPHelper，每个游戏窗口约省 200 MB 内存") + 10, S.FilterTpHelper, () => { S.FilterTpHelper = !S.FilterTpHelper; S.Save(); Rebuild(); });
         Input("limit", "", right - 320, SetRow("IP 白名单", _limitError.Length > 0 ? _limitError : "多个 IP 或网段用逗号隔开，留空不限制，重启服务器后生效") - 1, 320, 46, initial: S.AllowedAddresses, size: 15, hint: "不限制");
         ButtonLeft("重建", right, SetRow("重建资源索引", "更换图片包或音效包后使用，可加快游戏启动"), 44, _client.Length == 0 ? null : async () =>
         {
@@ -913,6 +1100,7 @@ internal sealed class ConsoleWindow : Stage
             // 服务器自己没了（不是在这里点的停止）要说出来
             bool died = _status.Ready && next.ServerPid == null && _job == null && !_busy;
             _status = next;
+            if (_page == Page.Cdk && !_queryCodes && !DialogOpen) RefreshCodes();
             if (died) _core.Emit("服务器已停止。", LogKind.Warn);
             Rebuild();
         }
@@ -955,7 +1143,7 @@ internal sealed class ConsoleWindow : Stage
         _found = @"D:\游戏\DNF100"; _page = Page.First; Shot("00first");
         _found = ""; Shot("00none");
         _page = Page.Single; Shot("01single");
-        _account = "player1"; Shot("01account"); _account = "local";
+        _account = "player1"; Shot("01account"); _account = "";
         _job = new Job(Page.Single, true); _shown = 72; Shot("02job"); _job = null;
         _status = new(1, true, false, true, null, new(1, false)); Shot("03play");
         _status = new(null, false, false, false, null, null); _page = Page.Lan; Shot("04lan");
@@ -965,7 +1153,7 @@ internal sealed class ConsoleWindow : Stage
         _trouble = (Page.Public, "启动失败", new Trouble("上次的服务器仍在运行", "需要先关闭它才能重新启动，存档不受影响。", "关闭并重新启动"), () => { }); Shot("07err");
         LogDialog(); Shot("07log"); CloseDialog(); _trouble = null;
         _page = Page.Accounts; LoadAccounts(); Shot("08acc"); AccountDialog(null); Shot("08reg"); CloseDialog();
-        _page = Page.Gm; Shot("09gm"); _page = Page.Settings; Shot("10set"); _page = Page.More; Shot("11more"); _page = Page.Background; Shot("12bg");
+        _page = Page.Gm; Shot("09gm"); _page = Page.Cdk; Shot("09cdk"); _page = Page.Settings; Shot("10set"); _page = Page.More; Shot("11more"); _page = Page.Background; Shot("12bg");
         _update = new UpdateInfo { Version = "4.1.0", Notes = "修好希洛克团本结算\n网页 GM 可以批量寄邮件" }; _page = Page.Single; UpdateDialog(); Shot("13upd"); CloseDialog();
         _closing = true;
     }

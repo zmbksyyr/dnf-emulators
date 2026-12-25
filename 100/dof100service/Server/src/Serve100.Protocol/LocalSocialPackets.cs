@@ -31,14 +31,25 @@ public static class LocalSocialPackets
         return name.ToArray();
     }
 
-    // C2S 1/1396：U16 自己的角色编号、U8 类型，后面是查询条件。客户端有三种写法：
-    // 类型 1 共 62 字节（02390970），类型 2 共 22 字节（03A8D980），其余类型由 03A92A00 写出。
-    // 角色编号因人而异，不能固定成抓包里的 1。返回 true 表示要回队伍目录；类型 2 会在客户端
-    // 收到 0/9 之后自动发出，再回目录会来回循环，所以只应答。
-    public static bool ReadPartySearch(ReadOnlySpan<byte> body)
+    // 100 版 C1396：类型 1 在 0x14217EE7E、0x14221DDEF、0x1425A9882 都发 22+40 字节，
+    // 其中最后 32 字节是搜索框文本。0x143FB5067 的类型 2 和 0x143FBB197 的短请求只发 22 字节。
+    // 角色编号因人而异，不固定成抓包里的 1。类型 2 是 N9 后的自动追发，不能再推一次 N9；
+    // 推荐队伍追发的相同类型 1 由城镇世界按当前连接最近一次查询合并。
+    public static bool ReadPartySearch(ReadOnlySpan<byte> body)=>ReadPartySearch(body,out _);
+    public static bool ReadPartySearch(ReadOnlySpan<byte> body,out string keyword)
     {
-        if(body.Length is 0 or >64)throw new ProtocolException("Party-search request differs from the native query");
-        return body.Length>2&&body[2]==1;
+        keyword="";
+        if(body.Length<22)throw new ProtocolException("Incomplete party search");
+        int size=body[2]==1?62:22;
+        if(body.Length<size||body.Length>size+2||body[size..].IndexOfAnyExcept((byte)0)>=0)
+            throw new ProtocolException("Invalid party-search tail");
+        if(size==22)return false;
+        var field=body.Slice(30,32);
+        int end=field.IndexOf((byte)0);
+        if(end<0||!LocalPartyPackets.TryReadTitle(field[..end],out keyword))
+            throw new ProtocolException("Invalid party-search keyword");
+        keyword=keyword.Trim();
+        return true;
     }
 
     // C2S 1/1445: fixed 16-byte guild-board query. Only the leading selector byte

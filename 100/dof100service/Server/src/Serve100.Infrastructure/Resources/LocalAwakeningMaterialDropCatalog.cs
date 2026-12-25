@@ -93,12 +93,12 @@ public sealed partial class LocalAwakeningMaterialDropCatalog : ILocalAwakeningM
         var snapshot=Current;
         if(run.RunId==Guid.Empty||run.Definition is not {} definition
             ||!(snapshot.Definitions.Contains(definition)
-                ||definition.Id==LocalWisdomRules.Dungeon&&snapshot.Definitions.Any(row=>row.MatchesPreparedVariant(definition))
+                ||LocalWisdomRules.Supported(definition.Id)&&snapshot.Definitions.Any(row=>row.MatchesPreparedVariant(definition))
                 ||definition.ChallengeStages.Contains(definition.ChallengeStage)&&snapshot.Definitions.Contains(definition with {ChallengeStage=0})
                 ||definition.Difficulty!=0&&definition.SelectableDifficulties.Contains(definition.Difficulty)
                 &&snapshot.Definitions.Contains(definition with {Difficulty=0})))
             throw new InvalidDataException("Material drop source is not a frozen dungeon definition");
-        return SampleRun(snapshot,run,actor,monster);
+        return SampleRun(snapshot,LocalDungeonDropCatalog.DropScene(run),actor,monster);
     }
     public ImmutableArray<LocalDungeonDropReward> RollOculus(LocalAccountSnapshot account,LocalAssetsSnapshot assets,
         LocalOculusState party,LocalDungeonState run,ushort actor,LocalDungeonMonster monster)

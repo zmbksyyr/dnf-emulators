@@ -778,8 +778,9 @@ internal static partial class LocalEntryTests
                 const int width=64;
                 Check.Equal((uint)expected.Length,BinaryPrimitives.ReadUInt32LittleEndian(body.AsSpan(8)));
                 int end=12+width*expected.Length;
-                Check.Equal(end+4,body.Length);
-                Check.Bytes(new byte[4],body[end..]);
+                Check.Bytes([1,0,0,0,0,0,0,0],body[end..(end+8)]);
+                Check.Equal((end+8+15)&~15,body.Length);
+                Check.True(!body.AsSpan(end+8).ContainsAnyExcept((byte)0));
                 for(int i=0;i<expected.Length;i++)
                 {
                     int at=12+i*width;
@@ -830,8 +831,9 @@ internal static partial class LocalEntryTests
                 Check.Equal(SyntheticChannelScript,Encoding.UTF8.GetString(ChannelProtection.Unprotect(script.Body,key)).TrimEnd('\0'));
                 await CounterTests.Write(channel,PacketCodec.EncodeChannel(PacketDirection.ClientToServer,17,new byte[24]));
                 var directory=await Read(channel,TransportKind.Channel);Expect(directory,0x7C,18);
-                byte[] plain=ChannelProtection.Unprotect(directory.Body,key);Check.Equal(64,plain.Length);
-                Check.Equal(1U,BinaryPrimitives.ReadUInt32LittleEndian(plain));Check.Equal(0U,BinaryPrimitives.ReadUInt32LittleEndian(plain.AsSpan(4)));
+                byte[] plain=ChannelProtection.Unprotect(directory.Body,key);Check.Equal(80,plain.Length);
+                Check.Equal(1U,BinaryPrimitives.ReadUInt32LittleEndian(plain.AsSpan(60)));Check.Equal(0U,BinaryPrimitives.ReadUInt32LittleEndian(plain.AsSpan(64)));
+                Check.Equal(2U,BinaryPrimitives.ReadUInt32LittleEndian(plain));Check.Equal(0U,BinaryPrimitives.ReadUInt32LittleEndian(plain.AsSpan(4)));
                 Check.Equal(1U,BinaryPrimitives.ReadUInt32LittleEndian(plain.AsSpan(8)));
                 Check.Equal("#ch.19",Encoding.ASCII.GetString(plain.AsSpan(12,20)).TrimEnd('\0'));
                 Check.Equal("127.0.0.1",Encoding.ASCII.GetString(plain.AsSpan(40,16)).TrimEnd('\0'));

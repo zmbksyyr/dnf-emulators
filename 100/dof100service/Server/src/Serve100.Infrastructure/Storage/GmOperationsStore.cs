@@ -38,7 +38,7 @@ public sealed record GmClearQuery(string Text="",uint Dungeon=0,int Difficulty=-
     DateTimeOffset? From=null,DateTimeOffset? To=null,string Sort="time",int Offset=0,int Limit=30,bool? Abandoned=null);
 
 /// <summary>GM 运营数据：赠送活动、领取记录、通关记录和播报名单。放在玩家库里，随存档一起备份。</summary>
-public sealed class GmOperationsStore(string database)
+public sealed partial class GmOperationsStore(string database)
 {
     private static readonly JsonSerializerOptions Json=new(JsonSerializerDefaults.Web);
     private readonly object gate=new();
@@ -62,6 +62,8 @@ public sealed class GmOperationsStore(string database)
                 CREATE TABLE IF NOT EXISTS s9a1_gm_gift_claims(campaign INTEGER NOT NULL,scope TEXT NOT NULL,account TEXT NOT NULL,
                   character_id INTEGER NOT NULL,character_name TEXT NOT NULL,is_new INTEGER NOT NULL,state TEXT NOT NULL,reason TEXT NOT NULL,
                   updated INTEGER NOT NULL,PRIMARY KEY(campaign,scope)) WITHOUT ROWID;
+                CREATE TABLE IF NOT EXISTS s9a1_gm_cdks(id INTEGER PRIMARY KEY AUTOINCREMENT,code TEXT NOT NULL UNIQUE,
+                  scope TEXT NOT NULL UNIQUE,item INTEGER NOT NULL,quantity INTEGER NOT NULL,label TEXT NOT NULL,created INTEGER NOT NULL);
                 CREATE TABLE IF NOT EXISTS s9a1_clear_records(id INTEGER PRIMARY KEY AUTOINCREMENT,cleared INTEGER NOT NULL,account TEXT NOT NULL,
                   character_id INTEGER NOT NULL,name TEXT NOT NULL,dungeon INTEGER NOT NULL,dungeon_name TEXT NOT NULL,difficulty INTEGER NOT NULL,
                   elapsed_ms INTEGER NOT NULL,members TEXT NOT NULL,broadcast INTEGER NOT NULL);
@@ -113,6 +115,7 @@ public sealed class GmOperationsStore(string database)
     }
     public void DeleteCampaign(long id)
     {
+        if(id<=0)throw new InvalidDataException("无效的赠送活动。");
         using var db=Open();using var tx=db.BeginTransaction();
         foreach(string sql in new[]{"DELETE FROM s9a1_gm_gift_claims WHERE campaign=@p0","DELETE FROM s9a1_gm_gift_campaigns WHERE id=@p0"})
         {using var command=Command(db,sql,id);command.Transaction=tx;command.ExecuteNonQuery();}

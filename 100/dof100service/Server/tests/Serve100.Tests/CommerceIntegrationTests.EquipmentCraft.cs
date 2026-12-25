@@ -84,6 +84,14 @@ internal static partial class CommerceIntegrationTests
         return Enumerable.Range(0,count).Select(i=>body.AsSpan(3+119*i,119).ToArray()).Single(row=>BinaryPrimitives.ReadUInt32LittleEndian(row.AsSpan(2))==id);
     }
     private static async Task<byte[]> CraftUpgradeProjection(Socket socket,ushort sequence)=>(await Expected(socket,0,14,sequence)).Body;
+    private static async Task CraftSuccessLine(Socket socket,ushort sequence,byte method,byte previous,byte level)
+    {
+        var line=(await Expected(socket,0,488,sequence)).Body;
+        string action=method==1?"增幅":"强化";
+        System.Text.Encoding.RegisterProvider(System.Text.CodePagesEncodingProvider.Instance);
+        byte[] text=System.Text.Encoding.GetEncoding(936).GetBytes($"装备{action}成功：+{previous} → +{level}。");
+        Check.Bytes(new PacketWriter().U8(2).Block(text).Bytes(),line);
+    }
     internal static async Task EquipmentConsumableTcp()
     {
         using var config=EffectiveConfiguration.Load(Program.Root);
@@ -124,6 +132,7 @@ internal static partial class CommerceIntegrationTests
             await Send(socket,80,Use(6),1873);
             Check.Bytes(UpgradeAck(0,6,1,0,0,1,target.Slot),(await Expected(socket,1,80,1873)).Body);
             var delta=await CraftUpgradeProjection(socket,1873);
+            if(attempt==0)await CraftSuccessLine(socket,1873,0,0,1);
             Check.Equal((byte)1,CraftDeltaRow(delta,sword)[10]);Check.Equal(1U,BinaryPrimitives.ReadUInt32LittleEndian(CraftDeltaRow(delta,device).AsSpan(6)));
         }
         var first=await Read();Check.Equal(before.Revision+1,first.Revision);Check.Equal(1u,CraftItem(first,device).Count);
@@ -131,6 +140,7 @@ internal static partial class CommerceIntegrationTests
         await Send(socket,80,Use(slot),1874);var expected=UpgradeAck(0,slot,0,1,0,10,target.Slot);expected[10]=1;
         Check.Bytes(expected,(await Expected(socket,1,80,1874)).Body);
         Check.Equal((byte)10,CraftDeltaRow(await CraftUpgradeProjection(socket,1874),sword)[10]);
+        await CraftSuccessLine(socket,1874,0,1,10);
         foreach(var (id,old,level,seq) in new (uint,byte,byte,ushort)[]{(furnace,0,1,1875),(forgeTicket,1,8,1876)})
         {
             await Send(socket,430,Forge(id),seq);
@@ -148,6 +158,7 @@ internal static partial class CommerceIntegrationTests
             var ack=UpgradeAck(1,source,0,old,0,level,redTarget.Slot);if(id==amplifyTicket)ack[10]=1;
             Check.Bytes(ack,(await Expected(socket,1,80,seq)).Body);
             var changed=CraftDeltaRow(await CraftUpgradeProjection(socket,seq),amplified);
+            await CraftSuccessLine(socket,seq,1,old,level);
             Check.Equal(level,changed[10]);Check.Equal((byte)2,changed[19]);Check.Equal((byte)12,changed[20]);
         }
         var saved=await Read();Check.Equal(before.Gold,saved.Gold);
@@ -183,6 +194,7 @@ internal static partial class CommerceIntegrationTests
         var ticketAck=UpgradeAck(0,5,0,0,rolled.Result.ResultCode,rolled.Result.NewLevel,11);
         ticketAck[10]=1;Check.Bytes(ticketAck,answer);
         var update=await CraftUpgradeProjection(client,1890);
+        if(rolled.Result.Succeeded)await CraftSuccessLine(client,1890,0,0,11);
         Check.Equal((ushort)5,BinaryPrimitives.ReadUInt16LittleEndian(CraftDeltaRow(update,uint.MaxValue)));
         await Send(client,80,body,1890);
         Check.Bytes(answer,(await Expected(client,1,80,1890)).Body);
@@ -278,6 +290,7 @@ internal static partial class CommerceIntegrationTests
             await Send(socket,80,request,1801);byte[] ack=(await Expected(socket,1,80,1801)).Body;
             Check.Bytes(UpgradeAck(method,material.Slot,18,0,0,1,target.Slot),ack);
             byte[] bag=await CraftUpgradeProjection(socket,1801);Check.Equal(9900U,BinaryPrimitives.ReadUInt32LittleEndian(CraftDeltaRow(bag,0).AsSpan(6)));
+            await CraftSuccessLine(socket,1801,method,0,1);
             Check.Equal((ushort)3,BinaryPrimitives.ReadUInt16LittleEndian(bag.AsSpan(1))); // Wallet, material, selected weapon; no unrelated shoes.
             byte[] row=CraftDeltaRow(bag,EquipmentCraftTests.Weapon);Check.Equal((byte)1,row[10]);Check.Equal((byte)(method==1?1:0),row[19]);
             var saved=await fixture.Store.ReadAssetsAsync(fixture.Account,default);Check.Equal(target.InstanceId,CraftItem(saved,EquipmentCraftTests.Weapon).InstanceId);
@@ -291,6 +304,7 @@ internal static partial class CommerceIntegrationTests
             await Send(socket,80,UpgradeRequest(saved,method),1805);
             Check.Bytes(UpgradeAck(method,material.Slot,16,1,0,2,target.Slot),(await Expected(socket,1,80,1805)).Body);
             var second=await CraftUpgradeProjection(socket,1805);Check.Equal((byte)2,CraftDeltaRow(second,EquipmentCraftTests.Weapon)[10]);
+            await CraftSuccessLine(socket,1805,method,1,2);
             var twice=await fixture.Store.ReadAssetsAsync(fixture.Account,default);
             Check.Equal(target.InstanceId,CraftItem(twice,EquipmentCraftTests.Weapon).InstanceId);
             Check.Equal((byte)0,CraftItem(twice,EquipmentCraftTests.Armor).Attributes.Reinforcement);
@@ -355,6 +369,7 @@ internal static partial class CommerceIntegrationTests
             var material=LocalItemRules.All(before).Single(r=>r.Template.TemplateId==EquipmentCraftTests.Material&&r.Count==1);
             byte[] request=UpgradeRequest(before,0,checked((short)material.Slot));
             await Send(socket,80,request,1840);await Expected(socket,1,80,1840);byte[] delta=await CraftUpgradeProjection(socket,1840);
+            await CraftSuccessLine(socket,1840,0,0,1);
             Check.Equal((ushort)4,BinaryPrimitives.ReadUInt16LittleEndian(delta.AsSpan(1)));
             Check.Equal(material.Slot,BinaryPrimitives.ReadUInt16LittleEndian(CraftDeltaRow(delta,uint.MaxValue)));
             Check.Equal(18u,BinaryPrimitives.ReadUInt32LittleEndian(CraftDeltaRow(delta,EquipmentCraftTests.Material).AsSpan(6)));
@@ -372,7 +387,8 @@ internal static partial class CommerceIntegrationTests
             var update=(await Expected(socket,0,14,1842)).Body;Check.Equal((byte)3,update[0]);Check.Equal((ushort)1,BinaryPrimitives.ReadUInt16LittleEndian(update.AsSpan(1)));
             Check.Equal(122,update.Length);Check.Equal((ushort)12,BinaryPrimitives.ReadUInt16LittleEndian(update.AsSpan(3)));
             Check.Equal(EquipmentCraftTests.Weapon,BinaryPrimitives.ReadUInt32LittleEndian(update.AsSpan(5)));Check.Equal((byte)1,update[13]);
-            await Expected(socket,0,2,1842);await Expected(socket,0,2,1842);await CashCartBarrier(socket,1843);
+            await Expected(socket,0,2,1842);await Expected(socket,0,2,1842);
+            await CraftSuccessLine(socket,1842,0,0,1);await CashCartBarrier(socket,1843);
         }
     }
     private sealed record EquipmentCraftBoot(QuestCinematicTests.Fixture Fixture) : IModuleOutcome

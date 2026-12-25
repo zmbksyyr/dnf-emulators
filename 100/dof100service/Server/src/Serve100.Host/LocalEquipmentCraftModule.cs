@@ -93,6 +93,11 @@ public static class LocalEquipmentCraftModule
                 if(wornDelta is not null)await Send(0,14,wornDelta);
                 if(actorDelta is not null)await Send(0,2,actorDelta);
                 if(appearanceDelta is not null)await Send(0,2,appearanceDelta);
+                if(opcode==LocalEquipmentCraftPackets.UpgradeOpcode && !outcome.Replayed && result.Succeeded && result.NewLevel>result.PreviousLevel)
+                {
+                    string method=command.Method==LocalEquipmentCraftMethod.Amplify?"增幅":"强化";
+                    await Send(0,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.SystemLine($"装备{method}成功：+{result.PreviousLevel} → +{result.NewLevel}。"));
+                }
                 return new("LocalEquipmentCrafted");
             }
             byte[] bag=LocalAssetsModule.BagPacket(assets),worn=LocalAssetsModule.WornPacket(assets);

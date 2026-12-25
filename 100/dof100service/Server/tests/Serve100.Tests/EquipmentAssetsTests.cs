@@ -43,10 +43,19 @@ internal static class EquipmentAssetsTests
             // A medal in worn slot 32 swaps with its own inventory (38, slots 0..55).
             byte bagList=slot==32?(byte)38:(byte)0;
             var a=Item(Template(slot),9,bagList);var b=Item(Template(slot,501),slot,3);
-            var assets=before with {Items=[a,b]};var next=LocalAssetsRules.Plan(account,assets,Move(a,3,slot,b)).Next;
+            var assets=before with {Items=[a,b]};
+            var wearer=account;
+            if(slot is 22 or 23 or 25)
+            {
+                // The level-three fixture must explicitly unlock the three special equipment slots.
+                Check.Throws<InvalidDataException>(()=>LocalAssetsRules.Plan(account,assets,Move(a,3,slot,b)));
+                var hero=account.Selected! with {NativeEquipmentSlotMask=0x13};
+                wearer=account with {Selected=hero,Characters=[hero]};
+            }
+            var next=LocalAssetsRules.Plan(wearer,assets,Move(a,3,slot,b)).Next;
             Check.True(LocalItemRules.Same(a with {Location=3,Slot=slot},next.Items.Single(x=>x.InstanceId==a.InstanceId)));
             Check.True(LocalItemRules.Same(b with {Location=bagList,Slot=9},next.Items.Single(x=>x.InstanceId==b.InstanceId)));
-            var actual=LocalAssetsRules.ProposedGameplayAccount(account,assets,account.Selected!,next);LocalAssetsRules.Validate(next,actual);
+            var actual=LocalAssetsRules.ProposedGameplayAccount(wearer,assets,wearer.Selected!,next);LocalAssetsRules.Validate(next,actual);
             Check.Equal(slot,actual.Selected!.Worn.Single().Slot);
         }
         var eligible=Item(Template(),9);var one=before with {Items=[eligible]};
@@ -99,7 +108,9 @@ internal static class EquipmentAssetsTests
             var lockedWorn=worn with {Attributes=worn.Attributes with {Locked=true}};
             var blocked=LocalItemRules.WithItems(empty,[lockedWorn]);var blockedCharacter=character with {Weapon=blocked.Equipped,Worn=blocked.Worn};
             var blockedAccount=account with {Selected=blockedCharacter,Characters=[blockedCharacter]};
-            Check.Throws<InvalidDataException>(()=>LocalAssetsRules.Plan(blockedAccount,blocked,move));
+            // Item protection follows the instance through an unequip.
+            var removed=LocalAssetsRules.Plan(blockedAccount,blocked,move).Next;
+            Check.True(LocalItemRules.Same(lockedWorn with {Location=bagList,Slot=10},LocalItemRules.All(removed).Single()));
             // Expiry forbids wearing, not removing: the worn instance must unequip.
             var expiredWorn=worn with {Attributes=worn.Attributes with {ExpiresAt=0}};
             var expired=LocalItemRules.WithItems(empty,[expiredWorn]);var expiredCharacter=character with {Weapon=expired.Equipped,Worn=expired.Worn};

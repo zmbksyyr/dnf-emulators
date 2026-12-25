@@ -67,7 +67,7 @@ public static class LocalDungeonDropsModule
                 packets.Add((0,14,LocalAssetsPackets.OrdinaryBagUpdate(drop.Reward.IsGold?checked((uint)assets.Gold):null,updates)));
             if(drop.Reward.Artifact is not null)
                 packets.Add((0,13,LocalSpecialAssetsModule.PetBagPacket(outcome.Account.Selected!,assets)));
-            if(drop.Reward.Template is {} template&&LocalMedalInventory.IsMedal(template))
+            if(drop.Reward.Template is {} template&&LocalMedalInventory.Dedicated(template))
             {
                 packets.Add((0,14,LocalMedalPackets.Inventory(assets.Items.Where(row=>row.Location==LocalMedalInventory.Location
                     &&identities.Contains(row.InstanceId)).Select(LocalAssetsModule.ItemView).ToArray())));

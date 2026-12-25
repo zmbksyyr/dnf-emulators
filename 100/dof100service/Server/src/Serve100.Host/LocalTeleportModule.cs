@@ -20,6 +20,8 @@ public static class LocalTeleportModule
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
             var use=prepare is null?LocalTeleportPackets.Read(packet.Body):LocalTeleportPackets.ReadAura(packet.Body);
+            bool guild=use.NativeMode==LocalTeleportPackets.GuildMode;
+            if(guild)use=use with {List=LocalGuildTeleportDefinition.List};
             if(prepare is not null)
             {
                 var c=context.Session.Snapshot.Get<LocalAccountSnapshot>()?.Selected;
@@ -41,6 +43,7 @@ public static class LocalTeleportModule
             {
                 var actor=LocalEntryModule.View(outcome.Account.Selected!);
                 packets.Add((0,23,LocalEntryPackets.Area(actor)));packets.Add((0,24,LocalEntryPackets.Town(actor)));
+                if(guild)packets.Add((0,13,LocalAssetsModule.BagPacket(outcome.Assets!)));
             }
             var frames=packets.Select(p=>PacketCodec.EncodeGame(PacketDirection.ServerToClient,p.Class,p.Opcode,packet.Sequence,p.Body)).ToArray();
             foreach(var frame in frames)await context.SendAsync(frame,token);

@@ -92,7 +92,8 @@ internal static class BattlePassCombatProofTests
         ImmutableArray<LocalBattlePassMissionEvent> Clear(uint id,int gate,bool revived=false,bool last=true)
         {
             var before=new LocalAssetsSnapshot(owner,1,1,1,[]);
-            var room=new LocalDungeonRoom(0,0,100000176,[new(200,100,3)]);
+            // 裂缝注视者的真领主在 PVF 里是 [normal]，通关和领主击杀都按它算。
+            var room=new LocalDungeonRoom(0,0,100000176,[id==LocalWisdomRules.Watcher?new(109013264,100,0):new(200,100,3)]);
             var def=new LocalDungeonDefinition(id,1,0,(byte)(last?0:1),0,room){ResourceHash=new('A',64)};
             var run=new LocalDungeonState(owner,1,1,LocalDungeonPhase.Ready,gate,[],def)
             {

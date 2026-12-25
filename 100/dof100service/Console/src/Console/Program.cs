@@ -16,6 +16,14 @@ internal static class Program
         Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
         var paths = AppPaths.Locate();
         if (Boot.Handle(args, paths.ConsoleDir) is { } code) return code;
+        if (args is ["--close-game"])
+        {
+            // 本机联调更新：只结束本控制台设置目录中的游戏，不搜索其他客户端。
+            if (GameRun.FindClient(Settings.Load(paths.SettingsPath).ClientFolder) is not { } client) return 2;
+            GameRun.Client = client;
+            GameRun.KillGame();
+            return GameRun.Running() ? 1 : 0;
+        }
 
 #if DEBUG
         if (args.Length == 2 && args[0] == "--shots")
@@ -40,7 +48,8 @@ internal static class Program
         Directory.CreateDirectory(paths.ConsoleDir);
         CrashLog.Install(paths.ConsoleDir);
         ApplicationConfiguration.Initialize();
-        Application.Run(new ConsoleWindow(new Core(paths, Settings.Load(paths.SettingsPath)), args.Contains("--updated")));
+        long? alsoUid = args is ["--play-default", "--also-uid", var uid] && long.TryParse(uid, out var id) && id > 0 ? id : null;
+        Application.Run(new ConsoleWindow(new Core(paths, Settings.Load(paths.SettingsPath)), args.Contains("--updated"), args.Contains("--play-default"), alsoUid));
         single.ReleaseMutex();
         return 0;
     }
