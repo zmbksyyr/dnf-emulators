@@ -20,8 +20,9 @@ static DWORD g_parent;
 static void on_key(unsigned vk, bool down) {
     if (!g_sh || vk >= 256) return;
     InterlockedExchange(&g_sh->state[vk], down ? 1 : 0);
-    LONG s = InterlockedIncrement(&g_sh->seq);
-    InterlockedExchange(&g_sh->events[(s - 1) & 255], (LONG)(vk | (down ? 0x100u : 0u)));
+    // 只有这一个写入方：先写事件再推进序号，读取方不会读到旧事件。
+    InterlockedExchange(&g_sh->events[g_sh->seq & 255], (LONG)(vk | (down ? 0x100u : 0u)));
+    InterlockedIncrement(&g_sh->seq);
 }
 
 static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
@@ -55,7 +56,9 @@ int wmain(int argc, wchar_t** argv) {
     for (int i = 1; i + 1 < argc; ++i) {
         if (wcscmp(argv[i], L"--parent") == 0) g_parent = (DWORD)wcstoul(argv[i + 1], nullptr, 10);
     }
-    HANDLE map = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, sizeof(RapidShared), L"Local\\DNF100RapidInputV1");
+    if (!g_parent) return 1;
+    wchar_t name[64]; swprintf_s(name, L"Local\\DNF100RapidInputV1-%lu", (unsigned long)g_parent);
+    HANDLE map = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, sizeof(RapidShared), name);
     if (!map) return 2;
     if (GetLastError() == ERROR_ALREADY_EXISTS) return 0;
     g_sh = (RapidShared*)MapViewOfFile(map, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(RapidShared));

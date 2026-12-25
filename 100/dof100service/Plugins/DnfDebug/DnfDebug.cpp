@@ -779,12 +779,13 @@ static void game_tick(void) {
 }
 static void rapid_sniff_msg(UINT msg, WPARAM wp);
 static bool ui_esc_wanted(void);
+static void ui_esc_close(void);
 static volatile LONG g_esc_down_swallowed;
 static LRESULT CALLBACK tick_hook(int code, WPARAM wp, LPARAM lp) {
     if (code == HC_ACTION && wp == PM_REMOVE) {
         MSG* m = (MSG*)lp;
         if (m && (m->message == WM_KEYDOWN || m->message == WM_SYSKEYDOWN) && m->wParam == VK_ESCAPE) {
-            if (ui_esc_wanted()) { InterlockedExchange(&g_esc_down_swallowed, 1); m->message = WM_NULL; } // 面板/连发设置开着时 Esc 只关自己的界面，不触发游戏菜单
+            if (ui_esc_wanted()) { InterlockedExchange(&g_esc_down_swallowed, 1); m->message = WM_NULL; ui_esc_close(); } // 面板/连发设置开着时 Esc 只关自己的界面，不触发游戏菜单
         } else if (m && (m->message == WM_KEYUP || m->message == WM_SYSKEYUP) && m->wParam == VK_ESCAPE) {
             if (InterlockedExchange(&g_esc_down_swallowed, 0)) m->message = WM_NULL;
         }
@@ -1116,6 +1117,11 @@ static DWORD WINAPI speed_guard_worker(void*) {
 #include "Tip.h"
 #include "Panel.h"
 static bool ui_esc_wanted(void) { return ui::opened || g_rapid_window_open; }
+// 辅助程序在线时由 rapid_poll_shared 关闭窗口；秒杀 DLL 没有辅助程序，内辅的也可能缺失，这时在这里关。
+static void ui_esc_close(void) {
+    if (g_raw_ready) return;
+    PostMessageW(g_rapid_window_open ? ui::g_rapid_hwnd : g_gui_hwnd, WM_CLOSE, 0, 0);
+}
 
 // ---- 按键连发引擎：物理键由低级键盘钩子跟踪，合成事件带 LLKHF_INJECTED 被忽略 ----
 #ifndef GCS_COMPSTR
@@ -1175,9 +1181,14 @@ static RapidShared* g_rapid_shared;
 static HANDLE g_rapid_map;
 static LONG g_rapid_seq_seen;
 
+// 每个客户端各用一个辅助程序和一块共享内存，多开时互不影响。
+static HANDLE rapid_open_map(void) {
+    wchar_t name[64]; swprintf_s(name, L"Local\\DNF100RapidInputV1-%lu", (unsigned long)GetCurrentProcessId());
+    return OpenFileMappingW(FILE_MAP_READ, FALSE, name);
+}
 static void rapid_install_helper(void) {
     static bool tried; if (tried) return; tried = true;
-    HANDLE map = OpenFileMappingW(FILE_MAP_READ, FALSE, L"Local\\DNF100RapidInputV1");
+    HANDLE map = rapid_open_map();
     if (!map) {
         wchar_t exe[MAX_PATH * 2];
         swprintf_s(exe, L"%ls\\RapidInputHelper.exe", g_dir);
@@ -1195,7 +1206,7 @@ static void rapid_install_helper(void) {
         } else {
             log_line("rapid helper missing: %ls", exe);
         }
-        map = OpenFileMappingW(FILE_MAP_READ, FALSE, L"Local\\DNF100RapidInputV1");
+        map = rapid_open_map();
     }
     if (map) {
         g_rapid_map = map;
@@ -1209,7 +1220,7 @@ static void rapid_poll_shared(void) {
         DWORD now = GetTickCount();
         if (!last_try || now - last_try >= 500) {
             last_try = now;
-            HANDLE map = OpenFileMappingW(FILE_MAP_READ, FALSE, L"Local\\DNF100RapidInputV1");
+            HANDLE map = rapid_open_map();
             if (map) {
                 g_rapid_map = map;
                 g_rapid_shared = (RapidShared*)MapViewOfFile(map, FILE_MAP_READ, 0, 0, sizeof(RapidShared));
@@ -1407,6 +1418,11 @@ static void rapid_tick(void) {
     unsigned char keys[256];
     AcquireSRWLockShared(&g_rapid_lock); memcpy(keys, g_rapid, sizeof(keys)); ReleaseSRWLockShared(&g_rapid_lock);
     rapid_poll_shared();
+    // 辅助程序停了就收不到松开事件，按全部松开处理，避免一直连发。
+    if (g_rapid_shared && (LONG)(GetTickCount() - (DWORD)g_rapid_shared->heartbeat) > 3000)
+        for (int vk = 0; vk < 256; ++vk) InterlockedExchange(&g_phys[vk], 0);
+    bool any = false;
+    for (int vk = 8; vk < 255 && !any; ++vk) any = keys[vk] != 0;
     static DWORD next_at[256], release_at[256], hold_since[256];
     static bool synth_down[256], seen_up[256], was_firing[256];
     bool fg = game_foreground();
@@ -1416,7 +1432,7 @@ static void rapid_tick(void) {
     bool ti = false;
     bool in_game = read_player() != 0;
     bool pause_ui = false;
-    if (in_game && fg) {
+    if (any && in_game && fg) { // 没启用任何键时不扫描内存和窗口
         rapid_ime_watch();
         if (!g_kbd_obj) rapid_locate_keyboard();
         static int last_tf = -1;
@@ -1556,7 +1572,7 @@ static DWORD start_internal(const Dnf100PluginHost* host) {
     // Everything (ini, flags, logs) lives next to this DLL.
     GetModuleFileNameW(g_module, g_dir, (DWORD)(sizeof(g_dir) / sizeof(g_dir[0])));
     wchar_t* slash = wcsrchr(g_dir, L'\\'); if (slash) *slash = 0;
-    wchar_t logPath[MAX_PATH * 2]; swprintf_s(logPath, L"%ls\\" APP_FILE L".log", g_dir);
+    wchar_t logPath[MAX_PATH * 2]; swprintf_s(logPath, L"%ls\\" APP_FILE L"-%lu.log", g_dir, (unsigned long)GetCurrentProcessId()); // 控制台按这个文件名判断是否加载成功，多开也靠它区分
     g_log = CreateFileW(logPath, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     swprintf_s(g_kill_flag, L"%ls\\dnfdebug-toggle.flag", g_dir);
     swprintf_s(g_knife_flag, L"%ls\\dnfdebug-knife.flag", g_dir);
@@ -1568,7 +1584,8 @@ static DWORD start_internal(const Dnf100PluginHost* host) {
     swprintf_s(g_ini_path, L"%ls\\" APP_FILE L".ini", g_dir);
     swprintf_s(g_stats_flag, L"%ls\\dnfdebug-stats.flag", g_dir);
     swprintf_s(g_attrdump_flag, L"%ls\\dnfdebug-attrdump.flag", g_dir);
-    g_tick_msg = RegisterWindowMessageW(L"DnfDebug.GameTick.v13");
+    // 两个 DLL 会同时加载，消息名必须不同，否则先收到的一方会吞掉另一方的消息。
+    g_tick_msg = RegisterWindowMessageW(L"DnfDebug.GameTick." APP_FILE);
     log_line("loaded " DNFDEBUG_VERSION " into pid=%lu (%s)", (unsigned long)GetCurrentProcessId(), to_utf8(g_dir));
 
     g_sc_event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
