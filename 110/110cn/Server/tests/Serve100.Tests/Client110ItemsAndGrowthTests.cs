@@ -1988,6 +1988,21 @@ public static class Client110ItemsAndGrowthTests
             (_, _) => ValueTask.CompletedTask)
         { Client110Bridge = true };
 
+        static ushort[] ReadN14BagSlots(WirePacket packet)
+        {
+            if (packet.Class != 0 || packet.Opcode != 14 || packet.Body.Length < 3 || packet.Body[0] != 0)
+                return [];
+            int count = BinaryPrimitives.ReadUInt16LittleEndian(packet.Body.AsSpan(1, 2));
+            var slots = new List<ushort>(count);
+            for (int i = 0; i < count; i++)
+            {
+                int off = 3 + i * Client110AssetsPackets.ItemRowBytes;
+                if (off + 2 <= packet.Body.Length)
+                    slots.Add(BinaryPrimitives.ReadUInt16LittleEndian(packet.Body.AsSpan(off, 2)));
+            }
+            return [.. slots];
+        }
+
         // 1a) 实机 19B C507 Action 324: crystal slot=3, arg0=0x00320000 (slot=50, list=0), arg1=0
         byte[] c507_324Packed = new PacketWriter(19).U16(3).U8(0).U32(0).U32(324).U32((50u << 16) | 0u).U32(0u).Bytes();
         var res324 = await festivalHandlers[507].HandleAsync(
@@ -1995,7 +2010,14 @@ public static class Client110ItemsAndGrowthTests
             MakeCtx(), CancellationToken.None);
         Check.True(res324.Outcome == "Client110OptionCrystalUsed", $"Expected Client110OptionCrystalUsed, got {res324.Outcome}: {res324.Detail}");
         Check.True(sent.Any(p => p.Class == 0 && p.Opcode == 2429), "Action 324 must emit N2429 pity count");
-        Check.True(sent.Any(p => p.Class == 1 && p.Opcode == 507), "Action 324 must emit ACK507");
+        int ack507Idx = sent.FindIndex(p => p.Class == 1 && p.Opcode == 507);
+        Check.True(ack507Idx > 0, "Action 324 must emit equipment N14/N2429 before ACK507");
+        Check.True(sent.Take(ack507Idx).SelectMany(ReadN14BagSlots).Contains((ushort)50),
+            "Target equipment slot 50 N14 must arrive before ACK507 so the reroll UI reads updated options");
+        Check.True(!sent.Take(ack507Idx).SelectMany(ReadN14BagSlots).Contains((ushort)3),
+            "Crystal slot 3 must NOT be pushed in N14 before ACK507 or client 0x1445736b0 double-debits stacked crystals");
+        Check.True(sent.Skip(ack507Idx + 1).SelectMany(ReadN14BagSlots).Contains((ushort)3),
+            "Crystal slot 3 authoritative N14 must follow ACK507 to reconcile the stack count");
         Check.Equal(4u, LocalItemRules.All(store.CurrentAssets).Single(r => r.Location == 0 && r.Slot == 3).Count);
 
         // 1a-lock) 清澈的迷雾晶体 (3锁定) 实机同样发送 C507 Action 324: arg0=(slot<<16)|list, arg1=0b0111 (锁前3条)
@@ -3661,6 +3683,30 @@ public static class Client110ItemsAndGrowthTests
                 MakeCtx(), CancellationToken.None);
         }
 
+        async Task<RouteResult> SendC507Action342Async(ushort crystalSlot, ushort targetSlot, byte targetList, uint arg1, ushort seq)
+        {
+            sent.Clear();
+            byte[] body = new PacketWriter(19).U16(crystalSlot).U8(0).U32(0).U32(342u).U32(((uint)targetSlot << 16) | targetList).U32(arg1).Bytes();
+            return await festivalHandlers[507].HandleAsync(
+                new WirePacket(TransportKind.Game, PacketDirection.ClientToServer, 1, 507, seq, false, body, body),
+                MakeCtx(), CancellationToken.None);
+        }
+
+        static ushort[] ReadMutatedN14Slots(WirePacket packet)
+        {
+            if (packet.Class != 0 || packet.Opcode != 14 || packet.Body.Length < 3 || packet.Body[0] != 0)
+                return [];
+            int count = BinaryPrimitives.ReadUInt16LittleEndian(packet.Body.AsSpan(1, 2));
+            var slots = new List<ushort>(count);
+            for (int i = 0; i < count; i++)
+            {
+                int off = 3 + i * Client110AssetsPackets.ItemRowBytes;
+                if (off + 2 <= packet.Body.Length)
+                    slots.Add(BinaryPrimitives.ReadUInt16LittleEndian(packet.Body.AsSpan(off, 2)));
+            }
+            return [.. slots];
+        }
+
         // 1) 同部位变换：490714340 将 slot=9 105定制上衣(100051112) 变为另一件同部位定制上衣(100051113)
         //    验证保留属性等级(200_000)、品级(777_888)、强化/附魔/锻造；4条词条互异且来自新装备池；TransferredMask归0；不发 N2429
         nextSeed = 0; // Random(0).Next(2) == 1 -> 选 100051113 (同部位14) 或 100051114 (跨部位15)，显式测出同/跨两条路径
@@ -3733,6 +3779,25 @@ public static class Client110ItemsAndGrowthTests
         var afterRetextured = LocalItemRules.All(store.CurrentAssets).Single(r => r.Location == 0 && r.Slot == 12);
         Check.True(afterRetextured.Template.TemplateId is not (100051199u or 100051112u),
             "Retextured custom epic must transform into a different custom epic, not itself or its canonical parent");
+
+        // 3c) 实机主界面 C507 Action=342 (0x156, DNF.exe 0x140df7366): arg0=(targetSlot<<16)|targetList, arg1=0
+        //     验证变异晶体成功变换、不发 N2429，且晶体槽位 65 严格在 ACK507 之后推送 N14 防双扣
+        nextSeed = sameSlotSeed;
+        uint before342Template = LocalItemRules.All(store.CurrentAssets).Single(r => r.Location == 0 && r.Slot == 9).Template.TemplateId;
+        uint before342Count = LocalItemRules.All(store.CurrentAssets).Single(r => r.Location == 0 && r.Slot == 65).Count;
+        var r342 = await SendC507Action342Async(65, 9, 0, 0u, seq: 8);
+        Check.True(r342.Outcome == "Client110OptionCrystalUsed", $"Expected Action 342 mutated crystal success, got {r342.Outcome}: {r342.Detail}");
+        Check.True(!sent.Any(p => p.Class == 0 && p.Opcode == 2429), "Action 342 mutated crystal must NOT emit N2429");
+        int ack342Idx = sent.FindIndex(p => p.Class == 1 && p.Opcode == 507);
+        Check.True(ack342Idx > 0, "Action 342 must emit target equipment N14 before ACK507");
+        Check.True(!sent.Take(ack342Idx).SelectMany(ReadMutatedN14Slots).Contains((ushort)65),
+            "Action 342 crystal slot 65 must NOT be pushed in N14 before ACK507");
+        Check.True(sent.Skip(ack342Idx + 1).SelectMany(ReadMutatedN14Slots).Contains((ushort)65),
+            "Action 342 crystal slot 65 authoritative N14 must follow ACK507");
+        Check.True(LocalItemRules.All(store.CurrentAssets).Single(r => r.Location == 0 && r.Slot == 9).Template.TemplateId != before342Template,
+            "Action 342 mutated crystal must transform target equipment to a different custom epic");
+        Check.Equal(before342Count - 1u, LocalItemRules.All(store.CurrentAssets).Single(r => r.Location == 0 && r.Slot == 65).Count);
+        Check.Equal("Client110OptionCrystalRejected", (await SendC507Action342Async(65, 9, 0, 1u, seq: 9)).Outcome);
 
         // 4) 拒绝星辰百变装、非定制史诗、穿戴栏装备
         Check.Equal("Client110OptionCrystalRejected", (await SendC507Async(65, 10, 0, seq: 4)).Outcome);
