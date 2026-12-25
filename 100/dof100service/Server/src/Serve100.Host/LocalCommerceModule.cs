@@ -454,6 +454,7 @@ public static class LocalCommerceModule
             {
                 "Disassembly requires equipment from the bag"=>"请从装备背包选择要分解的装备。",
                 "Acquired equipment forbids disassembly"=>"该装备禁止分解。",
+                "Fused equipment cannot be disassembled"=>"融合过的装备不能分解，请先分离。",
                 "PVF prohibits equipment disassembly"=>"该装备的资源规则禁止分解。",
                 "Asset destination category is full"=>"分解材料所在物品栏已满，请整理对应栏位。",
                 "Carried gold would exceed the prepared level limit"=>"角色携带金币已达到上限，请先存入金库或减少携带金币。",
