@@ -14,6 +14,10 @@ internal sealed class Settings
     public bool AutoLaunchGame { get; set; }
     /// <summary>允许多开：同时运行多个 DNF.exe。启动器会给新进程打掉客户端的两道单实例闸门。</summary>
     public bool MultiOpen { get; set; }
+    /// <summary>进入游戏前写入 16:9 的 1067×600 窗口和成品增强模块的 true_widescreen 开关。</summary>
+    public bool TrueWidescreen { get; set; }
+    /// <summary>启动游戏时阻止 TPHelper / TP3Helper / TPHelper.Installer 进程；默认开，不关闭 ACE/TenProtect 本体。</summary>
+    public bool FilterTpHelper { get; set; } = true;
     /// <summary>“进入游戏”用的账号。local = 本机账号，不用密码。</summary>
     public string DefaultAccount { get; set; } = AccountStore.LocalAccount;
     /// <summary>默认账号的密码，用当前 Windows 用户加密。老版本存的是明文，下次保存时换成加密的。</summary>

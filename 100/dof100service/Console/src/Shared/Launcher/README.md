@@ -4,10 +4,11 @@
 
 控制台点击“启动游戏”时，会用隐藏的 `--launcher <客户端目录>` 模式拉起自己；子进程执行本目录的 `MiniLauncherHost.Run`，通过重定向输出把日志送回控制台。界面不再需要“精简版启动器 DLL”路径设置。
 
-本启动器只做“能进游戏并正常切换城镇/区域”所需的最小客户端改动：
+本启动器做“能进游戏并正常切换城镇/区域”所需的客户端改动，以及成品服已有的两个可选增强：
 
-- 不启动成品 `ClientHost`，不加载 `ClientEnhancement`、`DnfCapture` 或任何客户端插件。
-- 不加载、不查找、不依赖 `DNF100CN.Launcher.Kernel.dll`；TCLS、回环频道和 native-notify 全部由本目录代码与内嵌 payload 完成。
+- 不启动成品 `ClientHost`，不查找、不依赖 `DNF100CN.Launcher.Kernel.dll`；TCLS、回环频道和 native-notify 全部由本目录代码与内嵌 payload 完成。
+- 连接游戏后按固定模块哈希加载 `<客户端>\ClientEnhancement\DNF100CN.ClientEnhancement.dll`（宽屏、帧步进、高分辨率菜单、画质着色、IME；见下方 `ClientEnhancement`）。
+- `<客户端>\DnfDebug\DnfAssist.dll` 存在时加载内辅（`Ctrl+F5` 一键拾取、`Ctrl+F7` 一键出售、`Ctrl+F8` 一键分解、`Alt+方向键` 顺图、`End` 打开面板）；没有这个文件就跳过。
 
 ## 启动流程
 
@@ -19,6 +20,8 @@
    | `DNF.exe` | `F8AAF5D94DEA0D2AFB33CDD48530683EDB156585042D2B1FC83393584432BE60` |
    | `DNFBase.dll` | `925794A3AD50535C022FE7EF5789E5B1031EB83A960781260AAE90785F9957C0` |
    | `TenProxy.dll` | `8E6C978EE255996FCBBE235EDFD502DEB5BAF3D5210A3130AEF98BA3D66E0FA3` |
+
+   三个文件并行校验；上次校验通过且“大小 + 修改时间 + 哈希”都没变的结果记在日志目录 `verify-cache.json`，下次直接复用（日志写 `SHA256 OK: ... (cached)`）。任一变化会重新算真实 SHA256，不符仍拒绝启动。
 
 3. 检查图片和音效索引，然后用匹配客户端同款票据和环境变量启动 `DNF.exe`（默认客户端目录 `D:\WeGameApps\DNF100`，可在控制台修改）。
 4. 在 DNF 进程内安装 5 个 TCLS 字段桩（16 KiB 代码块分配在 `DNF.exe+0x10000000` 附近，字符串写入函数 `DNF.exe+0x12C3D0`）：
@@ -32,8 +35,17 @@
    | Tail（`9n2b1c8r3w7y`） | `0x2FB6FD5` |
 
 5. 将 `DNF.exe+0x364736F` 的回环地址排除分支 `0F85EB010000` 改成 6 个 `90`，放行 `127.0.0.2` 频道选择。
-6. 跳过音效包逐条大小检查：`DNF.exe+0x49F5088` 改为 `BF02000000EB42`，`+0x49F50E2` 改为 6 个 `90`。原逻辑读 `audio.xml` 时会把 NPK 开关约 3.7 万次。只改内存；对不上原始字节或窗口出现 1 秒后仍没装上就跳过，不影响进游戏。代价是音效包损坏时启动阶段不会提前发现。
-7. 等 DNF 连接游戏端口 `10019` 后安装内置 native-notify 补丁。
+6. 在 DNF 进程的 `kernelbase!CreateProcessW` 入口装 20 字节 indirect jump，转到从旧 ClientTools 启动器移植的过滤代码：命中 `TPHelper.exe` / `TP3Helper.exe` / `TPHelper.Installer.exe` 时返回失败（Win32 2），其余请求原样执行。只改本进程内存，不删客户端 TP 文件；它不会让 DNF 本体不加载 TenProtect/ACE（成品服也没有禁 TP）。`CreateProcessW` 序言按 Windows 11 24H2 的固定字节核对，不符或已被别的程序挂钩就跳过并记日志，不影响进游戏。控制台「设置 → 更多设置 → 过滤 TP 助手」默认开；关闭后启动器收 `--no-tp-helper-filter`，不安装这条钩子（其余 TCLS/回环/native-notify 不变）。
+7. 等 DNF 连接游戏端口 `10019` 后安装内置 native-notify 补丁。连接检测直接用 `GetExtendedTcpTable` 读内核 TCP 表（100ms 轮询，不再每 0.5 秒起一次 `netstat.exe`）。
+
+   旧版 37.9.13 的“跳过音效包逐条大小检查”（`DNF.exe+0x49F5088`、`+0x49F50E2`）在当前 `DNF.exe`（SHA256 `F8AAF5…BE60`）的脱壳镜像和运行内存里都查不到那组原始字节，补丁永远不会命中，已删除。
+
+## ClientEnhancement（宽屏 / 帧步进 / 高分辨率菜单 / IME）
+
+- 固定哈希 `484F14925504A86DB0AC1D64A9D97DB06A274DBE0FA8BB02CC1E718C3DE7686B`；要求 `<客户端>\ClientEnhancement\DNF100CN.ClientEnhancement.dll` 和 `Shaders\*.fxo`。
+- 本地二改调试时可设 `S9A1_CLIENT_ENHANCEMENT_ALLOW_MODIFIED=1` 跳过固定哈希校验（日志写 `ClientEnhancement: dev override, hash check skipped`）；建议同时用 `S9A1_CLIENT_ENHANCEMENT` 指向改过的副本，默认仍只接受原版哈希。
+- 在 `0x1550B0000` 写引导桩，把 `DNF.exe+0x5029EE7` 的调用改成桩；桩调用 `DNF100CN_InitializeEnhancement` 后尾跳回原位。参数 `flags=0xF`。
+- 加载成功日志：`ClientEnhancement: loaded module=...`；模块日志（`ClientEnhancement.log` 或客户端目录下 `client-enhancement.log`）出现 `[CORE] initialization complete installed_mask=0x7 widescreen=1` 表示帧步进、菜单与宽屏初始化完成。宽屏是否开启仍由游戏内选项保存。
 
 ## 图片和音效资源索引
 
@@ -91,10 +103,19 @@
 | `0x4FBF6B6` | `3D B7 00 00 00 0F 84 B1 00 00 00` | `3D B7 00 00 00 90 90 90 90 90 90` | `CreateMutexW(0,1,"dbefeuate_ccen_khxfor_lcar_blr")` 后 `GetLastError()==183` 就返回 0 的分支整条改为 NOP，继续初始化 |
 
 - DNF 启动是一个壳进程再起同路径的游戏子进程（约 3 秒后）；两处代码要到启动约 8 秒后才解密出来。启动器每轮循环在 TCLS 前先查这两段字节，只认原始字节或已打补丁字节，两份都打上才记 `Multi-instance: client single-instance gates bypassed in PID ...`。之前出现 `window gate is not unpacked yet` 是正常等待；对不上原始字节（其它客户端版本）就不写。
-- 只读/写这两处：不关旧进程的互斥体句柄、不隐藏旧窗口、不修改磁盘 `DNF.exe`。闸门判断本身没有别的副作用，打完后第二个客户端照常走自己的窗口、TCLS、回环和 native-notify 流程。
+- 只读/写这两处：不关旧进程的互斥体句柄、不隐藏旧窗口、不修改磁盘 `DNF.exe`。闸门判断本身没有别的副作用，打完后第二个客户端照常走自己的窗口、TCLS、回环、native-notify 和 ClientEnhancement 流程。
 - 账号模式（HTTP 7000）的本机服务端会在选角前就切到频道游戏口（10001-10500，例如 10034），不再停在 10019。`WaitForGameConnection` 因此也把“本机 10001-10501 的 ESTABLISHED 连接”当作接入游戏的信号，避免账号模式漏装 native-notify。
 - 开关：控制台「设置 → 允许多开」；玩家登录器登录页「多开」。两者都通过 `GameRun(..., multi: true)` 给 `--launcher` 加 `--multi`。玩家登录器多开时保留前面账号的 `ChannelGateway`，在“游戏运行中”页提供“继续多开 · 登录其他账号”。控制台允许在游戏运行时继续点“进入游戏”登录其它账号。
-- 服务端仍按账号维护 `_active` 会话；同一账号后登录会把前一个会话顶掉，**多开必须使用不同账号，同账号换角色也会顶号。**
+- 服务端仍按账号维护 `_active` 会话；同一账号后登录会把前一个会话顶掉，**多开要用不同账号（或至少不同角色）**。2026-12-25 已用两个不同外网账号实测各进一个角色并同时在线。
+
+## 成品 ClientEnhancement（宽屏等）
+
+`ClientEnhancement.cs` 在游戏接入服务端、内置 native-notify 安装之后加载成品服的 `DNF100CN.ClientEnhancement.dll`（固定 SHA-256 `484F1492…6886B`，放 `<客户端>\ClientEnhancement\`，连同 `Shaders\`）：
+
+- 在 `0x1550B0000` 写一段 0x1000 的引导桩，把 `DNF.exe+0x5029EE7` 的 `E8 24 4E 0E 00` 改成 `call` 引导桩；桩在游戏线程里用 DNF 自己的导入跳板 `LoadLibraryW` / `GetProcAddress` 调 `DNF100CN_InitializeEnhancement`，再尾跳回原目标 `0x14510ED10`。
+- 参数块 `+0x00 abi=1`、`+0x04 dllPathOffset=0x818`、`+0x08 imageBase=0x140000000`、`+0x10 flags=0xF`，之后依次是 `shadersDir`、`logPath`、`dllPath` 三个宽字符串槽。日志写 `client-enhancement.log`。
+- 实测（2026-12-23/25）加载后依次要几秒装：`[FPS]` 高精度帧步进、`[RES]` 16:9 高分辨率菜单、`[VISUALS]` 锐化着色器、`[WIDE]` 真 16:9 宽屏（51 个 E8 调用点 / 29 个钩子函数）、`[IME]` 输入法兼容、`[PLUGIN]` 社区插件（客户端 `DNF100CN.plugins`）；随后登录器才加载 `DnfDebug` 等自己的插件。
+- 这是成品模块自己的 `DNF100CN_*` 导出协议，不是社区插件的 `GetDnf100ModuleAbi`/`StartDnf100Module` ABI。成品服也没有单独的“禁 TP 加载”DLL：2026-12-23 的模块清单显示成品启动后 `ACE-Base64.dll`、`TenProxy.dll`、`ACE-PBC-Game64.dll` 等仍全部装载。本启动器仍然只做自己的 ACE-PBC 兼容补丁，不加载成品 `ClientHost`/`Launcher.Kernel.dll`。
 
 ## 运行与日志
 

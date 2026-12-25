@@ -15,12 +15,13 @@ internal sealed class GameRun
     public string LastError { get; private set; } = "";
     Process? _process;
 
-    public GameRun(string client, string? ticket, int? channelPort, Action<string> log, bool multi = false)
+    public GameRun(string client, string? ticket, int? channelPort, Action<string> log, bool multi = false, bool filterTpHelper = true)
     {
         var args = new List<string> { "--launcher", client };
         if (ticket != null) { args.Add("--ticket"); args.Add(ticket); }
         if (channelPort is { } port) { args.Add("--channel-port"); args.Add(port.ToString()); }
         if (multi) args.Add("--multi");
+        if (!filterTpHelper) args.Add("--no-tp-helper-filter");
         Exit = Task.Run(async () =>
         {
             try

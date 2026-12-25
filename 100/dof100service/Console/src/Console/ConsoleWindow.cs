@@ -620,6 +620,15 @@ internal sealed class ConsoleWindow : Stage
         _setY += 89;
         return y + 22;
     }
+    float CompactRow(string title, string text)
+    {
+        float y = _setY;
+        Label(title, PageX + 36, y + 8, 600, 28, 17, bold: true);
+        Label(text, PageX + 36, y + 34, 760, 22, 14, Ink.Mute);
+        Rule(PageX + 36, y + 70, PageW - 72);
+        _setY += 76;
+        return y + 10;
+    }
 
     void SettingsPage()
     {
@@ -635,7 +644,7 @@ internal sealed class ConsoleWindow : Stage
             string folder = "";
             if (await Work(() => Task.Run(() => folder = _core.Backup()))) Tell("备份完成", folder, "打开文件夹", () => OpenFolder(folder));
         });
-        Link("更多设置", PageX + 36, _setY + 26, () => Go(Page.More));
+        Link("更多设置（宽屏 / TP 助手 / 网络）", PageX + 36, _setY + 26, () => Go(Page.More));
         Label("版本 " + UpdateFeed.CurrentText, right - 300, _setY + 26, 300, 24, 14, Ink.Mute, align: ContentAlignment.MiddleRight);
     }
 
@@ -644,15 +653,17 @@ internal sealed class ConsoleWindow : Stage
         PageFrame("更多设置", "返回", () => Go(Page.Settings));
         float right = PageX + PageW - 36;
         _setY = CardY + 12;
-        Input("limit", "", right - 320, SetRow("IP 白名单", _limitError.Length > 0 ? _limitError : "多个 IP 或网段用逗号隔开，留空不限制，重启服务器后生效") - 1, 320, 46, initial: S.AllowedAddresses, size: 15, hint: "不限制");
-        ButtonLeft("重建", right, SetRow("重建资源索引", "更换图片包或音效包后使用，可加快游戏启动"), 44, _client.Length == 0 ? null : async () =>
+        Check("", right - 18, CompactRow("真16:9宽屏", "进入游戏前自动切到 1067×600 的 16:9 窗口并写入 true_widescreen 开关；游戏运行时不会改写") + 10, S.TrueWidescreen, () => { S.TrueWidescreen = !S.TrueWidescreen; S.Save(); Rebuild(); });
+        Check("", right - 18, CompactRow("过滤 TP 助手", "阻止 TPHelper / TP3Helper / TPHelper.Installer 进程启动；不关闭 ACE / TenProtect 本体") + 10, S.FilterTpHelper, () => { S.FilterTpHelper = !S.FilterTpHelper; S.Save(); Rebuild(); });
+        Input("limit", "", right - 320, CompactRow("IP 白名单", _limitError.Length > 0 ? _limitError : "多个 IP 或网段用逗号隔开，留空不限制，重启服务器后生效") - 1, 320, 46, initial: S.AllowedAddresses, size: 15, hint: "不限制");
+        ButtonLeft("重建", right, CompactRow("重建资源索引", "更换图片包或音效包后使用，可加快游戏启动"), 44, _client.Length == 0 ? null : async () =>
         {
             if (GameRun.Running()) { Tell("请先关闭游戏", "游戏运行时无法重建索引。"); return; }
             int code = -1;
             if (await Work(async () => code = await _core.RebuildIndex(_client))) Tell(code == 0 ? "重建完成" : "重建失败", code == 0 ? "下次启动游戏时生效。" : "请查看运行日志。");
         });
-        ButtonLeft("查看", right, SetRow("运行日志", "控制台、服务器和启动器的记录"), 44, LogDialog);
-        float y = SetRow("打开文件夹", "");
+        ButtonLeft("查看", right, CompactRow("运行日志", "控制台、服务器和启动器的记录"), 44, LogDialog);
+        float y = CompactRow("打开文件夹", "");
         float x = ButtonLeft("程序", right, y, 44, () => OpenFolder(_core.P.Root)) - 12;
         x = ButtonLeft("日志", x, y, 44, () => OpenFolder(_core.P.LogDir)) - 12;
         ButtonLeft("存档", x, y, 44, () => OpenFolder(_core.P.DataDir));

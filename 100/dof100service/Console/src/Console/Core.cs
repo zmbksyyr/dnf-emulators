@@ -256,7 +256,9 @@ internal sealed class Core(AppPaths paths, Settings settings)
                 throw new Trouble("服务器意外退出", "请查看日志，或导出诊断包反馈。", "重试");
             // 客户端从打开到第一次连服务器约 15 秒，服务端确定很快就好时先打开游戏，两边一起加载。
             if (_cacheWarm) warmAt ??= clock.Elapsed;
-            if (canLaunchEarly != null && p != null && warmAt is { } at && (at <= TimeSpan.FromSeconds(6) || _nearReady)) { canLaunchEarly(); canLaunchEarly = null; }
+            // 缓存已热：服务端只是把解析缓存读进来，游戏走到“第一次连服”约 31 秒，足够覆盖剩下的启动时间。
+            // 原来卡 6 秒，冷盘读数变成 8 秒时就不触发，白白多等 10 多秒。
+            if (canLaunchEarly != null && p != null && warmAt is { } at && (at <= TimeSpan.FromSeconds(12) || _nearReady)) { canLaunchEarly(); canLaunchEarly = null; }
             if (p != null && _readySeen && Listening(p.Id, ListenerOwners()))
             {
                 Percent = 100; Step = "启动完成";
@@ -337,6 +339,18 @@ internal sealed class Core(AppPaths paths, Settings settings)
     {
         string client = ClientDir() ?? throw new Trouble("未设置游戏位置", "请在「设置」里选择游戏文件夹。");
         if (GameRun.Running() && !S.MultiOpen) throw new Trouble("游戏已在运行", "需要先关闭当前游戏，或到「设置」打开「允许多开」后再进。", "关闭并重新进入", async () => { await Task.Run(GameRun.KillGame); return true; });
+        if (S.TrueWidescreen && !GameRun.Running())
+        {
+            try
+            {
+                TrueWidescreen.Enable(client);
+                Emit("真16:9宽屏：已写入 1067×600 窗口和 true_widescreen 开关，本次进入游戏生效。");
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException)
+            {
+                throw new Trouble("开启宽屏失败", "未能写入 DNF 的 16:9 设置：" + error.Message);
+            }
+        }
         bool local = account == AccountStore.LocalAccount;
         if (!local && !Accounts.Verify(account, password)) throw new Trouble("账号或密码错误", "请返回单机页重新输入。");
 
@@ -349,8 +363,29 @@ internal sealed class Core(AppPaths paths, Settings settings)
             if (!await StopServer()) throw new OperationCanceledException();
             now = now with { Ready = false };
         }
+        string? preissued = null;
         if (!now.Ready)
-            await StartServer(Mode.Single, !local, cancel, local ? () => Game = new GameRun(client, null, null, Muted, S.MultiOpen) : null);
+        {
+            if (local)
+                await StartServer(Mode.Single, false, cancel, () => Game = new GameRun(client, null, null, Muted, S.MultiOpen, S.FilterTpHelper));
+            else
+            {
+                // 账号模式也一样边开服边加载客户端：先把这张 10 分钟有效的票据写进服务端启动目录，
+                // 服务端启动时收下；等服务端就绪再走 /api/login 会白白晚一整个服务端启动时间。
+                preissued = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(16)).ToLowerInvariant();
+                string ticketPath = Path.Combine(P.RuntimeDir, "login-preissue.txt");
+                try
+                {
+                    Directory.CreateDirectory(P.RuntimeDir);
+                    File.WriteAllText(ticketPath, account + "\n" + preissued + "\n");
+                    await StartServer(Mode.Single, true, cancel, () => Game = new GameRun(client, preissued, null, Muted, S.MultiOpen, S.FilterTpHelper));
+                }
+                finally
+                {
+                    try { if (File.Exists(ticketPath) && File.ReadAllText(ticketPath).Contains(preissued)) File.Delete(ticketPath); } catch { }
+                }
+            }
+        }
         Percent = 100; Step = "正在登录";
         cancel.ThrowIfCancellationRequested();
         if (Game == null)
@@ -358,12 +393,16 @@ internal sealed class Core(AppPaths paths, Settings settings)
             string? ticket = null;
             if (!local)
             {
-                var reply = await LoginApi.Login(TestAddress ?? "127.0.0.1", LoginPort, account, password);
-                if (!reply.Ok) throw new Trouble("登录失败", reply.Message ?? "请重试。", "重试");
-                ticket = reply.Ticket;
+                if (preissued != null) ticket = preissued;
+                else
+                {
+                    var reply = await LoginApi.Login(TestAddress ?? "127.0.0.1", LoginPort, account, password);
+                    if (!reply.Ok) throw new Trouble("登录失败", reply.Message ?? "请重试。", "重试");
+                    ticket = reply.Ticket;
+                }
             }
             cancel.ThrowIfCancellationRequested();
-            Game = new GameRun(client, ticket, null, Muted, S.MultiOpen);
+            Game = new GameRun(client, ticket, null, Muted, S.MultiOpen, S.FilterTpHelper);
         }
         var run = Game;
         var window = run.WaitWindow();
