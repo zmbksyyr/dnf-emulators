@@ -256,7 +256,9 @@ internal static class LocalAradRuntimeTests
             Check.Equal(5,economy.GradeWeights.Length);
             Check.True(catalog.Regions[1].LimitedMaps.SequenceEqual(new[]{20001,20002,20003,20004,20040}));
             Check.Equal(100001,catalog.Regions[1].KingFirst);
-            Check.Bytes([0,3,0],await Request(1800,1,[0,1]));
+            // A single native block may contain a non-zero tail. An extra
+            // block remains invalid and must not open the panel.
+            Check.Bytes([0,3,0],await Request(1800,1,new byte[9]));
             Check.Bytes([0,195,0],await Request(1800,2,[255]));
             await Sql("CREATE TRIGGER arad_test_fail BEFORE UPDATE ON local_account_adventure FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='test opening rollback'");
             Check.Bytes([0,3,0],await Request(1800,3,[0]));
@@ -269,9 +271,11 @@ internal static class LocalAradRuntimeTests
         if(client110)
         {
             var saved=Current();
-            Check.Bytes([1],await Request(1800,4,[0],rosterNotices));
+            // The session was initialized by the first committed opening.
+            // An echo must only receive its ACK, not another roster burst.
+            Check.Bytes([1],await Request(1800,4,[0]));
             Check.True(saved.Same(Current()));
-            Check.Bytes([1],await Request(1800,5,[0],rosterNotices));
+            Check.Bytes([1],await Request(1800,5,[0,1]));
             Check.True(saved.Same(Current()));
             socket.Close();
             await fixture.Reconnect(Guid.NewGuid());
