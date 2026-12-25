@@ -39,6 +39,16 @@ public static partial class Client110GrowthModule
         return handlers;
     }
 
+    // 同模板转移、洗练后的槽位和模板号仍可相同，必须在提交新资产计划前核对原生请求。
+    private static bool StaleGrowthRequest(RouteContext context, ushort sequence)
+        => context.NativeRequestIsNew == false || context.NativeRequestPosition is { } position
+            && (position < 0 || unchecked((ushort)position) != sequence);
+
+    private static ReadOnlySpan<byte> CurrentGrowthBody(WirePacket packet, RouteContext context)
+        => StaleGrowthRequest(context, packet.Sequence)
+            ? throw new ProtocolException("Stale native growth request")
+            : packet.Body;
+
     // ======================== C507 通道次元晶体 (324 / 325 / 342 / 344) ========================
 
     internal static async ValueTask<RouteResult> HandleCrystalAction507Async(
@@ -47,11 +57,12 @@ public static partial class Client110GrowthModule
         RouteContext context,
         CancellationToken token)
     {
-        if (dto.List != 0)
+        if (dto.List != 0 || StaleGrowthRequest(context, sequence))
         {
             await Client110FestivalItemsModule.SendAckAsync(context, Client110FestivalItemsPackets.ItemActionOpcode, sequence,
                 LocalQuestTicketPackets.Rejected(dto), token);
-            return new("Client110OptionCrystalRejected", "Crystal must be in ordinary bag");
+            return new("Client110OptionCrystalRejected", dto.List != 0
+                ? "Crystal must be in ordinary bag" : "Stale native crystal request");
         }
 
         LocalClient110OptionLotteryCommand command;
@@ -171,7 +182,7 @@ public static partial class Client110GrowthModule
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet, RouteContext context, CancellationToken token)
         {
             Client110OptionGrowthRequest req;
-            try { req = Client110GrowthPackets.ReadOptionGrowth110(packet.Body); }
+            try { req = Client110GrowthPackets.ReadOptionGrowth110(CurrentGrowthBody(packet, context)); }
             catch (ProtocolException ex)
             {
                 await Client110FestivalItemsModule.SendAckAsync(context, Client110GrowthPackets.OptionGrowthOpcode, packet.Sequence,
@@ -218,7 +229,7 @@ public static partial class Client110GrowthModule
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet, RouteContext context, CancellationToken token)
         {
             Client110OptionTransmitRequest req;
-            try { req = Client110GrowthPackets.ReadOptionTransmit110(packet.Body); }
+            try { req = Client110GrowthPackets.ReadOptionTransmit110(CurrentGrowthBody(packet, context)); }
             catch (ProtocolException ex)
             {
                 await Client110FestivalItemsModule.SendAckAsync(context, Client110GrowthPackets.OptionTransmitOpcode, packet.Sequence,
@@ -264,7 +275,7 @@ public static partial class Client110GrowthModule
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet, RouteContext context, CancellationToken token)
         {
             Client110EquipChangeRequest req;
-            try { req = Client110GrowthPackets.ReadEquipChange110(packet.Body); }
+            try { req = Client110GrowthPackets.ReadEquipChange110(CurrentGrowthBody(packet, context)); }
             catch (ProtocolException ex)
             {
                 await Client110FestivalItemsModule.SendAckAsync(context, Client110GrowthPackets.EquipChangeOpcode, packet.Sequence,
@@ -318,7 +329,7 @@ public static partial class Client110GrowthModule
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet, RouteContext context, CancellationToken token)
         {
             Client110OptionLotteryRequest req;
-            try { req = Client110GrowthPackets.ReadOptionLottery110(packet.Body); }
+            try { req = Client110GrowthPackets.ReadOptionLottery110(CurrentGrowthBody(packet, context)); }
             catch (ProtocolException ex)
             {
                 await Client110FestivalItemsModule.SendAckAsync(context, Client110GrowthPackets.OptionLotteryOpcode, packet.Sequence,
@@ -368,7 +379,7 @@ public static partial class Client110GrowthModule
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet, RouteContext context, CancellationToken token)
         {
             Client110OptionLevelLotteryRequest req;
-            try { req = Client110GrowthPackets.ReadOptionLevelLottery110(packet.Body); }
+            try { req = Client110GrowthPackets.ReadOptionLevelLottery110(CurrentGrowthBody(packet, context)); }
             catch (ProtocolException ex)
             {
                 await Client110FestivalItemsModule.SendAckAsync(context, Client110GrowthPackets.OptionLevelLotteryOpcode, packet.Sequence,
@@ -414,12 +425,14 @@ public static partial class Client110GrowthModule
                 return new("Client110MistGearExchangeRejected", ex.Message);
             }
 
-            if (req.Option0 > ushort.MaxValue || req.Option1 > ushort.MaxValue
+            bool stale = StaleGrowthRequest(context, packet.Sequence);
+            if (stale || req.Option0 > ushort.MaxValue || req.Option1 > ushort.MaxValue
                 || req.Option2 > ushort.MaxValue || req.Option3 > ushort.MaxValue)
             {
                 await Client110FestivalItemsModule.SendAckAsync(context, Client110GrowthPackets.MistGearExchangeOpcode, packet.Sequence,
                     Client110GrowthPackets.MistGearExchangeRejected15(19, req.ExchangeType), token);
-                return new("Client110MistGearExchangeRejected", "MistGear option ID exceeds U16");
+                return new("Client110MistGearExchangeRejected", stale
+                    ? "Stale native MistGear request" : "MistGear option ID exceeds U16");
             }
 
             var beforeGameplay = context.Session.Snapshot.Get<LocalAccountSnapshot>()?.Selected?.Gameplay;
