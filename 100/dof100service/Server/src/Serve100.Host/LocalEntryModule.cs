@@ -250,6 +250,15 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
             ExpertJob=c.Gameplay.ExpertJob?.Job??0,ExpertJobExperience=(uint)(c.Gameplay.ExpertJob?.Experience??0),
             Worn=c.Worn.Select(LocalAssetsModule.EquipmentView).ToArray(),EquipmentSlotMask=(byte)(LocalEquipmentSlotRules.UnlockMask(c)|(c.Gameplay.AuraSkinUnlocked?8:0)|(c.Gameplay.PetSkinUnlocked?32:0)),
             RenamePending=LocalCharacterRenameRules.State(c).Pending,PurchasedRename=LocalCharacterRenameRules.State(c).PendingSource==LocalCharacterRenameRules.PurchaseSource});
+    // 战斗使用本版 EQU 模板、融合材料和已激活的遴选 ID。客户端按资源结算，不能再给击杀上报乘倍率。
+    public static LocalCharacterView CombatView(LocalCharacter character)
+    {
+        var actor=View(character);
+        var worn=actor.Worn.Select(item=>item.ChangeAbility!=0&&LocalLightOptions.Supports(item.Slot,item.TemplateId)
+            ?item with {ChangeAbility=LocalLightOptions.Active(item.ChangeAbility,item.Reinforcement)}:item).ToArray();
+        return actor with {Worn=worn};
+    }
+
     public static byte[] RosterBody(LocalAccountSnapshot account)
     {
         return LocalEntryPackets.Roster(account.Characters.Select(RosterView).ToArray(),LocalCharacterSlots.Capacity(account.Premium));

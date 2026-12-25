@@ -4,6 +4,14 @@ using System.Text.Json;
 
 namespace Serve100.Game;
 
+public sealed record LocalBlackCrowOpenVoucher(ushort Slot,uint Template):SessionCommand;
+public sealed record LocalBlackCrowVoucherWindow(LocalItemAsset? Voucher,long Epoch=0,ushort Hero=0,long Revision=0,
+    long AccountRevision=0,long Selection=0,ushort Town=0,ushort Area=0):IModuleOutcome,IModuleState
+{
+    public string Status=>Voucher==null?"Rejected":"Opened";
+    public ImmutableArray<IModuleState> StateChanges=>[this];
+}
+
 public sealed record LocalEquipmentCraftReplay(string Request,long Revision,long AccountRevision,string Scene,
     LocalEquipmentCraftOutcome Outcome) : IModuleState;
 public sealed record LocalEquipmentCraftOutcome(LocalAccountSnapshot Account,LocalAssetsSnapshot? Assets,
@@ -22,6 +30,7 @@ public sealed class LocalEquipmentCraftExecutor(ILocalAssetsStore store,ILocalEq
 {
     public async ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
     {
+        if(command is LocalBlackCrowOpenVoucher open)return await OpenVoucher(open,context,token);
         if(command is not LocalEquipmentCraftCommand craft)return await inner.ExecuteAsync(command,context,token);
         var account=context.Snapshot.Get<LocalAccountSnapshot>()??LocalAccountSnapshot.Empty(context.SessionId);
         var published=context.Snapshot.Get<LocalAssetsSnapshot>();
@@ -31,6 +40,23 @@ public sealed class LocalEquipmentCraftExecutor(ILocalAssetsStore store,ILocalEq
         try
         {
             LocalEquipmentCraftRules.RequireTown(account);
+            bool blackCrowTool=craft.Method is LocalEquipmentCraftMethod.BlackCrowSelect or LocalEquipmentCraftMethod.BlackCrowTransfer;
+            if(blackCrowTool&&(context.Snapshot.Get<LocalChannelState>() is {Kind:not LocalChannelKind.Town}
+                ||context.Snapshot.Get<LocalRaidState>() is {Key:not 0}))
+                return Reject("Black Crow selection requires a regular town");
+            if(craft.Method is LocalEquipmentCraftMethod.Fuse or LocalEquipmentCraftMethod.Separate or LocalEquipmentCraftMethod.Residue)
+            {
+                var lobby=context.Snapshot.Get<LocalChannelState>();
+                if(context.Snapshot.Get<LocalRaidState>() is {Key:not 0})return Reject("Fusion is unavailable during raids");
+                var altar=lobby switch
+                {
+                    null or {Kind:LocalChannelKind.Town}=>LocalChannelKind.Town,
+                    {Ready:true,Kind:LocalChannelKind.Siroco,Position:{Town:83,Area:1 or 2}}=>LocalChannelKind.Siroco,
+                    {Ready:true,Kind:LocalChannelKind.Ozma,Position:{Town:98,Area:2}}=>LocalChannelKind.Ozma,
+                    _=>throw new InvalidDataException("Fusion altar is unavailable")
+                };
+                craft=craft with {FusionChannel=altar};
+            }
             var run=context.Snapshot.Get<LocalDungeonState>();var recovery=context.Snapshot.Get<LocalTownRecovery>();
             if(run is not null && run.Current(account) && run.Phase!=LocalDungeonPhase.Idle || recovery is not null && recovery.Current(account))
                 return Reject("Equipment crafting is unavailable during dungeon selection or town recovery");
@@ -41,6 +67,16 @@ public sealed class LocalEquipmentCraftExecutor(ILocalAssetsStore store,ILocalEq
             string scene=$"{account.OwnerGuid:N}:{account.Epoch}:{account.Selected!.Id}:{account.Selected.Town}:{account.Selected.Area}";
             string request=JsonSerializer.Serialize(craft);
             var before=await store.ReadAssetsAsync(account,token);token.ThrowIfCancellationRequested();LocalAssetsRules.Validate(before,account);
+            if(craft.Method==LocalEquipmentCraftMethod.BlackCrowSelect&&craft.TemplateId!=0)
+            {
+                var window=context.Snapshot.Get<LocalBlackCrowVoucherWindow>();
+                var actor=account.Selected!;
+                if(window?.Voucher is not {} voucher||window.Epoch!=account.Epoch||window.Hero!=actor.Id
+                    ||window.Revision!=before.Revision||window.AccountRevision!=before.AccountRevision
+                    ||window.Selection!=(context.Snapshot.Get<LocalChannelState>()?.SelectionGeneration??0)
+                    ||window.Town!=actor.Town||window.Area!=actor.Area||voucher.Slot!=craft.MaterialSlot
+                    ||!before.Items.Any(i=>LocalItemRules.Same(i,voucher)))return Reject("Black Crow voucher window expired");
+            }
             if(context.Snapshot.Get<LocalEquipmentCraftReplay>() is {} replay && replay.Request==request && replay.Scene==scene
                 && replay.Revision==before.Revision && replay.AccountRevision==before.AccountRevision)
                 return new("LocalEquipmentCraft",replay.Outcome with {Account=account,Assets=before,Replay=replay,Replayed=true});
@@ -53,7 +89,8 @@ public sealed class LocalEquipmentCraftExecutor(ILocalAssetsStore store,ILocalEq
                 var material=rows.SingleOrDefault(row=>row.Location==0 && row.Slot==craft.MaterialSlot && row.Template.Kind==LocalItemKind.Stackable);
                 try
                 {
-                    if(craft.Method==LocalEquipmentCraftMethod.TextureChange)
+                    if(blackCrowTool)LocalEquipmentCraftRules.PrepareBlackCrowTools(before,craft,catalog);
+                    else if(craft.Method==LocalEquipmentCraftMethod.TextureChange)
                     {
                         if(craft.TextureDeviceId!=uint.MaxValue && !rows.Any(row=>row.Location==0
                             && row.Template.Kind==LocalItemKind.Stackable && row.Template.TemplateId==craft.TextureDeviceId))
@@ -83,6 +120,29 @@ public sealed class LocalEquipmentCraftExecutor(ILocalAssetsStore store,ILocalEq
         catch(LocalEntryPersistenceException ex){return Reject("Equipment craft transaction rolled back: "+ex.Phase);}
         catch(InvalidDataException ex){return Reject(ex.Message,level:ex.Data[nameof(LocalEquipmentBookLevel)] as LocalEquipmentBookLevel);}
         catch(OverflowException){return Reject("Equipment craft resource, quantity or wallet overflow");}
+    }
+    private async ValueTask<CommandEffect> OpenVoucher(LocalBlackCrowOpenVoucher open,CommandContext context,CancellationToken token)
+    {
+        var state=context.Snapshot;
+        var account=state.Get<LocalAccountSnapshot>();
+        var channel=state.Get<LocalChannelState>();
+        CommandEffect Closed()=>new("BlackCrowVoucher",new LocalBlackCrowVoucherWindow(null));
+        if(account==null||!LocalEntryRules.Owns(account,context.SessionId)||account.Selected is not {} actor
+            ||!LocalEquipmentCraftRules.BlackCrowVoucher(open.Template)||channel is {Kind:not LocalChannelKind.Town}
+            ||state.Get<LocalRaidState>() is {Key:not 0}||state.Get<LocalDungeonState>() is {Phase:not LocalDungeonPhase.Idle}
+            ||state.Get<LocalTownRecovery>()?.Current(account)==true)return Closed();
+        try
+        {
+            LocalEquipmentCraftRules.RequireTown(account);
+            var current=await store.ReadAssetsAsync(account,token);
+            var item=current.Items.SingleOrDefault(i=>i.Slot==open.Slot&&i.Template.TemplateId==open.Template
+                &&LocalItemQuickSlots.OpenInventory(i,current));
+            if(item==null||item.Attributes.Locked||item.Attributes.ExpiresAt<=DateTimeOffset.UtcNow.ToUnixTimeSeconds())return Closed();
+            return new("BlackCrowVoucher",new LocalBlackCrowVoucherWindow(item,account.Epoch,actor.Id,current.Revision,
+                current.AccountRevision,channel?.SelectionGeneration??0,actor.Town,actor.Area));
+        }
+        catch(LocalEntryLeaseException){return Closed();}
+        catch(InvalidDataException){return Closed();}
     }
     private sealed class Prepared : IPreparedCommandEffect
     {

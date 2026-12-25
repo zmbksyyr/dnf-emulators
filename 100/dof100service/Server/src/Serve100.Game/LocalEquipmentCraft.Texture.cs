@@ -25,7 +25,7 @@ public static partial class LocalEquipmentCraftRules
         var item=inventory.SingleOrDefault(row=>row.Location==0 && row.Slot==command.Slot);
         if(item is null || item.InstanceId==Guid.Empty || item.Count!=1 || !LocalItemQuickSlots.OpenInventory(item,before)
             || item.Template is not {Kind:LocalItemKind.Equipment,WornSlotIsNative:true,WornSlot:>=14 and <=18}
-            || !Craftable(item,true) || item.Attributes.Binding!=0 || !ValidSockets(item))
+            || !Craftable(item,true) || item.Attributes.Binding!=0 || item.Attributes.Amalgamation!=0 || !ValidSockets(item))
             throw new InvalidDataException("Armor for texture conversion is missing, locked, sealed, expired or unsupported");
         uint id=item.Template.TemplateId;
         var recipe=catalog.FindTexture(id,command.TextureType)??throw new InvalidDataException("Texture conversion is unavailable");
