@@ -174,7 +174,11 @@ public sealed record Client110AttendanceEventsCommand(
     Client110AttendanceOperation Operation,
     int Arg0 = 0,
     int Arg1 = 0,
-    int AddOnlineSeconds = 0) : SessionCommand;
+    int AddOnlineSeconds = 0) : SessionCommand
+{
+    internal bool SettlesOnlineTime => Operation is Client110AttendanceOperation.Sync
+        or Client110AttendanceOperation.HoneyTime313Sync or Client110AttendanceOperation.HoneyTime313Claim;
+}
 
 public sealed record Client110AttendanceEventsPlan(
     Client110AttendanceEventsCommand Request,
@@ -418,6 +422,10 @@ public static class Client110AttendanceEventsRules
         var character = account.Selected ?? throw new InvalidDataException("Attendance event requires a selected character");
         var previous = (previousRaw ?? Client110AttendanceEventsState.Empty).Normalize();
         var current = NormalizeForTime(previous, catalog, battlePass, now, request.AddOnlineSeconds);
+        // A different activity can commit just after 06:00, before the owner has
+        // submitted its pending online interval. Preserve the old day's counters.
+        if (!request.SettlesOnlineTime)
+            current = current with { HoneyTime313 = previous.HoneyTime313 };
         long today = DayPeriod(now);
         long nowSec = now.ToUnixTimeSeconds();
         long nextSeq = checked(current.OperationSequence + 1);
@@ -1058,8 +1066,7 @@ public sealed class Client110AttendanceEventsExecutor(
             currentState = await eventsStore.ReadClient110AttendanceEventsAsync(account, token);
 
             var cursor = context.Snapshot.Get<Client110AttendanceClock>();
-            if (req.Operation is Client110AttendanceOperation.Sync or Client110AttendanceOperation.HoneyTime313Sync
-                or Client110AttendanceOperation.HoneyTime313Claim)
+            if (req.SettlesOnlineTime)
             {
                 if (cursor is null || cursor.Owner != account.OwnerGuid || cursor.Epoch != account.Epoch)
                     cursor = new Client110AttendanceClock(account.OwnerGuid, account.Epoch, now);

@@ -394,7 +394,12 @@ internal static class Client110BattlePassAndAttendanceTests
         var elapsed = states[typeof(Client110AttendanceClock)] as Client110AttendanceClock;
         Check.Equal(0, elapsed!.Elapsed(account with { Epoch = account.Epoch + 1 }, now.AddMinutes(20)));
         var yesterday = Client110AttendanceEventsRules.NormalizeForTime(null, catalog, null, start);
-        var split = Client110AttendanceEventsRules.NormalizeForTime(yesterday, catalog, null, now, 1260);
+        var weekly = Client110AttendanceEventsRules.Plan(account, before, yesterday,
+            new(2, Client110AttendanceOperation.Weekly2208DungeonClear),
+            catalog with { Weekly2208 = new(7, 4, 1, 3, [], [], null) }, null, null, now);
+        Check.Equal(1, weekly.Next.Weekly2208.DungeonClearCount);
+        Check.Equal(yesterday.HoneyTime313, weekly.Next.HoneyTime313);
+        var split = Client110AttendanceEventsRules.NormalizeForTime(weekly.Next, catalog, null, now, 1260);
         Check.Equal(60, split.HoneyTime313.DailyOnlineSeconds);
         Check.Equal(1, split.HoneyTime313.PeriodDays);
     }
