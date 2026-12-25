@@ -78,6 +78,10 @@ public sealed class GameSession
 
     public byte[]? LastOculusCounts;
     public bool ChannelReconnect;
+    public long MineLoginMs, MineClockAt;
+    public int MineClockSeconds;
+    public int MiningClock(long now)=>MineClockSeconds<=0?0:
+        (int)Math.Min(int.MaxValue-3600,MineClockSeconds+Math.Max(0,now-MineClockAt));
 
     public bool ChannelEntryAreaPending;
     // Only a channel handoff waits for its first position before appearing to other players.

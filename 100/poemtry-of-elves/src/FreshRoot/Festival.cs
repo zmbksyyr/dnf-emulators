@@ -221,7 +221,7 @@ internal static class Festival
             st.Take("fest/explore-ready/1");changed=true;
         }
         if(ctrl.Active(Mining)&&st.Mines.Zones.Count==0){
-            st.Mines.Zones.Add(new(){Since=DateTimeOffset.UtcNow.ToUnixTimeSeconds()});
+            st.Mines.Initialize(st);
             changed=true;
         }
         if(ctrl.Active(Blade)&&blade&&row.Level>=95&&!st.Counts.ContainsKey("fest/blade")

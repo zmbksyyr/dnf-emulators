@@ -77,7 +77,9 @@ public sealed partial class GameServer
 			{
 				throw new InvalidOperationException("Character already has an active session; close the old client before logging in again");
 			}
-			_log.Write($"DIAG online-character account={s.Account} char={s.Selected.Id} port={s.GamePort}");
+			s.MineLoginMs=s.ChannelReconnect?0:DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            s.MineClockSeconds=0;
+            _log.Write($"DIAG online-character account={s.Account} char={s.Selected.Id} port={s.GamePort}");
 		}
 	}
 
