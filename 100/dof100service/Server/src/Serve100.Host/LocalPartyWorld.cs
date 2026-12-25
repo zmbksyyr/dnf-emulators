@@ -870,6 +870,18 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
             bool soloFate=mode==2&&party is null&&dungeon is {Phase:LocalDungeonPhase.Ready}
                 &&snapshot.Get<LocalAccountSnapshot>() is {} account&&LocalEntryRules.Owns(account,session.Id,session.Account)
                 &&snapshot.Get<LocalFateState>()?.Current(account,dungeon)==true;
+            if(mode==LocalPartyWorldPackets.SmallGroupChatMode)
+            {
+                // 带物品链接的小组聊天走另一种通知（N1911），正文结构还没核对。
+                var group=SmallGroupMembersOf?.Invoke(peer.Actor)??[];
+                if(linked||group.Count==0){await ReplyAsync(peer,command,sequence,LocalPartyWorldPackets.ChatUnavailable(),token);return;}
+                var line=LocalPartyWorldPackets.SmallGroupMessage(peer.Actor,EncodeName(peer.Name),text);
+                await ReplyAsync(peer,command,sequence,LocalPartyWorldPackets.CommandAccepted(),token);
+                foreach(var member in _peers.Values.Where(p=>p.Current&&group.Contains(p.Actor)).ToArray())
+                    if(Online(member)&&!blockers.Contains(member.Actor))
+                        await SendFramesAsync(member,0,[(0,LocalPartyWorldPackets.SmallGroupChatNoticeOpcode,line)],token);
+                return;
+            }
             if(mode is LocalPartyWorldPackets.GuildChatMode or LocalPartyWorldPackets.GuildChatLegacyMode)
             {
                 var members=GuildChatPeers(peer);
@@ -970,6 +982,7 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
     private bool PublicArea(Peer p)=>(_publicAreas.Count==0||_publicAreas.Contains($"{p.Town}/{p.Area}"));
     private bool SameScene(Peer a,Peer b)=>!a.Closed&&!b.Closed&&a.ChannelId==b.ChannelId&&a.Ready&&b.Ready&&a.Located&&b.Located
         &&a.Actor!=0&&b.Actor!=0&&a.Profile is not null&&b.Profile is not null&&a.Town==b.Town&&a.Area==b.Area
+        &&(a.Town!=LocalTownRules.GuildHall.Town||GuildMembersOf?.Invoke(a.Actor).Contains(b.Actor)==true)
         &&(DuelChannel(a.ChannelId)||(PublicArea(a)&&PublicArea(b))||SameParty(a,b));
 
     private static string NameOf(byte[] profile,LocalCharacterView view)

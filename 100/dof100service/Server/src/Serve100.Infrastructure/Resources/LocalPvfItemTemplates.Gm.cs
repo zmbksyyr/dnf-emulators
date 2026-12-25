@@ -114,6 +114,10 @@ public sealed partial class LocalPvfItemTemplates : ILocalGrantedQuestTickets
     {
         definition=NormalizeGmFields(definition);
         var script=new GiftResourceScript(definition);
+        // 公会硬币写了两遍类型，客户端以后一个为准。
+        var types=script.Fields.Where(f=>f.Name=="stackable type").ToArray();
+        for(int i=types.Length-2;i>=0;i--)definition=definition.Remove(types[i].Start,types[i].End-types[i].Start);
+        if(types.Length>1)script=new GiftResourceScript(definition);
         if(equipment&&Regex.IsMatch(script.Section("equipment type"),@"^`\[(?:[^\]]+ avatar|creature|artifact (?:red|blue|green))\]`(?:\s+\d+)?$"))return null;
         try{return LocalPvfGiftItemTemplates.Parse(id,equipment,definition,hash,tokens);}
         catch(InvalidDataException){/* Use-action fields cannot disqualify an intact source instance. */}

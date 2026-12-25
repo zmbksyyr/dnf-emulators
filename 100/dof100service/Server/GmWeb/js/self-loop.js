@@ -1,18 +1,26 @@
 "use strict";
-// 自循环商店：左边货架，中间编辑商品，右边兑换流水和冻结账号。
+// 自循环商店：左边照着游戏里的商店窗口画，中间编辑点中的那一格，右边兑换流水和冻结账号。
 (() => {
     const {el, button, list, search, select, time, onOpen} = window.GmPages;
     const panel = document.querySelector('[data-panel="self-loop"]');
-    const ITEM = 0, limits = ["不限购", "每天", "每周", "每月", "每个账号总共"];
+    const ITEM = 0, GOLD = 1, GEAR = 3, grades = ["普通", "高级", "稀有", "神器", "史诗", "勇者", "传说", "神话"], gradeOrder = [0, 1, 2, 5, 3, 6, 4, 7], limits = ["不限购", "每天", "每周", "每月", "每个账号总共"];
     const states = ["待核对", "成功", "没换成", "已处理"];
     let offers = [], current = null, dirty = false;
 
-    const left = el("section", "gm-column"), leftHead = el("div", "gm-column-head"), power = el("label", "gm-check"), enabled = el("input");
+    const left = el("section", "gm-shop-side"), shop = el("div", "gm-shop"), title = el("div", "gm-shop-title"), tabs = el("div", "gm-shop-tabs"), cells = el("div", "gm-shop-cells");
+    const power = el("label", "gm-check"), enabled = el("input");
     enabled.type = "checkbox";
     enabled.disabled = true;
-    power.append(enabled, "开放");
-    leftHead.append(el("strong", "", "货架"), power, button("新建", () => leave() && open(blank())));
-    const rows = el("div", "gm-gift-list");
+    power.append(enabled, "对玩家开放");
+    let recycling = false;
+    const tab = (text, value) => {
+        const node = button(text, () => { if (recycling === value || !leave()) return; recycling = value; dirty = false; open(first()); }, "gm-shop-tab");
+        node.dataset.recycle = value;
+        return node;
+    };
+    tabs.append(tab("商店", false), tab("回收", true), power);
+    const tip = el("p", "hint gm-shop-tip");
+    shop.append(title, tabs, cells);
     const staff = el("details", "gm-loop-staff"), staffHead = el("summary"), staffRows = el("div"), staffAdd = el("form", "gm-loop-line"), staffName = el("input");
     staffName.placeholder = "登录账号";
     staffName.setAttribute("aria-label", "可以上架的登录账号");
@@ -37,14 +45,27 @@
             return node;
         }));
     }
-    left.append(leftHead, rows, staff);
+    left.append(shop, tip, staff);
     const form = el("form", "gm-gift-form"), right = el("section", "gm-column");
     panel.append(left, form, right);
     form.addEventListener("input", () => { dirty = true; });
 
-    const blank = () => ({id:0, version:0, onSale:true, sort:0, cost:{kind:ITEM, count:1}, reward:{kind:2, count:1}, limit:0, limitCount:1});
+    const blank = cost => ({id:0, version:0, onSale:true, sort:Math.max(-1, ...offers.map(row => row.sort)) + 1, cost:cost ?? {kind:ITEM, count:1}, reward:{kind:2, count:1}, limit:0, limitCount:1});
+    const grade = id => ({kind:GEAR, id, name:grades[id] + "装备", rarity:id, count:1});
+    const byGrade = offer => offer.cost.kind === GEAR && offer.cost.id < 8;
+    const shown = () => offers.filter(row => (row.cost.kind === GEAR) === recycling);
+    // 回收页固定列出八种品质，没设置的也占一格，点开就能设。
+    const grid = () => recycling ? [...gradeOrder.map(id => shown().find(row => row.cost.id === id) ?? blank(grade(id))), ...shown().filter(row => !byGrade(row))] : shown();
+    const first = () => grid()[0] ?? blank();
+    const same = (a, b) => a && b && (a.id || b.id ? a.id === b.id : a.cost.kind === b.cost.kind && a.cost.id === b.cost.id);
     const leave = () => !dirty || confirm("当前商品有未保存的修改，要放弃吗？");
-    const amount = line => `${line.name ?? "未选择"} ×${line.count.toLocaleString("zh-CN")}`;
+    const amount = line => line.kind === GEAR ? `${line.name}${line.count > 1 ? " ×" + line.count : ""}` : `${line.name ?? "未选择"} ×${line.count.toLocaleString("zh-CN")}`;
+    // 金币和点券借用游戏里商店用的同两个图标。
+    function icon(line) {
+        const id = line.kind === GOLD ? 867 : line.kind === 2 ? 133 : line.id;
+        if (line.kind !== GEAR || !(id < 8)) return id ? createItemIcon(id, 0) : el("span", "gm-item-icon");
+        return el("span", "gm-shop-grade rarity-" + id, grades[id][0]);
+    }
 
     function field(label, node) {
         const box = el("label", "gm-field");
@@ -59,87 +80,118 @@
         return node;
     }
 
-    function lineEditor(title, hint, value) {
-        const box = el("fieldset", "gm-gift-mail"), legend = el("legend", "", title);
-        const kind = select(title + "类型", [[0, "物品"], [1, "金币"], [2, "点券"]]), count = number(value.count, title + "数量", 1, 2147483647);
-        kind.value = value.kind;
-        let item = value.kind === ITEM && value.id ? {id:value.id, name:value.name, rarity:value.rarity} : null;
-        const top = el("div", "gm-loop-line"), chosen = el("div", "gm-gift-item"), found = el("div", "gm-gift-found"), picker = el("div", "gm-gift-picker");
-        found.hidden = true;
-        let sequence = 0;
-        const query = search("搜索物品名或 ID", async () => {
+    // 一边一个物品格：上面选类型，中间是图标和名字，下面填数量。
+    function lineEditor(heading, hint, value, kinds) {
+        const box = el("section", "gm-shop-slot"), head = el("div", "gm-shop-kinds"), chosen = el("div", "gm-shop-chosen"), found = el("div", "gm-shop-found");
+        const count = number(value.count, heading + "数量", 1, 2147483647), amountField = field("每次数量", count);
+        let kind = value.kind, sequence = 0;
+        let item = (kind === ITEM || kind === GEAR) && value.id !== undefined ? {id:value.id, name:value.name, rarity:value.rarity} : null;
+        const fixed = kind === GEAR && item && item.id < 8;
+        const query = search(kind === GEAR ? "搜索装备名或 ID" : "搜索物品名或 ID", async () => {
             const text = query.value.trim(), now = ++sequence;
-            if (!text) { found.hidden = true; return; }
+            if (!text) { found.replaceChildren(); return; }
             let reply;
-            try { reply = await api("server-items?" + new URLSearchParams({q:text, limit:12})); }
+            try { reply = await api("server-items?" + new URLSearchParams({q:text, limit:24})); }
             catch (error) { message(error.message, "error"); return; }
             if (now !== sequence) return;
             found.replaceChildren(...reply.map(row => {
                 const pick = button("", () => {
                     item = {id:row.id, name:row.name, rarity:row.rarity};
                     query.value = "";
-                    found.hidden = true;
+                    found.replaceChildren();
                     dirty = true;
                     draw();
                 }, "gm-gift-option");
-                pick.append(createItemIcon(row.id, 0), el("span", "gm-row-name rarity-" + (row.rarity ?? 0), row.name), el("small", "", "#" + row.id));
+                pick.append(createItemIcon(row.id, 0), el("span", "gm-row-name rarity-" + (row.rarity ?? 0), row.name));
+                pick.title = `${row.name} #${row.id}`;
                 return pick;
             }));
             if (!reply.length) found.append(el("p", "gm-paged-empty", "没有找到物品"));
-            found.hidden = false;
         });
-        query.onkeydown = event => { if (event.key === "Enter") event.preventDefault(); if (event.key === "Escape") found.hidden = true; };
-        picker.append(query, found);
-        function draw() {
-            const wanted = Number(kind.value) === ITEM;
-            picker.hidden = chosen.hidden = !wanted;
-            if (!wanted) return;
-            if (item) chosen.replaceChildren(createItemIcon(item.id, 0), el("span", "gm-row-name rarity-" + (item.rarity ?? 0), item.name), el("small", "", "#" + item.id));
-            else chosen.replaceChildren(el("p", "gm-paged-empty", "还没有选择物品"));
+        query.onkeydown = event => { if (event.key === "Enter") event.preventDefault(); if (event.key === "Escape") found.replaceChildren(); };
+        for (const [id, text] of kinds) {
+            const node = button(text, () => { kind = id; dirty = true; draw(); });
+            node.dataset.kind = id;
+            head.append(node);
         }
-        kind.onchange = draw;
+        function draw() {
+            for (const node of head.children) node.setAttribute("aria-pressed", Number(node.dataset.kind) === kind);
+            const wanted = kind === ITEM || kind === GEAR;
+            query.hidden = found.hidden = !wanted || fixed;
+            amountField.hidden = kind === GEAR;
+            const line = {kind, id:item?.id, name:!wanted ? kind === GOLD ? "金币" : "点券" : item?.name ?? "在下面搜索并选择", rarity:item?.rarity};
+            const name = el("span", "gm-shop-name rarity-" + (wanted ? line.rarity ?? 0 : 0), line.name);
+            chosen.replaceChildren(icon(line), name);
+        }
         draw();
-        top.append(field("类型", kind), field("每次数量", count));
-        box.append(legend, el("p", "hint", hint), top, picker, chosen);
-        return {box, read:() => ({kind:Number(kind.value), id:Number(kind.value) === ITEM ? item?.id ?? 0 : 0, count:count.valueAsNumber || 0})};
+        box.append(el("strong", "", heading), head, chosen, amountField, query, found, el("p", "hint", hint));
+        return {box, read:() => ({kind, id:kind === ITEM || kind === GEAR ? item?.id ?? -1 : 0, count:kind === GEAR ? 1 : count.valueAsNumber || 0})};
     }
 
+    function cell(offer) {
+        const node = button("", () => !same(offer, current) && leave() && open(offer), "gm-shop-cell"), main = recycling ? offer.cost : offer.reward, other = recycling ? offer.reward : offer.cost;
+        node.classList.toggle("active", !!same(offer, current));
+        node.classList.toggle("off", !offer.id || !offer.onSale);
+        const price = el("span", "gm-shop-price");
+        if (!offer.id) price.append("未设置");
+        else price.append(...(recycling ? ["换 "] : []), other.count.toLocaleString("zh-CN"), icon(other));
+        node.append(icon(main), el("span", "gm-shop-name rarity-" + (main.kind === ITEM || main.kind === GEAR ? main.rarity ?? 0 : 0), main.count > 1 ? amount(main) : main.name), price);
+        if (offer.id && !offer.onSale) node.append(el("span", "gm-shop-badge", "已下架"));
+        else if (offer.limit) node.append(el("span", "gm-shop-badge", `${limits[offer.limit]} ${offer.limitCount} 次`));
+        node.title = offer.id ? `${amount(offer.cost)} → ${amount(offer.reward)}` : `点击设置${main.name}能换什么`;
+        if (offer.id && !byGrade(offer)) {
+            node.draggable = true;
+            node.ondragstart = event => { event.dataTransfer.setData("text/plain", offer.id); event.dataTransfer.effectAllowed = "move"; };
+            node.ondragover = event => event.preventDefault();
+            node.ondrop = async event => {
+                event.preventDefault();
+                const from = offers.findIndex(row => row.id === Number(event.dataTransfer.getData("text/plain")));
+                if (from < 0 || offers[from] === offer) return;
+                const ids = offers.map(row => row.id), to = offers.indexOf(offer);
+                ids.splice(to, 0, ...ids.splice(from, 1));
+                try { message((await api("self-loop/order", {ids})).message); await load(current?.id); }
+                catch (error) { message(error.message, "error"); }
+            };
+        }
+        return node;
+    }
     function draw() {
-        rows.replaceChildren(...offers.map(offer => {
-            const node = button("", () => offer.id !== current?.id && leave() && open(offer), "gm-row" + (offer.id === current?.id ? " active" : ""));
-            const side = el("small", "gm-row-side", offer.onSale ? "上架" : "下架");
-            side.dataset.on = offer.onSale;
-            node.append(el("span", "gm-row-name", amount(offer.reward)), side,
-                el("small", "gm-row-meta", `交 ${amount(offer.cost)}${offer.limit ? ` · ${limits[offer.limit]} ${offer.limitCount} 次` : ""}`));
-            node.title = `${amount(offer.cost)} → ${amount(offer.reward)}`;
-            return node;
-        }));
-        if (!offers.length) rows.append(el("p", "gm-paged-empty", "还没有商品，点“新建”上架第一件"));
+        title.textContent = recycling ? "装备回收" : "自循环商店";
+        for (const node of tabs.querySelectorAll(".gm-shop-tab")) node.setAttribute("aria-pressed", node.dataset.recycle === String(recycling));
+        tip.textContent = recycling ? "玩家在游戏里点左上角“回收”看到这些。指定装备优先于品质；上锁、强化、附魔和限时的装备不会被收。" : "和游戏里看到的一样。点格子修改，拖动格子换位置。";
+        const add = button("", () => leave() && open(blank(recycling ? {kind:GEAR, count:1} : undefined)), "gm-shop-cell gm-shop-add");
+        add.append(el("span", "", recycling ? "＋ 指定装备" : "＋ 上架商品"));
+        add.classList.toggle("active", !!current && !current.id && !(recycling && byGrade(current)));
+        const nodes = [...grid().map(cell), add];
+        while (nodes.length < 12 || nodes.length % 2) nodes.push(el("span", "gm-shop-cell gm-shop-empty"));
+        cells.replaceChildren(...nodes);
     }
 
     function open(offer) {
         current = offer;
         dirty = false;
         draw();
-        const cost = lineEditor("玩家交", "只能是金币、点券，或者能叠加的材料、消耗品。", offer.cost);
-        const reward = lineEditor("玩家得到", "物品直接进背包，放不下时不会扣东西。", offer.reward);
-        const lines = el("div", "gm-gift-mails");
-        lines.append(cost.box, reward.box);
-        const limit = select("限购方式", limits.map((text, value) => [value, text])), times = number(offer.limitCount || 1, "限购次数", 1, 2147483647);
+        const money = [[ITEM, "物品"], [GOLD, "金币"], [2, "点券"]];
+        const cost = recycling ? lineEditor("玩家交", offer.cost.id < 8 ? "背包里这个品质的装备都能收，每件换一次。" : "只收这一种装备，每件换一次。", offer.cost, [])
+            : lineEditor("玩家交", "只能是金币、点券，或者能叠加的材料、消耗品。收装备请用“回收”。", offer.cost, money);
+        const reward = lineEditor("玩家得到", recycling ? "每回收一件给这么多，物品直接进背包。" : "物品直接进背包，放不下时不会扣东西。", offer.reward, money);
+        const lines = el("div", "gm-shop-trade");
+        lines.append(cost.box, el("span", "gm-shop-arrow", "→"), reward.box);
+        const limit = select("限购方式", limits.map((text, value) => [value, recycling && !value ? "不限" : text])), times = number(offer.limitCount || 1, "限购次数", 1, 2147483647);
         limit.value = offer.limit;
-        const sort = number(offer.sort, "排序", -9999, 9999), sale = el("input"), saleBox = el("label", "gm-check");
+        const sale = el("input"), saleBox = el("label", "gm-check");
         sale.type = "checkbox";
         sale.checked = offer.onSale;
-        saleBox.append(sale, "上架");
-        const timesField = field("限购次数", times);
+        saleBox.append(sale, recycling ? "启用" : "上架");
+        const timesField = field(recycling ? "限收件数" : "限购次数", times);
         limit.onchange = () => { timesField.hidden = limit.value === "0"; };
         limit.onchange();
         const top = el("div", "gm-loop-top");
-        top.append(saleBox, field("限购", limit), timesField, field("排序（小的在前）", sort));
-        const actions = el("div", "gm-gift-actions"), save = el("button", "primary", offer.id ? "保存修改" : "添加商品");
+        top.append(field(recycling ? "限收" : "限购", limit), timesField, saleBox);
+        const actions = el("div", "gm-gift-actions"), save = el("button", "primary", offer.id ? "保存修改" : recycling ? "开始回收" : "上架");
         save.type = "submit";
         actions.append(save);
-        if (offer.id) actions.append(button("删除商品", async () => {
+        if (offer.id) actions.append(button(recycling ? "删除规则" : "删除商品", async () => {
             if (!confirm(`删除「${amount(offer.cost)} → ${amount(offer.reward)}」？以前的兑换流水会保留。`)) return;
             try {
                 message((await api(`self-loop/${offer.id}/delete`, {})).message);
@@ -153,7 +205,7 @@
             event.preventDefault();
             save.disabled = true;
             try {
-                const reply = await api("self-loop", {id:offer.id, version:offer.version, onSale:sale.checked, sort:sort.valueAsNumber || 0,
+                const reply = await api("self-loop", {id:offer.id, version:offer.version, onSale:sale.checked, sort:offer.sort,
                     cost:cost.read(), reward:reward.read(), limit:Number(limit.value), limitCount:times.valueAsNumber || 0});
                 message(reply.message);
                 dirty = false;
@@ -221,7 +273,7 @@
         drawStaff(shelf.managers);
         ledger.refresh();
         if (dirty) draw();
-        else open(offers.find(row => row.id === (id ?? current?.id)) ?? offers[0] ?? blank());
+        else open(shown().find(row => row.id === (id ?? current?.id)) ?? first());
     }
     onOpen("self-loop", () => load());
     if (location.hash === "#self-loop") load();

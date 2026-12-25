@@ -113,7 +113,7 @@
   <div class="ec-toolbar">
     <label>选择公会 <select id="gh-select" aria-label="选择公会"><option value="">尚未读取公会</option></select></label>
     <button id="gh-reload" type="button" class="secondary">重新读取</button>
-    <button id="gh-finish-upgrade" type="button" class="secondary" disabled>立即完成所有大厅升级</button>
+    <button id="gh-finish-upgrade" type="button" class="secondary" disabled>立即完成所有大厅升级和生产</button>
     <span id="gh-status" class="hint" role="status" aria-live="polite">未读取</span>
   </div>
   <p class="hint">查看当前存档中的全部公会与大厅设施状态，可调整公会经验、资金、结晶体和积分，或立即完成进行中的设施升级；保存后立即推送给在线成员。守护石升 Lv.2 需要公会经验 1,555,274（初级 Lv.10）、资金 100,000、结晶体 1。</p>
@@ -143,13 +143,35 @@
         </div>
       </form>
     </section>
+    <section class="ec-card" aria-label="公会排名点数">
+      <header class="ec-card-head">
+        <div>
+          <h3>公会排名点数（调试）</h3>
+          <p class="hint">对应游戏公会窗口的“排名”页。当月点数留空按实际数据计算；填了数值就按填的显示，每月 1 日 06:00 结算后清空。大数字名次取自上月点数，上月点数全为 0 时没有名次。</p>
+          <p class="hint" id="gr-summary"></p>
+        </div>
+      </header>
+      <form id="gr-form">
+        <div class="catalog-table-scroll">
+          <table class="catalog-table">
+            <thead><tr><th>项目</th><th>上限</th><th>实际数据</th><th>当月点数</th><th>上月点数（LAST RECORD）</th></tr></thead>
+            <tbody id="gr-items"></tbody>
+          </table>
+        </div>
+        <label>上上月名次（用于“对比上月”，0 为没有）<input id="gr-previous" type="number" min="0" max="9999" step="1" required></label>
+        <div class="ec-pcroom-footer">
+          <button id="gr-save" type="submit">保存排名点数</button>
+          <span class="hint">保存后在游戏里重新打开公会窗口即可看到。</span>
+        </div>
+      </form>
+    </section>
     <section class="ec-card" aria-label="公会大厅 NPC 设施">
       <header class="ec-card-head">
-        <div><h3>公会大厅设施（NPC 等级与升级进度）</h3><p class="hint">守护精灵（守护石）等级决定公会品阶，其他设施提供强化、锻造、训练官增益与制作功能。</p></div>
+        <div><h3>公会大厅设施（NPC 等级与升级进度）</h3><p class="hint">守护精灵（守护石）等级决定公会品阶，其他设施提供强化、锻造、训练官增益与制作功能。加速对该设施正在进行的升级和生产都有效。</p></div>
       </header>
       <div class="catalog-table-scroll">
         <table class="catalog-table guild-hall-npcs">
-          <thead><tr><th>设施名称</th><th>NPC ID</th><th>当前等级</th><th>上限</th><th>类型</th><th>状态 / 截止时间（北京时间）</th></tr></thead>
+          <thead><tr><th>设施名称</th><th>NPC ID</th><th>当前等级</th><th>上限</th><th>类型</th><th>状态 / 截止时间（北京时间）</th><th>加速</th></tr></thead>
           <tbody id="gh-npcs"></tbody>
         </table>
       </div>
@@ -593,7 +615,7 @@
     <div class="fitting-pagination row"><button id="fitting-prev" type="button" class="secondary">上一页</button><span id="fitting-page"></span><button id="fitting-next" type="button" class="secondary">下一页</button></div>
   </section>
 </div>
-</section></div><p id="message"></p></section></main><script src="js/polling.js?v=20261224a"></script><script src="js/index-progress.js?v=20261224a"></script><script src="js/setup.js?v=20261224a"></script><script src="js/item-icons.js?v=20261224a"></script><script src="js/mail-manager.js?v=20261224a"></script><script src="js/ui-feedback.js?v=20261224a"></script><script src="js/inventory.js?v=20261224a"></script><script src="js/operation-feedback.js?v=20261224a"></script><script src="js/app.js?v=20261224a"></script><script src="js/packages.js?v=20261224a"></script><script src="js/talismans.js?v=20261224a"></script><script defer src="js/save-values.js?v=20261224a"></script><script defer src="js/premiums.js?v=20261224a"></script><script defer src="js/pets.js?v=20261224a"></script><script defer src="js/snapshot.js?v=20261224a"></script><script src="js/catalog-layout.js?v=20261224a"></script><script src="js/stackables.js?v=20261224a"></script><script src="js/equipment.js?v=20261224a"></script><script src="js/wardrobe-context.js?v=20261224a"></script><script defer src="js/wardrobe-preview.js?v=20261224a"></script><script defer src="js/wardrobe.js?v=20261224a"></script><script src="js/weiyang.js?v=20261224a"></script><script src="js/quests.js?v=20261224a"></script><script src="js/cargo.js?v=20261224a"></script><script src="js/mercenary.js?v=20261224a"></script><script src="js/wedding.js?v=20261224a"></script><script src="js/adventure-weekly.js?v=20261224a"></script><script src="js/adventure.js?v=20261224a"></script><script src="js/raid-progress.js?v=20261224a"></script><script src="js/market.js?v=20261224a"></script><script src="js/paged-list.js?v=20261224a"></script><script src="js/drop-preview.js?v=20261224a"></script><script src="js/drop-catalog.js?v=20261224a"></script><script src="js/dungeon-unlock.js?v=20261224a"></script><script src="js/dungeon-catalog.js?v=20261224a"></script><script src="js/drops100.js?v=20261224a"></script><script src="js/gifts.js?v=20261224a"></script><script src="js/clears.js?v=20261224a"></script><script src="js/assist.js?v=20261224a"></script><script src="js/self-loop.js?v=20261225s"></script><script src="js/event-center.js?v=20261224a"></script><script src="js/guild-hall.js?v=20261225b"></script><script src="js/equip-options.js?v=20261224a"></script><script src="js/hot-update.js?v=20261224a"></script><script src="js/account-manager.js?v=20261224a"></script><script src="js/item-query.js?v=20261225a"></script>
+</section></div><p id="message"></p></section></main><script src="js/polling.js?v=20261224a"></script><script src="js/index-progress.js?v=20261224a"></script><script src="js/setup.js?v=20261224a"></script><script src="js/item-icons.js?v=20261224a"></script><script src="js/mail-manager.js?v=20261224a"></script><script src="js/ui-feedback.js?v=20261224a"></script><script src="js/inventory.js?v=20261224a"></script><script src="js/operation-feedback.js?v=20261224a"></script><script src="js/app.js?v=20261224a"></script><script src="js/packages.js?v=20261224a"></script><script src="js/talismans.js?v=20261224a"></script><script defer src="js/save-values.js?v=20261224a"></script><script defer src="js/premiums.js?v=20261224a"></script><script defer src="js/pets.js?v=20261224a"></script><script defer src="js/snapshot.js?v=20261224a"></script><script src="js/catalog-layout.js?v=20261224a"></script><script src="js/stackables.js?v=20261224a"></script><script src="js/equipment.js?v=20261224a"></script><script src="js/wardrobe-context.js?v=20261224a"></script><script defer src="js/wardrobe-preview.js?v=20261224a"></script><script defer src="js/wardrobe.js?v=20261224a"></script><script src="js/weiyang.js?v=20261224a"></script><script src="js/quests.js?v=20261224a"></script><script src="js/cargo.js?v=20261224a"></script><script src="js/mercenary.js?v=20261224a"></script><script src="js/wedding.js?v=20261224a"></script><script src="js/adventure-weekly.js?v=20261224a"></script><script src="js/adventure.js?v=20261224a"></script><script src="js/raid-progress.js?v=20261224a"></script><script src="js/market.js?v=20261224a"></script><script src="js/paged-list.js?v=20261224a"></script><script src="js/drop-preview.js?v=20261224a"></script><script src="js/drop-catalog.js?v=20261224a"></script><script src="js/dungeon-unlock.js?v=20261224a"></script><script src="js/dungeon-catalog.js?v=20261224a"></script><script src="js/drops100.js?v=20261224a"></script><script src="js/gifts.js?v=20261224a"></script><script src="js/clears.js?v=20261224a"></script><script src="js/assist.js?v=20261224a"></script><script src="js/self-loop.js?v=20261226r"></script><script src="js/event-center.js?v=20261224a"></script><script src="js/guild-hall.js?v=20261226a"></script><script src="js/guild-ranking.js?v=20261225a"></script><script src="js/equip-options.js?v=20261224a"></script><script src="js/hot-update.js?v=20261224a"></script><script src="js/account-manager.js?v=20261224a"></script><script src="js/item-query.js?v=20261225a"></script>
 <script src="js/workspace.js?v=20261224a"></script><script src="js/gm100.js?v=20261224a"></script><link rel="stylesheet" href="css/weiyang.css?v=20261224a"><link rel="stylesheet" href="css/arad.css?v=20261224a"><script defer src="js/arad-icons.js?v=20261224a"></script><script defer src="js/arad-numeric.js?v=20261224a"></script><script defer src="js/arad-shell.js?v=20261225s"></script>
 <dialog id="gm-batch" aria-labelledby="batch-title">
   <div class="gm-batch-head">
@@ -658,7 +680,7 @@
 <link rel="stylesheet" href="css/gm-layout.css?v=20261224a">
 <link rel="stylesheet" href="css/targets.css?v=20261224a">
 <link rel="stylesheet" href="css/catalog-layout.css?v=20261224a">
-<link rel="stylesheet" href="css/batch.css?v=20261224a"><link rel="stylesheet" href="css/pages.css?v=20261225s">
+<link rel="stylesheet" href="css/batch.css?v=20261224a"><link rel="stylesheet" href="css/pages.css?v=20261226r">
 <script defer src="js/targets.js?v=20261224a"></script>
 <script defer src="js/gm-layout.js?v=20261225s"></script>
 <script defer src="js/batch-delivery.js?v=20261224a"></script>

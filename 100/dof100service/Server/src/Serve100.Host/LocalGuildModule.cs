@@ -73,6 +73,7 @@ public sealed partial class LocalGuildService
         if(world is not null)
         {
             world.GuildMembersOf=actor=>_membersOf.TryGetValue(actor,out var guild)?guild.Members:[];
+            world.SmallGroupMembersOf=actor=>_smallGroupOf.TryGetValue(actor,out var group)?group:[];
             world.GuildLabelOf=actor=>_membersOf.TryGetValue(actor,out var guild)?P.ActorGuild(actor,guild.Id,guild.Name):null;
             world.GuildPresenceChanged+=OnPresenceAsync;
         }
@@ -89,6 +90,8 @@ public sealed partial class LocalGuildService
             foreach(var id in ids)builder[id]=membership;
         }
         _membersOf=builder.ToImmutable();
+        _smallGroupOf=_registry.Guilds.SelectMany(g=>g.SmallGroups).Select(g=>g.Members.ToImmutableHashSet())
+            .SelectMany(ids=>ids.Select(id=>(id,ids))).ToImmutableDictionary(x=>x.id,x=>x.ids);
         _officers=_registry.Guilds.SelectMany(g=>g.Members).Where(m=>LocalGuildRules.CanManage(m.Grade))
             .Select(m=>m.Id).ToImmutableHashSet();
     }
@@ -103,6 +106,7 @@ public sealed partial class LocalGuildService
             {
                 foreach(var member in guild.Members.Where(m=>m.Account==account)){member.Account=target;changed=true;}
                 foreach(var row in guild.Applications.Where(a=>a.Account==account)){row.Account=target;changed=true;}
+                foreach(var taker in guild.Hongbaos.SelectMany(h=>h.Takers).Where(t=>t.Account==account)){taker.Account=target;changed=true;}
             }
             if(changed)Commit();
         }
@@ -186,7 +190,7 @@ public sealed partial class LocalGuildService
     private async ValueTask<string> DispatchAsync(P.Request r,WirePacket packet,RouteContext context,LocalGuildCharacter self,
         List<Func<ValueTask>> after,CancellationToken token)
     {
-        if(_registry.AdvanceFacilities(Now))Commit();
+        AdvanceGuilds();
         if(Current(context.Session,self.Id) is not {} selection)
         {await Ack(context,packet,P.Fail(P.ErrorState),token);return "selection changed";}
         switch(r.Opcode)
@@ -232,17 +236,16 @@ public sealed partial class LocalGuildService
             }
             case P.GuildRankingOpcode:
             {
-                var ranked=_registry.Guilds.OrderByDescending(g=>g.Members.Count).ThenBy(g=>g.Id).ToArray();
                 var guild=_registry.Of(self.Id);
-                uint rank=guild is null?0:(uint)(Array.IndexOf(ranked,guild)+1);
-                await Ack(context,packet,P.GuildRanking(rank,(ushort)(guild?.Members.Count??0),guild?.GuildClass??0),token);
-                return $"guild ranking rank={rank}";
+                await Ack(context,packet,guild is null?P.GuildRanking(0,NoScores,NoScores,0):RankingPacket(guild),token);
+                return $"guild ranking guild={guild?.Id??0}";
             }
             case P.GuildRankingSearchOpcode:
             {
                 // 每次登录都会查询；回包按行定长，只发前 100 名，避免公会多时超出发包上限。
-                var rows=_registry.Guilds.OrderByDescending(g=>g.Members.Count).ThenBy(g=>g.Id).Take(100)
-                    .Select((g,i)=>new P.RankingRow(g.Id,(uint)(i+1),100,g.Name,g.Master?.Name??"",(ushort)g.Members.Count,g.GuildClass)).ToArray();
+                var now=_clock.GetUtcNow();
+                var rows=LocalGuildRankingRules.Ordered(_registry.Guilds,now).Take(100)
+                    .Select((g,i)=>new P.RankingRow(g.Id,(uint)(i+1),LocalGuildRankingRules.Total(g,now),g.Name,g.Master?.Name??"",(ushort)g.Members.Count,g.GuildClass)).ToArray();
                 await Ack(context,packet,P.GuildRankingSearch(r.Byte0,0,rows),token);
                 return $"guild ranking search mode={r.Byte0} category={r.Byte1} page={r.Value} rows={rows.Length}";
             }
@@ -254,16 +257,23 @@ public sealed partial class LocalGuildService
             case P.RefreshOpcode: case P.HallRefreshOpcode:
             {
                 var guild=_registry.Of(self.Id);
+                // 只有“公会晋阶”弹窗打开时客户端才发 C1761；窗口没开时它会丢掉弹窗信号，所以收到才算弹过。
+                if(packet.Opcode==P.HallRefreshOpcode&&guild?.Member(self.Id) is {PromotionPending:true} promoted)
+                {promoted.PromotionPending=false;Commit();}
                 var state=StatePackets(self.Id,guild,await OnlineMapAsync(token));
                 await SendStateAsync(ToContext(context),state,token);
                 return $"refresh guild={guild?.Id}";
             }
-            case P.HongbaoListOpcode:
+            case P.HongbaoListOpcode: case P.HongbaoHistoryOpcode: case P.HongbaoGiveOpcode: case P.HongbaoTakeOpcode:
+                return await HongbaoAsync(r,packet,context,self,after,token);
+            case P.SmallGroupOpcode:
+                return await SmallGroupAsync(r.Group!,packet,context,self,after,token);
+            case P.SmallGroupInfoOpcode:
             {
-                // 没有发放和领取流水，只能如实返回空列表。
                 var guild=_registry.Of(self.Id);
-                await Ack(context,packet,guild is null?P.HongbaoFail(P.ErrorGeneric):P.HongbaoList((ushort)guild.Members.Count),token);
-                return $"hongbao list guild={guild?.Id} rows=0";
+                var group=guild?.SmallGroups.FirstOrDefault(g=>g.Id==r.Value);
+                await Ack(context,packet,P.SmallGroupInfo(group is null?null:GroupRow(guild!,group)),token);
+                return $"small group info id={r.Value}";
             }
             case P.HallActionOpcode:
                 return await HallActionAsync(r,packet,context,self,token);
@@ -440,9 +450,11 @@ public sealed partial class LocalGuildService
                 bool self_=string.IsNullOrWhiteSpace(r.Text)||LocalGuildRules.SameName(r.Text,self.Name);
                 if(self_)
                 {
+                    var groups=_registry.Of(self.Id) is {} own?GroupRows(own):[];
                     var error=_registry.Leave(self.Id,out var guild,out bool disbanded);
                     if(error!=LocalGuildError.None||guild is null){await Ack(context,packet,P.Fail((ushort)error),token);return $"leave rejected {error}";}
                     Commit();
+                    if(!disbanded)QueueGroups(after,guild,groups,token);
                     await Ack(context,packet,P.Left(1,self.Name,guild.Name),token);
                     after.Add(()=>RefreshAsync(self.Id,0,token,context));
                     if(disbanded)ClearApplicants(after,guild,token);
@@ -452,9 +464,11 @@ public sealed partial class LocalGuildService
                 }
                 else
                 {
+                    var groups=_registry.Of(self.Id) is {} own?GroupRows(own):[];
                     var error=_registry.Kick(self.Id,r.Text,out var guild,out var removed);
                     if(error!=LocalGuildError.None||guild is null||removed is null){await Ack(context,packet,P.Fail((ushort)error),token);return $"kick rejected {error}";}
                     Commit();
+                    QueueGroups(after,guild,groups,token);
                     await Ack(context,packet,P.Left(2,removed.Name,guild.Name),token);
                     after.Add(()=>RefreshAsync(removed.Id,0,token));
                     after.Add(()=>PublishGuildAsync(guild.Id,0,token,
@@ -464,18 +478,22 @@ public sealed partial class LocalGuildService
             }
             case P.DelegateOpcode:
             {
+                var groups=_registry.Of(self.Id) is {} own?GroupRows(own):[];
                 var error=_registry.Delegate(self.Id,r.Text,out var guild,out var target);
                 if(error!=LocalGuildError.None||guild is null){await Ack(context,packet,P.Fail((ushort)error),token);return $"delegate rejected {error}";}
                 Commit();
+                QueueGroups(after,guild,groups,token);
                 await Ack(context,packet,P.Ok(),token);
                 after.Add(()=>PublishGuildAsync(guild.Id,0,token,(P.MasterNoticeOpcode,P.MasterChanged(target!.Name)),target.Id,self.Id));
                 return $"delegated guild={guild.Id} to {target!.Id}";
             }
             case P.GradeOpcode:
             {
+                var groups=_registry.Of(self.Id) is {} own?GroupRows(own):[];
                 var error=_registry.ChangeGrade(self.Id,r.Text,r.Byte1,out var guild,out var target);
                 if(error!=LocalGuildError.None||guild is null){await Ack(context,packet,P.Fail((ushort)error),token);return $"grade rejected {error}";}
                 Commit();
+                QueueGroups(after,guild,groups,token);
                 await Ack(context,packet,P.GradeChanged(r.Byte0,target!.Name,r.Byte1),token);
                 after.Add(()=>PublishGuildAsync(guild.Id,0,token,appointed:target.Id));
                 return $"grade {target.Id}={r.Byte1}";
@@ -596,12 +614,48 @@ public sealed partial class LocalGuildService
         throw new ProtocolException("Unregistered guild opcode");
     }
 
+    /// <summary>扣个人费用（公会硬币道具、金币）并刷新背包；公共资金由名册扣。</summary>
+    private static async Task<bool> PayAsync(RouteContext context,LocalGuildBenefitSpec spec,CancellationToken token)
+    {
+        if(spec.GuildCoinCost==0&&spec.GoldCost==0)return true;
+        var fee=(LocalGuildFeeOutcome)(await context.Session.SubmitAsync(new LocalGuildFeeCommand(spec.GuildCoinCost,spec.GoldCost),token)).Outcome!;
+        if(fee.Paid)await Notice(context,13,LocalAssetsModule.BagPacket(fee.Assets),token);
+        return fee.Paid;
+    }
+    /// <summary>推进到期的升级和生产，返回等待发邮件的产物。</summary>
+    internal async Task<(ushort Actor,string Account,LocalGuildDelivery Delivery)[]> DeliveriesAsync(CancellationToken token)
+    {
+        await _gate.WaitAsync(token);
+        try
+        {
+            AdvanceGuilds();
+            return _registry.Guilds.SelectMany(g=>g.Members).SelectMany(m=>m.Deliveries.Select(d=>(m.Id,m.Account,d))).ToArray();
+        }
+        finally{_gate.Release();}
+    }
+    internal async Task DeliveredAsync(ushort actor,Guid key,CancellationToken token)
+    {
+        var online=await OnlineMapAsync(token);GuildStatePackets state;
+        await _gate.WaitAsync(token);
+        try
+        {
+            var guild=_registry.Of(actor);
+            if(guild?.Member(actor)?.Deliveries.RemoveAll(d=>d.Key==key) is not >0)return;
+            Commit();
+            state=StatePackets(actor,guild,online);
+        }
+        finally{_gate.Release();}
+        await SendStateAsync(ToActor(actor),state,token);
+    }
+
     private async ValueTask<string> HallActionAsync(P.Request r,WirePacket packet,RouteContext context,LocalGuildCharacter self,CancellationToken token)
     {
         if(r.Value==3)
         {
             LocalGuild? guild;LocalGuildMember? member;LocalGuildBenefitSpec? spec;LocalGuildBenefitEntry? entry;
-            LocalGuildError error=_registry.PurchaseBenefit(self.Id,r.NpcId,r.Arg0,Now,out guild,out member,out spec,out entry);
+            LocalGuildError error=_registry.PurchaseBenefit(self.Id,r.NpcId,r.Arg0,Now,false,out guild,out member,out spec,out entry);
+            if(error==LocalGuildError.None)error=await PayAsync(context,spec!,token)
+                ?_registry.PurchaseBenefit(self.Id,r.NpcId,r.Arg0,Now,true,out guild,out member,out spec,out entry):LocalGuildError.InsufficientBenefitFunds;
             if(error!=LocalGuildError.None||guild is null||member is null||spec is null)
             {
                 await Ack(context,packet,P.HallAction(3,(uint)error),token);
@@ -623,6 +677,27 @@ public sealed partial class LocalGuildService
                 }
             }
             return $"hall benefit id={spec.BenefitId} npc={r.NpcId} kind={spec.Kind} common={spec.IsCommon}";
+        }
+        if(r.Value is 4 or 5)
+        {
+            LocalGuild? guild;LocalGuildBenefitEntry? craft;LocalGuildError error;
+            if(r.Value==5)error=_registry.CancelCraft(self.Id,r.Arg0,out guild,out craft);
+            else
+            {
+                error=_registry.StartCraft(self.Id,r.Arg0,Now,false,out guild,out var spec,out craft);
+                if(error==LocalGuildError.None)error=await PayAsync(context,spec!,token)
+                    ?_registry.StartCraft(self.Id,r.Arg0,Now,true,out guild,out spec,out craft):LocalGuildError.CraftFunds;
+            }
+            if(error!=LocalGuildError.None)
+            {
+                await Ack(context,packet,P.HallAction(r.Value,(uint)error),token);
+                return $"hall craft action={r.Value} id={r.Arg0} rejected {error}";
+            }
+            Commit();
+            await Ack(context,packet,P.HallAction(r.Value),token);
+            await Notice(context,P.BenefitInfoNoticeOpcode,P.BenefitInfo(BenefitRow(craft!)),token);
+            await SendStateAsync(ToContext(context),StatePackets(self.Id,guild,await OnlineMapAsync(token)),token);
+            return $"hall craft action={r.Value} id={r.Arg0} ends={craft!.ExpireAt}";
         }
         if(r.Value==6)
         {
@@ -770,7 +845,7 @@ public sealed partial class LocalGuildService
             Enumerable.Range(0,6).Select(i=>(g.PermissionsFor(i),g.GradeName(i))).ToArray(),
             LocalGuildRules.MemberLimit,g.JoinMode,g.Tags,IsMaster:true,GuildClass:g.GuildClass,
             GuildPoints:g.GuildPoints,TodayExperience:g.TodayExperience,PublicFunds:g.PublicFunds,GuildCrystal:g.GuildCrystal,
-            CreatedAt:(uint)Math.Clamp(g.CreatedAt,0,uint.MaxValue),HallUpgrading:g.Facilities.Any(f=>f.UpgradeEndsAt>0),
+            CreatedAt:(uint)Math.Clamp(g.CreatedAt,0,uint.MaxValue),PromotionState:g.Facility(LocalGuildHallRules.GuardianStoneNpcId).UpgradeEndsAt>0?(byte)4:(byte)0,
             CurrentChannel:channel);
 
     private static P.HallNpcRow HallRow(LocalGuildFacility f)=>new(f.NpcId,f.Level,f.UpgradeEndsAt,f.ContractEndsAt);
@@ -839,6 +914,7 @@ public sealed partial class LocalGuildService
     {
         var member=guild?.Member(actor);
         var management=guild is null?null:ManagementOf(guild,guild.Members.Count(m=>online.ContainsKey(m.Id)),OnlineChannel(guild,online));
+        if(member is {PromotionPending:true})management=management! with {PromotionState=1};
         return new(P.ActorGuild(actor,guild?.Id??0,guild?.Name??""),
             management is null?null:P.ManagementState(management with {IsMaster=member?.Grade==LocalGuildRules.MasterGrade}),
             P.Grade(member?.Grade??100),PendingState(actor),
@@ -876,6 +952,7 @@ public sealed partial class LocalGuildService
         var online=await OnlineMapAsync(token);
         if(!online.TryGetValue(actor,out var peer)&&context is null)return;
         GuildStatePackets state;
+        (ushort Opcode,byte[] Body)[] groups=[];
         await _gate.WaitAsync(token);
         try
         {
@@ -887,12 +964,14 @@ public sealed partial class LocalGuildService
                 if(peer is not null&&Current(peer.Session,actor) is {} current)current.OpenCargo=null;
             }
             state=StatePackets(actor,guild,online);
+            if(guild is not null)groups=GroupLists(guild);
         }
         finally{_gate.Release();}
         var send=context is null?ToActor(actor):ToContext(context);
         if(expectedGuild==0)await send(0,P.ResetNoticeOpcode,[],token);
         if(joined is not null)await send(0,P.JoinedNoticeOpcode,joined,token);
         await SendStateAsync(send,state,token);
+        foreach(var (opcode,body) in groups)await send(0,opcode,body,token);
         if(_world is not null&&peer is not null)
             await _world.SendToSceneAsync(peer.Session,0,P.ActorGuildNoticeOpcode,state.Label,token);
     }
@@ -965,6 +1044,7 @@ public sealed partial class LocalGuildService
         if(!online)_memberListOpened.TryRemove(peer.Actor,out _);
         LocalGuild? guild;
         GuildStatePackets? packets=null;
+        (ushort Opcode,byte[] Body)[] groups=[];
         await _gate.WaitAsync(token);
         try
         {
@@ -974,11 +1054,17 @@ public sealed partial class LocalGuildService
             if(guild is not null)
             {
                 var character=online?CharacterOf(peer):null;
-                if(character is not null)_registry.Touch(character,Now);
+                if(character is not null)
+                {
+                    _registry.Touch(character,Now);
+                    guild.Member(peer.Actor)!.AdventureLevel=LocalAdventureModule.Level(peer.Session);
+                    guild.Attend(guild.Member(peer.Actor)!,_clock.GetUtcNow());
+                }
                 else if(guild.Member(peer.Actor) is {} m)m.LastSeen=Now;
                 Commit();
             }
             if(online)packets=StatePackets(peer.Actor,guild,map);
+            if(online&&guild is not null)groups=[..GroupLists(guild),(P.HongbaoCountNoticeOpcode,HongbaoCount(guild,guild.Member(peer.Actor)!.Account))];
         }
         finally{_gate.Release();}
         if(!online)
@@ -987,6 +1073,7 @@ public sealed partial class LocalGuildService
             return;
         }
         await SendStateAsync(ToActor(peer.Actor),packets!,token);
+        foreach(var (opcode,body) in groups)await _world!.SendToActorAsync(peer.Actor,0,opcode,body,token);
         // 同场景其他玩家由 LocalPartyWorld.Projection 在每次重建外观时同步 N283。
         if(guild is not null)await PublishGuildAsync(guild.Id,peer.Actor,token);
     }

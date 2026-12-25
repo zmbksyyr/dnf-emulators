@@ -217,8 +217,9 @@ public static class NativeFinishedModule
             LocalEpicWishPackets.ListOpcode=>LocalEpicWishModule.List(account?.Selected),
             1330 when account?.Selected is {Gameplay.Tutorial:{Completed:false}} opening=>LocalRaidPackets.GuideStatus(opening.Id),
             // 角色列表和选角共用此模板。尚无回归资格判定，不把样本中的回归活动推给所有账号。
-            108=>NativeEventListTemplate.WithoutEvent(push.Body,2531,schedule?.Active(DateTimeOffset.UtcNow)==true
-                ?(checked((uint)schedule.StartsAt),checked((uint)schedule.EndsAt)):(0u,0u)),
+            // 公会窗口的红包页签（0xE17950）只在活动 2378 开启时保留，成品服样本里没有这一行。
+            108=>NativeEventListTemplate.WithEvent(NativeEventListTemplate.WithoutEvent(push.Body,2531,schedule?.Active(DateTimeOffset.UtcNow)==true
+                ?(checked((uint)schedule.StartsAt),checked((uint)schedule.EndsAt)):(0u,0u)),2378),
             // 模板 0/342 是成品服样本角色的空已完成表，会把刚发的真实表覆盖掉。
             342 when account?.Selected is {} cleared=>LocalQuestsModule.NativeCleared(cleared),
             1370=>NativeClientViewFlags.StoryDigest(push.Body,account),

@@ -133,13 +133,6 @@ public sealed class LocalShortcutService(Func<IEnumerable<GameSession>> sessions
         return left==0?new(true,text):Warn(text+$"还有 {left} 份没捡起来，请检查背包空间。");
     }
 
-    /// <summary>批量处理只碰普通装备栏里没锁定、没打造、没附魔、没限时、没开封过的装备。</summary>
-    internal static bool Untouched(LocalItemAsset row)
-        =>row.Location==0&&row.Slot is >=9 and <=64&&row.Count==1&&row.Template.Kind!=LocalItemKind.Stackable
-            &&row.Attributes is {Locked:false,NativeSortLocked:false,Reinforcement:0,Forge:0,AmplificationType:0,AmplificationValue:0,Enchantment:0,ExpiresAt:null}
-            &&(!row.Template.InitialSealed||row.Attributes.Binding!=0)
-            &&row.Raw119[10]==0&&row.Raw119[19]==0&&row.Raw119[20]==0&&row.Raw119[21]==0&&row.Raw119[0x57]==0;
-
     private async Task<Reply> GearAsync(GameSession session,RouteContext context,int mask,bool disjoint,CancellationToken token)
     {
         string verb=disjoint?"分解":"出售";
@@ -149,7 +142,7 @@ public sealed class LocalShortcutService(Func<IEnumerable<GameSession>> sessions
             ||!LocalAssetsRules.CanMove(account,snapshot.Get<LocalDungeonState>(),snapshot.Get<LocalTownRecovery>()))
             return Warn($"请回到城镇，等背包加载完成再{verb}。");
         int unsupported=0;
-        var picked=LocalItemRules.All(assets).Where(Untouched)
+        var picked=LocalItemRules.All(assets).Where(LocalSelfLoopRules.Untouched)
             .Where(row=>rarity(row.Template.TemplateId) is >=0 and <=7 and var grade&&(mask&1<<grade)!=0)
             .Where(row=>{bool ok=Supported(row,disjoint);if(!ok)unsupported++;return ok;})
             .OrderBy(row=>row.Slot).ToArray();

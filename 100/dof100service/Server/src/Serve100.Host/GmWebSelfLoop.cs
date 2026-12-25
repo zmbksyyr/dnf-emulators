@@ -18,6 +18,11 @@ public sealed partial class GmWebService
         web.MapGet("/api/self-loop",()=>GuardAsync(SelfLoopShelf));
         web.MapPost("/api/self-loop",(HttpContext context,CancellationToken token)=>GuardAsync(()=>SaveSelfLoopOffer(context,token)));
         web.MapPost("/api/self-loop/{id:long}/delete",(long id)=>Guard(()=>{Shop.DeleteOffer(id);return JsonResult(new {message="商品已删除，以前的兑换流水还在。"});}));
+        web.MapPost("/api/self-loop/order",(HttpContext context,CancellationToken token)=>GuardAsync(async()=>
+        {
+            if(await ReadJsonAsync(context,token) is not {ValueKind:JsonValueKind.Object} body||!TryGet(body,"ids",out var ids)||ids.ValueKind!=JsonValueKind.Array)return Error("请求正文无效。");
+            Shop.SaveOrder(ids.EnumerateArray().Select(row=>row.GetInt64()).ToArray());return JsonResult(new {message="顺序已保存。"});
+        }));
         web.MapPost("/api/self-loop/enabled",(HttpContext context,CancellationToken token)=>GuardAsync(async()=>
         {
             if(await ReadJsonAsync(context,token) is not {ValueKind:JsonValueKind.Object} body)return Error("请求正文无效。");
@@ -49,7 +54,8 @@ public sealed partial class GmWebService
     private async Task<IResult> SelfLoopShelf()
     {
         async Task<object> Line(LocalSelfLoopLine line)
-            =>new {kind=(int)line.Kind,id=line.Item,line.Name,line.Count,rarity=line.Kind==LocalSelfLoopKind.Item?(await CatalogItemAsync(line.Item))?.Rarity??0:0};
+            =>new {kind=(int)line.Kind,id=line.Item,line.Name,line.Count,rarity=line is {Kind:LocalSelfLoopKind.Gear,Item:<8}?(int)line.Item
+                :line.Kind is LocalSelfLoopKind.Item or LocalSelfLoopKind.Gear?(await CatalogItemAsync(line.Item))?.Rarity??0:0};
         var offers=new List<object>();
         foreach(var row in Shop.Offers())
             offers.Add(new {row.Id,row.Version,row.OnSale,row.Sort,cost=await Line(row.Cost),reward=await Line(row.Reward),limit=(int)row.Limit,row.LimitCount});
@@ -64,6 +70,10 @@ public sealed partial class GmWebService
         {
             case LocalSelfLoopKind.Gold:return new(LocalSelfLoopKind.Gold,0,"金币",(uint)count);
             case LocalSelfLoopKind.Cera:return new(LocalSelfLoopKind.Cera,0,"点券",(uint)count);
+            case LocalSelfLoopKind.Gear when kind==3&&name=="cost":
+                if(id is >=0 and <8)return new(LocalSelfLoopKind.Gear,(uint)id,LocalSelfLoopRules.Grades[(int)id]+"装备",1);
+                if(id is <0 or >=uint.MaxValue||PrepareTemplate((uint)id) is null or {Kind:LocalItemKind.Stackable})throw new InvalidDataException("回收只能选装备，时装和宠物不行。");
+                return new(LocalSelfLoopKind.Gear,(uint)id,await CatalogItemAsync(id) is {} gear?DisplayName(gear):$"物品 #{id}",1);
             case LocalSelfLoopKind.Item when kind==0:break;
             default:throw new InvalidDataException(label+"类型无效。");
         }
@@ -93,6 +103,8 @@ public sealed partial class GmWebService
         var row=new LocalSelfLoopOffer(Number(body,"id"),(uint)Math.Clamp(Number(body,"version"),0,uint.MaxValue),Flag(body,"onSale"),
             (int)Math.Clamp(Number(body,"sort"),-9999,9999),await SelfLoopLine(body,"cost","玩家交"),await SelfLoopLine(body,"reward","玩家得到"),
             limit,limit==LocalSelfLoopLimit.None?0:(uint)count);
+        if(row.Cost.Kind==LocalSelfLoopKind.Gear&&Shop.Offers().Any(old=>old.Id!=row.Id&&old.Cost.Kind==LocalSelfLoopKind.Gear&&old.Cost.Item==row.Cost.Item))
+            throw new InvalidDataException($"“{row.Cost.Name}”已经有回收规则，请直接改那一条。");
         long id=Shop.SaveOffer(row);
         return JsonResult(new {id,message=row.OnSale?"已保存，立即生效。":"已保存，商品未上架。"});
     }

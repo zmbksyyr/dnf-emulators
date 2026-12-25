@@ -59,7 +59,7 @@ internal static partial class CommerceIntegrationTests
         async Task Buy(ushort seq)
         {
             var bought=await Run(owner,new LocalNpcBuyCommand(seq,20,0,1,2));Check.Equal(LocalCommerceStatus.Bought,bought.Result);
-            Check.True(LocalShortcutService.Untouched(LocalItemRules.All(bought.Assets!).Single(r=>r.Slot==9)));
+            Check.True(LocalSelfLoopRules.Untouched(LocalItemRules.All(bought.Assets!).Single(r=>r.Slot==9)));
         }
         int Gear()=>LocalItemRules.All(owner.Snapshot.Get<LocalAssetsSnapshot>()!).Count(r=>r.Slot==9);
         await Buy(60);

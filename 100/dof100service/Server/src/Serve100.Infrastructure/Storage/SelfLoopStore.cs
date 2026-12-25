@@ -174,6 +174,13 @@ public sealed class SelfLoopStore(string database,string players) : ILocalSelfLo
             [..fields,value.Id,(long)value.Version])==0)throw new InvalidDataException("商品已在别处改过或删除，请刷新后再改。");
         return value.Id;
     }
+    /// <summary>按给定顺序重新排。不动版本，玩家手里的货架照样能用。</summary>
+    public void SaveOrder(IReadOnlyList<long> ids)
+    {
+        using var db=Open();using var tx=db.BeginTransaction();
+        for(int at=0;at<ids.Count;at++)Execute(db,"UPDATE offers SET sort=@p1 WHERE id=@p0",ids[at],at);
+        tx.Commit();
+    }
     /// <summary>可以在游戏里上架、下架的账号，同样只认 UID。</summary>
     public SelfLoopManager[] Managers(){using var db=Open();return Read(db,r=>new SelfLoopManager(r.GetInt64(0),r.GetString(1)),"SELECT uid,account FROM managers ORDER BY account");}
     public bool IsManager(long uid){using var db=Open();return Scalar(db,"SELECT count(*) FROM managers WHERE uid=@p0",uid)!=0;}

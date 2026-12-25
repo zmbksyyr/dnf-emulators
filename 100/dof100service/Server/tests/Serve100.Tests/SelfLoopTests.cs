@@ -29,6 +29,7 @@ internal static class SelfLoopTests
         yield return("Self-loop equipment and special rewards arrive as whole pieces",Pieces);
         yield return("Self-loop identity follows the native uid and leaves the player save schema alone",Identity);
         yield return("Self-loop shelf fills the native shop window and lets only managers list and unlist in game",Shelf);
+        yield return("Self-loop recycling takes exactly the shown equipment once and skips changed gear",Recycle);
         yield return("Self-loop GM web page API validates offers and manages ledger and freezes",Web);
     }
 
@@ -375,6 +376,53 @@ internal static class SelfLoopTests
             File.WriteAllBytes(dump,LocalSelfLoopPackets.Shelf("自循环商店",[new(true,0xFFFFFFF0,3,1199,"【管理】上架和下架"),new(false,7,2,10158124,"",100,10313459,5)]));
     }
 
+    private static async Task Recycle()
+    {
+        var rig=await New("recycle");await using var owner=rig.Owner;using var connection=LocalAccountContext.Use("player01");
+        LocalSelfLoopLine Gear(uint key)=>new(LocalSelfLoopKind.Gear,key,key==2?"稀有装备":"指定装备",1);
+        Check.Equal(LocalGmStatus.Granted,(await rig.Run(rig.Buy(rig.Offer(Gold(1),Of(Sword,1)),5))).Result);Check.Equal(5u,rig.Count(Sword));
+        var bodies=new List<byte[]>();
+        var context=new RouteContext(owner,(frame,_)=>{bodies.Add(PacketCodec.Decode(frame.ToArray(),TransportKind.Game,PacketDirection.ServerToClient).Body);return ValueTask.CompletedTask;},(_,_)=>ValueTask.CompletedTask);
+        var route=LocalSelfLoopModule.Routes(null,rig.Shop,_=>{},new LocalGmPolicy([]),_=>"测试剑",id=>id==Sword?2:null).Single().Value;
+        async Task<string> Send(byte[] body)
+        {bodies.Clear();return (await route.HandleAsync(new(TransportKind.Game,PacketDirection.ClientToServer,1,LocalSelfLoopPackets.Opcode,7,false,body,body),context,default)).Outcome;}
+        Task<string> Open()=>Send(new PacketWriter(8).U32(LocalSelfLoopPackets.OpenMagic).U32(1).Bytes());
+        // 每格：管理、编号、版本、图标、金币、材料、材料数量、名字。
+        (uint Key,uint Version,string Name)[] Cells()
+        {
+            byte[] body=bodies.Single(row=>row[0]==LocalSelfLoopPackets.ShelfMode);int at=9;at+=1+body[at]*2;int count=BitConverter.ToUInt16(body,at);at+=2;
+            var cells=new (uint,uint,string)[count];
+            for(int i=0;i<count;i++){int n=body[at+25];cells[i]=(BitConverter.ToUInt32(body,at+1),BitConverter.ToUInt32(body,at+5),Encoding.Unicode.GetString(body,at+26,n*2));at+=26+n*2;}
+            return cells;
+        }
+        async Task<string> Take((uint Key,uint Version,string Name) cell)
+        {await Task.Delay(350);return await Send(Body(new(Guid.NewGuid(),cell.Key,cell.Version,1)));}
+        Check.Equal("SelfLoopShelf",await Open());Check.Equal(0,Cells().Length);
+        long rule=rig.Offer(Gear(2),Of(Other,3));
+        await Send(new PacketWriter(8).U32(LocalSelfLoopPackets.OpenMagic).U32(0).Bytes());Check.True(!Cells().Any(row=>row.Name.Contains("稀有装备")),"回收规则不能混进商店");
+        await Open();var cells=Cells();Check.Equal(6,cells.Length);Check.True(cells[0].Name.StartsWith("【全部 5 件】"));
+        // 单件：只少一件，页面跟着刷新；旧页面再点无效。
+        Check.Equal("SelfLoopGranted",await Take(cells[1]));Check.Equal(4u,rig.Count(Sword));Check.Equal(3u,rig.Count(Other));
+        var stale=cells[2];cells=Cells();Check.Equal(5,cells.Length);Check.Equal("SelfLoopStale",await Take(stale));Check.Equal(4u,rig.Count(Sword));
+        // 绕过回收窗口、改过规则、动过的装备都不收。
+        Check.Equal(LocalGmStatus.Rejected,(await rig.Run(rig.Buy(rule))).Result);
+        rig.Shop.SaveOffer(rig.Shop.Offers().Single(row=>row.Id==rule) with {Reward=Cera(100)});
+        Check.Equal("SelfLoopRejected",await Take(cells[0]));Check.Equal(4u,rig.Count(Sword));cells=Cells();Check.True(cells[0].Name.Contains("点券 ×400"));
+        var gear=LocalItemRules.All(rig.Now).Where(row=>row.Template.TemplateId==Sword).ToImmutableArray();
+        foreach(var bad in new[]{gear[0] with {Slot=60},gear[0] with {InstanceId=Guid.NewGuid()},gear[0] with {Attributes=gear[0].Attributes with {Locked=true}}})
+            Check.Equal(LocalGmStatus.Rejected,(await rig.Run(rig.Buy(rule) with {Gear=[bad]})).Result);
+        Check.Equal(LocalGmStatus.Rejected,(await rig.Run(rig.Buy(rule,2) with {Gear=[gear[0]]})).Result);Check.Equal(4u,rig.Count(Sword));
+        await Check.ThrowsAsync<Exception>(async()=>{var twice=await rig.Run(rig.Buy(rule,2) with {Gear=[gear[0],gear[0]]});if(twice.Result!=LocalGmStatus.Granted)throw new InvalidDataException();});
+        Check.Equal(4u,rig.Count(Sword));
+        // 全部回收一次到账，流水只记一笔；存盘结果一致，没有误冻结。
+        long cera=rig.Now.Cera;Check.Equal("SelfLoopGranted",await Take(cells[0]));Check.Equal(0u,rig.Count(Sword));Check.Equal(cera+400,rig.Now.Cera);
+        Check.Equal(0,Cells().Length);Check.True(LocalItemRules.SameAssets(await rig.Cold(),rig.Now));Check.Equal(0,rig.Shop.Freezes().Length);
+        Check.Equal(4u,rig.Shop.Exchanges("稀有装备",LocalSelfLoopState.Done,0,10).Items[0].Cost.Count);
+        // 指定装备优先于品质。
+        rig.Offer(Gear(Sword),Gold(7));Check.Equal(LocalGmStatus.Granted,(await rig.Run(rig.Buy(rig.Offer(Gold(1),Of(Sword,1))))).Result);
+        await Open();Check.True(Cells().Single().Name.StartsWith("金币 ×7"));
+    }
+
     private static async Task Web()
     {
         var rig=await New("web");await using var owner=rig.Owner;
@@ -407,6 +455,14 @@ internal static class SelfLoopTests
             foreach(var bad in new[]{Offer(new {kind=0,id=120,count=1},cera),Offer(material,new {kind=0,id=999,count=1}),Offer(material,new {kind=2,count=0}),
                 Offer(material,new {kind=2,count=4294967296}),Offer(material,new {kind=7,count=1}),Offer(material,new {kind=0,id=120,count=101}),Offer(material,cera,id,9)})
                 await Post("self-loop",bad,HttpStatusCode.BadRequest);
+            // 回收规则：八种品质或指定装备，同一类只能有一条。
+            await Post("self-loop",Offer(new {kind=3,id=4,count=1},cera));await Post("self-loop",Offer(new {kind=3,id=120,count=1},material));
+            foreach(var bad in new[]{Offer(new {kind=3,id=4,count=1},cera),Offer(new {kind=3,id=110,count=1},cera),Offer(cera,new {kind=3,id=4,count=1})})
+                await Post("self-loop",bad,HttpStatusCode.BadRequest);
+            var gear=rig.Shop.Offers().Where(row=>row.Cost.Kind==LocalSelfLoopKind.Gear).ToArray();Check.Equal("史诗装备",gear[0].Cost.Name);
+            var keep=rig.Buy(id);await Post("self-loop/order",new {ids=rig.Shop.Offers().Reverse().Select(row=>row.Id)});
+            Check.Equal(id,rig.Shop.Offers()[^1].Id);Check.Equal(keep.Version,rig.Shop.Offers()[^1].Version);
+            foreach(var row in gear)await Post($"self-loop/{row.Id}/delete",new {});
             var command=rig.Buy(id);Check.Equal(LocalGmStatus.Granted,(await rig.Run(command)).Result);
             var ledger=await http.GetFromJsonAsync<JsonElement>($"self-loop/exchanges?q={rig.Uid}&state=1&limit=10");
             Check.Equal(1,ledger.GetProperty("total").GetInt32());Check.Equal(command.Id.ToString("N"),ledger.GetProperty("items")[0].GetProperty("id").GetString()!);

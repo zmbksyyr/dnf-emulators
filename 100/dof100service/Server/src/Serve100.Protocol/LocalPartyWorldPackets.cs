@@ -159,7 +159,7 @@ public static class LocalPartyWorldPackets
 
     public const byte ChannelChatMode=5,PartyAlternateMode=9;
     public const ushort LinkedChatNoticeOpcode=356;
-    public static bool IsChatMode(byte mode)=>mode is 0 or 2 or 3 or PartyAlternateMode or ChannelChatMode or GuildChatMode or GuildChatLegacyMode;
+    public static bool IsChatMode(byte mode)=>mode is 0 or 2 or 3 or PartyAlternateMode or ChannelChatMode or GuildChatMode or GuildChatLegacyMode or SmallGroupChatMode;
 
     // C17/C416: mode U8, target U16, slot U32, dstr text, [item links].
     public static (byte Mode,byte[] Text) ReadChat(ReadOnlySpan<byte> body)
@@ -203,6 +203,19 @@ public static class LocalPartyWorldPackets
 
     // 公会频道聊天：90CN 轮回实测为 6，旧版为 4（同版客户端两值都按公会频道处理）。
     public const byte GuildChatMode=6, GuildChatLegacyMode=4;
+    // 小组聊天：C17 类型 73（发送检查 0x408ec35），回 N1910 定长 313B（0x344dca0）：
+    // U32 未用、U16 角色、U16 0、U8 0、U8 大区、名字[30]、称号[17]、正文[256]。
+    public const byte SmallGroupChatMode=73;
+    public const ushort SmallGroupChatNoticeOpcode=1910;
+    public static byte[] SmallGroupMessage(ushort actor,ReadOnlySpan<byte> name,ReadOnlySpan<byte> text)
+    {
+        var body=new byte[313];
+        BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(4),actor);
+        body[9]=LocalGuildPackets.MemberRegion;
+        name.CopyTo(body.AsSpan(10,29));
+        text[..Math.Min(text.Length,255)].CopyTo(body.AsSpan(57));
+        return body;
+    }
     // N65 模式 6 在名字前额外读取两个字节，末尾还有一个空字符串。
     public static byte[] GuildMessage(ReadOnlySpan<byte> name,ReadOnlySpan<byte> text,ReadOnlySpan<byte> links=default)
     {

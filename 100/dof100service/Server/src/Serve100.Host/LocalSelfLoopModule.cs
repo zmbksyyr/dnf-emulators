@@ -13,13 +13,13 @@ public static class LocalSelfLoopModule
     private sealed class Last {public long At=long.MinValue/2;public LocalSelfLoopDesk? Desk;}
 
     public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(Func<bool>? enabled=null,SelfLoopStore? shop=null,Action<uint>? prepare=null,
-        LocalGmPolicy? policy=null,Func<uint,string?>? names=null)
+        LocalGmPolicy? policy=null,Func<uint,string?>? names=null,Func<uint,int?>? rarity=null)
     {
         // 客户端会把包体补零到加密块长，靠它挑出真实长度。
         BodyProbes.Register(LocalSelfLoopPackets.Opcode,new ParseBodyProbe(body=>LocalSelfLoopPackets.Validate(body)));
-        yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,LocalSelfLoopPackets.Opcode),new Handler(enabled,shop,prepare,policy,names));
+        yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,LocalSelfLoopPackets.Opcode),new Handler(enabled,shop,prepare,policy,names,rarity));
     }
-    private sealed class Handler(Func<bool>? enabled,SelfLoopStore? shop,Action<uint>? prepare,LocalGmPolicy? policy,Func<uint,string?>? names) : IFrameHandler
+    private sealed class Handler(Func<bool>? enabled,SelfLoopStore? shop,Action<uint>? prepare,LocalGmPolicy? policy,Func<uint,string?>? names,Func<uint,int?>? rarity) : IFrameHandler
     {
         private readonly ConditionalWeakTable<GameSession,Last> recent=new();
 
@@ -40,6 +40,7 @@ public static class LocalSelfLoopModule
             bool open=enabled?.Invoke()!=false;
             if(!open){await Say("内辅已在 GM 工具里关闭。");return new("SelfLoopClosed","Assist is off");}
             var last=recent.GetOrCreateValue(context.Session);
+            LocalAssetsSnapshot Assets()=>context.Session.Snapshot.Get<LocalAssetsSnapshot>()??throw new InvalidDataException("请先进入城镇。");
             if(browse||manage)
             {
                 if(shop is null){await Say("服务端没有启用自循环商店。");return new("SelfLoopClosed","Shop is absent");}
@@ -50,10 +51,11 @@ public static class LocalSelfLoopModule
                     byte[] shelf;string? say=null;
                     lock(last)
                     {
-                        var desk=last.Desk??=new(shop,names);
-                        if(browse)shelf=desk.Shop(manager);
+                        var desk=last.Desk??=new(shop,names,rarity);
+                        if(LocalSelfLoopPackets.IsRecycle(packet.Body))(shelf,say)=desk.Recycle(Assets());
+                        else if(browse)shelf=desk.Shop(manager);
                         else (shelf,say)=desk.Pick(LocalSelfLoopPackets.ReadPick(packet.Body),
-                            context.Session.Snapshot.Get<LocalAssetsSnapshot>()??throw new InvalidDataException("请先进入城镇。"));
+                            Assets());
                     }
                     await Notice(shelf);
                     if(say is not null)await Say(say);
@@ -74,17 +76,26 @@ public static class LocalSelfLoopModule
                 if(now-last.At<MinimumGapMilliseconds)return new("SelfLoopThrottled",exchange.Id.ToString("N"));
                 last.At=now;
             }
+            var command=new LocalSelfLoopCommand(exchange.Id,exchange.Offer,exchange.Version,exchange.Times);
+            bool recycle=exchange.Offer>=LocalSelfLoopDesk.RecycleKey;
+            if(recycle)
+            {
+                (LocalSelfLoopOffer Rule,System.Collections.Immutable.ImmutableArray<LocalItemAsset> Gear)? hit;
+                lock(last)hit=last.Desk?.Recycled(exchange.Offer,exchange.Version);
+                if(hit is not {} cell){await Say("回收页面已经更新，请重新选。");return new("SelfLoopStale",exchange.Id.ToString("N"));}
+                command=new(exchange.Id,(uint)cell.Rule.Id,cell.Rule.Version,(uint)cell.Gear.Length){Gear=cell.Gear};
+            }
             // 物品资料在进入存档事务之前读好。
-            if(shop?.Reward(exchange.Offer) is {Kind:LocalSelfLoopKind.Item} reward)
+            if(shop?.Reward(command.Offer) is {Kind:LocalSelfLoopKind.Item} reward)
                 try{prepare?.Invoke(reward.Item);}
                 catch(Exception error) when(error is InvalidDataException or KeyNotFoundException or FileNotFoundException or OverflowException)
                 {await Say("这件商品暂时不能发放，请联系 GM。");return new("SelfLoopResourceRejected",error.Message);}
             await LocalRevivalModule.ProjectionGate(context.Session).WaitAsync(token);
             try
             {
-                var effect=await context.Session.SubmitAsync(new LocalSelfLoopCommand(exchange.Id,exchange.Offer,exchange.Version,exchange.Times),token);
+                var effect=await context.Session.SubmitAsync(command,token);
                 var outcome=effect.Outcome as LocalGmOutcome??throw new ProtocolException("Unexpected self-loop owner result");
-                await context.RecordResultAsync("SelfLoop"+outcome.Result,JsonSerializer.Serialize(new {exchange.Id,exchange.Offer,exchange.Version,exchange.Times,outcome.Reason}));
+                await context.RecordResultAsync("SelfLoop"+outcome.Result,JsonSerializer.Serialize(new {command.Id,command.Offer,command.Version,command.Times,gear=command.Gear.Select(row=>row.Template.TemplateId),outcome.Reason}));
                 if(outcome.Result==LocalGmStatus.LeaseLost)throw new ProtocolException("Self-loop account lease lost");
                 if(outcome.Result==LocalGmStatus.Granted&&outcome.Assets is {} assets&&outcome.Account.Selected is {} selected)
                 {
@@ -93,9 +104,14 @@ public static class LocalSelfLoopModule
                         await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,projection.Opcode,packet.Sequence,projection.Body),token);
                 }
                 await Say(outcome.Reason??"没有兑换成功。");
-                // 没换成多半是货架变了，顺便换成最新的一页。
-                if(outcome.Result==LocalGmStatus.Rejected&&shop is not null)
-                    try{bool manager=Manages(account,character.Id);byte[] fresh;lock(last)fresh=(last.Desk??=new(shop,names)).Shop(manager);await Notice(fresh);}
+                // 没换成多半是货架变了，顺便换成最新的一页；回收完装备少了，也要重发。
+                if((outcome.Result==LocalGmStatus.Rejected||recycle)&&shop is not null)
+                    try
+                    {
+                        bool manager=Manages(account,character.Id);byte[] fresh;
+                        lock(last){var desk=last.Desk??=new(shop,names,rarity);fresh=recycle?desk.Recycle(Assets()).Shelf:desk.Shop(manager);}
+                        await Notice(fresh);
+                    }
                     catch(System.Data.Common.DbException){ }
                 return new("SelfLoop"+outcome.Result,outcome.Reason);
             }

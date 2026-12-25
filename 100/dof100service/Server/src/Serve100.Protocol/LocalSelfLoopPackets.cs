@@ -39,8 +39,9 @@ public static class LocalSelfLoopPackets
     }
     public static bool IsExchange(ReadOnlySpan<byte> body)=>Is(body,ExchangeMagic);
     private static bool Is(ReadOnlySpan<byte> body,uint magic)=>body.Length>=4&&BinaryPrimitives.ReadUInt32LittleEndian(body)==magic;
-    /// <summary>打开商店：U32 标识、U32 保留。</summary>
+    /// <summary>打开商店：U32 标识、U32 页面（0 商店，1 回收）。</summary>
     public static bool IsOpen(ReadOnlySpan<byte> body)=>Is(body,OpenMagic);
+    public static bool IsRecycle(ReadOnlySpan<byte> body)=>IsOpen(body)&&BinaryPrimitives.ReadUInt32LittleEndian(body[4..])==1;
     /// <summary>管理操作：U32 标识、U32 行号、U32 页面编号、U32 数量。</summary>
     public static bool IsPick(ReadOnlySpan<byte> body)=>Is(body,PickMagic);
     public static LocalSelfLoopPick ReadPick(ReadOnlySpan<byte> body)

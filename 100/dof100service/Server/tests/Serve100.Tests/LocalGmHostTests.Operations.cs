@@ -94,8 +94,9 @@ internal static partial class LocalGmHostTests
         await socket.ConnectAsync(IPAddress.Loopback,server.GamePort);
         await Check.Eventually(()=>sink.Count("Connected")>0);
         var store=new GmOperationsStore(fixture.Path);
+        var rewards=new System.Collections.Concurrent.ConcurrentQueue<(ushort Actor,LocalGuildClearReward Reward)>();
         using var service=new LocalGmOperatorService(root,policy,NullLogger<LocalGmOperatorService>.Instance,items,route:server.GameRoute)
-            {Operations=store,DungeonName=_=>"幽暗密林"};
+            {Operations=store,DungeonName=_=>"幽暗密林",GuildClear=(actor,reward,_)=>{rewards.Enqueue((actor,reward));return Task.CompletedTask;}};
         service.Register(owner);
         var selected=fixture.Account.Selected!;
         if(cdkHttp)
@@ -198,6 +199,14 @@ internal static partial class LocalGmHostTests
             store.SaveClearSettings(new(true,false,false,[new("character",selected.Id.ToString(),selected.Name,false)]));
             Clear(90500);
             await Check.Eventually(()=>store.Clears(new()).Total==2);
+            // 两次普通通关各发一次公会收益；团本打完单独发，不写通关记录。
+            var clear=LocalGuildContributionRules.Clear(LocalDungeonState.Empty with {Definition=new(3,1,2,0,0,new LocalDungeonRoom(0,0,901,[]))},selected.Level);
+            Check.Equal(2,rewards.Count);Check.True(rewards.All(row=>row==(selected.Id,clear))&&clear is {Contribution:10,Points:10});
+            var crow=new LocalBlackCrowState(owner.Id,1,selected.Id,0,LocalBlackCrowPhase.Running);
+            SessionSnapshot Crow(LocalBlackCrowPhase phase)=>owner.Snapshot with {Modules=owner.Snapshot.Modules!.SetItem(typeof(LocalBlackCrowState),crow with {Phase=phase})};
+            owner.Published!(Crow(LocalBlackCrowPhase.Running),Crow(LocalBlackCrowPhase.Cleared));
+            await Check.Eventually(()=>rewards.Count==3);
+            Check.True(rewards.Last()==(selected.Id,new LocalGuildClearReward(0,250,0)));Check.Equal(2,store.Clears(new()).Total);
             Check.True(!store.Clears(new()).Items[0].Broadcast);
             Check.Equal(1,store.Clears(new(MaximumMilliseconds:5000)).Total);
             Check.Equal(3200u,store.Clears(new(Sort:"fast")).Items[0].ElapsedMilliseconds);

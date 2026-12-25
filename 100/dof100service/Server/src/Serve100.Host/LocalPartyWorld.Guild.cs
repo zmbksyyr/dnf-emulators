@@ -94,6 +94,8 @@ public sealed partial class LocalPartyWorld
 {
     /// <summary>公会成员角色ID解析（由公会模块提供，不得回调本类加锁方法）。</summary>
     public Func<ushort,IReadOnlyCollection<ushort>>? GuildMembersOf { get; set; }
+    /// <summary>同一公会小组的成员，未入组返回空。</summary>
+    public Func<ushort,IReadOnlyCollection<ushort>>? SmallGroupMembersOf { get; set; }
     // 切区、回城和新建队友对象时，外观包之后立即恢复该角色的公会名。
     internal Func<ushort,byte[]?>? GuildLabelOf { get; set; }
     private Peer[] GuildChatPeers(Peer speaker)

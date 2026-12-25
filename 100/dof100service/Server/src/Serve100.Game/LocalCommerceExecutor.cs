@@ -452,8 +452,10 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                     if(next.Cera==before.Cera&&!LocalItemRules.SameCashPurchases(before,next))
                         freePurchase=new(cashLines,purchaseTime);
                     // 点券消费按实际扣除额 1% 返还积分，与扣点券同一事务提交（成品服 15900→+159）。
+                    // 公会红包在 (r)cerashop.etc 的 [specific product mileage] 里写明返还 0。
+                    long hongbao=cashOffers.Where(offer=>LocalGuildHongbaoRules.IsItem(offer.TemplateId)).Sum(offer=>(long)offer.Cera);
                     if(premiumPurchase is null&&skillStylePurchase is null&&freePurchase is null&&next.Cera<before.Cera)
-                        next=next with {Mileage=checked(before.Mileage+LocalMileageRules.Earn(before.Cera-next.Cera))};
+                        next=next with {Mileage=checked(before.Mileage+LocalMileageRules.Earn(before.Cera-next.Cera-hongbao))};
                     status=LocalCommerceStatus.CashBought;break;
                 case LocalSellCommand sale:
                     if(dungeonRoom is null&&sale.Shortcut==Guid.Empty)catalog.RequireSale(character,sale.Npc,sale.Shop);

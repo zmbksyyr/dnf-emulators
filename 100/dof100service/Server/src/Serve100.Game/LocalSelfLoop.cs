@@ -6,7 +6,8 @@ namespace Serve100.Game;
 // 自循环商店：玩家用 GM 上架的材料换点券、金币或物品。货架、流水和冻结都在独立的 self-loop.db，
 // 只认账号 UID。底线是宁可玩家丢也不能复制：先占住兑换编号，再一次性扣和发，最后标记完成；结果不明的编号永久作废，不补发不重试。
 
-public enum LocalSelfLoopKind : byte { Item,Gold,Cera }
+/// <summary>Gear 只用在“玩家交”：Item 是 0–7 的品质，或者一件指定装备的编号。这种商品就是回收，一次就是一件。</summary>
+public enum LocalSelfLoopKind : byte { Item,Gold,Cera,Gear }
 public enum LocalSelfLoopLimit : byte { None,Daily,Weekly,Monthly,Lifetime }
 public enum LocalSelfLoopState : byte { Pending,Done,Failed,Handled }
 
@@ -17,7 +18,11 @@ public sealed record LocalSelfLoopOffer(long Id,uint Version,bool OnSale,int Sor
 public sealed record LocalSelfLoopExchange(Guid Id,long Uid,long Cid,string Account,string Character,long Offer,uint Version,uint Times,
     LocalSelfLoopLine Cost,LocalSelfLoopLine Reward,LocalSelfLoopState State,string Reason,DateTimeOffset Created);
 /// <summary>包里只有这四样。价格、限购、归属都由服务端决定。</summary>
-public sealed record LocalSelfLoopCommand(Guid Id,uint Offer,uint Version,uint Times) : SessionCommand;
+public sealed record LocalSelfLoopCommand(Guid Id,uint Offer,uint Version,uint Times) : SessionCommand
+{
+    /// <summary>回收时由服务端按玩家点的那一格填好，包里不带。</summary>
+    public ImmutableArray<LocalItemAsset> Gear {get;init;}=[];
+}
 
 /// <summary>可以直接给玩家看的拒绝原因。</summary>
 public sealed class LocalSelfLoopRejectedException(string message) : Exception(message);
@@ -39,6 +44,14 @@ public interface ILocalSelfLoopStore
 public static class LocalSelfLoopRules
 {
     public const uint MaximumTimes=9999,MaximumPieces=100;
+    public static readonly ImmutableArray<string> Grades=["普通","高级","稀有","神器","史诗","勇者","传说","神话"];
+
+    /// <summary>批量处理只碰普通装备栏里没锁定、没打造、没附魔、没限时、没开封过的装备。一键出售、分解和回收共用。</summary>
+    public static bool Untouched(LocalItemAsset row)
+        =>row.Location==0&&row.Slot is >=9 and <=64&&row.Count==1&&row.Template.Kind!=LocalItemKind.Stackable
+            &&row.Attributes is {Locked:false,NativeSortLocked:false,Reinforcement:0,Forge:0,AmplificationType:0,AmplificationValue:0,Enchantment:0,ExpiresAt:null}
+            &&(!row.Template.InitialSealed||row.Attributes.Binding!=0)
+            &&row.Raw119[10]==0&&row.Raw119[19]==0&&row.Raw119[20]==0&&row.Raw119[21]==0&&row.Raw119[0x57]==0;
 
     public static LocalSelfLoopLine Total(LocalSelfLoopLine line,uint times)
     {
@@ -47,7 +60,7 @@ public static class LocalSelfLoopRules
         return line with {Count=(uint)total};
     }
     public static LocalAssetsSnapshot Plan(LocalAccountSnapshot account,LocalAssetsSnapshot before,LocalSelfLoopLine cost,LocalSelfLoopLine reward,
-        Func<uint,LocalItemTemplate?> items,Func<uint,LocalGiftSpecialProduct?>? specials,DateTimeOffset now,out LocalCharacter character)
+        Func<uint,LocalItemTemplate?> items,Func<uint,LocalGiftSpecialProduct?>? specials,DateTimeOffset now,out LocalCharacter character,ImmutableArray<LocalItemAsset> gear=default)
     {
         character=account.Selected!;
         var debits=ImmutableArray<LocalAssetDebit>.Empty;long gold=0,cera=0;
@@ -55,6 +68,7 @@ public static class LocalSelfLoopRules
         {
             case LocalSelfLoopKind.Gold:if(before.Gold<cost.Count)throw Short(cost);gold-=cost.Count;break;
             case LocalSelfLoopKind.Cera:if(before.Cera<cost.Count)throw Short(cost);cera-=cost.Count;break;
+            case LocalSelfLoopKind.Gear:debits=Recycled(before,cost,gear);break;
             default:debits=Debits(before,cost,now);break;
         }
         var grants=ImmutableArray<LocalAssetGrant>.Empty;
@@ -86,6 +100,15 @@ public static class LocalSelfLoopRules
         }
         throw Short(cost);
     }
+    /// <summary>只扣玩家当时看到的那几件，换过格子或者动过都整单拒绝。</summary>
+    private static ImmutableArray<LocalAssetDebit> Recycled(LocalAssetsSnapshot before,LocalSelfLoopLine cost,ImmutableArray<LocalItemAsset> gear)
+    {
+        if(gear.IsDefaultOrEmpty||gear.Length!=cost.Count)throw new LocalSelfLoopRejectedException("装备要在“回收”窗口里交。");
+        var rows=LocalItemRules.All(before).ToDictionary(row=>row.InstanceId);
+        if(!gear.All(row=>Untouched(row)&&rows.TryGetValue(row.InstanceId,out var now)&&LocalItemRules.Same(now,row)))
+            throw new LocalSelfLoopRejectedException("背包刚刚变过，没有回收，请重新选。");
+        return gear.Select(row=>new LocalAssetDebit(row.InstanceId,1,row)).ToImmutableArray();
+    }
     private static uint Quality()=>(uint)RandomNumberGenerator.GetInt32(1,999_999_999);
     private static void Pieces(uint count)
     {if(count>MaximumPieces)throw new LocalSelfLoopRejectedException($"装备、时装和宠物一次最多兑换 {MaximumPieces} 件。");}
@@ -113,13 +136,15 @@ public static class LocalSelfLoopRules
 
     /// <summary>提交前的总账：全部货币和每一种物品的总数，变化必须正好等于这次的扣和发。</summary>
     public static bool Balanced(LocalAccountSnapshot account,LocalAssetsSnapshot before,LocalAccountSnapshot nextAccount,LocalAssetsSnapshot next,
-        LocalSelfLoopLine cost,LocalSelfLoopLine reward)
+        LocalSelfLoopLine cost,LocalSelfLoopLine reward,ImmutableArray<LocalItemAsset> gear=default)
     {
         var change=Totals(nextAccount,next);
         foreach(var row in Totals(account,before))change[row.Key]=change.GetValueOrDefault(row.Key)-row.Value;
         void Undo(LocalSelfLoopLine line,long sign)
         {var key=(line.Kind.ToString(),line.Kind==LocalSelfLoopKind.Item?line.Item:0u);change[key]=change.GetValueOrDefault(key)+sign*line.Count;}
-        Undo(cost,1);Undo(reward,-1);
+        if(cost.Kind==LocalSelfLoopKind.Gear)foreach(var row in gear)Undo(new(LocalSelfLoopKind.Item,row.Template.TemplateId,"",1),1);
+        else Undo(cost,1);
+        Undo(reward,-1);
         return change.Values.All(value=>value==0);
     }
     private static Dictionary<(string,uint),long> Totals(LocalAccountSnapshot account,LocalAssetsSnapshot assets)
@@ -170,12 +195,12 @@ internal static class LocalSelfLoopExecution
             var cost=LocalSelfLoopRules.Total(offer.Cost,command.Times);var reward=LocalSelfLoopRules.Total(offer.Reward,command.Times);
             assets=await store.ReadAssetsAsync(account,token);LocalAssetsRules.Validate(assets,account);
             var now=DateTimeOffset.UtcNow;
-            var planned=LocalSelfLoopRules.Plan(account,assets,cost,reward,items,specials,now,out var next);
+            var planned=LocalSelfLoopRules.Plan(account,assets,cost,reward,items,specials,now,out var next,command.Gear);
             var write=await store.PrepareGameplayChangeAsync(account,assets,next,planned,token);
             Write? guarded=null;
             try
             {
-                bool balanced=LocalSelfLoopRules.Balanced(account,assets,write.ProposedAccount,write.ProposedAssets,cost,reward);
+                bool balanced=LocalSelfLoopRules.Balanced(account,assets,write.ProposedAccount,write.ProposedAssets,cost,reward,command.Gear);
                 if(balanced)
                     try{LocalPreparedGameplayProof.Validate(write,account,assets,next,planned);}
                     catch(InvalidDataException){balanced=false;}
@@ -189,7 +214,7 @@ internal static class LocalSelfLoopExecution
                     LocalSelfLoopState.Pending,"",now));
                 guarded=new(write,shop,command.Id);
                 var success=new CommandEffect("LocalSelfLoop",new LocalGmOutcome(LocalGmStatus.Granted,write.ProposedAccount,write.ProposedAssets,
-                    Id:reward.Item,Count:reward.Count,Reason:$"兑换成功：{cost.Name} ×{cost.Count} → {reward.Name} ×{reward.Count}。",Apply:true)
+                    Id:reward.Item,Count:reward.Count,Reason:$"{(cost.Kind==LocalSelfLoopKind.Gear?"回收":"兑换")}成功：{cost.Name} ×{cost.Count} → {reward.Name} ×{reward.Count}。",Apply:true)
                     {RefreshSpecialAssets=!ReferenceEquals(next,character)});
                 return new("LocalSelfLoop",Prepared:new LocalDungeonPreparedEffect(guarded,success,
                     Result(LocalGmStatus.PersistenceFailure,"没有兑换成功，也没有扣东西，请稍后再试。")));

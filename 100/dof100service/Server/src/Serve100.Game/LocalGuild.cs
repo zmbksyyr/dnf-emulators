@@ -15,8 +15,27 @@ public sealed class LocalGuildMember
     public string Memo { get; set; } = "";
     public long JoinedAt { get; set; }
     public long LastSeen { get; set; }
-    public uint GuildCoin { get; set; }
+    /// <summary>守护石升级完成后，公会状态给该成员弹“公会晋阶”，直到客户端弹出后发来 C1761。</summary>
+    public bool PromotionPending { get; set; }
+    /// <summary>最近一次签到所在日的起点（北京时间 06:00）。</summary>
+    public long AttendedDay { get; set; }
+    /// <summary>最近一次上线时的冒险团等级。</summary>
+    public uint AdventureLevel { get; set; }
+    /// <summary>通关得到的贡献度：累计、本周、本月。周和月记下所在周期的起点，换周期后从 0 算。</summary>
+    public uint Contribution { get; set; }
+    public uint WeeklyContribution { get; set; }
+    public long ContributionWeek { get; set; }
+    public uint MonthlyContribution { get; set; }
+    public long ContributionMonth { get; set; }
+    public void Contribute(uint amount,DateTimeOffset now)
+    {
+        long week=LocalCashPurchaseLimits.WeekStart(now),month=LocalCashPurchaseLimits.MonthStart(now);
+        Contribution+=amount;
+        WeeklyContribution=(ContributionWeek==week?WeeklyContribution:0)+amount;ContributionWeek=week;
+        MonthlyContribution=(ContributionMonth==month?MonthlyContribution:0)+amount;ContributionMonth=month;
+    }
     public List<LocalGuildBenefitEntry> Benefits { get; set; } = [];
+    public List<LocalGuildDelivery> Deliveries { get; set; } = [];
     public byte[] TrainerBuffStates { get; set; } = new byte[16];
 }
 public sealed class LocalGuildApplication
@@ -40,10 +59,59 @@ public sealed class LocalGuild
     public byte JoinMode { get; set; }
     public uint Experience { get; set; }
     public uint TodayExperience { get; set; }
+    public long TodayExperienceDay { get; set; }
     public uint GuildPoints { get; set; }
     public uint PublicFunds { get; set; }
     public uint GuildCrystal { get; set; }
+    public LocalGuildRanking Ranking { get; set; } = new();
     public List<LocalGuildBenefitEntry> CommonBenefits { get; set; } = [];
+    public void CompleteUpgrade(LocalGuildFacility facility)
+    {
+        facility.Level=(byte)Math.Min(LocalGuildHallRules.MaxLevel(facility.NpcId),facility.Level+1);
+        facility.UpgradeEndsAt=0;
+        if(facility.NpcId==LocalGuildHallRules.GuardianStoneNpcId)
+            foreach(var member in Members)member.PromotionPending=true;
+    }
+    public LocalGuildBenefitEntry? CrystalCraft=>CommonBenefits.FirstOrDefault(e=>LocalGuildHallRules.IsCrystalCraft(e.BenefitId));
+    public void CompleteCrystalCraft(LocalGuildBenefitEntry craft)
+    {
+        CommonBenefits.Remove(craft);
+        GuildCrystal=Math.Min(LocalGuildHallRules.MaxCrystal,GuildCrystal+(uint)craft.CountOrValue);
+    }
+    /// <summary>进行中的升级和生产：设施、结束时间、生产人（公会项目为空）。</summary>
+    public IEnumerable<(uint NpcId,uint EndsAt,string? Owner,bool Craft)> Tasks()
+        =>Facilities.Where(f=>f.UpgradeEndsAt>0).Select(f=>(f.NpcId,f.UpgradeEndsAt,(string?)null,false))
+            .Concat(CommonBenefits.Where(e=>LocalGuildHallRules.IsCrystalCraft(e.BenefitId))
+                .Select(e=>(LocalGuildHallRules.GuardianStoneNpcId,e.ExpireAt,(string?)null,true)))
+            .Concat(Members.SelectMany(m=>m.Benefits.Where(e=>e.ExpireAt>0&&LocalGuildHallRules.IsPersonalCraft(e.BenefitId))
+                .Select(e=>(LocalGuildHallRules.BenefitSpecs[e.BenefitId].NpcId,e.ExpireAt,(string?)m.Name,true))));
+    /// <summary>把升级和生产的结束时间提前 seconds 秒，0 表示现在就结束；npcId 为 0 时对全部设施。</summary>
+    public int Hurry(uint npcId,uint seconds,long now)
+    {
+        int count=0;
+        uint Next(uint ends){count++;return seconds==0?(uint)now:(uint)Math.Max(now,(long)ends-seconds);}
+        foreach(var facility in Facilities.Where(f=>f.UpgradeEndsAt>0&&(npcId==0||f.NpcId==npcId)))facility.UpgradeEndsAt=Next(facility.UpgradeEndsAt);
+        foreach(var row in CommonBenefits.Where(e=>LocalGuildHallRules.IsCrystalCraft(e.BenefitId))
+            .Concat(Members.SelectMany(m=>m.Benefits).Where(e=>e.ExpireAt>0&&LocalGuildHallRules.IsPersonalCraft(e.BenefitId)))
+            .Where(e=>npcId==0||LocalGuildHallRules.BenefitSpecs[e.BenefitId].NpcId==npcId))row.ExpireAt=Next(row.ExpireAt);
+        return count;
+    }
+    public void AddExperience(uint amount,DateTimeOffset now)
+    {
+        uint gained=Math.Min(amount,LocalGuildExperienceRules.Maximum-Experience);
+        long day=LocalCashPurchaseLimits.DayStart(now);
+        TodayExperience=(TodayExperienceDay==day?TodayExperience:0)+gained;
+        TodayExperienceDay=day;
+        Experience+=gained;
+    }
+    /// <summary>每日首次上线签到，当天重复上线不再加。</summary>
+    public void Attend(LocalGuildMember member,DateTimeOffset now)
+    {
+        long day=LocalCashPurchaseLimits.DayStart(now);
+        if(member.AttendedDay==day)return;
+        member.AttendedDay=day;
+        AddExperience(LocalGuildExperienceRules.Attendance,now);
+    }
     private List<LocalGuildFacility>? _facilities;
     public List<LocalGuildFacility> Facilities
     {
@@ -74,6 +142,10 @@ public sealed class LocalGuild
     public Dictionary<int,uint> GradePermissions { get; set; } = [];
     public List<LocalGuildMember> Members { get; set; } = [];
     public List<LocalGuildApplication> Applications { get; set; } = [];
+    public uint NextSmallGroupId { get; set; } = 1;
+    public List<LocalGuildSmallGroup> SmallGroups { get; set; } = [];
+    public uint NextHongbaoId { get; set; } = 1;
+    public List<LocalGuildHongbao> Hongbaos { get; set; } = [];
     public LocalGuildMember? Master=>Members.FirstOrDefault(m=>m.Grade==LocalGuildRules.MasterGrade);
     public LocalGuildMember? Member(ushort id)=>Members.FirstOrDefault(m=>m.Id==id);
     public LocalGuildMember? MemberByName(string name)=>Members.FirstOrDefault(m=>LocalGuildRules.SameName(m.Name,name));
@@ -99,8 +171,11 @@ public sealed record LocalGuildCharacter(ushort Id,string Name,string Account,by
 public enum LocalGuildError : ushort
 {
     None=0, Gold=31, AlreadyMember=33, Generic=34, Forbidden=36, State=104, InvalidName=106, DuplicateName=107, PromoterMissing=108,
-    InvalidGradeName=159, InvalidHallAction=14, InvalidBenefit=10, HallBusy=18, HallLevel=19, HallResources=22,
-    InsufficientBenefitFunds=21, BenefitOwned=17, BenefitBusy=23, HallContractLimit=95,
+    // 大厅升级（ACK1762 0xD5E010）各码的提示：14/183 未满足升级条件，18 已有设施在升级，19 结晶体生产中，22 公会经验未满、守护石不能升级。
+    InvalidGradeName=159, InvalidHallAction=14, InvalidBenefit=10, HallBusy=18, GuardianExperience=22, HallRequirement=183,
+    InsufficientBenefitFunds=21, BenefitOwned=17, BenefitBusy=23,
+    // 生产（action 4）：14 NPC 等级过低，17 材料或金币不足，23 升级过程中无法生产；生产中升级守护石回 19。
+    CraftFunds=17, CraftUpgrading=23, CrystalCrafting=19, HallContractLimit=95,
 }
 
 public static class LocalGuildRules
@@ -203,7 +278,7 @@ public sealed class LocalGuildRegistry
             if(guild.Members.Count>1||guild.Cargo.Count!=0)return LocalGuildError.Generic;
             State.Guilds.Remove(guild);disbanded=true;return LocalGuildError.None;
         }
-        guild.Members.Remove(member);
+        guild.Members.Remove(member);LocalGuildSmallGroupRules.Departed(guild,character);
         return LocalGuildError.None;
     }
     public LocalGuildError Kick(ushort actor,string targetName,out LocalGuild? guild,out LocalGuildMember? removed)
@@ -212,7 +287,7 @@ public sealed class LocalGuildRegistry
         if(guild?.Member(actor) is not {} me||!guild.Can(actor,LocalGuildRules.Kick))return LocalGuildError.Generic;
         var target=guild.MemberByName(targetName);
         if(target is null||target.Id==actor||target.Grade==LocalGuildRules.MasterGrade||target.Grade<=me.Grade)return LocalGuildError.Generic;
-        guild.Members.Remove(target);removed=target;
+        guild.Members.Remove(target);removed=target;LocalGuildSmallGroupRules.Departed(guild,target.Id);
         return LocalGuildError.None;
     }
     public LocalGuildError Delegate(ushort actor,string targetName,out LocalGuild? guild,out LocalGuildMember? target)
@@ -222,6 +297,7 @@ public sealed class LocalGuildRegistry
         target=guild.MemberByName(targetName);
         if(target is null||target.Id==actor)return LocalGuildError.Generic;
         me.Grade=LocalGuildRules.ViceGrade;target.Grade=LocalGuildRules.MasterGrade;
+        LocalGuildSmallGroupRules.Released(guild,target.Id);
         return LocalGuildError.None;
     }
     public LocalGuildError ChangeGrade(ushort actor,string targetName,byte grade,out LocalGuild? guild,out LocalGuildMember? target)
@@ -231,6 +307,7 @@ public sealed class LocalGuildRegistry
         if(!LocalGuildRules.EditableGrade(grade)||grade<=me.Grade)return LocalGuildError.Generic;
         target=guild.MemberByName(targetName);
         if(target is null||target.Id==actor||target.Grade<=me.Grade)return LocalGuildError.Generic;
+        if(target.Grade!=grade)LocalGuildSmallGroupRules.Released(guild,target.Id);
         target.Grade=grade;
         return LocalGuildError.None;
     }
@@ -355,8 +432,7 @@ public sealed class LocalGuildRegistry
             {
                 if(facility.UpgradeEndsAt>0&&facility.UpgradeEndsAt<=now)
                 {
-                    facility.Level=Math.Min(LocalGuildHallRules.MaxLevel(facility.NpcId),checked((byte)(facility.Level+1)));
-                    facility.UpgradeEndsAt=0;
+                    guild.CompleteUpgrade(facility);
                     changed=true;
                 }
                 if(LocalGuildHallRules.IsContractNpc(facility.NpcId)&&facility.ContractEndsAt>0&&facility.ContractEndsAt<=now)
@@ -365,9 +441,20 @@ public sealed class LocalGuildRegistry
                     changed=true;
                 }
             }
+            if(guild.CrystalCraft is {} craft&&craft.ExpireAt<=now){guild.CompleteCrystalCraft(craft);changed=true;}
             if(guild.CommonBenefits.RemoveAll(e=>e.ExpireAt>0&&e.ExpireAt<=now)>0)changed=true;
             foreach(var member in guild.Members)
-                if(member.Benefits.RemoveAll(e=>e.ExpireAt>0&&e.ExpireAt<=now)>0)changed=true;
+            {
+                foreach(var done in member.Benefits.Where(e=>LocalGuildHallRules.IsPersonalCraft(e.BenefitId)&&e.ExpireAt>0&&e.ExpireAt<=now))
+                {
+                    var spec=LocalGuildHallRules.BenefitSpecs[done.BenefitId];
+                    member.Deliveries.Add(new(){Key=Guid.NewGuid(),Item=spec.OutputItemId,Count=spec.OutputCount});
+                    // 时空石每周 1 次：保留这一行，客户端按次数显示 (1/1)，周四重置时再删。
+                    if(done.ResetAt>now){done.ExpireAt=0;done.CountOrValue=1;}
+                    changed=true;
+                }
+                if(member.Benefits.RemoveAll(e=>e.ExpireAt>0?e.ExpireAt<=now:e.ResetAt>0&&e.ResetAt<=now)>0)changed=true;
+            }
         }
         return changed;
     }
@@ -378,12 +465,15 @@ public sealed class LocalGuildRegistry
         if(guild?.Member(actor) is null||!guild.Can(actor,LocalGuildHallRules.FacilityManage))return LocalGuildError.InvalidHallAction;
         if(!LocalGuildHallRules.IsFacility(npcId))return LocalGuildError.InvalidHallAction;
         facility=guild.Facility(npcId);
-        if(facility.UpgradeEndsAt>0&&facility.UpgradeEndsAt>now)return LocalGuildError.HallBusy;
+        // 客户端说明：公会大厅同一时间只能升级一个 NPC。
+        if(guild.Facilities.Any(f=>f.UpgradeEndsAt>0))return LocalGuildError.HallBusy;
+        if(npcId==LocalGuildHallRules.GuardianStoneNpcId&&guild.CrystalCraft is not null)return LocalGuildError.CrystalCrafting;
         var tier=LocalGuildHallRules.GetUpgradeTier(npcId,facility.Level);
         if(tier is null)return LocalGuildError.InvalidHallAction;
         var (cls,level)=LocalGuildHallRules.ClassAndLevel(guild.GuardianLevel,guild.Experience);
-        if(cls<tier.RequiredClass||(cls==tier.RequiredClass&&level<tier.RequiredLevel))return LocalGuildError.HallLevel;
-        if(guild.PublicFunds<tier.PublicFunds||guild.GuildCrystal<tier.GuildCrystal)return LocalGuildError.HallResources;
+        if(cls<tier.RequiredClass||(cls==tier.RequiredClass&&level<tier.RequiredLevel))
+            return npcId==LocalGuildHallRules.GuardianStoneNpcId?LocalGuildError.GuardianExperience:LocalGuildError.HallRequirement;
+        if(guild.PublicFunds<tier.PublicFunds||guild.GuildCrystal<tier.GuildCrystal)return LocalGuildError.HallRequirement;
         long ends=now+tier.Days*86400L;
         if(ends<0||ends>uint.MaxValue)return LocalGuildError.InvalidHallAction;
         guild.PublicFunds-=tier.PublicFunds;
@@ -391,25 +481,63 @@ public sealed class LocalGuildRegistry
         facility.UpgradeEndsAt=(uint)ends;
         return LocalGuildError.None;
     }
-    /// <summary>C1762 action 2：续约契约 NPC。选项值 0/1/2 与直接天数 7/15 都按 1/7/15 天解释。</summary>
-    public LocalGuildError ContractFacility(ushort actor,uint npcId,uint optionOrDays,long now,out LocalGuild? guild,out LocalGuildFacility? facility)
+    /// <summary>C1762 action 2：续约契约 NPC。选项序号 0/1/2 对应 1/7/15 天。</summary>
+    public LocalGuildError ContractFacility(ushort actor,uint npcId,uint choice,long now,out LocalGuild? guild,out LocalGuildFacility? facility)
     {
         guild=Of(actor);facility=null;
         if(guild?.Member(actor) is null||!guild.Can(actor,LocalGuildHallRules.FacilityManage))return LocalGuildError.InvalidHallAction;
         if(!LocalGuildHallRules.IsContractNpc(npcId))return LocalGuildError.InvalidHallAction;
         facility=guild.Facility(npcId);
-        if(!LocalGuildHallRules.TryContractOption(facility.Level,optionOrDays,out var option))return LocalGuildError.InvalidHallAction;
+        if(!LocalGuildHallRules.TryContractOption(facility.Level,choice,out var option))return LocalGuildError.InvalidHallAction;
         long baseTime=Math.Max(facility.ContractEndsAt,now);
         long newEnd=baseTime+option.Days*86400L;
         if(newEnd>now+LocalGuildHallRules.MaxContractDays*86400L)return LocalGuildError.HallContractLimit;
         if(newEnd>uint.MaxValue)return LocalGuildError.InvalidHallAction;
-        if(guild.PublicFunds<option.PublicFundsCost)return LocalGuildError.HallResources;
+        if(guild.PublicFunds<option.PublicFundsCost)return LocalGuildError.HallRequirement;
         guild.PublicFunds-=option.PublicFundsCost;
         facility.ContractEndsAt=(uint)newEnd;
         return LocalGuildError.None;
     }
-    /// <summary>C1762 action 3：购买非制作类大厅福利。公共项扣公共资金，个人项/训练官 Buff 扣个人公会硬币。</summary>
-    public LocalGuildError PurchaseBenefit(ushort actor,uint requestedNpcId,uint benefitId,long now,out LocalGuild? guild,
+    /// <summary>
+    /// C1762 action 4：生产。守护石的结晶体扣公共资金，到期计入公会结晶体；
+    /// 精炼时空石和药水是个人制作，先用 apply=false 检查，由宿主扣公会硬币和金币后再开始，到期发邮件。
+    /// </summary>
+    public LocalGuildError StartCraft(ushort actor,uint benefitId,long now,bool apply,out LocalGuild? guild,out LocalGuildBenefitSpec? spec,out LocalGuildBenefitEntry? entry)
+    {
+        guild=Of(actor);spec=null;entry=null;
+        bool crystal=LocalGuildHallRules.IsCrystalCraft(benefitId);
+        if(guild?.Member(actor) is not {} member||!crystal&&!LocalGuildHallRules.IsPersonalCraft(benefitId))return LocalGuildError.InvalidHallAction;
+        if(crystal&&!guild.Can(actor,LocalGuildHallRules.FacilityManage))return LocalGuildError.Forbidden;
+        var found=spec=LocalGuildHallRules.BenefitSpecs[benefitId];
+        var facility=guild.Facility(spec.NpcId);
+        if(facility.Level<spec.RequiredNpcLevel)return LocalGuildError.InvalidHallAction;
+        if(facility.UpgradeEndsAt>0)return LocalGuildError.CraftUpgrading;
+        var rows=crystal?guild.CommonBenefits:member.Benefits;
+        // 每个设施同时只做一件；本周已做过的时空石也还占着这一行。
+        if(rows.Any(e=>LocalGuildHallRules.IsCraftBenefit(LocalGuildHallRules.BenefitSpecs[e.BenefitId])
+            &&LocalGuildHallRules.BenefitSpecs[e.BenefitId].NpcId==found.NpcId))return LocalGuildError.HallBusy;
+        if(guild.PublicFunds<spec.PublicFundsCost)return LocalGuildError.CraftFunds;
+        if(!apply)return LocalGuildError.None;
+        guild.PublicFunds-=spec.PublicFundsCost;
+        entry=UpsertBenefit(rows,spec,(uint)(now+spec.DurationMinutes*60L));
+        if(!crystal)entry.CountOrValue=0;
+        if(LocalGuildHallRules.IsTeranium(benefitId))entry.ResetAt=LocalGuildHallRules.NextThursday(now);
+        return LocalGuildError.None;
+    }
+    /// <summary>C1762 action 5：取消生产，不返还费用；时空石的本周次数没用掉。</summary>
+    public LocalGuildError CancelCraft(ushort actor,uint benefitId,out LocalGuild? guild,out LocalGuildBenefitEntry? entry)
+    {
+        guild=Of(actor);entry=null;
+        if(guild?.Member(actor) is not {} member)return LocalGuildError.InvalidHallAction;
+        bool crystal=LocalGuildHallRules.IsCrystalCraft(benefitId);
+        if(crystal&&!guild.Can(actor,LocalGuildHallRules.FacilityManage))return LocalGuildError.Forbidden;
+        if((crystal?guild.CommonBenefits:member.Benefits).RemoveAll(e=>e.BenefitId==benefitId&&e.ExpireAt>0
+            &&(crystal||LocalGuildHallRules.IsPersonalCraft(benefitId)))==0)return LocalGuildError.InvalidHallAction;
+        entry=new(){BenefitId=benefitId};
+        return LocalGuildError.None;
+    }
+    /// <summary>C1762 action 3：购买非制作类大厅福利。公共项扣公共资金；个人项和训练官 Buff 先用 apply=false 检查，由宿主扣背包里的公会硬币和金币后再生效。</summary>
+    public LocalGuildError PurchaseBenefit(ushort actor,uint requestedNpcId,uint benefitId,long now,bool apply,out LocalGuild? guild,
         out LocalGuildMember? member,out LocalGuildBenefitSpec? spec,out LocalGuildBenefitEntry? entry)
     {
         guild=Of(actor);member=guild?.Member(actor);spec=null;entry=null;
@@ -423,9 +551,7 @@ public sealed class LocalGuildRegistry
         {
             int slot=checked((int)(benefitId-5001));
             if(member.TrainerBuffStates[slot]>=2)return LocalGuildError.BenefitOwned;
-            if(member.GuildCoin<found.GuildCoinCost)return LocalGuildError.InsufficientBenefitFunds;
-            member.GuildCoin-=found.GuildCoinCost;
-            member.TrainerBuffStates[slot]=2;
+            if(apply)member.TrainerBuffStates[slot]=2;
             return LocalGuildError.None;
         }
         long expiry=found.DurationMinutes>0?now+found.DurationMinutes*60L:0;
@@ -434,15 +560,11 @@ public sealed class LocalGuildRegistry
         {
             if(!guild.Can(actor,LocalGuildHallRules.FacilityManage))return LocalGuildError.InvalidBenefit;
             if(guild.PublicFunds<found.PublicFundsCost)return LocalGuildError.InsufficientBenefitFunds;
+            if(!apply)return LocalGuildError.None;
             guild.PublicFunds-=found.PublicFundsCost;
             entry=UpsertBenefit(guild.CommonBenefits,found,(uint)expiry);
         }
-        else
-        {
-            if(member.GuildCoin<found.GuildCoinCost)return LocalGuildError.InsufficientBenefitFunds;
-            member.GuildCoin-=found.GuildCoinCost;
-            entry=UpsertBenefit(member.Benefits,found,(uint)expiry);
-        }
+        else if(apply)entry=UpsertBenefit(member.Benefits,found,(uint)expiry);
         return LocalGuildError.None;
     }
     private static LocalGuildBenefitEntry UpsertBenefit(List<LocalGuildBenefitEntry> list,LocalGuildBenefitSpec spec,uint expiry)

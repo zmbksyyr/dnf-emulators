@@ -36,7 +36,18 @@ internal static class LocalGuildLifecycleTests
         yield return("Guild attendance follows the server day and a pending invite cannot be redirected",Attendance);
         yield return("Guild window binds members to the scene region and receives hall and hongbao state",Window);
         yield return("Guild GM edit unlocks the guardian upgrade, reaches online members and rejects stale pages",GmHall);
+        yield return("Guild ranking sends float scores at the client offsets, follows GM edits and settles monthly",Ranking);
+        yield return("Guild gains experience once per attendance day, per clear and never past the maximum",Experience);
+        yield return("Guild clears add contribution and points and feed the monthly ranking",Contribution);
+        yield return("Guild experience books on 30 and 507 consume one item and credit the guild",Books);
+        yield return("Guild hall button admits members only and lands inside the hall door",HallEntry);
+        yield return("Guild guardian stone crafts crystals, cancels without refund and blocks its own upgrade",Crystal);
+        yield return("Guild teranium and potion crafts charge the bag, mail the product and reset weekly",PersonalCraft);
+        yield return("Guild hall fee debits guild coin items and gold together",Fee);
+        yield return("Guild hongbao is given, split once per account, listed with history and expires",Hongbao);
+        yield return("Guild hongbao uses the real cash rows, the daily cera cap and the saved wallet",HongbaoWallet);
         yield return("Guild cargo opens, swaps and moves complete items for authorized viewers only",Cargo);
+        yield return("Guild small groups create, join by password, chat, invite, kick and dissolve with their leader",SmallGroups);
         yield return("Guild hall upgrades and contract options follow the captured native packets",HallFacilities);
     }
 
@@ -49,7 +60,16 @@ internal static class LocalGuildLifecycleTests
     private sealed class Executor:ICommandExecutor
     {
         public ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
-            =>ValueTask.FromResult(new CommandEffect("Seed",new Boot((Seed)command)));
+        {
+            if(command is not LocalGuildFeeCommand fee)return ValueTask.FromResult(new CommandEffect("Seed",new Boot((Seed)command)));
+            bool paid=Coins>=fee.Coins&&Gold>=fee.Gold&&(fee.Item==0||Envelopes>0);
+            if(paid){Coins-=fee.Coins;Gold-=fee.Gold;Cera+=fee.Cera;if(fee.Item!=0)Envelopes--;}
+            var account=context.Snapshot.Get<LocalAccountSnapshot>()!;
+            return ValueTask.FromResult(new CommandEffect("Fee",new LocalGuildFeeOutcome(paid,account,
+                new(account.OwnerGuid,account.Epoch,account.Selected!.Id,account.Selected.Revision,[]){Cera=Cera})));
+        }
+        // 代替背包里的公会硬币和金币。
+        public static uint Coins,Gold,Envelopes,Cera;
     }
     private sealed class Clock:TimeProvider
     {
@@ -108,7 +128,7 @@ internal static class LocalGuildLifecycleTests
             },new IPEndPoint(IPAddress.Loopback,40000+actor),channel,session.Account,actor,default);
             await World.EnterTownAsync(session,new LocalCharacterView(actor,name,0,100,0,1,new byte[92],true,38,1,450,234,5,3){Channel=channel},[],default);
         }
-        public async Task Send(GameSession sender,ushort opcode,byte[] body,ushort error=0,byte[]? success=null)
+        public async Task Send(GameSession sender,ushort opcode,byte[] body,ushort error=0,byte[]? success=null,Func<byte[]>? result=null)
         {
             var frames=new List<WirePacket>();
             var context=new RouteContext(sender,(raw,_)=>
@@ -124,7 +144,7 @@ internal static class LocalGuildLifecycleTests
                 return;
             }
             var ack=frames.Single(p=>p.Class==1&&p.Opcode==opcode&&p.Sequence==123);
-            Check.Bytes(error==0?success??P.Ok():P.Fail(error),ack.Body);
+            Check.Bytes(error==0?result?.Invoke()??success??P.Ok():P.Fail(error),ack.Body);
             if(error!=0)Check.Equal(1,frames.Count);
         }
         public LocalGuildService Service=>_service;
@@ -448,10 +468,15 @@ internal static class LocalGuildLifecycleTests
         var list=P.MemberList(140,guild.Id,guild.Name,[new(1,"Tom","",100,0,0,1,true,19,0)]);
         // 大区之后：U8、U8、U32×3、U8、U8，再加 4 字节游标。
         Check.Equal(LocalChannelInformationPackets.ServerGroup,list[^(4+16+1)]);
+        // 频道名按频道目录的服务器号查找，成员行必须带同一个号，否则频道显示为未知。
+        Check.Equal(BinaryPrimitives.ReadUInt32LittleEndian(ChannelDirectoryPackets.Directory([new(19,10019)]).AsSpan(4)),(uint)list[^41]);
+        Check.Equal((byte)19,list[^39]);
         foreach(ushort op in new ushort[]{339,1761})
         {
             f.Received.Clear();await f.Send(f.Master,op,[]);
             Check.Equal(128,f.Notice(1,1819).Length);
+            // 公会频道：U8 1 之后是大区键和频道号，大区键必须能在频道目录里查到。
+            Check.True(f.Notice(1,70).AsSpan().IndexOf(new byte[]{0,0,0,0,1,LocalChannelInformationPackets.ServerGroup,0,0,0,19,0,0,0})>=0);
             // 客户端先建立本公会，才处理设施状态。
             var order=f.Received.Where(x=>x.Actor==1).Select(x=>(int)x.Frame.Opcode).ToArray();
             Check.True(Array.IndexOf(order,283)<Array.IndexOf(order,70)&&Array.IndexOf(order,70)<Array.IndexOf(order,1819));
@@ -463,22 +488,496 @@ internal static class LocalGuildLifecycleTests
         Check.Equal(0,f.Store.Saves);
     }
 
+    private static byte[] Group(uint action,uint id=0,string name="",string text="",bool secret=false,string password="",uint target=0)
+    {
+        var body=new byte[118];Array.Fill(body,(byte)0xCC,0,13);
+        BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(0x0D),id);body[0x12]=secret?(byte)1:(byte)0;
+        P.Encode(name).CopyTo(body,0x17);P.Encode(text).CopyTo(body,0x35);P.Encode(password).CopyTo(body,0x68);
+        BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(0x6D),target);BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(0x72),action);
+        return body;
+    }
+    private static async Task SmallGroups()
+    {
+        await using var f=new Fixture();await f.Start();
+        var guild=f.Store.Data.Guilds.Single();
+        static LocalGuildCharacter Who(ushort id,string name)=>new(id,name,name,0,0,100);
+        var registry=new LocalGuildRegistry(f.Store.Data);
+        Check.Equal(LocalGuildError.None,registry.Join(guild.Id,Who(2,"Joe"),1));
+        Check.Equal(LocalGuildError.None,registry.Join(guild.Id,Who(3,"Eve"),1));
+        Task Act(GameSession who,uint action,byte[] body,uint error=0)=>f.Send(who,1774,body,success:P.SmallGroupResult(action,error));
+        await Act(f.Creator,1,Group(1,name:"夜班"),1); // 普通会员不能创建
+        await Act(f.Master,1,Group(1,name:"夜 班"),3);
+        await Act(f.Master,1,Group(1,name:"夜班",text:"晚上见",secret:true,password:"a1"));
+        var group=guild.SmallGroups.Single();
+        Check.Equal("夜班",group.Name);Check.Equal("晚上见",group.Text);Check.Equal((ushort)1,group.Leader);
+        var row=f.Notice(1,1908);
+        Check.Equal(136,row.Length);Check.Equal(1,row[0]);Check.Equal(1,row[4+0xB]);
+        Check.Bytes(P.Encode("夜班"),row[(4+0xC)..(4+0x10)]);Check.Bytes(P.Encode("Tom"),row[(4+0x5D)..(4+0x60)]);Check.Equal(1,row[4+0x7C]);
+        await Act(f.Master,1,Group(1,name:"第二"),4);
+        await Act(f.Creator,7,Group(7,group.Id,password:"zz"),8);
+        await Act(f.Creator,7,Group(7,group.Id,password:"a1"));
+        var joined=f.Notice(1,1909);
+        Check.Equal(45,joined.Length);Check.Equal(2,joined[6]);Check.Equal(7,joined[11]);Check.Bytes(P.Encode("Joe"),joined[15..18]);
+        // 小组聊天只有组员收到。
+        f.Received.Clear();
+        await f.World.ChatAsync(f.Creator,73,P.Encode("在吗"),default);
+        var line=f.Notice(1,1910);
+        Check.Equal(313,line.Length);Check.Equal(2,line[4]);Check.Bytes(P.Encode("Joe"),line[10..13]);Check.Bytes(P.Encode("在吗"),line[57..61]);
+        Check.True(f.Received.All(x=>x.Actor!=3));
+        await Act(f.Creator,9,Group(9,group.Id,target:3),1);
+        await Act(f.Master,9,Group(9,group.Id,target:3));
+        await Act(f.Master,11,Group(11));
+        Check.Equal(1320,f.Notice(1,1912).Length);
+        var members=f.Notice(1,1914);
+        Check.Equal(12004,members.Length);Check.Equal(3,members[0]);Check.Equal(1,members[8]);Check.Equal(2,members[20]);Check.Equal(3,members[32]);
+        await f.Send(f.Creator,1775,[..new byte[13],..BitConverter.GetBytes(group.Id)],
+            success:P.SmallGroupInfo(new(group.Id,100,true,"夜班","晚上见","Tom",1)));
+        Check.Equal(96,P.SmallGroupInfo(null).Length);
+        await Act(f.Master,10,Group(10,group.Id,target:3));
+        await Act(f.Master,8,Group(8,group.Id),1); // 组长不能直接退出
+        await Act(f.Master,3,Group(3,group.Id,target:2),1); // 只能委任副会长以上
+        await f.Send(f.Master,126,[..To("Joe"),2],success:P.GradeChanged(0,"Joe",2));
+        await Act(f.Master,3,Group(3,group.Id,target:2));
+        await Act(f.Creator,6,Group(6,group.Id));
+        Check.True(!group.Private);
+        await Act(f.Creator,4,Group(4,group.Id,name:"早班"));Check.Equal("早班",group.Name);
+        // 组长降为普通会员，小组解散并通知组员。
+        f.Received.Clear();
+        await f.Send(f.Master,126,[..To("Joe"),4],success:P.GradeChanged(0,"Joe",4));
+        Check.Equal(0,guild.SmallGroups.Count);
+        Check.Equal(2,f.Notice(1,1908)[0]);Check.Equal(0,f.Notice(1,1914)[0]);
+        // 组长退出公会同样解散；普通组员退出只离组。
+        await Act(f.Master,1,Group(1,name:"a"));
+        await Act(f.Target,7,Group(7,guild.SmallGroups.Single().Id));
+        await f.Send(f.Target,153,To(""),success:P.Left(1,"Eve",guild.Name));
+        Check.Equal(1,guild.SmallGroups.Single().Members.Count);
+    }
+
     private static async Task GmHall()
     {
         await using var f=new Fixture();await f.Start();
+        f.Clock.Seconds=1_800_000_000;
         var guild=f.Store.Data.Guilds.Single();const uint stone=LocalGuildHallRules.GuardianStoneNpcId;
-        await f.Send(f.Master,1762,HallBody(1,stone),success:P.HallAction(1,(ushort)LocalGuildError.HallLevel));
+        await f.Send(f.Master,1762,HallBody(1,stone),success:P.HallAction(1,(ushort)LocalGuildError.GuardianExperience));
         f.Received.Clear();
-        await f.Service.GmEditHallAsync(new(guild.Id,1555274,100000,1,7,0,0,0),default);
+        await f.Service.GmEditHallAsync(new(guild.Id,1555274,100000,1,7,0,0,0,0),default);
         Check.Equal((byte)10,guild.Level);Check.Equal(7u,guild.GuildPoints);Check.Equal(1,f.Store.Saves);
         Check.True(f.Received.Any(x=>x.Actor==1&&x.Frame.Opcode==70)&&f.Received.All(x=>x.Actor==1));
-        await Check.ThrowsAsync<InvalidDataException>(()=>f.Service.GmEditHallAsync(new(guild.Id,0,0,0,0,0,0,0),default));
-        await Check.ThrowsAsync<InvalidDataException>(()=>f.Service.GmFinishUpgradesAsync(99,default));
+        await Check.ThrowsAsync<InvalidDataException>(()=>f.Service.GmEditHallAsync(new(guild.Id,0,0,0,0,0,0,0,0),default));
+        // 只有积分变了（刚通关），旧页面也不能覆盖。
+        await Check.ThrowsAsync<InvalidDataException>(()=>f.Service.GmEditHallAsync(new(guild.Id,0,0,0,0,1555274,100000,1,6),default));
+        await Check.ThrowsAsync<InvalidDataException>(()=>f.Service.GmHurryAsync(99,0,0,default));
         Check.Equal(100000u,guild.PublicFunds);Check.Equal(1,f.Store.Saves);
         await f.Send(f.Master,1762,HallBody(1,stone),success:P.HallAction(1));
         Check.Equal(0u,guild.PublicFunds);Check.Equal(0u,guild.GuildCrystal);
-        await f.Service.GmFinishUpgradesAsync(guild.Id,default);
+        await f.Service.GmHurryAsync(guild.Id,0,0,default);
         Check.Equal((byte)2,guild.GuardianLevel);Check.Equal(0u,guild.Facility(stone).UpgradeEndsAt);
+    }
+
+    private static async Task Ranking()
+    {
+        await using var f=new Fixture();await f.Start();
+        var guild=f.Store.Data.Guilds.Single();var tom=guild.Member(1)!;
+        var now=new DateTimeOffset(2026,12,25,12,0,0,TimeSpan.FromHours(8));
+        f.Clock.Seconds=now.ToUnixTimeSeconds();
+        tom.LastSeen=f.Clock.Seconds;tom.AdventureLevel=35;
+        guild.Members.Add(new(){Id=9,Name="Alt",Account=tom.Account,AdventureLevel=35,LastSeen=now.AddDays(-10).ToUnixTimeSeconds()});
+        // 2 人、本周活跃 1 人、同账号冒险团只算一次。
+        Check.Equal(38u,LocalGuildRankingRules.Total(guild,now));
+
+        await f.Service.GmEditRankingAsync(guild.Id,[null,null,500,60,null,7000],[11,12,13,14,15,16],3,default);
+        var current=new P.RankingScores(1,[2,1,500,60,35,7000]);var last=new P.RankingScores(1,[11,12,13,14,15,16]);
+        var body=P.GuildRanking(guild.Id,current,last,3);
+        await f.Send(f.Master,P.GuildRankingOpcode,[1,0],success:body);
+        Check.Equal(117,body.Length);
+        float F(int offset)=>BinaryPrimitives.ReadSingleLittleEndian(body.AsSpan(1+offset));
+        uint U(int offset)=>BinaryPrimitives.ReadUInt32LittleEndian(body.AsSpan(1+offset));
+        Check.Equal(1u,U(4));Check.Equal(7598f,F(8));Check.Equal(1u,U(12));Check.Equal(81f,F(16));Check.Equal(3u,U(20));
+        // 客户端 0xE1CA10 按标尺读取的偏移。
+        foreach(var (offset,value) in new[]{(0x1c,2f),(0x20,1f),(0x5c,500f),(0x24,60f),(0x4c,35f),(0x50,7000f),
+            (0x34,11f),(0x38,12f),(0x70,13f),(0x3c,14f),(0x60,15f),(0x64,16f)})Check.Equal(value,F(offset));
+        await f.Send(f.Master,P.GuildRankingSearchOpcode,[1,0,1,0],
+            success:P.GuildRankingSearch(1,0,[new P.RankingRow(1,1,7598,"First","Tom",2,guild.GuildClass)]));
+
+        f.Clock.Seconds=new DateTimeOffset(2027,1,1,6,0,0,TimeSpan.FromHours(8)).ToUnixTimeSeconds();
+        // 新的一月本周还没人上线：2 人 + 冒险团 35。
+        await f.Send(f.Master,P.GuildRankingSearchOpcode,[1,0,1,0],
+            success:P.GuildRankingSearch(1,0,[new P.RankingRow(1,1,37,"First","Tom",2,guild.GuildClass)]));
+        Check.Equal(7000u,guild.Ranking.Last[5]);Check.Equal(500u,guild.Ranking.Last[2]);
+        Check.Equal(1u,guild.Ranking.PreviousRank);Check.True(guild.Ranking.Current.All(value=>value is null));
+        var file=new LocalGuildFileStore(Path.Combine(Program.Work,"guild-ranking-roundtrip"));
+        file.Save(f.Store.Data);
+        Check.Equal(guild.Ranking.LastTotal,file.Load().Guilds.Single().Ranking.LastTotal);
+    }
+
+    private static async Task Experience()
+    {
+        await using var f=new Fixture();await f.Start();
+        var guild=f.Store.Data.Guilds.Single();var tom=guild.Member(1)!;
+        guild.Experience=guild.TodayExperience=0;guild.TodayExperienceDay=tom.AttendedDay=0;
+        var morning=new DateTimeOffset(2026,12,25,6,0,0,TimeSpan.FromHours(8));
+        guild.Attend(tom,morning);guild.Attend(tom,morning.AddHours(23));
+        Check.Equal(LocalGuildExperienceRules.Attendance,guild.Experience);
+        guild.Attend(tom,morning.AddHours(24));
+        Check.Equal(2*LocalGuildExperienceRules.Attendance,guild.Experience);
+        Check.Equal(LocalGuildExperienceRules.Attendance,guild.TodayExperience);
+        Check.Equal(1_000_000u,LocalGuildExperienceRules.Clear(100,100));
+        Check.Equal(1000u,LocalGuildExperienceRules.Clear(100,10));
+        Check.Equal(8000u,LocalGuildExperienceRules.Clear(20,0));
+        f.Received.Clear();guild.Experience=0;
+        await f.Service.AddExperienceAsync(1,1_000_000,default);
+        await f.Service.AddExperienceAsync(3,5,default);
+        Check.Equal(1_000_000u,guild.Experience);
+        Check.True(f.Received.Any(x=>x.Actor==1&&x.Frame.Opcode==70));
+        guild.Experience=LocalGuildExperienceRules.Maximum-1;
+        await f.Service.AddExperienceAsync(1,2000,default);
+        Check.Equal(LocalGuildExperienceRules.Maximum,guild.Experience);
+        Check.True(!f.Service.CanGainExperience(1)&&!f.Service.CanGainExperience(3));
+    }
+    private static async Task Contribution()
+    {
+        // 普通副本 10+10，专项副本只有经验；教程剧情不算。
+        var run=LocalDungeonState.Empty with {RunId=Guid.NewGuid(),Definition=new(3,1,2,0,0,new LocalDungeonRoom(0,0,901,[])){BasisLevel=100}};
+        Check.Equal(new LocalGuildClearReward(1_000_000,10,10),LocalGuildContributionRules.Clear(run,100));
+        Check.Equal(new LocalGuildClearReward(1_000_000,0,0),
+            LocalGuildContributionRules.Clear(run with {Definition=run.Definition with {DedicatedDropsOnly=true}},100));
+        Check.Equal(new LocalGuildClearReward(1_000_000,0,0),
+            LocalGuildContributionRules.Clear(run with {Definition=run.Definition with {UsesOrdinaryRewards=false}},100));
+        Check.True(LocalGuildContributionRules.IsOrdinary(run with {Definition=run.Definition with {UsesOrdinaryRewards=false,DiscoveredOrdinary=true}}));
+
+        // 五种团本：进行中→打完算一次；停在打完、或重登直接恢复成打完都不算。
+        static SessionSnapshot With(params IModuleState[] states)
+            =>new(true,0,null,states.ToImmutableDictionary(x=>x.GetType()));
+        var ozma=new LocalRaidState((76u<<16)|1,new(7,"攻坚",0,0,0,7)){Instance=Guid.NewGuid(),Guide=new(){Normal=true}};
+        var siroco=new LocalRaidState((67u<<16)|1,new(6,"攻坚",1,0,0,7)){Instance=Guid.NewGuid(),Siroco=new(true)};
+        var id=Guid.NewGuid();
+        (IModuleState Running,IModuleState Middle,IModuleState Done)[] raids=
+        [
+            (siroco,siroco with {Siroco=siroco.Siroco! with {Cleared=[100000401]}},siroco with {Siroco=siroco.Siroco! with {Cleared=[100000401,100000411]}}),
+            (new LocalBlackCrowState(id,1,1,0,LocalBlackCrowPhase.Running),new LocalBlackCrowState(id,1,1,0,LocalBlackCrowPhase.Running){Leaves=1},
+                new LocalBlackCrowState(id,1,1,0,LocalBlackCrowPhase.Cleared)),
+            (new LocalEvildomWarState(id,1,1,0,6,LocalEvildomWarPhase.Running,[]),new LocalEvildomWarState(id,1,1,0,6,LocalEvildomWarPhase.Running,[new(1,0,true)]),
+                new LocalEvildomWarState(id,1,1,0,6,LocalEvildomWarPhase.FinalCleared,[])),
+            (new LocalExileState(id,1,1,0,6,LocalExilePhase.Running,[]){Rule=null!},new LocalExileState(id,1,1,0,6,LocalExilePhase.Running,[new(1,0,0,true)]){Rule=null!},
+                new LocalExileState(id,1,1,0,6,LocalExilePhase.FinalCleared,[]){Rule=null!}),
+        ];
+        foreach(var (running,middle,done) in raids)
+        {
+            Check.True(LocalGuildContributionRules.RaidCleared(With(running),With(done)),done.GetType().Name);
+            Check.True(!LocalGuildContributionRules.RaidCleared(With(running),With(middle)),done.GetType().Name);
+            Check.True(!LocalGuildContributionRules.RaidCleared(With(done),With(done)),done.GetType().Name);
+            Check.True(!LocalGuildContributionRules.RaidCleared(With(),With(done)),done.GetType().Name);
+        }
+        Check.True(LocalGuildContributionRules.RaidCleared(With(ozma),With(ozma with {Guide=ozma.Guide with {Cleared=[100000610]}})));
+
+        await using var f=new Fixture();await f.Start();
+        var guild=f.Store.Data.Guilds.Single();var tom=guild.Member(1)!;
+        void At(int year,int month,int day)=>f.Clock.Seconds=new DateTimeOffset(year,month,day,12,0,0,TimeSpan.FromHours(8)).ToUnixTimeSeconds();
+        At(2026,12,20);
+        guild.Experience=LocalGuildExperienceRules.Maximum;guild.GuildPoints=0;f.Received.Clear();
+        // 经验已满时贡献度和积分照加，并推给在线成员。
+        await f.Service.ClearAsync(1,new(1_000_000,10,10),default);
+        await f.Service.ClearAsync(1,new(0,250,0),default);
+        await f.Service.ClearAsync(3,new(0,250,10),default);
+        Check.Equal(LocalGuildExperienceRules.Maximum,guild.Experience);
+        Check.Equal(10u,guild.GuildPoints);Check.Equal(260u,tom.Contribution);
+        Check.True(f.Received.Any(x=>x.Actor==1&&x.Frame.Opcode==70));
+        uint Score()=>LocalGuildRankingRules.Actual(guild,LocalGuildScore.Contribution,f.Clock.GetUtcNow());
+        Check.Equal(260u,Score());
+        // 周一换周，月贡献继续累加；排名上限 1000。
+        At(2026,12,22);
+        await f.Service.ClearAsync(1,new(0,10,10),default);
+        Check.Equal(10u,tom.WeeklyContribution);Check.Equal(270u,tom.MonthlyContribution);Check.Equal(270u,Score());
+        // 跨月后第一次通关先结算上月，再从 0 开始记新的一月。
+        At(2027,1,2);
+        await f.Service.ClearAsync(1,new(0,10,10),default);
+        Check.Equal(270u,guild.Ranking.Last[(int)LocalGuildScore.Contribution]);
+        Check.Equal(10u,Score());Check.Equal(280u,tom.Contribution);Check.Equal(30u,guild.GuildPoints);
+        for(int i=0;i<4;i++)await f.Service.ClearAsync(1,new(0,250,0),default);
+        Check.Equal(1000u,Score());Check.Equal(1010u,tom.MonthlyContribution);
+        var file=new LocalGuildFileStore(Path.Combine(Program.Work,"guild-contribution-roundtrip"));
+        file.Save(f.Store.Data);
+        var saved=file.Load().Guilds.Single().Member(1)!;
+        Check.Equal(1280u,saved.Contribution);Check.Equal(tom.ContributionMonth,saved.ContributionMonth);
+    }
+    private sealed class SeedAssets(QuestCinematicTests.Fixture f,ICommandExecutor inner):ICommandExecutor
+    {
+        public ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
+            =>command is LocalAssetsReadCommand?ValueTask.FromResult(new CommandEffect("Seed",new LocalAssetsOutcome(LocalAssetsStatus.Projected,
+                f.Account,f.Assets,Apply:true,ApplyAccount:true))):inner.ExecuteAsync(command,context,token);
+    }
+    private sealed class Escaped:IFrameHandler
+    {
+        public ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)=>ValueTask.FromResult(new RouteResult("Escaped"));
+    }
+    private static async Task Books()
+    {
+        await using var f=new Fixture();await f.Start();
+        var guild=f.Store.Data.Guilds.Single();
+        var seed=await QuestCinematicTests.Fixture.Create("guild-book");
+        ushort id=seed.Account.Selected!.Id;guild.Member(1)!.Id=id;
+        await f.Service.RenameAccountAsync(f.Master.Account,"renamed");
+        var added=LocalAssetsRules.PlanChange(seed.Account,seed.Assets,[],
+            [new(LocalAncientHeroLuckyBoxTests.Template(1202),2,new(0,0)),new(LocalAncientHeroLuckyBoxTests.Template(490000175),1,new(0,0))],new(),nextCharacter:seed.Account.Selected);
+        using(var write=await seed.Store.PrepareGameplayChangeAsync(seed.Account,seed.Assets,seed.Account.Selected!,added,default))write.Commit();
+        await using var owner=new GameSession(8,new SeedAssets(seed,new LocalGuildBookExecutor(seed.Store,f.Service.CanGainExperience,new FoundationExecutor())));
+        await seed.Reconnect(owner.Id);await owner.SubmitAsync(new LocalAssetsReadCommand());
+        var frames=new List<WirePacket>();
+        var context=new RouteContext(owner,(raw,_)=>
+        {frames.Add(PacketCodec.Decode(raw,TransportKind.Game,PacketDirection.ServerToClient));return ValueTask.CompletedTask;},(_,_)=>ValueTask.CompletedTask);
+        var routes=LocalGuildBookModule.Routes(new ushort[]{30,507}.Select(op=>new KeyValuePair<RouteKey,IFrameHandler>(
+            new(TransportKind.Game,PacketDirection.ClientToServer,1,op),new Escaped())),f.Service).ToDictionary(x=>x.Key.Opcode,x=>x.Value);
+        ushort Slot(uint item)=>seed.Assets.Items.Single(x=>x.Template.TemplateId==item).Slot;
+        uint Left(uint item)=>owner.Snapshot.Get<LocalAssetsSnapshot>()!.Items.SingleOrDefault(x=>x.Template.TemplateId==item)?.Count??0;
+        async Task<string> Use(ushort op,byte[] body)
+        {
+            frames.Clear();
+            return (await routes[op].HandleAsync(PacketCodec.Decode(PacketCodec.EncodeGame(PacketDirection.ClientToServer,1,op,9,body),
+                TransportKind.Game,PacketDirection.ClientToServer),context,default)).Outcome;
+        }
+        byte[] plain=new PacketWriter().U16(Slot(1202)).Bytes(),packet=new PacketWriter().U16(Slot(490000175)).U8(0).U32(0).U32(77).U32(0).U32(0).Bytes();
+        guild.Experience=0;
+        Check.Equal("LocalGuildBookUsed",await Use(30,plain));
+        Check.Equal(2000u,guild.Experience);Check.Equal(1u,Left(1202));Check.Equal((byte)1,frames[0].Body[0]);
+        Check.Equal("LocalGuildBookUsed",await Use(507,packet));
+        Check.Equal(2500u,guild.Experience);Check.Equal(0u,Left(490000175));
+        Check.Bytes(LocalQuestTicketPackets.Accepted(LocalQuestTicketPackets.Read(packet)),frames[0].Body);
+        Check.Equal("Escaped",await Use(507,packet));
+        guild.Experience=LocalGuildExperienceRules.Maximum;
+        Check.Equal("LocalGuildBookRejected",await Use(30,plain));
+        Check.Equal(1u,Left(1202));Check.Equal((byte)0,frames[0].Body[0]);
+    }
+    private sealed class HallTowns:ILocalTownRoutes
+    {
+        public bool IsRoom(ushort town,ushort area)=>town==38&&area==1;
+        public bool AllowsPosition(ushort town,ushort area,byte level,ushort x,ushort y)=>true;
+        public bool AllowsTransition(LocalTownPoint from,LocalTownPoint to,byte level)=>false;
+        public LocalTownPoint? RoomExit(ushort town,ushort area,byte level)=>null;
+    }
+    private static async Task HallEntry()
+    {
+        var seed=await QuestCinematicTests.Fixture.Create("guild-hall");
+        bool member=false;
+        await using var owner=new GameSession(8,new SeedAssets(seed,new LocalEntryExecutor(seed.Store,new LocalEntryTests.SyntheticTemplates(),new HallTowns(),guildMember:_=>member)));
+        await seed.Reconnect(owner.Id);await owner.SubmitAsync(new LocalAssetsReadCommand());
+        var from=owner.Snapshot.Get<LocalAccountSnapshot>()!.Selected!;
+        // 客户端 E18660：城镇 8、区域 0、坐标 2110,270。
+        var button=new LocalTownChangeCommand(8,0,2110,270,0,from.Town,(byte)from.Area);
+        Check.Equal(LocalEntryStatus.Invalid,((LocalEntryOutcome)(await owner.SubmitAsync(button)).Outcome!).Status);
+        member=true;
+        Check.Equal(LocalEntryStatus.TownAreaChanged,((LocalEntryOutcome)(await owner.SubmitAsync(button)).Outcome!).Status);
+        Check.Equal(LocalTownRules.GuildHall,LocalTownRules.Point(owner.Snapshot.Get<LocalAccountSnapshot>()!.Selected!));
+        Check.Equal(LocalEntryStatus.TownAreaReplay,((LocalEntryOutcome)(await owner.SubmitAsync(button)).Outcome!).Status);
+    }
+
+    private static async Task Crystal()
+    {
+        await using var f=new Fixture();await f.Start();
+        f.Clock.Seconds=1_800_000_000;
+        var guild=f.Store.Data.Guilds.Single();const uint stone=LocalGuildHallRules.GuardianStoneNpcId;
+        guild.Experience=1_600_000;guild.GuildCrystal=10;guild.PublicFunds=9_999;
+        // 客户端 action 4/5 的设施号为 0，参数是产品编号。
+        await f.Send(f.Master,1762,HallBody(4,0,1009),success:P.HallAction(4,14));
+        await f.Send(f.Master,1762,HallBody(4,0,1004),success:P.HallAction(4,17));
+        guild.PublicFunds=500_000;
+        await f.Send(f.Master,1762,HallBody(5,0,1004),success:P.HallAction(5,14));
+        uint ends=(uint)f.Clock.Seconds+86400;
+        await f.Send(f.Master,1762,HallBody(4,0,1004),success:P.HallAction(4));
+        Check.Equal(490_000u,guild.PublicFunds);Check.Equal(10u,guild.GuildCrystal);
+        Check.Bytes(P.BenefitInfo(new(1004,1,ends)),f.Notice(1,P.BenefitInfoNoticeOpcode));
+        Check.Bytes(P.BenefitInfoAll([new(1004,1,ends)],[]),f.Notice(1,P.BenefitInfoAllNoticeOpcode));
+        await f.Send(f.Master,1762,HallBody(4,0,1004),success:P.HallAction(4,18));
+        await f.Send(f.Master,1762,HallBody(1,stone),success:P.HallAction(1,19));
+        await f.Send(f.Master,1762,HallBody(5,0,1004),success:P.HallAction(5));
+        Check.Equal(490_000u,guild.PublicFunds);
+        Check.Bytes(P.BenefitInfo(new(1004,0,0)),f.Notice(1,P.BenefitInfoNoticeOpcode));
+        await f.Send(f.Master,1762,HallBody(4,0,1004),success:P.HallAction(4));
+        f.Clock.Seconds+=86399;await f.Send(f.Master,339,[]);
+        Check.Equal(10u,guild.GuildCrystal);
+        f.Clock.Seconds++;await f.Send(f.Master,339,[]);
+        Check.Equal(11u,guild.GuildCrystal);
+        Check.Bytes(P.EmptyBenefitInfoAll(),f.Notice(1,P.BenefitInfoAllNoticeOpcode));
+        await f.Send(f.Master,1762,HallBody(4,0,1004),success:P.HallAction(4));
+        await f.Service.GmHurryAsync(guild.Id,0,0,default);
+        Check.Equal(12u,guild.GuildCrystal);Check.True(guild.CrystalCraft is null);
+        await f.Send(f.Master,1762,HallBody(1,stone),success:P.HallAction(1));
+        await f.Send(f.Master,1762,HallBody(4,0,1004),success:P.HallAction(4,23));
+    }
+
+    private static async Task PersonalCraft()
+    {
+        await using var f=new Fixture();await f.Start();
+        f.Clock.Seconds=1_800_000_000;
+        var guild=f.Store.Data.Guilds.Single();var member=guild.Member(1)!;
+        const uint sprite=LocalGuildHallRules.GuardianSpriteNpcId;
+        long reset=LocalGuildHallRules.NextThursday(f.Clock.Seconds);
+        var local=DateTimeOffset.FromUnixTimeSeconds(reset).ToOffset(TimeSpan.FromHours(8));
+        Check.True(local.DayOfWeek==DayOfWeek.Thursday&&local.Hour==6&&reset>f.Clock.Seconds&&reset-f.Clock.Seconds<=604800);
+        Executor.Coins=399;Executor.Gold=0;
+        await f.Send(f.Master,1762,HallBody(4,0,2001),success:P.HallAction(4,17));
+        await f.Send(f.Master,1762,HallBody(4,0,2003),success:P.HallAction(4,14));
+        Check.Equal(0,member.Benefits.Count);
+        Executor.Coins=1000;
+        await f.Send(f.Master,1762,HallBody(4,0,2001),success:P.HallAction(4));
+        uint ends=(uint)f.Clock.Seconds+86400;
+        Check.Equal(600u,Executor.Coins);
+        Check.Bytes(P.BenefitInfo(new(2001,0,ends)),f.Notice(1,P.BenefitInfoNoticeOpcode));
+        await f.Send(f.Master,1762,HallBody(4,0,2001),success:P.HallAction(4,18));
+        await f.Send(f.Master,1762,HallBody(5,0,2001),success:P.HallAction(5));
+        Check.Equal(600u,Executor.Coins);
+        await f.Send(f.Master,1762,HallBody(4,0,2001),success:P.HallAction(4));
+        await f.Send(f.Master,1762,HallBody(4,0,7002),success:P.HallAction(4,17));
+        Executor.Gold=100_000;
+        await f.Send(f.Master,1762,HallBody(4,0,7002),success:P.HallAction(4));
+        Check.Equal(0u,Executor.Coins);Check.Equal(0u,Executor.Gold);
+        Check.Equal(0,(await f.Service.DeliveriesAsync(default)).Length);
+        // GM 加速只影响点的那个设施。
+        await f.Service.GmHurryAsync(guild.Id,sprite,3600,default);
+        Check.Equal(ends-3600,member.Benefits.Single(e=>e.BenefitId==2001).ExpireAt);
+        Check.Equal(ends,member.Benefits.Single(e=>e.BenefitId==7002).ExpireAt);
+        await f.Service.GmHurryAsync(guild.Id,sprite,0,default);
+        var stone=(await f.Service.DeliveriesAsync(default)).Single();
+        Check.Equal((ushort)1,stone.Actor);Check.Equal(10158964u,stone.Delivery.Item);Check.Equal(4u,stone.Delivery.Count);
+        await f.Service.DeliveredAsync(1,stone.Delivery.Key,default);
+        Check.Equal(0,member.Deliveries.Count);
+        Check.Bytes(P.BenefitInfoAll([],[new(2001,1,0),new(7002,0,ends)]),f.Notice(1,P.BenefitInfoAllNoticeOpcode));
+        Executor.Coins=1000;
+        await f.Send(f.Master,1762,HallBody(4,0,2001),success:P.HallAction(4,18));
+        Check.Equal(1000u,Executor.Coins);
+        f.Clock.Seconds+=86400;
+        var potion=(await f.Service.DeliveriesAsync(default)).Single();
+        Check.Equal(490013243u,potion.Delivery.Item);Check.Equal(30u,potion.Delivery.Count);
+        f.Clock.Seconds=Math.Max(reset,f.Clock.Seconds);
+        await f.Send(f.Master,1762,HallBody(4,0,2001),success:P.HallAction(4));
+        await f.Send(f.Master,1762,HallBody(1,sprite),success:P.HallAction(1,(ushort)LocalGuildError.HallRequirement));
+        // 产物和公会硬币都要能进背包、能发邮件。
+        using var pvf=new Serve100.Infrastructure.Resources.PvfResourceProvider(Path.Combine(Program.Root,"Data/Pvf/Script.pvf"),Path.Combine(Program.Root,"Data/Pvf/Client100Profile.json"));
+        var items=new Serve100.Infrastructure.Resources.LocalPvfItemTemplates(pvf);
+        foreach(uint id in LocalGuildHallRules.BenefitSpecs.Values.Where(x=>LocalGuildHallRules.IsPersonalCraft(x.BenefitId)).Select(x=>x.OutputItemId).Append(LocalGuildFeeCommand.CoinItem).Distinct())
+        {items.PrepareGm(id);var item=items.GetGm(id)!;Check.True(LocalMailboxRules.GmMailMaximumCount(item)>=30&&LocalItemRules.BagLocation(item)==0);}
+    }
+    private static async Task Fee()
+    {
+        var seed=await QuestCinematicTests.Fixture.Create("guild-fee");
+        var added=LocalAssetsRules.PlanChange(seed.Account,seed.Assets,[],
+            [new(LocalAncientHeroLuckyBoxTests.Template(LocalGuildFeeCommand.CoinItem),500,new(0,0))],new(Gold:150_000-seed.Assets.Gold),nextCharacter:seed.Account.Selected);
+        using(var write=await seed.Store.PrepareGameplayChangeAsync(seed.Account,seed.Assets,seed.Account.Selected!,added,default))write.Commit();
+        await using var owner=new GameSession(8,new SeedAssets(seed,new LocalGuildFeeExecutor(seed.Store,new FoundationExecutor())));
+        await seed.Reconnect(owner.Id);await owner.SubmitAsync(new LocalAssetsReadCommand());
+        async Task<bool> Pay(uint coins,uint gold)=>((LocalGuildFeeOutcome)(await owner.SubmitAsync(new LocalGuildFeeCommand(coins,gold))).Outcome!).Paid;
+        Check.True(!await Pay(501,0)&&!await Pay(200,150_001)&&await Pay(200,100_000));
+        var assets=owner.Snapshot.Get<LocalAssetsSnapshot>()!;
+        Check.Equal(50_000L,assets.Gold);
+        Check.Equal(300u,assets.Items.Single(x=>x.Template.TemplateId==LocalGuildFeeCommand.CoinItem).Count);
+    }
+
+    private static byte[] HongbaoBody(uint value,byte? shares=null)
+    {
+        var w=new PacketWriter().Raw(Enumerable.Repeat((byte)0xCC,13).ToArray()).U32(value);
+        return (shares is {} count?w.U8(count):w).Bytes();
+    }
+    private static async Task Hongbao()
+    {
+        await using var f=new Fixture();await f.Start();
+        var guild=f.Store.Data.Guilds.Single();
+        guild.Members.Add(new(){Id=3,Name="Eve",Account="target",Level=100});
+        for(ushort i=10;i<13;i++)guild.Members.Add(new(){Id=i,Name="m"+i,Account="a"+i,Level=100});
+        const uint item=490003266;
+        f.Clock.Seconds=1_800_000_000;long now=f.Clock.Seconds;
+        Executor.Envelopes=1;Executor.Cera=0;
+        foreach(byte shares in new byte[]{4,31})await f.Send(f.Master,1297,HongbaoBody(item,shares),P.ErrorGeneric);
+        await f.Send(f.Master,1297,HongbaoBody(1,5),P.ErrorGeneric);
+        await f.Send(f.Creator,1297,HongbaoBody(item,5),success:P.HongbaoGiven(34,item,0));
+        Check.Equal(1u,Executor.Envelopes);
+        await f.Send(f.Master,1297,HongbaoBody(item,5),success:[1,0,0,0,0,..BitConverter.GetBytes(item),1,0,0,0]);
+        Check.Equal(0u,Executor.Envelopes);
+        Check.Bytes([1,0,0,0,0,0,0,0],f.Notice(3,1256));
+        await f.Send(f.Master,1297,HongbaoBody(item,5),P.ErrorGeneric);
+
+        // 每行 44B：ID、道具、名字[30]、剩余份数、是否结束、到期时间。
+        byte[] Row(byte left,byte finished)=>[1,0,0,0,..BitConverter.GetBytes(item),..System.Text.Encoding.ASCII.GetBytes("Tom"),..new byte[27],left,finished,
+            ..BitConverter.GetBytes((uint)(now+86400))];
+        await f.Send(f.Target,1294,[],success:[1,5,0,0,0,0,0,0,0,0,0,1,0,0,0,..Row(5,0)]);
+        await f.Send(f.Creator,1298,HongbaoBody(1),P.ErrorGeneric);
+        f.Received.Clear();await f.Send(f.Target,1298,HongbaoBody(1),result:Taken);
+        byte[] Taken()=>P.HongbaoTaken(0,guild.Hongbaos.Single().Takers[^1].Amount);
+        uint first=guild.Hongbaos.Single().Takers.Single().Amount;
+        Check.Equal(first,Executor.Cera);Check.Bytes(LocalEntryPackets.AccountWallet(first),f.Notice(3,53));
+        await f.Send(f.Target,1298,HongbaoBody(1),P.ErrorGeneric);
+        await f.Send(f.Target,1294,[],success:[1,5,0,0,0,0,0,1,0,0,0,1,0,0,0,..Row(4,1)]);
+        await f.Send(f.Master,1296,HongbaoBody(1),success:[1,1,0,0,0,1,..System.Text.Encoding.ASCII.GetBytes("Eve"),..new byte[27],..BitConverter.GetBytes(first),0]);
+
+        // 其余四份领完，总和等于 5000 点券的 80%。
+        foreach(string account in new[]{"a10","a11","a12"})LocalGuildHongbaoRules.Take(guild.Hongbaos.Single(),account,account,now);
+        await f.Send(f.Master,1298,HongbaoBody(1),result:Taken);
+        Check.Equal(4000L,guild.Hongbaos.Single().Takers.Sum(t=>t.Amount));Check.True(guild.Hongbaos.Single().Takers.All(t=>t.Amount>0));
+
+        // 每个账号每天最多 5 个，次日 06:00 重新计数；领完、过期都回“已领完”。
+        for(int i=0;i<6;i++)LocalGuildHongbaoRules.Give(guild,"Tom",item,5,now);
+        for(uint id=2;id<=5;id++)await f.Send(f.Target,1298,HongbaoBody(id),result:()=>P.HongbaoTaken(0,Peek(id)));
+        uint Peek(uint id)=>guild.Hongbaos.Single(h=>h.Id==id).Takers.SingleOrDefault()?.Amount??0;
+        await f.Send(f.Target,1298,HongbaoBody(6),P.ErrorGeneric);
+        f.Clock.Seconds=now+86400-1;
+        await f.Send(f.Target,1298,HongbaoBody(6),result:()=>P.HongbaoTaken(0,Peek(6)));
+        f.Clock.Seconds=now+86400;
+        await f.Send(f.Target,1298,HongbaoBody(7),success:P.HongbaoTaken(1,0));
+
+        // 可领取的满 500 个后不能再发，道具不扣。
+        while(!LocalGuildHongbaoRules.Full(guild,f.Clock.Seconds))LocalGuildHongbaoRules.Give(guild,"Tom",item,5,f.Clock.Seconds);
+        Check.Equal(LocalGuildHongbaoRules.ListLimit,guild.Hongbaos.Count);
+        Executor.Envelopes=1;
+        await f.Send(f.Master,1297,HongbaoBody(item,5),success:P.HongbaoGiven(4,item,0));
+        Check.Equal(1u,Executor.Envelopes);
+    }
+    private sealed class HongbaoItems(ILocalItemTemplates inner,LocalItemTemplate[] added):ILocalItemTemplates
+    {
+        public LocalItemTemplate? Get(uint id)=>added.FirstOrDefault(t=>t.TemplateId==id)??inner.Get(id);
+    }
+    private static async Task HongbaoWallet()
+    {
+        using var pvf=new Serve100.Infrastructure.Resources.PvfResourceProvider(Path.Combine(Program.Root,"Data/Pvf/Script.pvf"),Path.Combine(Program.Root,"Data/Pvf/Client100Profile.json"));
+        string Text(string path)=>pvf.ReadCommerceText(path);
+        string shop=Text("etc/(r)cerashop.etc");
+        (uint Sku,uint Item,uint Cera)[] goods=[(103938,490003263,50000),(103939,490003264,20000),(103940,490003265,10000),(103941,490003266,5000)];
+        var templates=new List<LocalItemTemplate>();var catalogs=new Dictionary<uint,Serve100.Infrastructure.Resources.LocalCommerceCatalog>();
+        foreach(var (sku,item,cera) in goods)
+        {
+            var row=System.Text.RegularExpressions.Regex.Match(shop,$@"\b{sku}\s+{item}\s+1\s+0\s+0\s+{cera}\s+`[^`]*`\s+2\s+0\b");
+            Check.True(row.Success);
+            string definition=Text($"stackable/490003001/chn_{item}.stk");
+            catalogs[sku]=CashOrdinaryPurchaseTests.Catalog(row:row.Value,definition:definition,source:item);
+            templates.Add(Serve100.Infrastructure.Resources.LocalPvfGiftItemTemplates.Parse(item,false,definition,
+                Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(definition)))));
+        }
+        // 真实商城目录会收录这四个商品。
+        var resources=new Serve100.Infrastructure.Resources.CommerceResourceTexts(pvf);
+        var real=Serve100.Infrastructure.Resources.LocalPvfCashOrdinaryCatalog.Prepare(resources,new(resources),new HashSet<uint>())
+            .Where(o=>LocalGuildHongbaoRules.IsItem(o.TemplateId)).Select(o=>(o.Commodity,o.TemplateId,o.Cera)).ToArray();
+        Check.True(real.Order().SequenceEqual(goods));
+        var seed=await QuestCinematicTests.Fixture.Create("guild-hongbao");
+        var rich=LocalAssetsRules.PlanChange(seed.Account,seed.Assets,[],[],new(Cera:200_000-seed.Assets.Cera),nextCharacter:seed.Account.Selected);
+        var now=new DateTimeOffset(2026,12,26,12,0,0,TimeSpan.FromHours(8));
+        var items=new HongbaoItems(new CashOrdinaryPurchaseTests.Items(),templates.ToArray());
+        LocalCashCartPlan Buy(LocalCharacter buyer,uint sku,DateTimeOffset at)=>LocalCashCartRules.Plan(seed.Account with {Selected=buyer,Cera=rich.Cera},rich,
+            [new LocalCashBuySelection(sku,0,255,255)],at,catalogs[sku],items,null);
+        var small=Buy(seed.Account.Selected!,103941,now);
+        Check.Equal(195_000L,small.Assets.Cera);Check.Equal(5000u,LocalGuildHongbaoRules.SpentToday(small.Character,now));
+        Check.Throws<InvalidDataException>(()=>Buy(small.Character,103938,now));
+        Check.Equal(25000u,LocalGuildHongbaoRules.SpentToday(Buy(small.Character,103939,now).Character,now));
+        Check.Equal(50000u,LocalGuildHongbaoRules.SpentToday(Buy(small.Character,103938,now.AddDays(1)).Character,now.AddDays(1)));
+
+        // 真实存档：买红包扣点券、不返积分；发放扣一个道具，领到的点券进钱包。
+        using(var write=await seed.Store.PrepareGameplayChangeAsync(seed.Account,seed.Assets,seed.Account.Selected!,rich,default))write.Commit();
+        await using var owner=new GameSession(8,new SeedAssets(seed,new LocalCommerceExecutor(seed.Store,catalogs[103941],items,
+            new LocalGuildFeeExecutor(seed.Store,new FoundationExecutor()),clock:()=>now)));
+        await seed.Reconnect(owner.Id);await owner.SubmitAsync(new LocalAssetsReadCommand());
+        long mileage=owner.Snapshot.Get<LocalAssetsSnapshot>()!.Mileage;
+        var bought=(LocalCommerceOutcome)(await owner.SubmitAsync(new LocalCashBuyCommand(901,103941u))).Outcome!;
+        Check.Equal(LocalCommerceStatus.CashBought,bought.Result);Check.Equal(195_000L,bought.Assets!.Cera);Check.Equal(mileage,bought.Assets.Mileage);
+        Check.Equal(5000u,LocalGuildHongbaoRules.SpentToday(owner.Snapshot.Get<LocalAccountSnapshot>()!.Selected!,now));
+        async Task<bool> Pay(uint item,uint cera)=>((LocalGuildFeeOutcome)(await owner.SubmitAsync(new LocalGuildFeeCommand(0,0){Item=item,Cera=cera})).Outcome!).Paid;
+        Check.True(!await Pay(490003263,0)&&await Pay(490003266,0)&&!await Pay(490003266,0)&&await Pay(0,1234));
+        Check.Equal(196_234L,owner.Snapshot.Get<LocalAssetsSnapshot>()!.Cera);
     }
 
     private static async Task Decisions()
@@ -736,9 +1235,14 @@ internal static class LocalGuildLifecycleTests
         const uint stone=LocalGuildHallRules.GuardianStoneNpcId,trainer=LocalGuildHallRules.TrainerNpcId;
         Check.Equal(8,guild.Facilities.Count);
         Check.Equal((byte)0,guild.GuildClass);Check.Equal((byte)1,guild.Level);
-        await f.Send(f.Master,1762,HallBody(1,stone),success:P.HallAction(1,(ushort)LocalGuildError.HallLevel));
+        await f.Send(f.Master,1762,HallBody(1,stone),success:P.HallAction(1,(ushort)LocalGuildError.GuardianExperience));
         Check.Equal(0u,guild.Facility(stone).UpgradeEndsAt);
-        guild.Experience=1_600_000;guild.PublicFunds=1_000_000;guild.GuildCrystal=100;
+        // 客户端按数值选提示：22 是公会经验未满，183 是未满足升级条件；19 会误报结晶体生产中。
+        Check.Bytes([1,1,0,0,0,22,0,0,0],P.HallAction(1,(uint)LocalGuildError.GuardianExperience));
+        await f.Send(f.Master,1762,HallBody(1,trainer),success:[1,1,0,0,0,183,0,0,0]);
+        guild.Experience=1_600_000;
+        await f.Send(f.Master,1762,HallBody(1,stone),success:[1,1,0,0,0,183,0,0,0]);
+        guild.PublicFunds=1_000_000;guild.GuildCrystal=100;
         Check.Equal((byte)10,guild.Level);
         f.Received.Clear();
         await f.Send(f.Master,1762,HallBody(1,stone),success:P.HallAction(1));
@@ -746,6 +1250,7 @@ internal static class LocalGuildLifecycleTests
         Check.Equal((byte)1,facility.Level);
         Check.Equal((uint)(f.Clock.Seconds+5*86400),facility.UpgradeEndsAt);
         Check.Equal(900_000u,guild.PublicFunds);Check.Equal(99u,guild.GuildCrystal);
+        Check.Equal((byte)4,f.Notice(1,P.ManagementNoticeOpcode)[^1]);
         Check.Bytes(P.NpcInfo(new(stone,1,facility.UpgradeEndsAt,0)),f.Notice(1,P.NpcInfoNoticeOpcode));
         Check.Bytes(P.NpcInfoAll(guild.Facilities.Select(x=>new P.HallNpcRow(x.NpcId,x.Level,x.UpgradeEndsAt,x.ContractEndsAt)).ToArray()),
             f.Notice(1,P.NpcInfoAllNoticeOpcode));
@@ -754,7 +1259,7 @@ internal static class LocalGuildLifecycleTests
         await f.Send(f.Master,1762,HallBody(1,stone),success:P.HallAction(1,(ushort)LocalGuildError.HallBusy));
         await f.Send(f.Target,1762,HallBody(1,stone),success:P.HallAction(1,(ushort)LocalGuildError.InvalidHallAction));
         f.Clock.Seconds+=5*86400;
-        await f.Send(f.Master,1761,[]);
+        await f.Send(f.Master,339,[]);
         Check.Equal((byte)2,guild.GuardianLevel);Check.Equal((byte)1,guild.GuildClass);Check.Equal((byte)1,guild.Level);
         Check.Equal(0u,facility.UpgradeEndsAt);
         var panel=f.Notice(1,P.ManagementNoticeOpcode);
@@ -762,7 +1267,12 @@ internal static class LocalGuildLifecycleTests
         Check.Equal((byte)1,panel[Text("First").Length+9]);
         Check.Equal(guild.PublicFunds,BinaryPrimitives.ReadUInt32LittleEndian(panel.AsSpan(panel.Length-9)));
         Check.Equal(guild.GuildCrystal,BinaryPrimitives.ReadUInt32LittleEndian(panel.AsSpan(panel.Length-5)));
-        Check.Equal(0u,panel[^1]);
+        // 1 弹“公会晋阶”。窗口没开时客户端会丢掉它，所以一直发到弹窗发来 C1761；之后必须回 0，否则客户端死循环。
+        Check.Equal((byte)1,panel[^1]);
+        await f.Send(f.Master,339,[]);
+        Check.Equal((byte)1,f.Notice(1,P.ManagementNoticeOpcode)[^1]);
+        await f.Send(f.Master,1761,[]);
+        Check.Equal((byte)0,f.Notice(1,P.ManagementNoticeOpcode)[^1]);
         var npcAll=f.Notice(1,P.NpcInfoAllNoticeOpcode);
         Check.Equal(2u,BinaryPrimitives.ReadUInt32LittleEndian(npcAll.AsSpan(4)));
         Check.Equal(0u,BinaryPrimitives.ReadUInt32LittleEndian(npcAll.AsSpan(8)));
@@ -770,7 +1280,7 @@ internal static class LocalGuildLifecycleTests
         await f.Send(f.Creator,1762,HallBody(2,trainer,2),success:P.HallAction(2,(ushort)LocalGuildError.InvalidHallAction));
         await f.Send(f.Master,1762,HallBody(2,trainer,4),success:P.HallAction(2,(ushort)LocalGuildError.InvalidHallAction));
         uint funds=guild.PublicFunds;
-        await f.Send(f.Master,1762,HallBody(2,trainer,2),success:P.HallAction(2));
+        await f.Send(f.Master,1762,HallBody(2,trainer,1),success:P.HallAction(2));
         var contract=guild.Facility(trainer);
         Check.Equal((uint)(f.Clock.Seconds+7*86400),contract.ContractEndsAt);
         Check.Equal(funds-21000,guild.PublicFunds);
@@ -779,23 +1289,15 @@ internal static class LocalGuildLifecycleTests
         await f.Send(f.Master,1762,HallBody(2,trainer,0),success:P.HallAction(2));
         Check.Equal(previous+86400,contract.ContractEndsAt);
         previous=contract.ContractEndsAt;
-        await f.Send(f.Master,1762,HallBody(2,trainer,7),success:P.HallAction(2));
-        Check.Equal(previous+7*86400,contract.ContractEndsAt);
-        Check.Equal(funds-21000-3000-21000,guild.PublicFunds);
+        await f.Send(f.Master,1762,HallBody(2,trainer,2),success:P.HallAction(2));
+        Check.Equal(previous+15*86400,contract.ContractEndsAt);
+        Check.Equal(funds-21000-3000-45000,guild.PublicFunds);
         contract.ContractEndsAt=(uint)(f.Clock.Seconds+89*86400);
         guild.PublicFunds=1_000_000;
-        await f.Send(f.Master,1762,HallBody(2,trainer,1),success:P.HallAction(2));
+        await f.Send(f.Master,1762,HallBody(2,trainer,0),success:P.HallAction(2));
         Check.Equal((uint)(f.Clock.Seconds+90*86400),contract.ContractEndsAt);
-        await f.Send(f.Master,1762,HallBody(2,trainer,1),success:P.HallAction(2,(ushort)LocalGuildError.HallContractLimit));
+        await f.Send(f.Master,1762,HallBody(2,trainer,0),success:P.HallAction(2,(ushort)LocalGuildError.HallContractLimit));
         Check.Equal((uint)(f.Clock.Seconds+90*86400),contract.ContractEndsAt);
-        await f.Send(f.Master,P.GuildRankingOpcode,[1,0],success:P.GuildRanking(1,1,1));
-        await f.Send(f.Master,P.GuildRankingSearchOpcode,[1,0,1,0],
-            success:P.GuildRankingSearch(1,0,[new P.RankingRow(1,1,100,"First","Tom",1,1)]));
-        Check.Equal("678C56578477F1B8FE7C0434E67424ABA81CE241A4FA910184B15D46E503375F",
-            Convert.ToHexString(SHA256.HashData(P.GuildRanking(1,2,1))));
-        Check.Equal("21F8368A7FD7A34BE9A6ADAFE3DA8A53FBB09E0F0B19CA8BC7BA91D79BC7D176",
-            Convert.ToHexString(SHA256.HashData(P.GuildRankingSearch(1,0,
-                [new P.RankingRow(1,1,100,"123123123","123123123",2,1)]))));
         uint beforeBenefit=guild.PublicFunds;
         await f.Send(f.Master,1762,HallBody(3,LocalGuildHallRules.UpgradeMachineNpcId,3001),success:P.HallAction(3));
         var common=guild.CommonBenefits.Single();
@@ -806,11 +1308,13 @@ internal static class LocalGuildLifecycleTests
         Check.Bytes(P.BenefitInfoAll([new(common.BenefitId,common.CountOrValue,common.ExpireAt)],[]),f.Notice(1,P.BenefitInfoAllNoticeOpcode));
         var benefitPanel=f.Notice(1,P.ManagementNoticeOpcode);
         Check.Equal(guild.PublicFunds,BinaryPrimitives.ReadUInt32LittleEndian(benefitPanel.AsSpan(benefitPanel.Length-9)));
-        var member=guild.Member(1)!;member.GuildCoin=1000;
+        var member=guild.Member(1)!;Executor.Coins=0;Executor.Gold=300_000;
+        await f.Send(f.Master,1762,HallBody(3,LocalGuildHallRules.UpgradeMachineNpcId,3002),success:P.HallAction(3,21));
+        Check.Equal(0,member.Benefits.Count);Executor.Coins=1000;
         await f.Send(f.Master,1762,HallBody(3,LocalGuildHallRules.UpgradeMachineNpcId,3002),success:P.HallAction(3));
         var individual=member.Benefits.Single();
         Check.Equal(3002u,individual.BenefitId);Check.Equal((byte)0,member.TrainerBuffStates[0]);
-        Check.Equal(800u,member.GuildCoin);Check.Equal(beforeBenefit-30_000,guild.PublicFunds);
+        Check.Equal(800u,Executor.Coins);Check.Equal(beforeBenefit-30_000,guild.PublicFunds);
         var benefitAll=f.Notice(1,P.BenefitInfoAllNoticeOpcode);
         Check.Equal(1080,benefitAll.Length);
         Check.Bytes(P.BenefitInfo(new(individual.BenefitId,individual.CountOrValue,individual.ExpireAt)),
@@ -818,7 +1322,7 @@ internal static class LocalGuildLifecycleTests
         await f.Send(f.Master,1762,HallBody(3,LocalGuildHallRules.UpgradeMachineNpcId,1004),
             success:P.HallAction(3,(ushort)LocalGuildError.InvalidBenefit));
         await f.Send(f.Master,1762,HallBody(3,LocalGuildHallRules.TrainerNpcId,5001),success:P.HallAction(3));
-        Check.Equal((byte)2,member.TrainerBuffStates[0]);Check.Equal(600u,member.GuildCoin);
+        Check.Equal((byte)2,member.TrainerBuffStates[0]);Check.Equal(600u,Executor.Coins);Check.Equal(0u,Executor.Gold);
         Check.Bytes(new byte[]{2,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0},f.Notice(1,P.TrainerBuffNoticeOpcode));
         await f.Send(f.Master,1762,HallTrainerBody(5001),success:P.HallAction(6));
         Check.Equal((byte)3,member.TrainerBuffStates[0]);
@@ -836,6 +1340,9 @@ internal static class LocalGuildLifecycleTests
             GuildClass:1,GuildPoints:1000000,TodayExperience:5000,PublicFunds:994000,GuildCrystal:100,
             CreatedAt:1798192011,CurrentChannel:31));
         Check.Equal(328,captured.Length);
+        // 与抓包只差公会频道的大区键：抓包服务器是 1，我们的频道目录是 0。
+        int region=captured.AsSpan().IndexOf(new byte[]{1,LocalChannelInformationPackets.ServerGroup,0,0,0,31,0,0,0})+1;
+        Check.True(region>0);captured[region]=1;
         Check.Equal("B8B1F07C63EA04D6B39D51F3D69E73ABF2CD8AD50BDFB88261A45C6D38FB75B1",
             Convert.ToHexString(SHA256.HashData(captured)));
     }
