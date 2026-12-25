@@ -220,7 +220,7 @@ public static partial class Client110DungeonModule
             .OrderBy(drop => drop.DeathKey, StringComparer.Ordinal)
             .ThenBy(drop => drop.SceneSlot)
             .Select(drop => new LocalDungeonWireExtraItem(
-                byte.Parse(drop.DeathKey.AsSpan(LocalLostLandObjectDrops.BoxDropPrefix.Length), System.Globalization.CultureInfo.InvariantCulture),
+                LocalLostLandObjectDrops.ObjectIndex(drop),
                 // 90CN 把这条附加行的 GlobalSequence 写成客户端会原样带回 C43 的小号。
                 // 110CN FindObjectByKey 要求该字段高 16 位为 0，与 N38 一样用本局场景槽。
                 drop.SceneSlot,
