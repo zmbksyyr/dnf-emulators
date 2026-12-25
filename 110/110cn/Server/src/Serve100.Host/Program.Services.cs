@@ -174,8 +174,14 @@ public static partial class Program
                 sp.GetRequiredService<PvfResourceProvider>(), sp.GetRequiredService<LocalPvfItemTemplates>()));
             builder.Services.AddSingleton(sp => Client110NightmareCloisterSupport.Load(
                 sp.GetRequiredService<PvfResourceProvider>(), sp.GetRequiredService<LocalPvfItemTemplates>()));
-            builder.Services.AddSingleton(sp => Client110ChnWeeklyMissionSupport.Load(
-                sp.GetRequiredService<PvfResourceProvider>(), sp.GetRequiredService<LocalPvfItemTemplates>()));
+            builder.Services.AddSingleton(sp =>
+            {
+                var support = Client110ChnWeeklyMissionSupport.Load(
+                    sp.GetRequiredService<PvfResourceProvider>(), sp.GetRequiredService<LocalPvfItemTemplates>(),
+                    gameplay.RaidLobbiesEnabled && gameplay.ClientDelegatedCombatEnabled && CanCompleteHardSiroco(sp));
+                sp.GetRequiredService<MySqlStateStore>().BindClient110WeeklyMissions(support.Catalog);
+                return support;
+            });
             builder.Services.AddSingleton(sp => Client110ExchangePaymentItemSupport.Load(
                 sp.GetRequiredService<PvfResourceProvider>(), sp.GetRequiredService<LocalPvfItemTemplates>()));
         }
@@ -553,7 +559,8 @@ public static partial class Program
                     sp.GetRequiredService<LocalPlayerConnections>(),options.MaximumConnections,options.SessionQueueCapacity,
                     gameplay.ClientDelegatedCombatEnabled?sp.GetRequiredService<ILocalRaidSharedRuntimeServices>():null));
                 builder.Services.AddSingleton(sp=>new LocalRaidRecruitDelivery(sp.GetRequiredService<LocalPlayerConnections>(),
-                    sp.GetRequiredService<LocalRaidRecruiting>(),sp.GetRequiredService<LocalDeathLifecycle>(),options.SendQueueCapacity));
+                    sp.GetRequiredService<LocalRaidRecruiting>(),sp.GetRequiredService<LocalDeathLifecycle>(),options.SendQueueCapacity,
+                    weeklyMissions:sp.GetService<IClient110ChnWeeklyMissionStore>()));
                 builder.Services.AddSingleton<ILocalRaidRewardStore>(sp=>
                 {
                     var store=sp.GetRequiredService<MySqlStateStore>();store.BindRaidRewardCatalog(sp.GetRequiredService<ILocalRaidSourceRewardCatalog>());
@@ -736,6 +743,21 @@ public static partial class Program
         if(gameplay.LocalAccountEnabled)builder.Services.AddSingleton<IHostedService>(sp=>sp.GetRequiredService<LocalGmOperatorService>());
         if(gameplay.LocalAccountEnabled)builder.Services.AddSingleton<IHostedService,LocalAuctionExpiryService>();
         if(gameplay.LocalAccountEnabled)builder.Services.AddHostedService<OfflineReceiptArchiveService>();
+    }
+
+    private static bool CanCompleteHardSiroco(IServiceProvider sp)
+    {
+        try
+        {
+            return sp.GetRequiredService<ILocalRaidLobbyCatalog>().Get(6) is { ChannelType: 67, HardEntryCosts.IsDefaultOrEmpty: false }
+                && sp.GetRequiredService<ILocalRaidStageCatalog>().TryGet(6, LocalRaidMode.Hard, out _)
+                && sp.GetRequiredService<ILocalRaidSourceRewardCatalog>().Get(6, LocalRaidMode.Hard) is { UnavailableReason: null, Phases.IsDefaultOrEmpty: false };
+        }
+        catch (InvalidDataException)
+        {
+            // A catalog can supply ordinary raids without a complete hard-mode source.
+            return false;
+        }
     }
 
     private static Client110SupplementalCatalog BindClient110BridgeGlobals(IServiceProvider sp,bool bridge110,bool strictEndgameGates)

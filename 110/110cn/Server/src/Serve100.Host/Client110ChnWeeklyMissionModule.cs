@@ -7,11 +7,11 @@ namespace Serve100.Host;
 
 public sealed record Client110ChnWeeklyMissionSupport(Client110ChnWeeklyMissionCatalogData Catalog)
 {
-    public static Client110ChnWeeklyMissionSupport Load(PvfResourceProvider pvf, LocalPvfItemTemplates templates)
+    public static Client110ChnWeeklyMissionSupport Load(PvfResourceProvider pvf, LocalPvfItemTemplates templates, bool hardSirocoEnabled = false)
     {
         try
         {
-            return new(Client110ChnWeeklyMissionCatalog.Load(pvf, templates));
+            return new(Client110ChnWeeklyMissionCatalog.Load(pvf, templates) with { HardSirocoEnabled = hardSirocoEnabled });
         }
         catch (FileNotFoundException)
         {
@@ -84,7 +84,7 @@ public static class Client110ChnWeeklyMissionModule
 
         var frames = new List<(byte Class, ushort Opcode, byte[] Body)>(2)
         {
-            (0, Client110ChnWeeklyMissionPackets.NoticeOpcode, BuildNotice1956(outcome.State, selected.Id)),
+            (0, Client110ChnWeeklyMissionPackets.NoticeOpcode, BuildNotice1956(outcome.State, selected.Id, catalog)),
             (1, Client110FestivalItemsPackets.EventRewardOpcode,
                 outcome.Accepted
                     ? Client110FestivalItemsPackets.EventRewardAccepted45(request.EventId)
@@ -147,15 +147,23 @@ public static class Client110ChnWeeklyMissionModule
                 context,
                 Client110ChnWeeklyMissionPackets.NoticeOpcode,
                 sequence,
-                BuildNotice1956(outcome.State, selected.Id),
+                BuildNotice1956(outcome.State, selected.Id, catalog),
                 token);
         }
     }
 
-    internal static byte[] BuildNotice1956(Client110ChnWeeklyMissionState state, ushort characterId)
+    internal static byte[] BuildNotice1956(Client110ChnWeeklyMissionState state, ushort characterId,
+        Client110ChnWeeklyMissionCatalogData? catalog = null)
     {
         var normalized = state.Normalize();
         var currentChar = normalized.FindCharacter(characterId);
+        // Allow the native picker to open for this character only. The saved participant
+        // and all unaffected slots stay reserved and are revalidated on C1824.
+        if (catalog is not null && Client110ChnWeeklyMissionRules.NeedsReselection(currentChar, catalog))
+        {
+            normalized = normalized with { Characters = normalized.Characters.Remove(currentChar!) };
+            currentChar = null;
+        }
 
         var slots = new Client110ChnWeeklyMissionSlotWire[Client110ChnWeeklyMissionPackets.SlotCount];
         if (currentChar is not null)
@@ -182,6 +190,20 @@ public static class Client110ChnWeeklyMissionModule
             Category: currentChar?.Category ?? 0,
             Slots: slots,
             Participants: participants));
+    }
+
+    private static async ValueTask SendReselectionMessageAsync(RouteContext context, ushort sequence,
+        Client110ChnWeeklyMissionCharacterState? entry, Client110ChnWeeklyMissionCatalogData catalog, CancellationToken token)
+    {
+        string text = Client110ChnWeeklyMissionRules.HardSirocoUnavailable;
+        if (entry is not null)
+        {
+            string ids = string.Join("、", entry.Slots.Select(slot =>
+                catalog.GetMission(slot.MissionId)?.Type == 12 ? "改选" : slot.MissionId.ToString()));
+            text += $"请保留第{entry.Category}阶段其余任务（{ids}），已完成进度保留。";
+        }
+        await Client110FestivalItemsModule.SendNoticeAsync(context, LocalServerNoticePackets.Opcode,
+            sequence, LocalServerNoticePackets.Announcement(text), token);
     }
 
     private sealed class Select1824Handler(
@@ -235,7 +257,7 @@ public static class Client110ChnWeeklyMissionModule
                     packet.Sequence,
                     [
                         (1, Client110ChnWeeklyMissionPackets.CommandOpcode, Client110ChnWeeklyMissionPackets.Accepted1824(0)),
-                        (0, Client110ChnWeeklyMissionPackets.NoticeOpcode, BuildNotice1956(outcome.State, selected.Id))
+                        (0, Client110ChnWeeklyMissionPackets.NoticeOpcode, BuildNotice1956(outcome.State, selected.Id, catalog))
                     ],
                     token);
             }
@@ -255,10 +277,14 @@ public static class Client110ChnWeeklyMissionModule
                     packet.Sequence,
                     [
                         (1, Client110ChnWeeklyMissionPackets.CommandOpcode, Client110ChnWeeklyMissionPackets.Rejected1824((ushort)Math.Clamp(outcome.ErrorCode, 1, ushort.MaxValue))),
-                        (0, Client110ChnWeeklyMissionPackets.NoticeOpcode, BuildNotice1956(outcome.State, selected.Id))
+                        (0, Client110ChnWeeklyMissionPackets.NoticeOpcode, BuildNotice1956(outcome.State, selected.Id, catalog))
                     ],
                     token);
             }
+
+            if (!outcome.Accepted && (outcome.Reason == Client110ChnWeeklyMissionRules.HardSirocoUnavailable ||
+                Client110ChnWeeklyMissionRules.NeedsReselection(outcome.State.FindCharacter(selected.Id), catalog)))
+                await SendReselectionMessageAsync(context, packet.Sequence, outcome.State.FindCharacter(selected.Id), catalog, token);
 
             string tag = outcome.Accepted ? "Client110ChnWeeklyMissionSelected" : "Client110ChnWeeklyMissionRejected";
             await context.RecordResultAsync(tag, JsonSerializer.Serialize(new
@@ -301,8 +327,11 @@ public static class Client110ChnWeeklyMissionModule
                     context,
                     Client110ChnWeeklyMissionPackets.NoticeOpcode,
                     packet.Sequence,
-                    BuildNotice1956(outcome.State, selected.Id),
+                    BuildNotice1956(outcome.State, selected.Id, catalog),
                     token);
+                var entry = outcome.State.FindCharacter(selected.Id);
+                if (Client110ChnWeeklyMissionRules.NeedsReselection(entry, catalog))
+                    await SendReselectionMessageAsync(context, packet.Sequence, entry, catalog, token);
                 return result;
             });
             return result;
