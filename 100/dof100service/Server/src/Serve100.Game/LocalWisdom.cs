@@ -46,6 +46,12 @@ public sealed record LocalWisdomReward(string Policy,string Hash,uint Outcome,by
     public int? EpicPercent {get;init;}
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public int? MythicPercent {get;init;}
+    /// <summary>热更新：该角色进入本局时生效的史诗掉率倍率（null = 1 倍原规则）。</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public double? EpicRateMultiplier {get;init;}
+    /// <summary>热更新：该角色进入本局时生效的智慧引导四项概率 [史诗, 神话, 智慧产物, 未命中]；null 为原规则。</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public double[]? WisdomRates {get;init;}
     public ImmutableArray<LocalDungeonDropReward> NormalMaterials {get;init;}=[];
     public ImmutableArray<LocalDungeonDropReward> AdventureMaterials {get;init;}=[];
 }
@@ -58,6 +64,10 @@ public interface ILocalWisdomEquipmentCatalog
     LocalWisdomReward Plan(uint seed,bool doubleEpic,LocalWisdomBuff buff)=>buff.Kind!=0
         ?throw new InvalidDataException("This reward catalog does not support exploration buffs"):Plan(seed,doubleEpic);
     LocalWisdomReward Plan(uint seed,bool doubleEpic,LocalWisdomBuff buff,int epicPercent,int mythicPercent)=>Plan(seed,doubleEpic,buff);
+    LocalWisdomReward Plan(uint seed,bool doubleEpic,LocalWisdomBuff buff,int epicPercent,int mythicPercent,double epicMultiplier)
+        =>Plan(seed,doubleEpic,buff,epicPercent,mythicPercent);
+    LocalWisdomReward Plan(uint seed,bool doubleEpic,LocalWisdomBuff buff,int epicPercent,int mythicPercent,double epicMultiplier,double[]? wisdomRates)
+        =>Plan(seed,doubleEpic,buff,epicPercent,mythicPercent,epicMultiplier);
 }
 public sealed record LocalWisdomEntryInput(string Policy,Guid Owner,long Epoch,ushort Character,Guid Run,uint Dungeon,
     string ResourceHash,uint Variant,byte Difficulty,uint TicketCount,uint Seed,LocalWisdomReward Reward,ImmutableArray<LocalAssetDebit> Debits)
@@ -83,11 +93,24 @@ public static partial class LocalWisdomRules
     public const string Policy="Wisdom/explicit-replica-equipment-and-material-reference;not-native-probability/v1";
     public const string RewardsUnavailable="智慧引导掉落资源不可用，当前禁止入场，不会扣除门票和疲劳。";
     public const uint Denominator=1_000_000,Mythic=600,Epic=100_000,Product=1_000;
-    public static byte Pool(uint outcome,bool doubleEpic=false,int epicPercent=100,int mythicPercent=100,int mythicBuffs=0)
+    public static byte Pool(uint outcome,bool doubleEpic=false,int epicPercent=100,int mythicPercent=100,int mythicBuffs=0,double epicMultiplier=1,double[]? wisdomRates=null)
     {
+        if(outcome>=Denominator)throw new InvalidDataException("Wisdom draw exceeds its bound");
+        if(wisdomRates is {Length:4})
+        {
+            var limits=LocalHotUpdateRules.WisdomThresholds(wisdomRates.ToImmutableArray());
+            if(outcome<limits[0])return 3;
+            if(outcome<limits[1])return 2;
+            if(outcome<limits[2])return 1;
+            return 0;
+        }
         ulong Mythic=Math.Min(Denominator,LocalPlayPolicy.Scale(LocalWisdomRules.Mythic,mythicPercent,Denominator)
-                *(ulong)(LocalWisdomBuff.MythicBonusScale+LocalWisdomBuff.MythicBonus*mythicBuffs)/LocalWisdomBuff.MythicBonusScale),
-            Epic=LocalPlayPolicy.Scale(LocalWisdomRules.Epic,epicPercent,Denominator);
+                *(ulong)(LocalWisdomBuff.MythicBonusScale+LocalWisdomBuff.MythicBonus*mythicBuffs)/LocalWisdomBuff.MythicBonusScale);
+        ulong baseEpic=LocalPlayPolicy.Scale(LocalWisdomRules.Epic,epicPercent,Denominator);
+        double multiplied=baseEpic*(double.IsFinite(epicMultiplier)&&epicMultiplier>0?epicMultiplier:1d);
+        ulong Epic=(ulong)Math.Min(Denominator,Math.Round(multiplied,MidpointRounding.AwayFromZero));
+        if(Denominator<Mythic)Epic=0;
+        else if(Epic>Denominator-Mythic)Epic=Denominator-Mythic;
         if(outcome>=Denominator)throw new InvalidDataException("Wisdom draw exceeds its bound");
         if(outcome<Mythic)return 3;
         if(outcome<Mythic+Epic)return 2;
@@ -96,7 +119,8 @@ public static partial class LocalWisdomRules
         return doubleEpic&&outcome<Mythic+2*Epic+Product?(byte)2:(byte)0;
     }
     public static bool Same(LocalWisdomReward a,LocalWisdomReward b)=>a.Policy==b.Policy&&a.Hash==b.Hash&&a.Outcome==b.Outcome&&a.PillarRewards==b.PillarRewards
-        &&a.DoubleEpic==b.DoubleEpic&&a.Buff==b.Buff&&a.ExtraEpic==b.ExtraEpic&&a.EpicPercent==b.EpicPercent&&a.MythicPercent==b.MythicPercent&&a.Pool==b.Pool&&a.Reward==b.Reward&&a.NormalMaterials.SequenceEqual(b.NormalMaterials)&&a.AdventureMaterials.SequenceEqual(b.AdventureMaterials);
+        &&a.DoubleEpic==b.DoubleEpic&&a.Buff==b.Buff&&a.ExtraEpic==b.ExtraEpic&&a.EpicPercent==b.EpicPercent&&a.MythicPercent==b.MythicPercent&&a.EpicRateMultiplier==b.EpicRateMultiplier
+        &&(a.WisdomRates is null?b.WisdomRates is null:a.WisdomRates.SequenceEqual(b.WisdomRates??[]))&&a.Pool==b.Pool&&a.Reward==b.Reward&&a.NormalMaterials.SequenceEqual(b.NormalMaterials)&&a.AdventureMaterials.SequenceEqual(b.AdventureMaterials);
     public static ushort RequireClear(LocalAccountSnapshot account,LocalAssetsSnapshot assets,LocalDungeonState run)
     {
         if(!run.Current(account)||run.Definition?.Id!=Dungeon||run.Phase!=LocalDungeonPhase.Ready||!run.DungeonCleared||run.Death is not null
@@ -136,8 +160,9 @@ public static partial class LocalWisdomRules
     }
     public static void Validate(LocalWisdomReward reward)
     {
+        if(reward.WisdomRates is {} rates)LocalHotUpdateRules.NormalizeWisdomRates(rates);
         if(reward.Policy!=Policy||reward.Hash.Length!=64||!reward.Hash.All(Uri.IsHexDigit)||reward.Pool!=Pool(reward.Outcome,reward.DoubleEpic,reward.EpicPercent??100,reward.MythicPercent??100,
-                reward.Buff.Kind==LocalWisdomBuff.Mythic?reward.Buff.Value:0)
+                reward.Buff.Kind==LocalWisdomBuff.Mythic?reward.Buff.Value:0,reward.EpicRateMultiplier??1d,reward.WisdomRates)
             ||(reward.Pool==0)!=(reward.Reward is null))throw new InvalidDataException("Wisdom reward lacks its frozen probability source");
         if(reward.Reward is {} item)
         {

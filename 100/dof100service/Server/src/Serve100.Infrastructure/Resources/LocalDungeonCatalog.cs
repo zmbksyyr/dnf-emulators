@@ -222,7 +222,8 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
         if(id==LocalWisdomRules.Dungeon&&gate==LocalWisdomRules.Gate)
         {
             if(!WisdomAllowed(character)||challengeStage!=0||difficulty>1||Current().Wisdom.IsEmpty||wisdomEquipment is null)return null;
-            var reward=wisdomEquipment.Plan(seed,doubleEpic,buff,LocalPlayPolicy.Current.Epic,LocalPlayPolicy.Current.Mythic);LocalWisdomRules.Validate(reward);
+            var reward=wisdomEquipment.Plan(seed,doubleEpic,buff,LocalPlayPolicy.Current.Epic,LocalPlayPolicy.Current.Mythic,
+                LocalHotUpdateOverrides.EpicMultiplier(character.Id),LocalHotUpdateOverrides.WisdomRatesFor(character.Id));LocalWisdomRules.Validate(reward);
             var variants=Current().Wisdom.Where(row=>row.Rooms.SelectMany(room=>room.Monsters)
                 .Any(monster=>monster.HellPhase==3&&monster.Code==(reward.Pool==3?109010633U:109010632U))).ToArray();
             return variants[seed%(uint)variants.Length] with {Difficulty=difficulty,WisdomReward=reward};

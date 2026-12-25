@@ -256,6 +256,8 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
         web.MapGet("/api/resource-progress",()=>JsonResult(new {state="idle",stage="",completed=0,total=0}));
         web.MapPost("/api/resource-progress/retry",()=>Error("完整的客户端资源索引请在 GM 完整版中重建。",501,true));
         MapOperations(web);
+        MapHotUpdate(web);
+        MapItemQuery(web);
         web.MapMethods("/api/{**rest}",["GET","POST"],(HttpContext context,CancellationToken token)=>DispatchNative(context,token));
     }
 

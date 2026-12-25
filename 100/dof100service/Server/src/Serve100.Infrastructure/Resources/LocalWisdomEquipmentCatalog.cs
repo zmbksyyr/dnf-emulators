@@ -77,7 +77,11 @@ public sealed class LocalWisdomEquipmentCatalog(PvfResourceProvider resources,Lo
     public LocalWisdomReward Plan(uint seed,bool doubleEpic,LocalWisdomBuff buff)=>Plan(seed,null,doubleEpic,buff);
     public LocalWisdomReward Plan(uint seed,bool doubleEpic,LocalWisdomBuff buff,int epicPercent,int mythicPercent)
         =>Plan(seed,null,doubleEpic,buff,epicPercent,mythicPercent);
-    internal LocalWisdomReward Plan(uint seed,Func<uint,uint>? random,bool doubleEpic=false,LocalWisdomBuff buff=default,int epicPercent=100,int mythicPercent=100)
+    public LocalWisdomReward Plan(uint seed,bool doubleEpic,LocalWisdomBuff buff,int epicPercent,int mythicPercent,double epicMultiplier)
+        =>Plan(seed,null,doubleEpic,buff,epicPercent,mythicPercent,epicMultiplier);
+    public LocalWisdomReward Plan(uint seed,bool doubleEpic,LocalWisdomBuff buff,int epicPercent,int mythicPercent,double epicMultiplier,double[]? wisdomRates)
+        =>Plan(seed,null,doubleEpic,buff,epicPercent,mythicPercent,epicMultiplier,wisdomRates);
+    internal LocalWisdomReward Plan(uint seed,Func<uint,uint>? random,bool doubleEpic=false,LocalWisdomBuff buff=default,int epicPercent=100,int mythicPercent=100,double epicMultiplier=1,double[]? wisdomRates=null)
     {
         uint sequence=0;
         uint Next(uint bound)
@@ -94,7 +98,7 @@ public sealed class LocalWisdomEquipmentCatalog(PvfResourceProvider resources,Lo
             throw new InvalidDataException("Wisdom rejection draw exceeded its budget");
         }
         uint outcome=Next(LocalWisdomRules.Denominator);byte selected=LocalWisdomRules.Pool(outcome,doubleEpic,epicPercent,mythicPercent,
-            buff.Kind==LocalWisdomBuff.Mythic?buff.Value:0);
+            buff.Kind==LocalWisdomBuff.Mythic?buff.Value:0,epicMultiplier,wisdomRates);
         LocalDungeonDropReward? reward=null;
         if(selected is 2 or 3)reward=Equipment(selected,selected==2?buff:default);
         LocalDungeonDropReward? Equipment(byte pool,LocalWisdomBuff limit)
@@ -134,7 +138,8 @@ public sealed class LocalWisdomEquipmentCatalog(PvfResourceProvider resources,Lo
         var plan=new LocalWisdomReward(LocalWisdomRules.Policy,Hash,outcome,selected,reward)
             {PillarRewards=true,NormalMaterials=Materials(false),AdventureMaterials=Materials(true),DoubleEpic=doubleEpic,EpicSet=buff.Kind==LocalWisdomBuff.EpicSet?buff.Value:0,
                 BuffKind=buff.Kind==LocalWisdomBuff.EpicSet?(byte)0:buff.Kind,BuffValue=buff.Kind==LocalWisdomBuff.EpicSet?0:buff.Value,ExtraEpic=extraEpic,
-                EpicPercent=epicPercent==100?null:epicPercent,MythicPercent=mythicPercent==100?null:mythicPercent};
+                EpicPercent=epicPercent==100?null:epicPercent,MythicPercent=mythicPercent==100?null:mythicPercent,
+                EpicRateMultiplier=epicMultiplier==1?null:epicMultiplier,WisdomRates=wisdomRates};
         LocalWisdomRules.Validate(plan);return plan;
     }
     private static string Sha(string value)=>Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
