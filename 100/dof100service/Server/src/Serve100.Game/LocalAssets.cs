@@ -238,6 +238,12 @@ public static partial class LocalAssetsRules
     public const ushort FirstBagSlot=9,LastBagSlot=64,WeaponSlot=12;
     public static bool CanProject(LocalAccountSnapshot account)=>account.Selected is not null
         && account.Phase is LocalEntryPhase.TownLoading or LocalEntryPhase.TownReady;
+    // 决斗大厅的账号停在 Selected，不经过城镇就绪。AI 房和练习房内不开放。
+    internal static bool InDuelLobby(LocalAccountSnapshot account,SessionSnapshot snapshot)=>
+        account is {Phase:LocalEntryPhase.Selected,Selected:{Level:>=50,Gameplay.Initialized:true}}
+        &&snapshot.Get<LocalChannelState>() is {Kind:LocalChannelKind.FreeDuel or LocalChannelKind.RankedDuel,Ready:true,Position.Town:10}
+        &&snapshot.Get<LocalDungeonState>() is not {Phase:not LocalDungeonPhase.Idle}
+        &&snapshot.Get<LocalTownRecovery>()?.Current(account)!=true&&snapshot.Get<LocalArcadeState>() is not {Closed:false};
     public static bool CanMove(LocalAccountSnapshot account,LocalDungeonState? run,LocalTownRecovery? recovery=null)=>!(recovery is {SelectorOnly:false} pending && pending.Current(account)) && account.Selected is not null
         && account.Phase==LocalEntryPhase.TownReady
         && (run is null || !run.Current(account) || run.Phase is LocalDungeonPhase.Idle or LocalDungeonPhase.Selecting);
@@ -315,7 +321,7 @@ public static partial class LocalAssetsRules
     public static LocalAccountSnapshot ProposedAccount(LocalAccountSnapshot account,LocalAssetsSnapshot before,LocalAssetsSnapshot next)
     {
         Validate(before,account);
-        if(account.Phase!=LocalEntryPhase.TownReady || !next.Current(account with {Selected=account.Selected! with {Revision=next.Revision}})
+        if(account.Phase is not (LocalEntryPhase.TownReady or LocalEntryPhase.Selected) || !next.Current(account with {Selected=account.Selected! with {Revision=next.Revision}})
             || next.Weapons.IsDefault || next.Revision!=checked(before.Revision+1) || before.Weapons.Length!=next.Weapons.Length
             || !before.Weapons.All(row=>next.Weapons.Any(other=>row.Weapon==other.Weapon
                 && row.Raw119.AsSpan().SequenceEqual(other.Raw119.AsSpan()))))
@@ -363,12 +369,13 @@ public sealed class LocalAssetsExecutor(ILocalAssetsStore store,ICommandExecutor
         var previous=context.Snapshot.Get<LocalAssetsSnapshot>();
         CommandEffect Result(LocalAssetsStatus status,string? reason=null)=>new("LocalAssets",new LocalAssetsOutcome(status,account,previous,Reason:reason));
         if(!LocalEntryRules.Owns(account,context.SessionId))return Result(LocalAssetsStatus.LeaseLost);
-        if(!LocalAssetsRules.CanProject(account))return Result(LocalAssetsStatus.Rejected,"Selected character is not loaded");
+        bool duelLobby=command is (LocalAssetsMoveCommand or LocalInventorySortCommand)&&LocalAssetsRules.InDuelLobby(account,context.Snapshot);
+        if(!duelLobby&&!LocalAssetsRules.CanProject(account))return Result(LocalAssetsStatus.Rejected,"Selected character is not loaded");
         try
         {
             var before=await store.ReadAssetsAsync(account,token);token.ThrowIfCancellationRequested();
             LocalAssetsRules.Validate(before,account);
-            if(account.Phase==LocalEntryPhase.TownReady && previous is not null && previous.Current(account) && LocalItemRules.SameAssets(previous,before))
+            if((duelLobby||account.Phase==LocalEntryPhase.TownReady) && previous is not null && previous.Current(account) && LocalItemRules.SameAssets(previous,before))
                 before=before with {LastMove=previous.LastMove};
             if(command is LocalAssetsReadCommand)
                 return new("LocalAssets",new LocalAssetsOutcome(LocalAssetsStatus.Projected,account,before,Apply:true));
@@ -399,7 +406,7 @@ public sealed class LocalAssetsExecutor(ILocalAssetsStore store,ICommandExecutor
             }
             if(command is LocalInventorySortCommand sort)
             {
-                if(!LocalAssetsRules.CanMove(account,context.Snapshot.Get<LocalDungeonState>(),context.Snapshot.Get<LocalTownRecovery>()))
+                if(!duelLobby&&!LocalAssetsRules.CanMove(account,context.Snapshot.Get<LocalDungeonState>(),context.Snapshot.Get<LocalTownRecovery>()))
                     return Result(LocalAssetsStatus.Rejected,"Inventory sorting requires a ready town");
                 if(sort.List is 1 or 7)
                 {
@@ -429,7 +436,7 @@ public sealed class LocalAssetsExecutor(ILocalAssetsStore store,ICommandExecutor
                 catch{protectionWrite.Dispose();throw;}
             }
             var request=((LocalAssetsMoveCommand)command).Move;
-            if(!LocalAssetsRules.CanMoveEquipment(account,context.Snapshot.Get<LocalDungeonState>(),request,context.Snapshot.Get<LocalTownRecovery>()))
+            if(!duelLobby&&!LocalAssetsRules.CanMoveEquipment(account,context.Snapshot.Get<LocalDungeonState>(),request,context.Snapshot.Get<LocalTownRecovery>()))
                 return Result(LocalAssetsStatus.Rejected,"Moves require a ready town or equipment exchange in a loaded dungeon room");
             // This module's bounded immediate retransmission policy: same sequence,
             // exact body and unchanged post-commit revision only. New sequences are new moves.

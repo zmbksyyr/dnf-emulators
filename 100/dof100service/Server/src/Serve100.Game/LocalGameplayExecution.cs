@@ -133,9 +133,7 @@ public sealed class LocalSkillsExecutor(ILocalAssetsStore store,ILocalSkillCatal
         var dungeon=context.Snapshot.Get<LocalDungeonState>();var recovery=context.Snapshot.Get<LocalTownRecovery>();
         // Duel lobbies deliberately retain Selected, so the general town asset
         // gate cannot authorize skills here. Keep this exception local to skills.
-        bool duelLobby=CanEditInDuelLobby(account,context.Snapshot.Get<LocalChannelState>(),
-            dungeon,recovery,
-            context.Snapshot.Get<LocalArcadeState>());
+        bool duelLobby=LocalAssetsRules.InDuelLobby(account,context.Snapshot);
         // Rearranging learned shortcuts does not train/reset skills or move assets.
         // Keep the dungeon exception local to C28 and the current loaded run.
         bool canEdit=command is LocalSkillSlotCommand && !duel && dungeon is {Phase:LocalDungeonPhase.Loading or LocalDungeonPhase.Ready}
@@ -242,12 +240,6 @@ public sealed class LocalSkillsExecutor(ILocalAssetsStore store,ILocalSkillCatal
         account.Selected is {Gameplay.Initialized:true,Gameplay.Progression.Hp:>0}
         && dungeon is {Death:null,InCinematicLayer:false} && LocalRevivalRules.Active(account,dungeon)
         && recovery?.Current(account)!=true;
-    private static bool CanEditInDuelLobby(LocalAccountSnapshot account,LocalChannelState? channel,
-        LocalDungeonState? dungeon,LocalTownRecovery? recovery,LocalArcadeState? arcade)=>
-        account is {Phase:LocalEntryPhase.Selected,Selected:{Level:>=50,Gameplay.Initialized:true}}
-        &&channel is {Kind:LocalChannelKind.FreeDuel or LocalChannelKind.RankedDuel,Ready:true,Position.Town:10}
-        &&dungeon is not {Phase:not LocalDungeonPhase.Idle}
-        &&recovery?.Current(account)!=true&&arcade is not {Closed:false};
 }
 
 // A complete immutable outcome is read and validated before the session commits.

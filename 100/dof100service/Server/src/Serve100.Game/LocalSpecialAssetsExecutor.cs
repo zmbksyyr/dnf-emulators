@@ -23,7 +23,8 @@ public sealed class LocalSpecialAssetsExecutor(ILocalAssetsStore store,ICommandE
         var account=context.Snapshot.Get<LocalAccountSnapshot>()??LocalAccountSnapshot.Empty(context.SessionId);var published=context.Snapshot.Get<LocalAssetsSnapshot>();
         CommandEffect Failure(LocalSpecialAssetsStatus status,string? reason=null)=>new("LocalSpecialAssets",new LocalSpecialAssetsOutcome(status,account,published,Reason:reason));
         if(!LocalEntryRules.Owns(account,context.SessionId))return Failure(LocalSpecialAssetsStatus.LeaseLost);
-        if(!LocalAssetsRules.CanProject(account))return Failure(LocalSpecialAssetsStatus.Rejected,"Special assets require a loaded selected character");
+        bool duelLobby=command is LocalSpecialAssetsMoveCommand&&LocalAssetsRules.InDuelLobby(account,context.Snapshot);
+        if(!duelLobby&&!LocalAssetsRules.CanProject(account))return Failure(LocalSpecialAssetsStatus.Rejected,"Special assets require a loaded selected character");
         try
         {
             var before=await store.ReadAssetsAsync(account,token);token.ThrowIfCancellationRequested();LocalAssetsRules.Validate(before,account);
@@ -32,7 +33,7 @@ public sealed class LocalSpecialAssetsExecutor(ILocalAssetsStore store,ICommandE
             var request=((LocalSpecialAssetsMoveCommand)command).Move;
             var run=context.Snapshot.Get<LocalDungeonState>();
             var recovery=context.Snapshot.Get<LocalTownRecovery>();
-            if(!LocalAssetsRules.CanMove(account,run,recovery)
+            if(!duelLobby&&!LocalAssetsRules.CanMove(account,run,recovery)
                 && !(LocalSpecialMoveRules.HasWornEndpoint(request) && LocalAssetsRules.CanExchangeInDungeon(account,run,recovery)))
                 return Failure(LocalSpecialAssetsStatus.Rejected,"Special moves require a ready town or equipment exchange in a loaded dungeon room");
             if(context.Snapshot.Get<LocalSpecialMoveReplay>() is {} replay && replay.Request==request && replay.Revision==before.Revision && replay.AccountRevision==before.AccountRevision)

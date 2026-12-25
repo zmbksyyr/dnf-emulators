@@ -25,6 +25,38 @@ internal static class AssetCarryingTests
         yield return("Asset carrying legacy excess balances and bag weight remain readable and reducible",LegacyLimits);
         yield return("Asset capacity32 plus0/8/16/24 rejects new closed targets and retains historical closed sources",Capacity);
         yield return("Asset capacity actual SQLite writer refuses forged closed destination and closed stack growth",CapacityWriter);
+        yield return("Asset duel lobby equips and stores items but arcade rooms and unready lobbies still reject",DuelLobbyMoves);
+    }
+    private static async Task DuelLobbyMoves()
+    {
+        var f=await New("duel",new Policy{UnitWeight=1});
+        using(var write=await f.Store.PrepareSaveAsync(f.Account,f.Account with {Phase=LocalEntryPhase.Selected,Selected=f.Account.Selected},false,default))
+        {write.Commit();f.Account=write.Proposed;}
+        using(var db=new Microsoft.Data.Sqlite.SqliteConnection(new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder{DataSource=f.Path,Pooling=false}.ToString()))
+        {db.Open();using var sql=db.CreateCommand();sql.CommandText="UPDATE local_entry_characters SET level=50";sql.ExecuteNonQuery();}
+        f.Account=await f.Store.ReadLocalEntryAsync(f.Account.OwnerGuid,f.Account.Epoch,default);
+        f.Assets=await f.Store.ReadAssetsAsync(f.Account,default);
+        await f.Save(LocalAssetMutations.PlanGrant(f.Account,f.Assets,new LocalAssetGrant(Weapon with {WeaponQualification=LocalWeaponQualification.None},1,new(77,45))));
+        var weapon=LocalItemRules.All(f.Assets).Single(i=>i.Location==0&&i.Template.TemplateId==Weapon.TemplateId);
+        var lobby=new LocalChannelState(LocalChannelKind.FreeDuel,true,new(10,0,474,234,5));
+        async Task<LocalAssetsOutcome> Run(LocalAssetMove move,LocalChannelState channel,LocalArcadeState? arcade=null)
+        {
+            var modules=f.Context.Snapshot.Modules!.SetItem(typeof(LocalChannelState),channel);
+            if(arcade!=null)modules=modules.SetItem(typeof(LocalArcadeState),arcade);
+            var context=f.Context with {Snapshot=f.Context.Snapshot with {Modules=modules}};
+            return (LocalAssetsOutcome)f.Apply(await new LocalAssetsExecutor(f.Store,new FoundationExecutor()).ExecuteAsync(new LocalAssetsMoveCommand(move),context,default)).Outcome!;
+        }
+        var wear=Move(weapon,3,12,1);
+        Check.Equal(LocalAssetsStatus.Rejected,(await Run(wear,lobby with {Ready=false})).Result);
+        Check.Equal(LocalAssetsStatus.Rejected,(await Run(wear,lobby with {Kind=LocalChannelKind.Town})).Result);
+        Check.Equal(LocalAssetsStatus.Rejected,(await Run(wear,lobby,LocalArcadeState.Empty with {Closed=false})).Result);
+        var equipped=await Run(wear,lobby);
+        Check.True(equipped.Result==LocalAssetsStatus.Moved,equipped.Reason??"Duel lobby equip rejected");
+        Check.Equal(weapon.InstanceId,f.Assets.Equipped!.InstanceId);Check.Equal(LocalEntryPhase.Selected,f.Account.Phase);
+        Check.Equal(weapon.InstanceId,(await f.Store.ReadAssetsAsync(f.Account,default)).Equipped!.InstanceId);
+        weapon=LocalItemRules.All(f.Assets).Single(i=>i.InstanceId==weapon.InstanceId);
+        Check.Equal(LocalAssetsStatus.Moved,(await Run(Move(weapon,2,0,1),lobby with {Kind=LocalChannelKind.RankedDuel})).Result);
+        Check.True(LocalItemRules.All(f.Assets).Single(i=>i.InstanceId==weapon.InstanceId) is {Location:2,Slot:0});
     }
     private sealed class Fixture
     {
