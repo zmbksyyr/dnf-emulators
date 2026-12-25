@@ -315,6 +315,7 @@ internal static class Client110GameplayRoutes
                 prepareItems: pvf110 is null ? null : ids => _ = pvf110.Prepare(ids),
                 extraOpenEventIds: festival110?.GetActiveEventIds(),
                 parties: parties110,
+                partyDungeons: services.GetService<LocalPartyDungeonCoordinator>(),
                 preBakalStartCountdownMs: 6000,
                 battlePass: battlePass110,
                 onContentCleared: onGrowthContentCleared110, dumplings: restaurantStore),

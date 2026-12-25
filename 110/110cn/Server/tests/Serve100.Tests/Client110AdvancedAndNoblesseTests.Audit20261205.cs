@@ -87,7 +87,7 @@ public static partial class Client110AdvancedAndNoblesseTests
         await using var session = new GameSession(64, new Audit20261205Executor(deliveredMailKeys));
         var hero = WithFame(MakeTestCharacter(110, 168, 5, charId: 1001), 60000);
         var lowFameHero = WithFame(MakeTestCharacter(110, 168, 5, charId: 1001), 10000);
-        var acc = new LocalAccountSnapshot("adv-audit-acc", session.Id, 1, LocalEntryPhase.TownReady, [hero], hero);
+        var acc = new LocalAccountSnapshot("cloud:9001001", session.Id, 1, LocalEntryPhase.TownReady, [hero], hero);
         var assets = new LocalAssetsSnapshot(session.Id, 1, 1001, 1, []);
         await session.SubmitAsync(new SeedStateCommand(
             acc,

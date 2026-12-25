@@ -27,6 +27,10 @@ public interface IPreparedLocalPartyDungeonWrite : IDisposable
 }
 public interface ILocalPartyDungeonStore
 {
+    ValueTask<IPreparedLocalPartyDungeonWrite> PreparePartyEndgameEntryAsync(Client110PartyEndgameAdmission admission,
+        ImmutableArray<LocalPartyDungeonMemberCommit> members,CancellationToken token)
+        =>throw new InvalidDataException("Advanced party admission transaction is unavailable");
+
     ValueTask<IPreparedLocalPartyDungeonWrite> PreparePartyDungeonEntryAsync(LocalPartyRoster roster,LocalDungeonEnterCommand command,
         ImmutableArray<LocalGuildPartyDungeonMemberCommit> members,CancellationToken token)
     {
