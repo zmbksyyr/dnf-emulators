@@ -64,6 +64,7 @@ public static class LocalAvatarDisassemblyRules
         if(rewards.Count is 0 or >255)throw new InvalidDataException("Invalid avatar disassembly result count");
         var changed=c with {Gameplay=c.Gameplay with {SpecialAssets=c.Gameplay.SpecialAssets with
             {Items=c.Gameplay.SpecialAssets.Items.Where(x=>x.InstanceId!=target.InstanceId).ToImmutableArray()}}};
+        changed=LocalTitleItemEvents.AvatarDisassembled(changed);
         var grants=rewards.OrderBy(x=>x.Key).Select(x=>LocalGiftBoxRules.Grant(d.Nodes[x.Key].Leaf!,x.Value,DateTimeOffset.FromUnixTimeSeconds(time))).ToImmutableArray();
         var assets=LocalAssetsRules.PlanChange(account,before,[],grants,new(),nextCharacter:changed);
         return new(request,time,seed,changed,assets,catalog);

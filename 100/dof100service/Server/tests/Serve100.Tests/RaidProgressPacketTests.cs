@@ -11,11 +11,34 @@ internal static class RaidProgressPacketTests
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
         yield return("Ozma guide progress opens Terror then Throne with a shared clock and ends without fabricated cards",Phases);
+        yield return("Ozma guide 0325 and 0424 type 0 opens only the alternate fork and joins Terror",Alternate);
         yield return("Ozma guide progress restarts the tower timer and rejects unavailable routes",Auxiliary);
         yield return("Ozma guide C1898 and N2066 match CH78 reports and keep current sanity across board updates",Sanity);
     }
 
     private static LocalOzmaProgress Progress(byte phase,params uint[] ids)=>new(phase,ids.ToImmutableHashSet());
+    private static Task Alternate()
+    {
+        const uint entrance=400001553;
+        var route=new Serve100.Game.LocalOzmaRun{Alternate=true};
+        Check.True(route.Available(0).SequenceEqual(new[]{entrance}));
+        Check.True(route.Available(3483).SequenceEqual(new[]{Tower,entrance}));
+        var initial=LocalOzmaProgress.Initial with {Alternate=true};
+        var opening=Notices(initial,0,changed:true);
+        Symbols(opening.Single(r=>r.Opcode==570).Body,(107,1));
+        var entering=Notices(initial,3483,entrance);
+        Check.Bytes([1,..BitConverter.GetBytes(entrance),1,1,0xdf,2],entering[0].Body);
+        Check.Bytes(Convert.FromHexString("001051E3F5050252E3F5050253E3F5050254E3F5050256E3F5050257E3F5050258E3F5050259E3F50502"
+            +"5BE3F505025CE3F505005DE3F505005EE3F505000F8AD71702108AD71702118AD71700128AD71700118AD717"),
+            entering.Single(r=>r.Opcode==572).Body);
+        Check.Throws<ProtocolException>(()=>Notices(initial,30,Fork));
+        Check.Throws<ProtocolException>(()=>Notices(Progress(0,Fork) with {Alternate=true},30));
+        var cleared=Progress(0,entrance) with {Alternate=true};
+        Symbols(Notices(cleared,50,changed:true).Single(r=>r.Opcode==570).Body,(53,1),(107,1));
+        Check.True((route with {Cleared=[entrance]}).Available(50).SequenceEqual(new[]{Terror}));
+        Check.True((route with {Cleared=[entrance,Terror]}).Available(90).SequenceEqual(new[]{Throne}));
+        return Task.CompletedTask;
+    }
     private static Task Sanity()
     {
         foreach(var (request,notice) in new[]{

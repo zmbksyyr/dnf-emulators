@@ -45,8 +45,12 @@ internal static class OzmaGuideProgressTests
         Guid previous=Guid.Empty;
         ushort sequence=100;
         await Navigate(new LocalDungeonSelectCommand(400001555),LocalDungeonStatus.Rejected);
-        await Clear(400001551,[(0,0),(1,0),(1,1),(2,1),(2,0),(3,0),(4,0)]);
-        await Navigate(new LocalDungeonSelectCommand(400001551),LocalDungeonStatus.Rejected);
+        uint entrance=Raid().Guide.Entrance;
+        await Navigate(new LocalDungeonSelectCommand(entrance==400001553?400001551u:400001553u),LocalDungeonStatus.Rejected);
+        if(entrance==400001553)
+            await Clear(entrance,[(0,0),(1,0),(1,1),(2,1),(2,0),(3,0),(4,0),(5,0)]);
+        else await Clear(entrance,[(0,0),(1,0),(1,1),(2,1),(2,0),(3,0),(4,0)]);
+        await Navigate(new LocalDungeonSelectCommand(entrance),LocalDungeonStatus.Rejected);
         await Navigate(new LocalDungeonSelectCommand(400001555),LocalDungeonStatus.Rejected);
         await Clear(400001552,[(3,0),(3,1),(2,1),(1,1),(0,1)]);
         await Navigate(new LocalDungeonSelectCommand(400001552),LocalDungeonStatus.Rejected);
@@ -104,10 +108,10 @@ internal static class OzmaGuideProgressTests
             if(terminal is null||!Run().DungeonCleared)throw new InvalidOperationException($"Missing clear for {dungeon}");
             Check.True(cleared.Add(dungeon)&&Raid().Guide.Cleared.SetEquals(cleared));
             Check.Equal(dungeon==400001555,Raid().Guide.Finished);
-            Check.Equal(dungeon==400001551?(byte)0:(byte)1,Raid().Guide.Phase);
+            Check.Equal(dungeon==entrance?(byte)0:(byte)1,Raid().Guide.Phase);
             Check.Equal(runId,Raid().Guide.LastRun);
             long mailId=terminal.OzmaMailId;
-            if(dungeon==400001551)Check.Equal(0L,mailId);
+            if(dungeon==entrance)Check.Equal(0L,mailId);
             else Check.True(mailId>0&&mailIds.Add(mailId));
             var replay=await owner.SubmitAsync(new LocalGmKillActorCommand(runId,terminal.Actor));
             Check.True(replay.Outcome is LocalGmOutcome {Result:LocalGmStatus.Rejected});

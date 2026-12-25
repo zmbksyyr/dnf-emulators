@@ -38,9 +38,10 @@ public static class LocalEntryQuotas
         var p=LocalOculusEntryRules.Periods(now);long day=LocalProgressionRules.DayKey(now);
         int Count(string prefix)=>assets.Receipts.Keys.Count(k=>k.StartsWith(prefix,StringComparison.Ordinal));
         var rows=ImmutableArray.CreateBuilder<LocalEntryQuota>();
+        var raidWeek=LocalRaid.WeeklyReceiptPeriod(now);
         foreach(var raid in Raids)
-            rows.Add(new("raid:"+raid.Id,"raid",raid.Name,Cycle,Count($"{raid.Prefix}day:{p.Day}"),1,
-                Enumerable.Range(1,2).Count(n=>assets.Receipts.ContainsKey($"{raid.Prefix}week:{p.Week}:{n}")),2,ProtectedNote:"按通关计次；重置后可再次通关并领取奖励。"));
+            rows.Add(new("raid:"+raid.Id,"raid",raid.Name,"日 06:00 / 周六 06:00",Count($"{raid.Prefix}day:{p.Day}"),1,
+                Enumerable.Range(1,2).Count(n=>assets.Receipts.ContainsKey($"{raid.Prefix}week:{raidWeek}:{n}")),2,ProtectedNote:"按通关计次；重置后可再次通关并领取奖励。"));
         var war=LocalEvildomWarAdmission.Used(assets,p);
         var hope=LocalHopeAdmission.Used(assets,p);
         rows.Add(new("weekly:hope","weekly","代号：希望",Cycle,hope.Daily,LocalOperationHope.DailyLimit,hope.Weekly,LocalOperationHope.WeeklyLimit));
@@ -82,7 +83,7 @@ public static class LocalEntryQuotas
             if(key.StartsWith("raid:",StringComparison.Ordinal))
             {
                 string prefix=Raids.Single(row=>row.Id==id).Prefix;
-                Remove($"{prefix}day:{p.Day}",$"{prefix}week:{p.Week}:");
+                Remove($"{prefix}day:{p.Day}",$"{prefix}week:{LocalRaid.WeeklyReceiptPeriod(now)}:");
             }
             else if(key.StartsWith("daily:",StringComparison.Ordinal))Remove($"dungeon-special:{id}:{day}:",$"dungeon-special-credit:{id}:{day}:");
             else if(id=="rift")Remove($"rift-entry:v1:{Rift}:{day}:");

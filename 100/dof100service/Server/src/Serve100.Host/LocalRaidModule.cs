@@ -49,10 +49,21 @@ public static partial class LocalRaidModule
             catch(ProtocolException)
             {
                 if(packet.Opcode is SearchOpcode or SanityReportOpcode)return new("LocalRaidMalformed");
-                await Ack(Rejected());
+                await Ack(packet.Opcode==QueryOpcode?Rejected(2):Rejected());
                 return new("LocalRaidMalformed");
             }
-            if(command.Action==LocalRaidAction.Create)command=command with {AllocateNumber=Next};
+            if(command.Action==LocalRaidAction.Create)
+            {
+                if(context.Session.Snapshot.Get<LocalRaidState>() is {Key:>0} current
+                    &&(current.Timer!=null||current.Options!=command.Options))
+                {
+                    await Ack(Rejected(41));
+                    return new("LocalRaidRejected");
+                }
+                command=command with {AllocateNumber=Next};
+            }
+            if(command.Action==LocalRaidAction.Start&&await TryStartSirocoPhaseAsync(context,packet.Sequence,token))
+                return new("LocalRaidSirocoPhaseTwo");
             var result=await context.Session.SubmitAsync(command,token);
             if(result.Outcome is not LocalRaidOutcome outcome)throw new ProtocolException("Missing raid outcome");
             var c=outcome.Leader;
@@ -77,13 +88,23 @@ public static partial class LocalRaidModule
                     await Area();break;
                 case "Inspected":await Ack(Inspection(outcome.Key,Leader()));break;
                 case "Queried":
-                    foreach(var row in QueryNotifications(c?.Id,outcome.GuideReady,outcome.TicketCount))await Notice(row.Opcode,row.Body);
+                    // 只回显已经开战的引导角色；尚在倒计时和普通模式不能新增绑定。
+                    byte[]? binding=null;
+                    if(c!=null&&context.Session.Snapshot.Get<LocalRaidState>() is {Timer.Running:true} raid
+                        &&raid.Key==outcome.Key&&raid is {ValidSiroco:true,Siroco.Single:true} or {ValidOzma:true,Guide.Normal:false})
+                        binding=CurrentGuideBinding(raid.ValidSiroco,c.Name);
+                    foreach(var row in QueryNotifications(c?.Id,outcome.GuideReady,outcome.TicketCount,binding))await Notice(row.Opcode,row.Body);
                     await Ack(QueryAccepted());break;
                 case "Left":
                     await Ack(Left());
                     await Notice(RosterOpcode,Removed(outcome.Key));
                     await Notice(StateOpcode,ClearedState());
                     await Area();break;
+                case "Resumed":
+                    await Ack(StartAccepted());
+                    await Notice(RosterOpcode,RosterBytes(context,outcome.Next!,true));
+                    await BoardAsync(context,packet.Sequence,token,resuming:true);
+                    break;
                 case "Starting":
                     await Ack(StartAccepted());
                     await Notice(581,StartNotice());

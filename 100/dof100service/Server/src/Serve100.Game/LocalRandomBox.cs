@@ -33,7 +33,8 @@ public static class LocalRandomBoxRules
         var grant=LocalGiftBoxRules.Grant(definition.Reward,request.Count,now);
         var debits=ImmutableArray.Create(new LocalAssetDebit(source.InstanceId,request.Count,source),new LocalAssetDebit(key.InstanceId,request.Count,key));
         var next=LocalAssetMutations.PlanChange(account,before,debits,[grant],new());
-        return new(account.Selected!,next,[new(definition.Reward.TemplateId,request.Count,definition.Reward)]){Debits=debits};
+        return new(LocalTitleItemEvents.Used(account.Selected!,request.SourceTemplateId,request.Count),next,
+            [new(definition.Reward.TemplateId,request.Count,definition.Reward)]){Debits=debits};
 
         LocalItemAsset Require(ushort slot,LocalItemTemplate template)
         {

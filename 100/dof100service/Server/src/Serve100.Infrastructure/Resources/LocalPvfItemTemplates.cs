@@ -32,7 +32,7 @@ public sealed partial class LocalPvfItemTemplates : ILocalItemTemplates, ILocalM
     public LocalPvfItemTemplates(PvfResourceProvider resources)
     {
         _resources=new(resources);_magicSeal=new(_resources);Teleports=new(resources);Talismans=new(resources);ExpertJobs=new(resources);
-        _potions=new(_resources);
+        _potions=new(_resources,resources);
     }
     private sealed record PreparedOrdinaryTemplate(LocalItemTemplate? Template);
     private readonly object _templateGate=new();

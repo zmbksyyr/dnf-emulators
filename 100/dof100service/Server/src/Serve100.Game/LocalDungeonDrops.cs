@@ -344,7 +344,7 @@ public static class LocalDungeonDropRules
 
 /// <summary>Consumes a committed ground qualification once through the same owner and actual asset transaction.</summary>
 public sealed class LocalDungeonPickupExecutor(ILocalAssetsStore store,ICommandExecutor inner,TimeProvider? time=null,
-    ILocalTalismanCatalog? talismans=null) : ICommandExecutor
+    ILocalTalismanCatalog? talismans=null,Func<uint,bool>? isWhite=null) : ICommandExecutor
 {
     private readonly TimeProvider _time=time??TimeProvider.System;
     public async ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
@@ -444,7 +444,8 @@ public sealed class LocalDungeonPickupExecutor(ILocalAssetsStore store,ICommandE
             var next=LocalAssetMutations.PlanChange(account,assets,[],grants,new(Gold:drop.Reward.Gold),preferQuickSlots:false);
             ushort slot=grants.IsEmpty?(ushort)0:LocalAssetMutations.Granted(assets,next)[0].Slot;
             ImmutableArray<LocalSpecialAsset> special=default;
-            var nextCharacter=character;
+            // 只有新拾取的地面奖励进这里，既有收据的重试在上面已返回。
+            var nextCharacter=rune is null?LocalTitleQuestRules.Pickup(character,drop.Reward,run.PartyMemberCount,isWhite):character;
             if(drop.Reward.Artifact is {} artifact)
             {
                 var gift=LocalGiftSpecialRewards.Artifact(artifact,_time.GetUtcNow(),drop.Reward.QualitySeed);

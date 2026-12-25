@@ -15,7 +15,7 @@ public static class NativeFinishedModule
 {
     private sealed class Flags
     {
-        public bool Bootstrap,RosterSent,MiningSent;
+        public bool Bootstrap,RosterSent,MiningSent,TitlesSent;
         public int Selections;
         public readonly List<byte[]> Deferred=new();
         public readonly List<Func<CancellationToken,Task>> Actions=new();
@@ -73,7 +73,7 @@ public static class NativeFinishedModule
         [new(13,"0218000000000000"),..NativeFinishedTemplates.AfterSelect];
 
     public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> routes,
-        Func<LocalBattlePassDefinition?>? battlePass=null,LocalBattlePassSchedule? schedule=null,ILocalMiningStore? mining=null)
+        Func<LocalBattlePassDefinition?>? battlePass=null,LocalBattlePassSchedule? schedule=null,ILocalMiningStore? mining=null,LocalTitleQuestModule? titles=null)
     {
         if(!NativeGameCodec.Enabled){foreach(var route in routes)yield return route;yield break;}
         var registered=new HashSet<RouteKey>();
@@ -83,7 +83,7 @@ public static class NativeFinishedModule
             if(route.Key is not {Transport:TransportKind.Game,Direction:PacketDirection.ClientToServer,Class:1})
             {yield return route;continue;}
             IFrameHandler handler=route.Key.Opcode is 4 or 8 or 36 or 63 or 120 or 143
-                ?new PushAfter(route.Value,battlePass,schedule,mining):route.Value;
+                ?new PushAfter(route.Value,battlePass,schedule,mining,titles):route.Value;
             if(RosterReplies.ContainsKey(route.Key.Opcode))handler=new BeforeSelection(handler);
             yield return new(route.Key,handler);
         }
@@ -212,6 +212,8 @@ public static class NativeFinishedModule
                 =>LocalWeaponSkinPackets.Owned(skins.Owned),
             1546 when push.Hex.StartsWith("04",StringComparison.Ordinal)&&account?.Selected?.Gameplay.WeaponSkins is {Selected:>0} skin
                 =>LocalWeaponSkinPackets.Selected(skin.Selected),
+            LocalTitleQuestPackets.List when account?.Selected?.Gameplay.TitleQuestRemaining is {} remaining
+                =>LocalTitleQuestPackets.Progress(id=>remaining.TryGetValue(id,out var value)?value:null),
             LocalEpicWishPackets.ListOpcode=>LocalEpicWishModule.List(account?.Selected),
             1330 when account?.Selected is {Gameplay.Tutorial:{Completed:false}} opening=>LocalRaidPackets.GuideStatus(opening.Id),
             // 角色列表和选角共用此模板。尚无回归资格判定，不把样本中的回归活动推给所有账号。
@@ -234,9 +236,11 @@ public static class NativeFinishedModule
     private static readonly NativeFinishedTemplates.Push[] AfterOpening=[
         ..NativeFinishedTemplates.AfterBootstrap.Where(p=>p.Opcode is 183 or 1896),
         NativeFinishedTemplates.AfterSelect.Single(p=>p.Opcode==108)];
+    private static readonly NativeFinishedTemplates.Push[] TitleSnapshot=
+        NativeFinishedTemplates.AfterBootstrap.Where(p=>p.Opcode is LocalTitleQuestPackets.Category or LocalTitleQuestPackets.List).ToArray();
     private static readonly NativeFinishedTemplates.Push[] MiningSnapshot=
         [NativeFinishedTemplates.AfterBootstrap.Single(p=>p.Opcode==1981)];
-    private sealed class PushAfter(IFrameHandler inner,Func<LocalBattlePassDefinition?>? battlePass,LocalBattlePassSchedule? schedule,ILocalMiningStore? mining) : IFrameHandler
+    private sealed class PushAfter(IFrameHandler inner,Func<LocalBattlePassDefinition?>? battlePass,LocalBattlePassSchedule? schedule,ILocalMiningStore? mining,LocalTitleQuestModule? titles) : IFrameHandler
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
@@ -258,7 +262,7 @@ public static class NativeFinishedModule
             if(selected)
             {
                 var flags=Sessions.GetOrCreateValue(context.Session);
-                lock(flags){flags.Bootstrap=false;flags.MiningSent=false;flags.Selections++;}
+                lock(flags){flags.Bootstrap=false;flags.MiningSent=false;flags.TitlesSent=false;flags.Selections++;}
             }
             if(result.Outcome=="LocalEntryTownLoading"&&OpeningTown(packet,context))
             {
@@ -268,17 +272,23 @@ public static class NativeFinishedModule
             }
             await FlushDeferred(context,token);
             // A same-connection reselect can go from C120 TownReady straight to
-            // C35/C1873, skipping the C143 that normally carries N1981.
-            if(mining!=null&&packet.Opcode==120&&result.Outcome=="LocalEntryTownReady"
+            // C35/C1873, skipping the C143 that normally carries N1981 and the title book.
+            if((mining!=null||titles!=null)&&packet.Opcode==120&&result.Outcome=="LocalEntryTownReady"
                 &&InTown(context.Session)&&context.ChannelId>0
                 &&context.ChannelId is not (LocalChannelCatalog.FreeDuelId or LocalChannelCatalog.RankedDuelId)
                 &&context.Session.Snapshot.Get<LocalAccountSnapshot>() is {Selected:not null,Phase:LocalEntryPhase.TownReady} owner
                 &&LocalEntryRules.Owns(owner,context.Session.Id))
             {
                 var flags=Sessions.GetOrCreateValue(context.Session);
-                bool reselected;
-                lock(flags)reselected=flags.Selections>1&&!flags.MiningSent&&!flags.Bootstrap;
-                if(reselected)await SendPushes(MiningSnapshot,"reselect",packet,context,token);
+                bool sendTitles,sendMining;
+                lock(flags)
+                {
+                    bool reselected=flags.Selections>1&&!flags.Bootstrap;
+                    sendTitles=reselected&&titles!=null&&!flags.TitlesSent;
+                    sendMining=reselected&&mining!=null&&!flags.MiningSent;
+                }
+                if(sendTitles)await SendPushes(TitleSnapshot,"reselect",packet,context,token);
+                if(sendMining)await SendPushes(MiningSnapshot,"reselect",packet,context,token);
             }
             NativeFinishedTemplates.Push[]? pushes=packet.Opcode switch
             {
@@ -321,8 +331,11 @@ public static class NativeFinishedModule
                 pushes=LocalPeriodConnectionModule.WithBootstrapStatus(pushes,context.Session.Snapshot.Get<LocalAccountSnapshot>());
             if(attendance)
                 pushes=LocalDailyAttendanceModule.WithBootstrapStatus(pushes,context.Session.Snapshot.Get<LocalAssetsSnapshot>(),true);
+            var titleFlags=titles!=null?Sessions.GetOrCreateValue(context.Session):null;
             foreach(var push in pushes)
             {
+                if(titleFlags is not null&&push.Opcode is LocalTitleQuestPackets.Category or LocalTitleQuestPackets.List)
+                    lock(titleFlags){if(titleFlags.TitlesSent)continue;}
                 // N1811 回归签到只发给活动期内的账号（没有回归资格的账号成品服也不发）。
                 if(push.Opcode==1811)
                 {
@@ -347,6 +360,10 @@ public static class NativeFinishedModule
                 }
                 var body=push.Opcode switch
                 {
+                    LocalTitleQuestPackets.Category when titles!=null&&context.Session.Snapshot.Get<LocalAccountSnapshot>()?.Selected is {} hero
+                        =>titles.Project(context.Session,hero,System.Buffers.Binary.BinaryPrimitives.ReadInt32LittleEndian(push.Body.AsSpan(3))),
+                    LocalTitleQuestPackets.List when titles!=null&&context.Session.Snapshot.Get<LocalAccountSnapshot>()?.Selected is {} ownerTitle
+                        =>titles.Project(context.Session,ownerTitle),
                     1850 or 1851 or 1852 or 1863=>LocalBattlePassModule.NativeBody(push,context.Session.Snapshot.Get<LocalAccountSnapshot>(),season),
                     LocalSupportGuidePackets.WelcomeNotice=>await LocalSupportGiftModule.Bootstrap(context.Session,push.Body,token),
                     LocalAdventurePackets.ProfileOpcode=>adventure!.Value.Profile,
@@ -376,6 +393,8 @@ public static class NativeFinishedModule
                 var frame=PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,push.Opcode,packet.Sequence,body);
                 if(openingTown&&push.Opcode is 36 or 1330)Defer(context.Session,frame);
                 else await context.SendAsync(frame,token);
+                if(titleFlags is not null&&push.Opcode==LocalTitleQuestPackets.List)
+                    lock(titleFlags)titleFlags.TitlesSent=true;
                 sent++;
                 // Official native sequence sends N476 right after N1863. The
                 // state comes from the character receipt, never the template.

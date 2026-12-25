@@ -11,11 +11,15 @@ public readonly record struct LocalMegaphoneLink(uint Template,uint Quality,byte
 public sealed record LocalMegaphoneCommand(ushort Actor,ushort Slot,Guid InstanceId,ushort Sequence,byte Mode,
     ImmutableArray<LocalMegaphoneLink> Links=default):SessionCommand;
 public sealed record LocalMegaphoneReceipt(ushort Actor,long Selection,ImmutableArray<ushort> Recent):IModuleState;
-public sealed record LocalMegaphoneDelivery(LocalMegaphoneReceipt Receipt,string Team,ImmutableHashSet<ushort> BlockedBy);
+public sealed record LocalMegaphoneDelivery(LocalMegaphoneReceipt Receipt,string Team,ImmutableHashSet<ushort> BlockedBy)
+{
+    public ImmutableArray<ushort> SpentSlots {get;init;}=[];
+}
 
 public static class LocalMegaphone
 {
     public const uint ServerItem=490709218;
+    public const uint MaterialHorn=10000844,Material=10015553;
     public const byte ChannelMode=13;
     // Native N118 uses the mode to select the sender's consumable. Keep GM,
     // occupation support and event-only horns outside the ordinary town route.
@@ -24,7 +28,7 @@ public static class LocalMegaphone
         11=>template==36,
         12=>template==898,
         ChannelMode=>template is 37 or 490709219,
-        61=>template==ServerItem,
+        61=>template is ServerItem or MaterialHorn,
         _=>false
     };
     internal static async Task<(LocalAssetsSnapshot,LocalMegaphoneDelivery)> PlanAsync(ILocalAssetsStore store,CommandContext context,
@@ -51,10 +55,29 @@ public static class LocalMegaphone
             foreach(var link in request.Links)
                 if(!owned.Any(link.Matches))throw new InvalidDataException("Linked item changed");
         }
-        var after=LocalAssetMutations.PlanChange(account,before,[new(row.InstanceId,1,row)],[],new());
+        var debits=ImmutableArray.CreateBuilder<LocalAssetDebit>();
+        debits.Add(new(row.InstanceId,1,row));
+        if(row.Template.TemplateId==MaterialHorn)
+        {
+            // 该版 10000844 的 [need material] 另扣四份 10015553，按背包格顺序跨栈扣。
+            uint left=4;
+            foreach(var stack in before.Items.Where(x=>x.Location==0&&x.Template.TemplateId==Material
+                &&x.Template.Kind==LocalItemKind.Stackable&&!x.Attributes.Locked
+                &&LocalItemQuickSlots.OpenInventory(x,before)
+                &&(x.Attributes.ExpiresAt is null||x.Attributes.ExpiresAt>DateTimeOffset.UtcNow.ToUnixTimeSeconds())).OrderBy(x=>x.Slot))
+            {
+                uint take=Math.Min(left,stack.Count);
+                debits.Add(new(stack.InstanceId,take,stack));
+                left-=take;
+                if(left==0)break;
+            }
+            if(left!=0)throw new InvalidDataException("Megaphone materials are insufficient");
+        }
+        var after=LocalAssetMutations.PlanChange(account,before,debits.ToImmutable(),[],new());
         var profile=await adventure.ReadAdventureAsync(account,false,token);
         var blocked=await social.BlockedByAsync(actor.Id,token);
         if(recent.Length>=32)recent=recent.RemoveAt(0);
-        return (after,new(new(actor.Id,selection,recent.Add(request.Sequence)),profile.Profile.Name,blocked.ToImmutableHashSet()));
+        return (after,new(new(actor.Id,selection,recent.Add(request.Sequence)),profile.Profile.Name,blocked.ToImmutableHashSet())
+            {SpentSlots=[..debits.Select(d=>d.Expected!.Slot)]});
     }
 }

@@ -16,7 +16,7 @@ namespace Serve100.Host;
 /// </summary>
 public static class LocalNativeGapModule
 {
-    public const ushort TitleQuestOpcode=409,RaidMovieOpcode=651,BookRegisterOpcode=1469,BookRemoveOpcode=1470,
+    public const ushort TitleQuestOpcode=LocalTitleQuestPackets.Report,RaidMovieOpcode=651,BookRegisterOpcode=1469,BookRemoveOpcode=1470,
         FameRefreshOpcode=1723,SquadSaveOpcode=1718,SquadNoticeOpcode=1762;
     // 无直接回包的上报：两种心跳、客户端运行日志，以及成品服抓包里同样不回包的 465/468/498/687/781/1256/1314/1426/1532/1563/1927。
     private static readonly ushort[] Silent=[1928,1270,585,465,468,498,687,781,1256,1314,1426,1532,1563,1927];
@@ -27,7 +27,7 @@ public static class LocalNativeGapModule
     ];
 
     public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> routes,
-        SqliteStateStore? store)
+        SqliteStateStore? store,LocalTitleQuestModule? titles=null)
     {
         var taken=new HashSet<RouteKey>();
         foreach(var route in routes)
@@ -37,7 +37,6 @@ public static class LocalNativeGapModule
         }
         var extra=new List<(ushort Op,IFrameHandler Handler)>
         {
-            (TitleQuestOpcode,new TitleQuest()),
             (RaidMovieOpcode,new RaidMovie()),
             (FameRefreshOpcode,new FameRefresh()),
             (SquadSaveOpcode,new SquadSave(store)),
@@ -45,13 +44,11 @@ public static class LocalNativeGapModule
             (BookRegisterOpcode,new Book(store)),
             (BookRemoveOpcode,new Book(store))
         };
+        if(titles!=null)extra.Add((TitleQuestOpcode,titles));
         extra.AddRange(Silent.Select(op=>(op,(IFrameHandler)new Quiet())));
         extra.AddRange(Unavailable.Select(row=>(row.Op,(IFrameHandler)new Refuse(row.Code))));
         // 任务号和次数都是 u32，次数的高位零会被当成补齐裁掉。
-        BodyProbes.Register(TitleQuestOpcode,new ParseBodyProbe(body=>
-        {
-            if(body.Length<8)throw new ProtocolException("Title quest report requires quest and count");
-        }));
+        BodyProbes.Register(TitleQuestOpcode,new ParseBodyProbe(body=>LocalTitleQuestPackets.Read(body)));
         // 531 字节，末尾是最后一格的技能，常为 0。
         BodyProbes.Register(SquadSaveOpcode,new ParseBodyProbe(body=>LocalRaidSquadPackets.Read(body)));
         foreach(var (op,handler) in extra)
@@ -159,22 +156,6 @@ public static class LocalNativeGapModule
             return squads.IsEmpty?null:SquadState(squads);
         }
         catch(Exception ex) when(ex is LocalEntryPersistenceException or LocalEntryLeaseException or InvalidDataException or ProtocolException){return null;}
-    }
-
-    // C409 是称号类任务（6501 起）的进度上报：u32 任务号 + u32 次数。本服不下发 N345 称号任务表，
-    // 按原生服务端“任务不可推进”的失败形状回 00 + u16 7 + u32 任务号。
-    private sealed class TitleQuest:IFrameHandler
-    {
-        public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
-        {
-            if(packet.Body.Length<8)return new("NativeTitleQuestMalformed");
-            uint quest=BinaryPrimitives.ReadUInt32LittleEndian(packet.Body);
-            var body=new byte[7];
-            BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(1),7);
-            BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(3),quest);
-            await Send(context,packet,1,TitleQuestOpcode,body,token);
-            return new("NativeTitleQuestUnavailable",$"quest={quest}");
-        }
     }
 
     // C651 首字节是攻坚结算动画阶段。跳过动画只影响客户端演出：回 01；阶段 0 另推空的 N586。

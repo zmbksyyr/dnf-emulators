@@ -256,7 +256,7 @@ internal static class BattlePassTests
             long before=LocalItemRules.All(f.Assets).Where(row=>row.Template.TemplateId==10).Sum(row=>(long)row.Count);
             await session.SubmitAsync(new SetState(f.Account,f.Assets));
             Check.True(LocalEntryRules.Owns(session.Snapshot.Get<LocalAccountSnapshot>()!,session.Id));
-            // Production wraps the Battle Pass routes with the shared acquisition projection.
+            // Keep the production acquisition projection in the route to catch duplicate wallet rows.
             var handler=LocalInventoryAcquisitionModule.Routes(LocalBattlePassModule.Routes([],()=>definition))
                 .Single(r=>r.Key.Opcode==1768).Value;
             var frames=new List<WirePacket>();
@@ -271,15 +271,16 @@ internal static class BattlePassTests
             Check.Bytes(new byte[]{1},frames[0].Body);
             var delta=frames[1].Body;
             int rows=System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(delta.AsSpan(1));
-            Check.True(delta[0]==0&&rows>=1&&delta.Length==3+rows*ItemCore.Width);
-            Check.True(Enumerable.Range(0,rows).Any(i=>
-                System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(delta.AsSpan(3+i*ItemCore.Width+2))==10));
+            // 0304: one ordinary reward, no unchanged wallet rows (156 logical bytes).
+            Check.Equal(1,rows);Check.Equal((byte)0,delta[0]);Check.Equal(3+ItemCore.Native,delta.Length);
+            Check.Equal(10u,System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(delta.AsSpan(5)));
             Check.Bytes(LocalBattlePassPackets.Info(false,1,0),frames[2].Body);
             Check.Equal(505,frames[3].Body.Length);
             Check.Bytes(Convert.FromHexString("01"+new string('0',54)),frames[4].Body);
             Check.Bytes(new byte[8],frames[5].Body);
             var current=session.Snapshot.Get<LocalAccountSnapshot>()!;
             var after=session.Snapshot.Get<LocalAssetsSnapshot>()!;
+            Check.Equal(f.Assets.Gold,after.Gold);Check.Equal(f.Assets.Coin,after.Coin);
             Check.True(LocalBattlePassRules.Claimed(current.Premium.BattlePass,1,0));
             Check.True(!LocalBattlePassRules.Claimed(current.Premium.BattlePass,1,1));
             Check.Equal(before+1,LocalItemRules.All(after).Where(row=>row.Template.TemplateId==10).Sum(row=>(long)row.Count));

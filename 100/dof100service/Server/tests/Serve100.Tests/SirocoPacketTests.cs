@@ -32,14 +32,15 @@ internal static class SirocoPacketTests
         var cleared=Maps();
         var open=Maps(100000387);
         var start=LocalRaidPackets.SirocoNotices(new(Start,0),Leader,0,cleared,open,true,false,opening:true).ToArray();
-        Check.True(start.Select(row=>row.Opcode).SequenceEqual(new ushort[]{570,572,584,574,1330}));
+        Check.True(start.Select(row=>row.Opcode).SequenceEqual(new ushort[]{570,572,584,574,1615,1330}));
         var values=Symbols(start[0].Body);
         Check.True(values.Where(row=>row.Value!=0).Select(row=>row.Key).SequenceEqual(new[]{107,204,205,206}));
         Check.Bytes(Convert.FromHexString("001083E2F5050084E2F5050385E2F5050386E2F5050387E2F5050288E2F5050289E2F505028AE2F50502"+
             "8BE2F505028CE2F505028DE2F505028EE2F505028FE2F5050290E2F5050291E2F5050292E2F5050200000000"),start[1].Body);
         Check.Bytes([0,0x60,9,0,0],start[2].Body);
         Check.Bytes([2,0,..new byte[14]],start[3].Body);
-        Check.Bytes([1,0xDF,2,..new byte[13]],start[4].Body);
+        Check.Bytes(Convert.FromHexString("010006000000010004000000B6D3B3A400000000"),start[4].Body);
+        Check.Bytes([1,0xDF,2,..new byte[13]],start[5].Body);
         Check.Equal(0,cleared.Count);
 
         var inside=new LocalRaidClock(Start,264,100000387);
@@ -48,7 +49,7 @@ internal static class SirocoPacketTests
         Check.Bytes(Convert.FromHexString("0183E2F5050101DF02"),entry[0].Body);
         Check.Bytes(Convert.FromHexString("83E2F505"),entry[1].Body[^4..]);
         Check.Bytes([0,0x58,8,0,0],entry[2].Body);
-        Check.Bytes(start[4].Body,entry[3].Body);
+        Check.Bytes(start[5].Body,entry[3].Body);
         var loaded=LocalRaidPackets.SirocoNotices(inside,Leader,0,cleared,open,true,false,status:true);
         Check.True(loaded.Select(row=>row.Opcode).SequenceEqual(new ushort[]{572,584,1330}));
         var expired=LocalRaidPackets.SirocoNotices(new(Start,2400),Leader,0,cleared,open,true,false).ToArray();
@@ -64,6 +65,7 @@ internal static class SirocoPacketTests
     {
         var ordinary=LocalRaidPackets.SirocoNotices(new(Start,0),Leader,0,Maps(),Maps(100000231,100000232,100000233,100000234),
             false,false,opening:true).ToArray();
+        Check.True(ordinary.All(n=>n.Opcode!=1615));
         Check.Bytes(Convert.FromHexString("0010E7E1F50500E8E1F50500E9E1F50500EAE1F50500"),ordinary[1].Body[..22]);
         Check.Equal(0,Symbols(ordinary[0].Body)[204]);
         var progress=LocalRaidPackets.SirocoNotices(new(Start,70),Leader,0,Maps(100000232),Maps(100000231,100000233,100000234),

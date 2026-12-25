@@ -103,7 +103,7 @@ public sealed class LocalSkillMaterialConsumeExecutor(ILocalAssetsStore store,IL
             var write=await store.PrepareSkillMaterialConsumeAsync(account,before,plan,templates,token);
             try
             {
-                LocalPreparedGameplayProof.Validate(write,account,before,account.Selected!,plan.Assets);
+                LocalPreparedGameplayProof.Validate(write,account,before,LocalTitleQuestRules.SkillCost(account.Selected!,request),plan.Assets);
                 var after=write.ProposedAssets;
                 var result=new LocalCommerceOutcome(LocalCommerceStatus.SkillMaterialConsumed,write.ProposedAccount,after,Apply:true)
                     {PremiumChanged=after.Premium!=before.Premium};
