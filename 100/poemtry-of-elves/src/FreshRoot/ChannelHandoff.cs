@@ -30,6 +30,18 @@ public sealed class ChannelHandoff
 		_log = log;
 	}
 
+    internal void Revoke(string mac, string remote)
+    {
+        lock (_gate)
+        {
+            mac = AuthPending.NormalizeMac(mac);
+            string ip = AuthPending.NormalizeIp(remote);
+            if (ip.Length == 0 || !_tickets.TryGetValue(mac, out var tickets)) return;
+            tickets.RemoveAll(t => t.RemoteIp == ip);
+            if (tickets.Count == 0) _tickets.Remove(mac);
+        }
+    }
+
 	public void Grant(string account, string mac, string remoteIp)
 	{
 		lock (_gate)
@@ -46,7 +58,7 @@ public sealed class ChannelHandoff
 				value = (_tickets[mac] = new List<(string, string, DateTimeOffset)>());
 			}
 			value.RemoveAll(((string Account, string RemoteIp, DateTimeOffset Expires) p) => p.Account == account);
-			value.Add((account, IpOf(remoteIp), now.AddSeconds(30.0)));
+			value.Add((account, AuthPending.NormalizeIp(remoteIp), now.AddSeconds(30.0)));
 		}
 	}
 
@@ -76,7 +88,7 @@ public sealed class ChannelHandoff
 			// whose recorded IP matches this connection (FIFO: clients normally
 			// reconnect in the same order they switched). Do NOT fail closed
 			// on count>=2; that blocks simultaneous switches.
-			string takeIp = IpOf(remoteIp);
+			string takeIp = AuthPending.NormalizeIp(remoteIp);
 			for (int i = 0; i < value.Count; i++)
 			{
 				(string Account, string RemoteIp, DateTimeOffset Expires) ticket = value[i];
@@ -111,7 +123,7 @@ public sealed class ChannelHandoff
 		{
 			account = "";
 			mac = "";
-			string ip = IpOf(remoteIp);
+			string ip = AuthPending.NormalizeIp(remoteIp);
 			if (ip.Length == 0)
 			{
 				return false;
@@ -159,17 +171,4 @@ public sealed class ChannelHandoff
 		}
 	}
 
-	private static string IpOf(string? remote)
-	{
-		if (string.IsNullOrEmpty(remote))
-		{
-			return "";
-		}
-		int idx = remote.LastIndexOf(':');
-		if (idx > 0)
-		{
-			return remote.Substring(0, idx);
-		}
-		return remote;
-	}
 }

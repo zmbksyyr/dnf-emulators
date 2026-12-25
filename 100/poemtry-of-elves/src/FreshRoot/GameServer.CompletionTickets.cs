@@ -25,13 +25,13 @@ public sealed partial class GameServer {
    for(int preset=0;preset<2;preset++){ack.Add((byte)skills.Count);foreach(var skill in skills.OrderBy(x=>x.Skill)){ack.Add((byte)skill.Slot);Wire.PutU16(ack,(ushort)skill.Skill);ack.Add((byte)skill.Level);}}
    await SendAsync(stream,s,1,34,ack.ToArray(),"ticket-awakening-skill-state34");
   }
-  await SendAsync(stream,s,0,342,QuestCatalog.Completed(s.Selected),"ticket-state-completed342",compressed:true);
+  await SendAsync(stream,s,0,342,QuestSnapshot(s, s.Selected),"ticket-state-completed342",compressed:true);
   foreach(uint quest in completedEvents.Distinct().Where(q=>CharStore.GetCompletedQuests(s.Selected).Contains(q))) {
    var ack=new List<byte>{1};Wire.PutU16(ack,(ushort)quest);ack.Add(0);Wire.PutU32(ack,0);ack.AddRange(new byte[3]);
    await SendAsync(stream,s,1,34,ack.ToArray(),"ticket-state-quest-clear34");
   }
   await SendAsync(stream,s,0,561,Packets.ActiveQuestList(QuestCatalog.EffectiveAccepted(s.Selected,s.AcceptedQuests),s.Selected),"ticket-state-active561");
-  await SendAsync(stream,s,0,21,Packets.QuestList(s.Selected.Level,QuestCatalog.Available(s.Selected)),"ticket-state-available21");
+  await SendAsync(stream,s,0,21,Packets.QuestList(s.Selected.Level,QuestCatalog.GuidanceOffers(s.Selected)),"ticket-state-available21");
   s.TicketProjectionCharacter=s.Selected.Id;
  }
  // Main-line completion tickets:
@@ -93,9 +93,9 @@ public sealed partial class GameServer {
   await SendAsync(stream, s, 0, 14, committed.Remaining > 0
    ? Packets.UpdateItem14(slot, ticketItemId, committed.Remaining)
    : Packets.UpdateItem14(slot, 0xFFFFFFFF, 0), "ticket507-mainline-item14");
-  await SendAsync(stream, s, 0, 342, QuestCatalog.Completed(s.Selected), "ticket507-mainline-completed342", compressed: true);
+  await SendAsync(stream, s, 0, 342, QuestSnapshot(s, s.Selected), "ticket507-mainline-completed342", compressed: true);
   await SendAsync(stream, s, 0, 561, Packets.ActiveQuestList(QuestCatalog.EffectiveAccepted(s.Selected, s.AcceptedQuests), s.Selected), "ticket507-mainline-active561");
-  await SendAsync(stream, s, 0, 21, Packets.QuestList(s.Selected.Level, QuestCatalog.Available(s.Selected)), "ticket507-mainline-available21");
+  await SendAsync(stream, s, 0, 21, Packets.QuestList(s.Selected.Level, QuestCatalog.GuidanceOffers(s.Selected)), "ticket507-mainline-available21");
   if (titles.Count > 0) await SendTitleBookAsync(stream, s, "ticket507-mainline-titlebook344");
   _log.Write($"DIAG ticket507-mainline-ok id={charId} kind={kind} ticket={ticketItemId} slot={slot} action={action} level={row.Level} completed={questSet.Count} titles={titles.Count} remaining={committed.Remaining}");
  }

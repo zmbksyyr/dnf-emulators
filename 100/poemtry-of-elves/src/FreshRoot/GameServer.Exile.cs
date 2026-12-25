@@ -182,7 +182,7 @@ public sealed partial class GameServer
             s.GroundDrops[key] = drop;
             drops.Add(drop);
         }
-        await SendAsync(stream, s, 0, 38, Packets.GroundDeath(actor, 0, drops), "exile-boss-ground38");
+        await SendAsync(stream, s, 0, 38, GroundDeathWithPot(s,actor, 0, drops), "exile-boss-ground38");
         _log.Write($"DIAG exile-boss-ground char={s.Selected?.Id} map={s.MapId} actor={actor} mode={s.Exile.Mode} rows={drops.Count}");
         return true;
     }

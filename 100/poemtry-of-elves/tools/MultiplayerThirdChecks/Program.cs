@@ -265,6 +265,16 @@ void Pair(GameSession a,GameSession b)
     b.PartyId=hub.Join(a.PartyId,b.Account,(uint)b.Selected.Id).PartyId;
 }
 var leader=Login(1);var mate=Login(2);var exhausted=Login(8);
+leader.Town=54;leader.Area=4;
+await Op(leader,15,I(0));
+Check(Frames(leader,537).Any(r=>r.SequenceEqual(new byte[]{75,33,0,0,6,30})),"C15 hope counts");
+var preview=db.FindCharacter(1);
+await Op(leader,1590,[]);
+Check(Frames(leader,1590,1).Single().SequenceEqual(new byte[]{1,0,0,0,0}) && preview==db.FindCharacter(1),"hope preview no cost");
+await Deny(leader,1590,[1]);
+await Op(leader,15,I(0));
+leader.Town=6;leader.Area=1;
+Pass("C15 C1590 C15 no double spend");
 Pair(leader,exhausted);
 await Deny(leader,16,Enter(8523));
 Check(exhausted.Selected==db.FindCharacter(8) && !leader.Selected.StateJson.Contains("hope_admission"),"party validation rollback");

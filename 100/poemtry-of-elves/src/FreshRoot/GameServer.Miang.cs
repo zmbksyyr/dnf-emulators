@@ -706,7 +706,7 @@ public sealed partial class GameServer
             s.GroundDrops[key] = drop;
             newDrops.Add(drop);
         }
-        await SendAsync(stream, s, 0, 38, Packets.GroundDeath(actor, (ushort)s.Selected.Id, newDrops), "miang-ground38");
+        await SendAsync(stream, s, 0, 38, GroundDeathWithPot(s,actor, (ushort)s.Selected.Id, newDrops), "miang-ground38");
         return true;
     }
 

@@ -30,8 +30,8 @@ public sealed partial class GameServer {
    for(int preset=0;preset<2;preset++){ack.Add(checked((byte)skills.Count));foreach(var skill in skills){ack.Add((byte)skill.Slot);Wire.PutU16(ack,(ushort)skill.Skill);ack.Add((byte)skill.Level);}}
   }else ack.AddRange(new byte[3]);
   await SendAsync(stream,s,1,34,ack.ToArray(),"roy-finish34");
-  await SendAsync(stream,s,0,342,QuestCatalog.Completed(result.Row),"roy-completed342",compressed:true);
+  await SendAsync(stream,s,0,342,QuestSnapshot(s, result.Row),"roy-completed342",compressed:true);
   await SendAsync(stream,s,0,561,Packets.ActiveQuestList(QuestCatalog.EffectiveAccepted(result.Row,s.AcceptedQuests),result.Row),"roy-active561");
-  await SendAsync(stream,s,0,21,Packets.QuestList(result.Row.Level,QuestCatalog.Available(result.Row)),"roy-next21");
+  await SendAsync(stream,s,0,21,Packets.QuestList(result.Row.Level,QuestCatalog.GuidanceOffers(result.Row)),"roy-next21");
  }
 }

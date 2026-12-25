@@ -121,10 +121,16 @@ public static partial class QuestCatalog
             &&!(q.NonTargets??Array.Empty<int[]>()).Any(Target);
     }
     public static byte[] Completed(CharRow row) => Completed(row,0,0);
-    public static byte[] Completed(CharRow row, uint town, uint area)
+    public static byte[] Completed(CharRow row, uint town, uint area) => Completed(row, town, area, false);
+
+    // Reserved only in the client's N342 bitmap. V34 list/quest.lst has no such
+    // quest. TeleportBtn8 in ui/warpgate/warpgate.xui reads this clearQuest bit.
+    internal const int NamelessWarpFlag = 29998;
+    internal static byte[] Completed(CharRow row, uint town, uint area, bool showNameless)
     {
         var bytes=new byte[30004];BitConverter.GetBytes(30000u).CopyTo(bytes,0);
         if(row!=null)foreach(uint id in EffectiveCompleted(row))if(id>0&&id<30000)bytes[4+id]=1;
+        bytes[4 + NamelessWarpFlag] = showNameless ? (byte)1 : (byte)0;
         // The Oculus 12154 hides Dana (331). Replay the earlier Jelva scene only
         // while talking to her. Never change server completion or quest eligibility.
         if (town == 22 && area == 3 && bytes[4 + 12154] != 0 &&
@@ -272,6 +278,14 @@ public static partial class QuestCatalog
             return active.Contains(parent);
         return !Quests.Value.Any(q=>q.Id==id && q.Grade=="`[epic]`" && q.Previous.Length>0)
             || Available(row).Contains(id);
+    }
+
+    // N21 drives the NPC offer icons. The manual also contains active quests,
+    // which must only be sent in N561 while they are being tracked.
+    public static IReadOnlyList<uint> GuidanceOffers(CharRow row)
+    {
+        var accepted = CharStore.GetAcceptedQuests(row);
+        return accepted.Count == 0 ? Available(row) : Available(row).Except(accepted).ToArray();
     }
 
     public static uint NextEpic(CharRow row, uint finished)

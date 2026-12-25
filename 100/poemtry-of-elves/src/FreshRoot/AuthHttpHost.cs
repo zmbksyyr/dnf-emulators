@@ -232,7 +232,8 @@ public sealed partial class AuthHttpHost
 		catch
 		{
 		}
-		_pending.SetVerified(text, mac, launcher, remoteIp);
+		_game?.ResetHandoff(mac, remoteIp);
+        _pending.SetVerified(text, mac, launcher, remoteIp);
 		if (launcher != null) _log.Write($"DIAG verified-launcher name={launcher.Name} pid={launcher.Id}");
 		if (remoteIp.Length != 0) _log.Write($"DIAG auth-login-source account={text} remote={AuthPending.NormalizeIp(remoteIp)}");
 		return (Status: 200, Payload: new

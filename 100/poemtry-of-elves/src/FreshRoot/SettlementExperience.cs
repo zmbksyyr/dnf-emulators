@@ -62,11 +62,11 @@ public sealed class SettlementExperience
         57108 or 109010967 or 109011604 or 109011606 or 109012980 or
         74625 or 75122 or 75109 or 75110 or 75119 or 74653;
 
-    public void Record(byte kind, uint amount, uint monsterCode = 0, uint actorId = 0)
+    public void Record(byte kind, uint amount, uint monsterCode = 0, uint actorId = 0, bool namedPlacement = false)
     {
         // Only override normal placements. Keep explicit ranks, combat and drops unchanged.
         if (kind >= 4) kind = 0;
-        else if (kind == 0 && (NamedMonsters.Contains(monsterCode) || IsLegacyNamed(monsterCode)))
+        else if (kind == 0 && (namedPlacement || NamedMonsters.Contains(monsterCode) || IsLegacyNamed(monsterCode)))
             kind = 4;
         if (kind == 4 && actorId != 0) {
             // One settlement entry per actor, independent of the XP award.

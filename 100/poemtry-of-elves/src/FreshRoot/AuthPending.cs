@@ -16,7 +16,8 @@ public sealed class AuthPending
 
     private readonly object _gate = new object();
 
-	private readonly Dictionary<string, List<(string Account, DateTimeOffset Expires, string RemoteIp)>> _pending = new Dictionary<string, List<(string, DateTimeOffset, string)>>(StringComparer.Ordinal);
+    private sealed record Login(string Account, DateTimeOffset Verified, LocalLaunch.ProcessInfo Launcher);
+    private readonly Dictionary<(string Mac, string Ip), Login> _pending = new();
 
 	/// <summary>把远端地址统一成可比对的 IP 文本（去端口、去方括号、去 IPv4-mapped 前缀）。</summary>
 	public static string NormalizeIp(string? remote)
@@ -67,166 +68,79 @@ public sealed class AuthPending
 	}
 
 
-    private readonly Dictionary<string,(LocalLaunch.ProcessInfo Bridge, DateTimeOffset Verified, string Account)> _launches = new();
+    private void Prune(DateTimeOffset now)
+    {
+        foreach (var key in _pending.Where(x => x.Value.Verified.Add(LoginLifetime) <= now).Select(x => x.Key).ToArray())
+            _pending.Remove(key);
+    }
+
+    public void Set(string account, string mac) => SetVerified(account, mac, null);
 
     internal void SetVerified(string account, string mac, LocalLaunch.ProcessInfo bridge, string? remoteIp = null)
     {
-        lock (_gate)
-        {
-            SetInternal(account, mac, remoteIp);
-            mac = NormalizeMac(mac);
-            if (mac.Length != 0 && bridge != null && bridge.Name.Equals("DnfBridge.exe", StringComparison.OrdinalIgnoreCase))
-                _launches[mac] = (bridge, _clock.GetUtcNow(), account);
-        }
-    }
-
-    internal bool TryTakeLaunch(LocalLaunch.ProcessInfo game, out string account, out string mac)
-    {
-        account = mac = "";
-        if (game == null || !game.Name.Equals("DNF.exe", StringComparison.OrdinalIgnoreCase)) return false;
+        mac = NormalizeMac(mac);
+        if (mac.Length == 0 || string.IsNullOrEmpty(account)) return;
+        if (bridge != null && !string.Equals(bridge.Name, "DnfBridge.exe", StringComparison.OrdinalIgnoreCase)
+            && !string.Equals(bridge.Name, "dnf_launcher.exe", StringComparison.OrdinalIgnoreCase))
+            bridge = null;
         lock (_gate)
         {
             var now = _clock.GetUtcNow();
-            var matches = _launches.Where(pair =>
-                pair.Value.Bridge.Id == game.Parent && game.Started >= pair.Value.Verified &&
-                game.Started <= pair.Value.Verified.AddSeconds(5) && now < pair.Value.Verified.Add(LoginLifetime)).ToArray();
-            if (matches.Length != 1) return false;
-            var candidate = matches[0];
-            if (!_pending.TryGetValue(candidate.Key, out var queue) || queue.Count != 1 ||
-                queue[0].Account != candidate.Value.Account || queue[0].Expires <= now) return false;
-            mac = candidate.Key;
-            return TryTake(mac, out account);
+            Prune(now);
+            // A failed start leaves no game connection. A retry supersedes that verification.
+            _pending[(mac, NormalizeIp(remoteIp))] = new Login(account, now, bridge);
         }
     }
 
-	public void Set(string account, string mac)
-	{
-		lock (_gate)
-		{
-			SetInternal(account, mac, null);
-		}
-	}
+    private static bool Matches(Login login, LocalLaunch.ProcessInfo game) =>
+        game != null && login.Launcher != null && game.Parent == login.Launcher.Id &&
+        string.Equals(game.Name, "DNF.exe", StringComparison.OrdinalIgnoreCase) &&
+        game.Started >= login.Verified && game.Started <= login.Verified.AddSeconds(5);
 
-	private void SetInternal(string account, string mac, string? remoteIp)
-	{
-		mac = NormalizeMac(mac);
-		if (mac.Length == 0)
-		{
-			return;
-		}
-		_launches.Remove(mac);
-		foreach (var old in _launches.Where(p=>p.Value.Verified.Add(LoginLifetime)<=_clock.GetUtcNow()).Select(p=>p.Key).ToArray())
-			_launches.Remove(old);
-		DateTimeOffset now = _clock.GetUtcNow();
-		foreach (string item in new List<string>(_pending.Keys))
-		{
-			_pending[item].RemoveAll(((string Account, DateTimeOffset Expires, string RemoteIp) p) => p.Expires <= now);
-			if (_pending[item].Count == 0)
-			{
-				_pending.Remove(item);
-			}
-		}
-		if (!_pending.TryGetValue(mac, out List<(string, DateTimeOffset, string)> value))
-		{
-			value = (_pending[mac] = new List<(string, DateTimeOffset, string)>());
-		}
-		string ip = NormalizeIp(remoteIp);
-		value.RemoveAll(((string Account, DateTimeOffset Expires, string RemoteIp) p) => p.Account == account);
-		value.Add((account, now.Add(LoginLifetime), ip));
-	}
+    internal bool TryTakeLaunch(LocalLaunch.ProcessInfo game, out string account, out string mac)
+    {
+        lock (_gate)
+        {
+            account = mac = "";
+            Prune(_clock.GetUtcNow());
+            var hits = _pending.Where(x => Matches(x.Value, game)).Take(2).ToArray();
+            if (hits.Length != 1) return false;
+            var hit = hits[0];
+            _pending.Remove(hit.Key);
+            account = hit.Value.Account;
+            mac = hit.Key.Mac;
+            return true;
+        }
+    }
 
-	public bool TryTake(string mac, out string account)
-	{
-		lock (_gate)
-		{
-			account = "";
-			mac = NormalizeMac(mac);
-			if (mac.Length == 0)
-			{
-				return false;
-			}
-			if (!_pending.TryGetValue(mac, out List<(string, DateTimeOffset, string)> value))
-			{
-				return false;
-			}
-			value.RemoveAll(((string Account, DateTimeOffset Expires, string RemoteIp) p) => p.Expires <= _clock.GetUtcNow());
-			if (value.Count == 0)
-			{
-				_pending.Remove(mac);
-				return false;
-			}
-			_launches.Remove(mac);
-			account = value[0].Item1;
-			value.RemoveAt(0);
-			if (value.Count == 0)
-			{
-				_pending.Remove(mac);
-			}
-			return true;
-		}
-	}
+    // In-process callers without a socket must have a unique candidate.
+    public bool TryTake(string mac, out string account)
+    {
+        lock (_gate)
+        {
+            account = "";
+            mac = NormalizeMac(mac);
+            Prune(_clock.GetUtcNow());
+            var keys = _pending.Keys.Where(k => k.Mac == mac).Take(2).ToArray();
+            if (keys.Length != 1) return false;
+            account = _pending[keys[0]].Account;
+            _pending.Remove(keys[0]);
+            return true;
+        }
+    }
 
-	/// <summary>
-	/// 客户端未发送 opcode 585（缺少 MAC 认证包）时的兜底：按游戏连接来源 IP
-	/// 取回同一来源刚通过 HTTP 登录器验证、尚未消费的待登录记录。
-	/// 同一 IP 只有一条时直接消费；存在多条（同一公网出口多账号）时取最近验证的一条。
-	/// </summary>
-	public bool TryTakeByRemoteIp(string remoteIp, out string account, out string mac)
-	{
-		lock (_gate)
-		{
-			account = "";
-			mac = "";
-			string ip = NormalizeIp(remoteIp);
-			if (ip.Length == 0)
-			{
-				return false;
-			}
-			DateTimeOffset now = _clock.GetUtcNow();
-			(string Mac, string Account, DateTimeOffset Expires) best = ("", "", DateTimeOffset.MinValue);
-			foreach (string key in new List<string>(_pending.Keys))
-			{
-				List<(string Account, DateTimeOffset Expires, string RemoteIp)> list = _pending[key];
-				list.RemoveAll(((string Account, DateTimeOffset Expires, string RemoteIp) p) => p.Expires <= now);
-				if (list.Count == 0)
-				{
-					_pending.Remove(key);
-					continue;
-				}
-				foreach ((string Account, DateTimeOffset Expires, string RemoteIp) entry in list)
-				{
-					if (entry.RemoteIp.Length == 0 || !string.Equals(entry.RemoteIp, ip, StringComparison.Ordinal))
-					{
-						continue;
-					}
-					if (entry.Expires > best.Expires)
-					{
-						best = (key, entry.Account, entry.Expires);
-					}
-				}
-			}
-			if (best.Account.Length == 0)
-			{
-				return false;
-			}
-			if (!_pending.TryGetValue(best.Mac, out List<(string, DateTimeOffset, string)> queue))
-			{
-				return false;
-			}
-			int index = queue.FindIndex(((string Account, DateTimeOffset Expires, string RemoteIp) p) => p.Account == best.Account && p.Expires == best.Expires);
-			if (index < 0)
-			{
-				return false;
-			}
-			queue.RemoveAt(index);
-			if (queue.Count == 0)
-			{
-				_pending.Remove(best.Mac);
-			}
-			_launches.Remove(best.Mac);
-			account = best.Account;
-			mac = best.Mac;
-			return true;
-		}
-	}
+    internal bool TryTake(string mac, string remote, LocalLaunch.ProcessInfo game, out string account)
+    {
+        lock (_gate)
+        {
+            account = "";
+            var key = (NormalizeMac(mac), NormalizeIp(remote));
+            Prune(_clock.GetUtcNow());
+            if (key.Item2.Length == 0 || !_pending.TryGetValue(key, out var login)) return false;
+            if (login.Launcher != null && !Matches(login, game)) return false;
+            _pending.Remove(key);
+            account = login.Account;
+            return true;
+        }
+    }
 }

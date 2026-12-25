@@ -163,7 +163,7 @@ public sealed partial class GameServer
         await SendCareerStateAsync(stream,s);
         await SendAsync(stream,s,1,777,Packets.Ack(0,0,0,0,CareerPriceIndex(after)),"career-changed777");
         await SendSkillSwitchAsync(stream,s,"career-buffs1361");
-        await SendAsync(stream,s,0,21,Packets.QuestList(after.Level,QuestCatalog.Available(after)),"career-quests21");
+        await SendAsync(stream,s,0,21,Packets.QuestList(after.Level,QuestCatalog.GuidanceOffers(after)),"career-quests21");
         await SendAsync(stream,s,0,561,Packets.ActiveQuestList(QuestCatalog.EffectiveAccepted(after,s.AcceptedQuests),after),"career-active561");
     }
 }

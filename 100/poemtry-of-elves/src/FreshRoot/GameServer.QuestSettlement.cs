@@ -12,7 +12,7 @@ public sealed partial class GameServer
     }
 
     private async Task SendQuestSettlementAsync(Stream stream, GameSession s, ushort id, uint exp,
-        string ackTag, string activeTag, string completedTag, bool refreshJob = false)
+        string ackTag, string activeTag, string completedTag, bool refreshJob = false, bool npcTurnIn = false)
     {
         var row = s.Selected;
         if(ClassQuestRules.Stage(id)!=0)
@@ -27,16 +27,20 @@ public sealed partial class GameServer
             await SendSelfActorAsync(stream,s,TownUserInfo549For(s),"slot-details2");
         }
         bool child = IsActiveStoryStep(s, id);
-        Task Completed() => SendAsync(stream,s,0,342,QuestCatalog.Completed(row,s.Town,s.Area),completedTag,compressed:true);
+        Task Completed() => SendAsync(stream,s,0,342,QuestSnapshot(s, row,s.Town,s.Area),completedTag,compressed:true);
         Task Active() => SendAsync(stream,s,0,561,
             Packets.ActiveQuestList(QuestCatalog.EffectiveAccepted(row,s.AcceptedQuests),row),activeTag);
 
-        // Match map-step synchronization. Retire the step before its ACK can
-        // trigger another turn-in. Parent quests keep their ordinary ACK first.
-        if (child)
+        // Publish the retired NPC target before C34 triggers local navigation.
+        // Keep non-NPC settlement and story parent sequencing unchanged.
+        bool retireFirst = child || npcTurnIn;
+        if (retireFirst)
         {
             await Completed();
             await Active();
+        }
+        if (child)
+        {
             _log.Write($"DIAG story-step-sync char={row.Id} parent={EpicQuests.ParentOf(id)} quest={id}");
         }
         var ack = new List<byte>{1};
@@ -52,7 +56,12 @@ public sealed partial class GameServer
             await SendAsync(stream,s,0,2,UserInfo637For(s,2),"expert-job-summary2");
             await SendAsync(stream,s,0,205,ExpertJobs.Info(row),"expert-job205");
         }
-        await Active();
-        await Completed();
+        if (!retireFirst)
+        {
+            await Completed();
+            await Active();
+        }
+        if(id==6170 && CharStore.HopeUnlocked(row))await RefreshHopeAsync(stream,s);
+        _log.Write($"DIAG quest-guide char={row.Id} finished={id} active=[{string.Join(",",QuestCatalog.EffectiveAccepted(row,s.AcceptedQuests))}] offers={QuestCatalog.GuidanceOffers(row).Count}");
     }
 }

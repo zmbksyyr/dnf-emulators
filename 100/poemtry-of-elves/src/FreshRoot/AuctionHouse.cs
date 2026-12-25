@@ -40,8 +40,8 @@ public sealed partial class GameServer
     {
         public ulong Id { get; set; }
         public int SellerCharId { get; set; } // 0 = 系统机器人
-        public string SellerAccount { get; set; } = "";
-        public string SellerName { get; set; } = "";
+        public string SellerAccount { get; set => field = value == "system" ? "system" : value; } = "";
+        public string SellerName { get; set => field = value switch { "拍卖行商人" => "拍卖行商人", "系统" => "系统", _ => value }; } = "";
         public long ItemId { get; set; } // 寄售单为 0
         public long Count { get; set; }
         public uint UnitPrice { get; set; } // 金币/个；寄售单不用
@@ -141,14 +141,30 @@ public sealed partial class GameServer
     // 所以单封邮件附件数硬上限 10；超出的邮件加载时自动拆成多封。
     private const int MailMaxAttachments = 10;
 
+    // Stream the existing JSON format. Only a genuinely absent file means a
+    // new store. Never publish an empty catalog after a failed read.
+    private static async Task<T> ReadAuctionFileAsync<T>(string path,T missing) where T:class
+    {
+        FileStream input;
+        try { input=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read,65536,FileOptions.Asynchronous|FileOptions.SequentialScan); }
+        catch(FileNotFoundException) { return missing; }
+        using(input)
+            return await JsonSerializer.DeserializeAsync<T>(input) ?? throw new JsonException("Empty auction state: "+path);
+    }
+
+    private static void WriteAuctionFile<T>(string path,T data)
+    {
+        var tmp=path+".tmp";
+        using(var output=new FileStream(tmp,FileMode.Create,FileAccess.Write,FileShare.None,65536))
+            JsonSerializer.Serialize(output,data);
+        File.Move(tmp,path,true);
+    }
+
     private void SaveMailboxState(AuctionState st,bool strict=false)
     {
         try
         {
-            var path = MailFilePath();
-            var tmp = path + ".tmp";
-            File.WriteAllText(tmp, JsonSerializer.Serialize(st.Mails));
-            File.Move(tmp, path, true);
+            WriteAuctionFile(MailFilePath(),st.Mails);
         }
         catch (Exception ex) { _log.Write($"DIAG mailbox-save-failed err={ex.Message}"); if(strict)throw; }
     }
@@ -200,19 +216,17 @@ public sealed partial class GameServer
         {
             if (_auctionState != null) return _auctionState;
             var path = AuctionFilePath();
-            AuctionState st = new();
+            AuctionState st;
             try
             {
-                if (File.Exists(path))
-                    st = JsonSerializer.Deserialize<AuctionState>(await File.ReadAllTextAsync(path)) ?? new AuctionState();
+                st=await ReadAuctionFileAsync(path,new AuctionState());
+                st.Mails=await ReadAuctionFileAsync(MailFilePath(),st.Mails);
             }
-            catch (Exception ex) { _log.Write($"DIAG auction-load-failed path={path} err={ex.Message}"); }
-            try
+            catch(Exception ex)
             {
-                if (File.Exists(MailFilePath()))
-                    st.Mails = JsonSerializer.Deserialize<List<AuctionMail>>(await File.ReadAllTextAsync(MailFilePath())) ?? st.Mails;
+                _log.Write($"DIAG auction-load-failed path={path} err={ex.Message}");
+                throw;
             }
-            catch (Exception ex) { _log.Write($"DIAG mailbox-load-failed err={ex.Message}"); }
             // The mailbox snapshot may be newer than the auction counter after a split.
             st.NextId = Math.Max(st.NextId, checked(st.Mails.Select(m=>m.Id).DefaultIfEmpty(0UL).Max()+1));
             if (SplitOversizedMails(st)) SaveMailboxState(st);
@@ -231,11 +245,8 @@ public sealed partial class GameServer
     {
         try
         {
-            SaveMailboxState(st);
-            var path = AuctionFilePath();
-            var tmp = path + ".tmp";
-            File.WriteAllText(tmp, JsonSerializer.Serialize(st));
-            File.Move(tmp, path, true);
+            SaveMailboxState(st,true);
+            WriteAuctionFile(AuctionFilePath(),st);
         }
         catch (Exception ex) { _log.Write($"DIAG auction-save-failed err={ex.Message}"); if(strict)throw; }
     }
@@ -7409,7 +7420,7 @@ public sealed partial class GameServer
         bool guest=personal && toolSlot!=s.Selected.Id;
         if(list!=0 || (!personal && toolSlot!=ushort.MaxValue) ||
            (personal && !guest && ExpertJobs.Type(s.Selected)!=3) ||
-           (guest && (visit==null || visit.Owner!=toolSlot || !_online.TryGetValue(toolSlot,out vendor) ||
+           (guest && (visit==null || visit.Kind!=NativeDisassemblyShop.Machine || visit.Owner!=toolSlot || !_online.TryGetValue(toolSlot,out vendor) ||
                !ReferenceEquals(visit,vendor.DisassemblyShop) || !SharesTown(s,vendor) || !visit.Visible(vendor))) ||
            count<1 || count>56 || body.Length!=header+2*count)
         { await SendAsync(stream,s,1,op,Packets.Fail(20),"disjoint-badbody");return; }
@@ -8175,22 +8186,55 @@ public sealed partial class GameServer
     }
     private Task HandleAuctionSearchByItemAsync(Stream stream,GameSession s,byte[] body)=>HandleAuctionQueryAsync(stream,s,body,186);
     private Task HandleAuctionSearchAllAsync(Stream stream,GameSession s,byte[] body)=>HandleAuctionQueryAsync(stream,s,body,187);
-    private async Task HandleAuctionQueryAsync(Stream stream,GameSession s,byte[] body,ushort opcode) {
+    // The native page holds 60 rows. Keep just the cheapest prefix in a
+    // max-heap for ordinary browsing. Deep offsets use partial sorting, never
+    // an allocation sized by the untrusted offset.
+    private static readonly IComparer<AuctionListing> MostExpensiveFirst =
+        Comparer<AuctionListing>.Create((x,y)=>x.UnitPrice!=y.UnitPrice
+            ? y.UnitPrice.CompareTo(x.UnitPrice) : y.Id.CompareTo(x.Id));
+
+    private static (int Total,List<AuctionListing> Rows) AuctionItemPage(AuctionState st,AuctionQuery query,long now)
+    {
+        int offset=(int)query.Offset;
+        bool Match(AuctionListing l)=>l.ExpiresAt>now && !l.IsConsignment && query.Matches(l.ItemId)
+            && ValidAuctionInstance(l);
+        if(offset>4096)
+        {
+            var matches=st.Listings.FindAll(Match);
+            return (matches.Count,offset>=matches.Count ? [] : matches.OrderBy(l=>l.UnitPrice)
+                .ThenBy(l=>l.Id).Skip(offset).Take(60).ToList());
+        }
+        int limit=offset+60,total=0;
+        var best=new PriorityQueue<AuctionListing,AuctionListing>(limit,MostExpensiveFirst);
+        foreach(var l in st.Listings)
+        {
+            if(!Match(l))continue;
+            total++;
+            if(best.Count<limit)best.Enqueue(l,l);
+            else best.EnqueueDequeue(l,l);
+        }
+        var rows=new List<AuctionListing>(60);
+        while(best.Count>offset)rows.Add(best.Dequeue());
+        rows.Reverse();
+        return (total,rows);
+    }
+
+     private async Task HandleAuctionQueryAsync(Stream stream,GameSession s,byte[] body,ushort opcode) {
         if(!CurrentPlayer(s)||!TryAuctionQuery(body,opcode==186,out var query)) {
             byte mode=body.Length>0&&body[0]==1?(byte)1:(byte)0;
             await SendAsync(stream,s,1,186,new byte[]{0,20,0,mode},"auction-search-invalid");return;
         }
-        var st=await EnsureAuctionStateAsync();long now=AuctionNow();List<AuctionListing> list;
+        var st=await EnsureAuctionStateAsync();long now=AuctionNow();
+        int total;
+        List<AuctionListing> rows;
         await _auctionLock.WaitAsync();
-        try {list=st.Listings.Where(l=>l.ExpiresAt>now&&!l.IsConsignment&&query.Matches(l.ItemId)&&ValidAuctionInstance(l))
-            .OrderBy(l=>l.UnitPrice).ThenBy(l=>l.Id).ToList();}
+        try { (total,rows)=AuctionItemPage(st,query,now); }
         finally {_auctionLock.Release();}
-        var rows=list.Skip((int)query.Offset).Take(60).ToList();
         s.AuctionSearchRequest=(byte[])body.Clone();s.AuctionSearchOpcode=opcode;
         // C186 and C187 share the native C186 result handler (3001340).
         // Keep the original request opcode above for paging and post-purchase refresh.
-        await SendAsync(stream,s,1,186,AuctionSearchResponse(query.Mode,(uint)list.Count,rows,now),"auction-search-result");
-        _log.Write($"DIAG auction-search char={s.Selected.Id} opcode={opcode} mode={query.Mode} offset={query.Offset} category={query.Category} candidates={query.Items.Count} total={list.Count} shown={rows.Count}");
+        await SendAsync(stream,s,1,186,AuctionSearchResponse(query.Mode,(uint)total,rows,now),"auction-search-result");
+        _log.Write($"DIAG auction-search char={s.Selected.Id} opcode={opcode} mode={query.Mode} offset={query.Offset} category={query.Category} candidates={query.Items.Count} total={total} shown={rows.Count}");
     }
 
     // ---- op188 我的挂单 ----
@@ -8693,7 +8737,12 @@ public sealed partial class GameServer
     // 过期处理：有出价的按最高出价成交，无出价的退回卖家；寄售到期退回押金。均走邮件。
     private void ExpireAuctionListings(AuctionState st, long now, List<int> alarmTargets)
     {
-        var expired = st.Listings.Where(l => l.Id>0 && ValidAuctionInstance(l) && (l.IsConsignment || l.ItemId>0 && l.Count>0) && l.ExpiresAt <= now).ToList();
+        // Bulk expiry after downtime: compact unsold bot stock in one pass.
+        // Player listings, consignments and bids still use normal settlement.
+        int removed=st.Listings.RemoveAll(l=>l.ExpiresAt<=now && l.IsBot && !l.IsConsignment &&
+            l.TopBidderCharId==0 && l.Id>0 && l.ItemId>0 && l.Count>0 && ValidAuctionInstance(l));
+        if(removed!=0)_log.Write($"DIAG auction-bot-expired count={removed}");
+        var expired = st.Listings.Where(l => l.ExpiresAt<=now && l.Id>0 && ValidAuctionInstance(l) && (l.IsConsignment || l.ItemId>0 && l.Count>0)).ToList();
         foreach (var l in expired)
         {
             st.Listings.Remove(l);
@@ -8706,7 +8755,6 @@ public sealed partial class GameServer
                 _log.Write($"DIAG consign-expired listing={l.Id} char={l.SellerCharId} dir={l.ConsignDir}");
                 continue;
             }
-            if (l.IsBot && l.TopBidderCharId==0) { _log.Write($"DIAG auction-bot-expired listing={l.Id} item={l.ItemId}"); continue; }
             if (l.TopBidderCharId != 0 && l.TopBidPrice > 0)
             {
                 // 最高出价者成交（出价金已托管，直接划给卖家）
@@ -8755,15 +8803,16 @@ public sealed partial class GameServer
     }
     private void BotListTick(AuctionState st,long now)
     {
-        var groups=st.Listings.Where(l=>l.IsBot&&!l.IsConsignment&&l.ExpiresAt>now).GroupBy(l=>l.ItemId).ToDictionary(g=>g.Key,g=>g.ToList());
+        var groups=st.Listings.Where(l=>l.IsBot&&!l.IsConsignment&&l.ExpiresAt>now).ToLookup(l=>l.ItemId);
         var rng=new Random();int added=0,restocked=0,skippedEpic=0,jadeEpic=0;
         foreach(var item in AuctionBotPool) {
             // Only real Miang jades are eligible among epic templates.
             if(item.Rarity==4 && item.SubCat!="JADE:real"){skippedEpic++;continue;}
             if(item.SubCat=="JADE:real")jadeEpic++;
             int target=BotOfferTarget(item.ItemId,item.SubCat);
-            groups.TryGetValue(item.ItemId,out var existing);
-            if(existing!=null)foreach(var offer in existing.Where(l=>l.TopBidderCharId==0&&l.TopBidPrice==0)) {
+            var existing=groups[item.ItemId];
+            foreach(var offer in existing) {
+                if(offer.TopBidderCharId!=0 || offer.TopBidPrice!=0)continue;
                 if(MiangAuction.Handles(offer.ItemId)) {
                     offer.RawItem ??= MiangAuction.Roll(offer.ItemId);
                     if(ValidAuctionInstance(offer))
@@ -8774,7 +8823,7 @@ public sealed partial class GameServer
                 // Keep unbid system stock alive; bids retain their original auction deadline.
                 offer.ExpiresAt=now+AuctionListHours*3600L;
             }
-            for(int n=existing?.Count??0;n<target;n++) {
+            for(int n=existing.Count();n<target;n++) {
                 var raw=MiangAuction.Handles(item.ItemId)?MiangAuction.Roll(item.ItemId):null;
                 uint price=raw==null?SystemPriceForItem(item.ItemId,item.Level,item.Rarity,rng):MiangAuction.Price(item.ItemId,raw);
                 long count=BotStackTarget(item.ItemId,item.SubCat,price);
