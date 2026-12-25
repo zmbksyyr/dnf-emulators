@@ -1,5 +1,7 @@
+using System.Buffers.Binary;
 using System.Collections.Immutable;
 using Serve100.Game;
+using Serve100.Host;
 using Serve100.Infrastructure.Resources;
 using Serve100.Protocol;
 
@@ -18,6 +20,7 @@ internal static class LocalHarlemHellTests
         yield return ("Harlem hell dual-material entry cost validates shortage and debits", () => { MaterialEntryCost_ValidatesDualMaterialShortageAndDebit(); return Task.CompletedTask; });
         yield return ("Harlem hell MatchesPreparedVariant accepts ordinary, celestial, and super rift entries", () => { HarlemHell_MatchesPreparedVariant_AcceptsAppliedEntries(); return Task.CompletedTask; });
         yield return ("Harlem hell N29 writes specialFlag=1 when HellPartyFlag is enabled", () => { Client110Packets_N29EmitsHellPartySpecialFlag(); return Task.CompletedTask; });
+        yield return ("Harlem hell party C16 wire forwards Field7 HellMode for ordinary hell, celestial rift, and normal run", PartyWireAndCoordinator_ForwardsHarlemHellMode);
     }
 
     private static void Require(bool condition, string message)
@@ -482,5 +485,155 @@ internal static class LocalHarlemHellTests
         byte[] hellN29 = Client110DungeonPackets.RoomStateN29(baseRun with { HellPartyFlag = true });
         Require(normalN29[^3] == 0, "Normal N29 specialFlag must be 0");
         Require(hellN29[^3] == 1, "Harlem Hell N29 specialFlag must be 1");
+    }
+
+    private sealed class SingleDungeonCatalog(int gate, LocalDungeonDefinition definition) : ILocalDungeonCatalog
+    {
+        public ImmutableArray<uint> Available(int requestedGate, byte level)
+            => requestedGate == gate ? [definition.Id] : [];
+        public LocalDungeonDefinition? Get(int requestedGate, uint dungeonId, byte level)
+            => requestedGate == gate && dungeonId == definition.Id ? definition : null;
+    }
+
+    private static byte[] BuildC16Body(uint dungeonId, byte difficulty, byte hellMode)
+    {
+        byte[] body = new byte[21];
+        BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(0, 4), dungeonId);
+        body[4] = difficulty;
+        body[7] = hellMode;
+        return body;
+    }
+
+    private static async Task PartyWireAndCoordinator_ForwardsHarlemHellMode()
+    {
+        const int gate = 49;
+        const uint id = LocalHarlemHellRules.District9DungeonId;
+        const uint invId = LocalHarlemHellRules.InvitationItemId;
+        const uint stoneId = LocalHarlemHellRules.CelestialStoneItemId;
+
+        var wireOrdinary = (LocalDungeonEnterCommand)PartyDungeonWire.Client110.Enter(BuildC16Body(id, difficulty: 0, hellMode: 1));
+        Require(wireOrdinary.Dungeon == id && wireOrdinary.NormalOptions && wireOrdinary.HellMode == 1,
+            $"PartyDungeonWire.Client110.Enter must forward Field7=1 to HellMode, got {wireOrdinary.HellMode}");
+        var wireRift = (LocalDungeonEnterCommand)PartyDungeonWire.Client110.Enter(BuildC16Body(id, difficulty: 0, hellMode: 2));
+        Require(wireRift.NormalOptions && wireRift.HellMode == 2,
+            $"PartyDungeonWire.Client110.Enter must forward Field7=2 to HellMode, got {wireRift.HellMode}");
+        var wireNormal = (LocalDungeonEnterCommand)PartyDungeonWire.Client110.Enter(BuildC16Body(id, difficulty: 0, hellMode: 0));
+        Require(wireNormal.NormalOptions && wireNormal.HellMode == 0,
+            $"PartyDungeonWire.Client110.Enter must forward Field7=0 to HellMode, got {wireNormal.HellMode}");
+
+        var maps = new Dictionary<uint, string>
+        {
+            [313101] = SimpleMap(1006),
+            [313102] = SimpleMap(1006),
+            [313103] = SimpleMap(1006),
+            [313104] = SimpleMap(2001, "[boss]"),
+            [313164] = HellMapText(),
+            [313170] = HellMapText()
+        };
+        var def = LocalDungeonCatalog.ParseDefinition(
+            id, District9Dgn, mid => maps[mid], _ => true,
+            mazeIndex: 0, mainline: true, optionalRank: true, isClient110: true)!;
+        var catalog = new SingleDungeonCatalog(gate, def);
+        var towns = new LocalPartyDungeonCoordinatorTests.Towns(gate);
+
+        string validHash = new string('a', 64);
+        LocalItemTemplate StackTemplate(uint templateId) => new(templateId, LocalItemKind.Stackable, 121, 176, ushort.MaxValue, 9999, 0, 1, 0xFFFF, validHash);
+
+        async Task Give(LocalPartyDungeonCoordinatorTests.Fixture f, LocalPartyDungeonCoordinatorTests.Player p, uint invCount, uint stoneCount)
+        {
+            var seed = f.Store.Accounts[p.Account.Account];
+            var items = ImmutableArray.CreateBuilder<LocalItemAsset>();
+            if (invCount > 0) items.Add(new(Guid.NewGuid(), StackTemplate(invId), invCount, 0, 121, new(0, 0), new byte[119].ToImmutableArray(), []));
+            if (stoneCount > 0) items.Add(new(Guid.NewGuid(), StackTemplate(stoneId), stoneCount, 0, 122, new(0, 0), new byte[119].ToImmutableArray(), []));
+            var assets = seed.Assets with { Items = items.ToImmutable() };
+            f.Store.Accounts[p.Account.Account] = seed with { Assets = assets };
+            await p.Publish(assets);
+        }
+
+        // 1) 组队开启普通深渊 (Field7=1)
+        await using (var f = await LocalPartyDungeonCoordinatorTests.Fixture.Create(2))
+        {
+            foreach (var p in f.Players)
+                await p.Change(c => c with { Level = 100 }, f.Store);
+            await Give(f, f.Players[0], 40, 5);
+            await Give(f, f.Players[1], 10, 5); // 邀请函不足 (需要30)
+
+            var coordinator = new LocalPartyDungeonCoordinator(f.World, f.Store, f.Store, f.Store, towns, catalog,
+                peerReady: _ => true);
+            var sel = await coordinator.ExecuteAsync(f.Leader, new LocalDungeonSelectCommand(0));
+            Require(sel.Accepted, sel.Reason ?? "Harlem party select failed");
+
+            var shortage = await coordinator.ExecuteAsync(f.Leader, wireOrdinary);
+            Require(!shortage.Accepted && shortage.Members.Single().Outcome is LocalDungeonOutcome { Rejection: LocalDungeonRejection.WisdomTicketUnavailable },
+                shortage.Reason ?? "Harlem party ordinary hell must reject when a member lacks invitations");
+
+            await Give(f, f.Players[1], 40, 5);
+            var admitted = await coordinator.ExecuteAsync(f.Leader, wireOrdinary);
+            Require(admitted.Accepted, admitted.Reason ?? "Harlem party ordinary hell admission failed");
+            var runs = admitted.Members.Select(m => ((LocalDungeonOutcome)m.Outcome!).Run).ToArray();
+            Require(runs.All(r => r.Definition!.ActiveHarlemHellMode == LocalHarlemHellRules.ModeOrdinaryHell
+                && r.Definition.HellRoomX == 2 && r.Definition.HellRoomY == 1 && r.Definition.HellRoomType == 0
+                && r.Definition.Rooms.Single(rm => rm.X == 2 && rm.Y == 1).MapId == 313164u),
+                "All party members must enter Harlem ordinary hell room 313164");
+            foreach (var p in f.Players)
+                Require(f.Store.Accounts[p.Account.Account].Assets.Items.Single(i => i.Template.TemplateId == invId).Count == 10u,
+                    "Each party member must spend 30 invitations");
+
+            var conflictingReplay = await coordinator.ExecuteAsync(f.Leader, wireNormal);
+            Require(!conflictingReplay.Accepted, "Conflicting HellMode replay during loading must be rejected");
+            var matchingReplay = await coordinator.ExecuteAsync(f.Leader, wireOrdinary);
+            Require(matchingReplay.Accepted && matchingReplay.Status == "EntryReplay", "Matching HellMode replay must succeed");
+        }
+
+        // 2) 组队开启星空裂缝 (Field7=2)
+        await using (var f = await LocalPartyDungeonCoordinatorTests.Fixture.Create(2))
+        {
+            foreach (var p in f.Players)
+                await p.Change(c => c with { Level = 100 }, f.Store);
+            await Give(f, f.Players[0], 40, 5);
+            await Give(f, f.Players[1], 40, 5);
+
+            var coordinator = new LocalPartyDungeonCoordinator(f.World, f.Store, f.Store, f.Store, towns, catalog,
+                peerReady: _ => true);
+            Require((await coordinator.ExecuteAsync(f.Leader, new LocalDungeonSelectCommand(0))).Accepted, "Select failed");
+
+            var admitted = await coordinator.ExecuteAsync(f.Leader, wireRift);
+            Require(admitted.Accepted, admitted.Reason ?? "Harlem party celestial rift admission failed");
+            var runs = admitted.Members.Select(m => ((LocalDungeonOutcome)m.Outcome!).Run).ToArray();
+            Require(runs.All(r => r.Definition!.ActiveHarlemHellMode == LocalHarlemHellRules.ModeCelestialRift
+                && r.Definition.HellRoomX == 2 && r.Definition.HellRoomY == 1 && r.Definition.HellRoomType == 2
+                && r.Definition.Rooms.Single(rm => rm.X == 2 && rm.Y == 1).MapId == 313170u),
+                "All party members must enter Harlem celestial rift room 313170");
+            foreach (var p in f.Players)
+            {
+                var items = f.Store.Accounts[p.Account.Account].Assets.Items;
+                Require(items.Single(i => i.Template.TemplateId == invId).Count == 10u, "Each member must spend 30 invitations");
+                Require(items.Single(i => i.Template.TemplateId == stoneId).Count == 3u, "Each member must spend 2 celestial stones");
+            }
+        }
+
+        // 3) 组队普通刷图 (Field7=0)
+        await using (var f = await LocalPartyDungeonCoordinatorTests.Fixture.Create(2))
+        {
+            foreach (var p in f.Players)
+                await p.Change(c => c with { Level = 100 }, f.Store);
+            await Give(f, f.Players[0], 40, 5);
+            await Give(f, f.Players[1], 40, 5);
+
+            var coordinator = new LocalPartyDungeonCoordinator(f.World, f.Store, f.Store, f.Store, towns, catalog,
+                peerReady: _ => true);
+            Require((await coordinator.ExecuteAsync(f.Leader, new LocalDungeonSelectCommand(0))).Accepted, "Select failed");
+
+            var admitted = await coordinator.ExecuteAsync(f.Leader, wireNormal);
+            Require(admitted.Accepted, admitted.Reason ?? "Harlem party normal admission failed");
+            var runs = admitted.Members.Select(m => ((LocalDungeonOutcome)m.Outcome!).Run).ToArray();
+            Require(runs.All(r => r.Definition!.ActiveHarlemHellMode == LocalHarlemHellRules.ModeNone
+                && r.Definition.HellRoomX is null
+                && r.Definition.Rooms.Single(rm => rm.X == 2 && rm.Y == 1).MapId == 313103u),
+                "Normal party run must remain ordinary room 313103");
+            foreach (var p in f.Players)
+                Require(f.Store.Accounts[p.Account.Account].Assets.Items.Single(i => i.Template.TemplateId == invId).Count == 40u,
+                    "Normal party run must not debit invitations");
+        }
     }
 }
