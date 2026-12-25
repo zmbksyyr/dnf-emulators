@@ -25,9 +25,9 @@ public sealed partial class GmWebService
     private async Task<IResult> CdkAdmin(HttpContext context,bool create,CancellationToken token)
     {
         context.Response.Headers.CacheControl="no-store";
-        if(!NativeEditing||!operators.LocalGmEnabled||context.Connection.RemoteIpAddress is not {} ip||!IPAddress.IsLoopback(ip)
+        if(!NativeEditing||context.Connection.RemoteIpAddress is not {} ip||!IPAddress.IsLoopback(ip)
             ||context.Request.Host.Host is not ("localhost" or "127.0.0.1"))
-            return CdkApi.Fail("请通过已授权的本机 GM 管理兑换码。",403);
+            return CdkApi.Fail("请通过本机 GM 管理兑换码。",403);
         try
         {
             if(!create)return JsonResult(new {ok=true,items=Operations.ListCdks()});
@@ -66,7 +66,7 @@ public sealed partial class RemoteLoginHttpService
         var request=await Read<CdkRequest>(context);
         if(request?.Ticket is not {Length:RemoteAccounts.TicketHexLength} ticket||accounts.Resolve(ticket) is not {} account)
             return CdkApi.Fail("登录已失效，请重新登录。",401);
-        if(CdkOperators is not {LocalGmEnabled:true,Operations:{} operations} service)
+        if(CdkOperators is not {Operations:{} operations} service)
             return CdkApi.Fail("服务器未启用兑换功能。",503);
         try
         {
@@ -104,7 +104,7 @@ public sealed partial class LocalGmOperatorService
     }
     internal async Task DeliverPendingCdksAsync(CancellationToken token)
     {
-        if(!LocalGmEnabled||!_sessions.Values.Any(s=>MailReady(s.Snapshot)))return;
+        if(!_sessions.Values.Any(s=>MailReady(s.Snapshot)))return;
         await cdkGate.WaitAsync(token);
         try
         {

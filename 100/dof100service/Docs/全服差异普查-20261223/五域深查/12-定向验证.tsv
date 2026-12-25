@@ -1,0 +1,31 @@
+﻿领域	批次	结果	定位词	测试名	测试组	耗时毫秒
+任务与成长	1	通过	Actual PVF awakening-only skills	Actual PVF awakening-only skills stay closed to other branches and unawakened characters	ReferenceGapResourceTests	4705
+任务与成长	1	通过	Actual PVF quest7917	Actual PVF quest7917 counts any monster in dungeon154	ReferenceGapResourceTests	6333
+任务与成长	1	通过	Level ticket SQLite Lv47	Level ticket SQLite Lv47 to48 source cooldown side quests replay reconnect and last unit	LevelTicketTests	659
+任务与成长	1	通过	Level ticket event category	Level ticket event category shop metadata and description-declared quest grades	LevelTicketTests	6
+任务与成长	1	通过	Quest NPC range3162 exact objective	Quest NPC range3162 exact objective retains prerequisite reward and ordinary eligibility validation	QuestNpcRangeResourceTests	7
+任务与成长	1	通过	Third awakening scroll and four steps SQLite	Third awakening scroll and four steps SQLite projection materials battle rollback replay skills and reconnect	ThirdAwakeningFlowTests	1656
+任务与成长	2	通过	Level ticket actual PVF490006067	Level ticket actual PVF490006067 complete acquisition registration and frozen use attributes	LevelTicketTests	3420
+资产与装备	1	通过	actual100 inheritance C1722	Equipment craft actual100 inheritance C1722 moves both item states and debits one portable device atomically	EquipmentCraftResourceTests	5756
+资产与装备	1	通过	Item protection same-template swap	Item protection same-template swap keeps each UID locked or pinned and unlocks at new slot	AssetsTests	1839
+资产与装备	1	通过	Pet rename SQLite debit	Pet rename SQLite debit name cooldown atomic rollback forged plan stale owner and reconnect	PetRenameTests	1661
+资产与装备	1	通过	Player mail shared SQLite sender recipient	Player mail shared SQLite sender recipient gold full UID split UID quota and cold claim	PlayerMailTests	515
+资产与装备	1	通过	Skill material native route SQLite	Skill material native route SQLite debit mission rollback replay rejection and reconnect	SkillMaterialConsumptionTests	882
+公共结算	1	通过	Dungeon empty paid-card rollback and recovery	Dungeon empty paid-card rollback and recovery	LocalDungeonSettlementTests	1225
+公共结算	1	通过	Dungeon paid-card TCP claim and replay	Dungeon paid-card TCP claim and replay	LocalDungeonSettlementTests	1740
+公共结算	1	通过	Oculus Battle Pass special reward credits only the joint weekly claim	Oculus Battle Pass special reward credits only the joint weekly claim and rolls back and replays once	OculusSettlementTests	1332
+公共结算	1	通过	Oculus weekly reward exhaustion frozen empty card cross-week claim	Oculus weekly reward exhaustion frozen empty card cross-week claim and clock rollback retain original qualification	OculusSettlementTests	1391
+公共结算	1	通过	Party dungeon forwards only newly committed C46 and C117	Party dungeon forwards only newly committed C46 and C117 events after both loads	PartyWorldTests	414
+公共结算	1	通过	Tournament full material bag mails a manual selection once	Tournament full material bag mails a manual selection once and preserves rollback	TournamentGameplayTests	877
+公共结算	2	通过	Dungeon settlement SQL rollback and uncertain-commit recovery	Dungeon settlement SQL rollback and uncertain-commit recovery	LocalDungeonSettlementTests	1612
+公共结算	2	通过	Los Chest Farming shared daily receipts	Los Chest Farming shared daily receipts count both Dark Temple aliases and reject cross-dungeon or broken source facts	LocalDungeonSettlementTests	387
+公共结算	2	通过	Wisdom entry and pillar deaths share SQL rollback	Wisdom entry and pillar deaths share SQL rollback replay pickup and cold-load contracts	WisdomTests	1063
+冒险团	1	通过	Adventure group name is checked	Adventure group name is checked, confirmed once and prompts only unnamed accounts	GmLiveEditTests	1249
+冒险团	1	通过	Adventure native C433	Adventure native C433 projects the account's max-level candidate before and after selection	AdventureStoreTests	1164
+冒险团	1	通过	Adventure native squad save	Adventure native squad save, party, battle stop and collection rows	AdventureStoreTests	1637
+冒险团	1	通过	Adventure shop C1406 spends	Adventure shop C1406 spends valor and coins, grants items and keeps the expedition document	AdventureStoreTests	1314
+冒险团	1	通过	Adventure squad parties	Adventure squad parties, one run per connection and stale run replacement	MercenaryTests	28
+冒险团	2	通过	Adventure legacy mercenary document folds	Adventure legacy mercenary document folds into adventure_arad once and squads survive relogin	AdventureStoreTests	1924
+公会	1	通过	Guild invitation survives	Guild invitation survives wrong replies, expires at 120s and is single use	LocalGuildLifecycleTests	12
+公会	1	通过	Guild permit survives	Guild permit survives wrong replies, expires at 60s and is single use	LocalGuildLifecycleTests	87
+公会	1	通过	Guild queries preserve	Guild queries preserve padded fields, page boundaries and terminal cursors	LocalGuildLifecycleTests	16

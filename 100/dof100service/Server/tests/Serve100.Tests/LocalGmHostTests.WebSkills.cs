@@ -14,7 +14,7 @@ internal static partial class LocalGmHostTests
         await using var owner=new GameSession(8,executor);
         var f=executor.Fixture=await LocalGmGameTests.New("web-skills",owner.Id);
         var store=new ObservedStore(f.Store);
-        var policy=new LocalGmPolicy(["local"]);
+        var policy=new LocalGmPolicy([]);
         var skills=new LocalGameplayRulesTests.SkillsCatalog();
         var growth=new LocalGameplayRulesTests.ProgressionCatalog();
         executor.Inner=new LocalGmExecutor(store,new LocalGameplayRulesTests.QuestCatalog(),_=>null,policy,

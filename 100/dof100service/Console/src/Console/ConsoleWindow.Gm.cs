@@ -35,14 +35,22 @@ internal sealed partial class ConsoleWindow
         Label("密码  " + (set ? password : "未设置（本机免密）"), InX, CardY + 329, InW, 24, 15);
         Label("端口  " + _core.S.GmPort, InX, CardY + 356, InW, 24, 15);
         CardMain("打开网页 GM", OpenGmAddress);
-        if (File.Exists(_core.P.GmStudio))
-            CardSecond("打开完整版", () => { try { Process.Start(new ProcessStartInfo(_core.P.GmStudio) { UseShellExecute = true, WorkingDirectory = Path.GetDirectoryName(_core.P.GmStudio) }); } catch (Exception e) { TellTrouble("打开失败", e); } });
+        if (File.Exists(_core.P.GmWorkspace)) CardSecond("存档副本", () => StartGmWorkspace("--open-workspace"));
         else Para("127.0.0.1 仅指本机。编辑地址不会更改服务器监听范围。", InX, CardY + 478, InW, line: 22);
 
     }
 
+    // 网页里的「存档管理」由这个组件提供，随网页一起打开；已在运行时它自己退出。
+    void StartGmWorkspace(string mode)
+    {
+        string exe = _core.P.GmWorkspace;
+        try { using var p = Process.Start(new ProcessStartInfo(exe, mode) { UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = Path.GetDirectoryName(exe)! }); }
+        catch (Exception e) { TellTrouble("存档副本打开失败", e); }
+    }
+
     void OpenGmAddress()
     {
+        if (File.Exists(_core.P.GmWorkspace)) StartGmWorkspace("--workspace");
         try { Core.OpenGm(Value("gmAddress")); }
         catch (Exception ex) { Tell("无法打开网页 GM", ex is InvalidOperationException ? ex.Message : "请复制访问地址，用可用的浏览器打开。"); }
     }

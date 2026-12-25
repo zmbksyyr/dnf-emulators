@@ -32,7 +32,6 @@ public sealed partial class GmWebService
 
     private async Task<IResult> CompleteMainQuests(long id,HttpContext context,CancellationToken token)
     {
-        if(!operators.LocalGmEnabled)return Error(AuthorizationMessage,403);
         if(!CanCompleteMainQuests)return Error("本服没有加载主线任务资料。",409);
         try
         {
@@ -44,7 +43,6 @@ public sealed partial class GmWebService
                 return Error("请通过主线任务预览确认操作，检查角色版本和请求编号。");
             var (first,read)=await operators.RunWebMainQuestsAsync(new(row.Account,(ushort)id,revision,request),token);
             if(first.Result==LocalGmStatus.Unchanged)return Error("暂无待完成的主线任务，请刷新后核对。",409);
-            if(first.Result==LocalGmStatus.Forbidden)return Error(AuthorizationMessage,403);
             if(first.Result==LocalGmStatus.LeaseLost)
                 return Error("角色状态已变化，请刷新角色资料后重试。",409);
             if(first.Result==LocalGmStatus.Rejected)

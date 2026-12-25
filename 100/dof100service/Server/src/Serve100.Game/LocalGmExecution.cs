@@ -10,6 +10,8 @@ public sealed record LocalGmAuditInput(string Source,string Version,string Accou
     ushort Character,Guid OperationId,string Text,LocalGmRequest Request,string ResourceHash,LocalGmGrantIntent? Grant);
 public sealed record LocalGmGrantIntent(LocalItemTemplate Template,uint Count,LocalItemAttributes Attributes);
 public sealed record LocalGmAuditResult(LocalGmStatus Status,uint Id,uint Count,LocalActiveQuest? Active=null,byte Cleared=0);
+// 网页 GM 操作只作用于本次会话命令，不更改玩家的聊天指令权限。
+public sealed record LocalGmWebCommand(SessionCommand Intent) : SessionCommand;
 public sealed record LocalGmResetSkillsCommand(string Account,ushort Character,long Revision) : SessionCommand;
 public enum LocalGmWebQuestAction { Accept,Complete,Abandon,Uncomplete }
 public sealed record LocalGmSelection(Guid Owner,string Account,ushort Character,long Epoch,long? SelectionGeneration)
@@ -25,7 +27,7 @@ public sealed record LocalGmWebQuestCommand(LocalGmSelection Target,LocalGmWebQu
 /// <summary>GM intents use the existing session owner and shared prepared asset transaction.
 /// OperationId identifies one accepted server intent and its audit; another typed //item is a new grant.</summary>
 public sealed class LocalGmExecutor(ILocalAssetsStore store,ILocalQuestCatalog quests,Func<uint,LocalItemTemplate?> items,
-    LocalGmPolicy policy,ICommandExecutor inner,Func<uint,LocalGiftSpecialProduct?>? specialItems=null,
+    LocalGmPolicy playerPolicy,ICommandExecutor inner,Func<uint,LocalGiftSpecialProduct?>? specialItems=null,
     Func<uint,LocalGmApcDefinition?>? apcs=null,bool delegatedCombat=false,Func<DateTimeOffset>? clock=null,
     ILocalProgressionCatalog? progression=null,ILocalSkillCatalog? skills=null) : ICommandExecutor
 {
@@ -33,9 +35,13 @@ public sealed class LocalGmExecutor(ILocalAssetsStore store,ILocalQuestCatalog q
     public const string Source="GameMaster",Version="AuthorizedLocalGm/v1";
     public async ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
     {
-        // 网页由本机 GM 操作，目标玩家只提供角色会话；聊天指令仍校验发言账号。
-        var webQuest=command as LocalGmWebQuestCommand;
-        if(webQuest is {} editQuest)
+        var policy=playerPolicy;
+        if(command is LocalGmWebCommand webCommand)
+        {
+            command=webCommand.Intent;
+            policy=new LocalGmPolicy([LocalAccountSnapshot.LocalAccount,LocalAccountContext.Current]);
+        }
+        if(command is LocalGmWebQuestCommand editQuest)
         {
             // The owner may have selected another character while the web request was queued.
             var target=editQuest.Target;
@@ -43,9 +49,6 @@ public sealed class LocalGmExecutor(ILocalAssetsStore store,ILocalQuestCatalog q
                 return new("LocalGm",new LocalGmOutcome(LocalGmStatus.LeaseLost,
                     context.Snapshot.Get<LocalAccountSnapshot>()??LocalAccountSnapshot.Empty(context.SessionId),null,
                     Reason:"目标角色会话已变化，请刷新角色列表。"));
-            if(!policy.CanUse(LocalAccountSnapshot.LocalAccount))
-                return new("LocalGm",new LocalGmOutcome(LocalGmStatus.Forbidden,
-                    context.Snapshot.Get<LocalAccountSnapshot>()!,null,Reason:"本机账号未获 GM 权限。"));
             command=editQuest.Action switch
             {
                 LocalGmWebQuestAction.Accept=>new LocalGmCommand($"//quest {editQuest.QuestId}",editQuest.OperationId.ToString("N")),
@@ -105,7 +108,7 @@ public sealed class LocalGmExecutor(ILocalAssetsStore store,ILocalQuestCatalog q
             or LocalGmResetFatigueCommand)
             return await LocalGmProgressionExecution.ExecuteAsync(store,policy,progression,skills,command,context,token);
         if(command is LocalGmQuestUncompleteCommand uncomplete)
-            return await LocalGmQuestUncompleteExecution.ExecuteAsync(store,policy,quests,uncomplete,context,token,webQuest!=null);
+            return await LocalGmQuestUncompleteExecution.ExecuteAsync(store,policy,quests,uncomplete,context,token);
         if(command is not (LocalGmCommand or LocalGmKillPlanCommand or LocalGmKillActorCommand))
             return await inner.ExecuteAsync(command,context,token);
         var account=context.Snapshot.Get<LocalAccountSnapshot>()??LocalAccountSnapshot.Empty(context.SessionId);
@@ -114,7 +117,7 @@ public sealed class LocalGmExecutor(ILocalAssetsStore store,ILocalQuestCatalog q
         CommandEffect Result(LocalGmStatus status,string? reason=null)=>new("LocalGm",
             new LocalGmOutcome(status,account,assets,request?.Operation??LocalGmOperation.Kill,request?.Id??0,request?.Count??0,reason));
         if(!LocalEntryRules.Owns(account,context.SessionId))return Result(LocalGmStatus.LeaseLost);
-        if(webQuest==null&&!policy.CanUse(account.Account))return Result(LocalGmStatus.Forbidden,"Account is not authorized for GM commands");
+        if(!policy.CanUse(account.Account))return Result(LocalGmStatus.Forbidden,"Account is not authorized for GM commands");
         if(account.Selected is not {Gameplay.Initialized:true} character)return Result(LocalGmStatus.Rejected,"No initialized selected character");
         if(command is LocalGmCommand text&&!LocalGmParser.TryParse(text.Text,out request,out string? issue))return Result(LocalGmStatus.Rejected,issue);
         bool kill=command is LocalGmKillPlanCommand or LocalGmKillActorCommand||request?.Operation==LocalGmOperation.Kill;

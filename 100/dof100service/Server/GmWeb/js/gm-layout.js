@@ -64,7 +64,7 @@
     };
     function fit() {
         const allowed = !globalPages.has(page.value) && innerHeight >= 540 &&
-            innerWidth >= (wideEditors.has(page.value) ? 1280 : 1080);
+            innerWidth >= (wideEditors.has(page.value) ? 1280 : 1000);
         const pinned = allowed && !collapsed;
         if (pinned) setWidth();
         expand.hidden = !allowed || pinned;

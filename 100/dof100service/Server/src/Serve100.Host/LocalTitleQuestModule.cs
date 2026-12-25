@@ -55,6 +55,15 @@ public sealed class LocalTitleQuestModule(Func<ImmutableArray<LocalTitleRule>> l
         return _clock.GetElapsedTime(stay.Start)>=TimeSpan.FromMilliseconds(ms);
     }
 
+    internal static async ValueTask ReviewAsync(RouteContext context,LocalCharacter hero,bool inventory,bool due,CancellationToken token)
+    {
+        var review=await context.Session.SubmitAsync(new LocalTitleReviewCommand(hero.Id,hero.Revision,inventory,due),token);
+        if(review.Outcome is LocalTitleQuestOutcome {Result:LocalGameplayStatus.LeaseLost})
+            throw new ProtocolException("Title review owner retired");
+        if(review.Outcome is LocalTitleQuestOutcome {Result:LocalGameplayStatus.PersistenceFailure})
+            await context.RecordResultAsync("LocalTitleReviewPersistenceFailure",null);
+    }
+
     private async ValueTask AfterAsync(SessionSnapshot before,WirePacket packet,RouteContext context,CancellationToken token)
     {
         var session=context.Session;
@@ -76,11 +85,7 @@ public sealed class LocalTitleQuestModule(Func<ImmutableArray<LocalTitleRule>> l
             ||assets!=null&&assets.Current(account)&&(prior==null||prior.Items!=assets.Items||prior.Weapons!=assets.Weapons);
         if(inventory||due)
         {
-            var review=await session.SubmitAsync(new LocalTitleReviewCommand(hero.Id,hero.Revision,inventory,due),token);
-            if(review.Outcome is LocalTitleQuestOutcome {Result:LocalGameplayStatus.LeaseLost})
-                throw new ProtocolException("Title review owner retired");
-            if(review.Outcome is LocalTitleQuestOutcome {Result:LocalGameplayStatus.PersistenceFailure})
-                await context.RecordResultAsync("LocalTitleReviewPersistenceFailure",null);
+            await ReviewAsync(context,hero,inventory,due,token);
             if(session.Snapshot.Get<LocalAccountSnapshot>()?.Selected is not {} updated||updated.Id!=hero.Id)return;
             hero=updated;
         }

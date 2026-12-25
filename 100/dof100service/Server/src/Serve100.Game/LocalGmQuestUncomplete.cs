@@ -14,14 +14,14 @@ internal static class LocalGmQuestUncompleteExecution
     private const string Source="GameMaster",Version="AuthorizedLocalGmQuestUncomplete/v1";
 
     public static async ValueTask<CommandEffect> ExecuteAsync(ILocalAssetsStore store,LocalGmPolicy policy,ILocalQuestCatalog quests,
-        LocalGmQuestUncompleteCommand command,CommandContext context,CancellationToken token,bool webOperator=false)
+        LocalGmQuestUncompleteCommand command,CommandContext context,CancellationToken token)
     {
         var account=context.Snapshot.Get<LocalAccountSnapshot>()??LocalAccountSnapshot.Empty(context.SessionId);
         var assets=context.Snapshot.Get<LocalAssetsSnapshot>();
         CommandEffect Result(LocalGmStatus status,string? reason=null)=>new("LocalGm",
             new LocalGmOutcome(status,account,assets,LocalGmOperation.QuestUncomplete,command.QuestId,Reason:reason));
         if(!LocalEntryRules.Owns(account,context.SessionId))return Result(LocalGmStatus.LeaseLost);
-        if(!policy.CanUse(webOperator?LocalAccountSnapshot.LocalAccount:account.Account))
+        if(!policy.CanUse(account.Account))
             return Result(LocalGmStatus.Forbidden,"Account is not authorized for GM quest changes");
         if(command.Account!=account.Account
             ||account.Selected is not {Gameplay.Initialized:true} character||command.Character!=character.Id)

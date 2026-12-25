@@ -87,7 +87,6 @@ public sealed partial class GmWebService
                 return Error("请核对仓库操作参数、版本和请求号。");
             var operation=request with {Definition=commerce.AccountCargo};
             var (first,read)=await operators.RunWebCargoAsync(operation,token);
-            if(first.Result==LocalGmStatus.Forbidden)return Error(AuthorizationMessage,403);
             if(first.Result==LocalGmStatus.LeaseLost)return CargoError("gm_revision_changed");
             if(first.Result==LocalGmStatus.Rejected)return CargoError(first.Reason);
             if(first.Result==LocalGmStatus.Unchanged)return JsonResult(new {message="仓库已整理，无需改动。"});

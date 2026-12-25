@@ -95,8 +95,7 @@ internal static partial class GameplayAssetsTests
     private static async Task ReceiptJsonBudget()
     {
         var (store,path,account)=await New("receipt-budget");
-        // Each receipt remains within the business payload limit; only the
-        // aggregate exceeds the memo budget and must use the lossless fallback.
+        // A long-lived character can exceed 32 MiB both on disk and in decoded strings.
         var history=Enumerable.Range(0,520).ToImmutableDictionary(i=>$"large:{i}",
             i=>new LocalRewardReceipt($"large:{i}",new string('A',65000),"old",1));
         using(var db=Open(path))using(var sql=db.CreateCommand())
@@ -105,11 +104,47 @@ internal static partial class GameplayAssetsTests
             sql.Parameters.AddWithValue("$json",JsonSerializer.Serialize(history));sql.ExecuteNonQuery();
         }
         var before=await store.ReadAssetsAsync(account,default);
-        var next=LocalAssetMutations.PlanChange(account,before,[],[],new(1),new("beyond-budget","source","frozen"));
+        var timer=System.Diagnostics.Stopwatch.StartNew();
+        long allocated=GC.GetTotalAllocatedBytes(true);
+        var repeat=await store.ReadAssetsAsync(account,default);
+        var readMs=timer.ElapsedMilliseconds;
+        var readBytes=GC.GetTotalAllocatedBytes(true)-allocated;
+        timer.Restart();
+        allocated=GC.GetTotalAllocatedBytes(true);
+        var next=LocalAssetMutations.PlanChange(account,before,[],[],new(1),new("above-32m","source","frozen"));
         var result=await Write(store,account,before,next);
+        var appendMs=timer.ElapsedMilliseconds;
+        var appendBytes=GC.GetTotalAllocatedBytes(true)-allocated;
+        Console.WriteLine($"Receipt history warm read {readMs} ms / {readBytes} B, append {appendMs} ms / {appendBytes} B");
+        Check.True(ReferenceEquals(before.Receipts,repeat.Receipts),"Reparsed an unchanged large history");
+        Check.True(ReferenceEquals(result.Assets.Receipts,(await store.ReadAssetsAsync(result.Account,default)).Receipts),
+            "Lost the large history memo after append");
+        long StoredBytes()
+        {
+            using var db=Open(path);using var sql=db.CreateCommand();
+            sql.CommandText="SELECT length(CAST(receipts_json AS BLOB)) FROM local_character_receipts";
+            return (long)sql.ExecuteScalar()!;
+        }
+        long padded=StoredBytes();
+        Check.True(padded>32*1024*1024&&padded%(64*1024)==0);
+        timer.Restart();
+        allocated=GC.GetTotalAllocatedBytes(true);
+        next=LocalAssetMutations.PlanChange(result.Account,result.Assets,[],[],new(1),new("second-append","source","frozen"));
+        result=await Write(store,result.Account,result.Assets,next);
+        Console.WriteLine($"Receipt history in-place append {timer.ElapsedMilliseconds} ms / {GC.GetTotalAllocatedBytes(true)-allocated} B");
+        Check.Equal(padded,StoredBytes());
         var restored=await new SqliteStateStore(path).ReadAssetsAsync(result.Account,default);
-        Check.Equal(521,restored.Receipts.Count);Check.True(LocalItemRules.SameAssets(result.Assets,restored));
+        Check.Equal(522,restored.Receipts.Count);Check.True(LocalItemRules.SameAssets(result.Assets,restored));
         foreach(var pair in history)Check.True(LocalItemRules.SameReceipt(pair.Value,restored.Receipts[pair.Key]));
+        // A live snapshot must never hide an equal-length edit to an older record.
+        using(var db=Open(path))using(var sql=db.CreateCommand())
+        {
+            sql.CommandText="UPDATE local_character_receipts SET receipts_json=replace(receipts_json,'frozen','edited')";
+            Check.Equal(1,sql.ExecuteNonQuery());
+        }
+        Check.Equal(padded,StoredBytes());
+        Check.Equal("edited",(await store.ReadAssetsAsync(result.Account,default)).Receipts["above-32m"].Result);
+        GC.KeepAlive(result.Assets);
     }
 
     private static async Task ReceiptJsonAppendBoundaries()
@@ -138,6 +173,7 @@ internal static partial class GameplayAssetsTests
         using(var db=Open(path))using(var sql=db.CreateCommand())
         {
             sql.CommandText="SELECT receipts_json FROM local_character_receipts";string json=(string)sql.ExecuteScalar()!;
+            Check.True(json.Contains(legacy.Input,StringComparison.Ordinal),"Compaction re-encoded the verified UTF-8 prefix");
             string changed=json.Replace("tail-marker-139","TAIL-marker-139",StringComparison.Ordinal);
             Check.True(changed!=json);Check.Equal(System.Text.Encoding.UTF8.GetByteCount(json),System.Text.Encoding.UTF8.GetByteCount(changed));
             sql.CommandText="UPDATE local_character_receipts SET receipts_json=$json";sql.Parameters.AddWithValue("$json",changed);sql.ExecuteNonQuery();

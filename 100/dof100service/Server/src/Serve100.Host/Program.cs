@@ -776,7 +776,9 @@ public static class Program
             services.GetRequiredService<LocalPvfItemTemplates>().SupportRewards,executor,
             attendance:services.GetRequiredService<LocalPvfItemTemplates>().AttendanceRewards);
         executor=new LocalAdventureExecutor(services.GetRequiredService<SqliteStateStore>(),
-            services.GetRequiredService<AdventureResources>().Rules,executor);
+            services.GetRequiredService<AdventureResources>().Rules,executor,
+            progression:services.GetRequiredService<ILocalProgressionCatalog>(),
+            skills:services.GetRequiredService<ILocalSkillCatalog>());
         executor=new LocalFateExchangeExecutor(assets,services.GetRequiredService<ILocalFateExchangeCatalog>(),executor);
         executor=new LocalArcadeExecutor(services.GetRequiredService<ILocalEntryStore>(),services.GetRequiredService<ILocalArcadeCatalog>(),executor,delegatedCombat,services.GetRequiredService<ILocalQuestCatalog>());
         executor=new LocalOculusExecutor(services.GetRequiredService<ILocalEntryStore>(),services.GetRequiredService<ILocalOculusCatalog>(),executor,delegatedCombat,assetsStore:assets);

@@ -1,6 +1,7 @@
 "use strict";
 // 背包和仓库共用编辑器。仓库接口没有实例 ID，写入前必须与同版本的背包快照匹配。
 window.GmItemManager = (() => {
+    if(window.GmCopy?.active)return;
     const node=inventoryNode;
     const labels={add:"添加物品",update:"修改",copy:"复制",move:"移动",unequip:"卸下",unlock:"解锁",replace:"替换",delete:"删除"};
     const spaces={0:"背包",2:"个人仓库",12:"账号金库"};
@@ -238,7 +239,7 @@ window.GmItemManager = (() => {
     };
     dialog.addEventListener("close",()=>{ clearTimeout(timer); ++request; });
 
-    const inventory=document.querySelector("[data-panel=inventory]"),cargo=document.querySelector("[data-panel=cargo]");
+    const inventory=document.querySelector(".inventory-manager"),cargo=document.querySelector("[data-panel=cargo]");
     const filters=node("div",undefined,"item-manager-filters");
     filters.innerHTML=`<select aria-label="按品级筛选"><option value="">所有品级</option></select>
         <input type="number" min="0" max="150" aria-label="最低等级" placeholder="最低等级" data-no-slider>

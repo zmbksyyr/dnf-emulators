@@ -257,11 +257,6 @@
     .arad-app .arad-metric { min-height: 66px; padding: 9px 14px; gap: 2px; }
     .arad-metric-value { font-size: 21px; }
     .arad-overview-grid { gap: 10px; }
-    .arad-equipped { padding: 12px 14px; }
-    .arad-equipped-head { margin-bottom: 8px; }
-    .arad-equipped > p { margin: 8px 0 0; }
-    .arad-equipped-items { gap: 8px; }
-    .arad-app .arad-equipped-item { min-height: 92px; padding: 8px 6px; gap: 6px; line-height: 1.35; }
     .gm-targets-on .arad-app .arad-main main#workspace { gap: 0; grid-template-columns: clamp(270px, 19vw, 340px) minmax(0, 1fr); }
 }
 @media (min-width: 761px) and (max-height: 860px) {

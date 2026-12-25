@@ -85,8 +85,10 @@ public sealed class LocalShortcutService(Func<IEnumerable<GameSession>> sessions
         int mask=0;
         if(parts.Length is 0 or >2||parts.Length==2&&(!int.TryParse(parts[1],out mask)||mask is <0 or >255))return Warn("插件请求格式不对，请更新插件。");
         if(enabled?.Invoke()==false)return Warn("内辅已在 GM 工具里关闭。");
+        // 这里的后台服务不在会话自己的异步上下文里：LocalAccountContext.Current 是空的，
+        // 必须显式用快照自己的账号（其他 GM 操作入口同样用三个参数的 Owns）。
         var online=sessions().Where(s=>s.Snapshot.Active&&s.Snapshot.Get<LocalAccountSnapshot>() is {Selected.Gameplay.Initialized:true} a
-                &&LocalEntryRules.Owns(a,s.Id))
+                &&LocalEntryRules.Owns(a,s.Id,a.Account))
             .Select(s=>(Session:s,Context:route(s)))
             .Where(x=>x.Context?.RemoteEndPoint is {} peer&&IPAddress.IsLoopback(peer.Address.IsIPv4MappedToIPv6?peer.Address.MapToIPv4():peer.Address))
             .ToArray();

@@ -259,8 +259,7 @@ public sealed partial class GmWebService
 
     private IResult HotReadState()
     {
-        if(!NativeEditing)return Error(FullOnly,501,true);
-        if(!operators.LocalGmEnabled)return Error(AuthorizationMessage,403);
+        if(!NativeEditing)return Error(UnsupportedOperation,501,true);
         var snapshot=LocalHotUpdateStore.Load(database);
         LocalHotUpdateOverrides.Set(snapshot);
         return JsonResult(new {success=true,state=HotUpdateState(snapshot)});
@@ -279,8 +278,7 @@ public sealed partial class GmWebService
     private async Task<IResult> HotMutate(HttpContext context,CancellationToken token,
         Func<SqliteConnection,SqliteTransaction,JsonElement,(string Message,int Count)> apply)
     {
-        if(!NativeEditing)return Error(FullOnly,501,true);
-        if(!operators.LocalGmEnabled)return Error(AuthorizationMessage,403);
+        if(!NativeEditing)return Error(UnsupportedOperation,501,true);
         var body=await ReadJsonAsync(context,token);
         if(body is not {ValueKind:JsonValueKind.Object} input)return Error("请求格式不正确。");
         try
@@ -331,8 +329,7 @@ public sealed partial class GmWebService
 
     private async Task<IResult> HotLuckyBoxCatalogAsync()
     {
-        if(!NativeEditing)return Error(FullOnly,501,true);
-        if(!operators.LocalGmEnabled)return Error(AuthorizationMessage,403);
+        if(!NativeEditing)return Error(UnsupportedOperation,501,true);
         if(LuckyBoxes is null)throw new InvalidDataException("圣者遗物箱资源尚未准备。");
         var boxes=new List<object>();
         foreach(var definition in LuckyBoxes.Definitions.Values.OrderBy(row=>row.Source.TemplateId))

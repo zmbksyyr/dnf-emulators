@@ -14,7 +14,7 @@ namespace Serve100.Host;
 
 public sealed partial class GmWebService
 {
-    private const string FullOnly="这项操作请在控制台的“GM 完整版”编辑独立存档副本。";
+    private const string UnsupportedOperation="当前服务端暂不支持这项操作。";
     private static readonly HashSet<string> NativeCaps=new(StringComparer.Ordinal)
     {
         "account.premium","adventure.exp","adventure.mercenary","adventure.view","character.creatures",
@@ -42,7 +42,7 @@ public sealed partial class GmWebService
             foreach(var key in new[]{"give.icon","give.avatar","give.creature",
                 "market.edit"})map[key]=false;
         }
-        return map.Select(pair=>(object)new{key=pair.Key,implemented=pair.Value,note=pair.Value?"":FullOnly}).ToArray();
+        return map.Select(pair=>(object)new{key=pair.Key,implemented=pair.Value,note=pair.Value?"":UnsupportedOperation}).ToArray();
     }
 
     private sealed record Identity(long Cid,long Uid,long Revision,string Creation,bool Active,string Account);
@@ -86,8 +86,7 @@ public sealed partial class GmWebService
 
     private async Task<IResult> DispatchNative(HttpContext context,CancellationToken token,JsonElement? parsed=null)
     {
-        if(!NativeEditing)return Error(FullOnly,501,true);
-        if(!operators.LocalGmEnabled)return Error(AuthorizationMessage,403);
+        if(!NativeEditing)return Error(UnsupportedOperation,501,true);
         string path=context.Request.Path.Value![5..].Trim('/');
         bool post=HttpMethods.IsPost(context.Request.Method);
         if(!post&&path is ("dungeon-difficulty/catalog" or "dungeon-difficulty/details"
@@ -138,9 +137,9 @@ public sealed partial class GmWebService
                 else if(route=="drop-preview"&&int.TryParse(query["dungeonId"],out var dungeon)&&int.TryParse(query["difficulty"],out var difficulty))
                     value=GmDropPreview.Read(db,tx,dungeon,difficulty);
                 else value=GmNativeGlobal.Handle(db,tx,account,route,null,query);
-                return value==null?Error(FullOnly,501,true):JsonResult(value);
+                return value==null?Error(UnsupportedOperation,501,true):JsonResult(value);
             }
-            if(local>0&&route=="market")return Error(FullOnly,501,true);
+            if(local>0&&route=="market")return Error(UnsupportedOperation,501,true);
             var request=parsed??await ReadJsonAsync(context,token);
             if(request is not {ValueKind:JsonValueKind.Object} input)return Error("请求格式不正确。");
             if(context.Request.ContentLength>1024*1024)return Error("请求太大。",413);
@@ -195,7 +194,7 @@ public sealed partial class GmWebService
                     }
                 }
                 else change=GmNativeGlobal.Handle(db,tx,account,route,input,query);
-                if(change==null)throw new NotSupportedException(FullOnly);
+                if(change==null)throw new NotSupportedException(UnsupportedOperation);
                 var answer=ObjectOf(change);
                 answer["success"]=true;
                 answer["replay"]=false;
@@ -215,7 +214,7 @@ public sealed partial class GmWebService
             result["live"]=shown;
             return JsonResult(result);
         }
-        catch(NotSupportedException){return Error(FullOnly,501,true);}
+        catch(NotSupportedException){return Error(UnsupportedOperation,501,true);}
         catch(InvalidDataException e)
         {
             bool conflict=e.Message.Contains("changed",StringComparison.Ordinal)||e.Message.Contains("请求编号不能")||e.Message.Contains("正在登录");

@@ -1,5 +1,6 @@
 "use strict";
 (() => {
+    if(window.GmCopy?.active)return;
     const personal = {
         profile:"名称、等级与职业", skills:"技能加点与技能栏", quests:"任务进度", wallet:"角色金币与代币",
         gear:"穿戴装备与属性", bag:"背包与扩展", storage:"个人仓库", avatar:"时装与外观",
@@ -22,7 +23,7 @@
     modal.setAttribute("aria-labelledby","gm-transfer-title");
     modal.innerHTML = `
         <form autocomplete="off" novalidate>
-            <header><h2 id="gm-transfer-title">角色备份与账号管理</h2>
+            <header><h2 id="gm-transfer-title">存档与账号管理</h2>
                 <button type="button" class="secondary" data-close aria-label="关闭">×</button></header>
             <div id="transfer-target"></div>
             <nav aria-label="存档操作"></nav>
@@ -292,6 +293,6 @@
             message(reply.message || "已完成。");
         });
     };
-    button.onclick = () => open("export",selected || accountInfo.values().next().value,selected);
+    button.onclick = () => !selected && !accountInfo.size && window.GmCopy ? GmCopy.open("overview") : open("export",selected || accountInfo.values().next().value,selected);
     window.GmTransfer = {open};
 })();

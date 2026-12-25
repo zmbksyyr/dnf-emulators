@@ -11,7 +11,7 @@
     let draft = [], active = null, dirty = false, starsOnly = false;
     let locked = false, stopping = false, recipient = null;
     let additions = Promise.resolve(), pending = 0;
-    const journal = "gm100.batch-in-progress.v1";
+    const journal = "gm100.batch-in-progress.v1" + (window.GmCopy?.active ? "."+GmCopy.id : "");
     const current = () => store.list().find(item => item.id === active);
     const hasReceipts = () => draft.some(row => done(row) || row.state === "unknown");
     const keyOf = who => JSON.stringify([who.id, who.accountId, who.uid, who.cid, who.name]);
@@ -33,7 +33,7 @@
         el("feedback").textContent = text;
         el("feedback").classList.toggle("error", error);
     }
-    // 只在当前标签页保存仍需处理的投递；绝不写入可导出或共享的预设。
+    // 只在当前标签页保存仍需处理的投递；绝不写入可导出或共享的组合。
     let storageFailed = false;
     function checkpoint() {
         try {
@@ -136,7 +136,7 @@
         el("save").disabled = el("export").disabled = el("copy").disabled = !draft.length || invalid || !!unsavedInput;
         el("open").textContent = (pending ? "校验中 " + pending :
             draft.some(row => row.state === "unknown") ? "待核对邮箱" :
-            hasReceipts() && waiting.length ? "继续发放" : "自定义 / 批量发送") +
+            hasReceipts() && waiting.length ? "继续发放" : "批量发送") +
             (waiting.length ? " (" + waiting.length + ")" : "");
         if (blocked && !locked && box.open) note(issue, true);
         document.dispatchEvent(new CustomEvent("gm:batch-changed", {detail:snapshot()}));
@@ -169,11 +169,7 @@
             meta.textContent = (preset.pinned ? "置顶 · " : "") + (preset.builtIn ? "内置 · " : "") +
                 preset.items.length + " 种 / " + total(preset.items) + " 件";
             load.append(name, meta);
-            load.onclick = guard(() => {
-                if (!canReplace()) return;
-                reset(preset);
-                note(preset.builtIn ? "内置预设可收藏，修改后可另存为自己的预设。" : "已载入预设，可修改名称或物品后保存。");
-            });
+            load.onclick = guard(() => loadCollection(preset));
             const favorite = document.createElement("button");
             favorite.type = "button";
             favorite.className = "gm-star";
@@ -189,14 +185,14 @@
             group.append(load, favorite);
             library.append(group);
         }
-        if (!library.children.length) library.textContent = query ? "没有匹配的预设" : "点击预设旁的 ☆ 即可收藏。";
+        if (!library.children.length) library.textContent = query ? "没有匹配的组合" : "点击组合旁的 ☆ 即可收藏。";
         const preset = current();
         el("pin").hidden = !preset;
         el("pin").textContent = preset?.pinned ? "取消置顶" : "置顶";
         el("delete").hidden = !preset || preset.builtIn;
         el("copy").hidden = !preset;
         el("save").hidden = !!preset?.builtIn;
-        el("save").textContent = preset ? "保存修改" : "保存预设";
+        el("save").textContent = preset ? "保存修改" : "保存组合";
     }
     function filter(stars) {
         starsOnly = stars;
@@ -266,6 +262,11 @@
         return !(dirty || hasReceipts() || el("text").value || el("code").value) ||
             confirm("替换当前清单？未保存的修改和本次发送标记将清除，已发邮件不受影响。");
     }
+    function loadCollection(preset) {
+        if (!canReplace()) return;
+        reset(preset);
+        note(preset.builtIn ? "内置组合可收藏，修改后请另存为新组合。" : "已载入组合，可修改名称或物品后保存。");
+    }
     function reset(preset) {
         active = preset?.id || null;
         draft = preset ? preset.items.map(item => ({...item})) : [];
@@ -283,7 +284,7 @@
     function save(copy = false) {
         let name = el("name").value.trim();
         if (copy) {
-            name = prompt("新预设名称", name === current()?.name ? name.slice(0, 45) + " 副本" : name);
+            name = prompt("新组合名称", name === current()?.name ? name.slice(0, 45) + " 副本" : name);
             if (name === null) return;
         }
         active = store.save(copy ? null : active, name, draft);
@@ -302,7 +303,7 @@
     // Resolve names from the server instead of trusting names from an imported file.
     // Commit changes only after all rows have passed their catalog checks.
     async function append(rows, replace = false, owner = targetOf(context.getCharacter())) {
-        if (!replace && hasReceipts()) throw Error("此清单已有发送记录，请先新建清单或重新载入预设。");
+        if (!replace && hasReceipts()) throw Error("此清单已有发送记录，请先新建清单或重新载入组合。");
         if (!replace && mismatch(owner)) throw Error("清单属于「" + recipient.name + "」，请先在批量发送中确认更换收件人。");
         const merged = store.normalize(replace ? rows : [...draft, ...rows]);
         const changed = new Set(rows.map(row => Number(row.itemId)));
@@ -329,12 +330,12 @@
         const file = el("file").files[0];
         if (!file) return;
         el("file").value = "";
-        if (file.size > 256 * 1024) throw Error("预设文件不能超过 256 KB。");
+        if (file.size > 256 * 1024) throw Error("组合文件不能超过 256 KB。");
         const data = store.parse(await file.text());
         if (!canReplace()) return;
         await append(data.items, true);
         el("name").value = (data.name || file.name.replace(/\.[^.]+$/, "")).slice(0, 48);
-        note("已导入清单，请核对后保存为预设。");
+        note("已导入清单，请核对后保存为组合。");
     }
     function exportFile() {
         const name = el("name").value.trim() || "GM发放清单";
@@ -371,17 +372,24 @@
             note(result.unknown ? "投递结果未确认，请先核对邮箱。继续发送会复用原请求号，请勿新建相同清单。" : result.message, result.stopped);
         } finally { lockEditor(false); }
     }
-    function open(library) {
+    function open(library, collectionId) {
         store.read();
-        renderList();
-        renderRows();
+        const preset = collectionId && store.list().find(row => row.id === collectionId);
+        if (preset && !locked && !pending) {
+            el("find").value = "";
+            filter(false);
+            loadCollection(preset);
+        } else {
+            renderList();
+            renderRows();
+            if (collectionId) note(!preset ? "组合已删除。" : "清单正在校验，请稍后载入组合。", true);
+        }
         if (store.issue()) note(store.issue(), true);
         if (!box.open) box.showModal();
         summary();
         (library ? el("find") : el("code")).focus();
     }
     el("open").onclick = () => open(false);
-    el("presets").onclick = () => open(true);
     el("close").onclick = () => box.close();
     box.oncancel = event => { if (locked) event.preventDefault(); };
     el("find").oninput = renderList;
@@ -394,12 +402,12 @@
     el("copy").onclick = guard(() => save(true));
     el("pin").onclick = guard(() => { store.toggle("pinned", active); renderList(); });
     el("delete").onclick = guard(() => {
-        if (confirm("确定删除预设「" + current().name + "」？当前清单会保留。")) {
+        if (confirm("确定删除组合「" + current().name + "」？当前清单会保留。")) {
             store.remove(active);
             active = null;
             dirty = true;
             renderList();
-            note("已删除预设。");
+            note("已删除组合。");
         }
     });
     el("import").onclick = () => el("file").click();
@@ -444,6 +452,11 @@
     });
     window.GmBatch = {
         snapshot, remove:itemId => !hasReceipts() && removeItem(itemId), open:() => open(false),
+        openCollection:id => open(false, id),
+        openLibrary(importFile = false) {
+            open(true);
+            if (importFile && !locked && !pending) el("file").click();
+        },
         add(itemId, count, name) {
             const owner = targetOf(context.getCharacter());
             if (!owner || (locked && !pending)) {

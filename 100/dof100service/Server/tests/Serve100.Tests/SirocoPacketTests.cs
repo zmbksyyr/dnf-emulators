@@ -14,9 +14,24 @@ internal static class SirocoPacketTests
         yield return("Siroco ordinary gates and guide branches reflect the current floor without crediting skipped nodes",Floors);
         yield return("Siroco second phase closes the true coffins until available and stops its clock on victory",Second);
         yield return("Siroco C654 accepts only bounded coffin damage and publishes a single N570 symbol",Damage);
+        yield return("Siroco phase two roster carries the started phase-one flag from the CN100 C658 reply",PhaseTwoRoster);
     }
 
     private static HashSet<uint> Maps(params uint[] ids)=>new(ids);
+
+    private static Task PhaseTwoRoster()
+    {
+        var request=new LocalRaidCreateRequest(6,"solo",0,0,0,7);
+        var opening=LocalRaidPackets.Roster(0x01430004,request,Leader,started:true);
+        var second=LocalRaidPackets.Roster(0x01430004,request,Leader,started:true,startedPhase:1);
+        static byte Flag(byte[] body)
+        {
+            for(int i=0;i<body.Length-2;i++)if(body[i]==6&&body[i+1]==2)return body[i+2];
+            throw new InvalidOperationException("Roster started header not found");
+        }
+        Check.Equal((byte)0,Flag(opening));Check.Equal((byte)1,Flag(second));
+        return Task.CompletedTask;
+    }
     private static Dictionary<int,int> Symbols(byte[] body)
     {
         var reader=new PacketReader(body);

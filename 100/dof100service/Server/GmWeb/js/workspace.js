@@ -11,72 +11,63 @@
     page.closest("label").classList.add("tool-page-picker");
     const tabs = new Map([...nav.querySelectorAll("[data-tab]")].map(node => [node.dataset.tab,node]));
 
+    if (window.GmCopy?.active) {
+        for (const key of ["save-values","gifts","clears","assist"]) {
+            const btn=tabs.get(key);
+            btn.dataset.liveOnly="";
+            btn.disabled=true;
+            btn.title="此操作仅可在本服使用";
+        }
+    }
     // 顶栏和邮件记录内的入口共用一个页面，草稿始终由 GmBatch 维护。
     const send = document.createElement("button");
     send.id = "send-mail";
     send.type = "button";
-    send.textContent = "发送邮件";
+    send.textContent = "物品发送";
     byId("status").before(send);
     const compose = send.cloneNode(true);
     compose.id = "mail-compose";
-    send.onclick = compose.onclick = () => tabs.get("compose").click();
+    send.onclick = compose.onclick = () => tabs.get("stackables").click();
     const actions = document.createElement("div");
     actions.className = "mail-heading-actions";
     const refresh = byId("mail-refresh");
     refresh.replaceWith(actions);
     actions.append(compose,refresh);
-    for (const button of document.querySelectorAll(".gm-compose-choices [data-route]")) {
-        button.onclick = () => tabs.get(button.dataset.route).click();
-    }
-    byId("gm-compose-presets").onclick = () => byId("batch-presets").click();
     // 未加入清单的输入随角色切换，不写浏览器存储。已加入的清单仍由 GmBatch 绑定原收件人。
     const drafts = new Map();
     let draftKey, draft;
+    const fieldKey = input => input.classList.contains("stack-quantity")
+        ? "item:" + input.closest("tr").dataset.itemId : input;
+    window.GmDraftQuantity = id => draft?.get("item:" + id);
+    byId("stack-results").addEventListener("input", event => {
+        const input = event.target;
+        if (input.matches(".stack-quantity")) draft?.set(fieldKey(input), input.value);
+    });
     function switchDraft(who) {
         const key = who && JSON.stringify([who.accountId,who.uid,who.id,who.cid,who.name]);
         if (key === draftKey) return;
         const inputs = document.querySelectorAll(
-            "#gm-compose-code,#gm-compose-count,#batch-code,#batch-count,#batch-text,#stack-results .stack-quantity");
-        if (draft) for (const input of inputs) draft.set(input,input.value);
+            "#batch-code,#batch-count,#batch-text,#stack-results .stack-quantity");
+        if (draft) for (const input of inputs) draft.set(fieldKey(input),input.value);
         draftKey = key;
-        // 物品搜索重绘时旧输入框可被回收，不会将某一行数量套到另一件物品上。
-        draft = key ? drafts.get(key) || new WeakMap() : null;
+        // 列表重绘时按物品编号恢复数量，不保存已被替换的输入框。
+        draft = key ? drafts.get(key) || new Map() : null;
         if (key) {
             drafts.delete(key);
             drafts.set(key,draft);
             if (drafts.size > 32) drafts.delete(drafts.keys().next().value);
         }
         for (const input of inputs) {
-            const value = draft?.get(input) ?? (input.classList.contains("stack-quantity") ? "1" : input.defaultValue);
+            const value = draft?.get(fieldKey(input)) ?? (input.classList.contains("stack-quantity")
+                ? String(window.GmFavorites.count(input.closest("tr").dataset.itemId)) : input.defaultValue);
             if (input.value !== value) input.value = value;
         }
     }
-    byId("gm-compose-line").onsubmit = async event => {
-        event.preventDefault();
-        const code = byId("gm-compose-code"), count = byId("gm-compose-count");
-        const value = code.value, quantity = count.value, owner = draft;
-        if (!await window.GmBatch.add(value, Number(quantity), "")) return;
-        if (owner !== draft) {
-            if (owner?.get(code) === value && owner.get(count) === quantity) {
-                owner.delete(code);
-                owner.delete(count);
-            }
-        } else if (value === code.value && count.value === quantity) {
-            code.value = "";
-            count.value = "1";
-            if (page.value === "compose") code.focus();
-        }
-    };
-
     let previousRows;
     function state() {
         const status = context.getStatus(), who = context.getCharacter();
         character.disabled = !rows.length || status.busy;
         send.disabled = compose.disabled = !who || status.busy;
-        byId("mail-compose-recipient").textContent = who
-            ? "当前角色：" + who.name + " · 账号 " + (who.accountName || who.accountId) +
-                (who.cid == null ? "" : " · CID " + who.cid) + (status.mailReady ? "" : " · 邮件服务暂不可用")
-            : "请先选择收件角色";
     }
     function roster() {
         switchDraft(context.getCharacter());
@@ -118,7 +109,9 @@
         byId("setup-open").hidden = info.launcherManaged === true;
         document.body.classList.toggle("launcher-embedded", info.launcherManaged === true);
     }).catch(() => {});
-    const hash = location.hash.slice(1);
+    // 外部旧链接、收藏和上次打开的页签归并到同一页面。
+    window.gmPageKey = key => key === "inventory" ? "overview" : key === "give" || key === "compose" ? "stackables" : key;
+    const hash = gmPageKey(location.hash.slice(1));
     if (tabs.has(hash)) tabs.get(hash).click();
     tabs.get(current)?.setAttribute("aria-current","page");
     roster();

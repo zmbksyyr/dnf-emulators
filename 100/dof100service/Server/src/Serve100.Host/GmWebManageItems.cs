@@ -100,7 +100,7 @@ public sealed partial class GmWebService
 
     private async Task<IResult> ManageItems(long id,HttpContext context,CancellationToken token)
     {
-        if(!NativeEditing||!operators.LocalGmEnabled)return Error(AuthorizationMessage,403);
+        if(!NativeEditing)return Error(UnsupportedOperation,501,true);
         try
         {
             if(id is <1 or >ushort.MaxValue||ReadCharacter(id) is not {} row)return NotFound();
@@ -114,7 +114,6 @@ public sealed partial class GmWebService
                 (db,tx)=>backup=SaveItemRestorePoint((SqliteConnection)db,(SqliteTransaction)tx,id,shared)};
             var (first,read)=await operators.RunWebItemsAsync(op,token);
             if(first.Result==LocalGmStatus.Unchanged)return JsonResult(new {success=true,message="物品属性未变化。"});
-            if(first.Result==LocalGmStatus.Forbidden)return Error(AuthorizationMessage,403);
             if(first.Result==LocalGmStatus.PersistenceFailure)return Error("未能确认存档写入，请刷新核对。",503);
             if(first.Result is not (LocalGmStatus.Granted or LocalGmStatus.Replay))
             {

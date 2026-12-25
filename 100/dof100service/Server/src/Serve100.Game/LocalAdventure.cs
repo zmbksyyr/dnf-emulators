@@ -27,6 +27,9 @@ public sealed record LocalAdventureProfile(string Name,uint Created,long Experie
     public int Level=>Math.Max(1,LevelStarts.Count(start=>start<=Experience));
     public ImmutableDictionary<(byte Job,byte Branch),uint> Selections {get;init;}=ImmutableDictionary<(byte,byte),uint>.Empty;
     public ImmutableDictionary<ushort,uint> Characters {get;init;}=ImmutableDictionary<ushort,uint>.Empty;
+    public ImmutableDictionary<uint,string> Creations {get;init;}=ImmutableDictionary<uint,string>.Empty;
+    public LocalMercenaryRole? Hero(uint id)=>Mercenary.Roles.FirstOrDefault(r=>r.Grade==4&&r.Character==id
+        &&(r.Creation==null||r.Creation==Creations.GetValueOrDefault(id)));
     public static LocalAdventureProfile Default(LocalAccountSnapshot account)
     {
         uint since=account.Characters.Select(c=>c.Created).DefaultIfEmpty().Min();
@@ -51,6 +54,12 @@ public interface ILocalAdventureStore
 }
 
 public readonly record struct LocalAdventureProgress(long Experience,ulong CapsuleExperience);
+/// <summary>冒险团成长胶囊：累计经验每 11691495 换 1 个，每份给当前角色 1,000,000 经验；仅 50..94 级可领，一次最多 10 个（典藏 AdventureRules.Pvf）。</summary>
+public static class LocalAdventureGrowthCapsule
+{
+    public const ulong Unit=11691495,Reward=1000000;
+    public const int MaxCount=10,MinimumLevel=50,MaximumLevel=94;
+}
 public sealed record LocalAdventureProgressCommand(long Epoch,ushort Character,long Revision,long Selection):SessionCommand;
 public sealed record LocalAdventureCommand(ushort Opcode,int Argument=0,ushort Sequence=0):SessionCommand
 {
@@ -79,12 +88,18 @@ public sealed class LocalAdventurePlan
     public LocalAdventureArad? Arad {get;}
     /// <summary>商店购买：扣完的骁勇/荣耀、本月购买次数和月份；冒险硬币扣在 Result.State.Tokens。</summary>
     public LocalAdventureShopChange? Shop {get;private init;}
+    /// <summary>加百利购买：资产变化来自发放入包，校验时不再要求资产与购买前完全相同。</summary>
+    public bool ItemGrant {get;private init;}
+    /// <summary>C1491 成长胶囊：角色换到 next（等级/经验/技能随之推进），并从累计胶囊经验中扣掉 CapsuleSpent。</summary>
+    public LocalCharacter? NextCharacter {get;private init;}
+    public ulong? CapsuleSpent {get;private init;}
     public bool AradChanged=>Arad is not null&&!Arad.Traits.SequenceEqual(Before.Arad.Traits);
     private LocalAdventurePlan(LocalAdventureProfile before,LocalAdventureCommand command,LocalMercenaryResult result,
         LocalAssetsSnapshot assets,LocalAdventureArad? arad)
         =>(Before,Command,Result,Assets,Arad)=(before,command,result,assets,arad);
     internal static LocalAdventurePlan? Create(LocalAccountSnapshot account,LocalAdventureProfile profile,
-        LocalAssetsSnapshot before,LocalAdventureCommand command,LocalMercenaryRules? rules,DateTimeOffset now)
+        LocalAssetsSnapshot before,LocalAdventureCommand command,LocalMercenaryRules? rules,DateTimeOffset now,
+        ILocalProgressionCatalog? progression=null,ILocalSkillCatalog? skills=null)
     {
         if(command.Opcode==LocalAdventureAradRules.Opcode)
         {
@@ -94,6 +109,41 @@ public sealed class LocalAdventurePlan
             return new(profile,command,unchanged,before,arad);
         }
         if(rules is null)return null;
+        if(command.Opcode==1491)
+        {
+            if(progression is null||skills is null||command.Payload.Length!=0)return null;
+            var character=account.Selected;
+            if(character is null||character.Level is <LocalAdventureGrowthCapsule.MinimumLevel or >LocalAdventureGrowthCapsule.MaximumLevel)return null;
+            ulong units=Math.Min(LocalAdventureGrowthCapsule.MaxCount,profile.CapsuleExperience/LocalAdventureGrowthCapsule.Unit);
+            if(units==0)return null;
+            ulong award=units*LocalAdventureGrowthCapsule.Reward;
+            if(award>uint.MaxValue)return null;
+            var change=LocalProgressionRules.AddExperience(character.Job,character.Level,character.Stats,
+                character.Gameplay.Progression,(uint)award,progression);
+            var gameplay=LocalSkillBuilds.ApplyProgression(character.Gameplay,change.Progression);
+            if(change.Level!=character.Level)
+                gameplay=LocalSkillsRules.Advance(character.Job,change.Level,gameplay,change.Progression.GrowType,skills);
+            var next=character with {Level=change.Level,Stats=change.Stats,Gameplay=gameplay};
+            var assets=LocalAssetsRules.PlanChange(account,before,[],[],new(),nextCharacter:next);
+            return new(profile,command,new LocalMercenaryResult(profile.Mercenary,checked((uint)before.Gold),0,[]),assets,null)
+                {NextCharacter=next,CapsuleSpent=units*LocalAdventureGrowthCapsule.Unit};
+        }
+        if(command.Opcode==1803)
+        {
+            if(command.Payload.Length<4)return null;
+            uint item=System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(command.Payload);
+            var g=profile.Mercenary.Gabriel;
+            if(g is null||LocalGabrielRules.Buy(g,item) is not {} bought)return null;
+            if(!rules.GabrielItems.TryGetValue(item,out var box))return null;
+            int price=g.Price;
+            if(price<0||profile.Mercenary.Normal.Tokens<price)return null;
+            var nextState=profile.Mercenary with {Gabriel=bought,
+                Normal=profile.Mercenary.Normal with {Tokens=profile.Mercenary.Normal.Tokens-price}};
+            LocalAssetsSnapshot assets;
+            try{assets=LocalAssetMutations.PlanGrant(account,before,LocalGiftBoxRules.Grant(box,1,now));}
+            catch(InvalidDataException){return null;}
+            return new(profile,command,new(nextState,checked((uint)before.Gold),0,[]),assets,null){ItemGrant=true};
+        }
         if(command.Opcode==1406&&LocalAdventureShop.Read(command.Payload) is {Template:not LocalAdventureShop.Ruby})
         {
             var shop=LocalAdventureShop.Plan(account,profile,before,command.Payload,rules,now);
@@ -102,6 +152,26 @@ public sealed class LocalAdventurePlan
         }
         var state=profile.Mercenary;
         var owned=profile.Characters;
+        // N1880 也会列出尚未使用过胶囊的满级角色。第一次喂养时随扣料一起落库。
+        if(command.Opcode is 1802 or 1836 && command.Payload.Length>=9)
+        {
+            uint id=System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(command.Payload.AsSpan(1));
+            if(id is not (0 or uint.MaxValue))
+            {
+                var hero=account.Characters.FirstOrDefault(c=>owned.GetValueOrDefault(c.Id)==id);
+                if(hero is not {Level:LocalProgressionRules.MaximumLevel}||!profile.Creations.TryGetValue(id,out var creation))return null;
+                if(profile.Hero(id)==null)
+                {
+                    if(command.Opcode!=1802||state.Roles.Any(r=>r.Character==id)||id>int.MaxValue-LocalSquadParty.CharacterBase)return null;
+                    int branch=hero.Gameplay.Progression.GrowType&15;
+                    var template=rules.Pool.FirstOrDefault(t=>t.Job==hero.Job&&t.Branch==branch);
+                    if(template==null)return null;
+                    var role=new LocalMercenaryRole((int)(LocalSquadParty.CharacterBase+id),template.CharacterId,hero.Job,template.Branch,4)
+                        {Character=id,Creation=creation};
+                    state=state with {Roles=state.Roles.Add(role)};
+                }
+            }
+        }
         var squad=new LocalSquadContext(account.OwnerGuid.ToString("N"),owned.GetValueOrDefault(account.Selected!.Id,account.Selected.Id),
             account.Characters.Select(c=>owned.GetValueOrDefault(c.Id,(uint)c.Id)).ToImmutableHashSet());
         var result=LocalMercenary.Apply(state,command.Opcode,command.Argument,checked((uint)before.Gold),now,rules,payload:command.Payload,squad:squad);
@@ -111,7 +181,7 @@ public sealed class LocalAdventurePlan
 }
 
 public sealed class LocalAdventureExecutor(ILocalAdventureStore store,LocalMercenaryRules? rules,ICommandExecutor inner,
-    Func<DateTimeOffset>? clock=null):ICommandExecutor
+    Func<DateTimeOffset>? clock=null,ILocalProgressionCatalog? progression=null,ILocalSkillCatalog? skills=null):ICommandExecutor
 {
     public async ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
     {
@@ -154,7 +224,7 @@ public sealed class LocalAdventureExecutor(ILocalAdventureStore store,LocalMerce
             bool overview=request.Opcode is 1331 or 1395 or 1468;
             bool traits=request.Opcode==LocalAdventureAradRules.Opcode;
             if(request.Opcode==1395&&request.Argument!=character.Id)return Reject("Actor");
-            if(!overview&&(request.Opcode is not (1800 or 1801 or 1805 or 1406 or 1793 or 1794 or 1798 or LocalAdventureAradRules.Opcode)
+            if(!overview&&(request.Opcode is not (1491 or 1800 or 1801 or 1805 or 1406 or 1793 or 1794 or 1798 or 1799 or 1802 or 1803 or 1804 or 1836 or LocalAdventureAradRules.Opcode)
                 ||!traits&&rules is null
                 ||account.Phase!=LocalEntryPhase.TownReady
                 ||channel?.Kind is LocalChannelKind.FreeDuel or LocalChannelKind.RankedDuel
@@ -170,7 +240,7 @@ public sealed class LocalAdventureExecutor(ILocalAdventureStore store,LocalMerce
             var history=context.Snapshot.Get<LocalAdventureReceipt>();
             ImmutableArray<LocalAdventureCommand> recent=history?.Character==character.Id&&history.Selection==selection?history.Recent:[];
             // A delayed retry may follow other successful spends. Sequences wrap and are local to the selection.
-            if(request.Opcode is 1406 or 1801)
+            if(request.Opcode is 1406 or 1491 or 1801 or 1802)
             {
                 // Payload 是字节数组，按内容比较；否则带包体的商店购买永远判不出重复。
                 if(recent.Any(r=>r.Opcode==request.Opcode&&r.Argument==request.Argument&&r.Sequence==request.Sequence
@@ -179,12 +249,13 @@ public sealed class LocalAdventureExecutor(ILocalAdventureStore store,LocalMerce
                 recent=recent.Add(request);
             }
             var receipt=new LocalAdventureReceipt(character.Id,selection,recent);
-            var plan=LocalAdventurePlan.Create(account,profile,assets,request,rules!,now);
+            var plan=LocalAdventurePlan.Create(account,profile,assets,request,rules!,now,progression,skills);
             if(plan is null)return new("LocalAdventure",new LocalAdventureOutcome(false,account,Reason:"Requirements")
                 {ErrorCode=request.Opcode==1406?LocalAdventureShop.FailureCode(profile,request.Payload,rules!,now):(ushort)1});
             var result=plan.Result;
             var next=profile with {Mercenary=result.State,Arad=plan.Arad??profile.Arad};
             if(plan.Shop is {} bought)next=next with {Valor=bought.Valor,Honor=bought.Honor,Purchases=bought.Purchases,PurchaseMonth=bought.Month};
+            if(plan.CapsuleSpent is {} spent)next=next with {CapsuleExperience=profile.CapsuleExperience-spent};
             if(traits&&!plan.AradChanged)
                 return new("LocalAdventure",new LocalAdventureOutcome(true,account,next,assets,result));
             if(request.Opcode==1800||request.Opcode==1805&&result.State.LoginDay==profile.Mercenary.LoginDay)
@@ -192,7 +263,7 @@ public sealed class LocalAdventureExecutor(ILocalAdventureStore store,LocalMerce
             var write=await store.PrepareAdventureAsync(account,assets,plan,token);
             try
             {
-                LocalPreparedGameplayProof.Validate(write,account,assets,character,plan.Assets);
+                LocalPreparedGameplayProof.Validate(write,account,assets,plan.NextCharacter??character,plan.Assets);
                 var success=new LocalAdventureOutcome(true,write.ProposedAccount,next,write.ProposedAssets,result,receipt);
                 return new("LocalAdventure",Prepared:new Prepared(write,success,Reject("Commit")));
             }

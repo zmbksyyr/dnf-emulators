@@ -34,7 +34,6 @@ public sealed partial class GmWebService
     private async Task<IResult> ItemQueryAsync(HttpContext context)
     {
         if (!NativeEditing) return Error("道具查询仅在当前 players.sqlite3 模式可用。", 501, true);
-        if (!operators.LocalGmEnabled) return Error(AuthorizationMessage, 403);
         string q = (context.Request.Query["q"].FirstOrDefault() ?? "").Trim();
         if (q.Length == 0) return Error("请输入物品 ID 或名称。", 400);
         long id;
@@ -260,7 +259,6 @@ public sealed partial class GmWebService
     private async Task<IResult> ItemGoldQueryAsync()
     {
         if (!NativeEditing) return Error("金币查询仅在当前 players.sqlite3 模式可用。", 501, true);
-        if (!operators.LocalGmEnabled) return Error(AuthorizationMessage, 403);
         using var db = Open();
         bool local = LocalTablePrefix(db).Length > 0;
         string acctJoin = local

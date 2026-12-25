@@ -8,7 +8,7 @@ public static class LocalAdventureModule
 {
     public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(LocalMercenaryRules? rules)
     {
-        foreach(ushort op in new ushort[]{QueryOpcode,CandidatesOpcode,1800,1801,1805,1406,TraitsOpcode,1798,1793,1794,NameCheckOpcode,NameConfirmOpcode})
+        foreach(ushort op in new ushort[]{QueryOpcode,CandidatesOpcode,1800,1801,1805,1406,TraitsOpcode,1798,1799,1793,1794,1491,1802,1803,1804,1836,NameCheckOpcode,NameConfirmOpcode})
         {
             BodyProbes.Register(op,new ParseBodyProbe(body=>Parse(op,body)));
             yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,op),new Handler(rules));
@@ -21,6 +21,7 @@ public static class LocalAdventureModule
         if(op==QueryOpcode)return ReadQuery(body);
         if(op==CandidatesOpcode){ReadCandidates(body);return 0;}
         if(op==TraitsOpcode){var (index,level)=ReadTraits(body);return LocalAdventureAradRules.Argument(index,level);}
+        if(op==1491){if(!body.IsEmpty)throw new ProtocolException("Unexpected growth capsule request shape");return 0;}
         return LocalMercenaryPackets.Read(op,body);
     }
 
@@ -147,10 +148,16 @@ public static class LocalAdventureModule
         var roles=squad.Summoned.Select(role=>
         {
             var stats=rules.Project(role);
-            return (role.Id,role.Grade,role.Job,role.Branch,stats.Level,stats.Power);
+            return new LocalMercenaryPackets.Member(role.Id,role.Grade,role.Job,role.Branch,stats.Level,stats.Power,
+                checked((int)role.Experience),role.ClaimedLevel);
         });
         var characters=Members(account,profile,null).Where(c=>c.Level>=100&&c.Id<=int.MaxValue)
-            .Select(c=>((int)c.Id,c.Name,c.Job,c.Grow,4,1,0));
+            .Select(c=>
+            {
+                var hero=profile.Hero(c.Id);
+                return new LocalMercenaryPackets.Member((int)c.Id,4,c.Job,c.Grow,hero is null?1:rules.LevelOf(hero),0,
+                    checked((int)(hero?.Experience??0)),hero?.ClaimedLevel??0,c.Name);
+            });
         var parties=squad.Parties.Where(p=>p.Slot is >=0 and <LocalMercenary.PartyCount).GroupBy(p=>p.Slot)
             .ToDictionary(g=>g.Key,g=>LocalMercenary.WriteParty(g.Last()));
         return LocalMercenaryPackets.State(roles,squad.Capsules,squad.GoldRecruits,squad.FreeRecruit,
@@ -195,7 +202,7 @@ public static class LocalAdventureModule
                 return new("LocalAdventureNameAccepted");
             }
             var command=new LocalAdventureCommand(op,arg,packet.Sequence);
-            if(op is 1798 or 1793 or 1794 or 1406)command=command with {Payload=packet.Body.ToArray()};
+            if(op is 1798 or 1799 or 1793 or 1794 or 1406 or 1802 or 1803 or 1836)command=command with {Payload=packet.Body.ToArray()};
             var effect=await context.Session.SubmitAsync(command,token);
             if(effect.Outcome is not LocalAdventureOutcome outcome)throw new ProtocolException("Missing adventure outcome");
             if(!outcome.Accepted||outcome.Profile is not {} profile)return await Reject(outcome.Reason,outcome.ErrorCode);
@@ -225,6 +232,10 @@ public static class LocalAdventureModule
                     await SquadState();
                     await Ack([1]);
                     break;
+                case 1799:
+                    await SquadState(1879);
+                    await Ack([1]);
+                    break;
                 case 1794:
                     await Notice(13,LocalAssetsModule.BagPacket(outcome.Assets!));
                     await SquadState(1880,1882);
@@ -240,7 +251,7 @@ public static class LocalAdventureModule
                 default:
                     var assets=outcome.Assets!;
                     var result=outcome.Result!;
-                    if(op is 1801 or 1406)await Notice(13,LocalAssetsModule.BagPacket(assets));
+                    if(op is 1801 or 1406 or 1803)await Notice(13,LocalAssetsModule.BagPacket(assets));
                     if(op!=1406||LocalAdventureShop.Read(packet.Body) is {Template:LocalAdventureShop.Ruby})
                         await Notice(13,Materials(assets,profile.Mercenary.Rubies));
                     if(op!=1406)
@@ -252,7 +263,8 @@ public static class LocalAdventureModule
                             await Notice(1881,LocalMercenaryPackets.Regions(Daily(DateTimeOffset.UtcNow)));
                         }
                     }
-                    if(op is 1805 or 1406)await Notice(ProfileOpcode,Profile(View(outcome.Account,profile,context.Proficiency)));
+                    if(op is 1805 or 1406 or 1491 or 1803 || op is 1802 or 1836 && result.AddedTokens>0)
+                        await Notice(ProfileOpcode,Profile(View(outcome.Account,profile,context.Proficiency)));
                     await Ack(op==1801?LocalMercenaryPackets.Recruited(result.Draws.Select(d=>
                         (d.Id,d.Grade,d.Job,d.Branch,d.Duplicate))):LocalMercenaryPackets.Reply(op,true,result.AddedTokens));
                     break;

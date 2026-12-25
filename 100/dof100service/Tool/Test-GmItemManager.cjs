@@ -66,7 +66,8 @@ async function check(browser) {
         assert.ok(body.requestId);
         return body;
     };
-    await go("inventory");
+    await go("overview");
+    await get('[data-inventory-view="grid"]').click();
     await tile("0:5").waitFor();
     // The legacy server returns category=材料 even for tickets and account collections.
     assert.deepEqual(await page.evaluate(()=>[
@@ -130,7 +131,7 @@ async function check(browser) {
     assert.equal(writes.at(-1)[0],"characters/9/manage-items");
     // 模拟视图按存档槽位显示，切换或改变选区不能写入，背包全选不包含快捷栏。
     const before=writes.length;
-    await go("inventory");
+    await go("overview");
     await tile("0:9").waitFor();
     await get('[data-inventory-view="simulation"]').click();
     assert.equal(await get(".sim-scroll .sim-slot").count(),56);
@@ -175,7 +176,7 @@ async function check(browser) {
     const worn={...inventory.find(r=>r.itemId===110),listType:3,slot:12,instanceId:"worn-12",
         locked:true,unlockable:true,qualitySeed:0};
     inventory.push(worn);
-    await go("inventory");
+    await go("overview");
     await page.evaluate(()=>loadInventory(true));
     await tile("3:12").dblclick();
     await field("upgradeLevel").fill("16");

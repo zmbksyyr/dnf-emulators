@@ -15,7 +15,7 @@
     aside.setAttribute("aria-label", "账号与角色");
     card.innerHTML = `
         <div class="gm-target-tools">
-            <strong>查找玩家</strong><small>右键管理</small>
+            <strong title="右键账号或角色可打开管理菜单">查找玩家</strong>
             <button type="button" class="secondary" id="gm-target-online" aria-pressed="false">只看在线</button>
             <button type="button" class="secondary" id="gm-target-collapse" aria-label="收起账号与角色">收起</button>
         </div>
@@ -357,6 +357,7 @@
             };
         }
         function transfer(text, action) {
+            if (window.GmCopy?.active) return;
             option(text, target(() => window.GmTransfer.open(action, account, role)), locked || !window.GmTransfer?.open);
         }
         if (role) {
@@ -376,7 +377,7 @@
         transfer(role ? "导入 / 覆盖该角色" : "导入为新角色", "import");
         if (role) {
             menu.append(node("hr", ""));
-            for (const [tab, text] of [["overview","角色总览"],["inventory","背包与装备"],["cargo","仓库与金库"],["mail","邮件记录"]])
+            for (const [tab, text] of [["overview","角色总览"],["cargo","仓库与金库"],["mail","邮件记录"]])
                 option(text, target(() => $('.tool-navigation [data-tab="' + tab + '"]').click()), locked);
         } else option("刷新账号列表", () => people.refresh(), locked);
         menu.onkeydown = e => {
@@ -403,7 +404,7 @@
     const differs = (previous, next, fields) => !previous || fields.some(k => previous[k] !== next[k]);
     const isBusy = () => busy || window.GmOperationActivity?.pending() || $("#refresh").disabled;
     const editing = () => document.querySelector("dialog[open]:not(.arad-character-dialog), #mail-overlay:not(.hidden)") ||
-        document.activeElement?.closest("[data-panel=inventory] input, [data-panel=cargo] input, [data-panel=cargo] select");
+        document.activeElement?.closest(".inventory-manager input, [data-panel=cargo] input, [data-panel=cargo] select");
     const activeInterval = 1500, idleInterval = 3000;
     async function pollRoster() {
         // 弹窗编辑时不能应用新版本，先不请求；关闭后最迟下一轮接收。

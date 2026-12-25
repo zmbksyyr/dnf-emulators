@@ -51,14 +51,26 @@
     }
     const left = column("副本", level);
     left.box.append(dungeonQuery);
+    let copyCatalog;
+    async function copyDungeons(low,high,offset,limit) {
+        copyCatalog ??= (await api("dungeon-difficulty/catalog")).dungeons.filter(item=>item.enterable&&!item.special);
+        const query=dungeonQuery.value.trim().toLowerCase();
+        const rows=copyCatalog.filter(item=>(!low||item.minimumLevel>=Number(low))&&(!high||item.minimumLevel<=Number(high))
+            &&(!query||String(item.id).includes(query)||item.name?.toLowerCase().includes(query)));
+        return {total:rows.length,items:rows.slice(offset,offset+limit).map(item=>({
+            ...item,difficulties:item.supported.length?item.supported:[0]
+        }))};
+    }
     const dungeons = list(left.box, {
         label:"副本",
         load(offset, limit) {
             const [low, high] = level.value.split("-");
+            if (window.GmCopy?.active) return copyDungeons(low,high,offset,limit);
             return api("drops/dungeons?" + new URLSearchParams({q:dungeonQuery.value, minLevel:low || 0, maxLevel:high || 0, offset, limit}));
         },
         render(item) {
-            const node = row(item.id === dungeon?.id, item.name, "Lv." + item.minimumLevel, `#${item.id} · ${item.monsters} 种怪物`, () => {
+            const meta = window.GmCopy?.active ? "#" + item.id : `#${item.id} · ${item.monsters} 种怪物`;
+            const node = row(item.id === dungeon?.id, item.name || "#" + item.id, "Lv." + (item.minimumLevel ?? "—"), meta, () => {
                 dungeon = item;
                 mark(left.box, node);
                 difficulty = item.difficulties.includes(difficulty) ? difficulty : item.difficulties[0];
@@ -74,11 +86,19 @@
     const middle = column("怪物");
     middle.box.append(tabs);
     let monsterRows = null;
+    async function readMonsters() {
+        if (!window.GmCopy?.active) return api(`drops/dungeons/${dungeon.id}/monsters?difficulty=${difficulty}`);
+        const data=await api("drop-preview?"+new URLSearchParams({dungeonId:dungeon.id,difficulty}));
+        // 副本预览一次返回怪物和掉落，保留原始权重、次数和概率分母。
+        const items=data.rows.map(entry=>({...entry,code:entry.monster,type:entry.kind,
+            name:entry.name||"#"+entry.monster,scales:data}));
+        return {total:items.length,items};
+    }
     const monsters = list(middle.box, {
         label:"怪物",
         async load(offset, limit) {
             if (!dungeon) return {total:0, items:[], empty:"先在左边选一个副本"};
-            monsterRows ||= api(`drops/dungeons/${dungeon.id}/monsters?difficulty=${difficulty}`);
+            monsterRows ||= readMonsters();
             const current = monsterRows;
             const reply = await current;
             if (current !== monsterRows) return;
@@ -90,7 +110,9 @@
         },
         render(item) {
             const active = same(item, monster);
-            const node = row(active, item.name, item.apc ? "人偶" : kinds[item.type], `Lv.${item.level} · #${item.code} · 出现在 ${item.rooms} 个房间`, () => {
+            const label=window.GmCopy?.active?item.kind:item.apc?"人偶":kinds[item.type];
+            const maps=window.GmCopy?.active?"地图 "+item.maps.join("、"):`出现在 ${item.rooms} 个房间`;
+            const node = row(active, item.name, label, `Lv.${item.level} · #${item.code} · ${maps}`, () => {
                 monster = item;
                 mark(middle.box, node);
                 openDrops();
@@ -115,7 +137,7 @@
         }));
     }
     async function openMonsters(keep) {
-        const current = monsterRows = api(`drops/dungeons/${dungeon.id}/monsters?difficulty=${difficulty}`);
+        const current = monsterRows = readMonsters();
         monsters.clear("正在读取…");
         clearDrops("选择怪物后显示掉落物品和概率");
         if (keep) {
@@ -136,10 +158,32 @@
     const summary = el("p", "gm-drop-summary");
     let dropSequence = 0;
     right.box.append(summary);
+    function copyDrops(offset,limit) {
+        const {equipmentScale,worldScale,independentScale}=monster.scales;
+        const rate=(value,scale)=>(value*100/scale).toLocaleString("zh-CN",{maximumFractionDigits:4})+"%";
+        const changed=(before,after,scale)=>before===after?rate(after,scale):rate(before,scale)+" → "+rate(after,scale);
+        summary.textContent="普通装备 "+changed(monster.equipmentOriginal,monster.equipmentEffective,equipmentScale)
+            +"　世界掉落 "+changed(monster.worldOriginal,monster.worldEffective,worldScale);
+        summary.title="原始概率 → 生效概率。怪物自带物品按权重显示。";
+        const rows=monster.mob.map(item=>({id:item.item,name:item.name||(item.item?"#"+item.item:"空掉落"),
+            source:"怪物自带",value:"权重 "+item.weight}));
+        for (const item of monster.independent) {
+            const value=item.type===1&&item.probability>=independentScale
+                ? `每次 ${Math.floor(item.probability/independentScale)} 件，余量 ${rate(item.probability%independentScale,independentScale)}`
+                : rate(item.probability,independentScale);
+            rows.push({id:item.item,name:item.name||(item.item?"#"+item.item:`列表 ${item.pool} 项`),
+                source:"独立掉落",value:value+" ×"+item.attempts+(item.refusal?"（规则待核）":"")});
+        }
+        const query=dropQuery.value.trim().toLowerCase();
+        const matches=rows.filter(item=>(!source.value||item.source===source.value)
+            &&(!query||item.name.toLowerCase().includes(query)||String(item.id||"").includes(query)));
+        return {total:matches.length,items:matches.slice(offset,offset+limit),empty:"没有匹配的怪物自带或独立掉落。"};
+    }
     const drops = list(right.box, {
         label:"掉落物品", rowHeight:52, empty:"这只怪物没有普通掉落。团本、深渊等的专属奖励另外结算，不在这里。",
         async load(offset, limit) {
             if (!monster) return {total:0, items:[], empty:"选择怪物后显示掉落物品和概率"};
+            if (window.GmCopy?.active) return copyDrops(offset,limit);
             const request = ++dropSequence;
             const reply = await api(`drops/dungeons/${dungeon.id}/items?` + new URLSearchParams({difficulty, code:monster.code,
                 level:monster.level, type:monster.type, q:dropQuery.value, source:source.value, rarity:rarity.value, offset, limit}));
@@ -155,11 +199,12 @@
             return reply;
         },
         render(item) {
-            const node = el("div", "gm-drop-item"), name = el("span", "gm-row-name rarity-" + item.rarity, item.name);
+            const node = el("div", "gm-drop-item"), name = el("span", "gm-row-name rarity-" + (item.rarity??0), item.name);
             name.title = item.name;
-            const chance = el("b", "", percent(item.chance));
+            const chance = el("b", "", item.value ?? percent(item.chance));
+            chance.title=chance.textContent;
             if (item.maximum > 1) chance.append(el("small", "", " 最多 " + item.maximum + " 件"));
-            node.append(createItemIcon(item.id, 0), name, chance, el("small", "gm-row-meta", [item.source, item.level > 1 ? "Lv." + item.level : "", "#" + item.id].filter(Boolean).join(" · ")));
+            node.append(item.id?createItemIcon(item.id, 0):el("span"), name, chance, el("small", "gm-row-meta", [item.source, item.level > 1 ? "Lv." + item.level : "", item.id ? "#" + item.id : ""].filter(Boolean).join(" · ")));
             return node;
         }
     });
@@ -168,6 +213,7 @@
         drops.clear(text);
         right.heading.textContent = "掉落物品";
         source.replaceChildren(new Option("全部来源", ""));
+        if(window.GmCopy?.active)source.append(new Option("怪物自带"),new Option("独立掉落"));
         summary.textContent = "";
         summary.title = "";
     }
@@ -178,7 +224,7 @@
     }
     // 只有预览占满整页，另外两个视图照常滚动。
     new MutationObserver(() => panel.classList.toggle("gm-page", !root.hidden)).observe(root, {attributes:true, attributeFilter:["hidden"]});
-    const open = () => { if (!root.hidden) { dungeons.refresh(); if (!dungeon) { monsters.reset(); drops.reset(); } } };
+    const open = () => { if (!root.hidden) { rarity.hidden=!!window.GmCopy?.active; dungeons.refresh(); if (!dungeon) { monsters.reset(); drops.reset(); } } };
     root.addEventListener("gm-drop-view-open", open);
     window.GmPages.onOpen("drop-rates", open);
 })();

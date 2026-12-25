@@ -239,6 +239,116 @@ internal static partial class AdventureStoreTests
         finally{NativeGameCodec.Enabled=previous;}
     }
 
+    private static async Task NativeFirstHero()
+    {
+        var setup=await Create("first-hero");
+        var hero=setup.Fixture.Account.Selected!;
+        var store=setup.Fixture.Store;
+        uint id=(uint)(long)Sql(setup,"SELECT id FROM character LIMIT 1")!;
+        byte[] Feed(uint character,int count)=>[1,..BitConverter.GetBytes(character),0,0,0,0,..BitConverter.GetBytes(count)];
+        Sql(setup,"""
+            INSERT INTO native_account_doc(account_id,domain,payload,updated_utc)
+            SELECT native_id,'adventure_arad','{"Capsules":1,"Roles":[]}','x' FROM s9a1_accounts
+            """);
+        await setup.Send(1802,1,false,payload:Feed(id,1));
+        await setup.Fixture.Save(hero with {Level=100,Gameplay=hero.Gameplay with
+            {Progression=hero.Gameplay.Progression with {GrowType=0x33}}},setup.Fixture.Assets);
+        await store.ReleaseOwnerAsync(setup.Fixture.Account.OwnerGuid,default);
+        var rules=Rules with {Pool=[..Rules.Pool,new(12,hero.Job,3)]};
+        bool previous=NativeGameCodec.Enabled;
+        try
+        {
+            NativeGameCodec.Enabled=true;
+            await using var client=new NativeAdventureClient(setup.Fixture,rules);
+            await client.Start();
+            string before=Facts(setup);
+            await client.Send(1802,Feed(id+1,1),1802);
+            await client.Send(1802,Feed(id,2),1802);
+            Check.Equal(before,Facts(setup));
+            await client.Send(1802,Feed(id,1),13,1880,1882,1879,1883,1969,1970,1878,1881,1802);
+            var member=client.Frames.Single(f=>f.Opcode==1880).Body;
+            Check.Equal(id,BitConverter.ToUInt32(member,9));
+            Check.Equal(2,BitConverter.ToInt32(member,8+45));
+            Check.Equal(33,BitConverter.ToInt32(member,8+49));
+            Check.Equal(0,BitConverter.ToInt32(client.Frames.Single(f=>f.Opcode==1883).Body,0));
+            Check.Equal(1L,(long)Sql(setup,"""
+                SELECT count(*) FROM native_account_doc d JOIN character c ON c.account_id=d.account_id
+                WHERE domain='adventure_arad' AND json_array_length(payload,'$.Roles')=1
+                  AND json_extract(payload,'$.Roles[0].Character')=c.id
+                  AND json_extract(payload,'$.Roles[0].Creation')=c.creation_id
+                  AND json_extract(payload,'$.Roles[0].Template')=12
+                  AND json_extract(payload,'$.Roles[0].Grade')=4
+                """)!);
+        }
+        finally{NativeGameCodec.Enabled=previous;}
+    }
+
+    private static async Task NativeMemberProgress()
+    {
+        var setup=await Create("native-members");
+        var grown=setup.Fixture.Account.Selected!;
+        await setup.Fixture.Save(grown with {Level=100,Gameplay=grown.Gameplay with
+            {Progression=grown.Gameplay.Progression with {GrowType=0x33}}},setup.Fixture.Assets);
+        var store=setup.Fixture.Store;
+        await store.ReleaseOwnerAsync(setup.Fixture.Account.OwnerGuid,default);
+        uint id=(uint)(long)Sql(setup,"SELECT id FROM character LIMIT 1")!;
+        Sql(setup,$$$"""
+            INSERT INTO native_account_doc(account_id,domain,payload,updated_utc)
+            SELECT native_id,'adventure_arad',
+              '{"Roles":[{"Id":7,"Character":0,"Template":6,"Job":7,"Branch":4,"Grade":0},
+                {"Id":{{{1000000+id}}},"Character":{{{id}}},"Grade":4,"Experience":45000}],
+                "Capsules":3,"Normal":{"Tokens":0},"Gabriel":{"Open":true,"Item":10316619,"Price":70}}','x'
+            FROM s9a1_accounts
+            """);
+        var rules=Rules with {Experience=[[..Enumerable.Range(1,25).Select(i=>5000*i)],[22],
+            [..Enumerable.Range(1,20).Select(i=>4500*i)],[44]]};
+        static int Field(NativeAdventureClient client,ushort opcode,int at)
+            =>BinaryPrimitives.ReadInt32LittleEndian(client.Frames.Single(f=>f.Opcode==opcode).Body.AsSpan(at));
+        static void Progress(NativeAdventureClient client,ushort opcode,int level,int experience,int claimed)
+        {
+            Check.Equal(1,Field(client,opcode,4));
+            Check.Equal(level,Field(client,opcode,8+45));
+            Check.Equal(experience,Field(client,opcode,8+49));
+            Check.Equal(claimed,Field(client,opcode,8+61));
+        }
+        bool previous=NativeGameCodec.Enabled;
+        try
+        {
+            NativeGameCodec.Enabled=true;
+            Guid owner;
+            await using(var client=new NativeAdventureClient(setup.Fixture,rules))
+            {
+                await client.Start();
+                owner=client.Owner;
+                byte[] feed=[0,255,255,255,255,7,0,0,0,1,0,0,0,0,0,0];
+                await client.Send(1802,feed,13,1880,1882,1879,1883,1969,1970,1878,1881,1331,1802);
+                Progress(client,1882,11,50000,10);
+                Progress(client,1880,11,45000,0);
+                Check.Equal(2,Field(client,1883,0));
+                Check.Equal(50,Field(client,1331,18+5296));
+                client.Sequence--;
+                await client.Send(1802,feed,1802);
+                Check.Equal((byte)0,client.Frames.Single().Body[0]);
+                byte[] claim=[1,..BitConverter.GetBytes(id),..new byte[11]];
+                await client.Send(1836,claim,13,1880,1882,1879,1883,1969,1970,1878,1881,1331,1836);
+                Progress(client,1880,11,45000,10);
+                Check.Equal(250,Field(client,1331,18+5296));
+                await client.Send(1836,feed[..9],1836);
+                Check.Equal((byte)0,client.Frames.Single().Body[0]);
+                await client.Send(1803,BitConverter.GetBytes(10316619),13,13,1880,1882,1879,1883,1969,1970,1878,1881,1331,1803);
+                Check.Equal(180,Field(client,1331,18+5296));
+            }
+            await store.ReleaseOwnerAsync(owner,default);
+            await using var again=new NativeAdventureClient(setup.Fixture,rules);
+            await again.Start();
+            await again.Send(1800,new byte[8],13,1880,1882,1879,1883,1969,1970,1878,1881,1800);
+            Progress(again,1880,11,45000,10);
+            Progress(again,1882,11,50000,10);
+            Check.Equal(2,Field(again,1883,0));
+        }
+        finally{NativeGameCodec.Enabled=previous;}
+    }
+
     private static async Task NativeSquads()
     {
         var setup=await Create("native-squads",5000);
@@ -277,6 +387,16 @@ internal static partial class AdventureStoreTests
             await client.Send(1798,party,1880,1882,1879,1883,1969,1970,1798);
             Check.Bytes(party[..73],client.Frames[2].Body[77..150]);
             Check.Bytes([1],client.Frames[^1].Body);
+            System.Text.Encoding.RegisterProvider(System.Text.CodePagesEncodingProvider.Instance);
+            var renameName=System.Text.Encoding.GetEncoding(54936).GetBytes("改名字");
+            var rename=new byte[8+renameName.Length];
+            BinaryPrimitives.WriteInt32LittleEndian(rename,1);
+            BinaryPrimitives.WriteInt32LittleEndian(rename.AsSpan(4),renameName.Length);
+            renameName.CopyTo(rename,8);
+            await client.Send(1799,rename,1879,1799);
+            Check.Bytes([1],client.Frames[^1].Body);
+            Check.Bytes(renameName,client.Frames[0].Body[81..(81+renameName.Length)]);
+            Check.Bytes(new byte[21-renameName.Length],client.Frames[0].Body[(81+renameName.Length)..102]);
             var battle=new byte[72];
             battle[0]=1;battle[4]=1;battle[20]=1;
             BinaryPrimitives.WriteUInt32LittleEndian(battle.AsSpan(24),id);
