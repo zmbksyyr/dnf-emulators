@@ -138,12 +138,12 @@ public sealed partial class SqliteStateStore : ILocalAdventureStore
         string? expeditionJson=AdventureDoc(sql,uid,ExpeditionDomain);
         var expedition=JsonSerializer.Deserialize<Expedition>(expeditionJson??"{}")
             ??throw new InvalidDataException("Invalid expedition save");
-        var characters=sql.Read("""
-            SELECT r.local_id,r.native_id FROM s9a1_roster r JOIN character c
+        var roster=sql.Read("""
+            SELECT r.local_id,r.native_id,c.creation_id FROM s9a1_roster r JOIN character c
               ON c.id=r.native_id AND c.creation_id=r.creation_id
             WHERE c.account_id=@p0 AND r.native_id BETWEEN 1 AND 4294967295
-            """,r=>(Local:checked((ushort)r.GetInt64(0)),Native:(uint)r.GetInt64(1)),uid)
-            .ToImmutableDictionary(r=>r.Local,r=>r.Native);
+            """,r=>(Local:checked((ushort)r.GetInt64(0)),Native:(uint)r.GetInt64(1),Creation:r.GetString(2)),uid);
+        var characters=roster.ToImmutableDictionary(r=>r.Local,r=>r.Native);
         var choices=ImmutableDictionary.CreateBuilder<(byte,byte),uint>();
         foreach(var entry in expedition.BookSelections??[])
             if(entry is {CharacterId:>0 and <=uint.MaxValue}&&characters.ContainsValue((uint)entry.CharacterId))
@@ -172,7 +172,8 @@ public sealed partial class SqliteStateStore : ILocalAdventureStore
             Created=row?.Created is >0 and <=uint.MaxValue?(uint)row.Created:fallback.Created,
             Experience=experience,CapsuleExperience=(ulong)Math.Max(0,capsule),Mercenary=state,
             Version=Version(uid,json)+Version(uid,expeditionJson)+Version(uid,aradJson),Arad=arad,
-            Characters=characters,Selections=choices.ToImmutable(),Purchases=purchases.ToImmutable(),PurchaseMonth=purchaseMonth,
+            Characters=characters,Creations=roster.ToImmutableDictionary(r=>r.Native,r=>r.Creation),
+            Selections=choices.ToImmutable(),Purchases=purchases.ToImmutable(),PurchaseMonth=purchaseMonth,
             Honor=Math.Min(9999,expedition.Honor),Valor=valor,ValorRemainder=remainder,Days=expedition.ConsecutiveLoginDays
         };
     }
@@ -283,9 +284,9 @@ public sealed partial class SqliteStateStore : ILocalAdventureStore
     {
         if(_playersRoot==null||plan.Before.Version==null||plan.Assets.Gold>before.Gold
             ||plan.Assets.Gold!=plan.Result.Gold
-            ||plan.Shop is null&&!LocalItemRules.SameAssets(plan.Assets with {Gold=before.Gold},before))
+            ||plan.Shop is null&&!plan.ItemGrant&&!LocalItemRules.SameAssets(plan.Assets with {Gold=before.Gold},before))
             throw new InvalidDataException("Invalid adventure wallet plan");
-        return PrepareGameplayChangeCore(account,before,account.Selected!,plan.Assets,null,token,adventure:plan);
+        return PrepareGameplayChangeCore(account,before,plan.NextCharacter??account.Selected!,plan.Assets,null,token,adventure:plan);
     }
 
     private static void SaveAdventure(SqliteConnection db,SqliteTransaction tx,LocalAccountSnapshot current,LocalAdventurePlan plan)
@@ -327,5 +328,8 @@ public sealed partial class SqliteStateStore : ILocalAdventureStore
             foreach(var (key,value) in JsonSerializer.SerializeToNode(plan.Result.State)!.AsObject())
                 if(key!="Traits")document[key]=value?.DeepClone();
         WriteAdventureDoc(sql,uid,AradDomain,document.ToJsonString());
+        if(plan.CapsuleSpent is {} spent)
+            sql.Execute("UPDATE native_adventure_growth_capsule SET experience=MAX(0,experience-@p0) WHERE account_id=@p1",
+                checked((long)spent),uid);
     }
 }

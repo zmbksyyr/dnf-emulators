@@ -7,7 +7,8 @@ async function afterMailDelivery(recipient,itemName,count,reply){
     }
     const title=reply?.status==="Replay"?"已确认之前的发放":"邮件已发送";
     message(`${target}。${reply?.message||"请在游戏邮箱领取。"}`,"success",title,()=>openMailForRecipient(recipient));
-    if(selected?.id!==recipient.id)return;
+    // 目录只依赖静态物品数据。回执已触发名单刷新，无需重新选角和拉取详情。
+    if(selected?.id!==recipient.id||!$("[data-panel=stackables]").hidden)return;
     await refresh();
     if(selected?.id===recipient.id&&(mailView.error||inventoryView.error))
         message(`邮件已发送给「${recipient.name}」，但列表刷新失败。请点击刷新核对，无需重复发送。`,"warning","已发送，刷新待重试");

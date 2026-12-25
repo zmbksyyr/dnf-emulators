@@ -1,0 +1,360 @@
+﻿组名	可选用例数	文件名候选系统	组定义文件
+AbaddonTests	10	E16	Server/tests/Serve100.Tests/AbaddonTests.cs
+AbsoluteAvatarTests	6	D12	Server/tests/Serve100.Tests/AbsoluteAvatarTests.cs
+AccountCargoGoldTests	5	C02	Server/tests/Serve100.Tests/AccountCargoGoldTests.cs
+AdventurePacketTests	7	C18,C19,C20	Server/tests/Serve100.Tests/AdventurePacketTests.cs
+AdventureShopTests	2	C18,C19,C20	Server/tests/Serve100.Tests/AdventureShopTests.cs
+AdventureStoreTests	18	C18,C19,C20	Server/tests/Serve100.Tests/AdventureStoreTests.Attendance.cs,Server/tests/Serve100.Tests/AdventureStoreTests.BattlePass.cs,Server/tests/Serve100.Tests/AdventureStoreTests.Blacklist.cs,Server/tests/Serve100.Tests/AdventureStoreTests.LiveEdit.cs,Server/tests/Serve100.Tests/AdventureStoreTests.Mileage.cs,Server/tests/Serve100.Tests/AdventureStoreTests.Native.cs,Server/tests/Serve100.Tests/AdventureStoreTests.Proficiency.cs,Server/tests/Serve100.Tests/AdventureStoreTests.ProgressRead.cs,Server/tests/Serve100.Tests/AdventureStoreTests.Support.cs,Server/tests/Serve100.Tests/AdventureStoreTests.cs
+ArcadeResourceTests	9	A06	Server/tests/Serve100.Tests/ArcadeResourceTests.Training.cs,Server/tests/Serve100.Tests/ArcadeResourceTests.cs
+ArchitectureTests	2		Server/tests/Serve100.Tests/ArchitectureTests.cs
+AssetCarryingTests	5	C03	Server/tests/Serve100.Tests/AssetCarryingTests.cs
+AssetsTests	28	C01	Server/tests/Serve100.Tests/AssetsTests.InventorySort.cs,Server/tests/Serve100.Tests/AssetsTests.ItemProtection.cs,Server/tests/Serve100.Tests/AssetsTests.NativeProtection.cs,Server/tests/Serve100.Tests/AssetsTests.NativeWeaponLogin.cs,Server/tests/Serve100.Tests/AssetsTests.SealingOnWear.cs,Server/tests/Serve100.Tests/AssetsTests.SortOrders.cs,Server/tests/Serve100.Tests/AssetsTests.cs
+AuraSkinTests	9	D11	Server/tests/Serve100.Tests/AuraSkinTests.cs
+AutomaticRepairTests	4	D01	Server/tests/Serve100.Tests/AutomaticRepairTests.cs
+AvatarAbilityChangeTests	9	D13	Server/tests/Serve100.Tests/AvatarAbilityChangeTests.cs
+AvatarCapacityMigrationTests	2		Server/tests/Serve100.Tests/AvatarCapacityMigrationTests.cs
+AvatarCloneMoveTests	5	D11,D13	Server/tests/Serve100.Tests/AvatarCloneMoveTests.cs
+AvatarCompoundTests	12	D12,F10	Server/tests/Serve100.Tests/AvatarCompoundTests.cs
+AvatarConversionTests	7	D12	Server/tests/Serve100.Tests/AvatarConversionTests.Beast.cs,Server/tests/Serve100.Tests/AvatarConversionTests.cs
+AvatarDisassemblyTests	7	D14	Server/tests/Serve100.Tests/AvatarDisassemblyTests.cs
+AvatarDrillTests	5	D14	Server/tests/Serve100.Tests/AvatarDrillTests.cs
+AvatarDyeTests	6	D13	Server/tests/Serve100.Tests/AvatarDyeTests.cs
+AvatarEmblemTests	7		Server/tests/Serve100.Tests/AvatarEmblemTests.cs
+AwakeningMaterialResourceTests	5	A04	Server/tests/Serve100.Tests/AwakeningMaterialResourceTests.cs
+BatTests	8		Server/tests/Serve100.Tests/BatTests.cs
+BattlePassCombatProofTests	4	F02	Server/tests/Serve100.Tests/BattlePassCombatProofTests.cs
+BattlePassGameplayEventTests	5	F02	Server/tests/Serve100.Tests/BattlePassGameplayEventTests.cs
+BattlePassMissionProtocolTests	5	F02	Server/tests/Serve100.Tests/BattlePassMissionProtocolTests.cs
+BattlePassMissionStorageTests	5	F02	Server/tests/Serve100.Tests/BattlePassMissionStorageTests.cs
+BattlePassMissionTests	4	F02	Server/tests/Serve100.Tests/BattlePassMissionTests.cs
+BattlePassSocialTests	2	F02	Server/tests/Serve100.Tests/BattlePassSocialTests.cs
+BattlePassTests	9	F02	Server/tests/Serve100.Tests/BattlePassTests.cs
+BlackCrowTests	15	D05,E12	Server/tests/Serve100.Tests/BlackCrowTests.cs
+BlacklistTests	1		
+BoundedConsoleTests	1	G05	Server/tests/Serve100.Tests/BoundedConsoleTests.cs
+BoundedLogRetentionTests	9	G05	Server/tests/Serve100.Tests/BoundedLogRetentionTests.cs
+BuffRegistrationTests	5	A07	Server/tests/Serve100.Tests/BuffRegistrationTests.cs
+BuildIdentity	3		Server/tests/Serve100.Tests/BuildIdentity.cs
+BuiltInPotionTests	3		Server/tests/Serve100.Tests/BuiltInPotionTests.cs
+BurningFatigueTests	1	H05	Server/tests/Serve100.Tests/BurningFatigueTests.cs
+CargoStageGiftTests	5	C02	Server/tests/Serve100.Tests/CargoStageGiftTests.cs
+CashAccountCargoTests	6	C02,C06	Server/tests/Serve100.Tests/AccountCargoOpeningTests.cs,Server/tests/Serve100.Tests/CashAccountCargoTests.cs
+CashActionSourceTests	4	C06	Server/tests/Serve100.Tests/CashActionSourceTests.cs
+CashAvatarCapacityTests	4	C06,D13	Server/tests/Serve100.Tests/CashAvatarCapacityTests.cs
+CashAvatarPeriodTests	4	C06,D13	Server/tests/Serve100.Tests/CashAvatarPeriodTests.cs
+CashAvatarSourceTests	3	C06,D13	Server/tests/Serve100.Tests/CashAvatarSourceTests.cs
+CashAvatarTradeTests	4	C06,D13	Server/tests/Serve100.Tests/CashAvatarTradeTests.cs
+CashCargoTests	4	C01,C06	Server/tests/Serve100.Tests/CashCargoTests.cs
+CashCommunityMaterialTests	3	C06	Server/tests/Serve100.Tests/CashCommunityMaterialTests.cs
+CashCouponPurchaseTests	3	C06	Server/tests/Serve100.Tests/CashCouponPurchaseTests.cs
+CashCouponResourceTests	4	C06	Server/tests/Serve100.Tests/CashCouponResourceTests.cs
+CashDisguiseResourceTests	1	C06	Server/tests/Serve100.Tests/CashDisguiseResourceTests.cs
+CashFatigueProtocolTests	2	C06	Server/tests/Serve100.Tests/CashFatigueProtocolTests.cs
+CashFatiguePurchaseTests	4	C06	Server/tests/Serve100.Tests/CashFatiguePurchaseTests.cs
+CashFreeWeeklyPurchaseTests	4	C06	Server/tests/Serve100.Tests/CashFreeWeeklyPurchaseTests.cs
+CashGoldPurchaseTests	4	C06	Server/tests/Serve100.Tests/CashGoldPurchaseTests.cs
+CashMaterialResourceTests	1	C06	Server/tests/Serve100.Tests/CashMaterialResourceTests.cs
+CashMonthlyPurchaseIntegrationTests	2	C06	Server/tests/Serve100.Tests/CashMonthlyPurchaseIntegrationTests.cs
+CashMonthlyPurchaseTests	4	C06	Server/tests/Serve100.Tests/CashMonthlyPurchaseTests.cs
+CashNameTagIntegrationTests	1	C06	Server/tests/Serve100.Tests/CashNameTagIntegrationTests.cs
+CashNameTagTests	5	C06	Server/tests/Serve100.Tests/CashNameTagTests.cs
+CashOrdinaryPurchaseTests	7	C06	Server/tests/Serve100.Tests/CashOrdinaryPurchaseTests.cs
+CashOwlPurchaseTests	6	C06	Server/tests/Serve100.Tests/CashOwlPurchaseTests.cs
+CashPetCapsulePurchaseTests	4	C06	Server/tests/Serve100.Tests/CashPetCapsulePurchaseTests.cs
+CashPetSourceTests	4	C06	Server/tests/Serve100.Tests/CashPetSourceTests.cs
+CashWeeklyCalendarMigrationTests	2	C06	Server/tests/Serve100.Tests/CashWeeklyCalendarMigrationTests.cs
+ClientEffectPotionTests	4		Server/tests/Serve100.Tests/ClientEffectPotionTests.cs
+ClientSourcePackageTests	4	G06	Server/tests/Serve100.Tests/ClientSourcePackageTests.cs
+CommerceIntegrationTests	103	A02,C01,C02,C06,D12,D13	Server/tests/Serve100.Tests/AccountCargoGoldTests.cs,Server/tests/Serve100.Tests/AccountCargoOpeningTests.cs,Server/tests/Serve100.Tests/AvatarConversionTests.Beast.cs,Server/tests/Serve100.Tests/CashAccountCargoTests.cs,Server/tests/Serve100.Tests/CashActionSourceTests.cs,Server/tests/Serve100.Tests/CashAvatarCapacityTests.cs,Server/tests/Serve100.Tests/CashAvatarPeriodTests.cs,Server/tests/Serve100.Tests/CashAvatarTradeTests.cs,Server/tests/Serve100.Tests/CashCargoTests.cs,Server/tests/Serve100.Tests/CashCouponPurchaseTests.cs,Server/tests/Serve100.Tests/CashFatigueProtocolTests.cs,Server/tests/Serve100.Tests/CashFatiguePurchaseTests.cs,Server/tests/Serve100.Tests/CashFreeWeeklyPurchaseTests.cs,Server/tests/Serve100.Tests/CashGoldPurchaseTests.cs,Server/tests/Serve100.Tests/CashMonthlyPurchaseIntegrationTests.cs,Server/tests/Serve100.Tests/CashMonthlyPurchaseTests.cs,Server/tests/Serve100.Tests/CashNameTagIntegrationTests.cs,Server/tests/Serve100.Tests/CashOrdinaryPurchaseTests.cs,Server/tests/Serve100.Tests/CashOwlPurchaseTests.cs,Server/tests/Serve100.Tests/CashPetCapsulePurchaseTests.cs,Server/tests/Serve100.Tests/CashPetPurchaseIntegrationTests.cs,Server/tests/Serve100.Tests/CashWeeklyCalendarMigrationTests.cs,Server/tests/Serve100.Tests/CommerceIntegrationTests.AuraGifts.cs,Server/tests/Serve100.Tests/CommerceIntegrationTests.AvatarBox.cs,Server/tests/Serve100.Tests/CommerceIntegrationTests.CashAvatar.cs,Server/tests/Serve100.Tests/CommerceIntegrationTests.CashCart.cs,Server/tests/Serve100.Tests/CommerceIntegrationTests.CashGifts.cs,Server/tests/Serve100.Tests/CommerceIntegrationTests.CashPackageUse.cs,Server/tests/Serve100.Tests/CommerceIntegrationTests.CashProducts.cs,Server/tests/Serve100.Tests/CommerceIntegrationTests.EpicExchangeGift.cs,Server/tests/Serve100.Tests/CommerceIntegrationTests.EquipmentCraft.cs,Server/tests/Serve100.Tests/CommerceIntegrationTests.EquipmentRepair.cs,Server/tests/Serve100.Tests/CommerceIntegrationTests.ExperienceItems.cs,Server/tests/Serve100.Tests/CommerceIntegrationTests.GiftBatch.cs,Server/tests/Serve100.Tests/CommerceIntegrationTests.GiftBoxUsageTests.cs,Server/tests/Serve100.Tests/CommerceIntegrationTests.GiftBoxes.cs,Server/tests/Serve100.Tests/CommerceIntegrationTests.GiftLifetimes.cs,Server/tests/Serve100.Tests/CommerceIntegrationTests.GiftPreparation.cs,Server/tests/Serve100.Tests/CommerceIntegrationTests.GiftRestrictions.cs,Server/tests/Serve100.Tests/CommerceIntegrationTests.GiftUpgrades.cs,Server/tests/Serve100.Tests/CommerceIntegrationTests.GiftWeeklyCalendar.cs,Server/tests/Serve100.Tests/CommerceIntegrationTests.GoldExpansion.cs,Server/tests/Serve100.Tests/CommerceIntegrationTests.InventoryDiscard.cs,Server/tests/Serve100.Tests/CommerceIntegrationTests.InventorySort.cs,Server/tests/Serve100.Tests/CommerceIntegrationTests.ItemQuickSlots.cs,Server/tests/Serve100.Tests/CommerceIntegrationTests.LegacyGiftSource.cs,Server/tests/Serve100.Tests/CommerceIntegrationTests.LevelTickets.cs,Server/tests/Serve100.Tests/CommerceIntegrationTests.MagicSeal.cs,Server/tests/Serve100.Tests/CommerceIntegrationTests.Mailbox.cs,Server/tests/Serve100.Tests/CommerceIntegrationTests.NpcPurchases.cs,Server/tests/Serve100.Tests/CommerceIntegrationTests.PlayerMail.cs,Server/tests/Serve100.Tests/CommerceIntegrationTests.Potions.cs,Server/tests/Serve100.Tests/CommerceIntegrationTests.RandomGiftBoxes.cs,Server/tests/Serve100.Tests/CommerceIntegrationTests.RandomGiftCapacity.cs,Server/tests/Serve100.Tests/CommerceIntegrationTests.Seria.cs,Server/tests/Serve100.Tests/CommerceIntegrationTests.SharedCubeSale.cs,Server/tests/Serve100.Tests/CommerceIntegrationTests.Shortcut.cs,Server/tests/Serve100.Tests/CommerceIntegrationTests.SortOrders.cs,Server/tests/Serve100.Tests/CommerceIntegrationTests.SupportGifts.cs,Server/tests/Serve100.Tests/CommerceIntegrationTests.TimedAuraGifts.cs,Server/tests/Serve100.Tests/CommerceIntegrationTests.TownShops.cs,Server/tests/Serve100.Tests/CommerceIntegrationTests.cs,Server/tests/Serve100.Tests/ExperienceBookTests.cs
+CommercePreparationCacheTests	2	C01	Server/tests/Serve100.Tests/CommercePreparationCacheTests.cs
+CommerceTests	15	C01	Server/tests/Serve100.Tests/CommerceTests.CashCart.cs,Server/tests/Serve100.Tests/CommerceTests.MailProtocol.cs,Server/tests/Serve100.Tests/CommerceTests.cs
+CommitDiagnosticTests	4		Server/tests/Serve100.Tests/CommitDiagnosticTests.cs
+CommonInventoryTests	6	C01	Server/tests/Serve100.Tests/CommonInventoryTests.cs
+ConfigurationTests	3		Server/tests/Serve100.Tests/ConfigurationTests.cs
+ConnectionQuotaTests	6		Server/tests/Serve100.Tests/ConnectionQuotaTests.cs
+ContainerCouponTests	6	C03	Server/tests/Serve100.Tests/ContainerCouponTests.cs
+CounterTests	10	G05	Server/tests/Serve100.Tests/CounterTests.cs
+DailyAttendanceTests	1	F06	Server/tests/Serve100.Tests/DailyAttendanceTests.cs
+DatabaseMigrationTests	17		Server/tests/Serve100.Tests/DatabaseMigrationTests.cs
+DiagnosticHostFailureTests	3	G05	Server/tests/Serve100.Tests/DiagnosticHostFailureTests.cs
+DiagnosticLifecycleTests	2	G05	Server/tests/Serve100.Tests/DiagnosticLifecycleTests.cs
+DiagnosticsTests	7	G05	Server/tests/Serve100.Tests/DiagnosticsTests.cs
+DisassemblyMaterialTests	1	D08	Server/tests/Serve100.Tests/DisassemblyMaterialTests.cs
+DisguiseTests	5	C12	Server/tests/Serve100.Tests/DisguiseTests.cs
+DplQuestTicketTests	2		Server/tests/Serve100.Tests/DplQuestTicketTests.cs
+DuelTrainingArcadeTests	8	A06	Server/tests/Serve100.Tests/DuelTrainingArcadeTests.cs
+DuelTrainingPersistenceTests	5	A06	Server/tests/Serve100.Tests/DuelTrainingPersistenceTests.Tcp.cs,Server/tests/Serve100.Tests/DuelTrainingPersistenceTests.cs
+DuelTrainingSkillsTests	3	A06	Server/tests/Serve100.Tests/DuelTrainingSkillsTests.cs
+DungeonAdvancementTests	19		Server/tests/Serve100.Tests/DungeonAdvancementTests.cs
+DungeonCombatTests	13	B12	Server/tests/Serve100.Tests/DungeonCombatTests.EnemyOnlyRoom.cs,Server/tests/Serve100.Tests/DungeonCombatTests.cs,Server/tests/Serve100.Tests/MainlineApcTests.cs
+DungeonCommerceTests	7	C06	Server/tests/Serve100.Tests/DungeonCommerceTests.cs
+DungeonCompanionProtocolTests	3		Server/tests/Serve100.Tests/DungeonCompanionProtocolTests.cs
+DungeonDropIntegrationTests	30	A04,B12	Server/tests/Serve100.Tests/AwakeningMaterialIntegrationTests.cs,Server/tests/Serve100.Tests/DungeonDropIntegrationTests.Amplification.cs,Server/tests/Serve100.Tests/DungeonDropIntegrationTests.Apc.cs,Server/tests/Serve100.Tests/DungeonDropIntegrationTests.Artifacts.cs,Server/tests/Serve100.Tests/DungeonDropIntegrationTests.Burst.cs,Server/tests/Serve100.Tests/DungeonDropIntegrationTests.CompleteWorld.cs,Server/tests/Serve100.Tests/DungeonDropIntegrationTests.FirstHunt.cs,Server/tests/Serve100.Tests/DungeonDropIntegrationTests.Medals.cs,Server/tests/Serve100.Tests/DungeonDropIntegrationTests.ObjectGeneration.cs,Server/tests/Serve100.Tests/DungeonDropIntegrationTests.PassivePickup.cs,Server/tests/Serve100.Tests/DungeonDropIntegrationTests.QualifiedWeapons.cs,Server/tests/Serve100.Tests/DungeonDropIntegrationTests.RecordPools.cs,Server/tests/Serve100.Tests/DungeonDropIntegrationTests.Restrictions.cs,Server/tests/Serve100.Tests/DungeonDropIntegrationTests.Summons.cs,Server/tests/Serve100.Tests/DungeonDropIntegrationTests.Upgrade.cs,Server/tests/Serve100.Tests/DungeonDropIntegrationTests.ZeroWeights.cs,Server/tests/Serve100.Tests/DungeonDropIntegrationTests.cs
+DungeonDropProtocolTests	5	B12	Server/tests/Serve100.Tests/DungeonDropProtocolTests.cs
+DungeonDropResourceTests	45	B12	Server/tests/Serve100.Tests/DungeonDropIntegrationTests.Apc.cs,Server/tests/Serve100.Tests/DungeonDropResourceTests.Artifacts.cs,Server/tests/Serve100.Tests/DungeonDropResourceTests.Basis.cs,Server/tests/Serve100.Tests/DungeonDropResourceTests.BossGold.cs,Server/tests/Serve100.Tests/DungeonDropResourceTests.Durability.cs,Server/tests/Serve100.Tests/DungeonDropResourceTests.Extra.cs,Server/tests/Serve100.Tests/DungeonDropResourceTests.FirstHunt.cs,Server/tests/Serve100.Tests/DungeonDropResourceTests.Gold.cs,Server/tests/Serve100.Tests/DungeonDropResourceTests.GoldPlacement.cs,Server/tests/Serve100.Tests/DungeonDropResourceTests.GradeWindows.cs,Server/tests/Serve100.Tests/DungeonDropResourceTests.Luck.cs,Server/tests/Serve100.Tests/DungeonDropResourceTests.Market.cs,Server/tests/Serve100.Tests/DungeonDropResourceTests.ObjectGeneration.cs,Server/tests/Serve100.Tests/DungeonDropResourceTests.Recipe.cs,Server/tests/Serve100.Tests/DungeonDropResourceTests.Restrictions.cs,Server/tests/Serve100.Tests/DungeonDropResourceTests.Routing.cs,Server/tests/Serve100.Tests/DungeonDropResourceTests.Upgrade.cs,Server/tests/Serve100.Tests/DungeonDropResourceTests.cs
+DungeonDropTests	10	B12	Server/tests/Serve100.Tests/DungeonDropTests.Artifacts.cs,Server/tests/Serve100.Tests/DungeonDropTests.Timed.cs,Server/tests/Serve100.Tests/DungeonDropTests.cs
+DungeonLuckTests	4	B12	Server/tests/Serve100.Tests/DungeonLuckTests.cs
+DungeonPassiveCombatTests	14	B12	Server/tests/Serve100.Tests/DungeonPassiveCombatTests.Quest3627.cs,Server/tests/Serve100.Tests/DungeonPassiveCombatTests.Quest5947.cs,Server/tests/Serve100.Tests/DungeonPassiveCombatTests.Quest5964.cs,Server/tests/Serve100.Tests/DungeonPassiveCombatTests.Standalone.cs,Server/tests/Serve100.Tests/DungeonPassiveCombatTests.cs
+EmblemCompoundTests	7	D09,D14,D15	Server/tests/Serve100.Tests/EmblemCompoundTests.cs
+EmblemPurchaseTests	3	D09,D14,D15	Server/tests/Serve100.Tests/EmblemPurchaseTests.cs
+EmblemResourceTests	5	D09,D14,D15	Server/tests/Serve100.Tests/EmblemResourceTests.cs
+EquipmentAssetsTests	8		Server/tests/Serve100.Tests/EquipmentAssetsTests.cs
+EquipmentCraftPacketTests	5	D02,D04,D05,D06,D09	Server/tests/Serve100.Tests/EquipmentCraftPacketTests.cs
+EquipmentCraftResourceTests	16	D02,D04,D05,D06,D09	Server/tests/Serve100.Tests/EquipmentCraftResourceTests.cs
+EquipmentCraftTests	13	D02,D04,D05,D06,D09	Server/tests/Serve100.Tests/EquipmentCraftTests.Amplifier.cs,Server/tests/Serve100.Tests/EquipmentCraftTests.Inheritance.cs,Server/tests/Serve100.Tests/EquipmentCraftTests.Texture.cs,Server/tests/Serve100.Tests/EquipmentCraftTests.UpgradePotions.cs,Server/tests/Serve100.Tests/EquipmentCraftTests.cs
+EquipmentDurabilityTests	2	B12,D01	Server/tests/Serve100.Tests/EquipmentDurabilityTests.cs
+EquipmentEnchantResourceTests	6		Server/tests/Serve100.Tests/EquipmentEnchantResourceTests.cs
+EquipmentRepairTests	7	D01	Server/tests/Serve100.Tests/EquipmentRepairTests.cs
+EvidenceTests	10		Server/tests/Serve100.Tests/EvidenceTests.cs
+EvildomWarTests	12	E11	Server/tests/Serve100.Tests/EvildomWarTests.cs
+ExileTests	25	E10	Server/tests/Serve100.Tests/ExileTests.cs
+ExperienceBookTests	9	A02	Server/tests/Serve100.Tests/ExperienceBookTests.cs
+ExperienceItemProtocolTests	4	A02	Server/tests/Serve100.Tests/ExperienceItemProtocolTests.cs
+ExperienceItemResourceTests	5	A02	Server/tests/Serve100.Tests/ExperienceItemResourceTests.cs
+ExperienceItemTests	7	A02	Server/tests/Serve100.Tests/ExperienceItemTests.cs
+ExpertJobTests	3	D08	Server/tests/Serve100.Tests/ExpertJobTests.cs
+FarmingBossDropTests	3	E27	Server/tests/Serve100.Tests/FarmingBossDropTests.cs
+FastJarServiceTests	3	C08	Server/tests/Serve100.Tests/FastJarServiceTests.cs
+FateBoxProtocolTests	3	F03	Server/tests/Serve100.Tests/FateBoxProtocolTests.cs
+FateBoxTests	6	F03	Server/tests/Serve100.Tests/FateBoxTests.cs
+FateExchangeGameTests	5	C21,F03	Server/tests/Serve100.Tests/FateExchangeGameTests.cs
+FateExchangeProtocolTests	4	C21,F03	Server/tests/Serve100.Tests/FateExchangeProtocolTests.cs
+FateExchangeResourceTests	6	C21,F03	Server/tests/Serve100.Tests/FateExchangeResourceTests.cs
+FateExchangeStorageTests	5	C21,F03	Server/tests/Serve100.Tests/FateExchangeStorageTests.cs
+FateExchangeTcpTests	2	C21,F03	Server/tests/Serve100.Tests/FateExchangeTcpTests.cs
+FateHostTests	18	F03	Server/tests/Serve100.Tests/FateHostTests.cs
+FateIntroductionTests	4	F03	Server/tests/Serve100.Tests/FateIntroductionTests.cs
+FateProtocolTests	17	F03	Server/tests/Serve100.Tests/FateProtocolTests.cs
+FateResourceTests	8	F03	Server/tests/Serve100.Tests/FateResourceTests.cs
+FateRewardBoxGameTests	5	F03	Server/tests/Serve100.Tests/FateRewardBoxGameTests.cs
+FateRewardBoxResourceTests	6	F03	Server/tests/Serve100.Tests/FateRewardBoxResourceTests.cs
+FateRewardBoxTcpTests	1	F03	Server/tests/Serve100.Tests/FateRewardBoxTcpTests.cs
+FateRulesTests	21	F03	Server/tests/Serve100.Tests/FateRulesTests.cs
+FateStorageTests	5	F03	Server/tests/Serve100.Tests/FateStorageTests.cs
+FateStoryCloseTests	3	F03	Server/tests/Serve100.Tests/FateStoryCloseTests.cs
+FatigueItemProtocolTests	4	A10	Server/tests/Serve100.Tests/FatigueItemProtocolTests.cs
+FatigueItemTests	7	A10	Server/tests/Serve100.Tests/FatigueItemTests.cs
+FissureWatcherTests	2	E26,F08	Server/tests/Serve100.Tests/FissureWatcherTests.cs
+FrostGateTests	3		Server/tests/Serve100.Tests/FrostGateTests.cs
+GameplayAssetsTests	20		Server/tests/Serve100.Tests/GameplayAssetsTests.CargoDrag.cs,Server/tests/Serve100.Tests/GameplayAssetsTests.CargoHints.cs,Server/tests/Serve100.Tests/GameplayAssetsTests.CargoOccupied.cs,Server/tests/Serve100.Tests/GameplayAssetsTests.CargoQuickSlots.cs,Server/tests/Serve100.Tests/GameplayAssetsTests.Equality.cs,Server/tests/Serve100.Tests/GameplayAssetsTests.Expiry.cs,Server/tests/Serve100.Tests/GameplayAssetsTests.GameplayJson.cs,Server/tests/Serve100.Tests/GameplayAssetsTests.GameplayMemo.cs,Server/tests/Serve100.Tests/GameplayAssetsTests.ReceiptJson.cs,Server/tests/Serve100.Tests/GameplayAssetsTests.ReceiptMigration.cs,Server/tests/Serve100.Tests/GameplayAssetsTests.cs
+GameplayFullFlowTests	27	E19	Server/tests/Serve100.Tests/GameplayFullFlowTests.AttackType.cs,Server/tests/Serve100.Tests/GameplayFullFlowTests.Awakening.cs,Server/tests/Serve100.Tests/GameplayFullFlowTests.BuffRegistration.cs,Server/tests/Serve100.Tests/GameplayFullFlowTests.ClassReplacement.cs,Server/tests/Serve100.Tests/GameplayFullFlowTests.ClassTicket.cs,Server/tests/Serve100.Tests/GameplayFullFlowTests.Daily.cs,Server/tests/Serve100.Tests/GameplayFullFlowTests.DuelDialogue.cs,Server/tests/Serve100.Tests/GameplayFullFlowTests.DuelQuests.cs,Server/tests/Serve100.Tests/GameplayFullFlowTests.DuelSkills.cs,Server/tests/Serve100.Tests/GameplayFullFlowTests.DungeonSkillSlots.cs,Server/tests/Serve100.Tests/GameplayFullFlowTests.EpisodeLogin.cs,Server/tests/Serve100.Tests/GameplayFullFlowTests.NewCharacterRevivalCoins.cs,Server/tests/Serve100.Tests/GameplayFullFlowTests.SkillAuto.cs,Server/tests/Serve100.Tests/GameplayFullFlowTests.SkillCommands.cs,Server/tests/Serve100.Tests/GameplayFullFlowTests.SkillLocks.cs,Server/tests/Serve100.Tests/GameplayFullFlowTests.TpSkills.cs,Server/tests/Serve100.Tests/GameplayFullFlowTests.cs,Server/tests/Serve100.Tests/TournamentIntegrationTests.cs
+GiftOrdinaryAcquisitionTests	7		Server/tests/Serve100.Tests/GiftOrdinaryAcquisitionTests.cs
+GiftSourceMetadataTests	4		Server/tests/Serve100.Tests/GiftSourceMetadataTests.cs
+GmItemCatalogTests	2	G03	Server/tests/Serve100.Tests/GmItemCatalogTests.cs
+GmLiveEditTests	2		
+GmMainQuestTests	3	G03	Server/tests/Serve100.Tests/GmMainQuestTests.cs
+GmWebCargoTests	5	G03	Server/tests/Serve100.Tests/GmWebCargoTests.cs
+GmWebServiceTests	21	G03	Server/tests/Serve100.Tests/GmWebServiceTests.cs
+GoldExpansionTests	3	H07	Server/tests/Serve100.Tests/GoldExpansionTests.cs
+GranForestTests	28	B06	Server/tests/Serve100.Tests/GranForestTests.Cinematic.cs,Server/tests/Serve100.Tests/GranForestTests.Ghent.cs,Server/tests/Serve100.Tests/GranForestTests.LevelFeedback.cs,Server/tests/Serve100.Tests/GranForestTests.SceneControl.cs,Server/tests/Serve100.Tests/GranForestTests.cs,Server/tests/Serve100.Tests/PuppetDungeonTests.cs,Server/tests/Serve100.Tests/SkyQuestDungeonTests.cs
+GraveTests	3	E18	Server/tests/Serve100.Tests/GraveTests.cs
+GriefTests	3	E18	Server/tests/Serve100.Tests/GriefTests.cs
+HpMpRecoveryTests	4	A10,C12	Server/tests/Serve100.Tests/HpMpRecoveryTests.cs
+IndependentCardDropTests	7	B12	Server/tests/Serve100.Tests/IndependentCardDropTests.ZeroWeights.cs,Server/tests/Serve100.Tests/IndependentCardDropTests.cs
+IndependentDropTests	24	B12	Server/tests/Serve100.Tests/IndependentDropTests.Apc.cs,Server/tests/Serve100.Tests/IndependentDropTests.Durability.cs,Server/tests/Serve100.Tests/IndependentDropTests.External.cs,Server/tests/Serve100.Tests/IndependentDropTests.RecordPools.cs,Server/tests/Serve100.Tests/IndependentDropTests.ZeroWeights.cs,Server/tests/Serve100.Tests/IndependentDropTests.cs
+InputPreflightTests	7	G07	Server/tests/Serve100.Tests/InputPreflightTests.cs
+InventoryDiscardTests	6	C03	Server/tests/Serve100.Tests/InventoryDiscardTests.cs
+InventoryExpansionTests	3	C03	Server/tests/Serve100.Tests/InventoryExpansionTests.cs
+ItemQuickSlotMigrationTests	3	A09,C03	Server/tests/Serve100.Tests/ItemQuickSlotMigrationTests.cs
+ItemQuickSlotsTests	11	A09,C03	Server/tests/Serve100.Tests/ItemQuickSlotsTests.cs
+LegacyRaidDungeonTests	3		Server/tests/Serve100.Tests/LegacyRaidDungeonTests.cs
+Level100CapsuleProtocolTests	2	A02	Server/tests/Serve100.Tests/Level100CapsuleProtocolTests.cs
+Level100CapsuleResourceTests	4	A02	Server/tests/Serve100.Tests/Level100CapsuleResourceTests.cs
+Level100CapsuleTests	6	A02	Server/tests/Serve100.Tests/Level100CapsuleTests.cs
+Level100ProgressionTests	6		Server/tests/Serve100.Tests/Level100ProgressionTests.cs
+Level100ProtocolTests	3		Server/tests/Serve100.Tests/Level100ProtocolTests.cs
+Level100ResourceTests	6		Server/tests/Serve100.Tests/Level100ResourceTests.cs
+Level100RewardBoundaryTests	2		Server/tests/Serve100.Tests/Level100RewardBoundaryTests.cs
+LevelTicketTests	9	F04	Server/tests/Serve100.Tests/LevelTicketTests.cs
+LifecycleTests	6		Server/tests/Serve100.Tests/LifecycleTests.cs
+LocalAncientHeroLuckyBoxHostTests	4	C07	Server/tests/Serve100.Tests/LocalAncientHeroLuckyBoxHostTests.cs
+LocalAncientHeroLuckyBoxProtocolTests	2	C07	Server/tests/Serve100.Tests/LocalAncientHeroLuckyBoxProtocolTests.cs
+LocalAncientHeroLuckyBoxResourceTests	4	C07	Server/tests/Serve100.Tests/LocalAncientHeroLuckyBoxResourceTests.cs
+LocalAncientHeroLuckyBoxStorageTests	3	C07	Server/tests/Serve100.Tests/LocalAncientHeroLuckyBoxStorageTests.cs
+LocalAncientHeroLuckyBoxTests	4	C07	Server/tests/Serve100.Tests/LocalAncientHeroLuckyBoxTests.cs
+LocalAreaMonsterCardGroupingTests	3	B12	Server/tests/Serve100.Tests/LocalAreaMonsterCardGroupingTests.cs
+LocalChannelTests	10	G01	Server/tests/Serve100.Tests/LocalChannelTests.cs
+LocalCharacterOrderTests	4	A01	Server/tests/Serve100.Tests/LocalCharacterOrderTests.cs
+LocalCharacterRenameTests	6	C06	Server/tests/Serve100.Tests/LocalCharacterRenameTests.cs
+LocalCharacterSlotTests	3	A01	Server/tests/Serve100.Tests/LocalCharacterSlotTests.cs
+LocalCrystalContractHostTests	5	C09	Server/tests/Serve100.Tests/LocalCrystalContractHostTests.cs
+LocalCrystalContractPacketTests	3	C09	Server/tests/Serve100.Tests/LocalCrystalContractPacketTests.cs
+LocalCrystalContractTests	5	C09	Server/tests/Serve100.Tests/LocalCrystalContractTests.cs
+LocalCrystalPremiumTests	5		Server/tests/Serve100.Tests/LocalCrystalPremiumTests.MigrationCompatibility.cs,Server/tests/Serve100.Tests/LocalCrystalPremiumTests.cs
+LocalDungeonCardRewardCatalogTests	4	B07	Server/tests/Serve100.Tests/LocalDungeonCardRewardCatalogTests.cs
+LocalDungeonCompletionRewardTests	4	B07	Server/tests/Serve100.Tests/LocalDungeonCompletionRewardTests.cs
+LocalDungeonPaidCardProtocolTests	6	B13	Server/tests/Serve100.Tests/LocalDungeonPaidCardProtocolTests.cs
+LocalDungeonPaidCardRewardCatalogTests	9	B13	Server/tests/Serve100.Tests/LocalDungeonPaidCardRewardCatalogTests.FarmingPremium.cs,Server/tests/Serve100.Tests/LocalDungeonPaidCardRewardCatalogTests.GhentPremium.cs,Server/tests/Serve100.Tests/LocalDungeonPaidCardRewardCatalogTests.cs
+LocalDungeonSelectionReturnTests	4		Server/tests/Serve100.Tests/LocalDungeonSelectionReturnTests.cs
+LocalDungeonSettlementTests	77	B07,B10,B13	Server/tests/Serve100.Tests/LocalDungeonSettlementTests.Abaddon.cs,Server/tests/Serve100.Tests/LocalDungeonSettlementTests.AbaddonMechanics.cs,Server/tests/Serve100.Tests/LocalDungeonSettlementTests.AbaddonStory.cs,Server/tests/Serve100.Tests/LocalDungeonSettlementTests.AbaddonTcp.cs,Server/tests/Serve100.Tests/LocalDungeonSettlementTests.AwakeningTransit.cs,Server/tests/Serve100.Tests/LocalDungeonSettlementTests.BattlePass.cs,Server/tests/Serve100.Tests/LocalDungeonSettlementTests.CardTimeout.cs,Server/tests/Serve100.Tests/LocalDungeonSettlementTests.Cinematic.cs,Server/tests/Serve100.Tests/LocalDungeonSettlementTests.CleanupAttribution.cs,Server/tests/Serve100.Tests/LocalDungeonSettlementTests.CrystalVein.cs,Server/tests/Serve100.Tests/LocalDungeonSettlementTests.EarlyCleanup.cs,Server/tests/Serve100.Tests/LocalDungeonSettlementTests.Equipment.cs,Server/tests/Serve100.Tests/LocalDungeonSettlementTests.EquipmentRooms.cs,Server/tests/Serve100.Tests/LocalDungeonSettlementTests.Experience.cs,Server/tests/Serve100.Tests/LocalDungeonSettlementTests.FakeBoss.cs,Server/tests/Serve100.Tests/LocalDungeonSettlementTests.FarmingCounts.cs,Server/tests/Serve100.Tests/LocalDungeonSettlementTests.FriendlyMonster.cs,Server/tests/Serve100.Tests/LocalDungeonSettlementTests.GhentCredits.cs,Server/tests/Serve100.Tests/LocalDungeonSettlementTests.GhentPremium.cs,Server/tests/Serve100.Tests/LocalDungeonSettlementTests.GhentSpecial.cs,Server/tests/Serve100.Tests/LocalDungeonSettlementTests.GhentUnowned.cs,Server/tests/Serve100.Tests/LocalDungeonSettlementTests.Grave.cs,Server/tests/Serve100.Tests/LocalDungeonSettlementTests.Grief.cs,Server/tests/Serve100.Tests/LocalDungeonSettlementTests.Joann.cs,Server/tests/Serve100.Tests/LocalDungeonSettlementTests.LateDeath.cs,Server/tests/Serve100.Tests/LocalDungeonSettlementTests.MemoryResources.cs,Server/tests/Serve100.Tests/LocalDungeonSettlementTests.MemorySpecial.cs,Server/tests/Serve100.Tests/LocalDungeonSettlementTests.NamedRank.cs,Server/tests/Serve100.Tests/LocalDungeonSettlementTests.Noire.cs,Server/tests/Serve100.Tests/LocalDungeonSettlementTests.Return.cs,Server/tests/Serve100.Tests/LocalDungeonSettlementTests.Ruby.cs,Server/tests/Serve100.Tests/LocalDungeonSettlementTests.RubyClaimViews.cs,Server/tests/Serve100.Tests/LocalDungeonSettlementTests.RubyCompound.cs,Server/tests/Serve100.Tests/LocalDungeonSettlementTests.RubyExtensions.cs,Server/tests/Serve100.Tests/LocalDungeonSettlementTests.SirocoChallenge.cs,Server/tests/Serve100.Tests/LocalDungeonSettlementTests.SirocoRaid.cs,Server/tests/Serve100.Tests/LocalDungeonSettlementTests.SpecialAssets.cs,Server/tests/Serve100.Tests/LocalDungeonSettlementTests.Spice.cs,Server/tests/Serve100.Tests/LocalDungeonSettlementTests.SpiritHeaven.cs,Server/tests/Serve100.Tests/LocalDungeonSettlementTests.StormLane.cs,Server/tests/Serve100.Tests/LocalDungeonSettlementTests.StormLaneHidden.cs,Server/tests/Serve100.Tests/LocalDungeonSettlementTests.TreantBreeding.cs,Server/tests/Serve100.Tests/LocalDungeonSettlementTests.Unattributed.cs,Server/tests/Serve100.Tests/LocalDungeonSettlementTests.ValleyTower.cs,Server/tests/Serve100.Tests/LocalDungeonSettlementTests.Weiyang.cs,Server/tests/Serve100.Tests/LocalDungeonSettlementTests.WisdomStory.cs,Server/tests/Serve100.Tests/LocalDungeonSettlementTests.cs
+LocalEntryHostTests	5	A11	Server/tests/Serve100.Tests/LocalEntryHostTests.ClassReplacement.cs,Server/tests/Serve100.Tests/LocalEntryHostTests.TpSkills.cs,Server/tests/Serve100.Tests/LocalEntryHostTests.cs
+LocalEntryTests	54	A11	Server/tests/Serve100.Tests/LocalEntryAllJobsTests.cs,Server/tests/Serve100.Tests/LocalEntryTests.Arcade.cs,Server/tests/Serve100.Tests/LocalEntryTests.ArcadeBattle.cs,Server/tests/Serve100.Tests/LocalEntryTests.Duel.cs,Server/tests/Serve100.Tests/LocalEntryTests.GameOptions.cs,Server/tests/Serve100.Tests/LocalEntryTests.Hotkeys.cs,Server/tests/Serve100.Tests/LocalEntryTests.NativeClock.cs,Server/tests/Serve100.Tests/LocalEntryTests.Ozma.cs,Server/tests/Serve100.Tests/LocalEntryTests.PartyLeave.cs,Server/tests/Serve100.Tests/LocalEntryTests.Practice.cs,Server/tests/Serve100.Tests/LocalEntryTests.Raid.cs,Server/tests/Serve100.Tests/LocalEntryTests.Siroco.cs,Server/tests/Serve100.Tests/LocalEntryTests.StarterEquipment.cs,Server/tests/Serve100.Tests/LocalEntryTests.TownBars.cs,Server/tests/Serve100.Tests/LocalEntryTests.cs
+LocalGameplayRulesTests	54		Server/tests/Serve100.Tests/LocalGameplayRulesTests.AdvancementSkills.cs,Server/tests/Serve100.Tests/LocalGameplayRulesTests.Awakening.cs,Server/tests/Serve100.Tests/LocalGameplayRulesTests.AwakeningRecovery.cs,Server/tests/Serve100.Tests/LocalGameplayRulesTests.ClassChange.cs,Server/tests/Serve100.Tests/LocalGameplayRulesTests.ClassReplacementResource.cs,Server/tests/Serve100.Tests/LocalGameplayRulesTests.ClassReplacementSkills.cs,Server/tests/Serve100.Tests/LocalGameplayRulesTests.ClassReplacementTransaction.cs,Server/tests/Serve100.Tests/LocalGameplayRulesTests.ClassTicket.cs,Server/tests/Serve100.Tests/LocalGameplayRulesTests.DuelBuilds.cs,Server/tests/Serve100.Tests/LocalGameplayRulesTests.DungeonSkillSlots.cs,Server/tests/Serve100.Tests/LocalGameplayRulesTests.EnergyFurnaceParent.cs,Server/tests/Serve100.Tests/LocalGameplayRulesTests.NpcRange.cs,Server/tests/Serve100.Tests/LocalGameplayRulesTests.QueenHandIn.cs,Server/tests/Serve100.Tests/LocalGameplayRulesTests.QuestMaterials.cs,Server/tests/Serve100.Tests/LocalGameplayRulesTests.SilentCityParent.cs,Server/tests/Serve100.Tests/LocalGameplayRulesTests.SkillLocks.cs,Server/tests/Serve100.Tests/LocalGameplayRulesTests.SkillReset.cs,Server/tests/Serve100.Tests/LocalGameplayRulesTests.SloughParent.cs,Server/tests/Serve100.Tests/LocalGameplayRulesTests.SloughParent04.cs,Server/tests/Serve100.Tests/LocalGameplayRulesTests.SloughParent05.cs,Server/tests/Serve100.Tests/LocalGameplayRulesTests.SloughParent06.cs,Server/tests/Serve100.Tests/LocalGameplayRulesTests.SnowParent.cs,Server/tests/Serve100.Tests/LocalGameplayRulesTests.TimedQuestRewards.cs,Server/tests/Serve100.Tests/LocalGameplayRulesTests.TpSkills.cs,Server/tests/Serve100.Tests/LocalGameplayRulesTests.cs
+LocalGmGameTests	47	G03	Server/tests/Serve100.Tests/LocalGmGameTests.cs
+LocalGmHostTests	22	G03	Server/tests/Serve100.Tests/LocalGmHostTests.Acquisition.cs,Server/tests/Serve100.Tests/LocalGmHostTests.Amplification.cs,Server/tests/Serve100.Tests/LocalGmHostTests.Apc.cs,Server/tests/Serve100.Tests/LocalGmHostTests.GiftMail.cs,Server/tests/Serve100.Tests/LocalGmHostTests.Mail.cs,Server/tests/Serve100.Tests/LocalGmHostTests.MailMatrix.cs,Server/tests/Serve100.Tests/LocalGmHostTests.Operations.cs,Server/tests/Serve100.Tests/LocalGmHostTests.Ozma.cs,Server/tests/Serve100.Tests/LocalGmHostTests.OzmaMaps.cs,Server/tests/Serve100.Tests/LocalGmHostTests.Special.cs,Server/tests/Serve100.Tests/LocalGmHostTests.Teleport.cs,Server/tests/Serve100.Tests/LocalGmHostTests.WebMail.cs,Server/tests/Serve100.Tests/LocalGmHostTests.WebQuests.cs,Server/tests/Serve100.Tests/LocalGmHostTests.WebSkills.cs,Server/tests/Serve100.Tests/LocalGmHostTests.cs
+LocalGmSpecialTests	3	G03	Server/tests/Serve100.Tests/LocalGmSpecialTests.cs
+LocalGmWebOfflineTests	3	G03	Server/tests/Serve100.Tests/LocalGmWebOfflineTests.cs
+LocalGmWireTests	2	G03	Server/tests/Serve100.Tests/LocalGmWireTests.cs
+LocalGuildLifecycleTests	11	C13	Server/tests/Serve100.Tests/LocalGuildLifecycleTests.cs
+LocalLotteryProtocolTests	1	C08	Server/tests/Serve100.Tests/LocalLotteryProtocolTests.cs
+LocalLotteryTests	7	C08	Server/tests/Serve100.Tests/LocalLotteryTests.cs
+LocalPremiumTests	7	C09,C10,C11,F21	Server/tests/Serve100.Tests/LocalPremiumTests.cs
+LocalPrivilegeTests	3	F21	Server/tests/Serve100.Tests/LocalPrivilegeTests.cs
+LocalQualityBoxTests	14	D03	Server/tests/Serve100.Tests/LocalQualityBoxTests.cs
+LocalRandomBoxProtocolTests	1	C08	Server/tests/Serve100.Tests/LocalRandomBoxProtocolTests.cs
+LocalRandomBoxTests	6	C08	Server/tests/Serve100.Tests/LocalRandomBoxTests.cs
+LocalSkillMasterTests	5	A05	Server/tests/Serve100.Tests/LocalSkillMasterTests.cs
+LocalSkillStyleIntegrationTests	4	A02,A05	Server/tests/Serve100.Tests/LocalSkillStyleIntegrationTests.cs
+LocalSkillStylePurchaseTests	6	A02,A05	Server/tests/Serve100.Tests/LocalSkillStylePurchaseTests.cs
+LocalSkillStyleStateTests	7	A02,A05	Server/tests/Serve100.Tests/LocalSkillStyleStateTests.cs
+LocalTeleportTests	3	C16	Server/tests/Serve100.Tests/LocalTeleportTests.cs
+LocalTownResourceTests	31		Server/tests/Serve100.Tests/LocalTownResourceTests.cs
+LocalVideoCommunicationTests	3	H07	Server/tests/Serve100.Tests/LocalVideoCommunicationTests.cs
+LocalWeaponTests	4		Server/tests/Serve100.Tests/LocalWeaponTests.cs
+LocalWeiyangCraftPacketTests	3	E13	Server/tests/Serve100.Tests/LocalWeiyangCraftPacketTests.cs
+LocalWeiyangTests	4	E13	Server/tests/Serve100.Tests/LocalWeiyangTests.Ground.cs,Server/tests/Serve100.Tests/LocalWeiyangTests.cs
+LongTaskTests	5		Server/tests/Serve100.Tests/LongTaskTests.cs
+MagicSealProtocolTests	2	D07	Server/tests/Serve100.Tests/MagicSealProtocolTests.cs
+MagicSealResourceTests	3	D07	Server/tests/Serve100.Tests/MagicSealResourceTests.cs
+MailboxManagementTests	6	C04	Server/tests/Serve100.Tests/MailboxManagementTests.cs
+MainlineApcTests	5		Server/tests/Serve100.Tests/MainlineApcTests.cs
+MainlineChildNpcRangeTests	2		Server/tests/Serve100.Tests/MainlineChildNpcRangeTests.cs
+MainlineCinematicTests	4		Server/tests/Serve100.Tests/MainlineCinematicTests.cs
+MainlineCommunicatorTests	6		Server/tests/Serve100.Tests/MainlineCommunicatorTests.cs
+MainlineDungeonResourceTests	23	B06,B12	Server/tests/Serve100.Tests/IndependentDropTests.Apc.cs,Server/tests/Serve100.Tests/MainlineDungeonResourceTests.Farming.cs,Server/tests/Serve100.Tests/MainlineDungeonResourceTests.Ghent.cs,Server/tests/Serve100.Tests/MainlineDungeonResourceTests.GhentSpecial.cs,Server/tests/Serve100.Tests/MainlineDungeonResourceTests.MemoryLand.cs,Server/tests/Serve100.Tests/MainlineDungeonResourceTests.MemorySpecial.cs,Server/tests/Serve100.Tests/MainlineDungeonResourceTests.PreparationCache.cs,Server/tests/Serve100.Tests/MainlineDungeonResourceTests.Soldoros.cs,Server/tests/Serve100.Tests/MainlineDungeonResourceTests.Training.cs,Server/tests/Serve100.Tests/MainlineDungeonResourceTests.WisdomIntroduction.cs,Server/tests/Serve100.Tests/MainlineDungeonResourceTests.cs
+MainlineHuntSelectorTests	4		Server/tests/Serve100.Tests/MainlineHuntSelectorTests.cs
+MainlineNpcRangeTests	5	B02	Server/tests/Serve100.Tests/MainlineNpcRangeTests.cs
+MainlineQuestDropTests	12		Server/tests/Serve100.Tests/MainlineQuestDropTests.cs
+MainlineQuestResourceTests	1		Server/tests/Serve100.Tests/MainlineQuestResourceTests.cs
+MainlineQuestionTests	4		Server/tests/Serve100.Tests/MainlineQuestionTests.cs
+MedalDropTests	2	D15	Server/tests/Serve100.Tests/MedalDropTests.Migration.cs,Server/tests/Serve100.Tests/MedalDropTests.cs
+MercenaryTests	8	C19,C20	Server/tests/Serve100.Tests/MercenaryTests.cs
+MileageBagProtocolTests	2	H03	Server/tests/Serve100.Tests/MileageBagProtocolTests.cs
+MileageLedgerTests	3	H03	Server/tests/Serve100.Tests/MileageLedgerTests.cs
+MiningTests	2	H02	Server/tests/Serve100.Tests/MiningTests.cs
+MonsterSourceAcquisitionTests	2		Server/tests/Serve100.Tests/MonsterSourceAcquisitionTests.cs
+MonsterTemplateDropTests	6	B12	Server/tests/Serve100.Tests/MonsterTemplateDropTests.cs
+MonthlyGiftSourceTests	6		Server/tests/Serve100.Tests/MonthlyGiftSourceTests.cs
+MultiplayerTests	7		
+MythConversionTests	1	D03	Server/tests/Serve100.Tests/MythConversionTests.cs
+NativeApcPotionTests	4		Server/tests/Serve100.Tests/NativeApcPotionTests.Combat.cs,Server/tests/Serve100.Tests/NativeApcPotionTests.cs
+NativeClearRewardResourceTests	2		Server/tests/Serve100.Tests/NativeClearRewardResourceTests.cs
+NativeDungeonSpecialRewardResourceTests	2		Server/tests/Serve100.Tests/NativeDungeonSpecialRewardResourceTests.cs
+NativeInventorySocialProbeTests	4		Server/tests/Serve100.Tests/NativeInventorySocialProbeTests.cs
+NativePaddedRequestTests	27		Server/tests/Serve100.Tests/NativePaddedRequestTests.cs
+NativePercentPotionTests	3		Server/tests/Serve100.Tests/NativePercentPotionTests.cs
+NativeSecondaryDropSourceTests	2		Server/tests/Serve100.Tests/NativeSecondaryDropSourceTests.cs
+NativeStatPotionTests	5		Server/tests/Serve100.Tests/NativeStatPotionTests.cs
+NpcPurchaseTests	13	B08	Server/tests/Serve100.Tests/NpcPurchaseTests.cs
+OculusBossDropTests	9	E09	Server/tests/Serve100.Tests/OculusBossDropTests.cs
+OculusBossEquipmentTests	3	E09	Server/tests/Serve100.Tests/OculusBossEquipmentTests.cs
+OculusChannelTests	8	E09	Server/tests/Serve100.Tests/OculusChannelTests.cs
+OculusCoinTests	4	E09	Server/tests/Serve100.Tests/OculusCoinTests.cs
+OculusCommerceResourceTests	7	E09	Server/tests/Serve100.Tests/OculusCommerceResourceTests.cs
+OculusCommerceTests	5	E09	Server/tests/Serve100.Tests/OculusCommerceTests.cs
+OculusEntryLedgerTests	6	E09	Server/tests/Serve100.Tests/OculusEntryLedgerTests.cs
+OculusEntryTests	15	E09	Server/tests/Serve100.Tests/OculusEntryTests.Countdown.cs,Server/tests/Serve100.Tests/OculusEntryTests.Credits.cs,Server/tests/Serve100.Tests/OculusEntryTests.cs
+OculusGuideBindingTests	4	E09	Server/tests/Serve100.Tests/OculusGuideBindingTests.cs
+OculusLayoutTests	7	E09	Server/tests/Serve100.Tests/OculusLayoutTests.cs
+OculusPartyTests	11	E09	Server/tests/Serve100.Tests/OculusPartyTests.Bootstrap.cs,Server/tests/Serve100.Tests/OculusPartyTests.Leave.cs,Server/tests/Serve100.Tests/OculusPartyTests.NativeNotices.cs,Server/tests/Serve100.Tests/OculusPartyTests.Ordinary.cs,Server/tests/Serve100.Tests/OculusPartyTests.cs
+OculusProtocolTests	12	E09	Server/tests/Serve100.Tests/OculusProtocolTests.cs
+OculusRepairTests	3	E09	Server/tests/Serve100.Tests/OculusRepairTests.cs
+OculusResourceTests	5	E09	Server/tests/Serve100.Tests/OculusResourceTests.cs
+OculusRetreatTests	6	E09	Server/tests/Serve100.Tests/OculusRetreatTests.cs
+OculusRewardResourceTests	6	E09	Server/tests/Serve100.Tests/OculusRewardResourceTests.cs
+OculusRitualTcpTests	3	E09	Server/tests/Serve100.Tests/OculusRitualTcpTests.cs
+OculusRitualTests	7	E09	Server/tests/Serve100.Tests/OculusRitualTests.cs
+OculusSceneRulesTests	3	E09	Server/tests/Serve100.Tests/OculusSceneRulesTests.cs
+OculusSettlementTests	16	E09	Server/tests/Serve100.Tests/OculusSettlementTests.CardTimeout.cs,Server/tests/Serve100.Tests/OculusSettlementTests.Movie.cs,Server/tests/Serve100.Tests/OculusSettlementTests.cs
+OffhandWeaponTests	4	A08	Server/tests/Serve100.Tests/OffhandWeaponTests.cs
+PartyWorldTests	14	C15	Server/tests/Serve100.Tests/PartyWorldTests.Megaphone.cs,Server/tests/Serve100.Tests/PartyWorldTests.Multiplayer.cs,Server/tests/Serve100.Tests/PartyWorldTests.cs
+PeriodConnectionTests	3	F06	Server/tests/Serve100.Tests/PeriodConnectionTests.cs
+PersonalCargoMigrationTests	2		Server/tests/Serve100.Tests/PersonalCargoMigrationTests.cs
+PetBagTests	2		Server/tests/Serve100.Tests/PetBagTests.cs
+PetCareTests	6	D16	Server/tests/Serve100.Tests/PetCareTests.cs
+PetConsumableTests	2		Server/tests/Serve100.Tests/PetConsumableTests.cs
+PetGrowthTests	4	D16	Server/tests/Serve100.Tests/PetGrowthTests.cs
+PetHatchTests	2	D16	Server/tests/Serve100.Tests/PetHatchTests.cs
+PetRenameTests	7	D16	Server/tests/Serve100.Tests/PetRenameTests.cs
+PetSupplyWireTests	1		Server/tests/Serve100.Tests/PetSupplyWireTests.cs
+PlayPolicyTests	4		Server/tests/Serve100.Tests/PlayPolicyTests.cs
+PlayerMailTests	8	C04	Server/tests/Serve100.Tests/PlayerMailTests.cs
+PotionTests	13	C12	Server/tests/Serve100.Tests/PotionTests.cs
+ProtocolTests	11		Server/tests/Serve100.Tests/ProtocolTests.cs
+PublicationTests	5		Server/tests/Serve100.Tests/PublicationTests.cs
+PvfPreparationCacheTests	3	G07	Server/tests/Serve100.Tests/PvfPreparationCacheTests.cs
+PvfStartupIntegrityTests	5	G07	Server/tests/Serve100.Tests/PvfStartupIntegrityTests.cs
+PvfTextDiskCacheTests	2	G07	Server/tests/Serve100.Tests/PvfTextDiskCacheTests.cs
+QuestAdvancementTests	2	A03,A04	Server/tests/Serve100.Tests/QuestAdvancementTests.cs
+QuestCallbackReplayTests	5		Server/tests/Serve100.Tests/QuestCallbackReplayTests.Past.cs,Server/tests/Serve100.Tests/QuestCallbackReplayTests.cs
+QuestCinematicTests	3	B06	Server/tests/Serve100.Tests/QuestCinematicTests.cs
+QuestDungeonCompletionTests	25		Server/tests/Serve100.Tests/QuestDungeonCompletionTests.Acceptance.cs,Server/tests/Serve100.Tests/QuestDungeonCompletionTests.Hunt.cs,Server/tests/Serve100.Tests/QuestDungeonCompletionTests.Mixed.cs,Server/tests/Serve100.Tests/QuestDungeonCompletionTests.Noire.cs,Server/tests/Serve100.Tests/QuestDungeonCompletionTests.RewardWeapons.cs,Server/tests/Serve100.Tests/QuestDungeonCompletionTests.Spice.cs,Server/tests/Serve100.Tests/QuestDungeonCompletionTests.cs
+QuestNpcRangeResourceTests	6	B02	Server/tests/Serve100.Tests/QuestNpcRangeResourceTests.Duel.cs,Server/tests/Serve100.Tests/QuestNpcRangeResourceTests.cs
+QuestPreparationCacheTests	1		Server/tests/Serve100.Tests/QuestPreparationCacheTests.cs
+QuestTicketProtocolTests	5	B05	Server/tests/Serve100.Tests/QuestTicketProtocolTests.cs
+QuestTicketResourceTests	9	B05	Server/tests/Serve100.Tests/QuestTicketResourceTests.cs
+QuestTicketRuleTests	8	B05	Server/tests/Serve100.Tests/QuestTicketRuleTests.cs
+QuestTicketTransactionTests	5	B05	Server/tests/Serve100.Tests/QuestTicketTransactionTests.cs
+RaidAuctionTests	4	E08	Server/tests/Serve100.Tests/RaidAuctionTests.cs
+RaidCardTests	8	E08	Server/tests/Serve100.Tests/RaidCardTests.cs
+RaidDirectoryTests	3	E08	Server/tests/Serve100.Tests/RaidDirectoryTests.cs
+RaidMultiplayerPacketTests	5	E08	Server/tests/Serve100.Tests/RaidMultiplayerPacketTests.cs
+RaidPacketTests	12	E08	Server/tests/Serve100.Tests/RaidPacketTests.cs
+RaidPotionTests	3	E08	Server/tests/Serve100.Tests/RaidPotionTests.cs
+ReferenceGapResourceTests	4		Server/tests/Serve100.Tests/ReferenceGapResourceTests.cs
+ReleaseDatabaseSeedTests	3	G02	Server/tests/Serve100.Tests/ReleaseDatabaseSeedTests.cs
+ResourceCacheTests	11		Server/tests/Serve100.Tests/ResourceCacheTests.cs
+ResourceProfileTests	3		Server/tests/Serve100.Tests/ResourceProfileTests.cs
+ReturnAttendanceTests	1		
+RevivalMigrationTests	8	A10	Server/tests/Serve100.Tests/RevivalMigrationTests.CountdownCoin.cs,Server/tests/Serve100.Tests/RevivalMigrationTests.cs
+RewardCarryingTests	2		Server/tests/Serve100.Tests/RewardCarryingTests.cs
+RubyCurseTests	5	E15	Server/tests/Serve100.Tests/RubyCurseTests.cs
+RubyExtensionTests	11	E15	Server/tests/Serve100.Tests/RubyExtensionTests.cs
+ScriptTerminalTests	1		Server/tests/Serve100.Tests/ScriptTerminalTests.cs
+ScriptTerminalTransactionTests	8		Server/tests/Serve100.Tests/ScriptTerminalTransactionTests.cs
+SeriaCommerceImportTests	5		Server/tests/Serve100.Tests/SeriaCommerceImportTests.cs
+SeriaDplPurchaseTests	3		Server/tests/Serve100.Tests/SeriaDplPurchaseTests.cs
+SeriaExchangeTests	4	B08	Server/tests/Serve100.Tests/SeriaExchangeTests.cs
+ServerLoggingTests	15		Server/tests/Serve100.Tests/ServerLoggingTests.cs
+SevenBuffServiceTests	4	C15	Server/tests/Serve100.Tests/SevenBuffServiceTests.cs
+SharedBoundaryTests	7		Server/tests/Serve100.Tests/SharedBoundaryTests.cs
+SharedMaterialResourceTests	3		Server/tests/Serve100.Tests/SharedMaterialResourceTests.cs
+SharedMaterialRulesTests	8		Server/tests/Serve100.Tests/SharedMaterialRulesTests.cs
+SharedMaterialSourcesTests	7	C03	Server/tests/Serve100.Tests/SharedMaterialSourcesTests.Quests.cs,Server/tests/Serve100.Tests/SharedMaterialSourcesTests.cs
+SharedMaterialStorageTests	6	C03	Server/tests/Serve100.Tests/SharedMaterialStorageTests.cs
+SirocoPacketTests	5		Server/tests/Serve100.Tests/SirocoPacketTests.cs
+SkillMaterialConsumptionTests	2	A05	Server/tests/Serve100.Tests/SkillMaterialConsumptionTests.cs
+SkyQuestDungeonResourceTests	9	B06	Server/tests/Serve100.Tests/GolemDungeonTests.cs,Server/tests/Serve100.Tests/PuppetDungeonTests.cs,Server/tests/Serve100.Tests/SkyQuestDungeonResourceTests.cs
+SpecialAssetsIntegrationTests	15	C03	Server/tests/Serve100.Tests/SpecialAssetsIntegrationTests.AuraSkin.cs,Server/tests/Serve100.Tests/SpecialAssetsIntegrationTests.Hatch.cs,Server/tests/Serve100.Tests/SpecialAssetsIntegrationTests.NativePet.cs,Server/tests/Serve100.Tests/SpecialAssetsIntegrationTests.NativeSkins.cs,Server/tests/Serve100.Tests/SpecialAssetsIntegrationTests.PetNames.cs,Server/tests/Serve100.Tests/SpecialAssetsIntegrationTests.PetSkin.cs,Server/tests/Serve100.Tests/SpecialAssetsIntegrationTests.PetWorn.cs,Server/tests/Serve100.Tests/SpecialAssetsIntegrationTests.Sort.cs,Server/tests/Serve100.Tests/SpecialAssetsIntegrationTests.SortOrders.cs,Server/tests/Serve100.Tests/SpecialAssetsIntegrationTests.cs
+SpecialAssetsTests	9	C03	Server/tests/Serve100.Tests/SpecialAssetsTests.cs
+SpiritHeavenTests	6	E18	Server/tests/Serve100.Tests/SpiritHeavenTests.cs
+SqlitePathBoundaryTests	1		Server/tests/Serve100.Tests/SqlitePathBoundaryTests.cs
+StatusRecoveryPotionTests	5		Server/tests/Serve100.Tests/StatusRecoveryPotionTests.cs
+StoreConnectionReuseTests	6		Server/tests/Serve100.Tests/StoreConnectionReuseTests.cs
+StoreWriteQueueTests	3	G02	Server/tests/Serve100.Tests/StoreWriteQueueTests.cs
+StormLaneTests	7	E25	Server/tests/Serve100.Tests/StormLaneTests.cs
+SupportGiftResourceTests	3	F05	Server/tests/Serve100.Tests/SupportGiftResourceTests.cs
+SupportGuideTests	2	C10	Server/tests/Serve100.Tests/SupportGuideTests.cs
+TalismanTests	3	D18	Server/tests/Serve100.Tests/TalismanTests.cs
+TcpTests	13		Server/tests/Serve100.Tests/TcpTests.cs
+TestSelectionTests	5		Server/tests/Serve100.Tests/TestSelectionTests.cs
+ThirdAwakeningFlowTests	3		Server/tests/Serve100.Tests/ThirdAwakeningFlowTests.cs
+TournamentGameplayTests	4	E19	Server/tests/Serve100.Tests/TournamentGameplayTests.cs
+TournamentProtocolTests	1	E19	Server/tests/Serve100.Tests/TournamentProtocolTests.cs
+TournamentResourceTests	1	E19	Server/tests/Serve100.Tests/TournamentResourceTests.cs
+TownCommerceTests	6	B08	Server/tests/Serve100.Tests/TownCommerceTests.cs
+TownProtocolTests	9		Server/tests/Serve100.Tests/TownProtocolTests.cs
+TownTransitionTests	39	C16	Server/tests/Serve100.Tests/TownRouteCatalogTests.Miang.cs,Server/tests/Serve100.Tests/TownTransitionTests.Airship.cs,Server/tests/Serve100.Tests/TownTransitionTests.Catalog.cs,Server/tests/Serve100.Tests/TownTransitionTests.Episode.cs,Server/tests/Serve100.Tests/TownTransitionTests.Range.cs,Server/tests/Serve100.Tests/TownTransitionTests.Transport.cs,Server/tests/Serve100.Tests/TownTransitionTests.Warps.cs,Server/tests/Serve100.Tests/TownTransitionTests.cs
+TutorialTests	11	B01	Server/tests/Serve100.Tests/TutorialTests.cs
+UniqueAvatarActionTests	4	D12	Server/tests/Serve100.Tests/UniqueAvatarActionTests.cs
+UniqueAvatarTests	6	D12	Server/tests/Serve100.Tests/UniqueAvatarTests.cs
+ValleyTowerTests	3	E17	Server/tests/Serve100.Tests/ValleyTowerTests.cs
+WeaponQualificationTests	5	A08	Server/tests/Serve100.Tests/WeaponQualificationTests.cs
+WeaponSkinTests	3	D11	Server/tests/Serve100.Tests/WeaponSkinTests.cs
+WeeklyMissionTests	8	F20	Server/tests/Serve100.Tests/WeeklyMissionTests.cs
+WeiyangCraftFlowTests	1	E13	Server/tests/Serve100.Tests/WeiyangCraftFlowTests.cs
+WeiyangRuleTests	3	E13	Server/tests/Serve100.Tests/WeiyangRuleTests.cs
+WestCoastSaleTests	3		Server/tests/Serve100.Tests/WestCoastSaleTests.cs
+WisdomTests	6	E26	Server/tests/Serve100.Tests/WisdomTests.EntryTcp.cs,Server/tests/Serve100.Tests/WisdomTests.Potion.cs,Server/tests/Serve100.Tests/WisdomTests.Transactions.cs,Server/tests/Serve100.Tests/WisdomTests.cs
+WiseDnfLifeTests	6	H04	Server/tests/Serve100.Tests/WiseDnfLifeTests.cs
+ZeroDurabilityMigrationTests	1		Server/tests/Serve100.Tests/ZeroDurabilityMigrationTests.cs

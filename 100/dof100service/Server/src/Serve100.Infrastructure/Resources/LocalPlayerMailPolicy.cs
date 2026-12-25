@@ -5,10 +5,15 @@ using Serve100.Game;
 
 namespace Serve100.Infrastructure.Resources;
 
-/// <summary>Preparation alone reads resources. All owner and writer checks use frozen metadata.</summary>
+/// <summary>Freezes PVF metadata at startup or on first attachment lookup for a newly prepared template.</summary>
 public sealed class LocalPlayerMailPolicy : ILocalPlayerMailPolicy
 {
     private readonly CommerceResourceTexts _resources;private readonly ILocalItemTemplates _templates;
+    internal (string Path,string Text) AuctionDefinition(uint id)
+    {
+        string path=_resources.TryResolve("equipment",id)??_resources.Resolve("stackable",id);
+        return (path.ToLowerInvariant().Replace('\\','/'),_resources.Text(path));
+    }
     private readonly object _prepareGate=new();
     private ImmutableDictionary<byte,long> _gold=ImmutableDictionary<byte,long>.Empty;
     private ImmutableDictionary<uint,long> _weight=ImmutableDictionary<uint,long>.Empty;
@@ -95,7 +100,19 @@ public sealed class LocalPlayerMailPolicy : ILocalPlayerMailPolicy
             return value;
         }
     }
-    public LocalPlayerMailAttachmentPolicy? Attachment(uint templateId)=>_attachments.GetValueOrDefault(templateId);
+    public LocalPlayerMailAttachmentPolicy? Attachment(uint templateId)
+    {
+        if(_attachments.TryGetValue(templateId,out var existing))return existing;
+        // A template acquired after startup may have been weighed before the ordinary
+        // catalog knew it. Weight alone never authorizes a transfer. Reuse the exact
+        // startup hash, attach-type, lifetime and trade-limit checks for this one ID.
+        if(_gold.IsEmpty||templateId==0||_templates.Get(templateId) is null||Mismatched.Contains(templateId))return null;
+        lock(_prepareGate)
+        {
+            if(!_attachments.ContainsKey(templateId))PrepareCore([templateId]);
+            return _attachments.GetValueOrDefault(templateId);
+        }
+    }
     public static long ParseWeight(string text)=>ParseWeight(new GiftResourceScript(text));
     private static long ParseWeight(GiftResourceScript script)
     {

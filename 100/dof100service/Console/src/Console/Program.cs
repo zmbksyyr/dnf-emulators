@@ -70,7 +70,7 @@ internal sealed class AppPaths
     public string LoginTemplate => Path.Combine(ConsoleDir, "登录器模板", "DNF100登录器.exe");
     public string LoginOutput => Path.Combine(Root, "登录器");
     public string BackupDir => Path.Combine(Root, "存档备份");
-    public string GmStudio => Path.Combine(Root, "GM", "GmStudio.exe");
+    public string GmWorkspace => Path.Combine(Root, "GM组件", "GmStudio.exe");
     /// <summary>用户自选的底图：控制台一张（沿用老版本的文件名），登录器一张。</summary>
     public string CustomBackground => Path.Combine(ConsoleDir, "wallpaper.img");
     public string CustomLoginBackground => Path.Combine(ConsoleDir, "wallpaper-login.img");

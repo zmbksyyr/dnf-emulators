@@ -14,6 +14,41 @@
 
 ## 2026-12-25
 
+### 公会大厅设施升级与契约续约
+
+- 新增 `LocalGuildHallRules` / `LocalGuildFacility`，公会保存 8 个大厅设施的等级、升级截止、契约截止；按成品服实抓接入 `C1762` action 1（设施升级）和 action 2（契约续约），补发 `0/1818/1819/1821/1822` 大厅状态。
+- 100 版 C1762 为 69B：`+13 U32 action`、`+17 U32 npcId`、`+21 U32 arg0`。契约实抓确认客户端把 7 天选项发成 `arg0=1`、15 天选项发成 `2`；成品服本身将 7 天当 1 天、15 天回错误 14。S9A1 按 `0/1→1天、2/7→7天、3/15→15天` 映射，并按设施等级扣公共资金、从当前到期起累计至多 90 天。
+- 按成品服 2026-12-25 18:14 实抓校正 N70：公会名后的 U8 是品阶等级码（1/10/11 对应初级 Lv1、初级 Lv10、中级 Lv1），不是会长标记；真正的会长标记在公告串后，尾部依次为创建时间、品阶、等级、经验、今日经验、公共资金、公会结晶、升级中标记。
+- 参考 `REHomeGOD/DNF100CN-Perfect` 的公会修复提交后，补上 `C1498`（已加入公会排行摘要）与 `C1499`（4B 榜单查询）处理（非 4B 的 1499 保留原生登录查询回显/错误）。1498 为 117B，1499 为成功+85B（行80B，100版分值为 U32 100 不是 F32）；本地按成员数降序、ID升序给名次，非月榜结算。`C1498`/`C1499` 回包既有与成品服实抓一致的 SHA-256 回归（`678C5657…375F` / `21F8368A…D176`）。
+- 接入 `C1762 action 3`（购买非制作类大厅福利）与 `action 6`（保存训练官启用槽位）：成员新增 `GuildCoin/Benefits/TrainerBuffStates`，公会新增 `CommonBenefits`；公共 Buff 扣公共资金，个人 Buff/训练官扣个人公会硬币，`N1821` 按 40公共+50个人×12B 填实际条目，`N1822` 填16槽状态；福利配置表、价格、时长按110CN 对照，制作类（action3 购买 craft benefit）拒绝10。制作开始/取消（action4/5）与真实物品交付仍未实现，成员的正常 `GuildCoin` 来源也尚未接入。
+- 验证：`LocalGuildLifecycleTests` 21/21，702 断言（含新增大厅升级/续约/持久化、N70 与 1498/1499 实抓哈希、公共/个人福利与训练官槽位用例）；`Build-Dist.ps1` 已重建 `dist` 为 **v20261225_12**，未启动该版本做游戏内验收。
+
+### 一键真 16:9 宽屏（控制台配置 + 成品增强模块）
+
+- 控制台「设置 → 更多设置」新增「真16:9宽屏」开关（`Settings.TrueWidescreen`）。开启后，`Core.Play` 在游戏未运行时把 `%USERPROFILE%\AppData\LocalLow\DNF\DNF.cfg` 的 `[DNF COMMON]` 段写成 16:9 窗口（`CONFIG_COMMON_SCREEN_MODE=13`、`CONFIG_ORG_SCREEN_MODE=13`、`CONFIG_COMMON_RESIZE_WIDTH=1067`、`HEIGHT=600`），并把 `<客户端>\ClientEnhancement\true_widescreen.txt` 写成 1；共享启动器仍按原固定哈希加载成品增强模块。关掉或游戏正在运行时不改配置。
+- 实测：把状态改回 16:10 960×600、`true_widescreen=0` 后点控制台「进入游戏」，配置被自动改回 1067×600/13/1，新 DNF 窗口 1067×600，模块日志 `saved_enabled=1, ratio=1`、`startup persisted true_widescreen=1 detected in ratio=1 (1067x600)`，进城后保持宽屏。截图与日志在 `_work/wideport-20261225/evidence`。
+- 边界：真正的宽屏渲染仍是成品 `DNF100CN.ClientEnhancement.dll`（51 个调用点 / 29 个钩子），这次自力实现的是开关、16:9 分辨率和启动前自动写入；不含其渲染代码。`DNF.cfg` 的其他段按字节保留。
+
+### 更多设置：过滤 TP 助手开关、宽屏与 TP 入口
+
+- 控制台「设置 → 更多设置」新增「过滤 TP 助手」开关（`Settings.FilterTpHelper`，默认开）。开启时仍是原来的进程内 `CreateProcessW` 过滤：阻止 `TPHelper.exe` / `TP3Helper.exe` / `TPHelper.Installer.exe`；**不关闭 ACE/TenProtect 本体**。关掉时共享启动器收 `--no-tp-helper-filter`，不再安装这条钩子，其余 TCLS/回环/native-notify/宽屏照常。
+- 设置主页面底部的链接改为「更多设置（宽屏 / TP 助手 / 网络）」；更多设置页用紧凑行高，一行显示一个开关，两项都能在同页看到（截图 `_work\wideport-20261225\evidence\07_console_more_settings_widescreen_and_tp.png`）。
+- `Settings`、`GameRun`、`Core.Play` 三处串起开关；`GameRun` 的默认值仍为 filter=true，玩家登录器/旧调用方不受影响。
+- dist 控制台更新到 **v20261225_8**（`DNF控制台.exe` SHA-256 `FDB9BD4B4DF39753C88ACF6A38CB4B51CD04638E9C3CF49ACCD9B7B0B0E852FB`），本机 `dist\Console\console.json` 已写 `TrueWidescreen=true`、`FilterTpHelper=true`。完整 Build-Dist 仍可能被当时并行的服务端改动挡住；本轮只发布控制台单文件。
+
+### 宽屏源码核对与 ClientEnhancement 二改通道
+
+- `ClientEnhancement.cs`：新增仅用于本地研究的 `S9A1_CLIENT_ENHANCEMENT_ALLOW_MODIFIED=1`，哈希不符时可加载改过的副本（日志明确写 dev override）；未设置时仍只接受原版固定哈希。
+- 核对了公开的 `REHomeGOD/DNF100CN-Perfect`：确有可读、可改的 C++ 宽屏源码（`client_runtime/wide_*.h`），但面向 DNF 38.9.12.0（timestamp `0x628B6D7A`），我们的是 37.9.13.0（`0x61655C0D`），不能直接编译替换；本轮已做 IDA 地址/函数核对，尚未移植。原 `service100` 的 `DNF100CN.ClientEnhancement.dll` 仍是 VMP 原生二进制，无源码。详见 `../笔记/交接记录/DNF100-宽屏源码核对与二改通道-20261225.md`。
+
+### 成品便利功能、TP 助手过滤与启动提速
+
+- 启动器：固定客户端三文件的 SHA256 校验改为并行 + `verify-cache.json` 缓存（大小/修改时间/哈希不变就复用）；游戏连接检测改为 `GetExtendedTcpTable` 直读（100ms），不再起 `netstat.exe`。删除对当前 37.9.13 已失效的音效包检查补丁。
+- 账号模式也边开服边启动客户端：控制台开服前把一次性的预签票据写入 `Server/runtime/login-preissue.txt`，服务端启动时收下，客户端在服务端加载期间就拉起（原来要等服务端就绪、HTTP 登录拿票后才启动）。缓存已热时提前到约 8-10 秒开始拉客户端（阈值 6→12 秒）。实测 `duokai_a` 点击到连上游戏 42 秒（改前同流程 50 秒；不等服务端直启约 60 秒），服务端 26 秒就绪。
+- 移植旧 ClientTools 启动器的 TP 助手过滤：只在本次 DNF 进程内给 `kernelbase!CreateProcessW` 装钩子，阻止 `TPHelper.exe` / `TP3Helper.exe` / `TPHelper.Installer.exe` 启动；实测游戏正常进城、没有 TPHelper 进程。注意这不是“不加载 TP/ACE”——成品服也没有这项，DNF 本体仍加载 ACE/TenProtect 模块。
+- 修复内辅服务端 `LocalShortcutService`：后台线程不在会话异步上下文里，原来用 `LocalEntryRules.Owns(a, s.Id)` 查 `LocalAccountContext.Current` 永远为空，`Serve100.Shortcut` 管道总回“没有找到本机登录的角色”。改成显式 `Owns(a, s.Id, a.Account)`，一键拾取/出售/分解/顺图与已选的品质掩码现在可用。
+- 把 `Plugins/DnfDebug` 的 `DnfAssist.dll`（同一份源码 `DNF_ASSIST` 编译）部署到客户端的 `DnfDebug\`：`Ctrl+F5` 一键拾取当前房间、`Ctrl+F7` 出售、`Ctrl+F8` 分解、`Alt+方向键` 顺图、`End` 面板；启动器连上游戏后自动加载并写日志。它是一次按键的“内辅”，不是成品服的自动拾取，也不是 UID 一键分解窗口；卡赞锁血解除仍未实现。
+
 ### 三合一控制台 v4.0.0
 
 - 控制台、精简登录器、外网登录器合成一套源码：公共部分在 `Console/src/Shared`，控制台在 `Console/src/Console`，玩家登录器在 `Console/src/Login`。顶层 `Login\` 删除。

@@ -37,7 +37,13 @@ public static class LocalOculusModule
                 }
                 if(create.SemiRaidType!=6)
                 {
-                    var settings=LocalPartySettings.FromCreate(create);
+                    if(!LocalPartyPackets.TryReadTitle(create.TitleBytes,out string title))
+                    {
+                        await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,12,packet.Sequence,
+                            LocalOculusPackets.CommandRejected()),token);
+                        return new("LocalOrdinaryPartyRejected","Invalid native party title");
+                    }
+                    var settings=LocalPartySettings.FromCreate(create,title);
                     if(world!=null&&await world.CheckOrdinaryCreateAsync(context.Session,settings,token)==OrdinaryPartyCreateCheck.Reject)
                     {
                         await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,12,packet.Sequence,
@@ -64,7 +70,7 @@ public static class LocalOculusModule
                             new(state.KindRaw,0,state.Capacity,0,state.DetailRaw8,0,0,0,0,0,0,0,0,0,0),
                             new(0,0,0,0,0,0,0),new(0,0,0,0,0,0,0,0,0));
                         await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,9,packet.Sequence,
-                            LocalPartyPackets.Self(view)),token);
+                            LocalPartyPackets.Self(view,title)),token);
                     }
                     else if(!party.Accepted)await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,488,packet.Sequence,
                         LocalServerNoticePackets.Announcement("当前无法创建普通队伍，请在普通城镇中结束挑战并退出已有队伍后重试。")),token);

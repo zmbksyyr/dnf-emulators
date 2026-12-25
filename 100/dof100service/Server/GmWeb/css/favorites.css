@@ -1,0 +1,58 @@
+.arad-app #gm-favorites-open { color: var(--accent); white-space: nowrap; }
+.arad-app #gm-favorites-open[aria-expanded=true] {
+    background: var(--surface-selected); border-color: var(--accent-border);
+}
+.arad-app button.gm-item-star, #gm-favorites button.gf-star {
+    flex: none; width: 30px; min-width: 0; min-height: 30px; padding: 0;
+    font: 20px/1 system-ui, sans-serif; color: var(--text-muted);
+    background: transparent; border: 0; box-shadow: none;
+}
+.arad-app button.gm-item-star[aria-pressed=true], #gm-favorites button.gf-star[aria-pressed=true] {
+    color: var(--accent);
+}
+.arad-app button.gm-item-star:hover, #gm-favorites button.gf-star:hover { background: var(--surface-hover); }
+.arad-app #gm-favorites {
+    position: fixed; inset: 62px 12px auto auto; width: 476px; margin: 0; padding: 0; z-index: 120;
+    max-width: calc(100vw - 24px); max-height: calc(100dvh - 74px); overflow: hidden;
+    border: 1px solid var(--border); border-radius: 10px; background: var(--surface);
+    box-shadow: 0 12px 40px #0003; color: var(--text); font-size: 14px;
+}
+.arad-app #gm-favorites[open] { display: flex; flex-direction: column; }
+.arad-app #gm-favorites:not([open]), .arad-app:has(#mail-overlay:not(.hidden)) #gm-favorites { display: none; }
+#gm-favorites :is(.gf-head,.gf-tools,.gf-row,.gf-links) {
+    display: flex; align-items: center; gap: 8px;
+}
+#gm-favorites .gf-head { padding: 10px 14px 8px; }
+#gm-favorites h2 { margin: 0; font-size: 17px; flex: none; }
+#gm-favorites .gf-target {
+    flex: 1; font-size: 13px; color: var(--text-muted); white-space: nowrap;
+    overflow: hidden; text-overflow: ellipsis;
+}
+#gm-favorites button { font-size: 14px; min-height: 31px; padding: 4px 10px; white-space: nowrap; }
+#gm-favorites button.gf-close { font-size: 21px; padding-block: 0; line-height: 1; }
+#gm-favorites .gf-tools { padding: 0 14px 12px; border-bottom: 1px solid var(--border); }
+#gm-favorites input { min-width: 0; padding: 5px 8px; font-size: 14px; }
+#gm-favorites input[type=search] { flex: 1; width: auto; }
+#gm-favorites .gf-feedback:not(:empty) { color: var(--danger); padding: 8px 14px; }
+#gm-favorites .gf-body { overflow-y: auto; overscroll-behavior: contain; padding: 0 14px 14px; }
+#gm-favorites h3 { color: var(--text-muted); font-weight: 600; font-size: 13px; margin: 15px 0 5px; }
+#gm-favorites .gf-row { padding: 5px 0; min-height: 48px; }
+#gm-favorites .gf-row + .gf-row { border-top: 1px solid var(--border); }
+#gm-favorites button.gm-item-star { padding: 0; font-size: 20px; }
+#gm-favorites .gf-pick {
+    flex: 1; display: block; min-width: 0; padding: 2px; color: var(--text); text-align: left;
+    border: 0; box-shadow: none; background: transparent; white-space: normal; overflow-wrap: anywhere;
+}
+#gm-favorites .gf-pick:hover { color: var(--gm-link); }
+#gm-favorites .gf-pick strong { font-weight: 550; }
+#gm-favorites .gf-pick small { display: block; font-size: 12px; color: var(--text-muted); }
+#gm-favorites input[type=number] { width: 96px; text-align: right; }
+#gm-favorites .gf-hint { margin: 0; padding: 9px 0; color: var(--text-muted); font-size: 13px; }
+#gm-favorites .gf-links { flex-wrap: wrap; gap: 5px; padding-top: 3px; }
+@media (max-width: 540px) {
+    .arad-app #gm-favorites { inset: auto 8px 8px; max-width: calc(100vw - 16px); max-height: 82dvh; }
+    #gm-favorites :is(.gf-row,.gf-tools) { gap: 5px; }
+    #gm-favorites button { padding-inline: 6px; }
+    #gm-favorites input[type=number] { width: 76px; }
+    #gm-favorites .gf-body { padding: 0 8px 12px; }
+}

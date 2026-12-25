@@ -19,7 +19,17 @@ public static class LocalSocialModule
         BodyProbes.Register(LocalFriendPackets.DeleteFriendOpcode,new ParseBodyProbe(body=>LocalFriendPackets.ReadDeleteFriend(body)));
         foreach(var route in inner)yield return route;
         var friends=world is not null&&store is not null?new LocalFriendService(world,store):null;
-        if(friends is not null)world!.PresenceChanged=friends.OnPresenceAsync;
+        if(friends is not null)
+        {
+            world!.PresenceChanged=friends.OnPresenceAsync;
+            foreach(ushort opcode in new ushort[]{LocalAccountFriendPackets.Add,LocalAccountFriendPackets.Accept,
+                LocalAccountFriendPackets.Delete,LocalAccountFriendPackets.RefuseCancel,LocalAccountFriendPackets.Update,
+                LocalAccountFriendPackets.UpdateGroups})
+            {
+                BodyProbes.Register(opcode,new ParseBodyProbe(body=>LocalAccountFriendPackets.Read(opcode,body)));
+                yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,opcode),friends);
+            }
+        }
         var handler=new Handler(world,friends);
         foreach(ushort opcode in new ushort[]{LocalSocialPackets.SocialOpenOpcode,LocalSocialPackets.AddFriendOpcode,
             LocalFriendPackets.DeleteFriendOpcode,
@@ -44,7 +54,11 @@ public static class LocalSocialModule
                 case LocalSocialPackets.SocialOpenOpcode:
                     LocalSocialPackets.ReadSocialOpen(packet.Body);
                     // 社交窗口本身没有 ACK；打开时按当前在线状态整表刷新好友名单(0/273 子类型 0)。
-                    if(friends is not null&&SelectedId(context) is {} viewer)await friends.SendListAsync(context,viewer,token);
+                    if(friends is not null&&SelectedId(context) is {} viewer)
+                    {
+                        await friends.SendListAsync(context,viewer,token);
+                        await friends.SendAccountListAsync(context,viewer,token);
+                    }
                     await context.RecordResultAsync("LocalSocialObserved","social window opened; friend list refreshed");
                     return new("LocalSocialOpen","Social window opened");
                 case LocalSocialPackets.AddFriendOpcode:
@@ -74,11 +88,24 @@ public static class LocalSocialModule
                     return new(code,detail);
                 }
                 case LocalSocialPackets.PartySearchOpcode:
-                    bool directory=LocalSocialPackets.ReadPartySearch(packet.Body);
+                    bool directory;string keyword;
+                    try{directory=LocalSocialPackets.ReadPartySearch(packet.Body,out keyword);}
+                    catch(ProtocolException)
+                    {
+                        await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,packet.Opcode,
+                            packet.Sequence,LocalPartyWorldPackets.CommandRejected()),token);
+                        return new("LocalPartySearchRejected","Invalid native search body");
+                    }
+                    if(directory&&world is null)
+                    {
+                        await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,packet.Opcode,
+                            packet.Sequence,LocalPartyWorldPackets.CommandRejected()),token);
+                        return new("LocalPartySearchUnavailable","Party world unavailable");
+                    }
                     // ACK1396 成功分支客户端不读尾部；列表本身由 0/9 目录快照提供（同台服 SendPartyList）。
                     await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,
                         LocalSocialPackets.PartySearchOpcode,packet.Sequence,[1]),token);
-                    if(directory&&world is not null)await world.SendDirectoryAsync(context.Session,token);
+                    if(directory&&world is not null)await world.SendDirectoryAsync(context.Session,token,keyword);
                     await context.RecordResultAsync("LocalPartySearch",directory?"ACK1396 + 0/9 party directory snapshot":"ACK1396");
                     return new("LocalPartySearch","Party directory sent");
                 case LocalSocialPackets.GuildBoardRequestOpcode:

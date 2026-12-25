@@ -2,7 +2,6 @@ using System.Collections.Immutable;
 using System.Text.Json;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Data.Sqlite;
-using Microsoft.Extensions.Logging.Abstractions;
 using Serve100.Game;
 using Serve100.Host;
 using Serve100.Infrastructure.Resources;
@@ -25,7 +24,7 @@ internal static class GmWebServiceTests
         yield return("GM web item job labels convert to the frontend class mask",JobMasks);
         yield return("GM web CERA increment requires one bounded amount and replays unchanged across balance changes",CeraIncrement);
         yield return("GM web wallet and level results require confirmed readback and report online constraints",AdjustmentResults);
-        yield return("GM web readiness follows the local operator policy",WebReadiness);
+        yield return("GM web readiness follows database availability",WebReadiness);
         yield return("GM web skill reset checks the selected town owner and skill revision before refunding once",ResetSkills);
         yield return("GM web keeps exact native UID and CID separate from local operations and ignores stale mappings",NativeIdentity);
     }
@@ -180,14 +179,13 @@ internal static class GmWebServiceTests
 
     private static Task WebReadiness()
     {
-        foreach(bool authorized in new[]{false,true})
+        foreach(bool available in new[]{false,true})
         {
-            using var service=new LocalGmOperatorService(Program.Work,new LocalGmPolicy(authorized?["local"]:[]),
-                NullLogger<LocalGmOperatorService>.Instance);
-            var status=Response(GmWebService.WebStatus(true,service.LocalGmEnabled),200);
-            Check.Equal(authorized,status.GetProperty("onlineAdminReady").GetBoolean());
-            Check.Equal(authorized,status.GetProperty("onlineMailReady").GetBoolean());
-            Check.Equal(authorized,string.IsNullOrEmpty(status.GetProperty("message").GetString()));
+            var status=Response(GmWebService.WebStatus(available,nativeEditing:true),200);
+            Check.Equal(available,status.GetProperty("onlineAdminReady").GetBoolean());
+            Check.Equal(available,status.GetProperty("onlineMailReady").GetBoolean());
+            Check.Equal(available,status.GetProperty("offlineProgression").GetBoolean());
+            Check.Equal(available?"":"玩家数据库尚未就绪。",status.GetProperty("message").GetString()!);
         }
         return Task.CompletedTask;
     }

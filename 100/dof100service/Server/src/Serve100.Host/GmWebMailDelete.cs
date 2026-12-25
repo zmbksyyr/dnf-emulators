@@ -12,7 +12,6 @@ public sealed partial class LocalGmOperatorService
 {
     internal GameSession? MailDeleteOwner(string account,ushort character,long revision)
     {
-        if(!LocalGmEnabled)return null;
         GameSession? owner=null;
         foreach(var session in _sessions.Values)
         {
@@ -134,7 +133,6 @@ public sealed partial class GmWebService
 
     private async Task<IResult> DeleteMail(long id,HttpContext context,CancellationToken token)
     {
-        if(!operators.LocalGmEnabled)return Error(AuthorizationMessage,403);
         var body=await ReadJsonAsync(context,token);
         if(id is <1 or >ushort.MaxValue||body==null||!ParseMailDelete(body.Value,out var mailIds,out var revision))
             return Error("请选择 1～100 封未收藏的邮件。");

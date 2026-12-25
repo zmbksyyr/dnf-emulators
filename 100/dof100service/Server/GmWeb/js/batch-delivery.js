@@ -25,7 +25,7 @@
             if (detail.grant === "talisman" || detail.grant === "creature") {
                 row.error = "需要放入专用栏位，请在物品列表中单独发放。";
             } else if (detail.kind === "equipment") {
-                row.error = "请到「发放装备」发送武器或装备。";
+                row.error = "请在「物品发送」列表中点击装备旁的「发放…」配置装备。";
             } else if (detail.grantable !== true || detail.kind !== "stackable" || detail.grant !== "mail") {
                 row.error = detail.refusal || "代码不存在或不支持普通物品邮件。";
             } else if (!Number.isInteger(detail.maximumCount) || detail.maximumCount < 1) {

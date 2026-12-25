@@ -2,8 +2,11 @@ using System.Collections.Immutable;
 
 namespace Serve100.Game;
 
-/// <summary>交易栏里的一格：背包（location 0）第 Slot 格的 Count 件，TemplateId 用于成交时核对。</summary>
-public sealed record LocalTradeOfferItem(ushort Slot,uint TemplateId,uint Count);
+/// <summary>双方确认的是放入交易栏时看到的实例，不能用同格、同模板的另一件装备替换。</summary>
+public sealed record LocalTradeOfferItem(LocalItemAsset Source,uint Count)
+{
+    public ushort Slot=>Source.Slot;
+}
 /// <summary>一方放进交易栏的全部东西：物品与金币。</summary>
 public sealed record LocalTradeOffer(ImmutableArray<LocalTradeOfferItem> Items,uint Gold)
 {
@@ -69,7 +72,7 @@ public static class LocalTradeRules
         {
             var row=rows.SingleOrDefault(x=>x.Location==0 && x.Slot==group.Key);
             long total=group.Sum(x=>(long)x.Count);
-            if(row is null || group.Any(x=>x.TemplateId!=row.Template.TemplateId || x.Count==0) || total>row.Count
+            if(row is null || group.Any(x=>!LocalItemRules.Same(x.Source,row) || x.Count==0) || total>row.Count
                 || row.Template.Kind!=LocalItemKind.Stackable && total!=1)
                 throw Reject(LocalTradeError.ItemChanged,"Offered item no longer matches the held instance");
             var tradable=Tradable(row,policy);

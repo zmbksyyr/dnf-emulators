@@ -39,7 +39,8 @@ public sealed partial class LocalGmOperatorService(string root,LocalGmPolicy pol
             TaskContinuationOptions.ExecuteSynchronously,TaskScheduler.Default);
         return session;
     }
-    internal bool LocalGmEnabled=>policy.CanUse(LocalAccountSnapshot.LocalAccount);
+    private static Task<SessionResult> SubmitWebAsync(GameSession session,SessionCommand command,CancellationToken token)
+        =>session.SubmitAsync(new LocalGmWebCommand(command),token);
     public bool IsCharacterOnline(string account,ushort character)
         =>_sessions.Values.Any(session=>session.Snapshot.Active
             &&session.Snapshot.Get<LocalAccountSnapshot>() is { } current
@@ -48,7 +49,6 @@ public sealed partial class LocalGmOperatorService(string root,LocalGmPolicy pol
     internal async Task<(int Success,string? Error,bool Notified)> EditWebQuestsAsync(string account,ushort character,
         LocalGmWebQuestAction action,IEnumerable<(ushort QuestId,Guid OperationId)> requests,ILocalQuestCatalog quests,CancellationToken token)
     {
-        if(!policy.CanUse(account))return (0,"当前账号未获 GM 权限。",false);
         var candidates=_sessions.Values.Select(owner=>(Owner:owner,Snapshot:owner.Snapshot))
             .Where(pair=>pair.Snapshot.Active&&pair.Snapshot.Get<LocalAccountSnapshot>() is {} current
                 &&LocalEntryRules.Owns(current,pair.Owner.Id,account)&&current.Selected?.Id==character).ToArray();
@@ -64,7 +64,7 @@ public sealed partial class LocalGmOperatorService(string root,LocalGmPolicy pol
         {
             foreach(var (id,operation) in requests)
             {
-                var result=await owner.SubmitAsync(new LocalGmWebQuestCommand(target,action,id,operation),token);
+                var result=await SubmitWebAsync(owner,new LocalGmWebQuestCommand(target,action,id,operation),token);
                 switch(result.Outcome)
                 {
                     case LocalGmOutcome {Result:LocalGmStatus.QuestAccepted or LocalGmStatus.QuestCleared
@@ -118,13 +118,12 @@ public sealed partial class LocalGmOperatorService(string root,LocalGmPolicy pol
     }
     public async Task<LocalGmOperatorReply> ResetSkillsAsync(string account,ushort character,long revision,CancellationToken token)
     {
-        if(!policy.CanUse(account))return new("Forbidden",Guid.Empty,"Account is not authorized for GM skill changes");
         var candidates=_sessions.Values.Where(session=>session.Snapshot.Active
             &&session.Snapshot.Get<LocalAccountSnapshot>() is { } current&&LocalEntryRules.Owns(current,session.Id,account)
             &&current.Account==account&&current.Selected?.Id==character).ToArray();
         if(candidates.Length!=1)
             return new("Rejected",Guid.Empty,"Exactly one selected online owner is required for the target");
-        var effect=await candidates[0].SubmitAsync(new LocalGmResetSkillsCommand(account,character,revision),token);
+        var effect=await SubmitWebAsync(candidates[0],new LocalGmResetSkillsCommand(account,character,revision),token);
         if(effect.Outcome is LocalGameplayOutcome {Result:LocalGameplayStatus.SkillsReset} reset)
             await NotifySkillChangeAsync(reset.Account);
         return effect.Outcome switch
@@ -157,7 +156,6 @@ public sealed partial class LocalGmOperatorService(string root,LocalGmPolicy pol
     private async Task<LocalGmProgressionReply> RunProgressionAsync(string account,ushort character,Guid operationId,
         SessionCommand command,CancellationToken token)
     {
-        if(!policy.CanUse(account))return new("Forbidden",operationId,"Account is not authorized for GM progression");
         var candidates=_sessions.Values.Where(session=>session.Snapshot.Active
             &&session.Snapshot.Get<LocalAccountSnapshot>() is { } current&&LocalEntryRules.Owns(current,session.Id,account)
             &&current.Account==account&&current.Selected?.Id==character).ToArray();
@@ -165,12 +163,12 @@ public sealed partial class LocalGmOperatorService(string root,LocalGmPolicy pol
             return new("Rejected",operationId,"Exactly one selected online owner is required for the target");
         var session=candidates[0];
         var before=session.Snapshot.Get<LocalAccountSnapshot>()?.Selected;
-        var first=(await session.SubmitAsync(command,token)).Outcome as LocalGmOutcome
+        var first=(await SubmitWebAsync(session,command,token)).Outcome as LocalGmOutcome
             ??throw new InvalidDataException("Unexpected GM progression owner result");
         if(first.Result is not (LocalGmStatus.Granted or LocalGmStatus.Replay or LocalGmStatus.Unchanged))
             return new(first.Status,operationId,first.Reason);
         if(first.Result==LocalGmStatus.Unchanged)return ProgressionReply(first,operationId,false);
-        var read=(await session.SubmitAsync(command,token)).Outcome as LocalGmOutcome
+        var read=(await SubmitWebAsync(session,command,token)).Outcome as LocalGmOutcome
             ??throw new InvalidDataException("Unexpected GM progression readback result");
         if(read.Result is not (LocalGmStatus.Replay or LocalGmStatus.Unchanged))
             return new(first.Status,operationId,"GM progression completed but cold readback was not confirmed");
@@ -319,17 +317,21 @@ public sealed partial class LocalGmOperatorService(string root,LocalGmPolicy pol
         Console.WriteLine(JsonSerializer.Serialize(result));
         return (result.Status is "Granted" or "Replay")&&result.ReadBack?0:1;
     }
-    public async Task<LocalGmOperatorReply> GrantWalletAsync(LocalGmWalletGrantCommand intent,CancellationToken token)
+    public Task<LocalGmOperatorReply> GrantWalletAsync(LocalGmWalletGrantCommand intent,CancellationToken token)
+        =>policy.CanUse(intent.Account)?GrantWalletCoreAsync(intent,intent,token)
+            :Task.FromResult(new LocalGmOperatorReply("Forbidden",intent.OperationId,"Account is not authorized for operator wallet grants"));
+    internal Task<LocalGmOperatorReply> GrantWebWalletAsync(LocalGmWalletGrantCommand intent,CancellationToken token)
+        =>GrantWalletCoreAsync(intent,new LocalGmWebCommand(intent),token);
+    private async Task<LocalGmOperatorReply> GrantWalletCoreAsync(LocalGmWalletGrantCommand intent,SessionCommand command,CancellationToken token)
     {
-        if(!policy.CanUse(intent.Account))return new("Forbidden",intent.OperationId,"Account is not authorized for operator wallet grants");
         var candidates=_sessions.Values.Where(session=>session.Snapshot.Active
             &&session.Snapshot.Get<LocalAccountSnapshot>() is {} account&&LocalEntryRules.Owns(account,session.Id,intent.Account)
             &&account.Account==intent.Account&&account.Selected?.Id==intent.Character).ToArray();
         if(candidates.Length!=1)return new("Rejected",intent.OperationId,"Exactly one selected online owner is required for the target");
         var session=candidates[0];
-        var first=(await session.SubmitAsync(intent,token)).Outcome as LocalGmOutcome??throw new InvalidDataException("Unexpected wallet owner result");
+        var first=(await session.SubmitAsync(command,token)).Outcome as LocalGmOutcome??throw new InvalidDataException("Unexpected wallet owner result");
         if(first.Result is not (LocalGmStatus.Granted or LocalGmStatus.Replay))return new(first.Status,intent.OperationId,first.Reason);
-        var read=(await session.SubmitAsync(intent,token)).Outcome as LocalGmOutcome??throw new InvalidDataException("Unexpected wallet readback result");
+        var read=(await session.SubmitAsync(command,token)).Outcome as LocalGmOutcome??throw new InvalidDataException("Unexpected wallet readback result");
         if(read.Result!=LocalGmStatus.Replay||read.Assets is not {} assets)
             return new(first.Status,intent.OperationId,"Wallet grant completed but cold readback was not confirmed");
         return ConfirmedWallet(intent,first.Status,assets);
@@ -345,15 +347,15 @@ public sealed partial class LocalGmOperatorService(string root,LocalGmPolicy pol
     }
     public async Task<LocalGmOperatorReply> DecreaseWalletAsync(LocalGmWalletDecreaseCommand intent,CancellationToken token)
     {
-        if(!policy.CanUse(intent.Account))return new("Forbidden",intent.OperationId,"Account is not authorized for operator wallet changes");
+        var command=new LocalGmWebCommand(intent);
         var candidates=_sessions.Values.Where(session=>session.Snapshot.Active
             &&session.Snapshot.Get<LocalAccountSnapshot>() is {} account&&LocalEntryRules.Owns(account,session.Id,intent.Account)
             &&account.Account==intent.Account&&account.Selected?.Id==intent.Character).ToArray();
         if(candidates.Length!=1)return new("Rejected",intent.OperationId,"Exactly one selected online owner is required for the target");
         var session=candidates[0];
-        var first=(await session.SubmitAsync(intent,token)).Outcome as LocalGmOutcome??throw new InvalidDataException("Unexpected wallet owner result");
+        var first=(await session.SubmitAsync(command,token)).Outcome as LocalGmOutcome??throw new InvalidDataException("Unexpected wallet owner result");
         if(first.Result is not (LocalGmStatus.Granted or LocalGmStatus.Replay))return new(first.Status,intent.OperationId,first.Reason);
-        var read=(await session.SubmitAsync(intent,token)).Outcome as LocalGmOutcome??throw new InvalidDataException("Unexpected wallet readback result");
+        var read=(await session.SubmitAsync(command,token)).Outcome as LocalGmOutcome??throw new InvalidDataException("Unexpected wallet readback result");
         if(read.Result!=LocalGmStatus.Replay||read.Assets is not {} assets)
             return new(first.Status,intent.OperationId,"Wallet decrease completed but cold readback was not confirmed");
         var receipt=assets.Receipts[$"gm-wallet-decrease:{intent.OperationId:N}"];

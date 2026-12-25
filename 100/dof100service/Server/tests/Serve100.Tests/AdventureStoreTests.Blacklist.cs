@@ -10,6 +10,7 @@ internal static partial class AdventureStoreTests
     public static IEnumerable<(string,Func<Task>)> BlacklistCases()
     {
         yield return("Blacklist persists by account with note, refuses self and duplicates, and survives a cold open",Blacklist);
+        yield return("Account friends request, cancel, refuse, accept, groups, presence, persistence and removal",AccountFriends);
     }
 
     private static async Task Blacklist()
@@ -27,16 +28,24 @@ internal static partial class AdventureStoreTests
             return a;
         }
         var foe=await Other("foe01","坏人甲","坏人乙");
+        Sql(s,"UPDATE native_adventure_account SET name='本地冒险团' WHERE account_id=(SELECT native_id FROM s9a1_accounts WHERE local_key='foe01')");
         ushort first=foe.Characters[0].Id,second=foe.Characters[1].Id;
         Check.Equal(0,(await store.ListBlockedAsync(me.Id,default)).Count);
         Check.Equal("Self",(await store.BlockAsync(me.Id,me.Name,"",default)).Status);
         Check.Equal("NotFound",(await store.BlockAsync(me.Id,"没有这个人","",default)).Status);
         var added=await store.BlockAsync(me.Id,"坏人甲","",default);
         Check.Equal("Added",added.Status);Check.Equal(first,added.Row!.Character.Id);
+        Check.Equal("冒险团"+first,added.Row.Group);
         // 同账号的另一个角色已经一起屏蔽。
         Check.Equal("Present",(await store.BlockAsync(me.Id,"坏人乙","",default)).Status);
         foreach(ushort speaker in new[]{first,second})Check.True((await store.BlockedByAsync(speaker,default)).SequenceEqual([me.Id]));
         Check.Equal(0,(await store.BlockedByAsync(me.Id,default)).Count);
+        Task<LocalSocialAddOutcome> Add(ushort from,ushort to)
+            =>store.AddAsync(from,LocalSocialKind.Friend,to,ILocalSocialStore.MaximumFriends,default);
+        Check.Equal(LocalSocialAddOutcome.Unavailable,await Add(first,second));
+        Check.Equal(LocalSocialAddOutcome.Unavailable,await Add(second,me.Id));
+        Check.Equal(LocalSocialAddOutcome.Unavailable,await Add(me.Id,second));
+        Check.Equal(0,(await store.ListAsync(me.Id,LocalSocialKind.Friend,default)).Count);
         Check.Equal("Noted",(await store.NoteBlockedAsync(me.Id,added.Row.Group,"骗子",default)).Status);
         await store.ReleaseOwnerAsync(s.Fixture.Account.OwnerGuid,default);
         // 冷启动后仍能打开存档，名单和备注都在。
@@ -73,6 +82,11 @@ internal static partial class AdventureStoreTests
         Check.Equal((byte)1,(await Send(118,Edit("坏人乙",""))).Single().Body[0]);
         // 移除后备注一起清掉，重新加入时不会带回旧备注。
         Check.Equal("",(await cold.ListBlockedAsync(me.Id,default)).Single().Note);
+        // C119 右键同账号另一角色时只发角色名。应答要删除列表里的原冒险团标识。
+        Check.Bytes(LocalBlacklistPackets.Removed(gbk.GetBytes("冒险团"+second)),(await Send(119,Edit("坏人甲",""))).Single().Body);
+        Check.Equal(0,(await cold.BlockedByAsync(second,default)).Count);
+        Check.Equal(LocalSocialAddOutcome.Added,await Add(second,me.Id));
+        Check.Equal(LocalSocialAddOutcome.Added,await Add(me.Id,second));
     }
     private sealed class TownReply:IFrameHandler
     {

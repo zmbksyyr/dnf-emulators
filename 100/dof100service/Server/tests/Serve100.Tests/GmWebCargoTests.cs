@@ -61,7 +61,9 @@ internal static class GmWebCargoTests
         Directory.CreateDirectory(Path.Combine(root,"runtime"));
         string pvf=GmItemCatalogTests.Write("cargo-http-items");
         using var resources=new PvfResourceProvider(pvf);
-        using var operators=Service(f);
+        var policy=new LocalGmPolicy([]);
+        using var operators=new LocalGmOperatorService(Program.Work,policy,NullLogger<LocalGmOperatorService>.Instance,
+            webExecutor:()=>f.Executor(policy:policy));
         var web=new GmWebService(root,pvf,null,f.Path,operators,new LocalPvfItemTemplates(resources),
             new LocalGameplayRulesTests.QuestCatalog(),new CashAccountCargoTests.Catalog(),NullLogger<GmWebService>.Instance);
         string? url=Environment.GetEnvironmentVariable("SERVE100_GM_WEB_URL");

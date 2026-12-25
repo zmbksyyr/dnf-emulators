@@ -18,7 +18,8 @@ async function check(browser){
     const data={
         status:{configured:true,serverRunning:true,databaseAvailable:true,gmApi:"ready",nativeEditing:true,onlineAdminReady:true,onlineMailReady:true},
         capabilities:{items:["mail.delete","give.search","give.browse"].map(key=>({key,implemented:true}))},
-        roster:{accounts:[account,solo],characters:[role]},"resource-progress":{state:"idle"},"item-labels":{},"characters/7/progress":{level:100,revision:"12"}
+        roster:{accounts:[account,solo],characters:[role]},"resource-progress":{state:"idle"},"item-labels":{},"characters/7/progress":{level:100,revision:"12"},
+        stackables:{total:0,items:[]}
     };
     await page.route("**/*",route=>{
         const req=route.request(),url=new URL(req.url()),key=url.pathname.slice(5);
@@ -101,22 +102,25 @@ async function check(browser){
     assert.equal(new Set(removal.mailIds).size,30);
 
     // 装备：换职业立刻重新搜索；没有结果就显示没有，不再混入别的职业。
-    await click('.tool-navigation [data-tab="give"]');
-    await loc("#item-results tr[data-item-row]").first().waitFor();
+    await click('.tool-navigation [data-tab="stackables"]');
+    await click('#send-filter');
+    await loc("#send-equipment").check();
+    const settled=()=>loc("#stack-results:not([aria-busy]) tr[data-kind=equipment]").first().waitFor();
+    await settled();
     const before=reads.length;
-    await loc("#item-job").selectOption({label:"黑暗武士"}).catch(()=>loc("#item-job").selectOption({index:2}));
-    await loc("#item-job").selectOption({index:3});
-    await page.waitForTimeout(150);
-    assert(reads.slice(before).some(key=>key.startsWith("equipment?")),"切换职业要自动搜索");
-    assert.notEqual(await color("#item-results tr:nth-child(1)"),await color("#item-results tr:nth-child(2)"));
-    await click("#item-results tr:nth-child(3) td:nth-child(2)");
-    await click("#item-results tr:nth-child(4) td:nth-child(2)");
-    assert.equal(await loc("#item-results .gm-row-active").count(),1);
+    await loc("#send-job").selectOption({label:"黑暗武士"});
+    await settled();
+    assert(reads.slice(before).some(key=>key.startsWith("equipment?") && new URLSearchParams(key.split("?")[1]).get("job")==="9"),"切换职业要自动搜索");
+    assert(!reads.slice(before).some(key=>key.startsWith("stackables?")),"只筛装备时不查道具目录");
+    assert.notEqual(await color("#stack-results tr:nth-child(1)"),await color("#stack-results tr:nth-child(2)"));
+    await click("#stack-results tr:nth-child(3) td:nth-child(2)");
+    await click("#stack-results tr:nth-child(4) td:nth-child(2)");
+    assert.equal(await loc("#stack-results .gm-row-active").count(),1);
     await page.mouse.move(2,2);
     await shot("equipment");
-    await loc("#item-query").fill("深渊之灵");
-    await loc("#item-query").press("Enter");
-    await page.waitForFunction(()=>document.querySelector("#item-results").textContent.includes("没有找到物品"));
+    await loc("#stack-query").fill("深渊之灵");
+    await loc("#stack-query").press("Enter");
+    await loc("#stack-results .send-empty").filter({hasText:"没有匹配的物品"}).waitFor();
     assert(!reads.some(key=>key.startsWith("server-items?")),"不得回退到不带职业的搜索");
 
     // 修改账号：local 不能改，注册账号可以。

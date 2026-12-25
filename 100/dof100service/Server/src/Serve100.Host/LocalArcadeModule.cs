@@ -6,17 +6,43 @@ namespace Serve100.Host;
 
 public static class LocalArcadeModule
 {
-    public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> inner,LocalDuelLobby? lobby=null)
+    public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> inner,LocalDuelLobby? lobby=null,LocalPartyWorld? world=null)
     {
         BodyProbes.Register(LocalArcadePackets.RoundOpcode,new ParseBodyProbe(body=>LocalArcadePackets.ReadRound(body)));
         foreach(var route in inner)yield return route;
-        foreach(ushort opcode in new ushort[]{LocalArcadePackets.CreateOpcode,LocalArcadePackets.SeatOpcode,LocalArcadePackets.RoundOpcode})
-            yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,opcode),new Handler(lobby));
+        var handler=new Handler(lobby,world);
+        foreach(ushort opcode in new ushort[]{50,51,52,53,54,55,56,57,58,59,LocalArcadePackets.RoundOpcode})
+        {
+            if(opcode!=LocalArcadePackets.RoundOpcode)
+            {
+                if(world==null&&opcode is not (50 or 52))continue;
+                BodyProbes.Register(opcode,handler);
+            }
+            yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,opcode),handler);
+        }
     }
-    private sealed class Handler(LocalDuelLobby? lobby):IFrameHandler
+    private sealed class Handler(LocalDuelLobby? lobby,LocalPartyWorld? world):IFrameHandler,IBodyProbe
     {
+        public bool Accepts(WirePacket packet)=>LocalFreeDuelPackets.Valid(packet.Opcode,packet.Body);
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
+            if(world!=null&&packet.Opcode is >=50 and <=59)
+            {
+                if(context.ChannelId==LocalChannelCatalog.FreeDuelId&&LocalDuelLobby.InLobby(context.Session))
+                {
+                    var check=await context.Session.SubmitAsync(new LocalHeartbeatCommand(),token);
+                    if(check.Outcome is not LocalEntryOutcome {Status:LocalEntryStatus.Heartbeat})
+                        throw new ProtocolException("Free duel from retired owner");
+                    if(await world.DuelAsync(context.Session,packet.Opcode,packet.Body,packet.Sequence,token))
+                        return new("LocalFreeDuel",$"opcode={packet.Opcode}");
+                }
+                if(packet.Opcode is not (50 or 52)||packet.Opcode==50&&(!Accepts(packet)||LocalFreeDuelPackets.Create(packet.Body) is not {Preset:0,Password.Length:0}))
+                {
+                    if(packet.Opcode is 50 or 51 or 53)
+                        await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,packet.Opcode,packet.Sequence,new PacketWriter(3).U8(0).U16(19).Bytes()),token);
+                    return new("LocalFreeDuelUnavailable");
+                }
+            }
             SessionCommand command;
             switch(packet.Opcode)
             {
@@ -68,8 +94,10 @@ public static class LocalArcadeModule
             // C1279 and C52 have no confirmed ACK consumer. Their state changes
             // are in this owner; only the native room notifications drive leave.
             var frames=packets.Select(p=>PacketCodec.EncodeGame(PacketDirection.ServerToClient,p.Class,p.Opcode,packet.Sequence,p.Body)).ToArray();
+            if(world!=null&&outcome.Result==LocalArcadeStatus.Created)await world.DuelSceneAsync(context.Session,false,token);
             if(lobby!=null&&outcome.Result==LocalArcadeStatus.Created)await lobby.RefreshAsync(context,packet.Sequence,token);
             foreach(var frame in frames)await context.SendAsync(frame,token);
+            if(world!=null&&outcome.Result==LocalArcadeStatus.Left)await world.DuelSceneAsync(context.Session,true,token);
             if(lobby!=null&&outcome.Result==LocalArcadeStatus.Left)await lobby.RefreshAsync(context,packet.Sequence,token);
             await context.RecordResultAsync("LocalArcade"+outcome.Result,
                 $"room={outcome.Run?.RoomId}; completed={outcome.Run?.CompletedRounds}; reason={outcome.Reason}; UI=NOT_OBSERVED");

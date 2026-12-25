@@ -300,11 +300,13 @@ public static class Program
                     builder.Services.AddSingleton<ILocalDungeonSpecialRewardCatalog>(sp=>sp.GetRequiredService<LocalGhentSpecialRewardCatalog>());
                 }
                 var channels=LocalChannelCatalog.Read(Path.GetFullPath(gameplay.ChannelScript,root),includeOculus:true,includeRaids:options.NativeGameCodec,includeTowns:options.NativeGameCodec,publishAll:options.NativeGameCodec);
+                builder.Services.AddSingleton(channels);
                 if(options.HttpPort!=0)
                 {
                     // 外网多账号：令牌经原生 1/1 登录请求带上来，只有原生 codec 路由 1/1。
                     if(!options.NativeGameCodec)throw new InvalidOperationException("Server:HttpPort (multi-account login) requires Server:NativeGameCodec=true");
                     var remoteAccounts=new RemoteAccounts(Path.Combine(root,"runtime","data","accounts.db"),TimeSpan.FromHours(options.TicketLifetimeHours));
+                    RemoteAccounts.ImportPreissued(root,remoteAccounts);
                     builder.Services.AddSingleton(remoteAccounts);
                     builder.Services.AddSingleton<IHostedService>(sp=>new RemoteLoginHttpService(options,remoteAccounts,sp.GetRequiredService<ILoggerFactory>().CreateLogger<RemoteLoginHttpService>()));
                 }
@@ -322,7 +324,8 @@ public static class Program
                     blackCrow:gameplay.ClientDelegatedCombatEnabled?()=>sp.GetRequiredService<Lazy<LocalBlackCrowRules?>>().Value:null));
             }
             if(partyEnabled)
-                builder.Services.AddSingleton(sp=>new LocalPartyWorld(partyOptions,options,sp.GetRequiredService<ILoggerFactory>().CreateLogger<LocalPartyWorld>())
+                builder.Services.AddSingleton(sp=>new LocalPartyWorld(partyOptions,options,sp.GetRequiredService<ILoggerFactory>().CreateLogger<LocalPartyWorld>(),
+                    sp.GetRequiredService<LocalChannelCatalog>())
                 {
                     // 玩家交易：跨账号单事务互换，复用玩家邮件已预热的 PVF 交易限制/重量策略。
                     TradeStore=gameplay.LocalAccountEnabled?sp.GetRequiredService<SqliteStateStore>():null,
@@ -486,18 +489,20 @@ public static class Program
         var quests=services.GetRequiredService<ILocalQuestCatalog>();
         IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> routes=LocalSkillsModule.Routes(new LocalQuestsModule(quests,LocalAssetsModule.ProjectGameplayAsync)
             .Routes(LocalSpecialAssetsModule.Routes(LocalAssetsModule.Routes(services.GetRequiredService<LocalEntryModule>().Routes(),services.GetRequiredService<LocalInventorySortCatalog>().Prepare),services.GetRequiredService<LocalAvatarCloneCatalog>().Prepare)),quests)
-            .Concat(LocalCommerceModule.Routes()).Concat(LocalLotteryModule.Routes()).Concat(LocalEquipmentCraftModule.Routes()).Concat(LocalPotionModule.Routes()).Concat(LocalTeleportModule.Routes()).Concat(LocalPlayerMailModule.Routes()).Concat(LocalFateExchangeModule.Routes())
+            .Concat(LocalCommerceModule.Routes()).Concat(LocalLotteryModule.Routes()).Concat(LocalEquipmentCraftModule.Routes()).Concat(LocalPotionModule.Routes()).Concat(LocalTeleportModule.Routes()).Concat(LocalPlayerMailModule.Routes(world:services.GetService<LocalPartyWorld>())).Concat(LocalFateExchangeModule.Routes())
             .Concat(LocalFateExchangeModule.TradingRoutes())
             .Concat(LocalAmalgamationModule.Routes()).Concat(LocalBlackCrowRemodelModule.Routes())
             .Concat(LocalBlackCrowToolsModule.Routes())
             .Select(LocalClassChangeModule.WithReplacementState).Concat(new LocalClassChangeModule(quests).Routes())
             .Select(LocalGoldExpansionModule.WithState).Concat(LocalGoldExpansionModule.Routes());
+        routes=LocalPlayerMailModule.WithInbox(routes);
         routes=new LocalQuestQuestionModule(quests).Routes(routes);
         routes=LocalCommunicatorModule.Routes(routes);
         routes=LocalSocialModule.Routes(routes,services.GetService<LocalPartyWorld>(),services.GetService<ILocalSocialStore>());
+        routes=LocalAuctionModule.Routes(routes,services.GetRequiredService<SqliteStateStore>());
         routes=LocalBlacklistModule.Routes(routes,services.GetService<LocalPartyWorld>(),services.GetService<ILocalSocialStore>());
         routes=new LocalVideoCommunicationModule(quests).Routes(routes);
-        routes=LocalArcadeModule.Routes(routes,services.GetService<LocalDuelLobby>());
+        routes=LocalArcadeModule.Routes(routes,services.GetService<LocalDuelLobby>(),delegatedCombat?services.GetService<LocalPartyWorld>():null);
         routes=LocalOculusModule.Routes(routes,services.GetRequiredService<ILocalOculusCatalog>(),services.GetService<LocalPartyWorld>());
         routes=new LocalQuestTicketModule(quests).Routes(routes);
         routes=new LocalLevel100CapsuleModule(quests).Routes(routes);
@@ -704,6 +709,7 @@ public static class Program
             progression,services.GetRequiredService<ILocalSkillCatalog>(),services.GetRequiredService<ILocalTownRoutes>(),executor);
         executor=new LocalPlayerMailExecutor(services.GetRequiredService<ILocalPlayerMailStore>(),services.GetRequiredService<ILocalPlayerMailPolicy>(),executor);
         executor=new LocalTradeExecutor(executor);
+        executor=new LocalAuctionExecutor(services.GetRequiredService<SqliteStateStore>(),executor);
         executor=new LocalRevivalExecutor(assets,executor);
         executor=new LocalWiseDnfLifeExecutor(services.GetRequiredService<SqliteStateStore>(),assets,
             services.GetRequiredService<ILocalItemTemplates>(),executor);
@@ -742,7 +748,9 @@ public static class Program
             services.GetRequiredService<LocalPvfItemTemplates>().SupportRewards,executor,
             attendance:services.GetRequiredService<LocalPvfItemTemplates>().AttendanceRewards);
         executor=new LocalAdventureExecutor(services.GetRequiredService<SqliteStateStore>(),
-            services.GetRequiredService<AdventureResources>().Rules,executor);
+            services.GetRequiredService<AdventureResources>().Rules,executor,
+            progression:services.GetRequiredService<ILocalProgressionCatalog>(),
+            skills:services.GetRequiredService<ILocalSkillCatalog>());
         executor=new LocalFateExchangeExecutor(assets,services.GetRequiredService<ILocalFateExchangeCatalog>(),executor);
         executor=new LocalArcadeExecutor(services.GetRequiredService<ILocalEntryStore>(),services.GetRequiredService<ILocalArcadeCatalog>(),executor,delegatedCombat,services.GetRequiredService<ILocalQuestCatalog>());
         executor=new LocalOculusExecutor(services.GetRequiredService<ILocalEntryStore>(),services.GetRequiredService<ILocalOculusCatalog>(),executor,delegatedCombat,assetsStore:assets);
@@ -1047,7 +1055,7 @@ internal sealed class FoundationService(TcpServer server,IStateStore store,IReso
                 if(resources is PvfResourceProvider activityPvf)weaponStore.BindActivityCatalog(new LocalActivityCatalog(activityPvf,equipmentCraft));}
             int carryCount=Optional("MailCarryPolicy",()=>mailPolicy?.Prepare(items.PreparedTemplateIds.Concat(existingIds))??0,0);
             if(mailPolicy is {Mismatched.Count:>0})log.LogWarning("LocalMailAttachmentMismatch Items={Items}",string.Join(',',mailPolicy.Mismatched.Order().Take(50)));
-            log.LogInformation("LocalMailCarryPolicyReady Templates={Templates} PlayerMail=SameAccount BagCapacity=Persisted ClientUI=NOT_OBSERVED",carryCount);
+            log.LogInformation("LocalMailCarryPolicyReady Templates={Templates} PlayerMail=CrossAccount BagCapacity=Persisted ClientUI=NOT_OBSERVED",carryCount);
             cancellationToken.ThrowIfCancellationRequested();
             var itemReport=Path.Combine(root,"runtime","logs","pvf-items.json");
             Directory.CreateDirectory(Path.GetDirectoryName(itemReport)!);

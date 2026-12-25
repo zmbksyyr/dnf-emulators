@@ -23,6 +23,20 @@ public static class LocalMercenaryPackets
             case 1798 when body.Length>=73:
                 int slot=reader.I32();
                 return slot is >=0 and <6?slot:throw new ProtocolException("Invalid squad party slot");
+            // C1799 编队改名：u32 队号、i32 名字字节数、GB18030 名字。
+            case 1799 when body.Length>=9:return reader.I32();
+            // C1802 佣兵使用成长胶囊：u8 区、u32 角色、u32 佣兵、i32 份数；C1836 只有前三段。
+            case 1802 when body.Length>=13:
+                reader.U8();reader.U32();reader.U32();
+                return reader.I32();
+            case 1836 when body.Length>=9:
+                // 未选角色时允许 0 或 0xFFFFFFFF。选人由业务层按两个无符号编号判断。
+                reader.U8();reader.U32();reader.U32();
+                return 0;
+            // C1804 关闭加百利商店：空体（典藏），成品服空体回 fail1 → 无摊位。
+            case 1804 when body.IsEmpty:return 0;
+            // C1803 加百利购买：u32 商品模板号。
+            case 1803 when body.Length>=4:return reader.I32();
             case 1793 when body.Length>=68:return reader.I32();
             case 1794 when body.Length>=4:return reader.I32();
             case 1406 when body.Length==9:
@@ -41,6 +55,7 @@ public static class LocalMercenaryPackets
         {
             1805 when addedTokens>=0=>new PacketWriter(5).U8(1).I32(addedTokens).Bytes(),
             1800 or 1406=>[1],
+            1802 or 1836 or 1804 or 1803 or 1491=>[1],
             _=>throw new ProtocolException("Missing mercenary reply data")
         };
     }
@@ -71,18 +86,21 @@ public static class LocalMercenaryPackets
     /// <summary>N1881 与 N1969 用到的当日属性：今日限定区域、八个普通区域、十四个讨伐地下城。</summary>
     public sealed record DailyAttributes(int LimitedRegion,IReadOnlyList<byte[]> Normal,IReadOnlyList<byte[]> Conquest);
 
+    public readonly record struct Member(int Id,int Grade,byte Job,byte Branch,int Level,int Power,
+        int Experience,int ClaimedLevel,string Name="");
+
     public static (ushort Op,byte[] Body)[] State(
-        IEnumerable<(int Id,int Grade,byte Job,byte Branch,int Level,int Power)> roles,
+        IEnumerable<Member> roles,
         int capsules,int goldRecruits,bool freeRecruit,
-        IEnumerable<(int Id,string Name,byte Job,byte Branch,int Grade,int Level,int Power)> characters,
+        IEnumerable<Member> characters,
         long now,DailyAttributes daily,IReadOnlyDictionary<int,byte[]>? parties=null)
     {
         var players=characters.ToArray();
         var mercenaries=roles.OrderBy(x=>x.Id).ToArray();
         var members=new PacketWriter().I32(0).I32(players.Length);
-        foreach(var p in players)WriteMember(members,p.Id,0,p.Name,p.Grade,p.Job,p.Branch,p.Level,p.Power);
+        foreach(var p in players)WriteMember(members,p,true);
         var roster=new PacketWriter().I32(0).I32(mercenaries.Length);
-        foreach(var r in mercenaries)WriteMember(roster,0,r.Id,"",r.Grade,r.Job,r.Branch,r.Level,r.Power);
+        foreach(var r in mercenaries)WriteMember(roster,r,false);
         var partyRows=new PacketWriter().I32(6);
         for(int i=0;i<6;i++)
         {
@@ -108,16 +126,16 @@ public static class LocalMercenaryPackets
         return regions.Bytes();
     }
 
-    private static void WriteMember(PacketWriter writer,int character,int mercenary,string name,
-        int grade,byte job,byte branch,int level,int power)
+    // N1880 / N1882 共用 69 字节行。+49 为累计经验，+61 为已领取的最高等级。
+    private static void WriteMember(PacketWriter writer,Member member,bool hero)
     {
         byte[] encoded;
-        try{encoded=TextEncoding.GetBytes(name);}
+        try{encoded=TextEncoding.GetBytes(member.Name);}
         catch(EncoderFallbackException){throw new ProtocolException("Invalid adventure character name");}
         if(encoded.Length>30)throw new ProtocolException("Adventure character name too long");
-        writer.U8(character==0?(byte)0:(byte)1).I32(character).I32(mercenary)
-            .Raw(encoded).Raw(new byte[30-encoded.Length]).I32(grade).U8(job).U8(branch)
-            .I32(level).I32(0).I32(power).Raw(new byte[12]);
+        writer.U8(hero?(byte)1:(byte)0).I32(hero?member.Id:0).I32(hero?0:member.Id)
+            .Raw(encoded).Raw(new byte[30-encoded.Length]).I32(member.Grade).U8(member.Job).U8(member.Branch)
+            .I32(member.Level).I32(member.Experience).I32(member.Power).I32(0).I32(member.ClaimedLevel).I32(0);
     }
 
     // Two regions, each with twenty fixed-width slots. Only the seven available dungeons

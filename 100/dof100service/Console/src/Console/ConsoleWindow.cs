@@ -187,7 +187,7 @@ internal sealed class ConsoleWindow : Stage
 
     void SinglePage()
     {
-        if (_status.Game)
+        if (_status.Game && !S.MultiOpen)
         {
             Card("游戏运行中", "");
             Label("当前账号", InX, CardY + 146, InW, 24, 14, Ink.Mute);
@@ -196,7 +196,9 @@ internal sealed class ConsoleWindow : Stage
             SingleServerActions();
             return;
         }
-        Card("单机", _note.Length > 0 ? _note : _status.Ready ? "服务器运行中" : "一键启动服务器并进入游戏");
+        bool running = _status.Game;
+        Card(running ? "游戏运行中" : "单机", running ? _note.Length > 0 ? _note : "多开已开启 · 可继续登录其他账号" : _note.Length > 0 ? _note : _status.Ready ? "服务器运行中" : "一键启动服务器并进入游戏");
+        if (running) Link("关闭全部游戏", InX + InW, CardY + 108, async () => { await Work(() => Task.Run(GameRun.KillGame)); }, right: true);
         float y = CardY + 146;
         var box = Input("account", "账号", InX, y, InW, initial: _account, tail: 40);
         if (box.Tag == null) { box.Tag = this; box.TextChanged += (_, _) => AccountTyped(box.Text); }
@@ -594,17 +596,15 @@ internal sealed class ConsoleWindow : Stage
     void GmPage()
     {
         Card("网页 GM", "仅限本机访问");
-        Para("发放物品、发送邮件、修改角色、全服管理。", InX, CardY + 146, InW, 16, 28, Ink.Text);
-        bool full = File.Exists(_core.P.GmStudio);
-        if (full)
+        Para("管理本服角色和邮件，发放道具与装备。", InX, CardY + 146, InW, 16, 28, Ink.Text);
+        bool offline = _core.CanOpenGmWorkspace(_status);
+        if (!_status.Ready)
         {
-            Rule(InX, CardY + 192, InW);
-            Label("GM 完整版", InX, CardY + 208, InW, 28, 17, bold: true);
-            Para("离线编辑存档副本，停服后写回。", InX, CardY + 240, InW);
-            CardSecond("打开完整版", () => { try { Process.Start(new ProcessStartInfo(_core.P.GmStudio) { UseShellExecute = true, WorkingDirectory = Path.GetDirectoryName(_core.P.GmStudio) }); } catch (Exception e) { TellTrouble("打开失败", e); } });
+            string hint = offline ? "服务器已停止。将打开存档副本，确认写回后才会更新本服。" :
+                _status.Starting || _status.ServerPid != null ? "服务器尚未就绪。" : "请先启动服务器。";
+            Para(hint, InX, CardY + 224, InW, color: Ink.Gold);
         }
-        if (!_status.Ready) Para("请先启动服务器。", InX, CardY + 340, InW, color: Ink.Gold);
-        CardMain("打开网页 GM", _status.Ready ? async () => await Work(_core.OpenGm) : null);
+        CardMain("打开网页 GM", _status.Ready || offline ? async () => await Work(_core.OpenGm) : null);
     }
 
     // ───────── 设置 ─────────
@@ -618,6 +618,15 @@ internal sealed class ConsoleWindow : Stage
         _setY += 89;
         return y + 22;
     }
+    float CompactRow(string title, string text)
+    {
+        float y = _setY;
+        Label(title, PageX + 36, y + 8, 600, 28, 17, bold: true);
+        Label(text, PageX + 36, y + 34, 760, 22, 14, Ink.Mute);
+        Rule(PageX + 36, y + 70, PageW - 72);
+        _setY += 76;
+        return y + 10;
+    }
 
     void SettingsPage()
     {
@@ -627,12 +636,13 @@ internal sealed class ConsoleWindow : Stage
         ButtonLeft("更改", right, SetRow("游戏位置", _client.Length > 0 ? _client : "未设置"), 44, PickClient);
         ButtonLeft("更换", right, SetRow("背景图", "控制台和登录器的背景"), 44, () => Go(Page.Background));
         Check("", right - 18, SetRow("开服后自动进入游戏", S.DefaultAccount == AccountStore.LocalAccount || S.Password.Length == 0 ? "用于局域网和公网，需先在单机页登录过并记住密码" : $"用于局域网和公网，当前账号 {S.DefaultAccount}") + 10, S.AutoLaunchGame, () => { S.AutoLaunchGame = !S.AutoLaunchGame; S.Save(); Rebuild(); });
+        Check("", right - 18, SetRow("允许多开", "同时运行多个客户端；单机页可继续登录其他账号（不同角色/账号）") + 10, S.MultiOpen, () => { S.MultiOpen = !S.MultiOpen; S.Save(); Rebuild(); });
         ButtonLeft("备份", right, SetRow("备份存档", "服务器运行时也可以备份"), 44, async () =>
         {
             string folder = "";
             if (await Work(() => Task.Run(() => folder = _core.Backup()))) Tell("备份完成", folder, "打开文件夹", () => OpenFolder(folder));
         });
-        Link("更多设置", PageX + 36, _setY + 26, () => Go(Page.More));
+        Link("更多设置（宽屏 / TP 助手 / 网络）", PageX + 36, _setY + 26, () => Go(Page.More));
         Label("版本 " + UpdateFeed.CurrentText, right - 300, _setY + 26, 300, 24, 14, Ink.Mute, align: ContentAlignment.MiddleRight);
     }
 
@@ -641,15 +651,17 @@ internal sealed class ConsoleWindow : Stage
         PageFrame("更多设置", "返回", () => Go(Page.Settings));
         float right = PageX + PageW - 36;
         _setY = CardY + 12;
-        Input("limit", "", right - 320, SetRow("IP 白名单", _limitError.Length > 0 ? _limitError : "多个 IP 或网段用逗号隔开，留空不限制，重启服务器后生效") - 1, 320, 46, initial: S.AllowedAddresses, size: 15, hint: "不限制");
-        ButtonLeft("重建", right, SetRow("重建资源索引", "更换图片包或音效包后使用，可加快游戏启动"), 44, _client.Length == 0 ? null : async () =>
+        Check("", right - 18, CompactRow("真16:9宽屏", "进入游戏前自动切到 1067×600 的 16:9 窗口并写入 true_widescreen 开关；游戏运行时不会改写") + 10, S.TrueWidescreen, () => { S.TrueWidescreen = !S.TrueWidescreen; S.Save(); Rebuild(); });
+        Check("", right - 18, CompactRow("过滤 TP 助手", "阻止 TPHelper / TP3Helper / TPHelper.Installer 进程启动；不关闭 ACE / TenProtect 本体") + 10, S.FilterTpHelper, () => { S.FilterTpHelper = !S.FilterTpHelper; S.Save(); Rebuild(); });
+        Input("limit", "", right - 320, CompactRow("IP 白名单", _limitError.Length > 0 ? _limitError : "多个 IP 或网段用逗号隔开，留空不限制，重启服务器后生效") - 1, 320, 46, initial: S.AllowedAddresses, size: 15, hint: "不限制");
+        ButtonLeft("重建", right, CompactRow("重建资源索引", "更换图片包或音效包后使用，可加快游戏启动"), 44, _client.Length == 0 ? null : async () =>
         {
             if (GameRun.Running()) { Tell("请先关闭游戏", "游戏运行时无法重建索引。"); return; }
             int code = -1;
             if (await Work(async () => code = await _core.RebuildIndex(_client))) Tell(code == 0 ? "重建完成" : "重建失败", code == 0 ? "下次启动游戏时生效。" : "请查看运行日志。");
         });
-        ButtonLeft("查看", right, SetRow("运行日志", "控制台、服务器和启动器的记录"), 44, LogDialog);
-        float y = SetRow("打开文件夹", "");
+        ButtonLeft("查看", right, CompactRow("运行日志", "控制台、服务器和启动器的记录"), 44, LogDialog);
+        float y = CompactRow("打开文件夹", "");
         float x = ButtonLeft("程序", right, y, 44, () => OpenFolder(_core.P.Root)) - 12;
         x = ButtonLeft("日志", x, y, 44, () => OpenFolder(_core.P.LogDir)) - 12;
         ButtonLeft("存档", x, y, 44, () => OpenFolder(_core.P.DataDir));

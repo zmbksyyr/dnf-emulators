@@ -13,7 +13,7 @@ public sealed partial class LocalGmOperatorService
     private async Task<LocalGmOperatorReply> OperateOzmaGuideAsync(ushort character,bool start,CancellationToken token)
     {
         static LocalGmOperatorReply Reject(string reason)=>new("Rejected",Guid.Empty,reason);
-        if(!LocalGmEnabled||route is null||character is 0 or ushort.MaxValue)return Reject("需要本机 GM 权限和有效角色。");
+        if(route is null||character is 0 or ushort.MaxValue)return Reject("需要有效的在线角色。");
         var candidates=_sessions.Values.Select(s=>(Session:s,Snapshot:s.Snapshot))
             .Where(p=>p.Snapshot.Active&&p.Snapshot.Get<LocalAccountSnapshot>() is
                 {Account:LocalAccountSnapshot.LocalAccount,Phase:LocalEntryPhase.TownReady,Selected:{} c}&&c.Id==character).ToArray();

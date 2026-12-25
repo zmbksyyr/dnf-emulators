@@ -18,6 +18,7 @@ namespace Dnf100;
     [DataMember] public string ClientDir { get; set; } = "";
     [DataMember] public bool ClientPicked { get; set; }
     [DataMember] public bool RememberPassword { get; set; }
+    [DataMember] public bool MultiOpen { get; set; }
     [DataMember] public string SavedPassword { get; set; } = "";
     [DataMember] public long BootstrapIssued { get; set; }
 
@@ -69,7 +70,7 @@ internal sealed class LoginWindow : Stage
     bool _busy, _checking, _updateBlocked, _closing, _rebuilding;
     double _shown, _target; string _step = "";
     long _got, _size; string _newVersion = "";
-    ChannelGateway? _gateway;
+    readonly List<ChannelGateway> _gateways = new();
     GameRun? _run;
     string? _ticket;
     int _exit = int.MinValue, _slow;
@@ -147,7 +148,8 @@ internal sealed class LoginWindow : Stage
                 Label(_s.Account, InX, CardY + 170, InW, 44, 28, bold: true);
                 Rule(InX, CardY + 232, InW);
                 Para(_error.Length > 0 ? _error : "请勿关闭登录器，否则切换角色或频道时会断线。", InX, CardY + 250, InW, color: _error.Length > 0 ? Ink.Red : Ink.Mute);
-                CardMain("关闭游戏", async () => { if (await Ask("关闭游戏？", "游戏将立即关闭。", "关闭游戏")) await Task.Run(GameRun.KillGame); }, Look.Plain);
+                CardMain(_s.MultiOpen ? "关闭全部游戏" : "关闭游戏", async () => { if (await Ask(_s.MultiOpen ? "关闭全部游戏？" : "关闭游戏？", "游戏将立即关闭。", _s.MultiOpen ? "关闭全部游戏" : "关闭游戏")) await Task.Run(GameRun.KillGame); }, Look.Plain);
+                if (_s.MultiOpen) CardSecond("继续多开 · 登录其他账号", () => Go(Page.Login));
                 break;
             default:
                 Card(_s.ServerName, _s.Subtitle);
@@ -160,6 +162,7 @@ internal sealed class LoginWindow : Stage
                 Input("account", "账号", InX, CardY + 146, InW, initial: _s.Account);
                 Input("password", "密码", InX, CardY + 218, InW, password: true, initial: _s.RememberPassword ? Secret.Reveal(_s.SavedPassword, plain: false) : "");
                 Check("记住密码", InX, CardY + 290, _s.RememberPassword, () => { _s.RememberPassword = !_s.RememberPassword; if (!_s.RememberPassword) _s.SavedPassword = ""; Save(); Rebuild(); });
+                Check("多开", InX + 98, CardY + 290, _s.MultiOpen, () => { _s.MultiOpen = !_s.MultiOpen; Save(); Rebuild(); });
                 float w = Link("注册账号", InX + InW, CardY + 291, () => AccountDialog(true), right: true);
                 Link("改密码", InX + InW - w - 16, CardY + 291, () => AccountDialog(false), right: true);
                 if (_error.Length > 0) Para(_error, InX, CardY + 336, InW, color: Ink.Red);
@@ -181,7 +184,7 @@ internal sealed class LoginWindow : Stage
         if (++_slow % 10 != 0) return;
         if (_page == Page.Playing && !GameRun.Running())
         {
-            Say("游戏已经关闭"); _gateway?.Dispose(); _gateway = null; _run = null; _error = ""; Go(Page.Login);
+            Say("游戏已经关闭"); DisposeGateways(); _run = null; _error = ""; Go(Page.Login);
             _ = CheckUpdate();
         }
         // 更新没查成时每 15 秒再试
@@ -199,7 +202,7 @@ internal sealed class LoginWindow : Stage
         string account = Value("account").Trim().ToLowerInvariant(), password = Value("password");
         if (LoginApi.Check(account, password) is { } bad) { Fail(bad); FocusInput(account.Length == 0 ? "account" : "password"); return; }
         if (GameRun.FindClient(_s.ClientDir, 0) == null && !PickClient()) { Fail("请选择游戏文件夹，或把登录器放进游戏文件夹。"); return; }
-        if (GameRun.Running()) { Fail("游戏已在运行，请先关闭。"); return; }
+        if (GameRun.Running() && !_s.MultiOpen) { Fail("游戏已在运行。要同时开多个账号，请勾选「多开」再进入。"); return; }
         _busy = true; _error = ""; _shown = 0; _target = 12; _step = "正在登录"; _run = null;
         Go(Page.Starting);
         try
@@ -209,12 +212,17 @@ internal sealed class LoginWindow : Stage
             if (!reply.Ok) { Fail(reply.Message ?? "登录失败，请重试。"); return; }
             _s.Account = account; _s.SavedPassword = _s.RememberPassword ? Secret.Protect(password) : ""; Save();
             _ticket = reply.Ticket; _target = 36; _step = "登录成功";
-            _gateway?.Dispose();
-            _gateway = new ChannelGateway(_s.Server, reply.ChannelPort, Say);
-            var run = _run = new GameRun(_s.ClientDir, reply.Ticket, _gateway.LocalPort, Say);
+            var gateway = new ChannelGateway(_s.Server, reply.ChannelPort, Say);
+            _gateways.Add(gateway);
+            var run = _run = new GameRun(_s.ClientDir, reply.Ticket, gateway.LocalPort, Say, _s.MultiOpen);
             bool opened = await run.WaitWindow();
             if (_page != Page.Starting || _run != run) return;
-            if (!opened && !GameRun.Running()) { Fail(run.Explain()); return; }
+            if (!opened && (!GameRun.Running() || _s.MultiOpen))
+            {
+                _gateways.Remove(gateway); gateway.Dispose();
+                Fail(run.Explain());
+                return;
+            }
             Go(Page.Playing);
             _exit = await run.Exit;
             if (_exit != 0 && _page == Page.Playing && _run == run && GameRun.Running())
@@ -229,8 +237,10 @@ internal sealed class LoginWindow : Stage
         var run = _run; _run = null;
         Go(Page.Login);
         if (run != null) await Task.Run(run.Cancel);
-        _gateway?.Dispose(); _gateway = null;
+        DisposeGateways();
     }
+
+    void DisposeGateways() { foreach (var gateway in _gateways) gateway.Dispose(); _gateways.Clear(); }
 
     bool PickClient()
     {
@@ -447,12 +457,12 @@ internal sealed class LoginWindow : Stage
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
         if (_rebuilding && e.CloseReason == CloseReason.UserClosing) { e.Cancel = true; return; }
-        if (!_closing && e.CloseReason == CloseReason.UserClosing && _gateway != null && GameRun.Running())
+        if (!_closing && e.CloseReason == CloseReason.UserClosing && _gateways.Count > 0 && GameRun.Running())
         {
             e.Cancel = true;
             if (!DialogOpen) Confirm();
         }
-        else { _tick.Stop(); _gateway?.Dispose(); }
+        else { _tick.Stop(); DisposeGateways(); }
         base.OnFormClosing(e);
         async void Confirm() { if (await Ask("游戏正在运行", "关闭登录器后，切换角色或频道时会断线。", "仍要关闭")) { _closing = true; Close(); } }
     }

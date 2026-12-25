@@ -38,48 +38,6 @@ window.GmCatalogLayout = (() => {
         return Math.min(200, rows);
     }
 
-    // 分类放不下时先收起件数少的，点“更多”再全部展开。
-    function fitNav(nav) {
-        const fit = () => {
-            nav.querySelector(".cat-more")?.remove();
-            const all = [...nav.querySelectorAll(".cat")];
-            all.forEach(button => button.hidden = false);
-            if (nav.dataset.open || !nav.clientHeight || nav.scrollHeight <= nav.clientHeight + 1) {
-                if (!nav.dataset.open) return;
-            }
-            const more = document.createElement("button");
-            more.type = "button";
-            more.className = "cat-more";
-            nav.append(more);
-            if (nav.dataset.open) more.textContent = "收起";
-            else {
-                // 按可见数量二分，避免分类很多时每隐藏一个按钮就强制重新排版。
-                const choices = all.filter(button => !button.classList.contains("active"));
-                let low = 0, high = choices.length;
-                more.textContent = "更多（99）";
-                while (low < high) {
-                    const visible = Math.ceil((low + high) / 2);
-                    choices.forEach((button, i) => button.hidden = i >= visible);
-                    if (nav.scrollHeight <= nav.clientHeight + 1) low = visible;
-                    else high = visible - 1;
-                }
-                choices.forEach((button, i) => button.hidden = i >= low);
-                more.textContent = `更多（${choices.length - low}）`;
-            }
-            more.onclick = () => {
-                if (nav.dataset.open) delete nav.dataset.open;
-                else nav.dataset.open = "1";
-                fit();
-                nav.scrollTop = 0;
-            };
-        };
-        if (!nav.dataset.fitted) {
-            nav.dataset.fitted = "1";
-            onResize(nav, () => fitNav(nav));
-        }
-        fit();
-    }
-
     function pager(prefix, loadOffset) {
         const byId = suffix => document.getElementById(prefix + "-" + suffix);
         const prev = byId("prev"), next = byId("next"), status = byId("page");
@@ -90,7 +48,7 @@ window.GmCatalogLayout = (() => {
 
         const form = document.createElement("form");
         form.className = "gm-catalog-pager";
-        const label = prefix === "item" ? "装备" : prefix === "mail" ? "邮件" : "物品";
+        const label = prefix === "mail" ? "邮件" : "物品";
         form.setAttribute("aria-label", label + "翻页");
         form.innerHTML = `
             <button type="button" class="gm-page-edge">首页</button>
@@ -187,5 +145,5 @@ window.GmCatalogLayout = (() => {
         };
         return button;
     }
-    return { pager, addToBatch, size, capacity, onResize, fitNav, syncBatch };
+    return { pager, addToBatch, size, capacity, onResize, syncBatch };
 })();

@@ -136,6 +136,35 @@ public sealed class RemoteAccounts
         if(entry.Expires<DateTimeOffset.UtcNow){_tickets.TryRemove(ticket,out _);return null;}
         return entry.Account;
     }
+
+    /// <summary>本机控制台在开服前写入的一次性登录票据：让客户端在服务端加载期间先启动。</summary>
+    public static void ImportPreissued(string root, RemoteAccounts accounts)
+    {
+        string path=Path.Combine(root,"runtime","login-preissue.txt");
+        try
+        {
+            if(!File.Exists(path))return;
+            string[] lines=File.ReadAllLines(path);
+            File.Delete(path);
+            if(lines.Length<2)return;
+            accounts.SeedTicket(lines[0].Trim(),lines[1].Trim(),TimeSpan.FromMinutes(10));
+        }
+        catch(Exception error) when(error is IOException or UnauthorizedAccessException or InvalidDataException) { }
+    }
+
+    /// <summary>只接受已注册账号 + 32 位小写十六进制；密码校验仍由控制台在本机完成。</summary>
+    public bool SeedTicket(string account,string ticket,TimeSpan lifetime)
+    {
+        if(!LocalAccountContext.ValidName(account)||account==LocalAccountSnapshot.LocalAccount
+            ||ticket.Length!=TicketHexLength||!ticket.All(Uri.IsHexDigit))return false;
+        using var db=Open();using var c=db.CreateCommand();
+        c.CommandText="SELECT count(*) FROM remote_accounts WHERE account=$a";c.Parameters.AddWithValue("$a",account);
+        if(Convert.ToInt32(c.ExecuteScalar())!=1)return false;
+        Purge();
+        _tickets[ticket.ToLowerInvariant()]=(account,DateTimeOffset.UtcNow+lifetime);
+        return true;
+    }
+
     private void Purge(){var now=DateTimeOffset.UtcNow;foreach(var pair in _tickets)if(pair.Value.Expires<now)_tickets.TryRemove(pair.Key,out _);}
 
     private static bool ValidPassword(string? password)=>password is {Length:>=4 and <=64};

@@ -1,4 +1,4 @@
-const inventoryView = {owner:null, rows:[], sequence:0, loading:false, error:"", group:"all", chosen:null, mode:"grid", deletion:null};
+const inventoryView = {owner:null, rows:[], sequence:0, loading:false, error:"", group:"all", chosen:null, mode:"simulation", deletion:null};
 const inventoryGroups = [
     ["all","全部"], ["equipment","装备"], ["consumable","消耗品"], ["material","材料"], ["subjob","副职业材料"],
     ["avatar","时装"], ["pet","宠物"], ["emblem","徽章"], ["worn","已穿戴"], ["talisman","护石栏"], ["quest","任务"],
@@ -29,7 +29,6 @@ function inventoryGroup(item) {
     }
     return inventoryChinese[item.category] || "other";
 }
-const inventoryIsWornEquipment = row => inventoryGroup(row)==="worn" && row.equipment===true;
 const inventoryKey = row => row.listType+":"+row.slot;
 function inventoryLabel(row) {
     const key=inventoryGroup(row);
@@ -115,13 +114,9 @@ let inventorySearchTimer;
 function renderInventory() {
     clearTimeout(inventorySearchTimer);
     inventorySearchTimer=0;
-    // 总览仅消费穿戴摘要，仓库/试衣间只需要数据，不在隐藏面板构建所有格子。
-    inventoryView.needsRender=document.querySelector("[data-panel=inventory]").hidden;
-    if (inventoryView.needsRender) {
-        if (!document.querySelector("[data-panel=overview]").hidden)
-            document.dispatchEvent(new Event("dnf100:inventory-rendered"));
-        return;
-    }
+    // 试衣间只需数据，返回总览时再绘制格子。
+    inventoryView.needsRender=document.querySelector("[data-panel=overview]").hidden;
+    if (inventoryView.needsRender) return;
     const grid=document.getElementById("inventory-grid"), groups=document.getElementById("inventory-groups");
     inventoryIcons.disconnect();
     const focus=document.activeElement?.dataset.inventoryKey;
@@ -142,10 +137,12 @@ function renderInventory() {
         `共 ${items.length} 个已占用槽位 · 当前显示 ${visible.length} 件`;
     const wallet=document.getElementById("inventory-wallet");
     wallet.replaceChildren();
-    for (const row of inventoryView.rows.filter(inventoryIsWallet))
+    // 金币已有总览余额，模拟模式还会绘制游戏钱包。
+    if (!simulator) for (const row of inventoryView.rows.filter(row=>inventoryIsWallet(row) && row.slot!==0))
         wallet.append(inventoryNode("span",`${["金币","复活币","胜点"][row.slot]} ${Number(row.count).toLocaleString("zh-CN")}`));
+    wallet.hidden = !wallet.childElementCount;
     groups.replaceChildren();
-    for (const [key,label] of inventoryGroups) {
+    if (!simulator) for (const [key,label] of inventoryGroups) {
         const count=key==="all"?items.length:counts.get(key) || 0;
         if (!count && !["all","equipment","consumable","material","avatar"].includes(key) && inventoryView.group!==key) continue;
         const button=inventoryNode("button",undefined,"inventory-group");
@@ -345,7 +342,7 @@ const inventoryBatch=(()=>{
         return rows.filter((_,i)=>list.children[i].firstElementChild.checked);
     }
     function update(){
-        open.hidden=window.GmCapabilities?.implemented("inventory.clear")!==true
+        open.hidden=window.GmCopy?.active||window.GmCapabilities?.implemented("inventory.clear")!==true
             || (window.GmItemManager && inventoryView.rows.some(row=>row.accountRevision!=null));
         const issue=rows.length?inventoryWriteIssue(rows[0],true):"当前筛选结果中没有可删除的普通背包物品。";
         open.disabled=open.hidden||!!issue;
@@ -417,4 +414,4 @@ document.getElementById("inventory-clear").onclick=()=>{document.getElementById(
 const issue=inventoryWriteIssue(t,true);
 if(issue)return message(issue,"warning");
 await manage("delete-item",{listType:t.listType,slot:t.slot,expectedItemId:t.itemId,expectedRevision:t.revision,
-    ...(t.instanceId?{instanceId:t.instanceId}:{})})});
+    ...(t.instanceId&&!window.GmCopy?.active?{instanceId:t.instanceId}:{})})});

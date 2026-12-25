@@ -96,8 +96,23 @@ public static partial class LocalRaidModule
         if(context.Session.Snapshot.Get<LocalRaidState>() is not {ValidSiroco:true,Finished:false,Siroco:{Phase:1} siroco,Timer.Running:true}
             ||!SirocoPhaseWait.TryGetValue(context.Session,out _)&&siroco.Cleared.Any(id=>id is >=100000261 and <=100000274 or >=100000403 and <=100000416))return false;
         SirocoPhaseWait.Remove(context.Session);
+        var raid=context.Session.Snapshot.Get<LocalRaidState>()!;
+        var account=context.Session.Snapshot.Get<LocalAccountSnapshot>();
         await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,StartOpcode,sequence,StartAccepted()),token);
+        // 成品服第二阶段 C658 的回包序列：S658、N578（阶段位为 1）、战况板三件套、N23、N24。
+        if(account?.Selected is {} leader)
+        {
+            var roster=Roster(raid.Key,Request(raid),Member(leader),started:true,startedPhase:1);
+            await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,RosterOpcode,0,roster),token);
+        }
         await BoardAsync(context,0,token,changed:true);
+        if(account?.Selected is {} self&&context.Session.Snapshot.Get<LocalChannelState>()?.Position is {} point)
+        {
+            var actor=LocalEntryModule.View(self) with {Town=checked((byte)point.Town),Area=checked((byte)point.Area),
+                X=point.X,Y=point.Y,Direction=point.Direction,AreaState=1};
+            await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,23,0,LocalEntryPackets.Area(actor)),token);
+            await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,24,0,LocalEntryPackets.Town(actor)),token);
+        }
         return true;
     }
 

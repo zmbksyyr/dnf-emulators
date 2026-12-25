@@ -329,6 +329,10 @@ public static class NativeFinishedModule
                 }
                 catch(NotSupportedException) { attendance=false; }
             }
+            // C143 先发称号簿再确认入城。先按已提交的持有物登记，避免首屏仍显示未完成。
+            if(bootstrap&&titles!=null&&context.Session.Snapshot.Get<LocalAccountSnapshot>() is
+                {Phase:LocalEntryPhase.Selected or LocalEntryPhase.TownLoading,Selected:{Gameplay.Initialized:true} selected})
+                await LocalTitleQuestModule.ReviewAsync(context,selected,true,false,token);
             if(bootstrap)
                 pushes=LocalPeriodConnectionModule.WithBootstrapStatus(pushes,context.Session.Snapshot.Get<LocalAccountSnapshot>());
             if(attendance)

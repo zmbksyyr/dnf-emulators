@@ -33,8 +33,8 @@ public sealed partial class GmWebService
     }
     private async Task<IResult> Transfer(string action,HttpContext context,CancellationToken token)
     {
-        if(!NativeEditing||!operators.LocalGmEnabled||context.Connection.RemoteIpAddress is not {} ip||!IPAddress.IsLoopback(ip)
-            ||context.Request.Host.Host is not ("localhost" or "127.0.0.1"))return Error("请通过本机已授权的 GM 管理存档。",403);
+        if(!NativeEditing||context.Connection.RemoteIpAddress is not {} ip||!IPAddress.IsLoopback(ip)
+            ||context.Request.Host.Host is not ("localhost" or "127.0.0.1"))return Error("请通过本机 GM 管理存档。",403);
         try
         {
             if(context.Request.ContentLength>26*1024*1024)return Error("备份文件过大。",413);

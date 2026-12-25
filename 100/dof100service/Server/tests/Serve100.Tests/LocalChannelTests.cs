@@ -12,7 +12,7 @@ using Serve100.Protocol;
 
 namespace Serve100.Tests;
 
-internal static class LocalChannelTests
+internal static partial class LocalChannelTests
 {
     private const string Prefix="[dungeon]\n`[pvp]`\n`Synthetic duel`\n[/dungeon]\n";
     private const string Town="19 `Synthetic town` 1 `[town]` 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 ``";
@@ -25,6 +25,8 @@ internal static class LocalChannelTests
     {
         yield return("Local channel catalog preserves confirmed ids and types and refuses invalid source rows",Catalog);
         yield return("Published full channel catalog lists all confirmed rows with distinct actual endpoints",FullCatalog);
+        yield return("CH34 TCP two accounts receive each other's town actors and movement",TownPeers);
+        yield return("CH251 TCP lobby peers see chat and free rooms, with room messages isolated until exit",FreeDuelPeers);
         yield return("Evildom War channel 62 real TCP admits type 54 and serves the roster",EvildomWar);
         if(File.Exists(Path.Combine(Program.Root,"Data/Pvf/Script.pvf")))
             yield return("Wuling channel 55 TCP admits type 56 and selects PVF 117/0 without leaking into CH69",Wuling);
@@ -149,6 +151,83 @@ internal static class LocalChannelTests
         Check.Equal(10003,options.AdditionalGameChannels[3]);
         Check.Equal(10011,options.AdditionalGameChannels[11]);
         return Task.CompletedTask;
+    }
+
+    private static async Task TownPeers()
+    {
+        var catalog=LocalChannelCatalog.Read(Path.Combine(Program.Root,"Data","channel_info.etc"),publishAll:true);
+        var db=new SqliteStateStore(Path.Combine(Program.Work,"town-peers.db"));
+        await db.InitializeLocalEntryAsync(default);
+        var options=new ServerOptions{ChannelPort=0,GamePort=0,AdditionalGameChannels=new(){[34]=0}};
+        await using var world=new LocalPartyWorld(new(){EnableUdp=false},options,NullLogger.Instance,catalog);
+        var presence=System.Threading.Channels.Channel.CreateUnbounded<(ushort Actor,bool Online)>();
+        world.PresenceChanged=(actor,_,online,_)=>presence.Writer.WriteAsync((actor,online));
+        TcpServer? listener=null;
+        using var module=new LocalEntryModule(db,catalog.ChannelScript,()=>listener!.GamePort,catalog,
+            id=>listener!.GameChannelPort(id),world:world);
+        var sink=new MemorySink();
+        int serial=0;
+        await using var server=new TcpServer(options,RouteRegistry.Foundation(module.Routes(),preserveEntryEvidence:false),
+            sink,NullLogger.Instance,()=>new GameSession(8,new ChannelEntryExecutor(new LocalEntryExecutor(db,
+                new LocalEntryTests.SyntheticTemplates()))){Account="town"+Interlocked.Increment(ref serial)},
+            module,nativePartyNotices:true,nativeChannelInformation:true);
+        listener=server;
+        await server.StartAsync();
+        async Task<(ushort Id,byte[] Profile)> Enter(Socket socket,string name)
+        {
+            await socket.ConnectAsync(IPAddress.Loopback,server.GameChannelPort(34));
+            await LocalEntryTests.ReadExpected(socket,0,1,0);
+            Check.Equal((byte)22,(await LocalEntryTests.ReadExpected(socket,1,1,0)).Body[3]);
+            await LocalEntryTests.List(socket);
+            ushort id=await LocalEntryTests.Create(socket,name,2);
+            await LocalEntryTests.Send(socket,4,[0,0],3);
+            await LocalEntryTests.ReadExpected(socket,1,4,3);
+            await LocalEntryTests.ReadExpected(socket,0,1378,3);
+            await LocalEntryTests.Send(socket,120,[],4);
+            await LocalEntryTests.ReadExpected(socket,1,120,4);
+            await LocalEntryTests.ReadExpected(socket,0,376,4);
+            var profile=await LocalEntryTests.ReadExpected(socket,0,2,4);
+            await LocalEntryTests.ReadExpected(socket,0,2,4);
+            Check.Equal((byte)34,profile.Body[4]);
+            foreach(ushort op in new ushort[]{124,120,22,23,53,24})await LocalEntryTests.ReadExpected(socket,0,op,4);
+            await LocalEntryTests.ReadExpected(socket,0,3,0);
+            return (id,profile.Body);
+        }
+        async Task Confirm(Socket socket)
+        {
+            await LocalEntryTests.Send(socket,120,[],5);
+            await LocalEntryTests.ReadExpected(socket,1,120,5);
+            await LocalEntryTests.ReadExpected(socket,0,2,5);
+        }
+        using var a=new Socket(AddressFamily.InterNetwork,SocketType.Stream,ProtocolType.Tcp);
+        using var b=new Socket(AddressFamily.InterNetwork,SocketType.Stream,ProtocolType.Tcp);
+        var first=await Enter(a,"TownA");
+        Check.True(!presence.Reader.TryPeek(out _));
+        await Confirm(a);
+        Check.Equal((first.Id,true),await presence.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(3)));
+        var second=await Enter(b,"TownB");
+        Check.True(first.Id!=second.Id);
+        foreach(var (socket,other) in new[]{(a,second),(b,first)})
+        {
+            Check.Bytes(other.Profile,(await LocalEntryTests.ReadExpected(socket,0,2,0)).Body);
+            // The plain test codec has no native Mode1 binding. PartyWorldTests covers native Mode1.
+            await LocalEntryTests.ReadExpected(socket,0,3,0);
+            var placement=await LocalEntryTests.ReadExpected(socket,0,23,0);
+            Check.Equal(other.Id,BinaryPrimitives.ReadUInt16LittleEndian(placement.Body));
+            Check.Bytes([38,0,0,0,1],placement.Body[2..7]);
+        }
+        await Confirm(b);
+        Check.Equal((second.Id,true),await presence.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(3)));
+        foreach(var (source,target,id,x) in new[]{(a,b,first.Id,350),(b,a,second.Id,550)})
+        {
+            byte[] motion=LocalEntryTests.Position((ushort)x,234);
+            await LocalEntryTests.Send(source,35,motion,6);
+            Check.Bytes(new PacketWriter().U16(id).Raw(motion).Bytes(),(await LocalEntryTests.ReadExpected(target,0,22,0)).Body);
+        }
+        b.Dispose();
+        Check.Equal(second.Id,BinaryPrimitives.ReadUInt16LittleEndian((await LocalEntryTests.ReadExpected(a,0,6,0)).Body));
+        Check.Equal((second.Id,false),await presence.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(3)));
+        Check.Equal(0,sink.Count("ConnectionFailure"));
     }
 
     private static async Task EvildomWar()

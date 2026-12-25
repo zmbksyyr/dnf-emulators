@@ -164,16 +164,14 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
         catch(UnauthorizedAccessException) { }
     }
 
-    private const string AuthorizationMessage="本地账号未获 GM 权限，请在服务端配置 Gameplay.GmAccounts 并重启服务端。";
-    internal static IResult WebStatus(bool databaseAvailable,bool authorized,bool nativeEditing=false)
+    internal static IResult WebStatus(bool databaseAvailable,bool nativeEditing=false)
     {
-        bool ready=databaseAvailable&&authorized;
         return JsonResult(new
         {
             name="DNF100CN GM",version="1.0",configured=true,launcherManaged=true,gmApi="ready",
-            message=!authorized?AuthorizationMessage:!databaseAvailable?"玩家数据库尚未就绪。":"",
-            serverRunning=true,databaseAvailable,onlineMailReady=ready,onlineAdminReady=ready,nativeEditing,
-            offlineProgression=nativeEditing&&ready
+            message=databaseAvailable?"":"玩家数据库尚未就绪。",
+            serverRunning=true,databaseAvailable,onlineMailReady=databaseAvailable,onlineAdminReady=databaseAvailable,nativeEditing,
+            offlineProgression=nativeEditing&&databaseAvailable
         });
     }
 
@@ -183,7 +181,7 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
         web.MapGet("/client-inventory.css",()=>Results.Text(inventorySkin.Value,"text/css"));
         web.MapGet("/api/local-assets/skin",()=>JsonResult(GmInventorySkin.Frames));
         web.MapGet("/api/local-assets",(HttpContext context,CancellationToken _)=>LocalAssetIcons(context));
-        web.MapGet("/api/status",()=>WebStatus(File.Exists(database),operators.LocalGmEnabled,NativeEditing));
+        web.MapGet("/api/status",()=>WebStatus(File.Exists(database),NativeEditing));
         web.MapGet("/api/setup",()=>JsonResult(new {configured=true,launcherManaged=true}));
         web.MapPost("/api/setup",()=>Error("GM 连接由 S9A1 启动器管理。",409));
         web.MapGet("/api/capabilities",()=>JsonResult(Capabilities()));
@@ -250,7 +248,7 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
         web.MapGet("/api/stackables/{id:long}/icon",(long id,HttpContext context)=>ItemIcon(id,context));
         web.MapGet("/api/sets/{id:long}",(long id,HttpContext context)=>SetItems(id,context));
         web.MapGet("/api/resource-progress",()=>JsonResult(new {state="idle",stage="",completed=0,total=0}));
-        web.MapPost("/api/resource-progress/retry",()=>Error("完整的客户端资源索引请在 GM 完整版中重建。",501,true));
+        web.MapPost("/api/resource-progress/retry",()=>Error("当前服务端不支持从网页重建客户端资源索引。",501,true));
         MapOperations(web);
         web.MapMethods("/api/{**rest}",["GET","POST"],(HttpContext context,CancellationToken token)=>DispatchNative(context,token));
     }
@@ -1321,7 +1319,7 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
             Guid operation=WalletOperation(request,(ushort)id);
             string reason=kind=="gold"?"网页 GM 调整金币":"网页 GM 调整点券";
             var reply=delta>0
-                ?await operators.GrantWalletAsync(new LocalGmWalletGrantCommand(row.Account,(ushort)id,
+                ?await operators.GrantWebWalletAsync(new LocalGmWalletGrantCommand(row.Account,(ushort)id,
                     kind=="cera"?delta:0,kind=="gold"?delta:0,operation,reason),token)
                 :await operators.DecreaseWalletAsync(new LocalGmWalletDecreaseCommand(row.Account,(ushort)id,
                     kind=="cera"?-delta:0,kind=="gold"?-delta:0,operation,reason),token);
@@ -1355,7 +1353,7 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
 
     private static IResult AdjustmentError(string status,string? reason,string fallback)
     {
-        if(status=="Forbidden")return Error(AuthorizationMessage,403);
+        if(status=="Forbidden")return Error(reason??fallback,403);
         if(status=="LeaseLost")return Error("角色正在登录、切换或重新连接，请刷新页面后重试。",409);
         return Error(reason switch
         {
@@ -1514,7 +1512,6 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
 
     private async Task<IResult> OzmaGuide(long id,HttpContext context,CancellationToken token,bool start)
     {
-        if(!operators.LocalGmEnabled)return Error(AuthorizationMessage,403);
         if(id is <=0 or >ushort.MaxValue)return Error("角色编号无效。");
         if(await ReadJsonAsync(context,token) is not {ValueKind:JsonValueKind.Object})return Error("请求正文无效。");
         try

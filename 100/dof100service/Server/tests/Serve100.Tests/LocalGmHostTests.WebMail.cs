@@ -54,7 +54,7 @@ internal static partial class LocalGmHostTests
             ("stackable/material.stk",Encoding.ASCII.GetBytes("[stackable type]\n`[material]` 0\n[stack limit]\n20\n[weight]\n0\n"),0));
         using var resources=new PvfResourceProvider(pvf);
         var items=new LocalPvfItemTemplates(resources);
-        var policy=new LocalGmPolicy(["local"]);
+        var policy=new LocalGmPolicy([]);
         var executor=new DelegatingExecutor();
         await using var owner=new GameSession(8,executor){Account="player01"};
         using(LocalAccountContext.Use(owner.Account))
@@ -119,6 +119,11 @@ internal static partial class LocalGmHostTests
             http.DefaultRequestHeaders.Add("Origin",uri.GetLeftPart(UriPartial.Authority));
             http.DefaultRequestHeaders.Add("X-GM-Request","1");
             await EditOnlineGear(http,socket,owner,weapon.Character);
+            var before=owner.Snapshot.Get<LocalAssetsSnapshot>()!.Cera;
+            var credit=new {amount=50,requestId=Guid.NewGuid()};
+            using(var response=await http.PostAsJsonAsync($"/api/characters/{weapon.Character}/cera",credit))
+                Check.True(response.IsSuccessStatusCode,await response.Content.ReadAsStringAsync());
+            Check.Equal(before+credit.amount,owner.Snapshot.Get<LocalAssetsSnapshot>()!.Cera);
             foreach(string status in new[]{"Granted","Replay"})
             {
                 using var response=await http.PostAsJsonAsync(endpoint,intent);

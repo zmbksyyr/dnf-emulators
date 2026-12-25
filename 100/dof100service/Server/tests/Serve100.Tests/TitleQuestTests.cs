@@ -27,6 +27,7 @@ internal static class TitleQuestTests
         {
             yield return("Title quest PVF and local TCP replay nine back attacks from 405 to 396",NativeProgress);
             yield return("Title entry inventory review and five-hour clock survive SQLite reconnect",Review);
+            yield return("Title first bootstrap includes qualifying inventory before S143",FirstBootstrap);
             yield return("Siroco completed titles refresh over local TCP without advancing unfinished objectives",CompletedRefresh);
         }
     }
@@ -181,6 +182,60 @@ internal static class TitleQuestTests
         {
             await act();return new("Test");
         }
+    }
+    private static async Task FirstBootstrap()
+    {
+        using var pvf=new PvfResourceProvider(Path.Combine(Program.ExternalFixtures,"Script.pvf"),
+            Path.Combine(Program.ExternalFixtures,"Client100Profile.json"),stableSource:true);
+        var catalog=new LocalTitleBookCatalog(pvf);
+        var f=await Fixture.Create("title-bootstrap");
+        var material=new LocalItemTemplate(3243,LocalItemKind.Stackable,121,176,ushort.MaxValue,9999,0,1,ushort.MaxValue,new('A',64));
+        var seeded=LocalAssetMutations.PlanChange(f.Account,f.Assets,[],[new(material,200,new(0,0))],new());
+        using(var write=await f.Store.PrepareGameplayChangeAsync(f.Account,f.Assets,f.Account.Selected!,seeded,default))
+            write.Commit();
+        await f.Store.ReleaseOwnerAsync(f.Account.OwnerGuid,default);
+        var executor=new LocalSupportExecutor(f.Store,f.Store,new CommerceIntegrationTests.Items(),
+            new LocalAdventureExecutor(f.Store,AdventureStoreTests.Rules,new LocalEntryExecutor(f.Store,new LocalEntryTests.SyntheticTemplates())));
+        await using var session=new GameSession(8,new LocalTitleQuestExecutor(f.Store,
+            new LocalAssetsExecutor(f.Store,executor),()=>catalog.Rules,catalog.Inventory.Apply));
+        await session.SubmitAsync(new LocalLoginCommand());
+        await session.SubmitAsync(new LocalSelectCommand(0));
+        var previous=NativeGameCodec.Enabled;
+        try
+        {
+            NativeGameCodec.Enabled=true;
+            using var module=new LocalEntryModule(f.Store,[],()=>10019);
+            var titles=new LocalTitleQuestModule(()=>catalog.Rules);
+            var handlers=NativeFinishedModule.Routes(titles.Observe(module.Routes().Where(r=>r.Key.Opcode is 120 or 143 or 1715)),titles:titles)
+                .ToDictionary(r=>r.Key.Opcode,r=>r.Value);
+            var frames=new List<WirePacket>();
+            var context=new RouteContext(session,(raw,_)=>{
+                frames.Add(PacketCodec.Decode(raw,TransportKind.Game,PacketDirection.ServerToClient));
+                return ValueTask.CompletedTask;
+            },(_,_)=>ValueTask.CompletedTask);
+            async Task Send(ushort op,byte[] body)
+            {
+                frames.Clear();
+                await handlers[op].HandleAsync(new(TransportKind.Game,PacketDirection.ClientToServer,1,op,7,false,body,[]),context,default);
+            }
+            await Send(120,[]);
+            Check.Equal(LocalEntryPhase.TownLoading,session.Snapshot.Get<LocalAccountSnapshot>()!.Phase);
+            await Send(143,[0,36,0,0,0,1]);
+            Check.Equal(LocalEntryPhase.TownReady,session.Snapshot.Get<LocalAccountSnapshot>()!.Phase);
+            Check.True(frames.Where(p=>p.Opcode is 344 or 345 or 143).Select(p=>p.Opcode)
+                .SequenceEqual(new ushort[]{344,344,344,344,344,345,143}));
+            var list=frames.Single(p=>p.Opcode==345).Body;
+            int offset=Enumerable.Range(0,BitConverter.ToInt32(list)).Select(i=>4+10*i).Single(i=>BitConverter.ToUInt32(list,i)==6586);
+            Check.Equal((ushort)0,BitConverter.ToUInt16(list,offset+4));
+            var page=frames.Single(p=>p.Opcode==344&&BitConverter.ToInt32(p.Body,3)==1).Body;
+            Check.True(Enumerable.Range(0,BitConverter.ToInt32(page,7)).Any(i=>BitConverter.ToUInt32(page,13+30*i)==26694));
+            await Send(1715,new byte[17]);
+            Check.True(!frames.Any(p=>p.Opcode is 344 or 345));
+            f.Sync(session);
+            await f.Reconnect(Guid.NewGuid());
+            Check.Equal((ushort)0,f.Account.Selected!.Gameplay.TitleQuestRemaining![6586]);
+        }
+        finally{NativeGameCodec.Enabled=previous;}
     }
     private static async Task Review()
     {

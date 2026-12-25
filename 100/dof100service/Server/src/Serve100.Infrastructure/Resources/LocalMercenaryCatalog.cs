@@ -93,10 +93,17 @@ public static class LocalMercenaryCatalog
         if(inventory.Get(10316361) is not {Kind:LocalItemKind.Stackable,AccountCommonInventory:false,FateCollection:false} template
             || Scalar(Read(resources.ReadCommerceIndex("stackable").Entries[10316361]),"stack in account inventory",0)!=1)
             throw new InvalidDataException("Invalid account adventure ruby template");
+        // 加百利商店的礼盒模板：典藏普通池 13 个模板号。取不到的忽略，购买时按缺失拒绝。
+        var gabriel=ImmutableDictionary.CreateBuilder<uint,LocalItemTemplate>();
+        foreach(uint id in LocalGabrielRules.Pool.Select(p=>p.Item))
+        {
+            try{granted.PrepareGm(id);}catch(InvalidDataException){}
+            if(granted.GetGm(id) is {} box&&LocalItemRules.ValidTemplate(box))gabriel[id]=box;
+        }
         return new(pool.ToImmutable(),weights,Four(mercenary,"duplicate to grow capsule"),power,experience,
             levelPower,Positive(Section(data,"grow capsule"),"max stackable"),Positive(mercenary,"weekly gold pick count"),
             Price("gold_10",11),Price("ruby_1",1),Price("ruby_10",11),
             Positive(Section(data,"adventure token reward"),"connect"),Positive(matches[0],"max shop point"),ruby[0][2],ruby[0][3])
-            {Ruby=template,Shop=shelf.ToImmutable()};
+            {Ruby=template,Shop=shelf.ToImmutable(),GabrielItems=gabriel.ToImmutable()};
     }
 }

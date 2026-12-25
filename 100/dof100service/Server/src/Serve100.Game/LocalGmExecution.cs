@@ -10,6 +10,8 @@ public sealed record LocalGmAuditInput(string Source,string Version,string Accou
     ushort Character,Guid OperationId,string Text,LocalGmRequest Request,string ResourceHash,LocalGmGrantIntent? Grant);
 public sealed record LocalGmGrantIntent(LocalItemTemplate Template,uint Count,LocalItemAttributes Attributes);
 public sealed record LocalGmAuditResult(LocalGmStatus Status,uint Id,uint Count,LocalActiveQuest? Active=null,byte Cleared=0);
+// 网页 GM 操作只作用于本次会话命令，不更改玩家的聊天指令权限。
+public sealed record LocalGmWebCommand(SessionCommand Intent) : SessionCommand;
 public sealed record LocalGmResetSkillsCommand(string Account,ushort Character,long Revision) : SessionCommand;
 public enum LocalGmWebQuestAction { Accept,Complete,Abandon,Uncomplete }
 public sealed record LocalGmSelection(Guid Owner,string Account,ushort Character,long Epoch,long? SelectionGeneration)
@@ -25,13 +27,19 @@ public sealed record LocalGmWebQuestCommand(LocalGmSelection Target,LocalGmWebQu
 /// <summary>GM intents use the existing session owner and shared prepared asset transaction.
 /// OperationId identifies one accepted server intent and its audit; another typed //item is a new grant.</summary>
 public sealed class LocalGmExecutor(ILocalAssetsStore store,ILocalQuestCatalog quests,Func<uint,LocalItemTemplate?> items,
-    LocalGmPolicy policy,ICommandExecutor inner,Func<uint,LocalGiftSpecialProduct?>? specialItems=null,
+    LocalGmPolicy playerPolicy,ICommandExecutor inner,Func<uint,LocalGiftSpecialProduct?>? specialItems=null,
     Func<uint,LocalGmApcDefinition?>? apcs=null,bool delegatedCombat=false,Func<DateTimeOffset>? clock=null,
     ILocalProgressionCatalog? progression=null,ILocalSkillCatalog? skills=null) : ICommandExecutor
 {
     public const string Source="GameMaster",Version="AuthorizedLocalGm/v1";
     public async ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
     {
+        var policy=playerPolicy;
+        if(command is LocalGmWebCommand webCommand)
+        {
+            command=webCommand.Intent;
+            policy=new LocalGmPolicy([LocalAccountSnapshot.LocalAccount,LocalAccountContext.Current]);
+        }
         if(command is LocalGmWebQuestCommand editQuest)
         {
             // The owner may have selected another character while the web request was queued.

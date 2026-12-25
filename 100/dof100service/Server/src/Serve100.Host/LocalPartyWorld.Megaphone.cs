@@ -6,7 +6,6 @@ namespace Serve100.Host;
 
 public sealed partial class LocalPartyWorld
 {
-    private readonly Dictionary<Guid,Peer> _megaphonePeers=new();
     private static bool MegaphoneTown(GameSession session,int channelId)
         =>channelId is >0 and <=byte.MaxValue and not (LocalChannelCatalog.WeiyangId or LocalChannelCatalog.EvildomWarId or LocalChannelCatalog.ExileId or LocalChannelCatalog.BlackCrowId)
             &&session.Snapshot.Get<LocalChannelState>()?.Kind==LocalChannelKind.Town;
@@ -18,7 +17,7 @@ public sealed partial class LocalPartyWorld
         if(!snapshot.Active||snapshot.Get<LocalAccountSnapshot>() is not {Phase:LocalEntryPhase.TownReady,Selected:{} selected} account
             ||!LocalEntryRules.Owns(account,peer.Id,peer.Session.Account))return false;
         actor=selected.Id;
-        if(peer.ChannelId==TownChannelId)
+        if(OrdinaryTown(peer.ChannelId))
             return Online(peer)&&FindActor(actor)==peer&&peer.Actor==actor&&peer.Name==selected.Name;
         return MegaphoneTown(peer.Session,peer.ChannelId);
     }
@@ -29,8 +28,8 @@ public sealed partial class LocalPartyWorld
         await _gate.WaitAsync(token);
         try
         {
-            if((!_peers.TryGetValue(session.Id,out var peer)&&!_megaphonePeers.TryGetValue(session.Id,out peer))
-                ||!MegaphoneOnline(peer,out var sender)||peer.ChannelId==TownChannelId&&!Usable(peer)||_trades.ContainsKey(peer.Id)
+            if(!_peers.TryGetValue(session.Id,out var peer)
+                ||!MegaphoneOnline(peer,out var sender)||OrdinaryTown(peer.ChannelId)&&!Usable(peer)||_trades.ContainsKey(peer.Id)
                 ||session.Snapshot.Get<LocalAccountSnapshot>() is not {Selected:{} actor} owner
                 ||actor.Id!=sender
                 // A C35 position save may have advanced the actor revision. Use the
@@ -63,7 +62,7 @@ public sealed partial class LocalPartyWorld
                 [..delivery.SpentSlots.Except(remaining.Select(row=>row.Slot))]);
             // Both N118 and N358 can decrement the sender's local stack. Follow with the committed count.
             await SendFramesAsync(peer,sequence,[(0,notice,broadcast),(0,14,delta),(1,ack,LocalMegaphonePackets.Accepted())],token);
-            foreach(var target in _peers.Values.Concat(_megaphonePeers.Values))
+            foreach(var target in _peers.Values)
             {
                 if(target==peer||mode==LocalMegaphone.ChannelMode&&target.ChannelId!=peer.ChannelId
                     ||!MegaphoneOnline(target,out var recipient)||delivery.BlockedBy.Contains(recipient))continue;
