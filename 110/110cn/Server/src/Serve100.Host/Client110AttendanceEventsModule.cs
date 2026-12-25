@@ -1,4 +1,3 @@
-using System.Runtime.CompilerServices;
 using System.Text.Json;
 using Serve100.Game;
 using Serve100.Infrastructure.Resources;
@@ -31,16 +30,6 @@ public sealed record Client110AttendanceEventsSupport(Client110AttendanceEventCa
 /// </summary>
 public static class Client110AttendanceEventsModule
 {
-    private sealed class SessionOnlineTracker
-    {
-        public Guid OwnerGuid;
-        public long Epoch;
-        public DateTimeOffset LastFlushUtc;
-        public bool Initialized;
-    }
-
-    private static readonly ConditionalWeakTable<GameSession, SessionOnlineTracker> OnlineTrackers = new();
-
     public static IEnumerable<KeyValuePair<RouteKey, IFrameHandler>> CommandRoutes(
         Client110AttendanceEventCatalogData catalog,
         Client110FestivalCatalog festival,
@@ -89,7 +78,6 @@ public static class Client110AttendanceEventsModule
         var activeSet = GetActiveEventSet(festival, battlePass, now);
         bool autoAttend2370 = activeSet.Contains(Client110AttendanceEventPackets.DailyAttendanceEventId)
             && catalog.Daily2370 is { AutoSendDailyReward: true };
-        int addSec = ConsumeOnlineSeconds(context.Session, account, now);
         Client110AttendanceEventsState state = Client110AttendanceEventsState.Empty;
         bool mailDelivered = false;
         LocalAccountSnapshot effectiveAccount = account;
@@ -99,8 +87,7 @@ public static class Client110AttendanceEventsModule
                 new Client110AttendanceEventsCommand(
                     sequence,
                     Client110AttendanceOperation.Sync,
-                    Arg0: autoAttend2370 ? 1 : 0,
-                    AddOnlineSeconds: addSec),
+                    Arg0: autoAttend2370 ? 1 : 0),
                 token);
             if (effect.Outcome is Client110AttendanceEventsOutcome outcome)
             {
@@ -112,7 +99,7 @@ public static class Client110AttendanceEventsModule
         }
         catch (NotSupportedException)
         {
-            state = Client110AttendanceEventsRules.NormalizeForTime(null, catalog, battlePass?.Invoke(), now, addSec);
+            state = Client110AttendanceEventsRules.NormalizeForTime(null, catalog, battlePass?.Invoke(), now);
         }
 
         var frames = new List<(byte Class, ushort Opcode, byte[] Body)>(5);
@@ -174,12 +161,11 @@ public static class Client110AttendanceEventsModule
             return new("Client110HoneyTimeRejected", "HoneyTime event 313 is inactive");
         }
 
-        int addSec = ConsumeOnlineSeconds(context.Session, account, now);
         bool isSync = request.Parameter0 == 0;
         var cmd = isSync
-            ? new Client110AttendanceEventsCommand(sequence, Client110AttendanceOperation.HoneyTime313Sync, AddOnlineSeconds: addSec)
+            ? new Client110AttendanceEventsCommand(sequence, Client110AttendanceOperation.HoneyTime313Sync)
             : new Client110AttendanceEventsCommand(sequence, Client110AttendanceOperation.HoneyTime313Claim,
-                Arg0: request.Parameter0, Arg1: request.Parameter1, AddOnlineSeconds: addSec);
+                Arg0: request.Parameter0, Arg1: request.Parameter1);
 
         var effect = await context.Session.SubmitAsync(cmd, token);
         var outcome = effect.Outcome as Client110AttendanceEventsOutcome
@@ -709,18 +695,16 @@ public static class Client110AttendanceEventsModule
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet, RouteContext context, CancellationToken token)
         {
-            if (context.Client110Bridge && context.Session.Snapshot.Get<LocalAccountSnapshot>() is { Selected: not null } account)
+            if (context.Client110Bridge && context.Session.Snapshot.Get<LocalAccountSnapshot>() is { Selected: not null } account
+                && context.Session.Snapshot.Get<Client110AttendanceClock>() is { } cursor
+                && cursor.Elapsed(account, clock()) >= 1)
             {
-                int addSec = ConsumeOnlineSeconds(context.Session, account, clock());
-                if (addSec > 0)
+                try
                 {
-                    try
-                    {
-                        await context.Session.SubmitAsync(
-                            new Client110AttendanceEventsCommand(packet.Sequence, Client110AttendanceOperation.Sync, AddOnlineSeconds: addSec), token);
-                    }
-                    catch (NotSupportedException) { }
+                    await context.Session.SubmitAsync(
+                        new Client110AttendanceEventsCommand(packet.Sequence, Client110AttendanceOperation.Sync), token);
                 }
+                catch (NotSupportedException) { }
             }
             return await inner.HandleAsync(packet, context, token);
         }
@@ -897,25 +881,6 @@ public static class Client110AttendanceEventsModule
         }
 
         return Client110AttendanceEventPackets.EventCenterNotice2451(state.EventCenter.LastTabType, redDots, dismissed);
-    }
-
-    private static int ConsumeOnlineSeconds(GameSession session, LocalAccountSnapshot account, DateTimeOffset now)
-    {
-        var tracker = OnlineTrackers.GetOrCreateValue(session);
-        if (!tracker.Initialized || tracker.OwnerGuid != account.OwnerGuid || tracker.Epoch != account.Epoch)
-        {
-            tracker.OwnerGuid = account.OwnerGuid;
-            tracker.Epoch = account.Epoch;
-            tracker.LastFlushUtc = now;
-            tracker.Initialized = true;
-            return 0;
-        }
-        double elapsed = (now - tracker.LastFlushUtc).TotalSeconds;
-        if (elapsed < 1.0)
-            return 0;
-        int delta = (int)Math.Clamp(Math.Floor(elapsed), 0, 14400);
-        tracker.LastFlushUtc = tracker.LastFlushUtc.AddSeconds(delta);
-        return delta;
     }
 
     private static HashSet<ushort> GetActiveEventSet(

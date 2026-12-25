@@ -26,9 +26,7 @@ public static class LocalActorProjection
         int creatures = 0;
         foreach (var row in character.Gameplay.SpecialAssets.Items)
         {
-            if (row.Attributes.ExpiresAt is { } exp && exp > 0 && exp <= nowSec)
-                continue;
-            if (row.Template.ResourceExpiration is { } resExp && resExp > 0 && resExp <= nowSec)
+            if (LocalFixedExpirationPolicy.IsExpired(row, nowSec))
                 continue;
 
             if (row.Avatar is not null && row.Location is 1 or 3)
