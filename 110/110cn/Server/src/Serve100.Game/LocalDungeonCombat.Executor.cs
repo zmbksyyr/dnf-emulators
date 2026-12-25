@@ -134,6 +134,8 @@ public sealed partial class LocalDungeonCombatExecutor(ILocalAssetsStore store,I
         ushort actor=checked((ushort)report.ActorKey);
         if(run.InCinematicLayer&&!LocalWisdomStory.Loaded(run)&&actor!=LocalDungeonNavigation.ActorBase(run with {Room=room}))
             return Result(LocalDungeonCombatStatus.Rejected,actor,"Only the shared script terminal belongs to this layer");
+        if(LocalClassicHellRules.HasLivingEarlierPhase(run,room,actor))
+            return Result(LocalDungeonCombatStatus.Rejected,actor,"Classic hell pillar still has a living earlier phase");
         if(run.Definition?.Id==LocalDungeonCombatRules.ArbitratorDungeonId
             ||run.Definition?.ActiveHarlemHellMode is LocalHarlemHellRules.ModeOrdinaryHell or LocalHarlemHellRules.ModeCelestialRift)
         {

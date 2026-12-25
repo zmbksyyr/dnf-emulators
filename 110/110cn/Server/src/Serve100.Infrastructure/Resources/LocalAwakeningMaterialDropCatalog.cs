@@ -102,6 +102,7 @@ public sealed partial class LocalAwakeningMaterialDropCatalog : ILocalAwakeningM
         var snapshot=Current;
         if(run.RunId==Guid.Empty||run.Definition is not {} definition
             ||!(snapshot.Definitions.Contains(definition)||MatchesBlackPurgatory(snapshot,run)
+                 ||definition.ClassicHellActive&&snapshot.Definitions.Any(row=>row.MatchesPreparedVariant(definition))
                 ||definition.Watcher is not null&&snapshot.Definitions.Any(row=>row.Watcher is not null&&row.MatchesPreparedVariant(definition))
                 ||definition.HarlemHell is not null&&snapshot.Definitions.Any(row=>row.HarlemHell is not null&&row.MatchesPreparedVariant(definition))
                 ||definition.Id==LocalWisdomRules.Dungeon&&snapshot.Definitions.Any(row=>row.MatchesPreparedVariant(definition))

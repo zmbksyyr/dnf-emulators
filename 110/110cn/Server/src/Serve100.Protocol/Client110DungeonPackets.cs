@@ -217,12 +217,15 @@ public static class Client110DungeonPackets
     public static byte[] DungeonStateN28(LocalDungeonWireRun run, ushort consumableLimit = DefaultConsumableUseLimit)
     {
         ArgumentNullException.ThrowIfNull(run);
+        bool classicHell=run.ClassicHellX.HasValue||run.ClassicHellY.HasValue;
+        if(classicHell&&(run.ClassicHellX is null or 255||run.ClassicHellY is null or 255||run.HellType==0))
+            throw new ProtocolException("Classic hell N28 requires verified nonzero type and both room coordinates");
         bool legacyHellDungeon = run.Wisdom || run.Dungeon == 100003305u;
         bool explicitHell = run.HellX != 0xFF && run.HellY != 0xFF;
-        byte hellX = explicitHell ? run.HellX : (legacyHellDungeon ? run.BossX : (byte)0xFF);
-        byte hellY = explicitHell ? run.HellY : (legacyHellDungeon ? run.BossY : (byte)0xFF);
+        byte hellX = classicHell ? run.ClassicHellX!.Value : explicitHell ? run.HellX : (legacyHellDungeon ? run.BossX : (byte)0xFF);
+        byte hellY = classicHell ? run.ClassicHellY!.Value : explicitHell ? run.HellY : (legacyHellDungeon ? run.BossY : (byte)0xFF);
         // 110CN DNF.exe N28 +12 写入 [Stage+0x690]：1 表示练习模式 (<练习>)，会导致客户端跳过通关结算(ResultUI)与 C69 翻牌。
-        byte rawHellType = explicitHell || legacyHellDungeon ? run.HellType : (byte)0;
+        byte rawHellType = classicHell || explicitHell || legacyHellDungeon ? run.HellType : (byte)0;
         byte hellType = rawHellType == 1 ? (byte)0 : rawHellType;
         byte mode = run.Difficulty < 5 ? run.Difficulty : (byte)0;
         return DungeonStateN28(
@@ -322,7 +325,8 @@ public static class Client110DungeonPackets
             if (monster is null
                 || monster.HellPhase != 0 && (!(run.Dungeon == 100000151 && monster.HellPhase is 1 or 2 or 3 or 8
                     || run.Dungeon == 100003305u && monster.HellPhase is 1 or 2
-                    || run.Dungeon is 7191u or 291100268u or 291100293u or 291100308u or 291100309u or 291100317u or 291100319u && monster.HellPhase is 1 or 2)
+                    || run.Dungeon is 7191u or 291100268u or 291100293u or 291100308u or 291100309u or 291100317u or 291100319u && monster.HellPhase is 1 or 2
+                    || run.ClassicHellX == run.X && run.ClassicHellY == run.Y)
                     || monster.AiScriptIndex is not null || monster.NativeSpawnIndex is not null)
                 || (monster.AiScriptIndex is { } index
                     ? index >= 64 || monster.Code == 0 || monster.Level == 0 || monster.Type is not (0 or 3)
@@ -375,7 +379,7 @@ public static class Client110DungeonPackets
             }
             uint spawnIndex = m.AiScriptIndex is { } script ? script : m.NativeSpawnIndex ?? (uint)i;
             byte category = m.HellPhase != 0
-                ? (byte)0
+                ? m.ClassicHellApc ? (byte)5 : (byte)0
                 : m.AiScriptIndex is null ? m.Type : m.Type == 3 ? (byte)8 : (byte)5;
             // 0x46c2ac7..0x46c2b4f binds a deferred monster to its map object by signed index.
             bool deferred = m.HellPhase != 0 || m.SpecialPassiveObjectIndex is not null;
@@ -419,8 +423,15 @@ public static class Client110DungeonPackets
         foreach (var extra in extras)
             writer.U8(extra.ObjectIndex).U32(extra.ObjectKey).U32(extra.ItemId).U32(extra.StackCount)
                 .U16(0).U8(0).U16(0).U16(0).U8(0);
+        // N29 reads this byte into the client's dungeon-wide hell-party state
+        // (0x3fc0333 -> global 0xb4992e4), not a room-local spawn marker.
+        // The minimap checks that state AND the N28 hell-room coordinates
+        // (0x5668131..0x5668145); HellPhase rows remain restricted above.
+        // Cached N29 does not carry this byte and preserves the last full N29 state.
+        bool classicHellActive = run.ClassicHellX is not null and not 255
+            && run.ClassicHellY is not null and not 255 && run.HellType == 2;
         return writer
-            .U8(run.HellPartyFlag ? (byte)1 : (byte)0) // specialFlag (DNF.exe 0x3fc032c -> 0x14b4992e4 isHellParty & 0x14bd79660 HellGate activation)
+            .U8((run.HellPartyFlag || classicHellActive) ? (byte)1 : (byte)0) // specialFlag (DNF.exe 0x3fc032c -> 0x14b4992e4 isHellParty & 0x14bd79660 HellGate activation)
             .U8(0)                  // groupCount
             .U8(recipientSlot)      // recipientSlot (0xFF solo, 0..3 shared)
             .Bytes();

@@ -24,6 +24,8 @@ public sealed record LocalDungeonMonster(uint Code, byte Level, byte Type,bool B
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
     public ushort HellPhase {get;init;}
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
+    public bool ClassicHellApc {get;init;}
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
     public bool WatcherIntruder {get;init;}
 }
 public sealed record LocalDungeonCompanion(uint Code,byte Level,byte Type,byte ScriptIndex)
@@ -109,6 +111,14 @@ public sealed record LocalDungeonDefinition(uint Id, byte MinimumLevel, byte Maz
     public byte HellRoomType {get;init;}
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
     public byte ActiveHarlemHellMode {get;init;}
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public LocalClassicHellPlan? ClassicHell {get;init;}
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
+    public bool ClassicHellActive {get;init;}
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
+    public bool NativeInferno {get;init;}
+    [JsonIgnore]
+    public LocalMaterialEntryCost? RunEntryCost=>ClassicHellActive?ClassicHell?.Cost:MaterialEntryCost;
     // Local reward-owner scope for completion, card and quest reward pools,
     // independent of the PVF monster ground-drop qualification below.
     public bool UsesOrdinaryRewards { get; init; }=true;
@@ -193,6 +203,11 @@ public sealed record LocalDungeonDefinition(uint Id, byte MinimumLevel, byte Maz
             &&(profile.BonusPercents.IsDefault||Difficulty>=profile.BonusPercents.Length)
                 ?this with {StoryExperience=null}:this;
     public bool MatchesPreparedVariant(LocalDungeonDefinition candidate)=>candidate==this
+        ||candidate is {ClassicHellActive:true,ClassicHell:{} hell}&&ClassicHell is null
+            &&Rooms.FirstOrDefault(r=>r.X==hell.X&&r.Y==hell.Y) is {} original
+            &&MatchesPreparedVariant(candidate with {ClassicHell=null,ClassicHellActive=false,
+                Start=candidate.Start.X==hell.X&&candidate.Start.Y==hell.Y?original:candidate.Start,
+                Rooms=Rooms})&&LocalClassicHellRules.RoomsMatch(Rooms,candidate.Rooms,hell)
         ||OperationHope is {} hope&&Rooms.Any(room=>room.X==candidate.BossX&&room.Y==candidate.BossY&&hope.IsTerminal(room))
             &&(candidate with {BossX=BossX,BossY=BossY})==this
         ||LocalGuildDungeonRules.MatchesPrepared(this,candidate)
@@ -227,6 +242,7 @@ public interface ILocalDungeonCatalog
         =>GetForCharacter(gate,id,character,questHint,eligibleQuests,difficulty);
     LocalDungeonDefinition? GetForCharacter(int gate,uint id,LocalCharacter character,uint questHint,ImmutableArray<ushort> eligibleQuests,byte difficulty,uint seed,ushort challengeStage)
         =>challengeStage==0?GetForCharacter(gate,id,character,questHint,eligibleQuests,difficulty,seed):null;
+    LocalClassicHellPlan? PrepareClassicHell(int gate,LocalDungeonDefinition definition,uint seed)=>null;
     LocalDungeonDefinition? GetPartyWisdomForCharacter(int gate,LocalCharacter character,byte difficulty,uint seed)=>null;
     LocalDungeonDefinition? GetWisdomForCharacter(int gate,LocalCharacter character,byte difficulty,uint seed,bool potionBoost)
         =>potionBoost?null:GetForCharacter(gate,LocalWisdomRules.Dungeon,character,0,[],difficulty,seed);
@@ -299,6 +315,8 @@ public sealed record LocalDungeonState(Guid Owner, long Epoch, ushort CharacterI
     [JsonPropertyName("OperationHopePartySlots")]
     public ImmutableArray<byte> PartyCombatSlots {get;init;}=[];
     public uint RequestedDungeon {get;init;}
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
+    public bool RequestedClassicHell {get;init;}
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
     public byte? NextTaskPreferredDifficulty {get;init;}
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
@@ -674,6 +692,7 @@ public sealed record LocalDungeonEnterCommand(uint Dungeon, bool NormalOptions, 
     public byte HellMode { get; init; }
     public bool DirectMoveReplaceActive { get; init; }
     [JsonIgnore] public LocalDungeonState? ExpectedPriorRun { get; init; }
+    public bool ClassicHellRequested {get;init;}
     public (byte X, byte Y)? StartRoomOverride { get; init; }
     public bool AllowUnreachableStartRoom { get; init; }
     public LocalDungeonPlanningIdentity? SharedIdentity { get; init; }
@@ -830,13 +849,16 @@ public static class LocalDungeonNavigation
         if(rooms.Length>256 || scenes.Any(r=>r.Monsters.Length+r.Companions.Length>byte.MaxValue
                 ||r.Monsters.Any(m=>m.HellPhase!=0&&(!(definition.Id==LocalWisdomRules.Dungeon&&m.HellPhase is 1 or 2 or 3 or 8
                     ||definition.Id==LocalDungeonCombatRules.ArbitratorDungeonId&&m.HellPhase is 1 or 2
-                    ||LocalHarlemHellRules.IsSupportedDungeon(definition.Id)&&m.HellPhase is 1 or 2)
+                    ||LocalHarlemHellRules.IsSupportedDungeon(definition.Id)&&m.HellPhase is 1 or 2
+                    ||definition is {ClassicHellActive:true,ClassicHell:{} hell}&&r.X==hell.X&&r.Y==hell.Y
+                        &&hell.Room.Monsters.Contains(m))
                     ||m.AiScriptIndex is not null||m.NativeSpawnIndex is not null))
                 ||r.Companions.Any(c=>c.Code==0||c.Level==0||c.Type!=5||c.ScriptIndex>=64)
                 ||r.Monsters.Any(m=>m.AiScriptIndex is {} index&&(index>=64||m.Code==0||m.Level==0||m.Type is not (0 or 3)||!m.BlocksRoom))
                 ||r.Monsters.Any(m=>m.NativeSpawnIndex is {} source&&(source<10000||source>=20000||m.AiScriptIndex is not null
                     ||m.Code==0||m.Level==0||m.Type>3||!m.BlocksRoom))
-                ||r.Monsters.Any(m=>m.SpecialPassiveObjectIndex is {} slot&&(slot>127||m.HellPhase!=0||m.AiScriptIndex is not null
+                ||r.Monsters.Any(m=>m.SpecialPassiveObjectIndex is {} slot&&(slot>127||m.HellPhase!=0&&!(definition.ClassicHellActive&&definition.ClassicHell is {} encounter
+                       &&r.X==encounter.X&&r.Y==encounter.Y)||m.AiScriptIndex is not null
                     ||m.NativeSpawnIndex is not null||m.Code==0||m.Level==0||m.Type>3||!m.BlocksRoom))
                 ||r.Monsters.Where(m=>m.AiScriptIndex is not null).Select(m=>m.AiScriptIndex!.Value)
                     .Concat(r.Companions.Select(c=>c.ScriptIndex)).GroupBy(index=>index).Any(group=>group.Count()!=1)))
@@ -1356,7 +1378,7 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                     bool conflicting=run.Phase!=LocalDungeonPhase.Loading
                         ||(run.RequestedDungeon==0?run.Definition?.Id:run.RequestedDungeon)!=enter.Dungeon
                         ||(run.Definition?.Difficulty!=enter.Difficulty&&run.NextTaskOriginalDifficulty!=enter.Difficulty)
-                        ||run.Definition?.ChallengeStage!=enter.ChallengeStage;
+                        ||run.Definition?.ChallengeStage!=enter.ChallengeStage||run.RequestedClassicHell!=enter.ClassicHellRequested;
                     if(conflicting)
                         return Result(LocalDungeonStatus.Rejected,run,reason:"Conflicting entry during an active run");
                     if(enter.Dungeon==LocalOperationHopeLayout.Dungeon&&character.Gameplay.OperationHopeEntries?.LastRun!=run.RunId)
@@ -1606,6 +1628,8 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                     try{definition=LocalTournamentRules.Freeze(definition,seed);}
                     catch(InvalidDataException ex){return Result(LocalDungeonStatus.Rejected,run,reason:ex.Message);}
                 }
+                try { definition=LocalClassicHellRules.PrepareForEntry(catalog,run.Gate,definition,seed,enter.ClassicHellRequested,assetsStore is not null); }
+                catch(InvalidDataException ex){return Result(LocalDungeonStatus.Rejected,run,reason:ex.Message);}
                 (ushort First,LocalDungeonActorSpace Next) allocation;
                 try
                 {
@@ -1638,7 +1662,7 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                     ClearedRooms=ImmutableHashSet<(byte,byte)>.Empty,DungeonCleared=false,ClearElapsedMilliseconds=0,MonsterExperienceTotals=[0,0,0,0],
                     Room=definition.Start,Visited=ImmutableHashSet.Create((definition.Start.X,definition.Start.Y)),InitializedRooms=ImmutableHashSet<(byte,byte)>.Empty,
                     InCinematicLayer=false,TransitionMode=0,LastLayerSequence=null,PendingWisdomLayer=null,InitializedLayers=ImmutableHashSet<(byte,byte)>.Empty,
-                    Seed=seed,RequestedDungeon=enter.Dungeon,NextTaskPreferredDifficulty=null,NextTaskTargetDungeon=0,
+                    Seed=seed,RequestedDungeon=enter.Dungeon,RequestedClassicHell=enter.ClassicHellRequested,NextTaskPreferredDifficulty=null,NextTaskTargetDungeon=0,
                     NextTaskOriginalDifficulty=inheritedDifficultyApplied?enter.Difficulty:null,
                     VillageElevator=null,StormWrathWeek=0,RubyEntry=null,AbaddonEntry=null,AbaddonClock=null,AbaddonSymbols=0,WeiyangEntry=null,
                     WeiyangAltarObservations=ImmutableDictionary<ushort,LocalWeiyangAltarObservation>.Empty,DisableCheckpoint=disableOrdinaryCheckpoints};
@@ -1682,7 +1706,7 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                             progress=LocalProgressionRules.RefreshFatigue(progress,admissionTime);
                             ushort cost=weeklyStormCost??started.AbaddonEntry?.Fatigue??definition.EntryFatigueCost;
                             bool fatigueAvailable=cost==0||progress.Fatigue>0;
-                            if(definition.MaterialEntryCost is {} preMatCost)
+                            if(definition.RunEntryCost is {} preMatCost)
                             {
                                 if(!preMatCost.TryPlanAdmission(assets,admissionTime,fatigueAvailable,out plannedMaterialDebits,out materialFreeFatigue,out _))
                                 {
@@ -1727,7 +1751,7 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                         nextAssets=LocalAssetMutations.PlanChange(account,assets,[],[],new(),
                             new(LocalStormLaneRules.EntryKey(started.RunId),JsonSerializer.Serialize(new LocalStormLaneEntryInput(
                                 LocalStormLaneRules.Policy,character.Id,started.RunId,enter.Dungeon,definition.Id,seed,definition.ResourceHash)),"admitted"),next);
-                    if(definition.MaterialEntryCost is {} matCost)
+                    if(definition.RunEntryCost is {} matCost)
                     {
                         nextAssets=LocalAssetMutations.PlanChange(account,assets,plannedMaterialDebits,[],new(),
                             new($"material-entry:{started.RunId:N}",JsonSerializer.Serialize(new {definition.Id,matCost.MaterialItemId,matCost.MaterialCount,materialFreeFatigue}),"admitted"),next,debitTime:admissionTime);

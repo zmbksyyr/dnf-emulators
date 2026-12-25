@@ -293,7 +293,10 @@ public sealed partial class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,I
             if(independentDrops is not null)snapshot=WithIndependentDrops(snapshot,independentDrops);
             if(pvfRewards is not null)snapshot=WithPvfRewards(snapshot,pvfRewards);
             if(independentCards is not null)snapshot=WithIndependentCards(snapshot,independentCards);
-            if(secondary is not null)snapshot=WithSecondary(snapshot,secondary);
+            if(secondary is not null)
+            {
+                snapshot=WithSecondary(snapshot,secondary);
+            }
             if(monsterTemplates is not null)snapshot=WithMonsterTemplates(snapshot,monsterTemplates);
             if(luck is not null)snapshot=WithLuck(snapshot,luck);
             if(equipmentGen is not null)snapshot=WithEquipmentGeneration(snapshot,equipmentGen);
@@ -386,7 +389,7 @@ public sealed partial class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,I
                     }
         return snapshot with {Secondary=secondary,SecondaryPools=pools.ToImmutable(),
             Hash=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(snapshot.Hash+"\n"+
-                string.Join('\n',secondary.Sources.Select(source=>source.Hash)))))};
+                string.Join('\n',secondary.Sources.Select(source=>source.Hash))+"\n"+LocalClassicHellFinalReward.Policy)))};
     }
 
     private sealed record PreparedCandidatePool(ImmutableArray<LocalDungeonDropCandidate> Values);
@@ -427,7 +430,8 @@ public sealed partial class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,I
     public static LocalDungeonDropCandidate ParseEquipment(uint id,string script,string definitionHash,
         IReadOnlyList<LocalItemRequirementToken>? tokens=null)
     {
-        int grade=Scalar(script,"grade"),rarity=Scalar(script,"rarity"),weight=Scalar(script,"creation rate");
+        int grade=Scalar(script,"grade"),rarity=Scalar(script,"rarity"),
+            weight=Scalar(script,"creation rate");
         string type=LocalGameplayResourceText.Section(script,"equipment type").Trim();
         bool creature=Regex.IsMatch(type,@"^`\[(?:creature|artifact red|artifact blue|artifact green)\]`(?:\s|$)");
         int minimum=creature&&string.IsNullOrWhiteSpace(LocalGameplayResourceText.Section(script,"minimum level"))
@@ -919,6 +923,10 @@ public sealed partial class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,I
         =>LocalClient110GoldRewards.GoldRewards(run,LocalStormLaneRules.GoldRewards(run,RollCore(run,actor,monster,luck,firstMultiplier,arbitratorPity)));
     private ImmutableArray<LocalDungeonDropReward> RollCore(LocalDungeonState run,ushort actor,LocalDungeonMonster monster,LuckDraw? luck,uint firstMultiplier,bool arbitratorPity)
     {
+        if(run.Definition?.ClassicHellActive==true&&monster.HellPhase!=0)
+            return RollClassicHell(run,actor,monster);
+        if(run.Definition is {NativeInferno:true} inferno&&monster.Type==3)
+            return RollClassicHell(run,actor,monster);
         if(monster.WatcherIntruder)
         {
             if(run.Definition is not {Watcher:{} source,WatcherReward:{Intruder:{} intruder} plan}
