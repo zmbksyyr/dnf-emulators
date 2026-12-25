@@ -81,6 +81,7 @@ struct Store {
     favor: dnf_pvf::npc::favor::NpcFavorCatalog,
     npc_recipes: std::collections::BTreeSet<u32>,
     archive: dnf_pvf::Archive,
+    entry_consumables: BTreeSet<u32>,
     equipment: dnf_pvf::equipment::Catalog,
     equipment_rules: dnf_game::character::equipment::EquipmentRules,
     equipment_types: Arc<std::collections::BTreeMap<u32, bool>>,
@@ -196,6 +197,7 @@ impl Store {
         db.busy_timeout(Duration::from_secs(5))?;
         db.execute_batch("PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;
             CREATE TABLE IF NOT EXISTS schema_version(version INTEGER NOT NULL);
+            CREATE TABLE IF NOT EXISTS dnf_event_log(event_type INTEGER PRIMARY KEY CHECK(event_type BETWEEN 1 AND 65535 AND event_type<>9),parameter1 INTEGER NOT NULL DEFAULT -1 CHECK(parameter1 BETWEEN -1 AND 65535),parameter2 INTEGER NOT NULL DEFAULT 0 CHECK(parameter2 BETWEEN 0 AND 65535),start_time INTEGER NOT NULL DEFAULT 0 CHECK(start_time>=0),end_time INTEGER NOT NULL DEFAULT 0 CHECK(end_time>=0));
             INSERT INTO schema_version SELECT 2 WHERE NOT EXISTS(SELECT 1 FROM schema_version);
             CREATE TABLE IF NOT EXISTS accounts(account_id INTEGER PRIMARY KEY,account_name TEXT NOT NULL UNIQUE,password TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS game_options(account_id INTEGER PRIMARY KEY REFERENCES accounts(account_id) ON DELETE CASCADE,settings BLOB CHECK(length(settings)=84),keys BLOB CHECK(length(keys)=130));
@@ -280,6 +282,7 @@ impl Store {
             character_documents: Default::default(),
             favor: dnf_pvf::npc::favor::NpcFavorCatalog::load(&archive)?,
             npc_recipes: dnf_pvf::recipe::CompoundRecipe::npc_recipes(&archive)?,
+            entry_consumables: dnf_pvf::town::dungeon::DungeonScript::entry_consumables(&archive)?,
             equipment_rules: dnf_game::character::equipment::EquipmentRules::load(&archive)?,
             archive,
             equipment_types: Arc::new(

@@ -198,12 +198,13 @@ pub struct EventMonster {
 }
 
 impl EventMonster {
-    /// 8ACF69 和 8AD0A8 先各读一次双整数头，之后循环读取五整数行。
-    fn read(r: &mut Reader, end: &str) -> Result<Self> {
-        Ok(Self {
-            header: r.integers()?,
-            entries: r.rows(end)?,
-        })
+    /// 8ACF69/8AD0A8覆盖双整数头并追加五整数行；次数非零时原容器必须非空。
+    fn read(r: &mut Reader, end: &str, previous: Option<Self>) -> Result<Self> {
+        let header: [i32; 2] = r.integers()?;
+        let mut entries = previous.map_or_else(Vec::new, |old| old.entries);
+        entries.extend(r.rows::<5>(end)?);
+        ensure!(header[0] == 0 || !entries.is_empty(), "nonzero event attempts require entries");
+        Ok(Self { header, entries })
     }
 }
 
@@ -337,6 +338,22 @@ impl DungeonScript {
             })
     }
 
+    /// 从当前登记表收集普通选图会消耗的入场物品，任务道具仍由 STK 决定入库分栏。
+    pub fn entry_consumables(archive: &Archive) -> Result<std::collections::BTreeSet<u32>> {
+        let list = "dungeon/dungeon.lst";
+        let mut items = std::collections::BTreeSet::new();
+        for path in numbered_paths(&archive.read(list)?)?.values() {
+            let path = resolve(list, path)?;
+            let script = Self::parse(&archive.read(&path)?).with_context(|| path)?;
+            if let Some([id, count, 1]) = script.required_item
+                && id > 0 && count > 0 && script.normal_entry()
+            {
+                items.insert(id.try_into()?);
+            }
+        }
+        Ok(items)
+    }
+
     /// 地下城编号只通过 dungeon.lst 解析，不根据名称或路径推断。
     pub fn load(archive: &Archive, id: u32) -> Result<Self> {
         let list = "dungeon/dungeon.lst";
@@ -414,10 +431,10 @@ impl DungeonScript {
                 }
             }
             "[event monster]" => {
-                self.event_monster = Some(EventMonster::read(r, "[/event monster]")?)
+                self.event_monster = Some(EventMonster::read(r, "[/event monster]", self.event_monster.take())?)
             }
             "[event monster2]" => {
-                self.event_monster2 = Some(EventMonster::read(r, "[/event monster2]")?)
+                self.event_monster2 = Some(EventMonster::read(r, "[/event monster2]", self.event_monster2.take())?)
             }
             "[boss room entrance condition]" => {
                 self.boss_room_entrance_condition = Some(match r.string()?.as_str() {
