@@ -110,7 +110,7 @@ $id = '31570003-' + ([guid]::NewGuid().ToString().Substring(9))
 
 ## 网页 GM 控制台
 
-控制台设有两个入口。**GM 完整版** 调用已安装的成品组件，只编辑独立快照。确认写回前会对本服停服状态、原库变动与副本可加载性做检查。**GM 工具** 连接本服，使用现有会话命令和新增的原生存档操作。操作路径和保存区别见 [网页 GM 说明](../../Server/GmWeb/README.md)。
+控制台设有两个入口。**GM 完整版** 调用已安装的成品组件，只编辑独立快照。确认写回前会对本服停服状态、原库变动与副本可加载性做检查。**打开网页 GM** 连接本服，使用现有会话命令和新增的原生存档操作。操作路径和保存区别见 [网页 GM 说明](../../Server/GmWeb/README.md)。
 
 本服 GM 的装备、道具、全目录检索和分类浏览共用一套搜索规则。完整匹配排在最前，其次是连续匹配，最后是中文名称按字序匹配。输入“神兽装扮礼盒”可找到“神兽神器装扮1部位自选礼盒”（490709636）。只有两个及以上纯汉字可跳字匹配名称。编号、资源路径和含数字的关键词仍按连续文本检索。每一档内保留目录顺序，筛选后再分页。
 
@@ -130,7 +130,7 @@ $id = '31570003-' + ([guid]::NewGuid().ToString().Substring(9))
 
 网页充值使用 `POST /api/characters/{id}/cera` 的 `amount` 正整数字段及非空 `requestId` UUID，按增量记账，余额变化后重试仍传原增量和请求号。保留旧 `value` 目标余额接口，两种字段不能混用。修改等级使用 `/level` 的 `value` 目标等级。钱包、等级、经验、SP、TP、疲劳写入成功但回读未确认时返回 503，不把默认余额或等级当成结果；应先核对，重试沿用同一请求号。
 
-`dist/DNF控制台.exe` 启动服务器时附加 `--gm-web`，Host 会在 `127.0.0.1` 的随机回环端口提供网页 GM，并把本次地址写入 `Server/runtime/gm-web.json`；控制台“GM 工具”按钮读取该文件后打开默认浏览器。服务默认只接受回环地址，写请求还要求同源 `Origin` 与 `X-GM-Request: 1` 头。前端资产来源、MIT 署名和当前页面范围见 [GmWeb/README](../../Server/GmWeb/README.md)。
+`dist/DNF控制台.exe` 启动服务器时附加 `--gm-web`，Host 会在 `127.0.0.1` 的随机回环端口提供网页 GM，并把本次地址写入 `Server/runtime/gm-web.json`；控制台“打开网页 GM”按钮读取该文件后打开默认浏览器。服务默认只接受回环地址，写请求还要求同源 `Origin` 与 `X-GM-Request: 1` 头。前端资产来源、MIT 署名和当前页面范围见 [GmWeb/README](../../Server/GmWeb/README.md)。
 
 原有会话命令沿用本项目的 owner 和存储边界。角色、账号、进度、背包、邮件、任务和物品目录默认做只读查询；装备/物品发放走既有 GM 邮件通道，离线角色进入城镇后按待投递队列送达；GM 装备邮件可指定 0～31 级强化或增幅，武器还可指定 0～8 级锻造。选择异次元体力、精神、力量或智力后，等级用于增幅。GM 发放普通装备不受增幅书的最低等级和稀有度限制。服务端按 PVF 的属性基础值与稀有度系数计算增幅初始数值。离线排队和重试保留增幅选项；金币/点券上调复用既有组合钱包命令和永久收据，下调走新增的 `LocalGmWalletDecreaseCommand` 与 `gm-wallet-decrease:{operationId}` 永久收据，均不直接写玩家库。在线且城镇就绪的角色可接受任务（`//quest`）、无奖励完成（`//questclear2`）、放弃任务（`LocalQuestAbandonCommand`）、取消完成（`LocalGmQuestUncompleteCommand`，写入 `gm-quest-uncomplete:{operationId}` 收据），以及连前置完成/连后续取消。连锁完成会清理目标及其 Parent/Required 前置（含备选组全部条目），连锁取消会清理目标及通过 Required/Children 关系依赖它的后续任务；取消完成不回收已发奖励、材料、成长或账号事实。以上操作仍受 GM 账号授权、当前选择角色和城镇条件约束，网页请求只负责选择任务并把结果写回界面，客户端内任务列表更新可能需要重新进入角色后确认。等级和经验调整通过新增的 `LocalGmLevelGrantCommand`/`LocalGmExperienceGrantCommand` 进入当前 town owner，可上调也可下调。上调按 PVF 经验阈值重算等级、成长属性、SP/TP，并在等级变化时执行既有觉醒技能推进；下调等级保留已学技能与当前 SP/TP，把累计经验设为目标等级下限并重算成长属性；下调经验不得低于当前等级下限。成功写入 `gm-progression:{operationId}` 永久收据。可用 SP/TP 另通过 `LocalGmSetSpCommand`/`LocalGmSetTpCommand` 替换剩余点数，保留已学技能并分别写入 `gm-sp:{operationId}`/`gm-tp:{operationId}` 收据；输入范围由网页限制为 0～65535。会话命令的 TP 使用 S9A1 现有单一 `Progression.Tp` 余额语义，不另设成品服的独立加成字段。今日疲劳重置通过 `LocalGmResetFatigueCommand` 把当前疲劳恢复到角色上限、刷新疲劳日期并写入 `gm-fatigue:{operationId}` 收据。这些成长操作均以选中目标角色且在城镇就绪为前提。网页通过 `SkillStyles.Active` 确认启用的普通技能页。洗点时 `LocalGmResetSkillsCommand` 在会话队列内核对账号、GM 权限、角色、版本和普通城镇状态，再向技能模块提交一次对应页的 `LocalSkillResetCommand`。返还该页 SP/TP，保留另一页、页面选择与按键布局。角色或页数据已变化时请重新打开弹窗。
 

@@ -8,11 +8,13 @@
 
 日常存档在 `dist\Server\runtime\data\players.sqlite3`。本机免登录和账号登录都读写这一个游戏库。新版首次启动会在缺少该文件时读取旧库，已有成品服存档则直接使用。用 `dist\存档快照.cmd` 可以分别取出两边已提交的完整主文件。停服复制、认证和兼容范围见[存档使用说明](Docs/OfflineMaintenance.md#直接使用成品存档)。网页 GM 可以按 UID 查账号、按 CID 查角色。
 
-## 最近维护（2026-12-14 ~ 2026-12-16）
+## 最近维护
+
+- **三合一控制台 v4.0.0（2026-12-25）**：控制台、精简登录器、外网登录器合成一套源码，界面重做。单机、局域网、公网各一页，联机时直接制作发给玩家的登录器；旧的 `Login\` 目录已删除。用法见 [Console/README.md](Console/README.md)。
 
 - **控制台 v4 重构 + 一键编译成品**：根目录 [BUILD.bat](BUILD.bat) 直接生成成品目录 `dist\`（`DNF控制台.exe` + `Console\` + `Server\`），目标机器不用装 .NET。控制台改为原生 WinForms（左菜单右内容），服务端路径自动识别、客户端只需选文件夹；点“GM 工具”用默认浏览器打开网页 GM。旧控制台、旧 PUBLISH 发布流程、`Local-Run`/`Launcher-UI` 启动链已归档到 `100banben/_archive/S9A1-console-20261215`。
 - **控制台 v3.0 合并登录器**：控制台独立放在 [Console](Console/README.md)，启停服务端、本机单机 / 开服（局域网·外网）/ 连接服务器三种模式、账号注册登录、内嵌网页 GM、调试都在一个窗口；旧 `DnfConsole`、`DnfLogin`、`ClientTools/LauncherUI` 已归档到 `100banben/_archive/S9A1-launcher-20261215`。
-- **控制台 v2.5.0 内置精简启动器**：源码与 payload 位于 `Console/src/MiniLauncher/`（原 `DnfConsole/MiniLauncher/`）；启动游戏时控制台用隐藏 `--launcher` 模式拉起同一份 `DnfConsole.dll`，界面删除了“精简版启动器 DLL”路径设置，不再需要外部 `MiniLauncher.dll`。
+- **控制台 v2.5.0 内置精简启动器**：源码与 payload 位于 `Console/src/Shared/Launcher/`（原 `DnfConsole/MiniLauncher/`）；启动游戏时控制台用隐藏 `--launcher` 模式拉起同一份 `DnfConsole.dll`，界面删除了“精简版启动器 DLL”路径设置，不再需要外部 `MiniLauncher.dll`。
 - **去掉成品 Kernel DLL 依赖**：native-notify 以 11 个可执行块和 39 处代码改写内嵌；仓库不再附带 `DNF100CN.Launcher.Kernel.dll`；`ClientHost`、`ClientEnhancement`、`DnfCapture` 均不启动。
 - **合并上游 B 小队改动**：100 原生客户端对齐、原生 codec、协议/入口/资产修正，以及公共 `main` 的 `sk.dat`、`Client100Profile.json` 资源同步。
 - **验证**：控制台 v2.5.0 构建 0 警告 0 错误；本机集成启动日志显示 TCLS/回环安装成功、检测到 `10019` 连接、内置 native-notify 写入 `blocks=11 patches=39`、启动器退出码 0，DNF 进程未加载 Kernel DLL。
@@ -25,7 +27,7 @@
 
 - Windows x64。
 - .NET 10 SDK、Windows PowerShell 5.1；首次编译需要访问 NuGet。Git 可选：有 Git 仓库时构建身份记录提交/树哈希；没有 Git（或下载源码 ZIP）时按源码文件内容摘要生成构建身份，不影响编译和启动。
-- 匹配的完整客户端：当前固定为 WeGame DNF100 37.9.13。启动器校验 `DNF.exe`、`DNFBase.dll`、`TenProxy.dll`，固定哈希见[内置启动器说明](Console/src/MiniLauncher/README.md)。
+- 匹配的完整客户端：当前固定为 WeGame DNF100 37.9.13。启动器校验 `DNF.exe`、`DNFBase.dll`、`TenProxy.dll`，固定哈希见[内置启动器说明](Console/src/Shared/Launcher/README.md)。
 - `Script.pvf`：Git 不提供。放在 `Server/Data/Pvf/Script.pvf` 时 BUILD.bat 会带进成品；没有也行，成品控制台第一次启动服务端时会从客户端文件夹复制。本地 PVF 可以自行修改，但禁止重新加入 Git。
 
 ### 服务端配置
@@ -92,8 +94,8 @@
 
 控制台把精简启动器直接编入自身，源码与 payload 位于：
 
-- `Console/src/MiniLauncher/Program.cs`、`NativeNotify.cs`、`NativeNotifyPayload.cs`
-- `Console/src/MiniLauncher/native-notify-blocks.bin`（作为程序集嵌入资源）
+- `Console/src/Shared/Launcher/Program.cs`、`NativeNotify.cs`、`NativeNotifyPayload.cs`
+- `Console/src/Shared/Launcher/native-notify-blocks.bin`（作为程序集嵌入资源）
 
 启动器只做“能进游戏并正常切换城镇/区域”所需的最小改动：
 
@@ -103,7 +105,7 @@
 - 检测到 DNF 连接 `10019` 后安装内置 native-notify：分配 11 个可执行块（合计 57,344 字节），改写 39 处代码；主挂钩点为 `0x3A5EE2B → 0x155000000`。
 - 不启动成品 `ClientHost`、`ClientEnhancement`、`DnfCapture`，不加载或依赖 `DNF100CN.Launcher.Kernel.dll`。
 
-> 兼容性边界：native-notify 的 11 个块和 39 处改写，是在固定 WeGame 客户端上由成品 Kernel 实际写出的结果导出后内嵌的 payload，不是逐行重写的独立实现；客户端版本变化后必须重新导出并更新固定哈希。完整地址表、校验和、来源说明见[内置启动器说明](Console/src/MiniLauncher/README.md)。
+> 兼容性边界：native-notify 的 11 个块和 39 处改写，是在固定 WeGame 客户端上由成品 Kernel 实际写出的结果导出后内嵌的 payload，不是逐行重写的独立实现；客户端版本变化后必须重新导出并更新固定哈希。完整地址表、校验和、来源说明见[内置启动器说明](Console/src/Shared/Launcher/README.md)。
 
 ## 功能范围
 
@@ -173,8 +175,8 @@ GM 默认关闭。在 `Server/config/local.json` 的 `Gameplay` 对象中加入 
 | `Server/src`、`Server/tests` | 服务端五项目源码与测试 |
 | `Server/Data` | 频道脚本、`sk.dat`、资源解码配置及清单；`Script.pvf` 由本地补齐 |
 | `BUILD.bat` | 一键编译成品到 `dist\` |
-| `Console` | DNF 控制台源码（启停服务端、进游戏、账号、GM 入口） |
-| `Console/src/MiniLauncher` | 控制台内置的精简启动器源码、补丁表和 native-notify payload |
+| `Console` | 三合一控制台和玩家登录器源码（开服、进游戏、制作登录器、账号、自动更新） |
+| `Console/src/Shared/Launcher` | 控制台内置的精简启动器源码、补丁表和 native-notify payload |
 | `ClientTools` | 原 `DNF100Launcher`、资源兼容工具等源码 |
 | `Tool` | 编译、启停、抓包和发布工具 |
 | `Plugins/QuickTest100` | 客户端测试插件源码 |

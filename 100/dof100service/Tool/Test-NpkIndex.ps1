@@ -1,7 +1,7 @@
 ﻿[CmdletBinding()]
 param()
 $ErrorActionPreference = 'Stop'
-$source = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../Console/src/MiniLauncher/NpkIndexCache.cs')).Path
+$source = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../Console/src/Shared/Launcher/NpkIndexCache.cs')).Path
 $temp = [IO.Path]::GetFullPath([IO.Path]::GetTempPath())
 $name = 'S9A1-NpkIndex-' + [Guid]::NewGuid().ToString('N')
 $work = Join-Path $temp $name

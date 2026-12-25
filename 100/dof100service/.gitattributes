@@ -9,3 +9,6 @@ Server/Data/channel_info.etc -text -diff -merge -filter
 Server/Data/Pvf/Script.pvf -text -diff -merge -filter
 Server/Data/Pvf/sk.dat -text -diff -merge -filter
 Server/Data/Pvf/Client100Profile.json -text -diff -merge -filter
+
+# Launcher patch data is checked by SHA-256.
+Console/src/Shared/Launcher/native-notify-blocks.bin -text

@@ -1,0 +1,11 @@
+<Project>
+  <!-- 控制台（net10）和玩家登录器（net48，Win7 可用）共用的源码：游戏启动、频道转发、更新、诊断包、界面绘制 -->
+  <ItemGroup>
+    <Compile Include="$(MSBuildThisFileDirectory)Launcher\*.cs" Link="Shared\Launcher\%(Filename)%(Extension)" />
+    <Compile Include="$(MSBuildThisFileDirectory)Support\*.cs" Link="Shared\Support\%(Filename)%(Extension)" />
+    <Compile Include="$(MSBuildThisFileDirectory)Ui\*.cs" Link="Shared\Ui\%(Filename)%(Extension)" />
+    <EmbeddedResource Include="$(MSBuildThisFileDirectory)Launcher\native-notify-blocks.bin" LogicalName="MiniLauncher.NativeNotify.Blocks.bin" />
+    <AssemblyMetadata Include="UpdateBaseUrl" Value="$(UpdateBaseUrl)" />
+    <AssemblyMetadata Include="UpdatePublicKey" Value="$(UpdatePublicKey)" />
+  </ItemGroup>
+</Project>

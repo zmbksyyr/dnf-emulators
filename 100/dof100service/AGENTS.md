@@ -5,7 +5,7 @@
 - 服务端源码：`Server/src/`；测试：`Server/tests/`
 - 测试插件：`Plugins/QuickTest100/`
 - 客户端工具：`ClientTools/`；启动器：`ClientTools/Launcher/`
-- 控制台：`Console/`；脚本入口：`Tool/Commands/`
+- 控制台和玩家登录器：`Console/`（共用一套源码，不要另起登录器目录）；脚本入口：`Tool/Commands/`
 - 构建输出：`Server/artifacts/`；成品：`dist/`
 - 使用与配置说明：`README.md`、`Docs/Setup.md`、`开始使用.md`
 - 模块与协议事实：`Docs/Modules/`、`Docs/Protocols/`
@@ -29,7 +29,7 @@ git push -u upstream main
 - `Server/Data/Pvf/Script.pvf`、游戏客户端、玩家存档/数据库、原始抓包、`Work/`、本机配置、构建输出不提交；不要用 `git add -f` 绕过 `.gitignore`。
 - 本项目的本地测试数据库可直接修改和验证。用户明确要求不做备份，部署时也不要额外复制存档或旧程序。
 - 直接启动成品服务端时，同步更新 `dist/Console/server-mode.json` 的 `Pid` 和实际 `AccountMode`（本机 local 为 false），避免控制台误报模式不符。
-- 账号、令牌和本机路径不要写进仓库。
+- 账号、令牌和本机路径不要写进仓库。更新服务器地址、验签公钥、签名私钥和网盘凭据也不进仓库，只放本机的 `Console/update.local.props` 或仓库外。
 
 ## 效率红线（用户明确要求）
 
