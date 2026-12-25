@@ -4770,9 +4770,11 @@ public static class Client110ItemsAndGrowthTests
         Check.True(baseFame > 0, "Baseline worn main weapon + aura + pet must grant positive fame");
         Check.Equal(baseFame, withCosmeticsFame);
 
-        // 单独验证：仅放幻化光环(11) + 幻化宠物(33) + 副手光剑(24) 时，总名望严格为 0
+        // 单独验证：仅放幻化光环(11) + 幻化宠物(33) + 副手光剑(24) 时，增量名望严格为 0（仅含 110 级默认冒险团勋章基础名望）
+        var (accEmpty, assetsEmpty) = BuildTownSessionState(owner, [], []);
+        uint emptyFame = fameCatalog.ComputeFame(accEmpty, accEmpty.Selected!, assetsEmpty);
         var (accOnlyCosmetics, assetsOnlyCosmetics) = BuildTownSessionState(owner, [offhandWeapon], [auraSkin, petSkin]);
-        Check.Equal(0u, fameCatalog.ComputeFame(accOnlyCosmetics, accOnlyCosmetics.Selected!, assetsOnlyCosmetics));
+        Check.Equal(emptyFame, fameCatalog.ComputeFame(accOnlyCosmetics, accOnlyCosmetics.Selected!, assetsOnlyCosmetics));
 
         // 若本机存在真实 110CN PVF，核验武器装扮按 PVF 原生表计算 (普通 72 / 稀有克隆 166)，且幻化栏仍为 0
         const string pvfPath = @"C:\Games\110CN\110CN\Script.pvf";
@@ -4781,6 +4783,7 @@ public static class Client110ItemsAndGrowthTests
         {
             using var pvf = new PvfResourceProvider(pvfPath, profilePath, budgetPolicy: ResourceBudgetPolicy.Client110);
             var realFame = new Client110FameCatalog(pvf, Client110GrowthCatalog.Default);
+            uint realEmptyFame = realFame.ComputeFame(accEmpty, accEmpty.Selected!, assetsEmpty);
             var normalWeaponAvatar = MakeSpecialAvatar(10, 10, 412600201u); // [fame table] `weapon avatar` 1 => 72
             var rareCloneWeaponAvatar = MakeSpecialAvatar(10, 10, 412600251u); // [fame table] `weapon avatar` 3 => 166
             var untaggedWeaponAvatar = MakeSpecialAvatar(10, 10, 999999991u); // 不在 PVF 中的纯外观武器装扮 => 0（不走 fallback）
@@ -4789,9 +4792,9 @@ public static class Client110ItemsAndGrowthTests
             var (accWa3, assetsWa3) = BuildTownSessionState(owner, [], [rareCloneWeaponAvatar, auraSkin, petSkin]);
             var (accWaNone, assetsWaNone) = BuildTownSessionState(owner, [], [untaggedWeaponAvatar, auraSkin, petSkin]);
 
-            Check.Equal(72u, realFame.ComputeFame(accWa1, accWa1.Selected!, assetsWa1));
-            Check.Equal(166u, realFame.ComputeFame(accWa3, accWa3.Selected!, assetsWa3));
-            Check.Equal(0u, realFame.ComputeFame(accWaNone, accWaNone.Selected!, assetsWaNone));
+            Check.Equal(realEmptyFame + 72u, realFame.ComputeFame(accWa1, accWa1.Selected!, assetsWa1));
+            Check.Equal(realEmptyFame + 166u, realFame.ComputeFame(accWa3, accWa3.Selected!, assetsWa3));
+            Check.Equal(realEmptyFame, realFame.ComputeFame(accWaNone, accWaNone.Selected!, assetsWaNone));
         }
 
         return Task.CompletedTask;

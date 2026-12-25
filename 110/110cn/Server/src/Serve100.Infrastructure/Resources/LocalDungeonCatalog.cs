@@ -43,6 +43,7 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
         public LocalDungeonDefinition? GaeBolgF4Phase4 {get;init;}
         public ImmutableArray<LocalDungeonDefinition> ArbitratorVariants {get;init;}=[];
         public ImmutableDictionary<int,ImmutableDictionary<uint,Client110NormalDungeon>> Client110NormalDungeons {get;init;}=ImmutableDictionary<int,ImmutableDictionary<uint,Client110NormalDungeon>>.Empty;
+        public ImmutableDictionary<int,ImmutableArray<LocalDungeonDefinition>> WeeklyDungeons {get;init;}=ImmutableDictionary<int,ImmutableArray<LocalDungeonDefinition>>.Empty;
     }
     private sealed record PreparedRuby([property:JsonConverter(typeof(RubyDefinitionsConverter))] ImmutableArray<LocalDungeonDefinition> Values);
     private sealed class RubyDefinitionsConverter : JsonConverter<ImmutableArray<LocalDungeonDefinition>>
@@ -115,17 +116,23 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
             .Concat(snapshot.NightmareCloister.Values)
             .Concat(snapshot.ArbitratorVariants.Skip(1))
             .Concat(snapshot.Client110NormalDungeons.Values.SelectMany(map=>map.Values).DistinctBy(d=>d.Default.Id)
-                .SelectMany(d=>d.Mazes.OrderBy(row=>row.Key).Select(row=>row.Value))).Concat(guildDefs).ToImmutableArray();
+                .SelectMany(d=>d.Mazes.OrderBy(row=>row.Key).Select(row=>row.Value)))
+            .Concat(snapshot.WeeklyDungeons.Values.SelectMany(rows=>rows)).Concat(guildDefs).ToImmutableArray();
     }
     public ImmutableArray<LocalDungeonResourceIssue> UnavailableMainlineMazes=>Current().Mainline?.Issues??[];
     public ImmutableArray<LocalDungeonQuestOnlyMaze> QuestOnlyMainlineMazes=>Current().Mainline?.QuestOnlyMazes??[];
     public ImmutableArray<uint> Available(int gate,byte level)=>gate==TrainingGate
         ?Current().Training.Values.Where(d=>level>=d.MinimumLevel).OrderBy(d=>d.Id).Select(d=>d.Id).ToImmutableArray()
+        :gate==Client110WeeklyDungeonGate
+        ?(Current().WeeklyDungeons.ContainsKey(gate)&&level>=Client110WeeklyMinimumLevel?[Client110WeeklyDungeonId]:Array.Empty<uint>()).ToImmutableArray()
         :gate==2
         ?Current().Gran.Values.Select(rows=>rows.Single(d=>d.QuestConnections.IsEmpty)).Where(d=>level>=d.MinimumLevel)
             .OrderBy(d=>d.Id).Select(d=>d.Id).ToImmutableArray():[];
     public LocalDungeonDefinition? Get(int gate,uint id,byte level)=>gate==TrainingGate
         ?Current().Training.TryGetValue(id,out var training)&&level>=training.MinimumLevel?training:null
+        :gate==Client110WeeklyDungeonGate
+        ?(id==Client110WeeklyDungeonId&&level>=Client110WeeklyMinimumLevel
+            &&Current().WeeklyDungeons.TryGetValue(gate,out var weekly)&&weekly.Length>0?weekly[0]:null)
         :gate==2
         &&Current().Gran.TryGetValue(id,out var rows)&&rows.Single(d=>d.QuestConnections.IsEmpty) is {} value&&level>=value.MinimumLevel?value:null;
     private bool IsClient110=>resources?.BudgetPolicy.IsClient110==true;
@@ -145,6 +152,8 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
         if(gate==NightmareCloisterGate&&snapshot.NightmareCloister.TryGetValue(id,out var nmcDef))return nmcDef.MinimumLevel;
         if(snapshot.Client110NormalDungeons.TryGetValue(gate,out var normal110Gate)&&normal110Gate.TryGetValue(id,out var normal110Def))
             return character.Gameplay.Initialized?normal110Def.Default.MinimumLevel:null;
+        if(gate==Client110WeeklyDungeonGate&&id==Client110WeeklyDungeonId)
+            return character.Gameplay.Initialized&&snapshot.WeeklyDungeons.ContainsKey(gate)?Client110WeeklyMinimumLevel:(byte?)null;
         if(gate==16&&snapshot.DailyTournament.FirstOrDefault(row=>row.Dungeon.Id==id) is {} dailyTour)
             return DailyTournamentAllowed(dailyTour,character)?dailyTour.Dungeon.MinimumLevel:null;
         if(gate==185 && snapshot.PassOrdinary.TryGetValue(id,out var pass))
@@ -188,6 +197,9 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
             ids.AddRange(snapshot.NightmareCloister.Values.Where(d=>character.Level>=d.MinimumLevel).Select(d=>d.Id));
         if(snapshot.Client110NormalDungeons.TryGetValue(gate,out var normal110Available)&&character.Gameplay.Initialized)
             ids.AddRange(normal110Available.Values.Select(d=>d.Default).Where(d=>character.Level>=d.MinimumLevel).Select(d=>d.Id));
+        if(gate==Client110WeeklyDungeonGate&&character.Gameplay.Initialized
+            &&character.Level>=Client110WeeklyMinimumLevel&&snapshot.WeeklyDungeons.ContainsKey(gate))
+            ids.Add(Client110WeeklyDungeonId);
         return ids.Distinct().Order().ToImmutableArray();
     }
     public LocalDungeonDefinition? GetForCharacter(int gate,uint id,LocalCharacter character,uint questHint,ImmutableArray<ushort> eligibleQuests)
@@ -237,6 +249,14 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
             if(challengeStage!=0||!character.Gameplay.Initialized||character.Level<normal110Dungeon.Default.MinimumLevel)
                 return null;
             return normal110Dungeon.Select(difficulty,seed);
+        }
+        if(gate==Client110WeeklyDungeonGate&&id==Client110WeeklyDungeonId)
+        {
+            if(!character.Gameplay.Initialized||character.Level<Client110WeeklyMinimumLevel
+                ||!Current().WeeklyDungeons.TryGetValue(gate,out var weekly)||weekly.IsDefaultOrEmpty)
+                return null;
+            var chosen=weekly[(int)(challengeStage<weekly.Length?challengeStage:0)];
+            return chosen with { Difficulty=difficulty, ChallengeStage=challengeStage };
         }
         if(id==LocalOperationHopeLayout.Dungeon)
         {
@@ -569,6 +589,8 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
                 :(ImmutableDictionary<int,ImmutableDictionary<uint,LocalDungeonDefinition>>.Empty,(LocalDungeonDefinition?)null,ImmutableArray<LocalDungeonDefinition>.Empty);
             var client110NormalDungeons=isClient110?PrepareClient110NormalDungeons(dungeons,maps,monsters,farmingAics,objectTypes,scriptBudget)
                 :ImmutableDictionary<int,ImmutableDictionary<uint,Client110NormalDungeon>>.Empty;
+            var weeklyDungeons=isClient110?PrepareClient110WeeklyDungeons(dungeons,maps,monsters,objectTypes,scriptBudget)
+                :ImmutableDictionary<int,ImmutableArray<LocalDungeonDefinition>>.Empty;
             var nightmareCloister=isClient110?PrepareNightmareCloister(dungeons,maps,monsters,objectTypes,scriptBudget)
                 :ImmutableDictionary<uint,LocalDungeonDefinition>.Empty;
             HashSet<uint> legacy;
@@ -619,7 +641,7 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
             farming=farming.Select(row=>row with {Dungeon=cinematics.Bind(row.Dungeon)}).ToImmutableArray();
             foreach(uint id in training.Keys.ToArray())training[id]=cinematics.Bind(training[id]);
             _snapshot=new(result.ToImmutable(),sky){PassOrdinary=ordinary.ToImmutable(),Mainline=mainline,Advancement=advancement,DailyTournament=dailyTournament,Farming=farming,
-                Training=training.ToImmutable(),Wisdom=wisdom,Client110WisdomGate=client110WisdomGate,StormLane=storm,OperationHope=hope,Ruby=ruby,Abaddon=abaddon,Watcher=watcher.Normal,WatcherStory=watcher.Story,BakalRaid=bakalRaid,LegionPreBakal=legionPreBakal,AdvancedDungeons=advancedDungeons,NightmareCloister=nightmareCloister,GaeBolgF4Phase4=gaeBolgF4Phase4,ArbitratorVariants=arbitratorVariants,Client110NormalDungeons=client110NormalDungeons};return _snapshot;
+                Training=training.ToImmutable(),Wisdom=wisdom,Client110WisdomGate=client110WisdomGate,StormLane=storm,OperationHope=hope,Ruby=ruby,Abaddon=abaddon,Watcher=watcher.Normal,WatcherStory=watcher.Story,BakalRaid=bakalRaid,LegionPreBakal=legionPreBakal,AdvancedDungeons=advancedDungeons,NightmareCloister=nightmareCloister,GaeBolgF4Phase4=gaeBolgF4Phase4,ArbitratorVariants=arbitratorVariants,Client110NormalDungeons=client110NormalDungeons,WeeklyDungeons=weeklyDungeons};return _snapshot;
         }
     }
     internal static ImmutableArray<SelectorRow> ParseSkySelector(string text)=>ParseSkySelector(text,false);
