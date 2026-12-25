@@ -12,17 +12,19 @@
 
 ## 推送到 Gitee
 
-Gitee 仓库：<https://gitee.com/nnlt/dof100service.git>，本仓库远程名为 `upstream`，主分支为 `main`。
+Gitee 仓库：<https://gitee.com/nnlt/dof100service.git>，主分支 `main` 受保护，直接推送会被拒绝。每项任务从最新 `main` 建分支，推送分支后发起合并请求（PR）。
 
 ```powershell
 git status --short
-git remote -v
-git fetch upstream
-git log --oneline --left-right main...upstream/main
-git push -u upstream main
+git fetch gitee --prune
+git switch -c agent/<任务名> gitee/main
+git push -u gitee agent/<任务名>
 ```
 
-不要 `--force` 推送。被拒绝时先 `fetch` 并查看 `main...upstream/main` 的差异；有分叉先处理，不要覆盖远端历史。
+- 远程名以 `git remote -v` 为准，上面按 `gitee` 书写。
+- 直接改最终路径下的文件，不用临时目录中转。`main` 前进后先合入再推送。
+- PR 写明改了什么、跑过哪些验证、哪些没验证。无冲突不等于审核通过；作者不自行点审查通过或测试通过，不强制合并。
+- 不要 `--force` 推送。被拒绝时先 `fetch` 并查看与 `gitee/main` 的差异；有分叉先处理，不要覆盖远端历史。
 
 ## 注意事项
 
