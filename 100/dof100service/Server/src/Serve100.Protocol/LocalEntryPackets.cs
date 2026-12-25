@@ -48,6 +48,8 @@ public sealed record LocalCharacterView(ushort Id, string Name, byte Job, byte L
 {
     public IReadOnlyList<LocalEquipmentView> Worn { get; init; } = [];
     public uint WeaponSkin {get;init;}
+    public uint GuildId {get;init;}
+    public uint SmallGroupId {get;init;}
     public LocalCreatureView? Pet { get; init; }
     public LocalCreatureView? PetSkin { get; init; }
     public LocalNameTagView? NameTag { get; init; }
@@ -523,6 +525,9 @@ public static class LocalEntryPackets
         NativeAppearance(writer,character,true);
         // 变身形态偏移从最后一行结束处计算，与外观数量及染色长度无关。
         var tail=(byte[])NativeMode0Tail.Clone();
+        // 外观行结束后，客户端把这两个 U32 分别写入角色 +0x3F0 / +0x3F8。小组列表不会写回本人。
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(tail.AsSpan(25,4),character.GuildId);
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(tail.AsSpan(29,4),character.SmallGroupId);
         // 3060 121438: the locked style is FF at +108, six bytes after the
         // +102 return-user flag (90CN subtype0: U16/U8/U16 channel fields).
         // The selected page follows the saved entitlement even with a pet name.

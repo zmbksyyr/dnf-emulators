@@ -356,7 +356,8 @@ public static class Program
                 nativePartyNotices:gameplay.LocalAccountEnabled&&gameplay.NativePartyNotices,nativeChannelInformation:gameplay.LocalAccountEnabled,
                 petNames:gameplay.LocalAccountEnabled?sp.GetRequiredService<LocalPetNameCatalog>():null,
                 proficiency:gameplay.LocalAccountEnabled?sp.GetRequiredService<LocalProgressionCatalog>():null,
-                nativeTownProfile140:gameplay.NativeTownProfile140,relayDirectory:sp.GetService<LocalPartyWorld>()?.RelayDirectory));
+                nativeTownProfile140:gameplay.NativeTownProfile140,relayDirectory:sp.GetService<LocalPartyWorld>()?.RelayDirectory)
+                {Guilds=sp.GetService<LocalGuildService>()});
             builder.Services.AddSingleton<IHostedService>(sp=>new FoundationService(sp.GetRequiredService<TcpServer>(),sp.GetRequiredService<IStateStore>(),
                 sp.GetRequiredService<IResourceProvider>(),sp.GetRequiredService<IHostApplicationLifetime>(),sp.GetRequiredService<ILogger<FoundationService>>(),probe,stop,
                 testModules.CounterEnabled ? sp.GetRequiredService<ICounterStore>() : null,

@@ -73,6 +73,11 @@ public sealed class LocalGuild
             foreach(var member in Members)member.PromotionPending=true;
     }
     public LocalGuildBenefitEntry? CrystalCraft=>CommonBenefits.FirstOrDefault(e=>LocalGuildHallRules.IsCrystalCraft(e.BenefitId));
+    public byte ActiveTrainerLevel(long now)
+    {
+        var trainer=Facility(LocalGuildHallRules.TrainerNpcId);
+        return trainer.ContractEndsAt>now?trainer.Level:(byte)0;
+    }
     public void CompleteCrystalCraft(LocalGuildBenefitEntry craft)
     {
         CommonBenefits.Remove(craft);
@@ -545,7 +550,8 @@ public sealed class LocalGuildRegistry
         if(!LocalGuildHallRules.BenefitSpecs.TryGetValue(benefitId,out var found)||LocalGuildHallRules.IsCraftBenefit(found))
             return LocalGuildError.InvalidBenefit;
         if(requestedNpcId!=0&&requestedNpcId!=found.NpcId)return LocalGuildError.InvalidBenefit;
-        if(guild.Facility(found.NpcId).Level<found.RequiredNpcLevel)return LocalGuildError.InvalidBenefit;
+        byte level=found.NpcId==LocalGuildHallRules.TrainerNpcId?guild.ActiveTrainerLevel(now):guild.Facility(found.NpcId).Level;
+        if(level<found.RequiredNpcLevel)return LocalGuildError.InvalidBenefit;
         spec=found;
         if(LocalGuildHallRules.IsTrainerBenefit(benefitId))
         {
@@ -578,12 +584,14 @@ public sealed class LocalGuildRegistry
     public LocalGuildError SaveTrainerSlots(ushort actor,IReadOnlyList<uint> activeIds,long now,out LocalGuild? guild,out LocalGuildMember? member)
     {
         guild=Of(actor);member=guild?.Member(actor);
-        if(member is null)return LocalGuildError.InvalidHallAction;
+        if(guild is null||member is null)return LocalGuildError.InvalidHallAction;
+        byte level=guild.ActiveTrainerLevel(now);
+        if(level==0)return LocalGuildError.InvalidHallAction;
         var active=new HashSet<uint>();
         foreach(uint id in activeIds)
         {
             if(id==0)continue;
-            if(!LocalGuildHallRules.IsTrainerBenefit(id))return LocalGuildError.InvalidHallAction;
+            if(!LocalGuildHallRules.IsTrainerBenefit(id)||LocalGuildHallRules.BenefitSpecs[id].RequiredNpcLevel>level)return LocalGuildError.InvalidHallAction;
             if(member.TrainerBuffStates[(int)(id-5001)]is not (2 or 3))return LocalGuildError.InvalidHallAction;
             active.Add(id);
         }

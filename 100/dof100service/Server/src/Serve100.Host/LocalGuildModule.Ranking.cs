@@ -26,9 +26,12 @@ public sealed partial class LocalGuildService
         return P.GuildRanking(guild.Id,current,last,guild.Ranking.PreviousRank);
     }
 
-    internal Task<object> GmEditRankingAsync(uint guildId,uint?[] current,uint[] last,uint previousRank,CancellationToken token)
+    internal Task<object> GmEditRankingAsync(uint guildId,uint?[] current,uint[] last,uint previousRank,CancellationToken token,LocalGuildRanking? expected=null)
         =>GmChangeAsync(guildId,guild=>
         {
+            if(expected!=null&&(expected.Month!=guild.Ranking.Month||expected.PreviousRank!=guild.Ranking.PreviousRank
+                ||!expected.Current.SequenceEqual(guild.Ranking.Current)||!expected.Last.SequenceEqual(guild.Ranking.Last)))
+                throw new InvalidDataException("gm_guild_hall_changed");
             guild.Ranking.Current=current;guild.Ranking.Last=last;guild.Ranking.PreviousRank=previousRank;
             return 0;
         },token);
@@ -39,7 +42,7 @@ public sealed partial class LocalGuildService
         var (current,last)=RankingOf(guild);
         return new
         {
-            currentRank=current.Rank,currentTotal=current.Total,lastRank=last.Rank,lastTotal=last.Total,previousRank=guild.Ranking.PreviousRank,
+            month=guild.Ranking.Month,currentRank=current.Rank,currentTotal=current.Total,lastRank=last.Rank,lastTotal=last.Total,previousRank=guild.Ranking.PreviousRank,
             items=ScoreNames.Select((name,i)=>new {name,maximum=LocalGuildRankingRules.Maximum[i],
                 actual=LocalGuildRankingRules.Actual(guild,(LocalGuildScore)i,now),current=guild.Ranking.Current[i],last=guild.Ranking.Last[i]}).ToArray()
         };

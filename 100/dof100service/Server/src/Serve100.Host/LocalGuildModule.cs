@@ -21,11 +21,15 @@ public sealed partial class LocalGuildService
     private readonly ILogger _log;
     private readonly SemaphoreSlim _gate=new(1,1);
     // 同一份已保存会籍供聊天和场景投影使用，持有世界锁时无需再进公会锁。
-    private sealed record Membership(uint Id,string Name,ImmutableHashSet<ushort> Members);
+    private sealed record Membership(uint Id,string Name,ImmutableHashSet<ushort> Members,ImmutableDictionary<ushort,uint> Groups);
     private volatile ImmutableDictionary<ushort,Membership> _membersOf=ImmutableDictionary<ushort,Membership>.Empty;
     private volatile ImmutableHashSet<ushort> _officers=ImmutableHashSet<ushort>.Empty;
     public bool IsOfficer(ushort character)=>_officers.Contains(character);
     public bool IsMember(ushort character)=>_membersOf.ContainsKey(character);
+    internal byte[]? GuildLabelOf(ushort actor)=>_membersOf.TryGetValue(actor,out var guild)?P.ActorGuild(actor,guild.Id,guild.Name):null;
+    internal LocalCharacterView WithMembership(LocalCharacterView view)=>_membersOf.TryGetValue(view.Id,out var guild)
+        ?view with {GuildId=guild.Id,SmallGroupId=guild.Groups.GetValueOrDefault(view.Id)}
+        :view with {GuildId=0,SmallGroupId=0};
     private readonly TimeProvider _clock;
     // 在 _gate 内访问。角色切换（含重选同一角色）后丢弃整个窗口状态。
     private readonly ConditionalWeakTable<GameSession,Selection> _selections=new();
@@ -74,7 +78,7 @@ public sealed partial class LocalGuildService
         {
             world.GuildMembersOf=actor=>_membersOf.TryGetValue(actor,out var guild)?guild.Members:[];
             world.SmallGroupMembersOf=actor=>_smallGroupOf.TryGetValue(actor,out var group)?group:[];
-            world.GuildLabelOf=actor=>_membersOf.TryGetValue(actor,out var guild)?P.ActorGuild(actor,guild.Id,guild.Name):null;
+            world.GuildLabelOf=GuildLabelOf;
             world.GuildPresenceChanged+=OnPresenceAsync;
         }
     }
@@ -86,7 +90,9 @@ public sealed partial class LocalGuildService
         foreach(var guild in _registry.Guilds)
         {
             var ids=guild.Members.Select(m=>m.Id).ToImmutableHashSet();
-            var membership=new Membership(guild.Id,guild.Name,ids);
+            var groups=guild.SmallGroups.SelectMany(g=>g.Members.Select(id=>(Actor:id,Group:g.Id)))
+                .ToImmutableDictionary(x=>x.Actor,x=>x.Group);
+            var membership=new Membership(guild.Id,guild.Name,ids,groups);
             foreach(var id in ids)builder[id]=membership;
         }
         _membersOf=builder.ToImmutable();
@@ -653,9 +659,10 @@ public sealed partial class LocalGuildService
         if(r.Value==3)
         {
             LocalGuild? guild;LocalGuildMember? member;LocalGuildBenefitSpec? spec;LocalGuildBenefitEntry? entry;
-            LocalGuildError error=_registry.PurchaseBenefit(self.Id,r.NpcId,r.Arg0,Now,false,out guild,out member,out spec,out entry);
+            long purchaseTime=Now;
+            LocalGuildError error=_registry.PurchaseBenefit(self.Id,r.NpcId,r.Arg0,purchaseTime,false,out guild,out member,out spec,out entry);
             if(error==LocalGuildError.None)error=await PayAsync(context,spec!,token)
-                ?_registry.PurchaseBenefit(self.Id,r.NpcId,r.Arg0,Now,true,out guild,out member,out spec,out entry):LocalGuildError.InsufficientBenefitFunds;
+                ?_registry.PurchaseBenefit(self.Id,r.NpcId,r.Arg0,purchaseTime,true,out guild,out member,out spec,out entry):LocalGuildError.InsufficientBenefitFunds;
             if(error!=LocalGuildError.None||guild is null||member is null||spec is null)
             {
                 await Ack(context,packet,P.HallAction(3,(uint)error),token);
@@ -664,7 +671,7 @@ public sealed partial class LocalGuildService
             Commit();
             await Ack(context,packet,P.HallAction(3),token);
             if(LocalGuildHallRules.IsTrainerBenefit(spec.BenefitId))
-                await Notice(context,P.TrainerBuffNoticeOpcode,P.TrainerBuffInfo(member.TrainerBuffStates),token);
+                await Notice(context,P.TrainerBuffNoticeOpcode,HallTrainerBuffs(guild,member),token);
             else
             {
                 var row=new P.BenefitRow(entry!.BenefitId,entry.CountOrValue,entry.ExpireAt);
@@ -709,7 +716,7 @@ public sealed partial class LocalGuildService
             }
             Commit();
             await Ack(context,packet,P.HallAction(6),token);
-            await Notice(context,P.TrainerBuffNoticeOpcode,P.TrainerBuffInfo(member.TrainerBuffStates),token);
+            await Notice(context,P.TrainerBuffNoticeOpcode,HallTrainerBuffs(guild,member),token);
             return "hall trainer slots saved";
         }
         LocalGuild? actionGuild=null;LocalGuildFacility? changed=null;
@@ -854,6 +861,20 @@ public sealed partial class LocalGuildService
     private static P.BenefitRow BenefitRow(LocalGuildBenefitEntry e)=>new(e.BenefitId,e.CountOrValue,e.ExpireAt);
     private static byte[] HallBenefits(LocalGuild guild,LocalGuildMember? member)
         =>P.BenefitInfoAll(guild.CommonBenefits.Select(BenefitRow).ToArray(),member?.Benefits.Select(BenefitRow).ToArray()??[]);
+    // N1822：锁定/可买按当前契约和教官等级计算，不能把可买写进个人存档。
+    private byte[] HallTrainerBuffs(LocalGuild guild,LocalGuildMember? member)
+    {
+        byte level=guild.ActiveTrainerLevel(Now);
+        if(level==0||member is null)return P.EmptyTrainerBuffInfo();
+        Span<byte> slots=stackalloc byte[LocalGuildHallRules.TrainerBuffSlots];
+        for(int i=0;i<slots.Length;i++)
+        {
+            byte saved=member.TrainerBuffStates[i];
+            var spec=LocalGuildHallRules.BenefitSpecs[5001u+(uint)i];
+            slots[i]=spec.RequiredNpcLevel>level?(byte)0:saved is 2 or 3?saved:(byte)1;
+        }
+        return P.TrainerBuffInfo(slots);
+    }
     private static P.ApplicantRow[] Applicants(LocalGuild guild)
         =>guild.Applications.Select(a=>new P.ApplicantRow(a.Id,a.Name,a.Job,a.Grow,a.Level,a.Message)).ToArray();
     private static byte[] CargoSnapshot(LocalGuild guild)
@@ -920,7 +941,7 @@ public sealed partial class LocalGuildService
             P.Grade(member?.Grade??100),PendingState(actor),
             guild is null?null:P.NpcInfoAll(HallRows(guild)),
             guild is null?null:HallBenefits(guild,member),
-            guild is null?null:P.TrainerBuffInfo(member?.TrainerBuffStates??new byte[16]));
+            guild is null?null:HallTrainerBuffs(guild,member));
     }
     private delegate ValueTask Sender(byte cls,ushort opcode,byte[] body,CancellationToken token);
     private static Sender ToContext(RouteContext context)

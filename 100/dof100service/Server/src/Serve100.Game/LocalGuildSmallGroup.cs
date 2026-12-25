@@ -90,9 +90,14 @@ public static class LocalGuildSmallGroupRules
         group.Members.Add(character);
         return LocalSmallGroupError.None;
     }
-    /// <summary>退出；组长要先委任别人或解散小组。</summary>
+    /// <summary>最后一人退出时解散小组；还有组员时，组长须先委任别人或主动解散。</summary>
     public static LocalSmallGroupError Leave(LocalGuild guild,ushort actor,uint id)
-        =>Of(guild,actor) is {} group&&group.Id==id&&group.Leader!=actor&&group.Members.Remove(actor)?LocalSmallGroupError.None:LocalSmallGroupError.Rejected;
+    {
+        if(Of(guild,actor) is not {} group||group.Id!=id)return LocalSmallGroupError.Rejected;
+        if(group.Leader==actor)return group.Members.Count==1?Disband(guild,actor,id):LocalSmallGroupError.Rejected;
+        group.Members.Remove(actor);
+        return LocalSmallGroupError.None;
+    }
     public static LocalSmallGroupError Kick(LocalGuild guild,ushort actor,uint id,ushort target)
         =>Managed(guild,id,actor) is {} group&&group.Leader!=target&&group.Members.Remove(target)?LocalSmallGroupError.None:LocalSmallGroupError.Rejected;
 

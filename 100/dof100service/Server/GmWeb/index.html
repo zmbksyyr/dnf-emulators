@@ -1,5 +1,5 @@
 <!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>角色工具 · DNF 100CN</title><script src="js/uuid-compat.js?v=20261224a"></script><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="set-grant.css"><link rel="stylesheet" href="gm-base.css"><link rel="stylesheet" href="item-picker.css"><link rel="stylesheet" href="css/index-progress.css?v=20261224a"><link rel="stylesheet" href="css/inventory.css?v=20261224a"><link rel="stylesheet" href="css/workspace.css?v=20261224a"><link rel="stylesheet" href="css/wardrobe.css?v=20261224a"><link rel="stylesheet" href="css/gm100.css?v=20261224a"><link rel="stylesheet" href="css/operation-feedback.css?v=20261224a"><link rel="stylesheet" href="css/quests.css?v=20261224a"><link rel="stylesheet" href="css/drop-rates.css?v=20261224a"><link rel="stylesheet" href="css/progression.css?v=20261224a"><link rel="stylesheet" href="css/catalogs.css?v=20261224a"><link rel="stylesheet" href="css/event-center.css?v=20261224a">
-<link rel="stylesheet" href="css/save-values.css?v=20261224a"><link rel="stylesheet" href="css/hot-update.css?v=20261224a"><link rel="stylesheet" href="css/account-manager.css?v=20261224a"><link rel="stylesheet" href="css/item-query.css?v=20261225a"><script defer src="js/progression.js?v=20261224a"></script></head><body><header class="tool-header"><h1>角色工具</h1><div class="header-actions"><label>功能 <select id="tool-page" aria-label="工具功能"><option value="overview">角色属性</option><option value="wardrobe">暖暖搭配房</option><option value="inventory">背包与装备</option><option value="equip-options">词条自定义</option><option value="cargo">仓库</option><option value="give">发放装备</option><option value="stackables">发放物品</option><option value="weiyang">未央幻境</option><option value="quests">任务管理</option><option value="mercenary">阿拉德佣兵</option><option value="wedding">婚姻与心意点</option><option value="compose">发送邮件</option><option value="mail">邮件管理</option><option value="assist">内辅管理</option><option value="self-loop">自循环商店</option><option value="event-center">活动中心与网吧特权</option><option value="guild-hall">公会管理</option><option value="market">交易市场</option><option value="raid-progress">攻坚与周常</option><option value="dungeon-rules">副本难度</option><option value="drop-rates">掉落与疲劳</option><option value="save-values">活动与存档数值</option><option value="gifts">创号与上线赠送</option><option value="clears">通关记录与播报</option><option value="hot-update">数值热更新</option><option value="account-manager">账号管理</option><option value="item-query">道具查询</option></select></label><label>角色 <select id="tool-character" aria-label="当前角色"><option value="">暂无角色</option></select></label><span id="status" class="status">正在连接…</span><button id="setup-open" type="button" class="secondary">连接设置</button><button id="refresh" type="button">刷新</button></div></header>
+<link rel="stylesheet" href="css/save-values.css?v=20261224a"><link rel="stylesheet" href="css/hot-update.css?v=20261224a"><link rel="stylesheet" href="css/account-manager.css?v=20261224a"><link rel="stylesheet" href="css/item-query.css?v=20261225a"><script defer src="js/progression.js?v=20261224a"></script><link rel="stylesheet" href="css/guild-admin.css?v=20261226c"></head><body><header class="tool-header"><h1>角色工具</h1><div class="header-actions"><label>功能 <select id="tool-page" aria-label="工具功能"><option value="overview">角色属性</option><option value="wardrobe">暖暖搭配房</option><option value="inventory">背包与装备</option><option value="equip-options">词条自定义</option><option value="cargo">仓库</option><option value="give">发放装备</option><option value="stackables">发放物品</option><option value="weiyang">未央幻境</option><option value="quests">任务管理</option><option value="mercenary">阿拉德佣兵</option><option value="wedding">婚姻与心意点</option><option value="compose">发送邮件</option><option value="mail">邮件管理</option><option value="assist">内辅管理</option><option value="self-loop">自循环商店</option><option value="event-center">活动中心与网吧特权</option><option value="guild-hall">公会管理</option><option value="market">交易市场</option><option value="raid-progress">攻坚与周常</option><option value="dungeon-rules">副本难度</option><option value="drop-rates">掉落与疲劳</option><option value="save-values">活动与存档数值</option><option value="gifts">创号与上线赠送</option><option value="clears">通关记录与播报</option><option value="hot-update">数值热更新</option><option value="account-manager">账号管理</option><option value="item-query">道具查询</option></select></label><label>角色 <select id="tool-character" aria-label="当前角色"><option value="">暂无角色</option></select></label><span id="status" class="status">正在连接…</span><button id="setup-open" type="button" class="secondary">连接设置</button><button id="refresh" type="button">刷新</button></div></header>
 <dialog id="setup-dialog" class="mail-delete-dialog setup-dialog"><form id="setup-form"><h2>连接 100CN 本地服务</h2><p class="hint">首次配置后自动保存。无需选择服务端目录或数据库。</p><label>客户端目录<input id="setup-client" required placeholder="例如 E:\DNF100" autocomplete="off"></label><button id="setup-browse" type="button" class="secondary">浏览客户端文件夹…</button><p class="hint">填写包含 Script.pvf 和 sk.dat 的 37.9 客户端完整路径，资源只读。</p><label>分析镜像（可选）<input id="setup-image" placeholder="例如 E:\DNF100CN\Client\Analysis\dnf.exe" autocomplete="off"></label><p class="hint">读取 37.9 PVF 建立物品索引需要 dnf.exe 分析副本；留空时物品发放页无法检索。</p><label>服务端地址<input id="setup-server" type="url" value="http://127.0.0.1:17000" required></label><p class="hint">本机免令牌连接，使用默认地址即可。</p><p id="setup-message" role="status"></p><div class="mail-confirm-actions"><button id="setup-cancel" type="button" class="secondary">取消</button><button id="setup-save" type="submit">验证连接并保存</button></div></form></dialog>
 <dialog id="folder-dialog" class="mail-delete-dialog setup-dialog"><h3>选择客户端文件夹</h3><p id="folder-path" class="hint"></p><button id="folder-up" type="button" class="secondary">上一级</button><div id="folder-list" class="folder-list"></div><p id="folder-error" role="status"></p><div class="mail-confirm-actions"><button id="folder-cancel" type="button" class="secondary">取消</button><button id="folder-select" type="button">选择此文件夹</button></div></dialog><main id="workspace"><aside><div class="side-card"><div class="panel-title">账号与角色</div><input id="search" placeholder="搜索角色、账号、UID 或 CID" title="精确查找可输入 UID:123 或 CID:456" aria-label="搜索角色"><ul id="characters" class="char-list"></ul></div></aside>
 <section id="detail" class="action-panel"><h2 id="selected">请选择角色</h2><div id="content" hidden><nav class="tabs"><button class="tab active" data-tab="overview">角色属性</button><button class="tab" data-tab="inventory">背包 / 装备</button><button class="tab" data-tab="equip-options">词条自定义</button><button class="tab" data-tab="cargo">仓库</button><button class="tab" data-tab="wardrobe" data-tool-tab="wardrobe">暖暖搭配房</button><button class="tab" data-tab="give">发放装备</button><button class="tab" data-tab="stackables">发放物品</button><button class="tab" data-tab="weiyang">未央幻境</button><button class="tab" data-tab="quests">任务管理</button><button class="tab" data-tab="mercenary">阿拉德佣兵</button><button class="tab" data-tab="wedding">婚姻与心意点</button><button class="tab" data-tab="compose">发送邮件</button><button class="tab" data-tab="mail">邮件管理</button><button class="tab" data-tab="save-values">活动管理与存档数值</button><button class="tab" data-tab="event-center">活动中心与网吧特权</button><button class="tab" data-tab="guild-hall">公会管理</button><button class="tab" data-tab="market">交易市场</button><button class="tab" data-tab="raid-progress">攻坚与周常</button><button class="tab" data-tab="dungeon-rules">副本难度</button><button class="tab" data-tab="drop-rates">掉落与疲劳</button><button class="tab" data-tab="gifts">创号与上线赠送</button><button class="tab" data-tab="clears">通关记录与播报</button><button class="tab" data-tab="assist">内辅管理</button><button class="tab" data-tab="self-loop">自循环商店</button><button class="tab" data-tab="account-manager">账号管理</button><button class="tab" data-tab="item-query">道具查询</button><button class="tab" data-tab="hot-update">数值热更新</button></nav>
@@ -116,12 +116,21 @@
     <button id="gh-finish-upgrade" type="button" class="secondary" disabled>立即完成所有大厅升级和生产</button>
     <span id="gh-status" class="hint" role="status" aria-live="polite">未读取</span>
   </div>
-  <p class="hint">查看当前存档中的全部公会与大厅设施状态，可调整公会经验、资金、结晶体和积分，或立即完成进行中的设施升级；保存后立即推送给在线成员。守护石升 Lv.2 需要公会经验 1,555,274（初级 Lv.10）、资金 100,000、结晶体 1。</p>
+  <div id="gh-scope" class="hint">选择角色可自动定位所属公会；也可直接从上方选择公会。</div>
   <section id="gh-empty" class="ec-card" hidden>
     <p id="gh-empty-text" class="hint">当前存档暂无公会，请先在游戏内创建公会。</p>
   </section>
   <div id="gh-body" class="event-center-panel" hidden>
-    <section class="ec-card" aria-label="公会概览与资源调整">
+    <div id="gh-nav" role="group" aria-label="公会管理分类">
+      <button type="button" data-gh="supply" aria-pressed="true">角色补给</button>
+      <button type="button" data-gh="ranking">排名点数</button>
+      <button type="button" data-gh="resources">公会资源</button>
+      <button type="button" data-gh="facilities">设施与契约</button>
+      <button type="button" data-gh="member">成员与教官</button>
+      <button type="button" data-gh="records">小组与记录</button>
+    </div>
+    <div id="gh-supply" data-gh-pane="supply"></div>
+    <section class="ec-card" data-gh-pane="resources" aria-label="公会概览与资源调整" hidden>
       <header class="ec-card-head">
         <div>
           <h3 id="gh-title">公会大厅</h3>
@@ -134,7 +143,7 @@
           <label>公会经验 <span id="gh-exp-limit" class="hint"></span><input id="gh-exp" type="number" min="0" step="1" required></label>
           <label>公会资金<input id="gh-funds" type="number" min="0" max="4294967295" step="1" required></label>
           <label>公会结晶体 <span id="gh-crystal-limit" class="hint"></span><input id="gh-crystal" type="number" min="0" step="1" required></label>
-          <label>公会积分<input id="gh-points" type="number" min="0" max="4294967295" step="1" required></label>
+          <label>公会积分（非排名点数）<input id="gh-points" type="number" min="0" max="4294967295" step="1" required></label>
         </div>
         <label class="am-check" hidden><input id="gh-clear-cooldown" type="checkbox"> <span>保存时同时清除当前所选角色的退会冷却</span></label>
         <div class="ec-pcroom-footer">
@@ -143,10 +152,10 @@
         </div>
       </form>
     </section>
-    <section class="ec-card" aria-label="公会排名点数">
+    <section class="ec-card" data-gh-pane="ranking" aria-label="公会排名点数" hidden>
       <header class="ec-card-head">
         <div>
-          <h3>公会排名点数（调试）</h3>
+          <h3>公会排名点数</h3>
           <p class="hint">对应游戏公会窗口的“排名”页。当月点数留空按实际数据计算；填了数值就按填的显示，每月 1 日 06:00 结算后清空。大数字名次取自上月点数，上月点数全为 0 时没有名次。</p>
           <p class="hint" id="gr-summary"></p>
         </div>
@@ -158,17 +167,24 @@
             <tbody id="gr-items"></tbody>
           </table>
         </div>
-        <label>上上月名次（用于“对比上月”，0 为没有）<input id="gr-previous" type="number" min="0" max="9999" step="1" required></label>
+        <label>上上月名次（用于“对比上月”，0 为没有）<input id="gr-previous" data-no-slider type="number" min="0" max="9999" step="1" required></label>
         <div class="ec-pcroom-footer">
           <button id="gr-save" type="submit">保存排名点数</button>
           <span class="hint">保存后在游戏里重新打开公会窗口即可看到。</span>
         </div>
       </form>
     </section>
-    <section class="ec-card" aria-label="公会大厅 NPC 设施">
+    <section class="ec-card" data-gh-pane="facilities" aria-label="公会大厅 NPC 设施" hidden>
       <header class="ec-card-head">
         <div><h3>公会大厅设施（NPC 等级与升级进度）</h3><p class="hint">守护精灵（守护石）等级决定公会品阶，其他设施提供强化、锻造、训练官增益与制作功能。加速对该设施正在进行的升级和生产都有效。</p></div>
       </header>
+      <form class="gh-edit-line" id="gh-facility">
+        <label>编辑设施<select id="gh-facility-npc"></select></label>
+        <label>等级<select id="gh-facility-lv"></select></label>
+        <label id="gh-contract-label">契约期限<select id="gh-contract"><option value="-1">保持原到期时间</option><option value="1">从现在起 1 天</option><option value="7">从现在起 7 天</option><option value="15">从现在起 15 天</option><option value="30">从现在起 30 天</option><option value="90">从现在起 90 天</option><option value="0">结束契约</option></select></label>
+        <button type="submit">保存设施</button>
+        <span id="gh-facility-note" class="hint"></span>
+      </form>
       <div class="catalog-table-scroll">
         <table class="catalog-table guild-hall-npcs">
           <thead><tr><th>设施名称</th><th>NPC ID</th><th>当前等级</th><th>上限</th><th>类型</th><th>状态 / 截止时间（北京时间）</th><th>加速</th></tr></thead>
@@ -176,9 +192,25 @@
         </table>
       </div>
     </section>
-    <section class="ec-card" aria-label="公会成员">
+    <section class="ec-card" data-gh-pane="records" hidden>
+      <h3>公会小组与记录</h3><div id="gh-records"></div>
+    </section>
+    <section class="ec-card" data-gh-pane="member" aria-label="公会成员" hidden>
+      <div class="gh-edit-line"><label>编辑成员<select id="gh-member"></select></label><span class="hint" id="gh-member-info"></span></div>
+      <form id="gh-contribution" class="gh-edit-line">
+        <label>总贡献<input id="gh-total" type="number" data-no-slider required min="0" max="4294967295"></label>
+        <label>周贡献<input id="gh-week" type="number" data-no-slider required min="0" max="4294967295"></label>
+        <label>月贡献<input id="gh-month" type="number" data-no-slider required min="0" max="4294967295"></label>
+        <button type="submit">保存贡献</button>
+      </form>
+      <form id="gh-trainer">
+        <h3>训练教官 · 个人 Buff</h3><p id="gh-trainer-note" class="hint"></p>
+        <div id="gh-slots"></div>
+        <div class="gh-edit-line"><button type="button" id="gh-trainer-unlock" class="secondary">填入当前等级可解锁项</button>
+          <button type="submit">保存教官 Buff</button><span class="hint">GM 直接调整，不扣硬币和金币。最多启用 12 项。</span></div>
+      </form>
       <header class="ec-card-head">
-        <div><h3>公会成员</h3><p class="hint">仅作只读核对；修改后成员重新进入角色即可看到。</p></div>
+        <div><h3>公会成员</h3><p class="hint">上方可编辑单个成员。贡献按角色保存；排名的贡献度默认取本月成员贡献之和。</p></div>
       </header>
       <div class="catalog-table-scroll">
         <table class="catalog-table">
@@ -615,7 +647,7 @@
     <div class="fitting-pagination row"><button id="fitting-prev" type="button" class="secondary">上一页</button><span id="fitting-page"></span><button id="fitting-next" type="button" class="secondary">下一页</button></div>
   </section>
 </div>
-</section></div><p id="message"></p></section></main><script src="js/polling.js?v=20261224a"></script><script src="js/index-progress.js?v=20261224a"></script><script src="js/setup.js?v=20261224a"></script><script src="js/item-icons.js?v=20261224a"></script><script src="js/mail-manager.js?v=20261224a"></script><script src="js/ui-feedback.js?v=20261224a"></script><script src="js/inventory.js?v=20261224a"></script><script src="js/operation-feedback.js?v=20261224a"></script><script src="js/app.js?v=20261224a"></script><script src="js/packages.js?v=20261224a"></script><script src="js/talismans.js?v=20261224a"></script><script defer src="js/save-values.js?v=20261224a"></script><script defer src="js/premiums.js?v=20261224a"></script><script defer src="js/pets.js?v=20261224a"></script><script defer src="js/snapshot.js?v=20261224a"></script><script src="js/catalog-layout.js?v=20261224a"></script><script src="js/stackables.js?v=20261224a"></script><script src="js/equipment.js?v=20261224a"></script><script src="js/wardrobe-context.js?v=20261224a"></script><script defer src="js/wardrobe-preview.js?v=20261224a"></script><script defer src="js/wardrobe.js?v=20261224a"></script><script src="js/weiyang.js?v=20261224a"></script><script src="js/quests.js?v=20261224a"></script><script src="js/cargo.js?v=20261224a"></script><script src="js/mercenary.js?v=20261224a"></script><script src="js/wedding.js?v=20261224a"></script><script src="js/adventure-weekly.js?v=20261224a"></script><script src="js/adventure.js?v=20261224a"></script><script src="js/raid-progress.js?v=20261224a"></script><script src="js/market.js?v=20261224a"></script><script src="js/paged-list.js?v=20261224a"></script><script src="js/drop-preview.js?v=20261224a"></script><script src="js/drop-catalog.js?v=20261224a"></script><script src="js/dungeon-unlock.js?v=20261224a"></script><script src="js/dungeon-catalog.js?v=20261224a"></script><script src="js/drops100.js?v=20261224a"></script><script src="js/gifts.js?v=20261224a"></script><script src="js/clears.js?v=20261224a"></script><script src="js/assist.js?v=20261224a"></script><script src="js/self-loop.js?v=20261226r"></script><script src="js/event-center.js?v=20261224a"></script><script src="js/guild-hall.js?v=20261226a"></script><script src="js/guild-ranking.js?v=20261225a"></script><script src="js/equip-options.js?v=20261224a"></script><script src="js/hot-update.js?v=20261224a"></script><script src="js/account-manager.js?v=20261224a"></script><script src="js/item-query.js?v=20261225a"></script>
+</section></div><p id="message"></p></section></main><script src="js/polling.js?v=20261224a"></script><script src="js/index-progress.js?v=20261224a"></script><script src="js/setup.js?v=20261224a"></script><script src="js/item-icons.js?v=20261224a"></script><script src="js/mail-manager.js?v=20261224a"></script><script src="js/ui-feedback.js?v=20261224a"></script><script src="js/inventory.js?v=20261224a"></script><script src="js/operation-feedback.js?v=20261224a"></script><script src="js/app.js?v=20261224a"></script><script src="js/packages.js?v=20261224a"></script><script src="js/talismans.js?v=20261224a"></script><script defer src="js/save-values.js?v=20261224a"></script><script defer src="js/premiums.js?v=20261224a"></script><script defer src="js/pets.js?v=20261224a"></script><script defer src="js/snapshot.js?v=20261224a"></script><script src="js/catalog-layout.js?v=20261224a"></script><script src="js/stackables.js?v=20261224a"></script><script src="js/equipment.js?v=20261224a"></script><script src="js/wardrobe-context.js?v=20261224a"></script><script defer src="js/wardrobe-preview.js?v=20261224a"></script><script defer src="js/wardrobe.js?v=20261224a"></script><script src="js/weiyang.js?v=20261224a"></script><script src="js/quests.js?v=20261224a"></script><script src="js/cargo.js?v=20261224a"></script><script src="js/mercenary.js?v=20261224a"></script><script src="js/wedding.js?v=20261224a"></script><script src="js/adventure-weekly.js?v=20261224a"></script><script src="js/adventure.js?v=20261224a"></script><script src="js/raid-progress.js?v=20261224a"></script><script src="js/market.js?v=20261224a"></script><script src="js/paged-list.js?v=20261224a"></script><script src="js/drop-preview.js?v=20261224a"></script><script src="js/drop-catalog.js?v=20261224a"></script><script src="js/dungeon-unlock.js?v=20261224a"></script><script src="js/dungeon-catalog.js?v=20261224a"></script><script src="js/drops100.js?v=20261224a"></script><script src="js/gifts.js?v=20261224a"></script><script src="js/clears.js?v=20261224a"></script><script src="js/assist.js?v=20261224a"></script><script src="js/self-loop.js?v=20261226r"></script><script src="js/event-center.js?v=20261224a"></script><script src="js/guild-hall.js?v=20261226c"></script><script src="js/guild-ranking.js?v=20261226c"></script><script src="js/guild-supply.js?v=20261226c"></script><script src="js/guild-admin.js?v=20261226c"></script><script src="js/equip-options.js?v=20261224a"></script><script src="js/hot-update.js?v=20261224a"></script><script src="js/account-manager.js?v=20261224a"></script><script src="js/item-query.js?v=20261225a"></script>
 <script src="js/workspace.js?v=20261224a"></script><script src="js/gm100.js?v=20261224a"></script><link rel="stylesheet" href="css/weiyang.css?v=20261224a"><link rel="stylesheet" href="css/arad.css?v=20261224a"><script defer src="js/arad-icons.js?v=20261224a"></script><script defer src="js/arad-numeric.js?v=20261224a"></script><script defer src="js/arad-shell.js?v=20261225s"></script>
 <dialog id="gm-batch" aria-labelledby="batch-title">
   <div class="gm-batch-head">

@@ -83,9 +83,17 @@ public sealed partial class LocalGuildService
             upgrading=f.UpgradeEndsAt>0,
             crafts=g.Tasks().Where(t=>t.Craft&&t.NpcId==f.NpcId).Select(t=>new {owner=t.Owner,endUnix=t.EndsAt}).ToArray()}).ToArray(),
         ranking=GmRanking(g),
+        smallGroups=GmSmallGroups(g),
+        notice=g.Notice,promotion=g.Promotion,createdAt=g.CreatedAt,applicationCount=g.Applications.Count,
+        cargoUsed=g.Cargo.Count,
+        hongbaos=g.Hongbaos.OrderByDescending(h=>h.Id).Select(h=>new {id=h.Id,sender=h.Sender,shares=h.Shares,
+            remaining=h.Remaining,total=h.Total,expiresAt=h.ExpiresAt}).ToArray(),
+        commonBenefits=g.CommonBenefits.Select(e=>new {benefitId=e.BenefitId,expireAt=e.ExpireAt,value=e.CountOrValue}).ToArray(),
         // 网页的职位从 0（会长）起。
         members=g.Members.OrderBy(m=>m.Grade).ThenBy(m=>m.Id).Select(m=>new {characterId=m.Id,accountId=m.Account,name=m.Name,level=m.Level,
             job=m.Job,rank=m.Grade-1,contribution=m.Contribution,
+            trainerStates=m.TrainerBuffStates.Select(x=>(int)x).ToArray(),adventureLevel=m.AdventureLevel,
+            benefits=m.Benefits.Select(e=>new {benefitId=e.BenefitId,expireAt=e.ExpireAt,value=e.CountOrValue}).ToArray(),
             weeklyContribution=m.ContributionWeek==LocalCashPurchaseLimits.WeekStart(_clock.GetUtcNow())?m.WeeklyContribution:0,
             monthlyContribution=m.ContributionMonth==LocalCashPurchaseLimits.MonthStart(_clock.GetUtcNow())?m.MonthlyContribution:0,isRepresentative=false}).ToArray()
     };
