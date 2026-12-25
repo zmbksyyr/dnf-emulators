@@ -16,9 +16,20 @@ namespace Dnf100;
     [DataMember] public bool LooseUpdate { get; set; }
     [DataMember] public string Account { get; set; } = "";
     [DataMember] public string ClientDir { get; set; } = "";
+    [DataMember] public bool ClientPicked { get; set; }
     [DataMember] public bool RememberPassword { get; set; }
     [DataMember] public string SavedPassword { get; set; } = "";
     [DataMember] public long BootstrapIssued { get; set; }
+
+    public bool SetServer(string host, int port)
+    {
+        if (string.Equals(Server, host, StringComparison.OrdinalIgnoreCase) && HttpPort == port) return false;
+        Account = SavedPassword = "";
+        RememberPassword = false;
+        Server = host;
+        HttpPort = port;
+        return true;
+    }
 
     public static LoginSettings Load(string path)
     {
@@ -55,7 +66,7 @@ internal sealed class LoginWindow : Stage
     enum Page { Login, Starting, Playing, Updating }
     Page _page;
     string _error = "", _note = "";
-    bool _busy, _checking, _updateBlocked, _closing;
+    bool _busy, _checking, _updateBlocked, _closing, _rebuilding;
     double _shown, _target; string _step = "";
     long _got, _size; string _newVersion = "";
     ChannelGateway? _gateway;
@@ -72,15 +83,19 @@ internal sealed class LoginWindow : Stage
         // 服主新做的登录器带着服务器地址、名字、公告和底图，比本机记的新就用它；自动更新换来的 exe 不带，沿用本机记的。
         if (LoginPack.Load(UpdateFeed.ExecutablePath) is { } pack && pack.MadeAt > _s.MadeAt)
         {
-            if (!string.Equals(_s.Server, pack.Server, StringComparison.OrdinalIgnoreCase) && _s.Server.Length > 0) { _s.Account = ""; _s.SavedPassword = ""; }
-            _s.MadeAt = pack.MadeAt; _s.Server = pack.Server ?? ""; _s.HttpPort = pack.HttpPort; _s.ServerName = pack.Name ?? "";
+            _s.SetServer(pack.Server ?? "", pack.HttpPort);
+            _s.MadeAt = pack.MadeAt; _s.ServerName = pack.Name ?? "";
             _s.Subtitle = pack.Subtitle ?? ""; _s.Notices = pack.Notices; _s.LooseUpdate = !pack.StrictUpdate;
             try { if (pack.Background != null) File.WriteAllBytes(picture, pack.Background); else File.Delete(picture); } catch { }
         }
         if (_s.ServerName.Length == 0) _s.ServerName = "DNF100";
         if (_s.Subtitle.Length == 0) _s.Subtitle = "100 级版本";
-        for (var (d, i) = (new DirectoryInfo(home), 0); d != null && i < 2; d = d.Parent, i++)
-            if (File.Exists(Path.Combine(d.FullName, "DNF.exe"))) { _s.ClientDir = d.FullName; break; }
+        if (!_s.ClientPicked || GameRun.FindClient(_s.ClientDir, 0) == null)
+        {
+            _s.ClientPicked = false;
+            for (var (d, i) = (new DirectoryInfo(home), 0); d != null && i < 2; d = d.Parent, i++)
+                if (File.Exists(Path.Combine(d.FullName, "DNF.exe"))) { _s.ClientDir = d.FullName; break; }
+        }
         GameRun.Client = _s.ClientDir;
         Save();
         Text = _s.ServerName + " 登录器";
@@ -100,6 +115,7 @@ internal sealed class LoginWindow : Stage
     protected override void Compose()
     {
         Label("DNF100", 36, 18, 300, 30, 18, bold: true);
+        if (_page == Page.Login && !_checking && !_busy) Link("游戏设置", W - 350, 19, GameSettings, right: true);
         Label("兑换 CDK（预留）", W - 330, 18, 120, 24, 14, Ink.Dim, align: ContentAlignment.MiddleRight);
         Link("导出诊断包", W - 194, 19, ExportDiagnostics);
         WindowButtons();
@@ -137,8 +153,8 @@ internal sealed class LoginWindow : Stage
                 Card(_s.ServerName, _s.Subtitle);
                 if (_s.Server.Length == 0)
                 {
-                    Para("登录器未配置服务器地址，请联系服主获取新的登录器。", InX, CardY + 146, InW, 16, 28, Ink.Text);
-                    CardMain("进入游戏", null);
+                    Para("请向服主确认服务器地址和登录端口，或使用服主制作的登录器。", InX, CardY + 146, InW, 16, 28, Ink.Text);
+                    CardMain("设置服务器", _checking ? null : GameSettings);
                     break;
                 }
                 Input("account", "账号", InX, CardY + 146, InW, initial: _s.Account);
@@ -182,7 +198,7 @@ internal sealed class LoginWindow : Stage
         if (_updateBlocked) { await CheckUpdate(); if (_updateBlocked) return; }
         string account = Value("account").Trim().ToLowerInvariant(), password = Value("password");
         if (LoginApi.Check(account, password) is { } bad) { Fail(bad); FocusInput(account.Length == 0 ? "account" : "password"); return; }
-        if (GameRun.FindClient(_s.ClientDir, 0) == null && !PickClient()) return;
+        if (GameRun.FindClient(_s.ClientDir, 0) == null && !PickClient()) { Fail("请选择游戏文件夹，或把登录器放进游戏文件夹。"); return; }
         if (GameRun.Running()) { Fail("游戏已在运行，请先关闭。"); return; }
         _busy = true; _error = ""; _shown = 0; _target = 12; _step = "正在登录"; _run = null;
         Go(Page.Starting);
@@ -218,14 +234,88 @@ internal sealed class LoginWindow : Stage
 
     bool PickClient()
     {
-        using var d = new FolderBrowserDialog { Description = "选择游戏文件夹（DNF.exe 所在的文件夹）", ShowNewFolderButton = false };
+        using var d = new FolderBrowserDialog { Description = "选择游戏文件夹（DNF.exe 所在的文件夹）", ShowNewFolderButton = false, SelectedPath = _s.ClientDir };
         while (d.ShowDialog(this) == DialogResult.OK)
         {
-            if (GameRun.FindClient(d.SelectedPath) is { } found) { GameRun.Client = _s.ClientDir = found; Save(); return true; }
+            if (GameRun.FindClient(d.SelectedPath) is { } found) { GameRun.Client = _s.ClientDir = found; _s.ClientPicked = true; Save(); return true; }
             d.Description = "所选文件夹里没有 DNF.exe，请重新选择";
         }
-        Fail("请选择游戏文件夹，或把登录器放进游戏文件夹。");
         return false;
+    }
+
+    // 服主制作的登录器沿用内置地址。旧版配置和未打包模板允许手填。
+    void GameSettings()
+    {
+        bool editable = _s.MadeAt == 0;
+        string message = "";
+        ForgetInput("host", "port");
+        void Body()
+        {
+            var at = DialogFrame(640, 438, "游戏设置");
+            float x = at.X, y = at.Y, right = x + 568;
+            if (editable)
+            {
+                Input("host", "服务器", x, y, 392, initial: _s.Server, hint: "IPv4 地址或域名");
+                Input("port", "登录端口", x + 404, y, 164, initial: _s.HttpPort.ToString());
+                Label("更换服务器或端口后需重新输入账号和密码。", x, y + 64, 568, 24, 14, Ink.Mute);
+            }
+            else
+            {
+                Label(_s.ServerName, x, y, 568, 36, 18, bold: true);
+                Label("服务器地址由服主设置", x, y + 40, 568, 24, 14, Ink.Mute);
+            }
+            Rule(x, y + 104, 568);
+            Label("游戏文件夹", x, y + 122, 420, 24, 15, bold: true);
+            Label(_s.ClientDir.Length > 0 ? _s.ClientDir : "未选择", x, y + 150, 444, 28, 14, Ink.Mute);
+            ButtonLeft("更换", right, y + 126, 44, _rebuilding ? null : () =>
+            {
+                if (GameRun.Running()) message = "请先关闭游戏再更换文件夹。";
+                else if (PickClient()) message = "已保存游戏文件夹。";
+                Rebuild();
+            });
+            Label(message.Length > 0 ? message : "更换图片包或音效包后，可以在这里重建索引。", x, y + 204, 568, 32, 15, Ink.Gold);
+            Button("重建资源索引", x, y + 268, 156, 50, _rebuilding ? null : RebuildIndex);
+            float left = ButtonLeft(editable ? "保存服务器" : "完成", right, y + 268, 50, _rebuilding ? null : Apply, Look.Main, 17, 26);
+            if (editable) ButtonLeft("关闭", left - 12, y + 268, 50, _rebuilding ? null : CloseDialog);
+        }
+        async void RebuildIndex()
+        {
+            string client = _s.ClientDir;
+            if (GameRun.FindClient(client, 0) == null || !Directory.Exists(Path.Combine(client, "ImagePacks2")))
+                message = "请先选择包含 DNF.exe 和 ImagePacks2 的游戏文件夹。";
+            else if (GameRun.Running()) message = "请先关闭游戏再重建资源索引。";
+            else
+            {
+                _rebuilding = true; message = "正在重建资源索引，请稍候…"; Rebuild();
+                try
+                {
+                    int code = await Task.Run(() => NpkIndexCache.RunCommand(new[] { "--npk-index", "rebuild", client }));
+                    message = code == 0 ? "资源索引已重建，下次启动游戏时生效。" : "部分索引未重建，请检查目录、停用标记和已有索引。";
+                    Say(message);
+                }
+                finally { _rebuilding = false; }
+            }
+            Rebuild();
+        }
+        void Apply()
+        {
+            if (editable)
+            {
+                string host = Value("host").Trim();
+                if (Uri.CheckHostName(host) is not (UriHostNameType.IPv4 or UriHostNameType.Dns))
+                { message = "请输入有效的 IPv4 地址或域名。"; Rebuild(); FocusInput("host"); return; }
+                if (!int.TryParse(Value("port"), out int port) || port is < 1 or > 65535)
+                { message = "登录端口应为 1 到 65535 的整数。"; Rebuild(); FocusInput("port"); return; }
+                if (_s.SetServer(host, port))
+                {
+                    Save();
+                    ForgetInput("account", "password", "d1", "d2", "d3", "d4");
+                    _error = ""; _note = "服务器已更换，请重新登录";
+                }
+            }
+            CloseDialog();
+        }
+        ShowDialogBody(Body);
     }
 
     // ───────────────────────── 注册、改密码 ─────────────────────────
@@ -241,7 +331,7 @@ internal sealed class LoginWindow : Stage
             int rows = register ? 3 : 4;
             float h = 236 + rows * 72;
             var at = DialogFrame(560, h, register ? "注册账号" : "改密码");
-            Label(register ? "账号 2-16 位小写字母或数字，密码 4-64 位" : "新密码 4-64 位", at.X, at.Y - 6, 488, 24, 14, Ink.Mute);
+            Label(register ? "账号 2-16 位小写字母、数字或下划线，密码 4-64 位" : "新密码 4-64 位", at.X, at.Y - 6, 488, 24, 14, Ink.Mute);
             float y = at.Y + 32;
             Input("d1", "账号", at.X, y, 488, initial: account);
             if (!register) Input("d4", "原密码", at.X, y += 72, 488, password: true);
@@ -272,7 +362,7 @@ internal sealed class LoginWindow : Stage
         FocusInput(account.Length == 0 ? "d1" : register ? "d2" : "d4");
     }
 
-    protected override void OnEscape() { if (DialogOpen) CloseDialog(); }
+    protected override void OnEscape() { if (DialogOpen && !_rebuilding) CloseDialog(); }
 
     Task<bool> Ask(string title, string text, string yes)
     {
@@ -356,6 +446,7 @@ internal sealed class LoginWindow : Stage
 
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
+        if (_rebuilding && e.CloseReason == CloseReason.UserClosing) { e.Cancel = true; return; }
         if (!_closing && e.CloseReason == CloseReason.UserClosing && _gateway != null && GameRun.Running())
         {
             e.Cancel = true;

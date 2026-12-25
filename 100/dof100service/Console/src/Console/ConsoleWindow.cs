@@ -193,7 +193,7 @@ internal sealed class ConsoleWindow : Stage
             Label("当前账号", InX, CardY + 146, InW, 24, 14, Ink.Mute);
             Label(AccountName, InX, CardY + 170, InW, 44, 28, bold: true);
             CardMain("关闭游戏", async () => { await Work(() => Task.Run(GameRun.KillGame)); }, Look.Plain);
-            if (_status.ServerPid != null) CardSecond("停止服务器", StopServer);
+            SingleServerActions();
             return;
         }
         Card("单机", _note.Length > 0 ? _note : _status.Ready ? "服务器运行中" : "一键启动服务器并进入游戏");
@@ -216,7 +216,31 @@ internal sealed class ConsoleWindow : Stage
         Link("注册账号", InX + InW, y + 145, () => AccountDialog(null), right: true);
         if (_loginError.Length > 0) Para(_loginError, InX, y + 188, InW, color: Ink.Red);
         CardMain("进入游戏", Play);
-        if (_status.ServerPid != null) CardSecond("停止服务器", StopServer);
+        SingleServerActions();
+    }
+
+    void SingleServerActions()
+    {
+        if (_status.ServerPid == null) { CardSecond("仅启动服务器", StartSingleServer); return; }
+        if (_status.Running is { Mode: not Mode.Single }) { CardSecond("停止服务器", StopServer); return; }
+        const float width = (InW - 12) / 2;
+        Button("重启服务器", InX, CardY + 478, width, 46, StartSingleServer);
+        Button("停止服务器", InX + InW - width, CardY + 478, width, 46, StopServer);
+    }
+
+    void StartSingleServer()
+    {
+        bool accountMode = !Local;
+        Start(Page.Single, false, async stop =>
+        {
+            if (_status.ServerPid != null)
+            {
+                if (!await Ask("重启单机服务器？", "会先保存存档，在线玩家将断开连接。重启后不会自动进入游戏。", "重启")
+                    || !await _core.StopServer()) throw new OperationCanceledException();
+                stop.ThrowIfCancellationRequested();
+            }
+            await _core.StartServer(Mode.Single, accountMode, stop);
+        }, StartSingleServer);
     }
 
     string _loginError = "";
