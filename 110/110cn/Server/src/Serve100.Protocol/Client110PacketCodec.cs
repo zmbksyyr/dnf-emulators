@@ -333,6 +333,7 @@ public static class Client110PacketCodec
             777 => 15,
             778 => 28,
             779 => 4,
+            Client110EpicBookCraftPackets.Opcode => Client110EpicBookCraftPackets.RequestBytes,
             781 => 1,
             782 => 32,
             Client110PreferencePackets.RequestUserChannelOpcode => TryDynamicStringLength(decryptedBody, 1, Client110PreferencePackets.RequestUserChannelMaxNameBytes),

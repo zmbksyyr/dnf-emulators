@@ -202,9 +202,11 @@ public static partial class Client110FestivalItemsModule
             }
 
             var assets = outcome.Assets ?? throw new ProtocolException("Disassembly omitted its committed assets");
+            // 110CN ACK26 routes native piece IDs through RVA 333E450 to a separate display vector; FFFF is a placeholder, not the classifier. N1140 is the authoritative ledger.
             await SendAckAsync(context, Client110FestivalItemsPackets.DisassembleOpcode, packet.Sequence,
                 LocalCommercePackets.Disassembled(dis.List, dis.ToolSlot, dis.Slots,
-                    outcome.Grants.Select(g => (g.Slot, g.TemplateId, g.Granted)).ToArray()), token);
+                    outcome.Grants.Select(g => (g.Slot, g.TemplateId, g.Granted)).Concat(outcome.EpicPieceGrants.OrderBy(p=>p.Key).Select(p=>(ushort.MaxValue,p.Key,checked((uint)p.Value)))).ToArray()), token);
+            if(!outcome.EpicPieceGrants.IsEmpty)await SendNoticeAsync(context,LocalEpicBookPackets.Opcode,packet.Sequence,LocalEpicBookPackets.Snapshot(assets.EpicPieces),token);
             await ProjectDisassemblyAsync(context,packet.Sequence,dis.List,beforeAssets,beforeGameplay,assets,outcome,battlePass,token);
             return new("Client110Disassemble" + outcome.Result);
         }
