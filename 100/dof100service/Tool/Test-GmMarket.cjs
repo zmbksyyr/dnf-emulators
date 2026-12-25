@@ -38,7 +38,7 @@ async function test() {
         assert.equal(await rows.count(), 50);
         assert.match(await rows.first().textContent(), /测试物品100 · #100.*本账号/);
         assert.match(await rows.nth(1).textContent(), /其他账号/);
-        assert.match(await page.textContent('#market-status'), /仅可查询/);
+        assert.match(await page.textContent('#market-status'), /仅供查询/);
         assert(await page.isHidden('#market-open-offer'));
         assert.equal(await page.locator('#market-rows button').count(), 0);
         await page.click('#market-next');

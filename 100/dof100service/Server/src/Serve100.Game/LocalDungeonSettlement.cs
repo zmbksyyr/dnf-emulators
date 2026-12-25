@@ -1162,7 +1162,8 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
                     if(command is LocalDungeonCardTimeoutCommand)
                     {
                         try{return await ClaimAsync(new(0,true,[0]),account,assets,run,state,result,token);}
-                        catch(InvalidDataException ex) when(ex.Data[nameof(LocalAssetLimitKind)] is LocalAssetLimitKind.Gold or LocalAssetLimitKind.Weight)
+                        catch(InvalidDataException ex) when(ex.Message==LocalAssetMutations.DestinationFullReason
+                            ||ex.Data[nameof(LocalAssetLimitKind)] is LocalAssetLimitKind.Gold or LocalAssetLimitKind.Weight)
                         {
                             // A full wallet/bag is a business refusal, not a lost owner.
                             // Stop this run's automatic attempt without claiming or
