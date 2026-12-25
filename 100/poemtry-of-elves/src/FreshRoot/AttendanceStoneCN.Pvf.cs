@@ -3,7 +3,7 @@ namespace FreshRoot;
 
 internal static class AttendanceStoneCN
 {
-    internal const uint Item=490022661;
+    internal const uint Item=490022661, Refined=10325868;
     // CN100 cargotransportstone.etc type 4047. 12 slots, grade 100,
     // rarity 4. Excludes explicit cargo bans and time-limited templates.
     // [item growtype] under [all skill item] is a skill rule only.

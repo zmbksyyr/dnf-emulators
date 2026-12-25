@@ -17,6 +17,9 @@ public sealed partial class GameServer
         {
             if(s.Selected==null || s.Account==null || s.Selected.AccountId!=s.Account)
                 throw new InvalidDataException("Gift has no authenticated character owner");
+            if(body.Length>=2 && previous.FirstOrDefault(i=>i.Slot==BitConverter.ToUInt16(body)).ItemId
+                is 490007905 or >=490018656 and <=490018660 && (!CurrentPlayer(s)||s.Phase!="Town"))
+                throw new InvalidDataException("PC room boxes require town");
             plan=GiftCatalog.Build(s.Selected,body,opcode,DateTimeOffset.UtcNow.ToUnixTimeSeconds());
             if((GiftCatalog.IsJar(plan.Source)||GiftCatalog.IsFixedUse(plan.Source))&&(!CurrentPlayer(s)||s.Phase!="Town"))
                 throw new InvalidDataException("Use in town");

@@ -30,8 +30,8 @@ public sealed partial class GameServer {
   bool alreadyGrantedItems=NpcQuests.Items(quest).Length==0&&result.Updates.Count>0;
   uint grantedExp=await GrantQuestRewardsAsync(stream,s,quest,rewardChoice,skipItems:alreadyGrantedItems);
   await OfferNextEpicAsync(stream,s,quest);
-  await SendQuestSettlementAsync(stream,s,quest,grantedExp,"npc-quest34","npc-finish561","npc-finish342");
-  await SendAsync(stream,s,0,21,Packets.QuestList(s.Selected.Level,QuestCatalog.Available(s.Selected)),"npc-next21");
+  await SendQuestSettlementAsync(stream,s,quest,grantedExp,"npc-quest34","npc-finish561","npc-finish342",npcTurnIn:true);
+  await SendAsync(stream,s,0,21,Packets.QuestList(s.Selected.Level,QuestCatalog.GuidanceOffers(s.Selected)),"npc-next21");
   if(quest==6229)await SendDungeonCountsAsync(stream,s);
  }
 }

@@ -71,6 +71,15 @@ public static class ExpertJobs
         state["expert_machine_level"]?.GetValue<int>() ??
         (state["expert_job_type"]?.GetValue<int>()==3 ? state["expert_job_level"]?.GetValue<int>() : null) ?? 1,1,11);
 
+    internal static byte[] EnchantGrades(JsonObject state)
+    {
+        var recipes=Professions.Catalog.Value.Recipes;
+        int level=state["expert_job_level"]?.GetValue<int>()??1;
+        return Professions.Learned(state).Where(id=>recipes.TryGetValue(id,out var r) &&
+            r.Job==1 && r.Level<=level && r.Output.Length==0 && r.Grade is >=0 and <=6)
+            .Select(id=>(byte)recipes[id].Grade).Distinct().Order().ToArray();
+    }
+
     // N205 (3089D70) carries give-up count, type and job-specific data.
     public static byte[] Info(CharRow row)
     {
@@ -84,11 +93,15 @@ public static class ExpertJobs
                 .OrderBy(id=>id).Take(byte.MaxValue).ToArray();
             data.Add((byte)ids.Length);
             foreach(int id in ids)Wire.PutU32(data,(uint)id);
-            if(job==1)data.Add(0);
+            if(job==1){
+                var grades=EnchantGrades(state);
+                data.Add((byte)grades.Length);
+                data.AddRange(grades);
+            }
         }
         if(job is 1 or 3)
         {
-            Wire.PutU32(data,(uint)MachineLevel(state));
+            Wire.PutU32(data,(uint)(job==3?MachineLevel(state):Math.Clamp(state["expert_job_level"]?.GetValue<int>()??1,1,11)));
             Wire.PutU32(data,state["expert_job_durability"]?.GetValue<uint>()??0);
         }
         return data.ToArray();

@@ -45,7 +45,7 @@ public sealed partial class GameServer {
      var drops=new List<DungeonGroundDrop>();
      foreach(var item in loot)drops.Add(AddWatcherGround(s,item.Item,item.Count));
      s.WisdomLootGranted=true;s.WisdomLootPlan=loot;s.WatcherPrionDropped=true;
-     await SendAsync(stream,s,0,38,Packets.GroundDeath(actor,0,drops),"watcher-ground38");
+     await SendAsync(stream,s,0,38,GroundDeathWithPot(s,actor,0,drops),"watcher-ground38");
      _log.Write($"DIAG watcher-ground char={s.Selected.Id} maze={run.Dungeon.Maze} actor={actor} drops={drops.Count}");
      return true;
  }
@@ -102,7 +102,16 @@ public sealed partial class GameServer {
    return true;
   }
   if(!drop.Picked){
-   if(JadeInventory.IsJade(drop.Item)){
+   if(drop.Item==PotFragments.Item){
+    var saved=drop.Count==1 ? _store.PickPotFragment(s.Selected,s.DungeonId,DateTimeOffset.UtcNow) : null;
+    if(saved==null){await SendAsync(stream,s,1,43,Packets.Fail(22),"pot-fragment-denied43");return true;}
+    ApplyTicketRow(s,saved);
+    var stack=CharStore.GetInventory(saved).First(i=>i.ItemId==PotFragments.Item);
+    drop=drop with{Picked=true,Slot=stack.Slot};
+    s.GroundDrops[drop.Key]=drop;
+    await SendAsync(stream,s,0,14,Packets.UpdateItem14(stack.Slot,stack.ItemId,stack.Count),"pot-fragment14");
+    await SyncCommonInventoryAsync(stream,s);
+   }else if(JadeInventory.IsJade(drop.Item)){
     var raw=drop.Raw??JadeInventory.Create(drop.Item,s.MiangRun?.Compass.Floor??1);
     int jslot=JadeInventory.FreeSlot(s.Selected,drop.Item);if(jslot<0){await SendAsync(stream,s,1,43,Packets.Fail(22),"ground-jade-full43");return true;}
     var jrow=_store.AddJadeItem(s.Account!,s.Selected.Id,drop.Item,raw);if(jrow==null){await SendAsync(stream,s,1,43,Packets.Fail(22),"ground-jade-fail43");return true;}

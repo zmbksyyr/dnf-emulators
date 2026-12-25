@@ -52,6 +52,12 @@ internal sealed record AdventureRun(string Account,int Actor,int Region,int Dung
         for(int offset=20;offset<68;offset+=12){
             int hire=ToInt32(body,offset),server=ToInt32(body,offset+4),character=ToInt32(body,offset+8);
             if(hire==0 && server==0 && character==0)continue;
+            // V34 also sends hired mercenaries as (0,0,rosterId) in C1793.
+            // Prefer an owned local character on collisions. Never map a foreign world.
+            if(hire==0 && server==0 && character>0 && !owned.Contains(character)){
+                hire=character;
+                character=0;
+            }
             if(hire!=0){
                 if(hire<0 || server!=0 || character!=0 || !data.Hires.Any(h=>h.Id==hire))return false;
             }else if(server is not (0 or 1) || character<=0 || !owned.Contains(character))return false;

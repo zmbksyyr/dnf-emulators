@@ -16,11 +16,16 @@ public sealed partial class CharStore
         var root=JsonNode.Parse(row.StateJson).AsObject();
         if(EpicLocked(root,gear) || inv.Count(i=>i.Slot==gear)!=1 || inv.Any(i=>i.Slot==stone && i.Count>ushort.MaxValue))return default;
         var item=inv.Single(i=>i.Slot==gear);
+        var source=inv.FirstOrDefault(i=>i.Slot==stone);
+        if(source.ItemId is not (AttendanceStoneCN.Item or AttendanceStoneCN.Refined))return default;
+        // Type 15 exclusions, in addition to the existing Lv100 Epic checks.
+        if(source.ItemId==AttendanceStoneCN.Refined && item.ItemId is
+            100343208 or 100343209 or 100343191 or 100343192 or 100352117 or 100352118 or 100352142 or 100322076 or 100352658)return default;
         if(item.Count!=1 || !AttendanceStoneCN.Includes(item.ItemId) ||
             !IsKnownEquipment(item.ItemId) || EquipmentMetadata.Level(item.ItemId)!=100 ||
             EquipmentMetadata.Rarity(item.ItemId)!=4 ||
             GetCraftState(row).TryGetValue(gear,out var craft) && (craft.Item!=item.ItemId || craft.Fusion!=null || craft.Inherited || craft.NoEpicExchange) ||
-            !EpicSpend(root,inv,stone,AttendanceStoneCN.Item,1))return default;
+            !EpicSpend(root,inv,stone,(uint)source.ItemId,1))return default;
         var snapshot=AccountCargoSnapshot(row.AccountId);
         int capacity=snapshot["Capacity"]?.GetValue<int>()??0;
         if(capacity is <=0 or >ushort.MaxValue)return default;

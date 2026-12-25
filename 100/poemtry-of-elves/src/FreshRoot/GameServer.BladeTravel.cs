@@ -68,6 +68,14 @@ public sealed partial class GameServer
         return BladeSongOpen() && _store.GetBladeSong(s.Account).CharId == s.Selected.Id;
     }
 
+    // Match the right-hand portal to the same per-character decision as CheckBladeMove.
+    private byte[] QuestSnapshot(GameSession s, CharRow row, uint town = 0, uint area = 0)
+    {
+        bool showNameless = row != null && row.Id == s.Selected?.Id &&
+            row.AccountId == s.Account && BladeTraveller(s);
+        return QuestCatalog.Completed(row, town, area, showNameless);
+    }
+
     private uint BladeDestination(GameSession s)
     {
         if (!BladeTraveller(s)) return 0;

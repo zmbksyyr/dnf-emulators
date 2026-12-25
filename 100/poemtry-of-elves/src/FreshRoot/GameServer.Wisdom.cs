@@ -48,8 +48,8 @@ public sealed partial class GameServer {
   if(quest==12461 && BladeTownGuideEnabled(s))
    await SendAsync(stream,s,0,108,Wire.ZlibCompress(Activities.VisibilityPacket(s.Selected,true)),"blade-guide108",compressed:true);
   await SendAsync(stream,s,1,34,ack.ToArray(),"wisdom-finish34");
-  await SendAsync(stream,s,0,342,QuestCatalog.Completed(latest),"wisdom-completed342",compressed:true);
+  await SendAsync(stream,s,0,342,QuestSnapshot(s, latest),"wisdom-completed342",compressed:true);
   await SendAsync(stream,s,0,561,Packets.ActiveQuestList(s.AcceptedQuests,latest),"wisdom-active561");
-  await SendAsync(stream,s,0,21,Packets.QuestList(latest.Level,QuestCatalog.Available(latest)),"wisdom-next21");
+  await SendAsync(stream,s,0,21,Packets.QuestList(latest.Level,QuestCatalog.GuidanceOffers(latest)),"wisdom-next21");
  }
 }

@@ -33,7 +33,7 @@ public sealed partial class GameServer {
   var rewards=EvildomBossRewards.Draw(s.SpecialPartyMode,Random.Shared);var drops=new List<DungeonGroundDrop>();
   ushort scene=(ushort)(1000+s.GroundDrops.Count);
   foreach(var item in rewards){uint key=(uint)(70000+scene);var drop=new DungeonGroundDrop(key,scene++,item.Item,item.Count,s.MapId);s.GroundDrops[key]=drop;drops.Add(drop);}
-  await SendAsync(stream,s,0,38,Packets.GroundDeath(actor,0,drops),"evildom-boss-ground38");
+  await SendAsync(stream,s,0,38,GroundDeathWithPot(s,actor,0,drops),"evildom-boss-ground38");
   _log.Write($"DIAG evildom-boss-ground char={s.Selected.Id} map={s.MapId} actor={actor} rows={drops.Count}");return true;
  }
 }

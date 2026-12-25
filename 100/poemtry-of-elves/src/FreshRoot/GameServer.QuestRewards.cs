@@ -15,7 +15,7 @@ public sealed partial class GameServer
         uint next = QuestCatalog.NextEpic(row,finished);
         if (next==0 || !BladeSongRestrictions.CanAcceptQuest(row,next,BladeSongEventEnded())) return;
         // Offer the next quest before the finish acknowledgement. Only C31 accepts it.
-        await SendAsync(stream,s,0,21,Packets.QuestList(row.Level,QuestCatalog.Available(row)),"epic-offer21");
+        await SendAsync(stream,s,0,21,Packets.QuestList(row.Level,QuestCatalog.GuidanceOffers(row)),"epic-offer21");
         _log.Write($"DIAG epic-offer char={row.Id} finished={finished} next={next}");
     }
 

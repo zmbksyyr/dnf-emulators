@@ -158,7 +158,7 @@ public sealed partial class GameServer
             ApplyTicketRow(s,saved);
             s.AcceptedQuests.Remove(child);
             s.StoryObjectReports[key]=seen+1;
-            await SendAsync(stream,s,0,342,QuestCatalog.Completed(saved),"story-child342",compressed:true);
+            await SendAsync(stream,s,0,342,QuestSnapshot(s, saved),"story-child342",compressed:true);
             await SendAsync(stream,s,0,561,Packets.ActiveQuestList(
                 QuestCatalog.EffectiveAccepted(saved,s.AcceptedQuests),saved),"story-child561");
             if(EpicQuests.QuestClearReady(saved,quest))await TryClearStorySceneAsync(stream,s,quest);

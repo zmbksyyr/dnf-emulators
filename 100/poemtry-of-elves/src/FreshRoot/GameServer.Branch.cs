@@ -17,6 +17,6 @@ public sealed partial class GameServer
         await SendAsync(stream,s,0,2,UserInfo637For(s,2),"class-change-summary");
         await SendSelfActorAsync(stream, s, TownUserInfo549For(s),"class-change-actor");
         await SendAsync(stream,s,0,19,SkillInfoFor(s,true,AvailableSp(s,updated.Level)),"class-change-skills");
-        await SendAsync(stream,s,0,21,Packets.QuestList(updated.Level,QuestCatalog.Available(updated)),"class-change-quests");
+        await SendAsync(stream,s,0,21,Packets.QuestList(updated.Level,QuestCatalog.GuidanceOffers(updated)),"class-change-quests");
     }
 }

@@ -245,7 +245,7 @@ public sealed partial class GameServer
                 await SendCareerStateAsync(stream,s);
                 await SendAsync(stream,s,1,494,Packets.Ack(),"career494");
                 await SendSkillSwitchAsync(stream,s,"career1361");
-                await SendAsync(stream,s,0,21,Packets.QuestList(changed.Level,QuestCatalog.Available(changed)),"career21");
+                await SendAsync(stream,s,0,21,Packets.QuestList(changed.Level,QuestCatalog.GuidanceOffers(changed)),"career21");
             }
             else await SendAsync(stream,s,1,494,Packets.Fail(20),"career-denied");
             return true;
@@ -338,7 +338,7 @@ public sealed partial class GameServer
                 s.Area=target.Area;s.X=target.X;s.Y=target.Y;
             }
             await ConfirmExpeditionItemAsync(stream,s,row,saved,slot,serial,item);
-            if(target==null)await SendAsync(stream,s,0,21,Packets.QuestList(saved.Level,QuestCatalog.Available(saved)),"book21");
+            if(target==null)await SendAsync(stream,s,0,21,Packets.QuestList(saved.Level,QuestCatalog.GuidanceOffers(saved)),"book21");
             else
             {
                 await SendTownAreaAsync(stream,s);
