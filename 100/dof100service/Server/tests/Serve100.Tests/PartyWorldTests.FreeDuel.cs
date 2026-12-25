@@ -83,7 +83,7 @@ internal static partial class PartyWorldTests
             var relay=BinaryPrimitives.ReadUInt16BigEndian(endpoint.AsSpan(11));
             Check.True(relay>=port&&relay<port+64);
             Check.Equal(key,BinaryPrimitives.ReadUInt32LittleEndian(endpoint.AsSpan(13)));
-            Check.Bytes([0],Notice(viewer,26));
+            Check.True(!Has(viewer,26));
             return relay;
         }
         await Lobby(host,firstKey);await Lobby(guest,secondKey);

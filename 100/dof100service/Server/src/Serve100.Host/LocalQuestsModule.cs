@@ -291,12 +291,13 @@ public sealed class LocalQuestsModule(ILocalQuestCatalog quests,
     public async ValueTask ProjectAsync(RouteContext context,ushort sequence,LocalCharacter character,LocalAssetsSnapshot assets,CancellationToken token)
     {
         bool inDungeon=context.Session.Snapshot.Get<LocalDungeonState>() is {Phase:LocalDungeonPhase.Loading or LocalDungeonPhase.Ready};
-        foreach(var packet in ProjectionPackets(character,assets,_quests,inDungeon))
+        foreach(var packet in ProjectionPackets(character,assets,_quests,inDungeon,context.Session.Snapshot.Get<LocalChannelState>()))
             await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,packet.Opcode,sequence,packet.Body,compressed:packet.Opcode==356),token);
     }
-    public static byte[] NativeCleared(LocalCharacter character)
-        =>LocalQuestsPackets.ClearedNative(LocalRaid.EntryFlags(character,forQuestBook:true));
-    public static (ushort Opcode,byte[] Body)[] ProjectionPackets(LocalCharacter character,LocalAssetsSnapshot assets,ILocalQuestCatalog quests,bool inDungeon=false)
+    public static byte[] NativeCleared(LocalCharacter character,LocalChannelState? channel=null)
+        =>LocalQuestsPackets.ClearedNative(LocalQuestDuelTraining.LobbyFlags(character,channel,LocalRaid.EntryFlags(character,forQuestBook:true)));
+    public static (ushort Opcode,byte[] Body)[] ProjectionPackets(LocalCharacter character,LocalAssetsSnapshot assets,ILocalQuestCatalog quests,bool inDungeon=false,
+        LocalChannelState? channel=null)
     {
         var active=character.Gameplay.Quests.Active.Keys.Order().Select(id=>new LocalActiveQuestWire(id,LocalQuestsRules.Remaining(character,assets,
             quests.Get(id)??throw new ProtocolException("Persisted quest definition is unavailable"),quests,inDungeon))).ToArray();
@@ -306,7 +307,7 @@ public sealed class LocalQuestsModule(ILocalQuestCatalog quests,
         ushort[] available=ordinary.Concat(equipment).Concat(dpl).Distinct().Order().ToArray();
         return [(561,LocalQuestsPackets.Active(active)),(21,LocalQuestsPackets.Available(character.Level,available)),
             Serve100.Protocol.Native.NativeGameCodec.Enabled
-                ?((ushort)342,NativeCleared(character))
+                ?((ushort)342,NativeCleared(character,channel))
                 :((ushort)356,LocalQuestsPackets.Cleared(character.Gameplay.Quests.Cleared))];
     }
 }

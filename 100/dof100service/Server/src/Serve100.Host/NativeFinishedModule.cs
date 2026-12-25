@@ -204,7 +204,7 @@ public static class NativeFinishedModule
     // the current character's used/limit; a static full bar makes fatigue items
     // fail the client's local check and no 1/507 request is ever sent.
     public static byte[] PushBody(NativeFinishedTemplates.Push push,LocalAccountSnapshot? account,LocalBattlePassSchedule? schedule=null,
-        LocalAssetsSnapshot? assets=null)
+        LocalAssetsSnapshot? assets=null,LocalChannelState? channel=null)
         =>push.Opcode switch
         {
             36 when account?.Selected is {} selected=>LocalEntryPackets.Fatigue(LocalEntryModule.View(selected)),
@@ -221,7 +221,7 @@ public static class NativeFinishedModule
             108=>NativeEventListTemplate.WithEvent(NativeEventListTemplate.WithoutEvent(push.Body,2531,schedule?.Active(DateTimeOffset.UtcNow)==true
                 ?(checked((uint)schedule.StartsAt),checked((uint)schedule.EndsAt)):(0u,0u)),2378),
             // 模板 0/342 是成品服样本角色的空已完成表，会把刚发的真实表覆盖掉。
-            342 when account?.Selected is {} cleared=>LocalQuestsModule.NativeCleared(cleared),
+            342 when account?.Selected is {} cleared=>LocalQuestsModule.NativeCleared(cleared,channel),
             1370=>NativeClientViewFlags.StoryDigest(push.Body,account),
             // 保留兼容值。未下发欢迎信时也观察到 0102，不能据此判断回归资格或弹窗状态。
             2078=>Convert.FromHexString("0104000000000000"),
@@ -429,7 +429,7 @@ public static class NativeFinishedModule
                         characterLimits:context.CharacterCashPurchaseLimits,policies:context.CashPurchasePolicies,
                         characterPolicies:context.CharacterCashPurchasePolicies);
             }
-            return NativeFinishedModule.PushBody(push,account,schedule,snapshot.Get<LocalAssetsSnapshot>());
+            return NativeFinishedModule.PushBody(push,account,schedule,snapshot.Get<LocalAssetsSnapshot>(),snapshot.Get<LocalChannelState>());
         }
         private static bool InTown(GameSession session)=>
             session.Snapshot.Get<LocalDungeonState>()?.Phase is null or LocalDungeonPhase.Idle;

@@ -118,6 +118,12 @@ internal static class RaidPacketTests
         BinaryPrimitives.WriteUInt32LittleEndian(expected,12423);
         expected[5]=7;expected[4+12312]=1;expected[4+12422]=1;
         Check.Bytes(expected,LocalQuestsModule.NativeCleared(actor));
+        var ranked=new LocalChannelState(LocalChannelKind.RankedDuel);
+        var arcade=LocalQuestsModule.NativeCleared(actor,ranked);
+        for(int id=2669;id<=2679;id++)Check.Equal((byte)(id is >=2670 and <=2678?1:0),arcade[4+id]);
+        Check.Bytes(expected,LocalQuestsModule.NativeCleared(actor,new(LocalChannelKind.FreeDuel)));
+        Check.Bytes(expected,LocalQuestsModule.NativeCleared(With(quests with
+            {Active=quests.Active.Add(2672,new("training",[],ImmutableHashSet<string>.Empty))}),ranked));
         Check.Equal(1,actor.Gameplay.Quests.Cleared.Count);
         Check.True(actor.Gameplay.Quests.Active.IsEmpty);
         var active=new LocalActiveQuest("active",[],ImmutableHashSet<string>.Empty);

@@ -221,6 +221,7 @@ public sealed partial class LocalPartyWorld
         finally{_gate.Release();}
     }
 
+    // 0/26 只属于普通队伍：客户端收到会提示“被任命为队长”。房主由 0/42、0/43 表示。
     private async ValueTask SendDuelRoutes(DuelRoom room,CancellationToken token)
     {
         var players=room.Players.ToArray();
@@ -231,7 +232,7 @@ public sealed partial class LocalPartyWorld
             _relay!.SeedFromProbe(room.RelayId,p.Id,p.ReportedUdpPort);
             var rows=players.Where(other=>other!=p).Select(other=>new LocalPartyEndpointRow(other.Actor,_relay.Advertise,
                 checked((ushort)_relay.Endpoint(room.RelayId,p.Id,other.Id)),other.RoutingKey,other.PathMtu,100)).ToArray();
-            await SendFramesAsync(p,0,[(0,11,LocalPartyWorldPackets.Endpoints(rows)),(0,26,LocalPartyWorldPackets.LeaderSlot(room.Owner))],token);
+            await SendFramesAsync(p,0,[(0,11,LocalPartyWorldPackets.Endpoints(rows))],token);
         }
     }
 
