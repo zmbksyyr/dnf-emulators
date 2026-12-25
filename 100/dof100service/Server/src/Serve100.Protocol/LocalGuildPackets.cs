@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Text;
 
 namespace Serve100.Protocol;
@@ -20,19 +21,21 @@ public static class LocalGuildPackets
         ApplyListOpcode=352, JoinInfoOpcode=365, PromotionCheckOpcode=731, RecruitmentOpcode=732, CreatePermitOpcode=733,
         CreatePermitReplyOpcode=734, CreateCancelOpcode=735, MyCharactersOpcode=736, DetailOpcode=737,
         AttendanceOpcode=738, PermissionsOpcode=740, GradeNameOpcode=741, BoardOpcode=1445, AccountIndexOpcode=1446,
-        MemberGradesOpcode=1447, HallRefreshOpcode=1761;
+        MemberGradesOpcode=1447, GuildRankingOpcode=1498, GuildRankingSearchOpcode=1499, HallRefreshOpcode=1761, HallActionOpcode=1762;
     // S2C class0
     public const ushort JoinedNoticeOpcode=58, LeftNoticeOpcode=59, ManagementNoticeOpcode=70, CreatedNoticeOpcode=71,
         GradeNoticeOpcode=127, AppointmentNoticeOpcode=140, MessageNoticeOpcode=141,
         InvitePushOpcode=147, InviteResultOpcode=148, MasterNoticeOpcode=149, ResetNoticeOpcode=151, MemoNoticeOpcode=197,
         CargoNoticeOpcode=237, ActorGuildNoticeOpcode=283, MembershipNoticeOpcode=308, CreateInviteNoticeOpcode=672,
-        CreateAuthNoticeOpcode=673, CreateCancelNoticeOpcode=674;
+        CreateAuthNoticeOpcode=673, CreateCancelNoticeOpcode=674,
+        NpcInfoNoticeOpcode=1818, NpcInfoAllNoticeOpcode=1819, BenefitInfoNoticeOpcode=1820, BenefitInfoAllNoticeOpcode=1821, TrainerBuffNoticeOpcode=1822;
 
     public static readonly ushort[] RequestOpcodes=[MemberListOpcode,CreateCommitOpcode,GradeOpcode,MemberListNextOpcode,
         MemberListAllOpcode,MemberListAllNextOpcode,InviteOpcode,InviteReplyOpcode,LeaveOpcode,NoticeOpcode,DelegateOpcode,
         NameCheckOpcode,MemoOpcode,CargoMoveOpcode,CargoOpcode,DisbandOpcode,JoinCheckOpcode,ApplyOpcode,CancelApplyOpcode,ApproveOpcode,DenyOpcode,ApplyListOpcode,
         JoinInfoOpcode,PromotionCheckOpcode,RecruitmentOpcode,CreatePermitOpcode,CreatePermitReplyOpcode,CreateCancelOpcode,MyCharactersOpcode,
-        DetailOpcode,AttendanceOpcode,PermissionsOpcode,GradeNameOpcode,BoardOpcode,AccountIndexOpcode,MemberGradesOpcode,RefreshOpcode,HallRefreshOpcode];
+        DetailOpcode,AttendanceOpcode,PermissionsOpcode,GradeNameOpcode,BoardOpcode,AccountIndexOpcode,MemberGradesOpcode,RefreshOpcode,
+        HallRefreshOpcode,HallActionOpcode,GuildRankingOpcode,GuildRankingSearchOpcode];
 
     public const ushort ErrorGeneric=34, ErrorAlreadyMember=33, ErrorGold=31, ErrorState=104, ErrorInvalidName=106,
         ErrorDuplicateName=107, ErrorPromoterMissing=108;
@@ -49,7 +52,8 @@ public static class LocalGuildPackets
 
     // ---------- C2S 解析（尾部 0 填充一律容忍；字段不齐时抛出，供长度探测选正确长度） ----------
     public sealed record CargoMove(ushort From,uint SourceId,ushort To,uint DestinationId);
-    public sealed record Request(ushort Opcode,byte Byte0,uint Value,string Text,string Text2,byte Byte1,uint Tags=0,CargoMove? Move=null);
+    public sealed record Request(ushort Opcode,byte Byte0,uint Value,string Text,string Text2,byte Byte1,uint Tags=0,CargoMove? Move=null,
+        uint NpcId=0,uint Arg0=0,uint[]? Args=null);
 
     public static Request Read(ushort opcode,ReadOnlySpan<byte> body)
     {
@@ -64,6 +68,30 @@ public static class LocalGuildPackets
             case CargoMoveOpcode: // 0x3B48A4E
                 RequireZeroTail(body,12);
                 return new(opcode,0,0,"","",0,Move:new(r.U16(),r.U32(),r.U16(),r.U32()));
+            case HallActionOpcode: // C1762: 13B 客户端上下文 + U32 操作 + U32 设施 + U32 参数，总 69B。
+            {
+                if(body.Length<25)throw new ProtocolException("Truncated guild hall action");
+                r.Raw(13);
+                uint action=r.U32(),npcId=r.U32(),arg0=r.U32();
+                uint[]? args=null;
+                if(action==6)
+                {
+                    if(body.Length<69)throw new ProtocolException("Truncated guild hall trainer slots");
+                    args=new uint[12];
+                    for(int i=0;i<12;i++)args[i]=BinaryPrimitives.ReadUInt32LittleEndian(body.Slice(21+i*4,4));
+                }
+                else if(body[25..].IndexOfAnyExcept((byte)0)>=0)throw new ProtocolException("Unexpected guild hall action tail");
+                return new(opcode,0,action,"","",0,NpcId:npcId,Arg0:arg0,Args:args);
+            }
+            case GuildRankingOpcode: // C1498：2B 参数（实抓 01 00），回已加入公会的排行摘要。
+                RequireZeroTail(body,2);
+                return new(opcode,0,r.U16(),"","",0);
+            case GuildRankingSearchOpcode: // C1499：U8 查询模式、U8 榜单类别、U16 页码（实抓 01 00 01 00）。
+            {
+                RequireZeroTail(body,4);
+                byte queryMode=r.U8(),category=r.U8();ushort page=r.U16();
+                return new(opcode,queryMode,page,"","",category);
+            }
             case MemberListOpcode:
             case JoinInfoOpcode: case MyCharactersOpcode: case AccountIndexOpcode:
             case JoinCheckOpcode:
@@ -166,6 +194,77 @@ public static class LocalGuildPackets
     }
     public static byte[] Fail(ushort error)=>new PacketWriter(3).U8(0).U16(error).Bytes();
     public static byte[] CargoMoved(CargoMove move)=>new PacketWriter(5).U8(1).U16(move.From).U16(move.To).Bytes();
+
+    // C1762 ACK 为通用的 1B 成功标记 + U32 操作 + U32 业务结果；0=成功，选项无效=14，升级中=18，等级门槛=19，资源不足=22。
+    public static byte[] HallAction(uint action,uint error=0)=>new PacketWriter(9).U8(1).U32(action).U32(error).Bytes();
+
+    // C1498 排行摘要：实抓成功标记后的 116B 结构。前三组 U32 为名次位，随后是 3×100、成员数、品阶。
+    public static byte[] GuildRanking(uint rank,ushort members,byte guildClass)
+    {
+        var w=new PacketWriter(117).U8(1).U32(rank).U32(rank).U32(rank)
+            .U32(100).U32(100).U32(100).U32(members).U32(guildClass).Raw(new byte[84]);
+        return w.Bytes();
+    }
+    public sealed record RankingRow(uint GuildId,uint Rank,uint Score,string Name,string Master,ushort Members,byte GuildClass);
+    private static void Fixed(PacketWriter w,string text,int length)
+    {
+        byte[] value=new byte[length],raw=NameEncoding.GetBytes(text??"");
+        raw.AsSpan(0,Math.Min(raw.Length,length)).CopyTo(value);
+        w.Raw(value);
+    }
+    // C1499 榜单查询：1B queryMode、U16 totalPages、U16 count，随后每行 80B。100 版实抓的 Score 是 U32，
+    // 不是 110 的 F32；GuildClass 在行尾 +76。
+    public static byte[] GuildRankingSearch(byte queryMode,ushort totalPages,IReadOnlyList<RankingRow> rows)
+    {
+        var w=new PacketWriter(16384).U8(1).U8(queryMode).U16(totalPages).U16(checked((ushort)rows.Count));
+        foreach(var row in rows)
+        {
+            w.U32(row.GuildId).U32(row.Rank).U32(row.Score).U32(1).U32(0);
+            Fixed(w,row.Name,23);Fixed(w,row.Master,30);
+            w.U8(0).U16(row.Members).U8(row.GuildClass).Raw(new byte[3]);
+        }
+        return w.Bytes();
+    }
+
+    public sealed record HallNpcRow(uint NpcId,byte Level,uint UpgradeEndsAt,uint ContractEndsAt);
+    public static byte[] NpcInfo(HallNpcRow row)=>new PacketWriter(16).U32(row.NpcId).U32(row.Level)
+        .U32(row.UpgradeEndsAt).U32(row.ContractEndsAt).Bytes();
+    public static byte[] NpcInfoAll(IReadOnlyList<HallNpcRow> rows)
+    {
+        if(rows.Count!=8)throw new ProtocolException("Guild hall requires exactly eight facilities");
+        var w=new PacketWriter(128);
+        foreach(var row in rows)w.U32(row.NpcId).U32(row.Level).U32(row.UpgradeEndsAt).U32(row.ContractEndsAt);
+        return w.Bytes();
+    }
+    // N1820 单条 12B：U32 benefitId、I16 count/value、U16 0、U32 expireAt。
+    public sealed record BenefitRow(uint BenefitId,short CountOrValue,uint ExpireAt);
+    public static byte[] BenefitInfo(BenefitRow row)=>new PacketWriter(12).U32(row.BenefitId)
+        .U16(unchecked((ushort)row.CountOrValue)).U16(0).U32(row.ExpireAt).Bytes();
+    // N1821：前40项公共福利、后50项个人福利，各12B，共1080B，空槽为0。
+    public static byte[] BenefitInfoAll(IReadOnlyList<BenefitRow> common,IReadOnlyList<BenefitRow> individual)
+    {
+        var w=new PacketWriter(1080);
+        void Section(IReadOnlyList<BenefitRow> rows,int slots)
+        {
+            int written=0;
+            for(int i=0;i<rows.Count&&written<slots;i++)
+            {
+                if(rows[i].BenefitId==0)continue;
+                w.U32(rows[i].BenefitId).U16(unchecked((ushort)rows[i].CountOrValue)).U16(0).U32(rows[i].ExpireAt);
+                written++;
+            }
+            while(written++<slots)w.U32(0).U16(0).U16(0).U32(0);
+        }
+        Section(common,40);Section(individual,50);
+        return w.Bytes();
+    }
+    public static byte[] EmptyBenefitInfoAll()=>BenefitInfoAll([],[]);
+    public static byte[] TrainerBuffInfo(ReadOnlySpan<byte> states)
+    {
+        if(states.Length!=16)throw new ProtocolException("Trainer buff state snapshot must be 16 bytes");
+        return states.ToArray();
+    }
+    public static byte[] EmptyTrainerBuffInfo()=>new byte[16];
 
     // S261 和 N237 在 0x33CA1EF、0x34461C7 均以固定 0x99 字节读取一行。
     public static byte[] Cargo(ushort capacity,IReadOnlyList<LocalBagItemView> items)
@@ -335,11 +434,16 @@ public static class LocalGuildPackets
 
     // class0 70（0x34469A0）公会管理状态。
     public sealed record Management(string Name,ushort Members,ushort Online,string Notice,byte Level,uint Experience,
-        string Master,string Promotion,IReadOnlyList<(uint Permissions,string Name)> Grades,int MemberLimit,byte JoinMode,uint Tags=0,bool IsMaster=true);
+        string Master,string Promotion,IReadOnlyList<(uint Permissions,string Name)> Grades,int MemberLimit,byte JoinMode,uint Tags=0,bool IsMaster=true,
+        byte GuildClass=0,uint GuildPoints=0,uint TodayExperience=0,uint PublicFunds=0,uint GuildCrystal=0,uint CreatedAt=0,
+        bool HallUpgrading=false,byte CurrentChannel=0);
     public static byte[] ManagementState(Management m)
     {
-        var w=new PacketWriter(4096).S(m.Name,48).U8(m.IsMaster?(byte)1:(byte)0).U8(0).U16(m.Members).U8(0).S(m.Notice,255)
-            .U8(m.Level).U8(0).U8(0).U32(m.Experience).U32(0).S(m.Master,64).S(m.Master,16).U16(m.Online).S(m.Promotion,255);
+        // 成品服实抓 18:12:05/18:14:26 的 N70 对照：首串后的 U8 是 品阶*10+等级
+        // （初级Lv1=1、初级Lv10=10、中级Lv1=11），成员数后的 U8 为 0x32；真正的会长标记
+        // 在公告串之后第一字节。STR(0x400) 是空的主页字段，随后才是会长名(0x11)、在线数、宣传语。
+        var w=new PacketWriter(4096).S(m.Name,48).U8(checked((byte)(m.GuildClass*10+m.Level))).U8(0).U16(m.Members).U8(0x32).S(m.Notice,255)
+            .U8(m.IsMaster?(byte)1:(byte)0).U8(0).U8(0).U32(0).U32(0).S("",1024).S(m.Master,16).U16(m.Online).S(m.Promotion,255);
         for(int grade=0;grade<6;grade++)
         {
             (uint Permissions,string Name) row=grade<m.Grades.Count?m.Grades[grade]:(0u,"");
@@ -347,12 +451,12 @@ public static class LocalGuildPackets
             NameEncoding.GetEncoder().Convert(row.Name.AsSpan(),name.AsSpan(0,23),true,out _,out _,out _);
             w.U32(row.Permissions).Raw(name);
         }
-        // 福利行：6=人数上限
-        w.U8(1).U8(6).U32(0).U8(0).U32((uint)m.MemberLimit);
-        // mileage、U8、U32、U8、推荐区域、推荐频道、光环标记、光环框、U16、U8 联盟招募、U8、U32 倾向、U8 加入方式
-        w.U32(0).U8(0).U32(0).U8(0).U32(0).U32(0).U32(0).U32(0).U16(0).U8(0).U8(0).U32(m.Tags).U8(m.JoinMode);
-        // 本版新增尾：U32 时间、U32、U32、8B、U32、U32、U32、U8
-        w.U32(0).U32(0).U32(m.Level).U32(m.Experience).U32(0).U32(0).U32(0).U32(0).U8(0);
+        // 福利为空；随后是公会点、若干大厅展示字段、推荐/标签，以及本版的新尾。
+        w.U8(0).U32(m.GuildPoints).U8(0).U32(0).U8(1).U32(1).U32(m.CurrentChannel).U32(0).U32(0).U16(0).U8(0).U8(0)
+            .U32(m.Tags).U8(m.JoinMode);
+        // U32 创建时间、U32 品阶、U32 等级、U64 经验、U32 今日经验、U32 公共资金、U32 公会结晶、U8 升级中标记。
+        w.U32(m.CreatedAt).U32(m.GuildClass).U32(m.Level).U64(m.Experience).U32(m.TodayExperience)
+            .U32(m.PublicFunds).U32(m.GuildCrystal).U8(m.HallUpgrading?(byte)1:(byte)0);
         return w.Bytes();
     }
 }
