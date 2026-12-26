@@ -345,6 +345,7 @@ public static class Client110PacketCodec
             863 => 4,
             874 => 10,
             883 => 4,
+            Client110CommercePackets.TradingSystemOpcode => Client110CommercePackets.TradingSystemRequestBytes,
             897 => 76,
             907 when decryptedBody.Length >= 8 && decryptedBody[6] is >= 1 and <= 32 => 8 + 7 * decryptedBody[6],
             908 => 8,

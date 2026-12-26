@@ -2307,6 +2307,40 @@
         "0x2a89ea0",
         "0x1245160"
       ]
+    },
+    {
+      "transport": "game",
+      "direction": "C2S",
+      "opcode": 885,
+      "name_cn": "TradingSystemOpen",
+      "name_en": "ENUM_CMDPACKET_TRADING_SYSTEM",
+      "logical_len": "4",
+      "server_status": "implemented",
+      "server_handler": "Serve100.Host.Client110QuestsCommerceModule.TradingSystemOpenHandler",
+      "wire_layout": "U32 npcId",
+      "notes": "110CN opens the trading-system shop (npc 609 pumpkin box); logical body is 4B, C2S is zero-padded to slot3 Twofish256 bs=16B so Client110PacketCodec.TrimKnownC2SPadding registers 885=>4.",
+      "verified_source": "DNF.exe 110CN 0x3326de0 + protocol-db",
+      "expects_ack": 1,
+      "client_rvas": [
+        "0x3326de0"
+      ]
+    },
+    {
+      "transport": "game",
+      "direction": "ACK",
+      "opcode": 885,
+      "name_cn": "TradingSystemOpenAck",
+      "name_en": "ENUM_CMDPACKET_TRADING_SYSTEM",
+      "logical_len": "193",
+      "server_status": "implemented",
+      "server_handler": "Serve100.Protocol.Client110CommercePackets.TradingSystemOpenAccepted",
+      "wire_layout": "success 193B = U8(1) + U32(npcId) + [I32(count) + I32[30](particularItemIds)] + 64B zero; failure 3B = U8(0) + U16(error)",
+      "notes": "The 124B particular item list drives the bottom item-exchange list; the trailing 64B stays zero so the client uses etc/tradingsystem.etc static prices (buy 8332 / sell 6666).",
+      "verified_source": "DNF.exe 110CN 0x3326350 + protocol-db",
+      "expects_ack": 0,
+      "client_rvas": [
+        "0x3326350"
+      ]
     }
   ],
   "functions": [

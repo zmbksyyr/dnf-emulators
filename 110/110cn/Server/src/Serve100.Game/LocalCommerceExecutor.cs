@@ -22,6 +22,8 @@ public sealed record LocalNpcBuyCommand(ushort Seq,uint Template,uint Count,uint
 {
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public long? DisplayedWeek {get; init;}
+    // 110CN C21 尾部 U8(buyKind 0..6)；时空石商店以 2 表示材料购买。
+    public byte BuyKind { get; init; }
 }
 public sealed record LocalCashBuyCommand(ushort Seq,ImmutableArray<uint> Commodities) : LocalCommerceCommand(Seq)
 {
@@ -322,7 +324,10 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
             // Preserve the explicit trader until the source stack or exact receipt is checked.
             bool traceMerchant=town && commerce is LocalSellCommand candidateSale
                 && catalog.ValorTraceTrade?.Merchants.Contains(candidateSale.Npc)==true;
-            if(!traceMerchant)
+            // 同一原因：时空石商店的 C22 也携带残留 ShopId，不能用它绑定失落之地商店。
+            bool tradingMerchant=town && commerce is LocalSellCommand tradingSale
+                && catalog.TradingSystemTrade?.Merchants.Contains(tradingSale.Npc)==true;
+            if(!traceMerchant&&!tradingMerchant)
                 commerce=LocalDungeonCommerceRules.BindLostLandShop(commerce,catalog.AllowsAccountCargoPurchaseMaterials);
             uint lostLandNpc=commerce switch
             {
@@ -577,7 +582,9 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                     seriaPurchase=new(seria,seriaTime){TownScene=townScene};
                     next=LocalSeriaExchangeRules.Plan(account,before,seriaPurchase,catalog);status=LocalCommerceStatus.Bought;break;
                 case LocalNpcBuyCommand buy:
-                    if(dungeonRoom is null&&challengeShop is null&&catalog.AllowsAccountCargoPurchaseMaterials)
+                    // 时空石商店的 C21 会带上 0xFFFFFFFF 或上次打开的残留 ShopId，不能用它反推 NPC。
+                    if(dungeonRoom is null&&challengeShop is null&&catalog.AllowsAccountCargoPurchaseMaterials
+                        &&catalog.TradingSystemTrade?.Merchants.Contains(buy.Npc)!=true)
                     {
                         uint ownerNpc=catalog.ResolveShopOwnerNpc(buy.Shop);
                         if(ownerNpc!=0&&ownerNpc!=buy.Npc)buy=buy with {Npc=ownerNpc};
@@ -731,8 +738,20 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                         if(LocalDungeonCommerceRules.LostLandShopNpc(sale.Shop)!=0)
                             throw new InvalidDataException("A residual Lost Land shop cannot authorize an ordinary town sale");
                     }
+                    else if(tradingMerchant && dungeonRoom is null)
+                    {
+                        // [impossible contents] ban redeemitem：收购不写回购记录；
+                        // 非时空石物品放行至普通商店出售（如南瓜球普通商店 268），时空石本体在普通分支仍被显式拦截。
+                        var exchange=await new LocalNpcPurchaseExecutor(store,catalog,clock)
+                            .TrySellTradingSystemAsync(account,before,sale,context,token);
+                        if(exchange is not null)return exchange;
+                        if(LocalDungeonCommerceRules.LostLandShopNpc(sale.Shop)!=0)
+                            throw new InvalidDataException("A residual Lost Land shop cannot authorize an ordinary town sale");
+                    }
                     else if(catalog.ValorTraceTrade?.IsGoldExchange(before,sale)==true)
                         throw new InvalidDataException("Valor trace gold exchange requires a ready town");
+                    else if(catalog.TradingSystemTrade?.IsGoldSale(before,sale)==true)
+                        throw new InvalidDataException("110CN trading system sale requires a ready town");
                     if(dungeonRoom is null)catalog.RequireSale(townCharacter!,sale.Npc,sale.Shop);
                     if(sale.AllowClient110Lists&&town)
                     {
@@ -753,6 +772,9 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                                 throw new InvalidDataException("Sale source slot is not open");
                             if(catalog.ValorTraceTrade?.GoldPrices.ContainsKey(row.Template.TemplateId) == true)
                                 throw new InvalidDataException("Valor trace material cannot be sold as an ordinary item");
+                            // 时空石商店专属物没有 [price]，普通出售会按 0 金币吞掉材料。
+                            if(catalog.TradingSystemTrade?.IsOwned(row.Template.TemplateId) == true)
+                                throw new InvalidDataException("110CN trading system item cannot be sold as an ordinary item");
                             if(line.Count>row.Count || row.Template.Kind!=LocalItemKind.Stackable && line.Count!=1)throw new InvalidDataException("Sale amount exceeds source quantity");
                             long linePrice=checked((long)catalog.SalePrice(row)*line.Count);
                             credit=checked(credit+linePrice);debits.Add(new(row.InstanceId,line.Count,row));
