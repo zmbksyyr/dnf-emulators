@@ -171,12 +171,11 @@ public interface ILocalDungeonCatalog
         =>buff.Kind!=0?null:GetForCharacter(gate,id,character,questHint,eligibleQuests,difficulty,seed,challengeStage,doubleEpic);
     bool IsQuestDestination(int gate,uint dungeon,LocalQuestDefinition quest)=>quest.DestinationDungeons.Contains(checked((int)dungeon));
 }
-/// <summary>Connection-owned network identities. Roster/town/run resets deliberately
-/// do not replace this module state; a new GameSession begins a new key space.</summary>
+/// <summary>独立入场从 402 分配，局内动态召唤和续进从已有对象之后继续分配。</summary>
 public sealed record LocalDungeonActorSpace(Guid Owner,int NextActor=402) : IModuleState
 {
     public (ushort First,LocalDungeonActorSpace Next) Reserve(Guid owner,LocalDungeonDefinition definition,int? dynamicCount=null)
-        =>ReserveFrom(owner,definition,dynamicCount,402);
+        =>ReserveFrom(owner,definition,dynamicCount,dynamicCount is null?402:NextActor);
 
     // 续进仍在同一次入场内，旧场景的对象编号可能出现在迟到的死亡包中。
     internal (ushort First,LocalDungeonActorSpace Next) ReserveContinuation(Guid owner,LocalDungeonDefinition definition)

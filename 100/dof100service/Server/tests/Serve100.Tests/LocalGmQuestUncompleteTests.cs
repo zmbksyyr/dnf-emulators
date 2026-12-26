@@ -13,11 +13,13 @@ internal static class LocalGmQuestUncompleteTests
     private static async Task UncompleteAndReplay()
     {
         var f=await LocalGmGameTests.New("gm-quest-uncomplete");
+        var prerequisite=LocalQuestCatalog.Parse(99,LocalGameplayRulesTests.MeetNpc);
         var q=LocalQuestCatalog.Parse(100,LocalGameplayRulesTests.MeetNpc) with
             {MinimumLevel=50,Required=[[99]],AwakeningAward=new(0,0),Materials=[],Rewards=[]};
-        var catalog=new LocalGameplayRulesTests.QuestCatalog(q);
+        var catalog=new LocalGameplayRulesTests.QuestCatalog(prerequisite,q);
         Check.Equal(LocalGmStatus.QuestAccepted,
             (await f.Gm(new LocalGmCommand("//quest 100",Guid.NewGuid().ToString("N")),catalog)).Result);
+        Check.Equal((byte)1,f.Account.Selected!.Gameplay.Quests.Cleared[prerequisite.Id]);
         Check.Equal(LocalGmStatus.QuestCleared,
             (await f.Gm(new LocalGmCommand("//questclear2 100",Guid.NewGuid().ToString("N")),catalog)).Result);
         Check.True(f.Account.Selected!.Gameplay.Quests.Cleared.ContainsKey(100));
@@ -26,6 +28,7 @@ internal static class LocalGmQuestUncompleteTests
         var command=new LocalGmQuestUncompleteCommand("local",1,100,Guid.NewGuid(),"test uncomplete");
         Check.Equal(LocalGmStatus.Granted,(await Run(command)).Result);
         Check.True(!f.Account.Selected!.Gameplay.Quests.Cleared.ContainsKey(100));
+        Check.Equal((byte)1,f.Account.Selected!.Gameplay.Quests.Cleared[prerequisite.Id]);
         var committed=f.Assets;
         Check.Equal(LocalGmStatus.Replay,(await Run(command)).Result);
         await f.ColdUnchanged(committed);
