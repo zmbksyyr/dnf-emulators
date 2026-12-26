@@ -2456,6 +2456,31 @@ public static class Client110ItemsAndGrowthTests
         }
         Check.True(hits is >= 35 and <= 90, $"Normal boss 15% (expected ~60/400) produced {hits}/400");
 
+        // 110 级剧情本（如 100003217 龙之庭院）：仅领主保留 5%~10% 惊喜掉率，关闭小怪与精英史诗掉落
+        var storyDgn0 = dgn110 with
+        {
+            Id = 100003217u,
+            Difficulty = 0,
+            QuestConnections = [13761],
+            Client110RelaxedStory = true
+        };
+        var storyDgn3 = storyDgn0 with { Difficulty = 3 };
+        var storyNormalMob = new LocalDungeonMonster(109014951u, 110, 0, true);
+        var storyEliteMob = new LocalDungeonMonster(109015203u, 110, 1, true);
+        int storyBoss0Hits = 0, storyBoss3Hits = 0;
+        for (uint seed = 1; seed <= 400; seed++)
+        {
+            Check.Equal(0, epicCatalog.Roll(partyRun with { Seed = seed, Definition = storyDgn3 }, actor, storyNormalMob, isNamed: false).Length);
+            Check.Equal(0, epicCatalog.Roll(partyRun with { Seed = seed, Definition = storyDgn3 }, actor, storyEliteMob, isNamed: true).Length);
+            var b0 = epicCatalog.Roll(partyRun with { Seed = seed, Definition = storyDgn0 }, actor, mob, isNamed: false);
+            var b3 = epicCatalog.Roll(partyRun with { Seed = seed, Definition = storyDgn3 }, actor, mob, isNamed: false);
+            Check.True(b0.Length <= 1 && b3.Length <= 1);
+            storyBoss0Hits += b0.Length;
+            storyBoss3Hits += b3.Length;
+        }
+        Check.True(storyBoss0Hits is >= 8 and <= 36, $"Story boss diff0 5% (expected ~20/400) produced {storyBoss0Hits}/400");
+        Check.True(storyBoss3Hits is >= 22 and <= 62, $"Story boss diff3 10% (expected ~40/400) produced {storyBoss3Hits}/400");
+
         // 风暴逆鳞(普通)领主 75%（0..1 件），不再误判为周常高级本保底 2 件
         var stormWrathNormalDgn = dgn110 with
         {
