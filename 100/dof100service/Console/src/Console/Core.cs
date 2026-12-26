@@ -354,7 +354,7 @@ internal sealed class Core(AppPaths paths, Settings settings)
     public string? LaunchBlock(Status status, string account)
     {
         if (!status.Game) return null;
-        if (!S.MultiOpen) return "多开已关闭，请先退出游戏或在「更多设置」中开启「允许多开」。";
+        if (!S.MultiOpen) return "多开已关闭，请先退出游戏或在「插件」中开启「允许多开」。";
         if (_accounts.Values.Contains(account, StringComparer.OrdinalIgnoreCase))
             return "该账号已在游戏中，请选择另一个账号。";
         if (status is not { Ready: true, Running: { Mode: Mode.Single, AccountMode: true } } ||

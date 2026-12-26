@@ -140,6 +140,7 @@ public static class Program
             using var access=LockPlayers(database);
             LocalTitleBookPackets.DatabasePath=database;
             NativeClientViewFlags.Path=Path.Combine(Path.GetDirectoryName(database)!,"client-view-flags.json");
+            NativeClientViewFlags.ShowStoryDigestFile=Path.Combine(root,"runtime","show-story-digest.flag");
             string? testDatabase=testModules.CounterEnabled ? effective.OwnedRuntimePath("Storage:TestDatabase") : null;
             if(testDatabase!=null && (!testDatabase.StartsWith(Path.Combine(root,"runtime","test-modules")+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase)
                 || string.Equals(testDatabase,database,StringComparison.OrdinalIgnoreCase)))
