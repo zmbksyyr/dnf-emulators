@@ -25,6 +25,7 @@ internal static partial class LocalChannelTests
     {
         yield return("Local channel catalog preserves confirmed ids and types and refuses invalid source rows",Catalog);
         yield return("Published full channel catalog lists all confirmed rows with distinct actual endpoints",FullCatalog);
+        yield return("Native restricted channel fallback offers ordinary game endpoints to the character selector",RestrictedChannelFallback);
         yield return("CH34 TCP two accounts receive each other's town actors and movement",TownPeers);
         yield return("CH251 TCP lobby peers see chat and free rooms, with room messages isolated until exit",FreeDuelPeers);
         yield return("Evildom War channel 62 real TCP admits type 54 and serves the roster",EvildomWar);
@@ -112,6 +113,39 @@ internal static partial class LocalChannelTests
             Check.True(text.Contains($"\n{id} `{name}` {type} `[{category}]` 0 0 0 0 0 {(type==22?0:100)} 100 ",StringComparison.Ordinal));
         }
         Check.Bytes(bytes,LocalChannelCatalog.Parse(text,includeOculus:true,includeRaids:true,includeTowns:true).ChannelScript);
+        return Task.CompletedTask;
+    }
+
+    private static Task RestrictedChannelFallback()
+    {
+        var server=new ServerOptions {NativeGameCodec=true,AliasAddresses=["127.0.0.2"]};
+        Check.Equal("127.0.0.2",server.GameChannelAddress);
+        var catalog=LocalChannelCatalog.Read(Path.Combine(Program.Root,"Data","channel_info.etc"),publishAll:true);
+        var previous=ChannelDirectoryPackets.AdvertisedAddress;
+        try
+        {
+            ChannelDirectoryPackets.AdvertisedAddress=server.GameChannelAddress;
+            var directory=catalog.Directory(LocalChannelCatalog.DefaultPort);
+            int width=ChannelDirectoryPackets.AddressWidth;
+            var normal=new HashSet<ushort>();
+            for(int i=0;i<catalog.Entries.Count;i++)
+            {
+                int start=12+i*(32+width);
+                var row=catalog.Entries[i];
+                if(row.Type!=22)continue;
+                Check.Equal("127.0.0.2",Encoding.ASCII.GetString(directory,start+28,width).TrimEnd('\0'));
+                Check.Equal((uint)LocalChannelCatalog.DefaultPort(row.Id),BinaryPrimitives.ReadUInt32LittleEndian(directory.AsSpan(start+28+width)));
+                normal.Add(row.Id);
+            }
+            Check.True(normal.Count>1&&normal.Contains(19)&&!normal.Contains(73)&&!normal.Contains(80));
+        }
+        finally{ChannelDirectoryPackets.AdvertisedAddress=previous;}
+        server.NativeGameCodec=false;
+        Check.Equal("127.0.0.1",server.GameChannelAddress);
+        server.NativeGameCodec=true;server.AliasAddresses=[];
+        Check.Equal("127.0.0.1",server.GameChannelAddress);
+        server.AliasAddresses=["127.0.0.2"];server.RemoteAccess=true;server.AdvertisedAddress="192.0.2.9";
+        Check.Equal("192.0.2.9",server.GameChannelAddress);
         return Task.CompletedTask;
     }
 

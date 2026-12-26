@@ -22,7 +22,7 @@ public sealed partial class SqliteStateStore : ILocalAdventureStore
             using var db=await OpenLocal(token,readOnly:true);
             using var command=db.StoreCommand();
             command.CommandText="""
-                SELECT a.experience,coalesce(g.experience,0)
+                SELECT a.experience,coalesce(g.experience,0),a.name
                 FROM local_entry_accounts e
                 JOIN local_entry_characters c ON c.id=e.selected_id AND c.account=e.account
                 JOIN s9a1_accounts m ON m.local_key=e.account
@@ -39,7 +39,7 @@ public sealed partial class SqliteStateStore : ILocalAdventureStore
             if(!await reader.ReadAsync(token))return null;
             long experience=reader.GetInt64(0),capsule=reader.GetInt64(1);
             if(experience<0||capsule<0)return null;
-            return new LocalAdventureProgress(experience,(ulong)capsule);
+            return new LocalAdventureProgress(experience,(ulong)capsule,reader.GetString(2));
         }
         catch(SqliteException ex){throw new LocalEntryPersistenceException("AdventureProgress",ex);}
     }

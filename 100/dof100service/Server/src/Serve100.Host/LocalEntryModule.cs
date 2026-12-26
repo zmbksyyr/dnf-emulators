@@ -531,15 +531,15 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
             {
                 if(module._world!=null&&module._world.PartyChannel(context.ChannelId)&&packet.Opcode==16
                     &&dungeonOutcome.Result is LocalDungeonStatus.EntryStarted or LocalDungeonStatus.EntryReplay)
-                {
                     await module._world.SetInDungeonAsync(context.Session,true,token);
-                    if(!LocalPartyWorld.Forwarding&&dungeonOutcome.Result==LocalDungeonStatus.EntryStarted)
-                        await module._world.StartPartyDungeonAsync(context.Session,dungeonOutcome.Run,token);
-                }
                 if(packet.Opcode==45&&dungeonOutcome.Result==LocalDungeonStatus.RoomStarted
                     &&context.ForwardPartyTransitionAsync is {} forwardRoom)
                     await forwardRoom();
-                return await LocalDungeonFlow.SendAsync(packet,dungeonOutcome,context,token);
+                Func<ValueTask>? startParty=null;
+                if(module._world is {} world&&world.PartyChannel(context.ChannelId)&&packet.Opcode==16&&!LocalPartyWorld.Forwarding
+                    &&dungeonOutcome.Result==LocalDungeonStatus.EntryStarted&&partySize>1)
+                    startParty=()=>world.StartPartyDungeonAsync(context.Session,dungeonOutcome.Run,token);
+                return await LocalDungeonFlow.SendAsync(packet,dungeonOutcome,context,token,startParty);
             }
             var outcome=(LocalEntryOutcome)result.Outcome!;
             await context.RecordResultAsync("LocalEntry"+outcome.Status,System.Text.Json.JsonSerializer.Serialize(new

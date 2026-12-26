@@ -77,6 +77,7 @@ public sealed record LocalCharacterView(ushort Id, string Name, byte Job, byte L
     public LocalUniqueAvatarActionView? UniqueAvatarAction {get;init;}
     public LocalProficiencyView Proficiency {get;init;}
     public uint AdventureLevel {get;init;}
+    public string AdventureName {get;init;}="";
     public IReadOnlyList<LocalTalismanView> Talismans {get;init;}=[];
     // 九个符文孔依次对应护石槽 34..36，每枚护石三个；0 表示空孔。
     public IReadOnlyList<uint> SocketedRunes {get;init;}=[];
@@ -534,6 +535,8 @@ public static class LocalEntryPackets
     private static byte[] NativeMode0(LocalCharacterView character)
     {
         var profile=new byte[140];
+        // Mode0 角色块 +0x32：16 字节 GB18030 团名和结尾零，+0x43 已是下一字段。
+        CharacterEncoding.GetBytes(character.AdventureName.AsSpan(),profile.AsSpan(0x32,16));
         // 100CN N2 Mode0 reads 140 bytes at 0376BFE8, then the weapon appearance
         // from profile + 0x78 at 0376D3CF. The equipped weapon row remains intact.
         System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(profile.AsSpan(120,4),character.WeaponSkin);
@@ -583,21 +586,21 @@ public static class LocalEntryPackets
             // 冒险团等级：客户端按它给本体加四维，写成 1 就没有加成。
             .U32(Math.Max(1,character.AdventureLevel)).Raw(NativeMode1Tail.AsSpan(14)).Bytes();
     }
-    // 原生 N2 Mode3（查看信息），读取函数 0336CE60：hdr5 + 27B + id + 经验 + 属性 + 掩码，
-    // 装备到技能页与 Mode1 相同，只是装备行后没有 Mode1 专有的 3 字节（03368130）。
+    // 37.9.13 的 N2/3：03764BB0 读完 5 字节头后，0376ED10 只复制 13 字节便按 U16 找角色。
+    // 不能套用另一版的 27 字节前缀，否则偏移 18 读出 actor=0，在 0376F025 崩溃。
     private static byte[] NativeMode3(LocalCharacterView character)
     {
         var writer=new PacketWriter(8192).U8(3).U16(1).U8(character.ServerGroup).U8(character.Channel)
-            // 27B：+0 冒险团等级，+11 与 Mode1 的 +19 同义。
-            .U32(Math.Max(1,character.AdventureLevel)).Raw(new byte[7]).U8(character.TutorialDone?(byte)1:(byte)0).Raw(new byte[15])
-            // 查看信息使用完整属性块：+42 长度，+138 装备掩码，+139 行数。不要套进城短属性块。
+            .U32(Math.Max(1,character.AdventureLevel)).Raw(new byte[7]).U8(character.TutorialDone?(byte)1:(byte)0).U8(0)
+            // +18 角色、+20 经验、+28 属性长度，属性后是装备掩码和行数。
             .U16(character.Id).U64(character.ActorExperience).U32(StatsBytes).Raw(character.Stats).U8(character.EquipmentSlotMask);
         NativeActorDetail(writer,character,0);
         return writer.U8(character.Pet?.Level??0)
-            // 033649A0：三个 U32、四个 U8、U8 数量；之后 U32。
+            // 037661E0：三个 U32、四个 U8、U8 数量；之后 U32。
             .Raw(new byte[17]).U32(0)
-            // 033669B0：U16、U32、U8、U8；之后 U32 数量，03365060 与 03365480 各一个 U8 数量。
-            .Raw(new byte[8]).U32(0).U8(0).U8(0).Bytes();
+            // 037681E0 调用 04FD2A50：即使字符串为空也必须有 U32 长度。之后是三个空列表。
+            .U16(0).U32(0).U32(0).U8(0).U8(0)
+            .U32(0).U8(0).U8(0).Bytes();
     }
     private static void NativeActorDetail(PacketWriter writer,LocalCharacterView character,int afterRows)
     {

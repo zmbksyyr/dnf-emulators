@@ -52,6 +52,7 @@ internal static class PlayerReportedDisconnectTests
     {
         yield return("Headless native client party search, character information and unreadable requests keep the connection",Tcp);
         yield return("Native Mode3 character information follows every field of the client reader",Layout);
+        yield return("Native Mode3 CH35 inspection resolves actor 1 before reading the 14 worn rows",InspectTownPeer);
         yield return("Ignored request budget refills by window and stops a flood",Budget);
     }
     private static Task Budget()
@@ -148,8 +149,8 @@ internal static class PlayerReportedDisconnectTests
             {
                 await client.SendAsync(8,[(byte)actor,(byte)(actor>>8),3]);
                 byte[] info=await client.ExpectAsync(0,2);
-                Check.Equal((byte)3,info[0]);Check.Equal(actor,BinaryPrimitives.ReadUInt16LittleEndian(info.AsSpan(32)));
-                Check.Equal(92u,BinaryPrimitives.ReadUInt32LittleEndian(info.AsSpan(42)));
+                Check.Equal((byte)3,info[0]);Check.Equal(actor,BinaryPrimitives.ReadUInt16LittleEndian(info.AsSpan(18)));
+                Check.Equal(92u,BinaryPrimitives.ReadUInt32LittleEndian(info.AsSpan(28)));
             }
             var profile=pushed.Single(raw=>BinaryPrimitives.ReadUInt16LittleEndian(raw.AsSpan(1))==2);
             Check.Equal((byte)0,profile[16]);Check.Equal(target,BinaryPrimitives.ReadUInt16LittleEndian(profile.AsSpan(16+145)));
@@ -179,7 +180,37 @@ internal static class PlayerReportedDisconnectTests
     }
     private static LocalCharacter Selected(GameSession session)=>session.Snapshot.Get<LocalAccountSnapshot>()!.Selected!;
 
-    // 独立按客户端 0336CE60 的读取顺序走一遍，多一个或少一个字节都算错。
+    private static Task InspectTownPeer()
+    {
+        bool previous=NativeGameCodec.Enabled;NativeGameCodec.Enabled=true;
+        try
+        {
+            var (actor,mode)=LocalEntryPackets.ReadUserInfoRequest([1,0,3]);
+            var view=new LocalCharacterView(actor,"TEST",0,100,49,1,new byte[92],true,38,0,450,234,5,3)
+            {
+                Channel=35,AdventureLevel=14,EquipmentSlotMask=59,Experience=5_317_313_722UL,
+                Worn=Enumerable.Range(12,12).Select(i=>new LocalEquipmentView((byte)i,(uint)(10000+i),1,1,new byte[119])).ToArray(),
+                Pet=new(400990449,11,"",1,0,90,0,0,0,0),NameTag=new(2747694,1900000000),
+                Skills=Skills(60),SecondSkills=Skills(27)
+            };
+            var body=LocalEntryPackets.Mode3(view);
+            Check.Bytes([mode,1,0,0,35,14,0,0,0],body[..9]);
+            Check.Equal((ushort)1,BinaryPrimitives.ReadUInt16LittleEndian(body.AsSpan(5+13)));
+            Check.Equal(view.Experience,BinaryPrimitives.ReadUInt64LittleEndian(body.AsSpan(20)));
+            Check.Equal(92u,BinaryPrimitives.ReadUInt32LittleEndian(body.AsSpan(28)));
+            Check.Bytes([59,14,12],body[124..127]);
+            Check.Equal((byte)26,body[126+12*103]);
+            Check.Equal((byte)30,body[126+12*103+107]);
+            Check.Equal((byte)60,body[1595]);Check.Equal((byte)27,body[1596+60*3]);
+            Check.Equal(1898,body.Length);
+            return Task.CompletedTask;
+        }
+        finally{NativeGameCodec.Enabled=previous;}
+        static LocalActorSkillView[] Skills(int n)=>Enumerable.Range(1,n)
+            .Select(i=>new LocalActorSkillView((ushort)i,(ushort)i,1)).ToArray();
+    }
+
+    // 37.9.13：0376ED10 复制 13 字节后立即按 U16 查找场景角色，查找发生在解析装备之前。
     private static Task Layout()
     {
         bool previous=NativeGameCodec.Enabled;NativeGameCodec.Enabled=true;
@@ -201,7 +232,7 @@ internal static class PlayerReportedDisconnectTests
                 ushort U16(){at+=2;return BinaryPrimitives.ReadUInt16LittleEndian(body.AsSpan(at-2));}
                 uint U32(){at+=4;return BinaryPrimitives.ReadUInt32LittleEndian(body.AsSpan(at-4));}
                 Check.Equal((byte)3,U8());Check.Equal((ushort)1,U16());Check.Equal((byte)0,U8());Check.Equal((byte)19,U8());
-                Check.Equal(17u,U32());at+=23;Check.Equal((ushort)0x1234,U16());at+=8;Check.Equal(92u,U32());
+                Check.Equal(17u,U32());at+=9;Check.Equal(18,at);Check.Equal((ushort)0x1234,U16());at+=8;Check.Equal(92u,U32());
                 Check.Bytes(view.Stats,body[at..(at+92)]);at+=92;Check.Equal(view.EquipmentSlotMask,U8());
                 Check.Equal(view.Worn.Count==0?0:6,(int)U8());
                 if(view.Worn.Count!=0)
@@ -222,7 +253,10 @@ internal static class PlayerReportedDisconnectTests
                     Check.Equal(tree.Count,(int)U8());
                     foreach(var skill in tree){Check.Equal(skill.Id,U16());Check.Equal(skill.Level,U8());}
                 }
-                Check.Equal(view.Pet?.Level??(byte)0,U8());at+=16;Check.Equal((byte)0,U8());U32();at+=8;Check.Equal(0u,U32());Check.Equal((byte)0,U8());Check.Equal((byte)0,U8());
+                Check.Equal(40,body.Length-at);
+                Check.Equal(view.Pet?.Level??(byte)0,U8());at+=16;Check.Equal((byte)0,U8());U32();
+                U16();U32();Check.Equal(0u,U32());U8();U8();
+                Check.Equal(0u,U32());Check.Equal((byte)0,U8());Check.Equal((byte)0,U8());
                 Check.Equal(body.Length,at);
             }
         }

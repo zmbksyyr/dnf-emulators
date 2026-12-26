@@ -13,7 +13,8 @@ internal static class LocalDungeonFlow
     }
     private static byte WisdomDropType(LocalDungeonDefinition definition)=>definition.WisdomReward?.Pool switch
     {3=>6,2=>3,0 or 1=>0,_=>throw new ProtocolException("Wisdom presentation has no frozen reward")};
-    public static async ValueTask<RouteResult> SendAsync(WirePacket packet,LocalDungeonOutcome outcome,RouteContext context,CancellationToken token)
+    public static async ValueTask<RouteResult> SendAsync(WirePacket packet,LocalDungeonOutcome outcome,RouteContext context,CancellationToken token,
+        Func<ValueTask>? beforeMap=null)
     {
         var selected=outcome.Account.Selected ?? throw new ProtocolException("Dungeon result has no character");
         if(outcome.Run.Gate==LocalRubyCurse.Gate&&outcome.Assets is {} rubyAssets
@@ -88,7 +89,7 @@ internal static class LocalDungeonFlow
                 // 团本传送门和半团本节点可直接发 C16。没有本次 C15 的 N27 时，
                 // 先让本机进入加载场景；跟随队员另走 SendFollowEntryAsync。
                 if(outcome.PrepareSelector)await Notice(27,LocalDungeonPackets.SelectorPreparation47());
-                await SendEntryAsync(outcome,context,packet.Sequence,true,token);
+                await SendEntryAsync(outcome,context,packet.Sequence,true,token,beforeMap);
                 if(outcome.Run.Definition?.WisdomReward is {Buff.Consumed:true})
                     await LocalWiseDnfLifeModule.ProjectAsync(context,packet.Sequence,token);
                 break;
@@ -188,7 +189,8 @@ internal static class LocalDungeonFlow
     }
 
     /// <summary>组队副本队员跟随进图：队员未发 C16，不回 ACK16；与 Oculus 自动进图相同先发 N27 激活加载场景。</summary>
-    internal static async ValueTask SendFollowEntryAsync(LocalDungeonOutcome outcome,RouteContext context,CancellationToken token)
+    internal static async ValueTask SendFollowEntryAsync(LocalDungeonOutcome outcome,RouteContext context,CancellationToken token,
+        Func<ValueTask>? beforeMap=null)
     {
         if(outcome is not {Result:LocalDungeonStatus.EntryStarted or LocalDungeonStatus.EntryResumed,Apply:true}
             ||outcome.Run.Phase!=LocalDungeonPhase.Loading||outcome.Run.Definition is null)
@@ -196,7 +198,7 @@ internal static class LocalDungeonFlow
         await context.RecordResultAsync("LocalPartyDungeonFollowEntry",System.Text.Json.JsonSerializer.Serialize(new
             {outcome.Run.RunId,Dungeon=outcome.Run.Definition.Id,outcome.Run.Seed,outcome.Run.ActorFirst,outcome.Run.PartyMemberCount,UI="NOT_OBSERVED"}));
         await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,27,0,LocalDungeonPackets.SelectorPreparation47()),token);
-        await SendEntryAsync(outcome,context,0,false,token);
+        await SendEntryAsync(outcome,context,0,false,token,beforeMap);
     }
 
     internal static async ValueTask SendTutorialEntryAsync(LocalDungeonOutcome outcome,RouteContext context,ushort sequence,CancellationToken token)
@@ -211,7 +213,7 @@ internal static class LocalDungeonFlow
     }
 
     internal static async ValueTask SendEntryAsync(LocalDungeonOutcome outcome,RouteContext context,ushort sequence,
-        bool acknowledgeEntry,CancellationToken token)
+        bool acknowledgeEntry,CancellationToken token,Func<ValueTask>? beforeMap=null)
     {
         var selected=outcome.Account.Selected??throw new ProtocolException("Dungeon entry has no committed character");
         var actor=LocalEntryModule.CombatView(selected);var definition=outcome.Run.Definition!;
@@ -252,7 +254,11 @@ internal static class LocalDungeonFlow
             // 祭坛的客户端场景只认自己的地图头；发普通 0/29 会得到一个没有怪物的空房间。
             if(LocalValleyTowerRules.Altar(definition.Id))
                 await Notice(LocalValleyTowerPackets.AltarRoom,LocalValleyTowerPackets.Room(room.X,room.MapId,outcome.Run.Seed));
-            else await Notice(29,LocalDungeonPackets.Start(run));
+            else
+            {
+                if(beforeMap is not null)await beforeMap();
+                await Notice(29,LocalDungeonPackets.Start(run));
+            }
         }
         if(outcome.Run.Gate!=LocalSirocoRun.Gate)await Notice(36,LocalEntryPackets.Fatigue(actor));
         if(outcome.Result==LocalDungeonStatus.EntryStarted&&definition.Hope is not null&&outcome.Assets is {} hopeAssets)

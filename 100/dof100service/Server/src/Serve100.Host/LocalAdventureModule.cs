@@ -47,10 +47,11 @@ public static class LocalAdventureModule
             LocalAdventureGrowthCapsule.Preview(profile.CapsuleExperience));
     }
 
-    // 每个连接最近一次读到的冒险团等级，角色信息包（N2 Mode1）按它给本体加四维。
-    private sealed class LevelBox{public uint Value;public int FullNotified;}
+    // 连接级冒险团信息：Mode1 用等级加四维，Mode0 用团名标识场景右键的好友申请目标。
+    private sealed class LevelBox{public uint Value;public int FullNotified;public string Name="";}
     private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<GameSession,LevelBox> Levels=[];
     internal static uint Level(GameSession session)=>Levels.TryGetValue(session,out var box)?Volatile.Read(ref box.Value):0;
+    internal static string SceneName(GameSession session)=>Levels.TryGetValue(session,out var box)?Volatile.Read(ref box.Name):"";
 
     /// <summary>进城发角色信息包之前先读出真实等级。</summary>
     internal static async ValueTask PrepareLevelAsync(GameSession session,CancellationToken token)
@@ -90,7 +91,9 @@ public static class LocalAdventureModule
             ||current.Get<LocalChannelState>()?.SelectionGeneration!=snapshot.Get<LocalChannelState>()?.SelectionGeneration)
             return null;
         var (level,experience,capsuleProgress)=ProgressValues(profile);
-        Volatile.Write(ref Levels.GetOrCreateValue(session).Value,level);
+        var box=Levels.GetOrCreateValue(session);
+        Volatile.Write(ref box.Name,LocalAdventureName.Named(profile.Name)?profile.Name:"");
+        Volatile.Write(ref box.Value,level);
         if(notify is not null)await NotifyCapsulesAsync(notify,0,profile.CapsuleExperience,token);
         return Progress(actor.Id,level,experience,profile.CapsuleExperience,capsuleProgress);
     }

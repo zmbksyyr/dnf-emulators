@@ -419,9 +419,13 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
             if(peer.Town!=view.Town||peer.Area!=view.Area)await CancelTradeForAsync(peer,"AreaChanged",token);
             peer.View=view;peer.Town=view.Town;peer.Area=view.Area;peer.X=view.X;peer.Y=view.Y;
             peer.Direction=view.Direction;peer.State=view.AreaState;peer.Located=true;peer.Ready=true;
-            await ReconcileAroundAsync(peer,token);
-            if(PartyOfCore(peer) is {Settings.SemiRaidType:8} crow&&crow.Leader==peer.Id&&crow.Members.Count()>1)
+            var party=PartyOfCore(peer);
+            HashSet<Peer>? rebind=party is null?null:[];
+            await ReconcileAroundAsync(peer,token,rebind);
+            if(party is {Settings.SemiRaidType:8} crow&&crow.Leader==peer.Id&&crow.Members.Count()>1)
                 await PublishPartyAsync(crow,0,token);
+            else if(party is not null&&rebind is {Count:>0})
+                await SendPartyStateAsync(party,party.Members.ToArray(),rebind,token);
             _log.LogInformation("PartyPeerTownChanged Session={Session} Actor={Actor} Town={Town}/{Area}",peer.Id,peer.Actor,peer.Town,peer.Area);
         }
         finally{_gate.Release();}
@@ -1069,7 +1073,7 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
     private static byte[] DeleteBody(ushort party,byte group,byte channel)=>new PacketWriter(12).U16(1).U16(9999).U16(party)
         .U8(group).U8(channel).U8(0).U8(3).U16(0).Bytes();
 
-    private async ValueTask ReconcileTownPeerAsync(Peer target,Peer source,bool same,bool party,CancellationToken token)
+    private async ValueTask ReconcileTownPeerAsync(Peer target,Peer source,bool same,bool party,CancellationToken token,HashSet<Peer>? rebind)
     {
         if(!same&&target.Known.TryGetValue(source.Id,out var known))
         {
@@ -1077,17 +1081,23 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
             if(party&&(!known.Placed||!target.Located||!source.Located))return;
             target.Known.Remove(source.Id);
             await SendFramesAsync(target,0,[(0,LocalPartyWorldPackets.ActorRemoveOpcode,ActorBody(known.Actor))],token);
+            // N6 连同旧角色的队伍关联一起清掉。两端先补齐异区身份，再按接收者合并一次端点和队伍刷新。
+            if(party&&rebind is not null)
+            {
+                PartyOfCore(target)?.PublishedRoutes.Remove((target.Id,source.Id));
+                rebind.Add(target);
+            }
         }
         if((same||party)&&await SendFramesAsync(target,0,Projection(source,placed:same),token))
             target.Known[source.Id]=(source.Actor,same);
     }
-    private async ValueTask ReconcileAroundAsync(Peer peer,CancellationToken token)
+    private async ValueTask ReconcileAroundAsync(Peer peer,CancellationToken token,HashSet<Peer>? rebind=null)
     {
         foreach(var other in _peers.Values.Where(p=>p!=peer&&!p.Closed&&p.Actor!=0&&p.Profile is not null).ToArray())
         {
             bool same=SameScene(peer,other);bool party=SameParty(peer,other);
-            await ReconcileTownPeerAsync(other,peer,same,party,token);
-            await ReconcileTownPeerAsync(peer,other,same,party,token);
+            await ReconcileTownPeerAsync(other,peer,same,party,token,rebind);
+            await ReconcileTownPeerAsync(peer,other,same,party,token,rebind);
         }
     }
 
@@ -1351,11 +1361,6 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
         }
         bool leaderChanged=party.Slots.OfType<Peer>().All(p=>p.Id!=party.Leader);
         if(leaderChanged)party.Leader=members[0].Id;
-        byte leaderSlot=(byte)Array.IndexOf(party.Slots,party.Slots.OfType<Peer>().First(p=>p.Id==party.Leader));
-        var roster=LocalPartyPackets.Roster(party.Id,members[0].Group,members[0].Channel,
-            party.Settings.Wire(WireCapacity(party,members)),
-            members.Select((m,i)=>(m,slot:(byte)Array.IndexOf(party.Slots,m))).Select(r=>new LocalPartyPackets.RosterMember(r.slot,r.m.Actor)).ToArray(),leaderSlot);
-        var vitals=VitalsBody(party);
         RelayDirectory?.Team(members.Select(m=>m.RoutingKey).ToArray());
         if(members.Length==1)
         {
@@ -1373,12 +1378,30 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
         foreach(var target in members)
             foreach(var source in members.Where(p=>p!=target&&!target.Known.ContainsKey(p.Id)))
                 if(await SendFramesAsync(target,0,Projection(source,placed:false),token))target.Known[source.Id]=(source.Actor,false);
+        var failed=await SendPartyStateAsync(party,members,members,token);
+        if(failed.Count>0)
+        {
+            foreach(var member in failed)
+                for(int slot=0;slot<4;slot++)if(party.Slots[slot]==member){party.Slots[slot]=null;member.PartyId=null;ClearPendingFor(member);}
+            if(_relay is not null){if(party.Members.Count()>=2)_relay.Sync(party.Id,RelayMembers(party));else _relay.Remove(party.Id);}
+            await PublishPartyAsync(party,depth+1,token);
+        }
+    }
+
+    // 跨区仅恢复被 N6 影响的接收者，不重建队伍、不换主机、不广播招募目录。
+    private async ValueTask<List<Peer>> SendPartyStateAsync(Party party,Peer[] members,IReadOnlyCollection<Peer> targets,CancellationToken token)
+    {
+        byte leaderSlot=(byte)Array.IndexOf(party.Slots,party.Slots.OfType<Peer>().First(p=>p.Id==party.Leader));
+        var roster=LocalPartyPackets.Roster(party.Id,members[0].Group,members[0].Channel,
+            party.Settings.Wire(WireCapacity(party,members)),
+            members.Select(m=>new LocalPartyPackets.RosterMember((byte)Array.IndexOf(party.Slots,m),m.Actor)).ToArray(),leaderSlot);
+        var vitals=VitalsBody(party);
         // 2) 全队端点表屏障：所有接收者的 0/11 先发，再发任何 0/9。
         if(_relay is not null&&members.Length>=2)
         {
             party.PublishedRoutes.RemoveWhere(r=>members.All(m=>m.Id!=r.Target)||members.All(m=>m.Id!=r.Peer));
             var notices=new List<(Peer Target,(Guid PeerId,ushort Actor)[] Peers,byte[] Body)>();
-            foreach(var target in members)
+            foreach(var target in targets)
             {
                 var additions=members.Where(p=>p!=target&&!party.PublishedRoutes.Contains((target.Id,p.Id))).ToArray();
                 if(additions.Length==0)continue;
@@ -1393,9 +1416,9 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
                     foreach(var peer in notice.Peers)party.PublishedRoutes.Add((notice.Target.Id,peer.PeerId));
             }
         }
-        // 3) 队伍名册与血蓝条；发送失败者从队伍剔除后重发。
+        // 3) 队伍名册与血蓝条。只有正式成员变更的发布流程会剔除失败者。
         var failed=new List<Peer>();
-        foreach(var target in members)
+        foreach(var target in targets)
         {
             // 0/11 之后客户端按端点表建立连接，并用 0/26 指定 UDP host/队长槽位；
             // 普通队退到仅一人留图也要重设主机槽，不能继续等待已经回城的队长。
@@ -1410,13 +1433,7 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
             if(!await SendFramesAsync(target,0,batch,token))
                 failed.Add(target);
         }
-        if(failed.Count>0)
-        {
-            foreach(var member in failed)
-                for(int slot=0;slot<4;slot++)if(party.Slots[slot]==member){party.Slots[slot]=null;member.PartyId=null;ClearPendingFor(member);}
-            if(_relay is not null){if(party.Members.Count()>=2)_relay.Sync(party.Id,RelayMembers(party));else _relay.Remove(party.Id);}
-            await PublishPartyAsync(party,depth+1,token);
-        }
+        return failed;
     }
 
     private async ValueTask LeavePartyCoreAsync(Peer peer,bool requested,ushort sequence,bool kicked,bool deleteToLeaver,CancellationToken token)
