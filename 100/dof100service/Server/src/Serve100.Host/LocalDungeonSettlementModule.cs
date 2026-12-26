@@ -88,6 +88,22 @@ public static class LocalDungeonSettlementModule
                 .Concat(reward.Items.Select(item=>new LocalDungeonCardRewardView(item.Template.TemplateId,item.Count)))
                 .Concat(reward.Artifact is {} paidArtifact?[new LocalDungeonCardRewardView(paidArtifact.Template.TemplateId,1)]:[]).ToArray();
     }
+    // 玩家可在自动计时器到期甚至 C70 前确认回城。先领取本场已冻结的免费牌，
+    // 再交还场景；任何失败都保留结果，不能清掉未领的金币和物品。
+    internal static async ValueTask<bool> ClaimStormExitAsync(RouteContext context,ushort sequence,CancellationToken token)
+    {
+        var snapshot=context.Session.Snapshot;
+        if(snapshot.Get<LocalDungeonState>() is not {Gate:LocalStormLaneRules.Gate,DungeonCleared:true,Definition:{} dungeon} run
+            ||!LocalStormLaneRules.Supported(dungeon.Id)
+            ||snapshot.Get<LocalDungeonSettlementState>() is not {ResultSent:true,EmptyCardRevealed:false,ExitOption:null} state
+            ||snapshot.Get<LocalAccountSnapshot>() is not {} account||!state.Current(account,run))return true;
+        var result=await context.Session.SubmitAsync(new LocalDungeonFreeCardCommand(0,true,[0]){StormExitRun=run.RunId},token);
+        var outcome=result.Outcome as LocalDungeonSettlementOutcome??throw new ProtocolException("Missing Storm Lane card result");
+        await context.RecordResultAsync("LocalStormLaneExitCard"+outcome.Result,$"run={run.RunId}; reason={outcome.Reason}");
+        if(outcome.Result!=LocalDungeonSettlementStatus.FreeCard)return false;
+        await ProjectFreeCardAsync(outcome,context,sequence,token);
+        return true;
+    }
     private sealed class Handler : IFrameHandler
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
@@ -120,6 +136,12 @@ public static class LocalDungeonSettlementModule
                     default:throw new ProtocolException("Unexpected settlement request");
                 }
                 byte difficulty=context.Session.Snapshot.Get<LocalDungeonState>()?.Definition?.Difficulty??0;
+                if(command is LocalDungeonSettlementExitCommand {Action:1} leaving
+                    &&!await ClaimStormExitAsync(context,packet.Sequence,token))
+                {
+                    await Reply(72,LocalDungeonSettlementPackets.ExitRejected(leaving.Option,22));
+                    return new("LocalStormLaneExitCardPending");
+                }
                 var response=await context.Session.SubmitAsync(command,token);
                 if(command is LocalOculusMovieCompletedCommand)
                 {
@@ -199,7 +221,7 @@ public static class LocalDungeonSettlementModule
                             await Notice(35,LocalDungeonSettlementPackets.ClearResultWithoutCards());
                             await Notice(36,LocalEntryPackets.Fatigue(LocalEntryModule.View(character)));
                         }
-                        if(outcome.Apply&&outcome.Run.Gate==LocalSirocoRun.Gate)
+                        if(outcome.Apply&&(outcome.Run.Gate==LocalSirocoRun.Gate||LocalRaid.IsClassicGate(outcome.Run.Gate)))
                         {
                             await Notice(34,LocalDungeonSettlementPackets.PlayResult(character.Id,outcome.Run.ClearElapsedMilliseconds,outcome.NoResultRankPoint));
                             await Notice(37,LocalActorProjection.Experience(context,character));

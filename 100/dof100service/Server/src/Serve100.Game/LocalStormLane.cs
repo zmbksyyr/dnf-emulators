@@ -31,16 +31,22 @@ public static class LocalStormLaneRules
     // CN100 典藏版 StormMaterials：PVF 列出可掉物品，怪物来源和概率由服端指定。
     public static readonly string MaterialHash=Convert.ToHexString(SHA256.HashData(
         "StormMaterials/v1;100000092:5000,50001;100000097:56134;10312876x1;boss:10312874x1:8000/10000"u8));
+    public const int MaterialDenominator=10000;
+    public static (uint Item,int Chance) MaterialSource(LocalDungeonDefinition dungeon,LocalDungeonRoom room,LocalDungeonMonster monster)
+    {
+        if(!Supported(dungeon.Id)||dungeon.DisableDrops||dungeon.Difficulty!=4||monster.Dummy||!monster.BlocksRoom)return default;
+        (uint item,int chance)=(room.MapId,monster.Code) switch
+        {
+            (100000092,5000 or 50001) or (100000097,56134)=>(LocalAmalgamation.Iolite,MaterialDenominator),
+            _ when monster.Type==3&&dungeon.IsBossRoom(room)=>(LocalDungeonCompletionRewardRules.TimeGuideStone,8000),
+            _=>default
+        };
+        return item!=0&&dungeon.DifficultyDropItems.Length==5&&dungeon.DifficultyDropItems[4].Contains(item)?(item,chance):default;
+    }
     public static uint Material(LocalDungeonDefinition dungeon,LocalDungeonRoom room,LocalDungeonMonster monster,int roll)
     {
-        if(!Supported(dungeon.Id)||dungeon.DisableDrops||dungeon.Difficulty!=4||monster.Dummy||!monster.BlocksRoom)return 0;
-        uint item=(room.MapId,monster.Code) switch
-        {
-            (100000092,5000 or 50001) or (100000097,56134)=>LocalAmalgamation.Iolite,
-            _ when monster.Type==3&&dungeon.IsBossRoom(room)&&roll<8000=>LocalDungeonCompletionRewardRules.TimeGuideStone,
-            _=>0
-        };
-        return item!=0&&dungeon.DifficultyDropItems[4].Contains(item)?item:0;
+        var source=MaterialSource(dungeon,room,monster);
+        return roll<source.Chance?source.Item:0;
     }
     public static bool Allowed(LocalCharacter character)=>character.Gameplay.Initialized&&character.Level>=96
         &&character.Gameplay.Quests.Cleared.GetValueOrDefault((ushort)12172)!=0;

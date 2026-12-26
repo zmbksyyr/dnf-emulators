@@ -6,8 +6,8 @@ C 表示客户端请求，N 表示服务端通知。状态按 S9A1 实际处理�
 
 | 范围 | 状态 | 核心消息 | 本服行为与缺口 | 源码索引 |
 |---|---|---|---|---|
-| 单人建团与退团 | 已接 | C656、C1353、C650、C658、C657，N578、N585、N581、N574 | 希洛克 67/68、奥兹玛 76/78 支持建团、查队、入场资格、开战及离队。队号绑定当前选角。 | [LocalRaidModule](../../Server/src/Serve100.Host/LocalRaidModule.cs)、[LocalRaid](../../Server/src/Serve100.Game/LocalRaid.cs) |
-| 招募与重连 | 部分 | C825 → N743，C814 → N745，C659/661/662，C660 与 N823/2034 | 普通 67/76 支持跨账号申请与撤回、邀请与审批、候补名单、分队和转让。按账号与角色保留 300 秒，重启后失效。 | [招募](../../Server/src/Serve100.Host/LocalRaidModule.Recruitment.cs)、[队籍](../../Server/src/Serve100.Host/LocalRaidModule.Directory.cs) |
+| 单人建团与退团 | 已接 | C656、C1353、C650、C658、C657，N578、N585、N581、N574 | 超时空漩涡 45、普雷 50、希洛克 67/68、奥兹玛 76/78 支持建团、查队、入场资格、开战及离队。队号绑定当前选角。 | [LocalRaidModule](../../Server/src/Serve100.Host/LocalRaidModule.cs)、[LocalRaid](../../Server/src/Serve100.Game/LocalRaid.cs) |
+| 招募与重连 | 部分 | C825 → N743，C814 → N745，C659/661/662，C660 与 N823/2034 | 普通 45/50/67/76 支持跨账号申请与撤回、邀请与审批、候补名单、分队和转让。按账号与角色保留 300 秒，重启后失效。 | [招募](../../Server/src/Serve100.Host/LocalRaidModule.Recruitment.cs)、[队籍](../../Server/src/Serve100.Host/LocalRaidModule.Directory.cs) |
 | 多人开战与共享通关 | 部分 | C650/658、N585/581/574 | 先核实全员资格，再用一次 SQLite 事务扣票。按本次攻坚及通关记录分发各角色奖励。同一小队两人以上在线时一起进图（见[模块](../Modules/Entry-02.md#半团本与团本多人)），未双机实测。 | [开战与进度](../../Server/src/Serve100.Host/LocalRaidModule.Team.cs)、[扣票与竞拍结算](../../Server/src/Serve100.Infrastructure/Storage/SqliteStateStore.Raid.cs) |
 | 希洛克普通单人推进与引导 | 已接 | C15/16/37/45、C40/35，N570/571/572/574/584/1330 | 入口 190，普通逐门推进，引导走类型 0，首图 100000387。两阶段各 2400 秒，阵亡 20 秒后返回等待区。困难、小队与多人同步仍缺。 | [LocalSirocoRun](../../Server/src/Serve100.Game/LocalSirocoRun.cs)、[战况板](../../Server/src/Serve100.Protocol/LocalRaidPackets.Siroco.cs) |
 | 希洛克真理之棺 | 部分 | C654 → N570，C39 | 普通 100000269–100000271 对应符号 227–229，引导 100000411 对应 227。无贡献的控制怪移除需等累计伤害达 10000。未做跨队共享伤害和多轮形态轮换。 | [LocalSirocoDamage](../../Server/src/Serve100.Game/LocalSirocoDamage.cs)、`SiroccoFinalBattle100` |
@@ -15,9 +15,9 @@ C 表示客户端请求，N 表示服务端通知。状态按 S9A1 实际处理�
 | 战况指令与分队显示 | 部分 | C1634 → N1786，N571/621 | 团长标记、队员位置变更、小队复活币次数和归队重建。N573 单图增量待核。 | [战况广播](../../Server/src/Serve100.Host/LocalRaidModule.Board.cs) |
 | 阶段演出与翻牌 | 部分 | C651、N586/587/588、N574 | C35 回营后按已经提交的邮件和通关回执展示，跳过和完成不会重复发奖。独立货币牌、超时演出仍待核。 | [翻牌](../../Server/src/Serve100.Host/LocalRaidCardsModule.cs) |
 | 奥兹玛竞拍 | 部分 | C1901、N2067/2068/2069 | 普通混沌 1 至 3 级，按 PVF 抽拍品。采用 3060 示例的 10% 费率。当前收盘统一扣款、发货及分红，与出价时托管有差异。结算时有参拍成员离线则该拍品无法成交。 | [竞拍](../../Server/src/Serve100.Host/LocalRaidAuctionModule.cs)、[拍品](../../Server/src/Serve100.Infrastructure/Resources/LocalDungeonCatalog.RaidAuction.cs) |
-| 普雷·伊希斯 | 部分 | C35/36，N22/23/24；待补 N570 | 频道 50、团本类型 3。仅接入 59/0、59/1，仍缺建团、登船、机翼编队、航线计时与到站入场。 | `TownPreyFlight`、`PreyFlightProjection100` |
-| 超时空漩涡 | 部分 | C35/36，N22/23/24；待补 C1546，N1511–1518、N1542、N584 | 频道 45、团本类型 2。仅接入 57/0、57/1，仍缺建团、三路战场、敌军推进及首领轮次。已有的武器外观通知 N1546 与此请求方向不同。 | `FiendwarClient100Commands`、`FiendwarClient100Packets`、`FiendwarBattlefield` |
-| 四团本专用药剂 | 部分 | C44、N13 | 已按道具和地下城编号限制使用、扣除库存。普雷和漩涡的药剂规则不开放对应频道。 | [LocalRaidPotions](../../Server/src/Serve100.Game/LocalRaidPotions.cs)、[LocalPotionModule](../../Server/src/Serve100.Host/LocalPotionModule.cs) |
+| 普雷·伊希斯 | 部分 | C35/36、C15/16、N570/572/574/583/584 | 频道 50、团本类型 3。准备期登船、引导上翼到站进图、普通航线分配、圣地转二阶段、飞船血量和巢穴通关。普通模式按已开放地图选图。跨队巢穴贡献和原生翻牌待补。 | [引导入场](../../Server/src/Serve100.Host/LocalRaidModule.ClassicMotion.cs)、[战况](../../Server/src/Serve100.Protocol/LocalRaidPackets.Classic.cs) |
+| 超时空漩涡 | 部分 | C35/36、C15/16、C1546、N1511–1518、N584 | 频道 45、团本类型 2。引导分两条路线，普通有三路推进、基地失守、兵营恢复及黑白双界。按单队先后攻下两界处理，跨队同步、原生随机翻牌待补。 | [战场](../../Server/src/Serve100.Game/LocalClassicRaidRun.cs)、[行星](../../Server/src/Serve100.Game/LocalFiendPlanet.cs) |
+| 四团本专用药剂 | 部分 | C44、N13 | 已按道具和地下城编号限制使用、扣除库存。普雷和漩涡分别按各自的地图名单检查。 | [LocalRaidPotions](../../Server/src/Serve100.Game/LocalRaidPotions.cs)、[LocalPotionModule](../../Server/src/Serve100.Host/LocalPotionModule.cs) |
 
 ## 验证范围
 

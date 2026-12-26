@@ -39,7 +39,7 @@ public sealed partial class LocalDungeonDropCatalog
         bool noItems=RestrictsItems(monster),noGold=RestrictsGold(monster);
         bool combat=definition.AllowsOrdinaryMonsterDrops&&monster.BlocksRoom&&!monster.Dummy&&monster.AiScriptIndex is null;
         int difficulty=Math.Clamp((int)definition.Difficulty,0,4),kind=Math.Clamp((int)monster.Type,0,3);
-        if(combat&&monster.HellPhase==0&&snapshot.Native is {} native&&snapshot.Gold.TryGetValue(monster.Level,out var gold))
+        if(combat&&monster.HellPhase==0&&snapshot.Native is {} native&&snapshot.Gold.TryGetValue(MonsterGoldLevel(definition,monster),out var gold))
         {
             byte level=MonsterProbabilityLevel(definition,monster);
             double nothingExtra=1;
@@ -100,6 +100,8 @@ public sealed partial class LocalDungeonDropCatalog
         }
         if(!noItems)
         {
+            if(combat&&LocalStormLaneRules.MaterialSource(definition,room,monster) is {Item:>0} storm)
+                items.Add(new(storm.Item,"风暴航路专属材料",(double)storm.Chance/LocalStormLaneRules.MaterialDenominator,1));
             if(combat)items.AddRange(snapshot.MonsterTemplates?.Preview(monster)??[]);
             if(monster.AiScriptIndex is null)items.AddRange(snapshot.IndependentCards?.Preview(definition,monster)??[]);
             items.AddRange(snapshot.IndependentDrops?.Preview(definition,monster)??[]);

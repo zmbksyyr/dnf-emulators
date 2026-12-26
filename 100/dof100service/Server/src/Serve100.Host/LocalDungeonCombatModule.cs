@@ -317,14 +317,14 @@ public static class LocalDungeonCombatModule
                     if(outcome.OzmaMailId!=0)
                     {
                         await LocalCommerceModule.ProjectMailAlarmAsync(context,sequence,outcome.Account,token);
-                        var message=raid.ValidSiroco
+                        var message=raid.Classic is {} classic?LocalClassicRewards.Name(classic)+"攻坚成功，奖励已发至邮箱。":raid.ValidSiroco
                             ?raid.Finished?"希洛克攻坚成功，二阶段奖励已发至邮箱。":"追击希洛克成功，一阶段奖励已发至邮箱。讨伐阶段已开放。"
                             :raid.Finished?"奥兹玛攻坚成功，二阶段奖励已发至邮箱。":"一阶段攻坚成功，奖励已发至邮箱。混沌王座已开放。";
                         await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,LocalServerNoticePackets.Opcode,
                             sequence,LocalServerNoticePackets.Announcement(message)),token);
-                        await LocalRaidCardsModule.StageAsync(context,sequence,outcome.OzmaMailId,token);
+                        if(raid.Classic==null)await LocalRaidCardsModule.StageAsync(context,sequence,outcome.OzmaMailId,token);
                     }
-                    if(outcome.Run is {Gate:LocalSirocoRun.Gate,DungeonCleared:true})
+                    if(outcome.Run is {Gate:LocalSirocoRun.Gate or LocalClassicRaidRun.FiendGate or LocalClassicRaidRun.PreyGate,DungeonCleared:true})
                     {
                         // 成品服希洛克：S39 后立即 N115(01 01 0001) 与 N31，客户端随后发 C117/C46 结算，
                         // C46 之后服务端才推结算与回图。此处不能提前刷新地图或回营。

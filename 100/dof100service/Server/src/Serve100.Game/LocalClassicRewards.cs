@@ -1,0 +1,78 @@
+using System.Collections.Immutable;
+using System.Text.Json;
+
+namespace Serve100.Game;
+
+public sealed record LocalClassicPrize(LocalItemTemplate Material,LocalItemTemplate Song);
+
+public static class LocalClassicRewards
+{
+    internal sealed record SongCredit(long SongWeek,uint Songs);
+    internal static bool IsFinalMap(uint id)=>id is 5356 or 291100339 or 291100364 or 291100397 or 5003;
+    public static string Name(LocalClassicRaidRun run)=>run.Prey?"普雷·伊希斯":"超时空漩涡";
+    public static bool InLobby(LocalChannelState? channel,LocalClassicRaidRun run)=>run.Prey
+        ?channel is {Ready:true,Kind:LocalChannelKind.Prey,Position:{Town:59,Area:>=2 and <=5}}
+        :channel is {Ready:true,Kind:LocalChannelKind.Fiendwar,Position:{Town:57} point}&&(run.Single?point.Area is >=33 and <=43:point.Area is >=2 and <=31);
+    public static string Key(Guid id)=>$"classic-raid:clear:v1:{id:N}";
+    private static string Prefix(LocalClassicRaidRun run)=>run.Prey?"prey":"fiendwar";
+    public static string Daily(LocalClassicRaidRun run,DateTimeOffset now)
+        =>FormattableString.Invariant($"{Prefix(run)}:day:{LocalOculusEntryRules.Periods(now).Day}");
+    public static string Weekly(LocalClassicRaidRun run,DateTimeOffset now,int n)
+        =>FormattableString.Invariant($"{Prefix(run)}:week:{LocalRaid.WeeklyReceiptPeriod(now)}:{n}");
+
+    internal static (LocalRaidState,LocalCharacter,LocalAssetsSnapshot,long) Complete(LocalRaidState? raid,
+        LocalDungeonState run,LocalCharacter actor,LocalAssetsSnapshot assets,string death,TimeProvider time,ImmutableArray<LocalAbaddonHistory> history)
+    {
+        if(raid is not {ValidClassic:true,Classic:{} current,Timer:{Running:true} timer}
+            ||run is not {Phase:LocalDungeonPhase.Ready,DungeonCleared:true,Death:null,Definition:{} map,Room:{} room}
+            ||run.Gate!=current.Gate||run.CharacterId!=actor.Id||run.RunId==Guid.Empty
+            ||!run.InitializedRooms.Contains((room.X,room.Y))||!map.IsBossRoom(room)
+            ||!LocalDungeonCombatRules.RoomCleared(run,room)||!assets.Receipts.ContainsKey(death))
+            throw new InvalidDataException("Missing classic raid boss clear");
+        var key=Key(run.RunId);
+        if(current.LastRun==run.RunId&&assets.Receipts.ContainsKey(key))return (raid,actor,assets,0);
+        var now=time.GetUtcNow();
+        int elapsed=timer.Elapsed(time);
+        if(!LocalRaid.CanClear(raid,assets,now)||assets.Receipts.ContainsKey(key)
+            ||current.LastRun!=Guid.Empty&&!assets.Receipts.ContainsKey(Key(current.LastRun)))
+            throw new InvalidDataException("Classic raid progress does not match the previous committed clear");
+        var next=current.Clear(map.Id,run.RunId,elapsed);
+        (actor,assets,long mail)=Credit(next,map.Id,map.ClassicReward,actor,assets,now,elapsed,raid.Key,actor.Id,history);
+        return (raid with {Classic=next},actor,assets,mail);
+    }
+
+    internal static (LocalCharacter,LocalAssetsSnapshot,long) Credit(LocalClassicRaidRun next,uint dungeon,
+        LocalClassicPrize? reward,LocalCharacter actor,LocalAssetsSnapshot assets,DateTimeOffset now,int elapsed,uint team,ushort winner,
+        ImmutableArray<LocalAbaddonHistory> history)
+    {
+        long mail=0;
+        long week=LocalOculusEntryRules.Periods(now).Week;
+        uint songs=0;
+        var key=Key(next.LastRun);
+        if(next.Finished)
+        {
+            if(reward?.Material.TemplateId!=next.RewardItem||reward.Song.TemplateId!=LocalNormalFiend.Song)
+                throw new InvalidDataException("Missing classic raid reward");
+            uint target=next.Prey?(next.Single?120u:200u):(next.Single?90u:150u);
+            songs=LocalNormalFiend.SongAllowance(assets,history,week,target);
+            var material=LocalGiftBoxRules.Grant(reward.Material,next.RewardCount,now);
+            string title=Name(next)+(next.Single?"引导":"")+"攻坚成功";
+            var delivery=LocalMailboxRules.Deliver(actor.Id,actor.Gameplay.Mailbox,key,
+                new(Name(next),title,"攻坚奖励已发放，请查收。",0,songs==0?[material]:[material,LocalGiftBoxRules.Grant(reward.Song,songs,now)]),
+                checked((uint)now.ToUnixTimeSeconds()));
+            if(!delivery.Created)throw new InvalidDataException("Duplicate classic raid reward");
+            actor=actor with {Gameplay=actor.Gameplay with {Mailbox=delivery.Next}};
+            mail=delivery.MailId;
+        }
+        string input=JsonSerializer.Serialize(new{RunId=next.LastRun,Dungeon=dungeon,Raid=team,Winner=winner,CharacterId=actor.Id,next.Single,next.Branch});
+        string result=JsonSerializer.Serialize(new{next.Phase,next.Finished,Elapsed=elapsed,MailId=mail,SongWeek=week,Songs=songs});
+        assets=LocalReceiptAdditions.Append(assets,new(key,input,result));
+        if(next.Finished)
+        {
+            var slot=Weekly(next,now,assets.Receipts.ContainsKey(Weekly(next,now,1))?2:1);
+            assets=LocalReceiptAdditions.Append(assets,new(slot,input,result));
+            assets=LocalReceiptAdditions.Append(assets,new(Daily(next,now),input,result));
+        }
+        return (actor,assets,mail);
+    }
+}

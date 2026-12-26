@@ -45,7 +45,7 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
     public bool PartyChannel(int channelId)=>OrdinaryTown(channelId)||channelId is LocalChannelCatalog.EvildomWarId
         or LocalChannelCatalog.ExileId or LocalChannelCatalog.BlackCrowId or LocalChannelCatalog.NormalFiendwarId||RaidChannel(channelId);
     /// <summary>团本频道的四人小队由攻坚队名册决定，不能自行邀请、踢人或转让。</summary>
-    public static bool RaidChannel(int channelId)=>channelId is 67 or 76;
+    public static bool RaidChannel(int channelId)=>channelId is 45 or 50 or 67 or 76;
     private sealed class Peer(GameSession session,Func<byte[],CancellationToken,ValueTask> send)
     {
         public Guid Id {get;}=session.Id;

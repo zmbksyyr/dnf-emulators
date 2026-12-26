@@ -1,4 +1,5 @@
 using Serve100.Game;
+using Serve100.Host;
 using Serve100.Infrastructure.Resources;
 
 namespace Serve100.Tests;
@@ -7,15 +8,84 @@ internal static class LegacyRaidDungeonTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return ("Classic raids Prey landing uses the arrived stop, wing and boarding deadline",PreyLanding);
         yield return ("Luke and Anton fixed entrances preserve unranked actors, boss, tickets and fatigue",Parse);
         yield return ("Siroco challenge daily attempts and weekly account roster",SirocoLimits);
         yield return ("Normal Fiend clear grants once after rollback, with weekly song limits",LocalDungeonSettlementTests.NormalFiendClear);
+    }
+    private static Task PreyLanding()
+    {
+        var guide=new LocalClassicRaidRun(true,true);
+        Check.Equal(0u,LocalRaidModule.PreyGuideTarget(guide,4,0,4));
+        Check.Equal(291100391u,LocalRaidModule.PreyGuideTarget(guide,4,1,5));
+        Check.Equal(291100390u,LocalRaidModule.PreyGuideTarget(guide with {Branch=1},4,1,5));
+        Check.Equal(0u,LocalRaidModule.PreyGuideTarget(guide,4,5,5));
+        Check.Equal(0u,LocalRaidModule.PreyGuideTarget(guide,5,1,5));
+        Check.Equal(291100382u,LocalRaidModule.PreyGuideTarget(guide,5,9,10));
+        Check.Equal(0u,LocalRaidModule.PreyGuideTarget(guide,4,1,10));
+        Check.Equal(0u,LocalRaidModule.PreyGuideTarget(guide,4,1,20));
+        var sky=guide with {Cleared=[291100391,291100393],PhaseStarted=40};
+        Check.Equal(0u,LocalRaidModule.PreyGuideTarget(sky,4,40,70));
+        Check.Equal(291100396u,LocalRaidModule.PreyGuideTarget(sky,4,79,80));
+        Check.Equal(0u,LocalRaidModule.PreyGuideTarget(sky,5,80,90));
+        Check.Equal(291100394u,LocalRaidModule.PreyGuideTarget(sky,4,95,100));
+        var nest=sky with {Cleared=[..sky.Cleared,291100394]};
+        Check.Equal(291100397u,LocalRaidModule.PreyGuideTarget(nest,5,105,110));
+        Check.Equal(0u,LocalRaidModule.PreyGuideTarget(nest,4,105,110));
+        return Task.CompletedTask;
     }
     public static IEnumerable<(string,Func<Task>)> FullCases()
     {
         yield return ("Aeterna PVF real field battle, settlement and recovery",LocalDungeonSettlementTests.AeternaBattle);
         yield return ("Dark Dimension PVF gates, 239 mazes, trace and courtyard linked clears",LocalDungeonSettlementTests.DarkDimensionPvF);
         yield return ("Actual Luke and Anton ordinary selectors admit 27 reachable resource mazes and Siroco challenge clears nine stages",Actual);
+        yield return ("Classic raids PVF all Fiendwar and Prey mazes reach their native bosses",ClassicRaids);
+    }
+    private static Task ClassicRaids()
+    {
+        using var resources=new PvfResourceProvider(Path.Combine(Program.Root,"Data/Pvf/Script.pvf"),
+            Path.Combine(Program.Root,"Data/Pvf/Client100Profile.json"));
+        ILocalDungeonCatalog catalog=new LocalDungeonCatalog(resources);
+        int count=0,rooms=0,bosses=0,warps=0;
+        var ids=Enumerable.Range(5350,9).Concat(Enumerable.Range(291100339,26))
+            .Concat(Enumerable.Range(4988,16)).Concat(Enumerable.Range(291100382,16))
+            .Select(id=>(uint)id).Where(LocalClassicRaidRun.IsMap).ToArray();
+        Check.Equal(65,ids.Length);
+        foreach(uint id in ids)
+        {
+            bool guide=id is >=5350 and <=5358 or >=291100382;
+            for(uint seed=0;seed<=6;seed++)
+            {
+                var maze=catalog.ClassicRaidDungeon(id,seed)??throw new InvalidDataException($"Missing raid maze {id}/{seed}");
+                if(seed!=0&&maze.MazeIndex==0)break;
+                Check.True(maze.Id==id&&maze.MazeIndex==seed&&maze.PartyLimit==(guide?1:4));
+                Check.True(maze is {MinimumLevel:95,EntryFatigueCost:0,RoomFatigueCost:0,DisableExperience:true,
+                    DisableDrops:true,DisableClearReward:true,UsesOrdinaryRewards:false,ResourceHash.Length:64});
+                Check.True(maze.SelectEnterDifficulty(0,0)!=null&&maze.SelectEnterDifficulty(0,2)!=null
+                    &&maze.SelectEnterDifficulty(0,1)==null);
+                var state=LocalDungeonState.Empty with {Definition=maze,Room=maze.Start};
+                foreach(var next in LocalDungeonNavigation.OrderedRooms(maze).Skip(1))
+                {
+                    var current=state.Room!;
+                    if(current.Monsters.Any(m=>m.BlocksRoom))
+                        Check.Throws<InvalidDataException>(()=>LocalDungeonNavigation.Destination(state,next.X,next.Y));
+                    state=state with {ClearedRooms=state.ClearedRooms.Add((current.X,current.Y))};
+                    var destination=LocalDungeonNavigation.Destination(state,next.X,next.Y);
+                    Check.True(destination==next&&destination.MapId!=0);
+                    state=state with {Room=destination};
+                }
+                Check.True(maze.IsBossRoom(state.Room!));
+                int targets=state.Room!.Monsters.Count(m=>m is {Type:3,Dummy:false,BlocksRoom:true,Code:>0});
+                Check.True(targets>0);
+                count++;rooms+=maze.Rooms.Length;bosses+=targets;warps+=maze.Warps.Length;
+            }
+        }
+        Check.Equal((166,485,169,12),(count,rooms,bosses,warps));
+        Check.True(catalog.ClassicRaidDungeon(5350,0)?.Start.MapId==292105625
+            &&catalog.ClassicRaidDungeon(5350,1)?.Start.MapId==59945);
+        foreach(uint other in new uint[]{5000,5346,291100383,400000016,400000032})
+            Check.True(catalog.ClassicRaidDungeon(other) is null);
+        return Task.CompletedTask;
     }
     private static Task SirocoLimits()
     {

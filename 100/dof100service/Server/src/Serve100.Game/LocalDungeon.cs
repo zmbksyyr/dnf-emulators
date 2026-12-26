@@ -49,6 +49,7 @@ public sealed record LocalDungeonDefinition(uint Id, byte MinimumLevel, byte Maz
     // levels. Zero retains compatibility for definitions without this source.
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
     public byte BasisLevel { get; init; }
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)] public byte StormGoldBasisLevel {get;init;}
     public ImmutableArray<LocalDungeonRoom> Rooms { get; init; }=[];
     public decimal ExperienceMultiplier { get; init; }=1;
     public string ResourceHash { get; init; }="";
@@ -77,6 +78,7 @@ public sealed record LocalDungeonDefinition(uint Id, byte MinimumLevel, byte Maz
     public LocalWisdomReward? WisdomReward {get;init;}
     [JsonIgnore] public LocalWeiyangDropTable? WeiyangDrops {get;init;}
     [JsonIgnore] public ulong WeiyangOptions {get;init;}
+    [JsonIgnore] public LocalClassicPrize? ClassicReward {get;init;}
     [JsonIgnore] public LocalRaidRewards? SirocoRewards {get;init;}
     [JsonIgnore] public LocalOzmaRewards? OzmaRewards {get;init;}
     public ImmutableArray<LocalWisdomPass> WisdomPasses {get;init;}=[];
@@ -145,6 +147,8 @@ public sealed record LocalDungeonStoryExperience(ImmutableArray<uint> BonusPerce
 public interface ILocalDungeonCatalog
 {
     // An isolated guide run never grants a town selector permission.
+    LocalDungeonDefinition? ClassicRaidDungeon(uint id,uint seed=0)=>null;
+    LocalItemTemplate? ClassicRewardItem(uint id)=>null;
     LocalDungeonDefinition? SirocoDungeon(uint id,uint seed=0)=>null;
     LocalDungeonDefinition? OzmaGuideEntrance=>null;
     LocalDungeonDefinition? OzmaGuideDungeon(uint id)=>id==LocalOzmaGuide.Entrance?OzmaGuideEntrance:null;
@@ -212,6 +216,7 @@ public sealed record LocalDungeonState(Guid Owner, long Epoch, ushort CharacterI
     public LocalPlayPolicy Policy {get;init;}=LocalPlayPolicy.Current;
     public uint RequestedDungeon {get;init;}
     public uint SirocoDamage {get;init;}
+    public LocalFiendPlanet? FiendPlanet {get;init;}
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
     public bool TitleGmKill {get;init;}
     public LocalDungeonDeathCommand? PendingSirocoDeath {get;init;}
@@ -375,6 +380,7 @@ public sealed record LocalDungeonSelectCommand(uint Target) : SessionCommand;
 public sealed record LocalDungeonEnterCommand(uint Dungeon, bool NormalOptions, uint QuestHint, bool TrainingOptions=false) : SessionCommand
 {
     public LocalDungeonDefinition? AeternaEntry {get;init;}
+    public LocalChannelState? ClassicArrival {get;init;}
     public byte Difficulty { get; init; }
     public ushort ChallengeStage {get;init;}
     public int PartySize {get;init;}=1;
@@ -565,30 +571,35 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
         var channel=context.Snapshot.Get<LocalChannelState>();
         bool guide=channel is not null&&LocalRaid.IsLobby(channel.Kind);
         var team=guide?context.Snapshot.Get<LocalRaidState>():null;
+        var classic=team?.ValidClassic==true?team.Classic:null;
         bool normalOzma=team?.Guide.Normal==true;
         bool siroco=team?.ValidSiroco==true;
-        LocalDungeonDefinition? RaidMap(uint id,uint seed=0)=>siroco?catalog.SirocoDungeon(id,seed):normalOzma?catalog.OzmaNormalDungeon(id):catalog.OzmaGuideDungeon(id);
+        LocalDungeonDefinition? RaidMap(uint id,uint seed=0)=>classic!=null?
+            catalog.ClassicRaidDungeon(id,classic.Single?(uint)classic.Branch:seed):siroco?catalog.SirocoDungeon(id,seed):normalOzma?catalog.OzmaNormalDungeon(id):catalog.OzmaGuideDungeon(id);
         if(guide)
         {
             // Neither a town selector nor a character's saved return point is a raid permission.
             var raid=team;
             if(raid is not {Timer:{Running:true} timer}
-                ||(siroco?channel is not {Kind:LocalChannelKind.Siroco,Ready:true,Position:{Town:83,Area:2}}
+                ||(classic!=null?!LocalClassicRewards.InLobby(channel,classic):siroco?channel is not {Kind:LocalChannelKind.Siroco,Ready:true,Position:{Town:83,Area:2}}
                     :!raid.ValidOzma||channel is not {Kind:LocalChannelKind.Ozma,Ready:true,Position:{Town:98,Area:2}})
                 ||command is LocalDungeonSelectCommand or LocalDungeonEnterCommand or LocalDungeonFollowCommand
                     &&(timer.Elapsed(TimeProvider.System)>=raid.Limit||raid.Guide.RetryPending(DateTimeOffset.UtcNow))
-                ||!LocalRaid.Eligible(channel.Kind,character)
-                ||LocalRaid.EntryFlags(character).GetValueOrDefault(siroco?(ushort)12312:(ushort)12422)==0
-                ||!siroco&&!normalOzma&&catalog.OzmaGuideDungeon(raid.Guide.Entrance)?.Id!=raid.Guide.Entrance
+                ||!LocalRaid.Eligible(channel!.Kind,character)
+                ||classic==null&&LocalRaid.EntryFlags(character).GetValueOrDefault(siroco?(ushort)12312:(ushort)12422)==0
+                ||classic==null&&!siroco&&!normalOzma&&catalog.OzmaGuideDungeon(raid.Guide.Entrance)?.Id!=raid.Guide.Entrance
                 ||command is LocalDungeonFollowCommand f&&(f.Leader.Gate!=raid.Gate||f.Leader.Definition is not {} followMap
                     ||!raid.Available(timer.Elapsed(TimeProvider.System)).Contains(followMap.Id))
                 ||command is LocalDungeonEnterCommand e&&(!e.NormalOptions||!raid.Available(timer.Elapsed(TimeProvider.System)).Contains(e.Dungeon)
-                    ||(siroco?e.Difficulty!=2:normalOzma?!LocalOzmaRun.NormalDifficulty(run,e):e.Difficulty!=0)||e.ChallengeStage!=0||e.QuestHint!=0)
+                    ||classic is {Single:true}&&e.PartySize!=1
+                    ||(classic!=null?e.Difficulty is not (0 or 2):siroco?e.Difficulty!=2:normalOzma?!LocalOzmaRun.NormalDifficulty(run,e):e.Difficulty!=0)||e.ChallengeStage!=0||e.QuestHint!=0)
                 ||command is LocalDungeonSelectCommand {Target:>0} s&&!raid.Available(timer.Elapsed(TimeProvider.System)).Contains(s.Target)
-                ||command is not (LocalDungeonSelectCommand or LocalDungeonFollowCommand)&&(!current||run.Gate!=raid.Gate))
+                ||command is not (LocalDungeonSelectCommand or LocalDungeonFollowCommand or LocalDungeonEnterCommand {ClassicArrival:not null})&&(!current||run.Gate!=raid.Gate))
                 return Result(LocalDungeonStatus.Rejected,run,reason:"Raid requires a running team and an unlocked map");
         }
-        else if(command is LocalDungeonSelectCommand {Target:var targetId}&&LocalSirocoRun.IsMap(targetId)
+        else if(command is LocalDungeonSelectCommand classicSelect&&LocalClassicRaidRun.IsMap(classicSelect.Target)
+            ||command is LocalDungeonEnterCommand classicEnter&&LocalClassicRaidRun.IsMap(classicEnter.Dungeon)
+            ||command is LocalDungeonSelectCommand {Target:var targetId}&&LocalSirocoRun.IsMap(targetId)
             ||command is LocalDungeonEnterCommand {Dungeon:var enterId}&&LocalSirocoRun.IsMap(enterId)
             ||command is LocalDungeonSelectCommand {Target:>=400001551 and <=400001555 or >=100000592 and <=100000612}
             or LocalDungeonEnterCommand {Dungeon:>=400001551 and <=400001555 or >=100000592 and <=100000612})
@@ -714,6 +725,14 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                 return await Selector(LocalDungeonStatus.SelectorOpened,selector,true,select.Target);
             case LocalDungeonEnterCommand enter:
                 var sourceRun=run;
+                if(enter.ClassicArrival is {} arrival)
+                {
+                    // The landing belongs to this exact area transition. A manual selection wins any race.
+                    if(current||classic is not {Single:true}||!ReferenceEquals(channel,arrival))
+                        return Result(LocalDungeonStatus.Rejected,run,reason:"Classic raid arrival has changed");
+                    run=new(context.SessionId,account.Epoch,character.Id,LocalDungeonPhase.Selecting,classic.Gate,[enter.Dungeon]);
+                    current=true;
+                }
                 if(enter.AeternaEntry is {} arena)
                 {
                     if(current||arena.Aeterna is not {} encounter||!encounter.CanEnter(character,arena,enter))
@@ -933,6 +952,7 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                 try{definition=enter.AeternaEntry??(guide?RaidMap(selectedDungeon,seed):catalog.GetForCharacter(run.Gate,selectedDungeon,character,hint,eligible,enter.Difficulty,seed,enter.ChallengeStage,doubleEpic,buff));}
                 catch(InvalidDataException ex){return Result(LocalDungeonStatus.Rejected,run,reason:ex.Message);}
                 if(definition is null)return Result(LocalDungeonStatus.Rejected,run,reason:"No ordinary PVF maze is available");
+                if(classic!=null)definition=definition with {ClassicReward=new(catalog.ClassicRewardItem(classic.RewardItem)!,catalog.ClassicRewardItem(LocalNormalFiend.Song)!)};
                 if(definition.PartyLimit>0&&enter.PartySize>definition.PartyLimit)
                     return Result(LocalDungeonStatus.Rejected,run,reason:"Party exceeds the PVF dungeon limit");
                 if(graveHistory is not null)
@@ -1290,6 +1310,9 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                             InitializedLayers=run.InitializedLayers.Add((loadedRoom.X,loadedRoom.Y))},true);
                 }
                 var ready=run with {Phase=LocalDungeonPhase.Ready,InitializedRooms=run.InitializedRooms.Add((loadedRoom.X,loadedRoom.Y))};
+                if(run.Gate==LocalClassicRaidRun.FiendGate&&run.Phase==LocalDungeonPhase.Loading)
+                    ready=ready with {FiendPlanet=LocalFiendPlanet.InRoom(run.Definition!.Id,loadedRoom.MapId)
+                        ?LocalFiendPlanet.Start(run.Definition.Id):null};
                 var spiritRemaining=run.SpiritRemainingSeconds;
                 if(run.Definition?.SpiritHeaven is not null)
                 {

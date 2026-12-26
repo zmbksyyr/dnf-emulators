@@ -1164,6 +1164,11 @@ public sealed partial class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,I
     private static byte MonsterProbabilityLevel(LocalDungeonDefinition definition,LocalDungeonMonster monster)
         =>definition.BasisLevel!=0?definition.BasisLevel:monster.Level;
 
+    // 航路怪物 134/135 级，金币表按本图 [gold control basis level] 查找。
+    // 只改金币金额，装备窗口、掉落概率和怪物等级保持原值。
+    private static byte MonsterGoldLevel(LocalDungeonDefinition definition,LocalDungeonMonster monster)
+        =>definition.StormGoldBasisLevel!=0?definition.StormGoldBasisLevel:monster.Level;
+
     private ImmutableArray<LocalDungeonDropReward> RollOrdinary(LocalDungeonState run,ushort actor,LocalDungeonMonster monster,LuckDraw? luck,uint firstMultiplier)
     {
         var snapshot=Current;
@@ -1174,7 +1179,7 @@ public sealed partial class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,I
             throw new InvalidDataException("Dungeon drop source is not a prepared run definition");
         var room=run.Room??definition.Start;
         int offset=actor-LocalDungeonNavigation.ActorBase(run);
-        if(offset<0 || offset>=room.Monsters.Length || room.Monsters[offset]!=monster || !snapshot.Gold.TryGetValue(monster.Level,out var gold))
+        if(offset<0 || offset>=room.Monsters.Length || room.Monsters[offset]!=monster || !snapshot.Gold.TryGetValue(MonsterGoldLevel(definition,monster),out var gold))
             throw new InvalidDataException("Dungeon drop monster does not match the current generated actor");
         // Native Client100NormalRewardDefinition only prepares random rewards
         // for hostile combat actors.  Local generated actors encode the same

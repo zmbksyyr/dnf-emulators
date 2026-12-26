@@ -25,6 +25,9 @@ public sealed partial class LocalDungeonCatalog
         {
             var selector=selectors.Where(row=>row.Dungeon==id).ToArray();
             string text=readDungeon(id);
+            long goldBasis=Scalar(text,"gold control basis level",0);
+            if(goldBasis is <1 or >byte.MaxValue)
+                throw new InvalidDataException("Storm Lane requires its PVF gold control basis level");
             if(selector.Length!=1||selector[0].InProgress||selector[0].Quest!=12172
                 ||!Match(text,@"^\[storm lane dungeon\]").Success||Section(text,"dungeon mode script").Trim()!="`battleship`"
                 ||Scalar(text,"designate dungeon difficulty",-1)!=4||Scalar(text,"difficulty",-1)!=4
@@ -68,7 +71,7 @@ public sealed partial class LocalDungeonCatalog
             string identity=LocalStormLaneRules.Policy+"\n"+world+"\n"+routes+"\n"+definition.ResourceHash+"\n"
                 +string.Join('\n',rooms.Where(room=>room.StormCleanup is not null).Select(room=>room.StormCleanup!.Hash))
                 +"\n"+string.Join('\n',rooms.Where(room=>room.StormArrival is not null).Select(room=>room.StormArrival!.Hash));
-            result.Add(definition with {Rooms=rooms,SelectableDifficulties=[4],Start=rooms.Single(room=>room.X==definition.Start.X&&room.Y==definition.Start.Y),
+            result.Add(definition with {Rooms=rooms,StormGoldBasisLevel=(byte)goldBasis,SelectableDifficulties=[4],Start=rooms.Single(room=>room.X==definition.Start.X&&room.Y==definition.Start.Y),
                 ResourceHash=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identity)))});
         }
         return result.MoveToImmutable();

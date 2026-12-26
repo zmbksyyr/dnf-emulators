@@ -11,7 +11,7 @@ public sealed record LocalRaidPark(uint Key,ushort Character) : SessionCommand
     public TaskCompletionSource<(LocalRaidAdmission Paid,LocalRaidState Team)?> Release {get;}=new(TaskCreationOptions.RunContinuationsAsynchronously);
 }
 public sealed record LocalRaidCredit(LocalRaidState Team,uint Dungeon,ushort Winner,ushort Recipient,
-    LocalRaidRewards? Rewards,DateTimeOffset At,int Elapsed) : SessionCommand;
+    LocalRaidRewards? Rewards,DateTimeOffset At,int Elapsed,LocalClassicPrize? ClassicReward=null) : SessionCommand;
 public static class LocalRaidTeam
 {
     private static CommandEffect Reject()=>new("LocalRaid",new LocalRaidOutcome("Rejected"));
@@ -22,7 +22,7 @@ public static class LocalRaidTeam
         var channel=context.Snapshot.Get<LocalChannelState>();
         var prior=context.Snapshot.Get<LocalRaidState>()??LocalRaidState.Empty;
         if(account is not {Phase:LocalEntryPhase.TownReady,Selected:{} character}||!LocalEntryRules.Owns(account,context.SessionId)
-            ||channel is not {Ready:true,Position:{} position,Kind:LocalChannelKind.Siroco or LocalChannelKind.Ozma}
+            ||channel is not {Ready:true,Position:{} position,Kind:LocalChannelKind.Siroco or LocalChannelKind.Ozma or LocalChannelKind.Fiendwar or LocalChannelKind.Prey}
             ||!LocalRaid.Eligible(channel.Kind,character)||guide is null||store is not ILocalAssetsStore inventory)
         {
             if(command is LocalRaidPark refused)refused.Ready.TrySetResult(null);
@@ -35,13 +35,13 @@ public static class LocalRaidTeam
             var team=bind.Team;
             bool resumeGuide=bind is {Rejoin:true,Previous:0}&&team is {ValidOzma:true,ResumedGuide:true,Guide.Normal:false,
                 Finished:false,Timer:{Running:true} timer}&&timer.Elapsed(guide.Time)<team.Limit;
-            if(bind.Character!=character.Id||prior.Key!=bind.Previous||team.Key==0||team.Channel is not (67 or 76)&&!resumeGuide
+            if(bind.Character!=character.Id||prior.Key!=bind.Previous||team.Key==0||team.Channel is not (45 or 50 or 67 or 76)&&!resumeGuide
                 ||bind.Previous!=0&&team.Key!=prior.Key||bind.Previous==0&&!idle
                 ||team.Timer!=null&&prior.Timer==null&&!bind.Rejoin
                 ||prior.Instance!=Guid.Empty&&team.Instance!=prior.Instance)return Reject();
-            var waiting=channel with {Position=new(position.Town,2,560,team.ValidSiroco?(ushort)243:(ushort)376,0),LastTransition=null};
+            var waiting=channel with {Position=LocalRaid.Waiting(channel.Kind),LastTransition=null};
             if(resumeGuide?!guide.SingleReady(account,waiting,team)
-                :!guide.NormalReady(account,waiting,team)&&!guide.SirocoReady(account,waiting,team))return Reject();
+                :!guide.ClassicReady(account,waiting,team)&&!guide.NormalReady(account,waiting,team)&&!guide.SirocoReady(account,waiting,team))return Reject();
             if(bind.Previous==0&&!bind.Rejoin&&!LocalRaid.CanClear(team,await inventory.ReadAssetsAsync(account,token),guide.Time.GetUtcNow()))
                 return Reject();
             return new("LocalRaid",new LocalRaidOutcome("Bound",character,team.Key,team,bind.Previous==0?waiting:channel));
@@ -51,7 +51,7 @@ public static class LocalRaidTeam
             try
             {
                 if(!idle||prior.Key!=park.Key||prior.Timer!=null||park.Character!=character.Id
-                    ||!guide.NormalReady(account,channel,prior)&&!guide.SirocoReady(account,channel,prior))return Reject();
+                    ||!guide.ClassicReady(account,channel,prior)&&!guide.NormalReady(account,channel,prior)&&!guide.SirocoReady(account,channel,prior))return Reject();
                 var bag=await inventory.ReadAssetsAsync(account,token);
                 if(!bag.Current(account)||LocalRaid.Tickets(prior,bag,guide.Time.GetUtcNow()).Length==0)return Reject();
                 park.Ready.TrySetResult(new(account,bag));
@@ -64,15 +64,29 @@ public static class LocalRaidTeam
         if(command is not LocalRaidCredit credit||prior.Key!=credit.Team.Key||prior.Instance!=credit.Team.Instance
             ||prior.Instance==Guid.Empty||credit.Team.LastRun==Guid.Empty||credit.Recipient!=character.Id||credit.Winner==character.Id
             ||prior.Timer==null||credit.Rewards!=null&&credit.Rewards.Dungeon!=credit.Dungeon
-            ||!(credit.Team.Siroco?.Cleared??credit.Team.Guide.Cleared).Contains(credit.Dungeon))return Reject();
+            ||!(credit.Team.Classic?.Cleared.Contains(credit.Dungeon)??(credit.Team.Siroco?.Cleared??credit.Team.Guide.Cleared).Contains(credit.Dungeon)))return Reject();
         var run=credit.Team.LastRun;
-        var key=prior.ValidSiroco?LocalSirocoRun.Key(run):LocalOzmaRun.Key(run);
+        var key=prior.ValidClassic?LocalClassicRewards.Key(run):prior.ValidSiroco?LocalSirocoRun.Key(run):LocalOzmaRun.Key(run);
         var before=await inventory.ReadAssetsAsync(account,token);
         string Weekly(int ordinal)=>prior.ValidSiroco?LocalSirocoRun.WeeklyKey(credit.At,ordinal):LocalOzmaRun.WeeklyKey(credit.At,ordinal);
         string slot=Weekly(before.Receipts.ContainsKey(Weekly(1))?2:1)+(credit.Team.Finished?"":":first");
         if(before.Receipts.ContainsKey(key))
             return new("LocalRaid",new LocalRaidOutcome("Credited",character,prior.Key));
         if(!LocalRaid.CanClear(prior,before,credit.At))return Reject();
+        if(credit.Team.Classic is {} classic)
+        {
+            var (recipient,bag,award)=LocalClassicRewards.Credit(classic,credit.Dungeon,credit.ClassicReward,
+                character,before,credit.At,credit.Elapsed,prior.Key,credit.Winner,
+                classic.Finished?await inventory.ReadAbaddonHistoryAsync(account,token):[]);
+            var prepared=await inventory.PrepareGameplayChangeAsync(account,before,recipient,bag,token);
+            try
+            {
+                LocalCommerceExecutor.ValidatePrepared(account,before,recipient,
+                    LocalBattlePassGameplayProgress.Normalize(prepared,account,before,recipient,bag),prepared.ProposedAccount,prepared.ProposedAssets);
+                return new("LocalRaid",Prepared:new CreditWrite(prepared,credit.Team,channel,award));
+            }
+            catch{prepared.Dispose();throw;}
+        }
         var actor=character;long mail=0;
         if(credit.Rewards is {} rewards&&!before.Receipts.ContainsKey(slot))
         {

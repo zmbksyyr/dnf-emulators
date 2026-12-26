@@ -8,8 +8,8 @@ public sealed partial class SqliteStateStore : ILocalRaidAuctionStore
 {
     public Task<LocalRaidAdmission[]> AdmitRaidAsync(LocalRaidState team,IReadOnlyList<LocalRaidAdmission> inputs,CancellationToken token)
     {
-        if(team.Channel is not (67 or 76)||team.Timer!=null||!team.ValidOzma&&!team.ValidSiroco
-            ||inputs.Count<2||inputs.Count>(team.ValidSiroco?16:12)
+        if(team.Channel is not (45 or 50 or 67 or 76)||team.Timer!=null||!team.ValidOzma&&!team.ValidSiroco&&!(team.ValidClassic&&team.Classic!.Single==false)
+            ||inputs.Count<2||inputs.Count>(team.Channel switch {45=>8,67=>16,_=>12})
             ||inputs.Select(i=>i.Account.Account).Distinct(StringComparer.Ordinal).Count()!=inputs.Count)
             throw new InvalidDataException("Invalid raid membership");
         return WriteRaidAsync(inputs,team,null,token);

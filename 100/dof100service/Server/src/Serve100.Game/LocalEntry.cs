@@ -397,7 +397,16 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
                         Revision=checked(before.Selected!.Revision+1)},LocalEntryStatus.MotionSaved);
                 case LocalTownChangeCommand change:
                     if(!LocalTownRules.ValidChangeFields(change))return Result(LocalEntryStatus.Invalid);
-                    if(raidChannel)return LocalRaid.ChangeArea(before,channel,change,context.Snapshot.Get<LocalRaidState>() is {Key:>0});
+                    if(raidChannel)
+                    {
+                        var activeRaid=context.Snapshot.Get<LocalRaidState>();
+                        if(activeRaid is {ValidClassic:true}&&(context.Snapshot.Get<LocalDungeonState>() is {Phase:not LocalDungeonPhase.Idle}
+                            ||context.Snapshot.Get<LocalTownRecovery>()?.Current(before)==true))return Result(LocalEntryStatus.InvalidPhase);
+                        bool boarding=activeRaid is {ValidClassic:true,Classic.Prey:true,Timer:{Running:false}}
+                            &&change is {PreviousArea:2,Area:3};
+                        return LocalRaid.ChangeArea(before,channel,change,activeRaid is {Key:>0},
+                            boarding||activeRaid is {ValidClassic:true,Timer.Running:true,Finished:false}?activeRaid!.Classic:null);
+                    }
                     // Oculus lobby transitions must use the channel projection
                     // and the current party; never fall through to SaveTown.
                     if(oculusChannel)

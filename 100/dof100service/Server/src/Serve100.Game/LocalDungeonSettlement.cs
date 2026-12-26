@@ -47,7 +47,11 @@ public sealed record LocalDungeonPlayResultCommand(byte RankPoint,ImmutableArray
 public sealed record LocalOculusMovieCompletedCommand : SessionCommand;
 public sealed record LocalDungeonCardScrollCommand : SessionCommand;
 public sealed record LocalDungeonCardLayoutCommand : SessionCommand;
-public sealed record LocalDungeonFreeCardCommand(byte Member=0,bool Automatic=false,ImmutableArray<byte> CompleteBody=default) : SessionCommand;
+public sealed record LocalDungeonFreeCardCommand(byte Member=0,bool Automatic=false,ImmutableArray<byte> CompleteBody=default) : SessionCommand
+{
+    // 仅由风暴航路确认退出时设置，客户端 C71 不能指定场次或跳过翻牌面板。
+    public Guid? StormExitRun {get;init;}
+}
 public sealed record LocalDungeonCardTimeoutCommand(Guid RunId,long OpenedAt) : SessionCommand;
 public sealed record LocalDungeonPaidCardCommand(byte Member,ImmutableArray<byte> CompleteBody) : SessionCommand;
 public sealed record LocalDungeonSettlementExitCommand(byte Action,byte Option,ImmutableArray<byte> CompleteBody) : SessionCommand;
@@ -868,7 +872,7 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
                     }
                     var specialResult=(LocalDungeonPlayResultCommand)command;
                     int length=specialResult.CompleteBody.Length;
-                    bool sirocoResult=run.Gate==LocalSirocoRun.Gate;
+                    bool sirocoResult=run.Gate==LocalSirocoRun.Gate||LocalRaid.IsClassicGate(run.Gate);
                     // 希洛克 C46 由守门 Boss 倒下后的 N31 触发，长度随评分项变化；只校验评分字节。
                     if(sirocoResult?length<11||length>46+7*byte.MaxValue||specialResult.CompleteBody[10]!=specialResult.RankPoint
                         :length<42||length>46+7*byte.MaxValue||length!=52&&(length-42)%7!=0&&(length-46)%7!=0||specialResult.CompleteBody[10]!=specialResult.RankPoint)
@@ -1336,7 +1340,11 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
         // permanent result and retained committed clear remain authoritative.
         bool oculusManual=result.OculusReward is not null&&state.ResultSent&&!command.Automatic
             &&command.CompleteBody.AsSpan().SequenceEqual(new byte[]{0,0});
-        if(command.Member!=0 || !oculusManual&&!state.LayoutSent && !LocalDungeonSettlementRules.HasFreeCardClaim(assets,run,result))
+        if(command.StormExitRun is {} exiting && (exiting!=run.RunId||run.Gate!=LocalStormLaneRules.Gate
+            ||run.Definition is null||!LocalStormLaneRules.Supported(run.Definition.Id)||!run.DungeonCleared
+            ||!state.Current(account,run)||!state.ResultSent||state.ExitOption is not null||!command.Automatic))
+            throw new InvalidDataException("Storm Lane exit requires the current committed clear");
+        if(command.Member!=0 || !oculusManual&&command.StormExitRun is null&&!state.LayoutSent && !LocalDungeonSettlementRules.HasFreeCardClaim(assets,run,result))
             throw new InvalidDataException("Free card requires the current local member and native layout confirmation");
         if(!command.CompleteBody.IsDefault && !(command.Automatic
             ? command.CompleteBody.Length==1 && command.CompleteBody[0]==0

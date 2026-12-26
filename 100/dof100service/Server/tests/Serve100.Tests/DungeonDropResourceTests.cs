@@ -103,6 +103,7 @@ internal static partial class DungeonDropResourceTests
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
         yield return ("Storm Lane 12171 drops bind only the loaded combat layer actors",StormLaneStoryDrops);
+        yield return ("Storm Lane PVF gold basis selects ground preview and free-card amounts separately from monster level",StormLaneGoldBasis);
         yield return ("Synthetic ground resources reject malformed rows special detail and unprepared level expansion",InvalidSources);
         yield return ("Equipment effect scopes do not become instance expiration or character ownership",EquipmentEffectScopes);
         yield return ("Static equipment evolution recipes preserve source acquisition without granting their output",EquipmentEvolutionRecipe);
@@ -208,6 +209,31 @@ internal static partial class DungeonDropResourceTests
                 }
             }
         }
+    }
+    private static Task StormLaneGoldBasis()
+    {
+        const string common="[gold drop ref table]\n98 1599 0 134 2529 0 135 2554 0\n";
+        const string clear="[dungeon difficulty gold drop bonusrate]\n1 1 1 1 1\n";
+        string ground=NativeGoldGround.Replace("1 5 10000","1 135 10000",StringComparison.Ordinal)
+            .Replace("5 0 3","134 34 3 135 35 3",StringComparison.Ordinal);
+        var storm=LocalDungeonCatalog.BuildStormLane(StormLaneTests.World,StormLaneTests.Routes,id=>StormLaneTests.ReadDungeon(id),
+            StormLaneTests.ReadMap,_=>true,_=>StormLaneTests.Cleanup,StormLaneTests.StormText).First();
+        var drops=LocalDungeonDropCatalog.Parse(common,ground,[Candidate()],[storm]);
+        var cards=LocalDungeonCardRewardCatalog.Parse(common,clear,DefinitionHash,DefinitionHash);
+        var run=new LocalDungeonState(Guid.NewGuid(),1,1,LocalDungeonPhase.Ready,182,[storm.Id],storm)
+            {RunId=RunId,Room=storm.Start,RewardLevel=100,DungeonCleared=true};
+        Check.Equal((byte)98,storm.StormGoldBasisLevel);Check.Equal((byte)135,storm.BasisLevel);
+        foreach(var room in storm.Rooms)
+        {
+            var current=run with {Room=room};
+            var monster=room.Monsters[0];
+            Check.Equal(1599U,drops.Roll(current,LocalDungeonNavigation.ActorBase(current),monster).Single().Gold);
+            Check.Equal(1599U,drops.Preview(storm,room,monster).GoldMinimum);
+        }
+        // 零浮动、倍率 1、权重 4，结果为 floor(1599 * 0.175)。
+        Check.Equal(279U,cards.Plan(run,4).Gold);
+        Check.Equal(446U,cards.Plan(run with {Definition=storm with {Id=100000196,StormGoldBasisLevel=0}},4).Gold);
+        return Task.CompletedTask;
     }
     private static Task StormLaneStoryDrops()
     {

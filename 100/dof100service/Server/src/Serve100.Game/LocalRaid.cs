@@ -17,19 +17,26 @@ public sealed record LocalRaidState(uint Key,LocalRaidOptions? Options) : IModul
     public uint Sanity {get;init;}=100;
     public ushort GuideDeaths {get;init;}
     public LocalAssetGrant? PaidGuideTicket {get;init;}
+    public long PaidClassicWeek {get;init;}
     public bool ResumedGuide {get;init;}
     public bool GuideFailed=>ValidOzma&&!Guide.Normal&&!Finished&&Timer?.Reported==LocalRaidTimer.Duration;
     public LocalSirocoRun? Siroco {get;init;}
     // C656/S656 use [number:u16][channel:u8][server group:u8].
     public byte Channel=>(byte)(Key>>16);
+    public LocalClassicRaidRun? Classic {get;init;}
+    public byte BoardPhase=>Classic is {} mode?(byte)(mode.Phase-1):Siroco?.Phase??Guide.Phase;
+    public bool ValidClassic=>Classic is {} run&&Options is {Option1:0,Option2:0,Filter:>=1 and <=7} options
+        &&(Channel,options.Raid,run.Prey) is (45,2,false) or (50,3,true)
+        &&options.Option0==(run.Single?1:0)&&(!run.Single||options.Filter==7);
     public bool ValidSiroco=>Options is {Raid:6,Option1:0,Option2:0,Filter:>=1 and <=7}&&Siroco is not null
         &&(!Siroco.Single||Options.Filter==7)
         &&(Channel,Options.Option0,Siroco.Single) is (67,0,false) or (67 or 68,1,true);
-    public int Gate=>ValidSiroco?LocalSirocoRun.Gate:LocalOzmaGuide.Gate;
-    public int Limit=>Siroco is null?Guide.Limit:LocalSirocoRun.PhaseSeconds;
-    public bool Finished=>Siroco?.Finished??Guide.Finished;
-    public Guid LastRun=>Siroco?.LastRun??Guide.LastRun;
-    public IEnumerable<uint> Available(int elapsed)=>Siroco?.Available(elapsed)??Guide.Available(elapsed);
+    public int Gate=>Classic?.Gate??(ValidSiroco?LocalSirocoRun.Gate:LocalOzmaGuide.Gate);
+    public int Limit=>Classic?.Limit??(Siroco is null?Guide.Limit:LocalSirocoRun.PhaseSeconds);
+    public int Preparation=>Classic is {Prey:true}?15:3;
+    public bool Finished=>Classic?.Finished??Siroco?.Finished??Guide.Finished;
+    public Guid LastRun=>Classic?.LastRun??Siroco?.LastRun??Guide.LastRun;
+    public IEnumerable<uint> Available(int elapsed)=>Classic?.Available(elapsed)??Siroco?.Available(elapsed)??Guide.Available(elapsed);
     public bool ValidOzma=>Siroco is null&&Options is {Raid:7,Option1:0,Option2:0,Filter:>=1 and <=7}
         &&(Guide.Normal||Options.Filter==7)
         &&((Channel,Options.Option0,Guide.Normal) is (76,0,true) or (78,1,false)
@@ -72,16 +79,17 @@ public static class LocalRaid
         }
         return flags;
     }
-    public static bool IsGate(int gate)=>gate is LocalSirocoRun.Gate or LocalOzmaGuide.Gate;
-    public static string ClearKey(LocalDungeonState run)=>run.Gate==LocalSirocoRun.Gate
+    public static bool IsClassicGate(int gate)=>gate is LocalClassicRaidRun.FiendGate or LocalClassicRaidRun.PreyGate;
+    public static bool IsGate(int gate)=>IsClassicGate(gate)||gate is LocalSirocoRun.Gate or LocalOzmaGuide.Gate;
+    public static string ClearKey(LocalDungeonState run)=>IsClassicGate(run.Gate)?LocalClassicRewards.Key(run.RunId):run.Gate==LocalSirocoRun.Gate
         ?LocalSirocoRun.Key(run.RunId):LocalOzmaRun.Key(run.RunId);
-    private static bool CampOnly(LocalChannelKind kind)=>kind is LocalChannelKind.Fiendwar or LocalChannelKind.Prey;
-    public static bool IsLobby(LocalChannelKind kind)=>CampOnly(kind)||kind is LocalChannelKind.Siroco or LocalChannelKind.Ozma;
+    private static bool ClassicChannel(LocalChannelKind kind)=>kind is LocalChannelKind.Fiendwar or LocalChannelKind.Prey;
+    public static bool IsLobby(LocalChannelKind kind)=>ClassicChannel(kind)||kind is LocalChannelKind.Siroco or LocalChannelKind.Ozma;
     public static bool Eligible(LocalChannelKind kind,LocalCharacter character)
     {
         if(character.Id is 0 or ushort.MaxValue||LocalTutorialRules.Pending(character))return false;
         // 8672、8935 的任务说明明确要求完成后从团队频道进入，不能用满级投影代替。
-        if(CampOnly(kind))
+        if(ClassicChannel(kind))
         {
             ushort quest=kind==LocalChannelKind.Fiendwar?(ushort)8672:(ushort)8935;
             var quests=character.Gameplay.Quests;
@@ -89,7 +97,7 @@ public static class LocalRaid
         }
         return kind is (LocalChannelKind.Siroco or LocalChannelKind.Ozma)&&character.Level>=100;
     }
-    public static LocalTownPoint Spawn(LocalChannelKind kind)=>CampOnly(kind)?new(Town(kind),0,474,234,0):new(Town(kind),0,439,262,0);
+    public static LocalTownPoint Spawn(LocalChannelKind kind)=>ClassicChannel(kind)?new(Town(kind),0,474,234,0):new(Town(kind),0,439,262,0);
     public static ushort Town(LocalChannelKind kind)=>kind switch
     {
         LocalChannelKind.Fiendwar=>57,LocalChannelKind.Prey=>59,
@@ -98,7 +106,7 @@ public static class LocalRaid
     private static bool Supported(byte channel,LocalRaidOptions options)=>options is
         {Filter:>=1 and <=7,Option1:0,Title.Length:>0 and <=255}&&(options.Option0==0||options.Filter==7)&&!string.IsNullOrWhiteSpace(options.Title)
         &&!options.Title.Any(char.IsControl)&&(channel,options.Raid,options.Option0,options.Option2) is
-            (67,6,0 or 1,0) or (68,6,1,0 or 3) or (76,7,0,0) or (78,7,1,0 or 3);
+            (45,2,0 or 1,0) or (50,3,0 or 1,0) or (67,6,0 or 1,0) or (68,6,1,0 or 3) or (76,7,0,0) or (78,7,1,0 or 3);
 
     public static async ValueTask<CommandEffect> ExecuteAsync(ILocalEntryStore store,LocalRaidCommand command,
         CommandContext context,CancellationToken token,LocalOzmaGuide? guide=null)
@@ -111,14 +119,16 @@ public static class LocalRaid
         if(account is not {Phase:LocalEntryPhase.TownReady,Selected:{} character}
             ||!LocalEntryRules.Owns(account,context.SessionId)
             ||channel is not {Ready:true,Position:{} position}||!Eligible(channel.Kind,character)
-            ||position.Town!=Town(channel.Kind)||position.Area>2
-            ||(channel.Kind,command.Channel) is not ((LocalChannelKind.Siroco,67 or 68) or (LocalChannelKind.Ozma,76 or 78))
+            ||position.Town!=Town(channel.Kind)||!ClassicChannel(channel.Kind)&&position.Area>2
+            ||(channel.Kind,command.Channel) is not ((LocalChannelKind.Fiendwar,45) or (LocalChannelKind.Prey,50)
+                or (LocalChannelKind.Siroco,67 or 68) or (LocalChannelKind.Ozma,76 or 78))
             ||command.Action is not (LocalRaidAction.Pulse or LocalRaidAction.Sanity)&&context.Snapshot.Get<LocalDungeonState>() is {Phase:not LocalDungeonPhase.Idle}
             ||context.Snapshot.Get<LocalTownRecovery>()?.Current(account)==true)return rejected;
         var raid=context.Snapshot.Get<LocalRaidState>()??LocalRaidState.Empty;
         if(command.OperatorTarget is {} target&&(command.Channel!=78||!target.Matches(context.SessionId,context.Snapshot)
             ||command.Action is not (LocalRaidAction.Create or LocalRaidAction.Start)
             ||command.Action==LocalRaidAction.Start&&(command.Argument==0||command.Argument!=raid.Key)))return rejected;
+        bool classic=guide?.ClassicReady(account,channel,raid)==true;
         bool normal=guide?.NormalReady(account,channel,raid)==true;
         bool siroco=guide?.SirocoReady(account,channel,raid)==true;
         bool single=guide?.SingleReady(account,channel,raid)==true;
@@ -132,26 +142,28 @@ public static class LocalRaid
             return Result(new("Sanity",character,raid.Key,raid with {Sanity=command.Argument},channel));
         }
         bool free=siroco&&guide!.FreeSiroco(account,raid)||single&&guide!.Ready(account,channel,raid)
-            ||(normal||siroco||single)&&LocalPlayPolicy.Current.FreeMaterials;
-        bool ready=normal||siroco||single;
+            ||(normal||siroco||single||classic)&&LocalPlayPolicy.Current.FreeMaterials;
+        bool ready=normal||siroco||single||classic;
         if(command.Action==LocalRaidAction.Pulse)
         {
             CommandEffect Expired()=>Result(new("Expired",character,raid.Key,LocalRaidState.Empty,
                 channel with {Position=Spawn(channel.Kind),LastTransition=null}));
             // Only advance the timer belonging to this selection and the current raid.
             if(!ready||command.Argument!=raid.Key||raid.Finished&&context.Snapshot.Get<LocalDungeonState>() is not {DungeonCleared:true}||raid.Timer is not {} clock||
-                clock.Advance(guide!.Time) is not {} update)return rejected;
-            if(update.Reported>=raid.Limit&&!raid.Finished)
+                clock.Advance(guide!.Time,raid.Preparation) is not {} update)return rejected;
+            var field=raid.Classic?.Advance(update.Reported);
+            if(!raid.Finished&&(update.Reported>=raid.Limit||field?.LostAt>0||field is {Prey:true} flight&&flight.Health(update.Reported)==0))
             {
                 if(context.Snapshot.Get<LocalDungeonState>() is {Phase:not LocalDungeonPhase.Idle})
                     return Result(new("ReturnExpired",character,raid.Key,raid,channel));
-                if(single)
+                bool refund=classic&&raid.PaidGuideTicket!=null&&raid.PaidClassicWeek==WeeklyReceiptPeriod(guide.Time.GetUtcNow());
+                if(single||refund)
                 {
                     var failed=raid with {Timer=update};
                     if(raid.PaidGuideTicket is not {} pass)return Result(new("GuideFailed",character,raid.Key,failed,channel));
                     var inventory=(ILocalAssetsStore)store;
                     var bag=await inventory.ReadAssetsAsync(account,token);
-                    var mailbox=LocalMailboxRules.ReturnGuideTicket(character,raid.Instance,pass,guide.Time.GetUtcNow());
+                    var mailbox=LocalMailboxRules.ReturnGuideTicket(character,raid.Instance,pass,guide.Time.GetUtcNow(),raid.Classic);
                     var recipient=character with {Revision=checked(character.Revision+1),
                         Gameplay=character.Gameplay with {Mailbox=mailbox}};
                     var planned=LocalAssetMutations.PlanChange(account,bag,[],[],new());
@@ -160,13 +172,16 @@ public static class LocalRaid
                     {
                         LocalCommerceExecutor.ValidatePrepared(account,bag,recipient,
                             LocalBattlePassGameplayProgress.Normalize(write,account,bag,recipient,planned),write.ProposedAccount,write.ProposedAssets);
-                        return new("LocalRaid",Prepared:new PreparedRaidWrite(write,failed,channel,"GuideFailed"));
+                        return refund
+                            ?new("LocalRaid",Prepared:new PreparedRaidWrite(write,LocalRaidState.Empty,
+                                channel with {Position=Spawn(channel.Kind),LastTransition=null},"Expired",raid.Key))
+                            :new("LocalRaid",Prepared:new PreparedRaidWrite(write,failed,channel,"GuideFailed"));
                     }
                     catch{write.Dispose();throw;}
                 }
                 return Expired();
             }
-            var next=raid with {Timer=update};
+            var next=raid with {Timer=update,Classic=field};
             // SANITY HEAL BUFF ALWAYS GUIDE: every five seconds in camp. In battle
             // the same clock advances without restoring the player's gauge.
             if(single&&clock.Running&&raid.Sanity<100&&context.Snapshot.Get<LocalDungeonState>() is null or {Phase:LocalDungeonPhase.Idle})
@@ -187,7 +202,7 @@ public static class LocalRaid
         if(current.Phase!=account.Phase||current.Selected?.Id!=character.Id||current.Selected.Revision!=character.Revision)
             throw new LocalEntryLeaseException();
         bool active=raid.Key!=0;
-        if(active&&(position.Area!=2||raid.Channel!=command.Channel||(byte)(raid.Key>>24)!=command.Group))return rejected;
+        if(active&&(raid.Classic==null&&position.Area!=2||raid.Channel!=command.Channel||(byte)(raid.Key>>24)!=command.Group))return rejected;
         // 0330：切换频道后 C658 是恢复战况，不是再次支付或重新计时。
         if(command.Action==LocalRaidAction.Start&&command.OperatorTarget is null&&single
             &&raid is {ResumedGuide:true,Finished:false,Timer:{Running:true} resumed}&&resumed.Elapsed(guide!.Time)<raid.Limit)
@@ -209,19 +224,25 @@ public static class LocalRaid
                     :Refused("你已经在攻坚队中，请先退出再创建。");
                 if(command.AllocateNumber?.Invoke() is not ushort number||number is 0 or ushort.MaxValue)return rejected;
                 uint key=number|((uint)command.Channel<<16)|((uint)command.Group<<24);
-                var waiting=new LocalTownPoint(position.Town,2,560,channel.Kind==LocalChannelKind.Siroco?(ushort)243:(ushort)376,0);
+                var waiting=Waiting(channel.Kind,options.Raid==2&&options.Option0==1);
                 var team=new LocalRaidState(key,options){Instance=Guid.NewGuid(),
                     Guide=new(){Normal=command.Channel==76,Alternate=command.Channel==78&&guide?.HasAlternateEntrance==true},
+                    Classic=options.Raid is 2 or 3?new(options.Raid==3,options.Option0==1):null,
                     Siroco=options.Raid==6?new(options.Option0==1):null};
+                if(team.Classic is {} mode)team=team with {Classic=mode.Allocate(team.Instance)};
                 var lobby=channel with {Position=waiting,LastTransition=null};
                 bool gmOzma=guide?.Ready(account,lobby,team)==true;
                 if(command.OperatorTarget is not null&&!gmOzma)return rejected;
-                if(guide is not null&&(guide.SingleReady(account,lobby,team)||guide.NormalReady(account,lobby,team)||guide.SirocoReady(account,lobby,team)))
+                if(team.Classic!=null&&guide?.ClassicReady(account,lobby,team)!=true)
+                    return Refused("攻坚地图或奖励资源未就绪。");
+                if(guide is not null&&(team.ValidClassic||guide.SingleReady(account,lobby,team)||guide.NormalReady(account,lobby,team)||guide.SirocoReady(account,lobby,team)))
                 {
                     if(store is not ILocalAssetsStore inventory)return rejected;
                     var bag=await inventory.ReadAssetsAsync(account,token);
                     var now=guide.Time.GetUtcNow();
                     // CH78 allows assembling before the materials are ready. C658 checks eligibility.
+                    if(team.Classic is {Single:true} initial&&bag.Receipts.ContainsKey(LocalClassicRewards.Weekly(initial,now,1)))
+                        team=team with {Classic=initial with {Branch=1}};
                     if(command.Channel==78||LocalPlayPolicy.Current.FreeMaterials||guide.FreeSiroco(account,team)?!CanClear(team,bag,now):Tickets(team,bag,now).Length==0)
                         return Refused(AdmissionRefusal(team,bag,now,command.Channel!=78&&!LocalPlayPolicy.Current.FreeMaterials&&!guide.FreeSiroco(account,team)));
                 }
@@ -243,6 +264,9 @@ public static class LocalRaid
                     ?AdmissionRefusal(raid,assets,guide!.Time.GetUtcNow(),!free):null,"AdmissionUnavailable");
                 var starting=raid with {Timer=LocalRaidTimer.Begin(guide!.Time)};
                 if(single||free)return Result(new("Starting",character,raid.Key,starting,channel));
+                // Multi-member admission uses the separate shared transaction. Only a solo paid ticket can be returned here.
+                if(classic)starting=starting with {PaidGuideTicket=new(tickets[0].Template,1,tickets[0].Attributes,tickets[0].Raw119),
+                    PaidClassicWeek=WeeklyReceiptPeriod(guide!.Time.GetUtcNow())};
                 return await Pay((ILocalAssetsStore)store,assets!,tickets[0],starting);
             default:return rejected;
         }
@@ -266,22 +290,25 @@ public static class LocalRaid
 
     // 普通与引导共享角色通关次数。首阶段邮件单独去重，不占最终通关名额。
     public static bool CanClear(LocalRaidState raid,LocalAssetsSnapshot assets,DateTimeOffset now)
-        =>raid.ValidSiroco
+        =>raid.Classic is {} classic
+            ?!assets.Receipts.ContainsKey(LocalClassicRewards.Daily(classic,now))&&!assets.Receipts.ContainsKey(LocalClassicRewards.Weekly(classic,now,2))
+            :raid.ValidSiroco
             ?!assets.Receipts.ContainsKey(LocalSirocoRun.DailyKey(now))&&!assets.Receipts.ContainsKey(LocalSirocoRun.WeeklyKey(now,2))
             :!assets.Receipts.ContainsKey(LocalOzmaRun.DailyKey(now))&&!assets.Receipts.ContainsKey(LocalOzmaRun.WeeklyKey(now,2));
 
     private static uint Ticket(LocalRaidState raid)
-        =>raid.Siroco?.Ticket??(raid.Guide.Normal?LocalOzmaGuide.Ticket:LocalOzmaGuide.GuideTicket);
+        =>raid.Classic?.Ticket??raid.Siroco?.Ticket??(raid.Guide.Normal?LocalOzmaGuide.Ticket:LocalOzmaGuide.GuideTicket);
     private static string TicketName(uint ticket)=>ticket switch
     {
+        10306760=>"超时空漩涡普通票",10309054=>"超时空漩涡引导票",10308560=>"普雷普通票",10309342=>"普雷引导票",
         LocalSirocoRun.NormalTicket=>"净化之圣物",LocalSirocoRun.GuideTicket=>"小型净化之圣物",
         LocalOzmaGuide.Ticket=>"黑色大地指向仪",_=>"破碎的黑色大地指向仪"
     };
     /// <summary>次数和门票哪一项不满足，就说哪一项。都满足时返回 null。</summary>
     public static string? AdmissionRefusal(LocalRaidState raid,LocalAssetsSnapshot assets,DateTimeOffset now,bool needsTicket)
     {
-        string name=raid.ValidSiroco?"希洛克攻坚战":"奥兹玛攻坚战";
-        if(assets.Receipts.ContainsKey(raid.ValidSiroco?LocalSirocoRun.WeeklyKey(now,2):LocalOzmaRun.WeeklyKey(now,2)))
+        string name=raid.Classic is {} mode?LocalClassicRewards.Name(mode):raid.ValidSiroco?"希洛克攻坚战":"奥兹玛攻坚战";
+        if(assets.Receipts.ContainsKey(raid.Classic is {} weekly?LocalClassicRewards.Weekly(weekly,now,2):raid.ValidSiroco?LocalSirocoRun.WeeklyKey(now,2):LocalOzmaRun.WeeklyKey(now,2)))
             return $"本周的{name}通关次数已用完。";
         if(!CanClear(raid,assets,now))return $"今天的{name}通关次数已用完，请明天再来。";
         if(!needsTicket||Tickets(raid,assets,now).Length>0)return null;
@@ -298,9 +325,9 @@ public static class LocalRaid
                 &&(row.Attributes.ExpiresAt is null||row.Attributes.ExpiresAt>now.ToUnixTimeSeconds()))
             .OrderBy(row=>row.Slot).ToArray();
 
-    private sealed class PreparedRaidWrite(IPreparedLocalAssetsWrite write,LocalRaidState team,LocalChannelState channel,string status):IPreparedCommandEffect
+    private sealed class PreparedRaidWrite(IPreparedLocalAssetsWrite write,LocalRaidState team,LocalChannelState channel,string status,uint? priorKey=null):IPreparedCommandEffect
     {
-        public CommandEffect Success {get;}=new("LocalRaid",new LocalRaidOutcome(status,write.ProposedAccount.Selected,team.Key,team,channel)
+        public CommandEffect Success {get;}=new("LocalRaid",new LocalRaidOutcome(status,write.ProposedAccount.Selected,priorKey??team.Key,team,channel)
             {Account=write.ProposedAccount,Assets=write.ProposedAssets});
         public CommandEffect? Commit()
         {
@@ -310,23 +337,30 @@ public static class LocalRaid
         public void Dispose()=>write.Dispose();
     }
 
+    internal static LocalTownPoint Waiting(LocalChannelKind kind,bool fiendGuide=false)=>new(Town(kind),fiendGuide?(ushort)33:(ushort)2,560,kind switch
+    {
+        LocalChannelKind.Siroco=>243,LocalChannelKind.Ozma=>376,_=>(ushort)234
+    },0);
+
     public static CommandEffect Move(LocalAccountSnapshot account,LocalChannelState channel,ushort x,ushort y)
     {
         if(!channel.Ready||account.Phase!=LocalEntryPhase.TownReady||channel.Position is not {} origin
-            ||origin.Town!=Town(channel.Kind)||origin.Area>(CampOnly(channel.Kind)?1:2)||x>short.MaxValue||y>short.MaxValue)
+            ||origin.Town!=Town(channel.Kind)||!ClassicChannel(channel.Kind)&&origin.Area>2||x>short.MaxValue||y>short.MaxValue)
             return new("LocalEntry",new LocalEntryOutcome(LocalEntryStatus.InvalidPhase,account));
         return new("LocalEntry",new LocalEntryOutcome(LocalEntryStatus.RaidMovementObserved,account)
             {Channel=channel with {Position=origin with {X=x,Y=y}}});
     }
 
-    public static CommandEffect ChangeArea(LocalAccountSnapshot account,LocalChannelState channel,LocalTownChangeCommand change,bool active)
+    public static CommandEffect ChangeArea(LocalAccountSnapshot account,LocalChannelState channel,LocalTownChangeCommand change,bool active,LocalClassicRaidRun? battle=null)
     {
-        // CH45/50 只开放 Gate 与 Main Town；2 是建团后的 WAITING ROOM，不能靠 C36 进入。
-        int lastArea=CampOnly(channel.Kind)?1:2;
+        // 45/50 的等待区由建团或加入攻坚队进入，不能从营地直接步行进入。
+        int lastArea=ClassicChannel(channel.Kind)?1:2;
         if(!channel.Ready||account.Phase!=LocalEntryPhase.TownReady||channel.Position is not {} origin
             ||change.Town!=Town(channel.Kind)||origin.Town!=change.Town||change.PreviousTown!=origin.Town
-            ||change.PreviousArea!=origin.Area||active||origin.Area>lastArea||change.Area>lastArea
-            ||Math.Abs(origin.Area-change.Area)!=1||change.TransitionKind!=0||change.TargetNpcId!=0)
+            ||change.PreviousArea!=origin.Area
+            ||(battle!=null?!battle.CanMove(origin.Area,change.Area)
+                :active||origin.Area>lastArea||change.Area>lastArea||Math.Abs(origin.Area-change.Area)!=1)
+            ||change.TransitionKind!=0||change.TargetNpcId!=0)
             return new("LocalEntry",new LocalEntryOutcome(LocalEntryStatus.InvalidPhase,account));
         var target=new LocalTownPoint(origin.Town,change.Area,change.X,change.Y,change.Direction);
         return new("LocalEntry",new LocalEntryOutcome(LocalEntryStatus.RaidAreaChanged,account)

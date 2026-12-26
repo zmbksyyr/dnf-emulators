@@ -78,18 +78,25 @@ internal static partial class LocalDungeonSettlementTests
         Check.Equal(LocalDungeonSettlementStatus.Exited,(await Execute(f,ExitCommand(2))).Result);
         Check.Equal(LocalDungeonPhase.Idle,f.Run.Phase);Check.Equal((ushort)148,f.Account.Selected.Gameplay.Progression.Fatigue);
     }
-    internal static async Task StormLaneHiddenTcp()
+    internal static Task StormLaneHiddenTcp()=>StormLaneFinishTcp(71);
+    internal static async Task StormLaneExitCardTcp()
+    {
+        await StormLaneFinishTcp(72);
+        await StormLaneFinishTcp(42);
+    }
+    private static async Task StormLaneFinishTcp(ushort claimOpcode)
     {
         using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(40));
         var sink=new MemorySink();var bootstrap=new SyntheticBootstrapExecutor();await using var owner=new GameSession(8,bootstrap);
-        var f=await HiddenStormFixture("storm-hidden-tcp",owner.Id);
+        var f=await HiddenStormFixture($"storm-hidden-tcp-{claimOpcode}",owner.Id);
         TcpServer? server=null;using var entry=new LocalEntryModule(f.Store,[],()=>server!.GamePort);
-        var routes=LocalDungeonSettlementModule.Routes(LocalDungeonCombatModule.Routes(entry.Routes(),f.Quests));
+        var routes=LocalRevivalModule.Routes(LocalDungeonSettlementModule.Routes(LocalDungeonCombatModule.Routes(entry.Routes(),f.Quests)));
         server=new TcpServer(new(){ChannelPort=0,GamePort=0},RouteRegistry.Foundation(routes,false),sink,NullLogger.Instance,()=>owner);
         bootstrap.Fixture=f;
+        var cards=new CardRewards();
         bootstrap.Inner=new LocalDungeonSettlementExecutor(f.Store,f.Store,new LocalRevivalExecutor(f.Store,
             new LocalDungeonCombatExecutor(f.Store,f.Quests,new LocalGameplayRulesTests.ProgressionCatalog(),new Exp(),
-                new LocalDungeonExecutor(f.Store,new StormTowns(),StormLaneTests.Catalog(),new LocalEntryExecutor(f.Store,new CommerceIntegrationTests.Characters()),f.Store,f.Quests,true),true)));
+                new LocalDungeonExecutor(f.Store,new StormTowns(),StormLaneTests.Catalog(),new LocalEntryExecutor(f.Store,new CommerceIntegrationTests.Characters()),f.Store,f.Quests,true),true)),cards);
         using var client=new Socket(AddressFamily.InterNetwork,SocketType.Stream,ProtocolType.Tcp){NoDelay=true};
         using var cancellation=deadline.Token.Register(client.Dispose);
         try
@@ -110,13 +117,21 @@ internal static partial class LocalDungeonSettlementTests
             Check.Bytes([0],(await LocalEntryTests.ReadExpected(client,0,31,seq++)).Body);
             await LocalEntryTests.Send(client,46,Play().CompleteBody.ToArray(),seq);
             foreach(ushort opcode in new ushort[]{34,37,35,36})await LocalEntryTests.ReadExpected(client,0,opcode,seq);seq++;
-            await LocalEntryTests.Send(client,69,[],seq);await LocalEntryTests.ReadExpected(client,1,69,seq++);
-            await LocalEntryTests.Send(client,70,[],seq);await LocalEntryTests.ReadExpected(client,1,70,seq++);
-            await LocalEntryTests.Send(client,71,Free().CompleteBody.ToArray(),seq);await LocalEntryTests.ReadExpected(client,1,71,seq++);
             var cleared=owner.Snapshot.Get<LocalDungeonState>()!;Check.Equal(100000218U,cleared.Room!.MapId);
             Check.True(cleared.DungeonCleared&&!cleared.Visited.Contains((4,0))&&!cleared.Visited.Contains((5,0)));
-            await LocalEntryTests.Send(client,72,[1,2,0],seq);
-            Check.Bytes([1,1,2],(await LocalEntryTests.ReadExpected(client,1,72,seq)).Body);
+            if(claimOpcode!=42)
+            {
+                await LocalEntryTests.Send(client,69,[],seq);await LocalEntryTests.ReadExpected(client,1,69,seq++);
+                await LocalEntryTests.Send(client,70,[],seq);await LocalEntryTests.ReadExpected(client,1,70,seq++);
+                await LocalEntryTests.Send(client,72,[2,2,1],seq);
+                Check.Bytes([1,2,2],(await LocalEntryTests.ReadExpected(client,1,72,seq++)).Body);
+                Check.True(!owner.Snapshot.Get<LocalDungeonSettlementState>()!.EmptyCardRevealed);
+            }
+            await LocalEntryTests.Send(client,claimOpcode,claimOpcode switch {71=>Free().CompleteBody.ToArray(),72=>[1,2,0],_=>[]},seq);
+            await LocalEntryTests.ReadExpected(client,1,71,seq);
+            await LocalEntryTests.ReadExpected(client,0,14,seq);
+            if(claimOpcode==71)await LocalEntryTests.Send(client,72,[1,2,0],++seq);
+            if(claimOpcode!=42)Check.Bytes([1,1,2],(await LocalEntryTests.ReadExpected(client,1,72,seq)).Body);
             await LocalEntryTests.ReadExpected(client,0,23,seq);await LocalEntryTests.ReadExpected(client,0,24,seq++);
             Check.Equal(LocalDungeonPhase.Idle,owner.Snapshot.Get<LocalDungeonState>()!.Phase);
             var account=owner.Snapshot.Get<LocalAccountSnapshot>()!;
@@ -125,6 +140,8 @@ internal static partial class LocalDungeonSettlementTests
             var assets=await cold.ReadAssetsAsync(saved,deadline.Token);
             Check.Equal((ushort)148,saved.Selected!.Gameplay.Progression.Fatigue);
             Check.True(assets.Receipts.ContainsKey(LocalDungeonSettlementRules.ResultKey(cleared)));
+            Check.True(assets.Receipts.ContainsKey(LocalDungeonSettlementRules.FreeCardKey(cleared)));
+            Check.Equal(f.Assets.Gold+37,assets.Gold);Check.Equal(1,cards.Calls.Count);
         }
         catch(Exception error)
         {throw new InvalidDataException(string.Join('\n',sink.Traces.Where(t=>t.Outcome is not ("Received" or "Sending" or "Sent" or "SendEnqueued")).Select(t=>t.Outcome+": "+t.Detail)),error);}

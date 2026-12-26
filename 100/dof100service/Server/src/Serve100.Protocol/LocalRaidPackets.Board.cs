@@ -14,7 +14,7 @@ public static partial class LocalRaidPackets
             throw new ProtocolException("Invalid raid map order length");
         var r=new PacketReader(body);
         var operation=r.U32();var marker=r.U32();int node=r.I32();
-        if(operation>1||node<0||type is not (6 or 7)||marker>=(type==6?8u:3u))
+        if(operation>1||node<0||type is not (2 or 3 or 6 or 7)||marker>=(type==6?8u:3u))
             throw new ProtocolException("Invalid raid map order");
         return new(operation==1,(byte)marker,node);
     }

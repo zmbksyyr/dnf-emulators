@@ -12,6 +12,8 @@ internal static class StormLaneTests
         96
         [basis level]
         135
+        [gold control basis level]
+        98
         [designate dungeon difficulty]
         4
         [difficulty]
@@ -126,9 +128,11 @@ internal static class StormLaneTests
         yield return("Storm Lane fixed difficulty route resources reject incomplete lists and changed ACT qualification",Resources);
         yield return("Storm Lane admission history fatigue cleanup movement clear and claims share durable rollback replay contracts",LocalDungeonSettlementTests.StormLaneTransactions);
         yield return("Storm Lane attributed dummy death commits zero rewards and preserves deferred cleanup rollback replay and movement",LocalDungeonSettlementTests.StormLaneAttributedCleanup);
+        yield return("Storm Lane assisted kill retains one iolite beside ordinary gold and replays the same ground objects",LocalDungeonSettlementTests.StormLaneAssistedOre);
         yield return("Storm Lane actual TCP deferred dummy cleanup permits C45 and native boss settlement",LocalDungeonSettlementTests.StormLaneTcp);
         yield return("Storm Lane hidden Prion arrival cleanup and fourth-room settlement preserve rollback replay and cold proof",LocalDungeonSettlementTests.StormLaneHiddenTransactions);
         yield return("Storm Lane hidden actual TCP Prion arrival clear result cards and return complete without tail maps",LocalDungeonSettlementTests.StormLaneHiddenTcp);
+        yield return("Storm Lane TCP C72 and C42 collect an unclaimed free card once on exit",LocalDungeonSettlementTests.StormLaneExitCardTcp);
     }
     public static IEnumerable<(string,Func<Task>)> FullCases()
     {
@@ -230,6 +234,7 @@ internal static class StormLaneTests
         foreach(var d in definitions)
         {
             LocalMainlineDungeonCatalog.RequireReachable(d);Check.Equal(6,d.Rooms.Length);
+            Check.Equal((byte)98,d.StormGoldBasisLevel);Check.Equal((byte)135,d.BasisLevel);
             Check.True(d.Rooms.SelectMany(room=>room.Monsters).All(monster=>monster.Level is 134 or 135));
             Check.True(d.DifficultyDropItems[4].Order().SequenceEqual(new uint[]{10312874,10312876}));
             var dummyRoom=d.Rooms.Single(r=>r.StormCleanup!=null);
@@ -264,6 +269,20 @@ internal static class StormLaneTests
             LocalDungeonDropRules.ValidateReward(new(0,material){StackCount=1,PvfDungeonReward=material.PvfGiftItem});
         }
         Check.True(drops.PreparedLevels.SequenceEqual(new byte[]{134,135}));
+        var route=definitions.Single(d=>d.Id==100000003);
+        foreach(var (map,code,item,chance) in new (uint,uint,uint,double)[]{
+            (100000092,50001,10312876,1),(100000097,56134,10312876,1),(100000099,61150,10312874,0.8)})
+        {
+            var source=route.Rooms.Single(r=>r.MapId==map);
+            var actor=source.Monsters.Single(m=>m.Code==code);
+            var preview=drops.Preview(route,source,actor);
+            if(actor.Type==0)
+            {
+                Check.Equal(1456U,preview.GoldMinimum);Check.Equal(1742U,preview.GoldMaximum);
+            }
+            var row=preview.Items.Single(r=>r.Source=="风暴航路专属材料");
+            Check.Equal(item,row.Item);Check.Equal(chance,row.Chance);Check.Equal(1U,row.Maximum);
+        }
         var paid=new LocalDungeonPaidCardRewardCatalog(provider,items);Check.True(paid.Prepare(definitions)>0);
         var cards=new LocalDungeonCardRewardCatalog(provider);cards.Prepare();
         var definition=definitions[0];var room=definition.Start;

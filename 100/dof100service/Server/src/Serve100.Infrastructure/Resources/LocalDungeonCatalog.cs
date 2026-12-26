@@ -44,6 +44,7 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
         public ImmutableArray<LocalDungeonDefinition> Grave {get;init;}=[];
         public ImmutableDictionary<uint,LocalDungeonDefinition> Ozma {get;init;}=ImmutableDictionary<uint,LocalDungeonDefinition>.Empty;
         public ImmutableDictionary<uint,SirocoMaze> Siroco {get;init;}=ImmutableDictionary<uint,SirocoMaze>.Empty;
+        public ImmutableDictionary<uint,ImmutableArray<LocalDungeonDefinition>> ClassicRaids {get;init;}=ImmutableDictionary<uint,ImmutableArray<LocalDungeonDefinition>>.Empty;
         public ImmutableDictionary<uint,LocalDungeonDefinition> NormalOzma {get;init;}=ImmutableDictionary<uint,LocalDungeonDefinition>.Empty;
     }
     private sealed record PreparedRuby([property:JsonConverter(typeof(RubyDefinitionsConverter))] ImmutableArray<LocalDungeonDefinition> Values);
@@ -458,6 +459,7 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
                 Training=training.ToImmutable(),LegacyRaids=legacyRaids,Wisdom=wisdom,Watcher=watcher,StormLane=storm,Hope=hope,Ruby=ruby,Abaddon=abaddon,
                 ValleyTower=valleyTower,ValleyDirectory=valleyDirectory,SpiritHeaven=spiritHeaven,Grief=grief,Grave=grave,
                 Siroco=PrepareSiroco(worlds,dungeons,maps,monsters),
+                ClassicRaids=PrepareClassicRaids(dungeons,maps,monsters,objectTypes),
                 NormalOzma=PrepareNormalOzma(worlds,dungeons,maps,monsters),
                 Ozma=PrepareOzmaGuides(()=>resources.ReadText(worlds.Entries[LocalOzmaGuide.Gate],Budget),
                     id=>resources.ReadText(dungeons.Entries[id],Budget),id=>resources.ReadDungeonMapText(maps.Entries[id],Budget),

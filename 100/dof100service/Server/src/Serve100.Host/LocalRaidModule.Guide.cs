@@ -21,7 +21,7 @@ public static partial class LocalRaidModule
         if(result.Status=="ReturnExpired")
         {
             var run=context.Session.Snapshot.Get<LocalDungeonState>();
-            if(run is not {Gate:LocalOzmaGuide.Gate or LocalSirocoRun.Gate,Phase:LocalDungeonPhase.Ready or LocalDungeonPhase.Selecting})return;
+            if(run is not {Gate:LocalOzmaGuide.Gate or LocalSirocoRun.Gate or LocalClassicRaidRun.FiendGate or LocalClassicRaidRun.PreyGate,Phase:LocalDungeonPhase.Ready or LocalDungeonPhase.Selecting})return;
             SessionCommand command=run.Phase==LocalDungeonPhase.Selecting?new LocalDungeonSelectionReturnCommand():new LocalDungeonReturnCommand(true);
             var returned=await context.Session.SubmitAsync(command,token);
             if(returned.Outcome is LocalRevivalOutcome {Result:LocalRevivalStatus.Returned} town)
@@ -44,10 +44,11 @@ public static partial class LocalRaidModule
             var actor=LocalEntryModule.View(leader) with {Town=checked((byte)point.Town),Area=checked((byte)point.Area),
                 X=point.X,Y=point.Y,Direction=point.Direction,AreaState=1};
             await Notice(RosterOpcode,Removed(result.Key));
-            await Notice(StateOpcode,ClearedState());
+            if(expected.Channel==45)await Notice(FiendStateOpcode,FiendState(0));else await Notice(StateOpcode,ClearedState());
             await Notice(23,LocalEntryPackets.Area(actor));
             await Notice(24,LocalEntryPackets.Town(actor));
             await Notice(CountersOpcode,Counters());
+            if(result.Account is {} refundedAccount&&Current())await LocalCommerceModule.ProjectMailAlarmAsync(context,0,refundedAccount,token);
             return;
         }
         if(result.Status=="Opened")
@@ -62,11 +63,11 @@ public static partial class LocalRaidModule
                 await Notice(13,LocalAssetsModule.BagPacket(assets));
             await Notice(RosterOpcode,RosterBytes(context,raid,true));
         }
-        if(Current()&&context.Session.Snapshot.Get<LocalDungeonState>() is {Gate:LocalOzmaGuide.Gate or LocalSirocoRun.Gate,DungeonCleared:true} cleared
+        if(Current()&&context.Session.Snapshot.Get<LocalDungeonState>() is {Gate:LocalOzmaGuide.Gate or LocalSirocoRun.Gate or LocalClassicRaidRun.FiendGate or LocalClassicRaidRun.PreyGate,DungeonCleared:true} cleared
             &&raid.LastRun==cleared.RunId
             // 成品服希洛克：Boss 倒下后客户端还要发 C117/C46 结算，服务端在 C46 结算之后才回营。
             // 提前回营会让结算 owner 失效，随后的 C117 被判协议错误并断线。
-            &&(cleared.Gate!=LocalSirocoRun.Gate||context.Session.Snapshot.Get<LocalDungeonSettlementState>() is {ResultSent:true} settled&&settled.RunId==cleared.RunId))
+            &&(cleared.Gate==LocalOzmaGuide.Gate||context.Session.Snapshot.Get<LocalDungeonSettlementState>() is {ResultSent:true} settled&&settled.RunId==cleared.RunId))
         {
             var returned=await context.Session.SubmitAsync(new LocalDungeonReturnCommand {OzmaRun=cleared.RunId},token);
             if(returned.Outcome is LocalRevivalOutcome {Result:LocalRevivalStatus.Returned} town)
@@ -77,6 +78,7 @@ public static partial class LocalRaidModule
             return;
         }
         if(Current())await BoardAsync(context,0,token,opening:result.Status=="Opened");
+        if(Current()&&raid.ValidClassic)await ClassicMotionAsync(context,token);
     }
 
     // 成品服希洛克：第一阶段翻牌结束后推 N584(1,300) 与 N574(5) 进入准备，客户端再发一次 C658 才开第二阶段。
@@ -119,7 +121,7 @@ public static partial class LocalRaidModule
     // 希洛克每扇门 C46 结算后立即回到攻坚地图，不等 5 秒的计时脉冲。
     internal static async ValueTask ReturnClearedSirocoAsync(RouteContext context,CancellationToken token)
     {
-        if(context.Session.Snapshot.Get<LocalDungeonState>() is not {Gate:LocalSirocoRun.Gate,DungeonCleared:true} cleared
+        if(context.Session.Snapshot.Get<LocalDungeonState>() is not {Gate:LocalSirocoRun.Gate or LocalClassicRaidRun.FiendGate or LocalClassicRaidRun.PreyGate,DungeonCleared:true} cleared
             ||context.Session.Snapshot.Get<LocalRaidState>()?.LastRun!=cleared.RunId)return;
         var returned=await context.Session.SubmitAsync(new LocalDungeonReturnCommand {OzmaRun=cleared.RunId},token);
         if(returned.Outcome is LocalRevivalOutcome {Result:LocalRevivalStatus.Returned} town)
@@ -139,7 +141,7 @@ public static partial class LocalRaidModule
         if(raid.ValidSiroco&&SirocoPhaseWaiting(context))return;
         if(await LocalRaidCardsModule.ShowAsync(context,sequence,token))return;
         var run=snapshot.Get<LocalDungeonState>();
-        bool inside=run is {Gate:LocalOzmaGuide.Gate or LocalSirocoRun.Gate,Definition:not null,DungeonCleared:false,Phase:LocalDungeonPhase.Loading or LocalDungeonPhase.Ready};
+        bool inside=run is {Gate:LocalOzmaGuide.Gate or LocalSirocoRun.Gate or LocalClassicRaidRun.FiendGate or LocalClassicRaidRun.PreyGate,Definition:not null,DungeonCleared:false,Phase:LocalDungeonPhase.Loading or LocalDungeonPhase.Ready};
         if(entered&&!inside)return;
         if(entered&&Shared(context)!=null)
         {
@@ -151,7 +153,12 @@ public static partial class LocalRaidModule
         var open=raid.Available(clock.ElapsedSeconds).ToHashSet();
         // Another squad may advance the floor while this member finishes the old map.
         if(Shared(context)!=null&&!open.Contains(clock.CurrentDungeon))clock=clock with {CurrentDungeon=0};
-        var notices=raid.Siroco is {} siroco
+        var notices=raid.Classic is {} c
+            ?ClassicNotices(clock,Member(leader),new LocalClassicProgress(c.Prey,c.Single,c.Phase,c.Finished,c.Limit,
+                c.Cleared,c.Health(clock.ElapsedSeconds),c.Flight(clock.ElapsedSeconds),c.PhaseStarted,c.ShieldUntil,
+                c.Prey?c.StopMap:LocalClassicRaidRun.FiendMap,snapshot.Get<LocalChannelState>()?.Position?.Area??0,c.Branch,c.Enemies,c.Restores),
+                open,opening,entered,status,changed,resuming)
+            :raid.Siroco is {} siroco
             ?SirocoNotices(clock,Member(leader),siroco.Phase,siroco.Cleared,open,
                 siroco.Single,siroco.Finished,opening,entered,status,changed)
             :raid.Guide.Normal
@@ -162,6 +169,7 @@ public static partial class LocalRaidModule
             if(!ReferenceEquals(context.Session.Snapshot.Get<LocalRaidState>(),raid))return;
             await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,row.Opcode,sequence,row.Body),token);
         }
+        if(status&&raid.Classic is {Prey:false,Single:false})await SendFiendPlanetAsync(context,sequence,token);
     }
 
     internal static LocalOzmaProgress OzmaProgress(LocalRaidState raid)

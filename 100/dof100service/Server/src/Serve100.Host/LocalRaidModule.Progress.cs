@@ -26,7 +26,7 @@ public static partial class LocalRaidModule
         LobbyRecord? record;
         try{record=JsonSerializer.Deserialize<LobbyRecord>(document);}
         catch(JsonException){return null;}
-        if(record is not {Version:ProgressVersion,Channel:67 or 76,State:{Key:>0,Timer:{Running:true} timer} state}
+        if(record is not {Version:ProgressVersion,Channel:45 or 50 or 67 or 76,State:{Key:>0,Timer:{Running:true} timer} state}
             ||record.Seats is not {Length:>0} seats||state.Channel!=record.Channel)return null;
         // 进程内计时基准不能跨重启，按开团 Unix 秒换算回当前进程的时间戳。
         long now=time.GetUtcNow().ToUnixTimeSeconds();
@@ -44,7 +44,7 @@ public static partial class LocalRaidModule
             try
             {
                 if(lobbies.TryGetValue(team.Key,out var live)&&live==team&&team.State.Timer is {Running:true}&&team.Seats.Count>0
-                    &&!(team.State.Finished&&team.Seats.All(s=>s.CompletedMovie!=Guid.Empty)))
+                    &&!(team.State.Finished&&(team.State.Classic!=null||team.Seats.All(s=>s.CompletedMovie!=Guid.Empty))))
                     await store.SaveRaidProgressAsync(team.Key,SerializeProgress(team.Channel,team.State,
                         team.Seats.Select(s=>(s.Account,s.Actor,s.Squad,s.CompletedMovie))),CancellationToken.None);
                 else await store.DeleteRaidProgressAsync(team.Key,CancellationToken.None);

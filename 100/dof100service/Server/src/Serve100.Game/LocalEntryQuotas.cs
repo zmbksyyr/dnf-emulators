@@ -25,7 +25,7 @@ public static class LocalEntryQuotas
     public const uint Rift=316;
     private const string Cycle="日 06:00 / 周四 06:00";
     private static readonly (string Id,string Name,string Prefix)[] Raids=
-        [("siroco","希洛克攻坚战","siroco:"),("ozma","奥兹玛攻坚战","ozma-normal:")];
+        [("fiendwar","超时空漩涡","fiendwar:"),("prey","普雷·伊希斯","prey:"),("siroco","希洛克攻坚战","siroco:"),("ozma","奥兹玛攻坚战","ozma-normal:")];
     private static readonly (uint Dungeon,string Name)[] Specials=
     [
         (LocalDungeonSpecialRewardRules.Ghent,"根特皇宫"),(LocalDungeonSpecialRewardRules.MineOfAbyss,"无底坑道"),

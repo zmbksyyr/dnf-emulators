@@ -243,12 +243,14 @@ public sealed partial class LocalDungeonCardRewardCatalog : ILocalDungeonCardRew
         // item selection. Keep the session character level intact; normalize
         // only this plan and its draws. Zero is the legacy definition sentinel.
         if(run.Definition is {BasisLevel:>0} source)run=run with {RewardLevel=source.BasisLevel};
+        // 航路独立金币等级不参与免费牌的装备选池，也不改变已冻结的抽取序列。
+        byte goldLevel=run.Definition is {StormGoldBasisLevel:>0} storm?storm.StormGoldBasisLevel:run.RewardLevel;
         // Other quest difficulties remain outside this reward owner. A guide
         // variant must have been explicitly admitted by its frozen resource rows.
         if(run.RunId==Guid.Empty || run.Phase!=LocalDungeonPhase.Ready || !run.DungeonCleared
             || run.Definition is null || run.Definition.Difficulty>=snapshot.DifficultyRates.Length
             ||run.Definition.Difficulty!=0&&!run.Definition.SelectableDifficulties.Contains(run.Definition.Difficulty)
-            || weightedKills==0 || !snapshot.Levels.TryGetValue(run.RewardLevel,out var row))
+            || weightedKills==0 || !snapshot.Levels.TryGetValue(goldLevel,out var row))
             throw new InvalidDataException("Card gold requires a cleared normal run, supported reward level and committed kill weight");
         bool guide=run.Definition.Difficulty!=0;
         string hash=guide?snapshot.GuideHash:snapshot.Hash;

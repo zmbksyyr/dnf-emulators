@@ -229,6 +229,7 @@ public static partial class LocalDungeonCombatRules
     }
     public static bool DungeonClearEvidence(LocalDungeonState next,LocalDungeonRoom room,bool cinematic)
     {
+        if(LocalRaid.IsClassicGate(next.Gate))return next.Definition!.IsBossRoom(room)&&room.Monsters.Any(m=>m.BlocksRoom)&&RoomCleared(next,room);
         if(next.Gate==LocalSirocoRun.Gate)return LocalSirocoRun.DeadBoss(next,room);
         if(next.Gate==LocalOzmaGuide.Gate)return LocalOzmaRun.DeadBoss(next,room);
         if(next.Definition is {Aeterna:not null} arena)
@@ -813,6 +814,7 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
     public async ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
     {
         if(enabled&&command is LocalSirocoDamageCommand damage)return LocalSirocoDamage.Apply(damage,context,_time);
+        if(enabled&&command is LocalFiendPlanetCommand planet)return LocalFiendPlanet.Apply(planet,context,_time);
         if(command is not (LocalDungeonDeathCommand or LocalDungeonDrainCleanupCommand or LocalSirocoDrainCommand))return await inner.ExecuteAsync(command,context,token);
         var account=context.Snapshot.Get<LocalAccountSnapshot>()??LocalAccountSnapshot.Empty(context.SessionId);
         var run=context.Snapshot.Get<LocalDungeonState>()??LocalDungeonState.Empty;
@@ -919,6 +921,9 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
         int index=actor-first;
         if(index<0||index>=room.Monsters.Length)return Result(LocalDungeonCombatStatus.Rejected,actor,"Object is not a generated spawn in this room");
         var monster=room.Monsters[index];
+        if(run.Gate==LocalClassicRaidRun.FiendGate&&monster is {Type:3,Dummy:false,BlocksRoom:true}
+            &&LocalFiendPlanet.InRoom(run.Definition!.Id,room.MapId)&&run.FiendPlanet is not {Defeated:true})
+            return Result(LocalDungeonCombatStatus.Rejected,actor,"Fiend War boss planets are incomplete");
         bool controller=run.Gate==LocalSirocoRun.Gate&&LocalSirocoDamage.Removal(run.Definition!.Id,monster,report);
         if(controller&&run.SirocoDamage!=LocalSirocoDamage.Lethal)
         {
@@ -1214,11 +1219,13 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
         if(dropPlan.Luck is {} luckProof&&(luckProof.Before!=character.Gameplay.Progression.LuckPoints||luckProof.CharacterLevel!=character.Level))
             return Result(LocalDungeonCombatStatus.Rejected,actor,"Luck plan differs from the current character");
         ImmutableArray<LocalDungeonDropReward> rewards=dropPlan.Rewards;
+        // 宠物补尾刀时 owner 为 FFFF。只复用上面已核实玩家伤害的普通怪击杀，
+        // 不把脚本移除、GM 指令或无玩家统计的死亡算作风暴材料来源。
         if(!nativeDropOnly&&!noDrops&&!itemsRestricted&&!report.GmAuthorized&&companion==0
-            &&report.ReportedOwnerKey==character.Id&&LocalStormLaneRules.Supported(run.Definition.Id)&&questItems is not null)
+            &&(report.ReportedOwnerKey==character.Id||assisted)&&LocalStormLaneRules.Supported(run.Definition.Id)&&questItems is not null)
         {
             // 单独掷点，不改变普通掉落序列；同一局同一只怪在回滚重试时仍得到同一个结果。
-            int roll=new Random(unchecked((int)run.Seed^actor)).Next(10000);
+            int roll=new Random(unchecked((int)run.Seed^actor)).Next(LocalStormLaneRules.MaterialDenominator);
             uint item=LocalStormLaneRules.Material(run.Definition,room,monster,roll);
             if(item!=0&&!rewards.Any(r=>r.Template?.TemplateId==item)&&questItems(item) is {} template)
             {
@@ -1369,6 +1376,10 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
             nextAssets=LocalOculusBossDropRules.Attach(nextAssets,key,bossDrop?.Proof);
             if(exileDrop is not null)nextAssets=LocalReceiptAdditions.Append(nextAssets,exileDrop.Receipt);
             nextAssets=LocalDungeonFirstHuntRules.Attach(nextAssets,key,firstHunt);
+            if(dungeonClear&&LocalRaid.IsClassicGate(run.Gate))
+                (ozma,nextCharacter,nextAssets,ozmaMailId)=LocalClassicRewards.Complete(context.Snapshot.Get<LocalRaidState>(),
+                    nextRun,nextCharacter,nextAssets,key,_time,LocalClassicRewards.IsFinalMap(run.Definition.Id)
+                        ?await store.ReadAbaddonHistoryAsync(account,token):[]);
             if(dungeonClear&&run.Gate==LocalSirocoRun.Gate)
                 (ozma,nextCharacter,nextAssets,ozmaMailId)=LocalSirocoRun.Complete(context.Snapshot.Get<LocalRaidState>(),
                     nextRun,nextCharacter,nextAssets,key,_time);

@@ -175,7 +175,7 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                 routingKey=_world.AllocateRoutingKey();
                 lock(_routingKeys)_routingKeys[context.Session]=routingKey;
             }
-            if(_world!=null&&kind is LocalChannelKind.Town or LocalChannelKind.Oculus or LocalChannelKind.Ozma or LocalChannelKind.Siroco or LocalChannelKind.FreeDuel or LocalChannelKind.RankedDuel)
+            if(_world!=null&&kind is LocalChannelKind.Town or LocalChannelKind.Oculus or LocalChannelKind.Ozma or LocalChannelKind.Siroco or LocalChannelKind.Fiendwar or LocalChannelKind.Prey or LocalChannelKind.FreeDuel or LocalChannelKind.RankedDuel)
                 await _world.RegisterAsync(context.Session,context.SendAsync,context.RemoteEndPoint,context.ChannelId,accountKey,routingKey,token,context);
             // 原生客户端先发 1554 密钥交换和 1/1 登录请求，服务端不能抢先推登录结果。
             if(!NativeCodecProbe)
@@ -773,6 +773,11 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                     await Notice(LocalEntryPackets.TownOpcode,LocalEntryPackets.Town(lobbyArea));
                     if(module._world!=null&&LocalPartyWorld.RaidChannel(context.ChannelId))
                         await module._world.UpdateTownAsync(context.Session,lobbyArea,token);
+                    if(context.Session.Snapshot.Get<LocalRaidState>() is {ValidClassic:true,Timer.Running:true})
+                    {
+                        await LocalRaidModule.BoardAsync(context,packet.Sequence,token,changed:true);
+                        await LocalRaidModule.ClassicMotionAsync(context,token,areaChanged:true);
+                    }
                     break;
                 case LocalEntryStatus.DuelArcadeEntrance:
                 case LocalEntryStatus.DuelAreaChanged:
@@ -835,7 +840,7 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
             ValueTask Wallet()=>Notice(53,LocalEntryPackets.AccountWallet(state.Cera));
             ValueTask ClearWorld()
             {
-                if(context.ChannelId is 67 or 76 or 78)return LeaveRaidWorld();
+                if(context.ChannelId is 45 or 50 or 67 or 76 or 78)return LeaveRaidWorld();
                 if(module._world==null)return ValueTask.CompletedTask;
                 return module._world.ClearCharacterAsync(context.Session,token);
             }

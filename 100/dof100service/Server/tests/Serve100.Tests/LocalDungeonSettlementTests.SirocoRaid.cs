@@ -8,6 +8,8 @@ internal static partial class LocalDungeonSettlementTests
 {
     public static IEnumerable<(string,Func<Task>)> SirocoRaidCases()
     {
+        yield return ("Classic raids waves, recovery and Prey flight allocation",ClassicRaidFieldTests.Run);
+        yield return ("Classic raid both modes complete routes and commit one reward per run",ClassicRaidRoutes);
         yield return ("Siroco raid PVF ordinary and guide two phases, tickets, controller ordering and SQLite reward receipts",SirocoRaid);
     }
 
@@ -167,22 +169,23 @@ internal static partial class LocalDungeonSettlementTests
             Check.Equal("Rejected",(await Team(create)).Status);
         }
 
-        static List<LocalDungeonRoom> PathToBoss(LocalDungeonDefinition d)
+    }
+
+    private static List<LocalDungeonRoom> PathToBoss(LocalDungeonDefinition d)
+    {
+        var queue=new Queue<List<LocalDungeonRoom>>();
+        var seen=new HashSet<(byte,byte)>{(d.Start.X,d.Start.Y)};
+        queue.Enqueue([d.Start]);
+        while(queue.TryDequeue(out var path))
         {
-            var queue=new Queue<List<LocalDungeonRoom>>();
-            var seen=new HashSet<(byte,byte)>{(d.Start.X,d.Start.Y)};
-            queue.Enqueue([d.Start]);
-            while(queue.TryDequeue(out var path))
+            var room=path[^1];
+            if(room.X==d.BossX&&room.Y==d.BossY)return path;
+            foreach(var r in d.Rooms)
             {
-                var room=path[^1];
-                if(room.X==d.BossX&&room.Y==d.BossY)return path;
-                foreach(var r in d.Rooms)
-                {
-                    var (exit,entry)=(r.X-room.X,r.Y-room.Y) switch{(1,0)=>(1,4),(-1,0)=>(4,1),(0,-1)=>(2,8),(0,1)=>(8,2),_=>(0,0)};
-                    if((room.Gates&exit)!=0&&(r.Gates&entry)!=0&&seen.Add((r.X,r.Y)))queue.Enqueue([..path,r]);
-                }
+                var (exit,entry)=(r.X-room.X,r.Y-room.Y) switch{(1,0)=>(1,4),(-1,0)=>(4,1),(0,-1)=>(2,8),(0,1)=>(8,2),_=>(0,0)};
+                if((room.Gates&exit)!=0&&(r.Gates&entry)!=0&&seen.Add((r.X,r.Y)))queue.Enqueue([..path,r]);
             }
-            throw new InvalidDataException($"No path to boss {d.Id}");
         }
+        throw new InvalidDataException($"No path to boss {d.Id}");
     }
 }
