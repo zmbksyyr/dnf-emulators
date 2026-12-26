@@ -9,7 +9,7 @@
 
 ## 安装
 
-把 `DnfDuel.dll` 放进客户端目录的 `DnfDebug` 文件夹，用控制台进游戏。同一文件夹的 `dnfduel-<PID>.log` 出现 `flush interval 60 -> 16 ms` 就是生效了。删掉 DLL 并重开游戏即恢复原样。
+把 `DnfDuel.dll` 放进客户端目录的 `DnfDebug` 文件夹，用控制台进游戏。同一文件夹的 `dnfduel.log`（单文件，每次启动覆盖）出现 `flush interval 60 -> 16 ms` 就是生效了。删掉 DLL 并重开游戏即恢复原样。
 
 ## 编译
 

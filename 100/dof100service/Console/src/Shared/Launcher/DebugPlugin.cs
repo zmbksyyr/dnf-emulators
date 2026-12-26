@@ -27,7 +27,7 @@ internal static class DebugPlugin
 
     private static void Load(int pid, string dll, string name, Action<string> log)
     {
-        string ready = Path.Combine(Path.GetDirectoryName(dll)!, $"{Path.GetFileNameWithoutExtension(dll).ToLowerInvariant()}-{pid}.log");
+        string ready = Path.Combine(Path.GetDirectoryName(dll)!, $"{Path.GetFileNameWithoutExtension(dll).ToLowerInvariant()}.log");
         IntPtr window = IntPtr.Zero;
         var clock = Stopwatch.StartNew();
         while (clock.Elapsed < TimeSpan.FromSeconds(15))
@@ -53,12 +53,12 @@ internal static class DebugPlugin
             hook = SetWindowsHookExW(WhGetMessage, proc, module, thread);
             if (hook == IntPtr.Zero) throw new InvalidOperationException($"SetWindowsHookEx Win32={Marshal.GetLastWin32Error()}");
             clock.Restart();
-            while (clock.Elapsed < TimeSpan.FromSeconds(10) && !File.Exists(ready))
+            while (clock.Elapsed < TimeSpan.FromSeconds(10) && !Ready(ready, pid))
             {
                 PostMessageW(window, 0 /* WM_NULL */, IntPtr.Zero, IntPtr.Zero);
                 Thread.Sleep(100);
             }
-            log(File.Exists(ready)
+            log(Ready(ready, pid)
                 ? $"{name}: 已加载到 PID {pid}（{dll}）" + (name is "输入法" or "决斗" ? "。" : "，点游戏左上角的按钮打开。")
                 : name + ": 10 秒内未确认加载，可重启游戏再试。");
         }
@@ -67,6 +67,18 @@ internal static class DebugPlugin
             if (hook != IntPtr.Zero) UnhookWindowsHookEx(hook);
             FreeLibrary(module);
         }
+    }
+
+    // 单文件日志（每次启动覆盖）由多个插件共用同一个名字规则；用首行里的 pid= 确认本次加载写入的是目标进程。
+    private static bool Ready(string path, int pid)
+    {
+        try
+        {
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using var reader = new StreamReader(stream);
+            return reader.ReadToEnd().Contains($"pid={pid}", StringComparison.Ordinal);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return false; }
     }
 
     [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr window, out uint pid);

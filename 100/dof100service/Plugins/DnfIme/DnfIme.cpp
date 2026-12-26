@@ -247,9 +247,10 @@ DWORD WINAPI Boot(void*) {
     wchar_t dir[MAX_PATH * 2] = {}, path[MAX_PATH * 2 + 40];
     GetModuleFileNameW(g_module, dir, MAX_PATH * 2 - 1);
     if (wchar_t* slash = wcsrchr(dir, L'\\')) *slash = 0;
-    swprintf_s(path, L"%ls\\dnfime-%lu.log", dir, GetCurrentProcessId());
+    swprintf_s(path, L"%ls\\dnfime.log", dir);
     g_log = CreateFileW(path, FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
         nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    Log("ready pid=%lu", (unsigned long)GetCurrentProcessId());
     if (!SupportedClient()) { Log("unsupported DNF.exe build; plugin idle"); return 0; }
     for (int i = 0; i < 600; ++i) {
         if (Install()) return 0;
