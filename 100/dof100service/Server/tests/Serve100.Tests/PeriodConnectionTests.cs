@@ -1,4 +1,7 @@
 using System.Collections.Immutable;
+using System.IO.Compression;
+using System.Text;
+using System.Text.Json;
 using Microsoft.Data.Sqlite;
 using Serve100.Game;
 using Serve100.Host;
@@ -11,6 +14,7 @@ internal static class PeriodConnectionTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return("PeriodConnection compact only legacy receipts while retaining opaque fields and append space",CompactHistory);
         yield return("PeriodConnection selected time and compressed histories survive switch and checkpoint",Online);
         yield return("PeriodConnection EV387 680 wire vectors and 1761 state projection",Wire);
         yield return("PeriodConnection EV387 sign and first cumulative claim commit rewards and replay safely",Flow);
@@ -91,6 +95,30 @@ internal static class PeriodConnectionTests
         internal long Seconds;
         public override long TimestampFrequency=>1;
         public override long GetTimestamp()=>Seconds;
+    }
+
+    private static Task CompactHistory()
+    {
+        const string name="dungeon-death:1";
+        string legacy=JsonSerializer.Serialize(new {Key=name,Input=new string('界',512),Result="ok",Revision=5,Future=new {Flags=new[]{1,3}}});
+        string suffix=", \"weekly:1\" : "+legacy+",\"dungeon-mismatch\":"+legacy+",\"pet-short\":{\"Key\":\"pet-short\"}}\n"+new string(' ',65536);
+        string prefix="{\"dungeon-\\u0064eath:1\": ";
+        byte[] original=Encoding.UTF8.GetBytes(prefix+legacy+suffix);
+        byte[] compact=StoredReceiptConverter.Compact(original,default)??throw new InvalidOperationException("Legacy receipt was not compressed");
+        Check.True(compact.Length<original.Length);
+        Check.True(compact.AsSpan().StartsWith(Encoding.UTF8.GetBytes(prefix)));
+        Check.True(compact.AsSpan().EndsWith(Encoding.UTF8.GetBytes(suffix)));
+        using var document=JsonDocument.Parse(compact);
+        byte[] packed=document.RootElement.GetProperty(name).GetBytesFromBase64();
+        byte[] restored=new byte[Encoding.UTF8.GetByteCount(legacy)];
+        Check.True(BrotliDecoder.TryDecompress(packed.AsSpan(8),restored,out int written)&&written==restored.Length);
+        Check.Bytes(Encoding.UTF8.GetBytes(legacy),restored);
+        Check.True(StoredReceiptConverter.Compact(compact,default) is null);
+        Check.True(StoredReceiptConverter.Compact(Encoding.UTF8.GetBytes("{\"weekly:0\":"+legacy+suffix),default) is null);
+        Check.Throws<OperationCanceledException>(()=>StoredReceiptConverter.Compact(compact,new CancellationToken(true)));
+        Check.Throws<JsonException>(()=>StoredReceiptConverter.Compact([..compact,(byte)'!'],default));
+        Check.Throws<JsonException>(()=>StoredReceiptConverter.Compact("{\"dungeon-death:1\":{"u8.ToArray(),default));
+        return Task.CompletedTask;
     }
 
     private static async Task Online()

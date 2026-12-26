@@ -233,15 +233,19 @@ public static class LocalItemRules
     }
     private static LocalItemTemplate CanonicalWeaponTemplate(LocalEquippedWeapon weapon)=>new(weapon.TemplateId,LocalItemKind.Weapon,
         9,64,12,1,weapon.MaximumDurability,weapon.MinimumLevel,weapon.UsableJobs,weapon.ResourceHash){WeaponQualification=weapon.Qualification};
-    public static LocalItemAsset FromWeapon(LocalWeaponAsset row)
+    internal static void ValidateFrozenWeaponTemplate(LocalWeaponAsset row)
     {
-        var template=row.FrozenTemplate??CanonicalWeaponTemplate(row.Weapon);
-        if(row.FrozenTemplate is not null && (!ValidTemplate(template) || template.Kind!=LocalItemKind.Weapon
+        if(row.FrozenTemplate is {} template && (!ValidTemplate(template) || template.Kind!=LocalItemKind.Weapon
             || template.TemplateId!=row.Weapon.TemplateId || template.FirstBagSlot!=9 || template.LastBagSlot!=64
             || template.WornSlot!=12 || template.StackLimit!=1 || template.MaximumDurability!=row.Weapon.MaximumDurability
             || template.MinimumLevel!=row.Weapon.MinimumLevel || template.UsableJobs!=row.Weapon.UsableJobs
             || template.ResourceHash!=row.Weapon.ResourceHash || !template.WeaponQualification.Equals(row.Weapon.Qualification)))
             throw new InvalidDataException("Frozen weapon template conflicts with saved weapon columns");
+    }
+    public static LocalItemAsset FromWeapon(LocalWeaponAsset row)
+    {
+        ValidateFrozenWeaponTemplate(row);
+        var template=row.FrozenTemplate??CanonicalWeaponTemplate(row.Weapon);
         return new(row.Weapon.InstanceId,template,
         1,row.Location,row.Slot,row.Attributes??new(row.Weapon.QualitySeed,row.Weapon.Durability,
             row.Raw119.Length==119?row.Raw119[10]:(byte)0,row.Raw119.Length==119?row.Raw119[0x57]:(byte)0,
@@ -257,7 +261,14 @@ public static class LocalItemRules
         // The redundant typed columns remain an invariant of the legacy weapon table.
         _=FromWeapon(result);return result;
     }
-    public static ImmutableArray<LocalItemAsset> All(LocalAssetsSnapshot assets)=>assets.Weapons.Select(FromWeapon).Concat(assets.Items).ToImmutableArray();
+    public static ImmutableArray<LocalItemAsset> All(LocalAssetsSnapshot assets)
+    {
+        if(assets.Weapons.IsEmpty)return assets.Items;
+        var all=ImmutableArray.CreateBuilder<LocalItemAsset>(checked(assets.Weapons.Length+assets.Items.Length));
+        foreach(var weapon in assets.Weapons)all.Add(FromWeapon(weapon));
+        all.AddRange(assets.Items);
+        return all.MoveToImmutable();
+    }
     public static LocalAssetsSnapshot WithItems(LocalAssetsSnapshot assets,IEnumerable<LocalItemAsset> rows)
     {
         var all=rows.ToArray();return assets with {Weapons=all.Where(x=>x.Template.Kind==LocalItemKind.Weapon).Select(ToWeapon).ToImmutableArray(),
@@ -432,6 +443,30 @@ public static class LocalAssetMutations
             if(prior.Input!=receipt.Input || prior.Result!=receipt.Result)throw new InvalidDataException("Reward receipt conflicts with its original frozen input or result");
             return before;
         }
+        static long Balance(long value,long delta,long maximum){long next=checked(value+delta);return next>=0&&next<=maximum?next:throw new InvalidDataException("Wallet funds are insufficient or overflow");}
+        var next=PlanItems(account,before,debits,grants,preferQuickSlots) with
+        {
+            LastMove=null,Gold=Balance(before.Gold,wallet.Gold,uint.MaxValue),
+            Coin=Balance(before.Coin,wallet.Coin,uint.MaxValue),Cera=Balance(before.Cera,wallet.Cera,int.MaxValue)
+        };
+        if(receipt is not null)
+        {
+            if(string.IsNullOrWhiteSpace(receipt.Key)||receipt.Key.Length>256||receipt.Input.Length>65536||receipt.Result.Length>65536)
+                throw new InvalidDataException("Reward receipt identity or payload exceeds capacity");
+            next=LocalReceiptAdditions.Append(next,receipt);
+        }
+        LocalAssetCarryingRules.ValidateTransition(account,before,next,nextCharacter);return next;
+    }
+    private static LocalAssetsSnapshot PlanItems(LocalAccountSnapshot account,LocalAssetsSnapshot before,
+        ImmutableArray<LocalAssetDebit> debits,ImmutableArray<LocalAssetGrant> grants,bool preferQuickSlots)
+    {
+        // Inventory observers use immutable array identity. A death receipt or wallet
+        // change alone must not look like a bag or equipment change.
+        if(debits.IsEmpty&&grants.IsEmpty)
+        {
+            foreach(var weapon in before.Weapons)LocalItemRules.ValidateFrozenWeaponTemplate(weapon);
+            return before;
+        }
         var items=LocalItemRules.All(before).ToList();
         foreach(var debit in debits)
         {
@@ -507,15 +542,7 @@ public static class LocalAssetMutations
                 items.Add(sample with {Slot=checked((ushort)slot),Count=take});left-=take;
             }
         }
-        static long Balance(long value,long delta,long maximum){long next=checked(value+delta);return next>=0&&next<=maximum?next:throw new InvalidDataException("Wallet funds are insufficient or overflow");}
-        var next=LocalItemRules.WithItems(before,items) with {Gold=Balance(before.Gold,wallet.Gold,uint.MaxValue),Coin=Balance(before.Coin,wallet.Coin,uint.MaxValue),Cera=Balance(before.Cera,wallet.Cera,int.MaxValue)};
-        if(receipt is not null)
-        {
-            if(string.IsNullOrWhiteSpace(receipt.Key)||receipt.Key.Length>256||receipt.Input.Length>65536||receipt.Result.Length>65536)
-                throw new InvalidDataException("Reward receipt identity or payload exceeds capacity");
-            next=next with {Receipts=next.Receipts.Add(receipt.Key,receipt)};
-        }
-        LocalAssetCarryingRules.ValidateTransition(account,before,next,nextCharacter);return next;
+        return LocalItemRules.WithItems(before,items);
     }
     public static LocalAssetsSnapshot PlanGrant(LocalAccountSnapshot account,LocalAssetsSnapshot before,params LocalAssetGrant[] grants)
         =>PlanChange(account,before,[],grants.ToImmutableArray(),new());

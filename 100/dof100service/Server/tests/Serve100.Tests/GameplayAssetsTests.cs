@@ -23,6 +23,7 @@ internal static partial class GameplayAssetsTests
         yield return("Gameplay receipt schema32 preserves byte-exact history IDs leases balances and restart",ReceiptMigration);
         yield return("Gameplay receipt schema32 SQL failure cancellation and unknown legacy observer preserve schema31",ReceiptMigrationRollback);
         yield return("Gameplay assets atomic profile wallet reward UID and exact permanent receipt restart",GrantAndReceipt);
+        yield return("Gameplay receipt and wallet keep inventory identity and reject invalid weapons and balances",ReceiptOnlyInventory);
         yield return("Gameplay assets SQL fault disposal and zero-change read preserve every fact",RollbackAndNoChange);
         yield return("Gameplay daily inventory expiry is atomic audited and stable across restart",DailyExpiry);
         yield return("Gameplay account cargo has one account owner across two characters and rejects stale owner",SharedCargo);
@@ -79,6 +80,24 @@ internal static partial class GameplayAssetsTests
         using(var login=await store.PrepareLoginAsync(Guid.NewGuid(),default)){login.Commit();account=login.Proposed;}
         using(var select=await store.PrepareSaveAsync(account,account with {Phase=LocalEntryPhase.TownReady,Selected=account.Characters[0]},false,default)){select.Commit();account=select.Proposed;}
         Assert(account.Selected!.Gameplay.Progression.Hp==90&&LocalItemRules.SameAssets(restored,await store.ReadAssetsAsync(account,default)),"Replacement owner did not restore the aggregate");
+    }
+    private static async Task ReceiptOnlyInventory()
+    {
+        var (store,_,account)=await New("receipt-inventory");var empty=await store.ReadAssetsAsync(account,default);
+        var first=await Write(store,account,empty,LocalAssetsRules.PlanGrant(account,empty,new(Stack,2,new(0,0)),new(Weapon,1,new(78,45))));
+        account=first.Account;var before=first.Assets;var row=before.Items.Single();
+        var moved=before with {LastMove=new(Move(row,0,58),new(row.Location,row.Slot,1,0,58),before.Revision)};
+        var receipt=new LocalRewardReceipt("reward:inventory","source","result");
+        var planned=LocalAssetsRules.PlanChange(account,moved,[],[],new(17),receipt);
+        Check.True(planned.LastMove is null&&planned.Items==before.Items&&planned.Weapons==before.Weapons);
+        var saved=await Write(store,account,before,planned);
+        Check.True(saved.Assets.Items==before.Items&&saved.Assets.Weapons==before.Weapons);
+        var durable=await store.ReadAssetsAsync(saved.Account,default);
+        Check.Equal(17L,durable.Gold);Check.Equal(before.Revision+1,durable.Receipts[receipt.Key].Revision);
+        Check.True(durable.Receipts[receipt.Key].Grants.IsEmpty&&LocalItemRules.SameAssets(saved.Assets,durable));
+        var invalid=durable with {Weapons=[durable.Weapons.Single() with {FrozenTemplate=Weapon with {TemplateId=121}}]};
+        Check.Throws<InvalidDataException>(()=>LocalAssetsRules.PlanChange(saved.Account,invalid,[],[],new()));
+        Check.Throws<InvalidDataException>(()=>LocalAssetsRules.PlanChange(saved.Account,durable,[],[],new(-18)));
     }
     private static async Task RollbackAndNoChange()
     {

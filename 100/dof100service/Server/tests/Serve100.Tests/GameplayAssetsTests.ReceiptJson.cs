@@ -126,6 +126,11 @@ internal static partial class GameplayAssetsTests
             return (long)sql.ExecuteScalar()!;
         }
         long padded=StoredBytes();
+        using(var db=Open(path))using(var sql=db.CreateCommand())
+        {
+            sql.CommandText="SELECT length(CAST(rtrim(receipts_json) AS BLOB)) FROM local_character_receipts";
+            Check.True(padded-(long)sql.ExecuteScalar()!>=1024*1024,"Large rows need room for subsequent appends");
+        }
         Check.True(padded>32*1024*1024&&padded%(64*1024)==0);
         timer.Restart();
         allocated=GC.GetTotalAllocatedBytes(true);

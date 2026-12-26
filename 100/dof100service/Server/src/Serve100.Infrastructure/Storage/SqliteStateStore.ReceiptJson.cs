@@ -14,10 +14,13 @@ public sealed partial class SqliteStateStore
     private const int StrongReceiptPayloadLimit=32*1024*1024;
     private const int ReceiptJsonBlockSize=64*1024;
     private const int ReceiptJsonSegmentLimit=128;
-    private static readonly byte[] ReceiptJsonWhitespace=Encoding.ASCII.GetBytes(new string(' ',ReceiptJsonBlockSize));
     private sealed record ReceiptJson(ImmutableArray<ReadOnlyMemory<byte>> Segments,int Length,int End,int RetainedBytes,
-        ImmutableDictionary<string,LocalRewardReceipt> Values,long PayloadBytes=0);
-    private sealed record ReceiptJsonWrite(byte[]? Utf8,int? PrefixLength=null,int? InPlaceLength=null);
+        ImmutableDictionary<string,LocalRewardReceipt> Values,long PayloadBytes=0)
+    {
+        private static long _nextId;
+        internal long Id {get;}=Interlocked.Increment(ref _nextId);
+    }
+    private sealed record ReceiptJsonWrite(byte[]? Utf8,int? PrefixLength=null,int? InPlaceLength=null,long MemoId=0);
     // One entry per character: a single shared entry was evicted by every other online player, forcing a full
     // parse of the whole history on each write. Entries are compared with the durable bytes before use.
     private const long ReceiptJsonCacheLimit=96L*1024*1024;
@@ -44,12 +47,35 @@ public sealed partial class SqliteStateStore
         catch{db.Dispose();throw;}
     }
 
+    // TEMP belongs to the physical SQLite connection. Its proof rolls back with the row.
+    // data_version invalidates other connections' commits, the delta triggers invalidate
+    // this connection's SQL, and the only incremental writer advances the proof itself.
+    private static bool VerifiedReceipt(SqliteConnection db,SqliteTransaction tx,long character,long memo)
+    {
+        if(db is not NativeStorageSql.PlayersConnection {TrackingWrites:true})return false;
+        using var check=db.CreateCommand();check.Transaction=tx;
+        check.CommandText="SELECT 1 FROM temp.s9a1_verified_receipts WHERE id=$id AND memo=$memo AND version=(SELECT data_version FROM pragma_data_version)";
+        check.Parameters.AddWithValue("$id",character);check.Parameters.AddWithValue("$memo",memo);
+        return check.ExecuteScalar() is 1L;
+    }
+
+    private static void RecordReceipt(SqliteConnection db,SqliteTransaction tx,long character,long memo)
+    {
+        if(db is not NativeStorageSql.PlayersConnection {TrackingWrites:true})return;
+        using var mark=db.CreateCommand();mark.Transaction=tx;
+        mark.CommandText="INSERT OR REPLACE INTO temp.s9a1_verified_receipts SELECT $id,$memo,data_version FROM pragma_data_version";
+        mark.Parameters.AddWithValue("$id",character);mark.Parameters.AddWithValue("$memo",memo);
+        mark.ExecuteNonQuery();
+    }
+
     private (ImmutableDictionary<string,LocalRewardReceipt> Values,ReceiptJson? Memo) ReadReceiptJson(SqliteConnection db,SqliteTransaction transaction,
         long characterId,CancellationToken token)
     {
+        token.ThrowIfCancellationRequested();
         var cached=FindReceiptJson(characterId);
         if(cached is not null)
         {
+            if(VerifiedReceipt(db,transaction,characterId,cached.Id))return(cached.Values,cached);
             // Incremental read also supports TEXT. Compare the durable UTF-8
             // without binding or copying the whole history into another value.
             using var blob=new SqliteBlob(db,db.ReceiptTable(),"receipts_json",characterId,readOnly:true);
@@ -72,7 +98,11 @@ public sealed partial class SqliteStateStore
                         }
                         if(!same)break;
                     }
-                    if(same)return(cached.Values,cached);
+                    if(same)
+                    {
+                        RecordReceipt(db,transaction,characterId,cached.Id);
+                        return(cached.Values,cached);
+                    }
                 }
                 finally{ArrayPool<byte>.Shared.Return(buffer);}
             }
@@ -81,7 +111,9 @@ public sealed partial class SqliteStateStore
         query.CommandText="SELECT CAST(receipts_json AS BLOB) FROM local_character_receipts WHERE character_id=$id";
         query.Parameters.AddWithValue("$id",characterId);
         token.ThrowIfCancellationRequested();
-        return ReadReceiptJson(characterId,(byte[])(query.ExecuteScalar()??throw new LocalEntryLeaseException()));
+        var read=ReadReceiptJson(characterId,(byte[])(query.ExecuteScalar()??throw new LocalEntryLeaseException()));
+        if(read.Memo is {} memo)RecordReceipt(db,transaction,characterId,memo.Id);
+        return read;
     }
 
     private (ImmutableDictionary<string,LocalRewardReceipt> Values,ReceiptJson? Memo) ReadReceiptJson(long character,byte[] utf8)
@@ -123,8 +155,9 @@ public sealed partial class SqliteStateStore
             byte[] tail=JsonSerializer.SerializeToUtf8Bytes(additions,StoredReceiptConverter.Options);
             int start=cached.Values.Count==0?1:0;
             if(start==0)tail[0]=(byte)',';
-            int end=checked(cached.End+tail.Length-start-1),length=PaddedReceiptLength(checked(end+1));
-            bool inPlace=length==cached.Length;
+            int end=checked(cached.End+tail.Length-start-1);
+            bool inPlace=end<cached.Length;
+            int length=inPlace?cached.Length:PaddedReceiptLength(checked(end+1));
             int padding=length-end-1;
             // When the row fits, overwrite only the closing brace and the new JSON.
             // The unmodified whitespace can include legacy tabs and newlines.
@@ -142,13 +175,13 @@ public sealed partial class SqliteStateStore
                 int count=Math.Min(remaining,segment.Length);if(count==0)break;
                 segments.Add(segment[..count]);remaining-=count;
             }
-            segments.Add(tail.AsMemory(start));
-            if(padding>0)segments.Add(inPlace?previousTail[^padding..]:ReceiptJsonWhitespace.AsMemory(0,padding));
-            RememberReceiptJson(character,new(segments.ToImmutable(),length,end,checked(cached.RetainedBytes+tail.Length),values,
+            segments.Add(suffix.AsMemory(0,tail.Length-start));
+            if(padding>0)segments.Add(inPlace?previousTail[^padding..]:suffix.AsMemory(suffix.Length-padding));
+            var memo=RememberReceiptJson(character,new(segments.ToImmutable(),length,end,checked(cached.RetainedBytes+suffix.Length),values,
                 cached.PayloadBytes+ReceiptPayloadBytes(additions.Values)));
             // SQLite appends to the already revalidated bytes in this same
             // transaction. No full-history managed allocation or binding.
-            return new(suffix,cached.End,inPlace?length:null);
+            return new(suffix,cached.End,inPlace?length:null,memo?.Id??0);
         }
         byte[] encoded=JsonSerializer.SerializeToUtf8Bytes(values,StoredReceiptConverter.Options);
         byte[] utf8=new byte[PaddedReceiptLength(encoded.Length)];encoded.CopyTo(utf8,0);
@@ -156,8 +189,16 @@ public sealed partial class SqliteStateStore
         RememberReceiptJson(character,new([utf8],utf8.Length,encoded.Length-1,utf8.Length,values));return new(utf8);
     }
 
-    private static int PaddedReceiptLength(int length)=>length<=ReceiptJsonCacheLimit
-        ?checked((length+ReceiptJsonBlockSize-1)/ReceiptJsonBlockSize*ReceiptJsonBlockSize):length;
+    // A resize rewrites the whole row. Rounding a multi-MiB legacy row up to
+    // the nearest block sometimes left only a few bytes for the next save.
+    // Reuse all existing whitespace first, then grow by ~3% up to 1 MiB.
+    private static int PaddedReceiptLength(int length)
+    {
+        if(length>ReceiptJsonCacheLimit)return length;
+        int reserve=Math.Min(length/32,1024*1024);
+        return (int)Math.Min(ReceiptJsonCacheLimit,
+            (length+reserve+ReceiptJsonBlockSize-1)/ReceiptJsonBlockSize*ReceiptJsonBlockSize);
+    }
 
     private static bool TryWriteReceiptSuffix(SqliteConnection db,SqliteTransaction transaction,long character,
         ReceiptJsonWrite value,CancellationToken token)
@@ -172,7 +213,8 @@ public sealed partial class SqliteStateStore
                 SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE tbl_name='local_character_receipts'
                     AND type IN ('trigger','index') AND sql IS NOT NULL)
                     OR EXISTS(SELECT 1 FROM sqlite_temp_schema WHERE tbl_name='local_character_receipts'
-                    AND type IN ('trigger','index') AND sql IS NOT NULL)
+                    AND type IN ('trigger','index') AND sql IS NOT NULL
+                    AND name NOT IN ('s9a1_invalidate_receipt_INSERT','s9a1_invalidate_receipt_UPDATE','s9a1_invalidate_receipt_DELETE'))
                 """;
             token.ThrowIfCancellationRequested();
             if(Convert.ToInt64(schema.ExecuteScalar())!=0)return false;
@@ -202,7 +244,14 @@ public sealed partial class SqliteStateStore
     {
         // Compress the proofs without discarding weekly counters, claim keys or quest dependencies.
         var write=WriteReceiptJson(character,values,before,newKeys);
-        if(write.Utf8 is null||TryWriteReceiptSuffix(db,tx,character,write,token))return;
+        if(write.Utf8 is null)return;
+        if(write.InPlaceLength.HasValue && db is NativeStorageSql.PlayersConnection {TrackingWrites:true}
+            && !VerifiedReceipt(db,tx,character,before!.Id))throw new LocalEntryLeaseException();
+        if(TryWriteReceiptSuffix(db,tx,character,write,token))
+        {
+            RecordReceipt(db,tx,character,write.MemoId);
+            return;
+        }
         using var update=db.StoreCommand();update.Transaction=tx;
         string payload=write.InPlaceLength.HasValue
             ?"CAST(substr(CAST(receipts_json AS BLOB),1,$prefix)||$json||substr(CAST(receipts_json AS BLOB),$prefix+length($json)+1) AS TEXT)"
@@ -213,8 +262,9 @@ public sealed partial class SqliteStateStore
         token.ThrowIfCancellationRequested();if(update.ExecuteNonQuery()!=1)throw new LocalEntryLeaseException();
     }
 
-    private static void CompactStoredHistories(SqliteConnection db,CancellationToken token)
+    private static bool CompactStoredHistories(SqliteConnection db,CancellationToken token)
     {
+        bool changed=false;
         using var tx=db.BeginTransaction();
         using var query=db.StoreCommand();query.Transaction=tx;
         query.CommandText="SELECT character_id FROM local_character_receipts WHERE length(CAST(receipts_json AS BLOB))>=65536";
@@ -223,16 +273,16 @@ public sealed partial class SqliteStateStore
         foreach(long id in ids)
         {
             token.ThrowIfCancellationRequested();
-            query.CommandText="SELECT receipts_json FROM local_character_receipts WHERE character_id=$id";
+            query.CommandText="SELECT CAST(receipts_json AS BLOB) FROM local_character_receipts WHERE character_id=$id";
             query.Parameters.Clear();query.Parameters.AddWithValue("$id",id);
-            var raw=(string)query.ExecuteScalar()!;
-            byte[] packed=StoredReceiptConverter.Compact(raw,token);
-            if(packed.Length>=Encoding.UTF8.GetByteCount(raw))continue;
+            var raw=(byte[])query.ExecuteScalar()!;
+            if(StoredReceiptConverter.Compact(raw,token) is not {} packed)continue;
             query.CommandText="UPDATE local_character_receipts SET receipts_json=CAST($json AS TEXT) WHERE character_id=$id";
             query.Parameters.AddWithValue("$json",packed);
             if(query.ExecuteNonQuery()!=1)throw new InvalidDataException("Receipt owner changed during compaction");
+            changed=true;
         }
-        token.ThrowIfCancellationRequested();tx.CommitWrite();
+        token.ThrowIfCancellationRequested();tx.CommitWrite();return changed;
     }
 
     private static long ReceiptPayloadBytes(IEnumerable<LocalRewardReceipt> rows)
@@ -250,8 +300,8 @@ public sealed partial class SqliteStateStore
     {
         // Compressed values stay compressed in memory and count as such; plain values count their strings.
         // Appends already checked the old values, so only the new ones are counted there.
-        // Always compare the original bytes in the transaction, including on
-        // weak hits. Limit what the LRU itself retains, even for one character.
+        // Weak and strong entries require the same durable proof or byte comparison.
+        // Limit what the LRU itself retains, even for one character.
         if(value.PayloadBytes==0)value=value with {PayloadBytes=ReceiptPayloadBytes(value.Values.Values)};
         var entry=value.PayloadBytes>StrongReceiptPayloadLimit
             ?new ReceiptCacheEntry(character,value with {Values=ImmutableDictionary<string,LocalRewardReceipt>.Empty},new(value.Values))

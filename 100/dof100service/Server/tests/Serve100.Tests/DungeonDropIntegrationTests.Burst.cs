@@ -11,10 +11,11 @@ internal static partial class DungeonDropIntegrationTests
     private static Task DeathBurst()=>DeathBurst(1600,1100,700);
     private static Task DeathBurstLargeHistory()=>DeathBurst(2458,1500,700);
     private static Task DeathBurstRichProfile()=>DeathBurst(3349,1200,650,true);
-    private static async Task DeathBurst(int historyCount,int inputLength,int resultLength,bool richProfile=false)
+    private static Task DeathBurstPlayers()=>DeathBurst(3349,1200,650,nativePlayers:true);
+    private static async Task DeathBurst(int historyCount,int inputLength,int resultLength,bool richProfile=false,bool nativePlayers=false)
     {
         const int count=40;
-        await using var f=await Fixture.Create(count);using var socket=await f.Open();
+        await using var f=await Fixture.Create(count,nativePlayers:nativePlayers);using var socket=await f.Open();
         await LocalEntryTests.List(socket);ushort id=await LocalEntryTests.Create(socket,"BURST",2);
         var history=Enumerable.Range(0,historyCount).ToImmutableDictionary(i=>$"synthetic-history:{i}",
             i=>new LocalRewardReceipt($"synthetic-history:{i}",new string('I',inputLength),new string('R',resultLength),1));
@@ -23,6 +24,7 @@ internal static partial class DungeonDropIntegrationTests
         using(var sql=db.CreateCommand())
         {
             sql.CommandText="UPDATE local_character_receipts SET receipts_json=$history WHERE character_id=$id";
+            if(nativePlayers)sql.CommandText=NativeStorageSql.Rewrite(sql.CommandText);
             sql.Parameters.AddWithValue("$history",historyJson);sql.Parameters.AddWithValue("$id",id);
             Check.Equal(1,sql.ExecuteNonQuery());
         }
@@ -40,11 +42,19 @@ internal static partial class DungeonDropIntegrationTests
         }
         double total=elapsed.Elapsed.TotalMilliseconds;allocated=GC.GetTotalAllocatedBytes(true)-allocated;
         await Barrier(socket,200);
-        Console.WriteLine($"DEATH_BURST count={count} history={historyCount} historyBytes={System.Text.Encoding.UTF8.GetByteCount(historyJson)} totalMs={total:F1} p50Ms={latencies[19]:F1} p95Ms={latencies[37]:F1} maxMs={latencies[^1]:F1} allocatedBytes={allocated} logging=JSONL synthetic=True");
+        Console.WriteLine($"DEATH_BURST count={count} history={historyCount} historyBytes={System.Text.Encoding.UTF8.GetByteCount(historyJson)} totalMs={total:F1} p50Ms={latencies[19]:F1} p95Ms={latencies[37]:F1} maxMs={latencies[^1]:F1} allocatedBytes={allocated} logging=JSONL synthetic=True nativePlayers={nativePlayers}");
         Check.Equal(count,f.Run.DeadActors.Count);Check.Equal(historyCount+count,f.Assets.Receipts.Count);
         Check.Equal(400UL,(ulong)f.Character.Gameplay.Progression.Experience);Check.Equal(count,f.Drops.Calls);
-        var reopened=new SqliteStateStore(f.Database);
+        var reopened=nativePlayers?SqliteStateStore.OpenPlayers(f.Database,Path.GetDirectoryName(f.Database)!):new SqliteStateStore(f.Database);
+        if(nativePlayers)
+        {
+            Check.Equal(400L,Scalar(f.Database,"SELECT experience FROM native_progress"));
+            Check.Equal(120L,Scalar(f.Database,"SELECT experience FROM native_adventure_account"));
+            Check.Equal(0L,Scalar(f.Database,"SELECT count(*) FROM s9a1_pending"));
+            await reopened.InitializeLocalEntryAsync(f.Token);
+        }
         var durable=await reopened.ReadLocalEntryAsync(f.Account.OwnerGuid,f.Account.Epoch,f.Token);
+        Check.Equal(400UL,durable.Selected!.Gameplay.Progression.Experience);
         var assets=await reopened.ReadAssetsAsync(durable,f.Token);
         Check.Equal(historyCount+count,assets.Receipts.Count);
         foreach(var pair in history)Check.True(LocalItemRules.SameReceipt(pair.Value,assets.Receipts[pair.Key]));

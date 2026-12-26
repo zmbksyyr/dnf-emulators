@@ -13,6 +13,7 @@ internal static class StoreConnectionReuseTests
     {
         yield return("A stalled player holds only their own projection gate",Gate);
         yield return("Reused save connections write the same native rows as fresh ones",Same);
+        yield return("Reused receipt proof invalidates same-length SQL edits, external commits and failed saves",ReceiptProof);
         yield return("Reused save connections are never handed to two owners at once",Exclusive);
         yield return("Checkpoint releases reused connections and the store keeps working",Checkpoint);
         yield return("Role transfer attaches its login database on a separate connection every time",Transfer);
@@ -125,6 +126,60 @@ internal static class StoreConnectionReuseTests
             Check.Equal(fresh.Assets.Gold,reused.Assets.Gold);Check.Equal(NativeCharacter(copy),NativeCharacter(path));
         }
         finally{await reused.Store.CheckpointPlayersAsync(default);}
+    }
+
+    private static async Task ReceiptProof()
+    {
+        string path=await Save("receipt-proof");var player=await Open(path,true);
+        var store=player.Store;
+        try
+        {
+            await player.Gold(1);await player.Gold(2);
+            foreach(bool pooled in new[]{true,false})
+            {
+                using(var db=pooled?store.NewStoreConnection():new SqliteConnection($"Data Source={path};Pooling=False"))
+                {
+                    db.Open();using var cmd=db.CreateCommand();
+                    if(pooled)
+                    {
+                        cmd.CommandText="SELECT count(*) FROM temp.s9a1_verified_receipts WHERE version=(SELECT data_version FROM pragma_data_version)";
+                        Check.Equal(1L,(long)cmd.ExecuteScalar()!);
+                    }
+                    cmd.CommandText="UPDATE s9a1_local_character_receipts SET receipts_json=replace(receipts_json,'test:','edit:')";
+                    Check.Equal(1,cmd.ExecuteNonQuery());
+                }
+                bool rejected=false;
+                try{await player.Gold(500);}catch(LocalEntryLeaseException){rejected=true;}
+                Check.True(rejected,"An unchanged length and revision must not authenticate modified history");
+                using(var db=store.NewStoreConnection())
+                {
+                    db.Open();using var cmd=db.CreateCommand();
+                    cmd.CommandText="UPDATE s9a1_local_character_receipts SET receipts_json=replace(receipts_json,'edit:','test:')";
+                    Check.Equal(1,cmd.ExecuteNonQuery());
+                }
+                await player.Gold(4);
+            }
+            using(var db=store.NewStoreConnection())
+            {
+                db.Open();using var cmd=db.CreateCommand();
+                cmd.CommandText="""
+                    CREATE TEMP TRIGGER corrupt_proof AFTER UPDATE ON main.s9a1_local_entry_characters BEGIN
+                        UPDATE s9a1_local_character_receipts SET receipts_json='{}' WHERE character_id=NEW.id;
+                    END;
+                    """;
+                cmd.ExecuteNonQuery();
+            }
+            bool failed=false;
+            try{await player.Gold(500);}catch(InvalidDataException){failed=true;}
+            Check.True(failed,"A nested SQL edit after an incremental write must be detected on readback");
+            using(var db=store.NewStoreConnection())
+            {
+                db.Open();using var cmd=db.CreateCommand();cmd.CommandText="DROP TRIGGER temp.corrupt_proof";cmd.ExecuteNonQuery();
+            }
+            await player.Gold(8);
+            Check.True(LocalItemRules.SameAssets(player.Assets,await store.ReadAssetsAsync(player.Account,default)));
+        }
+        finally{await store.CheckpointPlayersAsync(default);}
     }
 
     private static async Task Exclusive()

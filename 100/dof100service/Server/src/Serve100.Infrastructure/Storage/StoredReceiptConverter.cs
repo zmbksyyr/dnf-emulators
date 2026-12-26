@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Buffers.Text;
 using System.IO.Compression;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -13,6 +14,8 @@ internal sealed class StoredReceiptConverter : JsonConverter<LocalRewardReceipt>
     internal static readonly JsonSerializerOptions Options=new(){Converters={new StoredReceiptConverter()}};
     private const int Limit=2*1024*1024;
     private static ReadOnlySpan<byte> Header=>"SR01"u8;
+    private static bool CanPack(int length)=>length is >=256 and <=Limit;
+    private static int EncodedLength(int length)=>Base64.GetMaxEncodedToUtf8Length(length)+2; // JSON quotes
     private static bool RunHistory(string key)=>key.StartsWith("dungeon-",StringComparison.Ordinal)
         ||key.StartsWith("pet-",StringComparison.Ordinal)||key.StartsWith("ozma-",StringComparison.Ordinal)
         ||key.StartsWith("oculus-",StringComparison.Ordinal)||key.StartsWith("tournament-",StringComparison.Ordinal)
@@ -50,54 +53,80 @@ internal sealed class StoredReceiptConverter : JsonConverter<LocalRewardReceipt>
     {
         if(!RunHistory(value.Key)){JsonSerializer.Serialize(writer,value);return;}
         if(value.Packed is {} saved){writer.WriteBase64StringValue(saved);return;}
+        var raw=JsonSerializer.SerializeToUtf8Bytes(value);
+        if(Pack(raw,false) is not {} packed){writer.WriteRawValue(raw,skipInputValidation:true);return;}
+        writer.WriteBase64StringValue(packed);
         // The caller's own instance gives up its expanded text; its content does not change.
-        if(WriteObject(writer,JsonSerializer.SerializeToUtf8Bytes(value),false) is {} packed)value.Pack(packed,Unpack);
+        value.Pack(packed,Unpack);
     }
 
-    // Repack individual legacy values directly, including unknown fields.
-    // Keep existing compressed records opaque on subsequent shutdowns.
-    internal static byte[] Compact(string text,CancellationToken token)
+    // Scan packed strings and small values without materializing the history. Replace only
+    // legacy objects that shrink, preserving all other bytes, including the append reserve.
+    internal static byte[]? Compact(byte[] utf8,CancellationToken token)
     {
-        using var document=JsonDocument.Parse(text);
-        using var output=new MemoryStream();
-        using(var writer=new Utf8JsonWriter(output))
+        token.ThrowIfCancellationRequested();
+        var reader=new Utf8JsonReader(utf8);
+        if(!reader.Read()||reader.TokenType!=JsonTokenType.StartObject)
+            throw new InvalidOperationException("Stored receipt history must be an object");
+        List<(int Start,int End,byte[] Packed)>? changes=null;
+        int length=utf8.Length;
+        while(reader.Read()&&reader.TokenType!=JsonTokenType.EndObject)
         {
-            writer.WriteStartObject();
-            foreach(var property in document.RootElement.EnumerateObject())
-            {
-                token.ThrowIfCancellationRequested();
-                var value=property.Value;
-                if(value.ValueKind==JsonValueKind.Object&&RunHistory(property.Name)
-                    &&value.TryGetProperty("Key",out var key)&&key.ValueKind==JsonValueKind.String&&key.ValueEquals(property.Name))
-                {
-                    writer.WritePropertyName(property.Name);
-                    WriteObject(writer,System.Text.Encoding.UTF8.GetBytes(value.GetRawText()),true);
-                }
-                else property.WriteTo(writer);
-            }
-            writer.WriteEndObject();
+            token.ThrowIfCancellationRequested();
+            var property=reader;
+            reader.Read();
+            int start=checked((int)reader.TokenStartIndex);
+            reader.Skip();
+            int end=checked((int)reader.BytesConsumed);
+            if(reader.TokenType!=JsonTokenType.EndObject||!CanPack(end-start))continue;
+            string name=property.GetString()!;
+            if(!RunHistory(name))continue;
+            var raw=utf8.AsMemory(start,end-start);
+            using var value=JsonDocument.Parse(raw);
+            if(!value.RootElement.TryGetProperty("Key",out var key)||key.ValueKind!=JsonValueKind.String||!key.ValueEquals(name))continue;
+            if(Pack(raw.Span,true) is not {} packed)continue;
+            (changes??=[]).Add((start,end,packed));
+            length-=raw.Length-EncodedLength(packed.Length);
         }
-        return output.ToArray();
+        // Read through the trailing whitespace so malformed suffixes still fail.
+        if(reader.Read())throw new JsonException("Unexpected data after stored receipt history");
+        token.ThrowIfCancellationRequested();
+        if(changes is null)return null;
+        byte[] result=new byte[length];
+        int source=0,target=0;
+        foreach(var (start,end,packed) in changes)
+        {
+            token.ThrowIfCancellationRequested();
+            utf8.AsSpan(source,start-source).CopyTo(result.AsSpan(target));
+            target+=start-source;
+            result[target++]=(byte)'"';
+            if(Base64.EncodeToUtf8(packed,result.AsSpan(target),out _,out int written)!=System.Buffers.OperationStatus.Done)
+                throw new InvalidDataException("Stored receipt encoding failed");
+            target+=written;
+            result[target++]=(byte)'"';
+            source=end;
+        }
+        utf8.AsSpan(source).CopyTo(result.AsSpan(target));
+        return result;
     }
 
-    private static byte[]? WriteObject(Utf8JsonWriter writer,byte[] raw,bool verify)
+    private static byte[]? Pack(ReadOnlySpan<byte> raw,bool verify)
     {
-        if(raw.Length is >=256 and <=Limit)
+        if(CanPack(raw.Length))
         {
-            // Bound the attempted write so the base64 result always saves space.
+            // Count the JSON quotes and base64 rounding before accepting a compressed value.
             byte[] buffer=new byte[raw.Length*3/4];
-            if(BrotliEncoder.TryCompress(raw,buffer.AsSpan(8),out int written,quality:2,window:18))
+            if(BrotliEncoder.TryCompress(raw,buffer.AsSpan(8),out int written,quality:2,window:18)
+                &&EncodedLength(written+8)<raw.Length)
             {
                 Header.CopyTo(buffer);
                 BinaryPrimitives.WriteInt32LittleEndian(buffer.AsSpan(4),raw.Length);
-                if(verify&&!Decode(buffer[..(written+8)]).AsSpan().SequenceEqual(raw))
-                    throw new InvalidDataException("Stored receipt verification failed");
                 byte[] packed=buffer[..(written+8)];
-                writer.WriteBase64StringValue(packed);
+                if(verify&&!Decode(packed).AsSpan().SequenceEqual(raw))
+                    throw new InvalidDataException("Stored receipt verification failed");
                 return packed;
             }
         }
-        writer.WriteRawValue(raw,skipInputValidation:true);
         return null;
     }
 }

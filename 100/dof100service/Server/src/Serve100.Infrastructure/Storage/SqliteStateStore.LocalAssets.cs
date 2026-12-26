@@ -440,16 +440,17 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
         ImmutableHashSet<Guid>? socketedItems=null;
         if(equipmentEmblem is not null)socketedItems=LocalEquipmentEmblemRules.SocketedItems(equipmentEmblem);
         if(equipmentSocket is not null)socketedItems=(socketedItems??ImmutableHashSet<Guid>.Empty).Union(LocalEquipmentSocketRules.SocketedItems(equipmentSocket));
-        var newReceiptKeys=LocalAssetsRules.ValidateGameplayPlan(expected,before,verifiedCharacter,verifiedAssets,repairCatalog,craftCatalog,craftTemplates,freePurchase,freeCatalog,freeTemplates,seriaPurchase,seriaCatalog,npcPurchase,npcCatalog,
+        var receiptAdditions=LocalAssetsRules.ValidateGameplayPlanReceipts(expected,before,verifiedCharacter,verifiedAssets,repairCatalog,craftCatalog,craftTemplates,freePurchase,freeCatalog,freeTemplates,seriaPurchase,seriaCatalog,npcPurchase,npcCatalog,
             emblem is null?null:LocalEmblemRules.SocketedAvatars(emblem),socketedItems,contractGrant,expertEnchanted,inbox);
+        var newReceiptKeys=receiptAdditions.Keys;
         if(craftCatalog is not null)nextCharacter=LocalTitleItemEvents.Crafted(nextCharacter,before,next,craftCatalog);
         LocalAssetCarryingRules.ValidateTransition(expected,before,next,nextCharacter);
         if(playerMail is not null)LocalPlayerMailValidation.ValidatePlan(expected,before,playerMail);
-        if(battlePassCombat is not null)_=battlePassCombat.Events(expected,before,next);
         LocalBattlePassGameplayProgress? progressProof=_battlePassDefinition is {} passDefinition&&playerMail is null
             ?new(passDefinition,_battlePassClock(),battlePassCombat,skillMaterial,adventure,
-                disassembly,compound,absoluteCompound,avatarDisassembly,emblemCompound):null;
-        var progressed=progressProof?.Apply(expected,before,nextCharacter,next)??next;
+                disassembly,compound,absoluteCompound,avatarDisassembly,emblemCompound){ReceiptAdditions=receiptAdditions}:null;
+        if(progressProof is null&&battlePassCombat is not null)_=battlePassCombat.Events(expected,before,next);
+        var progressed=progressProof?.ValidateAndApply(expected,before,nextCharacter,next)??next;
         if(progressed.Premium==next.Premium)progressProof=null;
         bool unchanged=itemProtection is null&&LocalItemRules.SameAssets(before,next) && nextCharacter.Level==expected.Selected!.Level && nextCharacter.State==expected.Selected.State
             && nextCharacter.Stats.Values.OrderBy(p=>p.Key).SequenceEqual(expected.Selected.Stats.Values.OrderBy(p=>p.Key))
@@ -478,7 +479,7 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
             if(crystalSelection is not null)LocalCrystalContractRules.ValidatePlan(current,actual,crystalSelection);
             if(!LocalItemRules.SameAssets(actual,before))throw new LocalEntryLeaseException();
             if(itemProtection is not null)LocalItemProtectionRules.ValidatePlan(actual,itemProtection);
-            LocalOculusGuideBindingRules.ValidateTransition(actual,next);
+            LocalOculusGuideBindingRules.ValidateTransition(actual,next,receiptAdditions);
             if(accountCargoGold is not null)LocalAccountCargoGoldRules.Validate(current,actual,next,accountCargoGold,accountCargoCatalog!);
             if(webItems is not null)
             {
@@ -532,14 +533,14 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
             if(battlePass is not null)LocalBattlePassRules.ValidatePlan(current,actual,battlePass,battlePassTemplates!);
             if(battlePassMission is not null)LocalBattlePassMissionRules.ValidatePlan(current,actual,battlePassMission);
             if(privilege is not null)LocalPrivilegeRules.ValidatePlan(current,actual,privilege,privilegeTemplates!);
-            if(battlePassCombat is not null)_=battlePassCombat.Events(current,actual,next);
+            if(progressProof is null&&battlePassCombat is not null)_=battlePassCombat.Events(current,actual,next);
             LocalPremiumRules.ValidateNewWear(current,actual,nextCharacter,next);
             if(npcPurchase is not null)LocalNpcPurchaseRules.Validate(current,actual,nextCharacter,next,npcPurchase,npcCatalog!);
             if(seriaPurchase is not null)LocalSeriaExchangeRules.Validate(current,actual,nextCharacter,next,seriaPurchase,seriaCatalog!);
             if(freePurchase is not null)LocalCashFreePurchaseRules.Validate(current,actual,nextCharacter,premium is null?next:next with {Premium=before.Premium},freePurchase,freeCatalog!,freeTemplates!);
             if(progressProof is not null)
             {
-                var revalidated=progressProof.Apply(current,actual,nextCharacter,next);
+                var revalidated=progressProof.ValidateAndApply(current,actual,nextCharacter,next);
                 if(!LocalItemRules.SameAssets(progressed,revalidated))throw new InvalidDataException("Battle Pass gameplay progress changed during preparation");
                 next=progressed;
             }
@@ -584,20 +585,14 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
                 if(!identityIndex.Serials.Add(serial))throw new InvalidDataException("Native pet serial duplicates a saved pet");return serial;
             }
             // A split creates a distinct item. The native sort lock remains with the source UID.
-            var materialized=LocalItemRules.WithItems(next,LocalItemRules.All(next).Select(x=>x.InstanceId==Guid.Empty
-                ?x with {InstanceId=Allocate(),Attributes=x.Attributes.NativeSortLocked?x.Attributes with {NativeSortLocked=false}:x.Attributes}:x));
+            var materialized=next.Items==before.Items&&next.Weapons==before.Weapons?next:
+                LocalItemRules.WithItems(next,LocalItemRules.All(next).Select(x=>x.InstanceId==Guid.Empty
+                    ?x with {InstanceId=Allocate(),Attributes=x.Attributes.NativeSortLocked?x.Attributes with {NativeSortLocked=false}:x.Attributes}:x));
             long revision=checked(before.Revision+1);
             bool shared=next.AccountCargoGold!=before.AccountCargoGold||next.UniqueAvatarGauge!=before.UniqueAvatarGauge||next.Cera!=before.Cera||next.Mileage!=before.Mileage||next.Premium!=before.Premium||next.TreasureGauge!=before.TreasureGauge||next.AccountCargoCapacity!=before.AccountCargoCapacity||!SameCargo(before,next)||!LocalItemRules.SameCashPurchases(before,next)||!LocalOculusGuideBindingRules.Same(before,next);
-            // All restorations above concern inventory or premium facts. The receipt
-            // delta belongs exclusively to the immutable plan validated before BEGIN.
-            if(!ReferenceEquals(materialized.Receipts,verifiedAssets.Receipts))
-                throw new InvalidDataException("Materialization changed the validated receipt history");
             var grants=newReceiptKeys.Any(key=>!next.Receipts[key].MetadataOnly)?LocalAssetMutations.Granted(before,materialized):[];
-            materialized=materialized with {Revision=revision,LastMove=next.LastMove,
-                AccountRevision=shared?checked(before.AccountRevision+1):before.AccountRevision,
-                Receipts=materialized.Receipts.SetItems(newReceiptKeys.Select(key=>
-                    new KeyValuePair<string,LocalRewardReceipt>(key,next.Receipts[key] with
-                    {Revision=revision,Grants=next.Receipts[key].MetadataOnly?[]:grants})))};
+            materialized=receiptAdditions.Materialize(before,materialized,revision,grants) with
+                {Revision=revision,LastMove=next.LastMove,AccountRevision=shared?checked(before.AccountRevision+1):before.AccountRevision};
             materialized=materialized with {Exchange=LocalFateExchangeRules.Materialize(before,next,materialized),PendingExchange=null};
             battlePassCombat?.ValidateMaterialized(current,actual,materialized);
             var character=nextCharacter with {Revision=revision,Gameplay=nextCharacter.Gameplay.MaterializePendingAssets(Allocate)

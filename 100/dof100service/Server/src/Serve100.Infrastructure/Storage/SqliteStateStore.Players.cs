@@ -45,15 +45,19 @@ public sealed partial class SqliteStateStore
         await Checkpoint();
         // Only after the session writers have stopped. Dispose readers and end
         // the compaction transaction before VACUUM, then fold its own WAL too.
-        CompactStoredHistories(db,token);
-        using var pages=db.CreateCommand();
-        pages.CommandText="PRAGMA freelist_count";
-        if(Convert.ToInt64(await pages.ExecuteScalarAsync(token))>0)
+        // Ordinary WAL updates leave reusable free pages. Only a real history
+        // conversion warrants rebuilding the database and a second checkpoint.
+        if(CompactStoredHistories(db,token))
         {
-            pages.CommandText="VACUUM";
-            await pages.ExecuteNonQueryAsync(token);
+            using var pages=db.CreateCommand();
+            pages.CommandText="PRAGMA freelist_count";
+            if(Convert.ToInt64(await pages.ExecuteScalarAsync(token))>0)
+            {
+                pages.CommandText="VACUUM";
+                await pages.ExecuteNonQueryAsync(token);
+            }
+            await Checkpoint();
         }
-        await Checkpoint();
         ClearReceiptJson();
         Array.Clear(_gameplayJson);
 
@@ -69,10 +73,11 @@ public sealed partial class SqliteStateStore
 
     private static void BeginPlayersWrite(SqliteConnection db,SqliteTransaction tx)
     {
-        if(db is not NativeStorageSql.PlayersConnection)return;
+        if(db is not NativeStorageSql.PlayersConnection players)return;
         var sql=new Db(db,tx);
         if(sql.Value("SELECT 1 FROM s9a1_pending LIMIT 1")!=null)
             throw new InvalidDataException("原生表在服务运行期间被其他程序修改。请停服后重新打开存档。");
+        players.TrackingWrites=true;
         if(sql.Value("SELECT 1 FROM sqlite_temp_schema WHERE type='table' AND name='s9a1_dirty'")!=null)
         {
             // A reused connection keeps the triggers. Writes outside this method were captured too; start from nothing.

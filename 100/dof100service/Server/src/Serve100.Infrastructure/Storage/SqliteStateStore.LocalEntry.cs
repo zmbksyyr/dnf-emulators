@@ -29,6 +29,29 @@ public sealed partial class SqliteStateStore
         }
         catch(SqliteException ex){throw new LocalEntryPersistenceException("Query",ex);}
     }
+    public async Task<(LocalEntryPhase Phase,ushort Character,long Revision)> ReadSelectedLeaseAsync(Guid owner,long epoch,CancellationToken token)
+    {
+        try
+        {
+            // One statement observes the account and its selected character at the same SQLite snapshot.
+            using var db=await OpenLocal(token);
+            using var command=db.StoreCommand();
+            command.CommandText="""
+                SELECT a.phase,c.id,c.revision
+                FROM local_entry_accounts a
+                JOIN local_entry_characters c ON c.account=a.account AND c.id=a.selected_id
+                WHERE a.account=$account AND a.owner=$owner AND a.epoch=$epoch AND a.epoch>0 AND a.phase<>$exited
+                """;
+            BindAccount(command);
+            command.Parameters.AddWithValue("$owner",owner.ToString("N"));
+            command.Parameters.AddWithValue("$epoch",epoch);
+            command.Parameters.AddWithValue("$exited",(int)LocalEntryPhase.Exited);
+            using var reader=await command.ExecuteReaderAsync(token);
+            if(!await reader.ReadAsync(token))throw new LocalEntryLeaseException();
+            return ((LocalEntryPhase)reader.GetInt32(0),checked((ushort)reader.GetInt64(1)),reader.GetInt64(2));
+        }
+        catch(SqliteException ex){throw new LocalEntryPersistenceException("Query",ex);}
+    }
     public async ValueTask<IPreparedLocalEntryWrite> PrepareLoginAsync(Guid owner,CancellationToken token)
     {
         if(owner==Guid.Empty)throw new ArgumentException("Local account ownership requires an actual session identity",nameof(owner));

@@ -16,6 +16,7 @@ internal static class LocalDungeonSelectionReturnTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return("Dungeon selector selected lease checks account owner epoch phase character and revision",SelectedLease);
         yield return("Dungeon selector C132 cancellation preserves complete saved facts and uses the existing recovery barrier",Storage);
         yield return("Dungeon selector return SQL rollback and replacement lease never publish a cancelled selector",RollbackAndLease);
         yield return("Dungeon selector real TCP C132 teardown repeat and C35 restore complete assets skills and quests",()=>Tcp(false));
@@ -106,6 +107,28 @@ internal static class LocalDungeonSelectionReturnTests
         Check.Equal((byte)0,account.Selected.State);Check.Equal(37U,account.Selected.Gameplay.Progression.Hp);
         Check.Equal(23U,account.Selected.Gameplay.Progression.Mp);
         Check.True(session.Snapshot.Get<LocalAssetsSnapshot>()!.Current(account));
+    }
+    private static async Task SelectedLease()
+    {
+        string path=Path.Combine(Program.Work,"selector-lease-"+Guid.NewGuid().ToString("N")+".sqlite");
+        var store=new SqliteStateStore(path);await store.InitializeLocalEntryAsync(default);
+        await using var session=new GameSession(8,new Executor(store));await Initialize(session);
+        var snapshot=session.Snapshot;var account=snapshot.Get<LocalAccountSnapshot>()!;var character=account.Selected!;
+        var dungeon=new LocalDungeonExecutor(store,new Towns(),new Dungeons(),new FoundationExecutor());
+        foreach(var stale in new[]{account with {OwnerGuid=Guid.NewGuid()},account with {Epoch=account.Epoch+1},
+            account with {Phase=LocalEntryPhase.TownLoading},account with {Selected=character with {Id=checked((ushort)(character.Id+1))}},
+            account with {Selected=character with {Revision=character.Revision+1}}})
+        {
+            var context=new CommandContext(stale.OwnerGuid,snapshot with {Modules=snapshot.Modules!.SetItem(typeof(LocalAccountSnapshot),stale)});
+            await Check.ThrowsAsync<LocalEntryLeaseException>(()=>dungeon.ExecuteAsync(new LocalDungeonSelectCommand(0),context,default).AsTask());
+        }
+        using(LocalAccountContext.Use("other"))
+            await Check.ThrowsAsync<LocalEntryLeaseException>(()=>store.ReadSelectedLeaseAsync(session.Id,account.Epoch,default));
+        await Check.ThrowsAsync<OperationCanceledException>(()=>store.ReadSelectedLeaseAsync(session.Id,account.Epoch,new CancellationToken(true)));
+        Check.Equal("SelectorOpened",(await session.SubmitAsync(new LocalDungeonSelectCommand(0))).Status);
+        using(var replacement=await store.PrepareLoginAsync(Guid.NewGuid(),default))replacement.Commit();
+        await Check.ThrowsAsync<LocalEntryLeaseException>(()=>session.SubmitAsync(new LocalDungeonSelectCommand(0)));
+        Check.Equal(account,session.Snapshot.Get<LocalAccountSnapshot>()!);
     }
     private static async Task Storage()
     {

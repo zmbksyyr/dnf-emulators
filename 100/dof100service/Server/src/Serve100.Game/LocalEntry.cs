@@ -132,6 +132,12 @@ public interface ILocalEntryStore
 {
     Task InitializeLocalEntryAsync(CancellationToken token);
     Task<LocalAccountSnapshot> ReadLocalEntryAsync(Guid owner,long epoch,CancellationToken token);
+    async Task<(LocalEntryPhase Phase,ushort Character,long Revision)> ReadSelectedLeaseAsync(Guid owner,long epoch,CancellationToken token)
+    {
+        var account=await ReadLocalEntryAsync(owner,epoch,token);
+        if(account.Selected is not {} selected)throw new LocalEntryLeaseException();
+        return (account.Phase,selected.Id,selected.Revision);
+    }
     Task<bool> IsLocalNameAvailableAsync(LocalAccountSnapshot expected,string name,CancellationToken token)
         =>Task.FromResult(!expected.Characters.Any(c=>LocalEntryRules.NameKey(c.Name)==LocalEntryRules.NameKey(name)));
     ValueTask<IPreparedLocalEntryWrite> PrepareLoginAsync(Guid owner,CancellationToken token);

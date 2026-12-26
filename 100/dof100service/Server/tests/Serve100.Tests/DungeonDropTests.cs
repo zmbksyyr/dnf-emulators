@@ -20,6 +20,7 @@ internal static partial class DungeonDropTests
         yield return("Dungeon timed selections freeze calendar and relative deadlines without reroll",TimedDeadlines);
         yield return("Dungeon timed pickup preserves expiry across rollback replay and durable reload",TimedPickup);
         yield return("Dungeon artifact pickup preserves complete special identity receipt rollback capacity and replay after move",ArtifactPickup);
+        yield return("Dungeon artifact pickup rejects substituted special identities and changed historical receipts before commit",ArtifactReceiptIdentity);
         yield return("Dungeon artifact card receipt accepts unsealed and legacy sealed grants without accepting changed items",ArtifactReceiptSeals);
         yield return("Dungeon artifact unknown commit retires owner and restores the one committed special grant",ArtifactUnknownCommit);
     }
@@ -180,7 +181,7 @@ internal static partial class DungeonDropTests
     {
         string file=PathFor("unknown");var store=new SqliteStateStore(file);
         var error=new IOException("Synthetic pickup COMMIT result lost after real SQLite commit");var bootstrap=new Bootstrap();
-        await using var owner=new GameSession(4,new LocalDungeonPickupExecutor(new CommitLostStore(store,error),bootstrap));
+        await using var owner=new GameSession(4,new LocalDungeonPickupExecutor(new PreparedPickupStore(store,write=>new CommitLostWrite(write,error)),bootstrap));
         var fixture=await Fixture.Create("unknown",[Equipment],owner.Id,store,file);bootstrap.Fixture=fixture;
         await owner.SubmitAsync(new ObserveFrameCommand("SyntheticDungeonDropBootstrap"));
         var before=owner.Snapshot;var drop=fixture.Run.GroundDrops.Values.Single();
@@ -281,14 +282,14 @@ internal static partial class DungeonDropTests
         public ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
             =>ValueTask.FromResult(new CommandEffect("SyntheticDungeonDropBootstrap",new SeedOutcome(Fixture)));
     }
-    private sealed class CommitLostStore(SqliteStateStore actual,Exception fault) : ILocalAssetsStore
+    private sealed class PreparedPickupStore(SqliteStateStore actual,Func<IPreparedLocalAssetsWrite,IPreparedLocalAssetsWrite> wrap) : ILocalAssetsStore
     {
         public Task<LocalAssetsSnapshot> ReadAssetsAsync(LocalAccountSnapshot expected,CancellationToken token)=>actual.ReadAssetsAsync(expected,token);
         public ValueTask<IPreparedLocalAssetsWrite> PrepareAssetsAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,LocalAssetsSnapshot next,CancellationToken token)
             =>actual.PrepareAssetsAsync(expected,before,next,token);
         public async ValueTask<IPreparedLocalAssetsWrite> PrepareGameplayChangeAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,
             LocalCharacter character,LocalAssetsSnapshot next,CancellationToken token)
-            =>new CommitLostWrite(await actual.PrepareGameplayChangeAsync(expected,before,character,next,token),fault);
+            =>wrap(await actual.PrepareGameplayChangeAsync(expected,before,character,next,token));
     }
     private sealed class CommitLostWrite(IPreparedLocalAssetsWrite actual,Exception fault) : IPreparedLocalAssetsWrite
     {

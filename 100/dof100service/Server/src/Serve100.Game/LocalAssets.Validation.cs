@@ -2,9 +2,63 @@ using System.Collections.Immutable;
 
 namespace Serve100.Game;
 
+// The append set belongs to two exact immutable dictionaries. A reloaded
+// snapshot or a different plan must derive its own additions.
+public sealed class LocalReceiptAdditions
+{
+    private readonly ImmutableDictionary<string,LocalRewardReceipt> _before;
+    private readonly ImmutableDictionary<string,LocalRewardReceipt> _next;
+    public ImmutableArray<string> Keys {get;}
+
+    internal LocalReceiptAdditions(LocalAssetsSnapshot before,LocalAssetsSnapshot next,ImmutableArray<string> keys)
+        =>(_before,_next,Keys)=(before.Receipts,next.Receipts,keys);
+
+    // Construct the proof at the immutable Add, without retaining a chain of snapshots.
+    internal static LocalAssetsSnapshot Append(LocalAssetsSnapshot source,LocalRewardReceipt receipt)
+    {
+        var next=source with {Receipts=source.Receipts.Add(receipt.Key,receipt)};
+        return next with {ReceiptAppend=new(source,next,[receipt.Key])};
+    }
+
+    internal bool Matches(LocalAssetsSnapshot before,LocalAssetsSnapshot next)
+        =>ReferenceEquals(before.Receipts,_before)&&ReferenceEquals(next.Receipts,_next);
+
+    public LocalAssetsSnapshot Materialize(LocalAssetsSnapshot before,LocalAssetsSnapshot planned,long revision,
+        ImmutableArray<LocalAssetGrantResult> grants)
+    {
+        if(!Matches(before,planned))throw new InvalidDataException("Materialization changed the validated receipt history");
+        if(Keys.IsEmpty)return planned;
+        var next=planned with {Receipts=_next.SetItems(Keys.Select(key=>
+            new KeyValuePair<string,LocalRewardReceipt>(key,_next[key] with
+            {Revision=revision,Grants=_next[key].MetadataOnly?[]:grants})))};
+        return next with {ReceiptAppend=new(before,next,Keys)};
+    }
+
+    internal static IEnumerable<KeyValuePair<string,LocalRewardReceipt>> Enumerate(LocalAssetsSnapshot before,
+        LocalAssetsSnapshot next,LocalReceiptAdditions? additions)
+    {
+        if(ReferenceEquals(before.Receipts,next.Receipts))yield break;
+        if(additions is not null&&additions.Matches(before,next))
+        {
+            foreach(string key in additions.Keys)yield return new(key,next.Receipts[key]);
+            yield break;
+        }
+        foreach(var pair in next.Receipts)
+            if(!before.Receipts.ContainsKey(pair.Key))yield return pair;
+    }
+}
+
 public static partial class LocalAssetsRules
 {
     public static ImmutableArray<string> ValidateGameplayPlan(LocalAccountSnapshot account,LocalAssetsSnapshot before,LocalCharacter character,LocalAssetsSnapshot next,
+        ILocalCommerceCatalog? repairCatalog=null,ILocalEquipmentCraftCatalog? craftCatalog=null,ILocalItemTemplates? craftTemplates=null,
+        LocalCashFreePurchaseProof? freePurchase=null,ILocalCommerceCatalog? freeCatalog=null,ILocalItemTemplates? freeTemplates=null,LocalSeriaExchangeProof? seriaPurchase=null,ILocalCommerceCatalog? seriaCatalog=null,LocalNpcPurchaseProof? npcPurchase=null,ILocalCommerceCatalog? npcCatalog=null,
+        ImmutableHashSet<Guid>? socketedAvatars=null,ImmutableHashSet<Guid>? socketedItems=null,LocalContractGrantProof? contractGrant=null,
+        Guid expertEnchanted=default,IReadOnlyList<LocalMail>? inbox=null)
+        =>ValidateGameplayPlanReceipts(account,before,character,next,repairCatalog,craftCatalog,craftTemplates,freePurchase,freeCatalog,freeTemplates,
+            seriaPurchase,seriaCatalog,npcPurchase,npcCatalog,socketedAvatars,socketedItems,contractGrant,expertEnchanted,inbox).Keys;
+
+    public static LocalReceiptAdditions ValidateGameplayPlanReceipts(LocalAccountSnapshot account,LocalAssetsSnapshot before,LocalCharacter character,LocalAssetsSnapshot next,
         ILocalCommerceCatalog? repairCatalog=null,ILocalEquipmentCraftCatalog? craftCatalog=null,ILocalItemTemplates? craftTemplates=null,
         LocalCashFreePurchaseProof? freePurchase=null,ILocalCommerceCatalog? freeCatalog=null,ILocalItemTemplates? freeTemplates=null,LocalSeriaExchangeProof? seriaPurchase=null,ILocalCommerceCatalog? seriaCatalog=null,LocalNpcPurchaseProof? npcPurchase=null,ILocalCommerceCatalog? npcCatalog=null,
         ImmutableHashSet<Guid>? socketedAvatars=null,ImmutableHashSet<Guid>? socketedItems=null,LocalContractGrantProof? contractGrant=null,
@@ -63,7 +117,7 @@ public static partial class LocalAssetsRules
                 || !character.Stats.Values.OrderBy(p=>p.Key).SequenceEqual(previous.Stats.Values.OrderBy(p=>p.Key))
                 || !LocalItemRules.SameProfile(character.Gameplay,previous.Gameplay)))
             throw new InvalidDataException("Inventory expansion must buy one next stage without changing any other character or asset fact");
-        var additions=ValidateReceiptAdditions(before.Receipts,next.Receipts);
+        var additions=ValidateReceiptAdditions(before,next);
         if(before.CashPurchases.Any(p=>!next.CashPurchases.TryGetValue(p.Key,out var current) || current.PeriodStart<p.Value.PeriodStart
                 || current.PeriodStart==p.Value.PeriodStart && current.Count<p.Value.Count)
             || next.CashPurchases.Any(p=>p.Key==0 || p.Value.Count==0 || p.Value.PeriodStart<0)
@@ -139,15 +193,20 @@ public static partial class LocalAssetsRules
         foreach(var old in original.Values.Where(row=>!LocalItemRules.SupportedNew(row)))
             if(future.Where(row=>QuantityCompatible(old,row)).Sum(row=>(long)row.Count)>original.Values.Where(row=>QuantityCompatible(old,row)).Sum(row=>(long)row.Count))
                 throw new InvalidDataException("A preserved special asset cannot be duplicated by a new grant or stack split");
-        return additions;
+        return new(before,next,additions);
     }
 
     // Derive the append set while proving that every permanent key and value survived.
     // The two dictionaries are immutable throughout preparation.
-    private static ImmutableArray<string> ValidateReceiptAdditions(ImmutableDictionary<string,LocalRewardReceipt> before,
-        ImmutableDictionary<string,LocalRewardReceipt> next)
+    private static ImmutableArray<string> ValidateReceiptAdditions(LocalAssetsSnapshot source,LocalAssetsSnapshot plan)
     {
+        var before=source.Receipts;var next=plan.Receipts;
         if(ReferenceEquals(before,next))return [];
+        if(plan.ReceiptAppend is {} append&&append.Matches(source,plan))
+        {
+            foreach(string key in append.Keys)ValidatePending(key,next[key]);
+            return append.Keys;
+        }
         const string conflict="A permanent reward receipt cannot be removed or overwritten";
         if(next.Count<before.Count)throw new InvalidDataException(conflict);
         var keys=ImmutableArray.CreateBuilder<string>(next.Count-before.Count);
@@ -158,14 +217,19 @@ public static partial class LocalAssetsRules
                 if(!LocalItemRules.SameReceipt(old,receipt))throw new InvalidDataException(conflict);
                 continue;
             }
-            if(key!=receipt.Key || string.IsNullOrWhiteSpace(key) || key.Length>256 || receipt.Input.Length>65536
-                || receipt.Result.Length>65536 || receipt.Revision!=0 || !receipt.Grants.IsEmpty)
-                throw new InvalidDataException("New receipt must contain a bounded frozen input/result and no uncommitted identities");
-            LocalSpecialReceiptRules.ValidatePending(receipt.SpecialGrants);
+            ValidatePending(key,receipt);
             keys.Add(key);
         }
         if(next.Count-keys.Count!=before.Count)throw new InvalidDataException(conflict);
         return keys.MoveToImmutable();
+
+        static void ValidatePending(string key,LocalRewardReceipt receipt)
+        {
+            if(key!=receipt.Key || string.IsNullOrWhiteSpace(key) || key.Length>256 || receipt.Input.Length>65536
+                || receipt.Result.Length>65536 || receipt.Revision!=0 || !receipt.Grants.IsEmpty)
+                throw new InvalidDataException("New receipt must contain a bounded frozen input/result and no uncommitted identities");
+            LocalSpecialReceiptRules.ValidatePending(receipt.SpecialGrants);
+        }
     }
 
     private static void ValidateMailHistory(LocalMailboxState previous,LocalMailboxState next)
@@ -240,7 +304,12 @@ public static partial class LocalAssetsRules
 
     // Plans keep pending identities internal; only a prepared transaction may materialize them.
     public static bool MatchesMaterialization(LocalAssetsSnapshot before,LocalAssetsSnapshot planned,LocalAssetsSnapshot actual)
+        =>MatchesMaterialization(before,planned,actual,out _);
+
+    internal static bool MatchesMaterialization(LocalAssetsSnapshot before,LocalAssetsSnapshot planned,LocalAssetsSnapshot actual,
+        out List<(LocalRewardReceipt Planned,LocalRewardReceipt Actual)>? specialReceipts)
     {
+        specialReceipts=null;
         var candidates=LocalItemRules.All(actual).ToList();
         foreach(var row in LocalItemRules.All(planned))
         {
@@ -258,11 +327,28 @@ public static partial class LocalAssetsRules
             || !Cargo(before).SequenceEqual(Cargo(planned));
         if(actual.AccountRevision!=before.AccountRevision+(shared?1:0))return false;
         var grants=LocalAssetMutations.Granted(before,actual);
-        return planned.Receipts.All(pair=>actual.Receipts.TryGetValue(pair.Key,out var receipt)
-            && (before.Receipts.ContainsKey(pair.Key)?LocalItemRules.SameReceipt(pair.Value,receipt):
-                pair.Value.Key==receipt.Key && pair.Value.Input==receipt.Input && pair.Value.Result==receipt.Result
-                && receipt.Revision==actual.Revision && receipt.Grants.SequenceEqual(pair.Value.MetadataOnly?[]:grants)
-                && LocalSpecialReceiptRules.Matches(pair.Value.SpecialGrants,receipt.SpecialGrants)));
+        if(ReferenceEquals(before.Receipts,planned.Receipts)&&ReferenceEquals(planned.Receipts,actual.Receipts))return true;
+        // Only a pair of append proofs from the identical old dictionary can
+        // establish that every historical entry survived in both snapshots.
+        IEnumerable<KeyValuePair<string,LocalRewardReceipt>> check=planned.Receipts;
+        if(planned.ReceiptAppend is {} plan&&plan.Matches(before,planned)
+            &&actual.ReceiptAppend is {} saved&&saved.Matches(before,actual))
+            check=LocalReceiptAdditions.Enumerate(before,planned,plan);
+        foreach(var (key,pending) in check)
+        {
+            if(!actual.Receipts.TryGetValue(key,out var receipt))return false;
+            if(before.Receipts.ContainsKey(key))
+            {
+                if(!LocalItemRules.SameReceipt(pending,receipt))return false;
+                continue;
+            }
+            if(pending.Key!=receipt.Key||pending.Input!=receipt.Input||pending.Result!=receipt.Result
+                ||receipt.Revision!=actual.Revision||!receipt.Grants.SequenceEqual(pending.MetadataOnly?[]:grants)
+                ||!LocalSpecialReceiptRules.Matches(pending.SpecialGrants,receipt.SpecialGrants))return false;
+            // Only new special acquisitions need a second proof against the character's actual inventory.
+            if(!pending.SpecialGrants.IsDefault)(specialReceipts??=[]).Add((pending,receipt));
+        }
+        return true;
         static IEnumerable<string> Cargo(LocalAssetsSnapshot assets)=>LocalItemRules.All(assets).Where(x=>LocalItemRules.SharedLocation(x.Location)||LocalSharedMaterialRules.IsShared(x))
             .OrderBy(x=>x.Slot).Select(x=>System.Text.Json.JsonSerializer.Serialize(x));
     }

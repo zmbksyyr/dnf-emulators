@@ -11,6 +11,11 @@ public static class LocalBattlePassGameplayEvents
 {
     public static ImmutableArray<LocalBattlePassMissionEvent> Events(LocalAccountSnapshot account,
         LocalAssetsSnapshot before,LocalCharacter nextCharacter,LocalAssetsSnapshot nextAssets,LocalAdventurePlan? adventure=null)
+        =>Events(account,before,nextCharacter,nextAssets,adventure,null);
+
+    internal static ImmutableArray<LocalBattlePassMissionEvent> Events(LocalAccountSnapshot account,
+        LocalAssetsSnapshot before,LocalCharacter nextCharacter,LocalAssetsSnapshot nextAssets,LocalAdventurePlan? adventure,
+        LocalReceiptAdditions? additions)
     {
         if(account.Selected is not {} previous||previous.Id!=nextCharacter.Id||before.CharacterId!=previous.Id
             ||nextAssets.CharacterId!=previous.Id||before.Owner!=account.OwnerGuid||nextAssets.Owner!=before.Owner
@@ -18,9 +23,8 @@ public static class LocalBattlePassGameplayEvents
             throw new InvalidDataException("Battle Pass gameplay facts require the same selected character and owner");
         var events=ImmutableArray.CreateBuilder<LocalBattlePassMissionEvent>();
         if(FatigueSpent(previous,nextCharacter) is >0 and var spent)events.Add(new(3,spent));
-        foreach(var pair in nextAssets.Receipts)
+        foreach(var pair in LocalReceiptAdditions.Enumerate(before,nextAssets,additions))
         {
-            if(before.Receipts.ContainsKey(pair.Key))continue;
             var receipt=pair.Value;
             if(pair.Key!=receipt.Key||receipt.Revision!=0)continue;
             string suffix=$"{before.CharacterId}:{checked(before.Revision+1)}";

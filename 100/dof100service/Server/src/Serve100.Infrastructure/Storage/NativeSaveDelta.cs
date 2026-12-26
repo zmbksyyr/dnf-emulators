@@ -40,7 +40,20 @@ public static partial class NativeSaveExport
             CREATE TEMP TABLE IF NOT EXISTS s9a1_before_character({CharacterColumns},acct,PRIMARY KEY(id));
             CREATE TEMP TABLE IF NOT EXISTS s9a1_before_account({AccountColumns},PRIMARY KEY(account));
             CREATE TEMP TABLE IF NOT EXISTS s9a1_before_items({ItemColumns},acct,PRIMARY KEY(uid));
+            CREATE TEMP TABLE IF NOT EXISTS s9a1_verified_receipts(id INTEGER PRIMARY KEY,memo INTEGER,version INTEGER);
             """);
+        // A connection's own SQL changes do not advance PRAGMA data_version.
+        // Invalidate its proof in the same transaction, including changes by other triggers.
+        foreach(string op in new[]{"INSERT","UPDATE","DELETE"})
+        {
+            string row=op=="INSERT"?"NEW":"OLD";
+            sql.Append($"""
+                CREATE TEMP TRIGGER IF NOT EXISTS s9a1_invalidate_receipt_{op}
+                AFTER {op} ON main.local_character_receipts BEGIN
+                    DELETE FROM s9a1_verified_receipts WHERE id={row}.character_id;
+                END;
+                """);
+        }
         void Track(string table,string domain,string columns,string key,string oldProjection)
         {
             string snapshot="s9a1_before_"+domain;

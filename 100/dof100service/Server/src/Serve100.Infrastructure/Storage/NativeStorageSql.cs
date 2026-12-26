@@ -12,7 +12,10 @@ public static partial class NativeStorageSql
 
     public static string Rewrite(string sql)=>Names().Replace(sql,"s9a1_$0");
 
-    internal sealed class PlayersConnection(string connectionString,SemaphoreSlim writeQueue):StoreConnection(connectionString,writeQueue);
+    internal sealed class PlayersConnection(string connectionString,SemaphoreSlim writeQueue):StoreConnection(connectionString,writeQueue)
+    {
+        internal bool TrackingWrites {get;set;}
+    }
 
     private sealed class PlayersCommand:SqliteCommand
     {

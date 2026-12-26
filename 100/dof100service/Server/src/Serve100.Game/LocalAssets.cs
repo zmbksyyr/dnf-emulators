@@ -38,6 +38,7 @@ public sealed record LocalAssetsSnapshot(Guid Owner, long Epoch, ushort Characte
     [System.Text.Json.Serialization.JsonIgnore]
     public LocalAssetCarryLimits? CarryLimits { get; init; }
     public ImmutableDictionary<string,LocalRewardReceipt> Receipts { get; init; } = ImmutableDictionary<string,LocalRewardReceipt>.Empty;
+    internal LocalReceiptAdditions? ReceiptAppend {get;init;}
     public LocalFateExchangeState Exchange { get; init; } = LocalFateExchangeState.Empty;
     public LocalFateExchangeInput? PendingExchange { get; init; }
     public bool Current(LocalAccountSnapshot account)=>account.Selected is {} character

@@ -554,10 +554,10 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
             return await entry.ExecuteAsync(command,context,token);
         if(account?.Selected is not { } character || !LocalEntryRules.Owns(account,context.SessionId))
             throw new LocalEntryLeaseException();
-        // The shared account lease is checked even though this entry changes no durable asset.
-        var durable=await store.ReadLocalEntryAsync(context.SessionId,account.Epoch,token);
+        // Transient dungeon commands need the selected lease. Asset writes still validate the full facts in their transaction.
+        var lease=await store.ReadSelectedLeaseAsync(context.SessionId,account.Epoch,token);
         token.ThrowIfCancellationRequested();
-        if(durable.Selected?.Id != character.Id || durable.Selected.Revision != character.Revision)
+        if(lease!=(account.Phase,character.Id,character.Revision))
             throw new LocalEntryLeaseException();
         CommandEffect Result(LocalDungeonStatus status, LocalDungeonState state, bool apply=false, string? reason=null,LocalDungeonActorSpace? actorSpace=null,
             LocalDungeonRejection rejection=LocalDungeonRejection.None,byte? requiredEntryLevel=null,uint spiritRemaining=0)
