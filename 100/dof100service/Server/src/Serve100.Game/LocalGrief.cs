@@ -63,13 +63,15 @@ public static class LocalGriefRules
         var clear=JsonSerializer.Deserialize<LocalGriefClear>(receipt.Input)??throw new InvalidDataException("Grief clear proof is absent");
         if(receipt.Key!=ClearKey(clear.Run)||clear.Run==Guid.Empty||clear.Entry!=EntryKey(clear.Run)
             ||clear.Floor is <FirstFloor or >TopFloor||clear.Dungeon!=Dungeon(clear.Floor)||clear.Character!=history.Character
-            ||receipt.Result!="floor-cleared"||!receipt.Grants.IsEmpty||receipt.Input!=JsonSerializer.Serialize(clear))
+            ||receipt.Result!=(clear.Death.Length==0?RewardedResult:"floor-cleared")
+            ||clear.Death.Length!=0&&!receipt.Grants.IsEmpty||receipt.Input!=JsonSerializer.Serialize(clear))
             throw new InvalidDataException("Grief floor clear identity changed");
         var entry=ReadEntry(history,clear.Run);
         if(entry.Character!=clear.Character||entry.Floor!=clear.Floor||entry.Dungeon!=clear.Dungeon)
             throw new InvalidDataException("Grief floor clear differs from its admission");
         if(!history.Receipts.TryGetValue(clear.Entry,out var admitted)||receipt.Revision<=admitted.Revision)
             throw new InvalidDataException("Grief floor clear precedes its admission");
+        if(clear.Death.Length==0)return clear;
         if(!history.Receipts.TryGetValue(clear.Death,out var death)||death.Revision!=receipt.Revision
             ||JsonSerializer.Deserialize<LocalDungeonDeathReceiptInput>(death.Input) is not {} source
             ||JsonSerializer.Deserialize<LocalDungeonDeathReceiptResult>(death.Result) is not {DungeonCleared:true})
@@ -78,6 +80,10 @@ public static class LocalGriefRules
             throw new InvalidDataException("Grief floor clear death belongs to another run");
         return clear;
     }
+    // 通关和奖励写在同一条收据里，没有单独的 Boss 死亡收据。
+    private const string RewardedResult="floor-rewarded";
+    public static LocalRewardReceipt Rewarded(LocalGriefEntry entry)=>new(ClearKey(entry.Run),JsonSerializer.Serialize(
+        new LocalGriefClear(entry.Run,entry.Character,entry.Floor,entry.Dungeon,EntryKey(entry.Run),"")),RewardedResult);
     public static int Cleared(LocalAbaddonHistory history)
     {
         var floors=new HashSet<int>();
@@ -116,6 +122,10 @@ public static class LocalGriefRules
             .Select(row=>ReadEntry(history,(JsonSerializer.Deserialize<LocalGriefEntry>(row.Input)??throw new InvalidDataException("Grief admission is absent")).Run))
             .Count(row=>row.Day==day);
     }
+    /// <summary>当天已经通关的入场数。没打完就退出、死亡或掉线的入场不占免费次数，否则本层会被邀请函锁住。</summary>
+    public static int Spent(LocalAbaddonHistory history,long day)
+        =>history.Receipts.Values.Where(row=>row.Key.StartsWith("grief-clear:",StringComparison.Ordinal))
+            .Count(row=>ReadEntry(history,ReadClear(history,row).Run).Day==day);
     public static LocalGriefPlan Plan(LocalAssetsSnapshot assets,LocalAbaddonHistory history,LocalCharacter character,Guid run,
         uint requested,uint seed,LocalDungeonDefinition definition,DateTimeOffset now)
     {
@@ -124,8 +134,8 @@ public static class LocalGriefRules
             ||definition.GriefFloor!=NextFloor(history)||definition.GriefTickets.IsDefaultOrEmpty
             ||definition.GriefTickets.Any(t=>t.Mode!=1||t.Count==0||t.Count>ushort.MaxValue))
             throw new InvalidDataException("Grief admission qualification is absent");
-        long day=Day([history],now);int entries=Entries(history,day);uint ticket=0;ImmutableArray<LocalAssetDebit> debits=[];
-        if(entries>=EnterableCount&&!LocalPlayPolicy.Current.FreeMaterials)
+        long day=Day([history],now);int spent=Spent(history,day);uint ticket=0;ImmutableArray<LocalAssetDebit> debits=[];
+        if(spent>=EnterableCount&&!LocalPlayPolicy.Current.FreeMaterials)
         {
             long seconds=now.ToUnixTimeSeconds();
             foreach(var required in definition.GriefTickets)

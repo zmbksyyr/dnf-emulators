@@ -128,6 +128,7 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
         if(snapshot.LegacyRaids.TryGetValue(id,out var raid)&&LegacyRaidGate(id)==gate)return raid.MinimumLevel;
         if(gate==LocalGriefRules.Gate&&LocalGriefRules.Supported(id))return (byte)LocalGriefRules.MinimumLevel;
         if(gate==LocalGraveRules.Gate&&LocalGraveRules.Supported(id))return (byte)LocalGraveRules.MinimumLevel;
+        if(gate==LocalValleyTowerRules.Gate&&LocalValleyTowerRules.Altar(id))return LocalValleyTowerRules.MinimumLevel(id);
         // Gran/training ordinary definitions have no separate quest unlock here.
         return Get(gate,id,100)?.MinimumLevel;
     }
@@ -155,7 +156,8 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
         if(gate==LocalRubyCurse.Gate&&LocalRubyCurse.Allowed(character))ids.AddRange(snapshot.Ruby.Select(row=>row.Id));
         if(gate==LocalAbaddonRules.Gate)ids.AddRange(snapshot.Abaddon.Where(row=>LocalAbaddonRules.Allowed(character,row.Id)).Select(row=>row.Id));
         if(gate==LocalValleyTowerRules.Gate)ids.AddRange(snapshot.ValleyTower.Where(row=>LocalValleyTowerRules.Allowed(character,row.Id)
-            &&character.Level>=row.MinimumLevel).Select(row=>row.Id));
+            &&character.Level>=row.MinimumLevel).Select(row=>row.Id)
+            .Concat(snapshot.ValleyDirectory.Where(row=>LocalValleyTowerRules.Altar(row.Id)&&LocalValleyTowerRules.Allowed(character,row.Id)).Select(row=>row.Id)));
         if(gate==LocalSpiritHeavenRules.Gate)ids.AddRange(snapshot.SpiritHeaven
             .Where(row=>character.Level>=row.MinimumLevel&&LocalSpiritHeavenRules.Allowed(character)).Select(row=>row.Id));
         if(gate==LocalGriefRules.Gate&&!snapshot.Grief.IsEmpty&&LocalGriefRules.Allowed(character,LocalGriefRules.FirstDungeon))ids.Add(LocalGriefRules.FirstDungeon);
