@@ -41,6 +41,9 @@ public sealed partial class CharStore
     {
         try
         {
+            // Account-wide quotas are stored in PostgreSQL settings only.
+            // File-mode previews have no saved account counters to query.
+            if (!_startedOnPostgres && cached == null) return 0;
             JsonObject? root = cached;
             if (root == null)
             {
@@ -196,7 +199,7 @@ public sealed partial class CharStore
             if (UnlimitedEntries) used = 0;
             else if (block.AccountShared)
             {
-                if (!accountLoaded && !string.IsNullOrEmpty(row.AccountId))
+                if (_startedOnPostgres && !accountLoaded && !string.IsNullOrEmpty(row.AccountId))
                 {
                     try
                     {

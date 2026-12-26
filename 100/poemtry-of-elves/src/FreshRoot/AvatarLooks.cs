@@ -31,6 +31,29 @@ public static class AvatarLooks
         return !CanCopy(visual);
     }
 
+    // The combat renderer rebuilds both the local and party actors from the
+    // primary item ID. Match the roster projection. This is a wire-only copy:
+    // abilities, expiration, sockets and the real equipped clone are unchanged.
+    // Walk rows before dye blocks are inserted. Sockets vary per slot.
+    internal static void FillActor(byte[] packet, CharRow row)
+    {
+        if (packet.Length < 134 || packet[0] != 1 || !row.StateJson.Contains(Key, StringComparison.Ordinal)) return;
+        var looks = new Dictionary<int, uint>();
+        foreach (var (slot, visual) in Resolve(row)) looks[slot] = visual;
+        if (looks.Count == 0) return;
+        int at = 134;
+        for (int i = 0; i < packet[133] && at + 123 <= packet.Length && packet[at] <= 7; i++)
+        {
+            int slot = packet[at];
+            if (looks.TryGetValue(slot, out var source) && CanCopy(BitConverter.ToUInt32(packet, at + 1)))
+            {
+                BitConverter.TryWriteBytes(packet.AsSpan(at + 1, 4), source);
+                BitConverter.TryWriteBytes(packet.AsSpan(at + 14, 4), source);
+            }
+            at += Packets.ActorAvatarRowLength(packet, at);
+        }
+    }
+
     // Capture the outgoing instance in the same transaction that moves it
     // back to the bag. Slot numbers change during sorting, so never store one.
     internal static string OnChange(string before, string after, int slot)

@@ -162,6 +162,9 @@ public sealed partial class CharStore {
   return expected;
  }
  private CharRow CommitAccountCargoItems(CharRow expected,string state,JsonObject before,JsonObject after){
+  state=EnsureMythOptions(state);
+  var filled=FillMissingMyths(after.ToJsonString(),true,out var added);
+  if(added>0)after=JsonNode.Parse(filled)!.AsObject();
   if(!PostgresUp){lock(_gate){if(!JsonNode.DeepEquals(AccountCargoSnapshot(expected.AccountId),before))return null;bool existed=_file.AccountCargoItems.TryGetValue(expected.AccountId,out string old);_file.AccountCargoItems[expected.AccountId]=after.ToJsonString();var saved=CommitCharacterState(expected,state);if(saved==null){if(existed)_file.AccountCargoItems[expected.AccountId]=old;else _file.AccountCargoItems.Remove(expected.AccountId);}return saved;}}
   try{using var c=new NpgsqlConnection(_cfg.ConnectionString);c.Open();using var tx=c.BeginTransaction();
    using(var guard=new NpgsqlCommand("SELECT id FROM accounts WHERE id=@a FOR UPDATE",c,tx)){guard.Parameters.AddWithValue("a",expected.AccountId);if(guard.ExecuteScalar()==null)return null;}
@@ -174,7 +177,7 @@ public sealed partial class CharStore {
 public static partial class Packets {
  public static byte[] AccountCargoItems13(CharRow owner,JsonObject snapshot){var row=CharStore.AccountCargoVirtual(owner,snapshot);var data=new List<byte>{12};Wire.PutU16(data,(ushort)(snapshot["Capacity"]?.GetValue<int>()??0));Wire.PutU32(data,(uint)(snapshot["Gold"]?.Deserialize<long>()??0));var items=CharStore.GetPersonalCargo(row);Wire.PutU16(data,(ushort)items.Count);
   var seals=CharStore.GetUnsealed(row).Where(p=>p.Key>=131072&&p.Key<196608).ToDictionary(p=>p.Key-131072,p=>p.Value);var dur=CharStore.GetDurability(row).Where(p=>p.Key>=131072&&p.Key<196608).ToDictionary(p=>p.Key-131072,p=>p.Value);var craft=CharStore.GetCraftState(row);var locks=CharStore.GetSortLocks(row);
-  foreach(var item in items.OrderBy(i=>i.Slot)){var core=UpdateItem14(item.Slot,item.ItemId,item.Count,seals,dur).AsSpan(3).ToArray();if(craft.TryGetValue(131072+item.Slot,out var value)&&value.Item==item.ItemId){core[10]=(byte)value.Upgrade;core[19]=(byte)(value.Type>=128?128:value.Type);BitConverter.GetBytes((ushort)(value.Type>=128?0:value.Value)).CopyTo(core,20);}if(locks.Contains(131072+item.Slot))core[96]=1;data.AddRange(core);}return data.ToArray();
+  foreach(var item in items.OrderBy(i=>i.Slot)){var core=UpdateItem14(item.Slot,item.ItemId,item.Count,seals,dur).AsSpan(3).ToArray();if(craft.TryGetValue(131072+item.Slot,out var value)&&value.Item==item.ItemId){if(value.Myth is {Length:10})Convert.FromHexString(value.Myth).CopyTo(core,114);core[10]=(byte)value.Upgrade;core[19]=(byte)(value.Type>=128?128:value.Type);BitConverter.GetBytes((ushort)(value.Type>=128?0:value.Value)).CopyTo(core,20);}if(locks.Contains(131072+item.Slot))core[96]=1;data.AddRange(core);}return data.ToArray();
  }
 }
 public sealed partial class GameServer {

@@ -70,6 +70,8 @@ public sealed partial class CharStore
             using var connection = new NpgsqlConnection(_cfg.ConnectionString);
             connection.Open();
             using var tx = connection.BeginTransaction();
+            nextFirst=EnsureMythOptions(nextFirst);
+            nextSecond=EnsureMythOptions(nextSecond);
             if (UpdateTradeRow(connection, tx, expectedFirst, nextFirst) != 1 ||
                 UpdateTradeRow(connection, tx, expectedSecond, nextSecond) != 1)
             {

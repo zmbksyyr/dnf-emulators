@@ -124,6 +124,7 @@ public sealed partial class CharStore
     internal AdventureLedger AdventureSnapshot(string account)=>Ledger(AdventureRead(account));
     private CharRow AdventureSave(CharRow actor,CharRow next,string before,AdventureLedger data)
     {
+        next=next with {StateJson=EnsureMythOptions(next.StateJson)};
         string key=actor.AccountId, after=JsonSerializer.Serialize(data);
         if(!PostgresUp){
             lock(_gate){

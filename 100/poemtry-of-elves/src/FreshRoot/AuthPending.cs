@@ -1,11 +1,23 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Net;
 
 namespace FreshRoot;
 
 public sealed class AuthPending
 {
+    internal enum Match { Missing, Direct, Roaming, Ambiguous }
+
+    // A new login is authorized by the launcher password. No persistent exit
+    // list: game and launcher can use different gateways even on the same PC.
+    internal static AuthPending Load(string root, FileLog log) => new();
+
+    internal static bool CanFollowDevice(string mac, string oldIp, string newIp) =>
+        mac.Length == 12 && mac is not ("000000000000" or "ffffffffffff") &&
+        IPAddress.TryParse(oldIp, out var from) && !IPAddress.IsLoopback(from) &&
+        IPAddress.TryParse(newIp, out var to) && !IPAddress.IsLoopback(to);
+
 	// Cold starts may take longer than 90 seconds. The game must still
     // start within five seconds of verification and consume the login once.
     private static readonly TimeSpan LoginLifetime = TimeSpan.FromMinutes(5);
@@ -76,10 +88,11 @@ public sealed class AuthPending
 
     public void Set(string account, string mac) => SetVerified(account, mac, null);
 
-    internal void SetVerified(string account, string mac, LocalLaunch.ProcessInfo bridge, string? remoteIp = null)
+    internal bool SetVerified(string account, string mac, LocalLaunch.ProcessInfo bridge, string? remoteIp = null,
+        ChannelHandoff handoff = null)
     {
         mac = NormalizeMac(mac);
-        if (mac.Length == 0 || string.IsNullOrEmpty(account)) return;
+        if (mac.Length == 0 || string.IsNullOrEmpty(account)) return false;
         if (bridge != null && !string.Equals(bridge.Name, "DnfBridge.exe", StringComparison.OrdinalIgnoreCase)
             && !string.Equals(bridge.Name, "dnf_launcher.exe", StringComparison.OrdinalIgnoreCase))
             bridge = null;
@@ -87,8 +100,14 @@ public sealed class AuthPending
         {
             var now = _clock.GetUtcNow();
             Prune(now);
+            string ip = NormalizeIp(remoteIp);
+            handoff?.RevokeDevice(mac);
+            foreach (var old in _pending.Where(x => x.Key.Mac == mac && x.Value.Account == account)
+                                         .Select(x => x.Key).ToArray())
+                _pending.Remove(old);
             // A failed start leaves no game connection. A retry supersedes that verification.
-            _pending[(mac, NormalizeIp(remoteIp))] = new Login(account, now, bridge);
+            _pending[(mac, ip)] = new Login(account, now, bridge);
+            return true;
         }
     }
 
@@ -130,17 +149,31 @@ public sealed class AuthPending
     }
 
     internal bool TryTake(string mac, string remote, LocalLaunch.ProcessInfo game, out string account)
+        => Take(mac, remote, game, out account) is Match.Direct or Match.Roaming;
+
+    internal Match Take(string mac, string remote, LocalLaunch.ProcessInfo game, out string account)
     {
         lock (_gate)
         {
             account = "";
-            var key = (NormalizeMac(mac), NormalizeIp(remote));
+            mac = NormalizeMac(mac);
+            string ip = NormalizeIp(remote);
+            if (mac.Length == 0 || ip.Length == 0) return Match.Missing;
             Prune(_clock.GetUtcNow());
-            if (key.Item2.Length == 0 || !_pending.TryGetValue(key, out var login)) return false;
-            if (login.Launcher != null && !Matches(login, game)) return false;
+            var key = (Mac: mac, Ip: ip);
+            if (!_pending.TryGetValue(key, out var login))
+            {
+                var hits = _pending.Where(x => x.Key.Mac == mac).Take(2).ToArray();
+                if (hits.Length == 0) return Match.Missing;
+                if (hits.Length > 1) return Match.Ambiguous;
+                (key, login) = hits[0];
+                if (login.Launcher != null || game != null || !CanFollowDevice(mac, key.Ip, ip))
+                    return Match.Missing;
+            }
+            if (login.Launcher != null && !Matches(login, game)) return Match.Missing;
             _pending.Remove(key);
             account = login.Account;
-            return true;
+            return key.Ip == ip ? Match.Direct : Match.Roaming;
         }
     }
 }

@@ -53,6 +53,15 @@ public sealed partial class CharStore
     {
         lock (_gate)
         {
+            if (!_startedOnPostgres)
+            {
+                var localBook = ReadGuildBook();
+                NormalizeGuildRanks(localBook);
+                var memberGuild = localBook.Guilds.SingleOrDefault(g => g.Members.ContainsKey(actor.Id));
+                var result = mutate(localBook, memberGuild);
+                SaveGuildFile(actor, result.Row, localBook);
+                return result;
+            }
             using var conn = new NpgsqlConnection(_cfg.ConnectionString);
             conn.Open();
             using var tx = conn.BeginTransaction();
@@ -548,7 +557,11 @@ public sealed partial class CharStore
             item.Count -= count;
             if (item.Count <= 0) g.CargoItems.Remove(cargoSlot);
             string state = WithInventory(actor.StateJson, inv);
-            if (gear) ApplyGearState(state, dest, item, out state);
+            if (gear)
+            {
+                ApplyGearState(state, dest, item, out state);
+                state = EnsureMythOptions(state);
+            }
             g.CargoRevision++;
             var updated = actor with { StateJson = state };
             return (updated, new GuildCargoResult(updated, g, (ushort)dest));

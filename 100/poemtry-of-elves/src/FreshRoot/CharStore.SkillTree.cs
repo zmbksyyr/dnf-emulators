@@ -75,10 +75,18 @@ public sealed partial class CharStore
         return result;
     }
 
-    public static List<(int Skill, int Level)>? GetInactiveSkillTreeClient(CharRow? row)
+    internal static Dictionary<int, (int Level, int Slot)> SkillsForDisplay(CharRow row, bool skillMaster, bool inactive = false)
+    {
+        int learningLevel = row.Level + (skillMaster ? 5 : 0);
+        if (!inactive) return AwakeningFreeSkills.Apply(row, GetStoredSkills(row), learningLevel);
+        var skills = GetInactiveSkillTree(row);
+        return skillMaster ? AwakeningFreeSkills.Apply(row, skills, learningLevel) : skills;
+    }
+
+    public static List<(int Skill, int Level)>? GetInactiveSkillTreeClient(CharRow? row, bool skillMaster = false)
     {
         if (row == null || !IsSkillTreeExpanded(row)) return null;
-        return GetInactiveSkillTree(row).OrderBy(kv => kv.Key).Select(kv => (kv.Key, kv.Value.Level)).ToList();
+        return SkillsForDisplay(row, skillMaster, inactive: true).OrderBy(kv => kv.Key).Select(kv => (kv.Key, kv.Value.Level)).ToList();
     }
 
     private static int TpForSkills(CharRow row, IReadOnlyDictionary<int, (int Level, int Slot)> skills)
@@ -97,16 +105,16 @@ public sealed partial class CharStore
         skills.Select(kv => (kv.Value.Slot, kv.Key, kv.Value.Level))
             .OrderBy(v => v.Item1).ThenBy(v => v.Item2).ToList();
 
-    public static IReadOnlyList<SkillTreeSnapshot> GetSkillTreeSnapshots(CharRow row)
+    public static IReadOnlyList<SkillTreeSnapshot> GetSkillTreeSnapshots(CharRow row, bool skillMaster = false)
     {
         if (row == null) return Array.Empty<SkillTreeSnapshot>();
-        var activeSkills = GetSkills(row);
+        var activeSkills = SkillsForDisplay(row, skillMaster);
         int activeSp = (int)Math.Max(0, AvailableSp(row));
         int activeTp = AvailableTp(row);
         int activeIndex = GetActiveSkillTree(row);
         var active = new SkillTreeSnapshot(activeIndex, activeSp, activeTp, SkillRows(activeSkills));
         if (!IsSkillTreeExpanded(row)) return new[] { active };
-        var inactiveSkills = GetInactiveSkillTree(row);
+        var inactiveSkills = SkillsForDisplay(row, skillMaster, inactive: true);
         int inactiveSp = (int)Math.Max(0, TotalSpForLevel(row.Level) - GetInactiveSpSpent(row));
         int inactiveTp = TpForSkills(row, inactiveSkills);
         var inactive = new SkillTreeSnapshot(activeIndex ^ 1, inactiveSp, inactiveTp, SkillRows(inactiveSkills));

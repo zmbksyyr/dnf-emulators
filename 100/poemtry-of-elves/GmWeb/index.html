@@ -146,6 +146,13 @@ table button:hover{background:#f3f4f6;border-color:#9ca3af}
 .nav-sub button.active .nav-sub-note{color:#bfdbfe}
 /* ===== 分类提示（2026-11-06 新增） ===== */
 .cat-hint{font-size:12px;color:#6b7280;margin:10px 0 0}
+#itemResults td {vertical-align:middle}
+.gm-icon {display:inline-grid;place-items:center;vertical-align:middle;width:32px;height:32px;flex:none;background:#e2e8f0;border-radius:5px;color:#64748b;overflow:hidden}
+.gm-icon img {width:28px;height:28px;image-rendering:pixelated;object-fit:contain}
+#gmItemPreview:not(:empty) {display:flex;align-items:center;gap:12px;padding:10px 12px;margin-top:8px;border:1px solid #dbeafe;background:#eff6ff;border-radius:7px;word-break:break-word}
+#gmItemPreview .gm-icon {width:46px;height:46px}
+#gmItemPreview img {width:42px;height:42px}
+#gmItemPreview small {display:block;color:#475569}
 </style>
 </head>
 <body>
@@ -380,12 +387,13 @@ table button:hover{background:#f3f4f6;border-color:#9ca3af}
     <pre id="indexOut"></pre>
     <div id="itemResults"></div>
     <label>角色编号 cid</label><input id="itemCid" inputmode="numeric">
-    <label>物品编号</label><input id="itemId" inputmode="numeric">
+    <label>物品编号</label><input id="itemId" inputmode="numeric" oninput="previewItemId()">
+    <div id="gmItemPreview" aria-live="polite"></div>
     <label>数量</label><input id="itemCount" value="1" inputmode="numeric">
     <label>强化 / 增幅等级（0 = 不强化，1-31）</label><input id="itemEnhance" value="0" inputmode="numeric">
     <label>增幅属性（只在增幅时选，强化选无）</label>
     <select id="itemAmp"><option value="None">无（强化或不强化）</option><option value="Strength">力量 Strength</option><option value="Intelligence">智力 Intelligence</option><option value="Vitality">体力 Vitality</option><option value="Spirit">精神 Spirit</option></select>
-    <div class="btn-row"><button class="go" onclick="run('mail',{characterId:num('itemCid'),itemId:num('itemId'),count:num('itemCount'),enhance:num('itemEnhance'),amp:val('itemAmp')},'itemOut')">发放到邮箱</button></div>
+    <div class="btn-row"><button id="gmSendItem" class="go" onclick="run('mail',{characterId:num('itemCid'),itemId:num('itemId'),count:num('itemCount'),enhance:num('itemEnhance'),amp:val('itemAmp')},'itemOut')">发放到邮箱</button></div>
     <pre id="itemOut"></pre>
   </div>
 </div>
@@ -1046,7 +1054,65 @@ async function pollIndex(){
 var gmItemPage = 0;
 var gmItemPageSize = 50;
 var gmItemTotal = 0;
+var gmItemRows = [], gmItemRequest = 0, gmPreviewRequest = 0, gmPreviewTimer;
+function gmIcon(it) {
+  var image = it.icon && /^[A-Za-z0-9+/]+=*$/.test(it.icon)
+    ? '<img alt="" loading="lazy" src="data:image/png;base64,' + it.icon + '">'
+    : '<span title="暂无图标">?</span>';
+  return '<span class="gm-icon">' + image + '</span>';
+}
+function isReferenceItem(it) {
+  return it.kind === 'creature' || it.kind === 'skin';
+}
+function showItemPreview(it) {
+  document.getElementById('gmSendItem').disabled = isReferenceItem(it);
+  document.getElementById('gmItemPreview').innerHTML = gmIcon(it) +
+    '<div><strong>' + esc(it.name) + '</strong><small>' + esc(itemKindLabel(it.kind)) +
+    (isReferenceItem(it) ? ' · 图鉴编号 ' + it.id + '，请选择对应道具' : ' · ID ' + it.id) +
+    (it.icon ? '' : ' · 暂无图标') + '</small></div>';
+}
+function chooseItem(index) {
+  var it = gmItemRows[index];
+  if (!it) return;
+  ++gmPreviewRequest;
+  clearTimeout(gmPreviewTimer);
+  var field = document.getElementById('itemId');
+  if (isReferenceItem(it)) {
+    field.value = '';
+    previewItemId();
+    document.getElementById('itemSearch').value = it.name;
+    setItemCat('', '全部', document.getElementById('gmItemCat-all'));
+    document.getElementById('gmItemCatHint').textContent = '图鉴编号不能用于发放。已按名称重新查找，请选择相应的装备或道具。';
+    return;
+  }
+  field.value = it.id;
+  showItemPreview(it);
+  field.scrollIntoView({block:'center'});
+}
+function previewItemId() {
+  var request = ++gmPreviewRequest, id = val('itemId');
+  var preview = document.getElementById('gmItemPreview');
+  clearTimeout(gmPreviewTimer);
+  var send = document.getElementById('gmSendItem');
+  send.disabled = false;
+  preview.textContent = '';
+  if (!/^\d+$/.test(id) || +id <= 0 || +id > 2147483647) return;
+  send.disabled = true;
+  gmPreviewTimer = setTimeout(async function(){
+    try {
+      var res = await fetch('/api/items?exact=1&icons=1&limit=1&q=' + encodeURIComponent(id));
+      var data = await res.json();
+      if (request !== gmPreviewRequest) return;
+      var it = data.items && data.items[0];
+      if (it && it.id === +id) showItemPreview(it);
+      else { send.disabled = false; preview.textContent = '索引未收录，请核对物品编号。'; }
+    } catch(e) {
+      if (request === gmPreviewRequest) { send.disabled = false; preview.textContent = '暂时无法预览，请核对编号。'; }
+    }
+  },180);
+}
 async function searchItems(page){
+  var request = ++gmItemRequest;
   if (page === undefined || page === null) page = 0;
   if (page < 0) page = 0;
   gmItemPage = page;
@@ -1054,9 +1120,11 @@ async function searchItems(page){
   var box = document.getElementById('itemResults');
   box.textContent = '读取中\u2026';
   try {
-    var res = await fetch('/api/items?q=' + encodeURIComponent(q) + '&kind=' + encodeURIComponent(itemKindFilter) + '&limit=' + gmItemPageSize + '&offset=' + (gmItemPage * gmItemPageSize));
+    var res = await fetch('/api/items?icons=1&q=' + encodeURIComponent(q) + '&kind=' + encodeURIComponent(itemKindFilter) + '&limit=' + gmItemPageSize + '&offset=' + (gmItemPage * gmItemPageSize));
     var data = await res.json();
+    if (request !== gmItemRequest) return;
     if (!data.success) { box.innerHTML = '<p class="err">失败：' + esc(data.error || '未知错误') + '</p>'; return; }
+    gmItemRows = data.items || [];
     gmItemTotal = data.total || 0;
     if (!data.items || !data.items.length) {
       box.innerHTML = q
@@ -1069,17 +1137,17 @@ async function searchItems(page){
       ? '关键词“' + esc(q) + '”' + (itemKindFilter ? ' + 分类“' + esc(itemKindLabel(itemKindFilter)) + '”' : '')
       : (itemKindFilter ? '分类“' + esc(itemKindLabel(itemKindFilter)) + '”' : '全部物品');
     var countLine = '共 ' + gmItemTotal + ' 条（' + scope + '），第 ' + (gmItemPage + 1) + ' 页 / 共 ' + pageCount + ' 页，每页 ' + gmItemPageSize + ' 条：';
-    var t = '<p>' + countLine + '</p><table><tr><th>编号</th><th>名字</th><th>种类</th><th></th></tr>';
-    data.items.forEach(function(it){
-      t += '<tr><td>' + it.id + '</td><td>' + esc(it.name) + '</td><td>' + esc(itemKindLabel(it.kind)) + '</td>' +
-        '<td><button onclick="document.getElementById(\'itemId\').value=' + it.id + ';window.scrollTo(0,0);">选用</button></td></tr>';
+    var t = '<p>' + countLine + '</p><table><tr><th>图标</th><th>编号</th><th>名字</th><th>种类</th><th></th></tr>';
+    data.items.forEach(function(it,index){
+      t += '<tr><td>' + gmIcon(it) + '</td><td>' + it.id + '</td><td>' + esc(it.name) + '</td><td>' + esc(itemKindLabel(it.kind)) + '</td>' +
+        '<td><button onclick="chooseItem(' + index + ')">' + (isReferenceItem(it) ? '查对应物品' : '选用') + '</button></td></tr>';
     });
     t += '</table>';
     t += '<div class="btn-row"><button class="go secondary" onclick="gmItemPrevPage()"' + (gmItemPage <= 0 ? ' disabled' : '') + '>上一页</button>' +
       '<span>第 ' + (gmItemPage + 1) + ' 页 / 共 ' + pageCount + ' 页（共 ' + gmItemTotal + ' 条）</span>' +
       '<button class="go secondary" onclick="gmItemNextPage()"' + ((gmItemPage + 1) * gmItemPageSize >= gmItemTotal ? ' disabled' : '') + '>下一页</button></div>';
     box.innerHTML = t;
-  } catch (e) { box.textContent = '失败：' + e.message; }
+  } catch (e) { if (request === gmItemRequest) box.textContent = '失败：' + e.message; }
 }
 function gmItemPrevPage(){ if (gmItemPage > 0) searchItems(gmItemPage - 1); }
 function gmItemNextPage(){ if ((gmItemPage + 1) * gmItemPageSize < gmItemTotal) searchItems(gmItemPage + 1); }
@@ -1205,8 +1273,8 @@ async function uncompleteQuest(){
 var itemKindFilter = '';
 function itemKindLabel(k){
   if (k === 'equipment') return '装备';
-  if (k === 'creature') return '宠物';
-  if (k === 'skin') return '皮肤';
+  if (k === 'creature') return '宠物图鉴';
+  if (k === 'skin') return '皮肤图鉴';
   if (k === 'material') return '材料';
   if (k === 'consumable') return '消耗品';
   if (k === 'questitem') return '任务物品';

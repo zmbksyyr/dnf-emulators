@@ -341,8 +341,12 @@ public static partial class GiftCatalog
                         }
                         if(free<0)throw new InvalidDataException("Main inventory is full");
                         inventory.Add((free,reward.Item,equipment?1:reward.Count));
-                        if(equipment && (reward.Upgrade>0||reward.Separate>0))
-                            craftAdds[free]=new CharStore.CraftState(reward.Item,Upgrade:reward.Upgrade,Forge:reward.Separate);
+                        // The count stays one. The instance's quality seed must already
+                        // exist when the first inventory delta is projected.
+                        if(equipment && !RestrictedChoiceBox(source.ItemId) &&
+                            !JadeInventory.IsJade(reward.Item) && !JadeInventory.IsCompass(reward.Item))
+                            craftAdds[free]=new CharStore.CraftState(reward.Item,Upgrade:reward.Upgrade,
+                                Quality:DungeonRewards.NewQuality(),Forge:reward.Separate);
                     }
                 }
             }

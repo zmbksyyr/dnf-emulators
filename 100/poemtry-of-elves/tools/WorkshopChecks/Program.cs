@@ -3062,17 +3062,16 @@ using (var lkDb=new TestDatabase("inventory_lock"))
         "personal cargo swap swaps durability attribute keys");
     Console.WriteLine("PASS personal cargo internal move/swap");
 }
-// 频道切换：新连接 C2(31B) 的 MAC 字段不可用时按同 IP 一次性 handoff 票据兜底认证，避免卡在自动连接频道界面。
+// 频道切换使用已认证设备的一次性凭据，不能只靠共用出口 IP 认领账号。
 {
     var hd=new ChannelHandoff();
-    hd.Grant("acct_h","00155d532481","183.15.32.106:16472");
-    Check(!hd.TryTake("00155d532482","183.15.32.106:16473",out _),"unrelated MAC does not consume channel handoff ticket");
-    Check(hd.TryTakeByRemoteIp("183.15.32.106:17916",out var hAcc,out var hMac)&&hAcc=="acct_h"&&hMac=="00155d532481",
-        "channel handoff falls back to matching remote IP");
-    Check(!hd.TryTakeByRemoteIp("183.15.32.106:17917",out _,out _),"channel handoff ticket is single use");
-    hd.Grant("acct_h","00155d532481","183.15.32.106:16472");
-    Check(!hd.TryTakeByRemoteIp("183.15.32.107:17916",out _,out _),"channel handoff refuses mismatched remote IP");
-    Console.WriteLine("PASS channel switch handoff falls back to remote IP");
+    hd.Grant("acct_h","00155d532481","192.0.2.11:16472");
+    Check(!hd.TryTake("00155d532482","192.0.2.11:16473",out _),"unrelated MAC does not consume channel handoff ticket");
+    Check(!hd.TryTake("","192.0.2.11:16473",out _),"remote IP alone cannot consume a channel handoff");
+    Check(!hd.TryTake("00155d532482","192.0.2.12:17916",out _),"wrong device cannot claim a switch");
+    Check(hd.TryTake("00155d532481","192.0.2.12:17916",out var hAcc)&&hAcc=="acct_h","channel handoff accepts changed gateway and port");
+    Check(!hd.TryTake("00155d532481","192.0.2.11:17917",out _),"channel handoff ticket is single use");
+    Console.WriteLine("PASS channel switch device-bound single-use handoff");
 }
 
 // 普利昂追击药水：使用后下发 VariousBuff 1330=5，入场裂缝注视者(单人)逐次扣减，普利昂概率翻倍。

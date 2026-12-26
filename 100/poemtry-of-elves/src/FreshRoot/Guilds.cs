@@ -255,28 +255,39 @@ public sealed partial class CharStore
             }
             else
             {
-                var previous=_file.GuildRegistry;
-                int index=_file.Characters.IndexOf(actor);
-                string temp=_filePath+"."+Guid.NewGuid().ToString("N")+".tmp";
-                try
-                {
-                    _file.GuildRegistry=book;_file.Characters[index]=updated;
-                    using(var file=new FileStream(temp,FileMode.CreateNew,FileAccess.Write,FileShare.None))
-                    {JsonSerializer.Serialize(file,_file);file.Flush(true);}
-                    File.Move(temp,_filePath,true);
-                }
-                catch
-                {
-                    _file.GuildRegistry=previous;_file.Characters[index]=actor;
-                    if(File.Exists(temp))File.Delete(temp);
-                    throw;
-                }
+                SaveGuildFile(actor, updated, book);
             }
             return new {action,guildId=g!.Id,g.Name,gold=GetGold(updated)};
         }
     }
+    // Caller holds _gate. Persist the registry together with the matching character revision.
+    private void SaveGuildFile(CharRow actor, CharRow updated, GuildBook book)
+    {
+        var previous=_file.GuildRegistry;
+        int index=_file.Characters.IndexOf(actor);
+        if(index<0)throw new GuildOpException("角色数据已变化，请重试");
+        string temp=_filePath+"."+Guid.NewGuid().ToString("N")+".tmp";
+        try
+        {
+            _file.GuildRegistry=book;_file.Characters[index]=updated;
+            using(var file=new FileStream(temp,FileMode.CreateNew,FileAccess.Write,FileShare.None))
+            {JsonSerializer.Serialize(file,_file);file.Flush(true);}
+            File.Move(temp,_filePath,true);
+        }
+        catch
+        {
+            _file.GuildRegistry=previous;_file.Characters[index]=actor;
+            if(File.Exists(temp))File.Delete(temp);
+            throw;
+        }
+    }
+
     public GuildBook ReadGuildBook()
     {
+        if (!_startedOnPostgres)
+        {
+            lock (_gate) return JsonSerializer.Deserialize<GuildBook>(JsonSerializer.Serialize(_file.GuildRegistry))!;
+        }
         try
         {
             using var db=new NpgsqlConnection(_cfg.ConnectionString);

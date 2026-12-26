@@ -516,7 +516,7 @@ public sealed partial class GameServer
             if (skillTreeUnlocked && s.Selected != null)
             {
                 await SendAsync(stream, s, 0, 2, UserInfo637For(s, 2), "buy-cerashop64-skilltree-mode0");
-                await SendAsync(stream, s, 0, 19, Packets.SkillInfoTrees(CharStore.GetSkillTreeSnapshots(s.Selected)), "buy-cerashop64-skilltree-skills19");
+                await SendAsync(stream, s, 0, 19, Packets.SkillInfoTrees(CharStore.GetSkillTreeSnapshots(s.Selected, SkillMasterForDisplay(s))), "buy-cerashop64-skilltree-skills19");
             }
         }
         foreach(int slot in staleCoinSlots)

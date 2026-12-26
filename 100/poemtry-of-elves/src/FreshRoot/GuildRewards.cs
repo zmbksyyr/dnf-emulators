@@ -136,6 +136,11 @@ public sealed partial class CharStore
     public GuildRewardResult? AwardGuildDungeonClear(CharRow actor, uint dungeonId, long clearStamp)
     {
         if (clearStamp <= 0) return null;
+        if (!_startedOnPostgres)
+        {
+            lock (_gate)
+                if (!_file.GuildRegistry.Guilds.Any(g => g.Members.ContainsKey(actor.Id))) return null;
+        }
         var now = DateTimeOffset.UtcNow;
         var (row, result) = GuildMutate(actor, (book, own) =>
         {

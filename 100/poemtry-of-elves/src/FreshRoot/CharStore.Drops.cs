@@ -27,9 +27,43 @@ public sealed partial class CharStore
 		}
 	}
 
+	// Keep the backend selected at startup. A transient PostgreSQL failure
+	// must not silently create an independent copy of a live configuration.
+	private string DropsPath => Path.Combine(StateDir, "drops.json");
+
+	private DropControl.Snapshot? ReadFileDrops()
+	{
+		try
+		{
+			using var file = File.Open(DropsPath, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+			return JsonSerializer.Deserialize<DropControl.Snapshot>(file) ?? throw new InvalidDataException("掉落设置为空");
+		}
+		catch (FileNotFoundException) { return null; }
+	}
+
+	private bool SaveFileDrops(string body, long expectedRevision)
+	{
+		lock (_dropsGate)
+		{
+			// Other server processes sharing this directory must also check
+			// their revision under the same lock. Readers see a complete file.
+			using var guard = File.Open(DropsPath + ".lock", FileMode.OpenOrCreate, FileAccess.Write, FileShare.None);
+			if ((ReadFileDrops()?.Revision ?? 0) != expectedRevision) return false;
+			string temp = DropsPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+			try
+			{
+				File.WriteAllText(temp, body);
+				File.Move(temp, DropsPath, overwrite: true);
+				return true;
+			}
+			finally { File.Delete(temp); }
+		}
+	}
+
 	// 返回 null 表示数据库里还没有掉落设置（首次运行），调用方使用内置默认值。
 	public DropControl.Snapshot? LoadDropsSnapshot()
 	{
+		if (!_startedOnPostgres) return ReadFileDrops();
 		try
 		{
 			using NpgsqlConnection conn = new NpgsqlConnection(_cfg.ConnectionString);
@@ -57,6 +91,7 @@ public sealed partial class CharStore
 	public bool TrySaveDropsSnapshot(DropControl.Snapshot next, long expectedRevision)
 	{
 		string body = JsonSerializer.Serialize(next);
+		if (!_startedOnPostgres) return SaveFileDrops(body, expectedRevision);
 		try
 		{
 			using NpgsqlConnection conn = new NpgsqlConnection(_cfg.ConnectionString);

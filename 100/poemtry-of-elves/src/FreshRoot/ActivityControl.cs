@@ -117,9 +117,10 @@ public sealed class ActivityControl
         // 2107 is the PVF control-panel name, retained as the GM/storage key.
         // N1588 (12ACBC0) resolves 368 before updating the character selection UI.
         activeEvents=activeEvents.SelectMany(ClientEvents);
-        // Town 133 checks native event 368. Filter after expanding aliases, never on the roster.
+        // NPC 400001412 requires 368. Participation is sent separately in 1589.
+        // 2535 是云上长安频道开关，与升级活动的角色绑定无关，沿用其自身活动设置。
         if (character != null && !showLevelup)
-            activeEvents=activeEvents.Where(id=>id is not (368 or 851 or 485));
+            activeEvents=activeEvents.Where(id=>id is not (851 or 485));
         // V34 14E0910 / 14E0D30: only the Blade 11/5 route to town 132 needs this native panel.
         if(bladeTownGuide && character is {Job:11,Level:>=17 and <=100} && (CharStore.GetGrowType(character)&15)==5
            && snapshot.MasterEnabled && activeEvents.Contains((ushort)851) && activeEvents.Contains((ushort)368))

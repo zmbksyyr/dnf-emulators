@@ -29,7 +29,16 @@ void Denied(CharRow r,string label,byte[] body=null){
     var initial=r.StateJson;
     try{Open(r,body);throw new Exception("Unexpected successful opening / "+label);}
     catch(InvalidDataException){Check(r.StateJson==initial,label);}
+    catch(InvalidOperationException ex) when (ex.GetType().FullName=="FreshRoot.GiftCatalog+MissingMaterial")
+    {Check(r.StateJson==initial,label);}
 }
+var boxRequest=choice(100050885);
+boxRequest[2]=8;
+var armor=Open(Fixture(CharStore.HighestArmorBoxCloth,count:8),boxRequest);
+Check(armor.Craft.Count==8 && armor.Craft.All(x=>x.Value.Item==100050885 &&
+    x.Value.Quality is >=999999893 and <=999999992 or 999999998 &&
+    armor.Inventory.Contains((x.Key,100050885,1))),"boxed equipment carries one seed per slot");
+Check(Open(Fixture(490708151)).Craft.Count==0,"stackable rewards keep their quantity");
 Check(Open(Fixture(490022722,11,53)).Avatars.Single().ItemId==412600243,"Blade cosmetic");
 Check(Open(Fixture(490025122,2,53)).Avatars.Single().ItemId==404600042,"assault cosmetic");
 Check(Open(Fixture(490708151)).Rewards.Single().Count==5,"shop reward");
@@ -39,8 +48,14 @@ Denied(Fixture(490708144),"missing fixed selection",choice(490708147,490708148,4
 Denied(Fixture(490021841),"unlisted product",choice(490022722));
 Denied(Fixture(490708144),"duplicate selection",choice(490708145,490708146,490708146));
 Denied(Fixture(490021841),"no selection");
-Denied(Fixture(1260),"recipe materials");
-Denied(Fixture(10309366),"quest gate");
+// The PVF [need material] prices apply at exchange time. An owned box is already paid for.
+foreach(var (box,currency,price) in new[]{(1260,3312,1),(10309366,10309367,24)}){
+    var owned=Fixture(box);
+    var paid=Open(owned);
+    Check(paid.Rewards.Count>0 && !paid.Inventory.Any(x=>x.ItemId==box),"open paid box without extra currency");
+    var withCurrency=Open(Modify(owned,n=>n["inventory"].AsArray().Add(new JsonArray(121,currency,price))));
+    Check(withCurrency.Inventory.Single(x=>x.Slot==121)==(121,currency,price),"do not charge the exchange price twice");
+}
 Denied(Fixture(8219,gold:999999),"jar fee");
 Denied(Fixture(10313378),"jar class");
 Denied(Fixture(490022711),"batch",new byte[]{65,0,2,0,0,0});

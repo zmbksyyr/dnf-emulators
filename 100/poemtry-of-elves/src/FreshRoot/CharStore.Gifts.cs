@@ -76,6 +76,7 @@ public sealed partial class CharStore
     }
     private CharRow CommitCharacterState(CharRow expected,string state,int ceraCost=0,int? level=null,int happyCredit=0,int ceraCredit=0)
     {
+        state=EnsureMythOptions(state);
         var updated=expected with {StateJson=state,Level=level??expected.Level};
         if(PostgresUp)
         {
