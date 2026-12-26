@@ -56,10 +56,11 @@ impl Store {
             role.id = database::next_character_id(tx)?;
             write::insert_role(tx, self.account_id(), slot, &role)?;
             if let Some(template) = starter_weapon {
-                let original = crate::inventory::load(tx, self.asset_scope(), role.id)?;
+                let scope = self.asset_scope();
+                let original = crate::inventory::load(tx, scope, role.id)?;
                 let mut assets = original.clone();
                 assets.add_starter_weapon(template)?;
-                crate::inventory::save(tx, self.asset_scope(), role.id, original, assets)?;
+                crate::inventory::save(tx, scope, role.id, original, assets)?;
             }
             project(slot, &role, &roster_assets(tx, self.account_id())?)
         })

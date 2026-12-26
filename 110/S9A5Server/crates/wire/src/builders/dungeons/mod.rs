@@ -21,6 +21,40 @@ pub fn dungeon_start(definition: &SoloDungeon, difficulty: u8) -> Packet {
     packet
 }
 
+pub fn tournament_start(run: &Run, d: &SoloDungeon, bracket: &[u32; 15]) -> Result<[Packet; 2]> {
+    let room = &d.rooms[run.room];
+    anyhow::ensure!(room.monsters.len() == 4 && run.keys().len() == 4, "武斗大会轮数不符");
+    let mut body = d.id.to_le_bytes().to_vec();
+    body.extend([run.difficulty, 1]);
+    for round in 0..4 {
+        let count = 16 >> round;
+        body.extend([0, count as u8]);
+        for i in 0..count {
+            let template = if i == 0 { 0 } else { bracket[((i + 1) << round) - 2] };
+            body.push(0);
+            body.extend(template.to_le_bytes());
+            body.extend([0, 0]);
+        }
+    }
+    for (actor, key) in room.monsters.iter().zip(run.keys()) {
+        body.push(0);
+        body.extend(key.to_le_bytes());
+        body.extend(actor.template.to_le_bytes());
+        body.extend([d.monster_level(actor.level, run.difficulty), 0]);
+    }
+    let mut map = vec![0, 0];
+    map.extend((run.id as u32).to_le_bytes());
+    map.extend([0, 1]);
+    map.extend(room.map.to_le_bytes());
+    map.extend([0; 3]);
+    Ok([n(372, body), n(373, map)])
+}
+
+pub fn tournament_result(rounds: u8) -> Packet {
+    // 主线沿用空牌组，击杀及结算经验由战局账本统一发放。
+    n(374, [rounds, 0, 0, 0, 0, 0, 0, 0])
+}
+
 pub fn add_permission(packet: &mut Packet, dungeon: u32, maximum_difficulty: u8) {
     packet.body[0] += 1;
     packet.body.extend(dungeon.to_le_bytes());
@@ -121,14 +155,19 @@ pub fn monster_drops(
 pub fn boss_defeated(run: &Run, definition: &SoloDungeon, last_kill: Option<u16>) -> Packet {
     // 教程清场时使用实际触发通关的对象。重登回放时无首领的末房取最后一个清场目标。
     let key = definition.tutorial.and(last_kill).unwrap_or_else(|| {
-        let actors = run.current_monsters(&definition.rooms[run.room]);
+        let room = &definition.rooms[run.room];
+        let actors = run.current_monsters(room);
         let index = actors
             .iter()
-            .position(|monster| monster.boss && !monster.nonblocking)
+            .position(|monster| {
+                monster.boss && !monster.nonblocking
+                    && (monster.ai_character || Some(monster.ordinal) != room.return_gate)
+            })
             .or_else(|| {
                 actors
                     .iter()
-                    .rposition(|actor| !actor.nonblocking && actor.deferred_parent.is_none())
+                    .rposition(|actor| !actor.nonblocking && actor.deferred_parent.is_none()
+                        && (actor.ai_character || Some(actor.ordinal) != room.return_gate))
             })
             .expect("末房必须有清场目标");
         run.keys()[index]

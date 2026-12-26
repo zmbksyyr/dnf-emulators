@@ -1,0 +1,345 @@
+//! 按脚本选择入口和任务目标位置，发送正式请求。城镇位置为离线预置，不验证客户端寻路。
+use super::*;
+use crate::{session::Session, tests::login};
+use game::inventory::{AssetRepository, Container};
+use game::{Repository, quests::ProgressRepository};
+use wire::{quests, town::Location};
+
+fn command(app: &App, s: &mut Session, op: u16, id: u16, tail: &[u8]) -> Result<()> {
+    let mut body = op.to_le_bytes().to_vec();
+    body.extend(id.to_le_bytes());
+    body.extend(tail);
+    let packets = app.dispatch(s, op, &body, 100)?;
+    ensure!(
+        packets
+            .iter()
+            .any(|p| p.kind == 1 && p.id == op && p.body.first() == Some(&1)),
+        "C{op} 未确认"
+    );
+    Ok(())
+}
+
+fn battle(app: &App, s: &mut Session, id: u16, dungeon: u32) -> Result<()> {
+    let character = s.selected.context("未选角")?;
+    let quest = app
+        .resources
+        .quests
+        .native_quests
+        .get(id)
+        .context("缺少副本任务")?;
+    let (completed, active) = app.entry_quest_states(character)?;
+    let level = app.db.get(character)?.level;
+    let d = app.resources.solo_dungeons[&dungeon]
+        .iter()
+        .find(|d| d.story_quest() == Some(id.into()) && d.allows_entry(level, &completed, &active))
+        .context("缺少符合当前阶段的任务迷宫")?;
+    s.loc = Location::new(d.town, d.area, 1, 1);
+    app.dispatch(s, 15, &d.selection.to_le_bytes(), 100)
+        .context("C15")?;
+    let mut entry = [0; 25];
+    entry[..4].copy_from_slice(&d.id.to_le_bytes());
+    entry[16..20].copy_from_slice(&u32::from(id).to_le_bytes());
+    let packets = app.dispatch(s, 16, &entry, 100).context("C16")?;
+    if d.rooms[0].tournament.is_some() {
+        ensure!(packets.iter().any(|p| p.id == 372 && p.body.len() == 260));
+        ensure!(packets.iter().any(|p| p.id == 373 && p.body.len() == 15));
+    }
+    ensure!(
+        s.solo.as_ref().and_then(Run::maze) == Some(d.maze),
+        "未进入目标迷宫"
+    );
+    for i in path(d)? {
+        let room = &d.rooms[i];
+        for layer in 0..=room.battle_layers().len() + usize::from(room.return_to_original) {
+            if i != 0 || layer != 0 {
+                let mut movement = [0; 11];
+                movement[..2].copy_from_slice(&room.cell);
+                movement[10] = u8::from(layer != 0);
+                app.dispatch(s, 45, &movement, 101).context("C45")?;
+            }
+            app.dispatch(s, 37, &[], 101).context("C37")?;
+            let run = s.solo.as_ref().context("战局中断")?;
+            ensure!(run.room == i, "未到目标房间");
+            if quest.dungeon_movie.is_some()
+                && matches!(quest.objective, Objective::Battle(SoloObjective::ClearMap {map, ..}) if map == run.current_map())
+            {
+                command(app, s, 33, id, &[0; 5])?;
+            }
+            let run = s.solo.as_ref().context("战局中断")?;
+            let actors = run.current_monsters(room);
+            for (key, actor) in run.keys().to_vec().into_iter().zip(actors) {
+                if actor.nonblocking
+                    || s.solo.as_ref().is_some_and(|r| r.defeated_actor(key))
+                    || layer == 0 && !room.awaits_before_return(actor)
+                {
+                    continue;
+                }
+                let mut body = u32::from(key).to_le_bytes().to_vec();
+                if actor.cinematic_retirement {
+                    body.extend([255, 255]);
+                    body.resize(70, 0);
+                    body[68] = 7;
+                } else {
+                    body.extend(character.to_le_bytes());
+                }
+                let packets = app
+                    .dispatch(s, 39, &body, 102)
+                    .with_context(|| format!("C39 地图 {} 对象 {}", room.map, actor.template))?;
+                if room.tournament.is_some() && s.solo.as_ref().is_some_and(|r| r.cleared.is_some())
+                {
+                    ensure!(
+                        packets
+                            .iter()
+                            .any(|p| p.id == 374 && p.body.first() == Some(&4))
+                    );
+                }
+            }
+        }
+    }
+    ensure!(
+        s.solo.as_ref().is_some_and(|r| r.cleared.is_some()),
+        "未清场"
+    );
+    if quest.delivery_dungeon.is_some() {
+        command(app, s, 33, id, &[32, 0, 0, 0, 0, 0])?;
+    } else if matches!(
+        quest.objective,
+        Objective::Battle(SoloObjective::ClearMap { .. })
+    ) && quest.dungeon_movie.is_none()
+    {
+        command(app, s, 33, id, &[0; 5])?;
+    }
+    app.dispatch(s, 46, &[], 103).context("C46")?;
+    Ok(())
+}
+
+pub(super) fn play(app: &App, s: &mut Session, id: u16, answer: u8) -> Result<()> {
+    let cat = &app.resources.quests.native_quests;
+    let q = cat.get(id).context("未登记")?;
+    let character = s.selected.context("未选角")?;
+    command(app, s, 31, id, &[]).context("接取")?;
+    let role = app.db.get(character)?;
+    let state = app.character_quests(&role)?;
+    let shops = &app.resources.town_shops;
+    let visit = |npc| -> Result<Location> {
+        let npc = q.npc(npc, &state.completed);
+        let (town, area) = shops
+            .quest_npc_regions(npc, role.level, &state.completed, &state.active)
+            .next()
+            .with_context(|| format!("当前阶段无 NPC {npc}"))?;
+        let [x, y] = shops
+            .quest_npc_positions(
+                (town, area),
+                npc,
+                role.level,
+                &state.completed,
+                &state.active,
+            )
+            .next()
+            .unwrap_or([1, 1]);
+        Ok(Location::new(town, area, x.try_into()?, y.try_into()?))
+    };
+    if let Some((dungeon, _)) = app.resources.quests.story_room(q) {
+        battle(app, s, id, dungeon)?;
+    } else {
+        match &q.objective {
+            Objective::Cinematic { town, area, .. } => {
+                s.loc = Location::new(*town, *area, 1, 1);
+                command(app, s, 33, id, &[0; 5])?;
+            }
+            Objective::Meet(npc) => {
+                s.loc = if let Some((town, area, _)) = q.meeting_guide {
+                    Location::new(town, area, 1, 1)
+                } else {
+                    visit(*npc)?
+                };
+                command(app, s, 33, id, &[0, 0, 0, 0, answer])?;
+            }
+            Objective::ReachTown(range) => {
+                let data = &cat.scripts()[&id].objective;
+                s.loc = Location::new(
+                    range.town,
+                    range.area,
+                    data[2].max(0).try_into()?,
+                    data[3].max(0).try_into()?,
+                );
+                command(app, s, 33, id, &[0; 5])?;
+            }
+            Objective::Deliver(_) => {
+                s.loc = visit(q.complete_npc.context("缺少交付 NPC")?)?;
+                command(app, s, 33, id, &[32, 0, 0, 0, 0, 0])?;
+            }
+            Objective::UseItem(_) => command(app, s, 33, id, &[0; 5])?,
+            _ => anyhow::bail!("需要独立的目标输入"),
+        }
+    }
+    if s.solo.is_none()
+        && q.npc_range.is_none()
+        && q.meeting_guide.is_none()
+        && !matches!(q.objective, Objective::ReachTown(_))
+        && let Some(npc) = q.complete_npc
+    {
+        s.loc = visit(npc)?;
+    }
+    command(app, s, 34, id, &[255, 255, 1, 0, 255, 255]).context("交付")?;
+    ensure!(
+        app.db.progress(character, q.progress.id)?.claimed,
+        "未持久化"
+    );
+    if s.solo.is_some() {
+        app.dispatch(s, 72, &[1, 0, 1], 104).context("返城")?;
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "需要 S9A5_PVF_INPUT"]
+fn v50_mainline_first_segments() -> Result<()> {
+    let path = std::env::var_os("S9A5_PVF_INPUT")
+        .context("缺少 PVF")?
+        .into();
+    let mut config = Config {
+        database: ":memory:".into(),
+        pvf: Some(PvfConfig { path }),
+        ..Config::default()
+    };
+    config.features.debug_epic_level_top_up = true;
+    let mut app = App::fixture_from_config(&config)?;
+    for (slot, history, steps) in [
+        (1, &[][..], &[3145u16, 4873, 3146][..]),
+        (
+            2,
+            &[3156, 3160, 3191, 3192, 21029, 3193, 3194, 3195, 3196][..],
+            &[
+                3197, 3199, 3201, 3204, 3206, 3207, 3208, 3211, 3214, 3215, 3216,
+            ][..],
+        ),
+    ] {
+        let first = app
+            .resources
+            .quests
+            .native_quests
+            .get(steps[0])
+            .context("缺少起点")?;
+        *app.wire.characters[slot]
+            .town
+            .iter_mut()
+            .find(|p| p.id == 342)
+            .context("缺少任务历史")? = quests::completed(history)?;
+        let (mut s, _) = login(&app, 11, slot as u16);
+        let character = s.selected.unwrap();
+        s.refresh_role(app.db.change(character, |role| {
+            role.level = first.level.0;
+            role.experience = None;
+            role.stage = 0;
+            role.skills.clear();
+            Ok(role.clone())
+        })?);
+        for &id in steps {
+            play(&app, &mut s, id, 0).with_context(|| format!("主线 {id}"))?;
+            let saved = app.db.get(character)?;
+            eprintln!("交付 {id} 等级 {} 经验 {:?}", saved.level, saved.experience);
+            ensure!(app.completed_quests(character)?.contains(&u32::from(id)));
+        }
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "使用原版 PVF，连续推进一条弓箭手路线"]
+fn v50_archer_continuous_story() -> Result<()> {
+    let dir = PathBuf::from(std::env::var_os("S9A5_MAINLINE_AUDIT").context("缺少输出目录")?);
+    ensure!(dir.is_absolute());
+    fs::create_dir_all(&dir)?;
+    let mut config = Config {
+        database: ":memory:".into(),
+        pvf: Some(PvfConfig {
+            path: std::env::var_os("S9A5_PVF_INPUT")
+                .context("缺少 PVF")?
+                .into(),
+        }),
+        ..Config::default()
+    };
+    config.features.debug_epic_level_top_up = true;
+    let mut app = App::fixture_from_config(&config)?;
+    *app.wire.characters[1]
+        .town
+        .iter_mut()
+        .find(|p| p.id == 342)
+        .context("缺少任务历史")? = quests::completed(&[])?;
+    let (mut s, _) = login(&app, 11, 1);
+    let character = s.selected.unwrap();
+    s.refresh_role(app.db.change(character, |role| {
+        role.level = 1;
+        role.experience = None;
+        role.stage = 0;
+        role.skills.clear();
+        Ok(role.clone())
+    })?);
+    let cat = &app.resources.quests.native_quests;
+    let mut rows = Vec::new();
+    let mut seen = BTreeSet::new();
+    let mut previous = None;
+    loop {
+        let role = app.db.get(character)?;
+        let state = app.character_quests(&role)?;
+        let assets = app.db.assets(character)?;
+        let next = app
+            .available_quests(&role, &state, Some(&assets))?
+            .into_iter()
+            .filter(|&id| cat.get(id).is_some_and(|q| q.epic))
+            .min_by_key(|&id| (cat.get(id).unwrap().level.0, id));
+        let Some(id) = next else {
+            fs::write(dir.join("continuous.json"), serde_json::to_vec(&rows)?)?;
+            let last = previous.context("没有可接的起始主线")?;
+            ensure!(
+                !cat.successors(last)
+                    .iter()
+                    .any(|id| cat.scripts().get(id).is_some_and(|q| q.grade == "[epic]")),
+                "Q{last} 后主线中断，等级 {} 阶段 {}，候选 {:?}",
+                role.level,
+                role.stage,
+                cat.successors(last)
+            );
+            eprintln!(
+                "弓箭手连续接交 {} 条，末条 {last}，等级 {} 阶段 {}",
+                rows.len(),
+                role.level,
+                role.stage
+            );
+            break;
+        };
+        ensure!(seen.insert(id), "重复接取 {id}");
+        // 仅在内存测试库移除未穿戴的普通装备，保留材料、任务道具与消耗品。
+        let spare = |item: &game::inventory::Item| {
+            item.position.container == Container::Bag
+                && app
+                    .resources
+                    .items
+                    .get(item.template)
+                    .is_ok_and(|d| d.ordinary_shop_equipment())
+        };
+        if assets.items.iter().any(spare) {
+            app.db
+                .edit_assets(character, app.db.asset_revision(character)?, |assets, _| {
+                    assets.items.retain(|item| !spare(item));
+                    Ok(())
+                })?;
+        }
+        let result = play(&app, &mut s, id, 0);
+        rows.push(json!({"id":id,"level":role.level,"stage":role.stage,"error":result.as_ref().err().map(|e|format!("{e:#}"))}));
+        if result.is_err() || rows.len() % 50 == 0 {
+            fs::write(dir.join("continuous.json"), serde_json::to_vec(&rows)?)?;
+        }
+        result.with_context(|| {
+            format!(
+                "连续接交第 {} 条 Q{id}，等级 {} 阶段 {}",
+                rows.len(),
+                role.level,
+                role.stage
+            )
+        })?;
+        previous = Some(id);
+    }
+    Ok(())
+}

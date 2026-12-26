@@ -26,6 +26,8 @@ pub struct ItemDefinition {
     pub template: u32,
     pub name: String,
     pub max_stack: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub epic_period_days: Option<std::num::NonZeroU16>,
     #[serde(default)]
     pub equipment_slot: Option<u8>,
     #[serde(default, skip_serializing_if = "is_zero")]
@@ -487,6 +489,7 @@ impl ItemCatalog {
                 template,
                 name,
                 max_stack: 1,
+                epic_period_days: None,
                 equipment_slot: Some(0),
                 fame: source.map_or(0, |item| item.fame),
                 enhancement_fame_rarity: source.and_then(|item| item.enhancement_fame_rarity),

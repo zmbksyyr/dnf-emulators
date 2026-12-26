@@ -9,6 +9,7 @@ impl App {
         gold: i64,
         character_rewards: &[&RewardItem],
         force_trade_attach: bool,
+        now_secs: u64,
     ) -> Result<()> {
         let mut amounts = BTreeMap::<u32, u64>::new();
         for item in entry.items.iter().chain(character_rewards.iter().copied()) {
@@ -23,7 +24,11 @@ impl App {
                 definition.client_material.is_some() || definition.ordinary_shop_equipment(),
                 "职业任务奖励无法投影到主背包"
             );
-            let metadata = if force_trade_attach && definition.ordinary_shop_equipment() {
+            let metadata = if let Some(days) = definition.epic_period_days {
+                let expiry = now_secs.checked_add(u64::from(days.get()) * 86_400)
+                    .context("主线奖励剩余期限溢出")?;
+                serde_json::json!({"quest_expires_at": expiry})
+            } else if force_trade_attach && definition.ordinary_shop_equipment() {
                 serde_json::json!({"force_trade_attach":true})
             } else {
                 serde_json::Value::Null
@@ -51,12 +56,22 @@ impl App {
         completed.push(quest.into());
         active.retain(|&id| id != u32::from(quest));
         let catalog = &self.resources.catalog;
-        let target = self
-            .resources
-            .quests
-            .native_quests
-            .next_epic_level(quest, role.job, role.grow, stage, &completed, &active)
-            .and_then(|level| catalog.experience.get(usize::from(level.checked_sub(1)?)));
+        let quests = &self.resources.quests.native_quests;
+        let mut parents = vec![quest];
+        if let Some(definition) = quests.get(quest) {
+            for linked in definition.cascade_for(role.grow, role.stage) {
+                if !completed.contains(&u32::from(linked)) {
+                    parents.push(linked);
+                    completed.push(linked.into());
+                    active.retain(|&id| id != u32::from(linked));
+                }
+            }
+        }
+        let target = parents.into_iter().filter_map(|parent| {
+            quests.next_epic_level_with_answers(parent, role.job, role.grow, stage, &completed, &active, |id| {
+                progress::question_answer(states, id)
+            })
+        }).min().and_then(|level| catalog.experience.get(usize::from(level.checked_sub(1)?)));
         match target {
             Some(&minimum) => Ok(minimum.saturating_sub(role.cumulative_experience(catalog)?)),
             None => Ok(0),

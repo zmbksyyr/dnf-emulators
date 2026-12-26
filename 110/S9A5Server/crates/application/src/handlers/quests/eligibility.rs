@@ -14,13 +14,14 @@ impl App {
         quest: &Quest,
         role: &game::Role,
         completed: &[u32],
+        states: &BTreeMap<u32, Progress>,
     ) -> bool {
         let (min, max) = quest.level;
         let level = role.level;
         level >= min
             && u32::from(level) <= max
             && quest.matches_character(role.job, role.grow, role.stage)
-            && quest.prerequisites_met(completed)
+            && quest.prerequisites_with_answers(completed, |id| progress::question_answer(states, id))
             && quest
                 .progress
                 .client_quest
@@ -46,7 +47,20 @@ impl App {
         let entry = &definition.progress;
         let progress = states.get(&entry.id).context("任务进度缺失")?;
         let dungeon_claim = session.scene == Scene::Solo && op == 34;
-        if session.scene == Scene::Solo && !dungeon_claim {
+        let dungeon_delivery = matches!(op, 33 | 34) && definition.delivery_dungeon.is_some();
+        if dungeon_delivery {
+            let trigger = (op == 33).then(|| quests::delivery_trigger(body)).transpose()?;
+            if !matches!(trigger, Some(quests::DeliveryTrigger::Inventory | quests::DeliveryTrigger::Reset)) {
+                let run = session.solo.as_ref().context("任务需在副本内交付")?;
+                ensure!(
+                    session.scene == Scene::Solo && run.loaded && !run.dead
+                        && Some(run.dungeon_id()) == definition.delivery_dungeon
+                        && definition.delivery_maps.contains(&run.current_map())
+                        && self.frozen_solo_route(run).is_some_and(|route| route.story_quest() == Some(quest.into())),
+                    "不在任务绑定的迷宫或交付 NPC 房间"
+                );
+            }
+        } else if session.scene == Scene::Solo && !dungeon_claim {
             let run = session.solo.as_ref().context("缺少接续剧情的战局")?;
             let previous = self
                 .resources
@@ -72,14 +86,16 @@ impl App {
                 "先结算并领取当前剧情任务"
             );
         }
-        if dungeon_claim {
+        if dungeon_claim && !dungeon_delivery {
             let run = session.solo.as_ref().context("缺少剧情领奖战局")?;
             ensure!(
                 self.cleared_story_room(run, definition),
                 "当前战局不满足剧情领奖条件"
             );
             ensure!(
-                progress.accepted && progress.completed >= entry.target,
+                // 收集任务的数量来自背包，交付事务内核验并扣除。
+                progress.accepted && (matches!(definition.objective, Objective::Collect { .. })
+                    || progress.completed >= entry.target),
                 "清图任务目标尚未完成"
             );
         }
@@ -88,8 +104,32 @@ impl App {
         let npc = match op {
             // The native quest book can submit C31 from any town area.
             31 => None,
+            33 | 34 if dungeon_delivery => None,
+            33 | 34 if definition.meeting_guide.is_some() => {
+                let (town, area, guide) = definition.meeting_guide.context("缺少通讯引导")?;
+                ensure!(session.town_region() == Some((town, area)), "不在任务通讯区域");
+                Some(guide)
+            }
             33 => match definition.objective {
-                Objective::Meet(target) => Some(target),
+                Objective::Meet(target) => {
+                    if let Some([width, height]) = definition.npc_range {
+                        let point = session.town_position().context("缺少任务位置")?;
+                        let mut positions = self.resources.town_shops.quest_npc_positions(
+                            (point.town, point.area),
+                            definition.npc(target, &completed),
+                            level,
+                            &completed,
+                            &active,
+                        );
+                        ensure!(
+                            quests::is_range_confirmation(body) && positions.any(|[x, y]| {
+                                i32::from(point.x).abs_diff(x) <= width && i32::from(point.y).abs_diff(y) <= height
+                            }),
+                            "尚未进入任务 NPC 的指定范围"
+                        );
+                    }
+                    Some(target)
+                }
                 Objective::Cinematic {
                     town, area, npc, ..
                 } => {
@@ -104,6 +144,7 @@ impl App {
                     == quests::DeliveryTrigger::Meet)
                     .then_some(definition.complete_npc)
                     .flatten(),
+                Objective::UseItem(_) => None,
                 Objective::Battle(_) | Objective::Collect { .. } => definition.complete_npc,
                 Objective::ReachTown(ref range) => {
                     ensure!(
@@ -121,7 +162,9 @@ impl App {
                 }
             },
             34 if !dungeon_claim => {
-                if let Objective::ReachTown(ref range) = definition.objective {
+                if let Objective::Meet(target) = definition.objective && definition.npc_range.is_some() {
+                    Some(target)
+                } else if let Objective::ReachTown(ref range) = definition.objective {
                     let location = (range.town, range.area);
                     ensure!(
                         session.town_region() == Some(location)
@@ -145,7 +188,7 @@ impl App {
         let claimed = op == 34 && progress.claimed;
         if !claimed {
             ensure!(
-                self.native_quest_available(definition, role, &completed),
+                self.native_quest_available(definition, role, &completed, states),
                 "角色当前不满足任务条件"
             );
         }

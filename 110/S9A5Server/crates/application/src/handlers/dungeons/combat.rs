@@ -84,10 +84,12 @@ impl App {
                 let drops = defeat.as_ref().map_or(&[][..], |defeat| &defeat.drops);
                 let mut packets = vec![a(39, [1]), monster_drops(id, key, drops, items)?];
                 if let Some(defeat) = defeat {
-                    progress.killed = grants_drops.then_some((key, defeat.template));
                     if grants_drops {
+                        progress.killed = Some((key, defeat.template));
                         progress.experience = defeat.experience;
                         progress.boss = defeat.boss;
+                    } else {
+                        progress.retired_actor = Some(defeat.template);
                     }
                     progress.cleared = defeat.cleared;
                     progress.cleared_map = defeat.cleared_map;

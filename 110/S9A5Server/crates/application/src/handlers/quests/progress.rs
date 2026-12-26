@@ -1,5 +1,11 @@
 use super::*;
 
+// 问答沿用进度事务，0 为未作答，正值为选项索引加一。交付后仍保留原选择。
+pub(super) fn question_answer(states: &BTreeMap<u32, Progress>, id: u16) -> Option<u8> {
+    let progress = states.get(&resources::quests::quest_progress_id(id))?;
+    u8::try_from(progress.completed.checked_sub(1)?).ok()
+}
+
 pub(crate) struct QuestState {
     pub(crate) completed: Vec<u32>,
     pub(crate) active: Vec<u32>,
@@ -97,17 +103,17 @@ impl App {
         } = quests;
         let mut available = Vec::new();
         for (&id, progress) in states {
+            if progress.claimed || progress.accepted {
+                continue;
+            }
             let entry = self.client_quest_entry(id)?;
             let Some(quest) = entry.client_quest else {
                 continue;
             };
-            if progress.claimed || progress.accepted {
-                continue;
-            }
             let eligible = match self.resources.quests.native_quests.get(quest) {
                 Some(quest) => {
                     fame >= quest.minimum_fame
-                        && self.native_quest_available(quest, role, completed)
+                        && self.native_quest_available(quest, role, completed, states)
                         && !quest.conflicts_with_active(active)
                 }
                 None => entry
@@ -144,7 +150,10 @@ impl App {
     ) -> Result<QuestState> {
         let (completed, active) = self.quest_lists(role, &states)?;
         for id in self.resources.quests.history_only.keys() {
-            states.remove(id);
+            // 已交付问题的选项仍是后继凭据，历史行本身不进入可接和进行中列表。
+            if !states.get(id).is_some_and(|p| p.claimed) {
+                states.remove(id);
+            }
         }
         Ok(QuestState {
             completed,

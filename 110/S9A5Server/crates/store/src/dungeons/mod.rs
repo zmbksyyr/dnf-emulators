@@ -93,11 +93,12 @@ impl Store {
         project: impl FnOnce(u32) -> Result<T>,
     ) -> Result<T> {
         self.write(|tx| {
-            let wallet = inventory::load(tx, self.asset_scope(), character)?;
+            let scope = self.asset_scope();
+            let wallet = inventory::load(tx, scope, character)?;
             let mut remaining = wallet.clone();
             before.charge_revival(next, &mut remaining)?;
             replace_run(tx, self.account_id(), character, Some(before), Some(next))?;
-            let saved = inventory::save(tx, self.asset_scope(), character, wallet, remaining)?;
+            let saved = inventory::save(tx, scope, character, wallet, remaining)?;
             project(saved.revival_coins)
         })
     }
@@ -171,13 +172,14 @@ impl Store {
                     .iter()
                     .any(|(&id, state)| state.accepted && !state.claimed && is_collection(id));
                 if active_collection {
-                    let before = inventory::load(tx, self.asset_scope(), character)?;
+                    let scope = self.asset_scope();
+                    let before = inventory::load(tx, scope, character)?;
                     let mut candidate = before.clone();
                     grant(next, &states, &mut candidate)?;
                     let changed = candidate != before;
                     let saved = inventory::save(
                         tx,
-                        self.asset_scope(),
+                        scope,
                         character,
                         before.clone(),
                         candidate,
@@ -218,12 +220,13 @@ impl Store {
         grant: impl FnOnce(&Assets, &mut Assets, &Role) -> Result<T>,
     ) -> Result<T> {
         self.write(|tx| {
-            let before = inventory::load(tx, self.asset_scope(), character)?;
+            let scope = self.asset_scope();
+            let before = inventory::load(tx, scope, character)?;
             let role = characters::load_role(tx, self.account_id(), character)?;
             persistence::record_pickup(tx, character, run.id, ground_key)?;
             let mut after = before.clone();
             let output = grant(&before, &mut after, &role)?;
-            inventory::save(tx, self.asset_scope(), character, before, after)?;
+            inventory::save(tx, scope, character, before, after)?;
             replace_run(tx, self.account_id(), character, Some(run), Some(next))?;
             Ok(output)
         })

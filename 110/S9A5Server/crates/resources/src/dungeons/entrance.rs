@@ -71,7 +71,37 @@ impl Rules {
             .context("副本未登记到该入口的选图列表")
     }
 
-    pub fn restrict_maze(&mut self, connection: &[Token], story_quests: &[Token]) -> Result<()> {
+    pub fn bind_maze(
+        &mut self,
+        archive: &mut Archive,
+        dungeon: u32,
+        connection: &[Token],
+        story_quests: &[Token],
+    ) -> Result<()> {
+        // 部分 DGN 的汇总任务表缺项。仅当选图无额外条件，并且迷宫与主线 QST 双向指向时补认。
+        if self.active_quests.is_empty()
+            && self.dungeon_quests.is_empty()
+            && let [kind, id, end] = connection
+            && number(kind) == Some(0)
+            && number(end) == Some(-1)
+            && let Some(quest) = number(id).filter(|&q| q > 0)
+            && !story_quests.iter().any(|v| number(v) == Some(quest))
+            && let Some(path) = archive.shared_list("list/quest.lst")?.get(&quest)
+        {
+            let tokens = archive.read_tokens(&resource_path("quest", path))?;
+            let epic = sections(&tokens).any(|(tag, row)| {
+                tag == "[grade]" && matches!(row, [grade] if is_word(grade, "[epic]"))
+            });
+            if epic && sections(&tokens).any(|(tag, row)| {
+                tag == "[dungeon info]" && matches!(row, [target, _] if number(target) == Some(dungeon as i32))
+            }) {
+                return self.restrict_maze(connection, std::slice::from_ref(id));
+            }
+        }
+        self.restrict_maze(connection, story_quests)
+    }
+
+    fn restrict_maze(&mut self, connection: &[Token], story_quests: &[Token]) -> Result<()> {
         if connection.is_empty() {
             return Ok(());
         }
@@ -375,16 +405,22 @@ pub(super) fn discover(
         let mut mazes = sections.split(|(tag, _)| *tag == "[maze info]");
         let header = mazes.next().unwrap_or_default();
         let quest_list = header.iter().find(|(tag, _)| *tag == "[quest list]").map_or(&[][..], |(_, row)| *row);
-        if header.iter().any(|(tag, row)| *tag == "[tutorial dungeon]"
-            || *tag == "[dungeon type]"
-                && !matches!(*row, [kind] if matches!(kind.text.as_deref(), Some("normal" | "[normal]" | "outrage of storm"))))
-        {
-            return Ok(());
+        let mut story_only = false;
+        for (tag, row) in header {
+            match *tag {
+                "[tutorial dungeon]" => return Ok(()),
+                "[dungeon type]" => match *row {
+                    [kind] if matches!(kind.text.as_deref(), Some("normal" | "[normal]" | "outrage of storm")) => (),
+                    [kind] if matches!(kind.text.as_deref(), Some("dungeon" | "Mt range of exile quest")) => story_only = true,
+                    _ => return Ok(()),
+                },
+                _ => (),
+            }
         }
         for (maze, rows) in mazes.enumerate() {
             let Ok(maze) = u8::try_from(maze) else { break };
             let connection = rows.iter().find(|(tag, _)| *tag == "[quest connection]").map_or(&[][..], |(_, row)| *row);
-            if maze != 0 && connection.is_empty() {
+            if (maze != 0 || story_only) && connection.is_empty() {
                 continue;
             }
             for (id, town, area, rules) in &by_path[path] {
@@ -394,7 +430,7 @@ pub(super) fn discover(
                     continue;
                 }
                 let mut rules = rules.clone();
-                match rules.restrict_maze(connection, quest_list) {
+                match rules.bind_maze(archive, *id, connection, quest_list) {
                     Ok(()) => visit(archive, PvfDungeon {
                         id: *id, town: *town, area: *area, selection: 0, maze,
                         drops: BTreeMap::new(), clear_experience: None,
@@ -489,6 +525,34 @@ mod tests {
             kind: 3,
             ..word(text)
         }
+    }
+
+    #[test]
+    fn ordinary_gate_honors_quest_and_level_with_acceleration_metadata() {
+        let rules = Rules::from_town(&[
+            tag_token("[permission]"),
+            tag_token("[need level]"), num(100),
+            tag_token("[need quest or]"), num(20), num(21),
+            tag_token("[/need quest or]"),
+            tag_token("[level acc enter force level]"), num(105), num(110),
+            tag_token("[/permission]"),
+        ], 1).unwrap();
+        assert_eq!(rules.minimum_level, 100);
+        assert!(rules.allows(&[21], &[]));
+        assert!(!rules.allows(&[], &[21]));
+    }
+
+    #[test]
+    #[ignore = "需要 S9A5_PVF_INPUT"]
+    fn v50_missing_dgn_summary_needs_matching_epic_dungeon() {
+        let source = std::path::PathBuf::from(std::env::var_os("S9A5_PVF_INPUT").unwrap());
+        let mut archive = Archive::open(&source).unwrap();
+        let connection = [num(0), num(3244), num(-1)];
+        let mut rules = Rules::default();
+        assert!(rules.bind_maze(&mut archive, 36, &connection, &[]).is_err());
+        rules.bind_maze(&mut archive, 35, &connection, &[]).unwrap();
+        assert!(rules.allows(&[], &[3244]));
+        assert!(!rules.allows(&[3244], &[]));
     }
 
     #[test]

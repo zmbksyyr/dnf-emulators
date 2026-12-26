@@ -207,6 +207,10 @@ pub struct QuestTransaction<'a> {
 }
 
 impl QuestTransaction<'_> {
+    pub fn now_secs(&self) -> u64 {
+        self.scope.now_secs
+    }
+
     pub fn role(&self) -> Result<game::Role> {
         characters::load_role(self.tx, self.scope.account, self.character)
     }

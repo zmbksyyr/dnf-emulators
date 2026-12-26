@@ -171,6 +171,7 @@ impl App {
             profile.cache_result("equipment", cache.status("equipment"));
             profile.resources("equipment", Some(archive));
             profile.begin("quests_shops");
+            items.prepare_epic_items(archive).context("读取 PVF 主线道具")?;
             (
                 account_warehouse::Catalog::load(archive).context("读取 PVF 账号金库档位")?,
                 resources::shops::Catalog::load(archive).context("读取 PVF 城镇商店")?,

@@ -23,6 +23,7 @@ use wire::{
 pub struct BattleProgress {
     pub boss: bool,
     pub killed: Option<(u16, u32)>,
+    pub retired_actor: Option<u32>,
     pub experience: u32,
     pub cleared: bool,
     pub cleared_map: Option<u32>,
@@ -187,7 +188,7 @@ impl App {
                 return Ok(());
             }
             let advances = next.solo.as_ref().map_or_else(Vec::new, |run| {
-                self.solo_quest_advances(run.dungeon_id(), &battle_progress)
+                self.solo_quest_advances(run, &battle_progress)
             });
             let collections = next
                 .solo

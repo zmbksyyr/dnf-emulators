@@ -59,6 +59,16 @@ pub fn cinematic_claim(quest: u16) -> Packet {
     a(34, [1, lo, hi, 65, 0, 0, 0, 0, 0, 0])
 }
 
+pub fn use_item_claim(quest: u16) -> Packet {
+    let [lo, hi] = quest.to_le_bytes();
+    a(34, [1, lo, hi, 5, 0, 0, 0, 0, 0, 0])
+}
+
+pub fn question_claim(quest: u16) -> Packet {
+    let [lo, hi] = quest.to_le_bytes();
+    a(34, [1, lo, hi, 42, 0, 0, 0, 0, 0, 0])
+}
+
 pub fn hunt_claim(quest: u16, enemy: bool) -> Packet {
     let [lo, hi] = quest.to_le_bytes();
     let condition = if enemy { 6 } else { 2 };

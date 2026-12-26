@@ -22,10 +22,34 @@ fn story_dungeon(
     quest: &Quest,
     dungeons: &BTreeMap<u32, Vec<resources::dungeons::SoloDungeon>>,
 ) -> Option<(u32, u32)> {
+    let id = u32::from(quest.progress.client_quest?);
+    let finish = match &quest.objective {
+        Objective::Battle(SoloObjective::Clear { dungeon }) if quest.epic => Some(*dungeon),
+        Objective::Collect { sources, .. } if quest.epic => sources.iter().map(|s| s.dungeon)
+            .find(|d| dungeons.get(d).is_some_and(|routes| routes.iter().any(|r| r.story_quest() == Some(id)))),
+        _ => quest.delivery_dungeon,
+    };
+    if let Some(dungeon) = finish {
+        let route = dungeons.get(&dungeon)?.iter().find(|route| route.story_quest() == Some(id))?;
+        return Some((dungeon, route.rooms.last()?.final_map()));
+    }
+    if quest.epic
+        && let Objective::Battle(SoloObjective::Kill { dungeon, monster }) = quest.objective
+    {
+        // 目标可能在中间房。击杀进度仍由死亡回执驱动，副本内交付绑定该任务迷宫的终房。
+        let route = dungeons.get(&dungeon)?.iter().find(|route| {
+            route.story_quest() == Some(id)
+                && route.rooms.iter().any(|room| {
+                    room.monsters.iter()
+                        .chain(room.battle_layers().iter().flat_map(|layer| &layer.monsters))
+                        .any(|actor| !actor.ai_character && !actor.nonblocking && actor.template == monster)
+                })
+        })?;
+        return Some((dungeon, route.rooms.last()?.final_map()));
+    }
     let Objective::Battle(SoloObjective::ClearMap { dungeon, map }) = quest.objective else {
         return None;
     };
-    let id = u32::from(quest.progress.client_quest?);
     (quest.epic
         && dungeons.get(&dungeon)?.iter().any(|route| {
             route.story_quest() == Some(id)
@@ -75,34 +99,19 @@ impl QuestIndex {
             .definitions()
             .filter_map(|(&id, quest)| story_dungeon(quest, solo_dungeons).map(|room| (id, room)))
             .collect();
-        let battle_speakers: std::collections::BTreeSet<_> = native_story_rooms
-            .keys()
-            .flat_map(|&parent| {
-                native_quests
-                    .successors(parent)
-                    .iter()
-                    .map(move |&next| (parent, next))
-            })
-            .filter_map(|(parent, id)| {
-                let previous = native_quests.get(parent)?;
-                let next = native_quests.get(id)?;
-                (native_story_rooms.contains_key(&id)
-                    && previous.complete_npc == Some(next.accept_npc)
-                    && next.requires_quest(parent))
-                .then_some(id)
-            })
-            .collect();
         native_quests.retain(|id, quest| {
-            let range = matches!(quest.objective, resources::quests::Objective::ReachTown(_));
-            let room_speaker =
-                native_story_rooms.contains_key(id) && quest.complete_npc == Some(quest.accept_npc);
-            (room_speaker
-                || battle_speakers.contains(id)
+            let range = quest.npc_range.is_some() || matches!(quest.objective, Objective::ReachTown(_));
+            // 主线可在任务书接取，接取人可能只在演出中出现。目标及交付人仍按实际场景判定。
+            (quest.epic || native_story_rooms.contains_key(id)
                 || town_shops.places_npc(quest.accept_npc))
                 && match quest.objective {
-                    resources::quests::Objective::Meet(target) => town_shops.places_npc(target),
+                    Objective::Meet(target) => quest.meeting_guide.map_or_else(
+                        || town_shops.places_npc(target),
+                        |(town, area, npc)| town_shops.places_npc_in((town, area), npc)),
                     Objective::Cinematic { town, area, npc, .. } => town_shops.places_npc_in((town, area), npc),
-                    Objective::Deliver(_) => quest.complete_npc.is_some(),
+                    Objective::Deliver(_) => quest.complete_npc.is_some()
+                        && (quest.delivery_dungeon.is_none() || native_story_rooms.contains_key(id)),
+                    Objective::UseItem(_) => true,
                     resources::quests::Objective::ReachTown(ref range) => {
                         town_shops.has_region((range.town, range.area))
                     }
@@ -135,6 +144,7 @@ impl QuestIndex {
                     }
                 }
                 && (range
+                    || quest.meeting_guide.is_some()
                     || native_story_rooms.contains_key(id)
                     || quest
                         .complete_npc
@@ -180,6 +190,7 @@ impl QuestIndex {
         for entry in milestones.definitions().chain(
             native_quests
                 .definitions()
+                .filter(|(_, quest)| quest.dungeon_movie.is_none())
                 .map(|(_, quest)| &quest.progress),
         ) {
             if let Some(objective) = entry.solo {
@@ -201,13 +212,16 @@ impl QuestIndex {
             .collect();
         // 本次未载入前置任务的副本时，原先交付过的记录仍可作为后续任务的凭据。
         let mut history_only = BTreeMap::new();
-        for (&id, _) in native_quests.definitions() {
+        for (&id, quest) in native_quests.definitions() {
             let script = &native_quests.scripts()[&id];
-            for &previous in script
+            for previous in script
                 .prerequisites
                 .iter()
                 .flatten()
                 .chain(&script.collisions)
+                .copied()
+                .chain(script.required_answers.iter().map(|&(id, _)| i32::from(id)))
+                .chain(quest.cascade_ids().map(i32::from))
             {
                 if let Ok(previous) = u16::try_from(previous)
                     && native_quests.scripts().contains_key(&previous)

@@ -99,6 +99,10 @@ impl Store {
         crate::inventory::AssetScope {
             account: self.account,
             shared_materials: self.database.shared_materials,
+            now_secs: std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("系统时钟早于 Unix 纪元")
+                .as_secs(),
         }
     }
 

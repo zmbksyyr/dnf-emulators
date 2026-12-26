@@ -126,8 +126,14 @@ impl App {
             .clone()
             .filter(|route| route.story_quest().is_some());
         if let Some(route) = story.next() {
+            // PVF 可能把同一任务、同一入口的同一条路线重复登记到不同迷宫号。
+            // 新局选第一条。续局已在上方按原迷宫号匹配，不合并存档。
             ensure!(
-                story.next().is_none(),
+                story.all(|other| {
+                    let mut normalized = other.clone();
+                    normalized.maze = route.maze;
+                    &normalized == route
+                }),
                 "当前任务对应多个迷宫，请在客户端选择具体任务"
             );
             return Ok(route);
@@ -237,11 +243,13 @@ impl App {
         } else {
             Run::start(Session::serial(), now, definition, request.difficulty)?
         };
-        let packets = vec![
-            a(16, [1]),
-            solo::dungeon_start(definition, run.difficulty),
-            solo::map_packet(&run, definition, &self.resources.items)?,
-        ];
+        let mut packets = vec![a(16, [1])];
+        if let Some(bracket) = &definition.rooms[run.room].tournament {
+            packets.extend(solo::tournament_start(&run, definition, bracket)?);
+        } else {
+            packets.push(solo::dungeon_start(definition, run.difficulty));
+            packets.push(solo::map_packet(&run, definition, &self.resources.items)?);
+        }
         next.solo = Some(run);
         next.scene = Scene::Solo;
         next.solo_choices.clear();

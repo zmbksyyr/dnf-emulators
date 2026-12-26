@@ -5,6 +5,73 @@ use resources::quests::{Objective, quest_progress_id};
 use wire::quests;
 
 #[test]
+#[ignore = "需要 S9A5_PVF_INPUT"]
+fn v50_hunt_6210_retirement_counts_only_the_quest_target_without_rewards() -> Result<()> {
+    use resources::quests::milestones::SoloObjective;
+
+    let path = std::env::var_os("S9A5_PVF_INPUT")
+        .context("缺少 PVF")?
+        .into();
+    let app = App::fixture_from_config(&Config {
+        database: ":memory:".into(),
+        pvf: Some(crate::PvfConfig { path }),
+        ..Config::default()
+    })?;
+    let quest = app
+        .resources
+        .quests
+        .native_quests
+        .get(6210)
+        .context("缺少 6210")?;
+    let Objective::Battle(SoloObjective::Kill { dungeon, monster }) = quest.objective else {
+        anyhow::bail!("6210 不是指定击杀目标");
+    };
+    let mut route = app.resources.solo_dungeons[&dungeon]
+        .iter()
+        .find(|route| route.story_quest() == Some(6210))
+        .context("缺少 6210 迷宫")?
+        .clone();
+    // 单独加载原始终房，观察 C39 本身，避免混入此前房间的普通击杀奖励。
+    route.rooms = vec![route.rooms.last().unwrap().clone()];
+    let (mut session, _) = login(&app, 11, 1);
+    let mut run = Run::new(1, 1, &route);
+    assert!(run.confirm_loaded());
+    let ordinal = route.rooms[0]
+        .monsters
+        .iter()
+        .position(|m| m.template == monster && m.cinematic_retirement)
+        .context("缺少剧情撤场目标")?;
+    let key = run.keys()[ordinal];
+    let unrelated = BattleProgress {
+        retired_actor: Some(monster + 1),
+        ..Default::default()
+    };
+    assert!(app.solo_quest_advances(&run, &unrelated).is_empty());
+    session.solo = Some(run);
+    session.scene = Scene::Solo;
+    let mut receipt = [0u8; 70];
+    receipt[..4].copy_from_slice(&u32::from(key).to_le_bytes());
+    receipt[4..6].copy_from_slice(&u16::MAX.to_le_bytes());
+    receipt[68] = 7;
+    let mut progress = BattleProgress::default();
+    let packets = app
+        .solo_combat(&mut session, 39, &receipt, &route, 2, &mut progress)?
+        .unwrap();
+    let drops = packets
+        .iter()
+        .find(|p| p.kind == 0 && p.id == 38)
+        .context("缺少掉落通知")?;
+    assert_eq!(wire::u16at(&drops.body, 2)?, 0);
+    assert_eq!(progress.experience, 0);
+    assert_eq!(progress.killed, None);
+    assert_eq!(progress.retired_actor, Some(monster));
+    let task = (quest.progress.id, quest.progress.target, true);
+    let advances = app.solo_quest_advances(session.solo.as_ref().unwrap(), &progress);
+    assert_eq!(advances.iter().filter(|&&entry| entry == task).count(), 1);
+    Ok(())
+}
+
+#[test]
 #[ignore = "需要 S9A5_PVF_ACCEPTANCE_CONFIG 指定本地原始 PVF"]
 fn v50_quest_chain_on_growth_and_delivery() -> Result<()> {
     let path = std::env::var_os("S9A5_PVF_ACCEPTANCE_CONFIG").unwrap();
