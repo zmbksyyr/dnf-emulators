@@ -113,7 +113,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build.ps1
 ## 七、许可与参与
 
 - 许可证：**GNU Affero General Public License v3.0（AGPL-3.0）**，全文见 `LICENSE`。
-- 欢迎修 bug、补模块、补文档：怎么交、认领规矩见 `CONTRIBUTING.md`；`docs/修复记录.md` 记录了各阶段修过什么、为什么。
+- 欢迎修 bug、补模块、补文档：怎么交、认领规矩见 `CONTRIBUTING.md`（在 GitHub 上 `Issues → New issue` 可用「认领模块」模板按编号认领）；`docs/修复记录.md` 记录了各阶段修过什么、为什么。
 - 免责：仅供学习研究；请勿用于商业运营或侵犯他人权益。客户端、PVF 及其中素材版权归原权利人所有，本仓库不包含它们。
 
 ## 八、致谢与参考
