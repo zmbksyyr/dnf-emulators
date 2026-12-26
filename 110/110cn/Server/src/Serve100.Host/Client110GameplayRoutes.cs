@@ -159,6 +159,11 @@ internal static class Client110GameplayRoutes
                 cargoTransportCatalog110 is null ? null : ids => cargoTransportCatalog110.Prepare(ids)),
             "Client110CargoTransport");
         builder.Wrap(RouteTableBuilder.GameKey(Client110CargoTransportPackets.Opcode), LocalSessionProjectionGate.Serialize);
+        if (services.GetService<ILocalEpicPieceCatalog>() is not null)
+        {
+            builder.AddRangeUnique(Client110EpicBookCraftModule.Routes(), "Client110EpicBookCraft");
+            builder.Wrap(RouteTableBuilder.GameKey(Client110EpicBookCraftPackets.Opcode), LocalSessionProjectionGate.Serialize);
+        }
         if (services.GetService<LocalClient110WorkshopCatalog>() is { } workshop110)
         {
             builder.AddRangeUnique(Client110RecipeEnchantModule.Routes(workshop110), "Client110RecipeEnchant");

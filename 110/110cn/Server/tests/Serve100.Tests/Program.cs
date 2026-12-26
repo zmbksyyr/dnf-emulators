@@ -33,6 +33,7 @@ internal static class Program
                 configuration=configuration.Where(x=>x.Item1=="Effective configuration shares server local environment priority and runtime path checks");
             }
             var tests=Group(nameof(Client110TransportTests),Client110TransportTests.Cases())
+                .Concat(Group(nameof(EpicBookCraftTests),EpicBookCraftTests.Cases()))
                 .Concat(Group(nameof(Client110CreatureQuestTests),Client110CreatureQuestTests.Cases()))
                 .Concat(Group(nameof(Client110FixedAwakeningTests),Client110FixedAwakeningTests.Cases()))
                 .Concat(Group("EricaTown",LocalTownResourceTests.EricaCases()))

@@ -168,6 +168,7 @@ public sealed record LocalCommerceOutcome(LocalCommerceStatus Result,LocalAccoun
     // 开包实际抽到的完整奖励列表。回包必须用它，不能从背包差异反推：
     // 帐号共同库存/共享材料的合并行不在 Location==0，反推会漏项，导致回包空或数量不符。
     public ImmutableArray<LocalGiftBoxReward> GiftRewards { get; init; }=[];
+    public ImmutableDictionary<uint,int> EpicPieceGrants {get;init;}=ImmutableDictionary<uint,int>.Empty;
     public uint GiftCoins { get; init; }
     public uint GiftGold { get; init; }
     internal Client110RepurchaseLedger? Repurchase {get;init;}
@@ -180,7 +181,7 @@ public sealed record LocalCommerceOutcome(LocalCommerceStatus Result,LocalAccoun
 public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerceCatalog catalog,ILocalItemTemplates templates,ICommandExecutor inner,
     ILocalCashAvatarCatalog? avatars=null,Func<DateTimeOffset>? clock=null,
     ILocalOculusCatalog? oculus=null,TimeProvider? timeProvider=null,ILocalSkillCatalog? skills=null,ILocalMidsummer2021Catalog? midsummer=null,
-    ILocalClient110GrowthCatalog? growth110=null,ILocalExpertJobCatalog? salvageExpert=null) : ICommandExecutor
+    ILocalClient110GrowthCatalog? growth110=null,ILocalExpertJobCatalog? salvageExpert=null,ILocalEpicPieceCatalog? epicPieces=null) : ICommandExecutor
 {
     private readonly TimeProvider _time=timeProvider??TimeProvider.System;
     private static string GoldDebitReceiptKey(string deliveryKey) => $"gold-debit:{deliveryKey}";
@@ -447,6 +448,7 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
             ImmutableArray<LocalAssetDebit> giftDebits=[];
             LocalContractGrantProof? contractGrant=null;
             LocalEpicBookSelection? epicBookSelection=null;
+            LocalEpicBookMutationProof? epicBookMutation=null;
             uint consumedTicketId=0;ushort chargedFatigue=0;
             LocalItemTemplate Template(uint id)=>templates.Get(id)??throw new InvalidDataException("Ordinary item template is unavailable or needs a special detail owner");
             LocalAssetGrant Grant(uint id,uint count)
@@ -793,6 +795,7 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                         || dis.Slots.Length>56 || dis.Slots.Distinct().Count()!=dis.Slots.Length)
                         throw new InvalidDataException("Unsupported NPC disassembly list/tool/source");
                     var consumes=ImmutableArray.CreateBuilder<LocalAssetDebit>();var rewards=new Dictionary<uint,uint>();
+                    var pieceCredits=ImmutableArray.CreateBuilder<LocalEpicDisassemblyCredit>();
                     if(petArtifacts)
                     {
                         var special=character.Gameplay.SpecialAssets;
@@ -845,6 +848,13 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                         if(products.ContainsKey(LocalMistGearRules.MistGearPartTemplateId))
                             growth110?.PrepareStackableTemplate(LocalMistGearRules.MistGearPartTemplateId);
                         consumes.Add(new(row.InstanceId,1,row));
+                        if(dis.Assistant is null&&epicPieces?.ByEquipment(row.Template.TemplateId) is {} piece)
+                        {
+                            var range=epicPieces.DisassemblyRange;
+                            if(range.Minimum<=0||range.Maximum<range.Minimum||range.Maximum==int.MaxValue)throw new InvalidDataException("Native epic piece range is unavailable");
+                            int quantity=RandomNumberGenerator.GetInt32(range.Minimum,checked(range.Maximum+1));
+                            pieceCredits.Add(new(row.InstanceId,piece.PieceId,quantity));
+                        }
                         foreach(var reward in products)rewards[reward.Key]=checked(rewards.GetValueOrDefault(reward.Key)+reward.Value);
                         var collectedGameplay=LocalCustomOptionCollectionRules.CollectFromCustomEquipment(nextCharacter.Gameplay,row,growth110);
                         if(!ReferenceEquals(collectedGameplay,nextCharacter.Gameplay))
@@ -852,6 +862,14 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                     }
                     disassemblySource=null; // Capacity or transaction failures apply to the complete batch.
                     next=PlanDisassembly();
+                    if(pieceCredits.Count!=0)
+                    {
+                        var delta=pieceCredits.GroupBy(x=>x.Piece).ToImmutableDictionary(g=>g.Key,g=>g.Sum(x=>x.Amount));
+                        next=LocalEpicBookRules.Apply(next,delta,epicPieces!);
+                        var prior=LocalItemRules.All(before).ToDictionary(row=>row.InstanceId,row=>row.Count);
+                        LocalEpicBookRules.RequireDisassemblyRewardCapacity(LocalItemRules.All(next).Count(row=>row.Location==LocalItemRules.BagLocation(row.Template)&&row.Count>prior.GetValueOrDefault(row.InstanceId)),delta.Count);
+                        epicBookMutation=new LocalEpicBookDisassemblyProof(dis,nextCharacter,next,pieceCredits.ToImmutable(),epicPieces!,catalog,townScene);
+                    }
                     status=LocalCommerceStatus.Disassembled;
                     break;
 
@@ -976,6 +994,8 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                 ?await store.PrepareFreeCashPurchaseAsync(account,before,nextCharacter,next,freePurchase,catalog,templates,token)
                 :commerce is LocalEquipmentRepairCommand
                 ?await store.PrepareEquipmentRepairAsync(account,before,next,repairCatalog,token,townScene)
+                :epicBookMutation is not null
+                ?await store.PrepareEpicBookMutationAsync(account,before,epicBookMutation,token,townScene)
                 :epicBookSelection is not null
                 ?await store.PrepareEpicBookSelectionAsync(account,before,nextCharacter,next,epicBookSelection,catalog,townScene,token)
                 :contractGrant is not null
@@ -1072,9 +1092,12 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                     ?LocalItemRules.GrantLocation(r.Template):LocalItemRules.BagLocation(r.Template))
                 &&r.Count>prior.GetValueOrDefault(r.InstanceId))
                 .Select(r=>new LocalAssetGrantResult(r.InstanceId,r.Template.TemplateId,r.Location,r.Slot,r.Count-prior.GetValueOrDefault(r.InstanceId))).OrderBy(r=>r.Slot).ToImmutableArray();
+            if(status==LocalCommerceStatus.Disassembled)LocalEpicBookRules.RequireDisassemblyRewardCapacity(grants.Length,assets.EpicPieces.Count(x=>x.Value>before.EpicPieces.GetValueOrDefault(x.Key)));
             if(returnedItem is not null)Client110RepurchaseLedger.ValidateReturn(before,assets,grants,returnedItem);
             var result=new LocalCommerceOutcome(status,account,assets,grants,claims,mailId,true)
                 {Repurchase=repurchase,MailClaimBeforeAssets=status==LocalCommerceStatus.MailClaimed?before:null,
+                    EpicPieceGrants=status==LocalCommerceStatus.Disassembled?assets.EpicPieces.Where(x=>x.Value>before.EpicPieces.GetValueOrDefault(x.Key))
+                        .ToImmutableDictionary(x=>x.Key,x=>checked(x.Value-before.EpicPieces.GetValueOrDefault(x.Key))):ImmutableDictionary<uint,int>.Empty,
                     RefreshSkillStyles=beforeAccount.Selected!.Gameplay.SkillStyles is null&&account.Selected!.Gameplay.SkillStyles is not null,
                     RefreshCharacterSlots=before.Premium.CharacterSlotExpansion!=assets.Premium.CharacterSlotExpansion,
                     ExchangeCounts=seria is null?[]:LocalNpcPurchaseExecutor.Counts(catalog,seria.TownScene?.TownCharacter(account)??account.Selected!,assets,2,seria.PurchasedAt),
