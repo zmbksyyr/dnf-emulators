@@ -23,9 +23,12 @@ public static class Client110EntryPackets
     public const byte MaximumJob = 16;                    // 0..15 legacy jobs + 16 (110CN Archer)
     public const int TownChangeRequestBytes = 25;         // Native 0x3a3f87a / 0x58b92e9 producer
     public const int Mode0ProfileBytes = 196;             // Native 0x4306452 ReadRaw(0xC4)
-    public const int Mode0PartyFrameOffset = 0x3e;        // Native 0x43075c3 -> 0x14b00135e (U32 main party frame subType==0)
-    public const int Mode0WeaponSkinOffset = 0x6f;        // Native 0x43071e1 -> 0x14b00138f (U32 weapon skin type==4)
+    public const int Mode0PartyFrameOffset = 0x3a;        // Native 0x430759d -> 0x14b00135a -> UserInfo+0x4f0 (U32 main party frame subType==0)
+    public const int Mode0PartyRequestFrameOffset = 0x3e; // Native 0x43075c3 -> 0x14b00135e -> UserInfo+0x4f8 (U32 party request frame subType==2)
+    public const int Mode0WeaponSkinOffset = 0x6f;        // Native 0x43071e1 -> 0x14b00138f -> UserInfo+0x50c (U32 weapon skin type==4)
     public const int Mode0FameOffset = 0x8a;              // Native 0x4307f4e -> 0x14b0013aa (U32 adventurer fame)
+    public const int Mode0CharacterInfoBgOffset = 0x92;   // Native 0x4306ab5/0x430706b -> 0x14b0013b2 -> UserInfo+0x590 (U32 character info bg subType==1)
+    public const int Mode0PartyListFrameOffset = 0xbf;    // Native 0x43075b0 -> 0x14b0013df -> UserInfo+0x5c0 (U32 party list frame subType==3)
     public const int Mode1HeaderBytes = 61;               // Native 0x4304eef ReadRaw(0x3D)
     public const int Mode1MasteryLevelOffset = 0x02;      // Native 0x430562d -> 0x14b0013ea (U32 mastery level)
     public const int Mode1MasteryExperienceOffset = 0x06; // Native 0x4305633 -> 0x14b0013ee (U64 mastery exp)
@@ -609,8 +612,14 @@ public static class Client110EntryPackets
         }
         if (character.PartyFrameId != 0)
             BinaryPrimitives.WriteUInt32LittleEndian(raw.AsSpan(Mode0PartyFrameOffset, 4), character.PartyFrameId);
+        if (character.PartyRequestFrameId != 0)
+            BinaryPrimitives.WriteUInt32LittleEndian(raw.AsSpan(Mode0PartyRequestFrameOffset, 4), character.PartyRequestFrameId);
         if (character.WeaponSkinId != 0)
             BinaryPrimitives.WriteUInt32LittleEndian(raw.AsSpan(Mode0WeaponSkinOffset, 4), character.WeaponSkinId);
+        if (character.CharacterInfoBgId != 0)
+            BinaryPrimitives.WriteUInt32LittleEndian(raw.AsSpan(Mode0CharacterInfoBgOffset, 4), character.CharacterInfoBgId);
+        if (character.PartyListFrameId != 0)
+            BinaryPrimitives.WriteUInt32LittleEndian(raw.AsSpan(Mode0PartyListFrameOffset, 4), character.PartyListFrameId);
         // 0x4307823/0x4307845 -> userInfo+0x527/0x528. Kind 0 is a real set, -1 means absent.
         if (character.UniqueAvatarAction is { Action: < 1 or > 3 } or { Kind: > 42 })
             throw new ProtocolException("Invalid 110CN unique avatar state");
