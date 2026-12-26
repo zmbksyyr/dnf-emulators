@@ -3073,6 +3073,21 @@ public static class Client110ItemsAndGrowthTests
         Check.True(grantedEquip.Attributes.Epic110Options is not null, "Lottery pot 105 epic must seed Epic110Options");
         Check.Equal(growth.ExpForLevel(68), grantedEquip.Attributes.Epic110Options!.OptionExp);
 
+        // 无 OptionLevelRule 的 105 史诗礼盒（如 490034095 推荐流派史诗装备套装礼盒）应显式初始化为 Lv.1，而非留空落入 Lv.30 保底
+        var unruledBoxDef = new LocalGiftBoxDefinition(potTemplate, 0, [new LocalGiftBoxCategory([new LocalGiftBoxReward(epic105.TemplateId, 1, epic105)], [])])
+        {
+            Client110Verified = true,
+            OptionLevelRule = null
+        };
+        var unruledPlan = LocalGiftBoxRules.Plan(
+            acc, assets, 65, [new LocalGiftBoxSelection(epic105.TemplateId, 0)], unruledBoxDef, DateTimeOffset.UtcNow, random: _ => 0, growth110: growth);
+        var unruledEquip = LocalItemRules.All(unruledPlan.Assets).Single(r => r.Location == 0 && r.Template.TemplateId == epic105.TemplateId);
+        Check.True(unruledEquip.Attributes.Epic110Options is not null, "Unruled 105 epic gift box must seed Lv.1 Epic110Options");
+        Check.Equal(growth.ExpForLevel(1), unruledEquip.Attributes.Epic110Options!.OptionExp);
+        var effectiveUnruled = LocalClient110GrowthRules.ResolveEffectiveOptions(unruledEquip, growth);
+        Check.True(effectiveUnruled is not null, "Unruled 105 epic must resolve effective options");
+        Check.Equal(1, growth.LevelForExp(effectiveUnruled!.OptionExp, isSeon110: false));
+
         return Task.CompletedTask;
     }
 
