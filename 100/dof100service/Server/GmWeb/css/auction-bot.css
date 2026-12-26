@@ -1,0 +1,52 @@
+/* GM 拍卖行机器人 */
+.auction-bot{display:flex;flex-direction:column;gap:14px;padding:6px 2px 30px}
+.auction-bot .ab-head{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;flex-wrap:wrap}
+.auction-bot .ab-head h2{margin:2px 0 4px;font-size:22px;letter-spacing:.02em}
+.auction-bot .ab-eyebrow{margin:0;font-size:11px;letter-spacing:.16em;color:var(--text-faint,#8a8f9c)}
+.auction-bot .ab-actions{display:flex;flex-wrap:wrap;gap:8px}
+.auction-bot .ab-status{min-height:20px;margin:0;font-size:13px;color:var(--text-muted,#a2acc3)}
+.auction-bot .ab-status[data-kind="error"]{color:#ff8f8f}
+.auction-bot .ab-status[data-kind="ok"]{color:#9fe2a5}
+.auction-bot .ab-summary{margin:0;font-size:13px;color:var(--text-muted,#a2acc3)}
+.auction-bot .ab-card{border:1px solid var(--line,#2b3140);border-radius:12px;padding:14px 16px;background:var(--panel,#171b24);display:flex;flex-direction:column;gap:10px}
+.auction-bot .ab-card h3{margin:0;font-size:15px}
+.auction-bot .ab-card .hint{margin:0;font-size:12px;color:var(--text-muted,#a2acc3)}
+.auction-bot .ab-checks{display:flex;flex-wrap:wrap;gap:10px 22px;font-size:13px}
+.auction-bot .ab-checks label{display:flex;align-items:center;gap:6px;cursor:pointer}
+.auction-bot .ab-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px 14px}
+.auction-bot .ab-grid label,.auction-bot .ab-add-row label{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--text-muted,#a2acc3)}
+.auction-bot input[type="number"],.auction-bot input[type="text"]{width:100%;min-width:64px;padding:5px 8px;border:1px solid var(--line,#2b3140);border-radius:6px;background:var(--input-bg,#10131a);color:inherit;font-size:13px;box-sizing:border-box}
+.auction-bot .ab-add-row{display:flex;flex-wrap:wrap;gap:8px 10px;align-items:flex-end}
+.auction-bot .ab-add-row label{flex:0 1 112px}
+.auction-bot .ab-row-end{display:flex;justify-content:flex-end;gap:8px}
+.auction-bot .ab-table-wrap{overflow:auto;border:1px solid var(--line,#2b3140);border-radius:8px}
+.auction-bot .ab-table{width:100%;border-collapse:collapse;font-size:12.5px;min-width:1180px}
+.auction-bot .ab-table th,.auction-bot .ab-table td{padding:6px 8px;border-bottom:1px solid var(--line,#2b3140);text-align:left;vertical-align:middle;white-space:nowrap}
+.auction-bot .ab-table th{font-weight:600;color:var(--text-muted,#a2acc3);background:var(--thead,#1b202b);position:sticky;top:0}
+.auction-bot .ab-table tbody tr:last-child td{border-bottom:0}
+.auction-bot .ab-table input[type="number"]{width:76px}
+.auction-bot .ab-name{display:flex;flex-direction:column;gap:2px;min-width:170px;white-space:normal}
+.auction-bot .ab-name small{color:var(--text-faint,#8a8f9c)}
+.auction-bot .ab-table .ab-stat{color:var(--text-muted,#a2acc3)}
+.auction-bot .ab-table button{padding:3px 8px;font-size:12px}
+.auction-bot .ab-logs{margin:0;max-height:260px;overflow:auto;padding:10px 12px;border:1px solid var(--line,#2b3140);border-radius:8px;background:var(--input-bg,#10131a);font:12px/1.55 ui-monospace,Consolas,"Courier New",monospace;white-space:pre-wrap;word-break:break-word}
+.auction-bot .ab-picker{display:flex;flex-direction:column;gap:8px}
+.auction-bot .ab-picker-bar{display:flex;flex-wrap:wrap;align-items:flex-end;gap:8px}
+.auction-bot .ab-picker-bar label{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--text-muted,#a2acc3);flex:1 1 260px;max-width:440px}
+.auction-bot input[type="search"]{width:100%;min-width:180px;padding:5px 8px;border:1px solid var(--line,#2b3140);border-radius:6px;background:var(--input-bg,#10131a);color:inherit;font-size:13px;box-sizing:border-box}
+.auction-bot .ab-picked{font-size:12px;color:var(--text-muted,#a2acc3);padding-bottom:6px}
+.auction-bot .ab-picked[data-kind="ok"]{color:#9fe2a5}
+.auction-bot .ab-picker-results{max-height:240px;overflow:auto;border:1px solid var(--line,#2b3140);border-radius:8px;background:var(--input-bg,#10131a);padding:4px;display:flex;flex-direction:column;gap:2px}
+.auction-bot .ab-picker-results[hidden]{display:none}
+.auction-bot .ab-picker-results .hint{padding:6px 8px;margin:0;font-size:12px;color:var(--text-muted,#a2acc3)}
+.auction-bot .ab-pick{display:flex;align-items:center;gap:8px;width:100%;padding:5px 8px;border:0;border-radius:6px;background:transparent;color:inherit;cursor:pointer;text-align:left;font:inherit}
+.auction-bot .ab-pick:hover,.auction-bot .ab-pick.selected{background:rgba(212,168,79,.14)}
+.auction-bot .ab-pick:disabled{opacity:.55;cursor:default}
+.auction-bot .ab-pick-text{display:flex;flex-direction:column;gap:1px;min-width:0}
+.auction-bot .ab-pick-text strong{font-weight:600;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.auction-bot .ab-pick-text small{font-size:11px;color:var(--text-faint,#8a8f9c)}
+/* 搜索框、输入框与按钮底边对齐：清除全局 label 的 18px 外边距，统一控件高度 */
+.auction-bot .ab-picker-bar label,.auction-bot .ab-add-row label{margin:0}
+.auction-bot .ab-picker-bar input[type="search"],.auction-bot .ab-add-row input[type="number"]{height:34px;margin:0;box-sizing:border-box}
+.auction-bot .ab-picker-bar button,.auction-bot .ab-add-row button{height:34px;min-height:34px;margin:0;padding:0 14px;box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;line-height:1;transform:none}
+.auction-bot .ab-picker-bar .ab-picked{padding-bottom:0;height:34px;display:inline-flex;align-items:center}

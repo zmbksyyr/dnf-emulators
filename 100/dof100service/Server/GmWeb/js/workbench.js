@@ -35,7 +35,7 @@
         ["items","资产与装备",["cargo","equip-options","wardrobe","market"]],
         ["mail","邮件管理",["stackables","mail"]],
         ["dungeon","副本与周常",["dungeon-rules","weiyang","raid-progress","drop-rates","clears"]],
-        ["server","全服管理",["account-manager","item-query","gifts","event-center","guild-hall","assist","self-loop","hot-update"]]
+        ["server","全服管理",["account-manager","item-query","gifts","event-center","guild-hall","assist","self-loop","hot-update","auction-bot"]]
     ];
     const aliases = {
         overview:"金币 点券 等级 经验 SP TP 疲劳 转职 觉醒 会员 契约 背包 装备 道具 删除 模拟 网格 列表",
@@ -44,7 +44,8 @@
         "raid-progress":"团本", "dungeon-rules":"解锁", wardrobe:"时装 试衣", market:"拍卖行", "self-loop":"兑换 点券 金币 货架 流水 冻结",
         "account-manager":"账号 角色 UID CID 点券 等级 职业 在线",
         "item-query":"道具查询 全服道具 物品查询 金币查询 背包 仓库 穿戴 账号金库 邮件附件 持有数量",
-        "hot-update":"热更新 出售价 成功率 史诗掉率 智慧引导 圣者遗物箱 遗物箱 奖励 概率 道具 改库"
+        "hot-update":"热更新 出售价 成功率 史诗掉率 智慧引导 圣者遗物箱 遗物箱 奖励 概率 道具 改库",
+        "auction-bot":"拍卖行机器人 机器人 自动补货 回收 一键下架 上架 参考价 倍率 调价 经济"
     };
     const pinned = new Set(read("favorites", ["overview","stackables","mail"]).map(gmPageKey)
         .filter(key => tabs.has(key)));

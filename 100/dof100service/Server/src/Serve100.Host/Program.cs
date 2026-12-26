@@ -408,6 +408,11 @@ public static class Program
                         ()=>operators.Operations?.AssistEnabled()??true);
                 });
             if(gmWeb && gameplay.LocalAccountEnabled)
+                builder.Services.AddSingleton(sp=>new AuctionBotService(database,sp.GetRequiredService<LocalPvfItemTemplates>(),
+                    sp.GetRequiredService<SqliteStateStore>(),sp.GetRequiredService<ILocalCommerceCatalog>(),sp.GetRequiredService<ILogger<AuctionBotService>>()));
+            if(gmWeb && gameplay.LocalAccountEnabled)
+                builder.Services.AddSingleton<IHostedService>(sp=>sp.GetRequiredService<AuctionBotService>());
+            if(gmWeb && gameplay.LocalAccountEnabled)
                 builder.Services.AddSingleton<IHostedService>(sp=>new GmWebService(root,pvf,effective.ClientProfilePath,database,
                     sp.GetRequiredService<LocalGmOperatorService>(),sp.GetRequiredService<LocalPvfItemTemplates>(),
                     sp.GetRequiredService<ILocalQuestCatalog>(),sp.GetRequiredService<ILocalCommerceCatalog>(),

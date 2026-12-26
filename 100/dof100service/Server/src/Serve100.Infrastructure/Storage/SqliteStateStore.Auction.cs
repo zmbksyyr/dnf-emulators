@@ -82,6 +82,25 @@ public sealed partial class SqliteStateStore
             {Rule:LocalMailAttachmentRule.Free,LifetimeRestricted:false} material&&material.ResourceHash==row.Template.ResourceHash;
     }
 
+    /// <summary>
+    /// 机器人装备挂牌的购买资格。封装类装备（PVF attach type = [sealing]）以
+    /// InitialSealed + Binding=1 的封装实例挂牌；玩家侧交易仍只允许 Free 类型。
+    /// </summary>
+    private static bool AuctionBotBuyable(LocalItemAsset row,ILocalPlayerMailPolicy policy)
+    {
+        if(!LocalItemRules.SupportedNew(row)||row.Template.AccountAfterFirstTrade||row.Attributes.EpicExchangeInstance)return false;
+        if(LocalTradeRules.Tradable(row,policy)==LocalTradeError.None)return true;
+        if(!LocalItemRules.ValidTemplate(row.Template)||row.Template.Kind==LocalItemKind.Stackable)return false;
+        if(row.Location!=0||LocalSharedMaterialRules.IsShared(row)||LocalItemRules.BagLocation(row.Template)!=0)return false;
+        if(row.Template.AccountCommonInventory||row.Template.FateCollection||row.Template.CashPackage||row.Template.CashPackageReward)return false;
+        var definition=policy.Attachment(row.Template.TemplateId);
+        if(definition is null||definition.TemplateId!=row.Template.TemplateId||definition.ResourceHash!=row.Template.ResourceHash||definition.LifetimeRestricted)return false;
+        return definition.Rule==LocalMailAttachmentRule.Sealed
+            &&row.Template.PvfGiftItem&&row.Template.InitialSealed
+            &&row.Attributes.Binding==1&&!row.Attributes.Locked&&row.Attributes.ExpiresAt is null
+            &&row.Detail.IsDefaultOrEmpty&&!row.Raw119.IsDefault&&row.Raw119.Length==119&&row.Raw119[13]==1;
+    }
+
     public async ValueTask<IPreparedLocalAssetsWrite?> PrepareAuctionAsync(LocalAccountSnapshot account,LocalAssetsSnapshot before,
         LocalAuctionAction action,CancellationToken token)
     {
@@ -93,6 +112,7 @@ public sealed partial class SqliteStateStore
         if(action is LocalAuctionCollect)await SettleAuctionBidsAsync(token);
         LocalAssetsSnapshot next;
         Action<Db> update;
+        LocalCharacter resultActor=actor;
         void Changed(Db sql)
         {
             if(sql.Value("SELECT changes()") is not 1L)throw new InvalidDataException("Auction listing changed");
@@ -200,11 +220,12 @@ public sealed partial class SqliteStateStore
                     r=>(Lot:ReadAuctionLot(r),Item:r.GetString(5),Seller:r.GetInt64(9),Account:r.GetString(10)),id).SingleOrDefault();
                 var lot=entry.Lot??throw new InvalidDataException("Auction listing absent");
                 var item=ReadEscrow(lot,entry.Item);
+                bool botSeller=entry.Account==AuctionBotAccount;
                 if(action is LocalAuctionCancel)
                 {
                     if(entry.Seller!=actor.Id||lot.Bidder!=0)throw new InvalidDataException("Cannot cancel this listing");
                 }
-                else if(entry.Account==account.Account||lot.Expires<=AuctionNow()||!Auctionable(item,policy))
+                else if(entry.Account==account.Account||lot.Expires<=AuctionNow()||!(botSeller?AuctionBotBuyable(item,policy):Auctionable(item,policy)))
                     throw new InvalidDataException("Auction item unavailable or belongs to this account");
                 if(action is LocalAuctionBid offer)
                 {
@@ -240,27 +261,48 @@ public sealed partial class SqliteStateStore
                             throw new InvalidDataException("Auction quote no longer matches");
                         count=buy.Quantity;paid=buy.Quote;
                     }
-                    next=LocalAssetMutations.PlanChange(account,before,[],[new(item.Template,count,item.Attributes,item.Raw119,item.Detail)],new(Gold:(long)credit-paid));
+                    if(action is LocalAuctionBuy)
+                    {
+                        // 拍卖成交不直接塞进背包：按原托管实例（保留封装/强化等）寄到买家邮箱。
+                        long mailNow=AuctionNow();
+                        string mailKey=$"auction-buy:{lot.Id}:{actor.Id}:{lot.Quantity}:{lot.Total}";
+                        var mailItem=count==item.Count?item:item with {Count=count};
+                        var delivery=LocalMailboxRules.DeliverAuction(actor.Id,actor.Gameplay.Mailbox,mailKey,"拍卖行购买",mailItem,checked((uint)mailNow));
+                        if(!delivery.Created)throw new InvalidDataException("Auction mail already delivered");
+                        resultActor=actor with {Gameplay=actor.Gameplay with {Mailbox=delivery.Next}};
+                        next=LocalAssetMutations.PlanChange(account,before,[],[],new(Gold:(long)credit-paid));
+                    }
+                    else
+                    {
+                        // 撤单：物品直接返还卖家背包（保持既有行为）。
+                        next=LocalAssetMutations.PlanChange(account,before,[],[new(item.Template,count,item.Attributes,item.Raw119,item.Detail)],new(Gold:(long)credit-paid));
+                    }
                     update=writer=>
                     {
                         long now=AuctionNow();
+                        // 机器人卖家没有角色钱包：成交金币直接消耗，不挂 proceeds，售完即删挂牌。
+                        // 成交另记一条机器人销售流水，由机器人下次 tick 调高该物品的调价倍率。
+                        uint sellerProceeds=botSeller?0u:paid;
                         writer.Execute("""
-                            UPDATE s9a1_auction_listing SET quantity=quantity-@p3,total=@p4,proceeds=proceeds+@p5
+                            UPDATE s9a1_auction_listing SET quantity=quantity-@p3,total=@p4,proceeds=proceeds+@p8
                             WHERE id=@p0 AND quantity=@p1 AND total=@p2 AND (@p5=0 OR expires>@p6)
                               AND IFNULL((SELECT amount FROM s9a1_auction_bid WHERE listing=@p0),0)=@p7
-                            """,lot.Id,lot.Quantity,lot.Total,count,paid==0?0:lot.Total-paid,paid,now,lot.Bid);
+                            """,lot.Id,lot.Quantity,lot.Total,count,paid==0?0:lot.Total-paid,paid,now,lot.Bid,sellerProceeds);
                         Changed(writer);
                         if(credit==0)RefundBid(writer,lot);
                         if(count==lot.Quantity)writer.Execute("DELETE FROM s9a1_auction_bid WHERE listing=@p0",id);
                         else if(lot.Opening!=0)
                             writer.Execute("UPDATE s9a1_auction_bid SET opening=MAX(1,opening*@p1/@p2) WHERE listing=@p0",id,lot.Quantity-count,lot.Quantity);
                         if(paid!=0)RecordSale(writer,id,lot.Template,count,paid,now);
+                        if(botSeller&&paid!=0)
+                            writer.Execute("INSERT INTO s9a1_auction_bot_sales(template,quantity,paid,at,processed) VALUES(@p0,@p1,@p2,@p3,0)",
+                                lot.Template,count,paid,now);
                         writer.Execute("DELETE FROM s9a1_auction_listing WHERE id=@p0 AND quantity=0 AND proceeds=0",lot.Id);
                     };
                 }
             }
         }
-        return await PrepareGameplayChangeCore(account,before,actor,next,null,token,onWrite:update);
+        return await PrepareGameplayChangeCore(account,before,resultActor,next,null,token,onWrite:update);
     }
 
     private static LocalItemAsset ReadEscrow(LocalAuctionLot lot,string json)

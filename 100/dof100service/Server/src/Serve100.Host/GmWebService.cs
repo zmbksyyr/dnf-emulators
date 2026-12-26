@@ -254,6 +254,7 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
         web.MapPost("/api/resource-progress/retry",()=>Error("当前服务端不支持从网页重建客户端资源索引。",501,true));
         MapOperations(web);
         MapHotUpdate(web);
+        MapAuctionBot(web);
         MapItemQuery(web);
         web.MapMethods("/api/{**rest}",["GET","POST"],(HttpContext context,CancellationToken token)=>DispatchNative(context,token));
     }

@@ -35,6 +35,12 @@ public sealed partial class SqliteStateStore
             paid INTEGER NOT NULL, settled INTEGER NOT NULL
         );
         CREATE INDEX IF NOT EXISTS s9a1_auction_price ON s9a1_auction_history(template,settled);
+        CREATE TABLE IF NOT EXISTS s9a1_auction_bot_sales(
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            template INTEGER NOT NULL, quantity INTEGER NOT NULL,
+            paid INTEGER NOT NULL, at INTEGER NOT NULL,
+            processed INTEGER NOT NULL DEFAULT 0
+        );
         """;
 
     private long AuctionNow()=>OnlineClock.GetUtcNow().ToUnixTimeSeconds();

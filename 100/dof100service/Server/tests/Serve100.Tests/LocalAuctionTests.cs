@@ -55,6 +55,15 @@ internal static class LocalAuctionTests
         Check.Equal(20u,BitConverter.ToUInt32(bids,4+188));
         Check.Equal(110u,BitConverter.ToUInt32(bids,4+19));
         Check.Equal(5u,BitConverter.ToUInt32(bids,4+24));
+        var gearTemplate=new LocalItemTemplate(120,LocalItemKind.Weapon,9,64,12,1,45,1,ushort.MaxValue,new string('A',64));
+        var core=new byte[119];core[13]=1;
+        var gear=new LocalItemAsset(Guid.Empty,gearTemplate,1,0,9,
+            new LocalItemAttributes(1,45,Forge:3,Binding:1){EnchantUpgradeCount=2},
+            System.Collections.Immutable.ImmutableArray.Create(core),System.Collections.Immutable.ImmutableArray<byte>.Empty);
+        byte[] gearRow=LocalAuctionModule.Page(new LocalAuctionPage(1,[new(124,120,1,85,300){Equipment=gear}],300),false);
+        Check.Equal((byte)1,gearRow[8+25]);
+        Check.Equal((byte)3,gearRow[8+25+59]);
+        Check.Equal((byte)2,gearRow[8+25+65]);
         return Task.CompletedTask;
     }
     private sealed class Policy:ILocalPlayerMailPolicy
@@ -110,6 +119,19 @@ internal static class LocalAuctionTests
             try{await Apply(side,action);throw new Exception("Unexpected auction commit");}
             catch(InvalidDataException){}
         }
+        async Task<LocalRaidAdmission> ClaimMail(LocalRaidAdmission side)
+        {
+            var pending=side.Account.Selected!.Gameplay.Mailbox.Mails
+                .Where(m=>!m.Deleted).SelectMany(m=>m.Attachments).Where(a=>!a.Claimed).ToArray();
+            if(pending.Length==0)return side;
+            using var scope=LocalAccountContext.Use(side.Account.Account);
+            var claim=LocalMailboxRules.ClaimIntoInventory(side.Account,side.Assets,
+                System.Collections.Immutable.ImmutableArray.CreateRange(pending.Select(a=>a.ClaimId)));
+            var actor=side.Account.Selected! with {Gameplay=side.Account.Selected!.Gameplay with {Mailbox=claim.Claim.Mailbox}};
+            using var write=await store.PrepareGameplayChangeAsync(side.Account,side.Assets,actor,claim.Assets,default);
+            write.Commit();
+            return new(write.ProposedAccount,write.ProposedAssets);
+        }
         var seller=await Seed("auctionsell",true);var buyer=await Seed("auctionbuy",false);
         var list=new LocalAuctionList(121,110,5,103);
         policy.Bound=true;await Reject(seller,list);policy.Bound=false;
@@ -143,7 +165,12 @@ internal static class LocalAuctionTests
         await Apply(buyer,buy,commit:false);
         Check.Equal(lot,(await store.AuctionPageAsync(null,[],0,default)).Rows.Single());
         buyer=await Apply(buyer,buy);
-        Check.Equal(960L,buyer.Assets.Gold);Check.Equal(2u,buyer.Assets.Items.Single().Count);
+        Check.Equal(960L,buyer.Assets.Gold);
+        Check.Equal(0,buyer.Assets.Items.Length);
+        var auctionMail=buyer.Account.Selected!.Gameplay.Mailbox.Mails.Single(m=>m.Title=="拍卖行购买");
+        Check.Equal(2u,auctionMail.Attachments.Single().Asset.Count);
+        buyer=await ClaimMail(buyer);
+        Check.Equal(2u,buyer.Assets.Items.Single().Count);
         Check.True(buyer.Assets.Items.Single().InstanceId!=seller.Assets.Items.Single().InstanceId);
         Check.Equal(lot with {Quantity=3,Total=63},(await store.AuctionPageAsync(null,[],0,default)).Rows.Single());
         await Reject(buyer,buy);
@@ -154,6 +181,7 @@ internal static class LocalAuctionTests
         await Reject(buyer,buy with {Quantity=3,Quote=63});
         seller=await Apply(seller,new LocalAuctionCollect());
         Check.Equal(1103L,seller.Assets.Gold);Check.Equal(897L,buyer.Assets.Gold);
+        buyer=await ClaimMail(buyer);
         Check.Equal(5u,buyer.Assets.Items.Single().Count);
         seller=await Apply(seller,list);
         var relist=(await store.AuctionPageAsync(null,[],0,default)).Rows.Single();
@@ -245,6 +273,7 @@ internal static class LocalAuctionTests
         buyer=await Apply(buyer,new LocalAuctionBid(gear.Id,120,85));
         third=await Apply(third,new LocalAuctionCollect());
         Check.Equal(928L,third.Assets.Gold);
+        buyer=await ClaimMail(buyer);
         var bought=LocalItemRules.All(buyer.Assets).Single(x=>x.Template.TemplateId==120);
         Check.True(bought.InstanceId!=swordItem.InstanceId);
         Check.Equal(swordItem.Attributes,bought.Attributes);

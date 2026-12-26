@@ -119,9 +119,11 @@ public static class LocalAuctionModule
         item[6]=a.Reinforcement;
         BinaryPrimitives.WriteUInt16LittleEndian(item[11..],a.Durability);
         BinaryPrimitives.WriteUInt32LittleEndian(item[13..],a.Enchantment);
+        item[0]=a.Binding;
         item[17]=a.VisibleAmplificationType;
         BinaryPrimitives.WriteUInt16LittleEndian(item[18..],a.VisibleAmplificationValue);
-        item[20]=a.Binding;
+        item[59]=a.Forge;
+        item[65]=a.EnchantUpgradeCount;
     }
 
     public static bool ValidLength(ushort opcode,ReadOnlySpan<byte> body)=>body.Length>0&&(opcode==334||body[0]<=1)&&opcode switch
