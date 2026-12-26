@@ -34,8 +34,9 @@ public static class Client110AssetsPackets
             ? new PacketWriter(4).U8(1).U8(list).U16(slot).Bytes()
             : new PacketWriter(4).U8(0).U16(1).U8(list).Bytes();
 
-    private static readonly ushort[] OrdinaryWearSlots = [12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 32];
-    private static readonly ushort[] CompactWearSlots = [12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 25, 32];
+    public const ushort AccountFlagSlot = 32;
+    private static readonly ushort[] OrdinaryWearSlots = [12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, AccountFlagSlot];
+    private static readonly ushort[] CompactWearSlots = [12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 25, AccountFlagSlot];
 
     // Expands a verified 100-cap 153-byte ItemRow to the 110CN 188-byte (0xBC) layout by zero-filling bytes [153..188),
     // and optionally writing the 110CN 35-byte extension and MistGear flag.
@@ -233,17 +234,21 @@ public static class Client110AssetsPackets
         return writer.Bytes();
     }
 
-    // Native N14 list=3 full ordinary worn equipment projection (15 slots, or 14 compact slots without medal slot 24).
+    // Compact mode omits an empty offhand (24). Mode1 and N1331 equip the virtual account flag
+    // at 32 (0x1df429). A synthetic delete there would also remove its four gems.
     public static byte[] OrdinaryWornDelta(IReadOnlyList<LocalBagItemView> worn, bool compactMedal = false)
     {
         ArgumentNullException.ThrowIfNull(worn);
-        ushort[] slots = compactMedal && worn.All(row => row is not null && row.Slot != 24)
+        ReadOnlySpan<ushort> slots = compactMedal && worn.All(row => row is not null && row.Slot != 24)
             ? CompactWearSlots
             : OrdinaryWearSlots;
 
-        if (worn.Count > slots.Length || worn.Any(row => row is null || !row.Equipment || !slots.Contains(row.Slot))
+        if (worn.Count > slots.Length || worn.Any(row => row is null || !row.Equipment || !OrdinaryWearSlots.Contains(row.Slot))
             || worn.Select(row => row.Slot).Distinct().Count() != worn.Count)
             throw new ProtocolException("110CN ordinary worn projection requires distinct native equipment slots");
+
+        if (!worn.Any(row => row.Slot == AccountFlagSlot))
+            slots = slots[..^1];
 
         var writer = new PacketWriter(3 + slots.Length * ItemRowBytes)
             .U8(3).U16(checked((ushort)slots.Length));
