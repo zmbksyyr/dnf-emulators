@@ -7,7 +7,7 @@ namespace Serve100.Infrastructure.Storage;
 /// <summary>一条拾取奖励规则：某种品级拾取后奖励若干点券和/或一种道具若干数量。</summary>
 public sealed record GmPickupRewardRule(int Rarity, long Cera, uint ItemId, uint ItemCount);
 
-/// <summary>拾取播报配置（仿 90 版公告配置，仅保留拾取部分）。</summary>
+/// <summary>拾取播报配置。</summary>
 public sealed record GmPickupSettings(bool Enabled, bool ItemLink, bool Unique, bool Epic, bool Legend, bool Myth, string Template)
 {
     public GmPickupRewardRule[] Rewards { get; init; } = [];

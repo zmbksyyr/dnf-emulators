@@ -306,5 +306,35 @@ internal static class LocalAuctionTests
         Check.Equal(seller,await Apply(seller,new LocalGoldCollect()));
         Check.Equal(800u,(await store.AuctionQuoteAsync(gold.Template,default,true)).Price);
         Check.Equal(0u,(await store.AuctionQuoteAsync(gold.Template,default)).Price);
+        if(native)await Bot();
+
+        async Task Bot()
+        {
+            long BotRows()
+            {
+                using var db=new SqliteConnection($"Data Source={path};Mode=ReadOnly;Pooling=False");db.Open();
+                Check.True(!JsonSerializer.Serialize(GmWebService.ReadAccounts(db)).Contains(SqliteStateStore.AuctionBotAccount));
+                Check.True(!JsonSerializer.Serialize(GmWebService.ReadCharacters(db,(_,_)=>false)).Contains(SqliteStateStore.AuctionBotAccount));
+                using var count=db.CreateCommand();
+                count.CommandText="SELECT count(*) FROM s9a1_local_entry_characters WHERE account=$account";
+                count.Parameters.AddWithValue("$account",SqliteStateStore.AuctionBotAccount);
+                return (long)count.ExecuteScalar()!;
+            }
+            await store.OpenAuctionBotStorageAsync(default);
+            Check.Equal(0L,BotRows());
+            await store.EnsureAuctionBotSellerAsync(default);await store.EnsureAuctionBotSellerAsync(default);
+            Check.Equal(1L,BotRows());
+            var goods=new LocalItemAsset(Guid.Empty,template,10,LocalItemRules.BagLocation(template),LocalItemRules.BagFirstSlot(template),new(0,0),
+                System.Collections.Immutable.ImmutableArray.Create(new byte[119]),System.Collections.Immutable.ImmutableArray<byte>.Empty);
+            long offer=await store.InsertBotAuctionListingAsync(goods,10,5,24,default);
+            long wealth=buyer.Assets.Gold;
+            await Reject(buyer,new LocalAuctionBuy(offer,110,4,19));
+            buyer=await Apply(buyer,new LocalAuctionBuy(offer,110,4,20));
+            Check.Equal(wealth-20,buyer.Assets.Gold);
+            Check.Equal(4u,buyer.Account.Selected!.Gameplay.Mailbox.Mails.SelectMany(m=>m.Attachments).Single(x=>!x.Claimed).Asset.Count);
+            Check.Equal(6u,(await store.AuctionPageAsync(null,[110],0,default)).Rows.Single(x=>x.Id==offer).Quantity);
+            Check.Equal(1,store.DelistBotAuctionListings(110));
+            Check.True((await store.AuctionPageAsync(null,[110],0,default)).Rows.All(x=>x.Id!=offer));
+        }
     }
 }

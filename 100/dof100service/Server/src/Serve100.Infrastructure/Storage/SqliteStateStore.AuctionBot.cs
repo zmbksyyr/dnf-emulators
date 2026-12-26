@@ -6,7 +6,7 @@ using Serve100.Game;
 namespace Serve100.Infrastructure.Storage;
 
 /// <summary>
-/// 拍卖行机器人（90 版移植）用到的存储操作。
+/// 拍卖行机器人用到的存储操作。
 /// 机器人卖家使用保留账号 <see cref="AuctionBotAccount"/>（不写入账号库，无法登录），
 /// 挂牌直接写入 s9a1_auction_listing，与玩家挂牌共用搜索、购买、筛选。
 /// </summary>
@@ -23,7 +23,10 @@ public sealed partial class SqliteStateStore
         return db;
     }
 
-    /// <summary>确保机器人卖家账号与角色行存在（s9a1_auction_listing.seller 有外键约束）。</summary>
+    /// <summary>建立拍卖行的表。没有玩家打开过拍卖行时，机器人也要能读取配置和在架数量。</summary>
+    public Task OpenAuctionBotStorageAsync(CancellationToken token)=>OpenAuctionAsync(token);
+
+    /// <summary>确保机器人卖家账号与角色行存在（s9a1_auction_listing.seller 有外键约束）。只在实际挂牌前调用。</summary>
     public async Task EnsureAuctionBotSellerAsync(CancellationToken token)
     {
         using var db=await OpenLocal(token);

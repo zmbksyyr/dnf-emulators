@@ -22,7 +22,7 @@ public sealed record GmPickupNotice(string Account, ushort Character, string Cha
 public sealed record GmPickupLogEntry(DateTimeOffset Time, string Account, ushort Character, string CharacterName, uint ItemId,
     string ItemName, int Rarity, uint DungeonId, string DungeonName, string Difficulty, bool Linked, int Recipients, string Text, bool Test = false);
 
-/// <summary>GM 网页接口：拾取播报（仿 90 版：副本拾取高品级物品时发全服喇叭，可带物品链接）。</summary>
+/// <summary>GM 网页接口：拾取播报（副本拾取高品级物品时发全服喇叭，可带物品链接）。</summary>
 public sealed partial class GmWebService
 {
     private const int MaximumPickupLogs = 80;

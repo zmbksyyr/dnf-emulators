@@ -10,7 +10,7 @@ using Serve100.Infrastructure.Storage;
 
 namespace Serve100.Host;
 
-/// <summary>拍卖行机器人配置（字段名与 GM 前端 JSON 一致，缺省值即 90 版出厂配置）。</summary>
+/// <summary>拍卖行机器人配置（字段名与 GM 前端 JSON 一致，缺省值即出厂配置）。</summary>
 public sealed class AuctionBotConfig
 {
     public bool Enabled { get; set; }
@@ -117,7 +117,7 @@ public sealed class AuctionBotState
 public sealed record AuctionBotTickResult(int Restocked, int Skipped, int Recycled, int Swept, bool DryRun, string Message);
 
 /// <summary>
-/// 拍卖行机器人（90 版移植到 100）：自动补货、回收低价一口价玩家挂牌、成交涨价与次日未售完降价。
+/// 拍卖行机器人：自动补货、回收低价一口价玩家挂牌、成交涨价与次日未售完降价。
 /// 挂牌直接写入 s9a1_auction_listing（卖家为保留账号 system_auction_bot），与玩家挂牌共用搜索与购买。
 /// </summary>
 public sealed class AuctionBotService : BackgroundService
@@ -183,7 +183,7 @@ public sealed class AuctionBotService : BackgroundService
         try
         {
             if (_ready) return;
-            await _store.EnsureAuctionBotSellerAsync(token);
+            await _store.OpenAuctionBotStorageAsync(token);
             using var db = _store.OpenAuxiliaryConnection();
             using var cmd = db.CreateCommand();
             cmd.CommandText = """
@@ -201,50 +201,14 @@ public sealed class AuctionBotService : BackgroundService
                     listed_tx INTEGER NOT NULL DEFAULT 0, sold INTEGER NOT NULL DEFAULT 0,
                     PRIMARY KEY(day,item_id));
                 CREATE TABLE IF NOT EXISTS s9a1_auction_bot_flags(name TEXT PRIMARY KEY, value TEXT NOT NULL);
-                CREATE TABLE IF NOT EXISTS s9a1_auction_bot_sales(
-                    id INTEGER PRIMARY KEY AUTOINCREMENT, template INTEGER NOT NULL, quantity INTEGER NOT NULL,
-                    paid INTEGER NOT NULL, at INTEGER NOT NULL, processed INTEGER NOT NULL DEFAULT 0);
                 """;
             cmd.ExecuteNonQuery();
-            CleanupLegacyBotEquipmentListings(db, DateTimeOffset.UtcNow.ToUnixTimeSeconds());
             _ready = true;
         }
         finally
         {
             _initGate.Release();
         }
-    }
-
-    private static void CleanupLegacyBotEquipmentListings(SqliteConnection db, long now)
-    {
-        if (QueryString(db, "SELECT value FROM s9a1_auction_bot_flags WHERE name='equipment_sealed_v2'") is not null) return;
-        var remove = new List<long>();
-        using (var cmd = db.CreateCommand())
-        {
-            cmd.CommandText = """
-                SELECT id,item FROM s9a1_auction_listing
-                WHERE seller=(SELECT id FROM s9a1_local_entry_characters WHERE account=$account)
-                """;
-            cmd.Parameters.AddWithValue("$account", SqliteStateStore.AuctionBotAccount);
-            using var reader = cmd.ExecuteReader();
-            while (reader.Read())
-            {
-                try
-                {
-                    var item = JsonSerializer.Deserialize<LocalItemAsset>(reader.GetString(1));
-                    if (item is not null && item.Template.Kind != LocalItemKind.Stackable) remove.Add(reader.GetInt64(0));
-                }
-                catch (JsonException) { }
-            }
-        }
-        foreach (long id in remove)
-        {
-            using var del = db.CreateCommand();
-            del.CommandText = "DELETE FROM s9a1_auction_listing WHERE id=$id";
-            del.Parameters.AddWithValue("$id", id);
-            del.ExecuteNonQuery();
-        }
-        SetFlag(db, "equipment_sealed_v2", now.ToString(CultureInfo.InvariantCulture));
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -803,8 +767,8 @@ public sealed class AuctionBotService : BackgroundService
             _lastTick = now.UtcDateTime;
             long nowUnix = now.ToUnixTimeSeconds();
             string today = DayString(now);
+            if (!config.DryRun) await _store.EnsureAuctionBotSellerAsync(token);
             long bot = BotSellerId(db);
-            if (bot == 0) throw new InvalidDataException("拍卖行机器人卖家角色不存在。");
             var tick = new AuctionBotTickResultHolder();
 
             await ProcessPendingSalesAsync(db, config, nowUnix, tick, token);

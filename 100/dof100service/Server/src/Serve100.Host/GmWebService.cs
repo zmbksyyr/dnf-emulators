@@ -550,6 +550,7 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
         return ($"""
             SELECT a.account,a.cera,a.asset_revision,COALESCE({uid},'local:'||a.account) AS account_id,{uid} AS uid
             FROM s9a1_local_entry_accounts a {mapping}
+            WHERE a.account<>'{SqliteStateStore.AuctionBotAccount}'
             """,mapped&&tables.Contains("s9a1_roster")&&tables.Contains("character"));
     }
 
