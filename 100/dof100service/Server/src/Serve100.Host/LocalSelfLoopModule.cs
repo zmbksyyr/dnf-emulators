@@ -80,10 +80,11 @@ public static class LocalSelfLoopModule
             bool recycle=exchange.Offer>=LocalSelfLoopDesk.RecycleKey;
             if(recycle)
             {
-                (LocalSelfLoopOffer Rule,System.Collections.Immutable.ImmutableArray<LocalItemAsset> Gear)? hit;
+                (LocalSelfLoopOffer Rule,System.Collections.Immutable.ImmutableArray<LocalItemAsset> Gear,uint Sets)? hit;
                 lock(last)hit=last.Desk?.Recycled(exchange.Offer,exchange.Version);
                 if(hit is not {} cell){await Say("回收页面已经更新，请重新选。");return new("SelfLoopStale",exchange.Id.ToString("N"));}
-                command=new(exchange.Id,(uint)cell.Rule.Id,cell.Rule.Version,(uint)cell.Gear.Length){Gear=cell.Gear};
+                // 交装备的一格就是固定几份；只交材料的由玩家选数量。
+                command=new(exchange.Id,(uint)cell.Rule.Id,cell.Rule.Version,cell.Gear.IsEmpty?exchange.Times:cell.Sets){Gear=cell.Gear};
             }
             // 物品资料在进入存档事务之前读好。
             if(shop?.Reward(command.Offer) is {Kind:LocalSelfLoopKind.Item} reward)

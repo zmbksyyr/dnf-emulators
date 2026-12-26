@@ -18,43 +18,64 @@ internal sealed class LocalSelfLoopDesk(SelfLoopStore shop,Func<uint,string?>? n
     private Page page;
     private uint step;
     private LocalSelfLoopLine? reward;
+    private ushort jobs=ushort.MaxValue;
     private Dictionary<uint,bool> shown=[];
-    private Dictionary<uint,(LocalSelfLoopOffer Rule,ImmutableArray<LocalItemAsset> Gear)> gear=[];
+    private Dictionary<uint,(LocalSelfLoopOffer Rule,ImmutableArray<LocalItemAsset> Gear,uint Sets)> gear=[];
 
     public byte[] Shop(bool manager)
     {
         page=Page.Shop;reward=null;
         var rows=new List<LocalSelfLoopRow>();
         if(manager)rows.Add(new(true,Manage,++step,PageIcon,"【管理】上架和下架"));
-        foreach(var row in shop.Offers().Where(row=>row.OnSale&&row.Cost.Kind!=LocalSelfLoopKind.Gear))
+        var tags=shop.Tags();
+        foreach(var row in shop.Offers().Where(row=>row is {OnSale:true,Recipe:false}))
             rows.Add(Priced(new(false,(uint)row.Id,row.Version,Icon(row.Reward),Text(row.Reward)+(row.Cost.Kind==LocalSelfLoopKind.Cera?$"（交 {Text(row.Cost)}）":"")
-                +(row.Limit==LocalSelfLoopLimit.None?"":$"（{Limits[(int)row.Limit]}限 {row.LimitCount} 次）")),row.Cost));
-        return LocalSelfLoopPackets.Shelf("自循环商店",rows);
+                +(row.Limit==LocalSelfLoopLimit.None?"":$"（{Limits[(int)row.Limit]}限 {row.LimitCount} 次）"))
+                {Tag=(byte)(Array.FindIndex(tags,tag=>tag.Id==row.Tag)+1),Jobs=row.Jobs},row.Cost));
+        // 有分职业的商品才列职业，否则下拉里选什么都一样。
+        return LocalSelfLoopPackets.Shelf("自循环商店",rows,tags.Select(tag=>tag.Name).ToArray(),
+            rows.Any(row=>row.Jobs!=ushort.MaxValue)?GmWebService.JobNames:null);
     }
     public bool Recycling=>page==Page.Recycle;
-    /// <summary>背包里能回收的装备，每件一格；同一条规则有几件时，最前面多一格全部回收。</summary>
+    /// <summary>每条配方一格。要交装备的，背包里每凑齐一份就有一格，几份时最前面多一格全部回收。</summary>
     public (byte[] Shelf,string? Say) Recycle(LocalAssetsSnapshot assets)
     {
         page=Page.Recycle;reward=null;step++;gear=[];
-        var rules=shop.Offers().Where(row=>row is {OnSale:true,Cost.Kind:LocalSelfLoopKind.Gear}).ToDictionary(row=>row.Cost.Item);
-        // 指定装备的规则优先于品质。
-        LocalSelfLoopOffer? Rule(LocalItemAsset row)=>rules.GetValueOrDefault(row.Template.TemplateId)
-            ??(rarity?.Invoke(row.Template.TemplateId) is {} grade?rules.GetValueOrDefault((uint)grade):null);
-        var found=LocalItemRules.All(assets).Where(LocalSelfLoopRules.Untouched).OrderBy(row=>row.Slot)
-            .Select(row=>(Row:row,Rule:Rule(row))).Where(pair=>pair.Rule is not null).ToArray();
+        var rules=shop.Offers().Where(row=>row is {OnSale:true,Recipe:true}).ToArray();
+        var pieces=LocalItemRules.All(assets).Where(LocalSelfLoopRules.Untouched).OrderBy(row=>row.Slot).ToArray();
+        // 单独给一件装备定了价，就不再按品质收。
+        var priced=rules.Where(row=>row.Extra.IsEmpty&&row.Cost.Kind==LocalSelfLoopKind.Gear).Select(row=>row.Cost.Item).ToHashSet();
         var rows=new List<LocalSelfLoopRow>();
-        void Cell(LocalSelfLoopOffer rule,ImmutableArray<LocalItemAsset> pieces,string head,string name)
+        void Cell(LocalSelfLoopOffer rule,ImmutableArray<LocalItemAsset> gives,uint sets,string head="")
         {
-            uint key=RecycleKey+(uint)rows.Count;gear[key]=(rule,pieces);
-            rows.Add(new(false,key,step,pieces[0].Template.TemplateId,$"{head}{Text(LocalSelfLoopRules.Total(rule.Reward,(uint)pieces.Length))} ← {name}"));
+            uint key=RecycleKey+(uint)rows.Count;gear[key]=(rule,gives,sets);
+            LocalSelfLoopLine Whole(LocalSelfLoopLine line)=>LocalSelfLoopRules.Total(line,sets);
+            // 第一种材料和金币用原版价格栏显示，其余写在名字里。
+            var material=rule.Costs.FirstOrDefault(row=>row.Kind==LocalSelfLoopKind.Item);var coins=rule.Costs.FirstOrDefault(row=>row.Kind==LocalSelfLoopKind.Gold);
+            string from=string.Join('+',rule.Costs.Where(row=>row!=material&&row!=coins)
+                .Select(row=>row.Kind==LocalSelfLoopKind.Gear&&row.Item<LocalSelfLoopRules.Grades.Length&&sets==1?Name(gives[0].Template.TemplateId):Text(Whole(row))));
+            rows.Add(new(false,key,step,gives.IsEmpty?Icon(rule.Reward):gives[0].Template.TemplateId,
+                $"{head}{Text(Whole(rule.Reward))}{(rule.Chance<LocalSelfLoopRules.Certain?$"（{rule.Chance/100m:0.##}%）":"")}{(from==""?"":" ← "+from)}",
+                coins is null?0:Whole(coins).Count,material?.Item??0,material is null?0:Whole(material).Count));
         }
-        foreach(var group in found.GroupBy(pair=>pair.Rule!.Id).Where(group=>group.Count()>1))
-            Cell(group.First().Rule!,group.Select(pair=>pair.Row).ToImmutableArray(),$"【全部 {group.Count()} 件】",group.First().Rule!.Cost.Name);
-        foreach(var (row,rule) in found)Cell(rule!,[row],"",Name(row.Template.TemplateId));
-        return (LocalSelfLoopPackets.Shelf("装备回收",rows),rules.Count==0?"GM 还没有设置回收。":rows.Count==0?"背包里没有可以回收的装备。":null);
+        foreach(var rule in rules)
+        {
+            var wanted=rule.Costs.Where(row=>row.Kind==LocalSelfLoopKind.Gear).ToArray();
+            if(wanted.Length==0){Cell(rule,[],1);continue;}
+            bool grade=wanted[0].Item<LocalSelfLoopRules.Grades.Length;
+            var match=wanted.Select(need=>pieces.Where(row=>grade?rarity?.Invoke(row.Template.TemplateId)==(int)need.Item&&!priced.Contains(row.Template.TemplateId)
+                :row.Template.TemplateId==need.Item).ToArray()).ToArray();
+            int sets=wanted.Select((need,n)=>match[n].Length/(int)need.Count).Min();
+            ImmutableArray<LocalItemAsset> Part(int from,int many)=>wanted.SelectMany((need,n)=>match[n].Skip(from*(int)need.Count).Take(many*(int)need.Count)).ToImmutableArray();
+            if(sets>1)Cell(rule,Part(0,sets),(uint)sets,$"【全部 {sets} {(rule.Extra.IsEmpty&&wanted[0].Count==1?"件":"份")}】");
+            for(int n=0;n<sets;n++)Cell(rule,Part(n,1),1);
+            // 指定装备没凑齐也列出来，让玩家知道要攒什么。
+            if(sets==0&&!grade)Cell(rule,[],1);
+        }
+        return (LocalSelfLoopPackets.Shelf("装备回收",rows),rules.Length==0?"GM 还没有设置回收。":rows.Count==0?"背包里没有可以回收的装备。":null);
     }
-    /// <summary>玩家点的那一格当时对应哪条规则、哪几件装备。旧页面返回空。</summary>
-    public (LocalSelfLoopOffer Rule,ImmutableArray<LocalItemAsset> Gear)? Recycled(uint key,uint version)
+    /// <summary>玩家点的那一格当时对应哪条规则、哪几件装备、几份。旧页面返回空。</summary>
+    public (LocalSelfLoopOffer Rule,ImmutableArray<LocalItemAsset> Gear,uint Sets)? Recycled(uint key,uint version)
         =>page==Page.Recycle&&version==step&&gear.TryGetValue(key,out var hit)?hit:null;
     private string Name(uint item)=>names?.Invoke(item)??$"物品 #{item}";
     private static readonly string[] Limits=["","每天","每周","每月","总共"];
@@ -63,7 +84,7 @@ internal sealed class LocalSelfLoopDesk(SelfLoopStore shop,Func<uint,string?>? n
         LocalSelfLoopKind.Item=>row with {Material=cost.Item,MaterialCount=cost.Count},LocalSelfLoopKind.Gold=>row with {Gold=cost.Count},_=>row
     };
     private static uint Icon(LocalSelfLoopLine line)=>line.Kind switch{LocalSelfLoopKind.Item=>line.Item,LocalSelfLoopKind.Gold=>GoldIcon,_=>CeraIcon};
-    public static string Text(LocalSelfLoopLine line)=>line is {Kind:LocalSelfLoopKind.Item or LocalSelfLoopKind.Gear,Count:1}?line.Name:$"{line.Name} ×{line.Count:N0}";
+    private static string Text(LocalSelfLoopLine line)=>LocalSelfLoopRules.Text(line);
 
     private byte[] Offers()
     {
@@ -72,7 +93,7 @@ internal sealed class LocalSelfLoopDesk(SelfLoopStore shop,Func<uint,string?>? n
         foreach(var row in shop.Offers())
         {
             shown[(uint)row.Id]=row.OnSale;
-            rows.Add(new(true,(uint)row.Id,step,Icon(row.Reward),$"{(row.OnSale?"[上架中]":"[已下架]")}{Text(row.Reward)}←{Text(row.Cost)}"));
+            rows.Add(new(true,(uint)row.Id,step,Icon(row.Reward),$"{(row.OnSale?"[上架中]":"[已下架]")}{Text(row.Reward)}←{LocalSelfLoopRules.Text(row.Costs)}"));
         }
         return LocalSelfLoopPackets.Shelf("上架和下架",rows);
     }
@@ -101,11 +122,15 @@ internal sealed class LocalSelfLoopDesk(SelfLoopStore shop,Func<uint,string?>? n
                 if(pick.Key==Add)return (Choices(Page.Reward,assets),"第 1 步：选玩家能得到什么，数量就是每次给多少。");
                 if(!shown.TryGetValue(pick.Key,out bool was)||shop.Offers().FirstOrDefault(row=>row.Id==pick.Key) is not {} offer)return (Offers(),"这件商品已经删除。");
                 shop.SaveOffer(offer with {OnSale=!was});
-                return (Offers(),$"{(was?"已下架":"已上架")}：{Text(offer.Cost)} → {Text(offer.Reward)}");
+                return (Offers(),$"{(was?"已下架":"已上架")}：{LocalSelfLoopRules.Text(offer.Costs)} → {Text(offer.Reward)}");
             default:
                 if(pick.Key==Back)return (Offers(),null);
                 if(Line(pick,assets) is not {} line)return (Choices(page,assets),"数量不对，请重新选。");
-                if(page==Page.Reward){reward=line;return (Choices(Page.Cost,assets),$"给玩家 {Text(line)}。第 2 步：选玩家要交什么，数量就是每次收多少。");}
+                if(page==Page.Reward)
+                {
+                    reward=line;jobs=Bag(assets).FirstOrDefault(row=>line.Kind==LocalSelfLoopKind.Item&&row.TemplateId==line.Item)?.UsableJobs??ushort.MaxValue;
+                    return (Choices(Page.Cost,assets),$"给玩家 {Text(line)}。第 2 步：选玩家要交什么，数量就是每次收多少。");
+                }
                 string say=Sell(line,reward!);
                 return (Offers(),say);
         }
@@ -124,9 +149,9 @@ internal sealed class LocalSelfLoopDesk(SelfLoopStore shop,Func<uint,string?>? n
     {
         static bool Same(LocalSelfLoopLine a,LocalSelfLoopLine b)=>a.Kind==b.Kind&&a.Item==b.Item&&a.Count==b.Count;
         // 一模一样的商品只重新上架，不重复添加。
-        if(shop.Offers().FirstOrDefault(row=>Same(row.Cost,cost)&&Same(row.Reward,reward)) is {} old)
+        if(shop.Offers().FirstOrDefault(row=>!row.Recipe&&Same(row.Cost,cost)&&Same(row.Reward,reward)) is {} old)
         {if(old.OnSale)return "一样的商品已经在架上。";shop.SaveOffer(old with {OnSale=true});}
-        else shop.SaveOffer(new(0,0,true,0,cost,reward,LocalSelfLoopLimit.None,0));
+        else shop.SaveOffer(new(0,0,true,0,cost,reward,LocalSelfLoopLimit.None,0){Jobs=jobs});
         return $"已上架：{Text(cost)} → {Text(reward)}";
     }
 }

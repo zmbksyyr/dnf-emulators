@@ -38,7 +38,7 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
     private bool NativeEditing=>store!=null&&Path.GetFileName(database).Equals("players.sqlite3",StringComparison.OrdinalIgnoreCase);
     private bool CanChangeAdvancement=>NativeEditing&&skillCatalog!=null&&growthCatalog!=null;
     private static readonly JsonSerializerOptions Json=new(JsonSerializerDefaults.Web);
-    private static readonly string[] JobNames=
+    internal static readonly string[] JobNames=
     [
         "鬼剑士（男）","格斗家（女）","神枪手（男）","魔法师（女）","圣职者（男）","神枪手（女）","暗夜使者",
         "格斗家（男）","魔法师（男）","黑暗武士","缔造者","鬼剑士（女）","守护者","魔枪士","圣职者（女）","枪剑士"
