@@ -37,7 +37,9 @@ public sealed partial class GameServer {
          return true;
      }
      if(!cleared)return false;
-     var plan=s.WisdomRewardPlan??=DungeonRewards.PrepareWisdom(s.DungeonDifficulty,watcher:true);
+     var watcherDrops=Drops.Read();
+     var plan=s.WisdomRewardPlan??=DungeonRewards.PrepareWisdom(s.DungeonDifficulty,watcher:true,
+         epicPerTenThousand:watcherDrops.Value("watcher","epicWeight"),mythicPerTenThousand:watcherDrops.Value("watcher","mythicWeight"));
      var loot=plan.Rewards.ToList();
      foreach(var m in mobs)
          if(m.Item2==109013271)loot.Add((10312874,3));
@@ -49,10 +51,64 @@ public sealed partial class GameServer {
      _log.Write($"DIAG watcher-ground char={s.Selected.Id} maze={run.Dungeon.Maze} actor={actor} drops={drops.Count}");
      return true;
  }
+ private static DungeonGroundDrop AddEndGuideGround(GameSession s,long item,long count)
+ {
+     ushort scene=500;
+     while(s.GroundDrops.ContainsKey(10000u+scene))scene++;
+     var drop=new DungeonGroundDrop(10000u+scene,scene,item,count,s.MapId);
+     s.GroundDrops.Add(drop.Key,drop);
+     return drop;
+ }
+ private async Task<bool> SendEndGuideStoneDropsAsync(Stream stream,GameSession s,ushort actor)
+ {
+     // 终末的引导(100002512)：小地图黄色标记的两个房间各有一只“凝结的终末之气息”(109013274)。
+     // 官方规则：每只特殊怪物掉落 7~11 个时间引导石(10312874)。
+     // 在死亡校验之后、写入 KilledByMap 之前调用；同房间重复上报会被上层死亡去重拦截。
+     if(s.DungeonId!=100002512 || s.Season is not {} run || run.Dungeon.Id!=s.DungeonId ||
+        s.SettlementStarted || s.PlayerDead || !CurrentPlayer(s) || run.Expired(DateTimeOffset.UtcNow)) return false;
+     var mob=run.Monsters.FirstOrDefault(m=>m.Item1==actor);
+     if(mob.Item2!=109013274)return false;
+     // 数量走 GM 掉落管理（DropControl endguide）：min/max 存档快照，保存后下一次破坏石头立即生效。
+     var drops=Drops.Read();
+     int min=drops.Value("endguide","stoneMin"), max=drops.Value("endguide","stoneMax");
+     if(min>max){min=DropControl.DefaultValue("endguide","stoneMin");max=DropControl.DefaultValue("endguide","stoneMax");}
+     int count=max<=0?0:Random.Shared.Next(min,max+1);
+     if(count<=0)
+     {
+         await SendAsync(stream,s,0,38,Packets.GroundDeath(actor,0,Array.Empty<DungeonGroundDrop>()),"end-guidestone-ground38");
+         _log.Write($"DIAG end-guidestone-ground char={s.Selected.Id} dungeon={s.DungeonId} map={s.MapId} actor={actor} item=10312874 count=0 key=0");
+         return true;
+     }
+     var drop=AddEndGuideGround(s,10312874,count);
+     await SendAsync(stream,s,0,38,Packets.GroundDeath(actor,0,[drop]),"end-guidestone-ground38");
+     _log.Write($"DIAG end-guidestone-ground char={s.Selected.Id} dungeon={s.DungeonId} map={s.MapId} actor={actor} item=10312874 count={count} key={drop.Key}");
+     return true;
+ }
+ private async Task<bool> SendEndGuideEquipmentDropsAsync(Stream stream,GameSession s,ushort actor)
+ {
+     // 终末的引导(100002512)：Boss 房清空后，固定掉落的史诗（以及触发的额外神话）走地面掉落，由角色自行拾取。
+     if(s.DungeonId!=100002512 || s.Season is not {} run || run.Dungeon.Id!=s.DungeonId ||
+        run.Dungeon.Boss!=s.MapId || s.SettlementStarted || s.EndGuideLootDropped || s.PlayerDead ||
+        !CurrentPlayer(s) || run.Expired(DateTimeOffset.UtcNow)) return false;
+     var mobs=RoomMonstersFor(s);
+     if(mobs.Length==0 || mobs.All(m=>m.Item1!=actor))return false;
+     s.KilledByMap.TryGetValue(s.MapId,out var dead);
+     bool cleared=mobs.All(m=>m.Item1==actor || dead?.Contains(m.Item1)==true);
+     if(!cleared)return false;
+     var drops=new List<DungeonGroundDrop>();
+     foreach(var item in DungeonRewards.RollEndGuideEquipment(Drops.Read().Value("endguide","mythicWeight")))
+         drops.Add(AddEndGuideGround(s,item,1));
+     s.EndGuideLootDropped=true;
+     await SendAsync(stream,s,0,38,GroundDeathWithPot(s,actor,0,drops),"endguide-equip-ground38");
+     _log.Write($"DIAG endguide-equip-ground char={s.Selected.Id} dungeon={s.DungeonId} map={s.MapId} actor={actor} drops=[{string.Join(",",drops.Select(d=>d.Item+"x"+d.Count+"@"+d.Key))}]");
+     return true;
+ }
  private async Task<bool> GrantWisdomLootAsync(Stream stream,GameSession s,uint actor){
   if(s.DungeonId!=100000151u||actor>ushort.MaxValue||Packets.WisdomPhase(s.MapId,(ushort)actor)!=8)return true;if(s.WisdomLootGranted)return true;
   if(!s.KilledByMap.TryGetValue(s.MapId,out var killed)||Packets.ClearedEnemyCount(s.MapId,killed)<Packets.RoomMonsterCount(s.MapId))return false;
-  s.WisdomLootPlan??=(s.WisdomRewardPlan??=DungeonRewards.PrepareWisdom(s.DungeonDifficulty)).Rewards;ushort scene=500;foreach(var item in s.WisdomLootPlan){uint key=(uint)(10000+scene);s.GroundDrops[key]=new(key,scene++,item.Item,item.Count,s.MapId);}s.WisdomLootGranted=true;
+  if(s.WisdomRewardPlan==null){var wisdomDrops=Drops.Read();s.WisdomRewardPlan=DungeonRewards.PrepareWisdom(s.DungeonDifficulty,
+      epicPerTenThousand:wisdomDrops.Value("wisdom","epicWeight"),mythicPerTenThousand:wisdomDrops.Value("wisdom","mythicWeight"));}
+  s.WisdomLootPlan??=s.WisdomRewardPlan.Rewards;ushort scene=500;foreach(var item in s.WisdomLootPlan){uint key=(uint)(10000+scene);s.GroundDrops[key]=new(key,scene++,item.Item,item.Count,s.MapId);}s.WisdomLootGranted=true;
   _log.Write($"DIAG wisdom-loot char={s.Selected.Id} map={s.MapId} rewards=[{string.Join(",",s.WisdomLootPlan)}]");
   await SendAsync(stream,s,0,38,Packets.GroundDeath((ushort)actor,0,s.GroundDrops.Values.Where(d=>d.Map==s.MapId&&!d.Picked)),"wisdom-ground38");return true;
  }

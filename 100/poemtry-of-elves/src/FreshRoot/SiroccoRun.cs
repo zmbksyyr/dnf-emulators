@@ -52,6 +52,12 @@ public sealed class SiroccoRun
         return true;
     }
     public bool TrialMode;
+    public bool SquadMode;
+    public uint TrialOffset=>SquadMode?60u:0u;
+    // 引导/小队模式阶段进度：一阶段 0=法则之门 1=知性之境 2/3=苦难之境；二阶段 4/5/6。
+    // 对应 sirocco.etc [SINGLE RAID PHASE] / [SINGLE APC RAID PHASE] 的 FLOOR 与地图 open/clear 流程
+    // （小队 APC 地图 ID 为引导图 +60）。
+    public int TrialFloor { get; private set; }
     public uint Id;
     public byte Phase;
     public bool InBreak;
@@ -108,10 +114,66 @@ public sealed class SiroccoRun
     public const uint SkyCastle=100000550;
     public int TrueCoffins=>Enumerable.Range(8,3).Count(i=>Cleared.Contains(CoffinStart+(uint)i));
 
+    public bool TrialOpen(uint id)
+    {
+        if (Finished || Failed || Cleared.Contains(id)) return false;
+        uint b = TrialOffset;
+        if (Phase == 1)
+            return TrialFloor switch
+            {
+                0 => id == 100000387u+b,
+                1 => id >= 100000391u+b && id <= 100000394u+b,
+                2 => id == 100000395u+b || id == 100000397u+b,
+                3 => id == 100000399u+b || id == 100000401u+b,
+                _ => false
+            };
+        if (Phase == 2)
+            return TrialFloor switch
+            {
+                4 => id == 100000403u+b,
+                5 => id == 100000407u+b || id == 100000409u+b,
+                6 => id == 100000414u+b || id == 100000415u+b ||
+                     (id == 100000416u+b && Cleared.Contains(100000414u+b)) ||
+                     (id == 100000411u+b && Cleared.Contains(100000416u+b)),
+                _ => false
+            };
+        return false;
+    }
+
+    private void TrialAdvance(uint id, DateTimeOffset now)
+    {
+        uint b = TrialOffset;
+        if (Phase == 1)
+        {
+            if (TrialFloor == 0 && id == 100000387u+b) TrialFloor = 1;
+            else if (TrialFloor == 1 && id == 100000394u+b) TrialFloor = 2;
+            else if (TrialFloor == 2 && id == 100000397u+b) TrialFloor = 3;
+            else if (TrialFloor == 3 && id == 100000401u+b)
+            {
+                // 引导/小队模式无中场休整，一阶段终点 401/461 通关后直接进入二阶段。
+                Phase = 2;
+                TrialFloor = 4;
+                PhaseStartedAt = now;
+                ExpiresAt = now.AddSeconds(SiroccoDungeons.Phase2Seconds);
+            }
+        }
+        else if (Phase == 2)
+        {
+            if (TrialFloor == 4 && id == 100000403u+b) TrialFloor = 5;
+            else if (TrialFloor == 5 && id == 100000409u+b) TrialFloor = 6;
+            else if (TrialFloor == 6 && id == 100000411u+b) Finished = true;
+        }
+    }
+
     public bool CanEnter(uint id, DateTimeOffset now)
     {
         Tick(now);
         if (Finished || Failed) return false;
+        if (TrialMode)
+        {
+            if (Cleared.Contains(id) || !TrialOpen(id)) return false;
+            return Remaining(now) > 0;
+        }
         if (!SiroccoDungeons.IsRaidDungeon(id) || Cleared.Contains(id)) return false;
         if(Link.Team && !IsTeamMap(id))return false;
         if(IsTeamMap(id) && (!CorrectSet(id) || (!GatesOpen && !IsGate(id))))return false;
@@ -129,6 +191,14 @@ public sealed class SiroccoRun
     public bool MarkCleared(uint id, DateTimeOffset now)
     {
         Tick(now);
+        if (TrialMode)
+        {
+            if (!CanEnter(id,now)) return false;
+            if (!Cleared.Add(id)) return false;
+            CoinsUsed = 0;
+            TrialAdvance(id, now);
+            return true;
+        }
         if(IsGate(id) || !CanEnter(id,now))return false;
         if (!Cleared.Add(id)) return false;
         CoinsUsed = 0;

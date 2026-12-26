@@ -13,16 +13,16 @@ namespace FreshRoot;
 public sealed partial class GameServer
 {
     // noti 1947 (3 字节): [日已用, 周已用, 周 Boss 奖励已用].
-    public static byte[] ExileCounts1947(CharRow row, DateTimeOffset now)
+    public static byte[] ExileCounts1947(CharRow row, DateTimeOffset now, bool unlimited = false)
     {
-        var c = CharStore.GetDungeonCounts(row, now);
+        var c = unlimited ? new CharStore.DungeonCounts(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0) : CharStore.GetDungeonCounts(row, now);
         return new byte[] { (byte)Math.Min(c.ExileDaily, 255), (byte)Math.Min(c.ExileWeekly, 255), (byte)Math.Min(c.ExileBossRewardWeekly, 255) };
     }
 
     private async Task SendExileCounts1947Async(Stream stream, GameSession s)
     {
         if (s.Selected == null) return;
-        await SendAsync(stream, s, 0, 1947, ExileCounts1947(s.Selected, DateTimeOffset.UtcNow), "exile-counts1947");
+        await SendAsync(stream, s, 0, 1947, ExileCounts1947(s.Selected, DateTimeOffset.UtcNow, _store.UnlimitedEntries), "exile-counts1947");
     }
 
     private async Task SendExileProgressAsync(Stream stream, GameSession s)

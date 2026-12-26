@@ -113,7 +113,7 @@ public sealed partial class CharStore
     {
         var record=new byte[252];
         if (member.Level<95) return record;
-        var counters=GetDungeonCounts(member,now);
+        var counters=DisplayDungeonCounts(member,now);
         void Set(int column,int weekly,int daily)
         {
 
@@ -131,6 +131,7 @@ public sealed partial class CharStore
         Set(17,counters.ExileWeekly,counters.ExileDaily);
         Set(19,counters.BlackCrowWeekly,counters.BlackCrowDaily);
         var challenge=GetSiroccoChallengeState(member,now);
+        if(UnlimitedEntries)challenge=challenge with { Daily=0, Weekly=0 };
         Set(20,challenge.Weekly,challenge.Daily);
         Set(22,0,counters.BlackCrowDaily522);
         Set(23,0,counters.BlackCrowDaily523);

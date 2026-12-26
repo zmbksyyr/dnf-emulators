@@ -2790,6 +2790,148 @@ using (var lkDb=new TestDatabase("inventory_lock"))
     Console.WriteLine("PASS infinite fatigue activity switch and unified deduction");
 }
 
+// 掉落管理：风暴航路金币/材料配置存 fresh_drops，掉落逻辑即时读取；目录元数据供 GM 页面自动渲染。
+{
+    using var drDb=new TestDatabase("drops");
+    var drHero=Hero(142,0,[],0);
+    drDb.Seed(drHero);
+    var drStore=drDb.Open();
+    var drAct=new DropControl(drStore,drDb.Log);
+    var drDefault=drAct.Read();
+    Check(drDefault.Revision==0&&drDefault.Value("storm","killBossGoldMin")==900&&drDefault.Value("storm","killBossGoldMax")==1500
+        &&drDefault.Value("storm","killNormalGoldChance")==20&&drDefault.Value("storm","killNormalGoldMin")==180&&drDefault.Value("storm","killNormalGoldMax")==360
+        &&drDefault.Value("storm","eliteOreCount")==1&&drDefault.Value("storm","hiddenBossOreCount")==1
+        &&drDefault.Value("storm","stoneChance")==80&&drDefault.Value("storm","stoneCount")==1
+        &&drDefault.Value("storm","clearRateMin")==170&&drDefault.Value("storm","clearRateMax")==230
+        &&drDefault.Value("endguide","stoneMin")==7&&drDefault.Value("endguide","stoneMax")==11,"drop defaults");
+    var drElite=StormMaterials.Roll(100000092,100000092,5000,1,_=>0,drDefault);
+    Check(drElite.Count==1&&drElite[0].Item==10312876&&drElite[0].Count==1,"storm elite default ore");
+    var drBoss=StormMaterials.Roll(100000092,100000092,109010261,3,_=>0,drDefault);
+    Check(drBoss.Count==1&&drBoss[0].Item==10312874&&drBoss[0].Count==1,"storm boss default stone");
+    Check(StormMaterials.Roll(100000092,100000092,109010261,3,_=>9000,drDefault).Count==0,"storm boss stone chance respected");
+    Check(StormMaterials.Roll(100000001,100000001,1,0,_=>0,drDefault).Count==0,"storm material roll ignores non-storm dungeon");
+    for(int i=0;i<100;i++){
+        int drBossGold=StormMaterials.RollKillBossGold(drDefault), drNormalGold=StormMaterials.RollKillNormalGold(drDefault);
+        uint drClear=StormMaterials.RollClearGold(drDefault,100);
+        Check(drBossGold>=900&&drBossGold<=1500&&drClear>=17000&&drClear<=23000,"storm gold default range");
+        Check(drNormalGold==0||(drNormalGold>=180&&drNormalGold<=360),"storm normal gold default range");
+    }
+    using(var doc=JsonDocument.Parse("""{"revision":0,"values":{"storm":{"killBossGoldMin":2000,"killBossGoldMax":2000,"killNormalGoldChance":100,"killNormalGoldMin":50,"killNormalGoldMax":50,"eliteOreCount":3,"hiddenBossOreCount":2,"stoneChance":100,"stoneCount":4,"clearRateMin":300,"clearRateMax":300}}}"""))
+    {
+        var updated=GmApplication.ApplyDropUpdate(drAct,doc.RootElement);
+        Check(updated.Revision==1&&updated.Value("storm","eliteOreCount")==3&&updated.Value("storm","stoneCount")==4,"GM drops update applies");
+        Check(StormMaterials.RollKillBossGold(updated)==2000&&StormMaterials.RollKillNormalGold(updated)==50&&StormMaterials.RollClearGold(updated,100)==30000,"storm gold follows drops settings");
+        var drElite2=StormMaterials.Roll(100000092,100000092,5000,1,_=>0,updated);
+        Check(drElite2.Count==1&&drElite2[0].Item==10312876&&drElite2[0].Count==3,"storm elite ore follows drops settings");
+        var drHidden=StormMaterials.Roll(100000139,100000218,109010261,3,_=>0,updated);
+        Check(drHidden.Any(x=>x.Item==10312876&&x.Count==2)&&drHidden.Any(x=>x.Item==10312874&&x.Count==4),"storm hidden boss ore and stone follow drops settings");
+    }
+    using(var doc=JsonDocument.Parse("""{"revision":1,"values":{"endguide":{"stoneMin":5,"stoneMax":9}}}"""))
+    {
+        var updated=GmApplication.ApplyDropUpdate(drAct,doc.RootElement);
+        Check(updated.Revision==2&&updated.Value("endguide","stoneMin")==5&&updated.Value("endguide","stoneMax")==9,"GM end guide stone quantity update applies");
+    }
+    var drReload=new DropControl(drDb.Open(),drDb.Log);
+    Check(drReload.Read().Revision==2&&drReload.Read().Value("storm","killBossGoldMax")==2000&&drReload.Read().Value("storm","clearRateMin")==300
+        &&drReload.Read().Value("endguide","stoneMin")==5&&drReload.Read().Value("endguide","stoneMax")==9,"drop settings persisted in fresh_drops");
+    bool drRejected=false;
+    try{
+        using var badDoc=JsonDocument.Parse("""{"revision":2,"values":{"storm":{"killBossGoldMin":5000,"killBossGoldMax":100}}}""");
+        GmApplication.ApplyDropUpdate(drReload,badDoc.RootElement);
+    }catch(InvalidDataException){drRejected=true;}
+    Check(drRejected&&drReload.Read().Revision==2,"drop settings reject min above max");
+    drRejected=false;
+    try{
+        using var badDoc=JsonDocument.Parse("""{"revision":2,"values":{"endguide":{"stoneMin":12,"stoneMax":4}}}""");
+        GmApplication.ApplyDropUpdate(drReload,badDoc.RootElement);
+    }catch(InvalidDataException){drRejected=true;}
+    Check(drRejected&&drReload.Read().Revision==2,"end guide stone settings reject min above max");
+    drRejected=false;
+    try{
+        using var badDoc=JsonDocument.Parse("""{"revision":2,"values":{"storm":{"stoneChance":101}}}""");
+        GmApplication.ApplyDropUpdate(drReload,badDoc.RootElement);
+    }catch(InvalidDataException){drRejected=true;}
+    Check(drRejected,"drop settings reject out of range");
+    drRejected=false;
+    try{
+        using var badDoc=JsonDocument.Parse("""{"revision":2,"values":{"endguide":{"stoneMax":10001}}}""");
+        GmApplication.ApplyDropUpdate(drReload,badDoc.RootElement);
+    }catch(InvalidDataException){drRejected=true;}
+    Check(drRejected&&drReload.Read().Revision==2,"end guide stone settings reject out of range");
+    drRejected=false;
+    try{
+        using var badDoc=JsonDocument.Parse("""{"revision":2,"values":{"unknown":{"x":1}}}""");
+        GmApplication.ApplyDropUpdate(drReload,badDoc.RootElement);
+    }catch(InvalidDataException){drRejected=true;}
+    Check(drRejected,"drop settings reject unknown dungeon");
+    drRejected=false;
+    try{
+        using var badDoc=JsonDocument.Parse("""{"revision":1,"values":{"storm":{"stoneCount":2}}}""");
+        GmApplication.ApplyDropUpdate(drReload,badDoc.RootElement);
+    }catch(InvalidDataException){drRejected=true;}
+    Check(drRejected,"drop settings reject stale revision");
+    var drStatus=JsonSerializer.Serialize(DropControl.Status(drReload.Read()));
+    Check(drStatus.Contains("\"Dungeons\"")&&drStatus.Contains("\"storm\"")&&drStatus.Contains("\"clearRateMax\"")
+        &&drStatus.Contains("\"endguide\"")&&drStatus.Contains("\"stoneMin\"")&&drStatus.Contains("\"stoneMax\""),"drop status exposes catalog for GM page");
+    Console.WriteLine("PASS storm route drops via GM drop management");
+}
+
+// 智慧的引导、裂缝注视者、终末的引导：GM 概率配置存 fresh_drops，万分比输入，服务端即时读取。
+{
+    using var wrDb=new TestDatabase("drops_rates");
+    wrDb.Seed(Hero(142,0,[],0));
+    var wrAct=new DropControl(wrDb.Open(),wrDb.Log);
+    var wrDefault=wrAct.Read();
+    Check(wrDefault.Revision==0
+        &&wrDefault.Value("wisdom","epicWeight")==1300&&wrDefault.Value("wisdom","mythicWeight")==7
+        &&wrDefault.Value("watcher","epicWeight")==1300&&wrDefault.Value("watcher","mythicWeight")==7
+        &&wrDefault.Value("endguide","mythicWeight")==7,"wisdom/watcher/endguide rate defaults");
+    byte WisdomRoll(long first,long second){
+        int calls=0;
+        return DungeonRewards.PrepareWisdom(0,bound=>{int n=calls++;return n==0?first:n==1?second:0L;},
+            epicPerTenThousand:5000,mythicPerTenThousand:1000).NativeType;
+    }
+    Check(WisdomRoll(9999,0)==6&&WisdomRoll(10000,0)==3,"wisdom rate override mythic boundary 10%");
+    byte EpicRoll(long second){
+        int calls=0;
+        return DungeonRewards.PrepareWisdom(0,bound=>{int n=calls++;return n==0?20000L:n==1?second:0L;},
+            epicPerTenThousand:2000,mythicPerTenThousand:0).NativeType;
+    }
+    long normalEpic=20000L*100000L-10000L*100000L;
+    Check(EpicRoll(normalEpic-1)==3&&EpicRoll(normalEpic)==0,"wisdom rate override epic boundary 20%");
+    Check(DungeonRewards.RollEndGuideEquipment(7,_=>6).Count==2&&DungeonRewards.RollEndGuideEquipment(7,_=>7).Count==1
+        &&DungeonRewards.RollEndGuideEquipment(0,_=>0).Count==1&&DungeonRewards.RollEndGuideEquipment(10000,_=>9999).Count==2,
+        "endguide guaranteed epic plus mythic chance");
+    using(var doc=JsonDocument.Parse("""{"revision":0,"values":{"wisdom":{"epicWeight":2500,"mythicWeight":100},"watcher":{"epicWeight":3000,"mythicWeight":200},"endguide":{"mythicWeight":123,"stoneMin":5,"stoneMax":9}}}"""))
+    {
+        var updated=GmApplication.ApplyDropUpdate(wrAct,doc.RootElement);
+        Check(updated.Revision==1&&updated.Value("wisdom","epicWeight")==2500&&updated.Value("wisdom","mythicWeight")==100
+            &&updated.Value("watcher","epicWeight")==3000&&updated.Value("watcher","mythicWeight")==200
+            &&updated.Value("endguide","mythicWeight")==123&&updated.Value("endguide","stoneMin")==5&&updated.Value("endguide","stoneMax")==9,
+            "GM drop rate update applies");
+    }
+    var wrReload=new DropControl(wrDb.Open(),wrDb.Log);
+    Check(wrReload.Read().Revision==1&&wrReload.Read().Value("wisdom","epicWeight")==2500
+        &&wrReload.Read().Value("watcher","mythicWeight")==200&&wrReload.Read().Value("endguide","mythicWeight")==123,
+        "drop rate settings persisted in fresh_drops");
+    bool wrRejected=false;
+    try{
+        using var badDoc=JsonDocument.Parse("""{"revision":1,"values":{"wisdom":{"epicWeight":1000,"mythicWeight":7}}}""");
+        GmApplication.ApplyDropUpdate(wrReload,badDoc.RootElement);
+    }catch(InvalidDataException){wrRejected=true;}
+    Check(wrRejected&&wrReload.Read().Revision==1,"drop rates reject invalid epic/mythic combination");
+    wrRejected=false;
+    try{
+        using var badDoc=JsonDocument.Parse("""{"revision":1,"values":{"endguide":{"mythicWeight":10001}}}""");
+        GmApplication.ApplyDropUpdate(wrReload,badDoc.RootElement);
+    }catch(InvalidDataException){wrRejected=true;}
+    Check(wrRejected&&wrReload.Read().Revision==1,"drop rates reject out of range mythic");
+    var wrStatus=JsonSerializer.Serialize(DropControl.Status(wrReload.Read()));
+    Check(wrStatus.Contains("\"wisdom\"")&&wrStatus.Contains("\"watcher\"")&&wrStatus.Contains("\"epicWeight\"")&&wrStatus.Contains("\"mythicWeight\""),
+        "drop status exposes rate config for GM page");
+    Console.WriteLine("PASS wisdom/watcher/endguide GM drop rate configuration");
+}
+
 // 魔界大战入场次数：剧情版5430-5435和挑战版100000225-230不占正式入场次数。
 {
     using var fwDb=new TestDatabase("fiendwar_counts");

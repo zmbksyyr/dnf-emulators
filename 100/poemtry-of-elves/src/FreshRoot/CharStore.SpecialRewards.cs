@@ -125,6 +125,7 @@ public sealed partial class CharStore
     public int RemainingSpecialReward(CharRow row, uint dungeonId, DateTimeOffset now)
     {
         if (row == null || !SpecialRewardCatalog.TryGet(dungeonId, out var block) || block.Cap <= 0) return 0;
+        if (UnlimitedEntries) return block.Cap;
         int used;
         if (block.AccountShared)
         {
@@ -144,6 +145,8 @@ public sealed partial class CharStore
     {
         if (expected == null || !SpecialRewardCatalog.TryGet(dungeonId, out var block) || block.Cap <= 0)
             return new SpecialRewardQuotaResult(false, false, 0, 0, expected);
+        if (UnlimitedEntries)
+            return new SpecialRewardQuotaResult(true, true, 0, 0, expected);
         if (block.AccountShared)
         {
             int before = ReadAccountSpecialUsed(expected.AccountId ?? "", block, now);
@@ -190,7 +193,8 @@ public sealed partial class CharStore
         {
             if (block.Cap <= 0) continue;
             int used;
-            if (block.AccountShared)
+            if (UnlimitedEntries) used = 0;
+            else if (block.AccountShared)
             {
                 if (!accountLoaded && !string.IsNullOrEmpty(row.AccountId))
                 {

@@ -31,9 +31,9 @@ public sealed partial class CharStore
         root["hope_weekly"]=weekly;
     }
 
-    internal static byte[] HopeEntryCounts(CharRow row,DateTimeOffset now)
+    internal static byte[] HopeEntryCounts(CharRow row,DateTimeOffset now,bool unlimited=false)
     {
-        var used=HopeSpent(row,now);
+        var used=unlimited ? (Daily:0,Weekly:0) : HopeSpent(row,now);
         var packet=new byte[6];
         BitConverter.GetBytes(HopeDungeon).CopyTo(packet,0);
         packet[4]=(byte)Math.Clamp(HopeDailyLimit-used.Daily,0,HopeDailyLimit);
@@ -46,9 +46,9 @@ public sealed partial class CharStore
         if(!HopeUnlocked(row) || ticket==Guid.Empty || maze is <0 or >4) return null;
         var root=JsonNode.Parse(NormalizeFatigueState(row.StateJson,now))!.AsObject();
         var used=HopeUsage(root,now);
-        if(root.ContainsKey(HopeQueue) || used.Daily>=HopeDailyLimit || used.Weekly>=HopeWeekLimit ||
+        if(root.ContainsKey(HopeQueue) || (!UnlimitedEntries && (used.Daily>=HopeDailyLimit || used.Weekly>=HopeWeekLimit)) ||
             ReadCount(root,"fatigue")<HopeCost || root[HopeStamp]?.GetValue<string>()==ticket.ToString("N"))return null;
-        WriteHopeUsage(root,used.Daily+1,used.Weekly+1,now);
+        if(!UnlimitedEntries)WriteHopeUsage(root,used.Daily+1,used.Weekly+1,now);
         root[HopeStamp]=ticket.ToString("N");
         root["hope_maze"]=maze;
         root["hope_area_paid"]=0;

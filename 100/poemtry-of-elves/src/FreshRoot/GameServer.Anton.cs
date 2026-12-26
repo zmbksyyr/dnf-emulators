@@ -246,7 +246,7 @@ public sealed partial class GameServer
         long now = AntonNow();
         try
         {
-            if((op==651 || op==652) && (s.RaidDraw?.Has(s)==true || s.Anton?.RaidType==6 && IsModernRaidChannel(s))){
+            if((op==651 || op==652) && IsModernRaidChannel(s)){
                 await HandleSiroccoDrawAsync(s,op,body,DateTimeOffset.UtcNow);
                 return;
             }
@@ -333,6 +333,16 @@ public sealed partial class GameServer
                             raid.ModeOption=body[off+2];
                             raid.RoleMask=body[off+3];
                             _log.Write($"DIAG raid-options type={raidType} flags={Convert.ToHexString(body,off,4)}");
+                            if(raid.InviteMode>1||raid.HardMode>1||raid.ModeOption!=0||(raid.InviteMode==1&&raid.HardMode==1))
+                                throw new InvalidDataException("Invalid raid mode options");
+                            bool guideChannel=LoginChannelType(s) is 68 or 78;
+                            bool sirocco=IsSpecialChannel(s,113);
+                            bool ozma=IsSpecialChannel(s,109);
+                            if(guideChannel&&raid.InviteMode!=1)throw new InvalidDataException("Guide channel requires guide mode");
+                            if(ozma&&!guideChannel&&raid.InviteMode!=0)throw new InvalidDataException("Ozma guide requires guide channel");
+                            if(!sirocco&&raid.HardMode!=0)throw new InvalidDataException("Hard mode is not supported for this raid");
+                            s.SpecialPartyMode=(ushort)(raid.InviteMode==1?2:0);
+                            _log.Write($"DIAG raid-mode char={s.Selected?.Id} channelType={LoginChannelType(s)} invite={raid.InviteMode} hard={raid.HardMode} subtype={raid.ModeOption} partyMode={s.SpecialPartyMode}");
                         }
                         s.Anton = raid;
                         s.RaidWaiting=false;
@@ -485,7 +495,7 @@ public sealed partial class GameServer
             raid.FinishRewards(now);
         if (!raid.TicketConsumed)
         {
-            if (CharStore.GetAntonWeekClears(s.Selected, DateTimeOffset.UtcNow) >= AntonRaidCatalog.WeeklyClearLimit)
+            if (!_store.UnlimitedEntries && CharStore.GetAntonWeekClears(s.Selected, DateTimeOffset.UtcNow) >= AntonRaidCatalog.WeeklyClearLimit)
                 throw new InvalidOperationException("Anton weekly clear limit reached");
             int tickets = CharStore.GetAntonTicketCount(s.Selected);
             if (tickets < AntonRaidCatalog.TicketCount)

@@ -11186,7 +11186,7 @@ public static partial class Packets
 			(0, 0L, gold),
 			(1, 1L, inventory.Where(i=>i.ItemId==1).Sum(i=>i.Count))
 		};
-		list.AddRange(inventory.Where(i=>i.ItemId!=1).OrderBy(((int Slot, long ItemId, long Count) i) => i.Slot));
+		list.AddRange(inventory.Where(i=>i.ItemId!=1 && !CharStore.IsPvfAccountMaterial(i.ItemId)).OrderBy(((int Slot, long ItemId, long Count) i) => i.Slot));
 		List<byte> list2 = new List<byte> { 0 };
 		Wire.PutU16(list2, extraSlots);
 		Wire.PutU16(list2, (ushort)list.Count);

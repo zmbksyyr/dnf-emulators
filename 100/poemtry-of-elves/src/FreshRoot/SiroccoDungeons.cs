@@ -11,7 +11,8 @@ public static class SiroccoDungeons
     public const byte Kind = 10;
     public const int MinLevel = 100;
     public const int MemberMax = 16;
-    public const long EntryCostItem = 10316036L; // 净化之圣物
+    public const long EntryCostItem = 10316036L; // 净化之圣物（普通攻坚）
+    public const long EntryCostItemGuide = 10316916L; // 小型净化之圣物（引导/小队）
     public const int EntryCostCount = 1;
     public const int DailyEntryCap = 1;
     public const int WeeklyClearCap = 2;
@@ -33,8 +34,8 @@ public static class SiroccoDungeons
            or (>= 100000463u and <= 100000476u) // Squad (APC)
            or (>= 100000359u and <= 100000372u); // Hard CHN
 
-    public static bool IsPhase1Final(uint id) => id is 100000246u or 100000402u or 100000462u or 100000358u;
-    public static bool IsPhase2Final(uint id) => id is >=100000269u and <=100000271u or 100000416u or 100000476u or >=100000367u and <=100000369u;
+    public static bool IsPhase1Final(uint id) => id is 100000246u or 100000401u or 100000402u or 100000461u or 100000462u or 100000358u;
+    public static bool IsPhase2Final(uint id) => id is >=100000269u and <=100000271u or 100000411u or 100000416u or 100000471u or 100000476u or >=100000367u and <=100000369u;
 
     public static bool IsRaidDungeon(uint id) => IsPhase1(id) || IsPhase2(id);
 

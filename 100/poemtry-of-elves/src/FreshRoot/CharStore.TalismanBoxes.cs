@@ -95,88 +95,147 @@ public sealed partial class CharStore {
   }
   return null;
  }
- public (CharRow Row,TalismanItem Reward,bool Upgraded) CompoundRuneOrTalisman(CharRow expected,byte mode,ushort[] sourceSlots){
-  if(expected==null||expected.Job<0||expected.Job>=BoxJobs.Length||sourceSlots==null||sourceSlots.Length==0)return(null,null,false);
+ private static bool IsAdvancedJob(int jobIndex,int grow)=>jobIndex is 9 or 10 || grow!=0;
+ private static bool IsRuneOwn(uint itemId,string job,int grow){
+  var meta=RuneBoxCatalog.RuneMeta(itemId);
+  return meta!=null&&meta.Job==job&&meta.Grow==grow;
+ }
+ private static bool IsTalismanOwn(BoxReward item,string job,int grow)=>item.Jobs.Contains(job)&&item.Grows.Contains(grow);
+ private static BoxReward? FindCompoundTalisman(byte group,uint itemId){
+  if(group is not (1 or 2))return null;
+  var pool=group==2?SaintTalismanBoxPool.Value:TalismanBoxPool.Value;
+  return pool.FirstOrDefault(i=>i.Id==itemId);
+ }
+ private static bool TalismanRarityMatches(BoxReward item,int rarity)=>item.Rarity==0||item.Rarity==rarity;
+ private static byte[] RollTalismanCamps(){
+  var camps=new byte[]{1,2,3,4,5};
+  for(int i=0;i<3;i++){int j=RandomNumberGenerator.GetInt32(i,5);(camps[i],camps[j])=(camps[j],camps[i]);}
+  return camps.Take(3).ToArray();
+ }
+ private static uint? DrawCompoundProduct(byte group,int rarity,bool advanced,bool ownBranch,string job,int grow){
+  if(group==0){
+   var ids=EvildomBossRewards.ItemsForRarity(rarity);
+   if(ids.Length==0)return null;
+   var candidates=ids.Select(v=>(uint)v).ToArray();
+   if(advanced){
+    candidates=candidates.Where(id=>IsRuneOwn(id,job,grow)==ownBranch).ToArray();
+    if(candidates.Length==0)return null;
+   }
+   return candidates[RandomNumberGenerator.GetInt32(candidates.Length)];
+  }
+  var pool=group==2?SaintTalismanBoxPool.Value:TalismanBoxPool.Value;
+  var rarityPool=pool.Where(i=>TalismanRarityMatches(i,rarity)).ToArray();
+  if(rarityPool.Length==0)return null;
+  if(advanced){
+   var candidates=rarityPool.Where(i=>IsTalismanOwn(i,job,grow)==ownBranch).ToArray();
+   if(candidates.Length==0)return null;
+   rarityPool=candidates;
+  }
+  return rarityPool[RandomNumberGenerator.GetInt32(rarityPool.Length)].Id;
+ }
+ private static (uint Item,bool Upgraded)? RollCompoundProduct(byte group,byte mode,int rarity,CompoundRecipe recipe,int jobIndex,int grow,bool advanced){
+  string job=BoxJobs[jobIndex];
+  bool upgraded=rarity<3&&recipe.UpgradeChance>0&&RandomNumberGenerator.GetInt32(10000)<recipe.UpgradeChance;
+  int targetRarity=upgraded?rarity+1:rarity;
+  bool ownBranch=mode==1||(advanced&&RandomNumberGenerator.GetInt32(10000)<recipe.OwnClassChance);
+  var item=DrawCompoundProduct(group,targetRarity,advanced,ownBranch,job,grow);
+  if(item==null&&upgraded){
+   upgraded=false;targetRarity=rarity;
+   item=DrawCompoundProduct(group,targetRarity,advanced,ownBranch,job,grow);
+  }
+  return item==null?null:(item.Value,upgraded);
+ }
+ public (CharRow Row,TalismanItem Reward,bool Upgraded) CompoundRuneOrTalisman(CharRow expected,byte group,byte mode,int rarity,ushort[] sourceSlots){
+  if(expected==null||expected.Job<0||expected.Job>=BoxJobs.Length||sourceSlots==null||sourceSlots.Length!=3)return(null,null,false);
+  if(group>2||mode>1||rarity<0)return(null,null,false);
+  var recipe=GetCompoundRecipe(group,mode,rarity);
+  if(recipe==null||recipe.Count!=3)return(null,null,false);
+  int grow=GetGrowType(expected)&15;
+  bool advanced=IsAdvancedJob(expected.Job,grow);
+  if(mode==1&&!advanced)return(null,null,false);
   var distinct=sourceSlots.Distinct().ToArray();
   if(distinct.Length!=sourceSlots.Length)return(null,null,false);
+  string job=BoxJobs[expected.Job];
   var bag=GetTalismanItems(expected);
   var sources=new List<TalismanItem>();
-  foreach(var sl in distinct){
-   var found=bag.FirstOrDefault(b=>b.Slot==sl);
-   if(found==null)return(null,null,false);
-   sources.Add(found);
+  foreach(ushort sl in sourceSlots){
+   var src=bag.FirstOrDefault(b=>b.Slot==sl);
+   if(src==null)return(null,null,false);
+   if(group==0){
+    if(sl<80||sl>=320||!IsRune(src.Item))return(null,null,false);
+    if(EvildomBossRewards.RuneRarity(src.Item)!=rarity)return(null,null,false);
+    if(mode==1&&!IsRuneOwn(src.Item,job,grow))return(null,null,false);
+   }else{
+    if(sl>=80||!IsTalisman(src.Item))return(null,null,false);
+    var meta=FindCompoundTalisman(group,src.Item);
+    if(meta==null||!TalismanRarityMatches(meta,rarity))return(null,null,false);
+    if(mode==1&&!IsTalismanOwn(meta,job,grow))return(null,null,false);
+   }
+   sources.Add(src);
   }
-  bool isRune=sources.All(x=>(x.Slot>=80&&x.Slot<320)&&IsRune(x.Item));
-  bool isTalisman=sources.All(x=>x.Slot<80&&IsTalisman(x.Item));
-  if(!isRune&&!isTalisman)return(null,null,false);
-  if(sources.Count!=3 || (isRune && sources.Select(x=>EvildomBossRewards.RuneRarity(x.Item)).Distinct().Count()!=1))return(null,null,false);
+  int outSlot=group==0
+   ?Enumerable.Range(80,240).FirstOrDefault(i=>bag.All(b=>b.Slot!=i),-1)
+   :Enumerable.Range(0,80).FirstOrDefault(i=>bag.All(b=>b.Slot!=i),-1);
+  if(outSlot<0)return(null,null,false);
+  var rolled=RollCompoundProduct(group,mode,rarity,recipe,expected.Job,grow,advanced);
+  if(rolled==null)return(null,null,false);
   foreach(var src in sources)bag.Remove(src);
-  bool upgraded=false;
-  TalismanItem reward;
-  if(isRune){
-   int slot=Enumerable.Range(80,240).FirstOrDefault(i=>bag.All(b=>b.Slot!=i),-1);
-   if(slot<0)return(null,null,false);
-   int baseRarity=sources.Max(x=>EvildomBossRewards.RuneRarity(x.Item));
-   int targetRarity=baseRarity;
-   if(baseRarity<EvildomBossRewards.MaxRuneRarity&&RandomNumberGenerator.GetInt32(100)<35){targetRarity=baseRarity+1;upgraded=true;}
-   uint runeId=EvildomBossRewards.DrawRune(targetRarity,Random.Shared);
-   reward=new TalismanItem(slot,runeId,new byte[3]);
-  }else{
-   int slot=Enumerable.Range(0,80).FirstOrDefault(i=>bag.All(b=>b.Slot!=i),-1);
-   if(slot<0)return(null,null,false);
-   var pool=mode==1
-    ? TalismanBoxPool.Value.Where(i=>i.Level<=expected.Level&&(i.Jobs.Contains("all")||i.Jobs.Contains(BoxJobs[expected.Job]))&&(i.Grows.Length==0||i.Grows.Contains(GetGrowType(expected)&15))).ToArray()
-    : TalismanBoxPool.Value.Where(i=>i.Level<=expected.Level).ToArray();
-   if(pool.Length==0)pool=TalismanBoxPool.Value;
-   var camps=new byte[]{1,2,3,4,5};for(int i=0;i<3;i++){int j=RandomNumberGenerator.GetInt32(i,5);(camps[i],camps[j])=(camps[j],camps[i]);}
-   reward=new TalismanItem(slot,pool[RandomNumberGenerator.GetInt32(pool.Length)].Id,camps.Take(3).ToArray());
-  }
+  var reward=group==0
+   ?new TalismanItem(outSlot,rolled.Value.Item,new byte[3])
+   :new TalismanItem(outSlot,rolled.Value.Item,RollTalismanCamps());
   bag.Add(reward);
   var root=JsonNode.Parse(expected.StateJson).AsObject();
   root["talisman_inventory"]=JsonSerializer.SerializeToNode(bag);
   var saved=CommitCharacterState(expected,root.ToJsonString());
-  return(saved,saved==null?null:reward,upgraded);
+  return(saved==null?(null,null,false):(saved,reward,rolled.Value.Upgraded));
  }
- public (CharRow Row,List<(ushort Slot,uint Item,bool Upgraded)> Awards) AutomaticCompoundRunes(CharRow expected,byte family,byte mode,int rarity){
+ public (CharRow Row,List<(ushort Slot,uint Item,bool Upgraded)> Awards) AutomaticCompoundRunes(CharRow expected,byte group,byte mode,bool includeOwnProf,int rarity){
   var awards=new List<(ushort,uint,bool)>();
   if(expected==null||expected.Job<0||expected.Job>=BoxJobs.Length)return(null,awards);
+  if(group>2||mode>1||rarity<0)return(null,awards);
+  var recipe=GetCompoundRecipe(group,mode,rarity);
+  if(recipe==null||recipe.Count!=3)return(null,awards);
+  int grow=GetGrowType(expected)&15;
+  bool advanced=IsAdvancedJob(expected.Job,grow);
+  if(mode==1&&!advanced)return(null,awards);
+  string job=BoxJobs[expected.Job];
   var bag=GetTalismanItems(expected);
-  bool isTalisman=family==1;
-  var matching=isTalisman
-   ? bag.Where(x=>x.Slot<80&&IsTalisman(x.Item)).OrderBy(x=>x.Slot).ToList()
-   : bag.Where(x=>((x.Slot>=80&&x.Slot<320)&&IsRune(x.Item))&&EvildomBossRewards.RuneRarity(x.Item)==rarity).OrderBy(x=>x.Slot).ToList();
+  bool Eligible(TalismanItem x){
+   if(group==0){
+    if(x.Slot<80||x.Slot>=320||!IsRune(x.Item))return false;
+    if(EvildomBossRewards.RuneRarity(x.Item)!=rarity)return false;
+    bool own=IsRuneOwn(x.Item,job,grow);
+    return mode==1?own:(includeOwnProf||!own);
+   }
+   if(x.Slot>=80||!IsTalisman(x.Item))return false;
+   var meta=FindCompoundTalisman(group,x.Item);
+   if(meta==null||!TalismanRarityMatches(meta,rarity))return false;
+   bool ownTalisman=IsTalismanOwn(meta,job,grow);
+   return mode==1?ownTalisman:(includeOwnProf||!ownTalisman);
+  }
+  var matching=bag.Where(Eligible).OrderBy(x=>x.Slot).ToList();
   int groups=matching.Count/3;
   if(groups<=0)return(null,awards);
   for(int g=0;g<groups;g++){
    var batch=matching.GetRange(g*3,3);
+   int outSlot=group==0
+    ?Enumerable.Range(80,240).FirstOrDefault(i=>bag.All(b=>b.Slot!=i),-1)
+    :Enumerable.Range(0,80).FirstOrDefault(i=>bag.All(b=>b.Slot!=i),-1);
+   if(outSlot<0)break;
+   var rolled=RollCompoundProduct(group,mode,rarity,recipe,expected.Job,grow,advanced);
+   if(rolled==null)break;
    foreach(var src in batch)bag.Remove(src);
-   bool upgraded=false;
-   TalismanItem reward;
-   if(!isTalisman){
-    int slot=Enumerable.Range(80,240).FirstOrDefault(i=>bag.All(b=>b.Slot!=i),-1);
-    if(slot<0)break;
-    int targetRarity=rarity;
-    if(rarity<EvildomBossRewards.MaxRuneRarity&&RandomNumberGenerator.GetInt32(100)<35){targetRarity=rarity+1;upgraded=true;}
-    uint runeId=EvildomBossRewards.DrawRune(targetRarity,Random.Shared);
-    reward=new TalismanItem(slot,runeId,new byte[3]);
-   }else{
-    int slot=Enumerable.Range(0,80).FirstOrDefault(i=>bag.All(b=>b.Slot!=i),-1);
-    if(slot<0)break;
-    var pool=mode==1
-     ? TalismanBoxPool.Value.Where(i=>i.Level<=expected.Level&&(i.Jobs.Contains("all")||i.Jobs.Contains(BoxJobs[expected.Job]))&&(i.Grows.Length==0||i.Grows.Contains(GetGrowType(expected)&15))).ToArray()
-     : TalismanBoxPool.Value.Where(i=>i.Level<=expected.Level).ToArray();
-    if(pool.Length==0)pool=TalismanBoxPool.Value;
-    var camps=new byte[]{1,2,3,4,5};for(int i=0;i<3;i++){int j=RandomNumberGenerator.GetInt32(i,5);(camps[i],camps[j])=(camps[j],camps[i]);}
-    reward=new TalismanItem(slot,pool[RandomNumberGenerator.GetInt32(pool.Length)].Id,camps.Take(3).ToArray());
-   }
+   var reward=group==0
+    ?new TalismanItem(outSlot,rolled.Value.Item,new byte[3])
+    :new TalismanItem(outSlot,rolled.Value.Item,RollTalismanCamps());
    bag.Add(reward);
-   awards.Add(((ushort)reward.Slot,reward.Item,upgraded));
+   awards.Add(((ushort)reward.Slot,reward.Item,rolled.Value.Upgraded));
   }
   if(awards.Count==0)return(null,awards);
   var root=JsonNode.Parse(expected.StateJson).AsObject();
   root["talisman_inventory"]=JsonSerializer.SerializeToNode(bag);
   var saved=CommitCharacterState(expected,root.ToJsonString());
-  return(saved,awards);
+  return(saved==null?(null,new()):(saved,awards));
  }
  public static List<TalismanItem> GetWornTalismans(CharRow row){var data=JsonNode.Parse(row.StateJson)?["worn_talisman"];return data==null?new():JsonSerializer.Deserialize<List<TalismanItem>>(data.ToJsonString())!;}
  public CharRow CommitTalismanMove(CharRow expected,List<TalismanItem> bag,List<TalismanItem> worn){

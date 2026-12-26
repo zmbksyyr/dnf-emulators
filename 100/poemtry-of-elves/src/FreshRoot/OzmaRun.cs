@@ -17,7 +17,8 @@ namespace FreshRoot;
 // unlock edges, so this is 待真机验证 (see ozma-flow report §8).
 public sealed partial class OzmaRun {
     internal readonly RaidLink Link = new();
- public const long EntryCostItem = 490021188L;
+ public const long EntryCostItem = 490021188L; // 黑色大地指向仪（普通攻坚）
+ public const long EntryCostItemGuide = 490021190L; // 破碎的黑色大地指向仪（引导/小队）
  public const int EntryCostCount = 1;
  public const int WeeklyClearCap = 2;
  public const int DailyEntryCap = 1;

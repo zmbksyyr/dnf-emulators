@@ -211,7 +211,8 @@ public sealed partial class GameServer
                     uint id=p.DungeonId;
                     if(p.Phase!="Dungeon" || p.SettlementStarted || !run.Link.Seats.ContainsKey(p.Selected.Id)
                        || !SiroccoDungeons.IsRaidDungeon(id) || run.Cleared.Contains(id))continue;
-                    if(id!=100000550 && (run.Phase==1
+                    if(run.TrialMode){ if(!run.TrialOpen(id))continue; }
+                    else if(id!=100000550 && (run.Phase==1
                         ? id<run.FirstGate || id>=run.FirstGate+16 || (id-run.FirstGate)/4!=run.Floor
                         : id<run.CoffinStart || id>=run.CoffinStart+14 || Math.Min((id-run.CoffinStart)/4,2u)+4!=run.Floor))continue;
                     visible[p.Selected.Id]=id;
@@ -277,6 +278,32 @@ public sealed partial class GameServer
                             p.DungeonId==(uint)id+2 && p.MapId==SiroccoDungeons.Find(p.DungeonId)?.Boss) ? 1 : 0;
                 }
                 _log.Write($"DIAG sirocco-floor char={s.Selected.Id} floor={r.Floor} first={start}");
+                break;
+            // 希洛克引导/单人（非团队）：按 sirocco.etc [SINGLE RAID PHASE] 流程逐层开放：
+            //   一阶段 0:387 / 1:391-394 / 2:395,397 / 3:399,401(终图)；
+            //   二阶段 4:403 / 5:407,409 / 6:414,415 -> 414 清后 416 -> 416 清后 411(真棺终图)。
+            // 客户端地图面板按 N570 符号 201(FLOOR) 切层，再按 N572 地图状态放行入场。
+            case SiroccoRun r when r.TrialMode:
+                uint b=r.TrialOffset;
+                state.Symbols[201]=r.TrialFloor;
+                if(r.Phase==2){
+                    state.Symbols[105]=1;state.Symbols[106]=1;state.Symbols[226]=10000;
+                    state.Symbols[225]=0; // SIROCO GROGGY
+                    state.Symbols[230]=r.Cleared.Contains(100000414u+b)?1:0; // MATCHING SIROCO TYPE
+                    state.Symbols[240]=r.TrialFloor>=6?1:0; // TRUECOFFIN1 ENTER BOSS MAP
+                }
+                await SendToSessionAsync(s,0,570,AntonPackets.Symbols(state),"sirocco-guide-symbols570");
+                for(uint id=100000387+b;id<=100000416+b;id++){
+                    bool done=r.Cleared.Contains(id),open=r.TrialOpen(id);
+                    byte status=done?(byte)3:open?(byte)0:(byte)2;
+                    // sirocco.etc 第 6 层将 416/411-413 置为 close(1)，407-410 置为 hide(2)；
+                    // 第 5 层 408/410 固定为 clear(3)。
+                    if(r.Phase==2 && r.TrialFloor==6){
+                        if(!done && !open && (id==100000416u+b || (id>=100000411u+b && id<=100000413u+b)))status=1;
+                        if(id>=100000407u+b && id<=100000410u+b)status=2;
+                    }else if(r.Phase==2 && r.TrialFloor==5 && (id==100000408u+b || id==100000410u+b))status=3;
+                    state.DungeonStates[(int)id]=status;
+                }
                 break;
             case OzmaRun z when !z.InBreak && z.Link.Team:
                 foreach(uint id in z.Phase==1?OzmaRun.Phase1Dungeons:OzmaRun.Phase2Dungeons)

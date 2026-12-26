@@ -167,7 +167,7 @@ public sealed partial class GameServer
             if(row!=null){
                 limit=Math.Clamp(CharStore.GetFatigueLimit(row),1,ushort.MaxValue);
                 remaining=Math.Clamp(CharStore.GetFatigue(row),0,limit);
-                var c=CharStore.GetDungeonCounts(row,now);
+                var c=_store.DisplayDungeonCounts(row,now);
                 if(kind==5){daily=c.FiendDaily;weekly=c.FiendWeekly;}
                 else if(kind==7){daily=c.ExileDaily;weekly=c.ExileWeekly;}
             }

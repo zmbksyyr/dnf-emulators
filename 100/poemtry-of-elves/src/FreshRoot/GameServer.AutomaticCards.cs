@@ -22,7 +22,13 @@ public sealed partial class GameServer {
   if(s.CardRound!=null)return;
   var members=CardMembers(s);
   foreach(var p in members)if(p.CardEquipment==0&&p.SpecialRunKind is not (6 or 7 or 8 or 9 or 10 or 12)&&!CosmoFiendWarRun.IsNormalSpaceMap(p.DungeonId)&&p.BlackCrowRewards.Length==0)p.CardEquipment=DungeonRewards.Card(p.Selected.Level);
-  var round=new SettlementCardRound(members);foreach(var p in members)p.CardRound=round;
+  var round=new SettlementCardRound(members);
+  if(Packets.IsStorm(s.DungeonId))
+  {
+   var drops=Drops.Read();
+   for(int i=0;i<members.Length;i++)round.Gold[i]=StormMaterials.RollClearGold(drops,members[i].Selected.Level);
+  }
+  foreach(var p in members)p.CardRound=round;
  }
  private async Task ReviveClearedPartyAsync(GameSession s){
   if(!s.SettlementStarted)return;
@@ -144,7 +150,7 @@ if(s.Phase=="Town" && CurrentPlayer(s) && Activities.Active(2615) &&
         await WeeklyProgressAsync(stream,s,WeeklyEvent.Login);
     if(s.ExpeditionView!=null)await ExpeditionClockAsync(stream,s);
     if(s.Land!=null)await LandClockAsync(stream,s);
-  if(s.RaidDraw is {} draw && draw.Has(s) && now>=draw.Due)await AdvanceDrawAsync(draw,now,true);
+  if(s.RaidDraw is {} draw && draw.Has(s) && !draw.Done)await AdvanceRaidDrawAsync(draw,now);
   var due=s.CardRound?.Deadline??s.AutoCardDue;
   if(due==default||now<due||s.Phase!="Dungeon"||!s.SettlementPublished||!s.CardLayoutReady)return;
   bool changed=false;var round=s.CardRound;

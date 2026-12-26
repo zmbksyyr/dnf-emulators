@@ -18,7 +18,7 @@ public sealed partial class GameServer
     //   [16]    U8  dailyEntryExhausted (entry+0x78 -> 0x10E9E30 -> 每日入场次数 (X==0?1:0)/1)
     // Verified against DNF_unpacked.exe (0x3073FA0, 0x286D030, 0x286D500, 0x20370AB,
     // 0x10E9E30, 0x10E9FA0, 0x10E9E60) and Serve100 SequentialDungeonPackets.State.
-    public static byte[] BuildSiroccoChallengeSequential589(CharRow row, DateTimeOffset now)
+    public static byte[] BuildSiroccoChallengeSequential589(CharRow row, DateTimeOffset now, bool unlimited = false)
     {
         var state = row == null
             ? new CharStore.SiroccoChallengeState(0, 0, Array.Empty<uint>())
@@ -35,12 +35,12 @@ public sealed partial class GameServer
             }
         }
         bool inProgress = clearedPrefix > 0 && clearedPrefix < order.Length;
-        bool dailyExhausted = !inProgress && state.Daily >= SiroccoChallengeDungeons.DailyEntryCap;
+        bool dailyExhausted = !unlimited && !inProgress && state.Daily >= SiroccoChallengeDungeons.DailyEntryCap;
         byte step = dailyExhausted ? (byte)order.Length : (byte)clearedPrefix;
         uint mask = dailyExhausted ? ((1u << order.Length) - 1u) : clearedMask;
         int ip = inProgress ? 1 : 0;
-        byte dailyClearRemaining = (byte)Math.Clamp(SiroccoChallengeDungeons.DailyEntryCap - state.Daily + ip, 0, SiroccoChallengeDungeons.DailyEntryCap);
-        ushort weeklyUsedDisplay = (ushort)Math.Clamp(state.Weekly - ip, 0, SiroccoChallengeDungeons.WeeklyEntryCap);
+        byte dailyClearRemaining = unlimited ? (byte)SiroccoChallengeDungeons.DailyEntryCap : (byte)Math.Clamp(SiroccoChallengeDungeons.DailyEntryCap - state.Daily + ip, 0, SiroccoChallengeDungeons.DailyEntryCap);
+        ushort weeklyUsedDisplay = unlimited ? (ushort)0 : (ushort)Math.Clamp(state.Weekly - ip, 0, SiroccoChallengeDungeons.WeeklyEntryCap);
         byte completedFlag = (byte)(dailyExhausted ? 1 : 0);
 
         var body = new byte[17];
@@ -69,7 +69,7 @@ public sealed partial class GameServer
         var latest = s.Phase == "Town" ? (_store.FindCharacter(s.Selected.Id) ?? s.Selected) : s.Selected;
         if (latest != null && latest.AccountId == s.Account && s.Phase == "Town")
             ApplyTicketRow(s, latest);
-        var pkt = BuildSiroccoChallengeSequential589(latest ?? s.Selected, now);
+        var pkt = BuildSiroccoChallengeSequential589(latest ?? s.Selected, now, _store.UnlimitedEntries);
         await SendAsync(stream, s, 0, 589, pkt, "sirocco-challenge-seq589");
         _log.Write($"DIAG sirocco-challenge-seq589 id={s.Selected.Id} step={pkt[4]} mask=0x{BitConverter.ToUInt32(pkt, 5):X} dailyClearRem={pkt[13]} weeklyUsed={BitConverter.ToUInt16(pkt, 14)} dailyExhausted={pkt[16]}");
     }
@@ -169,7 +169,7 @@ public sealed partial class GameServer
         if (s.SiroccoChallenge == null || s.SiroccoChallenge.CharId != s.Selected.Id)
             s.SiroccoChallenge = new SiroccoChallengeRun(s.Selected.Id);
         s.SiroccoChallenge.EnterDungeon(id, now);
-        await SendAsync(stream, s, 0, 589, BuildSiroccoChallengeSequential589(s.Selected, now), "sirocco-challenge-entry-seq589");
+        await SendAsync(stream, s, 0, 589, BuildSiroccoChallengeSequential589(s.Selected, now, _store.UnlimitedEntries), "sirocco-challenge-entry-seq589");
         _log.Write($"DIAG sirocco-challenge-entry id={s.Selected.Id} dungeon={id} newRun={newRun} daily={(newRun ? state.Daily + 1 : state.Daily)} weekly={(newRun ? state.Weekly + 1 : state.Weekly)} fatigue={(newRun ? SiroccoChallengeDungeons.FatigueCost : 0)} deadline={s.SiroccoChallenge.Deadline:o}");
         return true;
     }
@@ -217,7 +217,7 @@ public sealed partial class GameServer
         }
         bool runDone = s.DungeonId == 100000539u;
         if (runDone) s.SiroccoChallenge = null;
-        await SendAsync(stream, s, 0, 589, BuildSiroccoChallengeSequential589(loot, now), "sirocco-challenge-settle-seq589");
+        await SendAsync(stream, s, 0, 589, BuildSiroccoChallengeSequential589(loot, now, _store.UnlimitedEntries), "sirocco-challenge-settle-seq589");
         _log.Write($"DIAG sirocco-challenge-settle id={s.Selected?.Id} dungeon={s.DungeonId} item=10312874 count={rewards.Sum(r => r.Item2)} runDone={runDone}");
         return loot;
     }

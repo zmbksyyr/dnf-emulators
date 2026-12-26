@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -26,7 +26,7 @@ public sealed class ChannelTable
 		102u, 115u, 114u, 113u, 109u
 	};
 
-	private static readonly HashSet<int> SpecialTypes = new HashSet<int> { 45, 50, 63, 67, 69, 71, 72, 73, 74, 75, 76 };
+	private static readonly HashSet<int> SpecialTypes = new HashSet<int> { 45, 50, 63, 67, 68, 69, 71, 72, 73, 74, 75, 76, 78 };
 
 	private const string Group111Block = "[server]\n111\n1 `魔界大战` 54 `[evildom_war]` 0 0 0 0 0 0 0 0 0 0 0 `Lv.95~100`\n[/server]\n";
 
@@ -125,9 +125,14 @@ public sealed class ChannelTable
 		{
 			list2.Add(new ChanEndpoint(item3, Assign(item3)));
 		}
-		foreach (ChanDef item4 in source.Where((ChanDef d) => SpecialTypes.Contains(d.Type) || d.Group == 111 || d.Type==NeoDimensionCN.Channel).OrderBy(d=>d.Type==NeoDimensionCN.Channel ? 2 : d.Dungeon=="[ilrustrea]" ? 1 : 0))
+		foreach (ChanDef item4 in source.Where((ChanDef d) => (SpecialTypes.Contains(d.Type) && d.Type is not (68 or 78)) || d.Group == 111 || d.Type==NeoDimensionCN.Channel).OrderBy(d=>d.Type==NeoDimensionCN.Channel ? 2 : d.Dungeon=="[ilrustrea]" ? 1 : 0))
 		{
 			list2.Add(new ChanEndpoint(item4, Assign(item4)));
+		}
+		// Guide channels are appended after every pre-existing endpoint so old port assignments stay stable.
+		foreach (ChanDef item5 in source.Where((ChanDef d) => d.Type is 68 or 78).OrderBy(d => d.Group).ThenBy(d => d.Id))
+		{
+			list2.Add(new ChanEndpoint(item5, Assign(item5)));
 		}
 		var freeDuel = source.SingleOrDefault(d => d.Group == FreeDuelGroup && d.Id == FreeDuelId && d.Type == FreeDuelType);
 		if (freeDuel != null)
