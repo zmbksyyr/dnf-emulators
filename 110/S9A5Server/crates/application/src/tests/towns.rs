@@ -239,3 +239,47 @@ fn v50_west_coast_seria_door_waits_for_client_return_movement() {
     assert_eq!(dispatch(&app, &mut session, 1418, &[])[0], ack_elvengard);
     assert_eq!(session.town_region(), Some((38, 0)));
 }
+
+#[test]
+#[ignore = "需要 S9A5_PVF_INPUT"]
+fn v50_seria_room_returns_to_admitted_pvf_town() -> anyhow::Result<()> {
+    let path = std::env::var_os("S9A5_PVF_INPUT").unwrap().into();
+    let mut app = App::fixture_from_config(&crate::Config {
+        database: ":memory:".into(),
+        pvf: Some(crate::PvfConfig { path }),
+        ..Default::default()
+    })?;
+    let room = app.resources.catalog.starting_town.unwrap();
+    let outside = app.resources.town_shops.seria_outdoor.unwrap();
+    let mut enter = [0; 25];
+    enter[..4].copy_from_slice(&room.town.to_le_bytes());
+    enter[4..8].copy_from_slice(&room.area.to_le_bytes());
+    enter[8..10].copy_from_slice(&room.x.to_le_bytes());
+    enter[10..12].copy_from_slice(&room.y.to_le_bytes());
+    for (slot, town, history, admitted) in [
+        (1, 39, &[3156][..], true),
+        (2, 60, &[6212][..], true),
+        (3, 60, &[][..], false),
+    ] {
+        *app.wire.characters[slot]
+            .town
+            .iter_mut()
+            .find(|p| p.id == 342)
+            .unwrap() = wire::quests::completed(history)?;
+        let (mut s, _) = login(&app, 11, slot as u16);
+        let origin = app.resources.town_shops.seria_warps[&town];
+        s.loc = wire::town::Location::new(town, origin.area, origin.x, origin.y);
+        enter[13..17].copy_from_slice(&town.to_le_bytes());
+        enter[17..19].copy_from_slice(&(origin.area as u16).to_le_bytes());
+        dispatch(&app, &mut s, 36, &enter);
+        let packets = dispatch(&app, &mut s, 1418, &[]);
+        if admitted {
+            assert_eq!(packets, [wire::a(1418, [1, town as u8, 0, 0, 0])]);
+            assert_eq!(s.town_position(), Some(room));
+        } else {
+            assert_eq!(packets[0], wire::a(1418, [1, 38, 0, 0, 0]));
+            assert_eq!(s.town_position(), Some(outside));
+        }
+    }
+    Ok(())
+}

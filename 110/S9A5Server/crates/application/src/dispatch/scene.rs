@@ -4,8 +4,7 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 use game::Repository;
-use resources::Catalog;
-use wire::{Packet, Templates, a, builders::accounts::server_time, u16at};
+use wire::{Packet, a, builders::accounts::server_time, u16at};
 
 impl App {
     pub(crate) fn dispatch_scene(
@@ -61,14 +60,7 @@ impl App {
         let mut packets = match solo.packets.take() {
             Some(packets) => packets,
             None if op == 1 && next.account.is_none() => self.login(&mut next, b, now)?,
-            None => next.character_and_town_request(
-                op,
-                b,
-                &self.db,
-                &self.resources.catalog,
-                &self.wire,
-                now,
-            )?,
+            None => next.character_and_town_request(op, b, self, now)?,
         };
         let tutorial_exit = s.solo.as_ref().and_then(|run| {
             if !(op == 42 || guide_complete) || !run.loaded {
@@ -146,11 +138,12 @@ impl Session {
         &mut self,
         op: u16,
         b: &[u8],
-        db: &impl Repository,
-        c: &Catalog,
-        t: &Templates,
+        app: &App,
         now: u64,
     ) -> Result<Vec<Packet>> {
+        let db = &app.db;
+        let c = &app.resources.catalog;
+        let t = &app.wire;
         if op == 1554 {
             return Ok(vec![a(op, [1, 0, 0])]);
         }
@@ -193,7 +186,7 @@ impl Session {
         }
         match op {
             28 | 29 => self.skill_request(id, op, b, db, c),
-            35 | 623 | 36 | 237 | 1633 | 1418 => self.town_request(id, op, b),
+            35 | 623 | 36 | 237 | 1633 | 1418 => self.town_request(id, op, b, app),
             _ => {
                 if let Some(out) = self.training_request(id, op, b, c)? {
                     return Ok(out);

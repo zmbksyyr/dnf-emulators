@@ -180,7 +180,7 @@ impl App {
             profile.begin("quests_shops");
             (
                 None,
-                resources::shops::Catalog::default(),
+                resources::shops::Catalog::fixture(),
                 resources::quests::Catalog::default(),
             )
         };

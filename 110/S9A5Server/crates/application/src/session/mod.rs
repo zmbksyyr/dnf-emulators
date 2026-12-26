@@ -38,7 +38,7 @@ pub struct Session {
     pub(crate) solo_death_deadline: Option<u64>,
     pub(crate) tutorial_skip: Option<u32>,
     pub(crate) loc: Location,
-    pub(super) seria_exit_to_west_coast: bool,
+    pub(super) seria_return_town: Option<u32>,
 }
 impl Session {
     pub fn town_region(&self) -> Option<(u32, u32)> {
@@ -122,7 +122,7 @@ impl Session {
             solo_death_deadline: None,
             tutorial_skip: None,
             loc: Location::new(39, 0, 1808, 186),
-            seria_exit_to_west_coast: false,
+            seria_return_town: None,
         }
     }
     pub(crate) fn serial() -> u64 {
