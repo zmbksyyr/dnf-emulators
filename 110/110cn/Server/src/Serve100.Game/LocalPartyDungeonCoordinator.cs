@@ -222,6 +222,7 @@ public sealed partial class LocalPartyDungeonCoordinator(LocalPartyWorld world,I
                     return previous.Run.RequestedDungeon==enter.Dungeon
                         &&(previous.Run.Definition?.Difficulty==enter.Difficulty||previous.Run.NextTaskOriginalDifficulty==enter.Difficulty)
                         &&previous.Run.Definition?.ChallengeStage==enter.ChallengeStage
+                        &&MatchesHarlemHellReplay(previous.Run.Definition,enter.HellMode)
                         ?Replay(sender,participants,roster,LocalDungeonStatus.EntryReplay)
                         :Rejected(roster,"Conflicting entry during the current shared run");
                 }
@@ -959,6 +960,14 @@ public sealed partial class LocalPartyDungeonCoordinator(LocalPartyWorld world,I
         // Retain a full comparison for independently materialized admission plans.
         return a == other || JsonSerializer.SerializeToUtf8Bytes(a).AsSpan()
             .SequenceEqual(JsonSerializer.SerializeToUtf8Bytes(other));
+    }
+    private static bool MatchesHarlemHellReplay(LocalDungeonDefinition? definition,byte hellMode)
+    {
+        if(definition?.HarlemHell is not {IsCosmoDungeon:false} cfg)return true;
+        byte expected=hellMode==0
+            ?LocalHarlemHellRules.ModeNone
+            :(hellMode>=2&&cfg.LegendHellRoom is not null?LocalHarlemHellRules.ModeCelestialRift:LocalHarlemHellRules.ModeOrdinaryHell);
+        return definition.ActiveHarlemHellMode==expected;
     }
     private static LocalPartyDungeonResult Replay(LocalPartyIdentity sender,Participant[] participants,LocalPartyRoster roster,LocalDungeonStatus status,string? result=null)
     {
