@@ -116,7 +116,10 @@ public static class Program
             builder.Configuration.Sources.Clear();
             builder.Configuration.AddConfiguration(effective.Settings);
             builder.Logging.ClearProviders();builder.Logging.AddJsonConsole(o=> {o.IncludeScopes=true;o.UseUtcTimestamp=true;o.TimestampFormat="yyyy-MM-ddTHH:mm:ss.fffZ";});
-            var options=builder.Configuration.GetSection("Server").Get<ServerOptions>() ?? new();options.Validate();Serve100.Protocol.ChannelDirectoryPackets.AddressWidth=options.ChannelAddressWidth;Serve100.Protocol.ChannelDirectoryPackets.AdvertisedAddress=options.AdvertisedAddress;Serve100.Protocol.Native.NativeGameCodec.Enabled=options.NativeGameCodec;
+            var options=builder.Configuration.GetSection("Server").Get<ServerOptions>() ?? new();options.Validate();
+            Serve100.Protocol.ChannelDirectoryPackets.AddressWidth=options.ChannelAddressWidth;
+            Serve100.Protocol.ChannelDirectoryPackets.AdvertisedAddress=options.GameChannelAddress;
+            Serve100.Protocol.Native.NativeGameCodec.Enabled=options.NativeGameCodec;
             var testModules=builder.Configuration.GetSection("TestModules").Get<TestModuleOptions>() ?? new();testModules.Validate(options);
             var gameplay=builder.Configuration.GetSection("Gameplay").Get<LocalEntryOptions>() ?? new();gameplay.Validate(testModules.CounterEnabled,options);
             // 组队/城镇互见只接原生 codec 的本地账号模式；旧兼容单机路径保持原样。

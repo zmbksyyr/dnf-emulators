@@ -53,7 +53,7 @@ public interface ILocalAdventureStore
         LocalAdventurePlan plan,CancellationToken token);
 }
 
-public readonly record struct LocalAdventureProgress(long Experience,ulong CapsuleExperience);
+public readonly record struct LocalAdventureProgress(long Experience,ulong CapsuleExperience,string Name="");
 /// <summary>冒险团成长胶囊：1..99 级可领，一次最多 10 个；进度预览与实际消耗使用同一份数。</summary>
 public static class LocalAdventureGrowthCapsule
 {

@@ -19,6 +19,7 @@ internal static partial class PartyWorldTests
     {
         yield return("Party world protocol vectors and N9 single/multi layout",ProtocolVectors);
         yield return("Party world town presence movement area change and disconnect",TownPresence);
+        yield return("Party world CH35 area change rebinds teammates once without moving them or changing leader",PartyAreaChange);
         yield return("Party world private Seria rooms hide peers even in party and restore outdoor actors",SeriaPrivate);
         yield return("Party world CH34 town presence and movement stay isolated from CH19",CatalogTownPresence);
         yield return("Party world peer projection forwards own mode1 between mode0 and 0/3",PeerBinding);
@@ -31,6 +32,7 @@ internal static partial class PartyWorldTests
         yield return("Megaphone C17 ordinary server and channel horns validate mode, spend once and respect scope",OrdinaryMegaphones);
         yield return("Megaphone C416 validates linked items, preserves padded links and sends N358 N14 A416 once",LinkedMegaphones);
         yield return("Party C10 C11 and C166 preserve request identity and exclude reselected peers",SelectionGuards);
+        yield return("Party dungeon story 3145 exchanges both combat profiles between N28 and N29",StoryMapActors);
         yield return("Party dungeon forwards only newly committed C46 and C117 events after both loads",()=>SettlementForwarding(true));
         yield return("Party dungeon member C42 removes its actor before C35 and leaves the leader in the map",()=>SettlementForwarding(false));
         yield return("Party world UDP relay endpoint table probe and forwarding",RelayAndProbe);
@@ -460,6 +462,61 @@ internal static partial class PartyWorldTests
         return frames;
     }
 
+    private static async Task PartyAreaChange()
+    {
+        var catalog=LocalChannelCatalog.Read(Path.Combine(Program.Root,"Data","channel_info.etc"),publishAll:true);
+        await using var world=new LocalPartyWorld(Options(),Server(),NullLogger.Instance,catalog);
+        var a=new Peer(3,"ALPHA",38,0);var b=new Peer(10,"BETA",38,0);var c=new Peer(11,"GAMMA",38,0);
+        var peers=new[]{a,b,c};
+        foreach(var p in peers)
+        {
+            await world.RegisterAsync(p.Session,p.Send,new IPEndPoint(IPAddress.Loopback,40000+p.Actor),35,"acc"+p.Actor,(uint)(10+p.Actor),default);
+            var profile=p.Profile();var binding=Binding(p.Actor);profile[4]=binding[4]=35;
+            await world.EnterTownAsync(p.Session,p.View() with {Channel=35},profile,default,binding);
+        }
+        foreach(var p in new[]{b,c})
+        {
+            await world.InviteAsync(a.Session,new(p.Actor,0,0,0,0),1,default);
+            await world.AnswerAsync(p.Session,new(a.Actor,0,false),2,default);
+        }
+        foreach(var p in peers)p.Clear();
+        await world.LeaderAsync(a.Session,1,3,default);
+        var roster=BeforeEmptyDirectory(a).Single(f=>f.Opcode==9).Body;
+        Check.Equal((byte)1,roster[86]);
+        foreach(var p in peers)p.Clear();
+
+        async Task MoveTo(Peer p,byte area)=>await world.UpdateTownAsync(p.Session,p.View() with {Channel=35,Area=area},default);
+        await MoveTo(b,2);
+        foreach(var p in peers)
+        {
+            var frames=p.Frames();
+            var expected=p==b?new ushort[]{6,2,2,3,6,2,2,3,9,153}:new ushort[]{6,2,2,3,9,153};
+            Check.True(frames.Select(f=>f.Opcode).SequenceEqual(expected));
+            Check.Bytes(roster,frames.Single(f=>f.Opcode==9).Body);
+            for(int i=0;i<frames.Count-2;i+=4)
+            {
+                var id=BinaryPrimitives.ReadUInt16LittleEndian(frames[i].Body);
+                Check.Equal(id,BinaryPrimitives.ReadUInt16LittleEndian(frames[i+1].Body.AsSpan(145)));
+                Check.Equal(id,BinaryPrimitives.ReadUInt16LittleEndian(frames[i+2].Body.AsSpan(26)));
+            }
+            p.Clear();
+        }
+        // 重复 C36 不能重建队伍，异区移动也不能把队长重新放到旧场景。
+        await MoveTo(b,2);
+        await world.MoveAsync(b.Session,[0xCC,1,0xEA,0,5,0x68,0],7,default);
+        foreach(var p in peers)Check.Equal(0,p.Frames().Count);
+        await MoveTo(b,0);
+        foreach(var p in peers)
+        {
+            var frames=p.Frames();
+            Check.Equal(p==b?2:1,frames.Count(f=>f.Opcode==23));
+            Check.True(!frames.Any(f=>f.Opcode is 6 or 9));
+            p.Clear();
+        }
+        await world.MoveAsync(b.Session,[0xCC,1,0xEA,0,5,0x68,0],8,default);
+        foreach(var p in new[]{a,c})Check.Equal((ushort)22,p.Frames().Single().Opcode);
+    }
+
     private static async Task SeriaPrivate()
     {
         var options=Options();options.PublicAreas=["38/0","38/1"];
@@ -738,7 +795,7 @@ internal static partial class PartyWorldTests
         await using var world=new LocalPartyWorld(options,Server(),NullLogger.Instance);
         Check.True(world.UdpEnabled);
         Check.Equal(probe1,world.ProbeFirstPort);Check.Equal(probe2,world.ProbeSecondPort);
-        var a=new Peer(1,"ALPHA",38,1);var b=new Peer(2,"BETA",38,1);
+        var a=new Peer(1,"ALPHA",38,0);var b=new Peer(2,"BETA",38,0);
         await Register(world,a,0x11111111,"ua");await Register(world,b,0x22222222,"ub");
         await Enter(world,a);await Enter(world,b);
         a.Clear();b.Clear();
@@ -753,6 +810,15 @@ internal static partial class PartyWorldTests
         Check.Equal((ushort)2,BinaryPrimitives.ReadUInt16LittleEndian(n11a.Body.AsSpan(1)));
         Check.Equal(0x22222222U,BinaryPrimitives.ReadUInt32LittleEndian(n11a.Body.AsSpan(13)));
         Check.Equal(0x11111111U,BinaryPrimitives.ReadUInt32LittleEndian(n11b.Body.AsSpan(13)));
+        // N6 后双方须按原端口重发 N11，随后恢复名册、主机和血蓝条，不重分配中继。
+        a.Clear();b.Clear();
+        await world.UpdateTownAsync(a.Session,a.View() with {Area=2},default);
+        foreach(var (p,expected) in new[]{(a,n11a.Body),(b,n11b.Body)})
+        {
+            var frames=p.Frames();
+            Check.True(frames.Select(f=>f.Opcode).SequenceEqual(new ushort[]{6,2,3,11,9,26,153}));
+            Check.Bytes(expected,frames[3].Body);Check.Bytes([0],frames[5].Body);
+        }
         // Probe port replies with the caller's real IPv4/port in native byte order.
         using var probe=new UdpClient(new IPEndPoint(IPAddress.Loopback,0));
         await probe.SendAsync(new byte[]{1},new IPEndPoint(IPAddress.Loopback,probe1));
