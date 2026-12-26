@@ -46,6 +46,16 @@ public sealed partial class LocalGmOperatorService(string root,LocalGmPolicy pol
             &&session.Snapshot.Get<LocalAccountSnapshot>() is { } current
             &&LocalEntryRules.Owns(current,session.Id,account)
             &&current.Account==account&&current.Selected?.Id==character);
+    internal bool CanEditQuests(string account,ushort character)=>webExecutor!=null||IsCharacterOnline(account,character);
+    internal async Task<(int Success,string? Error,bool Notified)> EditOfflineQuestsAsync(string account,ushort character,
+        LocalGmWebQuestAction action,ushort[] ids,Guid request,CancellationToken token)
+    {
+        var command=new LocalGmOfflineQuestCommand(account,character,action,[..ids],request);
+        var (result,_)=await RunWebValueAsync(account,character,command,token);
+        // 非当前角色无需向客户端推送；同账号已登录时，角色列表已随提交更新。
+        return result.Result is LocalGmStatus.Granted or LocalGmStatus.Replay or LocalGmStatus.Unchanged
+            ?(checked((int)result.Count),result.Reason,true):(0,result.Reason??result.Status,false);
+    }
     internal async Task<(int Success,string? Error,bool Notified)> EditWebQuestsAsync(string account,ushort character,
         LocalGmWebQuestAction action,IEnumerable<(ushort QuestId,Guid OperationId)> requests,ILocalQuestCatalog quests,CancellationToken token)
     {

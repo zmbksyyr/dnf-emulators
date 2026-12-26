@@ -216,13 +216,6 @@ public static class LocalPartyWorldPackets
         text[..Math.Min(text.Length,255)].CopyTo(body.AsSpan(57));
         return body;
     }
-    // N65 模式 6 在名字前额外读取两个字节，末尾还有一个空字符串。
-    public static byte[] GuildMessage(ReadOnlySpan<byte> name,ReadOnlySpan<byte> text,ReadOnlySpan<byte> links=default)
-    {
-        if(name.Length is <1 or >30||text.Length is <1 or >256)
-            throw new ProtocolException("Guild message is outside the native range");
-        return new PacketWriter().U8(GuildChatMode).U8(0).U16(0).Block(name).U8(1).Block(text).Raw(links).U32(0).Bytes();
-    }
     // 本人回显的第二个字符串为空。转发给其他玩家仍需要发送者姓名。
     public static byte[] ChatEcho(byte mode,ushort actor,byte group,ReadOnlySpan<byte> text,ReadOnlySpan<byte> links=default)
     {

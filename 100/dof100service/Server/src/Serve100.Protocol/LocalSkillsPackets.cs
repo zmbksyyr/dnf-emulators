@@ -26,6 +26,9 @@ public static class LocalSkillsPackets
         if(configuration.Length!=512)throw new ProtocolException("Invalid skill command lock projection");
         return new PacketWriter(516).U32(512).Raw(configuration).Bytes();
     }
+    // C439/N376 是角色级配置；第 98 个字（从 0 起）为光环显示，FFFF 表示沿用默认显示。
+    public static bool AuraVisible(ReadOnlySpan<byte> configuration)=>
+        BinaryPrimitives.ReadUInt16LittleEndian(configuration[196..])!=0;
     // Configuration words 0/1 are the native per-style attack conversion.
     // FF/unknown words remain opaque; only explicit physical/magical overrides
     // need reapplication after the compatibility actor header resets them.

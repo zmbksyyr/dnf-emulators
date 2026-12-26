@@ -60,7 +60,7 @@ Host对永久实例（ExpiresAt为空）投影0，对有效限时实例投影`Ex
 
 仅发送视图覆盖此字段；存档QualitySeed、Core153、Core56绝对期限、UID及装扮详情保持原值。重登、移动和穿戴从原期限重新计算剩余秒，不延长期限，不更改PVF；普通装备及宠物装备继续发送品质值，宠物保留独立serial和期限协议。
 
-宠物105由独立33F6E90读取serial、satiety、mode、exp、可选evolution/progress、level、GB18030 name和tail。宠物serial的原生库存位置为核心offset0x16（038F3340），Actor Mode1完整/Mode3的slot26行在放大字段之后额外携带U32 serial（033EDEA5/033EDEBF）。宠物独立验证，不套用普通装备quality范围；其余有界Actor行字段沿保存的核心投影。本版重新核对后，0374B1C0的专用Raw8实际是名称装饰卡 `{template,absolute expiry}`，不再写入宠物serial；宠物level仍位于其独立尾字段；Mode0的3749D90读取town显示模板、名称和alive。actorMode1另写两个实际已学技能树（U8 count + U16 id/U8 level）；快捷slot在独立NOTI19 protobuf，不能为Mode1自造12slot尾。
+宠物105由独立33F6E90读取serial、satiety、mode、exp、可选evolution/progress、level、GB18030 name和tail。宠物 serial 在库存核心 +6、Actor 行 +5，库存核心 +0x16 和 Actor 放大字段后的额外四字节是剩余秒数，详见[宠物穿戴创建与刷新](SpecialAssets-02.md#宠物穿戴创建与刷新)。宠物独立验证，不套用普通装备quality范围；其余有界Actor行字段沿保存的核心投影。本版重新核对后，0374B1C0的专用Raw8实际是名称装饰卡 `{template,absolute expiry}`，不再写入宠物serial；宠物level仍位于其独立尾字段；Mode0的3749D90读取town显示模板、名称和alive。actorMode1另写两个实际已学技能树（U8 count + U16 id/U8 level）；快捷slot在独立NOTI19 protobuf，不能为Mode1自造12slot尾。
 
 `Decorate(character,basicView)` 组合普通装备、特殊穿戴、宠物和技能。`BuildProjection` 构造特殊容器及穿戴通知。选角进城和穿脱刷新共用 [Mode0、Mode1](../../Server/src/Serve100.Protocol/LocalEntryPackets.cs) 和[装备行](../../Server/src/Serve100.Protocol/LocalEquipmentPackets.cs)。Mode1 和 Mode3 的包体预算各为 8192 字节，角色列表为 65536 字节，可容纳 100 个全装扮角色。装扮背包按每件核心行和最多 46 字节后缀计算上限，原生 480 格全部带满孔和染色时为 95525 字节。
 
@@ -82,6 +82,10 @@ Host对永久实例（ExpiresAt为空）投影0，对有效限时实例投影`Ex
 未迁移的其他专用改造、商城未接入的特殊商品、特殊邮件附件及跨角色转移继续按各自模块的来源和完整detail约束拒绝，普通移动成功不表示这些功能或官方特殊属性效果已经实现。
 
 ## 克隆装扮穿戴外观
+
+原生选角（N2 Mode2）开头为模式、区服、实际频道，角色数在 +7、+13 两处 U16。与城镇 Mode0 一样，区服和频道必须匹配 CHANNELINFO；客户端在读取外观开关时校验这两个字段，不匹配会跳过觉醒装扮等显示位，即使武器幻化仍能显示。每角色 68 字节尾部的 +36 为选角基础位 04 与账号显示选项的组合，+63 为角色配置中光环显示值（U16），+65 仍为收藏。C7 返回后客户端再发 C8 取得新列表，不重发整套登录推送。
+
+选角按当前角色重新生成预览：0～7 槽有借用款式时把款式作为预览模板，12 槽有实际武器时优先显示已选武器幻化；取消幻化后显示原武器。9 槽仍按光环借用块写入。选角、城镇的外观摘要不含过期装扮，永久及尚有效的装扮照常显示。完整装备和库存保留真实模板与期限。
 
 八个普通装扮部位的C19穿戴，经PVF `item category` 的完整 `clear avatar` token识别克隆类别，普通／稀有／神器使用同一规则，不按名称或固定编号判断。入槽时复制事务前同部位装扮的模板；原穿戴件也是克隆时复制其已保存的实际外观option，空槽或未带外观的克隆来源得到0。克隆物品卸到背包保留该字段，下次入槽按当时同部位重新选择；背包内交换不复制外观。复制不消耗原款式物品、不复制属性、能力、徽章、染色或UID，不使克隆装扮获得原款式的套装特效资格。
 
@@ -110,4 +114,4 @@ N13／N14沿用原有avatar suffix的optionU32；角色Mode0／1／3把同一opt
 
 名称装饰卡使用角色`NameTag`独立服务状态（模板、绝对到期秒、来源摘要），没有背包实例或detail。N2 Mode0/1/3原生专尾均为两个U32：模板和绝对到期秒；slot30专属消费者安装或替换显示，零模板移除。其位置不再混用宠物模板及serial，宠物105和城镇显示仍按各自消费者投影。按匹配PVF的同款延期、异款覆盖说明，本服用max(购买时刻,同款有效到期)+购买天数计算；客户端只负责接受绝对期限，算式不冒充原服服务端反编译。过期投影为空，保存历史期限，重连不续期；来源包含的属性效果仍需单独验收。
 
-本版42个名称装饰报价只接受单品即时购买，C64行选择为0/FF/FF。原生02C00AA1用`cmp byte [rdi],11h`拒绝visual类别17进入购物篮；即使普通商品排在首行，含名称装饰的多行请求也整单拒绝。成功共同保存期限和扣款后，按ACK64、钱包53、普通背包13、N2 Mode1及Mode0同步。资源、SQLite故障回滚、同款延期/异款替换、重放、冷重连与宠物字段隔离由`CashNameTagTests`和`CashNameTagIntegrationTests`验证，游戏UI仍为NOT_OBSERVED。
+本版42个名称装饰报价只接受单品即时购买，C64 行与普通商品一致，接受 00/FF/00 和 00/FF/FF。天数和价格由 SKU 决定，仍拒绝装扮属性、装扮型号和混购。两种型号都做了测试输入，未采到玩家首购失败的原始报文。原生02C00AA1用`cmp byte [rdi],11h`拒绝visual类别17进入购物篮；即使普通商品排在首行，含名称装饰的多行请求也整单拒绝。成功共同保存期限和扣款后，按ACK64、钱包53、普通背包13、N2 Mode1及Mode0同步。资源、SQLite故障回滚、同款延期/异款替换、重放、冷重连与宠物字段隔离由`CashNameTagTests`和`CashNameTagIntegrationTests`验证，游戏UI仍为NOT_OBSERVED。

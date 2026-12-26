@@ -137,7 +137,7 @@ internal sealed partial class CommerceResourceTexts
     }
     // Equipment skill containers have their own [value] (for example, skill levels).
     // They are not the item's monetary value. Keep duplicate monetary fields invalid.
-    public static double ItemValue(string text)
+    public static double ItemValue(string text,double missing=-1)
     {
         var fields=new GiftResourceScript(text).Fields;
         string? value=null,price=null;bool skills=false;
@@ -160,6 +160,7 @@ internal sealed partial class CommerceResourceTexts
             target=field.Value;
         }
         if(skills)throw new InvalidDataException("Unterminated equipment skill container");
+        if(value is null&&price is null)return missing;
         return Numbers(value??"").FirstOrDefault(Numbers(price??"").FirstOrDefault(-1));
     }
     // Sale metadata tolerates repeated and nested fields that do not describe the

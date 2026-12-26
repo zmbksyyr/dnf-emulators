@@ -48,6 +48,7 @@ internal static partial class CommerceIntegrationTests
         yield return("Mail real SQLite delivery/claim UID gold receipt rollback deletion and restart",Mail);
         yield return("Commerce real TCP17B NPC purchase171B ACK wallet full bag and reconnect",Tcp);
         yield return("Town commerce real TCP regional buy single batch sale wrong shop replay and reconnect",TownShopTcp);
+        yield return("Commerce blue pins real TCP C22 replays only surviving material locks after N13",SaleBluePinsTcp);
         yield return("Mail real TCP open153 summary claim95 state134 and committed wallet inventory",MailTcp);
         yield return("Mailbox scope real TCP 97 letters ascending newest claim delta ACK N98 delete and retry",MailScopeTcp);
         yield return("Player mail real TCP94/315/324 cross-character debit escrow reconnect and full64bit claim",PlayerMailTcp);
@@ -342,9 +343,9 @@ internal static partial class CommerceIntegrationTests
     {
         public required SqliteStateStore Store {get;init;}public required TcpServer Server {get;init;}public required LocalEntryModule Entry {get;init;}public required JsonLinesDiagnosticSink Sink {get;init;}
         public List<GameSession> Sessions {get;}=[];public LocalAccountSnapshot Account=>Sessions.Last(s=>s.Snapshot.Get<LocalAccountSnapshot>() is not null).Snapshot.Get<LocalAccountSnapshot>()!;
-        public static async Task<Fixture> Create(string folder,ILocalQuestCatalog? quests=null,ILocalPlayerMailPolicy? mailPolicy=null,bool townMail=false,ILocalCommerceCatalog? commerce=null,ILocalCashAvatarCatalog? avatars=null,ILocalItemTemplates? items=null,ILocalPotionCatalog? potions=null,ILocalFateCatalog? fate=null,ILocalEquipmentCraftCatalog? craft=null,ILocalExperienceItemCatalog? experienceCatalog=null,bool cashPolicies=false,bool acquisitionProjection=false,LevelTicketTests.Catalog? levelTickets=null,ILocalInventorySortCatalog? sorting=null,Action<IEnumerable<LocalInventorySortSource>>? prepareSort=null)
+        public static async Task<Fixture> Create(string folder,ILocalQuestCatalog? quests=null,ILocalPlayerMailPolicy? mailPolicy=null,bool townMail=false,ILocalCommerceCatalog? commerce=null,ILocalCashAvatarCatalog? avatars=null,ILocalItemTemplates? items=null,ILocalPotionCatalog? potions=null,ILocalFateCatalog? fate=null,ILocalEquipmentCraftCatalog? craft=null,ILocalExperienceItemCatalog? experienceCatalog=null,bool cashPolicies=false,bool acquisitionProjection=false,LevelTicketTests.Catalog? levelTickets=null,ILocalInventorySortCatalog? sorting=null,Action<IEnumerable<LocalInventorySortSource>>? prepareSort=null,SqliteStateStore? nativeStore=null)
         {
-            var store=new SqliteStateStore(Path.Combine(folder,"commerce.db"),mailPolicy);await store.InitializeLocalEntryAsync(default);var sink=new JsonLinesDiagnosticSink(Path.Combine(folder,"frames.jsonl"));TcpServer? server=null;Fixture? fixture=null;
+            var store=nativeStore??new SqliteStateStore(Path.Combine(folder,"commerce.db"),mailPolicy);await store.InitializeLocalEntryAsync(default);var sink=new JsonLinesDiagnosticSink(Path.Combine(folder,"frames.jsonl"));TcpServer? server=null;Fixture? fixture=null;
             var entry=new LocalEntryModule(store,Encoding.UTF8.GetBytes("[server]\n0\n19 `#ch.19` 22 `synthetic-only`\n[/server]\n"),()=>server!.GamePort);
             var routes=LocalAssetsModule.Routes(entry.Routes(),prepareSort);
             if(townMail)routes=LocalSpecialAssetsModule.Routes(routes);

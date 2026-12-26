@@ -7,8 +7,12 @@ namespace Serve100.Game;
 public static class LocalDailyQuestRules
 {
     public static bool IsKnown(ushort id)=>id is 2683 or 2901 or 2902 or 4099 or 4100 or 8714 or 10019;
-    public static bool Supported(LocalQuestDefinition q)=>IsKnown(q.Id)&&q.UnsupportedReason is null
-        &&q.Grade=="daily mission"&&q.Kind==LocalQuestKind.Seeking&&q.Parent==0&&q.Children.IsEmpty
+    public static bool Supported(LocalQuestDefinition q)=>q.UnsupportedReason is null
+        &&(IsKnown(q.Id)&&q.Grade=="daily mission"&&q.Kind==LocalQuestKind.Seeking
+            ||q.Grade=="auto daily mission"&&q.Kind==LocalQuestKind.HuntMonster
+            ||q.Grade=="daily mission"&&q.Id is 6117 or 8926&&q.Kind is LocalQuestKind.HuntMonster or LocalQuestKind.ClearCondition
+            ||q.Grade=="side"&&q.Id is >=6051 and <=6060)
+        &&q.Parent==0&&q.Children.IsEmpty
         &&q.AwakeningAward is null&&q.AdvancementChain==0&&q.CascadeClear.IsEmpty;
 
     public static LocalGameplayProfile Refresh(LocalGameplayProfile profile,ILocalQuestCatalog quests,DateTimeOffset now,bool force=false)

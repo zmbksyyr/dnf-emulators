@@ -48,6 +48,7 @@ internal static class CashFreeWeeklyPurchaseTests
     {
         yield return("Actual free point-only105951 main catalog source preparation and complete weekly policy are preserved",Actual);
         yield return("Actual weekly material gift490709069 opens its full20 rewards with Thursday expiry",CommerceIntegrationTests.ActualWeeklyGiftMaterial);
+        yield return("Actual weekly rune and talisman reward gifts grant usable Thursday boxes",CommerceIntegrationTests.ActualWeeklyRuneGifts);
     }
     private static Task Resources()
     {

@@ -147,8 +147,9 @@ internal static partial class PartyWorldTests
                     other.Frames().Single(f=>f.Opcode==357).Body);
                 world.GuildMembersOf=_=>[1,2];
                 await Send(12,Display(6));
-                Check.Bytes(new PacketWriter().U8(6).U8(0).U16(0).Block("GmTest"u8).U8(1).Raw(first.AsSpan(7)).U32(0).Bytes(),
-                    other.Frames().Single(f=>f.Opcode==357).Body);
+                Check.Bytes(new PacketWriter().U8(6).U16(1).U8(0).Raw(first.AsSpan(7)).Block("GmTest"u8).Bytes(),
+                    other.Frames().Single(f=>f.Opcode==356).Body);
+                Check.True(sender.Frames().Single(f=>f.Class==1) is {Opcode:416,Body:[1]});
                 world.GuildMembersOf=null;
                 var wrongGear=Display(38);wrongGear[wrongGear.Length-206+12]++;
                 await Reject(wrongGear,false);

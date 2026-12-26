@@ -146,6 +146,7 @@ public static class LocalDungeonSettlementModule
                 if(outcome.Result==LocalDungeonSettlementStatus.Rejected
                     &&(LocalWeiyangRules.IsEntrance(outcome.Run.Definition?.Id)
                         ||LocalRubyCurse.Supported(outcome.Run.Definition?.Id??0)
+                        ||LocalDarkDimension.Courtyard(outcome.Run.Definition?.Id??0)
                         ||outcome.Run.Gate==LocalSirocoChallenge.Gate
                         ||packet.Opcode==72&&outcome.Settlement?.ExitGate==LocalSirocoChallenge.Gate
                         ||packet.Opcode==72&&LocalRubyCurse.Supported(outcome.Settlement?.ExitDungeon??0)))
@@ -238,6 +239,8 @@ public static class LocalDungeonSettlementModule
                             awards.Named?.Select(row=>new LocalDungeonNamedExperienceView(row.Code,row.Experience)).ToArray()));
                         if(receipt.PaidCardReward is {Surprise:true}&&outcome.Settlement?.PaidCardRevealed!=true)
                             await Notice(LocalDungeonSettlementPackets.SurpriseCardNotification,LocalDungeonSettlementPackets.SurpriseCard());
+                        if(receipt.CompletionReward is {DungeonId:LocalNormalFiend.Dungeon})
+                            await Notice(13,LocalAssetsModule.BagPacket(outcome.Assets!));
                         await Notice(36,LocalEntryPackets.Fatigue(LocalEntryModule.View(character)));break;
                     case LocalDungeonSettlementStatus.Scroll:await Reply(69,LocalDungeonSettlementPackets.Scroll());break;
                     case LocalDungeonSettlementStatus.Layout:await Reply(70,LocalDungeonSettlementPackets.CardLayout(profile.Fatigue));

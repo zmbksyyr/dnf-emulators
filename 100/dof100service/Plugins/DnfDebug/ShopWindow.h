@@ -1,6 +1,7 @@
 #pragma once
 // 自循环商店：直接打开客户端自己的 NPC 商店窗口，只把里面的商品换成服务端发来的货架。
 // 图标、价格、材料、数量框、确认框全是原版的；点购买时把“第几号商品”发回服务端，价格由服务端决定。
+// 标签和职业下拉也是原版的：只替换窗口问“有几个标签、叫什么、下拉有哪些”的那几处，切换和筛选由原版触发，我们按结果给商品。
 // 商品对象是我们自己造的，改它的名字和价格不影响背包和别的 NPC 商店。
 // 界面和发包只在游戏主线程做；地址按特征现场查找并互相核对，有一项不符就整个停用。
 
@@ -12,7 +13,7 @@ static const uint8_t SHELF_MODE = 0xE1;
 struct ShopVec { void* proxy; void** begin; void** end; void** cap; };
 struct ShopMaterial { uint32_t id, count; };
 struct ShopItem { uint32_t id; uint8_t* object; wchar_t* own_name; wchar_t name[64]; ShopMaterial cost; bool used; uint32_t weight, weight_key, level; };
-struct ShopRow { uint8_t manage; uint32_t key, version, item, gold, material, material_count; wchar_t name[64]; ShopItem* goods; };
+struct ShopRow { uint8_t manage, tag; uint16_t jobs; uint32_t key, version, item, gold, material, material_count; wchar_t name[64]; ShopItem* goods; };
 
 static struct {
     int state;                 // 0 未查找 1 已定位 2 已接上 -1 停用
@@ -27,7 +28,18 @@ static struct {
     int64_t (__fastcall *close)(void*, uint32_t, int);
     bool (__fastcall *is_open)(void*, uint32_t);
     void* (__fastcall *find)(void*, uint32_t); // 没有这个窗口时会新建，先问 is_open
-    void (__fastcall *refresh)(void*);
+    uint8_t *build, *tabs, *grid_draw;               // 建窗口内容、建标签条、画商品格
+    bool (__fastcall *changed)(void*, void*);        // 换了商店没有，换了才重建标签和下拉
+    void (__fastcall *options)(void*);               // 填职业下拉
+    void (__fastcall *option)(void*, const wchar_t*, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t);
+    void (__fastcall *draw)(void*);
+    void (__fastcall *tidy)(void*);                  // 收起多余的格子
+    int (__fastcall *tab_count)(void*, uint32_t);
+    int64_t (__fastcall *tab_names)(void*, uint32_t, ShopVec*);
+    int64_t (__fastcall *tab_select)(void*, uint32_t, int);
+    void* (__fastcall *text)(void**, const wchar_t*);
+    void (__fastcall *text_free)(void**);
+    void (__fastcall *text_push)(ShopVec*, void*, void**);
     int64_t (__fastcall *fill)(void*, uint32_t, int, ShopVec*, int);
     void (__fastcall *push)(ShopVec*, void*, void**);
     void* (__fastcall *desc)(void*, int);
@@ -41,8 +53,9 @@ static struct {
 static volatile LONG g_shop_req, g_shop_result;  // 结果：1 已打开 2 未连接 3 出错
 static SRWLOCK g_shelf_lock = SRWLOCK_INIT;
 static std::vector<uint8_t> g_shelf_body;        // 收到还没显示的货架
-static bool g_shelf_new, g_shop_opening;
+static bool g_shelf_new, g_shop_opening, g_shop_rebuild;
 static std::vector<ShopRow> g_shop_rows;
+static std::vector<std::wstring> g_shop_tabs, g_shop_jobs; // “商店”后面的标签；下拉里“全部”后面的职业
 static std::vector<ShopItem*> g_shop_items;      // 造过的商品留着重复用
 
 struct ShopPattern { const char* hex; uint32_t hint; };
@@ -52,7 +65,8 @@ static const ShopPattern SHOP_CONFIRM = { "488BC448895818555657415441554883EC504
 static const ShopPattern SHOP_SENDER = { "48895C2418574883EC30448B05????????8BDA8BF94585C0740C4183E80174064183F8027516833D????????FF750D80", 0x4ABB210 };
 static const ShopPattern SHOP_CREATE = { "41564883EC5048C7442430FEFFFFFF48895C246048896C2468488974247048897C2478450FB6F1410FB6E8488BFA8BD9", 0x40C07F0 };
 static const ShopPattern SHOP_USE = { "BA01000000488D4C24??E8????????9041B101450FB6C1488BD08BCFE8????????", 0x46B7FD };
-static const ShopPattern SHOP_REFRESH = { "40574883EC5048C7442430FEFFFFFF48895C246048896C24684889742470488BF9E8????????BE42", 0x2FFAB50 };
+static const ShopPattern SHOP_BUILD = { "40574883EC5048C7442420FEFFFFFF48895C24604889742470418BD8488BF2488BF94885D27542B979330000", 0x2FE6860 };
+static const ShopPattern SHOP_TAB = { "405556574883EC6048C7442420FEFFFFFF48899C2490000000488B05????????4833C448894424508BFA488BE9488B8188050000", 0x2FEE560 };
 static const ShopPattern SHOP_NPC_FIND = { "4057B880310000E8????????482BE048C7442428FEFFFFFF48899C24983100004889AC24A03100004889B424A8310000", 0x3F56D60 };
 static const ShopPattern SHOP_READ8 = { "488B15????????0FB60248FFC28801B901000000488915????????E9", 0x5097F00 };
 static const ShopPattern SHOP_NUMBER = { "40534883EC208B01488BD9448BC8440FB7D0488B05????????49C1E9104E8B4CC838478B9C911C210000410FB7C3448BC841C1E110440BC844330A418BC1458908C1E810664103C1664133C341C1EB1066443BD8", 0x508F350 };
@@ -134,18 +148,32 @@ static bool shop_locate(void) {
     if (!(grid = shop_unique(SHOP_GRID, "grid")) || !(window = shop_unique(SHOP_WINDOW, "window")) || !(g_shop.confirm = shop_unique(SHOP_CONFIRM, "confirm"))
         || !(g_shop.sender = shop_unique(SHOP_SENDER, "sender")) || !(use = shop_unique(SHOP_USE, "item use"))
         || !(read = shop_unique(SHOP_READ8, "reader"))) return false;
-    uint8_t* create = shop_unique(SHOP_CREATE, "create"), *refresh = shop_unique(SHOP_REFRESH, "refresh"), *npc = shop_unique(SHOP_NPC_FIND, "npc"), *number = shop_unique(SHOP_NUMBER, "number");
-    if (!create || !refresh || !npc || !number) return false;
+    uint8_t* create = shop_unique(SHOP_CREATE, "create"), *build = shop_unique(SHOP_BUILD, "build"), *tab = shop_unique(SHOP_TAB, "tab"), *npc = shop_unique(SHOP_NPC_FIND, "npc"), *number = shop_unique(SHOP_NUMBER, "number");
+    if (!create || !build || !tab || !npc || !number) return false;
     g_shop.keys = (uint8_t**)shop_rip(number + 0x12, 3);
     g_shop.grid = grid;
     *(uint8_t**)&g_shop.fill = shop_call(grid + 0x57); *(uint8_t**)&g_shop.push = shop_call(grid + 0x12A);
     *(uint8_t**)&g_shop.open = shop_call(window + 0x249); *(uint8_t**)&g_shop.find = shop_call(g_shop.confirm + 0xD3);
     *(uint8_t**)&g_shop.close = shop_call(window + 0x44); *(uint8_t**)&g_shop.is_open = shop_call(window + 0x219);
     *(uint8_t**)&g_shop.desc = shop_call(use + 0x0A); *(uint8_t**)&g_shop.desc_free = shop_call(use + 0x49);
-    *(uint8_t**)&g_shop.create = create; *(uint8_t**)&g_shop.refresh = refresh; *(uint8_t**)&g_shop.npc_find = npc;
+    *(uint8_t**)&g_shop.create = create; *(uint8_t**)&g_shop.npc_find = npc;
+    g_shop.build = build;
+    uint8_t* options = shop_call(build + 0x190);
+    *(uint8_t**)&g_shop.changed = shop_call(build + 0xC3); *(uint8_t**)&g_shop.options = options; g_shop.tabs = shop_call(build + 0x198);
+    *(uint8_t**)&g_shop.draw = g_shop.grid_draw = shop_call(build + 0x1A0); *(uint8_t**)&g_shop.tidy = shop_call(build + 0x1B8);
+    *(uint8_t**)&g_shop.tab_select = shop_call(tab + 0x81);
+    if (!g_shop.changed || !options || !g_shop.tabs || !g_shop.draw || !g_shop.tidy || !g_shop.tab_select) { log_line("shop window disabled: tab calls not found"); return false; }
+    uint8_t* names = shop_call(g_shop.tabs + 0x5B1);
+    *(uint8_t**)&g_shop.tab_count = shop_call(g_shop.tabs + 0x510); *(uint8_t**)&g_shop.tab_names = names;
+    *(uint8_t**)&g_shop.text = shop_call(g_shop.tabs + 0xDDA); *(uint8_t**)&g_shop.text_free = shop_call(g_shop.tabs + 0xF9F);
+    *(uint8_t**)&g_shop.option = shop_call(options + 0x269);
+    if (!names || !g_shop.tab_count || !g_shop.text || !g_shop.text_free || !g_shop.option) { log_line("shop window disabled: tab functions not found"); return false; }
+    *(uint8_t**)&g_shop.text_push = shop_call(names + 0x242);
     // 同一个函数从不同地方引用必须得到同一个地址。
     bool same = g_shop.fill && g_shop.push && g_shop.open && g_shop.find && g_shop.close && g_shop.is_open && g_shop.desc && g_shop.desc_free
-        && shop_call(use + 0x1C) == create && shop_call(refresh + 0x1C2) == grid && shop_call(g_shop.confirm + 0x6A9) == (uint8_t*)g_shop.is_open && shop_call(grid + 0x262) == (uint8_t*)g_shop.push
+        && shop_call(use + 0x1C) == create && shop_call(g_shop.grid_draw + 0xA1A) == grid && g_shop.text_push
+        && shop_call(options + 0x3E5) == (uint8_t*)g_shop.option && shop_call(g_shop.tabs + 0xCA5) == (uint8_t*)g_shop.text_free
+        && shop_call(g_shop.confirm + 0x6A9) == (uint8_t*)g_shop.is_open && shop_call(grid + 0x262) == (uint8_t*)g_shop.push
         && window[0x3D] == 0x48 && window[0x3E] == 0x8B && window[0x3F] == 0x0D && g_shop.confirm[0xCA] == 0xBA;
     if (!same) { log_line("shop window disabled: cross check failed"); return false; }
     g_shop.window = *(uint32_t*)(g_shop.confirm + 0xCB);
@@ -207,7 +235,7 @@ static void shop_dress(ShopRow& row) { // 物品资料从对象 +0x10 开始
     wcscpy_s(item->name, row.name);
     *(const wchar_t**)(item->object + 0x38) = row.name[0] ? item->name : item->own_name;
 }
-static bool shop_read(const std::vector<uint8_t>& body, std::vector<ShopRow>& rows, wchar_t (&title)[8]) {
+static bool shop_read(const std::vector<uint8_t>& body, std::vector<ShopRow>& rows, wchar_t (&title)[8], std::vector<std::wstring>& tabs, std::vector<std::wstring>& jobs) {
     size_t at = 0; bool good = true;
     auto num = [&](int size) { uint32_t v = 0; if (at + size > body.size()) { good = false; return v; } memcpy(&v, body.data() + at, size); at += size; return v; };
     auto text = [&](wchar_t* to, uint32_t room) { uint32_t n = num(1); for (uint32_t i = 0; good && i < n; ++i) { wchar_t c = (wchar_t)num(2); if (i < room) to[i] = c; } };
@@ -219,7 +247,34 @@ static bool shop_read(const std::vector<uint8_t>& body, std::vector<ShopRow>& ro
         text(row.name, 63);
         rows.push_back(row);
     }
+    for (auto* names : { &tabs, &jobs }) for (uint32_t n = num(1); good && n; --n) { wchar_t name[16] = {}; text(name, 15); names->push_back(name); }
+    for (ShopRow& row : rows) { row.tag = (uint8_t)num(1); row.jobs = (uint16_t)num(2); }
     return good;
+}
+// ---- 标签和职业下拉 ----
+static const int SHOP_WIN_DATA = 0x3A0, SHOP_WIN_FILE = 0x3B4, SHOP_WIN_JOBS = 0x4F0;
+static bool __fastcall shop_changed(void* window, void* shop) {
+    if (!g_shop_rebuild) return g_shop.changed(window, shop);
+    g_shop_rebuild = false;
+    g_shop.tab_select(*(void**)((uint8_t*)window + SHOP_WIN_DATA), SHOP_FILE, 0);
+    return true;
+}
+static int __fastcall shop_tab_count(void* data, uint32_t file) { return file == SHOP_FILE ? 1 + (int)g_shop_tabs.size() : g_shop.tab_count(data, file); }
+static int64_t __fastcall shop_tab_names(void* data, uint32_t file, ShopVec* out) {
+    int64_t r = g_shop.tab_names(data, file, out); // 第一个标签“商店”是原版的
+    if (file == SHOP_FILE) for (const std::wstring& name : g_shop_tabs) {
+        void* text = nullptr;
+        g_shop.text(&text, name.c_str());
+        if (out->end == out->cap) { g_shop.text_push(out, out->end, &text); g_shop.text_free(&text); } else *out->end++ = text;
+    }
+    return r;
+}
+static void __fastcall shop_options(void* window) {
+    g_shop.options(window); // “全部”是原版填的，值是 -10
+    uint8_t* w = (uint8_t*)window;
+    if (*(uint32_t*)(w + SHOP_WIN_FILE) != SHOP_FILE) return;
+    for (size_t job = 0; job < g_shop_jobs.size(); ++job)
+        g_shop.option(*(void**)(w + SHOP_WIN_JOBS), g_shop_jobs[job].c_str(), (int64_t)job, -1, 0, -13011309, -10764844, -10764844, -9868951, 0, 0, 1);
 }
 // 窗口标题来自 NPC 名字，改成商店名。标题最多 7 个字，正好放进字符串自带的位置。
 static void shop_title(const wchar_t* title) {
@@ -232,19 +287,20 @@ static void shop_title(const wchar_t* title) {
 static LONG shop_show(bool open) {
     __try {
         if (!open) { // 只换内容；玩家已经关掉就不再弹出来
-            if (shop_active()) g_shop.refresh(g_shop.find(*g_shop.ui, g_shop.window));
+            if (shop_active()) { void* window = g_shop.find(*g_shop.ui, g_shop.window); g_shop.draw(window); g_shop.tidy(window); }
             return 1;
         }
         if (g_shop.is_open(*g_shop.ui, g_shop.window)) g_shop.close(*g_shop.ui, g_shop.window, -1); // 正开着别的商店，或者在商店和回收之间切换，重开才会换标题
         static uint32_t arg[2];
         arg[0] = SHOP_FILE; arg[1] = 2;
+        g_shop_rebuild = true; // 标签和职业可能刚被 GM 改过
         g_shop.open(*g_shop.ui, g_shop.window, arg, 0);
         return 1;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return 3; }
 }
 static void shop_apply(const std::vector<uint8_t>& body) {
-    std::vector<ShopRow> rows; wchar_t title[8] = {};
-    if (!shop_read(body, rows, title)) { log_line("shop shelf malformed (%u bytes)", (unsigned)body.size()); InterlockedExchange(&g_shop_result, 3); return; }
+    std::vector<ShopRow> rows; wchar_t title[8] = {}; std::vector<std::wstring> tabs, jobs;
+    if (!shop_read(body, rows, title, tabs, jobs)) { log_line("shop shelf malformed (%u bytes)", (unsigned)body.size()); InterlockedExchange(&g_shop_result, 3); return; }
     for (ShopItem* item : g_shop_items) item->used = false;
     std::vector<ShopRow> ready;
     for (ShopRow& row : rows) {
@@ -253,20 +309,23 @@ static void shop_apply(const std::vector<uint8_t>& body) {
         shop_dress(row); ready.push_back(row);
     }
     g_shop_rows.swap(ready);
-    bool open = g_shop_opening; g_shop_opening = false;
+    bool open = g_shop_opening || (shop_active() && (tabs != g_shop_tabs || jobs != g_shop_jobs)); g_shop_opening = false;
+    g_shop_tabs.swap(tabs); g_shop_jobs.swap(jobs);
     if (open) shop_title(title);
     LONG r = shop_show(open);
-    log_line("shop shelf rows=%u open=%d result=%ld", (unsigned)g_shop_rows.size(), (int)open, r);
+    log_line("shop shelf rows=%u tabs=%u jobs=%u open=%d result=%ld", (unsigned)g_shop_rows.size(), (unsigned)g_shop_tabs.size(), (unsigned)g_shop_jobs.size(), (int)open, r);
     if (r == 3) g_shop.state = -1;
     InterlockedExchange(&g_shop_result, r);
 }
 
 // ---- 接管点 ----
-static int64_t __fastcall shop_fill(void* shop, uint32_t file, int tab, ShopVec* out, int sort) {
+// tab 从 0 开始，0 是“商店”，显示全部；job 小于 0 是下拉里的“全部”。
+static int64_t __fastcall shop_fill(void* shop, uint32_t file, int tab, ShopVec* out, int job) {
     g_shop.shown = file;
-    if (file != SHOP_FILE || g_shop.state != 2) return g_shop.fill(shop, file, tab, out, sort);
+    if (file != SHOP_FILE || g_shop.state != 2) return g_shop.fill(shop, file, tab, out, job);
     out->end = out->begin;
     for (ShopRow& row : g_shop_rows) {
+        if ((tab > 0 && row.tag != tab) || (job >= 0 && !(row.jobs >> job & 1))) continue;
         void* object = row.goods->object;
         if (out->end == out->cap) g_shop.push(out, out->end, &object); else *out->end++ = object;
     }
@@ -346,6 +405,9 @@ static bool shop_attach(void) {
     uint8_t* page = dmg_alloc_near(g_shop.grid), *confirm_page = dmg_alloc_near(g_shop.confirm);
     if (!page || !confirm_page) { log_line("shop window disabled: no near page"); return false; }
     dmg_write_abs_jmp(page, (void*)&shop_fill);
+    void* const tab_hooks[] = { (void*)&shop_changed, (void*)&shop_options, (void*)&shop_tab_count, (void*)&shop_tab_names };
+    uint8_t* const tab_sites[] = { g_shop.build + 0xC3, g_shop.build + 0x190, g_shop.tabs + 0x510, g_shop.tabs + 0x5B1 };
+    for (int i = 0; i < 4; ++i) dmg_write_abs_jmp(page + 0x20 * (i + 1), tab_hooks[i]);
     dmg_write_abs_jmp(confirm_page, (void*)&shop_confirm); dmg_write_abs_jmp(confirm_page + 0x20, (void*)&shop_sender);
     const int confirm_head = 7, sender_head = 5; // mov rax,rsp; mov [rax+18h],rbx / mov [rsp+18h],rbx
     memcpy(confirm_page + 0x40, g_shop.confirm, confirm_head); dmg_write_abs_jmp(confirm_page + 0x40 + confirm_head, g_shop.confirm + confirm_head);
@@ -356,8 +418,11 @@ static bool shop_attach(void) {
     auto rel = [](uint8_t* from, uint8_t* to, uint8_t* out) { int64_t d = to - (from + 5); int32_t v = (int32_t)d; memcpy(out, &v, 4); return d == v; };
     uint8_t grid[4], confirm[7] = { 0xE9, 0, 0, 0, 0, 0x90, 0x90 }, sender[5] = { 0xE9 };
     if (!rel(g_shop.grid + 0x57, page, grid) || !rel(g_shop.confirm, confirm_page, confirm + 1) || !rel(g_shop.sender, confirm_page + 0x20, sender + 1)) return false;
+    uint8_t tab_calls[4][4];
+    for (int i = 0; i < 4; ++i) if (!rel(tab_sites[i], page + 0x20 * (i + 1), tab_calls[i])) return false;
     // 先拦购买，再换货架：任何一步失败都不会用原版价格买到东西。
-    if (!shop_write(g_shop.sender, sender, 5) || !shop_write(g_shop.confirm, confirm, 7) || !shop_write(g_shop.grid + 0x58, grid, 4)) { log_line("shop window disabled: patch failed err=%lu", GetLastError()); return false; }
+    if (!shop_write(g_shop.sender, sender, 5) || !shop_write(g_shop.confirm, confirm, 7) || !shop_write(g_shop.grid + 0x58, grid, 4)
+        || !shop_write(tab_sites[0] + 1, tab_calls[0], 4) || !shop_write(tab_sites[1] + 1, tab_calls[1], 4) || !shop_write(tab_sites[2] + 1, tab_calls[2], 4) || !shop_write(tab_sites[3] + 1, tab_calls[3], 4)) { log_line("shop window disabled: patch failed err=%lu", GetLastError()); return false; }
     g_shop.notice_original = (decltype(g_shop.notice_original))*g_shop.notice;
     *g_shop.notice = (void*)&shop_notice_hook;
     g_shop.state = 2;

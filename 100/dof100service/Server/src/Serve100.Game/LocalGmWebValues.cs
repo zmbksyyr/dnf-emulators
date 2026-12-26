@@ -67,6 +67,8 @@ internal static class LocalGmWebValues
             LocalGmItemCommand edit when edit.Account==LocalAccountContext.Current=>edit.Character,
             LocalGmCargoCommand operation when operation.Account==LocalAccountContext.Current=>operation.Character,
             LocalGmMainQuestCommand main when main.Account==LocalAccountContext.Current=>main.Character,
+            LocalGmOfflineQuestCommand batch when batch.Account==LocalAccountContext.Current=>batch.Character,
+            LocalGmAuctionCommand auction when auction.Account==LocalAccountContext.Current=>auction.Character,
             _=>0
         };
         if(id==0||context.SessionId==Guid.Empty||!context.Snapshot.Active||store is not ILocalGmWebValueStore storage)
@@ -102,6 +104,8 @@ internal static class LocalGmWebValues
                 LocalGmItemCommand edit=>await LocalGmItemRules.ExecuteAsync(storage,target,account,assets,edit,token),
                 LocalGmCargoCommand cargo=>await LocalGmCargoRules.ExecuteAsync(storage,target,account,assets,cargo,token),
                 LocalGmMainQuestCommand main=>await LocalGmMainQuests.ExecuteAsync(storage,target,account,assets,quests,main,token),
+                LocalGmOfflineQuestCommand batch=>await LocalGmOfflineQuests.ExecuteAsync(scoped,account,assets,quests,batch,token),
+                LocalGmAuctionCommand auction=>await LocalGmAuction.ExecuteAsync(storage,target,account,assets,auction,token),
                 LocalGmWalletGrantCommand grant=>await LocalGmWalletExecution.ExecuteAsync(scoped,policy,grant,planContext,token),
                 _=>await LocalGmProgressionExecution.ExecuteAsync(scoped,policy,progression,skills,command.Intent,planContext,token)
             };
@@ -122,7 +126,7 @@ internal static class LocalGmWebValues
                         var shared=current with {Cera=updated.Cera,AccountRevision=updated.AssetRevision,
                             Premium=updated.Premium,Exchange=updated.Exchange};
                         // 账号金库由全部角色共用，正在线的角色也要换上新内容。
-                        if(command.Intent is LocalGmCargoCommand or LocalGmItemCommand {Action:LocalGmItemAction.Manage}
+                        if(command.Intent is LocalGmCargoCommand or LocalGmAuctionCommand or LocalGmItemCommand {Action:LocalGmItemAction.Manage}
                             &&result.Assets is {} edited)
                             shared=LocalItemRules.WithItems(shared,LocalItemRules.All(shared).Where(row=>!Shared(row))
                                 .Concat(LocalItemRules.All(edited).Where(Shared))) with {LastMove=current.LastMove,

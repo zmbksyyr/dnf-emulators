@@ -76,10 +76,14 @@ internal static class LocalGmAcquisitionTests
         const string definition="[usable job]\n`[all]`\n[minimum level]\n60\n[attach type]\n`[account]`\n[stackable type]\n`[teleport potion]` 0\n[usable period]\n1\n";
         const string title="[equipment type]\n`[title name]`\n[title expiry date]\n";
         var timedTitle=LocalPvfItemTemplates.ParseGm(900000,true,title+"`2027-01-01 00:00:00`\n",new string('F',64))!;
-        Check.Equal(new DateTimeOffset(2027,1,1,0,0,0,TimeSpan.FromHours(8)).ToUnixTimeSeconds(),timedTitle.ResourceExpiration!.Value);
+        // 普通物品的 PVF 固定截止日期统一延至客户端上限，相对期限仍从发放时起算。
+        Check.Equal((long)int.MaxValue,timedTitle.ResourceExpiration!.Value);
+        Check.Equal(0U,timedTitle.RelativeLifetimeSeconds);
         Check.Throws<InvalidDataException>(()=>LocalPvfItemTemplates.ParseGm(900000,true,title+"1\n",new string('F',64)));
         Check.Throws<InvalidDataException>(()=>LocalPvfItemTemplates.ParseGm(900000,true,"[equipment type]\n`[title name]`\n[usable period after unsealing]\n7\n",new string('F',64)));
         var template=LocalPvfItemTemplates.ParseGm(490701707,false,definition,new string('D',64))!;
+        Check.True(template.ResourceExpiration is null);
+        Check.Equal(86400U,template.RelativeLifetimeSeconds);
         var pet=LocalPvfItemTemplates.ParseGm(10000002,false,definition.Replace("[teleport potion]","[creature expitem]"),new string('E',64))!;
         var executor=new LocalGmExecutor(f.Store,new LocalGameplayRulesTests.QuestCatalog(),id=>id==template.TemplateId?template:id==pet.TemplateId?pet:null,
             new LocalGmPolicy(["local"]),new FoundationExecutor(),clock:()=>now);

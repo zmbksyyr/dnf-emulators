@@ -293,6 +293,6 @@
             message(reply.message || "已完成。");
         });
     };
-    button.onclick = () => !selected && !accountInfo.size && window.GmCopy ? GmCopy.open("overview") : open("export",selected || accountInfo.values().next().value,selected);
+    button.onclick = () => open("export",selected || accountInfo.values().next().value,selected);
     window.GmTransfer = {open};
 })();

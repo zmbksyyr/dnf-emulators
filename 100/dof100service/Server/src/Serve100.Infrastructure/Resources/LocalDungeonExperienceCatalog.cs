@@ -12,6 +12,7 @@ namespace Serve100.Infrastructure.Resources;
 public sealed class LocalDungeonExperienceCatalog(PvfResourceProvider resources,int experienceMultiplier=1) : ILocalDungeonExperienceCatalog,ILocalDungeonClearExperienceCatalog
 {
     private readonly LocalExperienceEventPolicy _experienceEvent=new(experienceMultiplier);
+    public int EventMultiplier=>_experienceEvent.Multiplier;
     private readonly object _gate=new();
     private ImmutableDictionary<uint,uint>? _levels;
     private string? _hash;

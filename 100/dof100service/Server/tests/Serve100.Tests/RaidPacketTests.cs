@@ -68,6 +68,16 @@ internal static class RaidPacketTests
         var run=LocalDungeonState.Empty with {Gate=196,Phase=LocalDungeonPhase.Ready,Room=room,
             Definition=new(100000592,100,0,1,2,room),InitializedRooms=ImmutableHashSet.Create((room.X,room.Y))};
         Check.True(first.CanSwitch(run,100000594,1));
+        foreach(var (exit,target) in new (uint,uint)[]{(100002250,100000604),(100002237,100000606)})
+        {
+            var door=room with {MapId=exit,Monsters=[new(109013005,100,0)]};
+            var junction=run with {Room=door,Definition=new(100000602,100,0,1,2,door)};
+            var enter=new LocalDungeonEnterCommand(target,true,0){Difficulty=2};
+            Check.True(LocalOzmaRun.NormalDifficulty(junction,enter));
+            Check.True(!LocalOzmaRun.NormalDifficulty(run,enter)&&!LocalOzmaRun.NormalDifficulty(junction,enter with {Dungeon=100000605}));
+            Check.True(!first.CanSwitch(junction,target,1));
+            Check.True(first.CanSwitch(junction with {ClearedRooms=junction.InitializedRooms},target,1));
+        }
         Check.True(!first.CanSwitch(run,100000593,1)&&!first.Open(100000596,1));
         Check.True(!(first with {Cleared=[100000596]}).Open(100000597,1));
         Check.True((first with {Cleared=[100000596,100000603]}).Open(100000597,1));
@@ -229,7 +239,7 @@ internal static class RaidPacketTests
                 // index + 4-byte ASCII name block + flags/job/grow/level/padding + no appearance rows
                 offset+=17;
                 Check.Equal((byte)0,list[offset++]);
-                var tail=new byte[68];tail[55]=pair.Siroco;tail[58]=pair.Ozma;
+                var tail=new byte[68];tail[36]=0x0C;tail[55]=pair.Siroco;tail[58]=pair.Ozma;tail[63]=1;
                 Check.Bytes(tail,list.AsSpan(offset,68).ToArray());
                 offset+=68;
             }

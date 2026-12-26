@@ -88,6 +88,94 @@ internal static partial class LocalDungeonSettlementTests
         return Task.CompletedTask;
         void Add(uint amount){total+=amount;while(level<100&&total>=(ulong)thresholds[level-1])level++;}
     }
+    internal static async Task GrowthPassDrugs()
+    {
+        using var provider=new PvfResourceProvider(Path.Combine(Program.Root,"Data","Pvf","Script.pvf"),
+            Path.Combine(Program.Root,"Data","Pvf","Client100Profile.json"));
+        var catalog=new LocalPvfItemTemplates(provider);
+        catalog.Prepare([490709711,490709717]);
+        Check.Equal(100u,catalog.GetExperienceItem(490709711)!.Value);
+        var triple=catalog.GetExperienceItem(490709717)!;
+        Check.Equal(200u,triple.Value);
+        await CheckClearGrowth(provider,"clear-growth",triple,300);
+        Check.Equal(300u,LocalDungeonClearExperienceRules.WithGrowth(200,0,0,new(490709717,2)));
+        Check.Equal(400u,LocalDungeonClearExperienceRules.WithGrowth(200,0,0,new(490709711,2)));
+    }
+    internal static async Task AncientElfDrugs()
+    {
+        using var provider=new PvfResourceProvider(Path.Combine(Program.Root,"Data","Pvf","Script.pvf"),
+            Path.Combine(Program.Root,"Data","Pvf","Client100Profile.json"));
+        var catalog=new LocalPvfItemTemplates(provider);
+        catalog.Prepare([7544,7829]);
+        var ordinary=catalog.GetExperienceItem(7544)!;
+        var super=catalog.GetExperienceItem(7829)!;
+        Check.True(ordinary is {Kind:LocalExperienceItemKind.ClearGrowth,Value:100,CooldownGroup:99,CooldownMilliseconds:1800000});
+        Check.True(super is {Kind:LocalExperienceItemKind.ClearGrowth,Value:200,CooldownGroup:99,CooldownMilliseconds:7200000});
+        await CheckClearGrowth(provider,"ancient-elf",ordinary,200,super);
+    }
+    private static async Task CheckClearGrowth(PvfResourceProvider provider,string name,LocalExperienceItemDefinition potion,
+        uint expectedClear,LocalExperienceItemDefinition? other=null)
+    {
+        var f=await Seed(name);
+        var grant=LocalGiftBoxRules.Grant(potion.Template,2,DateTimeOffset.UtcNow);
+        var next=LocalAssetsRules.PlanGrant(f.Account,f.Assets,other is null?[grant]:
+            [grant,LocalGiftBoxRules.Grant(other.Template,1,DateTimeOffset.UtcNow)]);
+        using(var write=await f.Store.PrepareGameplayChangeAsync(f.Account,f.Assets,f.Account.Selected!,next,default))
+        {write.Commit();f.Account=write.ProposedAccount;f.Assets=write.ProposedAssets;}
+        LocalItemAsset Item(uint id)=>LocalItemRules.All(f.Assets).Single(i=>i.Template.TemplateId==id);
+        var source=Item(potion.Template.TemplateId);
+        long now=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        var restored=new LocalPvfItemTemplates(provider);
+        restored.Prepare(await f.Store.ReadOwnedItemTemplateIdsAsync(default));
+        Check.True(LocalItemRules.SameBoxSourceTemplate(source.Template,restored.GetExperienceItem(source.Template.TemplateId)!.Template));
+        if(source.Template.TemplateId==7544)
+        {
+            // 7544 has no [action usable place]; its tooltip must not restrict the use scene.
+            var capped=f.Account.Selected! with {Level=100};
+            var account=f.Account with {Selected=capped,Characters=[capped]};
+            LocalExperienceItemPlan Plan(LocalDungeonState? run,LocalExperienceItemDefinition definition)=>LocalExperienceItemRules.Plan(account,f.Assets,
+                new(1,source.Slot,0,1,7544),definition,new LocalGameplayRulesTests.ProgressionCatalog(),
+                new ExperienceItemProtocolTests.Skills(),new ExperienceItemProtocolTests.Towns(),now,run:run);
+            Check.True(potion.UsablePlaces.IsEmpty);
+            Check.True(Plan(null,potion).Character.Gameplay.ClearGrowth is {Item:7544,Bonus.Percent:100});
+            Check.True(Plan(f.Run,potion).Character.Gameplay.ClearGrowth is {Item:7544,Bonus.Percent:100});
+            var dungeonOnly=potion with {UsablePlaces=["dungeon"]};
+            var townOnly=potion with {UsablePlaces=["village","seria room"]};
+            Check.Throws<InvalidDataException>(()=>Plan(null,dungeonOnly));
+            Check.Throws<InvalidDataException>(()=>Plan(f.Run,townOnly));
+            Check.True(Plan(f.Run,dungeonOnly).Character.Gameplay.ClearGrowth is {Item:7544});
+            Check.True(Plan(null,townOnly).Character.Gameplay.ClearGrowth is {Item:7544});
+            Check.Throws<InvalidDataException>(()=>Plan(f.Run,potion with {UsableDungeons=[4]}));
+            Check.True(Plan(f.Run,potion with {UsableDungeons=[3]}).Character.Gameplay.ClearGrowth is {Item:7544});
+        }
+        var executor=new LocalExperienceItemExecutor(f.Store,restored,new LocalGameplayRulesTests.ProgressionCatalog(),
+            new ExperienceItemProtocolTests.Skills(),new ExperienceItemProtocolTests.Towns(),new FoundationExecutor(),()=>now);
+        async Task<LocalExperienceItemStatus> Use(ushort sequence,LocalItemAsset item)=>
+            ((LocalExperienceItemOutcome)f.Apply(await executor.ExecuteAsync(
+                new LocalExperienceItemCommand(sequence,item.Slot,0,1,item.Template.TemplateId),f.Context,default)).Outcome!).Result;
+        Check.Equal(LocalExperienceItemStatus.Used,await Use(1,source));
+        Check.Equal(LocalExperienceItemStatus.Rejected,await Use(2,source));
+        if(other is not null)
+        {
+            Check.Equal(other.Value,restored.GetExperienceItem(other.Template.TemplateId)!.Value);
+            Check.Equal(LocalExperienceItemStatus.Rejected,await Use(3,Item(other.Template.TemplateId)));
+        }
+        var cold=new SqliteStateStore(f.Path);
+        f.Account=await cold.ReadLocalEntryAsync(f.Account.OwnerGuid,f.Account.Epoch,default);
+        f.Assets=await cold.ReadAssetsAsync(f.Account,default);
+        Check.Equal(1u,LocalItemRules.All(f.Assets).Single(i=>i.InstanceId==source.InstanceId).Count);
+        if(other is not null)Check.Equal(1u,Item(other.Template.TemplateId).Count);
+        var profile=f.Account.Selected!.Gameplay;
+        Check.Equal(source.Template.TemplateId,profile.ClearGrowth!.Item);
+        Check.Equal(now+1800000,profile.ClearGrowth!.ExpiresAt);
+        Check.Equal(now+1800000,LocalExperienceItemRules.RevivalCooldowns(profile)["group:99"]);
+        await Kill(f,402);await Kill(f,403);await Execute(f,Boss());
+        Check.Equal(100UL,f.Account.Selected!.Gameplay.Progression.Experience);
+        var result=await ClearPlay(f);
+        Check.Equal(expectedClear,result.Receipt!.ClearExperienceAward);
+        Check.Equal(LocalDungeonSettlementStatus.ResultReplay,(await ClearPlay(f)).Result);
+        Check.Equal(100UL+expectedClear,f.Account.Selected!.Gameplay.Progression.Experience);
+    }
     private static Task ClearExperienceRules()
     {
         var rate=LocalDungeonExperienceCatalog.ParseClearExperience("[clear exp bonusrate]\n1.25\n[monster exp bonusrate]\n1");

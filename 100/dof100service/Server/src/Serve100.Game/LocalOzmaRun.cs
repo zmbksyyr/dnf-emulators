@@ -51,6 +51,13 @@ public sealed record LocalOzmaRun
         };
     }
 
+    // Area3_Key / Area3_HardMode 的 warp object 参数均为目标副本、2。
+    // 只接受对应房间的切图请求；CanSwitch 仍校验加载、清场和战况，实际入场使用 DGN 难度 4。
+    public static bool NormalDifficulty(LocalDungeonState run,LocalDungeonEnterCommand enter)
+        =>enter.Difficulty is 0 or 4||enter.Difficulty==2
+            &&run is {Gate:LocalOzmaGuide.Gate,Phase:LocalDungeonPhase.Ready,Definition.Id:100000602}
+            &&(run.Room?.MapId,enter.Dungeon) is (100002250,100000604) or (100002237,100000606);
+
     // ozma.etc CHECK ENTER DUNGEON is keyed by the actual exit MAP,
     // not just the parent area or a client-supplied destination.
     public bool CanSwitch(LocalDungeonState run,uint destination,int elapsed)

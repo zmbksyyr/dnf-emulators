@@ -68,9 +68,18 @@ internal static partial class LocalDungeonSettlementTests
         Check.Equal((uint)5115,f.Run.RequestedDungeon);Check.Equal((uint)0,f.Run.GriefEntry!.Ticket);
         Check.Equal(LocalDungeonStatus.Loaded,(await GriefExecute(f,new LocalDungeonLoadedCommand())).Result);
         await GriefReturn(f);
+        // 未通关的入场不占免费次数，同一层可以反复重试。
+        for(int retry=0;retry<2;retry++)
+        {
+            Check.Equal(LocalDungeonStatus.EntryStarted,(await GriefExecute(f,enter)).Result);
+            Check.Equal((uint)5116,f.Run.Definition!.Id);Check.Equal((uint)0,f.Run.GriefEntry!.Ticket);
+            Check.Equal(LocalDungeonStatus.Loaded,(await GriefExecute(f,new LocalDungeonLoadedCommand())).Result);
+            if(retry==1)await Kill(f,LocalDungeonNavigation.ActorBase(f.Run));
+            await GriefReturn(f);
+        }
         var before=(await f.Store.ReadAbaddonHistoryAsync(f.Account,default)).Single();
         long day=LocalGriefRules.Day([before],DateTimeOffset.UtcNow);
-        Check.Equal(2,LocalGriefRules.Entries(before,day));
+        Check.Equal(4,LocalGriefRules.Entries(before,day));Check.Equal(2,LocalGriefRules.Spent(before,day));
         long revision=f.Account.Selected!.Revision;long assetRevision=f.Assets.Revision;
         var rejected=await GriefExecute(f,enter);
         Check.Equal(LocalDungeonStatus.Rejected,rejected.Result);
@@ -79,7 +88,7 @@ internal static partial class LocalDungeonSettlementTests
         Check.Equal(LocalDungeonPhase.Selecting,f.Run.Phase);
         await SaveAssets(f,LocalAssetsRules.PlanGrant(f.Account,f.Assets,new LocalAssetGrant(GriefTests.Ticket(4473),1,new(0,0))));
         Check.Equal(LocalDungeonStatus.EntryStarted,(await GriefExecute(f,enter)).Result);
-        Check.Equal((uint)5116,f.Run.Definition!.Id);Check.Equal((uint)4473,f.Run.GriefEntry!.Ticket);
+        Check.Equal((uint)5117,f.Run.Definition!.Id);Check.Equal((uint)4473,f.Run.GriefEntry!.Ticket);
         Check.Equal(0U,LocalItemRules.All(f.Assets).Where(item=>item.Template.TemplateId==4473).Aggregate(0U,(sum,item)=>sum+item.Count));
         Check.Equal(LocalDungeonStatus.Loaded,(await GriefExecute(f,new LocalDungeonLoadedCommand())).Result);
         long coins=f.Assets.Coin;var revival=new LocalRevivalExecutor(f.Store,new FoundationExecutor());
@@ -87,7 +96,7 @@ internal static partial class LocalDungeonSettlementTests
         Check.Equal(LocalRevivalStatus.Rejected,((LocalRevivalOutcome)(await revival.ExecuteAsync(new LocalCoinRevivalCommand(f.Account.Selected!.Id),f.Context,default)).Outcome!).Result);
         Check.Equal(coins,f.Assets.Coin);Check.True(f.Run.Death is not null);
         await GriefReturn(f);
-        Check.Equal(3,LocalGriefRules.Entries((await f.Store.ReadAbaddonHistoryAsync(f.Account,default)).Single(),day));
+        Check.Equal(5,LocalGriefRules.Entries((await f.Store.ReadAbaddonHistoryAsync(f.Account,default)).Single(),day));
         var again=await GriefExecute(f,enter);
         Check.Equal(LocalDungeonStatus.Rejected,again.Result);
         Check.True(again.Reason!.Contains("invitation ticket",StringComparison.Ordinal));

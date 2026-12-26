@@ -79,7 +79,7 @@ internal static partial class PartyWorldTests
         stop.Cancel();listener.Stop();await accept;
     }
 
-    private static async Task<Peer> Join(LocalPartyWorld world,ushort actor,int channel,byte town=38,byte area=1)
+    private static async Task<Peer> Join(LocalPartyWorld world,ushort actor,int channel,byte town=38,byte area=0)
     {
         var peer=new Peer(actor,"P"+actor,town,area,executor:new PartyExecutor());
         await peer.Session.SubmitAsync(new Select(actor));
@@ -128,7 +128,12 @@ internal static partial class PartyWorldTests
         world.BlockedBy=(_,_)=>Task.FromResult<IReadOnlyList<ushort>>([2]);
         await world.ChatAsync(owner,6,"ok"u8.ToArray(),default);
         Check.Bytes([1],a.Frames().Single(f=>f.Opcode==17).Body);
-        Check.Bytes(Hex("06000000 02000000 5031 01 02000000 6F6B 00000000"),visitor.Frames().Single(f=>f.Opcode==65).Body);
+        var guildLine=Hex("06 0100 00 02000000 6F6B 02000000 5031");
+        Check.Bytes(guildLine,visitor.Frames().Single(f=>f.Opcode==12).Body);
+        Check.Equal(0,b.Out.Count+c.Out.Count+stranger.Out.Count);
+        Clear();
+        await world.ChatAsync(owner,4,"ok"u8.ToArray(),default);
+        Check.Bytes(guildLine,visitor.Frames().Single(f=>f.Opcode==12).Body);
         Check.Equal(0,b.Out.Count+c.Out.Count+stranger.Out.Count);
         Clear();
         await world.ChatAsync(owner,3,"area"u8.ToArray(),default);

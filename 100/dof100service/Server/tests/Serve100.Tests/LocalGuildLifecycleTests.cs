@@ -128,7 +128,7 @@ internal static class LocalGuildLifecycleTests
                 Received.Enqueue((actor,PacketCodec.Decode(raw,TransportKind.Game,PacketDirection.ServerToClient)));
                 return ValueTask.CompletedTask;
             },new IPEndPoint(IPAddress.Loopback,40000+actor),channel,session.Account,actor,default);
-            await World.EnterTownAsync(session,new LocalCharacterView(actor,name,0,100,0,1,new byte[92],true,38,1,450,234,5,3){Channel=channel},[],default);
+            await World.EnterTownAsync(session,new LocalCharacterView(actor,name,0,100,0,1,new byte[92],true,38,0,450,234,5,3){Channel=channel},[],default);
         }
         public async Task Send(GameSession sender,ushort opcode,byte[] body,ushort error=0,byte[]? success=null,Func<byte[]>? result=null)
         {
@@ -139,7 +139,8 @@ internal static class LocalGuildLifecycleTests
                 TransportKind.Game,PacketDirection.ClientToServer);
             await _service.HandleAsync(request,context,default);
             var actor=sender.Snapshot.Get<LocalAccountSnapshot>()!.Selected!.Id;
-            foreach(var frame in frames.Where(f=>f.Class==0))Received.Enqueue((actor,frame));
+            foreach(var frame in frames.Where(f=>f.Class==0||f is {Class:1,Opcode:P.MemberGradesOpcode,Sequence:0}))
+                Received.Enqueue((actor,frame));
             if(error==0&&opcode is 339 or 365 or 1761)
             {
                 Check.True(frames.Count!=0&&frames.All(f=>f.Class==0));
@@ -438,7 +439,9 @@ internal static class LocalGuildLifecycleTests
             f.Received.Single(x=>x.Actor==3&&x.Frame.Class==0&&x.Frame.Opcode==147).Frame.Body);
         await f.Send(f.Target,152,[1]);
         Check.Bytes([1,..Text("Eve")],f.Received.Single(x=>x.Actor==1&&x.Frame.Opcode==148).Frame.Body);
-        var view=new LocalCharacterView(3,"Eve",0,100,0,1,new byte[92],true,38,1,450,234,5,3){Channel=34};
+        var grades=P.MemberGrades(guild.Id,[("Tom",1),("Eve",4)]);
+        Check.Bytes(grades,f.Received.Single(x=>x.Actor==3&&x.Frame.Opcode==1447).Frame.Body);
+        var view=new LocalCharacterView(3,"Eve",0,100,0,1,new byte[92],true,38,0,450,234,5,3){Channel=34};
         await f.World.UpdateTownAsync(f.Target,view with {Area=2},default);
         f.Received.Clear();
         await f.World.UpdateTownAsync(f.Target,view,default);
@@ -447,6 +450,7 @@ internal static class LocalGuildLifecycleTests
         await f.World.SetInDungeonAsync(f.Target,true,default);
         await f.Send(f.Master,140,[0,0,0,0],success:P.MemberList(140,guild.Id,guild.Name,
             [new(1,"Tom","",100,0,0,1,true,34,0),new(3,"Eve","",100,0,0,4,true,34,0)]));
+        Check.Bytes(grades,f.Received.Single(x=>x.Actor==1&&x.Frame.Opcode==1447).Frame.Body);
         var left=new TaskCompletionSource<ushort>(TaskCreationOptions.RunContinuationsAsynchronously);
         f.World.GuildPresenceChanged+=(peer,online)=>
         {
@@ -456,6 +460,7 @@ internal static class LocalGuildLifecycleTests
         f.Received.Clear();
         await f.World.ClearCharacterAsync(f.Target,default);
         Check.Equal((ushort)3,await left.Task.WaitAsync(TimeSpan.FromSeconds(3)));
+        Check.Bytes(grades,f.Received.Single(x=>x.Actor==1&&x.Frame.Opcode==1447).Frame.Body);
         Check.Bytes(P.MemberList(140,guild.Id,guild.Name,
             [new(1,"Tom","",100,0,0,1,true,34,0),new(3,"Eve","",100,0,0,4,false,255,1)]),
             f.Received.Single(x=>x.Actor==1&&x.Frame.Opcode==140).Frame.Body);
@@ -507,7 +512,18 @@ internal static class LocalGuildLifecycleTests
         Check.Equal(LocalGuildError.None,registry.Join(guild.Id,Who(2,"Joe"),1));
         Check.Equal(LocalGuildError.None,registry.Join(guild.Id,Who(3,"Eve"),1));
         Task Act(GameSession who,uint action,byte[] body,uint error=0)=>f.Send(who,1774,body,success:P.SmallGroupResult(action,error));
-        await Act(f.Creator,1,Group(1,name:"夜班"),1); // 普通会员不能创建
+        f.Received.Clear();
+        await Act(f.Creator,11,Group(11));
+        Check.True(f.Received.Where(x=>x.Actor==2).Select(x=>(int)x.Frame.Opcode).SequenceEqual([283,70,127,1912,1914]));
+        Check.Bytes([LocalGuildRules.MemberGrade],f.Notice(2,127));
+        byte[] gradeRows=[0xFE,0xFF,0x1F,0,..new byte[24],0xFE,0xFF,0x1F,0];
+        Check.True(f.Notice(2,70).AsSpan().IndexOf(gradeRows)>=0);
+        Check.Equal(0u,guild.PermissionsFor(0));
+        guild.GradePermissions[LocalGuildRules.MemberGrade]=LocalGuildRules.Cargo;
+        await Act(f.Creator,1,Group(1,name:"夜班"),1); // 会长可撤销该职位的创建权限
+        guild.GradePermissions.Remove(LocalGuildRules.MemberGrade);
+        await Act(f.Creator,1,Group(1,name:"早班"));
+        await Act(f.Creator,8,Group(8,guild.SmallGroups.Single().Id));
         await Act(f.Master,1,Group(1,name:"夜 班"),3);
         await Act(f.Master,1,Group(1,name:"夜班",text:"晚上见",secret:true,password:"a1"));
         var group=guild.SmallGroups.Single();
@@ -537,7 +553,9 @@ internal static class LocalGuildLifecycleTests
         Check.Equal(96,P.SmallGroupInfo(null).Length);
         await Act(f.Master,10,Group(10,group.Id,target:3));
         await Act(f.Master,8,Group(8,group.Id),1); // 还有组员时组长不能直接退出
-        await Act(f.Master,3,Group(3,group.Id,target:2),1); // 只能委任副会长以上
+        await Act(f.Master,3,Group(3,group.Id,target:2));
+        Check.Equal((ushort)2,group.Leader); // 普通会员也可担任组长
+        await Act(f.Creator,3,Group(3,group.Id,target:1));
         await f.Send(f.Master,126,[..To("Joe"),2],success:P.GradeChanged(0,"Joe",2));
         await Act(f.Master,3,Group(3,group.Id,target:2));
         await Act(f.Creator,6,Group(6,group.Id));

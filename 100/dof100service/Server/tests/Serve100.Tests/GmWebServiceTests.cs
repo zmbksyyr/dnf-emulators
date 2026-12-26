@@ -16,6 +16,7 @@ internal static class GmWebServiceTests
         foreach(var test in GmWebItemTests.Cases())yield return test;
         foreach(var test in GmMarketTests.Cases())yield return test;
         yield return("GM web equipment types use canonical frontend codes",EquipmentTypes);
+        yield return("GM web icon refresh replaces missing, memory and disk entries after a pack update",IconRefresh);
         yield return("GM web inventory categories follow native templates and dedicated containers",InventoryCategories);
         yield return("GM web catalog ranks exact and continuous matches before ordered Chinese names",CatalogSearch);
         yield return("GM web catalog keeps duplicate equipment names and distinguishes their jobs and origins",CatalogEquipment);
@@ -227,6 +228,34 @@ internal static class GmWebServiceTests
         return Task.CompletedTask;
     }
 
+    private static async Task IconRefresh()
+    {
+        string root=Path.Combine(Program.Work,"gm-icons-"+Guid.NewGuid().ToString("N"));
+        string packs=Directory.CreateDirectory(Path.Combine(root,"ImagePacks2")).FullName;
+        string cache=Path.Combine(root,"cache");
+        void WritePixel(uint bgra)
+        {
+            // 仅含一张 1×1 自制 a.img (v2) 的测试包。
+            using var file=new BinaryWriter(File.Create(Path.Combine(packs,"sample.npk")));
+            file.Write("NeoplePack_Bill\0"u8);file.Write(1);file.Write(284);file.Write(72);
+            file.Write(new byte[]{0x11,0x5b,0x0a,0x05,0x0e,0x6b});file.Write(new byte[250]);
+            file.Write("Neople Img File\0"u8);
+            foreach(var field in new[]{36,0,2,1,16,5,1,1,4,0,0,1,1})file.Write(field);
+            file.Write(bgra);
+        }
+        var icons=new ItemIconService(root,cache);
+        Check.True(!icons.TryGetPng("a.img",0,out _));
+        Check.Equal("failed",(await icons.RefreshAsync()).State);
+        WritePixel(0xffff0000);
+        Check.Equal("complete",(await icons.RefreshAsync()).State);
+        Check.True(icons.TryGetPng("a.img",0,out var red));
+        WritePixel(0xff00ff00);
+        Check.Equal("complete",(await icons.RefreshAsync()).State);
+        Check.Equal(1,icons.Status.Completed);
+        Check.True(icons.TryGetPng("a.img",0,out var green)&&!red.SequenceEqual(green));
+        Check.True(new ItemIconService(root,cache).TryGetPng("a.img",0,out var saved)&&saved.SequenceEqual(green));
+    }
+
     private static Task EquipmentTypes()
     {
         Check.Equal("weapon",GmWebService.EquipmentType("equipment/weapon/sword/sword.equ"));
@@ -240,6 +269,7 @@ internal static class GmWebServiceTests
         Check.Equal("aurora avatar",GmWebService.EquipmentType("equipment/character/common/avatar/aura/foo.equ"));
         Check.Equal("title name",GmWebService.EquipmentType("equipment/character/common/title/foo.equ"));
         Check.Equal("creature",GmWebService.EquipmentType("equipment/creature/faras.equ"));
+        Check.Equal("artifact red",GmWebService.EquipmentType("equipment/creature/artifact_red/tooth.equ"));
         return Task.CompletedTask;
     }
 

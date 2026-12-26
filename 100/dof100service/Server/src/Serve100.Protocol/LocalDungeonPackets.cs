@@ -115,7 +115,13 @@ public static class LocalDungeonPackets
     // any body read. Twenty fixed reads cover47 bytes when every list count
     // and optional flag is0; opaque scalar fields keep the existing solo
     // selector's zero projection. This prepares the scene, not a loaded ACK.
-    public static byte[] SelectorPreparation47()=>new byte[47];
+    // 偏移 43 是悲叹之塔的当前层数，其余字段为空列表。
+    public static byte[] SelectorPreparation47(ushort towerFloor=0)
+    {
+        var body=new byte[47];
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(43),towerFloor);
+        return body;
+    }
     // fin-create #743..747: stale opening reports echo the instance after U16 error 4.
     public static byte[] TutorialCleanupRejected(ushort actor)=>new PacketWriter(8).U8(0).U16(4).U16(actor).Raw([0,0,0]).Bytes();
     public static byte[] DeathRejected(uint actor)=>new PacketWriter(3).U8(0).U16(actor<ushort.MaxValue?(ushort)actor:ushort.MaxValue).Bytes();

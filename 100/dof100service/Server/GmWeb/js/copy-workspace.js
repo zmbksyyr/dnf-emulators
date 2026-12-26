@@ -2,7 +2,9 @@
 (() => {
     "use strict";
     const ref = document.querySelector('meta[name="gm-copy"]')?.content;
-    const active = !!ref && ref !== "manage";
+    // The live GM page talks to this server. Only a separately hosted legacy page supplies this meta tag.
+    if (!ref) return;
+    const active = ref !== "manage";
     const workspace = "http://127.0.0.1:5701";
     const pages = ["overview","stackables","quests","market","drop-rates","mail","cargo","wardrobe",
         "equip-options","dungeon-rules","raid-progress","weiyang","mercenary","wedding","guild-hall","event-center"];
@@ -103,18 +105,15 @@
         if(ref==="manage")return manage();
         const art=document.querySelector("#gm-art-dialog");
         if(art && local){
-            const note=el("p","专用图标索引 · 本服待接入","copy-resource-note");
+            const note=el("p","副本客户端资源","copy-resource-note");
             art.append(note);
-            const renew=button(active?"重新检查资源索引":"资源索引重建 · 仅副本",async()=>{
-                if(!active)return open("overview");
+            const renew=button("重新检查资源索引",async()=>{
                 renew.disabled=true;
                 try { await api("resource-progress/retry",{}); note.textContent="已提交资源索引检查。"; }
                 catch(e){note.textContent=e.message;}
                 finally{renew.disabled=false;}
             });
             art.append(renew);
-            if(active)note.textContent="副本客户端资源";
-            else document.addEventListener("dnf100:state-changed",()=>{note.hidden=window.GmCapabilities?.implemented("give.icon")===true;});
         }
         if(active) {
             const mark=button("副本 · 未写回",()=>open(pageKey()),"gm-copy-mark");
@@ -136,27 +135,6 @@
             }
             return;
         }
-        if(!local)return;
-        const backup=document.querySelector("#gm-transfer-open");
-        if(backup) {
-            backup.textContent="存档管理";
-            backup.title="角色备份、账号管理、整库副本与写回";
-            const entry=button("整库副本 ↗",()=>open(pageKey()),"secondary gm-copy-entry");
-            entry.id="gm-copy-open";
-            document.querySelector("#gm-transfer nav").append(entry);
-        }
-        function pending(anchor,label,key,route) {
-            const before=document.querySelector(anchor);
-            if(!before)return;
-            const b=button(label+" · 本服待接入 ↗",()=>open(route),"secondary gm-copy-entry");
-            b.title="前往存档副本。此操作只对副本生效。";
-            before.before(b);
-            const sync=()=>{b.hidden=window.GmCapabilities?.implemented(key)===true;};
-            document.addEventListener("dnf100:state-changed",sync);
-            sync();
-        }
-        pending("#market-open-offer","上架 / 购买 / 取回","market.edit","market");
-        pending("#qm-refresh","标记可交","quest.ready","quests");
     }
     if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",setup,{once:true});
     else setup();

@@ -73,6 +73,8 @@ internal static class LocalDungeonFlow
                 // The native solo manager keeps self in slot0 with leader0
                 // (03F98595..03F985B1). Entry does not require a synthetic N9 party.
                 if(outcome.Run.Gate==LocalAbaddonRules.Gate)await AbaddonAsync(context,packet.Sequence,token);
+                ushort towerFloor=outcome.Run.Gate==LocalValleyTowerRules.Gate
+                    ?await LocalValleyTowerModule.ProjectViewAsync(context,packet.Sequence,token,true):(ushort)0;
                 if(!LocalRaid.IsGate(outcome.Run.Gate))await Notice(36,LocalEntryPackets.Fatigue(actor));
                 // Keep the PVF challenge row native-selectable. The client
                 // must receive the ordinary permission bit so its native
@@ -81,9 +83,12 @@ internal static class LocalDungeonFlow
                 // a zero permission bit only changes selector visibility and
                 // does not represent the 9885 warning.
                 await Notice(5,LocalDungeonPackets.Permissions(outcome.Run.Permissions));
-                await Notice(27,LocalDungeonPackets.SelectorPreparation47());
+                await Notice(27,LocalDungeonPackets.SelectorPreparation47(towerFloor));
                 if(outcome.RequiredEntryTickets>0)await MissingWisdomTickets();break;
             case LocalDungeonStatus.EntryStarted:
+                // 团本传送门和半团本节点可直接发 C16。没有本次 C15 的 N27 时，
+                // 先让本机进入加载场景；跟随队员另走 SendFollowEntryAsync。
+                if(outcome.PrepareSelector)await Notice(27,LocalDungeonPackets.SelectorPreparation47());
                 await SendEntryAsync(outcome,context,packet.Sequence,true,token);
                 if(outcome.Run.Definition?.WisdomReward is {Buff.Consumed:true})
                     await LocalWiseDnfLifeModule.ProjectAsync(context,packet.Sequence,token);
@@ -206,7 +211,7 @@ internal static class LocalDungeonFlow
         await SendEntryAsync(outcome,context,sequence,false,token);
     }
 
-    private static async ValueTask SendEntryAsync(LocalDungeonOutcome outcome,RouteContext context,ushort sequence,
+    internal static async ValueTask SendEntryAsync(LocalDungeonOutcome outcome,RouteContext context,ushort sequence,
         bool acknowledgeEntry,CancellationToken token)
     {
         var selected=outcome.Account.Selected??throw new ProtocolException("Dungeon entry has no committed character");
@@ -224,7 +229,7 @@ internal static class LocalDungeonFlow
         if(acknowledgeEntry)await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,16,sequence,
             LocalDungeonPackets.EntryAccepted(actor.Id)),token);
         if(outcome.RaidDeathRecovered)await Notice(32,LocalRevivalPackets.State(actor.Id,true));
-        if((LocalWisdomRules.Supported(definition.Id)||definition.EntryMaterialCount>0)&&outcome.Assets is {} assets)
+        if((LocalWisdomRules.Supported(definition.Id)||definition.EntryMaterialCount>0||outcome.Run.GriefEntry?.Ticket>0)&&outcome.Assets is {} assets)
             await Notice(13,LocalAssetsModule.BagPacket(assets));
         if(definition.Abaddon)await AbaddonAsync(context,sequence,token);
         await Notice(5,LocalDungeonPackets.Permissions([definition.Id]));
@@ -245,7 +250,10 @@ internal static class LocalDungeonFlow
             await Notice(28,LocalDungeonPackets.Info(run));
             if(definition.Id==LocalWisdomRules.Dungeon)
                 await Notice(1774,LocalDungeonPackets.WisdomPreparedDrop(WisdomDropType(definition)));
-            await Notice(29,LocalDungeonPackets.Start(run));
+            // 祭坛的客户端场景只认自己的地图头；发普通 0/29 会得到一个没有怪物的空房间。
+            if(LocalValleyTowerRules.Altar(definition.Id))
+                await Notice(LocalValleyTowerPackets.AltarRoom,LocalValleyTowerPackets.Room(room.X,room.MapId,outcome.Run.Seed));
+            else await Notice(29,LocalDungeonPackets.Start(run));
         }
         if(outcome.Run.Gate!=LocalSirocoRun.Gate)await Notice(36,LocalEntryPackets.Fatigue(actor));
         if(outcome.Result==LocalDungeonStatus.EntryStarted&&definition.Hope is not null&&outcome.Assets is {} hopeAssets)

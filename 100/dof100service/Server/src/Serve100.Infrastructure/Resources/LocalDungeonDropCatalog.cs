@@ -155,7 +155,14 @@ public sealed partial class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,I
     private Snapshot Current=>_snapshot??throw new InvalidOperationException("Dungeon drops must be prepared before listening");
 
     public LocalDungeonCompletionRewardPlan? Plan(LocalDungeonState run,uint rewardWeight)
-        =>run.Definition?.Id==LocalOperationHope.Dungeon?null:Current.PvfRewards?.Plan(run,rewardWeight);
+    {
+        if(run.Definition is {Id:LocalNormalFiend.Dungeon} fiend)
+            return LocalNormalFiend.Reward(fiend,
+                _items?.GetGm(LocalNormalFiend.Particle)??throw new InvalidDataException("Missing Normal Fiend particle"),
+                _items?.GetGm(LocalNormalFiend.Song)??throw new InvalidDataException("Missing Normal Fiend song"),
+                (uint)Random.Shared.Next(4,7));
+        return run.Definition?.Id==LocalOperationHope.Dungeon?null:Current.PvfRewards?.Plan(run,rewardWeight);
+    }
 
     public int Prepare(IEnumerable<LocalDungeonDefinition> definitions)
     {
@@ -164,6 +171,11 @@ public sealed partial class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,I
             if(_snapshot is not null)return _snapshot.Candidates;
             if(_resources is null || _items is null)throw new InvalidOperationException("Synthetic drop snapshot is already prepared");
             var sourceDefinitions=FirstHuntDefinitions(definitions);
+            if(sourceDefinitions.Any(d=>d.Id==LocalNormalFiend.Dungeon))
+            {
+                _items.PrepareGm(LocalNormalFiend.Particle);
+                _items.PrepareGm(LocalNormalFiend.Song);
+            }
             var frozen=Definitions(sourceDefinitions.Where(definition=>definition.AllowsOrdinaryMonsterDrops));
             if(frozen.Any(d=>LocalStormLaneRules.Supported(d.Id)))
                 _items.Prepare([LocalAmalgamation.Iolite,LocalDungeonCompletionRewardRules.TimeGuideStone]);
@@ -831,6 +843,8 @@ public sealed partial class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,I
             ??throw new InvalidDataException("First-hunt source is absent"),run,monster,firstHunt);
         uint firstMultiplier=firstHunt?.Multiplier??1;
         if(run.CharacterId!=character.Id)throw new InvalidDataException("Luck owner differs from the dungeon character");
+        if(run.Definition?.Aeterna is not null)
+            return new(Current.IndependentDrops?.Roll(run,actor,monster)??[]);
         if(run.Definition?.Id==LocalOperationHope.Dungeon)
             return new((Current.Hope??throw new InvalidDataException("Operation Hope drops are not prepared"))
                 .Roll(run,actor,monster,character,Current.EquipmentGeneration));

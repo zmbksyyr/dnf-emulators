@@ -12,6 +12,7 @@ public sealed record LocalChannelCatalogEntry(ushort Id,byte Type);
 public sealed class LocalChannelCatalog
 {
     public const ushort TownId=19,FreeDuelId=251,RankedDuelId=252,OculusId=63;
+    public const ushort EmpireArenaId=49,NormalFiendwarId=52,DarkDimensionId=167,AeternaId=80;
     public const ushort FiendwarId=45,PreyId=50;
     public const ushort SirocoId=67,SirocoGuideId=68,OzmaGroupId=76,OzmaId=78;
     public const ushort CapitalId=8,CentralParkId=24,HarlemId=150;

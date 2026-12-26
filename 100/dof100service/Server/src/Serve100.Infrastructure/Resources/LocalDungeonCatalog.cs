@@ -117,6 +117,8 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
     public byte? MinimumEntryLevel(int gate,uint id,LocalCharacter character)
     {
         var snapshot=Current();
+        if(gate==LocalDarkDimension.Gate&&LocalDarkDimension.Supported(id))return 100;
+        if(gate==LocalEmpireArenaRules.Gate&&LocalEmpireArenaRules.Supported(id))return 90;
         if(gate==LocalOperationHope.Gate&&LocalOperationHope.Supported(id)&&!snapshot.Hope.IsEmpty)
             return LocalOperationHope.MinimumLevel;
         if(gate==185 && snapshot.PassOrdinary.TryGetValue(id,out var pass))
@@ -128,11 +130,14 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
         if(snapshot.LegacyRaids.TryGetValue(id,out var raid)&&LegacyRaidGate(id)==gate)return raid.MinimumLevel;
         if(gate==LocalGriefRules.Gate&&LocalGriefRules.Supported(id))return (byte)LocalGriefRules.MinimumLevel;
         if(gate==LocalGraveRules.Gate&&LocalGraveRules.Supported(id))return (byte)LocalGraveRules.MinimumLevel;
+        if(gate==LocalValleyTowerRules.Gate&&LocalValleyTowerRules.Altar(id))return LocalValleyTowerRules.MinimumLevel(id);
         // Gran/training ordinary definitions have no separate quest unlock here.
         return Get(gate,id,100)?.MinimumLevel;
     }
     public ImmutableArray<uint> AvailableForCharacter(int gate,LocalCharacter character)
     {
+        if(gate==LocalDarkDimension.Gate)return LocalDarkDimension.Allowed(character)?LocalDarkDimension.Dungeons:[];
+        if(gate==LocalEmpireArenaRules.Gate)return LocalEmpireArenaRules.Allowed(character)?[320u,336u]:[];
         if(gate==LocalTutorialRules.Gate)return LocalTutorialRules.Match(character,tutorials) is {} opening?[opening.Dungeon.Id]:[];
         var snapshot=Current();
         var ids=Available(gate,character.Level).ToBuilder();
@@ -155,7 +160,8 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
         if(gate==LocalRubyCurse.Gate&&LocalRubyCurse.Allowed(character))ids.AddRange(snapshot.Ruby.Select(row=>row.Id));
         if(gate==LocalAbaddonRules.Gate)ids.AddRange(snapshot.Abaddon.Where(row=>LocalAbaddonRules.Allowed(character,row.Id)).Select(row=>row.Id));
         if(gate==LocalValleyTowerRules.Gate)ids.AddRange(snapshot.ValleyTower.Where(row=>LocalValleyTowerRules.Allowed(character,row.Id)
-            &&character.Level>=row.MinimumLevel).Select(row=>row.Id));
+            &&character.Level>=row.MinimumLevel).Select(row=>row.Id)
+            .Concat(snapshot.ValleyDirectory.Where(row=>LocalValleyTowerRules.Altar(row.Id)&&LocalValleyTowerRules.Allowed(character,row.Id)).Select(row=>row.Id)));
         if(gate==LocalSpiritHeavenRules.Gate)ids.AddRange(snapshot.SpiritHeaven
             .Where(row=>character.Level>=row.MinimumLevel&&LocalSpiritHeavenRules.Allowed(character)).Select(row=>row.Id));
         if(gate==LocalGriefRules.Gate&&!snapshot.Grief.IsEmpty&&LocalGriefRules.Allowed(character,LocalGriefRules.FirstDungeon))ids.Add(LocalGriefRules.FirstDungeon);
@@ -174,6 +180,9 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
         =>GetForCharacter(gate,id,character,questHint,eligibleQuests,difficulty,seed,challengeStage,doubleEpic,default(LocalWisdomBuff));
     public LocalDungeonDefinition? GetForCharacter(int gate,uint id,LocalCharacter character,uint questHint,ImmutableArray<ushort> eligibleQuests,byte difficulty,uint seed,ushort challengeStage,bool doubleEpic,LocalWisdomBuff buff)
     {
+        if(gate==LocalDarkDimension.Gate)return challengeStage==0&&LocalDarkDimension.Allowed(character)?DarkDungeon(id,difficulty,seed):null;
+        if(gate==LocalEmpireArenaRules.Gate)
+            return challengeStage==0&&LocalEmpireArenaRules.Allowed(character)?EmpireArenaDungeon(id,difficulty,seed):null;
         if(gate==TrainingGate)
             return id==5000&&difficulty==0&&challengeStage==0?Get(gate,id,character.Level):null;
         if(gate==LocalTutorialRules.Gate)return difficulty==0&&challengeStage==0&&LocalTutorialRules.Match(character,tutorials) is {} opening&&opening.Dungeon.Id==id?opening.Dungeon:null;

@@ -38,7 +38,7 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
     private bool NativeEditing=>store!=null&&Path.GetFileName(database).Equals("players.sqlite3",StringComparison.OrdinalIgnoreCase);
     private bool CanChangeAdvancement=>NativeEditing&&skillCatalog!=null&&growthCatalog!=null;
     private static readonly JsonSerializerOptions Json=new(JsonSerializerDefaults.Web);
-    private static readonly string[] JobNames=
+    internal static readonly string[] JobNames=
     [
         "鬼剑士（男）","格斗家（女）","神枪手（男）","魔法师（女）","圣职者（男）","神枪手（女）","暗夜使者",
         "格斗家（男）","魔法师（男）","黑暗武士","缔造者","鬼剑士（女）","守护者","魔枪士","圣职者（女）","枪剑士"
@@ -57,7 +57,7 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
         ("drop.catalog",false),("dungeon.difficulty-catalog",false),("dungeon.unlock",false),
         ("give.amplify",true),("give.browse",true),("give.package",true),("give.search",true),
         ("give.skin-card",false),("give.weiyang",false),("guild.hall",false),("mail.delete",true),
-        ("quest.accept",true),("quest.ready",false),("raid.ozma-guide",true),("raid.ozma-guide-start",true),
+        ("quest.accept",true),("quest.ready",true),("raid.ozma-guide",true),("raid.ozma-guide-start",true),
         ("raid.quotas-reset",false),("storage.capacity",true),
         ("storage.gold",true),("storage.move",true),("storage.sort",true)
     ];
@@ -181,8 +181,7 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
 
     private void Map(WebApplication web)
     {
-        var inventorySkin = new Lazy<string>(() => GmInventorySkin.Build(icons));
-        web.MapGet("/client-inventory.css",()=>Results.Text(inventorySkin.Value,"text/css"));
+        web.MapGet("/client-inventory.css",()=>Results.Text(icons.InventorySkin,"text/css"));
         web.MapGet("/api/local-assets/skin",()=>JsonResult(GmInventorySkin.Frames));
         web.MapGet("/api/local-assets",(HttpContext context,CancellationToken _)=>LocalAssetIcons(context));
         web.MapGet("/api/status",()=>WebStatus(File.Exists(database),NativeEditing));
@@ -252,8 +251,8 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
         web.MapGet("/api/items/{id:long}/icon",(long id,HttpContext context)=>ItemIcon(id,context));
         web.MapGet("/api/stackables/{id:long}/icon",(long id,HttpContext context)=>ItemIcon(id,context));
         web.MapGet("/api/sets/{id:long}",(long id,HttpContext context)=>SetItems(id,context));
-        web.MapGet("/api/resource-progress",()=>JsonResult(new {state="idle",stage="",completed=0,total=0}));
-        web.MapPost("/api/resource-progress/retry",()=>Error("当前服务端不支持从网页重建客户端资源索引。",501,true));
+        web.MapGet("/api/resource-progress",()=>JsonResult(icons.Status));
+        web.MapPost("/api/resource-progress/retry",async()=>JsonResult(await icons.RefreshAsync()));
         MapOperations(web);
         MapHotUpdate(web);
         MapAuctionBot(web);
@@ -832,13 +831,13 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
             if(q is {UnsupportedReason:null,Parent:0,Kind:not LocalQuestKind.Unsupported,Name.Length:>0}&&!recorded.Contains(q.Id))
                 result.Add((q.Id,QuestRow(q.Id,q,"available")));
         return new {revision=row.Revision.ToString(CultureInfo.InvariantCulture),
-            canEdit=operators.IsCharacterOnline(row.Account,(ushort)id),total=result.Count,
+            canEdit=operators.CanEditQuests(row.Account,(ushort)id),total=result.Count,
             quests=result.OrderBy(value=>value.Id).Select(value=>value.Row).ToArray()};
     }
     private static object QuestRow(ushort questId,LocalQuestDefinition? definition,string status)=>new
     {
         questId,name=definition?.Name??"",level=definition?.MinimumLevel??0,grade=definition?.Grade??"normal",status,
-        account=false,accountRecorded=false,trigger="",description="",
+        account=false,accountRecorded=false,gmReady=status=="ready",trigger=status=="ready"?(object)0:"",description="",
         prerequisites=definition?.Required.SelectMany(row=>row).Distinct().ToArray()??Array.Empty<ushort>()
     };
     private void AddQuests(JsonElement state,string name,string status,List<(int Id,object Row)> result)
@@ -847,7 +846,8 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
         foreach(var property in values.EnumerateObject())
         {
             if(!ushort.TryParse(property.Name,NumberStyles.None,CultureInfo.InvariantCulture,out ushort questId))continue;
-            result.Add((questId,QuestRow(questId,quests.Get(questId),status)));
+            bool ready=status=="active"&&TryGet(property.Value,"GmReady",out var flag)&&flag.ValueKind==JsonValueKind.True;
+            result.Add((questId,QuestRow(questId,quests.Get(questId),ready?"ready":status)));
         }
     }
 
@@ -1083,7 +1083,6 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
     {
         try
         {
-            var catalog=await CatalogAsync();
             var item=await CatalogItemAsync(id);
             var template=PrepareTemplate(checked((uint)id));
             string kind=item?.Kind??(template switch
@@ -1096,7 +1095,32 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
             var stone=item?.Path is {} path&&(path.Contains("rune/",StringComparison.OrdinalIgnoreCase)||path.Contains("talisman/",StringComparison.OrdinalIgnoreCase))
                 ?items.Talismans.Rules.Find(checked((uint)id)):null;
             if(stone is not null)maximum=stone.Rune?240u:80u;
-            bool grantable=template is not null||stone is not null;
+            // 普通邮件不创建宠物、宠物装备或时装的明细。这里与 manage-items 共用同一完整模板。
+            LocalGiftSpecialProduct? special=null;
+            if(NativeEditing&&template is null&&stone is null&&item is {Kind:"equipment"}&&commerce is LocalCommerceCatalog products)
+            {
+                try
+                {
+                    products.PrepareGmSpecialItem(item.Id);
+                    special=products.FindGmSpecialItem(item.Id);
+                }
+                catch(Exception ex) when(ex is InvalidDataException or IOException or KeyNotFoundException or OverflowException)
+                {
+                    return JsonResult(new {id,kind,grantable=false,refusal="无法读取该物品的完整发放模板。"});
+                }
+            }
+            int[] abilities=special is {Template.Kind:LocalSpecialItemKind.Avatar}
+                ?special.Abilities.Where(x=>x.Key!=255&&(x.Value&special.Template.UsableJobs)!=0).Select(x=>(int)x.Key).Order().ToArray():[];
+            string grant=stone is not null?"talisman":special?.Template.Kind switch
+            {
+                LocalSpecialItemKind.Avatar=>"avatar",LocalSpecialItemKind.Pet or LocalSpecialItemKind.PetArtifact=>"creature",_=>"mail"
+            };
+            if(special is not null)
+            {
+                var bag=LocalSpecialAssetsRules.Bag(special.Template.Kind);
+                maximum=special.Template.Kind==LocalSpecialItemKind.Avatar?255u:(uint)(bag.Last-bag.First+1);
+            }
+            bool grantable=template is not null||stone is not null||special is not null&&(grant!="avatar"||abilities.Length!=0);
             bool equipment=template is not null&&template.Kind is (LocalItemKind.Weapon or LocalItemKind.Equipment);
             bool upgradesAllowed=equipment&&template is not null&&!template.PvfGiftItem&&!template.CashPackage&&!template.CashPackageReward;
             bool weapon=template?.Kind==LocalItemKind.Weapon;
@@ -1104,8 +1128,9 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
             {
                 id,name=item is null?$"物品 #{id}":DisplayName(item),kind,
                 type=item is null?"":item.Kind=="equipment"?EquipmentType(item.Path):item.Group,
-                level=stone?.Level??template?.MinimumLevel??0,rarity=0,grantable,setId=item?.SetId??-1,
-                refusal=grantable?null:"该物品暂不支持网页 GM 邮件发放。",grant=stone is null?"mail":"talisman",maximumCount=maximum,
+                level=stone?.Level??template?.MinimumLevel??special?.Template.MinimumLevel??0,rarity=item?.Rarity??0,grantable,setId=item?.SetId??-1,
+                refusal=grantable?null:grant=="avatar"?"该时装没有可用属性。":"该物品暂不支持网页 GM 邮件发放。",grant,maximumCount=maximum,
+                abilities,lifetimeSeconds=special?.Template.RelativeLifetimeSeconds,
                 reinforceMaximum=upgradesAllowed?31:0,forgeMaximum=upgradesAllowed&&weapon?8:0,remodel=false,
                 amplifyRefusal=operators.AmplificationRefusal(template,1,out _),
                 reinforceRefusal=upgradesAllowed?null:"当前物品不支持网页自定义强化。",
@@ -1568,13 +1593,14 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
         LocalGmWebQuestAction? operation=action switch
         {
             "accept"=>LocalGmWebQuestAction.Accept,
+            "ready"=>LocalGmWebQuestAction.Ready,
             "complete" or "complete-chain"=>LocalGmWebQuestAction.Complete,
             "give-up"=>LocalGmWebQuestAction.Abandon,
             "uncomplete" or "uncomplete-chain"=>LocalGmWebQuestAction.Uncomplete,
             _=>null
         };
         if(operation is null)
-            return Error("当前 GM 网页支持接受任务、放弃任务、无奖励完成、取消完成及连锁操作，其它任务操作未实现。",501,true);
+            return Error("请选择接受、标记可交、放弃、无奖励完成、取消完成或连锁操作。",501,true);
         if(!TryGet(body.Value,"questIds",out var ids)||ids.ValueKind!=JsonValueKind.Array)
             return Error("请选择任务。");
         var questIds=new List<ushort>();
@@ -1590,8 +1616,10 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
         Guid request=Guid.TryParse(Text(body.Value,"requestId"),out var parsed)?parsed:Guid.NewGuid();
         ushort[] targets=action=="complete-chain"?PrerequisiteClosure(quests,questIds)
             :action=="uncomplete-chain"?DependentClosure(quests,questIds):questIds.Distinct().ToArray();
-        var (success,firstError,notified)=await operators.EditWebQuestsAsync(row.Account,(ushort)id,operation.Value,
-            targets.Select(questId=>(questId,QuestOperation(request,questId))),quests,token);
+        var (success,firstError,notified)=operators.IsCharacterOnline(row.Account,(ushort)id)
+            ?await operators.EditWebQuestsAsync(row.Account,(ushort)id,operation.Value,
+                targets.Select(questId=>(questId,QuestOperation(request,questId))),quests,token)
+            :await operators.EditOfflineQuestsAsync(row.Account,(ushort)id,operation.Value,targets,request,token);
         if(success==0)return Error(firstError??"任务修改失败。",409);
         string message=$"已处理 {success}/{targets.Length} 个任务。";
         if(success<targets.Length)message+="部分任务未处理："+(firstError??"");
@@ -1740,6 +1768,8 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
         string[] segments=path.Replace('\\','/').Split('/',StringSplitOptions.RemoveEmptyEntries);
         string segment=segments.Length>3&&segments[0]=="equipment"&&segments[1]=="character"?segments[3]
             :segments.Length>1?segments[1]:"";
+        if(segment=="creature"&&segments.Length>2&&segments[2] is "artifact_red" or "artifact_green" or "artifact_blue")
+            return segments[2].Replace('_',' ');
         if(segment is "avatar" or "at_avatar")
         {
             string sub=segments.Length>4?segments[4]:"";

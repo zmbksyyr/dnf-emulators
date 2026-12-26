@@ -66,7 +66,8 @@ internal static partial class MainlineDungeonResourceTests
         yield return ("Actual Poongjin training gate 102 C15 C16 C37 admits room 5000 without fatigue or rewards",PoongjinTraining);
         yield return ("Actual Weiyang 8720 selector entry cinematic proof rollback replay and settlement",LocalDungeonSettlementTests.WeiyangStory);
         yield return ("Actual Soldoros tower episode and Elting Memorial story gates validate quests and rooms",SoldorosEpisode);
-        yield return ("Actual Ghent emergency 6371 selects only world 12 maze 0 and advances at room 35916",GhentEmergency);
+        yield return ("Actual standalone quest mazes bind episode mission and side objectives to their PVF selectors",StandaloneQuestMazes);
+        yield return ("Actual Ghent story 6371-6378 selects the active quest maze at gate 12 and advances at its boss",GhentStory);
         yield return ("Actual Wisdom introduction episode prepares native route experience rewards and target room progress",WisdomIntroductionResources);
         yield return ("Actual Storm Lane introduction 12171 requires an active story and advances only at Prion",StormLaneIntroduction);
         yield return ("Actual Watcher of Crack 12483 opens its story maze and completes on dungeon clear",WatcherIntroduction);
@@ -110,7 +111,7 @@ internal static partial class MainlineDungeonResourceTests
         Check.Equal(0U,LocalQuestsRules.Remaining(after,assets,quest,quests));
         return Task.CompletedTask;
     }
-    private static Task WatcherIntroduction()
+    private static async Task WatcherIntroduction()
     {
         using var resources=new PvfResourceProvider(Path.Combine(Program.Root,"Data/Pvf/Script.pvf"),Path.Combine(Program.Root,"Data/Pvf/Client100Profile.json"));
         var quests=new LocalQuestCatalog(resources);quests.Prepare();var catalog=new LocalDungeonCatalog(resources,quests);
@@ -128,7 +129,41 @@ internal static partial class MainlineDungeonResourceTests
         actor=LocalQuestsRules.Accept(actor,assets,quest,quests);
         Check.True(catalog.AvailableForCharacter(182,actor).Contains(100002576),
             string.Join(";",catalog.UnavailableMainlineMazes.Where(r=>r.Dungeon==100002576).Select(r=>r.Reason)));
-        var dungeon=catalog.GetForCharacter(182,100002576,actor,12483,[12483],0)!;
+        // 12483 没有 [dungeon info]。从选图和入场命令重算资格，不能直接把 [12483] 当作已合格列表传进去。
+        Check.True(quest.DestinationDungeons.IsEmpty);
+        await using var f=await ActivityFixture.New("watcher-story-entry",(store,inner,_)=>
+            new LocalDungeonExecutor(store,new LocalTownRoutes(resources),catalog,inner,store,quests,true));
+        var profile=f.Account.Selected! with {Level=100,Gameplay=f.Account.Selected!.Gameplay with {Quests=actor.Gameplay.Quests}};
+        LocalAccountSnapshot account;
+        using(var save=await f.Store.PrepareGameplayChangeAsync(f.Account,f.Assets,profile,f.Assets,default))
+        {save.Commit();account=save.ProposedAccount;}
+        var atGate=account.Selected! with {Town=78,Area=0,X=1048,Y=334,Revision=account.Selected!.Revision+1};
+        using(var save=await f.Store.PrepareSaveAsync(account,account with {Selected=atGate,Characters=[atGate]},false,default))
+        {save.Commit();account=save.Proposed;}
+        await f.Reseed(account);
+        using var module=new LocalEntryModule(f.Store,[1],()=>0);
+        var routes=module.Routes().Where(r=>r.Key.Opcode is 15 or 16).ToDictionary(r=>r.Key.Opcode,r=>r.Value);
+        ushort sequence=0;
+        async Task Send(ushort opcode,byte[] body)
+        {
+            f.Frames.Clear();
+            var result=await routes[opcode].HandleAsync(new(TransportKind.Game,PacketDirection.ClientToServer,1,opcode,
+                ++sequence,false,body,[]),f.Context,default);
+            Check.True(f.Frames.Any(p=>p.Class==1&&p.Opcode==opcode&&p.Body[0]==1),result.ToString());
+        }
+        await Send(15,new byte[4]);
+        var permissions=f.Session.Snapshot.Get<LocalDungeonState>()!.Permissions;
+        Check.True(permissions.Contains(100002576U)&&!permissions.Contains(100002511U));
+        await Send(15,BitConverter.GetBytes(100002576U));
+        var request=new byte[21];
+        BinaryPrimitives.WriteUInt32LittleEndian(request,100002576);
+        BinaryPrimitives.WriteUInt16LittleEndian(request.AsSpan(9),ushort.MaxValue);
+        BinaryPrimitives.WriteUInt32LittleEndian(request.AsSpan(16),12483);
+        await Send(16,request);
+        var run=f.Session.Snapshot.Get<LocalDungeonState>()!;
+        Check.True(run is {Gate:182,Phase:LocalDungeonPhase.Loading,Definition.Id:100002576});
+        Check.True(!catalog.IsQuestDestination(182,100002511,quest)&&!catalog.IsQuestDestination(183,100002576,quest));
+        var dungeon=run.Definition!;
         Check.True(dungeon.QuestConnections.SetEquals([12483])&&dungeon.EntryTicketCount==0&&dungeon.Start.MapId==100003453);
         var boss=dungeon.Rooms.Single(r=>r.X==dungeon.BossX&&r.Y==dungeon.BossY);
         Check.True(boss.MapId==100003512&&boss.Monsters.Length==18&&boss.Monsters[17] is {Code:109013276,Type:3,BlocksRoom:true});
@@ -139,7 +174,6 @@ internal static partial class MainlineDungeonResourceTests
         Check.Equal(1U,other.Gameplay.Quests.Active[12483].Remaining[0]);
         var cleared=LocalQuestsRules.AdvanceDungeon(actor,assets,new("watcher:clear",100002576,LocalQuestDungeonEventKind.DungeonCleared),quests);
         Check.Equal(0U,cleared.Gameplay.Quests.Active[12483].Remaining[0]);
-        return Task.CompletedTask;
     }
     private static Task StormLaneIntroduction()
     {
@@ -286,41 +320,76 @@ internal static partial class MainlineDungeonResourceTests
         }
         return Task.CompletedTask;
     }
-    private static Task GhentEmergency()
+    private static async Task GhentStory()
     {
         using var resources=new PvfResourceProvider(Path.Combine(Program.Root,"Data/Pvf/Script.pvf"),Path.Combine(Program.Root,"Data/Pvf/Client100Profile.json"));
         var quests=new LocalQuestCatalog(resources);quests.Prepare();var catalog=new LocalDungeonCatalog(resources,quests);
-        var quest=quests.Get(6371)!;
-        var state=LocalQuestState.Empty with
+        Check.Equal(12,new LocalTownRoutes(resources).DungeonGate(6,1)!.Value);
+        foreach(var (id,first,last,count) in new (ushort,uint,uint,int)[]{
+            (6371,35909,35916,8),(6372,35917,35925,9),(6373,35926,35933,8),(6374,35934,35940,7),
+            (6375,35941,35948,8),(6376,292101137,292101143,7),(6377,35901,35908,8),(6378,292101549,292101555,7)})
         {
-            Cleared=ImmutableDictionary<ushort,byte>.Empty.Add(6370,1),
-            Active=ImmutableDictionary<ushort,LocalActiveQuest>.Empty.Add(6371,LocalQuestsRules.ImportActive(quest,1))
-        };
-        var actor=TownRouteCatalogTests.Character(90,6370) with {Gameplay=LocalGameplayProfile.Empty with {Initialized=true,Quests=state}};
-        Check.True(catalog.AvailableForCharacter(12,actor).Contains(5107),
-            LocalQuestsRules.AcceptanceIssue(actor,quest,quests)??string.Join(";",catalog.UnavailableMainlineMazes.Where(r=>r.Dungeon==5107).Select(r=>r.Reason)));
-        var dungeon=catalog.GetForCharacter(12,5107,actor,6371,[6371],0)!;
-        Check.True(dungeon is {MazeIndex:0,Rooms.Length:8} && dungeon.QuestConnections.SetEquals([6371]));
-        Check.Equal(35909U,dungeon!.Start.MapId);
-        Check.True(catalog.GetForCharacter(12,5107,actor,6371,[6371],1) is null);
-        Check.True(catalog.GetForCharacter(17,5107,actor,6371,[6371],0) is null);
-        LocalCharacter With(LocalQuestState changed)=>actor with {Gameplay=actor.Gameplay with {Quests=changed}};
-        var next=quests.Get(6372)!;
-        foreach(var denied in new[]{actor with {Level=89},With(state with {Cleared=state.Cleared.Clear()}),
-            With(state with {Active=state.Active.Clear()}),With(state with {Cleared=state.Cleared.Add(6371,1)}),
-            With(state with {Active=state.Active.SetItem(6371,state.Active[6371] with {Remaining=[0]})}),
-            With(state with {Active=state.Active.SetItem(6371,state.Active[6371] with {ObjectiveHash=next.Hash})}),
-            With(state with {Cleared=state.Cleared.Add(6371,1),Active=state.Active.Clear().Add(6372,LocalQuestsRules.ImportActive(next,1))})})
-        {
-            Check.True(!catalog.AvailableForCharacter(12,denied).Contains(5107));
-            Check.True(catalog.GetForCharacter(12,5107,denied,6371,[6371],0) is null);
+            ushort previous=(ushort)(id-1);
+            var quest=quests.Get(id)!;
+            Check.True(quest.UnsupportedReason is null,$"Quest {id}: {quest.UnsupportedReason}");
+            var state=LocalQuestState.Empty with
+            {
+                Cleared=ImmutableDictionary<ushort,byte>.Empty.Add(previous,1),
+                Active=ImmutableDictionary<ushort,LocalActiveQuest>.Empty.Add(id,LocalQuestsRules.ImportActive(quest,1))
+            };
+            var actor=TownRouteCatalogTests.Character(90,previous) with {Town=6,Area=1,Gameplay=LocalGameplayProfile.Empty with {Initialized=true,Quests=state}};
+            Check.True(catalog.AvailableForCharacter(12,actor).Contains(5107),
+                LocalQuestsRules.AcceptanceIssue(actor,quest,quests)??string.Join(";",catalog.UnavailableMainlineMazes.Where(r=>r.Dungeon==5107).Select(r=>r.Reason)));
+            var dungeon=catalog.GetForCharacter(12,5107,actor,id,[id],0)!;
+            Check.True(dungeon.MazeIndex==id-6371&&dungeon.Rooms.Length==count&&dungeon.QuestConnections.SetEquals([id]));
+            Check.Equal(dungeon,catalog.GetForCharacter(12,5107,actor,0,[id],0));
+            Check.True(catalog.GetForCharacter(12,5107,actor,previous,[previous,id],0) is null);
+            Check.Equal(first,dungeon!.Start.MapId);
+            Check.True(catalog.GetForCharacter(12,5107,actor,id,[id],1) is null);
+            Check.True(catalog.GetForCharacter(17,5107,actor,id,[id],0) is null);
+            LocalCharacter With(LocalQuestState changed)=>actor with {Gameplay=actor.Gameplay with {Quests=changed}};
+            foreach(var denied in new[]{actor with {Level=89},With(state with {Cleared=state.Cleared.Clear()}),
+                With(state with {Active=state.Active.Clear()}),With(state with {Cleared=state.Cleared.Add(id,1)}),
+                With(state with {Active=state.Active.SetItem(id,state.Active[id] with {Remaining=[0]})}),
+                With(state with {Active=state.Active.SetItem(id,state.Active[id] with {ObjectiveHash="stale"})})})
+            {
+                Check.True(!catalog.AvailableForCharacter(12,denied).Contains(5107));
+                Check.True(catalog.GetForCharacter(12,5107,denied,id,[id],0) is null);
+            }
+            var target=dungeon.Rooms.Single(dungeon.IsBossRoom);
+            Check.Equal(last,target.MapId);
+            var assets=new LocalAssetsSnapshot(Guid.NewGuid(),1,actor.Id,actor.Revision,[]);
+            var run=new LocalDungeonState(assets.Owner,1,actor.Id,LocalDungeonPhase.Ready,12,[5107],dungeon){Room=target,RunId=Guid.NewGuid()};
+            LocalQuestsRules.RequireDungeonObjective(quest,run,quests);
+            Check.Equal((ushort)(id is 6372 or 6374 or 6377?id+1:0),quest.StorySuccessor);
+            Check.Equal(1U,LocalDungeonCombatRules.AdvanceRoom(actor,assets,run,dungeon.Start,quests).Gameplay.Quests.Active[id].Remaining[0]);
+            Check.Equal(0U,LocalDungeonCombatRules.AdvanceRoom(actor,assets,run,target,quests).Gameplay.Quests.Active[id].Remaining[0]);
+            if(id==6372)
+            {
+                // 实服失败角色：100 级，GM 直接接取 6372，未完成 6371。
+                var before=With(LocalQuestState.Empty with {Cleared=LocalQuestState.Empty.Cleared.Add(4872,1)}) with {Level=100};
+                Check.Throws<InvalidDataException>(()=>LocalQuestsRules.Accept(before,assets,quest,quests));
+                var broken=before with {Gameplay=before.Gameplay with {Quests=before.Gameplay.Quests with {Active=state.Active}}};
+                Check.True(!catalog.AvailableForCharacter(12,broken).Contains(5107));
+                var forced=LocalGmQuestRules.Accept(broken,quest,quests);
+                Check.True(forced.Gameplay.Quests.Cleared.Keys.ToHashSet().SetEquals([4872,6370,6371]));
+                Check.True(ReferenceEquals(state.Active[id],forced.Gameplay.Quests.Active[id]));
+                Check.True(LocalGmQuestRules.Accept(before,quest,quests).Gameplay.Quests.Cleared.ContainsKey(6371));
+                Check.True(catalog.AvailableForCharacter(12,forced).Contains(5107));
+                Check.True(!catalog.AvailableForCharacter(12,forced with {Level=89}).Contains(5107));
+                Check.True(!catalog.AvailableForCharacter(12,LocalGmQuestRules.Clear(forced,quest)).Contains(5107));
+                await GhentEntry(resources,quests,catalog,forced);
+            }
+            if(id is 6372 or 6373 or 6374 or 6377)
+                await GhentContinuation(resources,quests,catalog,actor,run);
+            if(id==6376)Check.True(dungeon.Start.Companions.Any(apc=>apc.Code==12008));
+            if(id==6378)
+            {
+                Check.True(!LocalDungeonCombatRules.MarkerRoomClear(dungeon,target,_=>false));
+                Check.True(LocalDungeonCombatRules.MarkerRoomClear(dungeon,target,_=>true));
+                Check.True(!LocalDungeonCombatRules.MarkerRoomClear(dungeon with {MazeIndex=0},target,_=>true));
+            }
         }
-        var target=dungeon.Rooms.Single(room=>room.MapId==35916);
-        var assets=new LocalAssetsSnapshot(Guid.NewGuid(),1,actor.Id,actor.Revision,[]);
-        var run=new LocalDungeonState(assets.Owner,1,actor.Id,LocalDungeonPhase.Ready,12,[5107],dungeon){Room=target,RunId=Guid.NewGuid()};
-        Check.Equal(1U,LocalDungeonCombatRules.AdvanceRoom(actor,assets,run,dungeon.Start,quests).Gameplay.Quests.Active[6371].Remaining[0]);
-        Check.Equal(0U,LocalDungeonCombatRules.AdvanceRoom(actor,assets,run,target,quests).Gameplay.Quests.Active[6371].Remaining[0]);
-        return Task.CompletedTask;
     }
     private static Task MapNames()
     {

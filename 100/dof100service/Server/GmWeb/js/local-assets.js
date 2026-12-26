@@ -3,8 +3,9 @@
 (()=>{
     const remote=!["127.0.0.1","localhost","[::1]"].includes(location.hostname);
     const key="gm100.local-art.v1";
-    let enabled=remote;
+    let enabled=remote, serverVersion="";
     try{enabled=(localStorage.getItem(key)??(remote?"1":"0"))==="1";}catch{}
+    try{serverVersion=localStorage.getItem(key+".icons")||"";}catch{}
     let worker,serial=0,epoch=0,connected=false,skinRequest=null,settings,notice="";
     const waiting=new Map(), metadata=new Map(),pending=new Map(),inflight=new Map();
     const urls=new Map(),style=document.createElement("style");
@@ -98,6 +99,7 @@
         const id=Number(value);
         if(!Number.isSafeInteger(id)||id<=0)return false;
         img.dataset.localItem=String(id);
+        if(!enabled&&serverVersion){img.src="/api/items/"+id+"/icon?v="+serverVersion;return true;}
         if(!enabled)return false;
         if(connected)visible.observe(img);
         return true;
@@ -156,7 +158,7 @@
                 img.style.display="";
                 visible.observe(img);
             }
-            else img.src="/api/items/"+img.dataset.localItem+"/icon";
+            else img.src="/api/items/"+img.dataset.localItem+"/icon?v="+serverVersion;
         });
         document.dispatchEvent(new Event("gm:assets-changed"));
         note("");
@@ -175,6 +177,7 @@
         $("choose").textContent=connected?"更换目录":"选择客户端目录";
         $("resume").hidden=connected||!settings?.handle;
         $("off").hidden=!enabled;
+        $("reindex").textContent=enabled?"重新检查本机贴图":"重建服务端图标索引";
     }
     async function stats(){
         settings=await ask("stats");
@@ -227,6 +230,27 @@
         button.setAttribute("aria-haspopup","dialog");
         bar.append(button);
         const dialog=$("dialog");
+        const reindex=document.createElement("button");
+        reindex.id="gm-art-reindex";reindex.type="button";reindex.className="secondary";
+        $("off").after(reindex);
+        reindex.onclick=async()=>{
+            if(selecting)return;
+            selecting=true;
+            reindex.disabled=$("choose").disabled=$("off").disabled=true;
+            try{
+                if(enabled&&!connected)return note("请先选择客户端目录或恢复授权。");
+                const message=enabled?await ask("reindex"):await window.GmRefreshServerIcons(note);
+                if(!enabled){
+                    serverVersion=String(Date.now());
+                    try{localStorage.setItem(key+".icons",serverVersion);}catch{}
+                }
+                metadata.clear();
+                change(enabled);
+                note(message);
+                if(enabled)await stats();
+            }catch(e){note(e.message);}
+            finally{selecting=false;reindex.disabled=$("choose").disabled=$("off").disabled=false;}
+        };
         button.onclick=()=>{dialog.showModal();stats().catch(e=>note(e.message));};
         $("choose").onclick=()=>choose(false);
         $("resume").onclick=()=>choose(true);

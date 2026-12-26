@@ -44,6 +44,7 @@
     document.addEventListener("gm:assets-changed",()=>{
         if(!skinRequested)return;
         skinRequested=false;
+        if(!window.GmLocalAssets?.enabled)skin.href="/client-inventory.css?v="+Date.now();
         ensureSkin();
     });
     if(cargo){
