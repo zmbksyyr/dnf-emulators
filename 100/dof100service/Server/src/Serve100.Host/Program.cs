@@ -413,7 +413,7 @@ public static class Program
             if(gmWeb && gameplay.LocalAccountEnabled)
                 builder.Services.AddSingleton<IHostedService>(sp=>sp.GetRequiredService<AuctionBotService>());
             if(gmWeb && gameplay.LocalAccountEnabled)
-                builder.Services.AddSingleton<IHostedService>(sp=>new GmWebService(root,pvf,effective.ClientProfilePath,database,
+                builder.Services.AddSingleton(sp=>new GmWebService(root,pvf,effective.ClientProfilePath,database,
                     sp.GetRequiredService<LocalGmOperatorService>(),sp.GetRequiredService<LocalPvfItemTemplates>(),
                     sp.GetRequiredService<ILocalQuestCatalog>(),sp.GetRequiredService<ILocalCommerceCatalog>(),
                     sp.GetRequiredService<ILogger<GmWebService>>(),sp.GetRequiredService<SqliteStateStore>(),
@@ -426,6 +426,8 @@ public static class Program
                         WardrobeResources=sp.GetRequiredService<PvfResourceProvider>(),
                         WorldDrops=sp.GetService<LocalAwakeningMaterialDropCatalog>(),SelfLoop=sp.GetService<SelfLoopStore>(),
                         LuckyBoxes=sp.GetService<LocalPvfAncientHeroLuckyBoxCatalog>()});
+            if(gmWeb && gameplay.LocalAccountEnabled)
+                builder.Services.AddSingleton<IHostedService>(sp=>sp.GetRequiredService<GmWebService>());
             var host=builder.Build();Exception? primaryFailure=null;
             try
             {
@@ -551,7 +553,12 @@ public static class Program
         routes=new LocalExperienceItemModule(services.GetRequiredService<LocalPvfItemTemplates>(),quests).Routes(routes);
         routes=LocalGuildBookModule.Routes(routes,services.GetRequiredService<LocalGuildService>());
         routes=routes.Concat(new LocalLevelTicketModule(quests).Routes());
-        if(delegatedCombat)routes=LocalRubyTreasureModule.Routes(LocalTournamentModule.Routes(LocalDungeonSettlementModule.Routes(LocalDungeonDropsModule.Routes(LocalDungeonCombatModule.Routes(routes,quests)))));
+        if(delegatedCombat)
+        {
+            Action<GmPickupNotice>? pickup=services.GetService<GmWebService>() is {} gmWeb?gmWeb.NotifyPickup:null;
+            routes=LocalRubyTreasureModule.Routes(LocalTournamentModule.Routes(LocalDungeonSettlementModule.Routes(
+                LocalDungeonDropsModule.Routes(LocalDungeonCombatModule.Routes(routes,quests),pickup))));
+        }
         if(delegatedCombat)routes=LocalDungeonSpecialRewardsModule.Routes(routes);
         if(delegatedCombat)
         {

@@ -69,6 +69,12 @@ public sealed partial class GmOperationsStore(string database)
                   elapsed_ms INTEGER NOT NULL,members TEXT NOT NULL,broadcast INTEGER NOT NULL);
                 CREATE INDEX IF NOT EXISTS s9a1_clear_records_time ON s9a1_clear_records(cleared);
                 CREATE TABLE IF NOT EXISTS s9a1_clear_settings(id INTEGER PRIMARY KEY CHECK(id=1),value TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS s9a1_pickup_settings(id INTEGER PRIMARY KEY CHECK(id=1),value TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS s9a1_pickup_events(id INTEGER PRIMARY KEY AUTOINCREMENT,at INTEGER NOT NULL,account TEXT NOT NULL,
+                  character_id INTEGER NOT NULL,character_name TEXT NOT NULL,dungeon INTEGER NOT NULL,dungeon_name TEXT NOT NULL,
+                  difficulty INTEGER NOT NULL,item INTEGER NOT NULL,item_name TEXT NOT NULL,rarity INTEGER NOT NULL,
+                  is_equipment INTEGER NOT NULL,broadcast INTEGER NOT NULL,linked INTEGER NOT NULL,text TEXT NOT NULL DEFAULT '');
+                CREATE INDEX IF NOT EXISTS s9a1_pickup_events_at ON s9a1_pickup_events(at);
                 CREATE TABLE IF NOT EXISTS s9a1_assist_settings(id INTEGER PRIMARY KEY CHECK(id=1),enabled INTEGER NOT NULL);
                 """);
             using(var column=Command(db,"SELECT 1 FROM pragma_table_info('s9a1_clear_records') WHERE name='abandoned'"))

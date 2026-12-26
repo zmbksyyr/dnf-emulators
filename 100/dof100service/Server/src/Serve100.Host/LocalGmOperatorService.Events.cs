@@ -88,18 +88,54 @@ public sealed partial class LocalGmOperatorService
         return $"{string.Join("、",members.Select(row=>row.Name))} {(record.Abandoned?"中途放弃":"通关")} {record.DungeonName}（{difficulty}），用时 {spent}";
     }
     /// <summary>在所有已进入角色的在线玩家的喇叭栏显示一条世界喇叭。</summary>
-    private async Task BroadcastAsync(string text,CancellationToken token)
+    private Task BroadcastAsync(string text,CancellationToken token)
+        =>BroadcastWorldAsync(LocalMegaphonePackets.PlainNotice,LocalMegaphonePackets.System(text,LocalPartyWorld.TownChannelId),token);
+
+    /// <summary>向所有已进入角色的在线玩家下发一条服务器通告，返回成功送达的连接数。</summary>
+    internal async Task<int> BroadcastWorldAsync(ushort opcode,byte[] body,CancellationToken token)
     {
-        byte[] packet=PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,LocalMegaphonePackets.PlainNotice,0,LocalMegaphonePackets.System(text,LocalPartyWorld.TownChannelId));
+        byte[] packet=PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,opcode,0,body);
+        int sent=0;
         await Task.WhenAll(_sessions.Values.Where(session=>session.Snapshot.Active
             &&session.Snapshot.Get<LocalAccountSnapshot>() is {Phase:LocalEntryPhase.TownReady,Selected:not null}).Select(async session=>
         {
             if(route?.Invoke(session) is not {} context)return;
             using var timeout=CancellationTokenSource.CreateLinkedTokenSource(token);
             timeout.CancelAfter(TimeSpan.FromSeconds(2));
-            try{await context.SendAsync(packet,timeout.Token);}
-            catch(Exception error) when(!token.IsCancellationRequested){log.LogDebug(error,"ClearBroadcastSkipped {Session}",session.Id);}
+            try{await context.SendAsync(packet,timeout.Token);Interlocked.Increment(ref sent);}
+            catch(Exception error) when(!token.IsCancellationRequested){log.LogDebug(error,"WorldBroadcastSkipped {Session}",session.Id);}
         }));
+        return sent;
+    }
+
+    /// <summary>向在线目标角色提交拾取奖励命令；成功后下发点券余额刷新。</summary>
+    internal async Task<(string Status,string? Reason)> GrantPickupRewardAsync(LocalPickupRewardCommand command,CancellationToken token)
+    {
+        var session=_sessions.Values.FirstOrDefault(row=>row.Snapshot.Active
+            &&row.Snapshot.Get<LocalAccountSnapshot>() is {} current
+            &&LocalEntryRules.Owns(current,row.Id,command.Account)
+            &&current.Account==command.Account&&current.Selected?.Id==command.Character);
+        if(session is null)return ("Offline","角色不在线");
+        var effect=await session.SubmitAsync(command,token);
+        if(effect.Outcome is not LocalGmOutcome outcome)return ("Rejected","奖励命令未返回结果");
+        if(outcome.Result is not (LocalGmStatus.Granted or LocalGmStatus.Replay))
+            return (outcome.Result.ToString(),outcome.Reason);
+        if(outcome.Result==LocalGmStatus.Granted&&outcome.Assets is {} assets)
+        {
+            try
+            {
+                await NotifyCommittedAsync(outcome.Account,async (context,ct)=>
+                {
+                    await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,53,0,
+                        LocalEntryPackets.AccountWallet(assets.Cera)),ct);
+                },token);
+            }
+            catch(Exception error) when(error is not OperationCanceledException)
+            {
+                log.LogDebug(error,"PickupRewardWalletNotifySkipped {Account}",command.Account);
+            }
+        }
+        return (outcome.Result.ToString(),null);
     }
 
     private async Task PumpGiftsAsync(CancellationToken token)

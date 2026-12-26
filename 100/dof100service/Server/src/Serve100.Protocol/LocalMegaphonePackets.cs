@@ -79,7 +79,7 @@ public static class LocalMegaphonePackets
         catch(ArgumentException){return false;}
     }
     // 服务器自己发的世界喇叭。客户端见到发送人是自己会扣背包里的喇叭，所以用不会分配给角色的编号。
-    private const ushort SystemActor=ushort.MaxValue-1;
+    public const ushort SystemActor=ushort.MaxValue-1;
     public static byte[] System(string text,byte channel)
     {
         var body=new List<byte>(256);
@@ -93,6 +93,9 @@ public static class LocalMegaphonePackets
         }
         return Notice(11,SystemActor,channel,LocalChannelInformationPackets.ServerGroup,"系统播报",body.ToArray(),"系统播报");
     }
+    /// <summary>服务器主动发的带物品链接世界喇叭（N358）。text 必须已含 \x7f 锚点，links 为 1+206*n 字节。</summary>
+    public static byte[] SystemLinked(byte[] text,byte channel,ReadOnlySpan<byte> links)
+        =>Notice(11,SystemActor,channel,LocalChannelInformationPackets.ServerGroup,"系统播报",text,"系统播报",links);
     public static byte[] Notice(byte mode,ushort actor,byte channel,byte group,string sender,byte[] text,string adventure,
         ReadOnlySpan<byte> links=default)
     {

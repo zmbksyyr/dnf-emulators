@@ -136,6 +136,7 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
             Map(web);
             await web.StartAsync(cancellationToken);
             app=web;
+            StartPickupPump();
             string? address=web.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()?.Addresses.FirstOrDefault();
             if(address is not null)
             {
@@ -154,6 +155,7 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
 
     public async Task StopAsync(CancellationToken cancellationToken)
     {
+        await StopPickupPumpAsync();
         if(app is { } web)
         {
             app=null;
@@ -255,6 +257,7 @@ public sealed partial class GmWebService(string root,string pvfPath,string? prof
         MapOperations(web);
         MapHotUpdate(web);
         MapAuctionBot(web);
+        MapPickupAnnounce(web);
         MapItemQuery(web);
         web.MapMethods("/api/{**rest}",["GET","POST"],(HttpContext context,CancellationToken token)=>DispatchNative(context,token));
     }

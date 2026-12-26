@@ -78,6 +78,8 @@ public sealed class LocalGmExecutor(ILocalAssetsStore store,ILocalQuestCatalog q
         // 自循环商店是玩家功能，不看 GM 权限；价格和限购由它自己的库决定。
         if(command is LocalSelfLoopCommand exchange)
             return await LocalSelfLoopExecution.ExecuteAsync(store,SelfLoop,items,specialItems,exchange,context,token);
+        if(command is LocalPickupRewardCommand pickupReward)
+            return await LocalPickupRewardExecution.ExecuteAsync(store,items,pickupReward,context,token);
         if(command is LocalGmLiveEditCommand live)
             return await LocalGmLiveEdits.ExecuteAsync(policy,live,context,token);
         if(command is LocalGmItemCommand edit)
