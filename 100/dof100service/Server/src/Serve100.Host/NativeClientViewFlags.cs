@@ -11,7 +11,7 @@ namespace Serve100.Host;
 /// 1/1438 看完剧情回顾 → 记当前等级，登录/进城推 0/1370 = U32 等级；
 /// 1/495 关掉界面引导 → 记引导号，推 0/426 = 个数 + 引导号 + 5 字节尾，补齐到 8。
 /// 1/1758 类型 8 → 账号的支援引导已读标记，推 0/1810。
-/// 不记的话 1370 一直是模板里的 0 级，满级角色每次进城都重播；引导也每次重弹。
+/// 屏蔽剧情摘要只影响选角时下发的 1370，关闭后仍用角色真实的已读等级。
 /// </summary>
 public static class NativeClientViewFlags
 {
@@ -93,10 +93,17 @@ public static class NativeClientViewFlags
         catch(Exception ex)when(ex is IOException or UnauthorizedAccessException){return false;}
     }
 
+    // 控制台取消屏蔽时才创建这个文件，每次选角读取，无需重启服务。
+    public static string ShowStoryDigestFile {get;set;}="";
     public static byte[] StoryDigest(byte[] template,LocalAccountSnapshot? account)
     {
-        uint level;lock(Sync)level=Get(account)?.StoryLevel??0;
-        if(level==0||template.Length<4)return template;
+        if(account?.Selected is not {} selected||template.Length<4)return template;
+        uint level=selected.Level;
+        if(File.Exists(ShowStoryDigestFile))
+        {
+            lock(Sync)level=Get(account)?.StoryLevel??0;
+            if(level==0)return template;
+        }
         var body=(byte[])template.Clone();BinaryPrimitives.WriteUInt32LittleEndian(body,level);return body;
     }
     // Support guides are account-wide. The other keys end in a numeric character id.

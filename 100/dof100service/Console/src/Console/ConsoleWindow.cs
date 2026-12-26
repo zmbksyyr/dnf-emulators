@@ -815,17 +815,52 @@ internal sealed partial class ConsoleWindow : Stage
     void PluginsPage()
     {
         PageFrame("插件", null, null);
-        float right = PageX + PageW - 36, mine = right - 150, login = right - 32;
-        Label("控制台", mine - 41, CardY + 14, 100, 24, 14, Ink.Mute, align: ContentAlignment.MiddleCenter);
-        Label("登录器", login - 41, CardY + 14, 100, 24, 14, Ink.Mute, align: ContentAlignment.MiddleCenter);
-        _setY = CardY + 32;
+        float left = PageX + 36, right = PageX + PageW - 36, mine = right - 150, login = right - 32;
+        float top = CardY + 6;
+        Header("客户端插件", "下次启动游戏生效。修改登录器选项后，请重新生成登录器。", "控制台", "登录器");
         foreach (var plugin in Plugins.All)
         {
-            float y = SetRow(plugin.Name, plugin.Text) + 10;
+            float y = Row(plugin.Name, plugin.Text);
             Check("", mine, y, S.PluginsOn.Contains(plugin.Key), () => { S.PluginsOff = Flip(S.PluginsOff, plugin.Key); S.Save(); Rebuild(); });
             Check("", login, y, S.LoginPluginsOn.Contains(plugin.Key), () => { S.LoginPluginsOff = Flip(S.LoginPluginsOff, plugin.Key); S.Save(); Rebuild(); });
         }
-        Label("启动游戏时自动放进客户端，更改后下次进入游戏生效。登录器一栏更改后需要重新生成登录器。", PageX + 36, _setY + 22, PageW - 72, 24, 14, Ink.Mute);
+
+        Header("启动与剧情", "", "范围", "启用");
+        string showDigest = Path.Combine(_core.P.RuntimeDir, "show-story-digest.flag");
+        bool blocked = !File.Exists(showDigest);
+        Check("", login, Row("屏蔽剧情摘要", "下次选角时跳过剧情回顾，保留原有阅读记录和任务进度", "本服"), blocked, async () =>
+        {
+            await Work(async () =>
+            {
+                if (blocked)
+                {
+                    Directory.CreateDirectory(_core.P.RuntimeDir);
+                    await File.WriteAllTextAsync(showDigest, "");
+                }
+                else File.Delete(showDigest);
+            });
+        });
+        Check("", login, Row("允许多开", "单机服可用不同账号同时进入游戏，关闭后不影响已打开的窗口", "本机"), S.MultiOpen, () => { S.MultiOpen = !S.MultiOpen; S.Save(); Rebuild(); });
+        Check("", login, Row("屏蔽 TP 助手", "不启动 TPHelper，每个游戏窗口约省 200 MB 内存", "本机"), S.FilterTpHelper, () => { S.FilterTpHelper = !S.FilterTpHelper; S.Save(); Rebuild(); });
+
+        void Header(string title, string note, string first, string second)
+        {
+            Label(title, left, top + 14, 184, 24, 16, Ink.Gold, bold: true);
+            Label(note, left + 190, top + 14, 650, 24, 14, Ink.Mute);
+            Label(first, mine - 41, top + 14, 100, 24, 14, Ink.Mute, align: ContentAlignment.MiddleCenter);
+            Label(second, login - 41, top + 14, 100, 24, 14, Ink.Mute, align: ContentAlignment.MiddleCenter);
+            top += 52;
+        }
+        float Row(string title, string text, string? scope = null)
+        {
+            Rule(left, top, right - left);
+            float y = top + 15;
+            Label(title, left, y, 184, 24, 16, bold: true);
+            Label(text, left + 190, y, 650, 24, 14, Ink.Mute);
+            if (scope != null) Label(scope, mine - 41, y, 100, 24, 14, Ink.Mute, align: ContentAlignment.MiddleCenter);
+            top += 55;
+            return y;
+        }
 
         static string[] Flip(string[]? off, string key) => (off ?? []).Contains(key) ? off!.Where(k => k != key).ToArray() : [.. off ?? [], key];
     }
@@ -835,8 +870,6 @@ internal sealed partial class ConsoleWindow : Stage
         PageFrame("更多设置", "返回", () => Go(Page.Settings));
         float right = PageX + PageW - 36;
         _setY = CardY + 12;
-        Check("", right - 18, SetRow("允许多开", "单机服可用不同账号同时进入游戏，关闭此项不影响已打开的窗口") + 10, S.MultiOpen, () => { S.MultiOpen = !S.MultiOpen; S.Save(); Rebuild(); });
-        Check("", right - 18, SetRow("屏蔽 TP 助手", "不启动 TPHelper，每个游戏窗口约省 200 MB 内存") + 10, S.FilterTpHelper, () => { S.FilterTpHelper = !S.FilterTpHelper; S.Save(); Rebuild(); });
         Input("limit", "", right - 320, SetRow("IP 白名单", _limitError.Length > 0 ? _limitError : "多个 IP 或网段用逗号隔开，留空不限制，重启服务器后生效") - 1, 320, 46, initial: S.AllowedAddresses, size: 15, hint: "不限制");
         ButtonLeft("重建", right, SetRow("重建资源索引", "更换图片包或音效包后使用，可加快游戏启动"), 44, _client.Length == 0 ? null : async () =>
         {

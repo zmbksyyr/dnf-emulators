@@ -75,11 +75,13 @@ internal static class SupportGuideTests
         await f.Reconnect(owner.Id);await owner.SubmitAsync(new ObserveFrameCommand("Seed"));
         var original=f.Facts();
         var before=NativeClientViewFlags.Path;
+        var previousDigestFile=NativeClientViewFlags.ShowStoryDigestFile;
         bool wasNative=NativeGameCodec.Enabled;
         var path=Path.Combine(Program.Work,"support-"+Guid.NewGuid().ToString("N")+".json");
         try
         {
             NativeClientViewFlags.Path=path;
+            var showDigest=NativeClientViewFlags.ShowStoryDigestFile=path+".show-story-digest";
             NativeGameCodec.Enabled=true;
             var handler=NativeFinishedModule.Routes([]).Single(p=>p.Key.Opcode==1758).Value;
             var push=NativeFinishedTemplates.AfterBootstrap.Single(p=>p.Opcode==1810);
@@ -121,6 +123,16 @@ internal static class SupportGuideTests
             }
             await Run(4,102,false);await Run(8,-1,false);await Run(8,64,false);
             Check.True(!File.Exists(path));
+            var digest=NativeFinishedTemplates.AfterSelect.Single(p=>p.Opcode==1370);
+            var level=(uint)f.Account.Selected!.Level;
+            var expectedDigest=new byte[16];
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(expectedDigest,level);
+            Check.Bytes(expectedDigest,NativeFinishedModule.PushBody(digest,f.Account));
+            Check.Bytes(new byte[16],digest.Body);
+            Check.Bytes(new byte[16],NativeFinishedModule.PushBody(digest,f.Account with {Selected=null}));
+            Check.True(!File.Exists(path));
+            File.WriteAllText(showDigest,"");
+            Check.Bytes(new byte[16],NativeFinishedModule.PushBody(digest,f.Account));
             await Run(8,35,true);await Run(8,11,true);await Run(8,11,true);await Run(8,63,true);
             Check.Equal("NativeUiGuideSaved",await View(495,38,0,0,0,0,0,0,0));
             Check.Equal("NativeStoryDigestSaved",await View(1438));
@@ -129,6 +141,12 @@ internal static class SupportGuideTests
             var marked=NativeClientViewFlags.UiGuides(guides,f.Account);
             Check.Bytes([2,16,38,0,0,0,0,0],marked);
             Check.Equal((uint)f.Account.Selected!.Level,BitConverter.ToUInt32(NativeClientViewFlags.StoryDigest(new byte[8],f.Account)));
+            var higher=f.Account.Selected with {Level=(byte)(level+1)};
+            var upgraded=f.Account with {Selected=higher,Characters=[higher]};
+            File.Delete(showDigest);
+            Check.Equal(level+1,BitConverter.ToUInt32(NativeFinishedModule.PushBody(digest,upgraded)));
+            File.WriteAllText(showDigest,"");
+            Check.Bytes(expectedDigest,NativeFinishedModule.PushBody(digest,upgraded));
             Check.Bytes(expected,NativeFinishedModule.PushBody(push,f.Account));
             Check.Bytes(new byte[576],NativeFinishedModule.PushBody(push,f.Account with {Account="other"}));
             var other=f.Account.Selected! with {Id=99};
@@ -151,6 +169,6 @@ internal static class SupportGuideTests
             await Run(8,42,false);
             Check.Equal("{",File.ReadAllText(NativeClientViewFlags.Path));
         }
-        finally{NativeClientViewFlags.Path=before;NativeGameCodec.Enabled=wasNative;}
+        finally{NativeClientViewFlags.ShowStoryDigestFile=previousDigestFile;NativeClientViewFlags.Path=before;NativeGameCodec.Enabled=wasNative;}
     }
 }
