@@ -13,6 +13,7 @@ internal static class FissureWatcherTests
     {
         yield return("FissureWatcher EV143 daily, weekly and accumulated missions",Rules);
         yield return("FissureWatcher EV143 captured claim bytes, players storage and next-day reset",Flow);
+        yield return("FissureWatcher EV143 reselect without C143 and tutorial return restore daily claim",ShortLogin);
     }
     private const string RequestHex="01000000000000000000000000000000";
     private const string ReplyHex="012F2A351D0500000000000000000000";
@@ -41,6 +42,45 @@ internal static class FissureWatcherTests
         Check.Equal((30,5,60),(P(4),P(5),P(7)));
         Check.Equal(2u,LocalFissureWatcherPlan.Create(state,5).Mission.Count);
         return Task.CompletedTask;
+    }
+    private sealed class EntryReply:IFrameHandler
+    {
+        public ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
+            =>ValueTask.FromResult(new RouteResult(packet.Opcode switch
+                {4=>"LocalEntrySelected",36=>"LocalEntryTutorialReturnEcho",_=>"LocalEntryTownReady"}));
+    }
+    private static async Task ShortLogin()
+    {
+        await using var f=await ActivityFixture.New("fissure-login",(store,inner,clock)=>
+            new LocalFissureWatcherExecutor(store,store,new ActivityFixture.Templates(_=>false),inner,clock.GetUtcNow));
+        bool previous=NativeGameCodec.Enabled;
+        try
+        {
+            NativeGameCodec.Enabled=true;
+            var entry=new EntryReply();
+            var routes=NativeFinishedModule.Routes([
+                new(new(TransportKind.Game,PacketDirection.ClientToServer,1,4),entry),
+                new(new(TransportKind.Game,PacketDirection.ClientToServer,1,36),entry),
+                new(new(TransportKind.Game,PacketDirection.ClientToServer,1,120),entry)])
+                .ToDictionary(row=>row.Key.Opcode,row=>row.Value);
+            async Task Enter(ushort op,string? expected=null)
+            {
+                f.Frames.Clear();
+                await routes[op].HandleAsync(new(TransportKind.Game,PacketDirection.ClientToServer,1,op,1,false,[],[]),f.Context,default);
+                var seen=f.Frames.Where(p=>p.Opcode==538).ToArray();
+                if(expected is null)Check.Equal(0,seen.Length);
+                else Check.Bytes(Convert.FromHexString(expected),seen.Single().Body);
+            }
+            // 首次选角（包括切频道后的新连接），客户端直接两次 C120 就绪，不发 C143。
+            await Enter(4);await Enter(120,UnclaimedHex);await Enter(120);
+            await Enter(4);await Enter(36,UnclaimedHex);
+            var result=await f.Session.SubmitAsync(new LocalFissureWatcherCommand(1));
+            Check.True(result.Outcome is LocalFissureWatcherOutcome {Result:LocalFissureWatcherStatus.Changed});
+            await Enter(4);await Enter(120,ClaimedHex);await Enter(120);
+            f.Time.Now=f.Time.Now.AddDays(1);
+            await Enter(4);await Enter(120,UnclaimedHex);
+        }
+        finally{NativeGameCodec.Enabled=previous;}
     }
     private static async Task Flow()
     {

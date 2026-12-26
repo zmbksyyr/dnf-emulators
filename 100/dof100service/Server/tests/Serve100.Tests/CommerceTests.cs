@@ -73,6 +73,14 @@ internal static partial class CommerceTests
     }
     private static void ZeroSaleValue()
     {
+        foreach(string suffix in new[]{"","[value]\n0\n","[not sell]\n1\n","[cannot sell]\n1\n","[price]\n-1\n"})
+        {
+            var catalog=FixtureCatalog(equipment:true,change:(texts,_)=>
+                texts["equipment/local.equ"]=texts["equipment/local.equ"].Replace("[price]\n100\n[value]\n100\n","")+suffix);
+            if(suffix is "" or "[value]\n0\n")Check.Equal(0u,catalog.SalePrice(20));
+            else Check.Throws<InvalidDataException>(()=>catalog.SalePrice(20));
+            Check.Throws<InvalidDataException>(()=>catalog.DisassemblyRewards(20));
+        }
         foreach(string suffix in new[]{"","[not for sale]\n1\n","[not sell]\n1\n","[cannot sell]\n1\n","[price]\n-1\n"})
         {
             var catalog=FixtureCatalog(change:(texts,indices)=>

@@ -15,6 +15,7 @@ internal static partial class LocalDungeonSettlementTests
     public static IEnumerable<(string,Func<Task>)> CinematicFullCases()
     {
         yield return("Dungeon cinematic actual PVF all prepared graphs bind unique movie destroys and quest3171 real TCP reaches settlement",()=>CinematicTcp(true));
+        yield return("Dungeon cinematic quest3171 visible deaths and hidden dummy settle before late C117",()=>CinematicTcp(true,true));
         yield return("Temple peak3204 delayed movie227 removes final dummy and completes map objective",TemplePeakCinematic);
         yield return("First-awakening actual PVF movie5108 room57791 and movie5112 transit53663 reach53545 without black screen",AwakeningEntryCinematic);
         yield return("First-awakening non-transfer movie room exits cinematic layer by ordinary MOVE_MAP to 53545",AwakeningNonTransferLayerExit);
@@ -315,7 +316,7 @@ internal static partial class LocalDungeonSettlementTests
         {invalid.Run=run;CombatRejected(await Combat(invalid,report),"Current loaded run is required");invalid.Run=before.Snapshot.Get<LocalDungeonState>()!;}
         var wrong=report.CompleteBody.ToArray();wrong[68]=0;CombatRejected(await Combat(invalid,report with {CompleteBody=wrong.ToImmutableArray()}),"Wrong cinematic reason cannot remove a live boss");
     }
-    private static async Task CinematicTcp(bool actual)
+    private static async Task CinematicTcp(bool actual,bool lateConfirmation=false)
     {
         using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(60));var bootstrap=new SyntheticBootstrapExecutor();
         await using var owner=new GameSession(8,bootstrap);var f=await CinematicFixture(actual,owner.Id);
@@ -323,7 +324,10 @@ internal static partial class LocalDungeonSettlementTests
         var room=f.Run.Room!;var start=room.CinematicDestroys.Single(r=>r.TriggerIndex is null);int boss=room.CinematicDestroys.First(r=>r.TriggerIndex is not null).TriggerIndex!.Value;
         foreach(var (monster,index) in room.Monsters.Select((m,i)=>(m,i)))
             if(index!=boss&&!room.CinematicDestroys.Any(r=>r.Index==index))await Kill(f,checked((ushort)(first+index)));
-        f.Apply(await Combat(f,CinematicReport(f,start.Index)));
+        LocalDungeonDeathCommand Movie(byte index)=>lateConfirmation&&index is 0 or 1
+            ?Death(checked((ushort)(first+index)),ushort.MaxValue):CinematicReport(f,index);
+        if(lateConfirmation)CombatRejected(await Combat(f,Death(checked((ushort)(first+7)),ushort.MaxValue)),"Hidden dummy requires reason 7");
+        f.Apply(await Combat(f,Movie(start.Index)));
         var sink=new MemorySink();TcpServer? server=null;using var entry=new LocalEntryModule(f.Store,[],()=>server!.GamePort);
         var routes=LocalRevivalModule.Routes(LocalDungeonSettlementModule.Routes(LocalDungeonCombatModule.Routes(entry.Routes(),f.Quests)),f.Quests);
         server=new(new(){ChannelPort=0,GamePort=0},RouteRegistry.Foundation(routes,false),sink,NullLogger.Instance,()=>owner);
@@ -335,16 +339,27 @@ internal static partial class LocalDungeonSettlementTests
         {
             await server.StartAsync(deadline.Token);await client.ConnectAsync(IPAddress.Loopback,server.GamePort,deadline.Token);
             await owner.SubmitAsync(new SyntheticBootstrapCommand(),deadline.Token);ushort sequence=1;
-            foreach(var rule in room.CinematicDestroys.Where(r=>r.TriggerIndex is not null))await LocalEntryTests.Send(client,39,CinematicReport(f,rule.Index).CompleteBody.ToArray(),sequence++);
-            ushort target=checked((ushort)(first+boss));await LocalEntryTests.Send(client,117,Confirmation(target,f.Account.Selected!.Id).CompleteBody.ToArray(),sequence);
-            await LocalEntryTests.ReadExpected(client,0,115,sequence++);
+            foreach(var rule in room.CinematicDestroys.Where(r=>r.TriggerIndex is not null))await LocalEntryTests.Send(client,39,Movie(rule.Index).CompleteBody.ToArray(),sequence++);
+            ushort target=checked((ushort)(first+boss));
+            if(!lateConfirmation)
+            {
+                await LocalEntryTests.Send(client,117,Confirmation(target,f.Account.Selected!.Id).CompleteBody.ToArray(),sequence);
+                await LocalEntryTests.ReadExpected(client,0,115,sequence++);
+            }
             await LocalEntryTests.Send(client,120,[],sequence);Check.Bytes([0,0],(await LocalEntryTests.ReadExpected(client,1,120,sequence++)).Body);
-            await LocalEntryTests.Send(client,39,Death(target,f.Account.Selected.Id).CompleteBody.ToArray(),sequence);
+            await LocalEntryTests.Send(client,39,Death(target,f.Account.Selected!.Id).CompleteBody.ToArray(),sequence);
             int deaths=0;bool entered=false;
             for(int count=0;count<35&&!entered;count++)
             {var packet=await LocalEntryTests.Read(client);Check.Equal((byte)0,packet.Class);if(packet.Opcode==38)deaths++;if(packet.Opcode==31)entered=true;}
             Check.True(entered);Check.Equal(3,deaths);Check.True(owner.Snapshot.Get<LocalDungeonState>()!.DungeonCleared);
             Check.True(owner.Snapshot.Get<LocalDungeonState>()!.PendingBossCleanup.IsEmpty);
+            if(lateConfirmation)
+            {
+                Check.Equal(0u,owner.Snapshot.Get<LocalAccountSnapshot>()!.Selected!.Gameplay.Quests.Active[3171].Remaining[0]);
+                await LocalEntryTests.Send(client,117,Confirmation(target,f.Account.Selected.Id,1).CompleteBody.ToArray(),++sequence);
+                Check.Bytes(Serve100.Protocol.LocalDungeonSettlementPackets.BossConfirmed(target),
+                    (await LocalEntryTests.ReadExpected(client,0,115,sequence)).Body);
+            }
             await LocalEntryTests.Send(client,120,[],++sequence);Check.Bytes([0,0],(await LocalEntryTests.ReadExpected(client,1,120,sequence)).Body);
             Check.True(owner.Snapshot.Active);Check.Equal(1,server.ActiveConnections);
         }

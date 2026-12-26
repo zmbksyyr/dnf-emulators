@@ -187,7 +187,7 @@ public static class LocalGuildRules
 {
     public const byte MasterGrade=1, ViceGrade=2, EliteGrade=3, MemberGrade=4, NewGrade=5;
     public const uint Invite=1u<<1, Notice=1u<<4, Description=1u<<5, Decide=1u<<7,
-        Kick=1u<<10, Appoint=1u<<11, Cargo=1u<<15, Tags=1u<<17, PermissionMask=0x1FFFFE;
+        Kick=1u<<10, Appoint=1u<<11, CreateSmallGroup=1u<<14, Cargo=1u<<15, Tags=1u<<17, PermissionMask=0x1FFFFE;
     // C740 发送器的跳转表 0xE145BC 中，2/3/6/8/9/13 原样带回，面板没有编辑入口。
     public const uint EditablePermissions=0x1FDCB2;
     public const int MemberLimit=100, NoticeMax=100, PromotionMax=60, MessageMax=60;
@@ -204,8 +204,8 @@ public static class LocalGuildRules
     }
     /// <summary>没有自定义职位权限的旧存档也按同一默认表进行授权和显示。</summary>
     public static uint Permissions(int grade)=>grade switch
-    {MasterGrade=>PermissionMask,ViceGrade=>0x4000|Kick|Notice|Invite|Decide|Cargo|LocalGuildHallRules.FacilityManage,
-        EliteGrade=>Invite|Cargo,MemberGrade=>Cargo,_=>0};
+    {MasterGrade=>PermissionMask,ViceGrade=>CreateSmallGroup|Kick|Notice|Invite|Decide|Cargo|LocalGuildHallRules.FacilityManage,
+        EliteGrade=>CreateSmallGroup|Invite|Cargo,MemberGrade=>CreateSmallGroup|Cargo,NewGrade=>CreateSmallGroup,_=>0};
     public static bool CanManage(byte grade)=>grade is MasterGrade or ViceGrade;
     public static bool ValidTags(uint tags)=>(tags&~0x7Fu)==0&&System.Numerics.BitOperations.PopCount(tags)<=3;
 }

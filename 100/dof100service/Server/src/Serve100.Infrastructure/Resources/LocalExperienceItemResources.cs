@@ -22,7 +22,8 @@ public sealed class LocalExperienceItemResources : ILocalExperienceItemCatalog
     public LocalExperienceItemDefinition? GetExperienceItem(uint template)=>_definitions.GetValueOrDefault(template);
     public bool Prepare(LocalItemTemplate template,string text)
     {
-        if(!LocalExperienceBookResources.IsBook(template.TemplateId)&&!text.Contains("[increase status type]",StringComparison.Ordinal)
+        if(!text.Contains("[exp bonus rate]",StringComparison.Ordinal)
+            &&!LocalExperienceBookResources.IsBook(template.TemplateId)&&!text.Contains("[increase status type]",StringComparison.Ordinal)
             &&!text.Contains("`[quest_growth_drug]`",StringComparison.Ordinal))return false;
         LocalExperienceItemDefinition parsed;
         try{parsed=LocalExperienceBookResources.IsBook(template.TemplateId)?LocalExperienceBookResources.Parse(template,text):Parse(template,text);}catch(InvalidDataException){return false;}
@@ -31,6 +32,7 @@ public sealed class LocalExperienceItemResources : ILocalExperienceItemCatalog
     public static LocalExperienceItemDefinition Parse(LocalItemTemplate template,string text)
     {
         var script=new GiftResourceScript(text);
+        if(script.Section("exp bonus rate").Length!=0)return ClearGrowth(template,text,script);
         if(script.Section("action type")=="`[quest_growth_drug]`")return QuestGrowth(template,text,script);
         foreach(var field in script.Fields)
             if(!Allowed.Contains(field.Name.TrimStart('/')))
@@ -67,20 +69,10 @@ public sealed class LocalExperienceItemResources : ILocalExperienceItemCatalog
             bands=rows.ToImmutable();
         }
         else if(values.Length!=1)throw new InvalidDataException("Experience scalar effect has extra arguments");
-        uint Number(string name,uint fallback,uint maximum=uint.MaxValue)
-        {
-            string value=script.Section(name);
-            if(!script.Fields.Any(f=>f.Name==name))return fallback;
-            return uint.TryParse(value,NumberStyles.None,CultureInfo.InvariantCulture,out uint n)&&n<=maximum
-                ?n:throw new InvalidDataException("Invalid experience item scalar: "+name);
-        }
-        uint minimum=Number("minimum level",1,100),maximum=Number("maximum level",99,100);
+        uint minimum=Number(script,"minimum level",1,100),maximum=Number(script,"maximum level",99,100);
         if(minimum!=template.MinimumLevel||minimum==0||maximum<minimum)
             throw new InvalidDataException("Experience item level qualification is inconsistent");
-        if(Number("display exp up info",0,1)>1)throw new InvalidDataException("Invalid EXP display flag");
-        var places=Tags(script.Section("action usable place"),true);
-        if(places.Any(p=>p is not ("village" or "seria room" or "dungeon")))
-            throw new InvalidDataException("Experience item has an unsupported scene restriction");
+        if(Number(script,"display exp up info",0,1)>1)throw new InvalidDataException("Invalid EXP display flag");
         // This server creates ordinary characters only; hardcore is not an enabled mode.
         var contents=Tags(script.Section("impossible contents"),false);
         if(contents.Any(p=>p is not ("hardcore mode" or "gift" or "ban redeemitem" or "charac cargo")))
@@ -97,15 +89,59 @@ public sealed class LocalExperienceItemResources : ILocalExperienceItemCatalog
         }
         if(script.Fields.Any(f=>f.Name=="purchase limit")&&!Regex.IsMatch(script.Section("purchase limit"),@"^`account` `weekly` [1-9]\d*$"))
             throw new InvalidDataException("Experience item purchase limit metadata is unsupported");
+        return new(template,kind,kind==LocalExperienceItemKind.Table?0:values[0],bands,(byte)maximum,
+            Number(script,"cool time",0,int.MaxValue),CooldownGroup(script),Places(script))
+        {ImpossibleJobs=ImpossibleJobs(script)};
+    }
+    private static uint Number(GiftResourceScript script,string name,uint fallback,uint maximum=uint.MaxValue)
+    {
+        if(!script.Fields.Any(f=>f.Name==name))return fallback;
+        return uint.TryParse(script.Section(name),NumberStyles.None,CultureInfo.InvariantCulture,out uint n)&&n<=maximum
+            ?n:throw new InvalidDataException("Invalid experience item scalar: "+name);
+    }
+    private static uint? CooldownGroup(GiftResourceScript script)=>script.Fields.Any(f=>f.Name=="cooltime group")
+        ?Number(script,"cooltime group",0):null;
+    private static ImmutableArray<string> Places(GiftResourceScript script)
+    {
+        var places=Tags(script.Section("action usable place"),true);
+        if(places.Any(p=>p is not ("village" or "seria room" or "dungeon")))
+            throw new InvalidDataException("Experience item has an unsupported scene restriction");
+        return places;
+    }
+    private static ushort ImpossibleJobs(GiftResourceScript script)
+    {
         ushort denied=0;
         foreach(string job in Tags(script.Section("impossible jobs"),false))
         {
             int index=Array.IndexOf(Jobs,job);if(index<0)throw new InvalidDataException("Unknown prohibited experience item profession");
             denied|=(ushort)(1<<index);
         }
-        return new(template,kind,kind==LocalExperienceItemKind.Table?0:values[0],bands,(byte)maximum,
-            Number("cool time",0,int.MaxValue),script.Fields.Any(f=>f.Name=="cooltime group")?Number("cooltime group",0):null,places)
-        {ImpossibleJobs=denied};
+        return denied;
+    }
+    private static LocalExperienceItemDefinition ClearGrowth(LocalItemTemplate template,string text,GiftResourceScript script)
+    {
+        // 使用资格只看实际作用和限制标签。物品名称、说明、购买条件及展示字段不限制使用。
+        var duration=Regex.Match(script.Section("stat change duration"),@"^([0-9]+)\s+`myself`$");
+        if(script.Section("stackable type")!="`[waste]` 0"
+            ||script.Fields.Any(f=>f.Name is "stackable can not be used" or "action type" or "increase status type")
+            ||!duration.Success
+            ||!uint.TryParse(duration.Groups[1].Value,NumberStyles.None,CultureInfo.InvariantCulture,out uint milliseconds)
+            ||milliseconds is 0 or >int.MaxValue
+            ||!decimal.TryParse(script.Section("exp bonus rate"),NumberStyles.AllowDecimalPoint,CultureInfo.InvariantCulture,out decimal rate)
+            ||rate<=0||rate>uint.MaxValue/100m||rate*100!=decimal.Truncate(rate*100)
+            ||!LocalItemRules.SameBoxSourceTemplate(template,LocalPvfGiftItemTemplates.Parse(template.TemplateId,false,text,template.ResourceHash)))
+            throw new InvalidDataException("Unsupported dungeon clear growth drug");
+        byte maximum=(byte)Number(script,"maximum level",LocalProgressionRules.MaximumLevel,LocalProgressionRules.MaximumLevel);
+        if(maximum<template.MinimumLevel)throw new InvalidDataException("Inconsistent clear growth drug level range");
+        var dungeons=script.Fields.Any(f=>f.Name=="action usable dungeon")
+            ?GiftResourceScript.Integers(script.Section("action usable dungeon")).ToImmutableArray():[];
+        // 只有结算时的活动叠加、亡者峡谷加成差异未单列数值标签，不参与使用判断。
+        string explain=script.Fields.FirstOrDefault(f=>f.Name=="explain")?.Value??"";
+        bool stacks=explain.Contains("效果会重叠")||explain.Contains("效果可以叠加")||explain.Contains("效果会叠加");
+        return new(template,LocalExperienceItemKind.ClearGrowth,(uint)(rate*100),[],maximum,
+            Number(script,"cool time",0,int.MaxValue),CooldownGroup(script),Places(script))
+        {DurationMilliseconds=milliseconds,DailyLimit=(byte)Number(script,"total usable count",0,byte.MaxValue),
+            UsableDungeons=dungeons,ImpossibleJobs=ImpossibleJobs(script),StackWithEvent=stacks,ExcludeValley=explain.Contains("亡者峡谷")};
     }
     private static LocalExperienceItemDefinition QuestGrowth(LocalItemTemplate template,string text,GiftResourceScript script)
     {

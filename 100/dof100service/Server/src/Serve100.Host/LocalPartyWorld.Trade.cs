@@ -31,6 +31,8 @@ public sealed partial class LocalPartyWorld
     /// <summary>PVF 交易限制/重量来源（与玩家邮件共用的预热策略）。</summary>
     public ILocalPlayerMailPolicy? TradePolicy {get;init;}
     private bool TradeAvailable=>TradeStore is not null&&TradePolicy is not null;
+    private static bool TradeInTown(Peer source,Peer target)=>source.ChannelId==target.ChannelId
+        &&source.Dungeon is null&&target.Dungeon is null;
 
     // C10 种类 1。调用方持有 _gate。
     private async ValueTask TradeRequestCoreAsync(Peer source,Peer? target,LocalPartyWorldPackets.PeerRequest request,ushort sequence,CancellationToken token)
@@ -39,10 +41,11 @@ public sealed partial class LocalPartyWorld
             LocalPartyWorldPackets.PeerRejected(error,LocalTradePackets.Kind),token);
         if(!TradeAvailable){await Fail(LocalTradePackets.ErrorUnavailable);return;}
         if(target is null||target==source||!Usable(target)){await Fail(LocalTradePackets.ErrorGone);return;}
-        if(!SameScene(source,target)||source.Dungeon is not null||target.Dungeon is not null){await Fail(LocalTradePackets.ErrorUnavailable);return;}
+        if(!TradeInTown(source,target)){await Fail(LocalTradePackets.ErrorUnavailable);return;}
         // 自己挂着的旧交易（客户端关窗没发取消时）先结束，再发起新的。
         if(_trades.TryGetValue(source.Id,out var stale))await CancelTradeCoreAsync(stale,"NewRequest",token);
         if(_trades.ContainsKey(target.Id)){await Fail(LocalTradePackets.ErrorBusy);return;}
+        if(!await RegisterRemoteActorAsync(target,source,token)){await Fail(LocalTradePackets.ErrorGone);return;}
         ExpireTradeInvites();
         _tradeInvites[(source.Id,target.Id)]=(request.Value0,System.Diagnostics.Stopwatch.GetTimestamp());
         uint created=source.Session.Snapshot.Get<LocalAccountSnapshot>()?.Selected?.Created??0;
@@ -99,7 +102,8 @@ public sealed partial class LocalPartyWorld
         }
         if(!TradeAvailable||!Usable(source)){await Fail(LocalTradePackets.ErrorGone);return;}
         if(_trades.ContainsKey(source.Id)||_trades.ContainsKey(target.Id)){await Fail(LocalTradePackets.ErrorBusy);return;}
-        if(!SameScene(source,target)){await Fail(LocalTradePackets.ErrorUnavailable);return;}
+        if(!TradeInTown(source,target)){await Fail(LocalTradePackets.ErrorUnavailable);return;}
+        if(!await RegisterRemoteActorAsync(source,target,token)){await Fail(LocalTradePackets.ErrorGone);return;}
         var trade=new Trade(source,target);
         _trades[source.Id]=trade;_trades[target.Id]=trade;
         RetireTradeInvitesFor(source);RetireTradeInvitesFor(target);

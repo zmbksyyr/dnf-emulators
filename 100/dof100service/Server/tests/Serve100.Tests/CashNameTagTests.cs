@@ -32,7 +32,7 @@ internal static class CashNameTagTests
     private static readonly DateTimeOffset Time=new(2026,10,17,12,34,56,TimeSpan.FromHours(8));
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
-        yield return("Cash name tag eight-field resource proof and native 0 FF FF selection reject incomplete policies",Resource);
+        yield return("Cash name tag eight-field resource proof accepts both ordinary models and rejects incomplete policies",Resource);
         yield return("Cash name tag same-style extension replacement expiry and signed deadline use one frozen cart clock",Lifetime);
         yield return("Cash name tag native 100615 adds slot30 in both N2 modes and projects N833 expiry",NativeTag);
         yield return("Cash name tag independent character profile roundtrip preserves resource identity and expiry boundary",Persistence);
@@ -46,7 +46,8 @@ internal static class CashNameTagTests
         var offer=catalog.Resolve(Character,SevenDay,0,255,255);Check.Equal(Template,offer.Template.TemplateId);Check.Equal(7u,offer.Days);Check.Equal(300u,offer.Cera);
         Check.Equal(LocalCashNameTagRules.VerifiedEffects,offer.Template.Effects);Check.True(offer.Template.UnavailableModules.SequenceEqual(LocalCashNameTagRules.UnavailableModules));
         foreach(byte job in Enumerable.Range(0,16).Select(x=>(byte)x))Check.Equal(Template,catalog.Resolve(Character with {Job=job,Level=1},SevenDay,0,255,255).Template.TemplateId);
-        foreach(var selection in new (byte Flag,byte Ability,byte Model)[]{(1,255,255),(0,0,255),(0,255,0),(0,255,1),(0,255,2),(0,255,3)})
+        Check.Equal(offer,catalog.Resolve(Character,SevenDay,0,255,0));
+        foreach(var selection in new (byte Flag,byte Ability,byte Model)[]{(1,255,255),(0,0,255),(0,255,1),(0,255,2),(0,255,3)})
             Check.Throws<InvalidDataException>(()=>catalog.Resolve(Character,SevenDay,selection.Flag,selection.Ability,selection.Model));
         Check.Throws<InvalidDataException>(()=>catalog.Resolve(Character with {Job=16},SevenDay,0,255,255));
         Check.Throws<InvalidDataException>(()=>catalog.Resolve(Character with {Level=0},SevenDay,0,255,255));

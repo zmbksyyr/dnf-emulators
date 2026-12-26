@@ -1,15 +1,15 @@
 (() => {
 "use strict";
-let item = null, trigger = null, failure = "", detail = null, ticketField, ticketPicker;
+let item = null, trigger = null, failure = "", detail = null, ticketField, ticketPicker, abilityField, abilityPicker;
 const requests = new Map();
 const rarities = ["普通","高级","稀有","神器","史诗","勇者","传说","神话"];
 const method = () => detail?.grant || "mail";
-const directSlots = {grant:"时装栏或称号槽",creature:"宠物栏",talisman:"护石栏"};
+const directSlots = {avatar:"时装栏",creature:"宠物栏",talisman:"护石栏","skin-card":"背包"};
 const isDirect = () => Object.hasOwn(directSlots, method());
-const byValue = () => ["creature","talisman"].includes(method()) && detail.maximumCount > 9;
-const maxCount = () => byValue() ? detail.maximumCount : Math.min(9,detail?.maximumCount ?? 9);
+const inventoryGrant = () => isDirect() && method() !== "talisman";
+const maxCount = () => isDirect() ? detail.maximumCount : Math.min(9,detail?.maximumCount ?? 9);
 const isPet = type => type === "creature" || type?.startsWith("artifact ");
-const hasSet = row => !window.GmCopy?.active && row?.setId > 0;
+const hasSet = row => row?.setId > 0 && !isAvatar(row.type) && !isPet(row.type);
 
 function skinTicket() {
     if (!ticketField) {
@@ -28,6 +28,7 @@ async function loadDetail(row) {
     const token = ++detailVersion;
     detail = {loading:true};
     if (ticketField) ticketField.hidden = !row.skin;
+    if (abilityField) abilityField.hidden = true;
     if (row.skin) skinTicket();
     window.updateEquipmentControls();
     try {
@@ -50,6 +51,24 @@ async function loadDetail(row) {
             const response = await api("items/" + row.id);
             if (token !== detailVersion) return;
             detail = response;
+            if (detail.grant === "avatar" && detail.abilities?.length > 1) {
+                if (!abilityField) {
+                    abilityField = document.createElement("label");
+                    abilityField.className = "mail-field";
+                    abilityField.textContent = "时装属性";
+                    abilityPicker = document.createElement("select");
+                    abilityPicker.id = "equipment-avatar-ability";
+                    abilityField.append(abilityPicker);
+                    $("#mail-form .mail-dialog-body").append(abilityField);
+                }
+                abilityPicker.replaceChildren(...detail.abilities.map(id => {
+                    const option = document.createElement("option");
+                    option.value = String(id);
+                    option.textContent = "属性编号 " + id;
+                    return option;
+                }));
+                abilityField.hidden = false;
+            }
         }
     } catch (error) {
         if (token !== detailVersion) return;
@@ -81,19 +100,6 @@ const groups = {
 const labels = Object.assign({}, ...Object.values(groups));
 const isAvatar = type => Object.hasOwn(groups.时装, type);
 const typeLabel = type => isAvatar(type) ? "时装·" + labels[type] : labels[type] || type;
-function showCopyLink(host) {
-    const open = document.createElement("button");
-    open.type = "button";
-    open.className = "secondary mini";
-    open.textContent = "打开副本";
-    open.onclick = () => {
-        if (host.id === "mail-state") closeEquipment();
-        window.GmCopy.open("stackables");
-    };
-    host.textContent = "仅副本 · 本服待接入　";
-    host.append(open);
-    host.hidden = false;
-}
 function showIcon(img,id) {
     img.classList.remove("loaded");
     img.onload = () => img.classList.add("loaded");
@@ -107,15 +113,8 @@ function equipmentRefusal() {
     if (!detail || detail.loading) return "正在向服务端核对这件物品…";
     if (detail.error || detail.grantable !== true) return detail.error || detail.refusal || "这件物品不能发放。";
     const route = method();
-    if (window.GmCopy?.active || item.skin) {
-        // 副本目录用职业位图，宠物及宠物装备不区分职业。本服普通邮件只核对投递资格。
-        if (!isPet(item.type) && (!/^\d+$/.test(item.jobs) ||
-            !(BigInt(item.jobs) & (1n << BigInt(selected.classId))))) return "该装备不适用于当前角色职业。";
-        if (item.skin) return ticketPicker.value ? "" : "请选择外观卡模板。";
-        if (isDirect()) return "";
-    }
-    if (route === "grant" && window.GmCapabilities?.implemented("give.avatar") === true ||
-        route === "creature" && window.GmCapabilities?.implemented("give.creature") === true) return "";
+    if (item.skin) return ticketPicker.value ? "" : "请选择外观卡模板。";
+    if (inventoryGrant() && window.GmCapabilities?.implemented("give." + route) === true) return "";
     return route === "mail" || route === "talisman" ? "" : "不支持该发放方式。";
 }
 function mailEquipment() {
@@ -146,27 +145,26 @@ window.updateEquipmentControls = () => {
     const limits = [[$("#equipment-upgrade"),detail?.reinforceMaximum],[$("#equipment-forging"),detail?.forgeMaximum],
         [$("#equipment-count"),maxCount()]];
     const excess = limits.find(([field,max]) => max != null && Number(field.value) > max);
-    const refusal = equipmentRefusal() || (!onlineMailReady ? "本地服务暂不能发放物品。" :
+    const refusal = equipmentRefusal() || (!direct && !onlineMailReady ? "本地服务暂不能发放物品。" :
         direct && !onlineAdminReady ? "本地服务暂不能直接写入角色栏位。" :
-        direct && selected.accountOnline ? "此账号有角色在游戏中，直接放入栏位需要先返回选角或退出游戏。" :
+        method() === "talisman" && selected.accountOnline ? "直发护石需要先返回选角或退出游戏。" :
         excess ? "超过游戏内上限，最多 " + excess[1] + "。" : "");
     updateUpgradeControls();
     updateSetControls();
     if (direct) $("#equipment-upgrades").hidden = true;
+    if (abilityPicker) abilityPicker.disabled = busy;
     if (card) {
         ticketPicker.disabled = busy || detail?.loading || !detail?.grantable;
         $("#equipment-count").disabled = true;
     }
     $("#equipment-send").disabled = busy || !!window.GmOperationActivity?.pending() || !!refusal;
     const state = $("#mail-state");
+    const lifetime = detail?.lifetimeSeconds ? "，有效期 " + detail.lifetimeSeconds / 86400 + " 天" : "";
     state.textContent = failure || refusal || (direct ?
-        "直接放进" + directSlots[method()] + "，账号须离线。" :
-        card ? "邮件内为所选模板的外观卡，外观取自上方武器。" :
-        window.GmCopy?.active ? "通过邮件发放，在游戏邮箱领取。" : "邮件发放不限角色等级和职业，穿戴时仍需满足装备要求。");
-    const slotKey=item && (isAvatar(item.type) ? "give.avatar" : isPet(item.type) ? "give.creature" : "");
-    if (!window.GmCopy?.active && detail?.grantable === false && slotKey &&
-        window.GmCapabilities?.implemented(slotKey) === false) showCopyLink(state);
-    $("#mail-form .mail-dialog-heading .hint").textContent = direct ? "直接放入角色栏位" : "通过游戏邮件发放物品";
+        "直接放进" + directSlots[method()] + lifetime + (method() === "talisman" ? "，账号须离线。" : "。") :
+        "邮件发放不限角色等级和职业，穿戴时仍需满足装备要求。");
+    $("#mail-form .mail-dialog-heading .hint").textContent = direct ? "自动入包，不发送邮件" : "通过游戏邮件发放物品";
+    $("#equipment-send").textContent = direct ? "确认放入" + directSlots[method()] : "确认发放";
     $("#mail-form .mail-field small").textContent = direct ? "每次最多 " + maxCount() + " 个。" :
         card ? "每次发放 1 张外观卡。" : "每次最多 " + maxCount() + " 件，每件单独一封邮件。";
 };
@@ -325,7 +323,7 @@ function actions(item, getCount) {
     return container;
 }
 window.GmSendEquipment = {
-    actions, open: openEquipment, typeLabel, groups, showCopyLink,
+    actions, open: openEquipment, typeLabel, groups,
     get jobs() { return jobNames; },
     rarities,
     rarityLabel: value => value == null ? "—" : rarities[value] || String(value)
@@ -350,29 +348,44 @@ document.addEventListener("dnf100:character-selected", () => {
 });
 $("#mail-form").onsubmit = async event => {
     event.preventDefault();
-    if (busy || !onlineMailReady || $("#equipment-send").disabled || equipmentRefusal()) return;
+    if (busy || $("#equipment-send").disabled || equipmentRefusal()) return;
     const count = Number($("#equipment-count").value);
     if (!Number.isInteger(count) || count < 1 || count > maxCount()) return;
     const direct = isDirect(), card = item.skin;
-    if (direct && (!onlineAdminReady || selected.accountOnline)) return;
+    if (direct ? !onlineAdminReady || method() === "talisman" && selected.accountOnline : !onlineMailReady) return;
     const recipient = {id:selected.id, name:selected.name};
     const name = item.name + (card ? "外观卡" : "");
-    const route = direct ? method() : card ? "skin-card" : "equipment-mail";
-    const payload = direct ? {itemIds:byValue() ? [item.id] : Array(count).fill(item.id), value:byValue() ? count : 1} :
-        card ? {ticket:Number(ticketPicker.value), weapon:item.id} : {itemId:item.id, count, equipment:mailEquipment()};
+    const slot = directSlots[method()];
+    const route = inventoryGrant() ? "manage-items" : direct ? method() : "equipment-mail";
+    const payload = inventoryGrant() ? {action:"add", itemId:card ? Number(ticketPicker.value) : item.id, count, destination:0} :
+        direct ? {itemIds:[item.id], value:count, revision:selected.revision} : {itemId:item.id, count, equipment:mailEquipment()};
+    if (card) payload.skinWeapon = item.id;
+    if (method() === "avatar" && detail.abilities.length > 1) payload.avatarAbility = Number(abilityPicker.value);
     const key = JSON.stringify([route,recipient.id,payload]);
-    if (!requests.has(key)) requests.set(key,crypto.randomUUID());
-    if (direct) payload.revision = selected.revision;
-    payload.requestId = requests.get(key);
     failure = "";
     busy = true;
     lock();
     try {
-        const response = await api("characters/" + recipient.id + "/" + route, payload);
+        const base = "characters/" + recipient.id + "/";
+        if (!requests.has(key)) {
+            if (route === "manage-items") {
+                const [wallet] = await api(base + "inventory");
+                if (wallet.refusal) throw Error(wallet.refusal);
+                payload.revision = wallet.revision;
+                payload.accountRevision = wallet.accountRevision;
+            }
+            // 超时后重试同一请求，要连同首次读取的存档版本一起重用。
+            requests.set(key, {...payload, requestId:crypto.randomUUID()});
+        }
+        const response = await api(base + route, requests.get(key));
         requests.delete(key);
         closeEquipment(true);
         if (direct) {
-            message(response.message || "已放入角色栏位。");
+            // 物品管理接口的通用回执没有说明去向；保留重放、回读或游戏内刷新提示。
+            const note = (response.message || "").replace(`已添加 ${count} 件物品。`, "").trim();
+            const receipt = `${name} ×${count} 已自动放入「${recipient.name}」的${slot}，无需到邮箱领取。`;
+            message(receipt + note, response.readBack === false || note.includes("未确认") ? "warning" : "success",
+                response.replay ? "已自动入包，未重复发放" : "已自动入包");
             await refresh();
         } else await afterMailDelivery(recipient,name,count,response);
     } catch (error) {

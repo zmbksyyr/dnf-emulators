@@ -21,6 +21,12 @@ public static class LocalSpecialAssetsPackets
     private static Encoding Encoding54936(){Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);return Encoding.GetEncoding(54936,EncoderFallback.ExceptionFallback,DecoderFallback.ExceptionFallback);}
     // 原生 codec 下物品核心行是 153 字节（ItemCore），这里统一补宽，0/14 的时装/宠物/神器行也要补。
     public static byte[] Core(LocalSpecialItemView item)=>ItemCore.Widen(Core119(item));
+    internal static int CreatureLifetime(LocalCreatureView pet,bool native)
+    {
+        if(pet.RemainingSeconds< -1)throw new ProtocolException("Invalid creature remaining lifetime");
+        // 3060 145343 #1514/#1521/#1625: 原生永久为 0，旧版 119 字节行永久为 -1。
+        return native&&pet.RemainingSeconds==-1?0:pet.RemainingSeconds;
+    }
     private static byte[] Core119(LocalSpecialItemView item)
     {
         if(item.TemplateId is 0 or uint.MaxValue || item.Core153.Length!=153 || item.Pet is null && item.QualitySeed is 0 or >=999999999)
@@ -32,11 +38,7 @@ public static class LocalSpecialAssetsPackets
         else BinaryPrimitives.WriteUInt32LittleEndian(raw.AsSpan(6),item.Pet?.NativeSerial??item.QualitySeed);
         if(item.Pet is not null)
         {if(item.Pet.NativeSerial==0 || item.Pet.TemplateId!=item.TemplateId)throw new ProtocolException("Pet core and serial detail disagree");
-            if(item.Pet.RemainingSeconds< -1)throw new ProtocolException("Invalid creature remaining lifetime");
-            // 3060 145343 #1514/#1521/#1625: permanent creatures have zero here in 153-byte
-            // native rows. The legacy 119-byte reader expects -1. Never rewrite the stored core.
-            int seconds=item.Pet.RemainingSeconds;
-            BinaryPrimitives.WriteInt32LittleEndian(raw.AsSpan(0x16),seconds==-1&&ItemCore.Width==ItemCore.Native?0:seconds);
+            BinaryPrimitives.WriteInt32LittleEndian(raw.AsSpan(0x16),CreatureLifetime(item.Pet,ItemCore.Width==ItemCore.Native));
             return raw;}
         raw[10]=item.Reinforcement;BinaryPrimitives.WriteUInt16LittleEndian(raw.AsSpan(11),item.Durability);raw[13]=item.Binding;
         raw[19]=item.AmplificationType;BinaryPrimitives.WriteUInt16LittleEndian(raw.AsSpan(20),item.AmplificationValue);raw[0x57]=item.Forge;return raw;

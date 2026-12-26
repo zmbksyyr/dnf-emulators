@@ -24,6 +24,8 @@ public sealed partial class LocalGuildService
         if(r.Action==P.GroupList)
         {
             await Ack(context,packet,P.SmallGroupResult(r.Action),token);
+            // 小组页按本人的公会、权限表与职级决定是否允许创建，先于列表刷新。
+            await SendIdentityAsync(ToContext(context),StatePackets(self.Id,guild,await OnlineMapAsync(token)),token);
             foreach(var (opcode,body) in GroupLists(guild))await Notice(context,opcode,body,token);
             return $"small groups guild={guild.Id} rows={guild.SmallGroups.Count}";
         }

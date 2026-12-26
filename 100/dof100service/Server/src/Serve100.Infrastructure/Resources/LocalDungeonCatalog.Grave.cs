@@ -11,11 +11,10 @@ public sealed partial class LocalDungeonCatalog
 {
     /// <summary>亡者峡谷冥灵之塔(100002473)。100cn 的 etc/dungeonetc/towerofgravedungeoninfo.etc
     /// 给出 100 层共用的 12 房塔图(0,11 入口 + 0..10 十层循环 + 0,0 起点)与每层轮换的怪物/品质。
-    /// 每层地图模板里只有一行占位怪(代码 1)，真实怪物由参数表按层替换；本服按“一局一层”
-    /// 绑定 100 个定义，均使用同一个 dungeon id，层号写入 GraveFloor。</summary>
+    /// 每层模板仅有占位怪(代码 1)。绑定 100 个阶段，进房时从资源池确定实际怪物。</summary>
     internal static ImmutableArray<LocalDungeonDefinition> BuildGrave(string world,string parameters,
         Func<uint,string> readDungeon,Func<uint,string> readMap,IReadOnlyDictionary<long,string> mapIndex,
-        Func<uint,bool> knownMonster,Func<uint,bool> knownAic)
+        Func<uint,bool> knownMonster,Func<uint,bool> knownAic,LocalGraveRewardTable? rewards=null)
     {
         var selector=ParseSkySelector(world);
         if(selector.Count(row=>row.Dungeon==LocalGraveRules.Dungeon&&row.Quest==-1&&!row.InProgress)!=1)
@@ -126,7 +125,7 @@ public sealed partial class LocalDungeonCatalog
         var result=ImmutableArray.CreateBuilder<LocalDungeonDefinition>(LocalGraveRules.MaxStage);
         for(int floor=1;floor<=LocalGraveRules.MaxStage;floor++)
         {
-            byte y=checked((byte)(10-(floor-1)%10));
+            byte y=floor==LocalGraveRules.MaxStage?(byte)0:checked((byte)(10-(floor-1)%10));
             uint monster=checked((uint)monsters[(floor-1)%monsters.Length]);
             byte rank=ranks[(floor-1)%ranks.Length];
             var rooms=template.Rooms.Select(room=>room.Y==11?room
@@ -136,15 +135,15 @@ public sealed partial class LocalDungeonCatalog
                 $"{template.ResourceHash}|grave|{floor}|{monster}|{rank}"))).ToLowerInvariant();
             var bound=template with {Rooms=rooms,Start=start,BossX=start.X,BossY=start.Y,GraveFloor=floor,ResourceHash=hash,
                 EntryFatigueCost=0,RoomFatigueCost=0,DisableDrops=true,DisableExperience=true,DisableClearReward=true,
-                UsesOrdinaryRewards=false,UsesOrdinaryMonsterDrops=false,SelectableDifficulties=[]};
+                UsesOrdinaryRewards=false,UsesOrdinaryMonsterDrops=false,SelectableDifficulties=[],GraveRewards=rewards};
             LocalMainlineDungeonCatalog.RequireReachable(bound);
             result.Add(bound);
         }
         return result.MoveToImmutable();
     }
     internal static LocalDungeonCatalog ParseGraveResources(string world,string parameters,Func<uint,string> readDungeon,
-        Func<uint,string> readMap,IReadOnlyDictionary<long,string> mapIndex,Func<uint,bool> knownMonster,Func<uint,bool> knownAic)
+        Func<uint,string> readMap,IReadOnlyDictionary<long,string> mapIndex,Func<uint,bool> knownMonster,Func<uint,bool> knownAic,LocalGraveRewardTable? rewards=null)
         =>new(null!)
         {_snapshot=new(ImmutableDictionary<uint,ImmutableArray<LocalDungeonDefinition>>.Empty,ImmutableDictionary<ushort,SkyBranch>.Empty)
-            {Grave=BuildGrave(world,parameters,readDungeon,readMap,mapIndex,knownMonster,knownAic)}};
+            {Grave=BuildGrave(world,parameters,readDungeon,readMap,mapIndex,knownMonster,knownAic,rewards)}};
 }

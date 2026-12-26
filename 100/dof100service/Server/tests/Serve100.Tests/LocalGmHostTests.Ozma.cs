@@ -204,6 +204,30 @@ internal static partial class LocalGmHostTests
         Check.Equal("AdmissionUnavailable",(await Command(new(LocalRaidAction.Start,0,76))).Status);
         Check.Equal(1u,LocalItemRules.All(f.Assets).Single().Count);
         long now=TimeProvider.System.GetTimestamp();
+        raid=raid with {Timer=new(now,1,0)};
+        var nav=new LocalDungeonExecutor(f.Store,LocalTownResourceTests.ConnectionRoutes(),catalog,new FoundationExecutor(),f.Store);
+        var crossroads=catalog.OzmaNormalDungeon(100000602)!;
+        foreach(var (exit,target) in new (uint,uint)[]{(100002250,100000604),(100002237,100000606)})
+        foreach(bool direct in new[]{true,false})
+        {
+            var room=crossroads.Rooms.Single(r=>r.MapId==exit);
+            var atDoor=new LocalDungeonState(f.Account.OwnerGuid,f.Account.Epoch,f.Account.Selected!.Id,LocalDungeonPhase.Ready,
+                LocalOzmaGuide.Gate,[crossroads.Id],crossroads){RunId=Guid.NewGuid(),Room=room,
+                InitializedRooms=[(room.X,room.Y)],ClearedRooms=[(room.X,room.Y)]};
+            if(!direct)
+            {
+                var select=await nav.ExecuteAsync(new LocalDungeonSelectCommand(target),Context(atDoor),default);
+                Check.True(select.Outcome is LocalDungeonOutcome {Result:LocalDungeonStatus.SelectorOpened});
+                atDoor=((LocalDungeonOutcome)select.Outcome!).Run;
+            }
+            var move=await nav.ExecuteAsync(new LocalDungeonEnterCommand(target,true,0){Difficulty=2},Context(atDoor),default);
+            using var admission=move.Prepared;
+            Check.True(admission is not null,(move.Outcome as LocalDungeonOutcome)?.Reason??"Missing Ozma portal admission");
+            var accepted=(LocalDungeonOutcome)admission!.Success.Outcome!;
+            Check.Equal(direct,accepted.PrepareSelector);
+            Check.Equal(target,accepted.Run.Definition!.Id);
+            Check.Equal((byte)4,accepted.Run.Definition.Difficulty);
+        }
         raid=raid with {Timer=new(now,1,0),Guide=raid.Guide with {Cleared=[100000594,100000596,100000604,100000603,100000599,100000601]}};
         var throne=catalog.OzmaNormalDungeon(100000610)!;
         var run=new LocalDungeonState(f.Account.OwnerGuid,f.Account.Epoch,f.Account.Selected!.Id,LocalDungeonPhase.Ready,
@@ -216,7 +240,6 @@ internal static partial class LocalGmHostTests
             var dead=(LocalRevivalOutcome)prepared.Success.Outcome!;
             f.Account=dead.Account;f.Assets=dead.Assets!;run=dead.Run;
         }
-        var nav=new LocalDungeonExecutor(f.Store,LocalTownResourceTests.ConnectionRoutes(),catalog,new FoundationExecutor(),f.Store);
         var active=await nav.ExecuteAsync(new LocalDungeonSelectCommand(100000609),Context(run),default);
         Check.True(active.Outcome is LocalDungeonOutcome {Result:LocalDungeonStatus.SelectorOpened,Run.Death:not null});
         var enter=await nav.ExecuteAsync(new LocalDungeonEnterCommand(100000609,true,0),Context(((LocalDungeonOutcome)active.Outcome!).Run),default);

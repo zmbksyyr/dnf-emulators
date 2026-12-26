@@ -32,6 +32,8 @@ public enum LocalFateExchangeQueryStatus { Projected,Rejected,LeaseLost,Persiste
 public sealed record LocalFateExchangeQueryOutcome(LocalFateExchangeQueryStatus Result,LocalAccountSnapshot Account,
     ImmutableArray<LocalFateExchangeCount> Counts,string? Reason=null) : IModuleOutcome
 {
+    // C707 只读，供商店用同一份已校验快照刷新共用材料；不发布为会话状态。
+    public LocalAssetsSnapshot? Assets {get;init;}
     public ushort Error {get;init;}
     public string Status=>Result.ToString();
     public ImmutableArray<IModuleState> StateChanges=>[];

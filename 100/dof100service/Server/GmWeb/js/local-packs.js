@@ -99,6 +99,10 @@ function run(){
 async function handle(action,args){
     switch(action){
         case "connect":return connect(args);
+        case "reindex":
+            await connect({handle:source.handle,files:[...source.files.values()]});
+            await cache.clear();
+            return "本机贴图索引已更新。";
         case "read":return new Promise((resolve,reject)=>{queue.push({folder:source,args,resolve,reject});run();});
         case "setLimit":return cache.setLimit(args);
         case "clear":return cache.clear();

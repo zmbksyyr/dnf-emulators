@@ -15,8 +15,7 @@ internal static partial class LocalDungeonSettlementTests
         public int? DungeonGate(ushort t,ushort a)=>LocalValleyTowerRules.Gate;
     }
 
-    // 通用副本流程的最小入口回归:选择→C1/16→加载→清第一间→移动→清Boss房。
-    // 不使用任何亡者峡谷专属协议或状态字段,只验证目录许可已把7601交给现有流程。
+    // 实际 PVF 入场、加载、清房、最后一只领主结算、重读贮藏箱。
     internal static async Task ValleyTowerEntryFlow()
     {
         var catalog=ValleyTowerTests.ActualCatalog();
@@ -30,25 +29,23 @@ internal static partial class LocalDungeonSettlementTests
         async Task<LocalDungeonOutcome> Exec(SessionCommand command)
             =>(LocalDungeonOutcome)f.Apply(await executor.ExecuteAsync(command,f.Context,default)).Outcome!;
 
-        // 祭坛只有在目录中可见,选择/进入都不得获得许可或产生运行状态。
-        Check.Equal(LocalDungeonStatus.Rejected,(await Exec(new LocalDungeonSelectCommand(11006))).Result);
-        Check.Equal(LocalDungeonStatus.Rejected,(await Exec(new LocalDungeonSelectCommand(11007))).Result);
-        Check.Equal(LocalDungeonPhase.Idle,f.Run.Phase);
         Check.Equal(LocalDungeonStatus.SelectorOpened,(await Exec(new LocalDungeonSelectCommand(0))).Result);
         Check.Equal(LocalDungeonPhase.Selecting,f.Run.Phase);
         Check.Equal(100,f.Run.Gate);
-        Check.True(f.Run.Permissions.SequenceEqual(new uint[]{7601}));
-        Check.Equal(LocalDungeonStatus.Rejected,(await Exec(new LocalDungeonSelectCommand(11006))).Result);
-        Check.Equal(LocalDungeonStatus.Rejected,(await Exec(new LocalDungeonEnterCommand(11007,true,0))).Result);
-        Check.Equal(LocalDungeonPhase.Selecting,f.Run.Phase);
+        Check.True(f.Run.Permissions.SequenceEqual(new uint[]{7601,11006,11007}));
+        Check.Equal(LocalDungeonStatus.SelectorAcknowledged,(await Exec(new LocalDungeonSelectCommand(11006))).Result);
+        Check.Equal(LocalDungeonStatus.SelectorAcknowledged,(await Exec(new LocalDungeonSelectCommand(11007))).Result);
         Check.Equal(LocalDungeonStatus.SelectorAcknowledged,(await Exec(new LocalDungeonSelectCommand(7601))).Result);
 
-        long revision=f.Account.Selected!.Revision;ushort fatigue=f.Account.Selected.Gameplay.Progression.Fatigue;
+        ushort fatigue=f.Account.Selected!.Gameplay.Progression.Fatigue;
         var enter=new LocalDungeonEnterCommand(7601,true,0);
         var started=await Exec(enter);
         Check.Equal(LocalDungeonStatus.EntryStarted,started.Result);
-        Check.Equal(7601U,f.Run.Definition!.Id);
-        Check.Equal(2,f.Run.Definition.Rooms.Length);
+        Check.Equal(7601U,f.Run.RequestedDungeon);
+        var admission=f.Run.DazzlementEntry!;
+        Check.Equal(admission.Dungeon,f.Run.Definition!.Id);
+        Check.True(f.Run.Definition.Rooms.Length is 1 or 2);
+        long revision=f.Account.Selected.Revision;
         Check.Equal((byte)100,f.Run.RewardLevel);
         Check.Equal(LocalDungeonPhase.Loading,f.Run.Phase);
         Check.Equal(fatigue,f.Account.Selected.Gameplay.Progression.Fatigue);
@@ -61,16 +58,34 @@ internal static partial class LocalDungeonSettlementTests
         await Exec(new LocalDungeonLoadedCommand());
         Check.Equal(LocalDungeonPhase.Ready,f.Run.Phase);
 
-        ushort first=LocalDungeonNavigation.ActorBase(f.Run);
-        for(int i=0;i<f.Run.Room!.Monsters.Length;i++)await Kill(f,(ushort)(first+i));
-        Check.True(f.Run.ClearedRooms.Contains((f.Run.Room.X,f.Run.Room.Y)));
-        Check.Equal(LocalDungeonStatus.RoomStarted,(await Exec(new LocalDungeonMoveCommand(1,0))).Result);
-        await Exec(new LocalDungeonLoadedCommand());
-        Check.Equal(LocalDungeonPhase.Ready,f.Run.Phase);
-        Check.Equal(450002U,f.Run.Room.MapId);
-        Check.True(f.Run.Room.Monsters.Any(monster=>monster.Type==3));
-        first=LocalDungeonNavigation.ActorBase(f.Run);
-        for(int i=0;i<f.Run.Room!.Monsters.Length;i++)await Kill(f,(ushort)(first+i));
+        if(f.Run.Definition.Rooms.Length==2)
+        {
+            var firstRoom=f.Run.Room!;
+            ushort first=LocalDungeonNavigation.ActorBase(f.Run);
+            for(int i=0;i<firstRoom.Monsters.Length;i++)await Kill(f,(ushort)(first+i));
+            Check.True(f.Run.ClearedRooms.Contains((firstRoom.X,firstRoom.Y)));
+            Check.Equal(LocalDungeonStatus.RoomStarted,(await Exec(new LocalDungeonMoveCommand(1,0))).Result);
+            await Exec(new LocalDungeonLoadedCommand());
+            Check.Equal(LocalDungeonPhase.Ready,f.Run.Phase);
+        }
+        ushort bossBase=LocalDungeonNavigation.ActorBase(f.Run);
+        var bosses=f.Run.Room!.Monsters.Select((m,i)=>(m,i)).Where(x=>x.m.Type==3).ToArray();
+        foreach(var (_,i) in bosses)
+        {
+            Check.True(!f.Run.DungeonCleared);
+            await Kill(f,(ushort)(bossBase+i));
+        }
         Check.True(f.Run.DungeonCleared);
+        var history=await f.Store.ReadAbaddonHistoryAsync(f.Account,default);
+        var board=LocalDazzlement.Board(history,f.Account.Selected!.Id,admission.Day);
+        Check.True(board.ClearedToday&&board.CurrentDepth==1&&board.Box.Fixed==admission.Fixed);
+        Check.True(board.Box.Items.SequenceEqual(admission.Prizes));
+        var result=await Execute(f,Play());
+        Check.True(result.Result==LocalDungeonSettlementStatus.NoResult&&result.Apply);
+        Check.Equal((ushort)(bossBase+bosses[^1].i),result.Settlement!.BossActor);
+        Check.True(!(await Execute(f,Play())).Apply);
+        Check.Equal(LocalDungeonSettlementStatus.Rejected,(await Execute(f,new LocalDungeonSettlementExitCommand(1,0,[1,0,1]))).Result);
+        var exit=await Execute(f,new LocalDungeonSettlementExitCommand(1,3,[1,3,1]));
+        Check.Equal(LocalDungeonSettlementStatus.Exited,exit.Result);
     }
 }

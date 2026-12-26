@@ -1,6 +1,8 @@
+using System.Buffers.Binary;
 using System.Collections.Immutable;
 using System.Text.Json;
 using Serve100.Game;
+using Serve100.Host;
 using Serve100.Infrastructure.Resources;
 using Serve100.Protocol;
 
@@ -75,5 +77,44 @@ internal static partial class MainlineDungeonResourceTests
                 FreeGold=free.Gold,FreePolicy=free.Policy,PaidCost=paidPlan.Cost,PaidUnavailable=paidPlan.UnavailableReason,ClientUI="NOT_OBSERVED"});
         }
         File.WriteAllText(Path.Combine(Program.Work,"ghent-palace-resources.json"),JsonSerializer.Serialize(evidence,new JsonSerializerOptions{WriteIndented=true}));
+    }
+
+    private static async Task GhentEntry(PvfResourceProvider resources,LocalQuestCatalog quests,LocalDungeonCatalog catalog,LocalCharacter actor)
+    {
+        await using var f=await ActivityFixture.New("ghent-6372",(store,inner,_)=>
+            new LocalDungeonExecutor(store,new LocalTownRoutes(resources),catalog,inner,store,quests,true));
+        var selected=f.Account.Selected!;
+        var profile=selected with {Level=actor.Level,Gameplay=selected.Gameplay with {Quests=actor.Gameplay.Quests}};
+        LocalAccountSnapshot account;
+        using(var save=await f.Store.PrepareGameplayChangeAsync(f.Account,f.Assets,profile,f.Assets,default))
+        {save.Commit();account=save.ProposedAccount;}
+        var atGate=account.Selected! with {Town=6,Area=1,X=313,Y=251,Revision=account.Selected!.Revision+1};
+        using(var save=await f.Store.PrepareSaveAsync(account,account with {Selected=atGate,Characters=[atGate]},false,default))
+        {save.Commit();account=save.Proposed;}
+        await f.Reseed(account);
+        Check.True(f.Account.Selected!.Gameplay.Quests.Active.ContainsKey(6372));
+        Check.True(f.Account.Selected.Gameplay.Quests.Cleared.ContainsKey(6371));
+
+        using var module=new LocalEntryModule(f.Store,[1],()=>0);
+        var routes=module.Routes().Where(r=>r.Key.Opcode is 15 or 16).ToDictionary(r=>r.Key.Opcode,r=>r.Value);
+        ushort sequence=0;
+        async Task Send(ushort opcode,string body)
+        {
+            f.Frames.Clear();
+            await routes[opcode].HandleAsync(new(TransportKind.Game,PacketDirection.ClientToServer,1,opcode,
+                ++sequence,false,Convert.FromHexString(body),[]),f.Context,default);
+            Check.Equal((byte)1,f.Frames.Single(p=>p.Class==1&&p.Opcode==opcode).Body[0]);
+        }
+        // 实测顺序：先打开选图，再确认 5107，最后携带任务 6372 入场。
+        await Send(15,"00000000");
+        Check.True(f.Session.Snapshot.Get<LocalDungeonState>()!.Permissions.Contains(5107U));
+        await Send(15,"F3130000");
+        Check.True(!f.Frames.Any(p=>p.Class==0&&p.Opcode==27));
+        await Send(16,"F31300000000000000FFFF0000000000E418000000");
+        var run=f.Session.Snapshot.Get<LocalDungeonState>()!;
+        Check.True(run is {Gate:12,Phase:LocalDungeonPhase.Loading,Definition:{Id:5107,MazeIndex:1}});
+        Check.Equal((byte)1,f.Frames.Single(p=>p.Class==0&&p.Opcode==28).Body[7]);
+        var start=f.Frames.Single(p=>p.Class==0&&p.Opcode==29).Body;
+        Check.Equal(run.Definition!.Start.MapId,BinaryPrimitives.ReadUInt32LittleEndian(start.AsSpan(14)));
     }
 }

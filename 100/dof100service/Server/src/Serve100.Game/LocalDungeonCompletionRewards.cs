@@ -12,7 +12,11 @@ public sealed record LocalDungeonCompletionItemReward(LocalItemTemplate Template
     LocalItemAttributes Attributes,ImmutableArray<byte> Raw119,ImmutableArray<byte> Detail);
 
 public sealed record LocalDungeonCompletionRewardPlan(string Policy,string ResourceHash,uint DungeonId,
-    byte Maze,byte Tier,uint Total,ImmutableArray<LocalDungeonCompletionItemReward> Items);
+    byte Maze,byte Tier,uint Total,ImmutableArray<LocalDungeonCompletionItemReward> Items)
+{
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
+    public long SongWeek {get;init;}
+}
 
 public interface ILocalDungeonCompletionRewardCatalog
 {
@@ -41,10 +45,11 @@ public static class LocalDungeonCompletionRewardRules
 
     public static void Validate(LocalDungeonCompletionRewardPlan plan)
     {
-        if(plan is null||plan.Policy!=Policy||plan.ResourceHash is not {Length:64}
+        if(plan is null||plan.ResourceHash is not {Length:64}
             ||plan.ResourceHash.Any(c=>!Uri.IsHexDigit(c))||plan.DungeonId==0
             ||plan.Tier>4||plan.Total==0
             ||plan.Items.IsDefault||plan.Items.IsEmpty||plan.Items.Length>1024
+            ||(plan.DungeonId==LocalNormalFiend.Dungeon?!LocalNormalFiend.Valid(plan):plan.Policy!=Policy||plan.SongWeek!=0)
             ||plan.Items.Aggregate(0UL,(sum,item)=>checked(sum+item.Count))!=(ulong)plan.Total)
             throw new InvalidDataException("Completion reward lacks its PVF source qualification");
         foreach(var item in plan.Items)

@@ -276,7 +276,11 @@ public static class LocalDungeonCombatModule
                     // projects this transition; a death replay cannot reopen it.
                     if(outcome.DungeonClearCommitted&&LocalRubyCurse.Supported(outcome.Run.Definition!.Id))
                         bodies.AddRange(LocalRubyProjection.Packets(outcome.Assets!,outcome.Run));
+                    if(outcome.DungeonClearCommitted&&outcome.Run.GraveVisit?.Prize is {} prize)
+                        bodies.Add((2053,LocalGraveModule.Stage(character.Name,prize)));
                     if(outcome.DungeonClearCommitted&&(LocalWisdomRules.Supported(outcome.Run.Definition?.Id)
+                        ||outcome.Run.DazzlementEntry is not null||outcome.Run.Altar is not null
+                        ||LocalDarkDimension.Courtyard(outcome.Run.Definition?.Id??0)
                         ||LocalRubyCurse.Supported(outcome.Run.Definition?.Id??0)||outcome.Run.Gate==LocalSirocoChallenge.Gate))
                         bodies.Add((31,LocalDungeonSettlementPackets.Entry()));
                 }
@@ -291,6 +295,11 @@ public static class LocalDungeonCombatModule
                 // Build every body before writing; replay never recalculates EXP.
                 var frames=bodies.Select(p=>PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,p.Opcode,sequence,p.Body,compressed:p.Opcode==356)).ToArray();
                 foreach(var frame in frames)await context.SendAsync(frame,token);
+                if(outcome.DungeonClearCommitted&&outcome.DarkBoard is {} dark)
+                {
+                    await LocalSemiRaidLobbyModule.SendDarkBoard(context,sequence,dark,token);
+                    if(outcome.DarkMailId!=0)await LocalCommerceModule.ProjectMailAlarmAsync(context,sequence,outcome.Account,token);
+                }
                 if(outcome.Result==LocalDungeonCombatStatus.Accepted&&outcome.AbaddonMailId!=0)
                     await LocalAbaddonModule.ProjectMailAsync(outcome.Account,outcome.AbaddonMailId,context,sequence,token);
                 if(outcome.Result==LocalDungeonCombatStatus.Accepted&&outcome.OzmaMailId!=0
@@ -370,7 +379,7 @@ public static class LocalDungeonCombatModule
                 // 只认这一个精确形状：电影销毁来源 + 阻塞怪全是 dummy + Boss 坐标 + 无待确认。
                 // 智慧剧情(12176)的剧情层终点同理：成品服在该终点死亡后直接发 N31。
                 if(outcome.Result==LocalDungeonCombatStatus.Accepted&&outcome.Run.DungeonCleared
-                    &&(LocalWisdomStory.FinishedBy(outcome.Run,outcome.Actor)
+                    &&(outcome.Run.Definition?.GriefFloor>0||LocalWisdomStory.FinishedBy(outcome.Run,outcome.Actor)
                         ||!outcome.Run.InCinematicLayer&&outcome.ProvenanceVersion==LocalDungeonCinematicDestroy.Version
                         &&(outcome.Run.Room??outcome.Run.Definition?.Start) is {} movieRoom
                         &&movieRoom.Monsters.Length>0&&movieRoom.Monsters.Any(m=>m.BlocksRoom)
@@ -380,13 +389,19 @@ public static class LocalDungeonCombatModule
                     &&outcome.Account.Selected is {} movieCharacter
                     &&context.Session.Snapshot.Get<LocalDungeonPendingConfirmationState>()?.Current(outcome.Account,outcome.Run)!=true)
                 {
-                    var movieBody=new byte[39];
-                    System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(movieBody,movieCharacter.Id);
-                    System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(movieBody.AsSpan(2),outcome.Actor);
+                    // 悲叹97层有12个普通 APC，最后一击不一定是领主。C117 指向已死领主，
+                    // C46 的清层证明仍指向最后一个阻塞怪的死亡。
+                    ushort target=outcome.Actor;
+                    if(outcome.Run.Definition is {GriefFloor:>0} grief)
+                    {
+                        int first=LocalDungeonNavigation.ActorBase(outcome.Run);
+                        target=checked((ushort)(first+Enumerable.Range(0,grief.Start.Monsters.Length)
+                            .First(i=>grief.Start.Monsters[i].Type==3&&outcome.Run.DeadActors.Contains(checked((ushort)(first+i))))));
+                    }
                     try
                     {
-                        var entry=await context.Session.SubmitAsync(new LocalDungeonBossConfirmationCommand(outcome.Actor,
-                            movieCharacter.Id,System.Collections.Immutable.ImmutableArray.Create(movieBody)),token);
+                        var entry=await context.Session.SubmitAsync(new LocalDungeonBossConfirmationCommand(target,
+                            movieCharacter.Id,LocalWeiyangStory.Confirmation(movieCharacter.Id,target)),token);
                         var scripted=entry.Outcome as LocalDungeonSettlementOutcome
                             ??throw new ProtocolException("Unexpected scripted settlement owner result");
                         await context.RecordResultAsync("LocalDungeonScriptedSettlement"+scripted.Result,

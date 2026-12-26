@@ -41,6 +41,7 @@ public sealed record LocalEvildomWarState(Guid Owner,long Epoch,ushort Character
     public long StartedAtUnixMilliseconds {get;init;}
     public Guid ActiveRun {get;init;}
     public uint ActiveDungeon {get;init;}
+    public uint SelectedDungeon {get;init;}
     public uint ClearMilliseconds {get;init;}
     public LocalEvildomWarCounts Counts {get;init;}=new(1,1);
     public int SwordRate {get;init;}=15;
@@ -58,8 +59,17 @@ public sealed record LocalEvildomWarState(Guid Owner,long Epoch,ushort Character
         double left=LocalEvildomWarRules.LimitSeconds-(now.ToUnixTimeMilliseconds()-start)/1000.0;
         return (int)Math.Clamp(Math.Ceiling(left),0,LocalEvildomWarRules.LimitSeconds);
     }
+    // PVF [dungeon list] 只有王座及四个固定入口，实验室在独立的 [hidden dungeon] 表。
+    // 开局抽到实验室时仍保留原入口；节点、通关与重连按冻结的实际副本计一次。
+    public uint Entrance(int slot)=>Nodes[0].Dungeon+(uint)slot;
+    public uint Destination(uint requested)
+    {
+        if(Nodes.IsDefaultOrEmpty)return requested;
+        uint slot=unchecked(requested-Nodes[0].Dungeon);
+        return slot<Nodes.Length?Nodes[(int)slot].Dungeon:requested;
+    }
     public bool Selectable(uint dungeon)=>Phase==LocalEvildomWarPhase.Running&&ActiveRun==Guid.Empty
-        &&Nodes.SingleOrDefault(n=>n.Dungeon==dungeon) is {Cleared:false} node&&(node.Kind!=4||FinalOpen);
+        &&Nodes.SingleOrDefault(n=>n.Dungeon==Destination(dungeon)) is {Cleared:false} node&&(node.Kind!=4||FinalOpen);
 }
 
 public sealed record LocalEvildomWarCreateCommand(ushort Mode,byte Capacity) : SessionCommand;
@@ -228,13 +238,13 @@ public sealed class LocalEvildomWarExecutor(LocalEvildomWarRules? rules,ICommand
             case LocalEvildomWarSelectCommand select:
                 if(!current)return Reject("NoParty");
                 if(dungeon.Phase!=LocalDungeonPhase.Idle||!state!.Selectable(select.Dungeon))return Reject("Node");
-                return Done("Selected",state);
+                return Done("Selected",state with {SelectedDungeon=state.Destination(select.Dungeon)});
             case LocalEvildomWarEnterCommand enter:
             {
                 if(!current)return Reject("NoParty");
                 if(dungeon.Phase!=LocalDungeonPhase.Idle||!state!.Selectable(enter.Dungeon))return Reject("Node");
                 if(character.Gameplay.Progression.Hp==0)return Reject("Dead");
-                return Enter(state,enter.Dungeon,null);
+                return Enter(state,state.Destination(enter.Dungeon),null);
             }
             case LocalEvildomWarClearedCommand:
             {
@@ -307,8 +317,9 @@ public sealed class LocalEvildomWarExecutor(LocalEvildomWarRules? rules,ICommand
                 Visited=ImmutableHashSet.Create((definition.Start.X,definition.Start.Y))
             };
             if(party is not null)run=party.Share(run);
-            var entry=new LocalDungeonOutcome(LocalDungeonStatus.EntryStarted,account,run,true){ActorSpace=party is null?actors.Next:null};
-            return Done("Entered",before with {ActiveRun=run.RunId,ActiveDungeon=definition.Id},entry);
+            var entry=new LocalDungeonOutcome(LocalDungeonStatus.EntryStarted,account,run,true)
+                {ActorSpace=party is null?actors.Next:null,PrepareSelector=party is null&&before.SelectedDungeon!=target};
+            return Done("Entered",before with {ActiveRun=run.RunId,ActiveDungeon=definition.Id,SelectedDungeon=0},entry);
         }
     }
 

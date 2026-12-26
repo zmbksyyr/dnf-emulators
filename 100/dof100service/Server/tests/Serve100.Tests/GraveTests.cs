@@ -1,4 +1,5 @@
 using Serve100.Game;
+using System.Collections.Immutable;
 using Serve100.Infrastructure.Resources;
 using System.Text;
 
@@ -48,14 +49,18 @@ internal static class GraveTests
     internal static IReadOnlyDictionary<long,string> MapIndex=>Enumerable.Range(0,12).ToDictionary(y=>(long)MapId(y),
         y=>$"Map/Tower_Of_Grave/{MapId(y)}.map");
     internal static readonly Lazy<LocalDungeonCatalog> Prepared=new(()=>LocalDungeonCatalog.ParseGraveResources(World,Parameters,
-        _=>Dungeon(),Map,MapIndex,id=>id is >=100 and <300,id=>id==470));
+        _=>Dungeon(),Map,MapIndex,id=>id is >=100 and <300,id=>id==470,
+        new(new(LocalGraveRules.Coins,LocalItemKind.Stackable,121,176,ushort.MaxValue,9999,0,1,ushort.MaxValue,new string('A',64)),
+            1500,[..Enumerable.Repeat(ImmutableArray.Create(3),100)],ImmutableDictionary<int,int>.Empty.Add(10,9),
+            200,0,1,25,0,[],[100])));
     internal static LocalDungeonCatalog Catalog()=>Prepared.Value;
     internal static uint MonsterFor(int floor)=>100U+(uint)((floor-1)%20);
     internal static byte RankFor(int floor)=>RankTypes[(floor-1)%10];
     internal static IEnumerable<(string,Func<Task>)> Cases()
     {
         yield return("Grave independent floor catalog admission weekly roster clear and round trip",Resources);
-        yield return("Grave tower entry clear receipt return next floor revival and settlement",LocalDungeonSettlementTests.GraveLifecycle);
+        yield return("Grave tower continuous stages, receipts and death",LocalDungeonSettlementTests.GraveLifecycle);
+        yield return("Grave tower weekly cap, rank mail and recovery",LocalDungeonSettlementTests.GraveWeeklyRewards);
     }
     internal static IEnumerable<(string,Func<Task>)> FullCases()
     {yield return("Actual Grave 100 floor maps monsters ranks and disabled drops prepare",Actual);}
@@ -72,7 +77,7 @@ internal static class GraveTests
             Check.Equal((ushort)0,definition.RoomFatigueCost);
             Check.True(definition.DisableDrops&&definition.DisableExperience&&definition.DisableClearReward);
             Check.True(!definition.UsesOrdinaryRewards&&!definition.UsesOrdinaryMonsterDrops);
-            int y=10-(floor-1)%10;
+            int y=floor==100?0:10-(floor-1)%10;
             Check.Equal((byte)0,definition.Start.X);Check.Equal((byte)y,definition.Start.Y);
             Check.Equal((byte)0,definition.BossX);Check.Equal((byte)y,definition.BossY);
             Check.Equal(MapId(y),definition.Start.MapId);Check.Equal(12,definition.Rooms.Length);
@@ -111,7 +116,7 @@ internal static class GraveTests
             Check.Equal(floor,definition.GraveFloor);Check.Equal((uint)100002473,definition.Id);
             Check.Equal((byte)100,definition.MinimumLevel);Check.Equal((byte)135,definition.BasisLevel);
             Check.Equal((byte)2,definition.Difficulty);
-            Check.Equal((byte)0,definition.Start.X);Check.Equal((byte)(10-(floor-1)%10),definition.Start.Y);
+            Check.Equal((byte)0,definition.Start.X);Check.Equal((byte)(floor==100?0:10-(floor-1)%10),definition.Start.Y);
             Check.Equal(definition.Start.Y,definition.BossY);Check.Equal(12,definition.Rooms.Length);
             Check.Equal(1,definition.Start.Monsters.Length);
             Check.Equal((byte)135,definition.Start.Monsters[0].Level);
@@ -124,11 +129,14 @@ internal static class GraveTests
         Check.Equal((uint)100003240,definitions[0].Start.MapId);
         Check.Equal((uint)100003249,definitions[9].Start.MapId);
         Check.Equal((uint)100003240,definitions[10].Start.MapId);
-        Check.Equal((uint)100003249,definitions[99].Start.MapId);
+        Check.Equal((uint)100003254,definitions[99].Start.MapId);
         Check.Equal((uint)109012919,definitions[0].Start.Monsters[0].Code);
         Check.Equal((byte)0,definitions[0].Start.Monsters[0].Type);
         Check.Equal((byte)2,definitions[2].Start.Monsters[0].Type);
         Check.Equal((byte)3,definitions[9].Start.Monsters[0].Type);
+        var rewards=LocalDungeonCatalog.GraveRewards(p,new LocalPvfItemTemplates(p));
+        Check.True(rewards.Stages[0].SequenceEqual(new[]{2,3,4})&&rewards.Ranks[60]==51&&rewards.BonusCoins==25);
+        Check.Equal(40,rewards.Jars.Length);
         var quests=new LocalQuestCatalog(p);quests.Prepare();
         Check.Equal(100,new LocalDungeonCatalog(p,quests,itemTemplates:new LocalPvfItemTemplates(p)).PreparedDefinitions().Count(row=>row.GraveFloor>0));
         return Task.CompletedTask;

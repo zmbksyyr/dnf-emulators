@@ -117,6 +117,8 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
     public byte? MinimumEntryLevel(int gate,uint id,LocalCharacter character)
     {
         var snapshot=Current();
+        if(gate==LocalDarkDimension.Gate&&LocalDarkDimension.Supported(id))return 100;
+        if(gate==LocalEmpireArenaRules.Gate&&LocalEmpireArenaRules.Supported(id))return 90;
         if(gate==LocalOperationHope.Gate&&LocalOperationHope.Supported(id)&&!snapshot.Hope.IsEmpty)
             return LocalOperationHope.MinimumLevel;
         if(gate==185 && snapshot.PassOrdinary.TryGetValue(id,out var pass))
@@ -133,6 +135,8 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
     }
     public ImmutableArray<uint> AvailableForCharacter(int gate,LocalCharacter character)
     {
+        if(gate==LocalDarkDimension.Gate)return LocalDarkDimension.Allowed(character)?LocalDarkDimension.Dungeons:[];
+        if(gate==LocalEmpireArenaRules.Gate)return LocalEmpireArenaRules.Allowed(character)?[320u,336u]:[];
         if(gate==LocalTutorialRules.Gate)return LocalTutorialRules.Match(character,tutorials) is {} opening?[opening.Dungeon.Id]:[];
         var snapshot=Current();
         var ids=Available(gate,character.Level).ToBuilder();
@@ -174,9 +178,15 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
         =>GetForCharacter(gate,id,character,questHint,eligibleQuests,difficulty,seed,challengeStage,doubleEpic,default(LocalWisdomBuff));
     public LocalDungeonDefinition? GetForCharacter(int gate,uint id,LocalCharacter character,uint questHint,ImmutableArray<ushort> eligibleQuests,byte difficulty,uint seed,ushort challengeStage,bool doubleEpic,LocalWisdomBuff buff)
     {
+        if(gate==LocalDarkDimension.Gate)return challengeStage==0&&LocalDarkDimension.Allowed(character)?DarkDungeon(id,difficulty,seed):null;
+        if(gate==LocalEmpireArenaRules.Gate)
+            return challengeStage==0&&LocalEmpireArenaRules.Allowed(character)?EmpireArenaDungeon(id,difficulty,seed):null;
         if(gate==TrainingGate)
             return id==5000&&difficulty==0&&challengeStage==0?Get(gate,id,character.Level):null;
         if(gate==LocalTutorialRules.Gate)return difficulty==0&&challengeStage==0&&LocalTutorialRules.Match(character,tutorials) is {} opening&&opening.Dungeon.Id==id?opening.Dungeon:null;
+        if(LocalAltarRules.Supported(id))
+            return gate==LocalValleyTowerRules.Gate&&difficulty==0&&challengeStage==0&&LocalValleyTowerRules.Allowed(character,id)
+                &&Current().ValleyTower.SingleOrDefault(row=>row.Id==id) is {} altar?LocalAltarRules.Bind(altar,seed):null;
         if(id==LocalValleyTowerRules.Dazzlement)
         {
             var tower=Current().ValleyTower.SingleOrDefault(row=>row.Id==id);
@@ -440,11 +450,11 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
             var grief=quests is null?ImmutableArray<LocalDungeonDefinition>.Empty:BuildGrief(resources.ReadText(worlds.Entries[100],Budget),
                 resources.ReadText("etc/towerofgrief.etc",Budget),id=>resources.ReadText(dungeons.Entries[id],Budget),
                 id=>resources.ReadDungeonMapText(maps.Entries[id],Budget),maps.Entries,code=>monsters.Entries.ContainsKey(code),
-                code=>farmingAics!.Entries.ContainsKey(code),abaddonItems.Get);
+                code=>farmingAics!.Entries.ContainsKey(code),abaddonItems.Get,PrepareGriefRewards(resources,abaddonItems));
             var grave=quests is null?ImmutableArray<LocalDungeonDefinition>.Empty:BuildGrave(resources.ReadText(worlds.Entries[100],Budget),
                 resources.ReadText("etc/dungeonetc/towerofgravedungeoninfo.etc",Budget),id=>resources.ReadText(dungeons.Entries[id],Budget),
                 id=>resources.ReadDungeonMapText(maps.Entries[id],Budget),maps.Entries,code=>monsters.Entries.ContainsKey(code),
-                code=>farmingAics!.Entries.ContainsKey(code));
+                code=>farmingAics!.Entries.ContainsKey(code),GraveRewards(resources,abaddonItems));
             var directory=new Snapshot(result.ToImmutable(),sky){PassOrdinary=ordinary.ToImmutable(),Mainline=mainline,Advancement=advancement,Farming=farming,
                 Training=training.ToImmutable(),LegacyRaids=legacyRaids,Wisdom=wisdom,Watcher=watcher,StormLane=storm,Hope=hope,Ruby=ruby,Abaddon=abaddon,
                 ValleyTower=valleyTower,ValleyDirectory=valleyDirectory,SpiritHeaven=spiritHeaven,Grief=grief,Grave=grave,

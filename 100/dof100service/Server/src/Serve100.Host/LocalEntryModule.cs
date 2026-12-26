@@ -54,9 +54,10 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
     private static readonly bool NativeCodecProbe=Environment.GetEnvironmentVariable("SERVE100_NATIVE_CODEC_PROBE")=="1";
     // 组队副本只支持普通副本；带专属准入/资产事务的特殊副本仍需单人进入。
     private static bool PartyUnsupported(uint dungeon)=>dungeon is LocalWisdomRules.Dungeon or LocalWisdomRules.Watcher or 100000005||LocalRubyCurse.Supported(dungeon)
+        ||LocalDarkDimension.Supported(dungeon)||LocalEmpireArenaRules.Supported(dungeon)
         ||LocalSirocoChallenge.Supported(dungeon)
         ||LocalStormLaneRules.Supported(dungeon)||LocalAbaddonRules.Supported(dungeon)||LocalGriefRules.Supported(dungeon)
-        ||LocalGraveRules.Supported(dungeon);
+        ||LocalGraveRules.Supported(dungeon)||LocalValleyTowerRules.Known(dungeon);
     private const ushort NativeHandshakeOpcode=1554;
     // 未打补丁的客户端用 684 查重名（包体与 692 相同：u32 长度 + GBK 名字），可用时回 1/684 = 01。
     private const ushort NativeNameOpcode=684;
@@ -89,6 +90,10 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                 =>(LocalChannelKind.Town,(byte)72),
             LocalChannelCatalog.BlackCrowId when row is {Type:73}
                 =>(LocalChannelKind.Town,(byte)73),
+            LocalChannelCatalog.EmpireArenaId when row is {Type:39}=>(LocalChannelKind.Town,(byte)39),
+            LocalChannelCatalog.NormalFiendwarId when row is {Type:51}=>(LocalChannelKind.Town,(byte)51),
+            LocalChannelCatalog.DarkDimensionId when row is {Type:71}=>(LocalChannelKind.Town,(byte)71),
+            LocalChannelCatalog.AeternaId when row is {Type:75}=>(LocalChannelKind.Town,(byte)75),
             LocalChannelCatalog.FreeDuelId when row is {Type:13}=>(LocalChannelKind.FreeDuel,(byte)13),
             LocalChannelCatalog.RankedDuelId when row is {Type:8}=>(LocalChannelKind.RankedDuel,(byte)8),
             LocalChannelCatalog.FiendwarId when row is {Type:45}=>(LocalChannelKind.Fiendwar,(byte)45),
@@ -259,17 +264,20 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
         return actor with {Worn=worn};
     }
 
-    public static byte[] RosterBody(LocalAccountSnapshot account)
+    public static byte[] RosterBody(LocalAccountSnapshot account,byte channel=0)
     {
-        return LocalEntryPackets.Roster(account.Characters.Select(RosterView).ToArray(),LocalCharacterSlots.Capacity(account.Premium));
+        var display=LocalGameOptionPackets.DisplayFlags(account.GameOptions.AsSpan());
+        return LocalEntryPackets.Roster(account.Characters.Select(RosterView).ToArray(),LocalCharacterSlots.Capacity(account.Premium),channel);
 
-        static LocalCharacterView RosterView(LocalCharacter character)
+        LocalCharacterView RosterView(LocalCharacter character)
         {
             var view=View(character);
             if(!Serve100.Protocol.Native.NativeGameCodec.Enabled)return view;
             var quests=LocalRaid.EntryFlags(character);
             return view with
             {
+                DisplayFlags=display,
+                AuraVisible=character.Gameplay.CommandLocks is not {} options||LocalSkillsPackets.AuraVisible(options.AsSpan()),
                 FavoriteSlot=character.FavoriteSlot,
                 FiendwarEntry=LocalRaid.Eligible(LocalChannelKind.Fiendwar,character),
                 PreyEntry=LocalRaid.Eligible(LocalChannelKind.Prey,character),
@@ -613,6 +621,7 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                     var selectedChannel=context.Session.Snapshot.Get<LocalChannelState>();
                     uint initialTown=selectedChannel?.Kind switch
                     {LocalChannelKind.FreeDuel or LocalChannelKind.RankedDuel=>10U,LocalChannelKind.Oculus=>81U,
+                        LocalChannelKind.Town=>LocalSemiRaidLobbyModule.Recruiting(context.ChannelId)?.Town??0U,
                         {} kind when LocalRaid.IsLobby(kind)=>LocalRaid.Town(kind),_=>0U};
                     await Reply(4,LocalEntryPackets.Select(selected,initialTown,
                         initialTown==10?0:LocalPremiumRules.Remaining(state.Premium,DateTimeOffset.UtcNow),
@@ -621,9 +630,9 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                         // 未打补丁的 37.9.13 客户端没有 TownByte 桩，读的是 234 字节旧布局
                         // （offset222 = town 38）。发 nativeOpening 布局会让 1/4 处理器越界崩溃（BugTrace 0x4F2B0DE）。
                         nativeOpening:!Serve100.Protocol.Native.NativeGameCodec.Enabled&&state.Selected!.Gameplay.Tutorial is not null,
-                        // 原生 1/4 任务槽：已接任务按 id 排序，值取存档 Remaining[0]。
+                        // 原生 1/4 任务槽和 N561 一样，GM 标记可交时显示零剩余。
                         activeQuests:state.Selected!.Gameplay.Quests.Active.OrderBy(q=>q.Key)
-                            .Select(q=>(q.Key,q.Value.Remaining.IsDefaultOrEmpty?0u:q.Value.Remaining[0])).ToArray(),
+                            .Select(q=>(q.Key,q.Value.GmReady||q.Value.Remaining.IsDefaultOrEmpty?0u:q.Value.Remaining[0])).ToArray(),
                         wulingChannel:context.ChannelId==LocalChannelCatalog.WulingId));
                     foreach(var titles in LocalTitleBookPackets.Build(state.Selected!.Id))await Notice(LocalTitleBookPackets.NotificationOpcode,titles);
                     // 首登模式选角后不发 0/1378；再登模式发 0/1378=等级U32。
@@ -817,7 +826,7 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
             async ValueTask Roster()
             {
                 await LocalAdventureModule.RosterAsync(context,packet.Sequence,true,token);
-                await Notice(2,RosterBody(state));
+                await Notice(2,RosterBody(state,context.NativeChannelInformation?LocalActorProjection.Channel(context):(byte)0));
                 await LocalAdventureModule.RosterAsync(context,packet.Sequence,false,token);
             }
             ValueTask Wallet()=>Notice(53,LocalEntryPackets.AccountWallet(state.Cera));

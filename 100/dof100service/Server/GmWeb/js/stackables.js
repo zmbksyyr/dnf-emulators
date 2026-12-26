@@ -192,7 +192,8 @@ window.GmSend = (() => {
         input.className = "stack-quantity";
         input.type = "number";
         input.min = "1";
-        input.max = equip ? "9" : "1000000";
+        input.max = !equip ? "1000000" : item.type==="creature" ? "160" : item.type.startsWith("artifact ") ? "56" :
+            item.type==="avatar" || item.type.endsWith(" avatar") ? "255" : "9";
         input.required = true;
         input.dataset.noSlider = "";
         input.defaultValue = window.GmFavorites.count(item.id);
@@ -235,12 +236,7 @@ window.GmSend = (() => {
         const ticket = ++sequence;
         loading = signature;
         applied = options;
-        const copyOnly = options.equipment && GmSendSearch.copyOnly(options.type);
-        const slot=options.type==="avatar" || options.type.endsWith(" avatar") ? "give.avatar" : options.type==="creature" ? "give.creature" : null;
-        const directPending = slot && !window.GmCopy?.active && window.GmCapabilities?.implemented(slot) === false;
-        if (copyOnly || directPending) GmSendEquipment.showCopyLink(warning);
-        else warn("");
-        if (directPending) warning.firstChild.textContent = "直发"+(slot==="give.avatar"?"时装栏":"宠物栏")+" · 本服待接入　";
+        warn("");
         results.setAttribute("aria-busy","true");
         try {
             const response = await GmSendSearch.search({...options,offset,limit});
@@ -248,10 +244,9 @@ window.GmSend = (() => {
             if (offset && offset >= response.total) return load(0, options);
             const fragment = document.createDocumentFragment();
             response.items.forEach((item,i) => fragment.append(row(item,offset+i+1)));
-            if (!response.items.length) fragment.append(emptyRow(copyOnly
-                ? GmSendEquipment.typeLabel(options.type) + "可在副本中发放" : "没有匹配的物品"));
+            if (!response.items.length) fragment.append(emptyRow("没有匹配的物品"));
             results.replaceChildren(fragment);
-            if (!copyOnly && !directPending) warn(response.warning);
+            warn(response.warning);
             lastKey = response.items.length ? JSON.stringify(options) : null;
             focusItem = undefined;
             page(offset, limit, response.total, options.q);

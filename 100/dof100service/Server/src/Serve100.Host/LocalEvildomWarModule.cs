@@ -74,7 +74,7 @@ public static class LocalEvildomWarModule
             _=>(LocalEvildomWarPackets.StateFinished,(byte)1)
         };
         if(state.Phase==LocalEvildomWarPhase.Recruiting)return LocalEvildomWarPackets.Snapshot(code,subtype,0,[]);
-        var rows=state.Nodes.Select(n=>new LocalEvildomWarNodeView(n.Dungeon,0,n.Kind,
+        var rows=state.Nodes.Select((n,i)=>new LocalEvildomWarNodeView(state.Entrance(i),0,n.Kind,
             n.Cleared?(byte)2:n.Dungeon==state.ActiveDungeon||n.Kind==4&&!state.FinalOpen?(byte)1:(byte)0)).ToArray();
         return LocalEvildomWarPackets.Snapshot(code,subtype,state.RemainingSeconds(now),rows);
     }
@@ -125,14 +125,14 @@ public static class LocalEvildomWarModule
                 {
                     uint target;
                     try{target=LocalDungeonPackets.ReadSelector(packet.Body);}catch(ProtocolException){break;}
-                    if(state.Nodes.All(n=>n.Dungeon!=target))break;
+                    if(state.Nodes.All(n=>n.Dungeon!=state.Destination(target)))break;
                     return await SelectAsync(packet,context,target,token);
                 }
                 case 16 when state is {Phase:LocalEvildomWarPhase.Running or LocalEvildomWarPhase.Countdown}&&InChannel(context):
                 {
                     uint target;
                     try{target=RequestParser.Enter(packet.Body).Dungeon;}catch(ProtocolException){break;}
-                    if(state.Nodes.All(n=>n.Dungeon!=target))break;
+                    if(state.Nodes.All(n=>n.Dungeon!=state.Destination(target)))break;
                     return await EnterAsync(packet,context,target,token);
                 }
                 case 39 when NodeRun(context,state)&&LocalSemiRaidLobbyModule.PendingBoss(context):
@@ -273,7 +273,7 @@ public static class LocalEvildomWarModule
             // 成品服：S15、N36、N5（五张节点图的开放位）、N27。
             await Reply(context,packet,15,LocalEntryPackets.Ack(),token);
             await Notice(context,packet,36,LocalEntryPackets.Fatigue(LocalEntryModule.View(outcome.Account.Selected!)),token);
-            await Notice(context,packet,5,LocalDungeonPackets.Permissions(state.Nodes.Select(n=>n.Dungeon).ToArray(),state.Selectable),token);
+            await Notice(context,packet,5,LocalDungeonPackets.Permissions(state.Nodes.Select((_,i)=>state.Entrance(i)).ToArray(),state.Selectable),token);
             await Notice(context,packet,27,LocalDungeonPackets.SelectorPreparation47(),token);
             return new("LocalEvildomWarSelected",$"dungeon={target}");
         }

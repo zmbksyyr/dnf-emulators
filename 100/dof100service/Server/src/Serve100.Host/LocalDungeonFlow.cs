@@ -7,6 +7,7 @@ internal static class LocalDungeonFlow
 {
     internal static LocalDungeonWireMonster[] WireMonsters(LocalDungeonDefinition dungeon,LocalDungeonRoom room)
     {
+        if(!room.AltarSpawns.IsEmpty)return []; // N29 只建图，N210 分波创建怪物。
         int escort=LocalWisdomStory.StormEscortIndex(dungeon,room);
         return room.Monsters.Select((m,i)=>new LocalDungeonWireMonster(m.Code,m.Level,m.Type)
             {AiScriptIndex=m.AiScriptIndex,NativeSpawnIndex=m.NativeSpawnIndex,HellPhase=m.HellPhase,FriendlyFollower=i==escort}).ToArray();
@@ -81,9 +82,19 @@ internal static class LocalDungeonFlow
                 // a zero permission bit only changes selector visibility and
                 // does not represent the 9885 warning.
                 await Notice(5,LocalDungeonPackets.Permissions(outcome.Run.Permissions));
-                await Notice(27,LocalDungeonPackets.SelectorPreparation47());
+                var selector=LocalDungeonPackets.SelectorPreparation47();
+                if(outcome.Run.Gate==LocalGriefRules.Gate&&outcome.Run.Permissions.Contains(LocalGriefRules.FirstDungeon))
+                {
+                    uint floorId=outcome.Run.Permissions.Where(LocalGriefRules.Supported).Max();
+                    System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(selector.AsSpan(43),checked((ushort)LocalGriefRules.Floor(floorId)));
+                    await Notice(1291,[52,0]);
+                }
+                await Notice(27,selector);
                 if(outcome.RequiredEntryTickets>0)await MissingWisdomTickets();break;
             case LocalDungeonStatus.EntryStarted:
+                // 团本传送门和半团本节点可直接发 C16。没有本次 C15 的 N27 时，
+                // 先让本机进入加载场景；跟随队员另走 SendFollowEntryAsync。
+                if(outcome.PrepareSelector)await Notice(27,LocalDungeonPackets.SelectorPreparation47());
                 await SendEntryAsync(outcome,context,packet.Sequence,true,token);
                 if(outcome.Run.Definition?.WisdomReward is {Buff.Consumed:true})
                     await LocalWiseDnfLifeModule.ProjectAsync(context,packet.Sequence,token);
@@ -206,13 +217,13 @@ internal static class LocalDungeonFlow
         await SendEntryAsync(outcome,context,sequence,false,token);
     }
 
-    private static async ValueTask SendEntryAsync(LocalDungeonOutcome outcome,RouteContext context,ushort sequence,
+    internal static async ValueTask SendEntryAsync(LocalDungeonOutcome outcome,RouteContext context,ushort sequence,
         bool acknowledgeEntry,CancellationToken token)
     {
         var selected=outcome.Account.Selected??throw new ProtocolException("Dungeon entry has no committed character");
         var actor=LocalEntryModule.CombatView(selected);var definition=outcome.Run.Definition!;
         var room=outcome.Run.Room??definition.Start;
-        var run=new LocalDungeonWireRun(definition.Id,definition.MazeIndex,definition.BossX,definition.BossY,
+        var run=new LocalDungeonWireRun(definition.Id,definition.MazeIndex,definition.BossX,definition.GraveFloor>0?(byte)0:definition.BossY,
             room.X,room.Y,room.MapId,outcome.Run.Seed,WireMonsters(definition,room),LocalDungeonNavigation.ActorBase(outcome.Run))
             {Companions=room.Companions.Select(c=>new LocalDungeonWireCompanion(c.Code,c.Level,c.Type,c.ScriptIndex)).ToArray(),
                 Difficulty=definition.Difficulty,ChallengeStage=definition.ChallengeStage,
@@ -224,7 +235,7 @@ internal static class LocalDungeonFlow
         if(acknowledgeEntry)await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,16,sequence,
             LocalDungeonPackets.EntryAccepted(actor.Id)),token);
         if(outcome.RaidDeathRecovered)await Notice(32,LocalRevivalPackets.State(actor.Id,true));
-        if((LocalWisdomRules.Supported(definition.Id)||definition.EntryMaterialCount>0)&&outcome.Assets is {} assets)
+        if((LocalWisdomRules.Supported(definition.Id)||definition.EntryMaterialCount>0||outcome.Run.GriefEntry?.Ticket>0)&&outcome.Assets is {} assets)
             await Notice(13,LocalAssetsModule.BagPacket(assets));
         if(definition.Abaddon)await AbaddonAsync(context,sequence,token);
         await Notice(5,LocalDungeonPackets.Permissions([definition.Id]));

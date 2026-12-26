@@ -81,7 +81,7 @@ public sealed partial class LocalGmOperatorService
             selected=current.Selected?.Id==character;
         }
         if(owner is null&&webExecutor is null)return (Failure(LocalGmStatus.Rejected,"离线 GM 尚未启用。"),null);
-        if(selected&&intent is LocalGmResetSkillsCommand or LocalGmExperienceGrantCommand)
+        if(selected&&intent is LocalGmResetSkillsCommand or LocalGmExperienceGrantCommand or LocalGmOfflineQuestCommand)
             return (Failure(LocalGmStatus.LeaseLost,"角色刚刚上线，请刷新后重试。"),null);
 
         // Only the registered owner can publish changes to a live account. The short-lived

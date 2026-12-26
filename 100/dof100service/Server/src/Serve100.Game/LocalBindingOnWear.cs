@@ -23,9 +23,11 @@ public static class LocalBindingOnWearRules
         return Unseal(row);
     }
 
-    // "Instant" single-player unseal policy: an originally sealed asset is
-    // immediately usable/tradable in this account. New grants call this before
-    // SupportedNew, and persisted rows are normalized when loaded.
+    // 封装称号的解封确认由客户端根据物品栏封装位触发，首次穿戴再统一清除。
+    public static LocalItemAsset Acquire(LocalItemAsset row)
+        =>row.Template is {Kind:LocalItemKind.Equipment,WornSlotIsNative:true,WornSlot:13,InitialSealed:true}
+            ?row:Unseal(row);
+
     public static LocalItemAsset Unseal(LocalItemAsset row)
         =>row.Template.InitialSealed&&row.Attributes.Binding==1&&row.Raw119.Length==119
             ?row with {Attributes=row.Attributes with {Binding=0},Raw119=row.Raw119.SetItem(13,(byte)0)}:row;

@@ -287,9 +287,8 @@ public sealed partial class LocalGuildService
             {
                 if(_registry.Of(self.Id) is not {} guild)
                 {await Ack(context,packet,P.Fail(P.ErrorGeneric),token);return "member grades: not member";}
-                var rows=guild.Members.OrderBy(m=>m.Id).Select(m=>(m.Name,m.Grade)).ToArray();
-                await Ack(context,packet,P.MemberGrades(guild.Id,rows),token);
-                return $"member grades guild={guild.Id} rows={rows.Length}";
+                await Ack(context,packet,MemberGrades(guild),token);
+                return $"member grades guild={guild.Id} rows={guild.Members.Count}";
             }
             case P.AttendanceOpcode:
             {
@@ -402,8 +401,11 @@ public sealed partial class LocalGuildService
                     ?P.MemberListAllOpcode:P.MemberListOpcode;
                 if(_registry.Touch(self,Now))Commit();
                 var online=await OnlineMapAsync(token);
-                await SendStateAsync(ToContext(context),StatePackets(self.Id,guild,online),token);
+                var send=ToContext(context);
+                await SendStateAsync(send,StatePackets(self.Id,guild,online),token);
                 bool next=r.Opcode is P.MemberListNextOpcode or P.MemberListAllNextOpcode;
+                // 右键菜单有时先于 C1447 构建，首屏成员行到达前先安装本会的职级表。
+                if(!next)await send(1,P.MemberGradesOpcode,MemberGrades(guild),token);
                 await Ack(context,packet,P.MemberList(r.Opcode,guild.Id,guild.Name,next?[]:Rows(guild,online)),token);
                 return $"member list guild={guild.Id} rows={(next?0:guild.Members.Count)}";
             }
@@ -847,9 +849,12 @@ public sealed partial class LocalGuildService
             if(online.TryGetValue(member.Id,out var peer))return peer.Channel;
         return 0;
     }
+    private static byte[] MemberGrades(LocalGuild guild)
+        =>P.MemberGrades(guild.Id,guild.Members.OrderBy(m=>m.Id).Select(m=>(m.Name,m.Grade)).ToArray());
     private static P.Management ManagementOf(LocalGuild g,int online,byte channel=0)
         =>new(g.Name,(ushort)g.Members.Count,(ushort)online,g.Notice,g.Level,g.Experience,g.Master?.Name??"",g.Promotion,
-            Enumerable.Range(0,6).Select(i=>(g.PermissionsFor(i),g.GradeName(i))).ToArray(),
+            // 客户端打开小组页时可能先查第 0 行；仅补齐显示，不在服务端授予职级 0 权限。
+            Enumerable.Range(0,6).Select(i=>(i==0?LocalGuildRules.PermissionMask:g.PermissionsFor(i),g.GradeName(i))).ToArray(),
             LocalGuildRules.MemberLimit,g.JoinMode,g.Tags,IsMaster:true,GuildClass:g.GuildClass,
             GuildPoints:g.GuildPoints,TodayExperience:g.TodayExperience,PublicFunds:g.PublicFunds,GuildCrystal:g.GuildCrystal,
             CreatedAt:(uint)Math.Clamp(g.CreatedAt,0,uint.MaxValue),PromotionState:g.Facility(LocalGuildHallRules.GuardianStoneNpcId).UpgradeEndsAt>0?(byte)4:(byte)0,
@@ -947,11 +952,15 @@ public sealed partial class LocalGuildService
     private static Sender ToContext(RouteContext context)
         =>(cls,opcode,body,token)=>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,cls,opcode,0,body),token);
     private Sender ToActor(ushort actor)=>async(cls,opcode,body,token)=>await _world!.SendToActorAsync(actor,cls,opcode,body,token);
-    private static async ValueTask SendStateAsync(Sender send,GuildStatePackets state,CancellationToken token)
+    private static async ValueTask SendIdentityAsync(Sender send,GuildStatePackets state,CancellationToken token)
     {
         await send(0,P.ActorGuildNoticeOpcode,state.Label,token);
         if(state.Management is not null)await send(0,P.ManagementNoticeOpcode,state.Management,token);
         await send(0,P.GradeNoticeOpcode,state.Grade,token);
+    }
+    private static async ValueTask SendStateAsync(Sender send,GuildStatePackets state,CancellationToken token)
+    {
+        await SendIdentityAsync(send,state,token);
         await send(0,P.MembershipNoticeOpcode,state.Pending,token);
         if(state.NpcAll is not null)
         {
@@ -973,6 +982,7 @@ public sealed partial class LocalGuildService
         var online=await OnlineMapAsync(token);
         if(!online.TryGetValue(actor,out var peer)&&context is null)return;
         GuildStatePackets state;
+        byte[]? grades=null;
         (ushort Opcode,byte[] Body)[] groups=[];
         await _gate.WaitAsync(token);
         try
@@ -985,7 +995,7 @@ public sealed partial class LocalGuildService
                 if(peer is not null&&Current(peer.Session,actor) is {} current)current.OpenCargo=null;
             }
             state=StatePackets(actor,guild,online);
-            if(guild is not null)groups=GroupLists(guild);
+            if(guild is not null){groups=GroupLists(guild);grades=MemberGrades(guild);}
         }
         finally{_gate.Release();}
         var send=context is null?ToActor(actor):ToContext(context);
@@ -993,6 +1003,7 @@ public sealed partial class LocalGuildService
         if(joined is not null)await send(0,P.JoinedNoticeOpcode,joined,token);
         await SendStateAsync(send,state,token);
         foreach(var (opcode,body) in groups)await send(0,opcode,body,token);
+        if(grades is not null)await send(1,P.MemberGradesOpcode,grades,token);
         if(_world is not null&&peer is not null)
             await _world.SendToSceneAsync(peer.Session,0,P.ActorGuildNoticeOpcode,state.Label,token);
     }
@@ -1004,6 +1015,7 @@ public sealed partial class LocalGuildService
         var online=await OnlineMapAsync(token);
         P.GuildRow summary;
         byte[] management,masterManagement;
+        byte[]? grades=null;
         IReadOnlyList<P.MemberRow> rows;
         Dictionary<ushort,byte[]> applicationUpdates=[];
         HashSet<ushort> closeCargo=[];
@@ -1013,6 +1025,7 @@ public sealed partial class LocalGuildService
             if(_registry.Find(guildId) is not {} guild)return;
             summary=Row(guild);
             rows=Rows(guild,online);
+            if(rows.Any(m=>m.Online&&_memberListOpened.ContainsKey(m.Id)))grades=MemberGrades(guild);
             var model=ManagementOf(guild,rows.Count(m=>m.Online),rows.FirstOrDefault(m=>m.Online)?.Channel??0);
             masterManagement=P.ManagementState(model);
             management=P.ManagementState(model with {IsMaster=false});
@@ -1048,7 +1061,10 @@ public sealed partial class LocalGuildService
             if(closeCargo.Contains(member.Id))
                 await _world.SendToActorAsync(member.Id,0,P.CargoNoticeOpcode,P.Cargo(0,[]),token);
             if(_memberListOpened.TryGetValue(member.Id,out var opcode))
+            {
+                if(grades is not null)await _world.SendToActorAsync(member.Id,1,P.MemberGradesOpcode,grades,token);
                 await _world.SendToActorAsync(member.Id,1,opcode,P.MemberList(opcode,summary.Id,summary.Name,rows),token);
+            }
         }
     }
 
@@ -1065,6 +1081,7 @@ public sealed partial class LocalGuildService
         if(!online)_memberListOpened.TryRemove(peer.Actor,out _);
         LocalGuild? guild;
         GuildStatePackets? packets=null;
+        byte[]? grades=null;
         (ushort Opcode,byte[] Body)[] groups=[];
         await _gate.WaitAsync(token);
         try
@@ -1085,7 +1102,11 @@ public sealed partial class LocalGuildService
                 Commit();
             }
             if(online)packets=StatePackets(peer.Actor,guild,map);
-            if(online&&guild is not null)groups=[..GroupLists(guild),(P.HongbaoCountNoticeOpcode,HongbaoCount(guild,guild.Member(peer.Actor)!.Account))];
+            if(online&&guild is not null)
+            {
+                groups=[..GroupLists(guild),(P.HongbaoCountNoticeOpcode,HongbaoCount(guild,guild.Member(peer.Actor)!.Account))];
+                grades=MemberGrades(guild);
+            }
         }
         finally{_gate.Release();}
         if(!online)
@@ -1095,6 +1116,7 @@ public sealed partial class LocalGuildService
         }
         await SendStateAsync(ToActor(peer.Actor),packets!,token);
         foreach(var (opcode,body) in groups)await _world!.SendToActorAsync(peer.Actor,0,opcode,body,token);
+        if(grades is not null)await _world!.SendToActorAsync(peer.Actor,1,P.MemberGradesOpcode,grades,token);
         // 同场景其他玩家由 LocalPartyWorld.Projection 在每次重建外观时同步 N283。
         if(guild is not null)await PublishGuildAsync(guild.Id,peer.Actor,token);
     }

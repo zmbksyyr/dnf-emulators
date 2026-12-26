@@ -20,6 +20,7 @@ public sealed record LocalChannelState(LocalChannelKind Kind,bool Ready=false,Lo
     // Session-only selection identity. A successful character re-selection must
     // not inherit a party created for the previous selection of the same UID.
     public long SelectionGeneration { get; init; }
+    public bool WulingChannel { get; init; }
 }
 public static class LocalDuelEntryRules
 {
@@ -155,6 +156,8 @@ public static class LocalEntryRules
 {
     // 025615 conn143 N23/N24: CH55 has its own spawn, not the Seria menu's 117/1.
     public static LocalTownPoint WulingSpawn {get;}=new(117,0,474,234,0);
+    // 五陵街道的已确认传送落点，区别于频道选角所在的旅馆。
+    public static LocalTownPoint WulingStreet {get;}=new(117,1,898,255,5);
     public const int MaximumCharacters=LocalCharacterSlots.MaximumCapacity;
     public const long InitialRevivalCoins=10;
     public static bool ValidName(string? name)
@@ -288,8 +291,9 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
                     if(duel && selected.Level<LocalDuelEntryRules.MinimumLevel)return Result(LocalEntryStatus.Invalid);
                     if(oculusChannel&&(!LocalOculusLobbyRules.Eligible(selected)||LocalOculusLobbyRules.RecruitPoint(oculus) is null))
                         return Result(LocalEntryStatus.OculusSelectionUnavailable);
-                    if(select.WulingChannel && channel.Kind==LocalChannelKind.Town && !LocalTutorialRules.Pending(selected)
-                        && towns?.AllowsPosition(selected,LocalEntryRules.WulingSpawn)==true)
+                    bool wuling=select.WulingChannel && channel.Kind==LocalChannelKind.Town && !LocalTutorialRules.Pending(selected)
+                        && towns?.AllowsPosition(selected,LocalEntryRules.WulingSpawn)==true;
+                    if(wuling)
                     {
                         var spawn=LocalEntryRules.WulingSpawn;
                         if(LocalTownRules.Point(selected)!=spawn || selected.State!=0)
@@ -322,7 +326,7 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
                         }
                     }
                     return Prepared(await store.PrepareSaveAsync(before,current with {Phase=LocalEntryPhase.Selected,Selected=selected},false,token),before,LocalEntryStatus.Selected,
-                        channel:channel with {Ready=false,Position=null,LastTransition=null,
+                        channel:channel with {Ready=false,Position=null,LastTransition=null,WulingChannel=wuling,
                             SelectionGeneration=checked(channel.SelectionGeneration+1)});
                 case LocalTownSyncCommand sync:
                     if(!LocalEntryRules.CanTownSync(before))return Result(LocalEntryStatus.InvalidPhase);
@@ -465,7 +469,11 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
                     if(towns==null)return Result(LocalEntryStatus.TownRouteUnavailable);
                     var origin=LocalTownRules.Point(before.Selected!);
                     bool guildHall=LocalTownRules.GuildHallEntry(change);
-                    var target=guildHall?LocalTownRules.GuildHall:new LocalTownPoint((ushort)change.Town,change.Area,change.X,change.Y,change.Direction);
+                    // CH55 的 chn_Gate_xian.map 共用旅馆门，PVF 原始出口 1/1 是旧城镇。
+                    bool wulingExit=channel.WulingChannel && change is {PreviousTown:117,PreviousArea:0,Town:1,Area:1,
+                        TransitionKind:0,TargetNpcId:0,NativeNpc:false};
+                    var target=wulingExit?LocalEntryRules.WulingStreet:guildHall?LocalTownRules.GuildHall:
+                        new LocalTownPoint((ushort)change.Town,change.Area,change.X,change.Y,change.Direction);
                     var declared=new LocalTownPoint((ushort)change.PreviousTown,change.PreviousArea,0,0,0);
                     // 原生教程退出时，C42 与原地 C36 可连续到达。已提交的落点无需再切区；
                     // 原地回显不授予道路许可，回城确认仍需 C35 或教程阶段 31 后的 C120。
@@ -479,7 +487,8 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
                     if(LocalTownRules.Replay(before,target,declared,false,change.TransitionKind,change.TargetNpcId,change.NativeNpc))
                         return !change.NativeNpc || towns.AllowsNpcTransition(before.LastSceneTransition!.From,target,before.Selected!,change.TargetNpcId)
                             ?Result(LocalEntryStatus.TownAreaReplay):Result(LocalEntryStatus.Invalid);
-                    bool allowed=guildHall?guildMember?.Invoke(before.Selected!.Id)==true&&towns.AllowsPosition(before.Selected!,target)
+                    bool allowed=wulingExit?towns.AllowsPosition(before.Selected!,origin)&&towns.AllowsPosition(before.Selected!,target)
+                        :guildHall?guildMember?.Invoke(before.Selected!.Id)==true&&towns.AllowsPosition(before.Selected!,target)
                         :change.NativeNpc?towns.AllowsNpcTransition(origin,target,before.Selected!,change.TargetNpcId)
                         :change.TargetNpcId!=0?towns.AllowsNpcWarp(before.Selected!,origin,target,change.TargetNpcId)
                         :change.TransitionKind==0?towns.AllowsTransition(before.Selected!,origin,target)
@@ -493,21 +502,23 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
                     if(raidChannel||oculusChannel)return Result(LocalEntryStatus.InvalidPhase);
                     if(!LocalTownRules.CanMove(before))return Result(LocalEntryStatus.InvalidPhase);
                     if(towns==null)return Result(LocalEntryStatus.TownRouteUnavailable);
-                    var room=LocalTownRules.Point(before.Selected!);
+                    var resident=before.Selected!;
+                    var room=LocalTownRules.Point(resident);
                     if(!towns.IsRoom(room.Town,room.Area))
                     {
-                        if(before.LastSceneTransition is {RoomReturn:true} prior && prior.CharacterId==before.Selected!.Id
+                        if(before.LastSceneTransition is {RoomReturn:true} prior && prior.CharacterId==resident.Id
                             && LocalTownRules.SameArea(room,prior.To))return Result(LocalEntryStatus.RoomReturnReplay);
                         return Result(LocalEntryStatus.InvalidPhase);
                     }
-                    var exit=before.Selected!.RoomReturnPoint;
+                    var exit=channel.WulingChannel && room is {Town:38,Area:1}
+                        ?LocalEntryRules.WulingStreet:resident.RoomReturnPoint;
                     if(exit!=null && (towns.IsRoom(exit.Town,exit.Area) || exit.Direction>7
-                        || !towns.AllowsPosition(before.Selected,exit)))
+                        || !towns.AllowsPosition(resident,exit)))
                         return Result(LocalEntryStatus.Invalid);
-                    exit ??=towns.RoomExit(room.Town,room.Area,before.Selected.Level);
+                    exit ??=towns.RoomExit(room.Town,room.Area,resident.Level);
                     if(exit==null)return Result(LocalEntryStatus.TownRouteUnavailable);
-                    return await SaveTown(before.Selected with {Town=exit.Town,Area=exit.Area,X=exit.X,Y=exit.Y,
-                        Direction=exit.Direction,State=0,Revision=checked(before.Selected.Revision+1)},LocalEntryStatus.RoomReturned);
+                    return await SaveTown(resident with {Town=exit.Town,Area=exit.Area,X=exit.X,Y=exit.Y,
+                        Direction=exit.Direction,State=0,Revision=checked(resident.Revision+1)},LocalEntryStatus.RoomReturned);
                 case LocalReturnCommand:
                     return Prepared(await store.PrepareSaveAsync(before,current with {Phase=LocalEntryPhase.CharacterList,Selected=null},false,token),before,LocalEntryStatus.Returned,channel:channel with {Ready=false,Position=null});
                 case LocalExitCommand:

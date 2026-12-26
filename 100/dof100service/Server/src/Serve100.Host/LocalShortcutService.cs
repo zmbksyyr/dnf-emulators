@@ -143,11 +143,23 @@ public sealed class LocalShortcutService(Func<IEnumerable<GameSession>> sessions
         if(snapshot.Get<LocalAccountSnapshot>() is not {} account||snapshot.Get<LocalAssetsSnapshot>() is not {} assets||!assets.Current(account)
             ||!LocalAssetsRules.CanMove(account,snapshot.Get<LocalDungeonState>(),snapshot.Get<LocalTownRecovery>()))
             return Warn($"请回到城镇，等背包加载完成再{verb}。");
-        int unsupported=0;
-        var picked=LocalItemRules.All(assets).Where(LocalSelfLoopRules.Untouched)
+        ValueTask Notice(ushort op,byte[] body)=>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,op,0,body),token);
+        int unsupported=0,locked=0;
+        var picked=LocalItemRules.All(assets)
+            .Where(row=>row.Location==0&&row.Slot is >=9 and <=64&&row.Template.Kind!=LocalItemKind.Stackable)
             .Where(row=>rarity(row.Template.TemplateId) is >=0 and <=7 and var grade&&(mask&1<<grade)!=0)
+            .Where(row=>{
+                if(disjoint&&(row.Attributes.Locked||row.Attributes.NativeSortLocked))locked++;
+                return LocalSelfLoopRules.Untouched(row);
+            })
             .Where(row=>{bool ok=Supported(row,disjoint);if(!ok)unsupported++;return ok;})
             .OrderBy(row=>row.Slot).ToArray();
+        ValueTask LockedMessage()=>Notice(LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement("目前无法分解"));
+        if(picked.Length==0&&locked!=0)
+        {
+            await LockedMessage();
+            return Warn($"已跳过 {locked} 件锁定装备，目前无法分解。");
+        }
         if(picked.Length==0)return Warn(unsupported==0?$"背包里没有符合所选品质的可{verb}装备。":$"符合品质的 {unsupported} 件装备暂不支持{verb}。");
         LocalCommerceCommand command=disjoint
             ?new LocalDisassembleCommand(0,0,ushort.MaxValue,0,picked.Select(r=>r.Slot).ToImmutableArray()){Shortcut=Guid.NewGuid()}
@@ -164,11 +176,19 @@ public sealed class LocalShortcutService(Func<IEnumerable<GameSession>> sessions
                 log.LogWarning("ShortcutGearRejected {Action} {Result} {Reason}",verb,outcome.Result,outcome.Reason);
                 return Warn($"{verb}没有完成，装备没有变化。请检查背包空间和金币上限。");
             }
-            ValueTask Notice(ushort op,byte[] body)=>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,op,0,body),token);
+            // 与 NPC 分解相同：先发实际成交的来源和产物，再替换背包。不能用 N13 刷新代替分解结果。
+            if(command is LocalDisassembleCommand dis)
+            {
+                var body=LocalCommercePackets.Disassembled(dis.List,dis.Tool,dis.Slots,outcome.Grants.Select(g=>(g.Slot,g.TemplateId,g.Granted)).ToArray());
+                await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,26,0,body),token);
+            }
             await Notice(13,LocalAssetsModule.BagPacket(after));
             await Notice(14,LocalAssetsPackets.OrdinaryBagUpdate(checked((uint)after.Gold),[]));
+            await LocalItemProtectionModule.ReplayLocksAsync(context,0,after,token);
+            if(locked!=0)await LockedMessage();
             log.LogInformation("ShortcutGear {Action} {Items}",verb,string.Join(',',picked.Select(r=>$"{r.Slot}:{r.Template.TemplateId}")));
             string tail=unsupported==0?"":$"另有 {unsupported} 件暂不支持{verb}。";
+            if(locked!=0)tail+=$"已跳过 {locked} 件锁定装备。";
             return new(true,(disjoint?$"分解了 {picked.Length} 件装备，获得材料 {(outcome.Grants.IsDefault?0:outcome.Grants.Sum(g=>(long)g.Granted))} 个。"
                 :$"出售了 {picked.Length} 件装备，获得 {after.Gold-assets.Gold} 金币。")+tail);
         }
@@ -178,8 +198,9 @@ public sealed class LocalShortcutService(Func<IEnumerable<GameSession>> sessions
     {
         try
         {
-            return disjoint?!row.Attributes.DisjointRestricted&&commerce.DisassemblyRewards(row.Template.TemplateId).Count>0
-                :commerce.SalePrice(row.Template.TemplateId)>0;
+            if(disjoint)return !row.Attributes.DisjointRestricted&&row.Attributes.Amalgamation==0&&commerce.DisassemblyRewards(row.Template.TemplateId).Count>0;
+            _=commerce.SalePrice(row.Template.TemplateId); // 零价也可出售，明确禁售时目录会拒绝。
+            return true;
         }
         catch(InvalidDataException){return false;}
     }

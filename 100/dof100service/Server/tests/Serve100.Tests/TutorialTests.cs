@@ -39,7 +39,8 @@ internal static class TutorialTests
         yield return("Tutorial native direct skip after C120 completes town synchronization without movement",()=>NativeSkip(false));
         yield return("Tutorial native direct skip before C120 flushes the first scene before the next request",()=>NativeSkip(true));
         yield return("Tutorial native C42 restores town before movement and unlocks interactions on stage31 and C120",()=>NativeTownRecovery(false));
-        yield return("Tutorial native terminal Type0 kill opens one cardless result and C42 completes the return",NativeTerminalClear);
+        yield return("Tutorial native terminal Type0 kill opens one cardless result and C42 completes the return",()=>NativeTerminalClear(false));
+        yield return("Tutorial native 7118 movie5210 destroys only the terminal actor and accepts C46 C42",()=>NativeTerminalClear(true));
         yield return("Tutorial native C35 before stage31 confirms the same return without a second scene",()=>NativeTownRecovery(true));
         yield return("Tutorial real TCP first143 and120 automatically enter without client15 or16 and duplicates preserve fatigue assets and completion",async()=>{await Tcp(143);await Tcp(120);});
         yield return("Tutorial uncertain COMMIT before and after retires owner and restores saved progress",UnknownCommit);
@@ -73,13 +74,13 @@ internal static class TutorialTests
     private sealed class Bootstrap(QuestCinematicTests.Fixture f,ICommandExecutor inner):ICommandExecutor
     {public ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)=>command is ObserveFrameCommand {Name:"TutorialBoot"}
         ?ValueTask.FromResult(new CommandEffect("TutorialBoot",new Boot(f.Account,f.Assets))):inner.ExecuteAsync(command,context,token);}
-    private static async Task<(QuestCinematicTests.Fixture F,Catalog C)> Create(bool pending=true,bool combat=false)
+    private static async Task<(QuestCinematicTests.Fixture F,Catalog C)> Create(bool pending=true,bool combat=false,bool empire=false)
     {
         var catalog=new Catalog();var d=catalog.Definition;
         if(combat)
         {
             var start=new LocalDungeonRoom(0,0,778,[new(101,1,0)]);var last=new LocalDungeonRoom(1,0,779,[new(102,1,0)]);
-            catalog.Definition=d=d with {Dungeon=d.Dungeon with {Start=start,Rooms=[start,last],BossX=1,DisableDrops=true}};
+            catalog.Definition=d=d with {Dungeon=d.Dungeon with {Id=empire?7118u:777u,Start=start,Rooms=[start,last],BossX=1,DisableDrops=true}};
         }
         var file=Path.Combine(Program.Work,"tutorial-"+Guid.NewGuid().ToString("N")+".db");var store=new SqliteStateStore(file);
         await store.InitializeLocalEntryAsync(default);LocalAccountSnapshot account;
@@ -198,11 +199,13 @@ internal static class TutorialTests
         }
         finally{NativeGameCodec.Enabled=previous;}
     }
-    private static async Task NativeTerminalClear()
+    private static async Task NativeTerminalClear(bool empire)
     {
-        var(f,c)=await Create(combat:true);
+        var(f,c)=await Create(combat:true,empire:empire);
         var dungeon=c.Definition.Dungeon;
-        var last=dungeon.Rooms[1] with {Monsters=[new(102,1,0),new(103,1,0)]};
+        var last=empire?dungeon.Rooms[1] with {MapId=91210,Monsters=[new(107000122,1,0,false),new(107000122,1,0,false),
+            new(107000122,1,0,false),new(107000122,1,0,false),new(107000125,1,3),new(107000123,1,0,false)]}
+            :dungeon.Rooms[1] with {Monsters=[new(102,1,0),new(103,1,0)]};
         c.Definition=c.Definition with {Dungeon=dungeon with {Rooms=[dungeon.Start,last]}};
         await using var owner=new GameSession(8,new Bootstrap(f,new LocalRevivalExecutor(f.Store,Executor(f,c))));
         using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(15));
@@ -231,34 +234,36 @@ internal static class TutorialTests
                 Check.True(routes.TryGet(packet.Key,out var handler));
                 await handler.HandleAsync(packet,context,token);
             }
-            async Task Kill(ushort actor)
+            async Task Kill(ushort actor,bool movie=false)
             {
                 var body=new byte[74];
                 BinaryPrimitives.WriteUInt32LittleEndian(body,actor);
-                BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(4),f.Account.Selected!.Id);
+                BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(4),movie?ushort.MaxValue:f.Account.Selected!.Id);
+                if(movie)body[68]=7;
                 await Dispatch(39,body);
                 Check.True(frames[0] is {Class:1,Opcode:39});
                 Check.Bytes([1,0,0,0,0,0,0,0],frames[0].Body);
             }
-            await Dispatch(15,BitConverter.GetBytes(777u));
-            await Dispatch(16,[..BitConverter.GetBytes(777u),..new byte[17]]);
+            await Dispatch(15,BitConverter.GetBytes(dungeon.Id));
+            await Dispatch(16,[..BitConverter.GetBytes(dungeon.Id),..new byte[17]]);
             await Dispatch(37,new byte[16]);
             await Kill(402);
             Check.True(frames.All(p=>p.Opcode is not (115 or 31)));
             await Dispatch(45,[1,..new byte[99]]);
             await Dispatch(37,new byte[16]);
-            await Kill(404);
+            if(!empire)await Kill(404);
             Check.True(frames.All(p=>p.Opcode is not (115 or 31)));
             var play=new byte[52];play[10]=23;
             await Dispatch(46,play);
             Check.Equal(0,frames.Count);
-            await Kill(403);
+            ushort terminal=empire?(ushort)407:(ushort)403;
+            await Kill(terminal,empire);
             Check.True(frames.Select(p=>(p.Class,p.Opcode)).SequenceEqual(new (byte,ushort)[]{(1,39),(0,38),(0,115),(0,31)}));
-            Check.Bytes([1,1,0x93,1],frames[2].Body);
+            Check.Bytes([1,1,(byte)(terminal&255),1],frames[2].Body);
             Check.Bytes([0],frames[3].Body);
-            await Kill(403);
+            await Kill(terminal,empire);
             Check.True(frames.All(p=>p.Opcode is not (115 or 31)));
-            Check.Equal(3,owner.Snapshot.Get<LocalAssetsSnapshot>()!.Receipts.Count);
+            Check.Equal(empire?2:3,owner.Snapshot.Get<LocalAssetsSnapshot>()!.Receipts.Count);
             await Dispatch(46,play);
             Check.True(frames.All(p=>p.Class==0)&&frames.Select(p=>p.Opcode).SequenceEqual(new ushort[]{34,37,35,36}));
             Check.Bytes(LocalDungeonSettlementPackets.ClearResultWithoutCards(),frames[2].Body);
@@ -634,6 +639,9 @@ internal static class TutorialTests
         }
         // 地图自带的敌方 APC 是房间的一部分，漏发会让对应职业的开场无法推进；队友 APC 不计入清房。
         LocalDungeonRoom Room(byte job,uint map)=>catalog.Get(job)!.Dungeon.Rooms.Single(r=>r.MapId==map);
+        var empire=Room(11,91210);
+        Check.Equal(6,empire.Monsters.Length);
+        Check.True(empire.Monsters[4] is {Code:107000125,BlocksRoom:true}&&empire.Monsters.Count(m=>m.BlocksRoom)==1);
         foreach(var (job,map,code,type) in new (byte,uint,uint,byte)[]{(2,53120,10443,0),(2,53121,10445,3),(4,76025,22005,0),(4,76026,22006,0),(13,61032,65004,0)})
             Check.True(Room(job,map).Monsters.Single(m=>m.AiScriptIndex is not null) is {BlocksRoom:true} apc&&apc.Code==code&&apc.Type==type);
         Check.Equal("22002,22005,22005",string.Join(",",Room(4,76025).Companions.Select(c=>c.Code)));

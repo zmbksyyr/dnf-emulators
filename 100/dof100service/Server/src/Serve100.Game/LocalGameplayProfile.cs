@@ -24,7 +24,12 @@ public sealed record LocalProgressionState(ulong Experience,ushort Sp,ushort Tp,
     public static LocalProgressionState Empty { get; }=new(0,0,0,0,156,156,0,0,0);
 }
 public sealed record LocalActiveQuest(string ObjectiveHash,ImmutableArray<uint> Remaining,
-    ImmutableHashSet<string> Receipts,ushort? Answer=null,bool NpcMet=false,uint UsedItemCount=0);
+    ImmutableHashSet<string> Receipts,ushort? Answer=null,bool NpcMet=false,uint UsedItemCount=0)
+{
+    // 只属于本次接取。放弃或交付即移除，不篡改原始计数和剧情凭据。
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool GmReady {get;init;}
+}
 public sealed record LocalQuestState(ImmutableDictionary<ushort,LocalActiveQuest> Active,
     ImmutableDictionary<ushort,byte> Cleared)
 {
