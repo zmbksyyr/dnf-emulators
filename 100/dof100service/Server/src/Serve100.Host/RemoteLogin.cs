@@ -63,6 +63,14 @@ public sealed class RemoteAccounts
         if(c.ExecuteNonQuery()!=1)throw new InvalidDataException("该角色所属账号未注册登录密码。");
         RevokeTickets(account);
     }
+    /// <summary>玩家自己改密码：先核对原密码。改完旧令牌全部作废。</summary>
+    public Result ChangePassword(string account,string oldPassword,string newPassword)
+    {
+        if(!ValidPassword(newPassword))return Result.BadInput;
+        var (result,_,_)=Login(account,oldPassword,null,autoRegister:false);
+        if(result==Result.Ok)ResetPassword(account,newPassword);
+        return result;
+    }
     internal void RevokeTickets(string account)
     {
         foreach(var entry in _tickets)
@@ -148,12 +156,13 @@ public sealed class RemoteAccounts
     }
 }
 
-/// <summary>登录器访问的 HTTP 接口（/api/register、/api/login）。监听 Server:Address:Server:HttpPort，并受来源白名单约束。</summary>
+/// <summary>登录器访问的 HTTP 接口（/api/register、/api/login、/api/change-password）。监听 Server:Address:Server:HttpPort，并受来源白名单约束。</summary>
 public sealed class RemoteLoginHttpService(ServerOptions options,RemoteAccounts accounts,ILogger<RemoteLoginHttpService> log) : IHostedService
 {
     private WebApplication? _app;
     private readonly RemoteLoginLimiter _limiter=new(TimeProvider.System);
     public sealed record Credentials(string? Account,string? Password);
+    public sealed record PasswordChange(string? Account,string? OldPassword,string? NewPassword);
 
     public async Task StartAsync(CancellationToken cancellationToken)
     {
@@ -205,6 +214,23 @@ public sealed class RemoteLoginHttpService(ServerOptions options,RemoteAccounts 
                 _=>Results.Json(new {ok=false,message="账号需 2~16 位小写字母/数字/下划线，密码 4~64 位"},statusCode:400),
             };
         });
+        app.MapPost("/api/change-password",async (HttpContext context)=>
+        {
+            var c=await Read<PasswordChange>(context);
+            if(c is not {Account:not null,OldPassword:not null,NewPassword:not null})return Results.BadRequest(new {ok=false,message="请求格式错误"});
+            var from=context.Connection.RemoteIpAddress;string account=c.Account.Trim();
+            if(!_limiter.Allows(from,account))return Busy();
+            var r=accounts.ChangePassword(account,c.OldPassword,c.NewPassword);
+            _limiter.Record(from,account,r is RemoteAccounts.Result.Ok);
+            log.LogInformation("RemotePasswordChange {Account} {Result} {Remote}",account,r,from);
+            return r switch
+            {
+                RemoteAccounts.Result.Ok=>Results.Json(new {ok=true}),
+                RemoteAccounts.Result.NotFound=>Results.Json(new {ok=false,message="账号不存在，请先注册"},statusCode:404),
+                RemoteAccounts.Result.WrongPassword=>Results.Json(new {ok=false,message="原密码不对"},statusCode:401),
+                _=>Results.Json(new {ok=false,message="账号需 2~16 位小写字母/数字/下划线，密码 4~64 位"},statusCode:400),
+            };
+        });
         await app.StartAsync(cancellationToken);
         _app=app;
         log.LogInformation("ListenerReady Http {Address} {Port}",options.Address,options.HttpPort);
@@ -212,13 +238,15 @@ public sealed class RemoteLoginHttpService(ServerOptions options,RemoteAccounts 
 
     private static IResult Busy()=>Results.Json(new {ok=false,message="尝试次数过多，请 10 分钟后再试"},statusCode:429);
 
-    private static async Task<Credentials?> Read(HttpContext context)
+    private static async Task<Credentials?> Read(HttpContext context)=>
+        await Read<Credentials>(context) is {Account:not null,Password:not null} c?c:null;
+
+    private static async Task<T?> Read<T>(HttpContext context) where T:class
     {
         try
         {
-            var c=await System.Text.Json.JsonSerializer.DeserializeAsync<Credentials>(context.Request.Body,
+            return await System.Text.Json.JsonSerializer.DeserializeAsync<T>(context.Request.Body,
                 new System.Text.Json.JsonSerializerOptions{PropertyNameCaseInsensitive=true},context.RequestAborted);
-            return c is {Account:not null,Password:not null}?c:null;
         }
         catch(System.Text.Json.JsonException){return null;}
     }

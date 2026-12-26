@@ -1,0 +1,39 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    DNF100 控制台：单机、局域网、公网开服，进游戏，做玩家登录器，管账号，自动更新。
+    由仓库根目录的 BUILD.bat 发布成 dist\DNF控制台.exe（自带运行库的单文件，目标机器不用装 .NET）。
+  -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <UseWindowsForms>true</UseWindowsForms>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <!-- 程序集名用英文，BUILD.bat 发布后再改名成 DNF控制台.exe -->
+    <AssemblyName>DnfConsole</AssemblyName>
+    <RootNamespace>Dnf100</RootNamespace>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>..\Shared\Art\app.ico</ApplicationIcon>
+    <!-- 控件全在代码里创建，不走设计器序列化 -->
+    <NoWarn>$(NoWarn);WFO1000</NoWarn>
+    <ApplicationHighDpiMode>SystemAware</ApplicationHighDpiMode>
+    <ApplicationDefaultFont>Microsoft YaHei UI, 9.75pt</ApplicationDefaultFont>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>true</SelfContained>
+    <PublishSingleFile>true</PublishSingleFile>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+    <SatelliteResourceLanguages>zh-Hans</SatelliteResourceLanguages>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    <!-- BUILD.bat 传入 日期_当天第几次编译，例如 20261216_3 -->
+    <InformationalVersion Condition="'$(InformationalVersion)'==''">dev</InformationalVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.9" />
+    <!-- 和服务端一样钉住新版 SQLite 原生库（旧版有安全公告） -->
+    <PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3" Version="2.1.13" />
+    <EmbeddedResource Include="..\Shared\Art\*.jpg" LogicalName="bg.%(Filename)" />
+    <EmbeddedResource Include="..\Shared\Art\login\*.jpg" LogicalName="login.%(Filename)" />
+  </ItemGroup>
+  <Import Project="..\Shared\Shared.props" />
+</Project>
