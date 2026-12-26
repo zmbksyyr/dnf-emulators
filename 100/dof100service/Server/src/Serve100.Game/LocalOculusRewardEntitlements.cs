@@ -66,9 +66,12 @@ public static class LocalOculusRewardEntitlements
     }
 
     public static byte Used(LocalAssetsSnapshot assets,DateTimeOffset now)
+        =>Used(assets,now,out _);
+
+    internal static byte Used(LocalAssetsSnapshot assets,DateTimeOffset now,out LocalOculusEntryCounts entries)
     {
-        var ledger=ReadLedger(assets);long week=Math.Max(ledger.LatestWeek,LocalOculusEntryRules.Periods(now).Week);
-        return ledger.Weeks.GetValueOrDefault(week);
+        var ledger=ReadLedger(assets,now,out entries);
+        return ledger.Weeks.GetValueOrDefault(ledger.LatestWeek);
     }
 
     public static bool HasClaim(LocalAssetsSnapshot assets,LocalDungeonState run,LocalOculusClearRewardPlan plan)
@@ -123,7 +126,7 @@ public static class LocalOculusRewardEntitlements
             JsonSerializer.Serialize(new LocalOculusRewardClaimReceiptResult(ClaimVersion,Granted)));
         var next=LocalAssetMutations.PlanChange(account,assets,[],LocalOculusRewardRules.Grants(plan.Reward!),new(),receipt);
         string counter=Key(plan.Week,plan.Ordinal);
-        return next with {Receipts=next.Receipts.Add(counter,receipt with {Key=counter})};
+        return LocalReceiptAdditions.Append(next,receipt with {Key=counter});
     }
 
     private sealed record Frozen(LocalDungeonSettlementReceiptInput Input,LocalRewardReceipt Receipt,
@@ -138,13 +141,16 @@ public static class LocalOculusRewardEntitlements
     }
 
     private static Ledger ReadLedger(LocalAssetsSnapshot assets)
+        =>ReadLedger(assets,new DateTimeOffset(2000,1,1,6,0,0,TimeSpan.FromHours(8)),out _);
+
+    private static Ledger ReadLedger(LocalAssetsSnapshot assets,DateTimeOffset now,out LocalOculusEntryCounts entries)
     {
         if(assets is null||assets.Receipts is null||assets.Receipts.Any(pair=>pair.Value is null
-            ||pair.Value.Input is null||pair.Value.Result is null||pair.Value.Grants.IsDefault))
+            ||!pair.Value.HasVerifiedPayload&&(pair.Value.Input is null||pair.Value.Result is null||pair.Value.Grants.IsDefault)))
             throw new InvalidDataException("Oculus reward history contains an absent receipt, payload or grant collection");
         // Validate the existing entry triplets and inherit their observed high-water period.
-        var baseline=new DateTimeOffset(2000,1,1,6,0,0,TimeSpan.FromHours(8));
-        var ledger=new Ledger {LatestWeek=LocalOculusEntryRules.Read(assets,baseline).Week};
+        entries=LocalOculusEntryRules.Read(assets,now);
+        var ledger=new Ledger {LatestWeek=entries.Week};
         long previousWeek=0;
         foreach(var pair in assets.Receipts.Where(pair=>pair.Key.StartsWith(SettlementPrefix,StringComparison.Ordinal)
             &&pair.Key.EndsWith(":result",StringComparison.Ordinal)).OrderBy(pair=>pair.Value.Revision))

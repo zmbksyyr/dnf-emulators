@@ -585,7 +585,7 @@ public static partial class LocalEquipmentCraftRules
     public static ImmutableHashSet<Guid> ValidateTransition(LocalAccountSnapshot account,LocalAssetsSnapshot before,LocalCharacter character,
         LocalAssetsSnapshot next,ILocalEquipmentCraftCatalog? catalog,ILocalItemTemplates? templates)
     {
-        var added=next.Receipts.Where(pair=>pair.Key.StartsWith(Prefix,StringComparison.Ordinal)&&!before.Receipts.ContainsKey(pair.Key)).ToArray();
+        var added=LocalReceiptAdditions.Enumerate(before,next,prefix:Prefix).ToArray();
         if(added.Length==0)return [];
         if(catalog is null || templates is null || added.Length!=1 || added[0].Key!=Key(before)
             || added[0].Value.Input.Length>65536 || added[0].Value.Result.Length>65536 || character!=account.Selected)

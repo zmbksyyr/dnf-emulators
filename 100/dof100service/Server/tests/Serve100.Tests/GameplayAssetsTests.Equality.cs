@@ -8,6 +8,78 @@ namespace Serve100.Tests;
 
 internal static partial class GameplayAssetsTests
 {
+    private static async Task ItemJsonReader()
+    {
+        var (store,path,account)=await New("item-json");
+        var empty=await store.ReadAssetsAsync(account,default);
+        var granted=await Write(store,account,empty,LocalAssetMutations.PlanGrant(account,empty,new LocalAssetGrant(Stack,2,new(0,0))));
+        account=granted.Account;
+        var before=await store.ReadAssetsAsync(account,default);
+        var item=before.Items.Single();
+        var template=item.Template with {StackLimit=101};
+        var attributes=item.Attributes with {Binding=1};
+        string t=JsonSerializer.Serialize(item.Template),a=JsonSerializer.Serialize(item.Attributes);
+        string changedT=JsonSerializer.Serialize(template),changedA=JsonSerializer.Serialize(attributes);
+        Check.Equal(t.Length,changedT.Length);Check.Equal(a.Length,changedA.Length);
+        using(var db=Open(path))
+        using(var sql=db.CreateCommand())
+        {
+            // SQLite owns the column buffer only until the next step. Read both
+            // columns on different rows, then return to the first pair of values.
+            sql.CommandText="""
+                VALUES ($t,$a),($otherT,$otherA),($t,$a),('null','null'),('',''),('{','['),(NULL,NULL)
+                """;
+            sql.Parameters.AddWithValue("$t",t);sql.Parameters.AddWithValue("$a",a);
+            sql.Parameters.AddWithValue("$otherT",changedT);sql.Parameters.AddWithValue("$otherA",changedA);
+            using var rows=sql.ExecuteReader();
+            foreach(bool changed in new[]{false,true,false})
+            {
+                Check.True(rows.Read());
+                Check.Equal(changed?template:item.Template,SavedItemJson.Template(rows,0));
+                Check.Equal(changed?attributes:item.Attributes,SavedItemJson.Attributes(rows,1));
+            }
+            Check.True(rows.Read());Check.True(SavedItemJson.Template(rows,0) is null&&SavedItemJson.Attributes(rows,1) is null);
+            for(int i=0;i<2;i++)
+            {
+                Check.True(rows.Read());
+                Check.Throws<JsonException>(()=>SavedItemJson.Template(rows,0));
+                Check.Throws<JsonException>(()=>SavedItemJson.Attributes(rows,1));
+            }
+            Check.True(rows.Read());
+            Check.Throws<InvalidOperationException>(()=>SavedItemJson.Template(rows,0));
+            Check.Throws<InvalidOperationException>(()=>SavedItemJson.Attributes(rows,1));
+        }
+        // Editing the same slot and UID out of band does not advance either revision.
+        var debit=LocalAssetMutations.Consume(account,before,new LocalAssetDebit(item.InstanceId,1,item));
+        Edit(changedT,a);
+        await Check.ThrowsAsync<LocalEntryLeaseException>(()=>Write(store,account,before,debit));
+        Edit(t,changedA);
+        await Check.ThrowsAsync<LocalEntryLeaseException>(()=>Write(store,account,before,debit));
+        // Keep both JSON values and the BLOB length identical to the snapshot.
+        var changedRaw=item.Raw119.ToArray();
+        changedRaw[^1]^=1;
+        Edit(t,a,changedRaw);
+        await Check.ThrowsAsync<LocalEntryLeaseException>(()=>Write(store,account,before,debit));
+        Edit(t,a,detail:[1]);
+        await Check.ThrowsAsync<LocalEntryLeaseException>(()=>Write(store,account,before,debit));
+        // Restoring the exact bytes must make the original debit valid again.
+        Edit(t,a);
+        var saved=await Write(store,account,before,debit);
+        var remaining=(await store.ReadAssetsAsync(saved.Account,default)).Items.Single();
+        Check.True(LocalItemRules.Same(item with {Count=1},remaining));
+
+        void Edit(string templateJson,string attributesJson,byte[]? raw=null,byte[]? detail=null)
+        {
+            using var db=Open(path);using var sql=db.CreateCommand();
+            sql.CommandText="UPDATE local_item_assets SET template_json=$t,attributes_json=$a,raw119=$raw,detail=$detail WHERE instance_id=$uid";
+            sql.Parameters.AddWithValue("$t",templateJson);sql.Parameters.AddWithValue("$a",attributesJson);
+            sql.Parameters.AddWithValue("$raw",raw??item.Raw119.ToArray());
+            sql.Parameters.AddWithValue("$detail",detail??item.Detail.ToArray());
+            sql.Parameters.AddWithValue("$uid",item.InstanceId.ToString("N"));
+            Check.Equal(1,sql.ExecuteNonQuery());
+        }
+    }
+
     private static Task CompleteEquality()
     {
         var profile=LocalGameplayProfile.Empty with {Initialized=true,Skills=[new(1,2,3),new(4,5,6)],

@@ -5,6 +5,7 @@ using System.Net.Sockets;
 using Microsoft.Extensions.Logging.Abstractions;
 using Serve100.Game;
 using Serve100.Host;
+using Serve100.Infrastructure.Storage;
 using Serve100.Protocol;
 using Serve100.Protocol.Native;
 
@@ -32,6 +33,7 @@ internal static partial class PartyWorldTests
         yield return("Megaphone C416 validates linked items, preserves padded links and sends N358 N14 A416 once",LinkedMegaphones);
         yield return("Party C10 C11 and C166 preserve request identity and exclude reselected peers",SelectionGuards);
         yield return("Party dungeon forwards only newly committed C46 and C117 events after both loads",()=>SettlementForwarding(true));
+        yield return("Party dungeon C45 C117 C46 reach the teammate once before the sender finishes projection",EarlyTransitions);
         yield return("Party dungeon member C42 removes its actor before C35 and leaves the leader in the map",()=>SettlementForwarding(false));
         yield return("Party world UDP relay endpoint table probe and forwarding",RelayAndProbe);
         yield return("Free duel room selectors and round commands use the native body lengths",FreeDuelVectors);
@@ -176,6 +178,21 @@ internal static partial class PartyWorldTests
             {
                 var next=follow.Leader with {Owner=context.SessionId,CharacterId=current.Selected!.Id,RunId=Guid.NewGuid()};
                 return ValueTask.FromResult(new CommandEffect("Follow",new LocalDungeonOutcome(LocalDungeonStatus.EntryStarted,current,next,true)));
+            }
+            if(command is LocalDungeonMoveCommand)
+            {
+                var room=new LocalDungeonRoom(1,0,2,[]);
+                var moved=context.Snapshot.Get<LocalDungeonState>()! with {Room=room,Definition=new(1,1,0,1,0,room),Seed=123};
+                return ValueTask.FromResult(new CommandEffect("Move",new LocalDungeonOutcome(LocalDungeonStatus.RoomStarted,current,moved,true)));
+            }
+            if(command is LocalDungeonBossConfirmationCommand or LocalDungeonPlayResultCommand)
+            {
+                var run=context.Snapshot.Get<LocalDungeonState>()!;
+                bool result=command is LocalDungeonPlayResultCommand;
+                var state=new LocalDungeonSettlementState(run.Owner,run.Epoch,run.CharacterId,run.RunId,402,ResultSent:result);
+                return ValueTask.FromResult(new CommandEffect("Settlement",new LocalDungeonSettlementOutcome(
+                    result?LocalDungeonSettlementStatus.Completed:LocalDungeonSettlementStatus.Entered,current,run,state,
+                    Receipt:new(100,0,[0,0,0,0]),Apply:true)));
             }
             var create=(LocalOrdinaryPartyCreateCommand)command;
             var party=new LocalOrdinaryPartyState(context.SessionId,1,current.Selected!.Id,0,create.KindRaw,create.TitleStyle,
@@ -401,6 +418,52 @@ internal static partial class PartyWorldTests
                 9=>"LocalDungeonSettlementCompleted",_=>throw new InvalidOperationException()
             });
         }
+    }
+    private static async Task EarlyTransitions()
+    {
+        await using var world=new LocalPartyWorld(Options(),Server(),NullLogger.Instance);
+        var a=new Peer(1,"Tom",38,1,executor:new PartyExecutor());var b=new Peer(2,"Eva",38,1,executor:new PartyExecutor());
+        await using var owner=a.Session;await using var guest=b.Session;
+        await owner.SubmitAsync(new Select(1,LocalDungeonPhase.Loading));await guest.SubmitAsync(new Select(2));
+        await Register(world,a,1,"first");
+        var notices=System.Threading.Channels.Channel.CreateUnbounded<ushort>();
+        var target=new RouteContext(guest,async(raw,ct)=>
+        {
+            var frame=PacketCodec.Decode(raw,TransportKind.Game,PacketDirection.ServerToClient);
+            if(frame is {Sequence:77,Class:0,Opcode:29 or 115 or 34})await notices.Writer.WriteAsync(frame.Opcode,ct);
+            await b.Send(raw,ct);
+        },(_,_)=>ValueTask.CompletedTask){NativePartyNotices=true};
+        await world.RegisterAsync(guest,b.Send,new IPEndPoint(IPAddress.Loopback,40002),19,"second",2,default,target);
+        await Enter(world,a);await Enter(world,b);
+        await world.InviteAsync(owner,new(2,0,0,0,0),1,default);
+        await world.AnswerAsync(guest,new(1,0,false),2,default);
+        var run=owner.Snapshot.Get<LocalDungeonState>()! with {Definition=new(1,1,0,0,0,new(0,0,1,[])),Seed=123};
+        await world.StartPartyDungeonAsync(owner,run,default);
+        using var entry=new LocalEntryModule(new SqliteStateStore(Path.Combine(Program.Work,"party-transition-unused.sqlite")),[],()=>0);
+        var routes=LocalDungeonSettlementModule.Routes(entry.Routes()).Where(p=>p.Key.Opcode is 45 or 117 or 46)
+            .Append(new(new(TransportKind.Game,PacketDirection.ClientToServer,1,37),new SettlementProbe()));
+        var handlers=LocalPartyDungeonModule.Routes(routes,world).ToDictionary(p=>p.Key.Opcode,p=>p.Value);
+        await Dispatch(handlers[37],a,37,[37]);await Dispatch(handlers[37],b,37,[37]);
+        using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        async Task CheckTransition(ushort opcode,byte[] body,ushort notice)
+        {
+            // Block the first sender frame until the real teammate handler has projected the event.
+            bool first=true;
+            var source=new RouteContext(owner,async(raw,ct)=>
+            {
+                if(first){first=false;Check.Equal(notice,await notices.Reader.ReadAsync(ct));}
+                await a.Send(raw,ct);
+            },(_,_)=>ValueTask.CompletedTask);
+            await handlers[opcode].HandleAsync(new(TransportKind.Game,PacketDirection.ClientToServer,1,opcode,77,false,body,[]),source,deadline.Token);
+            Check.True(!first);
+        }
+        var move=new byte[64];move[0]=1;
+        var boss=new byte[NativeGameCodec.Enabled?40:39];boss[0]=1;BinaryPrimitives.WriteUInt16LittleEndian(boss.AsSpan(2),402);
+        await CheckTransition(45,move,29);await CheckTransition(117,boss,115);await CheckTransition(46,new byte[42],34);
+        // A marker in the same FIFO catches any second forwarding after the last projection.
+        await world.PostAsync(guest,(_,ct)=>notices.Writer.WriteAsync(0,ct),deadline.Token);
+        Check.Equal((ushort)0,await notices.Reader.ReadAsync(deadline.Token));
+        Check.Equal(1,b.Frames().Count(f=>f.Opcode==35));
     }
     private static async Task SettlementForwarding(bool leaderLeaves)
     {

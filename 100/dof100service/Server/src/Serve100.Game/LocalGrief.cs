@@ -170,6 +170,6 @@ public static class LocalGriefRules
         string key=ClearKey(run.RunId);
         if(assets.Receipts.ContainsKey(key))throw new InvalidDataException("Grief floor clear receipt already exists");
         var clear=new LocalGriefClear(run.RunId,run.CharacterId,definition.GriefFloor,definition.Id,EntryKey(run.RunId),death);
-        return assets with {Receipts=assets.Receipts.Add(key,new(key,JsonSerializer.Serialize(clear),"floor-cleared"))};
+        return LocalReceiptAdditions.Append(assets,new(key,JsonSerializer.Serialize(clear),"floor-cleared"));
     }
 }

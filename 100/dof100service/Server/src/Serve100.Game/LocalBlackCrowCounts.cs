@@ -47,25 +47,33 @@ public readonly record struct LocalBlackCrowCounts(byte DailyRemaining,byte Week
     }
 
     internal static string RestoreKey(uint item,LocalOculusPeriods p)=>$"{Ticket}{item}:{p.Week}:{p.Day}:";
+    internal static LocalReceiptCount Cards(long week)
+        =>new($"{Card}{week}:",$"{Ticket}{CardTicket}:{week}:",$"{Ticket}{BothTicket}:{week}:");
     /// <summary>扣掉恢复券后的已用次数。</summary>
     internal static (int Daily,int Weekly,int Card) Used(LocalAssetsSnapshot assets,LocalOculusPeriods p)
     {
-        int Count(string type,bool today=false)
+        string entries=$"{Entry}{p.Week}:",today=$"{entries}{p.Day}:";
+        string entryTicket=$"{Ticket}{EntryTicket}:{p.Week}:",bothTicket=$"{Ticket}{BothTicket}:{p.Week}:";
+        string entryToday=RestoreKey(EntryTicket,p),bothToday=RestoreKey(BothTicket,p);
+        var cards=Cards(p.Week);
+        int daily=0,weekly=0;
+        foreach(var (key,receipt) in assets.Receipts)
         {
-            var week=$"{type}{p.Week}:";
-            string prefix=today?$"{week}{p.Day}:":week;
-            return assets.Receipts.Keys.Count(k=>k.StartsWith(prefix,StringComparison.Ordinal));
+            if(key.StartsWith(entries,StringComparison.Ordinal))
+            {
+                weekly++;
+                if(key.StartsWith(today,StringComparison.Ordinal))daily++;
+            }
+            cards.Observe(key,receipt.Key);
+            if(!receipt.Key.StartsWith(Ticket,StringComparison.Ordinal))continue;
+            bool both=receipt.Key.StartsWith(bothTicket,StringComparison.Ordinal);
+            if(both||receipt.Key.StartsWith(entryTicket,StringComparison.Ordinal))
+            {
+                weekly--;
+                if(receipt.Key.StartsWith(both?bothToday:entryToday,StringComparison.Ordinal)&&receipt.Result=="restore-daily")daily--;
+            }
         }
-        int Restored(uint item,bool today=false)
-        {
-            string week=$"{Ticket}{item}:{p.Week}:";
-            string prefix=today?$"{week}{p.Day}:":week;
-            return assets.Receipts.Values.Count(r=>r.Key.StartsWith(prefix,StringComparison.Ordinal)
-                &&(!today||r.Result=="restore-daily"));
-        }
-        return (Math.Max(0,Count(Entry,true)-Restored(EntryTicket,true)-Restored(BothTicket,true)),
-            Math.Max(0,Count(Entry)-Restored(EntryTicket)-Restored(BothTicket)),
-            Math.Max(0,Count(Card)-Restored(CardTicket)-Restored(BothTicket)));
+        return (Math.Max(0,daily),Math.Max(0,weekly),cards.Used);
     }
 
     public static (LocalAssetsSnapshot Next,ImmutableArray<LocalExileGrant> Grants,LocalCharacter Character,long MailId)? PlanClear(

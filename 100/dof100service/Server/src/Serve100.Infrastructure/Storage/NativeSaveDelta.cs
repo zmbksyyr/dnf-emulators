@@ -40,20 +40,7 @@ public static partial class NativeSaveExport
             CREATE TEMP TABLE IF NOT EXISTS s9a1_before_character({CharacterColumns},acct,PRIMARY KEY(id));
             CREATE TEMP TABLE IF NOT EXISTS s9a1_before_account({AccountColumns},PRIMARY KEY(account));
             CREATE TEMP TABLE IF NOT EXISTS s9a1_before_items({ItemColumns},acct,PRIMARY KEY(uid));
-            CREATE TEMP TABLE IF NOT EXISTS s9a1_verified_receipts(id INTEGER PRIMARY KEY,memo INTEGER,version INTEGER);
             """);
-        // A connection's own SQL changes do not advance PRAGMA data_version.
-        // Invalidate its proof in the same transaction, including changes by other triggers.
-        foreach(string op in new[]{"INSERT","UPDATE","DELETE"})
-        {
-            string row=op=="INSERT"?"NEW":"OLD";
-            sql.Append($"""
-                CREATE TEMP TRIGGER IF NOT EXISTS s9a1_invalidate_receipt_{op}
-                AFTER {op} ON main.local_character_receipts BEGIN
-                    DELETE FROM s9a1_verified_receipts WHERE id={row}.character_id;
-                END;
-                """);
-        }
         void Track(string table,string domain,string columns,string key,string oldProjection)
         {
             string snapshot="s9a1_before_"+domain;
@@ -99,9 +86,10 @@ public static partial class NativeSaveExport
     {
         var local=new Database(db,tx,local:true);
         var native=new Database(db,tx);
-        var keys=seed?local.Read("SELECT account FROM local_entry_accounts",r=>r.GetString(0))
-            :native.Read("SELECT DISTINCT account FROM temp.s9a1_dirty",r=>r.GetString(0));
-        foreach(string key in keys)ProjectAccount(local,native,key,seed);
+        var keys=seed?local.Read("SELECT account FROM local_entry_accounts",r=>(r.GetString(0),false))
+            :native.Read("SELECT account,COUNT(*)=1 AND MIN(domain)='character' FROM temp.s9a1_dirty GROUP BY account",
+                r=>(r.GetString(0),r.GetBoolean(1)));
+        foreach(var (key,onlyCharacter) in keys)ProjectAccount(local,native,key,seed,onlyCharacter);
         if(!seed)native.Execute("""
             DELETE FROM temp.s9a1_before_account;
             DELETE FROM temp.s9a1_before_character;
@@ -109,7 +97,7 @@ public static partial class NativeSaveExport
             """);
     }
 
-    private static void ProjectAccount(Database local,Database native,string key,bool seed)
+    private static void ProjectAccount(Database local,Database native,string key,bool seed,bool onlyCharacter)
     {
         var account=local.Read($"SELECT {AccountColumns} FROM local_entry_accounts WHERE account=@p0",ReadAccount,key).Single();
         if(native.Value("""
@@ -135,6 +123,15 @@ public static partial class NativeSaveExport
         var current=local.Read($"SELECT {CharacterColumns} FROM local_entry_characters WHERE account=@p0{filter} ORDER BY storage_slot",Read,key);
         var previous=seed?new Dictionary<long,Character>():native.Read(
             $"SELECT {CharacterColumns} FROM temp.s9a1_before_character WHERE name IS NOT NULL AND acct=@p0",Read,key).ToDictionary(c=>c.Id);
+        // A lone captured character update has no account or item delta. Keep the
+        // roster identity checks above and the normal XP, skill and wallet writes.
+        if(onlyCharacter&&current is [var updated]&&previous.Count==1&&previous.TryGetValue(updated.Id,out var original)
+            &&updated.Slot==original.Slot&&updated.Name==original.Name&&updated.Job==original.Job
+            &&ids.TryGetValue(updated.Id,out long mapped))
+        {
+            WriteCharacter(native,mapped,updated,utc,[],original,live:true,unchangedProfile:unchanged.Contains(updated.Id));
+            return;
+        }
         var priorAccount=seed?null:native.Read($"SELECT {AccountColumns} FROM temp.s9a1_before_account WHERE cera IS NOT NULL AND account=@p0",
             ReadAccount,key).SingleOrDefault();
         var changes=seed||native.Value("SELECT 1 FROM temp.s9a1_dirty WHERE domain='items' AND account=@p0",key)!=null

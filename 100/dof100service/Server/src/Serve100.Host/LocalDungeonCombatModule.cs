@@ -148,7 +148,7 @@ public static class LocalDungeonCombatModule
         var run=snapshot.Get<LocalDungeonState>();
         var room=run?.Room??run?.Definition?.Start;
         var account=snapshot.Get<LocalAccountSnapshot>();
-        if(run is null||room is null||account?.Selected is not {} character
+        if(run is not {DungeonCleared:true}||room is null||account?.Selected is not {} character
             ||snapshot.Get<LocalDungeonPendingConfirmationState>()?.Current(account,run)==true
             ||LocalQuestsRules.HasPendingRoomObjective(character,quests,run,room)
             ||LocalDungeonSettlementRules.ScriptedSettlementActor(run) is not {} target)return false;

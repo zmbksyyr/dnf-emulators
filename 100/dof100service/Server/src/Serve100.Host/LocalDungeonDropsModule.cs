@@ -1,5 +1,7 @@
 using Serve100.Game;
 using Serve100.Protocol;
+using System.Reflection;
+using System.Runtime.CompilerServices;
 
 namespace Serve100.Host;
 
@@ -22,6 +24,30 @@ public static class LocalDungeonDropsModule
             Binding=drop.Reward.Template?.InitialSealed==true||drop.Reward.Artifact?.InitialSealed==true?(byte)1:(byte)0};
     private sealed class Handler(Action<GmPickupNotice>? picked) : IFrameHandler
     {
+        // Once, at route construction. Prepare the two async entry points and
+        // serialization contracts without executing a command or touching a save.
+        static Handler()
+        {
+            var json=System.Text.Json.JsonSerializerOptions.Default;
+            _=json.GetTypeInfo(typeof(LocalDungeonPickupReceiptInput));
+            _=json.GetTypeInfo(typeof(LocalDungeonPickupReceiptResult));
+            _=json.GetTypeInfo(typeof(LocalDungeonPickupSource));
+            _=json.GetTypeInfo(typeof(LocalItemTemplate));
+            _=json.GetTypeInfo(typeof(LocalItemAttributes));
+            _=json.GetTypeInfo(typeof(LocalAssetGrantResult));
+            Prepare(typeof(Handler).GetMethod(nameof(HandleAsync))!);
+            Prepare(typeof(LocalDungeonPickupExecutor).GetMethod(nameof(LocalDungeonPickupExecutor.ExecuteAsync))!);
+            static void Prepare(MethodInfo method)
+            {
+                RuntimeHelpers.PrepareMethod(method.MethodHandle);
+                if(method.GetCustomAttribute<AsyncStateMachineAttribute>() is {} state)
+                {
+                    var map=state.StateMachineType.GetInterfaceMap(typeof(IAsyncStateMachine));
+                    int move=Array.FindIndex(map.InterfaceMethods,m=>m.Name==nameof(IAsyncStateMachine.MoveNext));
+                    RuntimeHelpers.PrepareMethod(map.TargetMethods[move].MethodHandle);
+                }
+            }
+        }
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
             var dto=LocalDungeonDropPackets.ReadPickup(packet.Body);

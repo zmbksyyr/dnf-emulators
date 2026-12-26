@@ -8,6 +8,12 @@ public sealed record LocalAltarClear(ushort Character,uint Dungeon,Guid Run,uint
 public sealed record LocalValleyView(int EndlessLeft,int UltimateLeft,bool GriefCleared,int GriefFloor,int GriefLeft,
     LocalGraveRoster? Grave,LocalDazzlementView? Dazzlement)
 {
+    // Old floor clears refer to a separate death. New floor rewards are self-contained.
+    // ReadClear still validates the proof, its revision and the matching admission.
+    public static IEnumerable<string> DeathKeys(LocalAbaddonHistory own)
+        =>LocalDazzlementRules.Read<LocalGriefClear>(own,"grief-clear:")
+            .Select(c=>c.Death).Where(key=>key.StartsWith("dungeon-death:",StringComparison.Ordinal));
+
     public static LocalValleyView Read(ImmutableArray<LocalAbaddonHistory> all,LocalCharacter character,DateTimeOffset now)
     {
         var own=all.Single(h=>h.Character==character.Id);

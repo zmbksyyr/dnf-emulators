@@ -1367,7 +1367,7 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
             if(dungeonClear)nextCharacter=LocalTitleDungeon.Cleared(nextCharacter,nextRun,nextAssets,
                 context.Snapshot.Get<LocalTitleConsumable>()?.Run==run.RunId);
             nextAssets=LocalOculusBossDropRules.Attach(nextAssets,key,bossDrop?.Proof);
-            if(exileDrop is not null)nextAssets=nextAssets with {Receipts=nextAssets.Receipts.Add(exileDrop.Receipt.Key,exileDrop.Receipt)};
+            if(exileDrop is not null)nextAssets=LocalReceiptAdditions.Append(nextAssets,exileDrop.Receipt);
             nextAssets=LocalDungeonFirstHuntRules.Attach(nextAssets,key,firstHunt);
             if(dungeonClear&&run.Gate==LocalSirocoRun.Gate)
                 (ozma,nextCharacter,nextAssets,ozmaMailId)=LocalSirocoRun.Complete(context.Snapshot.Get<LocalRaidState>(),
@@ -1392,11 +1392,13 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
         }
         // 战令击杀证明只认本人亲手击杀；组队副本里归属为队友的击杀照常结算经验/掉落，
         // 但不计入本人战令（证明校验要求 owner==本人，否则提交抛异常并终止会话导致掉线）。
-        var battlePassCombat=!removal&&!assisted&&!report.GmAuthorized&&companion==0&&summoned is null&&!monster.Dummy&&monster.AiScriptIndex is null
-            &&report.ReportedOwnerKey==character.Id
+        bool playerKill=!removal&&!assisted&&!report.GmAuthorized&&companion==0&&summoned is null&&!monster.Dummy&&monster.AiScriptIndex is null;
+        var battlePassCombat=playerKill&&report.ReportedOwnerKey==character.Id
             ?new LocalBattlePassCombatProof(run,nextRun,room,actor):null;
         try{write=battlePassCombat is not null
             ?await store.PrepareBattlePassCombatAsync(account,assets,nextCharacter,nextAssets,battlePassCombat,growth,token)
+            :playerKill&&teammate&&growth is null&&!dungeonClear&&!run.InCinematicLayer
+                ?await store.PreparePartyKillAsync(account,assets,nextCharacter,nextAssets,nextRun,room,actor,token)
             :growth is null?await store.PrepareGameplayChangeAsync(account,assets,nextCharacter,nextAssets,token)
             :await store.PreparePetGrowthAsync(account,assets,growth,token);}
         catch(LocalEntryPersistenceException){return Result(LocalDungeonCombatStatus.Rejected,actor,"Preparation rolled back");}
@@ -1409,7 +1411,7 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
             var accepted=new CommandEffect("LocalDungeonCombat",new LocalDungeonCombatOutcome(LocalDungeonCombatStatus.Accepted,
                 write.ProposedAccount,write.ProposedAssets,nextRun,actor,actual,questChanged,change.Level!=character.Level,true)
                 {Drops=ground,DropRuleHash=dropHash,QuestItemsChanged=!questDrop.Grants.IsEmpty,DungeonClearCommitted=dungeonClear,
-                    Ozma=ozma,OzmaMailId=ozmaMailId,DarkBoard=darkBoard,DarkMailId=darkMailId,
+                    PetGrowth=growth?.Notification,Ozma=ozma,OzmaMailId=ozmaMailId,DarkBoard=darkBoard,DarkMailId=darkMailId,
                     ProvenanceVersion=stormCleanup?LocalStormLaneRules.SourceVersion(stormProof!):summoned is not null?LocalDungeonSummonRules.Version:unattributed?LocalDungeonCombatRules.UnattributedVersion:terminal?LocalDungeonScriptTerminal.SourceVersion(scriptProof!):report.GmAuthorized?LocalDungeonCombatRules.GmVersion:cleanup?LocalDungeonCombatRules.BossCleanupVersion:companion!=0?LocalDungeonCombatRules.CompanionVersion:LocalDungeonCombatRules.Version});
             return new("LocalDungeonCombat",Prepared:new LocalDungeonPreparedEffect(write,accepted,
                 Result(LocalDungeonCombatStatus.Rejected,actor,"Commit rolled back")));

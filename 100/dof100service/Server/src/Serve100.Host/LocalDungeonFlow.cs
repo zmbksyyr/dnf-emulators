@@ -16,7 +16,6 @@ internal static class LocalDungeonFlow
     public static async ValueTask<RouteResult> SendAsync(WirePacket packet,LocalDungeonOutcome outcome,RouteContext context,CancellationToken token)
     {
         var selected=outcome.Account.Selected ?? throw new ProtocolException("Dungeon result has no character");
-        var actor=LocalEntryModule.View(selected);
         if(outcome.Run.Gate==LocalRubyCurse.Gate&&outcome.Assets is {} rubyAssets
             &&outcome.Result is LocalDungeonStatus.SelectorOpened or LocalDungeonStatus.EntryStarted)
             foreach(var projection in LocalRubyProjection.Packets(rubyAssets,outcome.Run))
@@ -56,14 +55,14 @@ internal static class LocalDungeonFlow
         switch(outcome.Result)
         {
             case LocalDungeonStatus.SceneControl:
-                await Notice(170,LocalDungeonPackets.SceneControl(actor.Id,outcome.SceneControlState,outcome.SceneControlKind));break;
+                await Notice(170,LocalDungeonPackets.SceneControl(selected.Id,outcome.SceneControlState,outcome.SceneControlKind));break;
             case LocalDungeonStatus.SelectorAcknowledged:
                 await Reply(15,LocalEntryPackets.Ack());
                 // 原生客户端自己选教程副本时，1/15 确认后要发 0/36、0/5、0/27。
                 if(Serve100.Protocol.Native.NativeGameCodec.Enabled&&outcome.Run.Gate==LocalTutorialRules.Gate
                     &&outcome.Run.Phase==LocalDungeonPhase.Selecting)
                 {
-                    await Notice(36,LocalEntryPackets.Fatigue(actor));
+                    await Notice(36,LocalEntryPackets.Fatigue(LocalEntryModule.View(selected)));
                     await Notice(5,LocalDungeonPackets.Permissions(outcome.Run.Permissions));
                     await Notice(27,LocalDungeonPackets.SelectorPreparation47());
                 }
@@ -75,7 +74,7 @@ internal static class LocalDungeonFlow
                 if(outcome.Run.Gate==LocalAbaddonRules.Gate)await AbaddonAsync(context,packet.Sequence,token);
                 ushort towerFloor=outcome.Run.Gate==LocalValleyTowerRules.Gate
                     ?await LocalValleyTowerModule.ProjectViewAsync(context,packet.Sequence,token,true):(ushort)0;
-                if(!LocalRaid.IsGate(outcome.Run.Gate))await Notice(36,LocalEntryPackets.Fatigue(actor));
+                if(!LocalRaid.IsGate(outcome.Run.Gate))await Notice(36,LocalEntryPackets.Fatigue(LocalEntryModule.View(selected)));
                 // Keep the PVF challenge row native-selectable. The client
                 // must receive the ordinary permission bit so its native
                 // anti-evil/fame check can run when the row is clicked.
@@ -111,22 +110,22 @@ internal static class LocalDungeonFlow
                 await Notice(37,LocalActorProjection.Experience(context,selected));
                 await Notice(30,new byte[5]);
                 await Notice(120,LocalEntryPackets.TownScene());
-                if(outcome.Run.Gate!=LocalSirocoRun.Gate)await Notice(36,LocalEntryPackets.Fatigue(actor));
-                await Notice(3,LocalDungeonPackets.State(actor.Id));
+                if(outcome.Run.Gate!=LocalSirocoRun.Gate)await Notice(36,LocalEntryPackets.Fatigue(LocalEntryModule.View(selected)));
+                await Notice(3,LocalDungeonPackets.State(selected.Id));
                 if(outcome.Run.Definition?.SpiritHeaven is not null)
                 {
                     if(outcome.Run.SpiritTimedOut)await Notice(1477,LocalSpiritHeavenPackets.Timeout());
                     else await Notice(1474,LocalSpiritHeavenPackets.Timer(outcome.Run.SpiritRemainingSeconds));
                 }
                 if(Serve100.Protocol.Native.NativeGameCodec.Enabled&&outcome.Run.Gate==LocalTutorialRules.Gate)
-                    await Notice(1330,LocalRaidPackets.GuideStatus(actor.Id));
+                    await Notice(1330,LocalRaidPackets.GuideStatus(selected.Id));
                 if(LocalRaid.IsGate(outcome.Run.Gate))
                 {
                     if(!guideMove)await Notice(1584,new byte[16]);
                     await LocalRaidModule.BoardAsync(context,packet.Sequence,token,status:true);
                 }
                 break;
-            case LocalDungeonStatus.EntryReplay:await Reply(16,LocalDungeonPackets.EntryAccepted(actor.Id));break;
+            case LocalDungeonStatus.EntryReplay:await Reply(16,LocalDungeonPackets.EntryAccepted(selected.Id));break;
             case LocalDungeonStatus.LoadReplay:await Reply(37,LocalEntryPackets.Ack());break;
             case LocalDungeonStatus.Sync:
                 await Reply(packet.Opcode,packet.Opcode==143?LocalEntryPackets.BootstrapAccepted():LocalEntryPackets.SyncAccepted());break;

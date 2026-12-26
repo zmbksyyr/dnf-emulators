@@ -98,27 +98,34 @@ internal static partial class CommerceIntegrationTests
                 firstUid=mail.Attachments[0].Asset.InstanceId;
                 Sql(path,"CREATE TRIGGER acquisition_fail BEFORE INSERT ON local_item_assets BEGIN SELECT RAISE(ABORT,'acquisition rollback'); END");
                 await Send(socket,95,request,850);Check.Bytes([0,4,0],(await Expected(socket,1,95,850)).Body);
+                await Expected(socket,0,LocalServerNoticePackets.Opcode,850);
                 Check.Equal(0,(await fixture.Store.ReadAssetsAsync(fixture.Account,default)).Items.Length);
                 Sql(path,"DROP TRIGGER acquisition_fail");
             }
             ushort sequence=(ushort)(851+index);
-            await Send(socket,95,request,sequence);await Expected(socket,1,95,sequence);
+            await Send(socket,95,request,sequence);
+            // Mail transfers use ordinary bag slots and send their own N14 before ACK95 and N98.
             var delta=(await Expected(socket,0,14,sequence)).Body;
-            Check.Equal((byte)0,delta[0]);
-            Check.Equal((ushort)(index==0?3:4),BinaryPrimitives.ReadUInt16LittleEndian(delta.AsSpan(1)));
-            Check.Equal((ushort)3,BinaryPrimitives.ReadUInt16LittleEndian(delta.AsSpan(3+238)));
-            Check.Equal((uint)(index==0?3:5),BinaryPrimitives.ReadUInt32LittleEndian(delta.AsSpan(3+238+6)));
-            await Expected(socket,0,97,sequence);
+            if(index==0)AssertDelta(delta,623,(65,10,3));
+            else AssertDelta(delta,746,(65,10,5),(66,10,1));
+            var ack=await Expected(socket,1,95,sequence);
+            Check.Equal(25,ack.Body.Length);Check.Equal((byte)1,ack.Body[0]);
+            Check.Equal(mail.MailId,BinaryPrimitives.ReadInt64LittleEndian(ack.Body.AsSpan(5)));
+            Check.Equal(claimId,BinaryPrimitives.ReadInt64LittleEndian(ack.Body.AsSpan(13)));
+            var removed=await Expected(socket,0,98,sequence);
+            Check.Equal(1u,BinaryPrimitives.ReadUInt32LittleEndian(removed.Body));
+            Check.Equal(mail.MailId,BinaryPrimitives.ReadInt64LittleEndian(removed.Body.AsSpan(4)));
             var stored=await fixture.Store.ReadAssetsAsync(fixture.Account,default);
-            Check.Equal(firstUid,stored.Items.Single(row=>row.Slot==3).InstanceId);
-            if(index==1)Check.Equal(1u,stored.Items.Single(row=>row.Slot==4).Count);
+            Check.Equal(firstUid,stored.Items.Single(row=>row.Slot==65).InstanceId);
+            if(index==1)Check.Equal(1u,stored.Items.Single(row=>row.Slot==66).Count);
             await Send(socket,95,request,(ushort)(860+index));
-            Check.Bytes([0,4,0],(await Expected(socket,1,95,(ushort)(860+index))).Body);
+            Check.Bytes([0,0,0],(await Expected(socket,1,95,(ushort)(860+index))).Body);
+            await Expected(socket,0,LocalServerNoticePackets.Opcode,(ushort)(860+index));
         }
         await Send(socket,3,[0],870);await Expected(socket,1,3,870);
         using var reconnect=await fixture.Open();await Enter(reconnect);
         var cold=await fixture.Store.ReadAssetsAsync(fixture.Account,default);
-        Check.Equal(6L,cold.Items.Sum(row=>(long)row.Count));Check.Equal(firstUid,cold.Items.Single(row=>row.Slot==3).InstanceId);
+        Check.Equal(6L,cold.Items.Sum(row=>(long)row.Count));Check.Equal(firstUid,cold.Items.Single(row=>row.Slot==65).InstanceId);
         await CashCartBarrier(reconnect,871);
     }
     internal static async Task ItemQuickSlotsTcp()

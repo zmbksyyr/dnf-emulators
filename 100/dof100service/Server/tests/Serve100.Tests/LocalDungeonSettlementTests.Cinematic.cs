@@ -44,7 +44,7 @@ internal static partial class LocalDungeonSettlementTests
             InitializedRooms=ImmutableHashSet.Create((room.X,room.Y)),Visited=ImmutableHashSet.Create((room.X,room.Y))};
         var report=CinematicReport(f,9);
         CombatRejected(await Combat(f,CinematicReport(f,8)),"Reason7 must not remove another ordinary spawn");
-        Sql(f.Path,"CREATE TRIGGER captive_destroy_fail BEFORE UPDATE ON local_character_receipts WHEN NEW.receipts_json LIKE '%TrustedLocalClientCinematicDestroy/v1%' BEGIN SELECT RAISE(ABORT,'captive destroy rollback'); END");
+        FailDeathReceipt(f,"captive_destroy_fail",report.ActorKey);
         CombatRejected(await Combat(f,report),"Failed destruction cannot remove blocker");Check.True(f.Run.DeadActors.IsEmpty);
         Sql(f.Path,"DROP TRIGGER captive_destroy_fail");
         var result=(LocalDungeonCombatOutcome)f.Apply(await Combat(f,report)).Outcome!;
@@ -88,7 +88,7 @@ internal static partial class LocalDungeonSettlementTests
             InitializedRooms=ImmutableHashSet.Create((room.X,room.Y)),Visited=ImmutableHashSet.Create((room.X,room.Y))};
         var report=CinematicReport(f,0);
         Check.Equal(LocalDungeonSettlementStatus.Rejected,(await Execute(f,new LocalDungeonCinematicClearCommand())).Result);
-        Sql(f.Path,"CREATE TRIGGER temple_destroy_fail BEFORE UPDATE ON local_character_receipts WHEN NEW.receipts_json LIKE '%TrustedLocalClientCinematicDestroy/v1%' BEGIN SELECT RAISE(ABORT,'temple rollback'); END");
+        FailDeathReceipt(f,"temple_destroy_fail",report.ActorKey);
         CombatRejected(await Combat(f,report),"Failed movie commit must preserve objective");
         Check.True(f.Run.DeadActors.IsEmpty);Check.Equal(1U,f.Account.Selected!.Gameplay.Quests.Active[3204].Remaining.Single());
         Sql(f.Path,"DROP TRIGGER temple_destroy_fail");
@@ -103,7 +103,7 @@ internal static partial class LocalDungeonSettlementTests
         var cold=await new SqliteStateStore(f.Path).ReadAssetsAsync(f.Account,default);
         var proof=LocalDungeonCombatRules.ReadCommittedDeath(f.Account,cold,f.Run,room,LocalDungeonNavigation.ActorBase(f.Run));
         Check.True(proof.ScriptedRemoval);Check.Equal(0U,proof.ExperienceAward);
-        Sql(f.Path,"CREATE TRIGGER temple_entry_fail BEFORE UPDATE ON local_character_receipts WHEN NEW.receipts_json LIKE '%dungeon-settlement%' BEGIN SELECT RAISE(ABORT,'temple entry rollback'); END");
+        Sql(f.Path,"CREATE TRIGGER temple_entry_fail BEFORE INSERT ON local_receipt_entries WHEN NEW.receipt_key GLOB 'dungeon-settlement:v1:*' BEGIN SELECT RAISE(ABORT,'temple entry rollback'); END");
         var failedEntry=await Execute(f,new LocalDungeonCinematicClearCommand());
         Check.True(failedEntry.Result==LocalDungeonSettlementStatus.PersistenceFailure,failedEntry.Reason??failedEntry.Status);
         Check.True(!f.Assets.Receipts.ContainsKey(LocalDungeonSettlementRules.EntryKey(f.Run)));
@@ -163,7 +163,7 @@ internal static partial class LocalDungeonSettlementTests
             InitializedRooms=ImmutableHashSet.Create((room.X,room.Y)),Visited=ImmutableHashSet.Create((room.X,room.Y))};
         // Reproduce the observed ordering: script removes index2, then seven deaths arrive.
         var report=CinematicReport(f,2);
-        Sql(f.Path,"CREATE TRIGGER awakening_movie_fail BEFORE UPDATE ON local_character_receipts WHEN NEW.receipts_json LIKE '%TrustedLocalClientCinematicDestroy/v1%' BEGIN SELECT RAISE(ABORT,'awakening movie rollback'); END");
+        FailDeathReceipt(f,"awakening_movie_fail",report.ActorKey);
         CombatRejected(await Combat(f,report),"Failed cinematic write cannot remove the blocker");
         Check.True(f.Run.DeadActors.IsEmpty);
         Sql(f.Path,"DROP TRIGGER awakening_movie_fail");
@@ -296,7 +296,7 @@ internal static partial class LocalDungeonSettlementTests
         CombatRejected(await Combat(f,request with {CompleteBody=changed.ToImmutableArray()}),"Changed pending cinematic input");
         f.Apply(await Combat(f,CinematicReport(f,0)));Check.Equal(0UL,f.Account.Selected!.Gameplay.Progression.Experience);
         await Kill(f,403);var progress=f.Account.Selected!.Gameplay.Progression;
-        Sql(f.Path,"CREATE TRIGGER cinematic_rollback BEFORE UPDATE ON local_character_receipts WHEN NEW.receipts_json LIKE '%TrustedLocalClientCinematicDestroy/v1%' BEGIN SELECT RAISE(ABORT,'cinematic rollback'); END");
+        FailDeathReceipt(f,"cinematic_rollback",request.ActorKey);
         CombatRejected(await Combat(f,request),"Cinematic transaction must roll back");Check.True(!f.Run.DeadActors.Contains(404));
         Sql(f.Path,"DROP TRIGGER cinematic_rollback");
         f.Apply(await Combat(f,request));f.Apply(await Combat(f,CinematicReport(f,3)));

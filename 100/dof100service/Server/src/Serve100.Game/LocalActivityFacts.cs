@@ -35,8 +35,8 @@ public static class LocalActivityFacts
 
     public static ImmutableArray<LocalActivityFact> Collect(LocalAccountSnapshot account,LocalAssetsSnapshot before,
         LocalCharacter character,LocalAssetsSnapshot after,LocalEquipmentDisassemblyPlan? disassembly,ILocalActivityCatalog? catalog)
-        =>CollectAdditions(account,character,after,disassembly,catalog,ReferenceEquals(before.Receipts,after.Receipts)
-            ?[]:after.Receipts.Keys.Where(key=>!before.Receipts.ContainsKey(key)));
+        =>CollectAdditions(account,character,after,disassembly,catalog,
+            LocalReceiptAdditions.Enumerate(before,after).Select(pair=>pair.Key));
 
     public static ImmutableArray<LocalActivityFact> CollectAdditions(LocalAccountSnapshot account,LocalCharacter character,
         LocalAssetsSnapshot after,LocalEquipmentDisassemblyPlan? disassembly,ILocalActivityCatalog? catalog,IEnumerable<string> additions)

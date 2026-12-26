@@ -8,16 +8,29 @@ public sealed class LocalReceiptAdditions
 {
     private readonly ImmutableDictionary<string,LocalRewardReceipt> _before;
     private readonly ImmutableDictionary<string,LocalRewardReceipt> _next;
+    private readonly bool _pending;
     public ImmutableArray<string> Keys {get;}
 
     internal LocalReceiptAdditions(LocalAssetsSnapshot before,LocalAssetsSnapshot next,ImmutableArray<string> keys)
-        =>(_before,_next,Keys)=(before.Receipts,next.Receipts,keys);
+        :this(before.Receipts,next.Receipts,keys,false){}
 
-    // Construct the proof at the immutable Add, without retaining a chain of snapshots.
+    private LocalReceiptAdditions(ImmutableDictionary<string,LocalRewardReceipt> before,
+        ImmutableDictionary<string,LocalRewardReceipt> next,ImmutableArray<string> keys,bool pending)
+        =>(_before,_next,Keys,_pending)=(before,next,keys,pending);
+
+    // A death, its first-hunt index and pet growth can share one grant. Keep
+    // just the original and final dictionary for the current pending mutation.
     internal static LocalAssetsSnapshot Append(LocalAssetsSnapshot source,LocalRewardReceipt receipt)
     {
-        var next=source with {Receipts=source.Receipts.Add(receipt.Key,receipt)};
-        return next with {ReceiptAppend=new(source,next,[receipt.Key])};
+        if(string.IsNullOrWhiteSpace(receipt.Key)||receipt.Key.Length>256||receipt.Input.Length>65536||receipt.Result.Length>65536)
+            throw new InvalidDataException("Reward receipt identity or payload exceeds capacity");
+        var values=source.Receipts.Add(receipt.Key,receipt);
+        if(ReferenceEquals(values,source.Receipts))return source;
+        var prior=source.ReceiptAppend;
+        LocalReceiptAdditions proof=prior is {_pending:true}&&ReferenceEquals(source.Receipts,prior._next)
+            ?new(prior._before,values,prior.Keys.Add(receipt.Key),true)
+            :new(source.Receipts,values,[receipt.Key],true);
+        return source with {Receipts=values,ReceiptAppend=proof};
     }
 
     internal bool Matches(LocalAssetsSnapshot before,LocalAssetsSnapshot next)
@@ -35,16 +48,18 @@ public sealed class LocalReceiptAdditions
     }
 
     internal static IEnumerable<KeyValuePair<string,LocalRewardReceipt>> Enumerate(LocalAssetsSnapshot before,
-        LocalAssetsSnapshot next,LocalReceiptAdditions? additions)
+        LocalAssetsSnapshot next,LocalReceiptAdditions? additions=null,string? prefix=null)
     {
         if(ReferenceEquals(before.Receipts,next.Receipts))yield break;
+        additions??=next.ReceiptAppend;
         if(additions is not null&&additions.Matches(before,next))
         {
-            foreach(string key in additions.Keys)yield return new(key,next.Receipts[key]);
+            foreach(string key in additions.Keys)
+                if(prefix is null||key.StartsWith(prefix,StringComparison.Ordinal))yield return new(key,next.Receipts[key]);
             yield break;
         }
         foreach(var pair in next.Receipts)
-            if(!before.Receipts.ContainsKey(pair.Key))yield return pair;
+            if((prefix is null||pair.Key.StartsWith(prefix,StringComparison.Ordinal))&&!before.Receipts.ContainsKey(pair.Key))yield return pair;
     }
 }
 
@@ -140,8 +155,22 @@ public static partial class LocalAssetsRules
             ValidateMailHistory(oldMailbox,mailbox);
             transferred=ValidateMailTransfers(oldMailbox,mailbox,before,next);
         }
+        var reserved=character.Gameplay.ReservedAssets();
+        // The same immutable inventory, with no mail attachments on either side,
+        // cannot have a new UID, a moved slot, a split or a changed frozen core.
+        // Still validate every position against the new capacities and reject duplicate IDs.
+        if(before.Items==next.Items&&before.Weapons==next.Weapons&&oldReserved.IsEmpty&&reserved.IsEmpty)
+        {
+            var ids=new HashSet<Guid>(oldItems.Length);
+            foreach(var row in oldItems)
+            {
+                LocalItemRules.Validate(row,next);
+                if(!ids.Add(row.InstanceId))throw new InvalidDataException("Gameplay mutation duplicates an inventory identity");
+            }
+            return new(before,next,additions);
+        }
         var original=oldItems.Concat(oldReserved).ToDictionary(x=>x.InstanceId);
-        var inventory=LocalItemRules.All(next);var reserved=character.Gameplay.ReservedAssets();
+        var inventory=LocalItemRules.All(next);
         if(inventory.Any(row=>row.Location==12&&row.Template.TemplateId==LocalWeaponSkinRules.CharacterSkin
             &&!oldItems.Any(old=>old.Location==12&&old.InstanceId==row.InstanceId)))
             throw new InvalidDataException("Character-bound weapon skins cannot enter account cargo");
@@ -310,13 +339,34 @@ public static partial class LocalAssetsRules
         out List<(LocalRewardReceipt Planned,LocalRewardReceipt Actual)>? specialReceipts)
     {
         specialReceipts=null;
-        var candidates=LocalItemRules.All(actual).ToList();
-        foreach(var row in LocalItemRules.All(planned))
+        if(planned.Items==actual.Items&&planned.Weapons==actual.Weapons)
         {
-            int index=candidates.FindIndex(other=>LocalItemRules.Same(row.InstanceId==Guid.Empty?row with {InstanceId=other.InstanceId}:row,other));
-            if(index<0)return false;candidates.RemoveAt(index);
+            // A receipt-only kill keeps both immutable arrays. Preserve the check in FromWeapon.
+            foreach(var weapon in planned.Weapons)LocalItemRules.ValidateFrozenWeaponTemplate(weapon);
         }
-        if(candidates.Count!=0 || actual.Revision!=checked(before.Revision+1) || actual.Owner!=planned.Owner || actual.Epoch!=planned.Epoch
+        else
+        {
+            var expectedRows=LocalItemRules.All(planned);
+            var savedRows=LocalItemRules.All(actual);
+            if(expectedRows.Length!=savedRows.Length)return false;
+            // The normal materializer replaces new IDs in order. Match that
+            // prefix directly and only search the remainder if rows moved.
+            int first=0;
+            while(first<expectedRows.Length&&Matches(expectedRows[first],savedRows[first]))first++;
+            if(first<expectedRows.Length)
+            {
+                var candidates=savedRows.Skip(first).ToList();
+                for(int i=first;i<expectedRows.Length;i++)
+                {
+                    var row=expectedRows[i];int index=candidates.FindIndex(other=>Matches(row,other));
+                    if(index<0)return false;
+                    candidates.RemoveAt(index);
+                }
+            }
+            static bool Matches(LocalItemAsset row,LocalItemAsset other)
+                =>LocalItemRules.Same(row.InstanceId==Guid.Empty?row with {InstanceId=other.InstanceId}:row,other);
+        }
+        if(actual.Revision!=checked(before.Revision+1) || actual.Owner!=planned.Owner || actual.Epoch!=planned.Epoch
             || actual.CharacterId!=planned.CharacterId || actual.Gold!=planned.Gold || actual.AccountCargoGold!=planned.AccountCargoGold || actual.Coin!=planned.Coin || actual.Cera!=planned.Cera
             || actual.PersonalCargoCapacity!=planned.PersonalCargoCapacity || actual.AccountCargoCapacity!=planned.AccountCargoCapacity
             || actual.UniqueAvatarGauge!=planned.UniqueAvatarGauge || actual.BagExpansion!=planned.BagExpansion || !LocalItemRules.SameCashPurchases(actual,planned)
@@ -324,7 +374,7 @@ public static partial class LocalAssetsRules
             || actual.Receipts.Count!=planned.Receipts.Count || actual.LastMove!=planned.LastMove || actual.Premium!=planned.Premium || actual.TreasureGauge!=planned.TreasureGauge || actual.Mileage!=planned.Mileage)return false;
         bool shared=before.AccountCargoGold!=planned.AccountCargoGold || before.UniqueAvatarGauge!=planned.UniqueAvatarGauge || before.Cera!=planned.Cera || before.Mileage!=planned.Mileage || before.Premium!=planned.Premium || before.TreasureGauge!=planned.TreasureGauge || before.AccountCargoCapacity!=planned.AccountCargoCapacity
             || !LocalItemRules.SameCashPurchases(before,planned) || !LocalOculusGuideBindingRules.Same(before,planned)
-            || !Cargo(before).SequenceEqual(Cargo(planned));
+            || (before.Items!=planned.Items||before.Weapons!=planned.Weapons)&&!Cargo(before).SequenceEqual(Cargo(planned));
         if(actual.AccountRevision!=before.AccountRevision+(shared?1:0))return false;
         var grants=LocalAssetMutations.Granted(before,actual);
         if(ReferenceEquals(before.Receipts,planned.Receipts)&&ReferenceEquals(planned.Receipts,actual.Receipts))return true;

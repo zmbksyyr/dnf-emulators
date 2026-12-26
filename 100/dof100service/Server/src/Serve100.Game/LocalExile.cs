@@ -25,12 +25,15 @@ public readonly record struct LocalExileCounts(byte DailyUsed,byte WeeklyUsed)
     public static LocalExileCounts Read(LocalAssetsSnapshot assets,DateTimeOffset now)
     {
         var period=LocalOculusEntryRules.Periods(now);
-        string week=$"{Prefix}{period.Week}:",day=$"{week}{period.Day}:";
-        int Used(string prefix)=>assets.Receipts.Keys.Count(k=>k.StartsWith(prefix,StringComparison.Ordinal));
-        // 用掉的入场次数券抵一次。
-        byte Net(int used,int restored)=>(byte)Math.Clamp(used-restored,0,byte.MaxValue);
-        return new(Net(Used(day),LocalExileTicketRules.EntryRestored(assets,period.Week,period.Day)),
-            Net(Used(week),LocalExileTicketRules.EntryRestored(assets,period.Week))){BossUsed=LocalExileRewardRules.BossUsed(assets,now)};
+        string week=$"{Prefix}{period.Week}:",restored=$"{LocalExileTicketRules.Entry}{period.Week}:";
+        var daily=new LocalReceiptCount($"{week}{period.Day}:",$"{restored}{period.Day}:");
+        var weekly=new LocalReceiptCount(week,restored);
+        var bosses=LocalExileRewardRules.Bosses(period.Week);
+        foreach(string key in assets.Receipts.Keys)
+        {
+            daily.Observe(key);weekly.Observe(key);bosses.Observe(key);
+        }
+        return new(daily.Bounded(),weekly.Bounded()){BossUsed=bosses.Bounded()};
     }
     public static string Key(Guid challenge,DateTimeOffset now)
     {
@@ -219,7 +222,7 @@ public sealed class LocalExileExecutor(LocalExileRules? rules,ICommandExecutor i
                 var joined=join.Leader with {SoloAdmission=false,Owner=account.OwnerGuid,Epoch=account.Epoch,CharacterId=character.Id,
                     Generation=channel.SelectionGeneration,ActiveRun=Guid.Empty,ActiveDungeon=0,Rewarded=false,Rewards=[]};
                 if(!join.Commit)
-                    return (store is null?null:Refusal(await Assets(),joined))is {} refusal?Reject(refusal):Done("Ready",state??joined with {Phase=LocalExilePhase.Recruiting});
+                    return (store is null?null:Refusal(await Assets(),joined,out _))is {} refusal?Reject(refusal):Done("Ready",state??joined with {Phase=LocalExilePhase.Recruiting});
                 return store is null?Done("Started",joined):await Admit(joined);
             }
             case LocalExileTickCommand tick:
@@ -292,15 +295,17 @@ public sealed class LocalExileExecutor(LocalExileRules? rules,ICommandExecutor i
             var entry=new LocalDungeonOutcome(LocalDungeonStatus.EntryStarted,account,run,true){ActorSpace=party is null?actors.Next:null};
             return Done("Entered",before with {ActiveRun=run.RunId,ActiveDungeon=definition.Id},entry);
         }
-        bool Prepaid(LocalAssetsSnapshot assets,LocalExileState candidate)=>candidate.SoloAdmission&&LocalExileCounts.Read(assets,now).DailyUsed==0
-            &&LocalSemiRaidRetryCommand.Prepaid(assets,LocalExileRules.Gate,candidate.Mode,now);
-        string? Refusal(LocalAssetsSnapshot assets,LocalExileState candidate)
+        string? Refusal(LocalAssetsSnapshot assets,LocalExileState candidate,out bool prepaid)
         {
             var rule=candidate.Rule;
             var counts=LocalExileCounts.Read(assets,now);
             bool unlimited=LocalPlayPolicy.Current.UnlimitedEntries;
-            return !unlimited&&counts.DailyUsed>=rule.Daily?"DailyLimit":!unlimited&&counts.WeeklyUsed>=rule.Weekly?"WeeklyLimit"
-                :!Prepaid(assets,candidate)&&LocalProgressionRules.RefreshFatigue(character.Gameplay.Progression,now).Fatigue<LocalPlayPolicy.Current.FatigueCost(rule.Fatigue)?"Fatigue":null;
+            prepaid=false;
+            if(!unlimited&&counts.DailyUsed>=rule.Daily)return "DailyLimit";
+            if(!unlimited&&counts.WeeklyUsed>=rule.Weekly)return "WeeklyLimit";
+            prepaid=candidate.SoloAdmission&&counts.DailyUsed==0
+                &&LocalSemiRaidRetryCommand.Prepaid(assets,LocalExileRules.Gate,candidate.Mode,now);
+            return !prepaid&&LocalProgressionRules.RefreshFatigue(character.Gameplay.Progression,now).Fatigue<LocalPlayPolicy.Current.FatigueCost(rule.Fatigue)?"Fatigue":null;
         }
         async ValueTask<LocalAssetsSnapshot> Assets()
             =>snapshot.Get<LocalAssetsSnapshot>() is {} held&&held.Current(account)?held:await store!.ReadAssetsAsync(account,token);
@@ -333,12 +338,12 @@ public sealed class LocalExileExecutor(LocalExileRules? rules,ICommandExecutor i
         async ValueTask<CommandEffect> Admit(LocalExileState started)
         {
             var assets=await Assets();
-            if(Refusal(assets,started) is {} refusal)return Reject(refusal);
+            if(Refusal(assets,started,out bool prepaid) is {} refusal)return Reject(refusal);
             var progress=LocalProgressionRules.RefreshFatigue(character.Gameplay.Progression,now);
             try
             {
                 var charged=character with {Revision=checked(character.Revision+1),Gameplay=character.Gameplay with
-                    {Progression=Prepaid(assets,started)?progress:LocalProgressionRules.ChargeFatigue(progress,now,true,cost:started.Rule.Fatigue)}};
+                    {Progression=prepaid?progress:LocalProgressionRules.ChargeFatigue(progress,now,true,cost:started.Rule.Fatigue)}};
                 var planned=LocalAssetMutations.PlanChange(account,assets,[],[],new(),
                     new(LocalExileCounts.Key(started.Challenge,now),$"mode={started.Mode}","admitted"),charged);
                 var write=await store!.PrepareGameplayChangeAsync(account,assets,charged,planned,token);

@@ -4,6 +4,26 @@ namespace Serve100.Infrastructure.Storage;
 
 public static partial class NativeSaveExport
 {
+    // Compile the equipment projection before any player can hold the writer
+    // turn. This prepares method bodies only, without executing a save.
+    internal static void PrepareInventoryWrites()
+    {
+        System.Runtime.CompilerServices.RuntimeHelpers.RunClassConstructor(typeof(InventoryWrites).TypeHandle);
+    }
+    private static class InventoryWrites
+    {
+        static InventoryWrites()
+        {
+            System.Runtime.CompilerServices.RuntimeHelpers.PrepareDelegate(
+                (Func<Database,Database,string,bool,List<Change>>)ReadChanges);
+            System.Runtime.CompilerServices.RuntimeHelpers.PrepareDelegate(
+                (Action<Database,Account,long,Dictionary<long,long>,List<Change>>)ApplyItems);
+            System.Runtime.CompilerServices.RuntimeHelpers.PrepareDelegate(
+                (Action<Database,Account,long,Dictionary<long,long>,IEnumerable<Item>,List<string>,bool>)WriteItemRows);
+            System.Runtime.CompilerServices.RuntimeHelpers.PrepareDelegate(
+                (Func<Microsoft.Data.Sqlite.SqliteDataReader,Item>)ReadItem);
+        }
+    }
     private sealed record Change(Item? Before,Item? After);
     private static readonly string[] ItemRelated=["native_item_growth","native_item_origin","native_item_protection","native_talisman_instance"];
     internal const string ExtraGrowth="""

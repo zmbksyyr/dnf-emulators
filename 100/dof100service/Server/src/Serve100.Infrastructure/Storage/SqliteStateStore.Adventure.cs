@@ -19,7 +19,7 @@ public sealed partial class SqliteStateStore : ILocalAdventureStore
         if(_playersRoot is null||account.Account!=LocalAccountContext.Current||account.Selected is not {} character)return null;
         try
         {
-            using var db=await OpenLocal(token);
+            using var db=await OpenLocal(token,readOnly:true);
             using var command=db.StoreCommand();
             command.CommandText="""
                 SELECT a.experience,coalesce(g.experience,0)
@@ -49,7 +49,7 @@ public sealed partial class SqliteStateStore : ILocalAdventureStore
     {
         try
         {
-            using var db=await OpenAssetsDatabase(token);
+            using var db=await OpenLocal(token);
             using var tx=db.BeginTransaction(deferred:true);
             var current=await ReadLocalSnapshot(db,tx,token);
             FenceAssets(current,account);
@@ -70,7 +70,7 @@ public sealed partial class SqliteStateStore : ILocalAdventureStore
     {
         try
         {
-            using var db=await OpenAssetsDatabase(token);
+            using var db=await OpenLocal(token);
             if(db is not NativeStorageSql.PlayersConnection)return null;
             using var tx=db.BeginTransaction(deferred:true);
             var current=await ReadLocalSnapshot(db,tx,token);
@@ -85,7 +85,7 @@ public sealed partial class SqliteStateStore : ILocalAdventureStore
     {
         try
         {
-            using var db=await OpenAssetsDatabase(token);
+            using var db=await OpenLocal(token);
             if(db is not NativeStorageSql.PlayersConnection)return false;
             using var tx=db.BeginTransaction(deferred:preview);
             var current=await ReadLocalSnapshot(db,tx,token);
@@ -196,7 +196,7 @@ public sealed partial class SqliteStateStore : ILocalAdventureStore
     {
         try
         {
-            using var db=await OpenAssetsDatabase(token);
+            using var db=await OpenLocal(token);
             if(db is not NativeStorageSql.PlayersConnection)return false;
             using var tx=await db.BeginWriteAsync(token);
             var current=await ReadLocalSnapshot(db,tx,token);
@@ -252,7 +252,7 @@ public sealed partial class SqliteStateStore : ILocalAdventureStore
     {
         try
         {
-            using var db=await OpenAssetsDatabase(token);
+            using var db=await OpenLocal(token);
             if(db is not NativeStorageSql.PlayersConnection)return false;
             using var tx=await db.BeginWriteAsync(token);
             var current=await ReadLocalSnapshot(db,tx,token);

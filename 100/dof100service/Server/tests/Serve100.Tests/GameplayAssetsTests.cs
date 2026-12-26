@@ -13,13 +13,16 @@ internal static partial class GameplayAssetsTests
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
         yield return("Gameplay complete profile and asset equality preserves rejection semantics without mutable JSON trees",CompleteEquality);
+        yield return("Gameplay item JSON rereads equal-length edits and rejects stale inventory before consumption",ItemJsonReader);
         yield return("Gameplay unknown root JSON survives bag cargo save rollback and cold reconnect",GameplayUnknownRoot);
         yield return("Gameplay unknown root JSON never restores removed known dictionary entries or omitted nullable state",GameplayKnownReplacement);
         yield return("Gameplay JSON memo rechecks durable text after rollback same-length edits and oversized opaque roots",GameplayJsonMemoProof);
-        yield return("Gameplay receipt JSON memo preserves legacy Unicode rollback and rejects changed durable content",ReceiptJsonIntegrity);
-        yield return("Gameplay receipt JSON memo reuses verified histories above 32 MiB across appends",ReceiptJsonBudget);
+        yield return("Gameplay receipt pending batch validates every source and audit",PendingReceiptBatch);
+        yield return("Gameplay receipt JSON rows preserve legacy Unicode rollback and rejects changed durable content",ReceiptJsonIntegrity);
+        yield return("Gameplay receipt JSON appends only new rows above 32 MiB",ReceiptJsonBudget);
         yield return("Gameplay long dungeon history stays compressed in memory and is saved without reparsing",LongHistory);
-        yield return("Gameplay receipt JSON append boundaries preserve durable history and detect same-length edits",ReceiptJsonAppendBoundaries);
+        yield return("Valley view keeps the weekly roster, unpaid mail and empty characters",ValleyRoster);
+        yield return("Gameplay receipt JSON independent appends preserve durable history and detect same-length edits",ReceiptJsonAppendBoundaries);
         yield return("Gameplay receipt schema32 preserves byte-exact history IDs leases balances and restart",ReceiptMigration);
         yield return("Gameplay receipt schema32 SQL failure cancellation and unknown legacy observer preserve schema31",ReceiptMigrationRollback);
         yield return("Gameplay assets atomic profile wallet reward UID and exact permanent receipt restart",GrantAndReceipt);

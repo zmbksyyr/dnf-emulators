@@ -30,6 +30,9 @@ internal static partial class GameplayFullFlowTests
         yield return("Gameplay new character ten revival coins TCP projection reconnect and existing balance preservation",NewCharacterRevivalCoins);
         yield return("Tournament native TCP four rounds fixed material claim rollback replay and reconnect",TournamentTcp);
         yield return("Gameplay synthetic real TCP create quest room clears settlement town reward reconnect coin replay and idle return",FullFlow);
+        yield return("Gameplay headless OpenPlayers TCP 35 MB two dungeon runs pickup settlement return and cold reconnect",HeadlessRuns);
+        yield return("Gameplay headless concurrent OpenPlayers TCP two accounts 35 MB each rollback pickup and reconnect",()=>HeadlessBatch(true));
+        yield return("Gameplay TCP party invite follow load doors settlement and reentry",PartyRuns);
         yield return("Gameplay native N9 solo identity survives ordinary entry return and reconnect without disband notices",()=>FullFlow(true));
         yield return("Gameplay synthetic real TCP settlement retry and select-other without town35 consume previous run",ExitTransitions);
         yield return("Gameplay synthetic real TCP in-room level-up sends only native EXP delta before upper door and restores saved level skills",RoomLevelTransition);
@@ -476,14 +479,17 @@ internal static partial class GameplayFullFlowTests
         await LocalEntryTests.ReadExpected(socket,0,13,42);var worn=await LocalEntryTests.ReadExpected(socket,0,14,42);
         AssertWorn(worn.Body,reward);var actor=LocalEntryTests.WalkActor((await LocalEntryTests.ReadExpected(socket,0,2,42)).Body,1);
         Check.Equal(RewardItem,actor.Wear[14]);var equipped=LocalItemRules.All(f.Assets).Single();
-        var reconnect=socket; // Preserve the connection's actor high-water for old-run rejection.
+        var reconnect=socket;
         Check.Equal(2L,f.Assets.Coin);Check.True(LocalItemRules.Same(equipped,LocalItemRules.All(f.Assets).Single()));
         Check.Equal(280U,f.Character.Gameplay.Progression.Experience);Check.True(f.Character.Gameplay.Quests.Cleared.ContainsKey(FirstQuest));
         Check.Equal(1U,f.Character.Gameplay.Quests.Active[NextQuest].Remaining.Single());
         Check.Equal((ushort)2,f.Character.Area);await Enter(f,reconnect,id,48);
         Check.Equal((byte)0,f.Run.Definition!.MazeIndex);Check.True(f.Run.Definition.QuestConnections.IsEmpty);
         Check.Equal(58550U,f.Run.Definition.Rooms.Single(r=>r.X==2&&r.Y==1).MapId);
-        Check.True(first.RunId!=f.Run.RunId);await RejectDeath(f,reconnect,regularDeath,52);
+        // Independent entries start at 402 again. A report for the previous
+        // boss is unambiguously stale in the new starting room.
+        Check.True(first.RunId!=f.Run.RunId);Check.Equal(regular,LocalDungeonNavigation.ActorBase(f.Run));
+        await RejectDeath(f,reconnect,Death(boss,id),52);
         string itemFacts=ItemFacts(f.Database);var savedQuests=f.Character.Gameplay.Quests;
         byte[] playerDeath=Convert.FromHexString("BB021C010000");
         await LocalEntryTests.Send(reconnect,40,playerDeath,53);
@@ -697,23 +703,26 @@ internal static partial class GameplayFullFlowTests
         var exp=await LocalEntryTests.ReadExpected(socket,0,37,seq);Check.Equal((ulong)experience,BinaryPrimitives.ReadUInt64LittleEndian(exp.Body.AsSpan(1)));
         Check.Equal(269,(await LocalEntryTests.ReadExpected(socket,0,35,seq)).Body.Length);Check.Equal(10,(await LocalEntryTests.ReadExpected(socket,0,36,seq)).Body.Length);
     }
-    private static async Task CardsAndExit(Fixture f,Socket socket,ushort seq)
+    private static async Task CardsAndExit(Fixture f,Socket socket,ushort seq,Func<string>? facts=null,ushort expectedFatigue=153)
     {
-        string before=CharacterFacts(f.Database);await LocalEntryTests.Send(socket,69,[],seq);
+        facts??=()=>CharacterFacts(f.Database);
+        string before=facts();await LocalEntryTests.Send(socket,69,[],seq);
         Check.Bytes([1],(await LocalEntryTests.ReadExpected(socket,1,69,seq)).Body);
         await LocalEntryTests.Send(socket,70,[],seq);var layout=await LocalEntryTests.ReadExpected(socket,1,70,seq);
-        Check.Bytes(Convert.FromHexString("019900FFFFFFFFFFFFFFFFFFFFFFFFFFFF"),layout.Body);
+        var expected=Convert.FromHexString("010000FFFFFFFFFFFFFFFFFFFFFFFFFFFF");
+        BinaryPrimitives.WriteUInt16LittleEndian(expected.AsSpan(1),expectedFatigue);
+        Check.Bytes(expected,layout.Body);
         await LocalEntryTests.Send(socket,71,[0],seq);
         Check.Bytes(Convert.FromHexString("0100FF0000FFFF0000FFFF0000FFFF0000FFFF0000FFFF0000FFFF0000FFFF0000"),
             (await LocalEntryTests.ReadExpected(socket,1,71,seq)).Body);
-        Check.Equal(before,CharacterFacts(f.Database));
+        Check.Equal(before,facts());
         await LocalEntryTests.Send(socket,72,[1,2,1],seq);Check.Bytes([1,1,2],(await LocalEntryTests.ReadExpected(socket,1,72,seq)).Body);
         await LocalEntryTests.ReadExpected(socket,0,23,seq);await LocalEntryTests.ReadExpected(socket,0,24,seq);
-        string returned=CharacterFacts(f.Database);
+        string returned=facts();
         await LocalEntryTests.Send(socket,72,[1,3,1],seq);
         await LocalEntryTests.Send(socket,120,[],seq);
         Check.Bytes([0,0],(await LocalEntryTests.ReadExpected(socket,1,120,seq)).Body);
-        Check.Equal(returned,CharacterFacts(f.Database));
+        Check.Equal(returned,facts());
     }
     private static async Task CompleteQuest(Fixture f,Socket socket,ushort seq,uint coin=2,bool inDungeon=false)
     {
@@ -769,13 +778,13 @@ internal static partial class GameplayFullFlowTests
         var row=body.AsSpan(3+2*119,119);Check.Equal((ushort)14,BinaryPrimitives.ReadUInt16LittleEndian(row));Check.Equal(RewardItem,BinaryPrimitives.ReadUInt32LittleEndian(row[2..]));
         Check.Equal(reward.Attributes.QualitySeed,BinaryPrimitives.ReadUInt32LittleEndian(row[6..]));Check.Equal(reward.Attributes.Durability,BinaryPrimitives.ReadUInt16LittleEndian(row[11..]));
     }
-    private static async Task<(LocalEntryTests.ActorFields Actor,LocalEntryTests.ActorFields Player)> Restore(Fixture f,Socket socket,ushort id,ushort seq,ushort active,uint remaining,bool cleared,uint coin,LocalItemAsset? item,byte? sp=null,byte tp=0)
+    private static async Task<(LocalEntryTests.ActorFields Actor,LocalEntryTests.ActorFields Player)> Restore(Fixture f,Socket socket,ushort id,ushort seq,ushort active,uint remaining,bool cleared,uint coin,LocalItemAsset? item,byte? sp=null,byte tp=0,uint gold=0)
     {
         await LocalEntryTests.Send(socket,35,LocalEntryTests.Position(699,284),seq);
         var mode0=await LocalEntryTests.ReadExpected(socket,0,2,seq);var appearance=LocalEntryTests.WalkActor(mode0.Body,0);Check.Equal(id,appearance.Id);
         var mode1=await LocalEntryTests.ReadExpected(socket,0,2,seq);var actor=LocalEntryTests.WalkActor(mode1.Body,1);Check.Equal(id,actor.Id);
         if(f.Server.NativePartyNotices)NativePartyFacts((await LocalEntryTests.ReadExpected(socket,0,9,seq)).Body,id,remove:false);
-        AssertBag((await LocalEntryTests.ReadExpected(socket,0,13,seq)).Body,0,coin);
+        AssertBag((await LocalEntryTests.ReadExpected(socket,0,13,seq)).Body,gold,coin);
         var worn=await LocalEntryTests.ReadExpected(socket,0,14,seq);if(item!=null)AssertWorn(worn.Body,item);
         foreach(ushort op in new ushort[]{53,13})await LocalEntryTests.ReadExpected(socket,0,op,seq);
         var completeActor=LocalEntryTests.WalkActor((await LocalEntryTests.ReadExpected(socket,0,2,seq)).Body,1);
@@ -858,16 +867,20 @@ internal static partial class GameplayFullFlowTests
         public CancellationTokenSource Deadline {get;}=new(TimeSpan.FromSeconds(70));
         private readonly List<(Socket Socket,CancellationTokenRegistration Registration)> _sockets=[];
         public List<GameSession> Sessions {get;}=[];
-        public GameSession Owner=>Sessions.Last(s=>s.Snapshot.Get<LocalAccountSnapshot>() is not null);
+        public GameSession Owner=>Sessions.Last(s=>s.Account==LocalAccountContext.Current&&s.Snapshot.Get<LocalAccountSnapshot>() is not null);
         public LocalAccountSnapshot Account=>Owner.Snapshot.Get<LocalAccountSnapshot>()!;
         public LocalCharacter Character=>Account.Selected!;
         public LocalAssetsSnapshot Assets=>Owner.Snapshot.Get<LocalAssetsSnapshot>()!;
         public LocalDungeonState Run=>Owner.Snapshot.Get<LocalDungeonState>()??LocalDungeonState.Empty;
         public CancellationToken Token=>Deadline.Token;
-        public static async Task<Fixture> Create(ulong initialExperience=0,ushort initialTp=0,bool upperExit=false,ILocalSkillCatalog? skillCatalog=null,ILocalProgressionCatalog? progressionCatalog=null,ILocalQuestCatalog? questCatalog=null,bool tournament=false,bool unboundSkills=false,bool duelChannels=false,bool nativePartyNotices=false,bool buffRegistration=false,Func<DateTimeOffset>? dayClock=null)
+        public static async Task<Fixture> Create(ulong initialExperience=0,ushort initialTp=0,bool upperExit=false,ILocalSkillCatalog? skillCatalog=null,ILocalProgressionCatalog? progressionCatalog=null,ILocalQuestCatalog? questCatalog=null,bool tournament=false,bool unboundSkills=false,bool duelChannels=false,bool nativePartyNotices=false,bool buffRegistration=false,Func<DateTimeOffset>? dayClock=null,
+            ILocalDungeonDropCatalog? drops=null,bool nativePlayers=false,string[]? testAccounts=null,LocalPartyWorld? world=null,
+            Func<ILocalAssetsStore,ILocalAssetsStore>? dungeonStore=null)
         {
             string folder=Path.Combine(Program.Work,"gameplay-full-flow-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(folder);
-            string path=Path.Combine(folder,"state.sqlite");var store=new SqliteStateStore(path);await store.InitializeLocalEntryAsync(default);
+            string path=Path.Combine(folder,nativePlayers?"players.sqlite3":"state.sqlite");
+            var store=nativePlayers?SqliteStateStore.OpenPlayers(path,folder,reuseConnections:true):new SqliteStateStore(path);
+            await store.InitializeLocalEntryAsync(default);
             var sink=new JsonLinesDiagnosticSink(Path.Combine(folder,"frames.jsonl"));
             var quests=questCatalog??new LocalGameplayRulesTests.QuestCatalog(
                 LocalQuestCatalog.Parse(FirstQuest,LocalGameplayRulesTests.MeetNpc.Replace("meet npc","clear map",StringComparison.Ordinal).Replace("100\n[/int data]","76126\n[/int data]",StringComparison.Ordinal)
@@ -883,22 +896,25 @@ internal static partial class GameplayFullFlowTests
             var reward=new LocalItemTemplate(RewardItem,LocalItemKind.Equipment,9,64,14,1,45,1,1,Hash){WornSlotIsNative=true};
             const string channelScript="[server]\n0\n19 `#ch.19` 22 `synthetic`\n[/server]\n";
             var channels=duelChannels?LocalChannelCatalog.Parse(channelScript.Replace("[/server]","501 `free` 13 `[pvp]`\n252 `ranked` 8 `[pvp]` 0 0 0 0 0 50 90 0 0 0 0 ``\n[/server]",StringComparison.Ordinal)):null;
-            TcpServer? server=null;Fixture? fixture=null;var entry=new LocalEntryModule(store,channels?.ChannelScript??Encoding.UTF8.GetBytes(channelScript),()=>server!.GamePort,channels,id=>server!.GameChannelPort(id));
+            TcpServer? server=null;Fixture? fixture=null;var entry=new LocalEntryModule(store,channels?.ChannelScript??Encoding.UTF8.GetBytes(channelScript),()=>server!.GamePort,channels,id=>server!.GameChannelPort(id),world:world);
             var routes=LocalRevivalModule.Routes(LocalTournamentModule.Routes(LocalDungeonSettlementModule.Routes(LocalDungeonCombatModule.Routes(LocalSkillsModule.Routes(new LocalQuestsModule(quests,LocalAssetsModule.ProjectGameplayAsync)
                 .Routes(LocalSpecialAssetsModule.Routes(LocalAssetsModule.Routes(entry.Routes()))),quests,dayClock),quests))),quests)
                 .Select(LocalClassChangeModule.WithReplacementState).Concat(new LocalClassChangeModule(quests).Routes());
             if(buffRegistration)routes=LocalBuffRegistrationModule.Routes(routes);
+            if(drops is not null)routes=LocalDungeonDropsModule.Routes(routes);
             if(dayClock is not null)routes=routes.Select(route=>route.Key.Opcode==1715
                 ?LocalDungeonSpecialRewardsModule.Routes([route]).Single():route);
+            if(world!=null)routes=LocalPartyDungeonModule.Routes(LocalPartyWorldModule.Routes(LocalDungeonSpecialRewardsModule.Routes(routes),world),world);
             server=new(new(){ChannelPort=0,GamePort=0,AdditionalGameChannels=duelChannels?new(){[251]=0,[252]=0}:[]},RouteRegistry.Foundation(routes,false),sink,NullLogger.Instance,
                 ()=>
                 {
                     ICommandExecutor executor=new LocalEntryExecutor(store,templates,towns);
-                    executor=new LocalDungeonExecutor(store,towns,tournament?new TournamentCatalog():new DungeonCatalog(upperExit),executor,store,quests,clientDelegatedCombat:true);
-                    executor=new LocalDungeonCombatExecutor(store,quests,progress,new Experience(),executor,true);
+                    executor=new LocalDungeonExecutor(store,towns,tournament?new TournamentCatalog():new DungeonCatalog(upperExit),executor,dungeonStore?.Invoke(store)??store,quests,clientDelegatedCombat:true);
+                    executor=new LocalDungeonCombatExecutor(store,quests,progress,new Experience(),executor,true,drops);
+                    if(drops is not null)executor=new LocalDungeonPickupExecutor(store,executor);
                     executor=new LocalAssetsExecutor(store,executor);executor=new LocalSpecialAssetsExecutor(store,executor);
                     executor=new LocalSkillsExecutor(store,skills,progress,executor,dayClock,dayClock is null?null:quests);
-                    if(dayClock is not null)executor=new LocalDungeonSpecialRewardCountExecutor(store,new DailyLimit(),executor);
+                    if(dayClock is not null||world!=null)executor=new LocalDungeonSpecialRewardCountExecutor(store,new DailyLimit(),executor);
                     if(buffRegistration)executor=new LocalBuffRegistrationExecutor(store,skills,executor);
                     executor=new LocalClassChangeExecutor(store,skills,progress,executor);
                     executor=new LocalClassTicketExecutor(store,id=>id==2660779?LocalGameplayRulesTests.TicketDefinition():null,
@@ -906,7 +922,10 @@ internal static partial class GameplayFullFlowTests
                     executor=new LocalQuestsExecutor(store,quests,progress,n=>n==RewardItem?reward:null,executor,skills:skills);
                     executor=new LocalRevivalExecutor(store,executor);executor=new LocalDungeonSettlementExecutor(store,store,executor);
                     executor=new LocalTournamentExitExecutor(store,new LocalTournamentExecutor(store,new TournamentItems(),executor));
-                    var session=new GameSession(8,new ChannelEntryExecutor(new LocalMailboxPresentationExecutor(executor)));fixture!.Sessions.Add(session);return session;
+                    var session=new GameSession(8,new ChannelEntryExecutor(new LocalMailboxPresentationExecutor(executor)));
+                    // Only test clients connect here. Open sockets in roster order, then issue commands concurrently.
+                    if(testAccounts!=null)session.Account=testAccounts[fixture!.Sessions.Count%testAccounts.Length];
+                    fixture!.Sessions.Add(session);return session;
                 },new LocalDeathLifecycle(entry),nativePartyNotices:nativePartyNotices);
             fixture=new(){Store=store,Database=path,Server=server,Entry=entry,Sink=sink};
             try{await server.StartAsync(fixture.Token);return fixture;}catch{await fixture.DisposeAsync();throw;}
@@ -924,6 +943,7 @@ internal static partial class GameplayFullFlowTests
         {
             int channel=Server.ChannelPort,game=Server.GamePort;Deadline.Cancel();foreach(var (socket,registration) in _sockets){socket.Dispose();registration.Dispose();}
             try{await Server.DisposeAsync();}finally{Entry.Dispose();await Sink.DisposeAsync();Deadline.Dispose();}
+            await Store.CheckpointPlayersAsync(default);
             Check.Equal(0,Server.ActiveConnections);Check.True(Sessions.All(s=>s.Completion.IsCompleted));
             foreach(int port in new[]{channel,game}.Where(p=>p>0)){using var socket=new Socket(AddressFamily.InterNetwork,SocketType.Stream,ProtocolType.Tcp);socket.Bind(new IPEndPoint(IPAddress.Loopback,port));}
             using var database=new FileStream(Database,FileMode.Open,FileAccess.Read,FileShare.None);Check.True(database.Length>0);

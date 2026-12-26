@@ -55,6 +55,14 @@ public static class LocalPetGrowthRules
     public static LocalPetGrowthPlan? Plan(LocalAccountSnapshot account,LocalAssetsSnapshot before,LocalCharacter changed,
         LocalAssetsSnapshot next,LocalDungeonState run,ushort actor,long now,ILocalPetGrowthCatalog catalog)
     {
+        if(Qualify(account,before,changed,next,run,actor,now,catalog) is not {} growth)return null;
+        return new(growth.Character,LocalReceiptAdditions.Append(next,growth.Receipt),run,actor,now,catalog,growth.Notification);
+    }
+
+    private static (LocalCharacter Character,LocalRewardReceipt Receipt,LocalPetGrowthNotification Notification)? Qualify(
+        LocalAccountSnapshot account,LocalAssetsSnapshot before,LocalCharacter changed,
+        LocalAssetsSnapshot next,LocalDungeonState run,ushort actor,long now,ILocalPetGrowthCatalog catalog)
+    {
         if(!before.Current(account))throw new LocalEntryLeaseException();
         if(!Scene(account,run)||run.Room is not {} room||before.Receipts.ContainsKey(Key(run,room))
             ||run.DeadActors.Contains(actor)||!LocalDungeonCombatRules.RoomCleared(run with {DeadActors=run.DeadActors.Add(actor)},room)
@@ -70,8 +78,7 @@ public static class LocalPetGrowthRules
             account.OwnerGuid,account.Epoch,Character=account.Selected!.Id,Pet=target.InstanceId,pet.NativeSerial,
             definition.Pet.EquipmentHash,definition.Pet.SpeciesHash,definition.Pet.CommonHash,definition.TableHash,Now=now}),
             JsonSerializer.Serialize(notification));
-        next=next with {Receipts=next.Receipts.Add(receipt.Key,receipt)};
-        return new(changed,next,run,actor,now,catalog,notification);
+        return (changed,receipt,notification);
     }
     private static void RequireDeath(LocalAccountSnapshot account,LocalAssetsSnapshot before,LocalAssetsSnapshot next,
         LocalDungeonState run,LocalDungeonRoom room,ushort actor)
@@ -79,10 +86,16 @@ public static class LocalPetGrowthRules
         string key=LocalDungeonCombatRules.DeathKey(run,room,actor);
         if(before.Receipts.ContainsKey(key)||!next.Receipts.TryGetValue(key,out var receipt)||receipt.Revision!=0)
             throw new InvalidDataException("Pet growth requires a new death in the same transaction");
-        // Reuse the full native-body/spawn/provenance reader using the candidate
-        // revision. No persisted row or owner state is changed by this view.
+        // A first-hunt index and its death commit together. The provenance
+        // reader must see the same candidate revision on every new fact.
         long revision=checked(before.Revision+1);
-        var view=next with {Revision=revision,Receipts=next.Receipts.SetItem(key,receipt with {Revision=revision})};
+        var receipts=next.Receipts;
+        foreach(var (added,pending) in LocalReceiptAdditions.Enumerate(before,next))
+        {
+            if(pending.Revision!=0)throw new InvalidDataException("Pet growth requires uncommitted companion receipts");
+            receipts=receipts.SetItem(added,pending with {Revision=revision});
+        }
+        var view=next with {Revision=revision,Receipts=receipts};
         var completed=run with {DeadActors=run.DeadActors.Add(actor)};
         var result=LocalDungeonCombatRules.ReadCommittedDeath(account,view,completed,room,actor);
         if(!result.RoomCleared)throw new InvalidDataException("Pet growth death did not clear the room");
@@ -96,12 +109,13 @@ public static class LocalPetGrowthRules
         {Gameplay=changed.Gameplay with {SpecialAssets=original.Gameplay.SpecialAssets}};
     public static void ValidatePlan(LocalAccountSnapshot account,LocalAssetsSnapshot before,LocalPetGrowthPlan plan)
     {
-        if(plan.Run.Room is not {} room)throw new InvalidDataException("Pet growth room is missing");
         var baseCharacter=RestoreDetails(plan.Character,account.Selected!);
-        var baseAssets=plan.Assets with {Receipts=plan.Assets.Receipts.Remove(Key(plan.Run,room))};
-        var expected=Plan(account,before,baseCharacter,baseAssets,plan.Run,plan.Actor,plan.Now,plan.Catalog)
+        var expected=Qualify(account,before,baseCharacter,plan.Assets,plan.Run,plan.Actor,plan.Now,plan.Catalog)
             ??throw new InvalidDataException("Pet growth qualification changed");
-        if(expected.Notification!=plan.Notification||!LocalItemRules.SameAssets(expected.Assets,plan.Assets)
+        // Growth changes only the equipped pet and this receipt. The enclosing
+        // gameplay validation proves the remainder of the asset transition.
+        if(expected.Notification!=plan.Notification||!plan.Assets.Receipts.TryGetValue(expected.Receipt.Key,out var saved)
+            ||!LocalItemRules.SameReceipt(expected.Receipt,saved)
             ||!LocalAssetsRules.SameAccountFacts(account with {Selected=expected.Character},account with {Selected=plan.Character}))
             throw new InvalidDataException("Pet growth plan changes unrelated pet fields or receipt facts");
     }

@@ -780,6 +780,19 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
     // Bounded to this session's two previews. Known rollback never rerolls
     // them against a later timer tick; no durable assets exist before COMMIT.
     private PendingCards? _pendingCards;
+    private async ValueTask<LocalAssetsSnapshot> ReadSettlementAssetsAsync(Guid owner,LocalAccountSnapshot account,CancellationToken token,
+        LocalAssetsSnapshot? ledger=null)
+    {
+        // C69/C70 and the C72 choice preview only inspect committed receipts.
+        // The single head query also fences the selected lease and both revisions.
+        if(ledger is not null&&await assetsStore.ReceiptsCurrentAsync(account,ledger,token))return ledger;
+        // The asset read already loads the durable roster. Only the selected lease is needed here.
+        var lease=await entryStore.ReadSelectedLeaseAsync(owner,account.Epoch,token);
+        if(account.Selected is not {} selected||lease!=(account.Phase,selected.Id,selected.Revision))
+            throw new LocalEntryLeaseException();
+        return await assetsStore.ReadAssetsAsync(account,token);
+    }
+
     public async ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
     {
         var account=context.Snapshot.Get<LocalAccountSnapshot>();
@@ -836,12 +849,10 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
                 if(command is LocalDungeonBossConfirmationCommand or LocalDungeonPlayResultCommand)
                 {
                     if(!LocalEntryRules.Owns(account,context.SessionId))throw new LocalEntryLeaseException();
-                    var current=await entryStore.ReadLocalEntryAsync(context.SessionId,account.Epoch,token);
-                    if(current.Selected?.Id!=account.Selected?.Id||current.Selected?.Revision!=account.Selected?.Revision)throw new LocalEntryLeaseException();
-                    var currentAssets=await assetsStore.ReadAssetsAsync(account,token);
+                    var currentAssets=await ReadSettlementAssetsAsync(context.SessionId,account,token);
                     if(guide)
                     {
-                        if(run.Owner!=context.SessionId||run.Epoch!=account.Epoch||run.CharacterId!=current.Selected?.Id
+                        if(run.Owner!=context.SessionId||run.Epoch!=account.Epoch||run.CharacterId!=account.Selected?.Id
                             ||context.Snapshot.Get<LocalRaidState>() is not {Timer.Running:true})
                             return Fail(LocalDungeonSettlementStatus.Rejected,"Stale guide run");
                     }
@@ -922,10 +933,10 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
             if(tryPending && (pending is null || pending.Confirmations.IsDefaultOrEmpty))
                 return Fail(LocalDungeonSettlementStatus.ConfirmationSkipped,"NoPending");
             if(!tryPending && !run.Current(account))throw new LocalEntryLeaseException();
-            var durable=await entryStore.ReadLocalEntryAsync(context.SessionId,account.Epoch,token);
-            if(durable.Selected?.Id!=account.Selected?.Id || durable.Selected?.Revision!=account.Selected?.Revision)throw new LocalEntryLeaseException();
             // Read only, including duplicates. The receipt is a database fact rather than an in-memory phase flag.
-            var assets=await assetsStore.ReadAssetsAsync(account,token);token.ThrowIfCancellationRequested();
+            var ledger=command is LocalDungeonCardScrollCommand or LocalDungeonCardLayoutCommand
+                ?context.Snapshot.Get<LocalAssetsSnapshot>():null;
+            var assets=await ReadSettlementAssetsAsync(context.SessionId,account,token,ledger);token.ThrowIfCancellationRequested();
             if(run.Definition?.Abaddon==true)
             {
                 LocalAbaddonRules.RequireEntry(assets,run);
@@ -947,8 +958,11 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
                 foreach(var candidate in pending.Confirmations)
                     if(LocalDungeonSettlementRules.ConfirmationTarget(account,assets,run,new(candidate.Actor,pending.CharacterId,candidate.CompleteBody)).Type!=3)
                         throw new InvalidDataException("Pending confirmation no longer names a generated boss");
-                LocalDungeonSettlementRules.ValidateConfirmationDeaths(account,assets,run);
-                if(!run.DungeonCleared)return Fail(LocalDungeonSettlementStatus.ConfirmationSkipped,"Awaiting committed boss-room completion");
+                if(!run.DungeonCleared)
+                {
+                    LocalDungeonSettlementRules.ValidateConfirmationDeaths(account,assets,run);
+                    return Fail(LocalDungeonSettlementStatus.ConfirmationSkipped,"Awaiting committed boss-room completion");
+                }
                 var first=pending.Confirmations[0];
                 confirmation=new(first.Actor,pending.CharacterId,first.CompleteBody);
             }
@@ -985,12 +999,16 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
                     ||target.Dummy||markerConfirmation
                     ||LocalDungeonCombatRules.ForgottenForestClearVictim(account,assets,run)==boss.Actor;
                 if(target.Type!=3&&!dungeonClearConfirmation||stormObject||run.Definition.Hope is not null&&!run.Definition.IsBossRoom(room))
+                {
+                    if(tryPending)LocalDungeonSettlementRules.ValidateConfirmationDeaths(account,assets,run);
                     return new("LocalDungeonSettlement",new LocalDungeonSettlementOutcome(LocalDungeonSettlementStatus.ObjectConfirmed,
                         account,run,old,assets,Apply:false,Reason:"Ordinary generated object confirmation; no death or clear decision")
                         {ConfirmationActor=boss.Actor});
+                }
                 if(!run.Definition!.IsBossRoom(room))
                     throw new InvalidDataException("Boss confirmation is outside the current boss room");
-                LocalDungeonSettlementRules.ValidateConfirmationDeaths(account,assets,run);
+                // For a completed room Proof below checks every committed death, category and actor again with the totals.
+                if(!run.DungeonCleared)LocalDungeonSettlementRules.ValidateConfirmationDeaths(account,assets,run);
                 bool currentPending=pending?.Current(account,run)==true;
                 var same=currentPending?pending!.Confirmations.SingleOrDefault(r=>r.Actor==boss.Actor):null;
                 if(same is not null && !same.CompleteBody.AsSpan().SequenceEqual(boss.CompleteBody.AsSpan()))
@@ -1355,8 +1373,10 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
         {
             LocalDungeonSpecialRewardRules.Validate(special);
             uint dungeon=LocalDungeonSpecialRewardRules.Dungeon(special);
-            byte used=LocalDungeonSpecialRewardRules.Used(assets,special.Day,dungeon);
-            if(specialRewards is null||special.Limit>LocalDungeonSpecialRewardCredits.Limit(assets,special.Day,specialRewards.DailyLimit(dungeon),dungeon))
+            if(specialRewards is null)
+                throw new InvalidDataException("Special-card frozen limit lacks its original or explicit additional allowance");
+            var (_,used,limit)=LocalDungeonSpecialRewardCredits.Read(assets,special.Day,specialRewards.DailyLimit(dungeon),dungeon);
+            if(special.Limit>limit)
                 throw new InvalidDataException("Special-card frozen limit lacks its original or explicit additional allowance");
             if(special.Ordinal==0?used<special.Limit:used!=special.Ordinal-1)
                 throw new InvalidDataException("Special-card daily qualification changed since the frozen clear");
@@ -1407,10 +1427,7 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
             // sends action1 separately when it actually confirms leaving.
             if(old?.Current(account,run)!=true || !old.ResultSent || old.ExitOption is not null)
                 return Reject("Choice preview before the current committed result");
-            var current=await entryStore.ReadLocalEntryAsync(context.SessionId,account.Epoch,token);
-            if(current.Selected?.Id!=account.Selected.Id || current.Selected.Revision!=account.Selected.Revision)
-                throw new LocalEntryLeaseException();
-            var currentAssets=await assetsStore.ReadAssetsAsync(account,token);
+            var currentAssets=await ReadSettlementAssetsAsync(context.SessionId,account,token,context.Snapshot.Get<LocalAssetsSnapshot>());
             var entry=LocalDungeonSettlementRules.ReadEntry(account,currentAssets,run,OculusScope(context,account,currentAssets,run));
             LocalDungeonSettlementRules.ReadResult(currentAssets,run,entry);
             return new("LocalDungeonSettlement",new LocalDungeonSettlementOutcome(LocalDungeonSettlementStatus.ChoicePreview,account,run,old,currentAssets));
@@ -1434,9 +1451,7 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
         if(old?.Current(account,run)!=true || !old.ResultSent || old.ExitOption is not null)
             return Reject("No current committed settlement result to exit");
         if(command.Option==0 && run.Definition?.Abaddon!=true&&account.Selected.Gameplay.Progression.Fatigue==0)return Reject("No fatigue available for a retry");
-        var durable=await entryStore.ReadLocalEntryAsync(context.SessionId,account.Epoch,token);
-        if(durable.Selected?.Id!=account.Selected.Id || durable.Selected.Revision!=account.Selected.Revision)throw new LocalEntryLeaseException();
-        var before=await assetsStore.ReadAssetsAsync(account,token);
+        var before=await ReadSettlementAssetsAsync(context.SessionId,account,token);
         var proof=LocalDungeonSettlementRules.ReadEntry(account,before,run,OculusScope(context,account,before,run));
         LocalDungeonSettlementRules.ReadResult(before,run,proof);
         if(command.Option==1&&!old.LayoutSent&&proof.Oculus is null&&run.Definition?.Abaddon!=true&&!LocalWeiyangRules.IsEntrance(run.Definition?.Id))
@@ -1464,9 +1479,7 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
         LocalAccountSnapshot account,LocalDungeonState run,LocalDungeonSettlementState? old,CancellationToken token)
     {
         CommandEffect Reject(string reason)=>new("LocalDungeonSettlement",new LocalDungeonSettlementOutcome(LocalDungeonSettlementStatus.Rejected,account,run,old,Reason:reason));
-        var durable=await entryStore.ReadLocalEntryAsync(context.SessionId,account.Epoch,token);
-        if(durable.Selected?.Id!=account.Selected?.Id||durable.Selected?.Revision!=account.Selected?.Revision)throw new LocalEntryLeaseException();
-        var before=await assetsStore.ReadAssetsAsync(account,token);
+        var before=await ReadSettlementAssetsAsync(context.SessionId,account,token);
         if(run.Gate==LocalSirocoChallenge.Gate&&run.Definition?.Id==LocalSirocoChallenge.Last&&command.Option!=3)
             return Reject("Completed Siroco challenge can only return to town");
         ushort boss=run.Gate==LocalSirocoChallenge.Gate?LocalSirocoChallenge.RequireClear(account,before,run)

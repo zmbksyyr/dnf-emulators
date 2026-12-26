@@ -147,7 +147,7 @@ internal static partial class LocalDungeonSettlementTests
 
         var material=await AbaddonFixture("abaddon-material-failure");await AbaddonExecute(material,enter);await AbaddonExecute(material,new LocalDungeonLoadedCommand());await AbaddonClear(material);
         ushort boss=LocalDungeonNavigation.ActorBase(material.Run);await Execute(material,Confirmation(boss,material.Account.Selected!.Id));
-        Sql(material.Path,"CREATE TRIGGER abort_abaddon_reward BEFORE UPDATE ON local_character_receipts WHEN NEW.receipts_json LIKE '%abaddon-fixed:%' BEGIN SELECT RAISE(ABORT,'fixed material rollback'); END");
+        Sql(material.Path,"CREATE TRIGGER abort_abaddon_reward BEFORE INSERT ON local_receipt_entries WHEN NEW.receipt_key GLOB 'abaddon-fixed:*' BEGIN SELECT RAISE(ABORT,'fixed material rollback'); END");
         revision=material.Assets.Revision;Check.Equal(LocalDungeonSettlementStatus.PersistenceFailure,(await Execute(material,Play())).Result);
         Check.Equal(revision,material.Assets.Revision);Check.True(!material.Assets.Receipts.ContainsKey(LocalAbaddonRules.RewardKey(material.Run.AbaddonEntry!.Day)));
         Sql(material.Path,"DROP TRIGGER abort_abaddon_reward");

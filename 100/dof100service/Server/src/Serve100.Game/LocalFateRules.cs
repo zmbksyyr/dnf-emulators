@@ -208,8 +208,7 @@ public static class LocalFateRules
                 throw new InvalidDataException("New collection asset has no existing frozen activity owner");
             var source=oldRun.Collection.Single(item=>item.Slot==row.Slot && item.Template==row.Template);
             bool proved=false;
-            foreach(var receipt in next.Receipts.Values.Where(value=>!before.Receipts.ContainsKey(value.Key)
-                && value.Key.StartsWith($"fate-pickup:{run.RunId:N}:",StringComparison.Ordinal)))
+            foreach(var (_,receipt) in LocalReceiptAdditions.Enumerate(before,next,prefix:$"fate-pickup:{run.RunId:N}:"))
             {
                 LocalFateCollectionOrigin? origin;
                 try{origin=JsonSerializer.Deserialize<LocalFateCollectionOrigin>(receipt.Input);}

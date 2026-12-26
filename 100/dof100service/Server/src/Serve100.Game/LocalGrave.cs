@@ -157,6 +157,6 @@ public static class LocalGraveRules
         if(assets.Receipts.ContainsKey(key))throw new InvalidDataException("Grave floor clear receipt already exists");
         var clear=new LocalGraveClear(run.RunId,run.CharacterId,definition.GraveFloor,definition.Id,entry.Period,entry.Hash,
             EntryKey(run.RunId),death);
-        return assets with {Receipts=assets.Receipts.Add(key,new(key,JsonSerializer.Serialize(clear),"floor-cleared"))};
+        return LocalReceiptAdditions.Append(assets,new(key,JsonSerializer.Serialize(clear),"floor-cleared"));
     }
 }

@@ -25,7 +25,9 @@ internal static partial class DungeonDropTests
         var sources=new (LocalItemTemplate Template,DateTimeOffset Expected)[]{
             (TimedTemplate with {RelativeLifetimeSeconds=259200},now.AddDays(3)),
             (TimedTemplate with {RelativeLifetimeSeconds=1209600},now.AddDays(14)),
-            (TimedTemplate with {ResourceExpiration=absolute},now.AddDays(5)),
+            // This build maps a valid fixed PVF cutoff to the signed wire ceiling.
+            // A previously frozen instance deadline still takes precedence.
+            (TimedTemplate with {ResourceExpiration=absolute},DateTimeOffset.FromUnixTimeSeconds(int.MaxValue)),
             (TimedTemplate with {ResourceExpiration=absolute,RelativeLifetimeSeconds=259200},now.AddDays(3)),
             (TimedTemplate with {DailyDeletion=true},new(2026,10,25,6,0,0,now.Offset)),
             (TimedTemplate with {WeeklyDeletionDay=4},new(2026,10,29,6,0,0,now.Offset)),
@@ -40,7 +42,9 @@ internal static partial class DungeonDropTests
             var later=LocalDungeonDropRules.Freeze(f.Run,f.Run.Room!,402,f.Account.Selected.Id,[drops.Single().Reward],now.AddHours(1));
             Check.Equal(drops.Single().Reward.ExpiresAt,later.Single().Reward.ExpiresAt);
         }
-        var expired=TimedReward(TimedTemplate with {ResourceExpiration=now.ToUnixTimeSeconds()});
+        var frozen=TimedReward(TimedTemplate with {ResourceExpiration=absolute}) with {ExpiresAt=absolute};
+        Check.Equal(absolute,LocalDungeonDropRules.Freeze(f.Run,f.Run.Room!,402,f.Account.Selected!.Id,[frozen],now).Single().Reward.ExpiresAt!.Value);
+        var expired=frozen with {ExpiresAt=now.ToUnixTimeSeconds()};
         var nearCapacity=f.Run with {NextGroundSlot=ushort.MaxValue-1};
         var retained=LocalDungeonDropRules.Freeze(nearCapacity,f.Run.Room!,402,f.Account.Selected!.Id,[expired,Gold],now);
         Check.Equal(1,retained.Length);Check.Equal(Gold,retained[0].Reward);
@@ -49,7 +53,7 @@ internal static partial class DungeonDropTests
         Check.True(LocalDungeonDropRules.Freeze(f.Run,f.Run.Room!,402,f.Account.Selected.Id,[expired],now).IsEmpty);
         foreach(var invalid in new[]{TimedReward(TimedTemplate) with {ExpiresAt=absolute},
             TimedReward(TimedTemplate with {RelativeLifetimeSeconds=1}) with {ExpiresAt=(long)int.MaxValue+1},
-            TimedReward(TimedTemplate with {ResourceExpiration=absolute}) with {ExpiresAt=absolute+1},
+            TimedReward(TimedTemplate with {ResourceExpiration=absolute}) with {ExpiresAt=(long)int.MaxValue+1},
             TimedReward(TimedTemplate with {RelativeLifetimeSeconds=1,AccountCommonInventory=true}),
             Equipment with {Template=Weapon with {RelativeLifetimeSeconds=1}},
             Gold with {ExpiresAt=absolute}})

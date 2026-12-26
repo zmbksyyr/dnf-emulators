@@ -224,10 +224,22 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
         if(!LocalEntryRules.Owns(before,context.SessionId))return Result(LocalEntryStatus.LeaseLost);
         try
         {
-            // Even reads must prove this connection still owns the durable account lease.
-            var current=await store.ReadLocalEntryAsync(context.SessionId,before.Epoch,token);
-            token.ThrowIfCancellationRequested();
             var channel=context.Snapshot.Get<LocalChannelState>() ?? new(LocalChannelKind.Town);
+            LocalAccountSnapshot current;
+            if(channel.Kind==LocalChannelKind.Town && command is (LocalPositionCommand or LocalMotionCommand)
+                &&before is {Phase:LocalEntryPhase.TownReady,Selected:{} moving})
+            {
+                // Ordinary motion uses the published character. A changed destination is fenced again at commit.
+                var lease=await store.ReadSelectedLeaseAsync(context.SessionId,before.Epoch,token);
+                token.ThrowIfCancellationRequested();
+                if(lease!=(before.Phase,moving.Id,moving.Revision))return Result(LocalEntryStatus.LeaseLost);
+                current=before;
+            }
+            else
+            {
+                current=await store.ReadLocalEntryAsync(context.SessionId,before.Epoch,token);
+                token.ThrowIfCancellationRequested();
+            }
             bool duel=channel.Kind is LocalChannelKind.FreeDuel or LocalChannelKind.RankedDuel;
             bool raidChannel=LocalRaid.IsLobby(channel.Kind);
             bool oculusChannel=channel.Kind==LocalChannelKind.Oculus;

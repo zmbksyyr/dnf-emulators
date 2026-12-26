@@ -464,7 +464,7 @@ internal static partial class LocalGameplayRulesTests
         var unchanged=await store.ReadAssetsAsync(account,default);Check.Equal(2U,unchanged.Items.Single().Count);Check.True(account.Selected!.Gameplay.Quests.Active.ContainsKey(100));
         using(var db=new SqliteConnection(new SqliteConnectionStringBuilder {DataSource=seeded.File,Pooling=false}.ToString()))
         {
-            db.Open();using var sql=db.CreateCommand();sql.CommandText="CREATE TRIGGER synthetic_quest_failure BEFORE UPDATE OF receipts_json ON local_character_receipts WHEN NEW.receipts_json<>OLD.receipts_json BEGIN SELECT RAISE(ABORT,'synthetic receipt failure'); END;";sql.ExecuteNonQuery();
+            db.Open();using var sql=db.CreateCommand();sql.CommandText="CREATE TRIGGER synthetic_quest_failure BEFORE INSERT ON local_receipt_entries BEGIN SELECT RAISE(ABORT,'synthetic receipt failure'); END;";sql.ExecuteNonQuery();
         }
         var failed=await executor.ExecuteAsync(new LocalQuestCompleteCommand(100),Context(account,assets,acceptReplay),default);Check.Equal(LocalGameplayStatus.PersistenceFailure,((LocalGameplayOutcome)failed.Outcome!).Result);
         Check.True(((LocalGameplayOutcome)failed.Outcome!).StateChanges.IsEmpty);

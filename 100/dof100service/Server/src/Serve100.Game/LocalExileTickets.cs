@@ -9,7 +9,7 @@ public static class LocalExileTicketRules
 {
     // C507 动作号，来自客户端标签表：[mt range of exile retry]、[mt range of exile drop count]、[add dungeon special reward count]。
     public const uint EntryAction=263,BossAction=264,CardAction=198;
-    private const string Entry="exile-entry-ticket:",Boss="exile-boss-ticket:",Card="exile-card-ticket:";
+    internal const string Entry="exile-entry-ticket:",Boss="exile-boss-ticket:",Card="exile-card-ticket:";
 
     public static uint Action(LocalExileTicketKind kind)=>kind switch
     {LocalExileTicketKind.Entry=>EntryAction,LocalExileTicketKind.Boss=>BossAction,_=>CardAction};

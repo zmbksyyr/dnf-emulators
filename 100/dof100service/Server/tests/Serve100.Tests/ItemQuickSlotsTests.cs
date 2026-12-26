@@ -155,6 +155,12 @@ internal static class ItemQuickSlotsTests
         Check.Equal(50u,BinaryPrimitives.ReadUInt32LittleEndian(update.AsSpan(3+238+2)));
         Check.True(!LocalInventoryAcquisitionModule.HasAcquisition(after,after));
         Check.True(!LocalInventoryAcquisitionModule.HasAcquisition(before,after with {Owner=Guid.NewGuid()}));
+        var wallet=before with {Revision=before.Revision+1,Gold=before.Gold+1};
+        Check.True(!LocalInventoryAcquisitionModule.HasAcquisition(before,wallet));
+        var weapon=LocalItemRules.ToWeapon(new LocalItemAsset(Guid.NewGuid(),OrdinaryTypes()[0],1,0,9,
+            new(12345,44),new byte[119].ToImmutableArray(),[]));
+        Check.True(LocalInventoryAcquisitionModule.HasAcquisition(before,wallet with {Weapons=wallet.Weapons.Add(weapon)}));
+        Check.True(LocalInventoryAcquisitionModule.HasAcquisition(before,wallet with {Items=wallet.Items.Replace(source,source with {Count=source.Count+1})}));
         var moved=LocalAssetsRules.Plan(f.F.Account,before,Move(3)).Next;
         Check.True(!LocalInventoryAcquisitionModule.HasAcquisition(before,moved));
         var split=LocalItemRules.WithItems(before,LocalItemRules.All(before).Where(r=>r!=source)

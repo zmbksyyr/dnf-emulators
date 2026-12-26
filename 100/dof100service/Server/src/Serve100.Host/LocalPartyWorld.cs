@@ -198,6 +198,7 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
         try
         {
             _log.LogDebug("PartyPeerRegister Session={Session} Account={Account} Remote={Remote}",session.Id,account,remote);
+            if(_peers.TryGetValue(session.Id,out var previous))LeaveDungeonCore(previous);
             var peer=new Peer(session,send){RemoteAddress=remote?.Address,Account=account,ChannelId=channelId,RoutingKey=routingKey,Context=context};
             _peers[session.Id]=peer;
             if(PartyChannel(channelId))StartMailbox(peer);
@@ -463,7 +464,13 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
                 foreach(var known in peer.Known.Keys.ToArray())
                     if(!_peers.TryGetValue(known,out var mate)||!SameParty(mate,peer))peer.Known.Remove(known);
                 peer.Ready=false;peer.Located=false;
-                await ReconcileAllAsync(token);
+                // Only this actor left town. Preserve existing party identities and
+                // fill missing ones without reconciling every pair in the channel.
+                if(peer.Current&&PartyOfCore(peer) is {} party)
+                    foreach(var mate in party.Members)
+                        if(mate!=peer&&mate.Ready&&mate.Located&&!mate.Known.ContainsKey(peer.Id)
+                            &&await SendFramesAsync(mate,0,Projection(peer,placed:false),token))
+                            mate.Known[peer.Id]=(peer.Actor,false);
                 _log.LogInformation("PartyPeerInDungeon Session={Session} Actor={Actor}",peer.Id,peer.Actor);
             }
             else
@@ -981,17 +988,18 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
 
     // The helpers below must be called under _gate.
 
-    private static bool SessionCurrent(Peer p)
+    private static bool SessionCurrent(Peer p)=>SessionCurrent(p.Session,p.Actor,p.ChannelId);
+    private static bool SessionCurrent(GameSession session,ushort actor,int channelId)
     {
-        var snapshot=p.Session.Snapshot;
+        var snapshot=session.Snapshot;
         if(!snapshot.Active)return false;
         var account=snapshot.Get<LocalAccountSnapshot>();
         // 决斗频道始终保留 Selected；只有大厅投影已就绪，才发布真实的在线身份。
-        if(DuelChannel(p.ChannelId))return account is {Phase:LocalEntryPhase.Selected,Selected:{} fighter}
-            &&fighter.Id==p.Actor&&snapshot.Get<LocalChannelState>() is {Ready:true,Kind:LocalChannelKind.FreeDuel or LocalChannelKind.RankedDuel};
+        if(DuelChannel(channelId))return account is {Phase:LocalEntryPhase.Selected,Selected:{} fighter}
+            &&fighter.Id==actor&&snapshot.Get<LocalChannelState>() is {Ready:true,Kind:LocalChannelKind.FreeDuel or LocalChannelKind.RankedDuel};
         // 合成测试会话可以只有在线世界状态；真实会话必须仍是 TownReady 的同一角色，
         // 避免顶号/切角后的旧会话继续操作队伍。
-        return account is null||account is {Phase:LocalEntryPhase.TownReady,Selected:{} selected}&&selected.Id==p.Actor;
+        return account is null||account is {Phase:LocalEntryPhase.TownReady,Selected:{} selected}&&selected.Id==actor;
     }
     private bool Usable(Peer p)=>!DuelChannel(p.ChannelId)&&!p.Closed&&SessionCurrent(p)&&p.Actor!=0&&p.Profile is not null&&p.Located&&p.Ready;
     private Peer? FindActor(ushort actor)=>_byActor.TryGetValue(actor,out var id)&&_peers.TryGetValue(id,out var peer)?peer:null;
@@ -1466,6 +1474,7 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
     public ValueTask DisposeAsync()
     {
         if(Interlocked.Exchange(ref _disposed,1)!=0)return ValueTask.CompletedTask;
+        _loadedRuns.Clear();
         _presence.Writer.TryComplete();
         _probe?.Dispose();
         _relay?.Dispose();

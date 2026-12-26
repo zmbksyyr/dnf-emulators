@@ -24,6 +24,24 @@ internal static class SkillMaterialConsumptionTests
         public ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
             =>command is Set set?ValueTask.FromResult(new CommandEffect("SyntheticOnly",new SetOutcome(set))):Inner.ExecuteAsync(command,context,token);
     }
+    private sealed class ObservedStore(ILocalAssetsStore store):ILocalAssetsStore
+    {
+        public int Reads {get;private set;}
+        public int Debits {get;private set;}
+        public Task<LocalAssetsSnapshot> ReadAssetsAsync(LocalAccountSnapshot account,CancellationToken token)
+        {
+            Reads++;
+            return store.ReadAssetsAsync(account,token);
+        }
+        public ValueTask<IPreparedLocalAssetsWrite> PrepareSkillMaterialConsumeAsync(LocalAccountSnapshot account,
+            LocalAssetsSnapshot before,LocalSkillMaterialConsumePlan plan,ILocalItemTemplates templates,CancellationToken token)
+        {
+            Debits++;
+            return store.PrepareSkillMaterialConsumeAsync(account,before,plan,templates,token);
+        }
+        public ValueTask<IPreparedLocalAssetsWrite> PrepareAssetsAsync(LocalAccountSnapshot account,
+            LocalAssetsSnapshot before,LocalAssetsSnapshot next,CancellationToken token)=>throw new InvalidOperationException("Unexpected inventory move");
+    }
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
         yield return("Skill material captured native18 request and operation2 acknowledgement",Wire);
@@ -63,7 +81,8 @@ internal static class SkillMaterialConsumptionTests
         var dungeon=new LocalDungeonDefinition(10,1,0,0,0,room){ResourceHash=new('A',64)};
         var run=new LocalDungeonState(f.Account.OwnerGuid,f.Account.Epoch,f.Account.Selected!.Id,LocalDungeonPhase.Ready,0,[],dungeon)
             {RunId=Guid.NewGuid(),RewardLevel=22,InitializedRooms=ImmutableHashSet.Create(((byte)0,(byte)0))};
-        executor.Inner=new LocalCommerceExecutor(f.Store,CommerceTests.FixtureCatalog(),items,new FoundationExecutor());
+        var observed=new ObservedStore(f.Store);
+        executor.Inner=new LocalCommerceExecutor(observed,CommerceTests.FixtureCatalog(),items,new FoundationExecutor());
         await session.SubmitAsync(new Set(f.Account,f.Assets,run));
         var handler=LocalCommerceModule.Routes().Single(r=>r.Key.Opcode==18).Value;
         var frames=new List<WirePacket>();
@@ -77,6 +96,9 @@ internal static class SkillMaterialConsumptionTests
         int Progress()=>f.Account.Premium.BattlePass.MissionState.Daily.Single(r=>r.Id==1).Progress;
         var before=f.Assets;string facts=f.Facts();
         var planned=LocalSkillMaterialConsumeRules.Plan(f.Account,before,new(89,0,0,1,[new(2,367,3037,2)]),run,items);
+        var initial=new CommandContext(session.Id,session.Snapshot);
+        await Check.ThrowsAsync<OperationCanceledException>(()=>executor.Inner.ExecuteAsync(planned.Request,initial,new CancellationToken(true)).AsTask());
+        Check.Equal(0,observed.Reads);Check.Equal(0,observed.Debits);
         using(var generic=await f.Store.PrepareGameplayChangeAsync(f.Account,before,f.Account.Selected!,planned.Assets,default))
         {Check.Equal(0,generic.ProposedAccount.Premium.BattlePass.MissionState.Daily.Single(r=>r.Id==1).Progress);}
         try
@@ -96,11 +118,13 @@ internal static class SkillMaterialConsumptionTests
         Check.True(f.Account.Selected!.Gameplay.TitleQuestRemaining is null);
         f.Sql("DROP TRIGGER fail_skill_material");
         await Send(Body(),91);
+        Check.Equal(0,observed.Reads);Check.Equal(2,observed.Debits);
         Check.Bytes(Convert.FromHexString("010D0000000800120708EF02100218021800"),frames[0].Body);
         Check.True(frames.Select(p=>p.Opcode).SequenceEqual(new ushort[]{18,14}));
         Check.Bytes(LocalAssetsPackets.OrdinaryBagDelta(null,[LocalAssetsModule.ItemView(f.Assets.Items.Single())],[]),frames[1].Body);
         Check.Equal(3u,LocalItemRules.All(f.Assets).Single().Count);Check.Equal(1,Progress());
         var accepted=f.Assets;await Send(Body(),91);Check.True(LocalItemRules.SameAssets(accepted,f.Assets));Check.Equal(1,Progress());
+        Check.Equal(1,observed.Reads);Check.Equal(2,observed.Debits);
         Check.Equal((ushort)9998,f.Account.Selected!.Gameplay.TitleQuestRemaining![6532]);
         foreach(var invalid in new[]{Body(9),Body(0),Body()[..^1].Append((byte)0).ToArray(),
             Convert.FromHexString("1000000010021A0A080210EF0218DD172002200001"),
@@ -116,6 +140,14 @@ internal static class SkillMaterialConsumptionTests
         Check.Equal(before.Gold,f.Assets.Gold);Check.Equal(before.Cera,f.Assets.Cera);
         var old=f.Account;await f.Reconnect(Guid.NewGuid());Check.Equal(0,LocalItemRules.All(f.Assets).Length);Check.Equal(2,Progress());
         Check.Equal((ushort)9995,f.Account.Selected!.Gameplay.TitleQuestRemaining![6532]);
+        int reads=observed.Reads,debits=observed.Debits;
+        var staleReplay=await executor.Inner.ExecuteAsync(new LocalSkillMaterialConsumeCommand(94,0,0,1,[new(2,367,3037,3)]),
+            new(session.Id,session.Snapshot),default);
+        Check.Equal(LocalCommerceStatus.LeaseLost,((LocalCommerceOutcome)staleReplay.Outcome!).Result);
+        Check.Equal(reads+1,observed.Reads);Check.Equal(debits,observed.Debits);
+        var staleDebit=await executor.Inner.ExecuteAsync(planned.Request,initial,default);
+        Check.Equal(LocalCommerceStatus.LeaseLost,((LocalCommerceOutcome)staleDebit.Outcome!).Result);
+        Check.Equal(reads+1,observed.Reads);Check.Equal(debits+1,observed.Debits);
         var stale=await executor.Inner.ExecuteAsync(new LocalSkillMaterialConsumeCommand(95,0,0,1,[new(2,367,3037,1)]),
             new(old.OwnerGuid,new(true,0,null,ImmutableDictionary<Type,IModuleState>.Empty.Add(typeof(LocalAccountSnapshot),old).Add(typeof(LocalAssetsSnapshot),empty).Add(typeof(LocalDungeonState),run))),default);
         Check.Equal(LocalCommerceStatus.LeaseLost,((LocalCommerceOutcome)stale.Outcome!).Result);

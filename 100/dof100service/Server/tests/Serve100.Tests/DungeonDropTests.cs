@@ -13,6 +13,7 @@ internal static partial class DungeonDropTests
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
         yield return("Dungeon ground pickup commits equipment UID gold and complete permanent receipts once",PickupAndReceipt);
+        yield return("Dungeon ground pickup binds source revision and digest and replays legacy v1 only with its exact death",PickupSourceVersions);
         yield return("Dungeon sealed equipment survives ground pickup rollback and durable replay",SealedAcquisition);
         yield return("Dungeon pickup refuses stale room owner capacity and source replacement and rolls SQL back",RefusalsAndRollback);
         yield return("Dungeon pickup requires hex rule provenance and intact committed ground qualification",QualificationReceipt);
@@ -74,10 +75,12 @@ internal static partial class DungeonDropTests
         var weapon=fixture.Assets.Weapons.Single();var uid=weapon.Weapon.InstanceId;
         var acquired=LocalItemRules.All(fixture.Assets).Single();
         Check.Equal(sealedItem,acquired.Template.InitialSealed);
-        Check.Equal(sealedItem?(byte)1:(byte)0,acquired.Attributes.Binding);
+        // The ground describes its original PVF seal. An ordinary weapon
+        // is unsealed at acquisition, unlike a sealed title.
+        Check.Equal((byte)0,acquired.Attributes.Binding);
         Check.Equal(acquired.Attributes.Binding,acquired.Raw119[13]);
         Check.True(acquired.Attributes.MagicSeal is null&&acquired.Raw119.Skip(0x47).Take(16).All(value=>value==0));
-        Check.Equal(acquired.Attributes.Binding,Serve100.Host.LocalDungeonDropsModule.Wire(equipment).Binding);
+        Check.Equal(sealedItem?(byte)1:(byte)0,Serve100.Host.LocalDungeonDropsModule.Wire(equipment).Binding);
         Check.Equal(345678901U,weapon.Weapon.QualitySeed);Check.Equal((ushort)45,weapon.Weapon.Durability);
         Check.Equal((ushort)9,weapon.Slot);Check.Equal(1L,Scalar(fixture.File,"SELECT COUNT(*) FROM local_weapon_assets WHERE location=0 AND slot=9 AND quality_seed=345678901 AND durability=45"));
         Check.True(!fixture.Run.GroundDrops.ContainsKey(equipment.ObjectKey));Check.True(fixture.Run.GroundDrops.ContainsKey(gold.ObjectKey));
@@ -102,6 +105,49 @@ internal static partial class DungeonDropTests
         Check.Equal(revision,durable.Selected!.Revision);Check.Equal(uid,durableAssets.Weapons.Single().Weapon.InstanceId);
         Check.Equal(17L,durableAssets.Gold);Check.Equal(receipt.Input,durableAssets.Receipts[key].Input);
         Check.Equal(receipt.Result,durableAssets.Receipts[key].Result);
+    }
+    private static async Task PickupSourceVersions()
+    {
+        var f=await Fixture.Create("pickup-versions",[Equipment,Gold]);
+        var drop=f.Run.GroundDrops.Values.Single(d=>d.Reward.Template is not null);
+        var command=Pickup(drop.ObjectKey);
+        await f.Commit(command);
+        string key=LocalDungeonDropRules.PickupKey(f.Run,f.Run.Room!,drop.ObjectKey);
+        var receipt=f.Assets.Receipts[key];var death=f.Assets.Receipts[drop.DeathKey];
+        var input=JsonSerializer.Deserialize<LocalDungeonPickupReceiptInput>(receipt.Input)!;
+        var source=input.Source!;
+        string legacy=JsonSerializer.Serialize(new
+        {
+            Version="local100-ground-pickup/v1",input.Account,input.OwnerGuid,input.Epoch,input.Character,
+            input.RunId,input.Dungeon,input.Maze,input.MapId,input.Drop,input.DropRuleHash,
+            DeathInput=death.Input,DeathResult=death.Result,input.Body
+        });
+        Check.True(receipt.Input.Length<legacy.Length&&!receipt.Input.Contains("DeathInput")&&!receipt.Input.Contains("DeathResult"));
+        Console.WriteLine($"Pickup receipt input characters v1={legacy.Length} v2={receipt.Input.Length}");
+        void Change(string text)
+        {
+            using var db=Open(f.File);using var sql=db.CreateCommand();
+            sql.CommandText="UPDATE local_receipt_entries SET receipt_json=$row WHERE character_id=$id AND receipt_key=$key";
+            sql.Parameters.AddWithValue("$row",JsonSerializer.Serialize(receipt with {Input=text}));
+            sql.Parameters.AddWithValue("$id",f.Assets.CharacterId);sql.Parameters.AddWithValue("$key",key);
+            Check.Equal(1,sql.ExecuteNonQuery());
+        }
+        foreach(var bad in new[]{source with {Key=source.Key+"x"},source with {Revision=source.Revision+1},source with {Digest=new string('0',64)}})
+        {
+            Change(JsonSerializer.Serialize(input with {Source=bad}));
+            Rejected(await f.Execute(command));
+        }
+        Change(legacy);
+        var replay=await f.Execute(command);
+        Check.True(replay.Prepared is null);
+        var outcome=(LocalDungeonPickupOutcome)replay.Outcome!;
+        Check.Equal(LocalDungeonPickupStatus.Replay,outcome.Result);
+        Check.Equal(receipt.Grants.Single().InstanceId,outcome.Granted!.InstanceId);
+        Change(JsonSerializer.Serialize(input with {Version="local100-ground-pickup/v1",Source=null,DeathInput=death.Input,DeathResult=death.Result+" "}));
+        Rejected(await f.Execute(command));
+        var saved=await f.Store.ReadAssetsAsync(f.Account,default);
+        Check.Equal(f.Assets.Revision,saved.Revision);
+        Check.Equal(1,saved.Weapons.Length);
     }
     private static Task RefusalsAndRollback()=>RefusalsAndRollback(false);
     private static async Task RefusalsAndRollback(bool sealedItem)

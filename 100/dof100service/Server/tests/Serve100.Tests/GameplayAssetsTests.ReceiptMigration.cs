@@ -59,7 +59,7 @@ internal static partial class GameplayAssetsTests
         // their exact defaults as well as every pre-existing column.
         string accounts=ReceiptMigrationRows(path,"SELECT *, X'' AS hotkeys, 0 AS mileage FROM local_entry_accounts");
         string sequences=ReceiptMigrationRows(path,"SELECT * FROM sqlite_sequence ORDER BY name");
-        string history=ReceiptMigrationRows(path,"SELECT id,receipts_json FROM local_entry_characters ORDER BY id");
+        string history=ReceiptMigrationRows(path,"SELECT id,json(receipts_json) FROM local_entry_characters ORDER BY id");
         string legacyRows=ReceiptMigrationRows(path,"SELECT receipts_json FROM local_entry_characters ORDER BY id");
         var store=new SqliteStateStore(path);await store.InitializeLocalEntryAsync(default);
         Check.Equal(characters,ReceiptMigrationRows(path,"SELECT * FROM local_entry_characters ORDER BY id",true));

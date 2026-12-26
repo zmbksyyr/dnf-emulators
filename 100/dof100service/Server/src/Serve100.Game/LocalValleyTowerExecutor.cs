@@ -133,7 +133,7 @@ public sealed class LocalValleyTowerExecutor(ILocalAssetsStore store,ILocalQuest
             {
                 case LocalValleyViewCommand:
                 {
-                    var all=await Histories();
+                    var all=await store.ReadValleyViewHistoryAsync(a,token);
                     var view=LocalValleyView.Read(all,c,now);
                     if(town&&LocalGraveRunRules.Unpaid(all.Single(h=>h.Character==c.Id)) is {} due)
                     {

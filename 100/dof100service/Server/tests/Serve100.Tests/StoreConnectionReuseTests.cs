@@ -13,7 +13,11 @@ internal static class StoreConnectionReuseTests
     {
         yield return("A stalled player holds only their own projection gate",Gate);
         yield return("Reused save connections write the same native rows as fresh ones",Same);
+        yield return("Native receipt schema40 migrates 35 MB and rolls back malformed history",UpgradeReceipts);
+        yield return("Valley view skips unrelated compressed deaths in native account history",ValleyHistory);
+        yield return("Indexed receipts bind the original key across appends and reject stale payloads",IndexedReceipt);
         yield return("Reused receipt proof invalidates same-length SQL edits, external commits and failed saves",ReceiptProof);
+        yield return("Two online players retain large receipt histories across alternating gold and bag saves",AlternatingHistories);
         yield return("Reused save connections are never handed to two owners at once",Exclusive);
         yield return("Checkpoint releases reused connections and the store keeps working",Checkpoint);
         yield return("Role transfer attaches its login database on a separate connection every time",Transfer);
@@ -128,6 +132,259 @@ internal static class StoreConnectionReuseTests
         finally{await reused.Store.CheckpointPlayersAsync(default);}
     }
 
+    private static async Task AlternatingHistories()
+    {
+        const int entries=27000,mib=1024*1024;
+        string path=await Save("alternating-receipts");var a=await Open(path,true);var store=a.Store;
+        var b=new Player{Path=path,Store=store};var players=new[]{a,b};
+        try
+        {
+            using(LocalAccountContext.Use("second"))
+            {
+                LocalAccountSnapshot account;
+                using(var w=await store.PrepareLoginAsync(Guid.NewGuid(),default)){w.Commit();account=w.Proposed;}
+                using(var w=await store.PrepareSaveAsync(account,account with {Phase=LocalEntryPhase.CharacterList},false,default)){w.Commit();account=w.Proposed;}
+                var template=new LocalEntryTests.SyntheticTemplates().Get(0)!;
+                template=template with {Stats=new(template.Stats.Values.SetItem("inventory_limit",100000)),
+                    Gameplay=new([new(12,1,0)],new(0,13,0,0,144,156,20261014,100,80),LocalQuestState.Empty,true)};
+                using(var w=await store.PrepareCreateAsync(account,"Second",template,1,default)){w.Commit();}
+                await b.Login();
+            }
+            long raw=0,payload=0;
+            foreach(var p in players)
+            {
+                using var scope=LocalAccountContext.Use(p.Account.Account);
+                // Escaped Unicode keeps each decoded history below 32 MiB. Both
+                // UTF-8 rows fit together, but retaining both string graphs does not.
+                string input=new('图',140),result=new(p==a?'A':'B',300);
+                var rows=Enumerable.Range(0,entries).Select(i=>new LocalRewardReceipt($"test:{p.Account.Account}:{i:D5}",input,result,1))
+                    .ToDictionary(row=>row.Key);
+                byte[] json=System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(rows);
+                long decoded=rows.Values.Sum(row=>row.RetainedBytes);
+                Check.True(json.Length>=30*mib&&json.Length<=34*mib&&decoded<32*mib);
+                raw+=json.Length;payload+=decoded;
+                using(var db=store.NewStoreConnection())
+                {
+                    db.Open();using var sql=db.StoreCommand();
+                    sql.CommandText="UPDATE local_character_receipts SET receipts_json=CAST($json AS TEXT) WHERE character_id=$id";
+                    sql.Parameters.AddWithValue("$json",json);sql.Parameters.AddWithValue("$id",p.Account.Selected!.Id);
+                    sql.ExecuteNonQuery();
+                }
+                p.Assets=await store.ReadAssetsAsync(p.Account,default);
+                var item=new LocalItemTemplate(110,LocalItemKind.Stackable,121,176,ushort.MaxValue,1000,0,1,ushort.MaxValue,new string('A',64));
+                var plan=LocalAssetMutations.PlanChange(p.Account,p.Assets,[],[new(item,7,new(0,0))],new(),new("test:bag","{}","{}"));
+                using var grant=await store.PrepareGameplayChangeAsync(p.Account,p.Assets,p.Account.Selected!,plan,default);
+                grant.Commit();p.Account=grant.ProposedAccount;p.Assets=grant.ProposedAssets;
+            }
+            Check.True(raw<96L*mib&&raw+payload>96L*mib);
+            var initial=players.ToDictionary(p=>p,p=>(p.Assets.Gold,p.Assets.Items.Single().InstanceId));
+            int reused=0;
+            long allocated=GC.GetTotalAllocatedBytes(true);var clock=System.Diagnostics.Stopwatch.StartNew();
+            for(int i=0;i<8;i++)
+            foreach(var p in players)
+            {
+                using var scope=LocalAccountContext.Use(p.Account.Account);
+                if(ReferenceEquals(p.Assets.Receipts,(await store.ReadAssetsAsync(p.Account,default)).Receipts))reused++;
+                if(i%2==0)await p.Gold(p==a?1:2);
+                else
+                {
+                    var row=p.Assets.Items.Single();ushort slot=(ushort)(row.Slot==122?123:122);
+                    var plan=LocalAssetsRules.Plan(p.Account,p.Assets,new((ushort)i,0,row.Slot,row.Template.TemplateId,0,0,slot,0,0,uint.MaxValue,0,0));
+                    using var move=await store.PrepareAssetsAsync(p.Account,p.Assets,plan.Next,default);
+                    move.Commit();p.Account=move.ProposedAccount;p.Assets=move.ProposedAssets;
+                }
+            }
+            clock.Stop();allocated=GC.GetTotalAllocatedBytes(true)-allocated;
+            Console.WriteLine($"ALTERNATING_RECEIPTS rawBytes={raw} payloadBytes={payload} saves=16 reused={reused} elapsedMs={clock.Elapsed.TotalMilliseconds:F1} allocatedBytes={allocated}");
+            // Concurrent writers can get distinct physical connections. A real
+            // commit by the other player invalidates that connection's data_version.
+            var start=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            async Task Play(Player p)
+            {
+                using var scope=LocalAccountContext.Use(p.Account.Account);
+                await start.Task;
+                for(int i=0;i<4;i++)
+                {
+                    await p.Gold(3);
+                    Check.True(LocalItemRules.SameAssets(p.Assets,await store.ReadAssetsAsync(p.Account,default)));
+                }
+            }
+            var left=Play(a);var right=Play(b);
+            clock.Restart();start.SetResult();
+            await Task.WhenAll(left,right);
+            Console.WriteLine($"CONCURRENT_RECEIPTS players=2 saves=8 elapsedMs={clock.Elapsed.TotalMilliseconds:F1}");
+            var reopened=SqliteStateStore.OpenPlayers(path,Path.GetDirectoryName(path)!);
+            await reopened.InitializeLocalEntryAsync(default);
+            foreach(var p in players)
+            {
+                using var scope=LocalAccountContext.Use(p.Account.Account);
+                var account=await reopened.ReadLocalEntryAsync(p.Account.OwnerGuid,p.Account.Epoch,default);
+                var saved=await reopened.ReadAssetsAsync(account,default);
+                Check.Equal(entries+9,saved.Receipts.Count);
+                Check.Equal(initial[p].Gold+(p==a?4:8)+12,saved.Gold);
+                Check.Equal(initial[p].InstanceId,saved.Items.Single().InstanceId);
+                Check.Equal((ushort)123,saved.Items.Single().Slot);
+                Check.True(LocalItemRules.SameAssets(p.Assets,saved));
+            }
+            Check.Equal(16,reused);
+        }
+        finally{await store.CheckpointPlayersAsync(default);}
+    }
+
+    private static async Task ValleyHistory()
+    {
+        var player=await Open(await Save("valley-history"),true);
+        var store=player.Store;var account=player.Account;var selected=account.Selected!;
+        const int count=11028;
+        try
+        {
+            using(var db=store.NewStoreConnection())
+            {
+                db.Open();using var tx=db.BeginTransaction();using var sql=db.StoreCommand();sql.Transaction=tx;
+                sql.CommandText="INSERT INTO local_receipt_entries(character_id,receipt_key,receipt_json) VALUES($id,$key,CAST($json AS TEXT))";
+                sql.Parameters.AddWithValue("$id",selected.Id);
+                var key=sql.Parameters.Add("$key",SqliteType.Text);var data=sql.Parameters.Add("$json",SqliteType.Blob);
+                var random=new Random(12);byte[] bytes=new byte[860];string result=new('R',1800);
+                for(int i=0;i<count;i++)
+                {
+                    random.NextBytes(bytes);
+                    var row=new LocalRewardReceipt($"dungeon-death:{i}:0:0:0:402",Convert.ToBase64String(bytes),result,1);
+                    key.Value=row.Key;data.Value=System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(row,StoredReceiptConverter.Options);
+                    Check.True(row.Packed is not null);sql.ExecuteNonQuery();
+                }
+                SqliteReceiptIndex.Import(db,tx,selected.Id,default);tx.Commit();
+            }
+            var actor=selected with {Level=100};var now=DateTimeOffset.UtcNow;
+            async Task<(double Ms,long Bytes,string View)> Measure(bool narrow)
+            {
+                long begin=GC.GetTotalAllocatedBytes(true),start=System.Diagnostics.Stopwatch.GetTimestamp();
+                var all=narrow?await store.ReadValleyViewHistoryAsync(account,default):await store.ReadAbaddonHistoryAsync(account,default);
+                var view=LocalValleyView.Read(all,actor,now);
+                var due=LocalGraveRunRules.Unpaid(all.Single());
+                double ms=System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+                long bytes=GC.GetTotalAllocatedBytes(true)-begin;
+                Check.Equal(narrow?0:count,all.Single().Receipts.Count);Check.True(due is null);
+                return(ms,bytes,System.Text.Json.JsonSerializer.Serialize(view));
+            }
+            var baseline=await Measure(false);Check.Equal(baseline.View,(await Measure(true)).View);
+            foreach(bool narrow in new[]{false,true,true,false,false,true,true,false,false,true})
+            {
+                var sample=await Measure(narrow);Check.Equal(baseline.View,sample.View);
+                Console.WriteLine($"VALLEY_VIEW entries={count} narrow={narrow} ms={sample.Ms:F3} bytes={sample.Bytes}");
+            }
+            Check.Equal(count,(await store.ReadAssetsAsync(account,default)).Receipts.Count);
+        }
+        finally{await store.CheckpointPlayersAsync(default);}
+    }
+
+    private static async Task UpgradeReceipts()
+    {
+        string path=await Save("receipt-schema40");
+        using var db=new SqliteConnection(new SqliteConnectionStringBuilder{DataSource=path,Pooling=false,ForeignKeys=true}.ToString());
+        db.Open();
+        using var sql=db.CreateCommand();
+        long Number(string text){sql.CommandText=text;return (long)sql.ExecuteScalar()!;}
+        using(var old=new SqliteConnection("Data Source=:memory:;Pooling=False;Foreign Keys=True"))
+        {
+            old.Open();
+            using var tx=old.BeginTransaction();
+            foreach(var step in SqliteSchemaMigrations.Migrations(NextSchemaModule.LocalEntry).Take(40))
+                await step.Apply(old,tx,default);
+            using var ddl=old.CreateCommand();ddl.Transaction=tx;
+            string Definition(string name)
+            {
+                ddl.CommandText=$"SELECT sql FROM sqlite_schema WHERE name='{name}'";
+                return NativeStorageSql.Rewrite((string)ddl.ExecuteScalar()!);
+            }
+            sql.CommandText=$"""
+                DROP TRIGGER s9a1_next_character_receipts_insert;
+                DROP VIEW s9a1_local_character_receipts;
+                DROP TABLE s9a1_local_receipt_index;
+                DROP TABLE s9a1_local_receipt_entries;
+                DROP TABLE s9a1_local_receipt_heads;
+                {Definition("local_character_receipts")};
+                {Definition("next_character_receipts_insert")};
+                INSERT INTO s9a1_local_character_receipts(character_id) SELECT id FROM s9a1_local_entry_characters;
+                UPDATE s9a1_next_schema_modules SET version=40 WHERE module='local-entry';
+                """;
+            sql.ExecuteNonQuery();
+        }
+        const string version="SELECT version FROM s9a1_next_schema_modules WHERE module='local-entry'";
+        void Seed(string json)
+        {
+            sql.CommandText="UPDATE s9a1_local_character_receipts SET receipts_json=$json";
+            sql.Parameters.AddWithValue("$json",json);Check.Equal(1,sql.ExecuteNonQuery());sql.Parameters.Clear();
+        }
+        var store=SqliteStateStore.OpenPlayers(path,Path.GetDirectoryName(path)!,reuseConnections:true);
+        Seed("""{"valid":{"Key":"valid","Input":"x","Result":"ok"},"broken":{"Key":"wrong","Input":"x","Result":"bad"}}""");
+        await Check.ThrowsAsync<InvalidDataException>(()=>store.InitializeLocalEntryAsync(default));
+        Check.Equal(40L,Number(version));
+        Check.Equal(0L,Number("SELECT count(*) FROM sqlite_schema WHERE name='s9a1_local_receipt_entries'"));
+        Check.Equal(1L,Number("SELECT count(*) FROM s9a1_local_character_receipts WHERE json_extract(receipts_json,'$.broken.Key')='wrong'"));
+        string input=new('图',150),result=new('R',300);
+        var history=Enumerable.Range(0,27000).Select(i=>new LocalRewardReceipt($"synthetic-history:{i}",input,result,1))
+            .Append(new("dungeon-death:legacy",new string('D',2000),"ok",1)).ToDictionary(row=>row.Key);
+        string json=System.Text.Json.JsonSerializer.Serialize(history,StoredReceiptConverter.Options);
+        Seed("  "+json+"   ");
+        var clock=System.Diagnostics.Stopwatch.StartNew();
+        await store.InitializeLocalEntryAsync(default);
+        clock.Stop();
+        Check.Equal(42L,Number(version));
+        Check.Equal((long)history.Count,Number("SELECT count(*) FROM s9a1_local_receipt_entries"));
+        Check.Equal(0L,Number("SELECT count(*) FROM pragma_foreign_key_check"));
+        Check.Equal(0L,Number("SELECT count(*) FROM s9a1_pending"));
+        var player=new Player{Path=path,Store=store};
+        await player.Login();
+        foreach(var (key,value) in history)Check.True(LocalItemRules.SameReceipt(value,player.Assets.Receipts[key]));
+        long gold=player.Assets.Gold;
+        await player.Gold(13);
+        await store.CheckpointPlayersAsync(default);
+        var fresh=await Open(path,false);
+        Check.Equal(gold+13,fresh.Assets.Gold);
+        Check.Equal(history.Count+1,fresh.Assets.Receipts.Count);
+        Check.True(fresh.Assets.Receipts["dungeon-death:legacy"].Packed!=null);
+        sql.CommandText="PRAGMA quick_check";Check.Equal("ok",(string)sql.ExecuteScalar()!);
+        Console.WriteLine($"NATIVE_UPGRADE v40_v42 rows={history.Count} inputBytes={json.Length} upgradeMs={clock.Elapsed.TotalMilliseconds:F1} usedBytes={Number("SELECT (page_count-freelist_count)*page_size FROM pragma_page_count,pragma_freelist_count,pragma_page_size")}");
+    }
+
+    private static async Task IndexedReceipt()
+    {
+        string path=await Save("receipt-index");var player=await Open(path,true);
+        var store=player.Store;
+        try
+        {
+            await player.Gold(5);
+            await player.Gold(7);
+            await store.CheckpointPlayersAsync(default);
+            player.Assets=await store.ReadAssetsAsync(player.Account,default);
+            var rows=player.Assets.Receipts.Values.Where(r=>r.Key.StartsWith("test:",StringComparison.Ordinal)).ToArray();
+            Check.Equal(2,rows.Length);
+            Check.True(rows.All(r=>r.HasVerifiedPayload&&r.RetainedBytes==r.Key.Length*2+32));
+            await player.Gold(1);
+            Check.Equal("{}",rows[0].Input);
+            var copy=rows[0] with {Result="copied"};
+            Check.True(!copy.HasVerifiedPayload&&copy.Input=="{}"&&copy.Result=="copied"&&rows[0].Result=="{}");
+            using var db=store.NewStoreConnection();db.Open();
+            using var cmd=db.StoreCommand();
+            cmd.CommandText="UPDATE local_receipt_entries SET receipt_json=replace(receipt_json,'{}','[]') WHERE receipt_key=$key";
+            cmd.Parameters.AddWithValue("$key",rows[1].Key);
+            Check.Equal(1,cmd.ExecuteNonQuery());
+            bool rejected=false;
+            try{_=rows[1].Input;}catch(InvalidDataException){rejected=true;}
+            Check.True(rejected,"An unresolved snapshot must not silently take an edited receipt");
+            var fresh=await store.ReadAssetsAsync(player.Account,default);
+            Check.Equal("[]",fresh.Receipts[rows[1].Key].Input);
+            Check.True(!fresh.Receipts[rows[1].Key].HasVerifiedPayload);
+            Check.Equal("{}",fresh.Receipts[rows[0].Key].Input);
+            cmd.CommandText="UPDATE local_receipt_entries SET receipt_json='{}' WHERE receipt_key=$key";
+            Check.Equal(1,cmd.ExecuteNonQuery());
+            rejected=false;
+            try{_=await store.ReadAssetsAsync(player.Account,default);}catch(InvalidDataException){rejected=true;}
+            Check.True(rejected,"An invalid unindexed row must fail validation on read");
+        }
+        finally{await store.CheckpointPlayersAsync(default);}
+    }
+
     private static async Task ReceiptProof()
     {
         string path=await Save("receipt-proof");var player=await Open(path,true);
@@ -140,13 +397,8 @@ internal static class StoreConnectionReuseTests
                 using(var db=pooled?store.NewStoreConnection():new SqliteConnection($"Data Source={path};Pooling=False"))
                 {
                     db.Open();using var cmd=db.CreateCommand();
-                    if(pooled)
-                    {
-                        cmd.CommandText="SELECT count(*) FROM temp.s9a1_verified_receipts WHERE version=(SELECT data_version FROM pragma_data_version)";
-                        Check.Equal(1L,(long)cmd.ExecuteScalar()!);
-                    }
-                    cmd.CommandText="UPDATE s9a1_local_character_receipts SET receipts_json=replace(receipts_json,'test:','edit:')";
-                    Check.Equal(1,cmd.ExecuteNonQuery());
+                    cmd.CommandText="UPDATE s9a1_local_receipt_entries SET receipt_key=replace(receipt_key,'test:','edit:'),receipt_json=replace(receipt_json,'test:','edit:')";
+                    Check.True(cmd.ExecuteNonQuery()>=2);
                 }
                 bool rejected=false;
                 try{await player.Gold(500);}catch(LocalEntryLeaseException){rejected=true;}
@@ -154,8 +406,8 @@ internal static class StoreConnectionReuseTests
                 using(var db=store.NewStoreConnection())
                 {
                     db.Open();using var cmd=db.CreateCommand();
-                    cmd.CommandText="UPDATE s9a1_local_character_receipts SET receipts_json=replace(receipts_json,'edit:','test:')";
-                    Check.Equal(1,cmd.ExecuteNonQuery());
+                    cmd.CommandText="UPDATE s9a1_local_receipt_entries SET receipt_key=replace(receipt_key,'edit:','test:'),receipt_json=replace(receipt_json,'edit:','test:') WHERE receipt_key GLOB 'edit:*'";
+                    Check.True(cmd.ExecuteNonQuery()>=2);
                 }
                 await player.Gold(4);
             }
@@ -164,7 +416,7 @@ internal static class StoreConnectionReuseTests
                 db.Open();using var cmd=db.CreateCommand();
                 cmd.CommandText="""
                     CREATE TEMP TRIGGER corrupt_proof AFTER UPDATE ON main.s9a1_local_entry_characters BEGIN
-                        UPDATE s9a1_local_character_receipts SET receipts_json='{}' WHERE character_id=NEW.id;
+                        DELETE FROM s9a1_local_receipt_entries WHERE character_id=NEW.id;
                     END;
                     """;
                 cmd.ExecuteNonQuery();

@@ -201,8 +201,7 @@ public sealed class LocalGhentSpecialRewardCatalog(PvfResourceProvider resources
             ||account.Selected is not {Gameplay.Initialized:true} character||character.Level<run.Definition.MinimumLevel
             ||!source.Definitions.TryGetValue(run.Definition.MazeIndex,out var definition)||!definition.MatchesPreparedVariant(run.Definition))
             throw new InvalidDataException("Farming special card requires its current cleared frozen run");
-        long day=LocalProgressionRules.DayKey(now);byte used=LocalDungeonSpecialRewardRules.Used(assets,day,dungeon);
-        byte limit=LocalDungeonSpecialRewardCredits.Limit(assets,day,source.Limit,dungeon);
+        long day=LocalProgressionRules.DayKey(now);var (_,used,limit)=LocalDungeonSpecialRewardCredits.Read(assets,day,source.Limit,dungeon);
         if(used>=limit)return Bind(new(LocalDungeonSpecialRewardRules.PolicyFor(dungeon),source.Hash,day,limit,0,0,[]));
         var random=new Draw(run,source.Hash,character.Job,character.Gameplay.Progression.GrowType,day);
         Choice containerChoice=Select(source.Rows[run.Definition.Difficulty],random);

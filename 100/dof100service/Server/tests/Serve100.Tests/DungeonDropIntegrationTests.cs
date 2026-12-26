@@ -25,6 +25,10 @@ internal static partial class DungeonDropIntegrationTests
         yield return("Dungeon burst of 40 deaths retains 2458 large historical receipts and drains complete TCP replies",DeathBurstLargeHistory);
         yield return("Dungeon burst of 40 deaths with 3349 receipts 2905 quests and 70 assets drains complete TCP replies",DeathBurstRichProfile);
         yield return("Dungeon OpenPlayers burst of 40 deaths verifies native experience and pooled TCP saves",DeathBurstPlayers);
+        yield return("Dungeon OpenPlayers party member receives 40 teammate kills once with native experience",()=>DeathBurst(3349,1200,650,nativePlayers:true,teammate:true));
+        yield return("Dungeon OpenPlayers 40 pickups persist equipment and gold once with a 35 MB history",PickupBurstPlayers);
+        yield return("Dungeon OpenPlayers rich workload 2905 quests 96 bag items 70 cargo 40 deaths and 40 pickups",()=>DeathBurst(27000,150,300,richProfile:true,nativePlayers:true,pickup:true));
+        yield return("Dungeon OpenPlayers mixed pickup queues equipment behind 7 kills then gold behind 8 kills per wave",()=>DeathBurst(27000,150,300,richProfile:true,nativePlayers:true,pickup:true,mixed:true));
         yield return("Native APC summon TCP consumes C44 then confirms FFFF death once with rewards and rejects unbound actor",()=>SummonDeathTcp());
         yield return("Native APC summon unknown COMMIT keeps durable debit but publishes no source or success callback",()=>SummonDeathTcp(true));
         yield return("Dungeon synthetic TCP death rollback frozen equipment gold pickup replay packet order and reconnect",DeathAndPickup);
@@ -71,7 +75,7 @@ internal static partial class DungeonDropIntegrationTests
         await SelectTown(f,socket,id,3);await Enter(f,socket,id,6);
         byte[] itemDeath=Death(402,id),goldDeath=Death(403,id);
         var before=f.Account;long revision=f.Character.Revision;
-        Sql(f.Database,"CREATE TRIGGER synthetic_drop_death_failure BEFORE UPDATE OF receipts_json ON local_character_receipts WHEN NEW.receipts_json<>OLD.receipts_json BEGIN SELECT RAISE(ABORT,'synthetic death failure'); END;");
+        Sql(f.Database,"CREATE TRIGGER synthetic_drop_death_failure BEFORE INSERT ON local_receipt_entries BEGIN SELECT RAISE(ABORT,'synthetic death failure'); END;");
         await LocalEntryTests.Send(socket,39,itemDeath,20);
         Check.Bytes([0,0x92,1],(await LocalEntryTests.ReadExpected(socket,1,39,20)).Body);await Barrier(socket,21);
         Check.Equal(before,f.Account);Check.Equal(revision,f.Character.Revision);Check.Equal(0UL,f.Character.Gameplay.Progression.Experience);
@@ -132,6 +136,16 @@ internal static partial class DungeonDropIntegrationTests
         Check.Bytes(Convert.FromHexString("930100000000FF00"),(await LocalEntryTests.ReadExpected(socket,0,38,36)).Body);await Barrier(socket,37);
         Check.Equal(goldDrop,f.Run.GroundDrops[0x01930001]);Check.Equal(1,f.Run.GroundDrops.Count);Check.Equal(3,f.Run.NextGroundSlot);
         Check.Equal(rolls+1,f.Drops.Calls);
+        // An additional SQL write must force the full read-back even on a gold-only pickup.
+        revision=f.Character.Revision;
+        Sql(f.Database,"CREATE TRIGGER change_pickup AFTER UPDATE OF gold ON local_entry_characters BEGIN UPDATE local_entry_characters SET coin=coin+1 WHERE id=NEW.id; END;");
+        await LocalEntryTests.Send(socket,43,GoldPickup,37);
+        Check.Bytes([0,4,0],(await LocalEntryTests.ReadExpected(socket,1,43,37)).Body);await Barrier(socket,38);
+        Check.Equal(revision,f.Character.Revision);Check.Equal(goldDrop,f.Run.GroundDrops[goldDrop.ObjectKey]);
+        Check.Equal(0L,Scalar(f.Database,"SELECT gold FROM local_entry_characters"));
+        Check.Equal(f.Assets.Coin,Scalar(f.Database,"SELECT coin FROM local_entry_characters"));
+        Check.Equal(3L,Scalar(f.Database,"SELECT count(*) FROM local_receipt_entries"));
+        Sql(f.Database,"DROP TRIGGER change_pickup");
         Check.Equal(20,GoldPickup.Length);var goldPicked=await Pickup(socket,GoldPickup,38,id,true,17);
         Check.Bytes(Core(0,0,17,0),goldPicked.Update.AsSpan(3,119).ToArray());AssertBag(goldPicked.Bag,17,true);
         Check.Equal(17L,f.Assets.Gold);Check.True(f.Run.GroundDrops.IsEmpty);AssertPickupReceipt(f,goldDrop,GoldPickup,null);
@@ -302,9 +316,14 @@ internal static partial class DungeonDropIntegrationTests
         var exp=await LocalEntryTests.ReadExpected(socket,0,37,seq);Check.Equal(91,exp.Body.Length);
         Check.Equal(experience,BinaryPrimitives.ReadUInt64LittleEndian(exp.Body.AsSpan(1)));return notice;
     }
-    private static async Task<(byte[] Update,byte[] Bag)> Pickup(Socket socket,byte[] body,ushort seq,ushort id,bool gold,uint balance,bool replay=false,byte[]? expectedItemCore=null)
+    private static async Task<(byte[] Update,byte[] Bag)> Pickup(Socket socket,byte[] body,ushort seq,ushort id,bool gold,uint balance,bool replay=false,byte[]? expectedItemCore=null,byte[]? carried=null)
     {
-        await LocalEntryTests.Send(socket,43,body,seq);Check.Bytes([1],(await LocalEntryTests.ReadExpected(socket,1,43,seq)).Body);
+        await LocalEntryTests.Send(socket,43,body,seq);
+        return await ReadPickup(socket,body,seq,id,gold,balance,replay,expectedItemCore,carried);
+    }
+    private static async Task<(byte[] Update,byte[] Bag)> ReadPickup(Socket socket,byte[] body,ushort seq,ushort id,bool gold,uint balance,bool replay=false,byte[]? expectedItemCore=null,byte[]? carried=null)
+    {
+        Check.Bytes([1],(await LocalEntryTests.ReadExpected(socket,1,43,seq)).Body);
         if(!replay)
         {
             var notice=(await LocalEntryTests.ReadExpected(socket,0,39,seq)).Body;
@@ -316,7 +335,7 @@ internal static partial class DungeonDropIntegrationTests
         }
         var update=(await LocalEntryTests.ReadExpected(socket,0,14,seq)).Body;
         Check.Equal(122,update.Length);Check.Equal((byte)0,update[0]);Check.Equal((ushort)1,BinaryPrimitives.ReadUInt16LittleEndian(update.AsSpan(1)));
-        var bag=(await LocalEntryTests.ReadExpected(socket,0,13,seq)).Body;AssertBag(bag,balance,true,expectedItemCore);return(update,bag);
+        var bag=(await LocalEntryTests.ReadExpected(socket,0,13,seq)).Body;AssertBag(bag,balance,true,expectedItemCore,carried);return(update,bag);
     }
     private static byte[] Core(ushort slot,uint template,uint quality,ushort durability)
     {
@@ -331,10 +350,12 @@ internal static partial class DungeonDropIntegrationTests
         BinaryPrimitives.WriteUInt16LittleEndian(expected.AsSpan(127),ushort.MaxValue);BinaryPrimitives.WriteUInt16LittleEndian(expected.AsSpan(129),owner);expected[133]=255;
         Check.Bytes(expected,body);
     }
-    private static void AssertBag(byte[] body,uint gold,bool item,byte[]? expectedItemCore=null)
+    private static void AssertBag(byte[] body,uint gold,bool item,byte[]? expectedItemCore=null,byte[]? carried=null)
     {
         Check.Equal((byte)0,body[0]);Check.Equal((ushort)0,BinaryPrimitives.ReadUInt16LittleEndian(body.AsSpan(1)));
-        Check.Equal((ushort)(item?3:2),BinaryPrimitives.ReadUInt16LittleEndian(body.AsSpan(3)));Check.Equal(5+(item?3:2)*119,body.Length);
+        int rows=(item?3:2)+(carried?.Length??0)/119;
+        Check.Equal((ushort)rows,BinaryPrimitives.ReadUInt16LittleEndian(body.AsSpan(3)));Check.Equal(5+rows*119,body.Length);
+        if(carried is not null)Check.True(body.AsSpan(5+(item?3:2)*119).SequenceEqual(carried));
         Check.Bytes(Core(0,0,gold,0),body.AsSpan(5,119).ToArray());Check.Bytes(Core(1,1,10,0),body.AsSpan(124,119).ToArray());
         if(item)Check.Bytes(expectedItemCore??Core(9,120,345678901,45),body.AsSpan(243,119).ToArray());
     }
@@ -350,9 +371,16 @@ internal static partial class DungeonDropIntegrationTests
         var receipt=f.Assets.Receipts[LocalDungeonDropRules.PickupKey(f.Run,f.Run.Room!,drop.ObjectKey)];
         var input=JsonSerializer.Deserialize<LocalDungeonPickupReceiptInput>(receipt.Input)!;
         Check.Bytes(body,Convert.FromBase64String(input.Body));Check.Equal(drop,input.Drop);Check.Equal(f.Drops.Hash,input.DropRuleHash);
-        Check.Equal(f.Assets.Receipts[drop.DeathKey].Input,input.DeathInput);Check.Equal(f.Assets.Receipts[drop.DeathKey].Result,input.DeathResult);
+        AssertPickupSource(input,f.Assets.Receipts[drop.DeathKey]);
         Check.Equal(drop,JsonSerializer.Deserialize<LocalDungeonPickupReceiptResult>(receipt.Result)!.Drop);
         if(uid is {} instance)Check.Equal(instance,receipt.Grants.Single().InstanceId);else Check.True(receipt.Grants.IsEmpty);
+    }
+    private static void AssertPickupSource(LocalDungeonPickupReceiptInput input,LocalRewardReceipt death)
+    {
+        Check.Equal("local100-ground-pickup/v2",input.Version);
+        Check.True(input.DeathInput is null&&input.DeathResult is null);
+        var digest=System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes($"{death.Key}\n{death.Input}\n{death.Result}"));
+        Check.Equal(new LocalDungeonPickupSource(death.Key,death.Revision,Convert.ToHexString(digest)),input.Source);
     }
     private static async Task Barrier(Socket socket,ushort seq)
     {await LocalEntryTests.Send(socket,120,[],seq);Check.Bytes([0,0],(await LocalEntryTests.ReadExpected(socket,1,120,seq)).Body);}
@@ -423,6 +451,11 @@ internal static partial class DungeonDropIntegrationTests
             =>PrepareWithCommitFault(()=>actual.PrepareBattlePassCombatAsync(expected,before,character,next,proof,token));
         public ValueTask<IPreparedLocalAssetsWrite> PrepareGameplayChangeAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,LocalCharacter character,LocalAssetsSnapshot next,CancellationToken token)
             =>PrepareWithCommitFault(()=>actual.PrepareGameplayChangeAsync(expected,before,character,next,token));
+        public ValueTask<IPreparedLocalAssetsWrite> PrepareDungeonGoldAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,LocalAssetsSnapshot next,CancellationToken token)
+            =>PrepareWithCommitFault(()=>actual.PrepareDungeonGoldAsync(expected,before,next,token));
+        public ValueTask<IPreparedLocalAssetsWrite> PreparePartyKillAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,
+            LocalCharacter character,LocalAssetsSnapshot next,LocalDungeonState run,LocalDungeonRoom room,ushort actor,CancellationToken token)
+            =>PrepareWithCommitFault(()=>actual.PreparePartyKillAsync(expected,before,character,next,run,room,actor,token));
         private async ValueTask<IPreparedLocalAssetsWrite> PrepareWithCommitFault(Func<ValueTask<IPreparedLocalAssetsWrite>> prepare)
         {
             var prepared=await prepare();

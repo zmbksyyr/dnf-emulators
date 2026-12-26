@@ -19,6 +19,7 @@ internal static partial class LocalDungeonSettlementTests
     public static IEnumerable<(string,Func<Task>)> Cases() {
         foreach(var test in ClearExperienceCases())yield return test;
         foreach(var test in FarmingCountCases())yield return ("Los Chest "+test.Item1,test.Item2);
+        yield return ("Dungeon room reward counters verify receipt stamps and lease on repeated loads",GhentSpecialCountReadOnly);
         yield return ("Los Chest Memory Land committed remaining count and daily reset",MemorySpecialDaily);
         yield return ("Los Chest Memory Land TCP claim replay sends one remaining count notification",MemorySpecialRecoveryTcp);
         yield return ("Ordinary dungeon entry charges five materials and eight fatigue only once",OrdinaryEntryMaterials);
@@ -367,9 +368,9 @@ internal static partial class LocalDungeonSettlementTests
     private static void SaveReceipts(Fixture f,ImmutableDictionary<string,LocalRewardReceipt> receipts)
     {
         using var db=new SqliteConnection(new SqliteConnectionStringBuilder{DataSource=f.Path,Pooling=false}.ToString());db.Open();
-        using var command=db.CreateCommand();command.CommandText="UPDATE local_character_receipts SET receipts_json=$receipts WHERE character_id=$id";
+        using var command=db.CreateCommand();command.CommandText="UPDATE local_character_receipts SET receipts_json=$receipts WHERE character_id=$id; SELECT count(*) FROM local_receipt_entries WHERE character_id=$id";
         command.Parameters.AddWithValue("$receipts",JsonSerializer.Serialize(receipts));command.Parameters.AddWithValue("$id",f.Account.Selected!.Id);
-        Check.Equal(1,command.ExecuteNonQuery());
+        Check.Equal((long)receipts.Count,(long)command.ExecuteScalar()!);
     }
     private static async Task DummyBossCleanup()
     {
@@ -503,7 +504,7 @@ internal static partial class LocalDungeonSettlementTests
         await ReadOnly(Confirmation(402,owner),LocalDungeonSettlementStatus.Rejected);
         SaveReceipts(f,receipts);
         var before=f.Account;var beforeRun=f.Run;var beforeAssets=f.Assets;string saved=ConfirmationFacts(f.Path);
-        Sql(f.Path,"CREATE TRIGGER pending_entry_rollback BEFORE UPDATE ON local_character_receipts WHEN NEW.receipts_json LIKE '%dungeon-settlement%' BEGIN SELECT RAISE(ABORT,'pending entry rollback'); END");
+        Sql(f.Path,"CREATE TRIGGER pending_entry_rollback BEFORE INSERT ON local_receipt_entries WHEN NEW.receipt_key GLOB 'dungeon-settlement:v1:*' BEGIN SELECT RAISE(ABORT,'pending entry rollback'); END");
         try
         {
             Check.Equal(LocalDungeonSettlementStatus.PersistenceFailure,(await Execute(f,new LocalDungeonTryConfirmPendingCommand())).Result);
@@ -627,7 +628,7 @@ internal static partial class LocalDungeonSettlementTests
         SaveReceipts(f,receipts.SetItem(bossKey,receipts[bossKey] with {Input=JsonSerializer.Serialize(input with {Version="SyntheticForgedBoss"})}));
         CombatRejected(await Combat(f,Death(402,ushort.MaxValue)),"Forged durable boss source");SaveReceipts(f,receipts);
         await Cleanup(f,402);await Cleanup(f,404);var before=f.Run;var beforeCharacter=f.Account.Selected!;
-        Sql(f.Path,"CREATE TRIGGER boss_cleanup_fail BEFORE UPDATE ON local_character_receipts WHEN NEW.receipts_json LIKE '%TrustedLocalClientBossCleanup/v1%' BEGIN SELECT RAISE(ABORT,'synthetic cleanup rollback'); END");
+        FailDeathReceipt(f,"boss_cleanup_fail",405);
         CombatRejected(await Combat(f,Death(405,ushort.MaxValue)),"Actual SQL clear rollback");
         Check.True(ReferenceEquals(before,f.Run));Check.True(!f.Run.DeadActors.Contains(405));Check.True(!f.Run.DungeonCleared);
         var cold=new SqliteStateStore(f.Path);var saved=await cold.ReadLocalEntryAsync(f.Account.OwnerGuid,f.Account.Epoch,default);
@@ -878,7 +879,7 @@ internal static partial class LocalDungeonSettlementTests
             Check.Bytes([148,1,0,0,0,0,255,0],(await LocalEntryTests.ReadExpected(client,0,38,sequence)).Body);sequence++;
             var beforeFinal=owner.Snapshot;var awaiting=beforeFinal.Get<LocalDungeonPendingConfirmationState>()!;
             var finalDeath=Death(405,ushort.MaxValue).CompleteBody.ToArray();
-            Sql(f.Path,"CREATE TRIGGER tcp_entry_rollback BEFORE UPDATE ON local_character_receipts WHEN NEW.receipts_json LIKE '%dungeon-settlement:v1:%:entry%' BEGIN SELECT RAISE(ABORT,'pending entry only rollback'); END");
+            Sql(f.Path,"CREATE TRIGGER tcp_entry_rollback BEFORE INSERT ON local_receipt_entries WHEN NEW.receipt_key GLOB 'dungeon-settlement:v1:*:entry' BEGIN SELECT RAISE(ABORT,'pending entry only rollback'); END");
             try
             {
                 await LocalEntryTests.Send(client,39,finalDeath,sequence);
@@ -1269,7 +1270,7 @@ internal static partial class LocalDungeonSettlementTests
 
         var catalog=new CardRewards();var f=await RewardFixture("free-rollback",catalog);
         long before=f.Account.Selected!.Revision;string plan=f.Assets.Receipts[LocalDungeonSettlementRules.ResultKey(f.Run)].Result;
-        Sql(f.Path,"CREATE TRIGGER free_claim_fail BEFORE UPDATE ON local_character_receipts WHEN NEW.receipts_json LIKE '%dungeon-free-card%' BEGIN SELECT RAISE(ABORT,'free claim rollback'); END");
+        Sql(f.Path,"CREATE TRIGGER free_claim_fail BEFORE INSERT ON local_receipt_entries WHEN NEW.receipt_key GLOB 'dungeon-free-card:v1:*' BEGIN SELECT RAISE(ABORT,'free claim rollback'); END");
         Check.Equal(LocalDungeonSettlementStatus.PersistenceFailure,(await Execute(f,Free(),rewards:catalog)).Result);
         Check.Equal(before,f.Account.Selected.Revision);Check.Equal(0L,f.Assets.Gold);Check.True(!f.Settlement!.EmptyCardRevealed);
         var rolledBack=await f.Store.ReadAssetsAsync(f.Account,default);
@@ -1419,7 +1420,7 @@ internal static partial class LocalDungeonSettlementTests
             Check.True(!f.Settlement!.PaidCardRevealed);Check.Equal(0L,f.Assets.Gold);
         }
         var before=f.Account;var assets=f.Assets;var run=f.Run;
-        Sql(f.Path,"CREATE TRIGGER paid_claim_fail BEFORE UPDATE ON local_character_receipts WHEN NEW.receipts_json LIKE '%dungeon-empty-paid-card%' BEGIN SELECT RAISE(ABORT,'paid claim rollback'); END");
+        Sql(f.Path,"CREATE TRIGGER paid_claim_fail BEFORE INSERT ON local_receipt_entries WHEN NEW.receipt_key GLOB 'dungeon-empty-paid-card:v1:*' BEGIN SELECT RAISE(ABORT,'paid claim rollback'); END");
         Check.Equal(LocalDungeonSettlementStatus.PersistenceFailure,(await Execute(f,Paid(),rewards:catalog)).Result);
         Check.True(ReferenceEquals(before,f.Account));Check.True(ReferenceEquals(assets,f.Assets));Check.Equal(run,f.Run);
         Check.True(!f.Settlement!.PaidCardRevealed && !f.Settlement.EmptyCardRevealed);
@@ -1930,6 +1931,12 @@ internal static partial class LocalDungeonSettlementTests
             using var file=new FileStream(f.Path,FileMode.Open,FileAccess.Read,FileShare.None);Check.True(file.Length>0);
         }
     }
+    // Match the exact proof key, regardless of whether its payload is stored as JSON or SR01.
+    private static void FailDeathReceipt(Fixture f,string trigger,uint actor)
+    {
+        string key=LocalDungeonCombatRules.DeathKey(f.Run,f.Run.Room!,checked((ushort)actor));
+        Sql(f.Path,$"CREATE TRIGGER {trigger} BEFORE INSERT ON local_receipt_entries WHEN NEW.receipt_key='{key}' BEGIN SELECT RAISE(ABORT,'death rollback'); END");
+    }
     private static void Sql(string path,string sql)
     {using var db=new SqliteConnection(new SqliteConnectionStringBuilder{DataSource=path,Pooling=false,ForeignKeys=true}.ToString());db.Open();using var command=db.CreateCommand();command.CommandText=sql;command.ExecuteNonQuery();}
     private sealed class UnknownStore(ILocalAssetsStore inner,IOException cause) : ILocalAssetsStore
@@ -1945,7 +1952,7 @@ internal static partial class LocalDungeonSettlementTests
     private static async Task Failures()
     {
         var f=await Seed("failure");await Kill(f,402);await Kill(f,403);long revision=f.Account.Selected!.Revision;
-        Sql(f.Path,"CREATE TRIGGER settlement_fail BEFORE UPDATE ON local_character_receipts WHEN NEW.receipts_json LIKE '%dungeon-settlement%' BEGIN SELECT RAISE(ABORT,'settlement rollback'); END");
+        Sql(f.Path,"CREATE TRIGGER settlement_fail BEFORE INSERT ON local_receipt_entries WHEN NEW.receipt_key GLOB 'dungeon-settlement:v1:*' BEGIN SELECT RAISE(ABORT,'settlement rollback'); END");
         Check.Equal(LocalDungeonSettlementStatus.PersistenceFailure,(await Execute(f,Boss())).Result);Check.Equal(revision,f.Account.Selected.Revision);
         var failed=await f.Store.ReadAssetsAsync(f.Account,default);Check.True(!failed.Receipts.ContainsKey(LocalDungeonSettlementRules.EntryKey(f.Run)));Check.True(!failed.Receipts.ContainsKey(LocalDungeonSettlementRules.ResultKey(f.Run)));
         Sql(f.Path,"DROP TRIGGER settlement_fail");Check.Equal(LocalDungeonSettlementStatus.Entered,(await Execute(f,Boss())).Result);

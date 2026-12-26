@@ -608,13 +608,19 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
         if(!LocalAssetsRules.MatchesMaterialization(before,planned,actual))
             throw new InvalidDataException("Prepared commerce wallets, capacity, receipts or revision differ from plan");
         var actualRows=LocalItemRules.All(actual);var plannedRows=LocalItemRules.All(planned);var priorIds=LocalItemRules.All(before).Concat(beforeAccount.Selected!.Gameplay.ReservedAssets()).Select(r=>r.InstanceId).ToHashSet();
-        if(actualRows.Length!=plannedRows.Length || actualRows.Any(r=>r.InstanceId==Guid.Empty) || actualRows.Select(r=>r.InstanceId).Distinct().Count()!=actualRows.Length)
+        if(actualRows.Length!=plannedRows.Length)
             throw new InvalidDataException("Prepared commerce identities differ from complete plan");
+        var positions=new Dictionary<(byte,ushort),LocalItemAsset>(actualRows.Length);
+        var identities=new HashSet<Guid>(actualRows.Length);
+        foreach(var row in actualRows)
+            if(row.InstanceId==Guid.Empty||!identities.Add(row.InstanceId)||!positions.TryAdd((row.Location,row.Slot),row))
+                throw new InvalidDataException("Prepared commerce identities or positions are duplicated");
         foreach(var row in plannedRows)
         {
-            var match=actualRows.SingleOrDefault(r=>r.Location==row.Location && r.Slot==row.Slot);
-            if(match is null || row.InstanceId==Guid.Empty && priorIds.Contains(match.InstanceId) || !LocalItemRules.Same(row with {InstanceId=match.InstanceId},match)
-                || row.InstanceId!=Guid.Empty && row.InstanceId!=match.InstanceId)throw new InvalidDataException("Prepared commerce asset core/detail differs from plan");
+            if(!positions.TryGetValue((row.Location,row.Slot),out var match)
+                || row.InstanceId==Guid.Empty && priorIds.Contains(match.InstanceId)
+                || !LocalItemRules.Same(row.InstanceId==Guid.Empty?row with {InstanceId=match.InstanceId}:row,match))
+                throw new InvalidDataException("Prepared commerce asset core/detail differs from plan");
         }
         if(!LocalSpecialAssetsRules.MatchesSpecialMaterialization(plannedCharacter.Gameplay,actualAccount.Selected!.Gameplay))
             throw new InvalidDataException("Prepared commerce special instance, core or detail differs from plan");

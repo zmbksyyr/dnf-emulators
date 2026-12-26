@@ -35,9 +35,8 @@ public sealed class LocalFateExecutor(ILocalAssetsStore store,ILocalFateCatalog 
         try
         {
             LocalFateRules.ValidateDefinition(definition);LocalFateRules.ValidateProfile(character.Gameplay.Fate,definition);
-            var assets=await store.ReadAssetsAsync(account,token);LocalAssetsRules.Validate(assets,account);token.ThrowIfCancellationRequested();
             var profile=character.Gameplay.Fate;var now=(utcNow??(()=>DateTimeOffset.UtcNow))();var random=entropy??RandomNumberGenerator.GetInt32;
-            LocalFateProfile nextProfile=profile;LocalAssetsSnapshot nextAssets=assets;
+            LocalFateProfile nextProfile=profile;
             LocalDungeonState nextDungeon=dungeon;LocalFateState nextFate=fate;
             LocalFateStatus status;LocalFateGroundDrop? ground=null;ushort? collectionSlot=null;
             LocalDungeonActorSpace? actorSpace=null;LocalFateSceneSpace? sceneSpace=null;LocalTownRecovery? recovery=null;
@@ -46,6 +45,17 @@ public sealed class LocalFateExecutor(ILocalAssetsStore store,ILocalFateCatalog 
             bool loaded=activity && fate.Current(account,dungeon) && fate.ResourceHash==definition.ResourceHash
                 && profile.Run?.RunId==dungeon.RunId && profile.Run.ResourceHash==definition.ResourceHash
                 && dungeon.Phase==LocalDungeonPhase.Ready;
+            // The current owner can plan these in-room requests from its immutable
+            // inventory. PrepareGameplayChangeAsync still reads and fences every
+            // durable fact, including unchanged reports, before acknowledging.
+            bool planFromOwner=loaded&&command is (LocalFateNodeCommand or LocalFateAbilityReportCommand
+                or LocalFateFactionCommand or LocalFatePickupCommand)
+                &&oldAssets is not null&&oldAssets.Current(account)&&oldAssets.AccountRevision==account.AssetRevision
+                &&oldAssets.Cera==account.Cera&&oldAssets.AccountCargoGold==account.AccountCargoGold
+                &&oldAssets.Premium==account.Premium&&LocalFateExchangeRules.Same(oldAssets.Exchange,account.Exchange);
+            var assets=planFromOwner?oldAssets!:await store.ReadAssetsAsync(account,token);
+            LocalAssetsRules.Validate(assets,account);token.ThrowIfCancellationRequested();
+            LocalAssetsSnapshot nextAssets=assets;
             LocalGameplayProfile gameplay=character.Gameplay;
             switch(command)
             {
@@ -345,7 +355,7 @@ public sealed class LocalFateExecutor(ILocalAssetsStore store,ILocalFateCatalog 
     {
         if(assets.Receipts.TryGetValue(key,out var prior))
             return prior.Input==input && prior.Result==result?assets:throw new InvalidDataException("Activity event identity conflicts with its original complete facts");
-        return assets with {Receipts=assets.Receipts.Add(key,new(key,input,result))};
+        return LocalReceiptAdditions.Append(assets,new(key,input,result));
     }
     private static bool BodyRank(LocalFateRankCommand command,LocalFateDefinition definition)=>command.RequestIdentity.Length is >0 and <=128
         && !command.CompleteBody.IsDefault && command.CompleteBody.Length is 8 or 12 or 16

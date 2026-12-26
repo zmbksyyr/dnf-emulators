@@ -21,7 +21,10 @@ public sealed partial class SqliteStateStore
         _playersPath=Path.GetFullPath(players);
         _connectionString=new SqliteConnectionStringBuilder(_connectionString){Mode=SqliteOpenMode.ReadWrite}.ToString();
         if(reuseConnections)
+        {
+            NativeSaveExport.PrepareInventoryWrites();
             _reusedConnectionString=new SqliteConnectionStringBuilder(_connectionString){Pooling=true}.ToString();
+        }
     }
 
     private TimeProvider OnlineClock {get;init;}=TimeProvider.System;
@@ -43,22 +46,7 @@ public sealed partial class SqliteStateStore
         using var db=NewSeparateConnection();
         await db.OpenAsync(token);
         await Checkpoint();
-        // Only after the session writers have stopped. Dispose readers and end
-        // the compaction transaction before VACUUM, then fold its own WAL too.
-        // Ordinary WAL updates leave reusable free pages. Only a real history
-        // conversion warrants rebuilding the database and a second checkpoint.
-        if(CompactStoredHistories(db,token))
-        {
-            using var pages=db.CreateCommand();
-            pages.CommandText="PRAGMA freelist_count";
-            if(Convert.ToInt64(await pages.ExecuteScalarAsync(token))>0)
-            {
-                pages.CommandText="VACUUM";
-                await pages.ExecuteNonQueryAsync(token);
-            }
-            await Checkpoint();
-        }
-        ClearReceiptJson();
+        _receiptSnapshots.Clear();
         Array.Clear(_gameplayJson);
 
         async Task Checkpoint()
@@ -73,11 +61,10 @@ public sealed partial class SqliteStateStore
 
     private static void BeginPlayersWrite(SqliteConnection db,SqliteTransaction tx)
     {
-        if(db is not NativeStorageSql.PlayersConnection players)return;
+        if(db is not NativeStorageSql.PlayersConnection)return;
         var sql=new Db(db,tx);
         if(sql.Value("SELECT 1 FROM s9a1_pending LIMIT 1")!=null)
             throw new InvalidDataException("原生表在服务运行期间被其他程序修改。请停服后重新打开存档。");
-        players.TrackingWrites=true;
         if(sql.Value("SELECT 1 FROM sqlite_temp_schema WHERE type='table' AND name='s9a1_dirty'")!=null)
         {
             // A reused connection keeps the triggers. Writes outside this method were captured too; start from nothing.
@@ -127,12 +114,24 @@ public sealed partial class SqliteStateStore
                 await SqliteSchemaMigrations.WidenGemPartitionAsync(db,tx,"s9a1_local_item_assets",token);
                 sql.Execute("UPDATE s9a1_next_schema_modules SET version=40 WHERE module='local-entry' AND version=39");
             }
+            if(sql.Value("SELECT version FROM s9a1_next_schema_modules WHERE module='local-entry'") is 40L)
+            {
+                await SqliteSchemaMigrations.UpgradeReceiptEntriesAsync(db,tx,token);
+                sql.Execute("UPDATE s9a1_next_schema_modules SET version=41 WHERE module='local-entry' AND version=40");
+            }
+            if(sql.Value("SELECT version FROM s9a1_next_schema_modules WHERE module='local-entry'") is 41L)
+            {
+                await SqliteReceiptIndex.UpgradeAsync(db,tx,token);
+                sql.Execute("UPDATE s9a1_next_schema_modules SET version=42 WHERE module='local-entry' AND version=41");
+            }
             ValidateExtensions(sql);
             UpgradeChangeLog(sql);
             // Performance only: ordinary indexes are outside the versioned schema, and older builds still open the file.
             sql.Execute("""
-                CREATE INDEX IF NOT EXISTS s9a1_perf_item_account ON s9a1_local_item_assets(account);
-                CREATE INDEX IF NOT EXISTS s9a1_perf_weapon_account ON s9a1_local_weapon_assets(account);
+                CREATE INDEX IF NOT EXISTS s9a1_perf_item_inventory ON s9a1_local_item_assets(account,location,slot,character_id,instance_id);
+                CREATE INDEX IF NOT EXISTS s9a1_perf_weapon_inventory ON s9a1_local_weapon_assets(account,location,slot,character_id,instance_id);
+                DROP INDEX IF EXISTS s9a1_perf_item_account;
+                DROP INDEX IF EXISTS s9a1_perf_weapon_account;
                 """);
             await RefreshPlayersAsync(db,tx,first,token);
             // Reconcile outside edits first, then move by UID through the normal two-way

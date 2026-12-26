@@ -34,7 +34,7 @@ public sealed partial class SqliteStateStore
         SqliteConnection? db=null;SqliteTransaction? tx=null;
         try
         {
-            db=await OpenAssetsDatabase(token,separate:true);
+            db=await OpenLocal(token,separate:true);
             tx=await db.BeginWriteAsync(token);
             var before=await ReadLocalSnapshot(db,tx,token);
             if(expected.Selected is null)Fence(before,expected);else FenceAssets(before,expected);

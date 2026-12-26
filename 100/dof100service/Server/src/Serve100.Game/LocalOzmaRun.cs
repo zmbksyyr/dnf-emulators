@@ -134,15 +134,16 @@ public sealed record LocalOzmaRun
         var input=JsonSerializer.Serialize(new{run.Owner,run.Epoch,run.CharacterId,run.RunId,Dungeon=map.Id,map.ResourceHash,
             Raid=raid.Key,Previous=raid.Guide.LastRun,Death=death,RewardHash=map.OzmaRewards?.ResourceHash});
         var result=JsonSerializer.Serialize(new{progress.Phase,progress.Finished,Elapsed=elapsed,MailId=mail});
-        var receipts=assets.Receipts.Add(key,new(key,input,result));
-        if(first&&mail!=0)receipts=receipts.Add(stageKey,new(stageKey,input,result));
+        assets=LocalReceiptAdditions.Append(assets,new(key,input,result));
+        if(first&&mail!=0)assets=LocalReceiptAdditions.Append(assets,new(stageKey,input,result));
         if(progress.Finished)
         {
             string day=DailyKey(now);
-            receipts=receipts.Add(weekly,new(weekly,input,result)).Add(day,new(day,input,result));
+            assets=LocalReceiptAdditions.Append(assets,new(weekly,input,result));
+            assets=LocalReceiptAdditions.Append(assets,new(day,input,result));
         }
         if(map.Id==100000601)timer=new(time.GetTimestamp(),checked((uint)now.ToUnixTimeSeconds()),0);
-        return (raid with {Guide=progress,Timer=timer},character,assets with {Receipts=receipts},mail);
+        return (raid with {Guide=progress,Timer=timer},character,assets,mail);
     }
 
     public static string DailyKey(DateTimeOffset now)

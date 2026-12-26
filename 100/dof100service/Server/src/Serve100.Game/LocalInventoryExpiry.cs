@@ -21,15 +21,14 @@ public static class LocalInventoryExpiryRules
             && LocalItemRules.SameBoxSourceTemplate(row.Template,prepared)).ToArray();
         if(expired.Length==0)return before;
         var ids=expired.Select(row=>row.InstanceId).ToHashSet();
-        var receipts=before.Receipts;
+        var next=LocalItemRules.WithItems(before,LocalItemRules.All(before).Where(row=>!ids.Contains(row.InstanceId)));
         foreach(var row in expired)
         {
             string key="inventory:daily-expiry:"+row.InstanceId.ToString("N");
-            if(receipts.ContainsKey(key))throw new InvalidDataException("Expired asset still exists after its retirement receipt");
-            receipts=receipts.Add(key,new(key,JsonSerializer.Serialize(row),
+            if(next.Receipts.ContainsKey(key))throw new InvalidDataException("Expired asset still exists after its retirement receipt");
+            next=LocalReceiptAdditions.Append(next,new(key,JsonSerializer.Serialize(row),
                 JsonSerializer.Serialize(new {Removed=row.Count,CheckedAt=now.ToUnixTimeSeconds()})));
         }
-        return LocalItemRules.WithItems(before,LocalItemRules.All(before).Where(row=>!ids.Contains(row.InstanceId)))
-            with {Receipts=receipts};
+        return next;
     }
 }

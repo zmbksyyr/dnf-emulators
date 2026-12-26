@@ -46,7 +46,7 @@ public sealed record LocalAssetsSnapshot(Guid Owner, long Epoch, ushort Characte
     public LocalEquippedWeapon? Equipped=>Weapons.SingleOrDefault(w=>w.Location==3&&w.Slot==12)?.Weapon;
     public ImmutableArray<LocalItemAsset> Worn=>LocalItemRules.All(this).Where(row=>row.Location==3).OrderBy(row=>row.Slot).ToImmutableArray();
 }
-public enum LocalAssetsStatus { Projected, Moved, Replayed, Rejected, LeaseLost, PersistenceFailure, Sorted, Protected }
+public enum LocalAssetsStatus { Projected, Moved, Replayed, Rejected, LeaseLost, PersistenceFailure, Sorted, Protected, SharedMaterialsImported }
 public sealed record LocalAssetsOutcome(LocalAssetsStatus Result, LocalAccountSnapshot Account, LocalAssetsSnapshot? Assets,
     LocalAssetMoveResult? Move=null, bool Apply=false, bool ApplyAccount=false, string? Reason=null) : IModuleOutcome
 {
@@ -57,6 +57,7 @@ public sealed record LocalAssetsOutcome(LocalAssetsStatus Result, LocalAccountSn
         [Account,Assets,sent.Receipt]:ApplyAccount ? [Account,Assets] : [Assets];
 }
 public sealed record LocalAssetsReadCommand : SessionCommand;
+public sealed record LocalTownInventoryCommand : SessionCommand;
 public sealed record LocalAssetsMoveCommand(LocalAssetMove Move) : SessionCommand;
 public interface IPreparedLocalAssetsWrite : IDisposable
 {
@@ -109,6 +110,8 @@ public interface ILocalAssetsStore
         =>throw new NotSupportedException("Emblem compound storage unavailable");
     Task<ImmutableArray<LocalAbaddonHistory>> ReadAbaddonHistoryAsync(LocalAccountSnapshot expected,CancellationToken token)
         =>throw new NotSupportedException("Abaddon requires account-wide admission history");
+    Task<ImmutableArray<LocalAbaddonHistory>> ReadValleyViewHistoryAsync(LocalAccountSnapshot expected,CancellationToken token)
+        =>ReadAbaddonHistoryAsync(expected,token);
     ValueTask<IPreparedLocalAssetsWrite> PrepareAncientHeroLuckyBoxAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,
         LocalAncientHeroLuckyBoxPlan plan,ILocalTownRoutes towns,CancellationToken token)
         =>throw new NotSupportedException("Lucky-box rewards and account gauge require one atomic transaction");
@@ -193,11 +196,24 @@ public interface ILocalAssetsStore
     ValueTask<IPreparedLocalAssetsWrite> PrepareAuraSkinAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,LocalAuraSkinPlan plan,CancellationToken token)
         =>throw new NotSupportedException("Aura skin unlock requires its dedicated ticket transaction");
     Task<LocalAssetsSnapshot> ReadAssetsAsync(LocalAccountSnapshot expected,CancellationToken token);
+    // Only for display counters derived from the immutable receipt ledger.
+    ValueTask<bool> ReceiptsCurrentAsync(LocalAccountSnapshot account,LocalAssetsSnapshot assets,CancellationToken token)
+        =>ValueTask.FromResult(false);
     ValueTask<IPreparedLocalAssetsWrite> PrepareAssetsAsync(LocalAccountSnapshot expected,
         LocalAssetsSnapshot before,LocalAssetsSnapshot next,CancellationToken token);
     ValueTask<IPreparedLocalAssetsWrite> PrepareGameplayChangeAsync(LocalAccountSnapshot expected,
         LocalAssetsSnapshot before,LocalCharacter nextCharacter,LocalAssetsSnapshot next,CancellationToken token)
         =>throw new NotSupportedException("This store does not support shared gameplay commits");
+    ValueTask<IPreparedLocalAssetsWrite> PrepareDungeonTransitionAsync(LocalAccountSnapshot expected,
+        LocalAssetsSnapshot before,LocalCharacter character,LocalAssetsSnapshot next,CancellationToken token)
+        =>PrepareGameplayChangeAsync(expected,before,character,next,token);
+    ValueTask<IPreparedLocalAssetsWrite> PrepareDungeonGoldAsync(LocalAccountSnapshot expected,
+        LocalAssetsSnapshot before,LocalAssetsSnapshot next,CancellationToken token)
+        =>PrepareGameplayChangeAsync(expected,before,expected.Selected!,next,token);
+    // A teammate's kill grants this character its own rewards but no personal kill credit.
+    ValueTask<IPreparedLocalAssetsWrite> PreparePartyKillAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,
+        LocalCharacter character,LocalAssetsSnapshot next,LocalDungeonState run,LocalDungeonRoom room,ushort actor,CancellationToken token)
+        =>PrepareGameplayChangeAsync(expected,before,character,next,token);
     ValueTask<IPreparedLocalAssetsWrite> PrepareSirocoReturnAsync(LocalAccountSnapshot expected,
         LocalAssetsSnapshot before,LocalCharacter nextCharacter,LocalDungeonState run,CancellationToken token)
         =>throw new NotSupportedException("This store does not support Siroco challenge return");
@@ -290,18 +306,20 @@ public static partial class LocalAssetsRules
         LocalCrystalContractRules.Validate(selected.Gameplay);
         LocalCharacterServiceRules.Validate(account.Premium.Services,selected.Gameplay.CharacterServices);
         LocalGoldExpansionRules.Validate(selected.Gameplay.GoldExpansion);
-        var instances=new HashSet<Guid>();var positions=new HashSet<(byte,ushort)>();
+        int itemCount=assets.Weapons.Length+(assets.Items.IsDefault?0:assets.Items.Length);
+        var instances=new HashSet<Guid>(itemCount);var positions=new HashSet<(byte,ushort)>(itemCount);
         foreach(var row in assets.Weapons)
         {
-            LocalItemRules.Validate(LocalItemRules.FromWeapon(row),assets);
-            if(!LocalItemRules.Position(LocalItemRules.FromWeapon(row),assets) || !Enumerable.Range(0,16).Any(job=>row.Weapon.IsValidFor((byte)job,byte.MaxValue))
+            var item=LocalItemRules.FromWeapon(row);
+            LocalItemRules.Validate(item,assets);
+            if(!LocalItemRules.Position(item,assets) || !Enumerable.Range(0,16).Any(job=>row.Weapon.IsValidFor((byte)job,byte.MaxValue))
                 || row.Raw119.IsDefault || row.Raw119.Length!=119 || !instances.Add(row.Weapon.InstanceId)
                 || !positions.Add((row.Location,row.Slot))
                 || row.Attributes is {} attributes && (attributes.QualitySeed!=row.Weapon.QualitySeed || attributes.Durability!=row.Weapon.Durability)
                 || row.Location==3 && !row.Weapon.IsValidFor(selected.Job,byte.MaxValue))
                 throw new InvalidDataException("Invalid ordinary weapon instance or position");
             if(row.Location==3&&row.Slot==LocalOffhandWeaponRules.Slot
-                &&!LocalOffhandWeaponRules.Allows(selected,LocalItemRules.FromWeapon(row).Template))
+                &&!LocalOffhandWeaponRules.Allows(selected,item.Template))
                 throw new InvalidDataException("Saved offhand weapon is incompatible with its wearer");
         }
         foreach(var row in assets.Items)
@@ -317,9 +335,12 @@ public static partial class LocalAssetsRules
             || assets.AccountCargoCapacity>256 || assets.BagExpansion is not (0 or 8 or 16 or 24)
             || assets.TreasureGauge>int.MaxValue || assets.Mileage is <0 or >int.MaxValue || assets.Items.IsDefault)throw new InvalidDataException("Asset wallet, gauge or capacity is invalid");
         if(assets.Equipped!=selected.Weapon)throw new InvalidDataException("Actor weapon and asset position disagree");
-        if(!selected.Worn.IsDefaultOrEmpty && (selected.Worn.Length!=assets.Worn.Length
-            || selected.Worn.Any(row=>!assets.Worn.Any(other=>LocalItemRules.Same(row,other)))))
-            throw new InvalidDataException("Actor ordinary wear and complete asset positions disagree");
+        if(!selected.Worn.IsDefaultOrEmpty)
+        {
+            var worn=assets.Worn;
+            if(selected.Worn.Length!=worn.Length||selected.Worn.Any(row=>!worn.Any(other=>LocalItemRules.Same(row,other))))
+                throw new InvalidDataException("Actor ordinary wear and complete asset positions disagree");
+        }
     }
     public static LocalAccountSnapshot ProposedAccount(LocalAccountSnapshot account,LocalAssetsSnapshot before,LocalAssetsSnapshot next)
     {
@@ -367,7 +388,7 @@ public sealed class LocalAssetsExecutor(ILocalAssetsStore store,ICommandExecutor
 {
     public async ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
     {
-        if(command is not (LocalAssetsReadCommand or LocalAssetsMoveCommand or LocalInventorySortCommand or LocalItemProtectionCommand or LocalSharedMaterialImportCommand or LocalInventoryExpiryCommand or LocalMegaphoneCommand))return await inner.ExecuteAsync(command,context,token);
+        if(command is not (LocalAssetsReadCommand or LocalAssetsMoveCommand or LocalInventorySortCommand or LocalItemProtectionCommand or LocalTownInventoryCommand or LocalSharedMaterialImportCommand or LocalInventoryExpiryCommand or LocalMegaphoneCommand))return await inner.ExecuteAsync(command,context,token);
         var account=context.Snapshot.Get<LocalAccountSnapshot>() ?? LocalAccountSnapshot.Empty(context.SessionId);
         var previous=context.Snapshot.Get<LocalAssetsSnapshot>();
         CommandEffect Result(LocalAssetsStatus status,string? reason=null)=>new("LocalAssets",new LocalAssetsOutcome(status,account,previous,Reason:reason));
@@ -390,22 +411,23 @@ public sealed class LocalAssetsExecutor(ILocalAssetsStore store,ICommandExecutor
                 try{return new("LocalAssets",Prepared:new ImportPrepared(spend,account,before,sender,after,megaphone:delivery));}
                 catch{spend.Dispose();throw;}
             }
-            if(command is LocalInventoryExpiryCommand)
+            if(command is LocalTownInventoryCommand or LocalSharedMaterialImportCommand or LocalInventoryExpiryCommand)
             {
-                var next=templates is null?before:LocalInventoryExpiryRules.Plan(account,before,templates,DateTimeOffset.UtcNow);
+                var character=account.Selected!;var next=before;var status=LocalAssetsStatus.Projected;
+                if(command is not LocalInventoryExpiryCommand)
+                {
+                    if(account.Phase!=LocalEntryPhase.TownLoading)return Result(LocalAssetsStatus.Rejected,"Shared material import belongs to initial town projection");
+                    (character,next)=LocalSharedMaterialRules.Import(account,before);
+                    if(command is LocalTownInventoryCommand&&!ReferenceEquals(next,before))status=LocalAssetsStatus.SharedMaterialsImported;
+                }
+                // The import proof requires all unrelated items to survive intact.
+                // Only an unchanged import can share this read with expiry.
+                if(ReferenceEquals(next,before)&&command is not LocalSharedMaterialImportCommand&&templates is not null)
+                    next=LocalInventoryExpiryRules.Plan(account,before,templates,DateTimeOffset.UtcNow);
                 if(ReferenceEquals(next,before))return new("LocalAssets",new LocalAssetsOutcome(LocalAssetsStatus.Projected,account,before,Apply:true));
-                var expiryWrite=await store.PrepareGameplayChangeAsync(account,before,account.Selected!,next,token);
-                try{return new("LocalAssets",Prepared:new ImportPrepared(expiryWrite,account,before,account.Selected!,next));}
-                catch{expiryWrite.Dispose();throw;}
-            }
-            if(command is LocalSharedMaterialImportCommand)
-            {
-                if(account.Phase!=LocalEntryPhase.TownLoading)return Result(LocalAssetsStatus.Rejected,"Shared material import belongs to initial town projection");
-                var imported=LocalSharedMaterialRules.Import(account,before);
-                if(ReferenceEquals(imported.Assets,before))return new("LocalAssets",new LocalAssetsOutcome(LocalAssetsStatus.Projected,account,before,Apply:true));
-                var migration=await store.PrepareGameplayChangeAsync(account,before,imported.Character,imported.Assets,token);
-                try{return new("LocalAssets",Prepared:new ImportPrepared(migration,account,before,imported.Character,imported.Assets));}
-                catch{migration.Dispose();throw;}
+                var change=await store.PrepareGameplayChangeAsync(account,before,character,next,token);
+                try{return new("LocalAssets",Prepared:new ImportPrepared(change,account,before,character,next,status));}
+                catch{change.Dispose();throw;}
             }
             if(command is LocalInventorySortCommand sort)
             {

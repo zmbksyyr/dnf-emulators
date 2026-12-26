@@ -21,6 +21,7 @@ internal static class ResourceCacheTests
         yield return ("PVF adapter closing waits for shared archive opening before releasing its handle", CloseOpening);
         yield return ("PVF adapter failures retry without cache poison and fixed archive identity rejects source changes", Failures);
         yield return ("PVF startup commerce exact paths retain bounded larger resources without weakening public budgets", CommerceBounds);
+        yield return ("PVF commerce catalogs share provider eviction source checks and shutdown", CommerceLifetime);
         yield return ("PVF stable source lease denies mutation and validates preflight identity", StableSource);
         yield return ("Resource field parsers preserve whitespace duplicate culture and nested field boundaries", Fields);
         yield return ("PVF path prefixes match literal separators and preserve ignorable member characters across cultures", LiteralPrefixes);
@@ -123,8 +124,7 @@ internal static class ResourceCacheTests
             var shared=new CommerceResourceTexts(reader).Index("equipment");
             Check.True(ReferenceEquals(shared,resources.Index("equipment")));
             Check.True(reader.IndexCacheInfo is {Loads:1,Hits:1,Entries:1});
-            Check.True(resources.TextCacheInfo is {Loads:1,Hits:1,Entries:1,Size:<=8*ordinary});
-            Check.True(reader.CommerceTextCacheInfo is {Loads:1,Entries:1,Size:<=2*ordinary});
+            Check.True(reader.CommerceTextCacheInfo is {Loads:1,Hits:1,Entries:1,Size:<=2*ordinary});
             Check.Throws<InvalidDataException>(()=>reader.ReadText("etc/(r)cerashop.etc",ordinary));
             Check.Throws<InvalidDataException>(()=>reader.ReadIndex("equipment",ordinary));
             Check.Throws<ArgumentOutOfRangeException>(()=>reader.ReadText("etc/(r)cerashop.etc",ordinary+1));
@@ -143,6 +143,29 @@ internal static class ResourceCacheTests
         byte[] tokens=[6,0,0,0,0,6,0,0,0,0];
         Check.Equal("`abc` `abc` ",PvfArchive.DecodeScriptBounded(tokens,_=>"abc",12));
         Check.Throws<InvalidDataException>(()=>PvfArchive.DecodeScriptBounded(tokens,_=>"abc",11));
+        return Task.CompletedTask;
+    }
+
+    private static Task CommerceLifetime()
+    {
+        const string raw="a\r\nb";
+        string file=Write("commerce-provider-lifetime",(First,Encoding.ASCII.GetBytes(raw),0),
+            (Second,Encoding.ASCII.GetBytes("other"),0));
+        using var reader=new PvfResourceProvider(file,null,new ResourceCacheSettings(TextEntries:1));
+        var items=new CommerceResourceTexts(reader);
+        var shops=new CommerceResourceTexts(reader);
+        Check.Equal("a\nb",items.Text(First));
+        Check.Equal(raw,reader.ReadText(First,raw.Length));
+        Check.Equal("a\nb",shops.Text(@"SYNTHETIC\A.TXT"));
+        Check.True(reader.CacheInfo.Text is {Loads:1,Hits:2,Entries:1});
+        Check.Equal("other",shops.Text(Second));
+        // Eviction in the provider must also evict the original catalog's text.
+        Check.Equal("a\nb",items.Text(First));
+        Check.True(reader.CacheInfo.Text is {Loads:3,Hits:2,Entries:1});
+        File.SetLastWriteTimeUtc(file,File.GetLastWriteTimeUtc(file).AddSeconds(5));
+        Check.Throws<IOException>(()=>items.Text(First));
+        reader.Dispose();
+        Check.Throws<ObjectDisposedException>(()=>shops.Text(First));
         return Task.CompletedTask;
     }
 

@@ -1,6 +1,5 @@
 using System.Collections.Immutable;
 using System.IO.Compression;
-using System.Text;
 using System.Text.Json;
 using Microsoft.Data.Sqlite;
 using Serve100.Game;
@@ -14,7 +13,7 @@ internal static class PeriodConnectionTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
-        yield return("PeriodConnection compact only legacy receipts while retaining opaque fields and append space",CompactHistory);
+        yield return("PeriodConnection compact legacy receipts individually and preserve opaque fields",CompactHistory);
         yield return("PeriodConnection selected time and compressed histories survive switch and checkpoint",Online);
         yield return("PeriodConnection EV387 680 wire vectors and 1761 state projection",Wire);
         yield return("PeriodConnection EV387 sign and first cumulative claim commit rewards and replay safely",Flow);
@@ -100,24 +99,22 @@ internal static class PeriodConnectionTests
     private static Task CompactHistory()
     {
         const string name="dungeon-death:1";
-        string legacy=JsonSerializer.Serialize(new {Key=name,Input=new string('界',512),Result="ok",Revision=5,Future=new {Flags=new[]{1,3}}});
-        string suffix=", \"weekly:1\" : "+legacy+",\"dungeon-mismatch\":"+legacy+",\"pet-short\":{\"Key\":\"pet-short\"}}\n"+new string(' ',65536);
-        string prefix="{\"dungeon-\\u0064eath:1\": ";
-        byte[] original=Encoding.UTF8.GetBytes(prefix+legacy+suffix);
-        byte[] compact=StoredReceiptConverter.Compact(original,default)??throw new InvalidOperationException("Legacy receipt was not compressed");
+        byte[] original=JsonSerializer.SerializeToUtf8Bytes(new {Key=name,Input=new string('界',512),Result="ok",Revision=5,Future=new {Flags=new[]{1,3}}});
+        byte[] compact=StoredReceiptConverter.EncodeLegacy(name,original);
         Check.True(compact.Length<original.Length);
-        Check.True(compact.AsSpan().StartsWith(Encoding.UTF8.GetBytes(prefix)));
-        Check.True(compact.AsSpan().EndsWith(Encoding.UTF8.GetBytes(suffix)));
         using var document=JsonDocument.Parse(compact);
-        byte[] packed=document.RootElement.GetProperty(name).GetBytesFromBase64();
-        byte[] restored=new byte[Encoding.UTF8.GetByteCount(legacy)];
+        byte[] packed=document.RootElement.GetBytesFromBase64();
+        byte[] restored=new byte[original.Length];
         Check.True(BrotliDecoder.TryDecompress(packed.AsSpan(8),restored,out int written)&&written==restored.Length);
-        Check.Bytes(Encoding.UTF8.GetBytes(legacy),restored);
-        Check.True(StoredReceiptConverter.Compact(compact,default) is null);
-        Check.True(StoredReceiptConverter.Compact(Encoding.UTF8.GetBytes("{\"weekly:0\":"+legacy+suffix),default) is null);
-        Check.Throws<OperationCanceledException>(()=>StoredReceiptConverter.Compact(compact,new CancellationToken(true)));
-        Check.Throws<JsonException>(()=>StoredReceiptConverter.Compact([..compact,(byte)'!'],default));
-        Check.Throws<JsonException>(()=>StoredReceiptConverter.Compact("{\"dungeon-death:1\":{"u8.ToArray(),default));
+        Check.Bytes(original,restored);
+        Check.Bytes(compact,StoredReceiptConverter.EncodeLegacy(name,compact));
+        byte[] weekly=JsonSerializer.SerializeToUtf8Bytes(new {Key="weekly:1",Input=new string('界',512),Result="ok",Revision=5,Future=true});
+        Check.Bytes(weekly,StoredReceiptConverter.EncodeLegacy("weekly:1",weekly));
+        byte[] small=JsonSerializer.SerializeToUtf8Bytes(new LocalRewardReceipt("pet-short","input","ok",1));
+        Check.Bytes(small,StoredReceiptConverter.EncodeLegacy("pet-short",small));
+        Check.Throws<InvalidDataException>(()=>StoredReceiptConverter.EncodeLegacy("dungeon-mismatch",original));
+        Check.Throws<JsonException>(()=>StoredReceiptConverter.EncodeLegacy(name,[..compact,(byte)'!']));
+        Check.Throws<JsonException>(()=>StoredReceiptConverter.EncodeLegacy(name,"{"u8));
         return Task.CompletedTask;
     }
 
@@ -144,17 +141,23 @@ internal static class PeriodConnectionTests
         var history=Enumerable.Range(0,80).ToImmutableDictionary(i=>$"dungeon-death:{i}",
             i=>new LocalRewardReceipt($"dungeon-death:{i}",new string('界',2200),"week:"+i,1))
             .Add("weekly:material",new("weekly:material","2026-12","37",1));
-        string legacy=System.Text.Json.JsonSerializer.Serialize(history);
-        Exec(path,"UPDATE s9a1_local_character_receipts SET receipts_json=@json",legacy);
+        string legacy=JsonSerializer.Serialize(history);
+        Exec(path,"UPDATE s9a1_local_character_receipts SET receipts_json=@json",JsonSerializer.Serialize(history,StoredReceiptConverter.Options));
         await store.ReleaseOwnerAsync(account.OwnerGuid,default);
-        await store.CheckpointPlayersAsync(default);
-        using(var db=new SqliteConnection($"Data Source={path};Pooling=False"))
+        string ReceiptState()
         {
-            db.Open();using var cmd=db.CreateCommand();
+            using var db=new SqliteConnection($"Data Source={path};Pooling=False");db.Open();
+            using var cmd=db.CreateCommand();
+            cmd.CommandText="SELECT count(*) FROM s9a1_local_receipt_entries WHERE json_type(receipt_json)='text'";
+            Check.Equal(80L,(long)cmd.ExecuteScalar()!);
             cmd.CommandText="SELECT length(receipts_json) FROM s9a1_local_character_receipts";
             Check.True(Convert.ToInt64(cmd.ExecuteScalar())<legacy.Length/4);
-            cmd.CommandText="PRAGMA freelist_count";Check.Equal(0L,Convert.ToInt64(cmd.ExecuteScalar()));
+            cmd.CommandText="SELECT version||':'||hex(stamp) FROM s9a1_local_receipt_heads";
+            return (string)cmd.ExecuteScalar()!;
         }
+        string before=ReceiptState();
+        await store.CheckpointPlayersAsync(default);
+        Check.Equal(before,ReceiptState());
         clock.Seconds+=700;
         using(var login=await store.PrepareLoginAsync(Guid.NewGuid(),default)){login.Commit();account=login.Proposed;}
         await Select(true);

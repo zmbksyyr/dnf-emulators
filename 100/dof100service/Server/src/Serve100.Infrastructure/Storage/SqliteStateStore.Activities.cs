@@ -27,7 +27,7 @@ public sealed partial class SqliteStateStore:ILocalWiseDnfLifeStore,ILocalFissur
         if(_playersRoot==null)throw new InvalidDataException("Activities require a players database");
         try
         {
-            using var db=await OpenAssetsDatabase(token);
+            using var db=await OpenLocal(token);
             using var tx=db.BeginTransaction(deferred:true);
             var current=await ReadLocalSnapshot(db,tx,token);
             FenceAssets(current,account);
@@ -45,7 +45,7 @@ public sealed partial class SqliteStateStore:ILocalWiseDnfLifeStore,ILocalFissur
         if(plan.RewardTemplate!=0)throw new InvalidDataException("An item reward requires the inventory transaction");
         try
         {
-            using var db=await OpenAssetsDatabase(token);
+            using var db=await OpenLocal(token);
             using var tx=await db.BeginWriteAsync(token);
             BeginPlayersWrite(db,tx);
             var current=await ReadLocalSnapshot(db,tx,token);

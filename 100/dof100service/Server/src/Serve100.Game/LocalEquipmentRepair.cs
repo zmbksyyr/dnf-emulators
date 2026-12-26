@@ -122,9 +122,9 @@ public static class LocalEquipmentRepairRules
         var next=LocalItemRules.WithItems(paid,LocalItemRules.All(paid).Select(row=>ids.Contains(row.InstanceId)
             ?row with {Attributes=row.Attributes with {Durability=row.Template.MaximumDurability}}:row)) with {Gold=before.Gold-total};
         string key=Key(before);
-        next=next with {Receipts=next.Receipts.Add(key,new(key,JsonSerializer.Serialize(new LocalEquipmentRepairInput(request,lines.ToImmutable())
+        next=LocalReceiptAdditions.Append(next,new(key,JsonSerializer.Serialize(new LocalEquipmentRepairInput(request,lines.ToImmutable())
             {DungeonSource=catalog.DungeonRepairSource,Tool=tool}),
-            JsonSerializer.Serialize(new LocalEquipmentRepairResult(total))))};
+            JsonSerializer.Serialize(new LocalEquipmentRepairResult(total))));
         _=ValidateTransition(account,before,account.Selected!,next,catalog);return next;
     }
     private static string Key(LocalAssetsSnapshot before)=>$"{Prefix}{before.CharacterId}:{checked(before.Revision+1)}";
@@ -139,7 +139,7 @@ public static class LocalEquipmentRepairRules
     public static ImmutableHashSet<Guid> ValidateTransition(LocalAccountSnapshot account,LocalAssetsSnapshot before,
         LocalCharacter character,LocalAssetsSnapshot next,ILocalCommerceCatalog? catalog=null)
     {
-        var additions=next.Receipts.Where(pair=>pair.Key.StartsWith(Prefix,StringComparison.Ordinal) && !before.Receipts.ContainsKey(pair.Key)).ToArray();
+        var additions=LocalReceiptAdditions.Enumerate(before,next,prefix:Prefix).ToArray();
         if(additions.Length==0)return [];
         RequireCharacter(account);
         if(catalog is null)throw new InvalidDataException("Equipment repair requires the dedicated catalog-revalidated write entry");

@@ -20,7 +20,7 @@ public sealed partial class SqliteStateStore
     {
         try
         {
-            using var db=await OpenAssetsDatabase(token);
+            using var db=await OpenLocal(token);
             if(db is not NativeStorageSql.PlayersConnection)return null;
             using var tx=db.BeginTransaction(deferred:true);
             var sql=new Db(db,tx);
@@ -37,7 +37,7 @@ public sealed partial class SqliteStateStore
         if(earned<=0)return await ReadMileageMissionAsync(account,token);
         try
         {
-            using var db=await OpenAssetsDatabase(token);
+            using var db=await OpenLocal(token);
             if(db is not NativeStorageSql.PlayersConnection)return null;
             using var tx=await db.BeginWriteAsync(token);
             var sql=new Db(db,tx);

@@ -1077,7 +1077,7 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                     }
                     if(team is not null)next=LocalTitleDungeon.EnterRaid(next,team,started);
                     next=LocalDungeonEntryQuests.Apply(next,quests,definition.Id,definition.Difficulty,started.Seed,DateTimeOffset.UtcNow);
-                    var write=await assetsStore.PrepareGameplayChangeAsync(account,assets,next,nextAssets,token);
+                    var write=await assetsStore.PrepareDungeonTransitionAsync(account,assets,next,nextAssets,token);
                     try{LocalPreparedGameplayProof.Validate(write,account,assets,next,nextAssets);return new("LocalDungeon",Prepared:new EntryPrepared(write,started,LocalDungeonStatus.EntryStarted,account,assets,sourceRun,allocation.Next));}catch{write.Dispose();throw;}
                 }
                 return Result(LocalDungeonStatus.EntryStarted,started,true,actorSpace:allocation.Next);
@@ -1145,7 +1145,7 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                     }
                     if(team is not null)followNext=LocalTitleDungeon.EnterRaid(followNext,team,followed);
                     followNext=LocalDungeonEntryQuests.Apply(followNext,quests,followDefinition.Id,followDefinition.Difficulty,followed.Seed,DateTimeOffset.UtcNow);
-                    var followWrite=await assetsStore.PrepareGameplayChangeAsync(account,followAssets,followNext,paid,token);
+                    var followWrite=await assetsStore.PrepareDungeonTransitionAsync(account,followAssets,followNext,paid,token);
                     try
                     {
                         LocalPreparedGameplayProof.Validate(followWrite,account,followAssets,followNext,paid);
@@ -1242,16 +1242,18 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                 bool hopeCost=run.Definition!.Hope is not null&&LocalOperationHope.Paid(run.Definition,destination);
                 if(assetsStore is not null&&(hopeCost||run.Definition.RoomFatigueCost!=0)&&!run.Visited.Contains((destination.X,destination.Y)))
                 {
-                    var assets=context.Snapshot.Get<LocalAssetsSnapshot>();
-                    if(assets is null||!assets.Current(account))assets=await assetsStore.ReadAssetsAsync(account,token);
                     ushort cost=hopeCost?LocalOperationHope.Fatigue:run.Definition.RoomFatigueCost;
                     var progress=LocalProgressionRules.ChargeFatigue(character.Gameplay.Progression,DateTimeOffset.UtcNow,false,cost:cost,
                         luck:run.Definition.AllowsOrdinaryMonsterDrops?luck:null);
+                    // Compare after daily refresh and luck. Hope also needs its area receipt.
+                    if(!hopeCost&&progress==character.Gameplay.Progression)return Result(LocalDungeonStatus.RoomStarted,changed,true);
+                    var assets=context.Snapshot.Get<LocalAssetsSnapshot>();
+                    if(assets is null||!assets.Current(account))assets=await assetsStore.ReadAssetsAsync(account,token);
                     var next=character with {Gameplay=character.Gameplay with {Progression=progress}};
                     LocalAssetsSnapshot charged;
                     try{charged=hopeCost?LocalHopeAdmission.PayArea(account,assets,next,run,destination):assets;}
                     catch(InvalidDataException error){return Result(LocalDungeonStatus.Rejected,run,reason:error.Message);}
-                    var write=await assetsStore.PrepareGameplayChangeAsync(account,assets,next,charged,token);
+                    var write=await assetsStore.PrepareDungeonTransitionAsync(account,assets,next,charged,token);
                     try{LocalPreparedGameplayProof.Validate(write,account,assets,next,charged);return new("LocalDungeon",Prepared:new EntryPrepared(write,changed,LocalDungeonStatus.RoomStarted,account,assets,run));}catch{write.Dispose();throw;}
                 }
                 return Result(LocalDungeonStatus.RoomStarted,changed,true);

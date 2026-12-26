@@ -21,8 +21,6 @@ internal sealed class StoredReceiptConverter : JsonConverter<LocalRewardReceipt>
         ||key.StartsWith("oculus-",StringComparison.Ordinal)||key.StartsWith("tournament-",StringComparison.Ordinal)
         ||key.StartsWith("abaddon-",StringComparison.Ordinal)||key.StartsWith("ruby-",StringComparison.Ordinal);
 
-    internal static bool Uncompressed(LocalRewardReceipt row)=>row.Packed is null&&row.RetainedBytes>=1024&&RunHistory(row.Key);
-
     public override LocalRewardReceipt Read(ref Utf8JsonReader reader,Type type,JsonSerializerOptions options)
     {
         if(reader.TokenType==JsonTokenType.StartObject)
@@ -32,6 +30,7 @@ internal sealed class StoredReceiptConverter : JsonConverter<LocalRewardReceipt>
             throw new JsonException("Invalid stored receipt header");
         // Every stored value is decoded once here, so damage is still reported on read, not on a later use.
         var receipt=JsonSerializer.Deserialize<LocalRewardReceipt>(Decode(bytes))??throw new JsonException("Empty stored receipt");
+        if(receipt.Input is null||receipt.Result is null||receipt.Grants.IsDefault)throw new JsonException("Incomplete stored receipt");
         receipt.Pack(bytes,Unpack);return receipt;
     }
 
@@ -60,54 +59,22 @@ internal sealed class StoredReceiptConverter : JsonConverter<LocalRewardReceipt>
         value.Pack(packed,Unpack);
     }
 
-    // Scan packed strings and small values without materializing the history. Replace only
-    // legacy objects that shrink, preserving all other bytes, including the append reserve.
-    internal static byte[]? Compact(byte[] utf8,CancellationToken token)
+    // Preserve unknown fields. Compress the original UTF-8, never a re-serialization
+    // of the subset of properties understood by this server.
+    internal static byte[] EncodeLegacy(string key,ReadOnlySpan<byte> raw)
     {
-        token.ThrowIfCancellationRequested();
-        var reader=new Utf8JsonReader(utf8);
-        if(!reader.Read()||reader.TokenType!=JsonTokenType.StartObject)
-            throw new InvalidOperationException("Stored receipt history must be an object");
-        List<(int Start,int End,byte[] Packed)>? changes=null;
-        int length=utf8.Length;
-        while(reader.Read()&&reader.TokenType!=JsonTokenType.EndObject)
-        {
-            token.ThrowIfCancellationRequested();
-            var property=reader;
-            reader.Read();
-            int start=checked((int)reader.TokenStartIndex);
-            reader.Skip();
-            int end=checked((int)reader.BytesConsumed);
-            if(reader.TokenType!=JsonTokenType.EndObject||!CanPack(end-start))continue;
-            string name=property.GetString()!;
-            if(!RunHistory(name))continue;
-            var raw=utf8.AsMemory(start,end-start);
-            using var value=JsonDocument.Parse(raw);
-            if(!value.RootElement.TryGetProperty("Key",out var key)||key.ValueKind!=JsonValueKind.String||!key.ValueEquals(name))continue;
-            if(Pack(raw.Span,true) is not {} packed)continue;
-            (changes??=[]).Add((start,end,packed));
-            length-=raw.Length-EncodedLength(packed.Length);
-        }
-        // Read through the trailing whitespace so malformed suffixes still fail.
-        if(reader.Read())throw new JsonException("Unexpected data after stored receipt history");
-        token.ThrowIfCancellationRequested();
-        if(changes is null)return null;
-        byte[] result=new byte[length];
-        int source=0,target=0;
-        foreach(var (start,end,packed) in changes)
-        {
-            token.ThrowIfCancellationRequested();
-            utf8.AsSpan(source,start-source).CopyTo(result.AsSpan(target));
-            target+=start-source;
-            result[target++]=(byte)'"';
-            if(Base64.EncodeToUtf8(packed,result.AsSpan(target),out _,out int written)!=System.Buffers.OperationStatus.Done)
-                throw new InvalidDataException("Stored receipt encoding failed");
-            target+=written;
-            result[target++]=(byte)'"';
-            source=end;
-        }
-        utf8.AsSpan(source).CopyTo(result.AsSpan(target));
-        return result;
+        _=ReadEntry(key,raw);
+        if(raw[0]==(byte)'{'&&RunHistory(key)&&Pack(raw,true) is {} packed)
+            return JsonSerializer.SerializeToUtf8Bytes(packed);
+        return raw.ToArray();
+    }
+
+    internal static LocalRewardReceipt ReadEntry(string key,ReadOnlySpan<byte> raw)
+    {
+        var value=JsonSerializer.Deserialize<LocalRewardReceipt>(raw,Options);
+        if(value is null||value.Key!=key||value.Packed is null&&(value.Input is null||value.Result is null||value.Grants.IsDefault))
+            throw new InvalidDataException("Stored reward receipt differs from its business key or lacks a payload");
+        return value;
     }
 
     private static byte[]? Pack(ReadOnlySpan<byte> raw,bool verify)

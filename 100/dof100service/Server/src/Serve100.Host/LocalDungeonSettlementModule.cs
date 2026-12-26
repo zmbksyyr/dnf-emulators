@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using Serve100.Game;
 using Serve100.Protocol;
 
@@ -94,7 +95,20 @@ public static class LocalDungeonSettlementModule
                 SessionCommand command;
                 switch(packet.Opcode)
                 {
-                    case 117:var boss=LocalDungeonSettlementPackets.ReadBossConfirmation(packet.Body);command=new LocalDungeonBossConfirmationCommand(boss.Actor,boss.ReportedOwnerKey,boss.CompleteBody);break;
+                    case 117:
+                        var boss=LocalDungeonSettlementPackets.ReadBossConfirmation(packet.Body);
+                        // C117 records the local reporter in each player's own settlement.
+                        // Only an already accepted event replayed inside the same party can
+                        // be attributed to this receiver. Never change the sender's packet.
+                        if(LocalPartyWorld.Forwarding&&context.Session.Snapshot.Get<LocalDungeonState>() is {} run
+                            &&run.PartyActors.Contains(boss.ReportedOwnerKey)&&run.PartyActors.Contains(run.CharacterId))
+                        {
+                            var body=boss.CompleteBody.ToArray();
+                            BinaryPrimitives.WriteUInt16LittleEndian(body,run.CharacterId);
+                            command=new LocalDungeonBossConfirmationCommand(boss.Actor,run.CharacterId,[..body]);
+                        }
+                        else command=new LocalDungeonBossConfirmationCommand(boss.Actor,boss.ReportedOwnerKey,boss.CompleteBody);
+                        break;
                     case 46:var play=LocalDungeonSettlementPackets.ReadPlayResult(packet.Body,Serve100.Protocol.Native.NativeGameCodec.Enabled);command=new LocalDungeonPlayResultCommand(play.RankPoint,play.CompleteBody);break;
                     case 1645:LocalOculusPackets.ReadMovieCompleted(packet.Body);command=new LocalOculusMovieCompletedCommand();break;
                     case 69:LocalDungeonSettlementPackets.ReadEmpty(packet.Body);command=new LocalDungeonCardScrollCommand();break;
@@ -122,6 +136,10 @@ public static class LocalDungeonSettlementModule
                     return new("LocalOculus"+oculus.Result,oculus.Reason);
                 }
                 var outcome=response.Outcome as LocalDungeonSettlementOutcome??throw new ProtocolException("Settlement owner returned an unexpected result");
+                if(context.ForwardPartyTransitionAsync is {} forwardSettlement
+                    &&(packet.Opcode==117&&outcome.Result==LocalDungeonSettlementStatus.Entered
+                        ||packet.Opcode==46&&outcome.Result==LocalDungeonSettlementStatus.Completed))
+                    await forwardSettlement();
                 string confirmation=command is LocalDungeonBossConfirmationCommand report
                     ?$"; victim={report.Actor}; reportedOwner={report.ReportedOwnerKey}; clearDecision={(outcome.Result is LocalDungeonSettlementStatus.Entered or LocalDungeonSettlementStatus.EntryReplay?"Committed":outcome.Result==LocalDungeonSettlementStatus.PendingConfirmation?"Pending":outcome.Result==LocalDungeonSettlementStatus.ObjectConfirmed?"None":"Rejected")}" : "";
                 await context.RecordResultAsync("LocalDungeonSettlement"+outcome.Result,$"run={outcome.Run.RunId}; reason={outcome.Reason}; freeGold={outcome.Receipt?.FreeCardReward?.Gold ?? 0}; paidCost={outcome.Receipt?.PaidCardReward?.Cost ?? 0}; paidGold={outcome.Receipt?.PaidCardReward?.Gold ?? 0}; paidItems={outcome.Receipt?.PaidCardReward?.Items.Length ?? 0}; paidUnavailable={outcome.Receipt?.PaidCardReward?.UnavailableReason}{confirmation}; UI=NOT_OBSERVED");

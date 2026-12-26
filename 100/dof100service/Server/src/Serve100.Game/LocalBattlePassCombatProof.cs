@@ -18,7 +18,8 @@ public sealed record LocalBattlePassCombatProof(LocalDungeonState BeforeRun,Loca
             events.Add(new(2));
         if(result.DungeonCleared)
         {
-            if(!before.Receipts.Keys.Any(key=>key.StartsWith($"revive:{BeforeRun.RunId:N}:",StringComparison.Ordinal)))
+            string revivePrefix=$"revive:{BeforeRun.RunId:N}:";
+            if(!before.Receipts.Keys.Any(key=>key.StartsWith(revivePrefix,StringComparison.Ordinal)))
                 events.Add(new(5));
             // Use the admitted dungeon, never the requested route or a room's map ID.
             // Revival only disqualifies the no-coin objective, not a destination clear.

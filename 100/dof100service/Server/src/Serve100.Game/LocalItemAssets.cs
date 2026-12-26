@@ -108,7 +108,8 @@ public sealed partial record LocalRewardReceipt(string Key,string Input,string R
     public string Input {get=>Text.Input;init=>_text=new PlainText(value,Text.Result);}
     public string Result {get=>Text.Result;init=>_text=new PlainText(Text.Input,value);}
     public long Revision {get;init;}=Revision;
-    public ImmutableArray<LocalAssetGrantResult> Grants { get; init; } = [];
+    private readonly ImmutableArray<LocalAssetGrantResult> _grants=[];
+    public ImmutableArray<LocalAssetGrantResult> Grants {get=>_stored is null?_grants:Resolved.Grants;init=>_grants=value;}
     // Metadata receipts attest to an already persisted fact. They must never
     // inherit the asset grants of the gameplay receipt committed alongside
     // them. This property is intentionally ignored by JSON serialization.
@@ -118,12 +119,14 @@ public sealed partial record LocalRewardReceipt(string Key,string Input,string R
     // Opt-in complete special acquisition proof. Pending identities are replaced
     // only by the shared asset transaction; old receipts retain their JSON shape.
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
-    public ImmutableArray<LocalSpecialAsset> SpecialGrants {get;init;}
+    public ImmutableArray<LocalSpecialAsset> SpecialGrants {get=>_stored is null?_specialGrants:Resolved.SpecialGrants;init=>_specialGrants=value;}
+    private readonly ImmutableArray<LocalSpecialAsset> _specialGrants;
 }
 public sealed record LocalAssetGrantResult(Guid InstanceId,uint TemplateId,byte Location,ushort Slot,uint Granted);
 
 public static class LocalItemRules
 {
+    private static readonly System.Buffers.SearchValues<char> HexDigits=System.Buffers.SearchValues.Create("0123456789ABCDEFabcdef");
     public const byte PetConsumableLocation=7;
     public const ushort FirstPetConsumableSlot=216,LastPetConsumableSlot=271;
     public static byte BagLocation(LocalItemTemplate template)=>LocalMedalInventory.Dedicated(template)?LocalMedalInventory.Location:template.PetConsumable?PetConsumableLocation:(byte)0;
@@ -146,7 +149,7 @@ public static class LocalItemRules
             && item.Slot!=12 && OrdinaryWearSlots.Contains(item.Slot);
     public static bool ValidTemplate(LocalItemTemplate t)=>t.TemplateId is >0 and <uint.MaxValue
         && Enum.IsDefined(t.Kind) && t.FirstBagSlot<=t.LastBagSlot && t.FirstBagSlot>=3 && (t.LastBagSlot<=344||LocalEmblemRules.IsEmblem(t))
-        && t.StackLimit>0 && t.MinimumLevel>0 && t.UsableJobs>0 && t.ResourceHash is {Length:64} && t.ResourceHash.All(Uri.IsHexDigit)
+        && t.StackLimit>0 && t.MinimumLevel>0 && t.UsableJobs>0 && t.ResourceHash is {Length:64} && !t.ResourceHash.AsSpan().ContainsAnyExcept(HexDigits)
         && (!(t.CashPackage || t.CashPackageReward) || t.Kind==LocalItemKind.Stackable && t.ResourceExpiration is >0 and <=int.MaxValue)
         && (!t.PvfGiftItem || t.ResourceExpiration is null or >0 and <=int.MaxValue)
         && (!t.AccountAfterFirstTrade || t.PvfGiftItem)
@@ -158,7 +161,7 @@ public static class LocalItemRules
         && (t.CashPackage || t.CashPackageReward || t.PvfGiftItem || t.ResourceExpiration is null)
         && t.WeaponQualification is {Valid:true} && (t.Kind==LocalItemKind.Weapon || t.WeaponQualification.Jobs.IsEmpty)
         && (t.MythologyHash is null?t.MythologyOptions==0:t.Kind==LocalItemKind.Equipment&&t.MinimumLevel==100
-            &&t.MythologyOptions is 3 or 4&&t.MythologyHash.Length==64&&t.MythologyHash.All(Uri.IsHexDigit))
+            &&t.MythologyOptions is 3 or 4&&t.MythologyHash.Length==64&&!t.MythologyHash.AsSpan().ContainsAnyExcept(HexDigits))
         && (t.Kind!=LocalItemKind.Weapon || !t.WornSlotIsNative)
         && (!t.FateCollection || t.Kind==LocalItemKind.Stackable && t.StackLimit==1)
         && (!t.AccountCommonInventory || t.Kind==LocalItemKind.Stackable && !t.FateCollection)
@@ -283,16 +286,30 @@ public static class LocalItemRules
         && a.BagExpansion==b.BagExpansion
         && (ReferenceEquals(a.Receipts,b.Receipts) || a.Receipts.Count==b.Receipts.Count && a.Receipts.All(p=>b.Receipts.TryGetValue(p.Key,out var r)&&SameReceipt(p.Value,r)))
         ))return false;
-        // Normalize each immutable snapshot once. Recreating all weapon rows
-        // for each candidate pair amplifies every death's complete-fact checks.
+        // SQL usually returns the same order. Index only when the order differs.
+        if(a.Items==b.Items&&a.Weapons==b.Weapons)
+        {
+            foreach(var weapon in a.Weapons)ValidateFrozenWeaponTemplate(weapon);
+            return true;
+        }
         var left=All(a);var right=All(b);
-        return left.Length==right.Length && left.All(x=>right.Any(y=>Same(x,y)));
+        if(left.Length!=right.Length)return false;
+        int first=0;
+        while(first<left.Length&&Same(left[first],right[first]))first++;
+        if(first==left.Length)return true;
+        var byId=new Dictionary<Guid,LocalItemAsset>(right.Length);
+        foreach(var row in right)
+            // Several pending grants can share Guid.Empty. Match all their fields.
+            if(!byId.TryAdd(row.InstanceId,row))return left.All(x=>right.Any(y=>Same(x,y)));
+        for(int i=first;i<left.Length;i++)
+            if(!byId.TryGetValue(left[i].InstanceId,out var match)||!Same(left[i],match))return false;
+        return true;
     }
     public static bool SameCashPurchases(LocalAssetsSnapshot a,LocalAssetsSnapshot b)=>a.CashPurchases.Count==b.CashPurchases.Count
         && a.CashPurchases.All(pair=>b.CashPurchases.TryGetValue(pair.Key,out var count)&&count==pair.Value);
-    public static bool SameReceipt(LocalRewardReceipt a,LocalRewardReceipt b)=>ReferenceEquals(a,b) || a.Key==b.Key && a.SameText(b)
-        && a.Revision==b.Revision && a.Grants.SequenceEqual(b.Grants)
-        && LocalSpecialReceiptRules.Same(a.SpecialGrants,b.SpecialGrants);
+    public static bool SameReceipt(LocalRewardReceipt a,LocalRewardReceipt b)=>ReferenceEquals(a,b) || a.Key==b.Key
+        && (a.SameIndexedValue(b)||a.Revision==b.Revision && a.SameText(b) && a.Grants.SequenceEqual(b.Grants)
+        && LocalSpecialReceiptRules.Same(a.SpecialGrants,b.SpecialGrants));
     // Null when a field needs serializer settings that only the whole-profile comparison applies.
     private static readonly JsonPropertyInfo[]? ProfileFields=ReadProfileFields();
     private static JsonPropertyInfo[]? ReadProfileFields()
@@ -449,12 +466,7 @@ public static class LocalAssetMutations
             LastMove=null,Gold=Balance(before.Gold,wallet.Gold,uint.MaxValue),
             Coin=Balance(before.Coin,wallet.Coin,uint.MaxValue),Cera=Balance(before.Cera,wallet.Cera,int.MaxValue)
         };
-        if(receipt is not null)
-        {
-            if(string.IsNullOrWhiteSpace(receipt.Key)||receipt.Key.Length>256||receipt.Input.Length>65536||receipt.Result.Length>65536)
-                throw new InvalidDataException("Reward receipt identity or payload exceeds capacity");
-            next=LocalReceiptAdditions.Append(next,receipt);
-        }
+        if(receipt is not null)next=LocalReceiptAdditions.Append(next,receipt);
         LocalAssetCarryingRules.ValidateTransition(account,before,next,nextCharacter);return next;
     }
     private static LocalAssetsSnapshot PlanItems(LocalAccountSnapshot account,LocalAssetsSnapshot before,
@@ -550,9 +562,33 @@ public static class LocalAssetMutations
         =>PlanChange(account,before,debits.ToImmutableArray(),[],new());
     public static ImmutableArray<LocalAssetGrantResult> Granted(LocalAssetsSnapshot before,LocalAssetsSnapshot after)
     {
-        var previous=LocalItemRules.All(before).ToDictionary(x=>x.InstanceId);
-        return LocalItemRules.All(after).OrderBy(row=>row.Location).ThenBy(row=>row.Slot).Select(row=>new LocalAssetGrantResult(row.InstanceId,row.Template.TemplateId,row.Location,row.Slot,
-            previous.TryGetValue(row.InstanceId,out var old)?row.Count>old.Count?row.Count-old.Count:0:row.Count))
-            .Where(x=>x.Granted>0).ToImmutableArray();
+        // Keep the old UID uniqueness and frozen weapon checks even on a receipt-only change.
+        if(before.Items==after.Items&&before.Weapons==after.Weapons)
+        {
+            var ids=new HashSet<Guid>(before.Items.Length+before.Weapons.Length);
+            foreach(var weapon in before.Weapons)
+            {
+                LocalItemRules.ValidateFrozenWeaponTemplate(weapon);
+                if(!ids.Add(weapon.Weapon.InstanceId))throw new ArgumentException("Duplicate asset identity");
+            }
+            foreach(var item in before.Items)
+                if(!ids.Add(item.InstanceId))throw new ArgumentException("Duplicate asset identity");
+            return [];
+        }
+        var original=LocalItemRules.All(before);
+        var previous=new Dictionary<Guid,uint>(original.Length);
+        foreach(var row in original)previous.Add(row.InstanceId,row.Count);
+        LocalAssetGrantResult? first=null;
+        List<LocalAssetGrantResult>? multiple=null;
+        foreach(var row in LocalItemRules.All(after))
+        {
+            uint old=previous.GetValueOrDefault(row.InstanceId);
+            if(row.Count<=old)continue;
+            var grant=new LocalAssetGrantResult(row.InstanceId,row.Template.TemplateId,row.Location,row.Slot,row.Count-old);
+            if(first is null)first=grant;
+            else (multiple??=[first]).Add(grant);
+        }
+        if(multiple is null)return first is null?[]:[first];
+        return multiple.OrderBy(row=>row.Location).ThenBy(row=>row.Slot).ToImmutableArray();
     }
 }

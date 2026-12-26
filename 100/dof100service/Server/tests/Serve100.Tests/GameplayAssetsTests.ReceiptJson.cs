@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using System.Text.Json;
+using Microsoft.Data.Sqlite;
 using Serve100.Game;
 using Serve100.Infrastructure.Storage;
 
@@ -20,7 +21,7 @@ internal static partial class GameplayAssetsTests
             using var db=Open(path);using var sql=db.CreateCommand();
             sql.CommandText="UPDATE local_character_receipts SET receipts_json=$json WHERE character_id=$id";
             sql.Parameters.AddWithValue("$json",json);sql.Parameters.AddWithValue("$id",account.Selected!.Id);
-            Check.Equal(1,sql.ExecuteNonQuery());
+            sql.ExecuteNonQuery();
         }
         // Old JSON need not use the current writer's ordering, escapes or padding.
         Replace(" \n"+JsonSerializer.Serialize(history)+" \t\r\n");
@@ -31,7 +32,7 @@ internal static partial class GameplayAssetsTests
             Check.Equal(history.Count+1,abandoned.ProposedAssets.Receipts.Count);
         Check.True(LocalItemRules.SameAssets(before,await store.ReadAssetsAsync(account,default)));
         var committed=await Write(store,account,before,next);account=committed.Account;before=committed.Assets;
-        // The padded history now accepts a suffix without a length change.
+        // The new receipt must be atomic with the inventory mutation.
         // Both prepared disposal and a later asset SQL failure must undo it.
         var attempted=LocalAssetMutations.PlanChange(account,before,[],[new(Stack,1,new(0,0))],new(3),
             new("suffix-rollback","source","result"));
@@ -47,8 +48,8 @@ internal static partial class GameplayAssetsTests
             sql.CommandText="""
                 DROP TRIGGER reject_suffix_item;
                 CREATE TABLE receipt_observer(old_key TEXT,new_key TEXT);
-                CREATE TRIGGER observe_receipts AFTER UPDATE OF receipts_json ON local_character_receipts BEGIN
-                    INSERT INTO receipt_observer VALUES(json_extract(OLD.receipts_json,'$.observed.Key'),json_extract(NEW.receipts_json,'$.observed.Key'));
+                CREATE TRIGGER observe_receipts AFTER INSERT ON local_receipt_entries BEGIN
+                    INSERT INTO receipt_observer VALUES(NULL,json_extract(NEW.receipt_json,'$.Key'));
                 END;
                 """;sql.ExecuteNonQuery();
         }
@@ -77,16 +78,32 @@ internal static partial class GameplayAssetsTests
         Replace(JsonSerializer.Serialize(before.Receipts));
         using(var db=Open(path))using(var sql=db.CreateCommand())
         {
-            sql.CommandText="CREATE TRIGGER corrupt_receipts AFTER UPDATE OF receipts_json ON local_character_receipts BEGIN UPDATE local_character_receipts SET receipts_json='{}' WHERE character_id=NEW.character_id; END";
+            sql.CommandText="CREATE TRIGGER corrupt_receipts AFTER INSERT ON local_receipt_entries BEGIN DELETE FROM local_receipt_entries WHERE character_id=NEW.character_id; END";
             sql.ExecuteNonQuery();
         }
-        // Serialization memoizes the proposed bytes, but readback must still
-        // detect an AFTER trigger replacing them and roll back the whole write.
+        // Deleting the entry before its index is inserted now trips the
+        // composite foreign key first. Verify that precise error and rollback.
+        bool fk=false;
+        try{using var write=await store.PrepareGameplayChangeAsync(account,before,account.Selected!,next,default);}
+        catch(LocalEntryPersistenceException e) when(e.InnerException is SqliteException {SqliteExtendedErrorCode:787}){fk=true;}
+        Check.True(fk);
+        Check.True(LocalItemRules.SameAssets(before,await store.ReadAssetsAsync(account,default)));
+        using(var db=Open(path))using(var sql=db.CreateCommand())
+        {
+            sql.CommandText="""
+                DROP TRIGGER corrupt_receipts;
+                CREATE TRIGGER corrupt_receipts AFTER INSERT ON local_receipt_index BEGIN
+                    DELETE FROM local_receipt_entries WHERE character_id=NEW.character_id;
+                END;
+                """;
+            sql.ExecuteNonQuery();
+        }
+        // A deletion after both inserts must still fail the version proof.
         await Throws<InvalidDataException>(async()=>{using var write=await store.PrepareGameplayChangeAsync(account,before,account.Selected!,next,default);});
         Check.True(LocalItemRules.SameAssets(before,await store.ReadAssetsAsync(account,default)));
         using(var db=Open(path))using(var sql=db.CreateCommand())
         {sql.CommandText="DROP TRIGGER corrupt_receipts";sql.ExecuteNonQuery();}
-        Replace("null");await Throws<InvalidDataException>(async()=>await store.ReadAssetsAsync(account,default));
+        Check.Throws<SqliteException>(()=>Replace("null"));
         Replace(JsonSerializer.Serialize(before.Receipts));
         using(var login=await store.PrepareLoginAsync(Guid.NewGuid(),default))login.Commit();
         await Throws<LocalEntryLeaseException>(async()=>await store.ReadAssetsAsync(account,default));
@@ -122,32 +139,35 @@ internal static partial class GameplayAssetsTests
         long StoredBytes()
         {
             using var db=Open(path);using var sql=db.CreateCommand();
-            sql.CommandText="SELECT length(CAST(receipts_json AS BLOB)) FROM local_character_receipts";
+            sql.CommandText="SELECT sum(length(CAST(receipt_json AS BLOB))) FROM local_receipt_entries";
             return (long)sql.ExecuteScalar()!;
         }
-        long padded=StoredBytes();
+        long bytes=StoredBytes();
+        Check.True(bytes>32*1024*1024);
         using(var db=Open(path))using(var sql=db.CreateCommand())
         {
-            sql.CommandText="SELECT length(CAST(rtrim(receipts_json) AS BLOB)) FROM local_character_receipts";
-            Check.True(padded-(long)sql.ExecuteScalar()!>=1024*1024,"Large rows need room for subsequent appends");
+            sql.CommandText="""
+                CREATE TRIGGER no_history_updates BEFORE UPDATE ON local_receipt_entries BEGIN SELECT RAISE(ABORT,'old row changed'); END;
+                CREATE TRIGGER no_history_deletes BEFORE DELETE ON local_receipt_entries BEGIN SELECT RAISE(ABORT,'old row deleted'); END;
+                """;
+            sql.ExecuteNonQuery();
         }
-        Check.True(padded>32*1024*1024&&padded%(64*1024)==0);
         timer.Restart();
         allocated=GC.GetTotalAllocatedBytes(true);
         next=LocalAssetMutations.PlanChange(result.Account,result.Assets,[],[],new(1),new("second-append","source","frozen"));
         result=await Write(store,result.Account,result.Assets,next);
-        Console.WriteLine($"Receipt history in-place append {timer.ElapsedMilliseconds} ms / {GC.GetTotalAllocatedBytes(true)-allocated} B");
-        Check.Equal(padded,StoredBytes());
+        Console.WriteLine($"Receipt history one-row append {timer.ElapsedMilliseconds} ms / {GC.GetTotalAllocatedBytes(true)-allocated} B");
+        long updated=StoredBytes();Check.True(updated-bytes is >0 and <1024);
         var restored=await new SqliteStateStore(path).ReadAssetsAsync(result.Account,default);
         Check.Equal(522,restored.Receipts.Count);Check.True(LocalItemRules.SameAssets(result.Assets,restored));
         foreach(var pair in history)Check.True(LocalItemRules.SameReceipt(pair.Value,restored.Receipts[pair.Key]));
         // A live snapshot must never hide an equal-length edit to an older record.
         using(var db=Open(path))using(var sql=db.CreateCommand())
         {
-            sql.CommandText="UPDATE local_character_receipts SET receipts_json=replace(receipts_json,'frozen','edited')";
-            Check.Equal(1,sql.ExecuteNonQuery());
+            sql.CommandText="DROP TRIGGER no_history_updates;DROP TRIGGER no_history_deletes;UPDATE local_receipt_entries SET receipt_json=replace(receipt_json,'frozen','edited') WHERE receipt_key='above-32m'";
+            sql.ExecuteNonQuery();
         }
-        Check.Equal(padded,StoredBytes());
+        Check.Equal(updated,StoredBytes());
         Check.Equal("edited",(await store.ReadAssetsAsync(result.Account,default)).Receipts["above-32m"].Result);
         GC.KeepAlive(result.Assets);
     }
@@ -169,8 +189,7 @@ internal static partial class GameplayAssetsTests
         await Throws<InvalidDataException>(async()=>{using var write=await store.PrepareGameplayChangeAsync(account,before,account.Selected!,replacement,default);});
         var overwrite=before with {Receipts=before.Receipts.SetItem(legacy.Key,legacy with {Result="modified"})};
         await Throws<InvalidDataException>(async()=>{using var write=await store.PrepareGameplayChangeAsync(account,before,account.Selected!,overwrite,default);});
-        // Cross a 64 KiB block and the bounded memo's segment compaction. The
-        // legacy prefix contains raw multibyte UTF-8, so SQL must slice bytes.
+        // New rows must never change the original Unicode payload.
         for(int i=0;i<140;i++)
         {
             var next=LocalAssetMutations.PlanChange(account,before,[],[],new(1),
@@ -180,7 +199,10 @@ internal static partial class GameplayAssetsTests
             {
                 using var db=Open(path);using var sql=db.CreateCommand();
                 sql.CommandText="SELECT receipts_json FROM local_character_receipts";
-                Check.True(((string)sql.ExecuteScalar()!).EndsWith('\t'));
+                string stored=(string)sql.ExecuteScalar()!;
+                Check.True(stored.StartsWith('{')&&stored.EndsWith('}'));
+                Check.True(System.Text.Encoding.UTF8.GetByteCount(stored)<131072);
+                Check.True(stored.Contains(legacy.Input,StringComparison.Ordinal));
                 Check.True(ReferenceEquals(before.Receipts,(await store.ReadAssetsAsync(account,default)).Receipts));
             }
         }
@@ -201,7 +223,7 @@ internal static partial class GameplayAssetsTests
         // An auxiliary expression index must continue receiving normal SQL
         // updates; SQLite does not allow writable blobs on indexed columns.
         using(var db=Open(path))using(var sql=db.CreateCommand())
-        {sql.CommandText="CREATE INDEX receipt_size ON local_character_receipts(length(receipts_json))";sql.ExecuteNonQuery();}
+        {sql.CommandText="CREATE INDEX receipt_size ON local_receipt_entries(length(receipt_json))";sql.ExecuteNonQuery();}
         before=await store.ReadAssetsAsync(account,default);
         var indexed=LocalAssetMutations.PlanChange(account,before,[],[],new(1),new("indexed-append","source","result"));
         indexed=indexed with {Receipts=indexed.Receipts.Add("second",new("second","source","result"))};

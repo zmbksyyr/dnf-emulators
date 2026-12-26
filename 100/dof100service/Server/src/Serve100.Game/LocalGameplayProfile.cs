@@ -1,4 +1,7 @@
 using System.Collections.Immutable;
+using System.Runtime.CompilerServices;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace Serve100.Game;
 
@@ -31,10 +34,32 @@ public sealed record LocalActiveQuest(string ObjectiveHash,ImmutableArray<uint> 
     public bool GmReady {get;init;}
 }
 public sealed record LocalQuestState(ImmutableDictionary<ushort,LocalActiveQuest> Active,
+    [property:JsonConverter(typeof(ClearedQuestConverter))]
     ImmutableDictionary<ushort,byte> Cleared)
 {
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public long DailyDay {get;init;}
     public static LocalQuestState Empty { get; }=new(ImmutableDictionary<ushort,LocalActiveQuest>.Empty,
         ImmutableDictionary<ushort,byte>.Empty);
+}
+
+// A kill changes XP and sometimes active objectives. Keep only the encoding
+// of the exact immutable cleared set, using the existing profile contracts.
+internal sealed class ClearedQuestConverter:JsonConverter<ImmutableDictionary<ushort,byte>>
+{
+    private readonly ConditionalWeakTable<ImmutableDictionary<ushort,byte>,byte[]> _encoded=new();
+    public override ImmutableDictionary<ushort,byte> Read(ref Utf8JsonReader reader,Type type,JsonSerializerOptions options)
+        =>JsonSerializer.Deserialize<ImmutableDictionary<ushort,byte>>(ref reader,options)!;
+    public override void Write(Utf8JsonWriter writer,ImmutableDictionary<ushort,byte> value,JsonSerializerOptions options)
+    {
+        if(!ReferenceEquals(options,JsonSerializerOptions.Default)||value.IsEmpty)
+        {
+            JsonSerializer.Serialize(writer,value,options);
+            return;
+        }
+        // The converter belongs to this property only. A dictionary serialized
+        // on its own uses the framework writer, also for equal-size replacements.
+        var json=_encoded.GetValue(value,static rows=>JsonSerializer.SerializeToUtf8Bytes(rows));
+        writer.WriteRawValue(json,skipInputValidation:true);
+    }
 }

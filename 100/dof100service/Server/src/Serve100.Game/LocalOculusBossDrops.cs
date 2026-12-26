@@ -100,7 +100,7 @@ public static class LocalOculusBossDropRules
     // Add a mirror of the complete death receipt to the same prepared asset
     // change. No inventory UID is allocated until ordinary ground pickup.
     public static LocalAssetsSnapshot Attach(LocalAssetsSnapshot assets,string deathKey,LocalOculusBossDropProof? proof)
-        =>proof is null?assets:assets with {Receipts=assets.Receipts.Add(Key(proof),assets.Receipts[deathKey] with {Key=Key(proof)})};
+        =>proof is null?assets:LocalReceiptAdditions.Append(assets,assets.Receipts[deathKey] with {Key=Key(proof)});
 
     public static LocalDungeonDeathReceiptResult ValidateCommitted(LocalAssetsSnapshot assets,LocalDungeonState run,LocalDungeonRoom room,
         LocalDungeonDeathReceiptInput input,LocalDungeonDeathReceiptResult result,LocalRewardReceipt receipt)

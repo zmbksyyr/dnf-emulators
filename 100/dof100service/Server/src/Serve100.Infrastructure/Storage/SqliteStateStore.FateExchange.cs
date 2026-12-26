@@ -18,6 +18,7 @@ public sealed partial class SqliteStateStore
             total=Convert.ToInt64(await count.ExecuteScalarAsync(token));
         }
         var latest=ImmutableArray.CreateBuilder<LocalFateExchangePurchase>();
+        if(total!=0)
         using(var command=db.StoreCommand())
         {
             command.Transaction=transaction;command.CommandText="""
