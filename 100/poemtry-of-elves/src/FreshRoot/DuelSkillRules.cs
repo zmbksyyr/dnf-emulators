@@ -53,7 +53,18 @@ internal static class DuelSkillRules
         }
     }
 
-    // These passives also have verified client action branches keyed on positive rank.
+    public static IEnumerable<int[]> AwakeningPassives(int job, byte grow, int stage)
+    {
+        if (stage is < 1 or > 3 || (grow >> 4) < stage) yield break;
+        var profile = AwakeningProfiles.Get(job, grow & 15, stage);
+        if (profile == null) yield break;
+        foreach (var skill in profile.Skills)
+        {
+            if (skill.Length < 3) continue;
+            var def = SkillBranches.Get(job, skill[0], grow);
+            if (def != null && !def.Active) yield return skill;
+        }
+    }    // These passives also have verified client action branches keyed on positive rank.
     public static int FormOverrideSkill(int job, byte grow) => (job, grow & 15) switch
     {
         (0, 3) => 340, // Mercilessness (Berserker)
