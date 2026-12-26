@@ -17,6 +17,8 @@ namespace Dnf100;
     [DataMember(Name = "notices")] public string[] Notices { get; set; } = new string[0];
     /// <summary>局域网登录器连不上更新服务器也能玩；公网的必须先查过更新。</summary>
     [DataMember(Name = "strictUpdate")] public bool StrictUpdate { get; set; }
+    /// <summary>登录器启动游戏时释放并加载的插件（Plugins 里的 Key）。旧配置没有这一项，按默认。</summary>
+    [DataMember(Name = "plugins")] public string[]? Plugins { get; set; }
     [IgnoreDataMember] public byte[]? Background { get; set; }
     [IgnoreDataMember] public bool External { get; private set; }
 

@@ -8,7 +8,7 @@ namespace Dnf100;
 /// </summary>
 internal sealed partial class ConsoleWindow : Stage
 {
-    enum Page { First, Single, Lan, Public, Accounts, Gm, Cdk, Settings, More, Background }
+    enum Page { First, Single, Lan, Public, Accounts, Gm, Cdk, Plugins, Settings, More, Background }
     /// <summary>正在做的一件长事：开服或进游戏。</summary>
     sealed class Job(Page page, bool play) { public readonly Page Page = page; public readonly bool Play = play; public readonly CancellationTokenSource Stop = new(); public bool Cancelling; }
 
@@ -73,6 +73,7 @@ internal sealed partial class ConsoleWindow : Stage
             case Page.Accounts: AccountsPage(); break;
             case Page.Gm: GmPage(); break;
             case Page.Cdk: CdkPage(); break;
+            case Page.Plugins: PluginsPage(); break;
             case Page.Settings: SettingsPage(); break;
             case Page.More: MorePage(); break;
             case Page.Background: BackgroundPage(); break;
@@ -103,6 +104,7 @@ internal sealed partial class ConsoleWindow : Stage
         y += 20;
         Nav("users", "账号角色", Page.Accounts); Nav("web", "网页 GM", Page.Gm);
         Nav("ticket", "CDK 兑换", Page.Cdk);
+        Nav("plug", "插件", Page.Plugins);
         Nav("tune", "设置", Page.Settings);
         y = H - 20 - 92;
         Item("down", "导出诊断包", ExportDiagnostics, false, false);
@@ -800,7 +802,6 @@ internal sealed partial class ConsoleWindow : Stage
         ButtonLeft("更改", right, SetRow("游戏位置", _client.Length > 0 ? _client : "未设置"), 44, PickClient);
         ButtonLeft("更换", right, SetRow("背景图", "控制台和登录器的背景"), 44, () => Go(Page.Background));
         Check("", right - 18, SetRow("开服后自动进入游戏", S.DefaultAccount.Length == 0 || S.Password.Length == 0 ? "用于局域网和公网，需先在单机页登录过并记住密码" : $"用于局域网和公网，当前账号 {S.DefaultAccount}") + 10, S.AutoLaunchGame, () => { S.AutoLaunchGame = !S.AutoLaunchGame; S.Save(); Rebuild(); });
-        Check("", right - 18, SetRow("真 16:9 宽屏", "视野更宽，菜单更清晰，下次进入游戏时生效") + 10, S.Widescreen, ToggleWidescreen);
         ButtonLeft("备份", right, SetRow("备份存档", "服务器运行时也可以备份"), 44, async () =>
         {
             string folder = "";
@@ -810,13 +811,23 @@ internal sealed partial class ConsoleWindow : Stage
         Label("版本 " + UpdateFeed.CurrentText, right - 300, _setY + 26, 300, 24, 14, Ink.Mute, align: ContentAlignment.MiddleRight);
     }
 
-    async void ToggleWidescreen()
+    // ───────── 插件 ─────────
+    void PluginsPage()
     {
-        if (_client.Length == 0) { Tell("未设置游戏位置", "请先选择游戏文件夹。"); return; }
-        bool found = S.Widescreen;
-        if (!found && !await Work(() => Task.Run(() => found = Widescreen.Install(_client)))) return;
-        if (!found) { Tell("缺少增强模块", $"请把成品服里的 {Widescreen.Folder} 文件夹复制到游戏文件夹，再打开此项。"); return; }
-        S.Widescreen = !S.Widescreen; S.Save(); Rebuild();
+        PageFrame("插件", null, null);
+        float right = PageX + PageW - 36, mine = right - 150, login = right - 32;
+        Label("控制台", mine - 41, CardY + 14, 100, 24, 14, Ink.Mute, align: ContentAlignment.MiddleCenter);
+        Label("登录器", login - 41, CardY + 14, 100, 24, 14, Ink.Mute, align: ContentAlignment.MiddleCenter);
+        _setY = CardY + 32;
+        foreach (var plugin in Plugins.All)
+        {
+            float y = SetRow(plugin.Name, plugin.Text) + 10;
+            Check("", mine, y, S.PluginsOn.Contains(plugin.Key), () => { S.PluginsOff = Flip(S.PluginsOff, plugin.Key); S.Save(); Rebuild(); });
+            Check("", login, y, S.LoginPluginsOn.Contains(plugin.Key), () => { S.LoginPluginsOff = Flip(S.LoginPluginsOff, plugin.Key); S.Save(); Rebuild(); });
+        }
+        Label("启动游戏时自动放进客户端，更改后下次进入游戏生效。登录器一栏更改后需要重新生成登录器。", PageX + 36, _setY + 22, PageW - 72, 24, 14, Ink.Mute);
+
+        static string[] Flip(string[]? off, string key) => (off ?? []).Contains(key) ? off!.Where(k => k != key).ToArray() : [.. off ?? [], key];
     }
 
     void MorePage()
@@ -1175,7 +1186,7 @@ internal sealed partial class ConsoleWindow : Stage
         _trouble = (Page.Public, "启动失败", new Trouble("上次的服务器仍在运行", "需要先关闭它才能重新启动，存档不受影响。", "关闭并重新启动"), () => { }); Shot("07err");
         LogDialog(); Shot("07log"); CloseDialog(); _trouble = null;
         _page = Page.Accounts; LoadAccounts(); Shot("08acc"); AccountDialog(null); Shot("08reg"); CloseDialog();
-        _page = Page.Gm; Shot("09gm"); _page = Page.Cdk; Shot("09cdk"); _page = Page.Settings; Shot("10set"); _page = Page.More; Shot("11more"); _page = Page.Background; Shot("12bg");
+        _page = Page.Gm; Shot("09gm"); _page = Page.Cdk; Shot("09cdk"); _page = Page.Plugins; Shot("09plug"); _page = Page.Settings; Shot("10set"); _page = Page.More; Shot("11more"); _page = Page.Background; Shot("12bg");
         _update = new UpdateInfo { Version = "4.1.0", Notes = "修好希洛克团本结算\n网页 GM 可以批量寄邮件" }; _page = Page.Single; UpdateDialog(); Shot("13upd"); CloseDialog();
         _closing = true;
     }

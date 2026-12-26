@@ -2,7 +2,7 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 
 /// <summary>
-/// 可选插件（客户端目录 DnfDebug）：DnfAssist.dll 是内辅，DnfDebug.dll 是秒杀等调试功能，DnfIme.dll 修复台湾等输入法打不了字，DnfDuel.dll 缩短决斗同步的攒包间隔。有哪个就加载哪个，没有就跳过。
+/// 可选插件（客户端目录 DnfDebug）：DnfAssist.dll 是内辅，DnfDebug.dll 是秒杀等调试功能，DnfIme.dll 修复台湾等输入法打不了字，DnfDuel.dll 缩短决斗同步的攒包间隔。给了名单（--plugins）只加载名单里的，没给就有哪个加载哪个。
 /// 加载方式与 QuickTestLoader 相同：只对游戏主窗口线程挂一次 WH_GETMESSAGE 线程钩子，
 /// 由游戏自己的消息线程装入 DLL；DLL 在 DllMain 中把自己钉住并启动，随后立即取消钩子。
 /// 不创建远程线程，不写游戏内存。
@@ -13,10 +13,11 @@ internal static class DebugPlugin
     private const string HookExport = "DnfDebugGetMsgHook";
     private const int WhGetMessage = 3;
 
-    internal static void TryLoad(int pid, string clientDirectory, Action<string> log)
+    internal static void TryLoad(int pid, string clientDirectory, string[]? only, Action<string> log)
     {
-        foreach (var (name, file) in new[] { ("输入法", "DnfIme.dll"), ("决斗", "DnfDuel.dll"), ("内辅", "DnfAssist.dll"), ("秒杀", "DnfDebug.dll") })
+        foreach (var (key, name, file) in new[] { (Dnf100.Plugins.Ime, "输入法", "DnfIme.dll"), (Dnf100.Plugins.Duel, "决斗", "DnfDuel.dll"), (Dnf100.Plugins.Assist, "内辅", "DnfAssist.dll"), (Dnf100.Plugins.Kill, "秒杀", "DnfDebug.dll") })
         {
+            if (only != null && !only.Contains(key)) continue;
             string dll = Path.Combine(clientDirectory, FolderName, file);
             if (!File.Exists(dll)) continue;
             try { Load(pid, dll, name, log); }

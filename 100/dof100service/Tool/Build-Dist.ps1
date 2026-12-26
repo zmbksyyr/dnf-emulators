@@ -72,7 +72,10 @@ foreach($rel in @('channel_info.etc','resource-manifest.json','README.md','Pvf\s
     Copy-Item -LiteralPath $src -Destination $dst
 }
 
-# ── 5. 控制台 ──
+# ── 5. 客户端插件（嵌进控制台和玩家登录器）、控制台 ──
+Step '编译客户端插件'
+try { & (Join-Path $PSScriptRoot 'Pack-Plugins.ps1') -Root $Root } catch { Fail $_.Exception.Message }
+
 Step '编译控制台（单文件，自带运行库）'
 $consoleStage=Join-Path $stage 'console-publish'
 Invoke-Checked '控制台编译失败' { dotnet publish (Join-Path $Root 'Console\src\Console\DnfConsole.csproj') -c Release --nologo -v q `
